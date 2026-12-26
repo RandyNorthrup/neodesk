@@ -25,7 +25,9 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 use neodesk_core::theme::model::{Rgb, Theme, WHITE};
 use neodesk_core::theme::recolour;
-use neodesk_services::calendar::{CalendarEvent, CalendarStore, Reminder};
+use neodesk_services::calendar::{
+    CalendarEvent, CalendarStore, Provider, Reminder, SecretServiceKeyring, sync as cal_sync,
+};
 
 use super::clock_tools::{ClockTab, ClockToolsUi, TOOLS_CSS};
 use super::frame::{self, Align, Anchor, Flyout, KeyHandler};
@@ -130,6 +132,19 @@ window.dropdown .agenda-heading { font-size: 8.5pt; font-weight: bold; letter-sp
 window.dropdown .agenda-item { font-size: 9.5pt; color: #f0d4cf; }
 window.dropdown .agenda-meta { font-size: 8.5pt; color: rgba(224, 191, 184, 0.62); }
 window.dropdown .agenda-empty { font-size: 9pt; color: rgba(224, 191, 184, 0.50); }
+window.dropdown button.agenda-action { background: none; border: none; box-shadow: none; color: #b76e79;
+                                       min-width: 24px; min-height: 24px; padding: 0 4px; border-radius: 7px; }
+window.dropdown button.agenda-action:hover { background: rgba(224, 191, 184, 0.10); color: #f0d4cf; }
+window.dropdown .agenda-form { margin-top: 6px; padding: 8px; border-radius: 10px;
+                               background: rgba(255, 255, 255, 0.04);
+                               border: 1px solid rgba(224, 191, 184, 0.16); }
+window.dropdown .agenda-entry { background: rgba(0, 0, 0, 0.22); color: #f0d4cf;
+                                border: 1px solid rgba(224, 191, 184, 0.20); border-radius: 8px;
+                                padding: 4px 8px; font-size: 9pt; min-height: 26px; }
+window.dropdown button.agenda-save { background: linear-gradient(180deg, #d79aa3, #b76e79); color: #1a0f12;
+                                     border: none; border-radius: 8px; padding: 4px 10px; font-size: 9pt;
+                                     font-weight: bold; min-height: 26px; }
+window.dropdown .agenda-status { font-size: 8.5pt; color: rgba(224, 191, 184, 0.72); }
 ";
 
 /// What tells the time (the flyout's own clock, or a fixed moment for showing states).
@@ -549,6 +564,14 @@ struct Widgets {
     settings_button: gtk4::Button,
     agenda_box: gtk4::Box,
     agenda_heading: gtk4::Label,
+    agenda_sync_btn: gtk4::Button,
+    agenda_add_btn: gtk4::Button,
+    agenda_form: gtk4::Box,
+    agenda_title_entry: gtk4::Entry,
+    agenda_start_entry: gtk4::Entry,
+    agenda_end_entry: gtk4::Entry,
+    agenda_save_btn: gtk4::Button,
+    agenda_status: gtk4::Label,
     agenda_list: gtk4::Box,
 }
 
@@ -561,6 +584,7 @@ struct Inner {
     selected: Cell<Day>,
     today: Cell<Day>,
     tick: RefCell<Option<glib::SourceId>>,
+    sync_busy: Cell<bool>,
     shown: RefCell<(String, String, String, String)>,
     /// The day each calendar button shows, in the buttons' order.
     days: RefCell<Vec<Day>>,
@@ -589,6 +613,7 @@ impl ClockFlyout {
             selected: Cell::new(today),
             today: Cell::new(today),
             tick: RefCell::new(None),
+            sync_busy: Cell::new(false),
             shown: RefCell::new(moment.as_ref().map_or_default(clock_text)),
             days: RefCell::new(Vec::new()),
             listener: Cell::new(None),
@@ -651,6 +676,23 @@ impl ClockFlyout {
             Self::with(&weak, ClockFlyout::close);
             frame::open_settings("datetime");
         });
+        let weak = self.weak();
+        w.agenda_sync_btn.connect_clicked(move |_| Self::with(&weak, ClockFlyout::sync_calendars_async));
+        let weak = self.weak();
+        w.agenda_add_btn.connect_clicked(move |_| {
+            Self::with(&weak, |f| {
+                let show = !f.0.widgets.agenda_form.is_visible();
+                f.0.widgets.agenda_form.set_visible(show);
+                f.0.widgets.agenda_status.set_visible(false);
+                if show {
+                    f.0.widgets.agenda_title_entry.grab_focus();
+                }
+            });
+        });
+        let weak = self.weak();
+        w.agenda_save_btn.connect_clicked(move |_| Self::with(&weak, ClockFlyout::submit_new_event));
+        let weak = self.weak();
+        w.agenda_title_entry.connect_activate(move |_| Self::with(&weak, ClockFlyout::submit_new_event));
     }
 
     /// Whether the flyout is on screen.
@@ -693,6 +735,10 @@ impl ClockFlyout {
         self.tick();
         let source = Rc::clone(&self.0.source);
         self.0.flyout.every(REFRESH, Rc::new(move || source.refresh()));
+        let weak_sync = self.weak();
+        self.0
+            .flyout
+            .every(cal_sync::SYNC_INTERVAL, Rc::new(move || Self::with(&weak_sync, ClockFlyout::sync_calendars_async)));
         let weak = self.weak();
         let on_key: KeyHandler =
             Rc::new(move |keyval, _state| weak.upgrade().is_some_and(|inner| ClockFlyout(inner).on_key(keyval)));
@@ -842,6 +888,154 @@ impl ClockFlyout {
             button.emit_clicked();
         }
     }
+
+    /// Background non-blocking sync of all linked Google, Microsoft, and Apple calendars (`H265`).
+    fn sync_calendars_async(&self) {
+        if self.0.sync_busy.replace(true) {
+            return;
+        }
+        let w = &self.0.widgets;
+        w.agenda_sync_btn.set_sensitive(false);
+        w.agenda_status.set_label("Syncing calendars…");
+        w.agenda_status.set_visible(true);
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let msg = match CalendarStore::default_path().and_then(|p| CalendarStore::open(&p)) {
+                Ok(mut store) => {
+                    let outcomes = cal_sync::sync_all(&mut store, &SecretServiceKeyring);
+                    let errs: Vec<String> = outcomes.iter().filter_map(|o| o.error.clone()).collect();
+                    let evs: usize = outcomes.iter().map(|o| o.events).sum();
+                    let rems: usize = outcomes.iter().map(|o| o.reminders).sum();
+                    if errs.is_empty() {
+                        format!("Synced {evs} events · {rems} reminders")
+                    } else {
+                        format!("Sync error: {}", errs[0])
+                    }
+                }
+                Err(err) => format!("Sync error: {err}"),
+            };
+            let _ = tx.send(msg);
+        });
+        let weak = self.weak();
+        glib::timeout_add_local(Duration::from_millis(120), move || match rx.try_recv() {
+            Ok(msg) => {
+                Self::with(&weak, |f| {
+                    f.0.sync_busy.set(false);
+                    f.0.widgets.agenda_sync_btn.set_sensitive(true);
+                    f.0.widgets.agenda_status.set_label(&msg);
+                    f.0.widgets.agenda_status.set_visible(true);
+                    f.render_calendar();
+                });
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Self::with(&weak, |f| {
+                    f.0.sync_busy.set(false);
+                    f.0.widgets.agenda_sync_btn.set_sensitive(true);
+                });
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    /// Create an event on the user's primary linked OAuth calendar (or local cache) and refresh the view (`H265`).
+    fn submit_new_event(&self) {
+        if self.0.sync_busy.get() {
+            return;
+        }
+        let w = &self.0.widgets;
+        let title = w.agenda_title_entry.text().trim().to_owned();
+        if title.is_empty() {
+            w.agenda_status.set_label("Enter an event title first");
+            w.agenda_status.set_visible(true);
+            return;
+        }
+        let start_time = w.agenda_start_entry.text().trim().to_owned();
+        let end_time = w.agenda_end_entry.text().trim().to_owned();
+        let all_day = start_time.is_empty();
+        let date = self.0.selected.get().iso();
+
+        self.0.sync_busy.set(true);
+        w.agenda_save_btn.set_sensitive(false);
+        w.agenda_status.set_label("Saving event…");
+        w.agenda_status.set_visible(true);
+
+        let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+        std::thread::spawn(move || {
+            let res = (|| -> Result<String, String> {
+                let path = CalendarStore::default_path().map_err(|e| e.0)?;
+                let store = CalendarStore::open(&path).map_err(|e| e.0)?;
+                let accounts = store.accounts().map_err(|e| e.0)?;
+                if let Some(acc) =
+                    accounts.iter().find(|a| a.enabled && matches!(a.provider, Provider::Google | Provider::Microsoft))
+                {
+                    let input = cal_sync::NewCalendarEvent {
+                        title: title.clone(),
+                        date: date.clone(),
+                        start_time: start_time.clone(),
+                        end_time: end_time.clone(),
+                        location: String::new(),
+                        all_day,
+                    };
+                    let created = cal_sync::create_remote_event(acc, &SecretServiceKeyring, &input).map_err(|e| e.0)?;
+                    store.upsert_event(&created).map_err(|e| e.0)?;
+                    Ok(format!("Added \"{title}\" to {}", acc.provider.label()))
+                } else if let Some(acc) = accounts.iter().find(|a| a.enabled) {
+                    let local_ev = CalendarEvent {
+                        id: format!("{}:local-{}", acc.id, glib::uuid_string_random()),
+                        account_id: acc.id.clone(),
+                        provider: acc.provider,
+                        title: title.clone(),
+                        start_date: date,
+                        start_time,
+                        end_time,
+                        location: String::new(),
+                        all_day,
+                    };
+                    store.upsert_event(&local_ev).map_err(|e| e.0)?;
+                    Ok(format!("Saved \"{title}\" locally"))
+                } else {
+                    Err("Connect a calendar account in Settings first".to_owned())
+                }
+            })();
+            let _ = tx.send(res);
+        });
+
+        let weak = self.weak();
+        glib::timeout_add_local(Duration::from_millis(120), move || match rx.try_recv() {
+            Ok(outcome) => {
+                Self::with(&weak, |f| {
+                    f.0.sync_busy.set(false);
+                    f.0.widgets.agenda_save_btn.set_sensitive(true);
+                    match outcome {
+                        Ok(msg) => {
+                            f.0.widgets.agenda_title_entry.set_text("");
+                            f.0.widgets.agenda_start_entry.set_text("");
+                            f.0.widgets.agenda_end_entry.set_text("");
+                            f.0.widgets.agenda_form.set_visible(false);
+                            f.0.widgets.agenda_status.set_label(&msg);
+                            f.0.widgets.agenda_status.set_visible(true);
+                            f.render_calendar();
+                        }
+                        Err(err) => {
+                            f.0.widgets.agenda_status.set_label(&err);
+                            f.0.widgets.agenda_status.set_visible(true);
+                        }
+                    }
+                });
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Self::with(&weak, |f| {
+                    f.0.sync_busy.set(false);
+                    f.0.widgets.agenda_save_btn.set_sensitive(true);
+                });
+                glib::ControlFlow::Break
+            }
+        });
+    }
 }
 
 struct Face {
@@ -946,9 +1140,45 @@ fn build_widgets() -> Widgets {
     let agenda_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
     agenda_box.add_css_class("agenda-box");
     agenda_box.set_visible(false);
+    let agenda_hdr = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(4).build();
     let agenda_heading = text_label("AGENDA", &["agenda-heading"], 0.0);
+    agenda_heading.set_hexpand(true);
+    let agenda_sync_btn = gtk4::Button::from_icon_name("view-refresh-symbolic");
+    agenda_sync_btn.add_css_class("agenda-action");
+    agenda_sync_btn.set_tooltip_text(Some("Sync Calendars Now"));
+    agenda_sync_btn.update_property(&[gtk4::accessible::Property::Label("Sync calendars now")]);
+    let agenda_add_btn = gtk4::Button::from_icon_name("list-add-symbolic");
+    agenda_add_btn.add_css_class("agenda-action");
+    agenda_add_btn.set_tooltip_text(Some("Add Event to Selected Day"));
+    agenda_add_btn.update_property(&[gtk4::accessible::Property::Label("Add event")]);
+    agenda_hdr.append(&agenda_heading);
+    agenda_hdr.append(&agenda_sync_btn);
+    agenda_hdr.append(&agenda_add_btn);
+
+    let agenda_form = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+    agenda_form.add_css_class("agenda-form");
+    agenda_form.set_visible(false);
+    let agenda_title_entry = gtk4::Entry::builder().placeholder_text("Event title…").build();
+    agenda_title_entry.add_css_class("agenda-entry");
+    let time_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    let agenda_start_entry = gtk4::Entry::builder().placeholder_text("09:00").width_chars(6).hexpand(true).build();
+    agenda_start_entry.add_css_class("agenda-entry");
+    let agenda_end_entry = gtk4::Entry::builder().placeholder_text("10:00").width_chars(6).hexpand(true).build();
+    agenda_end_entry.add_css_class("agenda-entry");
+    let agenda_save_btn = gtk4::Button::with_label("Add");
+    agenda_save_btn.add_css_class("agenda-save");
+    time_row.append(&agenda_start_entry);
+    time_row.append(&agenda_end_entry);
+    time_row.append(&agenda_save_btn);
+    agenda_form.append(&agenda_title_entry);
+    agenda_form.append(&time_row);
+
+    let agenda_status = text_label("", &["agenda-status"], 0.0);
+    agenda_status.set_visible(false);
     let agenda_list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-    agenda_box.append(&agenda_heading);
+    agenda_box.append(&agenda_hdr);
+    agenda_box.append(&agenda_form);
+    agenda_box.append(&agenda_status);
     agenda_box.append(&agenda_list);
     clock_page.append(&agenda_box);
     stack.add_named(&clock_page, Some(ClockTab::Clock.stack_name()));
@@ -971,6 +1201,14 @@ fn build_widgets() -> Widgets {
         settings_button,
         agenda_box,
         agenda_heading,
+        agenda_sync_btn,
+        agenda_add_btn,
+        agenda_form,
+        agenda_title_entry,
+        agenda_start_entry,
+        agenda_end_entry,
+        agenda_save_btn,
+        agenda_status,
         agenda_list,
     }
 }

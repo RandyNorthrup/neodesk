@@ -1254,6 +1254,14 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             android_ops::android_uninstall(package_name, env)?;
             Ok(EXIT_OK)
         }
+        ["android-gsf-id"] => {
+            android_ops::android_gsf_id(env)?;
+            Ok(EXIT_OK)
+        }
+        ["android-export-icon", package_name, dest_path] => {
+            android_ops::android_export_icon(package_name, dest_path, env)?;
+            Ok(EXIT_OK)
+        }
         ["android-fit-window", package_name, width, height] => {
             android_ops::android_fit_window(package_name, width, height, env)?;
             Ok(EXIT_OK)

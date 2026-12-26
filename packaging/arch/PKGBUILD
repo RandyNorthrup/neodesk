@@ -120,6 +120,7 @@ package() {
 	install -Dm644 data/systemd/neodesk-onedrive.timer "$pkgdir/usr/lib/systemd/user/neodesk-onedrive.timer"
 	install -Dm644 data/systemd/neodesk-usbmux-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-usbmux-bridge.service"
 	install -Dm644 data/systemd/neodesk-ble-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-ble-bridge.service"
+	install -Dm644 data/systemd/neodesk-android-sync.service "$pkgdir/usr/lib/systemd/user/neodesk-android-sync.service"
 	install -Dm644 data/systemd/neodesk-vr-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-vr-bridge.service"
 	install -Dm644 data/systemd/neodesk-headless-audio.service "$pkgdir/usr/lib/systemd/user/neodesk-headless-audio.service"
 	install -Dm644 data/systemd/neodesk-update-check.service "$pkgdir/usr/lib/systemd/user/neodesk-update-check.service"
@@ -188,10 +189,16 @@ package() {
 	install -Dm755 target/release/neodesk-setup "$pkgdir/usr/bin/neodesk-setup"
 	install -Dm644 data/applications/org.neodesk.Setup.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Setup.desktop"
-	# Native App Store (`neodesk store`).
+	# Native App Store (`neodesk store`), Microsoft Store & Google Play Store desktop entries.
 	install -Dm755 target/release/neodesk-store "$pkgdir/usr/bin/neodesk-store"
 	install -Dm644 data/applications/org.neodesk.AppStore.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.AppStore.desktop"
+	install -Dm644 data/applications/org.neodesk.MicrosoftStore.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.MicrosoftStore.desktop"
+	install -Dm644 data/applications/org.neodesk.GooglePlayStore.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.GooglePlayStore.desktop"
+	install -Dm644 data/certs/microsoft-root-2011.pem \
+		"$pkgdir/usr/share/neodesk/certs/microsoft-root-2011.pem"
 	# Native Camera (`neodesk camera`) + clean system-wide V4L2 camera labels.
 	install -Dm755 target/release/neodesk-camera "$pkgdir/usr/bin/neodesk-camera"
 	install -Dm644 data/applications/org.neodesk.Camera.desktop \

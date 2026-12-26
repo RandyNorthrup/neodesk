@@ -66,7 +66,7 @@ fn winget_index_path(dirs: &XdgDirs) -> PathBuf {
     winget_cache_dir(dirs).join("index.db")
 }
 
-fn pkgmgr_temp_dir(dirs: &XdgDirs, label: &str) -> Result<PathBuf, String> {
+pub(crate) fn pkgmgr_temp_dir(dirs: &XdgDirs, label: &str) -> Result<PathBuf, String> {
     let base = dirs.cache_home.join(paths::APP_NAME).join("pkgmgr-tmp");
     let clean = sanitize_app_id(label);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
@@ -76,7 +76,7 @@ fn pkgmgr_temp_dir(dirs: &XdgDirs, label: &str) -> Result<PathBuf, String> {
 }
 
 /// RAII temp directory cleanup so installer payloads never accumulate on disk.
-struct TempWorkDir(PathBuf);
+pub(crate) struct TempWorkDir(pub(crate) PathBuf);
 
 impl Drop for TempWorkDir {
     fn drop(&mut self) {
@@ -122,7 +122,7 @@ fn curl_fetch_text(url: &str, accept: Option<&str>) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
+pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
     }
@@ -159,7 +159,7 @@ fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn compute_sha256_hex(path: &Path) -> Result<String, String> {
+pub(crate) fn compute_sha256_hex(path: &Path) -> Result<String, String> {
     let out = Command::new("/usr/bin/sha256sum")
         .arg(path)
         .stdin(Stdio::null())
@@ -232,7 +232,7 @@ fn extract_archive_into(archive: &Path, dest: &Path) -> Result<(), String> {
     Err(format!("could not extract archive {}", archive.display()))
 }
 
-fn filename_from_url(url: &str, fallback: &str) -> String {
+pub(crate) fn filename_from_url(url: &str, fallback: &str) -> String {
     let base = url.split(['?', '#']).next().unwrap_or(url).trim_end_matches('/');
     let mut parts = base.rsplit('/');
     let mut raw = parts.next().unwrap_or("");
@@ -420,7 +420,7 @@ fn fetch_winget_manifest_and_locale(
     Ok((manifest, locale))
 }
 
-fn prepare_isolated_pkg_prefix(
+pub(crate) fn prepare_isolated_pkg_prefix(
     dirs: &XdgDirs,
     app_id: &str,
     display_name: &str,
@@ -1254,7 +1254,7 @@ pub fn install_winget_package(
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn install_winget_payload(
+pub(crate) fn install_winget_payload(
     dirs: &XdgDirs,
     pkg_id: &str,
     display_name: &str,
@@ -1368,11 +1368,12 @@ fn install_winget_payload(
             }
         }
         WingetInstallerType::Msix => {
-            let target_dir = pfx.join("pfx/drive_c/Program Files").join(sanitize_app_id(pkg_id));
-            extract_archive_into(dl_path, &target_dir)?;
-            if let Some(exe) = find_appx_manifest_executable(&target_dir) {
-                explicit_candidates.push(DiscoveredCandidate { path: exe, from_shortcut: false, from_explicit: true });
-            }
+            let shortcut = install_local_msix_into_prefix(dl_path, pfx, pkg_id, display_name)?;
+            explicit_candidates.push(DiscoveredCandidate {
+                path: shortcut.executable,
+                from_shortcut: false,
+                from_explicit: true,
+            });
         }
         _ => {
             let is_inno = resolved.installer_type == WingetInstallerType::Inno

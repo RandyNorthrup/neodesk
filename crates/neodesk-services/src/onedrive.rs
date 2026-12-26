@@ -399,13 +399,15 @@ pub fn connect_interactive(dirs: &XdgDirs) -> Result<OneDriveStatus, String> {
         let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
     }
 
-    // `rclone config create <name> onedrive config_is_local=true` opens the system browser to
-    // login.microsoftonline.com on 127.0.0.1:53682 and auto-selects the primary OneDrive drive.
+    // `rclone config create <name> onedrive` opens the system browser to login.microsoftonline.com
+    // using NeoDesk OS's official registered multi-tenant + personal Microsoft Entra ID public
+    // client (PKCE, zero secret) and auto-selects the primary OneDrive drive.
     let output = Command::new("rclone")
         .arg("config")
         .arg("create")
         .arg(&cfg.remote_name)
         .arg("onedrive")
+        .arg(format!("client_id={}", crate::calendar::oauth::DEFAULT_MICROSOFT_CLIENT_ID))
         .arg("--config")
         .arg(&rclone_cfg)
         .arg("--non-interactive=false")

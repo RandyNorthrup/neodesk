@@ -6,9 +6,9 @@
 //! All network endpoints must use HTTPS (except `http://127.0.0.1:` / `http://[::1]:` for local mock testing).
 //! Credentials are read exclusively from the provided [`Keyring`] and never logged.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use soup::prelude::*;
 
 use super::parsers::{
@@ -101,18 +101,33 @@ fn http_request(
     Ok(String::from_utf8_lossy(bytes.as_ref()).into_owned())
 }
 
-/// Resolve a raw OAuth token or JSON refresh bundle (`{"refresh_token", "client_id", "token_url"}`) into a bearer token.
+/// Resolved OAuth bearer token plus optional updated credential JSON bundle to persist back into `libsecret`
+/// when a token refresh rotated `access_token` / `refresh_token` / `expires_at`.
+struct ResolvedToken {
+    access_token: String,
+    updated_bundle: Option<String>,
+}
+
+/// Resolve a raw OAuth token or JSON refresh bundle into a valid bearer token, reusing a non-expired
+/// cached `access_token` and capturing rotated refresh tokens for persistence back into `libsecret`.
 fn resolve_oauth_token(
     session: &soup::Session,
     secret: &str,
     default_token_url: &str,
-) -> Result<String, CalendarError> {
+) -> Result<ResolvedToken, CalendarError> {
     let trimmed = secret.trim();
     if !trimmed.starts_with('{') {
-        return Ok(trimmed.to_owned());
+        return Ok(ResolvedToken { access_token: trimmed.to_owned(), updated_bundle: None });
     }
-    let parsed: Value =
+    let mut parsed: Value =
         serde_json::from_str(trimmed).map_err(|err| CalendarError(format!("invalid OAuth credential JSON: {err}")))?;
+    let now_s = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Some(access) = parsed.get("access_token").and_then(Value::as_str).filter(|s| !s.is_empty())
+        && let Some(exp) = parsed.get("expires_at").and_then(Value::as_u64)
+        && exp > now_s.saturating_add(120)
+    {
+        return Ok(ResolvedToken { access_token: access.to_owned(), updated_bundle: None });
+    }
     if let Some(refresh) = parsed.get("refresh_token").and_then(Value::as_str).filter(|s| !s.is_empty())
         && let Some(client_id) = parsed.get("client_id").and_then(Value::as_str).filter(|s| !s.is_empty())
     {
@@ -138,21 +153,198 @@ fn resolve_oauth_token(
         if !(200..300).contains(&status) {
             return Err(CalendarError(format!("OAuth token refresh returned HTTP {status}")));
         }
-        let json: Value = serde_json::from_slice(reply.as_ref())
+        let reply_json: Value = serde_json::from_slice(reply.as_ref())
             .map_err(|err| CalendarError(format!("invalid OAuth token reply: {err}")))?;
-        let access = json
+        let access = reply_json
             .get("access_token")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| CalendarError::new("OAuth token reply omitted access_token"))?;
-        return Ok(access.to_owned());
+            .ok_or_else(|| CalendarError::new("OAuth token reply omitted access_token"))?
+            .to_owned();
+        if let Some(obj) = parsed.as_object_mut() {
+            obj.insert("access_token".to_owned(), Value::String(access.clone()));
+            if let Some(new_refresh) = reply_json.get("refresh_token").and_then(Value::as_str).filter(|s| !s.is_empty())
+            {
+                obj.insert("refresh_token".to_owned(), Value::String(new_refresh.to_owned()));
+            }
+            let expires_in = reply_json.get("expires_in").and_then(Value::as_u64).unwrap_or(3600);
+            obj.insert("expires_at".to_owned(), Value::from(now_s.saturating_add(expires_in)));
+        }
+        let updated = serde_json::to_string(&parsed).ok();
+        return Ok(ResolvedToken { access_token: access, updated_bundle: updated });
     }
     parsed
         .get("access_token")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+        .map(|s| ResolvedToken { access_token: s.to_owned(), updated_bundle: None })
         .ok_or_else(|| CalendarError::new("OAuth credential JSON needs access_token or refresh_token + client_id"))
+}
+
+/// Request payload for creating a new calendar event on a linked Google or Microsoft account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewCalendarEvent {
+    /// Event title / subject.
+    pub title: String,
+    /// ISO date (`YYYY-MM-DD`).
+    pub date: String,
+    /// Optional start time (`HH:MM`, 24-hour local/UTC); empty for all-day events.
+    pub start_time: String,
+    /// Optional end time (`HH:MM`, 24-hour); defaults to 1 hour after `start_time` when empty.
+    pub end_time: String,
+    /// Optional location.
+    pub location: String,
+    /// Whether this is an all-day event.
+    pub all_day: bool,
+}
+
+/// Create a calendar event directly on the user's linked Google Calendar or Microsoft Outlook Calendar
+/// and persist any rotated OAuth refresh token back into `keyring`.
+///
+/// # Errors
+/// Returns an error if credentials are missing, the provider rejects the request, or the endpoint is invalid.
+#[allow(clippy::too_many_lines)]
+pub fn create_remote_event(
+    account: &Account,
+    keyring: &dyn Keyring,
+    input: &NewCalendarEvent,
+) -> Result<CalendarEvent, CalendarError> {
+    let title = input.title.trim();
+    if title.is_empty() {
+        return Err(CalendarError::new("event title must not be empty"));
+    }
+    let secret = keyring
+        .lookup(&account.id, account.provider)?
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| CalendarError::new("no credential stored in the login keyring"))?;
+    let base = validate_endpoint(&account.endpoint)?;
+    let session = soup::Session::builder().timeout(REQUEST_TIMEOUT_S).build();
+    let start_t = if input.all_day || input.start_time.trim().is_empty() { "09:00" } else { input.start_time.trim() };
+    let end_t = if input.all_day || input.end_time.trim().is_empty() { "10:00" } else { input.end_time.trim() };
+
+    match account.provider {
+        Provider::Google => {
+            let resolved = resolve_oauth_token(&session, &secret, "https://oauth2.googleapis.com/token")?;
+            if let Some(updated) = &resolved.updated_bundle {
+                let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+            }
+            let payload = if input.all_day {
+                json!({
+                    "summary": title,
+                    "location": input.location.trim(),
+                    "start": { "date": input.date },
+                    "end": { "date": input.date },
+                })
+            } else {
+                json!({
+                    "summary": title,
+                    "location": input.location.trim(),
+                    "start": { "dateTime": format!("{}T{start_t}:00Z", input.date) },
+                    "end": { "dateTime": format!("{}T{end_t}:00Z", input.date) },
+                })
+            };
+            let url = format!("{base}/calendar/v3/calendars/primary/events");
+            let reply = http_request(
+                &session,
+                "POST",
+                &url,
+                &format!("Bearer {}", resolved.access_token),
+                &[],
+                Some(("application/json", &payload.to_string())),
+            )?;
+            let parsed: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+            let remote_id = parsed
+                .get("id")
+                .and_then(Value::as_str)
+                .map_or_else(|| format!("local-{}", glib::uuid_string_random()), str::to_owned);
+            Ok(CalendarEvent {
+                id: format!("{}:{remote_id}", account.id),
+                account_id: account.id.clone(),
+                provider: Provider::Google,
+                title: title.to_owned(),
+                start_date: input.date.clone(),
+                start_time: if input.all_day { String::new() } else { start_t.to_owned() },
+                end_time: if input.all_day { String::new() } else { end_t.to_owned() },
+                location: input.location.trim().to_owned(),
+                all_day: input.all_day,
+            })
+        }
+        Provider::Microsoft => {
+            let resolved =
+                resolve_oauth_token(&session, &secret, "https://login.microsoftonline.com/common/oauth2/v2.0/token")?;
+            if let Some(updated) = &resolved.updated_bundle {
+                let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+            }
+            let payload = if input.all_day {
+                json!({
+                    "subject": title,
+                    "isAllDay": true,
+                    "location": { "displayName": input.location.trim() },
+                    "start": { "dateTime": format!("{}T00:00:00", input.date), "timeZone": "UTC" },
+                    "end": { "dateTime": format!("{}T23:59:59", input.date), "timeZone": "UTC" },
+                })
+            } else {
+                json!({
+                    "subject": title,
+                    "isAllDay": false,
+                    "location": { "displayName": input.location.trim() },
+                    "start": { "dateTime": format!("{}T{start_t}:00", input.date), "timeZone": "UTC" },
+                    "end": { "dateTime": format!("{}T{end_t}:00", input.date), "timeZone": "UTC" },
+                })
+            };
+            let url = format!("{base}/me/events");
+            let reply = http_request(
+                &session,
+                "POST",
+                &url,
+                &format!("Bearer {}", resolved.access_token),
+                &[],
+                Some(("application/json", &payload.to_string())),
+            )?;
+            let parsed: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+            let remote_id = parsed
+                .get("id")
+                .and_then(Value::as_str)
+                .map_or_else(|| format!("local-{}", glib::uuid_string_random()), str::to_owned);
+            Ok(CalendarEvent {
+                id: format!("{}:{remote_id}", account.id),
+                account_id: account.id.clone(),
+                provider: Provider::Microsoft,
+                title: title.to_owned(),
+                start_date: input.date.clone(),
+                start_time: if input.all_day { String::new() } else { start_t.to_owned() },
+                end_time: if input.all_day { String::new() } else { end_t.to_owned() },
+                location: input.location.trim().to_owned(),
+                all_day: input.all_day,
+            })
+        }
+        Provider::Apple => {
+            Err(CalendarError::new("remote event creation currently supports Google & Microsoft OAuth accounts"))
+        }
+    }
+}
+
+/// Obtain a valid bearer token for `account`, refreshing via `refresh_token` if expired and persisting
+/// any rotated token bundle back into `keyring`. Used by OS apps (Calendar, Store, `OneDrive`).
+///
+/// # Errors
+/// Returns an error if the account has no stored credential or token refresh fails.
+pub fn active_bearer_token(account: &Account, keyring: &dyn Keyring) -> Result<String, CalendarError> {
+    let secret = keyring
+        .lookup(&account.id, account.provider)?
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| CalendarError::new("no credential stored in the login keyring"))?;
+    let default_url = match account.provider {
+        Provider::Google => "https://oauth2.googleapis.com/token",
+        Provider::Microsoft => "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        Provider::Apple => return Err(CalendarError::new("Apple iCloud does not use OAuth bearer tokens")),
+    };
+    let session = soup::Session::builder().timeout(REQUEST_TIMEOUT_S).build();
+    let resolved = resolve_oauth_token(&session, &secret, default_url)?;
+    if let Some(updated) = &resolved.updated_bundle {
+        let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+    }
+    Ok(resolved.access_token)
 }
 
 fn sync_window_iso() -> (String, String) {
@@ -170,11 +362,11 @@ fn sync_window_iso() -> (String, String) {
     (start, end)
 }
 
-/// Sync a single account using `secret` from the keyring and return parsed `(events, reminders)`.
-///
-/// # Errors
-/// Endpoint validation, network I/O, authentication, or response size limits failed.
-pub fn sync_account(account: &Account, secret: &str) -> Result<(Vec<CalendarEvent>, Vec<Reminder>), CalendarError> {
+type SyncWithRotation = (Vec<CalendarEvent>, Vec<Reminder>, Option<String>);
+
+/// Sync a single account using `secret` from the keyring and return parsed `(events, reminders)` plus
+/// an optional rotated OAuth credential JSON bundle to persist back into `libsecret`.
+fn sync_account_with_rotation(account: &Account, secret: &str) -> Result<SyncWithRotation, CalendarError> {
     let base = validate_endpoint(&account.endpoint)?;
     let session = soup::Session::builder().timeout(REQUEST_TIMEOUT_S).build();
     let (start_iso, end_iso) = sync_window_iso();
@@ -204,11 +396,11 @@ pub fn sync_account(account: &Account, secret: &str) -> Result<(Vec<CalendarEven
                     all_reminders.extend(rem);
                 }
             }
-            Ok((all_events, all_reminders))
+            Ok((all_events, all_reminders, None))
         }
         Provider::Google => {
-            let token = resolve_oauth_token(&session, secret, "https://oauth2.googleapis.com/token")?;
-            let auth = format!("Bearer {token}");
+            let resolved = resolve_oauth_token(&session, secret, "https://oauth2.googleapis.com/token")?;
+            let auth = format!("Bearer {}", resolved.access_token);
             let cal_url = format!(
                 "{base}/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&timeMin={start_iso}&timeMax={end_iso}"
             );
@@ -217,12 +409,12 @@ pub fn sync_account(account: &Account, secret: &str) -> Result<(Vec<CalendarEven
             let tasks_url = format!("{base}/tasks/v1/lists/@default/tasks?showCompleted=false");
             let reminders = http_request(&session, "GET", &tasks_url, &auth, &[], None)
                 .map_or_else(|_| Vec::new(), |body| parse_google_tasks(&body, &account.id, "Google Tasks"));
-            Ok((events, reminders))
+            Ok((events, reminders, resolved.updated_bundle))
         }
         Provider::Microsoft => {
-            let token =
+            let resolved =
                 resolve_oauth_token(&session, secret, "https://login.microsoftonline.com/common/oauth2/v2.0/token")?;
-            let auth = format!("Bearer {token}");
+            let auth = format!("Bearer {}", resolved.access_token);
             let cal_url = format!("{base}/me/calendarView?startDateTime={start_iso}&endDateTime={end_iso}&$top=100");
             let ev_body = http_request(&session, "GET", &cal_url, &auth, &[], None)?;
             let events = parse_microsoft_events(&ev_body, &account.id);
@@ -244,9 +436,18 @@ pub fn sync_account(account: &Account, secret: &str) -> Result<(Vec<CalendarEven
                     }
                 }
             }
-            Ok((events, reminders))
+            Ok((events, reminders, resolved.updated_bundle))
         }
     }
+}
+
+/// Sync a single account using `secret` from the keyring and return parsed `(events, reminders)`.
+///
+/// # Errors
+/// Endpoint validation, network I/O, authentication, or response size limits failed.
+pub fn sync_account(account: &Account, secret: &str) -> Result<(Vec<CalendarEvent>, Vec<Reminder>), CalendarError> {
+    let (events, reminders, _) = sync_account_with_rotation(account, secret)?;
+    Ok((events, reminders))
 }
 
 /// Sync all enabled accounts in `store` using credentials from `keyring`.
@@ -262,8 +463,11 @@ pub fn sync_all(store: &mut CalendarStore, keyring: &dyn Keyring) -> Vec<SyncOut
             continue;
         }
         let outcome = match keyring.lookup(&account.id, account.provider) {
-            Ok(Some(secret)) if !secret.trim().is_empty() => match sync_account(&account, &secret) {
-                Ok((events, reminders)) => {
+            Ok(Some(secret)) if !secret.trim().is_empty() => match sync_account_with_rotation(&account, &secret) {
+                Ok((events, reminders, rotated)) => {
+                    if let Some(updated_secret) = rotated {
+                        let _ = keyring.store(&account.id, account.provider, &account.username, &updated_secret);
+                    }
                     let (ev_count, rem_count) = (events.len(), reminders.len());
                     match store.replace_items(&account.id, &events, &reminders, &now_utc) {
                         Ok(()) => SyncOutcome {
@@ -403,5 +607,92 @@ mod tests {
         assert_eq!((outcomes[0].events, outcomes[0].reminders), (1, 1));
         assert_eq!(store.events_for_date("2026-12-03").unwrap()[0].title, "Coffee");
         assert_eq!(store.reminders_for_date("2026-12-03", true).unwrap()[0].title, "Ship NeoDesk");
+    }
+
+    #[test]
+    fn oauth_refresh_rotates_token_into_keyring_and_creates_remote_events() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            // Request 1: refresh_token POST
+            let (mut s1, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 4096];
+            let n = s1.read(&mut buf).unwrap();
+            let req1 = String::from_utf8_lossy(&buf[..n]);
+            assert!(req1.starts_with("POST /token"), "expected token POST, got: {req1}");
+            let body1 = r#"{"access_token":"fresh_tok_2","refresh_token":"rot_ref_2","expires_in":3600}"#;
+            let resp1 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body1}",
+                body1.len()
+            );
+            s1.write_all(resp1.as_bytes()).unwrap();
+
+            // Request 2: Microsoft Graph POST /me/events using the freshly rotated access token
+            let (mut s2, _) = listener.accept().unwrap();
+            let n2 = s2.read(&mut buf).unwrap();
+            let req2 = String::from_utf8_lossy(&buf[..n2]);
+            assert!(req2.starts_with("POST /me/events"), "expected /me/events POST, got: {req2}");
+            assert!(req2.contains("Authorization: Bearer fresh_tok_2"), "missing rotated bearer: {req2}");
+            let body2 = r#"{"id":"evt-ms-99","subject":"Design Review"}"#;
+            let resp2 = format!(
+                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body2}",
+                body2.len()
+            );
+            s2.write_all(resp2.as_bytes()).unwrap();
+        });
+
+        let account = Account {
+            id: "ms-1".into(),
+            provider: Provider::Microsoft,
+            label: "alex@contoso.com".into(),
+            username: "alex@contoso.com".into(),
+            endpoint: format!("http://{addr}"),
+            enabled: true,
+            last_sync: String::new(),
+            last_error: String::new(),
+        };
+        let keyring = MemKeyring(std::cell::RefCell::new(std::collections::HashMap::new()));
+        // Expired access token (expires_at = 100) must trigger refresh_token rotation.
+        let expired_bundle = serde_json::json!({
+            "access_token": "stale_tok_1",
+            "refresh_token": "old_ref_1",
+            "expires_at": 100,
+            "client_id": "d64fe278-ba9b-491e-957c-eba07a121294",
+            "token_url": format!("http://{addr}/token"),
+        })
+        .to_string();
+        keyring.store("ms-1", Provider::Microsoft, "alex@contoso.com", &expired_bundle).unwrap();
+
+        let created = create_remote_event(
+            &account,
+            &keyring,
+            &NewCalendarEvent {
+                title: "Design Review".into(),
+                date: "2026-12-27".into(),
+                start_time: "14:00".into(),
+                end_time: "15:00".into(),
+                location: "Studio A".into(),
+                all_day: false,
+            },
+        )
+        .unwrap();
+        server.join().unwrap();
+
+        assert_eq!(created.id, "ms-1:evt-ms-99");
+        assert_eq!(created.title, "Design Review");
+        assert_eq!(created.start_date, "2026-12-27");
+        assert_eq!(created.start_time, "14:00");
+        assert_eq!(created.end_time, "15:00");
+        assert_eq!(created.location, "Studio A");
+
+        // Verify rotated refresh_token + new access_token were persisted back into keyring!
+        let stored = keyring.lookup("ms-1", Provider::Microsoft).unwrap().unwrap();
+        let stored_json: Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(stored_json["access_token"], "fresh_tok_2");
+        assert_eq!(stored_json["refresh_token"], "rot_ref_2");
+        assert!(stored_json["expires_at"].as_u64().unwrap_or(0) > 1_700_000_000);
+
+        // Second active_bearer_token call must reuse the cached unexpired token without hitting the network!
+        assert_eq!(active_bearer_token(&account, &keyring).unwrap(), "fresh_tok_2");
     }
 }

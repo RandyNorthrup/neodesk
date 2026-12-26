@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Google Play Store
+GenericName=App Store
+Comment=Sign in with your Google account to browse, install, and update Android apps natively on NeoDesk OS
+Exec=/usr/bin/neodesk-compat --play-store
+Icon=org.neodesk.GooglePlayStore
+Terminal=false
+Categories=System;PackageManager;
+Keywords=google;play;store;android;apps;games;install;apk;gapps;
+StartupWMClass=waydroid.com.android.vending

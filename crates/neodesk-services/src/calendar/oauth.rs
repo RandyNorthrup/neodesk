@@ -12,7 +12,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -20,6 +20,12 @@ use soup::prelude::*;
 
 use super::sync::validate_endpoint;
 use super::{CalendarError, Provider};
+
+/// Official multi-tenant + personal Microsoft Entra ID public desktop OAuth 2.0 + PKCE client ID
+/// registered for NeoDesk OS (`AzureADandPersonalMicrosoftAccount`, zero client secret, RFC 8252 loopback).
+pub const DEFAULT_MICROSOFT_CLIENT_ID: &str = "d64fe278-ba9b-491e-957c-eba07a121294";
+/// System-wide enterprise / distro-provisioned OAuth configuration file (overridden by `~/.config/neodesk/oauth.toml`).
+pub const SYSTEM_OAUTH_CONFIG_PATH: &str = "/etc/neodesk/oauth.toml";
 
 /// Maximum time waiting for the user to finish signing in in their browser.
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(180);
@@ -32,12 +38,15 @@ const TOKEN_TIMEOUT_S: u32 = 20;
 
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const GOOGLE_USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 const GOOGLE_SCOPES: &str =
-    "https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/tasks.readonly";
+    "openid email profile https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/tasks";
 
 const MICROSOFT_AUTH_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const MICROSOFT_TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
-const MICROSOFT_SCOPES: &str = "offline_access Calendars.Read Tasks.Read";
+const MICROSOFT_USERINFO_URL: &str = "https://graph.microsoft.com/v1.0/me";
+const MICROSOFT_SCOPES: &str =
+    "openid profile email offline_access User.Read Calendars.ReadWrite Tasks.ReadWrite Files.ReadWrite";
 
 /// Provider OAuth 2.0 endpoint configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,8 +75,11 @@ struct OAuthFile {
 }
 
 impl OAuthConfig {
-    /// Build default provider config for Google or Microsoft, falling back to `$XDG_CONFIG_HOME/neodesk/oauth.toml`
-    /// when `client_id_override` is empty.
+    /// Build default provider config for Google or Microsoft using layered enterprise resolution:
+    /// 1. Explicit `client_id_override`
+    /// 2. User `$XDG_CONFIG_HOME/neodesk/oauth.toml`
+    /// 3. System `/etc/neodesk/oauth.toml`
+    /// 4. Built-in public desktop client ID (`DEFAULT_MICROSOFT_CLIENT_ID` or build-time `NEODESK_GOOGLE_CLIENT_ID`).
     ///
     /// # Errors
     /// Returns an error for non-OAuth providers (e.g. Apple `CalDAV`) or if no client ID is configured.
@@ -76,18 +88,23 @@ impl OAuthConfig {
         client_id_override: &str,
         config_home: &Path,
     ) -> Result<Self, CalendarError> {
-        let file = load_oauth_file(config_home);
+        let user_file = load_oauth_file_at(&config_home.join("neodesk").join("oauth.toml"));
+        let sys_file = load_oauth_file_at(Path::new(SYSTEM_OAUTH_CONFIG_PATH));
         let trimmed = client_id_override.trim();
         match provider {
             Provider::Google => {
-                let client_id = if trimmed.is_empty() { file.google_client_id } else { trimmed.to_owned() };
+                let env_id = option_env!("NEODESK_GOOGLE_CLIENT_ID").unwrap_or("").trim();
+                let env_secret = option_env!("NEODESK_GOOGLE_CLIENT_SECRET").unwrap_or("").trim();
+                let client_id =
+                    first_non_empty(&[trimmed, &user_file.google_client_id, &sys_file.google_client_id, env_id]);
                 if client_id.is_empty() {
                     return Err(CalendarError::new(
-                        "enter a Google OAuth Client ID (or set google_client_id in ~/.config/neodesk/oauth.toml)",
+                        "enter a Google OAuth Client ID (or set google_client_id in /etc/neodesk/oauth.toml or ~/.config/neodesk/oauth.toml)",
                     ));
                 }
-                let client_secret =
-                    (!file.google_client_secret.trim().is_empty()).then(|| file.google_client_secret.trim().to_owned());
+                let secret =
+                    first_non_empty(&[&user_file.google_client_secret, &sys_file.google_client_secret, env_secret]);
+                let client_secret = (!secret.is_empty()).then_some(secret);
                 Ok(Self {
                     auth_url: GOOGLE_AUTH_URL.to_owned(),
                     token_url: GOOGLE_TOKEN_URL.to_owned(),
@@ -97,12 +114,12 @@ impl OAuthConfig {
                 })
             }
             Provider::Microsoft => {
-                let client_id = if trimmed.is_empty() { file.microsoft_client_id } else { trimmed.to_owned() };
-                if client_id.is_empty() {
-                    return Err(CalendarError::new(
-                        "enter a Microsoft OAuth Client ID (or set microsoft_client_id in ~/.config/neodesk/oauth.toml)",
-                    ));
-                }
+                let client_id = first_non_empty(&[
+                    trimmed,
+                    &user_file.microsoft_client_id,
+                    &sys_file.microsoft_client_id,
+                    DEFAULT_MICROSOFT_CLIENT_ID,
+                ]);
                 Ok(Self {
                     auth_url: MICROSOFT_AUTH_URL.to_owned(),
                     token_url: MICROSOFT_TOKEN_URL.to_owned(),
@@ -116,9 +133,139 @@ impl OAuthConfig {
     }
 }
 
-fn load_oauth_file(config_home: &Path) -> OAuthFile {
-    let path = config_home.join("neodesk").join("oauth.toml");
+fn first_non_empty(candidates: &[&str]) -> String {
+    for &c in candidates {
+        let t = c.trim();
+        if !t.is_empty() {
+            return t.to_owned();
+        }
+    }
+    String::new()
+}
+
+fn load_oauth_file_at(path: &Path) -> OAuthFile {
     fs::read_to_string(path).ok().and_then(|raw| toml::from_str(&raw).ok()).unwrap_or_default()
+}
+
+/// Import a downloaded Google Cloud Desktop OAuth `client_secret_*.json` file into
+/// `$XDG_CONFIG_HOME/neodesk/oauth.toml` (`0600`), preserving any existing `microsoft_client_id`.
+///
+/// Never prints or returns the secret; returns only the sanitized Google Client ID for confirmation.
+///
+/// # Errors
+/// Returns an error if the JSON is unreadable, lacks `installed.client_id`, or cannot be written.
+pub fn import_google_client_secret_json(json_path: &Path, config_home: &Path) -> Result<String, CalendarError> {
+    use std::fmt::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let raw =
+        fs::read_to_string(json_path).map_err(|err| CalendarError(format!("read {}: {err}", json_path.display())))?;
+    let parsed: Value =
+        serde_json::from_str(&raw).map_err(|err| CalendarError(format!("parse Google OAuth JSON: {err}")))?;
+    let root = parsed.get("installed").or_else(|| parsed.get("web")).unwrap_or(&parsed);
+    let client_id = root
+        .get("client_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CalendarError::new("JSON does not contain installed.client_id"))?
+        .to_owned();
+    let client_secret = root.get("client_secret").and_then(Value::as_str).map_or("", str::trim).to_owned();
+
+    let dst = config_home.join("neodesk").join("oauth.toml");
+    let existing = load_oauth_file_at(&dst);
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|err| CalendarError(format!("create config dir: {err}")))?;
+    }
+    let mut out = format!(
+        "# NeoDesk OS user OAuth 2.0 desktop client configuration (mode 0600)\n\
+         google_client_id = {client_id:?}\n"
+    );
+    if !client_secret.is_empty() {
+        let _ = writeln!(out, "google_client_secret = {client_secret:?}");
+    }
+    let ms_existing = existing.microsoft_client_id.trim();
+    if !ms_existing.is_empty() {
+        let _ = writeln!(out, "microsoft_client_id = {ms_existing:?}");
+    }
+    let tmp = dst.with_extension("toml.tmp");
+    fs::write(&tmp, out.as_bytes()).map_err(|err| CalendarError(format!("write oauth.toml: {err}")))?;
+    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    fs::rename(&tmp, &dst).map_err(|err| CalendarError(format!("commit oauth.toml: {err}")))?;
+    let _ = fs::set_permissions(&dst, fs::Permissions::from_mode(0o600));
+    Ok(client_id)
+}
+
+/// Verified identity returned by the OAuth provider's profile endpoint (`/v1.0/me` or OIDC `userinfo`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountIdentity {
+    /// Verified email or UPN (e.g. `alex@example.com`).
+    pub email: String,
+    /// Friendly display name (e.g. `Alex Rivera`).
+    pub display_name: String,
+}
+
+/// Extract `access_token` from a serialized OAuth credential bundle JSON.
+#[must_use]
+pub fn extract_access_token(bundle_json: &str) -> Option<String> {
+    let parsed: Value = serde_json::from_str(bundle_json).ok()?;
+    parsed.get("access_token").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+/// Query Google OIDC `userinfo` or Microsoft Graph `/v1.0/me` with `access_token` to discover the
+/// signed-in user's email and display name automatically (eliminating manual email entry).
+///
+/// # Errors
+/// Returns an error if the provider endpoint fails or returns neither email nor UPN.
+pub fn fetch_account_identity(provider: Provider, access_token: &str) -> Result<AccountIdentity, CalendarError> {
+    let url = match provider {
+        Provider::Google => GOOGLE_USERINFO_URL,
+        Provider::Microsoft => MICROSOFT_USERINFO_URL,
+        Provider::Apple => return Err(CalendarError::new("Apple iCloud does not expose an OAuth userinfo endpoint")),
+    };
+    let session = soup::Session::builder().timeout(TOKEN_TIMEOUT_S).build();
+    let msg = soup::Message::new("GET", url).map_err(|err| CalendarError(format!("invalid userinfo URL: {err}")))?;
+    if let Some(headers) = msg.request_headers() {
+        headers.append("Authorization", &format!("Bearer {access_token}"));
+        headers.append("Accept", "application/json");
+    }
+    let reply = session
+        .send_and_read(&msg, gio::Cancellable::NONE)
+        .map_err(|err| CalendarError(format!("fetch OAuth profile failed: {err}")))?;
+    let status = msg.status_code();
+    if !(200..300).contains(&status) {
+        return Err(CalendarError(format!("OAuth profile endpoint returned HTTP {status}")));
+    }
+    parse_identity_json(provider, reply.as_ref())
+}
+
+fn parse_identity_json(provider: Provider, body: &[u8]) -> Result<AccountIdentity, CalendarError> {
+    let parsed: Value =
+        serde_json::from_slice(body).map_err(|err| CalendarError(format!("invalid OAuth profile JSON: {err}")))?;
+    let (email, display_name) = match provider {
+        Provider::Google => {
+            let email = parsed.get("email").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+            let name = parsed.get("name").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+            (email, name)
+        }
+        Provider::Microsoft => {
+            let email = parsed
+                .get("mail")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| parsed.get("userPrincipalName").and_then(Value::as_str))
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            let name = parsed.get("displayName").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+            (email, name)
+        }
+        Provider::Apple => (String::new(), String::new()),
+    };
+    if email.is_empty() {
+        return Err(CalendarError::new("OAuth profile response did not include an email address"));
+    }
+    Ok(AccountIdentity { display_name: if display_name.is_empty() { email.clone() } else { display_name }, email })
 }
 
 /// Read `len` cryptographically secure random bytes from `/dev/urandom`.
@@ -347,10 +494,13 @@ fn exchange_code(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| CalendarError::new("OAuth token response missing access_token"))?;
     let refresh_token = parsed.get("refresh_token").and_then(Value::as_str).unwrap_or("");
+    let now_s = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let expires_in = parsed.get("expires_in").and_then(Value::as_u64).unwrap_or(3600);
 
     let mut bundle = json!({
         "access_token": access_token,
         "refresh_token": refresh_token,
+        "expires_at": now_s.saturating_add(expires_in),
         "client_id": cfg.client_id,
         "token_url": token_url,
     });
@@ -633,5 +783,27 @@ mod tests {
         assert_eq!(bundle["access_token"], "tok_access");
         assert_eq!(bundle["refresh_token"], "tok_refresh");
         assert_eq!(bundle["client_id"], "test-client-id");
+        assert!(bundle["expires_at"].as_u64().unwrap_or(0) > 1_700_000_000);
+    }
+
+    #[test]
+    fn microsoft_oauth_works_zero_config_and_parses_identities() {
+        let dir = tempfile::tempdir().unwrap();
+        let ms = OAuthConfig::for_provider(Provider::Microsoft, "", dir.path()).unwrap();
+        assert_eq!(ms.client_id, DEFAULT_MICROSOFT_CLIENT_ID);
+        assert!(ms.scopes.contains("Calendars.ReadWrite"));
+        assert!(ms.scopes.contains("Files.ReadWrite"));
+
+        let ms_id = parse_identity_json(
+            Provider::Microsoft,
+            br#"{"displayName":"Alex Rivera","userPrincipalName":"alex@contoso.com"}"#,
+        )
+        .unwrap();
+        assert_eq!(ms_id.email, "alex@contoso.com");
+        assert_eq!(ms_id.display_name, "Alex Rivera");
+
+        let g_id = parse_identity_json(Provider::Google, br#"{"email":"alex@gmail.com","name":"Alex G"}"#).unwrap();
+        assert_eq!(g_id.email, "alex@gmail.com");
+        assert_eq!(g_id.display_name, "Alex G");
     }
 }

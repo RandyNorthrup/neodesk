@@ -1338,6 +1338,12 @@ pub fn format_stars(stars: u8) -> String {
 /// Resolve an authentic full-color OEM icon file path on disk (Papirus, hicolor, pixmaps, or desktop Icon=).
 #[must_use]
 pub fn resolve_oem_icon_path(icon_name: &str, package: &str) -> Option<PathBuf> {
+    if !icon_name.is_empty() {
+        let direct = Path::new(icon_name);
+        if direct.is_absolute() && direct.is_file() {
+            return Some(direct.to_path_buf());
+        }
+    }
     let mut candidates = Vec::new();
     if let Some(profile) = profile_for(package) {
         candidates.push(profile.oem_icon);

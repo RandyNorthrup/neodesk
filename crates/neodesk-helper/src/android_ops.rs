@@ -46,6 +46,10 @@ const SHARED_FOLDERS_MOUNT_SH: &str = r#"#!/system/bin/sh
 # Bind-mount NeoDesk host user folders from /mnt_extra/neodesk_host/* into
 # /mnt/pass_through/0/emulated/0/* after vold starts so Linux mount propagation
 # exposes them atomically to /data/media/0/* and MediaProvider's /storage/emulated/0/* FUSE view.
+# Also disable Google Play Protect cloud-verifier stalls on local sideloaded APKs so F-Droid /
+# third-party APK installs complete natively in ~1s without requiring a Google Play sign-in.
+settings put global package_verifier_enable 0 2>/dev/null || true
+settings put global verifier_verify_adb_installs 0 2>/dev/null || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ -d /mnt/pass_through/0/emulated/0 ] && break
     sleep 0.5
@@ -930,9 +934,7 @@ pub(crate) fn android_install_arm(translator: &str, _env: &mut Environment<'_>) 
     Ok(())
 }
 
-/// Atomically uninstall a third-party Android app cleanly inside the running container via `pm uninstall`
-/// (upstream `waydroid app remove` fails with code `-3` on Android 13 while still returning exit code 0).
-pub(crate) fn android_uninstall(package_name: &str, _env: &mut Environment<'_>) -> Result<(), HelperError> {
+fn validate_android_pkg_name(package_name: &str) -> Result<(), HelperError> {
     if package_name.is_empty()
         || package_name.len() > 200
         || !package_name.contains('.')
@@ -943,6 +945,196 @@ pub(crate) fn android_uninstall(package_name: &str, _env: &mut Environment<'_>) 
     {
         return Err(HelperError::Refused(format!("invalid Android package name {package_name:?}")));
     }
+    Ok(())
+}
+
+/// Resolve the calling human desktop user's `(uid, gid, home)` from `PKEXEC_UID` (or effective UID) and `/etc/passwd`.
+fn resolve_caller_human_user(env: &Environment<'_>) -> Result<(u32, u32, PathBuf), HelperError> {
+    let caller_uid = env
+        .caller_uid_override
+        .or_else(|| std::env::var("PKEXEC_UID").ok().and_then(|s| s.parse::<u32>().ok()))
+        .or_else(|| {
+            fs::read_to_string("/proc/self/status").ok().and_then(|s| {
+                s.lines().find_map(|l| l.strip_prefix("Uid:")?.split_whitespace().next()?.parse::<u32>().ok())
+            })
+        })
+        .ok_or_else(|| HelperError::Refused("unable to identify calling desktop user".to_owned()))?;
+    let passwd = fs::read_to_string(&env.passwd_file)?;
+    for line in passwd.lines() {
+        let cols: Vec<&str> = line.split(':').collect();
+        if cols.len() >= 6
+            && let Ok(uid) = cols[2].parse::<u32>()
+            && let Ok(gid) = cols[3].parse::<u32>()
+            && uid == caller_uid
+        {
+            let home = PathBuf::from(cols[5]);
+            if uid < 1000 && caller_uid != 0 {
+                return Err(HelperError::Refused("caller is not a human desktop user".to_owned()));
+            }
+            if !home.is_absolute() || home == Path::new("/") {
+                return Err(HelperError::Refused("invalid home directory".to_owned()));
+            }
+            return Ok((uid, gid, home));
+        }
+    }
+    Err(HelperError::Refused(format!("no passwd entry for caller uid {caller_uid}")))
+}
+
+/// Read the Android Google Services Framework numeric `android_id` needed for Google Play Protect
+/// device certification (`https://www.google.com/android/uncertified/`) (`H263`).
+pub(crate) fn android_gsf_id(env: &mut Environment<'_>) -> Result<(), HelperError> {
+    const QUERY: &str = "select value from main where name = 'android_id';";
+    const CONTAINER_DB: &str = "/data/data/com.google.android.gsf/databases/gservices.db";
+
+    // 1. Prefer querying inside the running container (captures freshly minted GSF ID immediately).
+    let mut raw = run_checked(WAYDROID, &["shell", "--", "sqlite3", CONTAINER_DB, QUERY]).ok();
+    // 2. Fallback to reading the host-side gservices.db via `/usr/bin/sqlite3` when container sqlite3 is absent/stopped.
+    if raw.as_deref().is_none_or(|s| s.trim().is_empty())
+        && Path::new("/usr/bin/sqlite3").is_file()
+        && let Ok((_, _, home)) = resolve_caller_human_user(env)
+    {
+        let host_db = home.join(".local/share/waydroid/data/data/com.google.android.gsf/databases/gservices.db");
+        if host_db.is_file() {
+            raw = run_checked("/usr/bin/sqlite3", &[&host_db.to_string_lossy(), QUERY]).ok();
+        }
+    }
+    let id = raw.as_deref().and_then(|s| s.lines().map(str::trim).find(|l| !l.is_empty())).unwrap_or("");
+    if id.is_empty() || id.len() > 32 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(HelperError::Failed(
+            "Google Play Services device ID is not initialized yet — open Google Play Store once first.".to_owned(),
+        ));
+    }
+    let _ = writeln!(std::io::stdout(), "{id}");
+    Ok(())
+}
+
+/// Score an APK archive icon entry (higher = sharper launcher icon) when extracting icons from Play Store-installed APKs.
+fn score_apk_icon_entry(name: &str) -> i32 {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("");
+    let is_png = ext.eq_ignore_ascii_case("png");
+    if !(is_png || ext.eq_ignore_ascii_case("webp")) {
+        return -1;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("_background") || lower.contains("_monochrome") || lower.contains("notification") {
+        return -1;
+    }
+    let mut score = 0;
+    if lower.contains("ic_launcher") {
+        score += 100;
+    } else if lower.contains("launcher") || lower.contains("app_icon") {
+        score += 60;
+    } else if lower.contains("mipmap") {
+        score += 30;
+    } else {
+        return -1;
+    }
+    if lower.contains("xxxhdpi") {
+        score += 50;
+    } else if lower.contains("xxhdpi") {
+        score += 40;
+    } else if lower.contains("xhdpi") {
+        score += 30;
+    } else if lower.contains("hdpi") {
+        score += 20;
+    } else if lower.contains("mdpi") {
+        score += 10;
+    }
+    if is_png {
+        score += 8;
+    }
+    if lower.contains("_round") {
+        score += 4;
+    }
+    score
+}
+
+/// Extract the highest-resolution launcher icon for an already-installed Android package (including apps
+/// installed directly inside Google Play Store) into `<caller_home>/.local/share/neodesk/compat/icons/` (`H263`).
+pub(crate) fn android_export_icon(
+    package_name: &str,
+    dest_raw: &str,
+    env: &mut Environment<'_>,
+) -> Result<(), HelperError> {
+    validate_android_pkg_name(package_name)?;
+    let (uid, gid, home) = resolve_caller_human_user(env)?;
+    let allowed_dir = home.join(".local/share/neodesk/compat/icons");
+    let dest = Path::new(dest_raw);
+    if !dest.is_absolute()
+        || dest.components().any(|c| matches!(c, Component::ParentDir))
+        || dest.parent() != Some(allowed_dir.as_path())
+    {
+        return Err(HelperError::Refused(format!("destination must be inside {}", allowed_dir.display())));
+    }
+    let Some(fname) = dest.file_name().and_then(|s| s.to_str()) else {
+        return Err(HelperError::Refused("missing destination filename".to_owned()));
+    };
+    if !Path::new(fname).extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
+        || !fname.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(HelperError::Refused(format!("invalid icon filename {fname:?}")));
+    }
+
+    fs::create_dir_all(&allowed_dir)?;
+    let _ = std::os::unix::fs::chown(&allowed_dir, Some(uid), Some(gid));
+
+    let waydroid_data = home.join(".local/share/waydroid/data");
+    // 1. Prefer Waydroid's already-rendered adaptive PNG icon if valid (>= 256 bytes, PNG header).
+    let rendered = waydroid_data.join("icons").join(format!("{package_name}.png"));
+    if let Ok(bytes) = fs::read(&rendered)
+        && bytes.len() >= 256
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    {
+        write_user_owned_file(dest, &bytes, uid, gid)?;
+        return Ok(());
+    }
+
+    // 2. Locate base.apk via `pm path <pkg>` and extract the highest-resolution raster icon directly from host data.
+    let pm_out = run_checked(WAYDROID, &["shell", "--", "pm", "path", package_name])?;
+    let rel_apk = pm_out
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("package:"))
+        .find(|p| p.ends_with("/base.apk"))
+        .or_else(|| pm_out.lines().find_map(|l| l.trim().strip_prefix("package:")))
+        .and_then(|p| p.strip_prefix("/data/"))
+        .ok_or_else(|| HelperError::Failed(format!("could not locate installed APK for {package_name}")))?;
+    let host_apk = waydroid_data.join(rel_apk);
+    if !host_apk.is_file() {
+        return Err(HelperError::Failed(format!("APK path not accessible on host for {package_name}")));
+    }
+    let list_out = run_checked(BSDTAR, &["-tf", &host_apk.to_string_lossy()])?;
+    let best_entry = list_out
+        .lines()
+        .map(str::trim)
+        .filter_map(|name| {
+            let s = score_apk_icon_entry(name);
+            (s > 0).then_some((s, name))
+        })
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, name)| name.to_owned())
+        .ok_or_else(|| HelperError::Failed(format!("no raster icon entry in APK for {package_name}")))?;
+
+    let extracted = Command::new(BSDTAR).args(["-xOf"]).arg(&host_apk).arg("--").arg(&best_entry).output()?;
+    if !extracted.status.success() || extracted.stdout.len() < 128 {
+        return Err(HelperError::Failed(format!("could not extract icon entry {best_entry}")));
+    }
+    write_user_owned_file(dest, &extracted.stdout, uid, gid)?;
+    Ok(())
+}
+
+fn write_user_owned_file(dest: &Path, bytes: &[u8], uid: u32, gid: u32) -> Result<(), HelperError> {
+    let tmp = dest.with_extension("neodesk-tmp");
+    fs::write(&tmp, bytes)?;
+    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+    let _ = std::os::unix::fs::chown(&tmp, Some(uid), Some(gid));
+    fs::rename(&tmp, dest)?;
+    Ok(())
+}
+
+/// Atomically uninstall a third-party Android app cleanly inside the running container via `pm uninstall`
+/// (upstream `waydroid app remove` fails with code `-3` on Android 13 while still returning exit code 0).
+pub(crate) fn android_uninstall(package_name: &str, _env: &mut Environment<'_>) -> Result<(), HelperError> {
+    validate_android_pkg_name(package_name)?;
     for protected in ["com.android.", "com.google.android.", "org.lineageos.", "android."] {
         if package_name.starts_with(protected) {
             return Err(HelperError::Refused(format!("refusing to uninstall system Android package {package_name:?}")));
@@ -1036,6 +1228,15 @@ mod tests {
 
         assert_eq!(parse_pm_session_id("Success: created install session [184920341]"), Some("184920341".to_owned()));
         assert_eq!(parse_pm_session_id("Failure: error"), None);
+        assert!(
+            score_apk_icon_entry("res/mipmap-xxxhdpi-v4/ic_launcher.png")
+                > score_apk_icon_entry("res/mipmap-hdpi-v4/ic_launcher.png")
+        );
+        assert_eq!(score_apk_icon_entry("res/mipmap-xxxhdpi-v4/ic_launcher_background.png"), -1);
+        assert!(matches!(
+            android_export_icon("org.example.app", "/etc/evil.png", &mut env),
+            Err(HelperError::Refused(_))
+        ));
     }
 
     #[test]

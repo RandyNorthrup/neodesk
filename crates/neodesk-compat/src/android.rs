@@ -23,11 +23,21 @@ const WAYDROID: &str = "/usr/bin/waydroid";
 const HELPER: &str = "/usr/lib/neodesk/neodesk-helper";
 const BSDTAR: &str = "/usr/bin/bsdtar";
 const SESSION_BOOT_TIMEOUT: Duration = Duration::from_secs(45);
+/// Google Play Store package identifier inside the `GApps` Android runtime (`H263`).
+pub const PLAY_STORE_PACKAGE: &str = "com.android.vending";
+/// Google Play Protect device registration URL for self-certified Linux/desktop Android instances.
+pub const PLAY_CERTIFY_URL: &str = "https://www.google.com/android/uncertified/";
 
 /// Whether the system runtime images (`/var/lib/waydroid/images/system.img`) are initialized.
 #[must_use]
 pub fn is_container_initialized() -> bool {
     Path::new("/var/lib/waydroid/images/system.img").is_file()
+}
+
+/// Whether the runtime was initialized with Google Apps (`GApps` + Google Play Store).
+#[must_use]
+pub fn is_gapps_configured() -> bool {
+    fs::read_to_string("/var/lib/waydroid/waydroid.cfg").is_ok_and(|cfg| cfg.to_ascii_uppercase().contains("GAPPS"))
 }
 
 /// Whether NeoDesk's native host-safe Android 13 Bluetooth/BLE passthrough overlay is installed.
@@ -703,6 +713,290 @@ pub fn list_installed_android_packages(dirs: &XdgDirs) -> Vec<(String, String)> 
     list_installed_android_apps(dirs).into_iter().map(|app| (app.package_name, app.name)).collect()
 }
 
+/// Built-in Android / `LineageOS` / `GApps` plumbing packages that must never clutter the user's
+/// native NeoDesk Applications launcher (while ALLOWING user-installed Google apps such as `YouTube`,
+/// Gmail, Google Maps, Docs, Drive, Photos, Keep, Calendar, and Translate installed from Play Store!).
+#[must_use]
+pub fn is_system_android_package(pkg: &str) -> bool {
+    const EXACT_SYSTEM: &[&str] = &[
+        "com.android.vending",
+        "com.google.android.gms",
+        "com.google.android.gsf",
+        "com.google.android.gsf.login",
+        "com.google.android.setupwizard",
+        "com.google.android.packageinstaller",
+        "com.google.android.permissioncontroller",
+        "com.google.android.webview",
+        "com.google.android.googlequicksearchbox",
+        "com.google.android.marvin.talkback",
+        "com.google.android.tts",
+        "com.google.android.syncadapters.contacts",
+        "com.google.android.syncadapters.calendar",
+        "com.google.android.partnersetup",
+        "com.google.android.feedback",
+        "com.google.android.backuptransport",
+        "com.google.android.configupdater",
+        "com.google.android.onetimeinitializer",
+        "com.google.android.printservice.recommendation",
+        "com.google.android.inputmethod.latin",
+        "com.google.android.contacts",
+        "com.google.android.apps.messaging",
+        "com.google.android.dialer",
+        "com.google.android.deskclock",
+        "com.google.android.calculator",
+        "org.chromium.webview_shell",
+        "org.microg.gms.droidguard",
+    ];
+    if EXACT_SYSTEM.contains(&pkg) {
+        return true;
+    }
+    for prefix in [
+        "com.android.",
+        "org.lineageos.",
+        "android.",
+        "lineageos.",
+        "com.google.android.ext.",
+        "com.google.android.overlay.",
+        "com.google.android.modulemetadata",
+        "com.google.android.networkstack",
+        "com.google.android.captiveportallogin",
+        "com.google.android.cellbroadcast",
+        "com.google.android.documentsui",
+        "com.google.android.providers.",
+        "com.google.android.as",
+    ] {
+        if pkg.starts_with(prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Parse `waydroid app list` stdout into `(package_name, display_name)` pairs.
+#[must_use]
+pub fn parse_waydroid_app_list(output: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut cur_name: Option<String> = None;
+    for raw in output.lines() {
+        let line = raw.trim();
+        if let Some(name) = line.strip_prefix("Name:") {
+            cur_name = Some(name.trim().to_owned());
+        } else if let Some(pkg) = line.strip_prefix("packageName:") {
+            let pkg = pkg.trim();
+            if is_valid_package_name(pkg) {
+                let title = cur_name.take().filter(|s| !s.is_empty()).unwrap_or_else(|| pkg.to_owned());
+                out.push((pkg.to_owned(), title));
+            }
+        }
+    }
+    out
+}
+
+/// Summary of one real-time Android package sync pass (`H263`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AndroidSyncSummary {
+    /// Newly registered native `.desktop` launchers (e.g. installed from Google Play Store).
+    pub added: Vec<String>,
+    /// Removed stale `.desktop` launchers (uninstalled inside Google Play Store or Android).
+    pub removed: Vec<String>,
+}
+
+/// Reconcile apps installed inside the running Android runtime (including every app installed or
+/// uninstalled inside **Google Play Store**) with NeoDesk's native zero-branding
+/// `$XDG_DATA_HOME/applications/neodesk-android-*.desktop` launchers and extracted icons (`H263`).
+///
+/// Safe to call periodically: returns an empty no-op immediately when the runtime session is stopped.
+///
+/// # Errors
+/// Returns an error if querying installed packages fails while the session is running.
+pub fn sync_android_apps_once(dirs: &XdgDirs, notify: bool) -> Result<AndroidSyncSummary, String> {
+    if !session_is_running() {
+        return Ok(AndroidSyncSummary::default());
+    }
+    let out = Command::new(WAYDROID)
+        .args(["app", "list"])
+        .output()
+        .map_err(|err| format!("query installed mobile apps: {err}"))?;
+    if !out.status.success() {
+        return Ok(AndroidSyncSummary::default());
+    }
+    let listed = parse_waydroid_app_list(&String::from_utf8_lossy(&out.stdout));
+    let mut live_user_apps: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for (pkg, name) in listed {
+        if !is_system_android_package(&pkg) {
+            live_user_apps.entry(pkg).or_insert(name);
+        }
+    }
+
+    let existing: std::collections::HashSet<String> =
+        list_installed_android_apps(dirs).into_iter().map(|a| a.package_name).collect();
+    let apps_dir = dirs.data_home.join("applications");
+    let _ = fs::create_dir_all(&apps_dir);
+
+    let mut summary = AndroidSyncSummary::default();
+
+    // 1. Auto-register any app installed via Google Play Store (or external APK tool) as a native OS app!
+    for (pkg, title) in &live_user_apps {
+        if existing.contains(pkg) {
+            // Backfill icon if an earlier install finished before icon export was ready.
+            let icon_dst = icon_path_for(dirs, pkg);
+            if !icon_dst.is_file() {
+                let _ = export_installed_android_icon(dirs, pkg, &icon_dst);
+                if icon_dst.is_file() {
+                    let desktop_text = render_native_desktop_entry(title, pkg, Some(icon_dst.as_path()));
+                    let _ = fs::write(desktop_path_for(dirs, pkg), desktop_text);
+                }
+            }
+            continue;
+        }
+        let icon_dst = icon_path_for(dirs, pkg);
+        let icon_ok = export_installed_android_icon(dirs, pkg, &icon_dst);
+        let desktop_dst = desktop_path_for(dirs, pkg);
+        let desktop_text = render_native_desktop_entry(title, pkg, icon_ok.then_some(icon_dst.as_path()));
+        if fs::write(&desktop_dst, desktop_text).is_ok() {
+            summary.added.push(pkg.clone());
+            if notify {
+                let _ = Command::new("/usr/bin/notify-send")
+                    .args([
+                        "--app-name=App Store",
+                        "--icon=system-software-install",
+                        &format!("{title} Installed"),
+                        "Added to Applications and ready to launch natively.",
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+            }
+        }
+    }
+
+    // 2. Remove stale launchers for apps uninstalled inside Google Play Store.
+    for pkg in &existing {
+        if !live_user_apps.contains_key(pkg) {
+            let desktop = desktop_path_for(dirs, pkg);
+            let icon = icon_path_for(dirs, pkg);
+            if desktop.exists() {
+                let _ = fs::remove_file(&desktop);
+            }
+            if icon.exists() {
+                let _ = fs::remove_file(&icon);
+            }
+            summary.removed.push(pkg.clone());
+        }
+    }
+
+    scrub_waydroid_desktop_leaks(dirs);
+    if !summary.added.is_empty() || !summary.removed.is_empty() {
+        let _ = Command::new("update-desktop-database")
+            .arg(&apps_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    Ok(summary)
+}
+
+fn export_installed_android_icon(dirs: &XdgDirs, pkg: &str, icon_dst: &Path) -> bool {
+    let wd_icon = dirs.data_home.join("waydroid/data/icons").join(format!("{pkg}.png"));
+    if fs::metadata(&wd_icon).is_ok_and(|m| m.len() >= 256) {
+        if let Some(p) = icon_dst.parent() {
+            let _ = fs::create_dir_all(p);
+        }
+        if fs::copy(&wd_icon, icon_dst).is_ok() {
+            return true;
+        }
+    }
+    if Path::new(HELPER).is_file() {
+        let dst_str = icon_dst.to_string_lossy().into_owned();
+        if run_helper(&["android-export-icon", pkg, &dst_str]).is_ok()
+            && fs::metadata(icon_dst).is_ok_and(|m| m.len() >= 128)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Long-running lightweight daemon (`neodesk-android-sync.service`) that keeps native `.desktop`
+/// launchers & icons automatically in sync with apps installed or removed in Google Play Store (`H263`).
+pub fn watch_android_apps(dirs: &XdgDirs) {
+    loop {
+        if session_is_running() {
+            let _ = sync_android_apps_once(dirs, true);
+            std::thread::sleep(Duration::from_secs(4));
+        } else {
+            // Near-zero idle overhead while Android runtime is not running.
+            std::thread::sleep(Duration::from_secs(10));
+        }
+    }
+}
+
+/// Read the Android Google Services Framework numeric `android_id` used for Google Play Protect
+/// device certification (`https://www.google.com/android/uncertified/`) (`H263`).
+///
+/// # Errors
+/// Returns an error if GSF has not generated an `android_id` yet or the helper fails.
+pub fn read_play_gsf_id() -> Result<String, String> {
+    if !Path::new(HELPER).is_file() {
+        return Err("System helper is not installed.".to_owned());
+    }
+    let id = run_helper(&["android-gsf-id"])?;
+    let trimmed = id.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Google Play device ID is not ready yet — launch Google Play Store once first.".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Ensure `GApps` runtime is booted, read the device's GSF `android_id`, copy it to the Wayland
+/// clipboard when available, and optionally open Google's official Play Protect certification page.
+///
+/// # Errors
+/// Returns an error if the runtime cannot boot or GSF ID cannot be read.
+pub fn certify_play_device(open_browser: bool, on_status: &dyn Fn(&str)) -> Result<String, String> {
+    ensure_runtime_ready(false, on_status)?;
+    let gsf_id = read_play_gsf_id()?;
+    // Copy to clipboard when wl-copy is available so the user can paste directly into Google's certification form.
+    if Path::new("/usr/bin/wl-copy").is_file()
+        && let Ok(mut child) =
+            Command::new("/usr/bin/wl-copy").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write as _;
+            let _ = stdin.write_all(gsf_id.as_bytes());
+        }
+        let _ = child.wait();
+    }
+    if open_browser {
+        let mut run = |argv: &[String]| neodesk_core::launching::spawn_here(argv);
+        let _ = neodesk_core::launching::open_target(PLAY_CERTIFY_URL, &mut run);
+    }
+    Ok(gsf_id)
+}
+
+/// Launch **Google Play Store** (`com.android.vending`) seamlessly as a native NeoDesk OS desktop
+/// window, ensuring `GApps` + ARM64 translation + real `$HOME` I/O + background package sync daemon
+/// are active so any app installed via Play Store appears natively in Applications within seconds (`H263`).
+///
+/// # Errors
+/// Returns an error if `GApps` runtime initialization or launching Play Store fails.
+pub fn launch_play_store(dirs: &XdgDirs, on_status: &dyn Fn(&str)) -> Result<(), String> {
+    on_status("Starting Google Play Store…");
+    ensure_runtime_ready(true, on_status)?;
+    // Ensure the real-time package integration watcher is running for Play Store installs/uninstalls.
+    let _ = Command::new("/usr/bin/systemctl")
+        .args(["--user", "start", "neodesk-android-sync.service"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    launch_android_app(PLAY_STORE_PACKAGE)?;
+    let _ = sync_android_apps_once(dirs, false);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,5 +1044,16 @@ mod tests {
         assert!(iso.join("applications").is_dir());
         assert_eq!(fs::read_link(iso.join("waydroid")).expect("symlink"), dirs.data_home.join("waydroid"));
         assert_eq!(list_installed_android_packages(&dirs), vec![("com.example.app".to_owned(), "Example".to_owned())]);
+
+        let sample = "\
+Name: Play Store\npackageName: com.android.vending\ncategories:\nName: YouTube\npackageName: com.google.android.youtube\nName: VLC\npackageName: org.videolan.vlc\nName: Settings\npackageName: com.android.settings\n";
+        let parsed = parse_waydroid_app_list(sample);
+        assert_eq!(parsed.len(), 4);
+        assert!(is_system_android_package("com.android.vending"));
+        assert!(is_system_android_package("com.android.settings"));
+        assert!(is_system_android_package("com.google.android.gms"));
+        assert!(is_system_android_package("org.lineageos.jelly"));
+        assert!(!is_system_android_package("com.google.android.youtube"));
+        assert!(!is_system_android_package("org.videolan.vlc"));
     }
 }

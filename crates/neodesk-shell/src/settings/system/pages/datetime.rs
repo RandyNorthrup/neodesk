@@ -205,16 +205,22 @@ impl CalendarAccounts for RealCalendarAccounts {
     }
 
     fn link_oauth(&self, provider: Provider, email: &str, endpoint: &str, client_id: &str) -> Res<String> {
-        let email = pyrepr::strip(email);
-        if email.is_empty() {
-            return Err(SettingError::new("enter the account email first"));
-        }
         let config_home = neodesk_core::paths::resolve().map_err(|err| SettingError(err.to_string()))?.config_home;
         let cfg =
             oauth::OAuthConfig::for_provider(provider, client_id, &config_home).map_err(|err| SettingError(err.0))?;
         let bundle =
             oauth::run_pkce_flow(provider, &cfg, oauth::open_default_browser).map_err(|err| SettingError(err.0))?;
-        self.link(provider, email, endpoint, &bundle)
+        let mut resolved_email = pyrepr::strip(email).to_owned();
+        if resolved_email.is_empty()
+            && let Some(tok) = oauth::extract_access_token(&bundle)
+            && let Ok(identity) = oauth::fetch_account_identity(provider, &tok)
+        {
+            resolved_email = identity.email;
+        }
+        if resolved_email.is_empty() {
+            resolved_email = format!("{} Account", provider.label());
+        }
+        self.link(provider, &resolved_email, endpoint, &bundle)
     }
 }
 

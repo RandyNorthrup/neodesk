@@ -1,0 +1,15 @@
+[Unit]
+Description=NeoDesk Native Mobile App Integration Sync (auto-registers Google Play Store apps)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/neodesk-compat --watch-android
+Nice=15
+CPUQuota=10%
+MemoryHigh=48M
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

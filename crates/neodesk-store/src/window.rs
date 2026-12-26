@@ -16,7 +16,7 @@ use neodesk_core::responsive::{self, WidthTier};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
-use crate::catalog::{self, AppEntry, Category, PackageDetail, PendingUpdate, RepoIndex};
+use crate::catalog::{self, AppEntry, Category, PackageDetail, PackageSource, PendingUpdate, RepoIndex, msstore};
 use crate::showcase;
 
 const DEFAULT_WIDTH: i32 = 1120;
@@ -307,11 +307,12 @@ pub fn install_style(display: &gdk::Display) {
 }
 
 enum WorkerEvent {
-    IndexLoaded { index: RepoIndex, installed: Vec<AppEntry>, updates: Vec<PendingUpdate> },
-    SearchResults { seq: u64, query: String, items: Vec<AppEntry> },
+    IndexLoaded { index: RepoIndex, installed: Vec<AppEntry>, updates: Vec<PendingUpdate>, ms_account: Option<String> },
+    SearchResults { seq: u64, query: String, items: Vec<AppEntry>, from_msstore: bool },
     DetailLoaded { detail: PackageDetail },
     PackageChanged { package: String, title: String, installed: bool, result: Result<(), String> },
     SystemUpdated { result: Result<String, String> },
+    ActionFinished { message: String, is_error: bool, refresh: bool },
 }
 
 /// Top-level native GTK 4 **App Store** window controller.
@@ -320,6 +321,7 @@ pub struct StoreWindow {
     index: RefCell<RepoIndex>,
     installed_apps: RefCell<Vec<AppEntry>>,
     updates: RefCell<Vec<PendingUpdate>>,
+    ms_account: RefCell<Option<String>>,
     category: Cell<Category>,
     search_query: RefCell<String>,
     search_seq: Cell<u64>,
@@ -387,6 +389,7 @@ impl StoreWindow {
             index: RefCell::new(RepoIndex::default()),
             installed_apps: RefCell::new(Vec::new()),
             updates: RefCell::new(Vec::new()),
+            ms_account: RefCell::new(None),
             category: Cell::new(initial),
             search_query: RefCell::new(String::new()),
             search_seq: Cell::new(0),
@@ -679,7 +682,8 @@ impl StoreWindow {
             let index = RepoIndex::load();
             let installed = index.list_installed();
             let updates = catalog::check_updates();
-            let _ = tx.send(WorkerEvent::IndexLoaded { index, installed, updates });
+            let ms_account = msstore::linked_microsoft_account();
+            let _ = tx.send(WorkerEvent::IndexLoaded { index, installed, updates, ms_account });
             wake_ui();
         });
     }
@@ -688,12 +692,44 @@ impl StoreWindow {
         let seq = self.search_seq.get().wrapping_add(1);
         self.search_seq.set(seq);
         let q = query.trim().to_owned();
-        self.set_status(&format!("Searching repositories for \"{q}\"…"), true, false);
+        let from_msstore = self.category.get() == Category::MicrosoftStore;
+        self.set_status(
+            &if from_msstore {
+                format!("Searching Microsoft Store for \"{q}\"…")
+            } else {
+                format!("Searching repositories for \"{q}\"…")
+            },
+            true,
+            false,
+        );
         let index = self.index.borrow().clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let items = catalog::search_packages(&q, &index);
-            let _ = tx.send(WorkerEvent::SearchResults { seq, query: q, items });
+            let items = if from_msstore { msstore::search_live(&q) } else { catalog::search_packages(&q, &index) };
+            let _ = tx.send(WorkerEvent::SearchResults { seq, query: q, items, from_msstore });
+            wake_ui();
+        });
+    }
+
+    fn run_store_action(&self, status_msg: &str, argv: Vec<String>, done_msg: String, refresh: bool) {
+        self.set_status(status_msg, true, false);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let res = std::process::Command::new(&argv[0]).args(&argv[1..]).output();
+            let (message, is_error) = match res {
+                Ok(out) if out.status.success() => {
+                    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                    let msg = if done_msg.is_empty() && !stdout.is_empty() { stdout } else { done_msg };
+                    (msg, false)
+                }
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                    let msg = if err.is_empty() { "Action could not be completed".to_owned() } else { err };
+                    (msg, true)
+                }
+                Err(err) => (format!("Could not run action: {err}"), true),
+            };
+            let _ = tx.send(WorkerEvent::ActionFinished { message, is_error, refresh });
             wake_ui();
         });
     }
@@ -777,7 +813,20 @@ impl StoreWindow {
     }
 
     fn launch_app(&self, entry: &AppEntry, desktop_id: Option<&str>) {
-        let id = desktop_id.map(str::to_owned).or_else(|| catalog::find_desktop_id(&entry.package));
+        if entry.source == PackageSource::AndroidPlay {
+            let argv = vec!["neodesk-compat".to_owned(), "--launch-android".to_owned(), entry.package.clone()];
+            if let Err(err) = neodesk_core::launching::spawn_here(&argv) {
+                self.set_status(&format!("Could not open {}: {err}", entry.title), false, true);
+            } else {
+                self.set_status(&format!("Opened {}", entry.title), false, false);
+            }
+            return;
+        }
+        let id = desktop_id.map(str::to_owned).or_else(|| match entry.source {
+            PackageSource::MicrosoftStore => Some(msstore::msstore_desktop_id(&entry.package)),
+            PackageSource::CompatStorefront => Some(format!("neodesk-win-{}.desktop", entry.package)),
+            _ => catalog::find_desktop_id(&entry.package),
+        });
         let Some(desktop) = id else {
             self.set_status(&format!("{} has no desktop launcher entry", entry.title), false, false);
             return;
@@ -792,13 +841,14 @@ impl StoreWindow {
 
     fn handle_event(self: &Rc<Self>, event: WorkerEvent) {
         match event {
-            WorkerEvent::IndexLoaded { index, installed, updates } => {
+            WorkerEvent::IndexLoaded { index, installed, updates, ms_account } => {
                 let avail_count = index.available.len();
                 let inst_count = installed.len();
                 let upd_count = updates.len();
                 self.index.replace(index);
                 self.installed_apps.replace(installed);
                 self.updates.replace(updates);
+                self.ms_account.replace(ms_account);
                 self.installed_badge.set_label(&inst_count.to_string());
                 self.installed_badge.set_visible(inst_count > 0);
                 self.updates_badge.set_label(&upd_count.to_string());
@@ -814,7 +864,7 @@ impl StoreWindow {
                 self.rerender_active_view();
                 neodesk_core::memory::settle();
             }
-            WorkerEvent::SearchResults { seq, query, items } => {
+            WorkerEvent::SearchResults { seq, query, items, from_msstore } => {
                 if seq != self.search_seq.get() {
                     return;
                 }
@@ -822,9 +872,10 @@ impl StoreWindow {
                 self.back_btn.set_visible(false);
                 self.active_detail.replace(None);
                 self.stack.set_visible_child_name("browse");
+                let scope = if from_msstore { "Microsoft Store" } else { "Arch repositories & stores" };
                 self.render_cards_page(
                     &format!("Search results for \"{query}\""),
-                    &format!("{count} package{} found in Arch repositories", if count == 1 { "" } else { "s" }),
+                    &format!("{count} package{} found in {scope}", if count == 1 { "" } else { "s" }),
                     false,
                     &items,
                     "No matching packages found — try another search term",
@@ -878,6 +929,14 @@ impl StoreWindow {
                     }
                 }
             }
+            WorkerEvent::ActionFinished { message, is_error, refresh } => {
+                self.set_status(&message, false, is_error);
+                if refresh {
+                    self.refresh_all();
+                } else {
+                    self.rerender_active_view();
+                }
+            }
         }
     }
 
@@ -929,13 +988,157 @@ impl StoreWindow {
     fn render_curated(self: &Rc<Self>, category: Category) {
         let items = self.index.borrow().curated_for(category);
         let count = items.len();
-        self.render_cards_page(
-            category.label(),
-            &format!("{count} curated desktop apps"),
-            category == Category::Featured,
-            &items,
-            "No apps available in this category",
-        );
+        let (subtitle, empty_text) = match category {
+            Category::MicrosoftStore => (
+                format!("{count} official Microsoft Store apps · Use search bar for full live Store catalog"),
+                "No Microsoft Store apps found",
+            ),
+            Category::GooglePlay => (
+                format!("{count} installed mobile app{}", if count == 1 { "" } else { "s" }),
+                "No Google Play apps installed yet — open Google Play Store above to sign in and install apps",
+            ),
+            _ => (format!("{count} curated desktop apps"), "No apps available in this category"),
+        };
+        self.render_cards_page(category.label(), &subtitle, category == Category::Featured, &items, empty_text);
+    }
+
+    fn build_msstore_hero(self: &Rc<Self>) -> gtk::Box {
+        let hero = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        hero.add_css_class("store-hero");
+        let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).build();
+        top.append(&showcase::build_oem_icon_widget(
+            "org.neodesk.MicrosoftStore",
+            "microsoft-store",
+            44,
+            "store-icon-tile-lg",
+        ));
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        let title = gtk::Label::builder().label("Microsoft Store").xalign(0.0).build();
+        title.add_css_class("store-hero-title");
+        let signed = self.ms_account.borrow().clone();
+        let sub_text = match &signed {
+            Some(acct) => {
+                format!("Signed in as {acct} · Official Win32 & MSIX packages integrate natively into Applications")
+            }
+            None => "Browse and install official Microsoft Store Win32 & MSIX apps natively with SHA-256 verification"
+                .to_owned(),
+        };
+        let sub =
+            gtk::Label::builder().label(&sub_text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
+        sub.add_css_class("store-hero-sub");
+        col.append(&title);
+        col.append(&sub);
+        top.append(&col);
+        hero.append(&top);
+
+        let actions =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::Start).build();
+        if signed.is_some() {
+            let badge = pill("Microsoft Account Connected", Some("installed"));
+            actions.append(&badge);
+        } else {
+            let sign_in = gtk::Button::with_label("Sign in with Microsoft");
+            sign_in.add_css_class("store-primary-btn");
+            let weak = Rc::downgrade(self);
+            sign_in.connect_clicked(move |_| {
+                if let Some(store) = weak.upgrade() {
+                    store.run_store_action(
+                        "Opening browser for Microsoft Account OAuth sign-in…",
+                        vec!["neodesk".to_owned(), "accounts".to_owned(), "sign-in".to_owned(), "microsoft".to_owned()],
+                        "Signed in with your Microsoft Account".to_owned(),
+                        true,
+                    );
+                }
+            });
+            actions.append(&sign_in);
+        }
+        hero.append(&actions);
+        hero
+    }
+
+    fn build_google_play_hero(self: &Rc<Self>) -> gtk::Box {
+        let hero = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        hero.add_css_class("store-hero");
+        let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).build();
+        top.append(&showcase::build_oem_icon_widget(
+            "org.neodesk.GooglePlayStore",
+            "google-play-store",
+            44,
+            "store-icon-tile-lg",
+        ));
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        let title = gtk::Label::builder().label("Google Play Store").xalign(0.0).build();
+        title.add_css_class("store-hero-title");
+        let sub = gtk::Label::builder()
+            .label("Sign in with Google to install Android apps & games — every installed app automatically appears natively in Applications")
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .build();
+        sub.add_css_class("store-hero-sub");
+        col.append(&title);
+        col.append(&sub);
+        top.append(&col);
+        hero.append(&top);
+
+        let actions =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::Start).build();
+        let open_btn = gtk::Button::with_label("Open Google Play Store");
+        open_btn.add_css_class("store-primary-btn");
+        let weak = Rc::downgrade(self);
+        open_btn.connect_clicked(move |_| {
+            if let Some(store) = weak.upgrade() {
+                store.run_store_action(
+                    "Starting Google Play Store…",
+                    vec!["neodesk-compat".to_owned(), "--play-store".to_owned()],
+                    "Google Play Store launched — installed apps will sync automatically".to_owned(),
+                    true,
+                );
+            }
+        });
+        let certify_btn = gtk::Button::with_label("Certify Device");
+        certify_btn.add_css_class("store-secondary-btn");
+        certify_btn
+            .set_tooltip_text(Some("Copy Google Play Services Framework ID & open Google Play Protect registration"));
+        let weak = Rc::downgrade(self);
+        certify_btn.connect_clicked(move |_| {
+            if let Some(store) = weak.upgrade() {
+                store.run_store_action(
+                    "Reading Google Play Services Framework ID…",
+                    vec!["neodesk-compat".to_owned(), "--certify-play-device".to_owned()],
+                    String::new(),
+                    false,
+                );
+            }
+        });
+        let sync_btn = gtk::Button::with_label("Sync Apps");
+        sync_btn.add_css_class("store-secondary-btn");
+        let weak = Rc::downgrade(self);
+        sync_btn.connect_clicked(move |_| {
+            if let Some(store) = weak.upgrade() {
+                store.run_store_action(
+                    "Syncing installed Google Play apps into Applications…",
+                    vec!["neodesk-compat".to_owned(), "--sync-android".to_owned()],
+                    "Synced installed Google Play apps".to_owned(),
+                    true,
+                );
+            }
+        });
+        actions.append(&open_btn);
+        actions.append(&certify_btn);
+        actions.append(&sync_btn);
+        hero.append(&actions);
+        hero
     }
 
     fn render_cards_page(
@@ -949,6 +1152,10 @@ impl StoreWindow {
         clear_box(&self.browse_box);
         if show_hero {
             self.browse_box.append(&self.build_editorial_stories(items));
+        } else if self.category.get() == Category::MicrosoftStore {
+            self.browse_box.append(&self.build_msstore_hero());
+        } else if self.category.get() == Category::GooglePlay {
+            self.browse_box.append(&self.build_google_play_hero());
         }
 
         let heading_row =
@@ -1384,6 +1591,16 @@ fn build_sidebar() -> (gtk::ScrolledWindow, Vec<(Category, gtk::Button)>, gtk::L
 
     let mut nav_buttons = Vec::new();
     for cat in Category::DISCOVER {
+        let (btn, _) = build_nav_button(cat, false);
+        sidebar.append(&btn);
+        nav_buttons.push((cat, btn));
+    }
+
+    let stores_hdr = gtk::Label::builder().label("APP STORES").xalign(0.0).build();
+    stores_hdr.add_css_class("store-section-header");
+    sidebar.append(&stores_hdr);
+
+    for cat in Category::STORES {
         let (btn, _) = build_nav_button(cat, false);
         sidebar.append(&btn);
         nav_buttons.push((cat, btn));

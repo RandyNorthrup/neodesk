@@ -329,6 +329,8 @@ fn collect_journal_section() -> String {
             "-u",
             "neodesk-ble-bridge.service",
             "-u",
+            "neodesk-android-sync.service",
+            "-u",
             "neodesk-android-session.service",
         ],
         65,

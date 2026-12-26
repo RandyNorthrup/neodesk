@@ -422,6 +422,94 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ["--play-store" | "play-store"] => {
+            match neodesk_compat::android::launch_play_store(&dirs, &|msg| write_stdout(msg)) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--gsf-id" | "gsf-id"] => match neodesk_compat::android::read_play_gsf_id() {
+            Ok(id) => {
+                write_stdout(&id);
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
+        ["--certify-play-device" | "certify-play-device", rest @ ..] => {
+            let open_browser = !rest.contains(&"--no-open");
+            match neodesk_compat::android::certify_play_device(open_browser, &|msg| write_stdout(msg)) {
+                Ok(id) => {
+                    write_stdout(&format!(
+                        "Google Play Services Framework ID: {id}\nRegister at: {}",
+                        neodesk_compat::android::PLAY_CERTIFY_URL
+                    ));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--sync-android" | "sync-android"] => match neodesk_compat::android::sync_android_apps_once(&dirs, false) {
+            Ok(summary) => {
+                if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
+                    "added": summary.added,
+                    "removed": summary.removed,
+                })) {
+                    write_stdout(&json);
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
+        ["--watch-android" | "watch-android"] => {
+            neodesk_compat::android::watch_android_apps(&dirs);
+            return ExitCode::SUCCESS;
+        }
+        ["--search-msstore" | "search-msstore", query] => match neodesk_compat::msstore::search_store(query) {
+            Ok(hits) => {
+                if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::msstore::hits_to_json(&hits)) {
+                    write_stdout(&json);
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
+        ["--install-msstore" | "install-msstore", product_id] => {
+            match neodesk_compat::msstore::install_msstore_product(&dirs, product_id) {
+                Ok(pkg) => {
+                    write_stdout(&format!("Installed {} ({}) -> {}", pkg.name, pkg.id, pkg.app_id));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--uninstall-msstore" | "uninstall-msstore", product_id] => {
+            let app_id = neodesk_compat::msstore::msstore_app_id(product_id);
+            match uninstall_installed_app(&dirs, &app_id) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         ["--install-office" | "install-office", path] => {
             match neodesk_compat::office_c2r::install_office_c2r_with_progress(&dirs, Path::new(path), &mut |msg| {
                 write_stdout(msg);

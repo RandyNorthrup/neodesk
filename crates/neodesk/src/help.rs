@@ -20,6 +20,7 @@ commands:
   apps            open or close All applications
   settings        open or close Settings (optionally on a page)
   devices         open Device Manager or list connected hardware (`list`)
+  accounts        manage linked Google, Microsoft & Apple accounts, OAuth sign-in & calendar sync
   diag            dump privacy-sanitized OS, hardware & app diagnostics (--markdown, --copy, --bundle)
   task-manager    open or close Task Manager (optionally on a tab)
   osd             trigger an OSD key action (brightness, volume, mic-mute, media)
@@ -85,6 +86,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "devices" => {
             "usage: neodesk devices [-h] [toggle|open|close|scan|list [--all]]\n\nOpen the frosted-glass Device Manager or list all detected hardware devices, drivers, and Hardware IDs."
+        }
+        "accounts" => {
+            "usage: neodesk accounts [-h] {list [--json] | sign-in <google|microsoft> [--client-id ID] | sync | add-event <YYYY-MM-DD> <TITLE> [--start HH:MM] [--end HH:MM] [--location LOC] | remove <ID|EMAIL> | configure-google <CLIENT_SECRET.json>}\n\nManage OS-wide Google, Microsoft (Azure Entra ID), and Apple iCloud accounts, OAuth 2.0 tokens in the login keyring, and bidirectional calendar sync."
         }
         "diag" | "support-bundle" => {
             "usage: neodesk diag [-h] [--markdown] [--copy] [--hardware] [--app NAME] [--bundle [OUT.tar.gz]]\n\nCollect privacy-sanitized OS, GPU, hardware, runtime, and app troubleshooting info for GitHub compatibility reports and support requests."

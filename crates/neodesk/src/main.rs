@@ -170,8 +170,10 @@ enum Native {
     Calculator,
     /// `setup [--check-components | --install-components | --if-needed]`: native first-run setup wizard.
     Setup(Vec<String>),
-    /// `store`: native GTK 4 App Store runs in this process's place.
-    Store,
+    /// `store [--category NAME]`: native GTK 4 App Store runs in this process's place.
+    Store(Vec<String>),
+    /// `accounts {list|sign-in|sync|add-event|remove|configure-google}`: OS-wide OAuth & calendar accounts (`H265`).
+    Accounts(Vec<String>),
     /// `camera`: native GTK 4 Camera & Photo Booth runs in this process's place.
     Camera(Vec<String>),
     /// `play [FILE…]`: native GTK 4 Video & Audio Media Player runs in this process's place.
@@ -317,7 +319,8 @@ fn parse(args: &[String]) -> Option<Native> {
         ["notes"] => Native::Notes,
         ["calculator"] => Native::Calculator,
         ["setup", rest @ ..] => Native::Setup(rest.iter().map(|w| (*w).to_owned()).collect()),
-        ["store"] => Native::Store,
+        ["store", rest @ ..] => Native::Store(rest.iter().map(|w| (*w).to_owned()).collect()),
+        ["accounts", rest @ ..] => Native::Accounts(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["camera"] => Native::Camera(Vec::new()),
         ["camera", "--demo"] => Native::Camera(vec!["--demo".to_owned()]),
         ["play", files @ ..] => Native::Play(files.iter().map(|w| (*w).to_owned()).collect()),
@@ -1279,7 +1282,13 @@ fn run(args: &[String]) -> u8 {
         Native::Notes => return beside(NOTES, &[]),
         Native::Calculator => return beside(CALCULATOR, &[]),
         Native::Setup(rest) => return beside(SETUP, rest),
-        Native::Store => return beside(STORE, &[]),
+        Native::Store(rest) => return beside(STORE, rest),
+        Native::Accounts(rest) => {
+            let mut cmd_words = Vec::with_capacity(rest.len() + 1);
+            cmd_words.push("accounts".to_owned());
+            cmd_words.extend(rest.iter().cloned());
+            return beside(SHELL, &cmd_words);
+        }
         Native::Camera(extra) => return beside(CAMERA, extra),
         Native::Play(files) => return beside(PLAYER, &resolve_drive_args(files)),
         Native::Edit(files) => return beside(EDIT, &resolve_drive_args(files)),
@@ -1315,7 +1324,8 @@ fn run(args: &[String]) -> u8 {
         | Native::Notes
         | Native::Calculator
         | Native::Setup(_)
-        | Native::Store
+        | Native::Store(_)
+        | Native::Accounts(_)
         | Native::Camera(_)
         | Native::Play(_)
         | Native::Edit(_)
@@ -1709,7 +1719,12 @@ mod tests {
             parse(&words("setup --install-components")),
             Some(Native::Setup(vec!["--install-components".to_owned()]))
         );
-        assert_eq!(parse(&words("store")), Some(Native::Store));
+        assert_eq!(parse(&words("store")), Some(Native::Store(Vec::new())));
+        assert_eq!(
+            parse(&words("store --category msstore")),
+            Some(Native::Store(vec!["--category".to_owned(), "msstore".to_owned()]))
+        );
+        assert_eq!(parse(&words("accounts list")), Some(Native::Accounts(vec!["list".to_owned()])));
         assert_eq!(parse(&words("camera")), Some(Native::Camera(Vec::new())));
         assert_eq!(parse(&words("camera --demo")), Some(Native::Camera(vec!["--demo".to_owned()])));
         assert_eq!(parse(&words("compat --caps")), Some(Native::Compat(vec!["--caps".to_owned()])));

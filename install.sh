@@ -483,6 +483,7 @@ configure_services() {
 			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
 			neodesk-ble-bridge.service \
+			neodesk-android-sync.service \
 			neodesk-vr-bridge.service \
 			neodesk-headless-audio.service \
 			neodesk-update-check.timer || true

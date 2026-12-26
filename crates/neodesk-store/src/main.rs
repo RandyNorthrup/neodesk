@@ -21,6 +21,12 @@ fn parse_initial_category() -> catalog::Category {
         if arg == "--gaming" {
             return catalog::Category::Gaming;
         }
+        if arg == "--msstore" || arg == "--microsoft-store" {
+            return catalog::Category::MicrosoftStore;
+        }
+        if arg == "--play" || arg == "--google-play" {
+            return catalog::Category::GooglePlay;
+        }
         if arg == "--category"
             && let Some(val) = iter.next()
         {
@@ -32,6 +38,8 @@ fn parse_initial_category() -> catalog::Category {
                 "multimedia" | "media" => catalog::Category::Media,
                 "office" | "productivity" => catalog::Category::Productivity,
                 "utilities" => catalog::Category::Utilities,
+                "msstore" | "microsoft" | "microsoft-store" => catalog::Category::MicrosoftStore,
+                "play" | "google-play" | "android" => catalog::Category::GooglePlay,
                 "installed" => catalog::Category::Installed,
                 "updates" => catalog::Category::Updates,
                 _ => catalog::Category::Featured,

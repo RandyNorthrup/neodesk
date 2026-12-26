@@ -584,6 +584,72 @@ impl CalendarStore {
         Ok(found)
     }
 
+    /// Insert or update a single calendar event (used after creating an event remotely or locally).
+    ///
+    /// # Errors
+    /// SQLite write failed.
+    pub fn upsert_event(&self, ev: &CalendarEvent) -> Result<(), CalendarError> {
+        self.conn
+            .execute(
+                "INSERT INTO events (account_id, id, provider, title, start_date, start_time, end_time, location, all_day)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(account_id, id) DO UPDATE SET
+                    title = excluded.title,
+                    start_date = excluded.start_date,
+                    start_time = excluded.start_time,
+                    end_time = excluded.end_time,
+                    location = excluded.location,
+                    all_day = excluded.all_day",
+                params![
+                    ev.account_id,
+                    ev.id,
+                    ev.provider.key(),
+                    ev.title,
+                    ev.start_date,
+                    ev.start_time,
+                    ev.end_time,
+                    ev.location,
+                    i64::from(ev.all_day),
+                ],
+            )
+            .map_err(|err| CalendarError(err.to_string()))?;
+        Ok(())
+    }
+
+    /// Insert or update a single reminder/task.
+    ///
+    /// # Errors
+    /// SQLite write failed.
+    pub fn upsert_reminder(&self, rem: &Reminder) -> Result<(), CalendarError> {
+        self.conn
+            .execute(
+                "INSERT INTO reminders (account_id, id, provider, title, due_date, completed, list_name)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(account_id, id) DO UPDATE SET
+                    title = excluded.title,
+                    due_date = excluded.due_date,
+                    completed = excluded.completed,
+                    list_name = excluded.list_name",
+                params![
+                    rem.account_id,
+                    rem.id,
+                    rem.provider.key(),
+                    rem.title,
+                    rem.due_date,
+                    i64::from(rem.completed),
+                    rem.list_name,
+                ],
+            )
+            .map_err(|err| CalendarError(err.to_string()))?;
+        Ok(())
+    }
+
+    /// Return the first enabled linked account for `provider` (e.g. Microsoft for Store/OneDrive/Calendar).
+    #[must_use]
+    pub fn linked_account_for_provider(&self, provider: Provider) -> Option<Account> {
+        self.accounts().ok()?.into_iter().find(|a| a.enabled && a.provider == provider)
+    }
+
     /// Dates (`YYYY-MM-DD`) in `year-month` that have at least one event or open reminder.
     ///
     /// # Errors
