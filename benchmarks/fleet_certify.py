@@ -528,8 +528,16 @@ class HeadlessComp:
         env["XDG_RUNTIME_DIR"] = str(self.rt_dir)
         env["NEODESK_HEADLESS_GPU"] = "1"
         env["NEODESK_HEADLESS_XWAYLAND"] = "1"
-        env.pop("WAYLAND_DISPLAY", None)
-        env.pop("DISPLAY", None)
+        for k in (
+            "WAYLAND_DISPLAY",
+            "DISPLAY",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "DBUS_SESSION_BUS_PID",
+            "XDG_SESSION_ID",
+            "NEODESK_COMP_SOCKET",
+            "NEODESK_COMP_EVENTS_SOCKET",
+        ):
+            env.pop(k, None)
         self.x11_display = None
         self.proc = subprocess.Popen(
             [
@@ -567,6 +575,12 @@ class HeadlessComp:
         e = os.environ.copy()
         e["XDG_RUNTIME_DIR"] = str(self.rt_dir)
         e["WAYLAND_DISPLAY"] = self.sock_name
+        e["NEODESK_COMP_SOCKET"] = str(self.ipc_path)
+        e["NEODESK_COMP_EVENTS_SOCKET"] = str(self.ev_path)
+        # Never leak the host's live D-Bus / systemd --user session into certified apps
+        # (prevents apps calling dbus-update-activation-environment from poisoning the live desktop).
+        for k in ("DBUS_SESSION_BUS_ADDRESS", "DBUS_SESSION_BUS_PID", "XDG_SESSION_ID"):
+            e.pop(k, None)
         if allow_x11 and self.x11_display:
             e["DISPLAY"] = self.x11_display
             e["GDK_BACKEND"] = "wayland,x11"
@@ -1526,6 +1540,13 @@ def discover_scoop_candidates(work_root: Path, already: set[str], limit: int, of
         ("scoop-versions", "https://github.com/ScoopInstaller/Versions.git"),
         ("scoop-java", "https://github.com/ScoopInstaller/Java.git"),
         ("scoop-php", "https://github.com/ScoopInstaller/PHP.git"),
+        ("scoop-lemon", "https://github.com/hoilc/scoop-lemon.git"),
+        ("scoop-apps", "https://github.com/kkzzhizhou/scoop-apps.git"),
+        ("scoop-dev-tools", "https://github.com/anderlli0053/DEV-tools.git"),
+        ("scoop-trl-nonportable", "https://github.com/TheRandomLabs/scoop-nonportable.git"),
+        ("scoop-master", "https://github.com/okibcn/ScoopMaster.git"),
+        ("scoop-ash258", "https://github.com/Ash258/Scoop-Ash258.git"),
+        ("scoop-echo", "https://github.com/echoiron/echo-scoop.git"),
     ]
     out: list[dict[str, Any]] = []
     skipped = 0
