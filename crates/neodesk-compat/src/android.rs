@@ -328,6 +328,22 @@ fn desktop_path_for(dirs: &XdgDirs, package_name: &str) -> PathBuf {
     dirs.data_home.join("applications").join(format!("neodesk-android-{package_name}.desktop"))
 }
 
+/// Poll `waydroid app list` until `package_name` appears after an asynchronous `waydroid app install`
+/// `PackageInstaller` commit, eliminating first-launch race conditions on medium/large APKs.
+fn wait_for_package_registered(package_name: &str, timeout: Duration) {
+    let needle = format!("packageName: {package_name}");
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Ok(out) = Command::new(WAYDROID).args(["app", "list"]).output()
+            && out.status.success()
+            && String::from_utf8_lossy(&out.stdout).lines().any(|l| l.trim() == needle)
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 fn icon_path_for(dirs: &XdgDirs, package_name: &str) -> PathBuf {
     dirs.data_home.join("neodesk/compat/icons").join(format!("android-{package_name}.png"))
 }
@@ -392,6 +408,9 @@ pub fn install_android_package_only(
                     format!("Installation of {} failed.", info.app_name)
                 }));
             }
+            // `waydroid app install` commits asynchronously via PackageInstaller; wait until Android
+            // finishes committing the package before returning or launching (`H261`).
+            wait_for_package_registered(&info.package_name, Duration::from_secs(25));
         }
         AndroidPackageKind::Xapk | AndroidPackageKind::Apkm | AndroidPackageKind::Apks => {
             if info.split_apks.is_empty() {
