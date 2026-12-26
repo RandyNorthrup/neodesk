@@ -2348,13 +2348,16 @@ def run_batch(args: argparse.Namespace) -> None:
                 if recipe["install"]["method"] == "flathub":
                     flatpak_runs += 1
                     if flatpak_runs % 12 == 0:
-                        subprocess.run(
-                            ["flatpak", "uninstall", "--user", "--unused", "-y", "--noninteractive"],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            timeout=60,
-                            check=False,
-                        )
+                        try:
+                            subprocess.run(
+                                ["flatpak", "uninstall", "--user", "--unused", "-y", "--noninteractive"],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                timeout=180,
+                                check=False,
+                            )
+                        except Exception:
+                            pass
                 today = dt.date.today().isoformat()
                 res_row = {
                     "id": updated_recipe["id"],
