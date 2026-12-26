@@ -8,16 +8,15 @@ and CHECK-abort if QueryInterface returns E_NOINTERFACE.
 
 Declare IDCompositionVisualDebug and IDCompositionVisual3 in
 include/dcomp.idl matching the exact Windows DirectComposition COM ABI
-vtable slot layout, and upgrade struct composition_visual's offset-0
-interface from IDCompositionVisual2 to IDCompositionVisual3 so IUnknown,
-IDCompositionVisual, IDCompositionVisual2, IDCompositionVisualDebug, and
-IDCompositionVisual3 share a single offset-0 vtable pointer with zero
-pointer-offset changes in AddVisual, RemoveVisual, SetRoot, or Commit.
-Also track visual visibility in SetVisible() so hidden subtrees are not
-registered during Commit().
+vtable slot layout, upgrade struct composition_visual's offset-0
+interface from IDCompositionVisual2 to IDCompositionVisual3, track
+parent pointers to reject double-add / cycles / foreign-parent removals
+with E_INVALIDARG while honoring DirectComposition insert_above/reference
+z-order (insertAbove=FALSE with NULL places on top), and record SetVisible()
+so hidden subtrees are skipped when registering presentations on Commit().
 
---- a/include/dcomp.idl	2026-12-25 07:18:58.173772378 +0000
-+++ b/include/dcomp.idl	2026-12-25 07:18:58.192624926 +0000
+--- a/include/dcomp.idl	2026-05-29 13:04:32.000000000 -0700
++++ b/include/dcomp.idl	2026-12-25 18:55:18.976984459 -0800
 @@ -354,6 +354,40 @@
  
  [
@@ -59,9 +58,9 @@ registered during Commit().
      uuid(eacdd04c-117e-4e17-88f4-d1b12b0e3d89),
      local,
      pointer_default(unique)
---- a/dlls/dcomp/device.c	2026-12-25 07:18:58.174772378 +0000
-+++ b/dlls/dcomp/device.c	2026-12-25 07:18:58.195079658 +0000
-@@ -68,15 +68,17 @@
+--- a/dlls/dcomp/device.c	2026-12-25 18:55:09.222839857 -0800
++++ b/dlls/dcomp/device.c	2026-12-25 18:59:50.943841533 -0800
+@@ -68,15 +68,18 @@
      LONG refcount;
      HWND hwnd;
      struct composition_device *device;
@@ -78,10 +77,11 @@ registered during Commit().
      IUnknown *content;
 +    BOOL hidden;
 +    float opacity;
++    struct composition_visual *parent;
      struct list children;
      struct list entry;
  };
-@@ -101,9 +103,9 @@
+@@ -101,9 +104,9 @@
      return CONTAINING_RECORD(iface, struct composition_target, IDCompositionTarget_iface);
  }
  
@@ -93,7 +93,7 @@ registered during Commit().
  }
  
  /* ----------------------------------------------------------------------
-@@ -2878,6 +2880,9 @@
+@@ -2878,6 +2881,9 @@
  {
      struct composition_visual *child;
  
@@ -103,7 +103,7 @@ registered during Commit().
      if (visual->content)
      {
          drop_fallback_presentations(visual->content, hwnd);
-@@ -2889,23 +2894,27 @@
+@@ -2889,23 +2895,27 @@
  }
  
  /* ----------------------------------------------------------------------
@@ -138,7 +138,7 @@ registered during Commit().
          return S_OK;
      }
  
-@@ -2915,15 +2924,15 @@
+@@ -2915,15 +2925,15 @@
      return E_NOINTERFACE;
  }
  
@@ -158,9 +158,11 @@ registered during Commit().
      ULONG refcount = InterlockedDecrement(&visual->refcount);
      struct composition_visual *child, *next;
  
-@@ -2933,89 +2942,89 @@
+@@ -2932,90 +2942,91 @@
+         if (visual->content) IUnknown_Release(visual->content);
          LIST_FOR_EACH_ENTRY_SAFE(child, next, &visual->children, struct composition_visual, entry)
          {
++            child->parent = NULL;
              list_remove(&child->entry);
 -            IDCompositionVisual2_Release(&child->IDCompositionVisual2_iface);
 +            IDCompositionVisual3_Release(&child->IDCompositionVisual3_iface);
@@ -263,7 +265,7 @@ registered during Commit().
  
      TRACE("%p, %p.\n", iface, content);
  
-@@ -3064,37 +3073,37 @@
+@@ -3064,69 +3075,176 @@
      return S_OK;
  }
  
@@ -272,23 +274,52 @@ registered during Commit().
          BOOL insert_above, IDCompositionVisual *reference)
  {
 -    struct composition_visual *visual = impl_visual_from_IDCompositionVisual2(iface);
+-    struct composition_visual *child_impl;
 +    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
-     struct composition_visual *child_impl;
++    struct composition_visual *child_impl, *ref_impl, *anc;
  
      TRACE("%p, %p, %d, %p.\n", iface, child, insert_above, reference);
  
      if (!child) return E_INVALIDARG;
 -    child_impl = CONTAINING_RECORD((IDCompositionVisual2 *)child, struct composition_visual, IDCompositionVisual2_iface);
 -    IDCompositionVisual2_AddRef(&child_impl->IDCompositionVisual2_iface);
+-    list_add_tail(&visual->children, &child_impl->entry);
 +    child_impl = CONTAINING_RECORD((IDCompositionVisual3 *)child, struct composition_visual, IDCompositionVisual3_iface);
++    if (child_impl == visual || child_impl->parent)
++        return E_INVALIDARG;
++    for (anc = visual->parent; anc; anc = anc->parent)
++        if (anc == child_impl) return E_INVALIDARG;
++
++    if (reference)
++    {
++        ref_impl = CONTAINING_RECORD((IDCompositionVisual3 *)reference, struct composition_visual, IDCompositionVisual3_iface);
++        if (ref_impl->parent != visual)
++            return E_INVALIDARG;
++        if (insert_above)
++            list_add_after(&ref_impl->entry, &child_impl->entry);
++        else
++            list_add_before(&ref_impl->entry, &child_impl->entry);
++    }
++    else if (insert_above)
++    {
++        /* DirectComposition: reference == NULL with insertAbove == TRUE places at bottom of z-order. */
++        list_add_head(&visual->children, &child_impl->entry);
++    }
++    else
++    {
++        /* DirectComposition: reference == NULL with insertAbove == FALSE places at top of z-order. */
++        list_add_tail(&visual->children, &child_impl->entry);
++    }
++
++    child_impl->parent = visual;
 +    IDCompositionVisual3_AddRef(&child_impl->IDCompositionVisual3_iface);
-     list_add_tail(&visual->children, &child_impl->entry);
      return S_OK;
  }
  
 -static HRESULT WINAPI visual_RemoveVisual(IDCompositionVisual2 *iface, IDCompositionVisual *child)
 +static HRESULT WINAPI visual_RemoveVisual(IDCompositionVisual3 *iface, IDCompositionVisual *child)
  {
++    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
      struct composition_visual *child_impl;
  
      TRACE("%p, %p.\n", iface, child);
@@ -296,6 +327,9 @@ registered during Commit().
      if (!child) return E_INVALIDARG;
 -    child_impl = CONTAINING_RECORD((IDCompositionVisual2 *)child, struct composition_visual, IDCompositionVisual2_iface);
 +    child_impl = CONTAINING_RECORD((IDCompositionVisual3 *)child, struct composition_visual, IDCompositionVisual3_iface);
++    if (child_impl->parent != visual)
++        return E_INVALIDARG;
++    child_impl->parent = NULL;
      list_remove(&child_impl->entry);
 -    IDCompositionVisual2_Release(&child_impl->IDCompositionVisual2_iface);
 +    IDCompositionVisual3_Release(&child_impl->IDCompositionVisual3_iface);
@@ -310,9 +344,10 @@ registered during Commit().
      struct composition_visual *child, *next;
  
      TRACE("%p.\n", iface);
-@@ -3102,31 +3111,107 @@
+ 
      LIST_FOR_EACH_ENTRY_SAFE(child, next, &visual->children, struct composition_visual, entry)
      {
++        child->parent = NULL;
          list_remove(&child->entry);
 -        IDCompositionVisual2_Release(&child->IDCompositionVisual2_iface);
 +        IDCompositionVisual3_Release(&child->IDCompositionVisual3_iface);
@@ -423,7 +458,7 @@ registered during Commit().
  {
      visual_QueryInterface,
      visual_AddRef,
-@@ -3150,6 +3235,18 @@
+@@ -3150,6 +3268,18 @@
      visual_SetCompositeMode,
      visual_SetOpacityMode,
      visual_SetBackFaceVisibility,
@@ -442,7 +477,7 @@ registered during Commit().
  };
  
  static HRESULT create_visual(struct composition_visual **out)
-@@ -3158,8 +3255,9 @@
+@@ -3158,8 +3288,9 @@
  
      if (!(visual = calloc(1, sizeof(*visual))))
          return E_OUTOFMEMORY;
@@ -453,7 +488,7 @@ registered during Commit().
      list_init(&visual->children);
      *out = visual;
      return S_OK;
-@@ -3207,7 +3305,7 @@
+@@ -3207,7 +3338,7 @@
          EnterCriticalSection(&device->cs);
          list_remove(&target->entry);
          LeaveCriticalSection(&device->cs);
@@ -462,7 +497,7 @@ registered during Commit().
          IDCompositionDesktopDevice_Release(&device->IDCompositionDesktopDevice_iface);
          free(target);
      }
-@@ -3217,13 +3315,13 @@
+@@ -3217,13 +3348,13 @@
  static HRESULT WINAPI target_SetRoot(IDCompositionTarget *iface, IDCompositionVisual *visual)
  {
      struct composition_target *target = impl_target_from_IDCompositionTarget(iface);
@@ -480,7 +515,7 @@ registered during Commit().
      return S_OK;
  }
  
-@@ -3305,7 +3403,7 @@
+@@ -3305,7 +3436,7 @@
      LIST_FOR_EACH_ENTRY(target, &device->targets, struct composition_target, entry)
      {
          if (target->root && target->hwnd)
@@ -489,7 +524,7 @@ registered during Commit().
      }
      LeaveCriticalSection(&device->cs);
      return S_OK;
-@@ -3334,7 +3432,7 @@
+@@ -3334,7 +3465,7 @@
  
      if (FAILED(hr = create_visual(&object)))
          return hr;

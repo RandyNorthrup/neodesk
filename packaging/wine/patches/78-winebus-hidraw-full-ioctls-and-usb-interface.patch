@@ -85,7 +85,7 @@ populate desc.input from USB bInterfaceNumber when HID_PHYS lacks /inputN.
      }
  
      if (count > 0)
-@@ -462,6 +467,90 @@
+@@ -462,6 +467,100 @@
  #endif
  }
  
@@ -99,9 +99,23 @@ populate desc.input from USB bInterfaceNumber when HID_PHYS lacks /inputN.
 +    int count = 0;
 +
 +    if ((buffer[0] = packet->reportId) && length <= 0x1fff)
++    {
 +        count = ioctl(impl->base.device_fd, HIDIOCGINPUT(length), packet->reportBuffer);
++        if (count > 0)
++        {
++            unsigned int out_len = (unsigned int)count;
++            io->Information = out_len < length ? out_len : length;
++            io->Status = STATUS_SUCCESS;
++            return;
++        }
++    }
 +    else if (length > sizeof(buffer) - 1)
++    {
 +        ERR("id %d length %u >= 8192, cannot read input report\n", packet->reportId, length);
++        io->Information = 0;
++        io->Status = STATUS_UNSUCCESSFUL;
++        return;
++    }
 +    else
 +    {
 +        memset(buffer, 0, length + 1);
@@ -109,21 +123,17 @@ populate desc.input from USB bInterfaceNumber when HID_PHYS lacks /inputN.
 +        if (count > 1)
 +        {
 +            unsigned int copy_len = (unsigned int)(count - 1);
-+            memcpy(packet->reportBuffer, buffer + 1, copy_len < length ? copy_len : length);
++            if (copy_len > length) copy_len = length;
++            memcpy(packet->reportBuffer, buffer + 1, copy_len);
++            io->Information = copy_len;
++            io->Status = STATUS_SUCCESS;
++            return;
 +        }
 +    }
 +
-+    if (count > 0)
-+    {
-+        io->Information = count;
-+        io->Status = STATUS_SUCCESS;
-+    }
-+    else
-+    {
-+        ERR("id %d input report read failed, error: %d %s\n", packet->reportId, errno, strerror(errno));
-+        io->Information = 0;
-+        io->Status = STATUS_UNSUCCESSFUL;
-+    }
++    TRACE("id %d input report read failed, error: %d %s\n", packet->reportId, errno, strerror(errno));
++    io->Information = 0;
++    io->Status = STATUS_UNSUCCESSFUL;
 +#else
 +    io->Information = 0;
 +    io->Status = STATUS_NOT_IMPLEMENTED;
@@ -160,7 +170,7 @@ populate desc.input from USB bInterfaceNumber when HID_PHYS lacks /inputN.
 +        io->Status = STATUS_SUCCESS;
 +        return;
 +    }
-+    if (errno == ENOTTY || errno == EOPNOTSUPP || errno == EINVAL)
++    if (errno == ENOTTY || errno == EOPNOTSUPP || errno == EINVAL || errno == EPIPE || errno == EIO)
 +    {
 +        hidraw_device_set_output_report(iface, packet, io);
 +        return;
@@ -176,7 +186,7 @@ populate desc.input from USB bInterfaceNumber when HID_PHYS lacks /inputN.
  static const struct raw_device_vtbl hidraw_device_vtbl =
  {
      hidraw_device_destroy,
-@@ -471,6 +560,8 @@
+@@ -471,6 +570,8 @@
      hidraw_device_set_output_report,
      hidraw_device_get_feature_report,
      hidraw_device_set_feature_report,
@@ -185,7 +195,7 @@ populate desc.input from USB bInterfaceNumber when HID_PHYS lacks /inputN.
  };
  
  #ifdef HAS_PROPER_INPUT_HEADER
-@@ -1367,6 +1458,14 @@
+@@ -1367,6 +1468,14 @@
      get_device_subsystem_info(dev, "hid", NULL, &desc, &bus);
      get_device_subsystem_info(dev, "input", NULL, &desc, &bus);
      get_device_subsystem_info(dev, "usb", "usb_device", &desc, &bus);
@@ -271,7 +281,7 @@ populate desc.input from USB bInterfaceNumber when HID_PHYS lacks /inputN.
 +                packet->reportBufferLen = irp->IoStatus.Information;
 +                hidraw_disable_report_fixups(device);
 +            }
-+            else if (irp->IoStatus.Status == STATUS_NOT_SUPPORTED || irp->IoStatus.Status == STATUS_NOT_IMPLEMENTED)
++            else if (ext->last_reports[packet->reportId])
 +            {
 +                struct hid_report *last_report = ext->last_reports[packet->reportId];
 +                memcpy(packet->reportBuffer, last_report->buffer, last_report->length);

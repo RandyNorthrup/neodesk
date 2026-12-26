@@ -1,7 +1,18 @@
-diff -ruN a/dlls/mountmgr.sys/device.c b/dlls/mountmgr.sys/device.c
---- a/dlls/mountmgr.sys/device.c	2026-12-25 23:03:22.786479314 +0000
-+++ b/dlls/mountmgr.sys/device.c	2026-12-25 23:03:22.817407867 +0000
-@@ -2067,6 +2067,119 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH 81] mountmgr.sys: register volatile USB serial PnP & COM port device interfaces
+
+Read Linux sysfs USB metadata (idVendor, idProduct, bcdDevice, bNumInterfaces,
+bInterfaceNumber, serial, manufacturer, product) for ttyACM/ttyUSB serial ports
+and register volatile per-instance HKLM\SYSTEM\CurrentControlSet\Enum\USB\<dev_id>\<serial>
+(keeping <dev_id> non-volatile so sibling wineusb/setupapi registrations never hit
+STATUS_CHILD_MUST_BE_VOLATILE) and volatile GUID_DEVINTERFACE_COMPORT entries
+(appending &MI_xx only for composite devices with bNumInterfaces > 1) so Windows
+serial hardware tools discover physical COM ports cleanly and volatile instance
+entries vanish automatically on wineserver exit.
+
+--- a/dlls/mountmgr.sys/device.c	2026-12-25 18:54:49.712549054 -0800
++++ b/dlls/mountmgr.sys/device.c	2026-12-25 18:59:51.088843514 -0800
+@@ -2067,6 +2067,139 @@
      RegSetValueExW( *windows_ports_key, nt_name.Buffer, 0, REG_SZ,
                      (BYTE *)reg_value, (lstrlenW( reg_value ) + 1) * sizeof(WCHAR) );
  
@@ -14,12 +25,15 @@ diff -ruN a/dlls/mountmgr.sys/device.c b/dlls/mountmgr.sys/device.c
 +        if (!MOUNTMGR_CALL( get_serial_usb_info, &usb ) && usb.vid && usb.pid)
 +        {
 +            WCHAR serial_w[128], mfg_w[128], prod_w[128], dev_id[96], instance_id[256];
-+            WCHAR enum_key_path[384], devclass_path[512], friendly[192], hwids[384], symlink_w[32];
++            WCHAR devclass_leaf[256], friendly[192], hwids[384], symlink_w[32];
 +            static const WCHAR class_guid[] = L"{4D36E978-E325-11CE-BFC1-08002BE10318}";
 +            static const WCHAR class_name[] = L"Ports";
 +            static const WCHAR service_name[] = L"usbser";
++            static const WCHAR enum_usb_root[] = L"SYSTEM\\CurrentControlSet\\Enum\\USB";
++            static const WCHAR devclass_root[] =
++                L"SYSTEM\\CurrentControlSet\\Control\\DeviceClasses\\{86e0d1e0-8089-11d0-9ce4-08003e301f73}";
 +            static const WCHAR compat_ids[] = L"USB\\Class_02&SubClass_02&Prot_01\0USB\\Class_02&SubClass_02\0USB\\Class_02\0";
-+            HKEY hdev = NULL, hsub = NULL, hcls = NULL, href = NULL, hctl = NULL;
++            HKEY hroot = NULL, hdevid = NULL, hdev = NULL, hsub = NULL, hcls = NULL, href = NULL, hctl = NULL;
 +            DWORD zero = 0, caps = 0x84, one = 1, hwid_len;
 +            WCHAR *p;
 +
@@ -48,8 +62,6 @@ diff -ruN a/dlls/mountmgr.sys/device.c b/dlls/mountmgr.sys/device.c
 +
 +            swprintf( instance_id, ARRAY_SIZE(instance_id), L"USB\\%s\\%s", dev_id, serial_w );
 +            swprintf( friendly, ARRAY_SIZE(friendly), L"%s (%s)", prod_w, dos_name );
-+            swprintf( enum_key_path, ARRAY_SIZE(enum_key_path),
-+                      L"SYSTEM\\CurrentControlSet\\Enum\\%s", instance_id );
 +
 +            p = hwids;
 +            if (usb.interface_num >= 0)
@@ -68,52 +80,71 @@ diff -ruN a/dlls/mountmgr.sys/device.c b/dlls/mountmgr.sys/device.c
 +            *p++ = 0;
 +            hwid_len = (DWORD)((p - hwids) * sizeof(WCHAR));
 +
-+            if (!RegCreateKeyExW( HKEY_LOCAL_MACHINE, enum_key_path, 0, NULL, 0,
-+                                  KEY_ALL_ACCESS, NULL, &hdev, NULL ))
++            /* Create non-volatile Enum\USB\<dev_id> parents so sibling wineusb/setupapi
++             * non-volatile registrations never fail with STATUS_CHILD_MUST_BE_VOLATILE;
++             * only the per-instance serial leaf and its subkeys are volatile (cleared on wineserver exit). */
++            if (!RegCreateKeyExW( HKEY_LOCAL_MACHINE, enum_usb_root, 0, NULL, 0,
++                                  KEY_ALL_ACCESS, NULL, &hroot, NULL ))
 +            {
-+                RegSetValueExW( hdev, L"ClassGUID", 0, REG_SZ, (const BYTE *)class_guid, sizeof(class_guid) );
-+                RegSetValueExW( hdev, L"Class", 0, REG_SZ, (const BYTE *)class_name, sizeof(class_name) );
-+                RegSetValueExW( hdev, L"Service", 0, REG_SZ, (const BYTE *)service_name, sizeof(service_name) );
-+                RegSetValueExW( hdev, L"Mfg", 0, REG_SZ, (const BYTE *)mfg_w, (lstrlenW( mfg_w ) + 1) * sizeof(WCHAR) );
-+                RegSetValueExW( hdev, L"DeviceDesc", 0, REG_SZ, (const BYTE *)friendly, (lstrlenW( friendly ) + 1) * sizeof(WCHAR) );
-+                RegSetValueExW( hdev, L"FriendlyName", 0, REG_SZ, (const BYTE *)friendly, (lstrlenW( friendly ) + 1) * sizeof(WCHAR) );
-+                RegSetValueExW( hdev, L"HardwareID", 0, REG_MULTI_SZ, (const BYTE *)hwids, hwid_len );
-+                RegSetValueExW( hdev, L"CompatibleIDs", 0, REG_MULTI_SZ, (const BYTE *)compat_ids, sizeof(compat_ids) );
-+                RegSetValueExW( hdev, L"ConfigFlags", 0, REG_DWORD, (const BYTE *)&zero, sizeof(zero) );
-+                RegSetValueExW( hdev, L"Capabilities", 0, REG_DWORD, (const BYTE *)&caps, sizeof(caps) );
++                if (!RegCreateKeyExW( hroot, dev_id, 0, NULL, 0,
++                                      KEY_ALL_ACCESS, NULL, &hdevid, NULL ))
++                {
++                    if (!RegCreateKeyExW( hdevid, serial_w, 0, NULL, REG_OPTION_VOLATILE,
++                                          KEY_ALL_ACCESS, NULL, &hdev, NULL ))
++                    {
++                        RegSetValueExW( hdev, L"ClassGUID", 0, REG_SZ, (const BYTE *)class_guid, sizeof(class_guid) );
++                        RegSetValueExW( hdev, L"Class", 0, REG_SZ, (const BYTE *)class_name, sizeof(class_name) );
++                        RegSetValueExW( hdev, L"Service", 0, REG_SZ, (const BYTE *)service_name, sizeof(service_name) );
++                        RegSetValueExW( hdev, L"Mfg", 0, REG_SZ, (const BYTE *)mfg_w, (lstrlenW( mfg_w ) + 1) * sizeof(WCHAR) );
++                        RegSetValueExW( hdev, L"DeviceDesc", 0, REG_SZ, (const BYTE *)friendly, (lstrlenW( friendly ) + 1) * sizeof(WCHAR) );
++                        RegSetValueExW( hdev, L"FriendlyName", 0, REG_SZ, (const BYTE *)friendly, (lstrlenW( friendly ) + 1) * sizeof(WCHAR) );
++                        RegSetValueExW( hdev, L"HardwareID", 0, REG_MULTI_SZ, (const BYTE *)hwids, hwid_len );
++                        RegSetValueExW( hdev, L"CompatibleIDs", 0, REG_MULTI_SZ, (const BYTE *)compat_ids, sizeof(compat_ids) );
++                        RegSetValueExW( hdev, L"ConfigFlags", 0, REG_DWORD, (const BYTE *)&zero, sizeof(zero) );
++                        RegSetValueExW( hdev, L"Capabilities", 0, REG_DWORD, (const BYTE *)&caps, sizeof(caps) );
 +
-+                if (!RegCreateKeyExW( hdev, L"Device Parameters", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hsub, NULL ))
-+                {
-+                    RegSetValueExW( hsub, L"PortName", 0, REG_SZ, (const BYTE *)dos_name, (lstrlenW( dos_name ) + 1) * sizeof(WCHAR) );
-+                    RegCloseKey( hsub );
++                        if (!RegCreateKeyExW( hdev, L"Device Parameters", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &hsub, NULL ))
++                        {
++                            RegSetValueExW( hsub, L"PortName", 0, REG_SZ, (const BYTE *)dos_name, (lstrlenW( dos_name ) + 1) * sizeof(WCHAR) );
++                            RegCloseKey( hsub );
++                        }
++                        if (!RegCreateKeyExW( hdev, L"Control", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &hsub, NULL ))
++                        {
++                            RegSetValueExW( hsub, L"ActiveService", 0, REG_SZ, (const BYTE *)service_name, sizeof(service_name) );
++                            RegCloseKey( hsub );
++                        }
++                        RegCloseKey( hdev );
++                    }
++                    RegCloseKey( hdevid );
 +                }
-+                if (!RegCreateKeyExW( hdev, L"Control", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &hsub, NULL ))
-+                {
-+                    RegSetValueExW( hsub, L"ActiveService", 0, REG_SZ, (const BYTE *)service_name, sizeof(service_name) );
-+                    RegCloseKey( hsub );
-+                }
-+                RegCloseKey( hdev );
++                RegCloseKey( hroot );
++                hroot = NULL;
 +            }
 +
-+            swprintf( devclass_path, ARRAY_SIZE(devclass_path),
-+                      L"SYSTEM\\CurrentControlSet\\Control\\DeviceClasses\\{86e0d1e0-8089-11d0-9ce4-08003e301f73}\\##?#USB#%s#%s#{86e0d1e0-8089-11d0-9ce4-08003e301f73}",
++            swprintf( devclass_leaf, ARRAY_SIZE(devclass_leaf),
++                      L"##?#USB#%s#%s#{86e0d1e0-8089-11d0-9ce4-08003e301f73}",
 +                      dev_id, serial_w );
 +            swprintf( symlink_w, ARRAY_SIZE(symlink_w), L"\\\\.\\%s", dos_name );
-+            if (!RegCreateKeyExW( HKEY_LOCAL_MACHINE, devclass_path, 0, NULL, 0,
-+                                  KEY_ALL_ACCESS, NULL, &hcls, NULL ))
++            if (!RegCreateKeyExW( HKEY_LOCAL_MACHINE, devclass_root, 0, NULL, 0,
++                                  KEY_ALL_ACCESS, NULL, &hroot, NULL ))
 +            {
-+                RegSetValueExW( hcls, L"DeviceInstance", 0, REG_SZ, (const BYTE *)instance_id, (lstrlenW( instance_id ) + 1) * sizeof(WCHAR) );
-+                if (!RegCreateKeyExW( hcls, L"#", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &href, NULL ))
++                if (!RegCreateKeyExW( hroot, devclass_leaf, 0, NULL, REG_OPTION_VOLATILE,
++                                      KEY_ALL_ACCESS, NULL, &hcls, NULL ))
 +                {
-+                    RegSetValueExW( href, L"SymbolicLink", 0, REG_SZ, (const BYTE *)symlink_w, (lstrlenW( symlink_w ) + 1) * sizeof(WCHAR) );
-+                    if (!RegCreateKeyExW( href, L"Control", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &hctl, NULL ))
++                    RegSetValueExW( hcls, L"DeviceInstance", 0, REG_SZ, (const BYTE *)instance_id, (lstrlenW( instance_id ) + 1) * sizeof(WCHAR) );
++                    if (!RegCreateKeyExW( hcls, L"#", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &href, NULL ))
 +                    {
-+                        RegSetValueExW( hctl, L"Linked", 0, REG_DWORD, (const BYTE *)&one, sizeof(one) );
-+                        RegCloseKey( hctl );
++                        RegSetValueExW( href, L"SymbolicLink", 0, REG_SZ, (const BYTE *)symlink_w, (lstrlenW( symlink_w ) + 1) * sizeof(WCHAR) );
++                        if (!RegCreateKeyExW( href, L"Control", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &hctl, NULL ))
++                        {
++                            RegSetValueExW( hctl, L"Linked", 0, REG_DWORD, (const BYTE *)&one, sizeof(one) );
++                            RegCloseKey( hctl );
++                        }
++                        RegCloseKey( href );
 +                    }
-+                    RegCloseKey( href );
++                    RegCloseKey( hcls );
 +                }
-+                RegCloseKey( hcls );
++                RegCloseKey( hroot );
 +            }
 +        }
 +    }
@@ -121,10 +152,9 @@ diff -ruN a/dlls/mountmgr.sys/device.c b/dlls/mountmgr.sys/device.c
      return TRUE;
  }
  
-diff -ruN a/dlls/mountmgr.sys/unixlib.c b/dlls/mountmgr.sys/unixlib.c
---- a/dlls/mountmgr.sys/unixlib.c	2026-12-25 23:03:22.785371451 +0000
-+++ b/dlls/mountmgr.sys/unixlib.c	2026-12-25 23:03:22.817216370 +0000
-@@ -660,6 +660,80 @@
+--- a/dlls/mountmgr.sys/unixlib.c	2026-12-25 18:54:50.288709199 -0800
++++ b/dlls/mountmgr.sys/unixlib.c	2026-12-25 18:56:23.193924134 -0800
+@@ -660,6 +660,84 @@
      return e && e[0] == '0' ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS;
  }
  
@@ -163,7 +193,7 @@ diff -ruN a/dlls/mountmgr.sys/unixlib.c b/dlls/mountmgr.sys/unixlib.c
 +    int depth;
 +
 +    if (!params || !params->unix_path) return STATUS_INVALID_PARAMETER;
-+    params->vid = params->pid = params->bcd_device = 0;
++    params->vid = params->pid = params->bcd_device = params->num_interfaces = 0;
 +    params->interface_num = -1;
 +    params->serial[0] = params->manufacturer[0] = params->product[0] = 0;
 +
@@ -186,6 +216,10 @@ diff -ruN a/dlls/mountmgr.sys/unixlib.c b/dlls/mountmgr.sys/unixlib.c
 +        {
 +            if (read_sysfs_attr( cur, "bcdDevice", tmp, sizeof(tmp) ))
 +                sscanf( tmp, "%x", &params->bcd_device );
++            if (read_sysfs_attr( cur, "bNumInterfaces", tmp, sizeof(tmp) ))
++                sscanf( tmp, "%u", &params->num_interfaces );
++            if (params->num_interfaces <= 1)
++                params->interface_num = -1;
 +            read_sysfs_attr( cur, "serial", params->serial, sizeof(params->serial) );
 +            read_sysfs_attr( cur, "manufacturer", params->manufacturer, sizeof(params->manufacturer) );
 +            read_sysfs_attr( cur, "product", params->product, sizeof(params->product) );
@@ -205,7 +239,7 @@ diff -ruN a/dlls/mountmgr.sys/unixlib.c b/dlls/mountmgr.sys/unixlib.c
  const unixlib_entry_t __wine_unix_call_funcs[] =
  {
      run_loop,
-@@ -683,6 +757,7 @@
+@@ -683,6 +761,7 @@
      delete_credential,
      enumerate_credentials,
      neutron_notify_on_mount,
@@ -213,10 +247,9 @@ diff -ruN a/dlls/mountmgr.sys/unixlib.c b/dlls/mountmgr.sys/unixlib.c
  };
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
-diff -ruN a/dlls/mountmgr.sys/unixlib.h b/dlls/mountmgr.sys/unixlib.h
---- a/dlls/mountmgr.sys/unixlib.h	2026-12-25 23:03:22.784181018 +0000
-+++ b/dlls/mountmgr.sys/unixlib.h	2026-12-25 23:03:22.817101616 +0000
-@@ -120,6 +120,18 @@
+--- a/dlls/mountmgr.sys/unixlib.h	2026-12-25 18:54:49.713498416 -0800
++++ b/dlls/mountmgr.sys/unixlib.h	2026-12-25 18:56:23.112922962 -0800
+@@ -120,6 +120,19 @@
      ULONG size;
  };
  
@@ -226,6 +259,7 @@ diff -ruN a/dlls/mountmgr.sys/unixlib.h b/dlls/mountmgr.sys/unixlib.h
 +    unsigned int vid;
 +    unsigned int pid;
 +    unsigned int bcd_device;
++    unsigned int num_interfaces;
 +    int interface_num;
 +    char serial[128];
 +    char manufacturer[128];
@@ -235,7 +269,7 @@ diff -ruN a/dlls/mountmgr.sys/unixlib.h b/dlls/mountmgr.sys/unixlib.h
  struct set_shell_folder_params
  {
      const WCHAR *folder;
-@@ -175,6 +187,7 @@
+@@ -175,6 +188,7 @@
      unix_delete_credential,
      unix_enumerate_credentials,
      unix_neutron_notify_on_mount,

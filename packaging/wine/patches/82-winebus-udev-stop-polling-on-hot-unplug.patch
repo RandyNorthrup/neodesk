@@ -1,0 +1,92 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH 82] winebus.sys: stop polling hidraw/udev fds immediately on POLLHUP/POLLERR/ENODEV
+
+When a USB or virtual uhid HID device disconnects, Linux signals POLLHUP|POLLERR
+(or read() returns -1 ENODEV/EIO/ENXIO/EBADF / 0 EOF) before or without a udev
+monitor remove event. Upstream udev_bus_wait() left the dead fd in poll_fds[],
+causing winedevice.exe to busy-spin at ~93-100% CPU indefinitely.
+
+Remove the dead fd from poll_fds[] immediately on hangup/error/ENODEV/EOF while
+keeping device_fd open until stop_polling_device() runs during PnP teardown
+(avoiding any concurrent fd-reuse race with HID ioctl/write callers), and guard
+close_fds[] bounds.
+
+--- a/dlls/winebus.sys/bus_udev.c
++++ b/dlls/winebus.sys/bus_udev.c
+@@ -223,13 +223,12 @@
+ static struct base_device *poll_devs[MAX_DEVICES];
+ static int close_count, poll_count;
+ 
+-static void stop_polling_device(struct unix_device *iface)
++static void remove_poll_entry(struct unix_device *iface)
+ {
+     struct base_device *impl = impl_from_unix_device(iface);
+     int i;
+ 
+-    if (impl->device_fd == -1) return; /* already removed */
+-    if (!impl->started) return; /* not started */
++    if (!impl->started) return;
+     impl->started = FALSE;
+ 
+     for (i = 2; i < poll_count; ++i)
+@@ -242,11 +241,23 @@
+         poll_count--;
+         poll_fds[i] = poll_fds[poll_count];
+         poll_devs[i] = poll_devs[poll_count];
+-        close_fds[close_count++] = impl->device_fd;
+-        impl->device_fd = -1;
+     }
+ }
+ 
++static void stop_polling_device(struct unix_device *iface)
++{
++    struct base_device *impl = impl_from_unix_device(iface);
++
++    if (impl->device_fd == -1) return; /* already closed */
++    remove_poll_entry(iface);
++
++    if (close_count < ARRAY_SIZE(close_fds))
++        close_fds[close_count++] = impl->device_fd;
++    else
++        close(impl->device_fd);
++    impl->device_fd = -1;
++}
++
+ static void start_polling_device(struct unix_device *iface)
+ {
+     struct base_device *impl = impl_from_unix_device(iface);
+@@ -352,9 +363,16 @@
+ 
+     int size = read(impl->base.device_fd, report_buffer, sizeof(report_buffer));
+     if (size == -1)
++    {
+         TRACE("Read failed. Likely an unplugged device %d %s\n", errno, strerror(errno));
++        if (errno == ENODEV || errno == EIO || errno == ENXIO || errno == EBADF)
++            remove_poll_entry(iface);
++    }
+     else if (size == 0)
+-        TRACE("Failed to read report\n");
++    {
++        TRACE("EOF reading hidraw report, stopping poll\n");
++        remove_poll_entry(iface);
++    }
+     else
+         bus_event_queue_input_report(&event_queue, iface, buff, size);
+ }
+@@ -1934,7 +1952,15 @@
+         {
+             if (!pfd[i].revents) continue;
+             impl = find_device_from_fd(pfd[i].fd);
+-            if (impl) impl->read_report(&impl->unix_device);
++            if (!impl) continue;
++            if (pfd[i].revents & (POLLHUP | POLLERR | POLLNVAL))
++            {
++                TRACE("Device %p fd %d hung up (revents=0x%x), stopping poll\n",
++                      impl, pfd[i].fd, pfd[i].revents);
++                remove_poll_entry(&impl->unix_device);
++                continue;
++            }
++            impl->read_report(&impl->unix_device);
+         }
+         pthread_mutex_unlock(&udev_cs);
+     }
