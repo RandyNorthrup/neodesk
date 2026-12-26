@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use gio::prelude::*;
 
@@ -472,13 +473,25 @@ impl HelperSession {
         cookie: &str,
         on_event: impl Fn(HelperEvent) + Send + 'static,
     ) -> Result<Self, String> {
-        let mut child = Command::new(helper_path)
-            .arg(username)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|err| format!("failed to start {}: {err}", helper_path.display()))?;
+        let mut child = {
+            let mut attempt = 0u8;
+            loop {
+                match Command::new(helper_path)
+                    .arg(username)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                {
+                    Ok(child) => break child,
+                    Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 5 => {
+                        attempt += 1;
+                        thread::sleep(Duration::from_millis(15));
+                    }
+                    Err(err) => return Err(format!("failed to start {}: {err}", helper_path.display())),
+                }
+            }
+        };
 
         let mut stdin = child.stdin.take().ok_or_else(|| "polkit helper stdin unavailable".to_owned())?;
         let stdout = child.stdout.take().ok_or_else(|| "polkit helper stdout unavailable".to_owned())?;
