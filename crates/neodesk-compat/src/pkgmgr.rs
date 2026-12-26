@@ -1467,10 +1467,9 @@ fn is_incompatible_arch_filename(name: &str) -> bool {
     let tokens: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).filter(|t| !t.is_empty()).collect();
     if cfg!(target_arch = "x86_64") {
         tokens.iter().any(|t| matches!(*t, "arm" | "arm64" | "aarch64"))
-    } else if cfg!(target_arch = "aarch64") {
-        tokens.iter().any(|t| matches!(*t, "x64" | "x86" | "amd64" | "win32" | "win64" | "i386" | "i686"))
     } else {
-        false
+        cfg!(target_arch = "aarch64")
+            && tokens.iter().any(|t| matches!(*t, "x64" | "x86" | "amd64" | "win32" | "win64" | "i386" | "i686"))
     }
 }
 

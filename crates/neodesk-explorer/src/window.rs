@@ -3804,7 +3804,7 @@ pub fn new_menu() -> gio::Menu {
 #[must_use]
 pub fn parse_clipboard(text: &str, gnome_form: bool) -> (bool, Vec<String>) {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
-    let cut = if gnome_form { lines.next() == Some("cut") } else { false };
+    let cut = gnome_form && lines.next() == Some("cut");
     (cut, lines.map(str::to_owned).collect())
 }
 

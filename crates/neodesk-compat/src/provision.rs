@@ -388,8 +388,8 @@ fn find_subdir_matching(root: &Path, prefix: &str) -> Option<PathBuf> {
         .collect();
     // Sort by numeric version tuple so `dxvk-2.10` ranks above `dxvk-2.9` (`M5`).
     dirs.sort_by(|a, b| {
-        let ka = a.file_name().and_then(|n| n.to_str()).map(parse_numeric_version_key).unwrap_or_default();
-        let kb = b.file_name().and_then(|n| n.to_str()).map(parse_numeric_version_key).unwrap_or_default();
+        let ka = a.file_name().and_then(|n| n.to_str()).map_or_default(parse_numeric_version_key);
+        let kb = b.file_name().and_then(|n| n.to_str()).map_or_default(parse_numeric_version_key);
         ka.cmp(&kb).then_with(|| a.cmp(b))
     });
     dirs.pop()

@@ -261,11 +261,8 @@ pub fn detect_usb_vr_headsets_in(sysfs_root: &Path, check_devnode: bool) -> Vec<
             (Some(bus), Some(dev)) => Some(PathBuf::from(format!("/dev/bus/usb/{bus:03}/{dev:03}"))),
             _ => None,
         };
-        let has_rw_access = if check_devnode {
-            devnode.as_ref().is_some_and(|p| OpenOptions::new().read(true).write(true).open(p).is_ok())
-        } else {
-            false
-        };
+        let has_rw_access = check_devnode
+            && devnode.as_ref().is_some_and(|p| OpenOptions::new().read(true).write(true).open(p).is_ok());
 
         found.push(UsbVrHeadset {
             vendor_id: vid,
