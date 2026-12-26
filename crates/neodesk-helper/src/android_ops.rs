@@ -31,12 +31,35 @@ const WAYDROID_OVERLAY_SYS: &str = "/var/lib/waydroid/overlay/system";
 const WAYDROID_OVERLAY_VND: &str = "/var/lib/waydroid/overlay/vendor";
 const SETFACL: &str = "/usr/bin/setfacl";
 const FIREWALL_CMD: &str = "/usr/bin/firewall-cmd";
-/// Android `media_rw` UID/GID owning `/data/media/0` inside the Waydroid container.
-const ANDROID_MEDIA_RW_UID: u32 = 1023;
+/// Android `media_rw` UID/GID owning `/data/media/0` and supplementary group of `MediaProvider`.
+const ANDROID_MEDIA_RW_ID: u32 = 1023;
 const USB_HOST_FEATURE_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <permissions>
     <feature name="android.hardware.usb.host" />
 </permissions>
+"#;
+/// Android `init` trigger that propagates host user folders into `/mnt/pass_through/0/emulated/0/*`
+/// once `vold` and `MediaProvider` finish starting.
+const SHARED_FOLDERS_INIT_RC: &str =
+    "on property:sys.boot_completed=1\n    exec -- /system/bin/sh /vendor/bin/neodesk-mount-shared-folders.sh\n";
+const SHARED_FOLDERS_MOUNT_SH: &str = r#"#!/system/bin/sh
+# Bind-mount NeoDesk host user folders from /mnt_extra/neodesk_host/* into
+# /mnt/pass_through/0/emulated/0/* after vold starts so Linux mount propagation
+# exposes them atomically to /data/media/0/* and MediaProvider's /storage/emulated/0/* FUSE view.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ -d /mnt/pass_through/0/emulated/0 ] && break
+    sleep 0.5
+done
+for d in Download Documents Pictures Music Movies; do
+    src="/mnt_extra/neodesk_host/$d"
+    dst="/mnt/pass_through/0/emulated/0/$d"
+    if [ -d "$src" ] && grep -q " $src " /proc/mounts 2>/dev/null; then
+        mkdir -p "$dst" 2>/dev/null || true
+        if ! grep -q " $dst " /proc/mounts 2>/dev/null; then
+            mount --bind "$src" "$dst"
+        fi
+    fi
+done
 "#;
 /// Host `$HOME` folders bind-mounted directly into Android shared storage (`/storage/emulated/0`).
 const USER_FOLDER_MOUNTS: [(&str, &str); 5] = [
@@ -280,9 +303,31 @@ fn is_gamepad_only_key_bitmap(bitmap_hex: &str) -> bool {
     has_gamepad_btn && !has_keyboard_letters
 }
 
-/// Render `/var/lib/waydroid/lxc/waydroid/config_neodesk` binding real `$HOME` folders, USB Host
-/// devices (`/dev/bus/usb`), V4L2 media nodes, and verified non-keyboard gamepads into Android.
-fn render_neodesk_lxc_io_config(home_dir: &Path, gamepad_nodes: &[PathBuf]) -> String {
+/// Detect existing V4L2 media controller nodes (`/dev/media*`).
+fn detect_media_nodes(dev_dir: &Path) -> Vec<PathBuf> {
+    let mut nodes = Vec::new();
+    let Ok(entries) = fs::read_dir(dev_dir) else {
+        return nodes;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if let Some(fname) = name.to_str()
+            && fname.starts_with("media")
+            && !fname[5..].is_empty()
+            && fname[5..].bytes().all(|b| b.is_ascii_digit())
+        {
+            nodes.push(entry.path());
+        }
+    }
+    nodes.sort();
+    nodes
+}
+
+/// Render `/var/lib/waydroid/lxc/waydroid/config_neodesk` staging real `$HOME` folders under
+/// `/mnt_extra/neodesk_host/*` (propagated into `/mnt/pass_through/0/emulated/0/*` on boot so
+/// Android 13 `MediaProvider` FUSE exposes them at `/storage/emulated/0/*`) alongside USB Host
+/// (`/dev/bus/usb`), existing V4L2 media nodes, and verified non-keyboard gamepads.
+fn render_neodesk_lxc_io_config(home_dir: &Path, media_nodes: &[PathBuf], gamepad_nodes: &[PathBuf]) -> String {
     use std::fmt::Write as _;
 
     let mut out = String::from(
@@ -293,14 +338,12 @@ fn render_neodesk_lxc_io_config(home_dir: &Path, gamepad_nodes: &[PathBuf]) -> S
         let src = home_dir.join(host_name);
         let _ = writeln!(
             out,
-            "lxc.mount.entry = {} data/media/0/{android_name} none rbind,create=dir,optional 0 0",
+            "lxc.mount.entry = {} mnt_extra/neodesk_host/{android_name} none rbind,create=dir,optional 0 0",
             src.display()
         );
     }
     out.push_str("lxc.mount.entry = /dev/bus/usb dev/bus/usb none rbind,create=dir,optional 0 0\n");
-    out.push_str("lxc.mount.entry = /dev/media0 dev/media0 none bind,create=file,optional 0 0\n");
-    out.push_str("lxc.mount.entry = /dev/media1 dev/media1 none bind,create=file,optional 0 0\n");
-    for node in gamepad_nodes {
+    for node in media_nodes.iter().chain(gamepad_nodes.iter()) {
         let rel = node.to_string_lossy();
         if let Some(stripped) = rel.strip_prefix('/') {
             let _ = writeln!(out, "lxc.mount.entry = {rel} {stripped} none bind,create=file,optional 0 0");
@@ -381,10 +424,14 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
     }
 
     // 1. Clean legacy dangling host symlinks in `<home>/.local/share/waydroid/data/media/0` and apply
-    //    symmetric POSIX ACLs on the real user folders so Android `media_rw` (1023) and the Linux user
-    //    both have seamless read/write/create access.
+    //    symmetric POSIX ACLs on the real user folders so Android `MediaProvider` (supplementary group
+    //    `media_rw` = 1023) and the Linux user both have seamless read/write/create/delete access.
     let media_root = home.join(".local/share/waydroid/data/media/0");
-    let acl_spec = format!("u:{ANDROID_MEDIA_RW_UID}:rwx,d:u:{ANDROID_MEDIA_RW_UID}:rwx,u:{uid}:rwx,d:u:{uid}:rwx");
+    let acl_spec = format!(
+        "u:{ANDROID_MEDIA_RW_ID}:rwx,d:u:{ANDROID_MEDIA_RW_ID}:rwx,\
+         g:{ANDROID_MEDIA_RW_ID}:rwx,d:g:{ANDROID_MEDIA_RW_ID}:rwx,\
+         u:{uid}:rwx,d:u:{uid}:rwx"
+    );
     for (host_name, android_name) in USER_FOLDER_MOUNTS {
         let real_dir = home.join(host_name);
         if real_dir.is_dir() && Path::new(SETFACL).is_file() {
@@ -402,8 +449,9 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
     }
 
     // 2. Write `/var/lib/waydroid/lxc/waydroid/config_neodesk` atomically & ensure LXC includes it.
+    let media_nodes = detect_media_nodes(Path::new("/dev"));
     let gamepads = detect_gamepad_nodes(Path::new("/dev/input"), Path::new("/sys/class/input"));
-    let body = render_neodesk_lxc_io_config(&home, &gamepads);
+    let body = render_neodesk_lxc_io_config(&home, &media_nodes, &gamepads);
     let tmp = lxc_neodesk.with_extension("neodesk-tmp");
     fs::write(&tmp, body.as_bytes())?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
@@ -418,11 +466,23 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
         fs::rename(&cfg_tmp, lxc_config)?;
     }
 
-    // 3. Advertise USB Host feature inside the Android vendor overlay.
-    let usb_xml = Path::new(WAYDROID_OVERLAY_VND).join("etc/permissions/android.hardware.usb.host.xml");
-    if !usb_xml.is_file() {
-        let _ = write_overlay_file(&usb_xml, USB_HOST_FEATURE_XML.as_bytes(), 0o644);
-    }
+    // 3. Provision USB Host feature + boot-time FUSE shared-folder propagator inside vendor overlay.
+    let overlay_vnd = Path::new(WAYDROID_OVERLAY_VND);
+    write_overlay_file(
+        &overlay_vnd.join("etc/permissions/android.hardware.usb.host.xml"),
+        USB_HOST_FEATURE_XML.as_bytes(),
+        0o644,
+    )?;
+    write_overlay_file(
+        &overlay_vnd.join("bin/neodesk-mount-shared-folders.sh"),
+        SHARED_FOLDERS_MOUNT_SH.as_bytes(),
+        0o755,
+    )?;
+    write_overlay_file(
+        &overlay_vnd.join("etc/init/neodesk-shared-folders.rc"),
+        SHARED_FOLDERS_INIT_RC.as_bytes(),
+        0o644,
+    )?;
 
     // 4. Ensure `firewalld` has loaded the declarative `neodesk-android` zone & NAT policy.
     if Path::new(FIREWALL_CMD).is_file()
@@ -989,19 +1049,25 @@ mod tests {
     fn renders_neodesk_lxc_io_config_and_inserts_include_after_session() {
         let cfg = render_neodesk_lxc_io_config(
             Path::new("/home/alex"),
+            &[PathBuf::from("/dev/media0")],
             &[PathBuf::from("/dev/input/js0"), PathBuf::from("/dev/input/event14")],
         );
-        assert!(cfg.contains("/home/alex/Downloads data/media/0/Download none rbind,create=dir,optional 0 0"));
-        assert!(cfg.contains("/home/alex/Videos data/media/0/Movies none rbind,create=dir,optional 0 0"));
+        assert!(
+            cfg.contains("/home/alex/Downloads mnt_extra/neodesk_host/Download none rbind,create=dir,optional 0 0")
+        );
+        assert!(cfg.contains("/home/alex/Videos mnt_extra/neodesk_host/Movies none rbind,create=dir,optional 0 0"));
         assert!(cfg.contains("/dev/bus/usb dev/bus/usb none rbind,create=dir,optional 0 0"));
+        assert!(cfg.contains("/dev/media0 dev/media0 none bind,create=file,optional 0 0"));
         assert!(cfg.contains("/dev/input/js0 dev/input/js0 none bind,create=file,optional 0 0"));
         assert!(cfg.contains("/dev/input/event14 dev/input/event14 none bind,create=file,optional 0 0"));
+        assert!(SHARED_FOLDERS_INIT_RC.contains("sys.boot_completed=1"));
+        assert!(SHARED_FOLDERS_MOUNT_SH.contains("/mnt/pass_through/0/emulated/0/"));
 
         let base = "lxc.include = /var/lib/waydroid/lxc/waydroid/config_nodes\nlxc.include = /var/lib/waydroid/lxc/waydroid/config_session\nlxc.uts.name = waydroid\n";
         let updated = ensure_lxc_include_line(base, Path::new(WAYDROID_LXC_NEODESK));
         let sess_pos = updated.find("config_session").expect("session");
         let nd_pos = updated.find("config_neodesk").expect("neodesk");
-        assert!(nd_pos > sess_pos, "config_neodesk must follow config_session so bind mounts layer over data");
+        assert!(nd_pos > sess_pos, "config_neodesk must follow config_session so bind mounts layer over session");
         assert_eq!(ensure_lxc_include_line(&updated, Path::new(WAYDROID_LXC_NEODESK)), updated, "idempotent");
     }
 
