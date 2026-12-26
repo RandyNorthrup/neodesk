@@ -80,26 +80,29 @@ else
 	iso_glob="neodesk-os-[0-9]*.iso"
 fi
 
-mkdir -p "$out_dir"
-mkarchiso -v -w "$work/archiso-work" -o "$out_dir" "$profile"
+mkdir -p "$out_dir" "$work/iso-out"
+mkarchiso -v -w "$work/archiso-work" -o "$work/iso-out" "$profile"
 
 shopt -s nullglob
 # shellcheck disable=SC2206
-isos=("$out_dir"/$iso_glob)
+isos=("$work/iso-out"/$iso_glob)
 shopt -u nullglob
-iso_path="${isos[0]:-}"
-if [ -z "$iso_path" ] || [ ! -f "$iso_path" ]; then
-	echo "build-iso: mkarchiso did not produce $iso_glob in $out_dir" >&2
+if [ "${#isos[@]}" -ne 1 ] || [ ! -f "${isos[0]}" ]; then
+	echo "build-iso: mkarchiso did not produce exactly one $iso_glob in $work/iso-out (found ${#isos[@]})" >&2
 	exit 1
 fi
+built_iso="${isos[0]}"
+iso_path="$out_dir/$(basename "$built_iso")"
 
 if [ "$flavor" = "online" ]; then
-	iso_bytes="$(stat -c%s "$iso_path")"
+	iso_bytes="$(stat -c%s "$built_iso")"
 	if [ "$iso_bytes" -ge 2147483648 ]; then
 		echo "build-iso: online ISO exceeds GitHub Releases 2.0 GiB asset limit ($iso_bytes bytes)" >&2
 		exit 1
 	fi
 fi
+
+mv -f "$built_iso" "$iso_path"
 
 (
 	cd "$out_dir"

@@ -19,6 +19,11 @@ if [ "$(id -u)" -eq 0 ]; then
 	exit 1
 fi
 
+if [ "${NEODESK_REQUIRE_SIGNING:-0}" = "1" ] && [ -z "${NEODESK_GPG_KEY:-}" ]; then
+	echo "build-repo: NEODESK_REQUIRE_SIGNING=1 requires NEODESK_GPG_KEY" >&2
+	exit 1
+fi
+
 work="$(mktemp -d -p "${TMPDIR:-/var/tmp}" neodesk-repo-XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 
@@ -72,17 +77,19 @@ if [ -f "$root/packaging/repo/neodesk-keyring/neodesk.gpg" ] || [ -n "${NEODESK_
 		cp "$root/packaging/repo/neodesk-keyring/neodesk.gpg" \
 			"$root/packaging/repo/neodesk-keyring/neodesk-trusted" \
 			"$root/packaging/repo/neodesk-keyring/neodesk-revoked" \
+			"$root/packaging/repo/neodesk-keyring/neodesk-mldsa87.pub" \
 			"$work/neodesk-keyring/"
 	else
 		gpg --export "$NEODESK_GPG_KEY" >"$work/neodesk-keyring/neodesk.gpg"
 		printf '%s:4:\n' "$NEODESK_GPG_KEY" >"$work/neodesk-keyring/neodesk-trusted"
 		: >"$work/neodesk-keyring/neodesk-revoked"
+		cp "$root/packaging/repo/neodesk-keyring/neodesk-mldsa87.pub" "$work/neodesk-keyring/"
 	fi
 	(cd "$work/neodesk-keyring" && makepkg --nodeps --noconfirm)
 fi
 
 if [ "${NEODESK_BUILD_WINE:-0}" = "1" ]; then
-	echo "==> Building wine-neodesk Arch package (Neutron Wine 11.10-256 + NeoDesk patches + clean-room mspatcha)..."
+	echo "==> Building wine-neodesk Arch package (Neutron Wine 11.10-272 + NeoDesk patches + clean-room mspatcha)..."
 	mkdir -p "$work/wine-neodesk"
 	cp "$root/packaging/wine/PKGBUILD" "$root/packaging/wine/ATTRIBUTION.md" "$work/wine-neodesk/"
 	cp -R "$root/packaging/wine/patches" "$work/wine-neodesk/"
@@ -193,6 +200,11 @@ done
 echo "==> Indexing [neodesk] Pacman repository database..."
 repo_args=(-R)
 if [ -n "${NEODESK_GPG_KEY:-}" ]; then
+	echo "==> Signing all built packages with GPG key ${NEODESK_GPG_KEY}..."
+	for pkg in "$out_dir"/*.pkg.tar.zst; do
+		[ -f "$pkg" ] || continue
+		gpg --batch --yes --detach-sign --no-armor -u "$NEODESK_GPG_KEY" -o "${pkg}.sig" "$pkg"
+	done
 	repo_args+=(--sign --key "$NEODESK_GPG_KEY")
 fi
 (
@@ -214,6 +226,9 @@ fi
 		fi
 	done
 	sha512sum ./*.pkg.tar.zst neodesk.db.tar.zst >SHA512SUMS
+	if [ -n "${NEODESK_GPG_KEY:-}" ]; then
+		gpg --batch --yes --armor --detach-sign -u "$NEODESK_GPG_KEY" -o SHA512SUMS.asc SHA512SUMS
+	fi
 	# Optional NIST FIPS 204 ML-DSA-87 post-quantum detached signature (OpenSSL 3.5+/3.6+).
 	if [ -n "${NEODESK_MLDSA_KEY:-}" ] && [ -f "$NEODESK_MLDSA_KEY" ]; then
 		openssl pkeyutl -sign -inkey "$NEODESK_MLDSA_KEY" -rawin -in SHA512SUMS -out SHA512SUMS.mldsa87.sig
@@ -221,4 +236,8 @@ fi
 	python3 "$here/generate-channel-json.py" "." "${NEODESK_CHANNEL:-stable}" "x86_64" >"channel.json"
 )
 
-echo "Signed [neodesk] repository ready at $out_dir"
+if [ -n "${NEODESK_GPG_KEY:-}" ]; then
+	echo "Signed [neodesk] repository ready at $out_dir (GPG key: $NEODESK_GPG_KEY)"
+else
+	echo "Unsigned [neodesk] repository ready at $out_dir (set NEODESK_GPG_KEY to sign)"
+fi

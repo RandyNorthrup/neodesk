@@ -7,6 +7,7 @@ set -euo pipefail
 monitor_url=""
 pxe_token=""
 ssh_key_url=""
+ssh_key_sha256=""
 
 # Parse kernel command line parameters safely (no eval).
 read -r cmdline </proc/cmdline || cmdline=""
@@ -15,6 +16,7 @@ for arg in $cmdline; do
 	neodesk.pxe_monitor=*) monitor_url="${arg#neodesk.pxe_monitor=}" ;;
 	neodesk.pxe_token=*) pxe_token="${arg#neodesk.pxe_token=}" ;;
 	neodesk.pxe_ssh_key_url=*) ssh_key_url="${arg#neodesk.pxe_ssh_key_url=}" ;;
+	neodesk.pxe_ssh_sha256=*) ssh_key_sha256="${arg#neodesk.pxe_ssh_sha256=}" ;;
 	esac
 done
 
@@ -64,28 +66,37 @@ if [ "$ready" -ne 1 ]; then
 	exit 0
 fi
 
-# Optional ephemeral key-only SSH for live PXE install diagnostics (never password-auth).
-if [ -n "$ssh_key_url" ] && command -v sshd >/dev/null 2>&1; then
+# Optional ephemeral key-only SSH for live PXE install diagnostics (never password-auth;
+# requires an explicit kernel-cmdline SHA-256 digest so unauthenticated LAN HTTP cannot inject keys).
+if [ -n "$ssh_key_url" ] && [ -n "$ssh_key_sha256" ] && command -v sshd >/dev/null 2>&1; then
+	case "$ssh_key_sha256" in
+	[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]*) ;;
+	*) ssh_key_sha256="" ;;
+	esac
 	case "$ssh_key_url" in
 	http://* | https://*)
-		pubkey="$(curl -fsS --connect-timeout 5 --max-time 10 \
-			${pxe_token:+-H "Authorization: Bearer ${pxe_token}"} \
-			"$ssh_key_url" 2>/dev/null || true)"
-		if printf '%s\n' "$pubkey" | grep -Eq '^ssh-(ed25519|rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+([[:space:]].*)?$'; then
-			# Unlock root for key-only login (asterisk hash keeps password auth permanently disabled).
-			usermod -p '*' root >/dev/null 2>&1 || true
-			install -d -m 700 /root/.ssh
-			printf '%s\n' "$pubkey" >/root/.ssh/authorized_keys
-			chmod 600 /root/.ssh/authorized_keys
-			install -d -m 755 /etc/ssh/sshd_config.d
-			cat >/etc/ssh/sshd_config.d/00-neodesk-pxe.conf <<'EOF'
+		if [ "${#ssh_key_sha256}" -eq 64 ]; then
+			pubkey="$(curl -fsS --connect-timeout 5 --max-time 10 \
+				${pxe_token:+-H "Authorization: Bearer ${pxe_token}"} \
+				"$ssh_key_url" 2>/dev/null || true)"
+			actual_sha256="$(printf '%s\n' "$pubkey" | sha256sum | awk '{print tolower($1)}')"
+			expected_sha256="$(printf '%s' "$ssh_key_sha256" | tr '[:upper:]' '[:lower:]')"
+			if [ "$actual_sha256" = "$expected_sha256" ] && printf '%s\n' "$pubkey" | grep -Eq '^ssh-(ed25519|rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+([[:space:]].*)?$'; then
+				# Unlock root for key-only login (asterisk hash keeps password auth permanently disabled).
+				usermod -p '*' root >/dev/null 2>&1 || true
+				install -d -m 700 /root/.ssh
+				printf '%s\n' "$pubkey" >/root/.ssh/authorized_keys
+				chmod 600 /root/.ssh/authorized_keys
+				install -d -m 755 /etc/ssh/sshd_config.d
+				cat >/etc/ssh/sshd_config.d/00-neodesk-pxe.conf <<'EOF'
 PermitRootLogin prohibit-password
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 EOF
-			ssh-keygen -A >/dev/null 2>&1 || true
-			systemctl start sshd.service >/dev/null 2>&1 || true
+				ssh-keygen -A >/dev/null 2>&1 || true
+				systemctl start sshd.service >/dev/null 2>&1 || true
+			fi
 		fi
 		;;
 	esac

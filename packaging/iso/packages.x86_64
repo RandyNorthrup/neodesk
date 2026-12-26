@@ -177,5 +177,8 @@ mame
 scummvm
 dosbox
 neodesk
+neodesk-keyring
 win11-icon-theme-neodesk
 powershell-neodesk
+orca
+speech-dispatcher

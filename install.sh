@@ -98,21 +98,32 @@ install_from_source() {
 }
 
 install_from_release() {
-	echo "==> Fetching latest signed NeoDesk Arch release..."
+	echo "==> Fetching latest NeoDesk Arch release..."
 	sudo pacman -Sy --noconfirm --needed curl jq >/dev/null
 	local urls
 	urls="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | jq -r '
 		(.assets // [] | map({(.name): .browser_download_url}) | add // {}) as $assets
 		| [($assets | to_entries | map(select(.key | startswith("neodesk-") and endswith(".pkg.tar.zst"))) | first | .value // ""),
-		   ($assets["SHA256SUMS"] // "")]
+		   ($assets["SHA256SUMS"] // ""),
+		   ($assets["SHA256SUMS.sigstore.json"] // "")]
 		| if .[0] == "" or .[1] == "" then error("No Arch package or SHA256SUMS found in latest GitHub release") else .[] end
 	')"
-	local pkg_url sums_url pkg_name
+	local pkg_url sums_url sig_url pkg_name
 	pkg_url="$(printf '%s\n' "$urls" | sed -n '1p')"
 	sums_url="$(printf '%s\n' "$urls" | sed -n '2p')"
+	sig_url="$(printf '%s\n' "$urls" | sed -n '3p')"
 	pkg_name="$(basename "$pkg_url")"
 	curl -fsSL -o "$WORK/$pkg_name" "$pkg_url"
 	curl -fsSL -o "$WORK/SHA256SUMS" "$sums_url"
+	if [ -n "$sig_url" ] && command -v cosign >/dev/null 2>&1; then
+		curl -fsSL -o "$WORK/SHA256SUMS.sigstore.json" "$sig_url"
+		echo "==> Verifying Sigstore keyless release signature..."
+		cosign verify-blob \
+			--bundle "$WORK/SHA256SUMS.sigstore.json" \
+			--certificate-identity-regexp "^https://github\\.com/${REPO}/" \
+			--certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+			"$WORK/SHA256SUMS"
+	fi
 	echo "==> Verifying package SHA-256 checksum..."
 	(cd "$WORK" && sha256sum --check --ignore-missing SHA256SUMS)
 	echo "==> Installing NeoDesk and all mandatory system components..."
@@ -195,8 +206,35 @@ enable_multilib_repo() {
 	fi
 }
 
+install_neodesk_keyring() {
+	echo "==> Installing & trusting NeoDesk OS PGP signing keyring..."
+	local kr_dir="/usr/share/pacman/keyrings"
+	if [ -n "${SCRIPT_DIR:-}" ] && [ -f "$SCRIPT_DIR/packaging/repo/neodesk-keyring/neodesk.gpg" ]; then
+		sudo install -Dm644 "$SCRIPT_DIR/packaging/repo/neodesk-keyring/neodesk.gpg" "$kr_dir/neodesk.gpg"
+		sudo install -Dm644 "$SCRIPT_DIR/packaging/repo/neodesk-keyring/neodesk-trusted" "$kr_dir/neodesk-trusted"
+		sudo install -Dm644 "$SCRIPT_DIR/packaging/repo/neodesk-keyring/neodesk-revoked" "$kr_dir/neodesk-revoked"
+		if [ -f "$SCRIPT_DIR/packaging/repo/neodesk-keyring/neodesk-mldsa87.pub" ]; then
+			sudo install -Dm644 "$SCRIPT_DIR/packaging/repo/neodesk-keyring/neodesk-mldsa87.pub" "$kr_dir/neodesk-mldsa87.pub"
+		fi
+	else
+		local kr_work="$WORK/neodesk-keyring"
+		mkdir -p "$kr_work"
+		curl -fsSL -o "$kr_work/neodesk.gpg" "${RAW_BASE}/packaging/repo/neodesk-keyring/neodesk.gpg"
+		curl -fsSL -o "$kr_work/neodesk-trusted" "${RAW_BASE}/packaging/repo/neodesk-keyring/neodesk-trusted"
+		curl -fsSL -o "$kr_work/neodesk-revoked" "${RAW_BASE}/packaging/repo/neodesk-keyring/neodesk-revoked"
+		curl -fsSL -o "$kr_work/neodesk-mldsa87.pub" "${RAW_BASE}/packaging/repo/neodesk-keyring/neodesk-mldsa87.pub"
+		sudo install -Dm644 "$kr_work/neodesk.gpg" "$kr_dir/neodesk.gpg"
+		sudo install -Dm644 "$kr_work/neodesk-trusted" "$kr_dir/neodesk-trusted"
+		sudo install -Dm644 "$kr_work/neodesk-revoked" "$kr_dir/neodesk-revoked"
+		sudo install -Dm644 "$kr_work/neodesk-mldsa87.pub" "$kr_dir/neodesk-mldsa87.pub"
+	fi
+	sudo pacman-key --init
+	sudo pacman-key --populate neodesk
+}
+
 configure_neodesk_update_repo() {
 	echo "==> Configuring NeoDesk OS signed update channel (Cloudflare global CDN)..."
+	install_neodesk_keyring
 	local mirror_src=""
 	if [ -n "${SCRIPT_DIR:-}" ] && [ -f "$SCRIPT_DIR/data/os/pacman/neodesk-mirrorlist" ]; then
 		mirror_src="$SCRIPT_DIR/data/os/pacman/neodesk-mirrorlist"
@@ -215,8 +253,10 @@ configure_neodesk_update_repo() {
 		if [ ! -f /etc/pacman.conf.before-neodesk ]; then
 			sudo cp /etc/pacman.conf /etc/pacman.conf.before-neodesk
 		fi
-		printf '\n# NeoDesk OS official package & runtime updates\n[neodesk]\nSigLevel = Optional TrustAll\nInclude = /etc/pacman.d/neodesk-mirrorlist\n' |
+		printf '\n# NeoDesk OS official package & runtime updates\n[neodesk]\nSigLevel = Required DatabaseRequired\nInclude = /etc/pacman.d/neodesk-mirrorlist\n' |
 			sudo tee -a /etc/pacman.conf >/dev/null
+	else
+		sudo sed -i '/^\[neodesk\]/,/^\[/{s/^SigLevel = Optional TrustAll$/SigLevel = Required DatabaseRequired/}' /etc/pacman.conf
 	fi
 }
 
@@ -224,15 +264,17 @@ configure_multilib_and_32bit() {
 	echo "==> Ensuring 32-bit Windows & Vulkan runtime support ([multilib] + [neodesk])..."
 	enable_multilib_repo
 	configure_neodesk_update_repo
-	sudo pacman -Sy --noconfirm >/dev/null 2>&1 || true
+	sudo pacman -Sy --noconfirm
 	local header_pkgs=()
 	for kpkg in linux linux-zen linux-lts linux-hardened; do
 		if pacman -Q "$kpkg" >/dev/null 2>&1; then
 			header_pkgs+=("${kpkg}-headers")
 		fi
 	done
-	sudo pacman -S --noconfirm --needed \
+	# `--ask 4` cleanly replaces stock wine/opencl-mesa with NeoDesk's patched equivalents without aborting.
+	sudo pacman -S --noconfirm --needed --ask 4 \
 		"${header_pkgs[@]}" \
+		neodesk-keyring \
 		lib32-vulkan-icd-loader lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk unixodbc xcb-util-cursor \
 		wine-neodesk ttf-carlito ttf-caladea ttf-liberation exfatprogs xfsprogs f2fs-tools udftools cups udisks2 \
 		gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-dnssd \
@@ -241,7 +283,9 @@ configure_multilib_and_32bit() {
 		gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly \
 		gst-libav gst-plugin-va gst-plugin-pipewire ffmpeg libva-utils libheif libavif libjxl dav1d x264 x265 libdvdcss \
 		lib32-gnutls lib32-libpulse lib32-pipewire \
-		umu-launcher innoextract qt5-wayland qt6-wayland dolphin-emu ppsspp mgba-qt mame scummvm dosbox || true
+		openrgb liquidctl libratbag orca speech-dispatcher \
+		umu-launcher innoextract qt5-wayland qt6-wayland dolphin-emu ppsspp mgba-qt mame scummvm dosbox
+	pacman -Q wine-neodesk opencl-mesa-neodesk neodesk-keyring >/dev/null
 }
 
 configure_silent_boot() {
@@ -284,7 +328,7 @@ configure_silent_boot() {
 			sudo sed -i -E 's/^(HOOKS=\([^)]*\b(udev|systemd)\b)/\1 plymouth/' /etc/mkinitcpio.conf || true
 		fi
 		sudo install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf
-		sudo plymouth-set-default-theme -R neodesk-slate >/dev/null 2>&1 || true
+		sudo plymouth-set-default-theme -R neodesk-slate || echo "warning: plymouth theme rebuild failed (check mkinitcpio output)" >&2
 	fi
 	if [ -f /etc/default/grub ] && command -v grub-mkconfig >/dev/null 2>&1; then
 		echo "==> Configuring silent GRUB boot (preserving existing kernel parameters)..."
@@ -324,7 +368,7 @@ configure_silent_boot() {
 				}
 			' /etc/default/grub >"$grub_tmp" && sudo install -Dm644 "$grub_tmp" /etc/default/grub
 		fi
-		sudo grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
+		sudo grub-mkconfig -o /boot/grub/grub.cfg || echo "warning: grub-mkconfig failed; verify /boot/grub/grub.cfg" >&2
 	fi
 }
 
@@ -366,7 +410,8 @@ configure_services() {
 	fi
 	sudo systemctl enable --now \
 		NetworkManager.service \
-		firewalld.service \
+		firewalld.service
+	for opt_unit in \
 		bluetooth.service \
 		avahi-daemon.socket \
 		cups.socket \
@@ -376,7 +421,11 @@ configure_services() {
 		bolt.service \
 		power-profiles-daemon.service \
 		scx_lavd.service \
-		seatd.service >/dev/null 2>&1 || true
+		seatd.service; do
+		if [ -f "/usr/lib/systemd/system/${opt_unit}" ]; then
+			sudo systemctl enable --now "$opt_unit" || echo "warning: could not enable optional unit ${opt_unit}" >&2
+		fi
+	done
 	if [ -f /usr/lib/systemd/system/displaylink.service ]; then
 		sudo systemctl enable displaylink.service >/dev/null 2>&1 || true
 	fi
@@ -398,8 +447,8 @@ configure_services() {
 			sudo install -Dm644 /usr/share/neodesk/pam-greetd /etc/pam.d/greetd
 		fi
 		configure_silent_boot
-		sudo systemctl daemon-reload >/dev/null 2>&1 || true
-		sudo systemctl enable --force greetd.service >/dev/null 2>&1 || true
+		sudo systemctl daemon-reload
+		sudo systemctl enable --force greetd.service
 	fi
 
 	# Ensure Flathub is configured cleanly for 1-click App Store installs.

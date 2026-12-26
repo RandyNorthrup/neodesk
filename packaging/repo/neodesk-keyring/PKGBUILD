@@ -1,18 +1,24 @@
 # Maintainer: Randy Northrup
 # NeoDesk OS official package-signing keyring for the Cloudflare-hosted [neodesk] pacman repo.
 pkgname=neodesk-keyring
-pkgver=20261216
+pkgver=20261226
 pkgrel=1
-pkgdesc="NeoDesk OS GnuPG keyring for signed OS and runtime package updates"
+pkgdesc="NeoDesk OS GnuPG & ML-DSA-87 keyring for signed OS and runtime package updates"
 arch=('any')
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
 install=neodesk-keyring.install
-source=('neodesk.gpg' 'neodesk-trusted' 'neodesk-revoked')
-sha256sums=('SKIP' 'SKIP' 'SKIP')
+source=('neodesk.gpg' 'neodesk-trusted' 'neodesk-revoked' 'neodesk-mldsa87.pub')
+sha256sums=(
+	'2aa564904067b275a617d9d0b56d42e65187e49307d1d0290847e5f3ce5517ab'
+	'82be14f18cb1c8a2de25606b23a985e508a510b0d30b81f8d9c7792d840da101'
+	'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+	'fdab5912511dd786cd7590919f3ebc72bd97d74e6e167d575a624c9c5148148a'
+)
 
 package() {
 	install -Dm644 "$srcdir/neodesk.gpg" "$pkgdir/usr/share/pacman/keyrings/neodesk.gpg"
 	install -Dm644 "$srcdir/neodesk-trusted" "$pkgdir/usr/share/pacman/keyrings/neodesk-trusted"
 	install -Dm644 "$srcdir/neodesk-revoked" "$pkgdir/usr/share/pacman/keyrings/neodesk-revoked"
+	install -Dm644 "$srcdir/neodesk-mldsa87.pub" "$pkgdir/usr/share/pacman/keyrings/neodesk-mldsa87.pub"
 }

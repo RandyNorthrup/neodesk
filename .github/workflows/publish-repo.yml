@@ -32,9 +32,9 @@ jobs:
     container:
       image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
     env:
-      NEODESK_CHANNEL: ${{ github.event.inputs.channel || 'stable' }}
+      NEODESK_CHANNEL: ${{ inputs.channel || 'stable' }}
       NEODESK_ARCH: x86_64
-      NEODESK_BUILD_WINE: ${{ github.event.inputs.include_wine == true && '1' || '0' }}
+      NEODESK_BUILD_WINE: ${{ inputs.include_wine && '1' || '0' }}
     steps:
       - name: Enable [multilib] and install base build/publish dependencies
         run: |
@@ -56,26 +56,31 @@ jobs:
           # shellcheck disable=SC2086
           pacman -Sy --noconfirm --needed --ask 4 $deps
 
-      - name: Import NeoDesk GPG signing key (when configured)
+      - name: Create builder user & import NeoDesk GPG signing key (when configured)
         env:
           NEODESK_GPG_PRIVATE_KEY: ${{ secrets.NEODESK_GPG_PRIVATE_KEY }}
-        run: |
-          if [ -z "${NEODESK_GPG_PRIVATE_KEY:-}" ]; then
-            echo "No NEODESK_GPG_PRIVATE_KEY secret configured; building unsigned repository."
-            exit 0
-          fi
-          gpg --batch --import <<<"$NEODESK_GPG_PRIVATE_KEY"
-          KEY_ID="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
-          echo "NEODESK_GPG_KEY=$KEY_ID" >>"$GITHUB_ENV"
-
-      - name: Build signed [neodesk] pacman repository
         run: |
           useradd -m -G wheel builder
           echo 'builder ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
           mkdir -p /tmp/neodesk-repo
           chown builder:builder /tmp/neodesk-repo
+          if [ -z "${NEODESK_GPG_PRIVATE_KEY:-}" ]; then
+            echo "::warning::NEODESK_GPG_PRIVATE_KEY secret is not configured; building unsigned local verification repo."
+            exit 0
+          fi
+          sudo -u builder env HOME=/home/builder gpg --batch --import <<<"$NEODESK_GPG_PRIVATE_KEY"
+          KEY_ID="$(sudo -u builder env HOME=/home/builder gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+          if [ -z "$KEY_ID" ]; then
+            echo "::error::Failed to extract GPG fingerprint from NEODESK_GPG_PRIVATE_KEY"
+            exit 1
+          fi
+          echo "NEODESK_GPG_KEY=$KEY_ID" >>"$GITHUB_ENV"
+
+      - name: Build [neodesk] pacman repository
+        run: |
           sudo -u builder env \
+            HOME=/home/builder \
             CARGO_BUILD_JOBS="$(nproc)" \
             NEODESK_BUILD_WINE="$NEODESK_BUILD_WINE" \
             NEODESK_GPG_KEY="${NEODESK_GPG_KEY:-}" \
@@ -89,8 +94,8 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || 'neodesk-updates' }}
         run: |
           if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${R2_ACCESS_KEY_ID:-}" ] || [ -z "${R2_SECRET_ACCESS_KEY:-}" ]; then
-            echo "Cloudflare R2 credentials not configured; skipping remote upload."
+            echo "::warning::Cloudflare R2 credentials not configured in GitHub Secrets; skipping CI upload."
             exit 0
           fi
           chmod +x packaging/repo/publish-r2.sh
-          ./packaging/repo/publish-r2.sh /tmp/neodesk-repo
+          NEODESK_REQUIRE_SIGNING=1 ./packaging/repo/publish-r2.sh /tmp/neodesk-repo

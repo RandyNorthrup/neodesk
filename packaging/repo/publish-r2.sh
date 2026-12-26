@@ -39,6 +39,11 @@ if [ ! -f "$repo_dir/neodesk.db.tar.zst" ]; then
 	exit 1
 fi
 
+if [ "${NEODESK_REQUIRE_SIGNING:-0}" = "1" ] && [ ! -f "$repo_dir/neodesk.db.tar.zst.sig" ]; then
+	echo "error: NEODESK_REQUIRE_SIGNING=1 but $repo_dir/neodesk.db.tar.zst.sig is missing" >&2
+	exit 1
+fi
+
 prefix="s3://${bucket}/${channel}/${arch}"
 
 echo "==> Generating channel.json metadata..."
@@ -59,7 +64,7 @@ echo "==> Step 2/2: Atomically publishing repo databases, checksums, and channel
 for name in \
 	neodesk.db.tar.zst neodesk.db.tar.zst.sig neodesk.db neodesk.db.sig \
 	neodesk.files.tar.zst neodesk.files.tar.zst.sig neodesk.files neodesk.files.sig \
-	SHA512SUMS SHA512SUMS.asc channel.json; do
+	SHA512SUMS SHA512SUMS.asc SHA512SUMS.mldsa87.sig channel.json; do
 	if [ -e "$repo_dir/$name" ]; then
 		aws s3 cp --follow-symlinks "$repo_dir/$name" "${prefix}/${name}" \
 			--endpoint-url "$endpoint" \
@@ -68,4 +73,8 @@ for name in \
 	fi
 done
 
-echo "==> Published signed [neodesk] repo (${channel}/${arch}) to Cloudflare R2 bucket '${bucket}'."
+if [ -f "$repo_dir/neodesk.db.tar.zst.sig" ]; then
+	echo "==> Published signed [neodesk] repo (${channel}/${arch}) to Cloudflare R2 bucket '${bucket}'."
+else
+	echo "==> Published unsigned [neodesk] repo (${channel}/${arch}) to Cloudflare R2 bucket '${bucket}'."
+fi

@@ -75,6 +75,9 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "x265",
     "libdvdcss",
     "papirus-icon-theme",
+    "neodesk-keyring",
+    "orca",
+    "speech-dispatcher",
     "retroarch",
     "libretro-core-info",
     "libretro-shaders-slang",
@@ -323,10 +326,22 @@ pub fn enable_multilib_and_parallel_downloads(pacman_conf: &str) -> String {
     let mut saw_parallel = false;
     let mut saw_multilib = false;
     let mut saw_neodesk = false;
+    let mut in_neodesk = false;
     let mut in_commented_multilib = false;
 
     for line in pacman_conf.lines() {
         let trimmed = line.trim();
+        if trimmed.starts_with('#')
+            && trimmed != "#[multilib]"
+            && !trimmed.starts_with("#ParallelDownloads")
+            && !trimmed.starts_with("#Include")
+        {
+            out.push(line.to_owned());
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_neodesk = trimmed == "[neodesk]";
+        }
         if trimmed.starts_with("#ParallelDownloads") || trimmed.starts_with("ParallelDownloads") {
             out.push("ParallelDownloads = 10".to_owned());
             saw_parallel = true;
@@ -335,6 +350,10 @@ pub fn enable_multilib_and_parallel_downloads(pacman_conf: &str) -> String {
         if trimmed == "[neodesk]" {
             saw_neodesk = true;
             out.push(line.to_owned());
+            continue;
+        }
+        if in_neodesk && trimmed == "SigLevel = Optional TrustAll" {
+            out.push("SigLevel = Required DatabaseRequired".to_owned());
             continue;
         }
         if trimmed == "[multilib]" {
@@ -369,7 +388,7 @@ pub fn enable_multilib_and_parallel_downloads(pacman_conf: &str) -> String {
         out.push(String::new());
         out.push("# NeoDesk OS official package & runtime updates".to_owned());
         out.push("[neodesk]".to_owned());
-        out.push("SigLevel = Optional TrustAll".to_owned());
+        out.push("SigLevel = Required DatabaseRequired".to_owned());
         out.push("Include = /etc/pacman.d/neodesk-mirrorlist".to_owned());
     }
     out.join("\n") + "\n"
@@ -486,6 +505,19 @@ pub fn stage_target_kernels(root: &Path) -> Result<Vec<String>, String> {
 /// Returns an explicit error listing any missing or empty boot file so the installer never leaves
 /// an unbootable drive behind.
 pub fn verify_target_boot_artifacts(root: &Path, staged_kernels: &[String]) -> Result<(), String> {
+    verify_target_boot_artifacts_for_mode(root, staged_kernels, true)
+}
+
+/// Boot-mode-aware verification of target bootloader files (`is_uefi = false` additionally
+/// requires `boot/limine/limine-bios.sys` so Legacy BIOS installs never finish unbootable).
+///
+/// # Errors
+/// Returns an explicit error listing any missing or empty required boot file.
+pub fn verify_target_boot_artifacts_for_mode(
+    root: &Path,
+    staged_kernels: &[String],
+    is_uefi: bool,
+) -> Result<(), String> {
     if staged_kernels.is_empty() {
         return Err("no staged kernels to verify on target /boot".to_owned());
     }
@@ -494,6 +526,9 @@ pub fn verify_target_boot_artifacts(root: &Path, staged_kernels: &[String]) -> R
         root.join("boot/EFI/BOOT/BOOTX64.EFI"),
         root.join("boot/EFI/neodesk/BOOTX64.EFI"),
     ];
+    if !is_uefi {
+        required.push(root.join("boot/limine/limine-bios.sys"));
+    }
     for pkgbase in staged_kernels {
         required.push(root.join(format!("boot/vmlinuz-{pkgbase}")));
         required.push(root.join(format!("boot/initramfs-{pkgbase}.img")));
@@ -1348,7 +1383,7 @@ pub fn finalize_live_target(
     fs::write(mkinit_dir.join("99-neodesk.conf"), render_mkinitcpio_neodesk_conf())
         .map_err(|err| format!("write mkinitcpio conf: {err}"))?;
     cleanup_live_artifacts_for_target(root)?;
-    initialize_target_machine_and_services(root);
+    initialize_target_machine_and_services(root)?;
 
     emit(0.84, "Creating user accounts and saving Recovery Key safely…");
     provision_target_users(root, account)?;
@@ -1383,8 +1418,9 @@ pub fn finalize_live_target(
     run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/mkinitcpio", "-P"], None)?;
 
     emit(0.96, "Installing silent unified UEFI + Legacy BIOS bootloader (Limine)…");
+    let is_uefi = Path::new("/sys/firmware/efi/efivars").is_dir();
     install_target_limine_bootloader(root, plan, mounted, has_proprietary_nvidia && nvidia_module_ready)?;
-    verify_target_boot_artifacts(root, &staged_kernels)?;
+    verify_target_boot_artifacts_for_mode(root, &staged_kernels, is_uefi)?;
     if !root.join("usr/bin/neodesk-greeter").is_file() {
         return Err("target desktop verification failed: /usr/bin/neodesk-greeter is missing".to_owned());
     }
@@ -1394,7 +1430,7 @@ pub fn finalize_live_target(
     Ok(())
 }
 
-fn initialize_target_machine_and_services(root: &Path) {
+fn initialize_target_machine_and_services(root: &Path) -> Result<(), String> {
     let machine_id_path = root.join("etc/machine-id");
     let needs_machine_id = fs::read_to_string(&machine_id_path).map_or(true, |raw| {
         let trimmed = raw.trim();
@@ -1402,21 +1438,31 @@ fn initialize_target_machine_and_services(root: &Path) {
     });
     if needs_machine_id {
         let _ = fs::remove_file(&machine_id_path);
-        let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/systemd-machine-id-setup"], None);
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/systemd-machine-id-setup"], None)
+            .map_err(|err| format!("initialize /etc/machine-id: {err}"))?;
     }
-    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/locale-gen"], None);
-    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/userdel", "-r", "live"], None);
-    let _ = run_logged(
+    run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/locale-gen"], None)
+        .map_err(|err| format!("generate target locales (locale-gen): {err}"))?;
+    if root.join("home/live").exists()
+        && let Err(err) = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/userdel", "-r", "live"], None)
+    {
+        log_line(&format!("note: could not remove live ISO user (may already be absent): {err}"));
+    }
+    run_logged(
         "/usr/bin/arch-chroot",
         &[TARGET_MOUNT, "/usr/bin/usermod", "-aG", "video,input,seat,render", "greeter"],
         None,
-    );
-    if let Ok(nss) = fs::read_to_string(root.join("etc/nsswitch.conf")) {
+    )
+    .map_err(|err| format!("configure greeter GPU/input groups: {err}"))?;
+    let nss_path = root.join("etc/nsswitch.conf");
+    if nss_path.is_file() {
+        let nss = fs::read_to_string(&nss_path).map_err(|err| format!("read {}: {err}", nss_path.display()))?;
         let updated = ensure_nsswitch_mdns(&nss);
         if updated != nss {
-            let _ = fs::write(root.join("etc/nsswitch.conf"), updated);
+            fs::write(&nss_path, updated).map_err(|err| format!("write {}: {err}", nss_path.display()))?;
         }
     }
+    Ok(())
 }
 
 /// Enable target systemd units AFTER all packages (including online-ISO completion packages and
@@ -1481,12 +1527,18 @@ pub fn ensure_nsswitch_mdns(text: &str) -> String {
     lines.join("\n") + "\n"
 }
 
-fn initialize_target_pacman_keyring(root: &Path) {
+fn initialize_target_pacman_keyring(root: &Path) -> Result<(), String> {
     if !root.join("etc/pacman.d/gnupg/pubring.gpg").is_file() {
-        let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--init"], None);
-        let _ =
-            run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--populate", "archlinux"], None);
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--init"], None)
+            .map_err(|err| format!("initialize target pacman keyring: {err}"))?;
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--populate", "archlinux"], None)
+            .map_err(|err| format!("populate archlinux pacman keyring: {err}"))?;
     }
+    if root.join("usr/share/pacman/keyrings/neodesk.gpg").is_file() {
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--populate", "neodesk"], None)
+            .map_err(|err| format!("populate neodesk pacman keyring: {err}"))?;
+    }
+    Ok(())
 }
 
 fn install_missing_target_packages(
@@ -1497,7 +1549,7 @@ fn install_missing_target_packages(
     extra_packages: &[&str],
     emit: &mut dyn FnMut(f64, &str),
 ) -> Result<(), String> {
-    initialize_target_pacman_keyring(root);
+    initialize_target_pacman_keyring(root)?;
     let pkgs = target_install_packages_with_nvidia(gpus, nvidia_branch, is_online_iso, extra_packages);
     let installed: BTreeSet<String> =
         run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Qq"], None)
@@ -1608,12 +1660,15 @@ fn configure_target_nvidia_support(root: &Path, nvidia_branch: Option<NvidiaDriv
     let mkinit_nv = mkinit_dir.join("98-neodesk-nvidia.conf");
     if let Some(branch @ (NvidiaDriverBranch::OpenModern | NvidiaDriverBranch::Legacy580)) = nvidia_branch {
         if target_has_matching_nvidia_modules(root, branch) {
-            let _ = fs::create_dir_all(&mkinit_dir);
-            let _ = fs::write(
+            if let Err(err) = fs::create_dir_all(&mkinit_dir) {
+                log_line(&format!("warning: mkdir {}: {err}", mkinit_dir.display()));
+            } else if let Err(err) = fs::write(
                 &mkinit_nv,
                 "# NeoDesk OS early KMS preload for NVIDIA Wayland & silent Plymouth splash\n\
                  MODULES+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)\n",
-            );
+            ) {
+                log_line(&format!("warning: write {}: {err}", mkinit_nv.display()));
+            }
             for unit in ["nvidia-suspend.service", "nvidia-hibernate.service", "nvidia-resume.service"] {
                 if root.join("usr/lib/systemd/system").join(unit).is_file() {
                     let _ =
@@ -1692,10 +1747,15 @@ fn install_target_limine_bootloader(
         }
     }
 
-    if !Path::new("/sys/firmware/efi/efivars").is_dir() && Path::new("/usr/share/limine/limine-bios.sys").exists() {
-        fs::copy("/usr/share/limine/limine-bios.sys", limine_dir.join("limine-bios.sys"))
+    if !Path::new("/sys/firmware/efi/efivars").is_dir() {
+        let bios_sys = Path::new("/usr/share/limine/limine-bios.sys");
+        if !bios_sys.is_file() {
+            return Err(format!("Legacy BIOS install requires {} (not found on live image)", bios_sys.display()));
+        }
+        fs::copy(bios_sys, limine_dir.join("limine-bios.sys"))
             .map_err(|err| format!("install limine-bios.sys: {err}"))?;
-        let _ = run_logged("/usr/bin/limine", &["bios-install", &plan.parent_disk], None);
+        run_logged("/usr/bin/limine", &["bios-install", &plan.parent_disk], None)
+            .map_err(|err| format!("install Limine Legacy BIOS boot sector on {}: {err}", plan.parent_disk))?;
     }
     Ok(())
 }
@@ -1719,7 +1779,9 @@ fn configure_target_bluetooth(root: &Path) {
             out.push('\n');
         }
     }
-    let _ = fs::write(&conf_path, out);
+    if let Err(err) = fs::write(&conf_path, out) {
+        log_line(&format!("warning: write {}: {err}", conf_path.display()));
+    }
 }
 
 fn finalize_target_services_and_caches(
@@ -1727,40 +1789,52 @@ fn finalize_target_services_and_caches(
     flatpak_apps: &[&str],
     emit: &mut dyn FnMut(f64, &str),
 ) -> Result<(), String> {
+    const MANDATORY_USER_UNITS: &[&str] = &[
+        "neodesk-warm.service",
+        "neodesk-bar.service",
+        "neodesk-indexer.service",
+        "neodesk-explorer.service",
+        "gnome-keyring-daemon.socket",
+        "pipewire.socket",
+        "pipewire-pulse.socket",
+        "wireplumber.service",
+    ];
+    const OPTIONAL_USER_UNITS: &[&str] = &[
+        "neodesk-office-update.timer",
+        "neodesk-adobe-update.timer",
+        "neodesk-onedrive.timer",
+        "neodesk-usbmux-bridge.service",
+        "neodesk-ble-bridge.service",
+        "neodesk-vr-bridge.service",
+        "neodesk-headless-audio.service",
+        "neodesk-update-check.timer",
+    ];
     install_target_pam_configs(root)?;
     configure_target_bluetooth(root);
-    let _ = run_logged(
-        "/usr/bin/arch-chroot",
-        &[
-            TARGET_MOUNT,
-            "/usr/bin/systemctl",
-            "--global",
-            "enable",
-            "neodesk-warm.service",
-            "neodesk-bar.service",
-            "neodesk-indexer.service",
-            "neodesk-explorer.service",
-            "neodesk-office-update.timer",
-            "neodesk-adobe-update.timer",
-            "neodesk-onedrive.timer",
-            "neodesk-usbmux-bridge.service",
-            "neodesk-ble-bridge.service",
-            "neodesk-vr-bridge.service",
-            "neodesk-headless-audio.service",
-            "neodesk-update-check.timer",
-            "gnome-keyring-daemon.socket",
-            "pipewire.socket",
-            "pipewire-pulse.socket",
-            "wireplumber.service",
-        ],
-        None,
-    );
+    for unit in MANDATORY_USER_UNITS {
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/systemctl", "--global", "enable", unit], None)
+            .map_err(|err| format!("enable mandatory user service {unit}: {err}"))?;
+    }
+    for unit in OPTIONAL_USER_UNITS {
+        if root.join("usr/lib/systemd/user").join(unit).is_file()
+            && let Err(err) = run_logged(
+                "/usr/bin/arch-chroot",
+                &[TARGET_MOUNT, "/usr/bin/systemctl", "--global", "enable", unit],
+                None,
+            )
+        {
+            log_line(&format!("warning: could not enable optional user service {unit}: {err}"));
+        }
+    }
     let user_dirs_src = root.join("usr/share/neodesk/os/user-dirs.defaults");
     if user_dirs_src.is_file() {
-        let _ = fs::copy(&user_dirs_src, root.join("etc/xdg/user-dirs.defaults"));
+        fs::copy(&user_dirs_src, root.join("etc/xdg/user-dirs.defaults"))
+            .map_err(|err| format!("install /etc/xdg/user-dirs.defaults: {err}"))?;
     }
-    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/fc-cache", "-f"], None);
-    let _ = run_logged(
+    if let Err(err) = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/fc-cache", "-f"], None) {
+        log_line(&format!("warning: fc-cache refresh failed: {err}"));
+    }
+    if let Err(err) = run_logged(
         "/usr/bin/arch-chroot",
         &[
             TARGET_MOUNT,
@@ -1771,7 +1845,9 @@ fn finalize_target_services_and_caches(
             "https://flathub.org/repo/flathub.flatpakrepo",
         ],
         None,
-    );
+    ) {
+        log_line(&format!("warning: configure flathub remote failed (offline?): {err}"));
+    }
     if !flatpak_apps.is_empty() {
         emit(0.92, &format!("Installing {} Flathub app(s)…", flatpak_apps.len()));
         let mut argv =
@@ -1781,7 +1857,9 @@ fn finalize_target_services_and_caches(
             log_line(&format!(
                 "Chroot flatpak install deferred to first boot ({err}); scheduling neodesk-firstboot-flatpak.service."
             ));
-            schedule_firstboot_flatpak_install(root, flatpak_apps);
+            if let Err(sched_err) = schedule_firstboot_flatpak_install(root, flatpak_apps) {
+                log_line(&format!("warning: could not schedule first-boot Flathub installs: {sched_err}"));
+            }
         }
     }
     let _ = run_logged(
@@ -1965,9 +2043,9 @@ fn configure_target_browser_selection(root: &Path, account: &AccountSpec<'_>, ex
     }
 }
 
-fn schedule_firstboot_flatpak_install(root: &Path, flatpak_apps: &[&str]) {
+fn schedule_firstboot_flatpak_install(root: &Path, flatpak_apps: &[&str]) -> Result<(), String> {
     if flatpak_apps.is_empty() {
-        return;
+        return Ok(());
     }
     let apps = flatpak_apps.join(" ");
     let unit = format!(
@@ -1988,14 +2066,14 @@ WantedBy=multi-user.target
     );
     let unit_dir = root.join("etc/systemd/system");
     let wants_dir = unit_dir.join("multi-user.target.wants");
-    if fs::create_dir_all(&wants_dir).is_ok()
-        && fs::write(unit_dir.join("neodesk-firstboot-flatpak.service"), unit).is_ok()
-    {
-        let _ = std::os::unix::fs::symlink(
-            "/etc/systemd/system/neodesk-firstboot-flatpak.service",
-            wants_dir.join("neodesk-firstboot-flatpak.service"),
-        );
-    }
+    fs::create_dir_all(&wants_dir).map_err(|err| format!("mkdir {}: {err}", wants_dir.display()))?;
+    fs::write(unit_dir.join("neodesk-firstboot-flatpak.service"), unit)
+        .map_err(|err| format!("write neodesk-firstboot-flatpak.service: {err}"))?;
+    let link = wants_dir.join("neodesk-firstboot-flatpak.service");
+    let _ = fs::remove_file(&link);
+    std::os::unix::fs::symlink("/etc/systemd/system/neodesk-firstboot-flatpak.service", &link)
+        .map_err(|err| format!("symlink neodesk-firstboot-flatpak.service: {err}"))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2042,8 +2120,16 @@ mod tests {
         let updated = enable_multilib_and_parallel_downloads(sample);
         assert!(updated.contains("ParallelDownloads = 10"));
         assert!(updated.contains("\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n"));
+        assert!(updated.contains("\n[neodesk]\nSigLevel = Required DatabaseRequired\n"));
         let again = enable_multilib_and_parallel_downloads(&updated);
         assert_eq!(again.matches("[multilib]").count(), 1);
+        assert_eq!(again.matches("[neodesk]").count(), 1);
+
+        // Legacy unsigned `[neodesk]` blocks are automatically upgraded to strict GPG signing.
+        let legacy = "[options]\n[neodesk]\nSigLevel = Optional TrustAll\nInclude = /etc/pacman.d/neodesk-mirrorlist\n";
+        let upgraded = enable_multilib_and_parallel_downloads(legacy);
+        assert!(upgraded.contains("[neodesk]\nSigLevel = Required DatabaseRequired\n"));
+        assert!(!upgraded.contains("Optional TrustAll"));
     }
 
     #[test]
@@ -2183,6 +2269,10 @@ mod tests {
         fs::write(root.join("boot/initramfs-linux-lts.img"), b"LZ4-LTS").expect("initramfs lts");
 
         verify_target_boot_artifacts(root, &staged).expect("all boot artifacts verified");
+        // Legacy BIOS mode MUST require limine-bios.sys so an incomplete BIOS install never reports success.
+        assert!(verify_target_boot_artifacts_for_mode(root, &staged, false).is_err());
+        fs::write(root.join("boot/limine/limine-bios.sys"), b"LIMINE-BIOS").expect("limine-bios.sys");
+        verify_target_boot_artifacts_for_mode(root, &staged, false).expect("legacy BIOS artifacts verified");
         assert!(render_mkinitcpio_neodesk_conf().contains("MODULES+=(btrfs)"));
     }
 

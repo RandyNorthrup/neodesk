@@ -897,7 +897,43 @@ fn configure_neodesk_repo(channel: &str, env: &Environment<'_>) -> Result<(), He
 
     let existing = if env.pacman_conf.exists() { fs::read_to_string(&env.pacman_conf)? } else { String::new() };
     let has_neodesk = existing.lines().any(|line| line.trim() == "[neodesk]");
-    if !has_neodesk {
+    let updated = if has_neodesk {
+        // Upgrade any legacy unsigned `SigLevel = Optional TrustAll` inside `[neodesk]` to strict signing.
+        let mut in_neodesk = false;
+        let mut changed = false;
+        let mut lines = Vec::new();
+        for line in existing.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                in_neodesk = trimmed == "[neodesk]";
+            } else if in_neodesk && trimmed == "SigLevel = Optional TrustAll" {
+                lines.push("SigLevel = Required DatabaseRequired");
+                changed = true;
+                continue;
+            }
+            lines.push(line);
+        }
+        changed.then(|| {
+            let mut buf = lines.join("\n");
+            if existing.ends_with('\n') {
+                buf.push('\n');
+            }
+            buf
+        })
+    } else {
+        let mut buf = existing.clone();
+        if !buf.is_empty() && !buf.ends_with('\n') {
+            buf.push('\n');
+        }
+        buf.push_str(
+            "\n# NeoDesk OS official package & runtime updates\n\
+             [neodesk]\n\
+             SigLevel = Required DatabaseRequired\n\
+             Include = /etc/pacman.d/neodesk-mirrorlist\n",
+        );
+        Some(buf)
+    };
+    if let Some(updated) = updated {
         let backup = env.pacman_conf.with_file_name(format!(
             "{}{BACKUP_SUFFIX}",
             env.pacman_conf.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
@@ -905,16 +941,6 @@ fn configure_neodesk_repo(channel: &str, env: &Environment<'_>) -> Result<(), He
         if env.pacman_conf.exists() && !backup.exists() {
             fs::write(&backup, &existing)?;
         }
-        let mut updated = existing;
-        if !updated.is_empty() && !updated.ends_with('\n') {
-            updated.push('\n');
-        }
-        updated.push_str(
-            "\n# NeoDesk OS official package & runtime updates\n\
-             [neodesk]\n\
-             SigLevel = Optional TrustAll\n\
-             Include = /etc/pacman.d/neodesk-mirrorlist\n",
-        );
         if let Some(parent) = env.pacman_conf.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -1431,6 +1457,8 @@ mod tests {
         assert!(mirror.contains("https://neodesk-updates.objectipy.workers.dev/stable/$arch"));
         let conf = fs::read_to_string(dir.path().join("etc/pacman.conf")).expect("pacman.conf");
         assert_eq!(conf.matches("[neodesk]").count(), 1);
+        assert!(conf.contains("SigLevel = Required DatabaseRequired"));
+        assert!(!conf.contains("Optional TrustAll"));
         assert!(dir.path().join("etc/pacman.conf.before-neodesk").exists());
 
         // Switching to testing updates mirrorlist without duplicating [neodesk].
@@ -1439,6 +1467,17 @@ mod tests {
         assert!(mirror2.contains("https://neodesk-updates.objectipy.workers.dev/testing/$arch"));
         let conf2 = fs::read_to_string(dir.path().join("etc/pacman.conf")).expect("pacman.conf2");
         assert_eq!(conf2.matches("[neodesk]").count(), 1);
+
+        // Legacy unsigned `[neodesk]` block is automatically upgraded to `SigLevel = Required DatabaseRequired`.
+        fs::write(
+            dir.path().join("etc/pacman.conf"),
+            "[options]\n[neodesk]\nSigLevel = Optional TrustAll\nInclude = /etc/pacman.d/neodesk-mirrorlist\n",
+        )
+        .expect("write legacy");
+        assert_eq!(run_with(&words(&["configure-neodesk-repo", "stable"]), &mut env), EXIT_OK);
+        let conf3 = fs::read_to_string(dir.path().join("etc/pacman.conf")).expect("pacman.conf3");
+        assert!(conf3.contains("SigLevel = Required DatabaseRequired"));
+        assert!(!conf3.contains("Optional TrustAll"));
     }
 
     #[test]
