@@ -2382,7 +2382,7 @@ DRILLS = [
         "    seconds.saturating_add(Duration::from_nanos(u64::from(nsec))) // whatever the compositor sends\n",
         "    seconds + Duration::from_nanos(u64::from(nsec))\n",
         SCREENSHOT_UNIT,
-        r"overflow when adding durations",
+        r"overflow when adding durations|adding durations should not exceed",
     ),
     Drill(
         "nest-waits-out-hyprlands-crash-at-exit",
