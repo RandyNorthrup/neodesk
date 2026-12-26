@@ -4,9 +4,9 @@
     "packageManagerCertified": 500,
     "updated": "2026-12-25",
     "devicesCertified": 4,
-    "fleetCatalogCertified": 14180,
-    "fleetGuiCertified": 7009,
-    "totalHardwareRuns": 19310
+    "fleetCatalogCertified": 14714,
+    "fleetGuiCertified": 7331,
+    "totalHardwareRuns": 19844
   },
   "entries": [
     {
@@ -749,7 +749,7 @@
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "vectric-aspire-13.png",
       "verified": "2026-12-22",
-      "notes": "Full 3D relief sculpting, modeling tools, and hardware OpenGL CNC canvas \u2014 powered by NeoDesk's winebuild PE DOS header e_cblp=0x0090 fix.",
+      "notes": "Full 3D relief sculpting, modeling tools, and hardware OpenGL CNC canvas — powered by NeoDesk's winebuild PE DOS header e_cblp=0x0090 fix.",
       "devices": {
         "uhd617": {
           "status": "certified",
