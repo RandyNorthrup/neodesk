@@ -111,10 +111,22 @@ if [ "${NEODESK_BUILD_MESA:-0}" = "1" ]; then
 	)
 fi
 
-if [ "${NEODESK_BUILD_DISPLAYLINK:-1}" = "1" ]; then
+# Pinned audited AUR commit SHAs for optional DisplayLink rebuilds (`C-1` — never build unpinned AUR HEAD).
+EVDI_AUR_COMMIT="9f1f2b56b06cd24b89ff8411cec96122eb6f157b"
+DISPLAYLINK_AUR_COMMIT="8b49499d8f59f494c3b28580c5a361fd66ca0a9a"
+
+if [ "${NEODESK_BUILD_DISPLAYLINK:-0}" = "1" ]; then
 	for dl_pkg in evdi-dkms displaylink; do
-		echo "==> Building ${dl_pkg} Arch package for DisplayLink USB-C/USB3 dock plug-and-play..."
-		git clone --depth=1 "https://aur.archlinux.org/${dl_pkg}.git" "$work/$dl_pkg"
+		expected_sha="$EVDI_AUR_COMMIT"
+		[ "$dl_pkg" = "displaylink" ] && expected_sha="$DISPLAYLINK_AUR_COMMIT"
+		echo "==> Building pinned ${dl_pkg} (${expected_sha:0:12}) Arch package for DisplayLink docks..."
+		git clone "https://aur.archlinux.org/${dl_pkg}.git" "$work/$dl_pkg"
+		git -C "$work/$dl_pkg" checkout --detach "$expected_sha"
+		actual_sha="$(git -C "$work/$dl_pkg" rev-parse HEAD)"
+		if [ "$actual_sha" != "$expected_sha" ]; then
+			echo "build-repo: ${dl_pkg} commit mismatch (expected $expected_sha, got $actual_sha)" >&2
+			exit 1
+		fi
 		(
 			cd "$work/$dl_pkg"
 			makepkg --nodeps --noconfirm
@@ -132,15 +144,16 @@ ost_ver="${ost_tag#v}"
 ost_asset="OST-${ost_ver}-x86_64.AppImage"
 ost_base="https://github.com/RandyNorthrup/ost/releases/download/${ost_tag}"
 mkdir -p "$work/ost-bin"
-curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "https://raw.githubusercontent.com/RandyNorthrup/ost/${ost_tag}/desktop/packaging/aur/ost-bin/PKGBUILD" -o "$work/ost-bin/PKGBUILD"
+# Use the audited in-repo PKGBUILD template instead of executing remote unverified PKGBUILDs (`C-1`).
+cp "$root/packaging/ost-bin/PKGBUILD" "$work/ost-bin/PKGBUILD"
 ost_sha256="$(curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "${ost_base}/SHA256SUMS" | awk -v asset="$ost_asset" '$2 == asset { print $1; exit }')"
 if [[ ! "$ost_sha256" =~ ^[0-9a-f]{64}$ ]]; then
 	echo "build-repo: missing or invalid SHA-256 for $ost_asset in RandyNorthrup/ost $ost_tag SHA256SUMS" >&2
 	exit 1
 fi
 sed -i -e "s/^pkgver=.*/pkgver=${ost_ver}/" -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('${ost_sha256}')/" "$work/ost-bin/PKGBUILD"
-echo "==> Building ost-bin ($ost_ver) Arch package from upstream RandyNorthrup/ost..."
-(cd "$work/ost-bin" && makepkg --syncdeps --noconfirm)
+echo "==> Building ost-bin ($ost_ver) Arch package using audited in-repo PKGBUILD..."
+(cd "$work/ost-bin" && makepkg --nodeps --noconfirm)
 
 echo "==> Resolving latest official Google Chrome Stable release..."
 chrome_meta="$(curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages | awk '/^Package: google-chrome-stable$/{p=1} p{print} p && /^$/{exit}')"
@@ -197,47 +210,9 @@ for nv_aur in nvidia-580xx-utils lib32-nvidia-580xx-utils nvidia-580xx-settings;
 	fi
 done
 
-echo "==> Indexing [neodesk] Pacman repository database..."
-repo_args=(-R)
-if [ -n "${NEODESK_GPG_KEY:-}" ]; then
-	echo "==> Signing all built packages with GPG key ${NEODESK_GPG_KEY}..."
-	for pkg in "$out_dir"/*.pkg.tar.zst; do
-		[ -f "$pkg" ] || continue
-		gpg --batch --yes --detach-sign --no-armor -u "$NEODESK_GPG_KEY" -o "${pkg}.sig" "$pkg"
-	done
-	repo_args+=(--sign --key "$NEODESK_GPG_KEY")
+if [ "${NEODESK_SKIP_INDEX:-0}" = "1" ]; then
+	echo "==> NEODESK_SKIP_INDEX=1: built unsigned packages ready in $out_dir (isolated signing runs next)."
+	exit 0
 fi
-(
-	cd "$out_dir"
-	# Preserve prebuilt companion packages (wine-neodesk, nvidia-580xx-*, opencl-mesa-neodesk, etc.)
-	# already hosted in the channel DB when a tag CI build only rebuilds core NeoDesk packages.
-	if [ "${NEODESK_MERGE_UPSTREAM_DB:-1}" = "1" ]; then
-		upstream_base="${NEODESK_UPSTREAM_REPO_URL:-https://neodesk-updates.objectipy.workers.dev}/${NEODESK_CHANNEL:-stable}/x86_64"
-		curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "${upstream_base}/neodesk.db.tar.zst" -o neodesk.db.tar.zst 2>/dev/null || rm -f neodesk.db.tar.zst
-		curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "${upstream_base}/neodesk.files.tar.zst" -o neodesk.files.tar.zst 2>/dev/null || rm -f neodesk.files.tar.zst
-	fi
-	repo-add "${repo_args[@]}" neodesk.db.tar.zst ./*.pkg.tar.zst
-	# Replace symlinks with real copies so object storage (Cloudflare R2 / S3) serves neodesk.db & neodesk.files directly.
-	for sym in neodesk.db neodesk.db.sig neodesk.files neodesk.files.sig; do
-		if [ -L "$sym" ]; then
-			target="$(readlink -f "$sym")"
-			rm -f "$sym"
-			cp "$target" "$sym"
-		fi
-	done
-	sha512sum ./*.pkg.tar.zst neodesk.db.tar.zst >SHA512SUMS
-	if [ -n "${NEODESK_GPG_KEY:-}" ]; then
-		gpg --batch --yes --armor --detach-sign -u "$NEODESK_GPG_KEY" -o SHA512SUMS.asc SHA512SUMS
-	fi
-	# Optional NIST FIPS 204 ML-DSA-87 post-quantum detached signature (OpenSSL 3.5+/3.6+).
-	if [ -n "${NEODESK_MLDSA_KEY:-}" ] && [ -f "$NEODESK_MLDSA_KEY" ]; then
-		openssl pkeyutl -sign -inkey "$NEODESK_MLDSA_KEY" -rawin -in SHA512SUMS -out SHA512SUMS.mldsa87.sig
-	fi
-	python3 "$here/generate-channel-json.py" "." "${NEODESK_CHANNEL:-stable}" "x86_64" >"channel.json"
-)
 
-if [ -n "${NEODESK_GPG_KEY:-}" ]; then
-	echo "Signed [neodesk] repository ready at $out_dir (GPG key: $NEODESK_GPG_KEY)"
-else
-	echo "Unsigned [neodesk] repository ready at $out_dir (set NEODESK_GPG_KEY to sign)"
-fi
+exec bash "$here/sign-and-index.sh" "$out_dir" "$out_dir"

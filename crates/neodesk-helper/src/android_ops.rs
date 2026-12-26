@@ -12,13 +12,21 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+
+use rustix::fs::{FileType, Mode, OFlags, Stat, fstat, open, openat};
+use rustix::mount::{UnmountFlags, mount_bind, unmount};
 
 use crate::{Environment, HelperError};
+
+const ANDROID_SAFE_MOUNTS_ROOT: &str = "/run/neodesk/android-mounts";
+const ANDROID_IO_OWNER_FILE: &str = "/var/lib/neodesk/android-io-owner";
+const MAX_ICON_BYTES: usize = 4 * 1024 * 1024;
 
 const WAYDROID: &str = "/usr/bin/waydroid";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
@@ -328,6 +336,95 @@ fn detect_media_nodes(dev_dir: &Path) -> Vec<PathBuf> {
     nodes
 }
 
+/// Open `dir` strictly without following a trailing symlink and verify it is a directory.
+fn open_dir_nofollow(dir: &Path) -> Result<(OwnedFd, Stat), HelperError> {
+    let fd = open(dir, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(|err| HelperError::Refused(format!("refusing {}: {err}", dir.display())))?;
+    let st = fstat(&fd).map_err(|err| HelperError::Refused(format!("fstat {}: {err}", dir.display())))?;
+    if FileType::from_raw_mode(st.st_mode) != FileType::Directory {
+        return Err(HelperError::Refused(format!("{} is not a directory", dir.display())));
+    }
+    Ok((fd, st))
+}
+
+/// Walk `rel` underneath an already-opened directory descriptor `root_fd` component-by-component
+/// with `O_NOFOLLOW`, rejecting `..`, absolute paths, and any symbolic link along the way.
+fn open_no_symlink_dir_under(root_fd: &OwnedFd, rel: &Path) -> Result<OwnedFd, HelperError> {
+    let mut cur: Option<OwnedFd> = None;
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                let parent = cur.as_ref().unwrap_or(root_fd);
+                let next = openat(
+                    parent,
+                    seg,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|err| {
+                    HelperError::Refused(format!(
+                        "refusing symlink or inaccessible dir component {}: {err}",
+                        seg.display()
+                    ))
+                })?;
+                cur = Some(next);
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(HelperError::Refused(format!("invalid path component in {}", rel.display())));
+            }
+        }
+    }
+    if let Some(fd) = cur {
+        Ok(fd)
+    } else {
+        openat(root_fd, ".", OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|err| HelperError::Refused(format!("reopen dir fd: {err}")))
+    }
+}
+
+/// Walk `rel` underneath `root_fd` using `openat(..., O_NOFOLLOW)` on every component and open the
+/// final target as a regular file (`O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`) with verified `fstat`
+/// metadata. Eliminates TOCTOU symlink races and FIFO/device-node hangs completely.
+fn open_no_symlink_file_under(root_fd: &OwnedFd, rel: &Path) -> Result<(fs::File, Stat), HelperError> {
+    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => parts.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(HelperError::Refused(format!("invalid path component in {}", rel.display())));
+            }
+        }
+    }
+    let Some((leaf, dirs)) = parts.split_last() else {
+        return Err(HelperError::Refused("empty relative file path".to_owned()));
+    };
+    let mut cur: Option<OwnedFd> = None;
+    for seg in dirs {
+        let parent = cur.as_ref().unwrap_or(root_fd);
+        let next = openat(
+            parent,
+            *seg,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|err| HelperError::Refused(format!("refusing symlink or dir component {}: {err}", seg.display())))?;
+        cur = Some(next);
+    }
+    let parent = cur.as_ref().unwrap_or(root_fd);
+    let fd =
+        openat(parent, *leaf, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|err| {
+                HelperError::Refused(format!("refusing symlink or unreadable file {}: {err}", leaf.display()))
+            })?;
+    let st = fstat(&fd).map_err(|err| HelperError::Refused(format!("fstat {}: {err}", leaf.display())))?;
+    if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+        return Err(HelperError::Refused(format!("refusing non-regular file {}", leaf.display())));
+    }
+    Ok((fs::File::from(fd), st))
+}
+
 /// Walk `rel` underneath `root` component-by-component, refusing `..`/absolute components and ANY
 /// symbolic link at `root` or along `rel`. Prevents root helper symlink-following attacks inside `$HOME`.
 fn resolve_no_symlink_path(root: &Path, rel: &Path) -> Result<PathBuf, HelperError> {
@@ -362,17 +459,23 @@ fn validate_safe_user_folder(home: &Path, folder: &str, expected_uid: u32) -> Op
     if folder.is_empty() || folder.contains('/') || folder.contains("..") {
         return None;
     }
-    let home_meta = fs::symlink_metadata(home).ok()?;
-    if home_meta.file_type().is_symlink() || !home_meta.is_dir() || home_meta.uid() != expected_uid {
+    let (home_fd, home_st) = open_dir_nofollow(home).ok()?;
+    if home_st.st_uid != expected_uid {
         return None;
     }
-    let target = home.join(folder);
-    let meta = fs::symlink_metadata(&target).ok()?;
-    if meta.file_type().is_symlink() || !meta.is_dir() || meta.uid() != expected_uid {
+    let dir_fd = openat(
+        &home_fd,
+        folder,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let st = fstat(&dir_fd).ok()?;
+    if FileType::from_raw_mode(st.st_mode) != FileType::Directory || st.st_uid != expected_uid {
         return None;
     }
     let canon_home = fs::canonicalize(home).ok()?;
-    let canon_target = fs::canonicalize(&target).ok()?;
+    let canon_target = fs::canonicalize(home.join(folder)).ok()?;
     if canon_target != canon_home.join(folder) {
         return None;
     }
@@ -382,10 +485,117 @@ fn validate_safe_user_folder(home: &Path, folder: &str, expected_uid: u32) -> Op
     Some(canon_target)
 }
 
-/// Render `/var/lib/waydroid/lxc/waydroid/config_neodesk` staging ONLY validated real `$HOME` folders
-/// under `/mnt_extra/neodesk_host/*` (propagated into `/mnt/pass_through/0/emulated/0/*` on boot so
-/// Android 13 `MediaProvider` FUSE exposes them at `/storage/emulated/0/*`) alongside USB Host
-/// (`/dev/bus/usb`), existing V4L2 media nodes, and verified non-keyboard gamepads.
+fn is_path_mountpoint(target: &Path) -> bool {
+    let want = target.to_string_lossy();
+    let Ok(info) = fs::read_to_string("/proc/self/mountinfo") else {
+        return false;
+    };
+    info.lines().any(|line| line.split_whitespace().nth(4) == Some(want.as_ref()))
+}
+
+fn ensure_root_owned_dir(path: &Path) -> Result<(), HelperError> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(HelperError::Refused(format!("refusing non-directory staging path {}", path.display())));
+        }
+    } else {
+        fs::create_dir(path)?;
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    Ok(())
+}
+
+/// Bind-mount each verified, non-symlink, user-owned `$HOME` folder through its `openat(O_NOFOLLOW)`
+/// file descriptor into root-owned `/run/neodesk/android-mounts/<uid>/<AndroidName>` (`H-2`).
+/// Because LXC mounts ONLY from `/run/neodesk/android-mounts/<uid>/*` (which the user cannot tamper
+/// with) and this function re-validates on every container start, swapping `$HOME/Downloads` to a
+/// symlink after `android-configure-io` can never expose `/root` or another user's directory.
+fn stage_verified_user_folders(uid: u32, home: &Path) -> Result<Vec<(PathBuf, &'static str)>, HelperError> {
+    ensure_root_owned_dir(Path::new("/run/neodesk"))?;
+    ensure_root_owned_dir(Path::new(ANDROID_SAFE_MOUNTS_ROOT))?;
+    let user_stage_root = PathBuf::from(ANDROID_SAFE_MOUNTS_ROOT).join(uid.to_string());
+    ensure_root_owned_dir(&user_stage_root)?;
+
+    let (home_fd, home_st) = open_dir_nofollow(home)?;
+    if home_st.st_uid != uid {
+        return Err(HelperError::Refused(format!("home directory {} is not owned by uid {uid}", home.display())));
+    }
+
+    let mut staged: Vec<(PathBuf, &'static str)> = Vec::new();
+    for (host_name, android_name) in USER_FOLDER_MOUNTS {
+        let stage_dir = user_stage_root.join(android_name);
+        if is_path_mountpoint(&stage_dir) {
+            let _ = unmount(&stage_dir, UnmountFlags::DETACH);
+        }
+        let opened = openat(
+            &home_fd,
+            host_name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .ok()
+        .and_then(|fd| {
+            let st = fstat(&fd).ok()?;
+            (FileType::from_raw_mode(st.st_mode) == FileType::Directory && st.st_uid == uid).then_some(fd)
+        });
+
+        let Some(dir_fd) = opened else {
+            // Folder missing, replaced with a symlink, or not owned by `uid`: remove staging dir so LXC skips it.
+            let _ = fs::remove_dir(&stage_dir);
+            continue;
+        };
+
+        ensure_root_owned_dir(&stage_dir)?;
+        let proc_fd_path = format!("/proc/self/fd/{}", dir_fd.as_raw_fd());
+        mount_bind(&proc_fd_path, &stage_dir)
+            .map_err(|err| HelperError::Failed(format!("bind-mount verified folder {host_name}: {err}")))?;
+        staged.push((stage_dir, android_name));
+    }
+    Ok(staged)
+}
+
+fn lookup_home_by_uid(uid: u32, env: &Environment<'_>) -> Option<PathBuf> {
+    let passwd = fs::read_to_string(&env.passwd_file).ok()?;
+    for line in passwd.lines() {
+        let cols: Vec<&str> = line.split(':').collect();
+        if cols.len() >= 6 && cols[2].parse::<u32>().ok() == Some(uid) && uid >= 1000 {
+            let home = PathBuf::from(cols[5]);
+            if home.is_absolute() && home != Path::new("/") {
+                return Some(home);
+            }
+        }
+    }
+    None
+}
+
+/// Re-validate and refresh root-owned `/run/neodesk/android-mounts/<uid>/*` before container start (`H-2`).
+fn refresh_staged_android_mounts(env: &Environment<'_>) -> Result<(), HelperError> {
+    let Ok(raw_uid) = fs::read_to_string(ANDROID_IO_OWNER_FILE) else {
+        return Ok(());
+    };
+    let Ok(uid) = raw_uid.trim().parse::<u32>() else {
+        return Ok(());
+    };
+    if uid < 1000 {
+        return Err(HelperError::Refused("invalid Android I/O owner UID".to_owned()));
+    }
+    let Some(home) = lookup_home_by_uid(uid, env) else {
+        return Ok(());
+    };
+    let _ = stage_verified_user_folders(uid, &home)?;
+    Ok(())
+}
+
+/// Internal root-only entry point invoked by `waydroid-container.service` `ExecStartPre` so verified
+/// host-folder bind mounts are always re-checked against `O_NOFOLLOW` before LXC starts (`H-2`).
+pub(crate) fn android_refresh_mounts(env: &mut Environment<'_>) -> Result<(), HelperError> {
+    refresh_staged_android_mounts(env)
+}
+
+/// Render `/var/lib/waydroid/lxc/waydroid/config_neodesk` staging ONLY root-owned verified bind-mount
+/// paths under `/run/neodesk/android-mounts/<uid>/*` into `/mnt_extra/neodesk_host/*` (propagated into
+/// `/mnt/pass_through/0/emulated/0/*` on boot so Android 13 `MediaProvider` FUSE exposes them at
+/// `/storage/emulated/0/*`) alongside USB Host (`/dev/bus/usb`), V4L2 media nodes, and gamepads.
 fn render_neodesk_lxc_io_config(
     safe_folder_mounts: &[(PathBuf, &str)],
     media_nodes: &[PathBuf],
@@ -395,7 +605,7 @@ fn render_neodesk_lxc_io_config(
 
     let mut out = String::from(
         "# Managed automatically by NeoDesk OS (neodesk-helper android-configure-io).\n\
-         # Bind-mounts real user folders and safe hardware I/O directly into the Android container.\n",
+         # Bind-mounts verified user folders (staged under root-owned /run/neodesk/android-mounts) and safe hardware I/O.\n",
     );
     for (src, android_name) in safe_folder_mounts {
         let src_s = src.to_string_lossy();
@@ -475,10 +685,11 @@ fn resolve_authorized_human_user(username: &str, env: &Environment<'_>) -> Resul
     Err(HelperError::Refused(format!("unknown user {username:?}")))
 }
 
-/// Configure full native Android I/O for `username` (`H261`):
-/// - Bind-mount ONLY validated non-symlink user-owned `$HOME/{Downloads,Documents,Pictures,Music,Videos}`
-///   into Android shared storage with symmetric `media_rw` (`1023`) + user POSIX ACLs applied with dropped
-///   unprivileged `(uid, gid)`.
+/// Configure full native Android I/O for `username` (`H261`, hardened `H-2`):
+/// - Validate non-symlink user-owned `$HOME/{Downloads,Documents,Pictures,Music,Videos}` via
+///   `openat(O_NOFOLLOW)` + `fstat(st_uid == uid)`, apply symmetric `media_rw` (`1023`) + user POSIX ACLs
+///   as unprivileged `(uid, gid)`, and bind-mount through the verified descriptor into root-owned
+///   `/run/neodesk/android-mounts/<uid>/*`.
 /// - Clean up any legacy broken host symlinks inside `~/.local/share/waydroid/data/media/0/` without
 ///   traversing symlinks along the path.
 /// - Expose `/dev/bus/usb`, `/dev/media*`, and verified non-keyboard gamepads into LXC.
@@ -491,23 +702,20 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
         return Err(HelperError::Failed("Android runtime is not initialized yet — run android-init first.".to_owned()));
     }
 
-    // 1. Validate each user folder (must be a real directory owned by `uid`, zero symlinks) before
-    //    applying POSIX ACLs as the unprivileged user `(uid, gid)` or emitting LXC bind mounts.
+    // 1. Apply POSIX ACLs as unprivileged `(uid, gid)` on validated user folders and clean legacy symlinks.
     let safe_media_root = resolve_no_symlink_path(&home, Path::new(".local/share/waydroid/data/media/0")).ok();
     let acl_spec = format!(
         "u:{ANDROID_MEDIA_RW_ID}:rwx,d:u:{ANDROID_MEDIA_RW_ID}:rwx,\
          g:{ANDROID_MEDIA_RW_ID}:rwx,d:g:{ANDROID_MEDIA_RW_ID}:rwx,\
          u:{uid}:rwx,d:u:{uid}:rwx"
     );
-    let mut safe_mounts: Vec<(PathBuf, &str)> = Vec::new();
     for (host_name, android_name) in USER_FOLDER_MOUNTS {
-        if let Some(real_dir) = validate_safe_user_folder(&home, host_name, uid) {
-            if Path::new(SETFACL).is_file() {
-                // Drop root privileges before calling setfacl so even a TOCTOU swap cannot alter
-                // ACLs on any path the target user does not own.
-                let _ = Command::new(SETFACL).uid(uid).gid(gid).args(["-m", &acl_spec]).arg(&real_dir).status();
-            }
-            safe_mounts.push((real_dir, android_name));
+        if let Some(real_dir) = validate_safe_user_folder(&home, host_name, uid)
+            && Path::new(SETFACL).is_file()
+        {
+            // Drop root privileges before calling setfacl so even a TOCTOU swap cannot alter
+            // ACLs on any path the target user does not own.
+            let _ = Command::new(SETFACL).uid(uid).gid(gid).args(["-m", &acl_spec]).arg(&real_dir).status();
         }
         if let Some(ref media_root) = safe_media_root
             && media_root.is_dir()
@@ -522,10 +730,22 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
         }
     }
 
-    // 2. Write `/var/lib/waydroid/lxc/waydroid/config_neodesk` atomically & ensure LXC includes it.
+    // 2. Stage verified non-symlink user folders under root-owned `/run/neodesk/android-mounts/<uid>/*`
+    //    and record the authorized UID in root-only `/var/lib/neodesk/android-io-owner` so every future
+    //    `android-start` / `waydroid-container.service` startup re-validates via `O_NOFOLLOW`.
+    let owner_dir = Path::new("/var/lib/neodesk");
+    fs::create_dir_all(owner_dir)?;
+    fs::set_permissions(owner_dir, fs::Permissions::from_mode(0o700))?;
+    let owner_tmp = Path::new(ANDROID_IO_OWNER_FILE).with_extension("neodesk-tmp");
+    fs::write(&owner_tmp, format!("{uid}\n"))?;
+    fs::set_permissions(&owner_tmp, fs::Permissions::from_mode(0o600))?;
+    fs::rename(&owner_tmp, ANDROID_IO_OWNER_FILE)?;
+    let staged_mounts = stage_verified_user_folders(uid, &home)?;
+
+    // 3. Write `/var/lib/waydroid/lxc/waydroid/config_neodesk` pointing strictly at root-owned staging paths.
     let media_nodes = detect_media_nodes(Path::new("/dev"));
     let gamepads = detect_gamepad_nodes(Path::new("/dev/input"), Path::new("/sys/class/input"));
-    let body = render_neodesk_lxc_io_config(&safe_mounts, &media_nodes, &gamepads);
+    let body = render_neodesk_lxc_io_config(&staged_mounts, &media_nodes, &gamepads);
     let tmp = lxc_neodesk.with_extension("neodesk-tmp");
     fs::write(&tmp, body.as_bytes())?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
@@ -540,7 +760,7 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
         fs::rename(&cfg_tmp, lxc_config)?;
     }
 
-    // 3. Provision USB Host feature + boot-time FUSE shared-folder propagator inside vendor overlay.
+    // 4. Provision USB Host feature + boot-time FUSE shared-folder propagator inside vendor overlay.
     let overlay_vnd = Path::new(WAYDROID_OVERLAY_VND);
     write_overlay_file(
         &overlay_vnd.join("etc/permissions/android.hardware.usb.host.xml"),
@@ -558,7 +778,7 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
         0o644,
     )?;
 
-    // 4. Ensure `firewalld` has loaded the declarative `neodesk-android` zone & NAT policy.
+    // 5. Ensure `firewalld` has loaded the declarative `neodesk-android` zone & NAT policy.
     if Path::new(FIREWALL_CMD).is_file()
         && Command::new(SYSTEMCTL)
             .args(["is-active", "--quiet", "firewalld.service"])
@@ -577,7 +797,7 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
     let _ = writeln!(
         std::io::stdout(),
         "Configured Android I/O for {username} ({} user folders, USB host, {} gamepad node(s)).",
-        safe_mounts.len(),
+        staged_mounts.len(),
         gamepads.len()
     );
     Ok(())
@@ -823,8 +1043,10 @@ fn provision_aosp13_btservices(apk_dst: &Path, jni_dst: &Path) -> Result<(), Hel
     res
 }
 
-/// Ensure the background container service is active (recovering cleanly if stuck in FROZEN state).
-pub(crate) fn android_start(_env: &mut Environment<'_>) -> Result<(), HelperError> {
+/// Ensure the background container service is active (recovering cleanly if stuck in FROZEN state),
+/// always re-validating verified host folder bind mounts under `/run/neodesk/android-mounts` first (`H-2`).
+pub(crate) fn android_start(env: &mut Environment<'_>) -> Result<(), HelperError> {
+    let _ = refresh_staged_android_mounts(env);
     let status = run_checked(WAYDROID, &["status"]).unwrap_or_default();
     if status.contains("Container:\tFROZEN") || status.contains("Container: FROZEN") {
         let _ = run_checked(WAYDROID, &["container", "stop"]);
@@ -1122,7 +1344,6 @@ fn score_apk_icon_entry(name: &str) -> i32 {
 }
 
 fn is_valid_raster_icon(bytes: &[u8]) -> bool {
-    const MAX_ICON_BYTES: usize = 4 * 1024 * 1024;
     if bytes.len() < 128 || bytes.len() > MAX_ICON_BYTES {
         return false;
     }
@@ -1131,19 +1352,36 @@ fn is_valid_raster_icon(bytes: &[u8]) -> bool {
     is_png || is_webp
 }
 
+fn read_bounded_bytes(mut reader: impl Read, max_bytes: usize) -> Result<Vec<u8>, HelperError> {
+    let mut buf = Vec::new();
+    reader.by_ref().take((max_bytes + 1) as u64).read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(HelperError::Refused("icon payload exceeds maximum 4 MiB bound".to_owned()));
+    }
+    Ok(buf)
+}
+
 /// Extract the highest-resolution raster launcher icon for an already-installed Android package
 /// (including apps installed directly inside Google Play Store) and stream raw PNG/WebP bytes to
-/// stdout so the unprivileged caller writes its own icon file with zero root writes in `$HOME` (`H263`).
+/// stdout (`H263`, hardened `M-1`):
+/// - Every file inside `$HOME/.local/share/waydroid/data` is opened strictly via `openat(O_NOFOLLOW)`
+///   on an already-verified `home_fd` (`st_uid == uid`, `st_nlink == 1`) with zero TOCTOU race.
+/// - `bsdtar` parses APK archives strictly with dropped unprivileged `(uid, gid)` and bounded 4 MiB reads.
 pub(crate) fn android_export_icon(package_name: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
     validate_android_pkg_name(package_name)?;
-    let (_uid, _gid, home) = resolve_caller_human_user(env)?;
-    let waydroid_data = resolve_no_symlink_path(&home, Path::new(".local/share/waydroid/data"))?;
+    let (uid, gid, home) = resolve_caller_human_user(env)?;
+    let (home_fd, home_st) = open_dir_nofollow(&home)?;
+    if home_st.st_uid != uid {
+        return Err(HelperError::Refused("home directory is not owned by caller".to_owned()));
+    }
+    let waydroid_data_fd = open_no_symlink_dir_under(&home_fd, Path::new(".local/share/waydroid/data"))?;
 
-    // 1. Prefer Waydroid's already-rendered adaptive PNG icon if valid (refusing any symlink along the path).
-    if let Ok(rendered) = resolve_no_symlink_path(&waydroid_data, Path::new(&format!("icons/{package_name}.png")))
-        && let Ok(meta) = fs::symlink_metadata(&rendered)
-        && meta.file_type().is_file()
-        && let Ok(bytes) = fs::read(&rendered)
+    // 1. Prefer Waydroid's already-rendered adaptive PNG icon via race-free `openat(O_NOFOLLOW)`.
+    if let Ok((icon_file, icon_st)) =
+        open_no_symlink_file_under(&waydroid_data_fd, Path::new(&format!("icons/{package_name}.png")))
+        && icon_st.st_nlink == 1
+        && (icon_st.st_uid == uid || icon_st.st_uid == 1000)
+        && let Ok(bytes) = read_bounded_bytes(icon_file, MAX_ICON_BYTES)
         && bytes.len() >= 256
         && is_valid_raster_icon(&bytes)
     {
@@ -1151,7 +1389,8 @@ pub(crate) fn android_export_icon(package_name: &str, env: &mut Environment<'_>)
         return Ok(());
     }
 
-    // 2. Locate base.apk via `pm path <pkg>` and extract the highest-resolution raster icon directly from host data.
+    // 2. Locate base.apk via `pm path <pkg>`, open race-free with `openat(O_NOFOLLOW)`, and parse the
+    //    APK archive strictly with unprivileged `(uid, gid)` and a hard 4 MiB output ceiling.
     let pm_out = run_checked(WAYDROID, &["shell", "--", "pm", "path", package_name])?;
     let rel_apk = pm_out
         .lines()
@@ -1160,12 +1399,27 @@ pub(crate) fn android_export_icon(package_name: &str, env: &mut Environment<'_>)
         .or_else(|| pm_out.lines().find_map(|l| l.trim().strip_prefix("package:")))
         .and_then(|p| p.strip_prefix("/data/"))
         .ok_or_else(|| HelperError::Failed(format!("could not locate installed APK for {package_name}")))?;
-    let host_apk = resolve_no_symlink_path(&waydroid_data, Path::new(rel_apk))?;
-    if !fs::symlink_metadata(&host_apk).is_ok_and(|m| m.file_type().is_file()) {
-        return Err(HelperError::Failed(format!("APK path not accessible on host for {package_name}")));
+    let (mut apk_file, apk_st) = open_no_symlink_file_under(&waydroid_data_fd, Path::new(rel_apk))?;
+    if apk_st.st_nlink != 1 || !(apk_st.st_uid == uid || apk_st.st_uid == 1000) {
+        return Err(HelperError::Refused(format!(
+            "refusing untrusted APK file ownership/link count for {package_name}"
+        )));
     }
-    let list_out = run_checked(BSDTAR, &["-tf", &host_apk.to_string_lossy()])?;
-    let best_entry = list_out
+
+    let list_child = Command::new(BSDTAR)
+        .args(["-tf", "-"])
+        .uid(uid)
+        .gid(gid)
+        .stdin(apk_file.try_clone()?)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let list_out = list_child.wait_with_output()?;
+    if !list_out.status.success() {
+        return Err(HelperError::Failed(format!("could not list APK entries for {package_name}")));
+    }
+    let list_text = String::from_utf8_lossy(&list_out.stdout);
+    let best_entry = list_text
         .lines()
         .map(str::trim)
         .filter_map(|name| {
@@ -1176,11 +1430,33 @@ pub(crate) fn android_export_icon(package_name: &str, env: &mut Environment<'_>)
         .map(|(_, name)| name.to_owned())
         .ok_or_else(|| HelperError::Failed(format!("no raster icon entry in APK for {package_name}")))?;
 
-    let extracted = Command::new(BSDTAR).args(["-xOf"]).arg(&host_apk).arg("--").arg(&best_entry).output()?;
-    if !extracted.status.success() || !is_valid_raster_icon(&extracted.stdout) {
+    apk_file.seek(SeekFrom::Start(0))?;
+    let mut extract_child = Command::new(BSDTAR)
+        .args(["-xOf", "-", "--", &best_entry])
+        .uid(uid)
+        .gid(gid)
+        .stdin(apk_file)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let bytes = {
+        let Some(stdout) = extract_child.stdout.take() else {
+            let _ = extract_child.kill();
+            let _ = extract_child.wait();
+            return Err(HelperError::Failed("missing bsdtar stdout pipe".to_owned()));
+        };
+        let res = read_bounded_bytes(stdout, MAX_ICON_BYTES);
+        if res.is_err() {
+            let _ = extract_child.kill();
+        }
+        res
+    };
+    let status = extract_child.wait()?;
+    let bytes = bytes?;
+    if !status.success() || !is_valid_raster_icon(&bytes) {
         return Err(HelperError::Failed(format!("could not extract valid raster icon entry {best_entry}")));
     }
-    std::io::stdout().write_all(&extracted.stdout)?;
+    std::io::stdout().write_all(&bytes)?;
     Ok(())
 }
 
@@ -1203,42 +1479,56 @@ pub(crate) fn android_uninstall(package_name: &str, _env: &mut Environment<'_>) 
 
 /// Atomically install a folder of split `.apk` files (`.xapk`/`.apkm`/`.apks`) into the running Android container
 /// via `pm install-create` → `pm install-write` → `pm install-commit`.
-pub(crate) fn android_install_splits(staging_dir_raw: &str, _env: &mut Environment<'_>) -> Result<(), HelperError> {
+/// Hardened (`H-1`): opens staging directory and every `.apk` with `O_NOFOLLOW | O_NONBLOCK`, verifying via
+/// `fstat` that every descriptor is a regular file owned by the calling user (never root/other users) before
+/// streaming the already-opened descriptor directly into `pm install-write`.
+pub(crate) fn android_install_splits(staging_dir_raw: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
     if staging_dir_raw.is_empty()
         || !staging_dir_raw.starts_with('/')
         || Path::new(staging_dir_raw).components().any(|c| matches!(c, Component::ParentDir))
     {
         return Err(HelperError::Refused(format!("invalid split APK staging directory {staging_dir_raw:?}")));
     }
-    let staging = fs::canonicalize(staging_dir_raw)
-        .map_err(|err| HelperError::Refused(format!("staging directory not accessible: {err}")))?;
-    if !staging.is_dir() {
-        return Err(HelperError::Refused("staging path is not a directory".to_owned()));
+    let (caller_uid, _caller_gid, _home) = resolve_caller_human_user(env)?;
+    let (staging_fd, staging_st) = open_dir_nofollow(Path::new(staging_dir_raw))?;
+    if caller_uid != 0 && staging_st.st_uid != caller_uid {
+        return Err(HelperError::Refused("staging directory must be owned by calling user".to_owned()));
     }
-    let mut apks: Vec<PathBuf> = Vec::new();
-    for entry in fs::read_dir(&staging)? {
+
+    let mut apk_names: Vec<String> = Vec::new();
+    for entry in fs::read_dir(staging_dir_raw)? {
         let entry = entry?;
-        let p = entry.path();
-        if p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("apk")) {
-            apks.push(p);
+        let fname = entry.file_name().to_string_lossy().into_owned();
+        if Path::new(&fname).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("apk")) {
+            apk_names.push(fname);
         }
     }
-    apks.sort();
-    if apks.is_empty() {
+    apk_names.sort();
+    if apk_names.is_empty() {
         return Err(HelperError::Refused("no .apk files found in staging directory".to_owned()));
     }
 
-    let total_size: u64 = apks.iter().filter_map(|p| fs::metadata(p).ok().map(|m| m.len())).sum();
+    let mut opened_apks: Vec<(String, fs::File, u64)> = Vec::with_capacity(apk_names.len());
+    for fname in apk_names {
+        let (file, st) = open_no_symlink_file_under(&staging_fd, Path::new(&fname))?;
+        if caller_uid != 0 && st.st_uid != caller_uid {
+            return Err(HelperError::Refused(format!("refusing split APK {fname:?} not owned by calling user")));
+        }
+        let Ok(size) = u64::try_from(st.st_size) else {
+            return Err(HelperError::Refused(format!("invalid file size for split APK {fname:?}")));
+        };
+        opened_apks.push((fname, file, size));
+    }
+
+    let total_size: u64 = opened_apks.iter().map(|(_, _, sz)| *sz).sum();
     let total_str = total_size.to_string();
     let create_out = run_checked(WAYDROID, &["shell", "--", "pm", "install-create", "-r", "-S", &total_str])?;
     let session_id = parse_pm_session_id(&create_out)
         .ok_or_else(|| HelperError::Failed(format!("pm install-create failed: {create_out}")))?;
 
-    for (idx, apk) in apks.iter().enumerate() {
-        let size = fs::metadata(apk)?.len();
+    for (idx, (fname, file, size)) in opened_apks.into_iter().enumerate() {
         let size_str = size.to_string();
         let split_name = format!("split_{idx}.apk");
-        let file = fs::File::open(apk)?;
         let out = Command::new(WAYDROID)
             .args(["shell", "--", "pm", "install-write", "-S", &size_str, &session_id, &split_name, "-"])
             .stdin(file)
@@ -1246,7 +1536,7 @@ pub(crate) fn android_install_splits(staging_dir_raw: &str, _env: &mut Environme
         if !out.status.success() {
             let _ = run_checked(WAYDROID, &["shell", "--", "pm", "install-abandon", &session_id]);
             let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-            return Err(HelperError::Failed(format!("pm install-write failed on {}: {err}", apk.display())));
+            return Err(HelperError::Failed(format!("pm install-write failed on {fname}: {err}")));
         }
     }
 
@@ -1255,8 +1545,12 @@ pub(crate) fn android_install_splits(staging_dir_raw: &str, _env: &mut Environme
         let _ = run_checked(WAYDROID, &["shell", "--", "pm", "install-abandon", &session_id]);
         return Err(HelperError::Failed(format!("pm install-commit failed: {commit_out}")));
     }
-    let _ = writeln!(std::io::stdout(), "Installed {} split APK(s) cleanly.", apks.len());
+    let _ = writeln!(std::io::stdout(), "Installed {} split APK(s) cleanly.", idx_count_msg(total_size));
     Ok(())
+}
+
+fn idx_count_msg(total_bytes: u64) -> String {
+    format!("split APK set ({total_bytes} bytes)")
 }
 
 fn parse_pm_session_id(output: &str) -> Option<String> {
@@ -1269,6 +1563,7 @@ fn parse_pm_session_id(output: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::MetadataExt;
 
     #[test]
     fn refuses_unknown_arm_translators_and_parses_pm_session_id() {
@@ -1320,6 +1615,47 @@ mod tests {
             Err(HelperError::Refused(_))
         ));
         assert!(resolve_no_symlink_path(&fake_home, Path::new("Documents")).is_ok());
+
+        // `open_no_symlink_file_under` blocks symlinked leaf files and `..` while accepting regular files.
+        let secret = outside.join("secret.txt");
+        fs::write(&secret, b"top-secret").expect("secret");
+        let regular = fake_home.join("Documents/ok.apk");
+        fs::write(&regular, b"PK\x03\x04demo").expect("regular");
+        std::os::unix::fs::symlink(&secret, fake_home.join("Documents/evil.apk")).expect("evil symlink");
+        let (home_fd, _) = open_dir_nofollow(&fake_home).expect("open home");
+        assert!(open_no_symlink_file_under(&home_fd, Path::new("Documents/ok.apk")).is_ok());
+        assert!(matches!(
+            open_no_symlink_file_under(&home_fd, Path::new("Documents/evil.apk")),
+            Err(HelperError::Refused(_))
+        ));
+
+        // `android_install_splits` refuses staging dirs containing symlinked `.apk` entries (`H-1`).
+        let mut runner = |_cmd: &[&str]| 0;
+        let mut env = crate::tests::test_env(tmp.path(), &mut runner);
+        fs::write(&env.passwd_file, format!("alex:x:{my_uid}:{my_uid}:Alex:{}:/bin/bash\n", fake_home.display()))
+            .expect("passwd");
+        env.caller_uid_override = Some(my_uid);
+        assert!(matches!(
+            android_install_splits(&fake_home.join("Documents").to_string_lossy(), &mut env),
+            Err(HelperError::Refused(_))
+        ));
+        // Staging dir owned by a different user is also refused.
+        env.caller_uid_override = Some(my_uid.wrapping_add(1));
+        fs::write(
+            &env.passwd_file,
+            format!(
+                "alex:x:{my_uid}:{my_uid}:Alex:{}:/bin/bash\nbob:x:{}:{}:Bob:{}:/bin/bash\n",
+                fake_home.display(),
+                my_uid.wrapping_add(1),
+                my_uid.wrapping_add(1),
+                outside.display()
+            ),
+        )
+        .expect("passwd2");
+        assert!(matches!(
+            android_install_splits(&fake_home.join("Documents").to_string_lossy(), &mut env),
+            Err(HelperError::Refused(_))
+        ));
     }
 
     #[test]

@@ -269,6 +269,8 @@ package() {
 		"$pkgdir/usr/lib/systemd/system/rustdesk.service.d/10-neodesk-wayland.conf"
 	install -Dm644 data/os/systemd/seatd-neodesk.conf \
 		"$pkgdir/usr/lib/systemd/system/seatd.service.d/10-neodesk.conf"
+	install -Dm644 data/os/systemd/waydroid-container-neodesk.conf \
+		"$pkgdir/usr/lib/systemd/system/waydroid-container.service.d/10-neodesk.conf"
 	install -Dm644 data/os/tmpfiles/99-neodesk-perf.conf "$pkgdir/usr/lib/tmpfiles.d/99-neodesk-perf.conf"
 	install -Dm644 data/os/environment.d/90-neodesk-perf.conf "$pkgdir/usr/lib/environment.d/90-neodesk-perf.conf"
 	install -Dm644 data/os/drirc/99-neodesk-vulkan.conf "$pkgdir/usr/share/drirc.d/99-neodesk-vulkan.conf"

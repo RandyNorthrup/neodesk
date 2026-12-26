@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Audited in-repo PKGBUILD for ost-bin (upstream RandyNorthrup/ost AppImage).
+# Never execute unreviewed remote PKGBUILDs during repository builds (`C-1`).
+pkgname=ost-bin
+pkgver=0.6.2
+pkgrel=1
+pkgdesc='Open-source stream controller companion (AppImage build)'
+arch=('x86_64')
+url='https://github.com/RandyNorthrup/ost'
+license=('MIT')
+depends=('fuse2' 'gtk3' 'nss' 'libxss')
+options=('!strip' '!debug')
+source_x86_64=("OST-${pkgver}-x86_64.AppImage::https://github.com/RandyNorthrup/ost/releases/download/v${pkgver}/OST-${pkgver}-x86_64.AppImage")
+sha256sums_x86_64=('SKIP')
+
+package() {
+	install -Dm755 "${srcdir}/OST-${pkgver}-x86_64.AppImage" "${pkgdir}/usr/bin/ost"
+}

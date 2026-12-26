@@ -50,10 +50,18 @@ echo "==> Generating channel.json metadata..."
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python3 "$script_dir/generate-channel-json.py" "$repo_dir" "$channel" "$arch" >"$repo_dir/channel.json"
 
-echo "==> Step 1/2: Uploading immutable package archives & signatures to ${prefix}/ ..."
+echo "==> Step 1/2: Uploading new immutable package archives & signatures to ${prefix}/ ..."
 shopt -s nullglob
 for f in "$repo_dir"/*.pkg.tar.zst "$repo_dir"/*.pkg.tar.zst.sig; do
 	base="$(basename "$f")"
+	# Never overwrite an already-published immutable package archive (`M-4`).
+	if [[ "$base" == *.pkg.tar.zst ]] && aws s3api head-object \
+		--bucket "$bucket" \
+		--key "${channel}/${arch}/${base}" \
+		--endpoint-url "$endpoint" >/dev/null 2>&1; then
+		echo "  -> skipping already-published immutable archive ${base}"
+		continue
+	fi
 	aws s3 cp "$f" "${prefix}/${base}" \
 		--endpoint-url "$endpoint" \
 		--cache-control "public, max-age=31536000, immutable" \

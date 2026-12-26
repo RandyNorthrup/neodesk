@@ -444,6 +444,24 @@ pub fn redact_sensitive_text(
     out_lines.join("\n")
 }
 
+fn is_sensitive_key_name(raw_key: &str) -> bool {
+    let trimmed = raw_key.trim().trim_matches(|c: char| matches!(c, '"' | '\'')).trim_start_matches('-');
+    if trimmed.is_empty() {
+        return false;
+    }
+    let norm: String = trimmed.chars().map(|c| if c == '-' { '_' } else { c.to_ascii_lowercase() }).collect();
+    matches!(norm.as_str(), "authorization" | "cookie" | "set_cookie" | "bearer" | "passwd")
+        || norm.contains("password")
+        || norm.contains("passwd")
+        || norm.contains("secret")
+        || norm.contains("token")
+        || norm.contains("api_key")
+        || norm.contains("apikey")
+        || norm.contains("private_key")
+        || norm.contains("access_key")
+        || norm.contains("credential")
+}
+
 fn redact_line_tokens(line: &str) -> String {
     let mut result = String::with_capacity(line.len());
     for (i, tok) in line.split(' ').enumerate() {
@@ -452,28 +470,20 @@ fn redact_line_tokens(line: &str) -> String {
         }
         result.push_str(&redact_word(tok));
     }
-    let lower = result.to_ascii_lowercase();
-    for kw in [
-        "password=",
-        "password =",
-        "\"password\":",
-        "passwd=",
-        "secret=",
-        "secret =",
-        "\"client_secret\":",
-        "api_key=",
-        "apikey=",
-        "token=",
-        "token =",
-        "\"access_token\":",
-        "\"refresh_token\":",
-        "authorization:",
-        "cookie:",
-        "set-cookie:",
-    ] {
-        if let Some(pos) = lower.find(kw) {
-            let cut = pos + kw.len();
-            return format!("{} <REDACTED>", result[..cut].trim_end());
+    // Scan left-to-right across every `=` / `:` delimiter so the earliest sensitive key on the line
+    // always wins (preventing `token=AAA password=BBB` from leaving `AAA` unredacted) (`M2`).
+    let bytes = result.as_bytes();
+    for (delim_idx, &b) in bytes.iter().enumerate() {
+        if b != b'=' && b != b':' {
+            continue;
+        }
+        let before = result[..delim_idx].trim_end();
+        let key_start = before
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '"' | '\'')))
+            .map_or(0, |pos| pos + 1);
+        let key = &before[key_start..];
+        if is_sensitive_key_name(key) {
+            return format!("{} <REDACTED>", &result[..=delim_idx]);
         }
     }
     result
@@ -768,6 +778,11 @@ mod tests {
              password = \"super_secret_pw\"\n\
              secret = top_secret_val\n\
              {{\"client_secret\": \"cs_12345\", \"refresh_token\": \"rt_99999\"}}\n\
+             --api-key=LEAK_FLAG\n\
+             password: LEAK_YAML\n\
+             {{\"api_key\": \"LEAK_JSON_API\"}}\n\
+             MY_SECRET_KEY=LEAK_ENV\n\
+             token=AAA111 password=hunter2\n\
              gtok={fake_google} jwt={fake_jwt}\n"
         );
         let scrubbed = redact_sensitive_text(&raw, None, None, None);
@@ -778,6 +793,12 @@ mod tests {
         assert!(!scrubbed.contains("top_secret_val"), "spaced secret leaked: {scrubbed}");
         assert!(!scrubbed.contains("cs_12345"), "JSON client_secret leaked: {scrubbed}");
         assert!(!scrubbed.contains("rt_99999"), "JSON refresh_token leaked: {scrubbed}");
+        assert!(!scrubbed.contains("LEAK_FLAG"), "--api-key leaked: {scrubbed}");
+        assert!(!scrubbed.contains("LEAK_YAML"), "YAML password leaked: {scrubbed}");
+        assert!(!scrubbed.contains("LEAK_JSON_API"), "JSON api_key leaked: {scrubbed}");
+        assert!(!scrubbed.contains("LEAK_ENV"), "MY_SECRET_KEY leaked: {scrubbed}");
+        assert!(!scrubbed.contains("AAA111"), "earliest token on multi-secret line leaked: {scrubbed}");
+        assert!(!scrubbed.contains("hunter2"), "second secret on multi-secret line leaked: {scrubbed}");
         assert!(!scrubbed.contains(&fake_google), "ya29 token leaked: {scrubbed}");
         assert!(!scrubbed.contains("signatureplaceholder123"), "JWT leaked: {scrubbed}");
 

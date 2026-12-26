@@ -1234,6 +1234,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             android_ops::android_start(env)?;
             Ok(EXIT_OK)
         }
+        ["android-refresh-mounts"] => {
+            android_ops::android_refresh_mounts(env)?;
+            Ok(EXIT_OK)
+        }
         ["android-install-arm", translator] => {
             android_ops::android_install_arm(translator, env)?;
             Ok(EXIT_OK)
