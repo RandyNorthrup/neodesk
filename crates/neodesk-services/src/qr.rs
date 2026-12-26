@@ -18,7 +18,7 @@ impl QrMatrix {
     /// Whether module `(x, y)` is dark (`false` if out of bounds).
     #[must_use]
     pub fn get(&self, x: usize, y: usize) -> bool {
-        if x < self.size && y < self.size { self.modules[y * self.size + x] } else { false }
+        x < self.size && y < self.size && self.modules[y * self.size + x]
     }
 }
 

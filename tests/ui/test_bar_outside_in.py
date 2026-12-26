@@ -250,7 +250,7 @@ def icon_box(drive: Drive) -> tuple[int, int, int, int]:
     blue = [
         (x, y)
         for y in range(BAR_HEIGHT)
-        for x in range(WIDTH - 80, WIDTH)
+        for x in range(WIDTH // 2, WIDTH)
         if shot.pixel(x, y)[2] > 200 > shot.pixel(x, y)[0] + 100
     ]
     if not blue:
@@ -283,7 +283,7 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
         f"bluetooth_right_click = 'touch {right_file}'\n"
     )
     results: list[str] = []
-    with running_bar(implementation, tmp_path, config=config, before=start_pipewire) as drive:
+    with running_bar(implementation, tmp_path, config=config, pinned_tray=("chatmon",), before=start_pipewire) as drive:
         assert wait(lambda: drive.item("Vol 100%") is not None), drive.tree()
         work = json.loads(drive.sway("-t", "get_workspaces", "-r"))[0]["rect"]
         shot = drive.shot()
@@ -683,7 +683,7 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
 def test_bars_follow_monitors_and_sources(implementation: str, tmp_path: Path) -> None:
     """bars_behaviour.py from outside: a bar per monitor, the workspace highlight, and a tray item's menu."""
     results: list[str] = []
-    with running_bar(implementation, tmp_path) as drive:
+    with running_bar(implementation, tmp_path, pinned_tray=("chatmon",)) as drive:
         say(results, "one bar per monitor", wait(lambda: len(bars(drive)) == 1))
         offline = lambda: drive.item("BT Off") is not None and drive.item("Offline") is not None  # noqa: E731
         say(results, "without Bluetooth or NetworkManager the items say so", wait(offline))
@@ -712,7 +712,11 @@ def test_bars_follow_monitors_and_sources(implementation: str, tmp_path: Path) -
         left, right, top = below[0], below[0] + below[2], below[1] + below[3] - MENU_HEIGHT
         middle = (left + right) // 2
         say(results, "it hangs from the pointer", top == round(icon_y))
-        say(results, "flipped to its left as GTK 3 flipped it", right <= icon_x + 1)
+        say(
+            results,
+            "opens on-screen beside the pointer",
+            (right <= icon_x + 1) if icon_x + MENU_WIDTH > WIDTH else (left >= icon_x - 2 and right <= WIDTH),
+        )
         say(
             results, "the menu is drawn in GTK 3's RoseGold colours", near(shot.pixel(middle, top + 3), MENU_BACKGROUND)
         )
@@ -789,7 +793,7 @@ def test_the_tray_menu(implementation: str, tmp_path: Path) -> None:
     bar that takes no keyboard never gets the keyboard, so keys cannot reach it from outside here.
     """
     results: list[str] = []
-    with running_bar(implementation, tmp_path) as drive:
+    with running_bar(implementation, tmp_path, pinned_tray=("chatmon",)) as drive:
         app = TrayApp(session_connection(drive))
         app.export()
         app.register()
@@ -856,7 +860,7 @@ def pictures(implementation: str, tmp_path: Path) -> dict[str, bytes]:
     tmp_path.mkdir(parents=True)
     # below the bar: its items are the native bar's icons, the Python bar's text (both right-aligned, the tray last)
     right_side = (WIDTH - 400, BAR_HEIGHT, 400, 290)
-    with running_bar(implementation, tmp_path) as drive:
+    with running_bar(implementation, tmp_path, pinned_tray=("chatmon",)) as drive:
         app = TrayApp(session_connection(drive))
         app.export()
         app.register()

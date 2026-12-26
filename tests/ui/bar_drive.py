@@ -416,6 +416,7 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
     tmp_path: Path,
     *,
     config: str = "",
+    pinned_tray: tuple[str, ...] = (),
     answers: dict[str, str] | None = None,
     env: dict[str, str] | None = None,
     before: Callable[[Session], subprocess.Popen[bytes] | None] | None = None,
@@ -442,6 +443,9 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
         (tools / fake).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         (tools / fake).chmod(0o755)
     (home / ".config" / "neodesk" / "config.toml").write_text(f"[bar]\nenabled = true\n{config}", encoding="utf-8")
+    if pinned_tray:
+        pins = ", ".join(json.dumps(item) for item in pinned_tray)
+        (home / ".config" / "neodesk" / "tray-visibility.toml").write_text(f"pinned = [{pins}]\n", encoding="utf-8")
     with headless_sway(tmp_path) as session:
         folder = session.runtime_dir / "hypr" / SIGNATURE
         folder.mkdir(parents=True)

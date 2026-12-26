@@ -35,8 +35,6 @@ import sqlite3
 import struct
 import subprocess
 import sys
-import tarfile
-import tempfile
 import threading
 import time
 import urllib.error
@@ -51,7 +49,6 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FLEET_CATALOG = REPO_ROOT / "docs" / "compat-index" / "fleet-catalog.json"
 RECIPES_PATH = REPO_ROOT / "reports" / "compat-recipes.jsonl"
-SUMMARY_PATH = REPO_ROOT / "reports" / "fleet-marathon-summary.json"
 WINGET_DB = Path.home() / ".cache" / "neodesk" / "winget" / "index.db"
 
 COMP_BIN = "/usr/bin/neodesk-comp"
@@ -200,6 +197,7 @@ def safe_rmtree(path: Path) -> None:
     """Remove `path` completely even when extracted Arch/Windows archives contain read-only (0555) dirs."""
     if not path.exists():
         return
+
     def _fix_perm(func: Any, p: str, _exc: Any) -> None:
         try:
             parent = os.path.dirname(p)
@@ -209,9 +207,12 @@ def safe_rmtree(path: Path) -> None:
             func(p)
         except Exception:
             pass
-    shutil.rmtree(path, onerror=_fix_perm)
+
+    shutil.rmtree(path, onexc=_fix_perm)
     if path.exists():
-        subprocess.run(["chmod", "-R", "u+rwx", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(
+            ["chmod", "-R", "u+rwx", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+        )
         shutil.rmtree(path, ignore_errors=True)
 
 
@@ -268,8 +269,8 @@ class ResourceGuard:
                 tmp_free = self.disk_free("/tmp")
                 if root_free < self.min_free_bytes or tmp_free < self.min_tmp_bytes:
                     print(
-                        f"[GUARD] Disk floor hit (/ free={root_free/1024**3:.1f} GiB, "
-                        f"/tmp free={tmp_free/1024**3:.1f} GiB) — halting safely!",
+                        f"[GUARD] Disk floor hit (/ free={root_free / 1024**3:.1f} GiB, "
+                        f"/tmp free={tmp_free / 1024**3:.1f} GiB) — halting safely!",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -321,12 +322,10 @@ def _paeth(a: int, b: int, c: int) -> int:
     return b if pb <= pc else c
 
 
-def analyze_png_region(
-    png_path: Path, x: int = 0, y: int = 0, w: int = 0, h: int = 0
-) -> tuple[float, float, str]:
+def analyze_png_region(png_path: Path, x: int = 0, y: int = 0, w: int = 0, h: int = 0) -> tuple[float, float, str]:
     """Return (stddev, edge_density, defect) over the client interior of a PNG."""
     try:
-        from PIL import Image  # type: ignore
+        from PIL import Image
 
         with Image.open(png_path) as im:
             img_w, img_h = im.size
@@ -569,7 +568,8 @@ class HeadlessComp:
                     time.sleep(0.1)
                 return
             time.sleep(0.1)
-        raise RuntimeError(f"neodesk-comp --headless failed to start for worker {self.worker_id}")
+        msg = f"neodesk-comp --headless failed to start for worker {self.worker_id}"
+        raise RuntimeError(msg)
 
     def env(self, allow_x11: bool = False) -> dict[str, str]:
         e = os.environ.copy()
@@ -610,7 +610,8 @@ class HeadlessComp:
                     break
                 data += chunk
             s.close()
-            return json.loads(data.decode()).get("windows", [])
+            raw = json.loads(data.decode()).get("windows", [])
+            return raw if isinstance(raw, list) else []
         except Exception:
             return []
 
@@ -759,7 +760,7 @@ def download_file(url: str, dest: Path, max_mb: int = 120, timeout: int = 35) ->
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             cl = resp.headers.get("Content-Length")
             if cl and cl.isdigit() and int(cl) > max_mb * 1024 * 1024:
-                return False, f"too_large:{int(cl)//(1024*1024)}MB"
+                return False, f"too_large:{int(cl) // (1024 * 1024)}MB"
             total = 0
             limit = max_mb * 1024 * 1024
             with open(dest, "wb") as fh:
@@ -903,7 +904,11 @@ def verify_gui_process(
                 wh = int(mapped_win.get("height", 0))
                 std, edge, defect = analyze_png_region(shot_path, wx, wy, ww, wh)
                 if defect:
-                    return False, f"ui_defect:{defect}", f"Window {ww}x{wh} failed pixel check ({defect}, std={std:.2f})"
+                    return (
+                        False,
+                        f"ui_defect:{defect}",
+                        f"Window {ww}x{wh} failed pixel check ({defect}, std={std:.2f})",
+                    )
                 return (
                     True,
                     "pass",
@@ -980,12 +985,18 @@ def verify_cli_binary(
                 last_reason = "cli_runtime_error"
                 continue
             if rc == 0 and len(combined) >= 2:
-                snippet = re.sub(r"[0-9a-fA-F]{32,}", lambda m: m.group(0)[:10], combined.splitlines()[0][:72].replace('"', "'"))
+                snippet = re.sub(
+                    r"[0-9a-fA-F]{32,}", lambda m: m.group(0)[:10], combined.splitlines()[0][:72].replace('"', "'")
+                )
                 return True, args, f"Bare-metal CLI verified (rc=0, args={args}, out='{snippet}')."
-            if rc in (1, 2) and len(combined) >= 8 and any(
-                tok in low for tok in ("usage:", "options:", "commands:", "version ", " --", " -h")
+            if (
+                rc in (1, 2)
+                and len(combined) >= 8
+                and any(tok in low for tok in ("usage:", "options:", "commands:", "version ", " --", " -h"))
             ):
-                snippet = re.sub(r"[0-9a-fA-F]{32,}", lambda m: m.group(0)[:10], combined.splitlines()[0][:72].replace('"', "'"))
+                snippet = re.sub(
+                    r"[0-9a-fA-F]{32,}", lambda m: m.group(0)[:10], combined.splitlines()[0][:72].replace('"', "'")
+                )
                 return True, args, f"Bare-metal CLI verified (rc={rc}, args={args}, out='{snippet}')."
         except subprocess.TimeoutExpired:
             kill_proc_tree(proc)
@@ -1005,7 +1016,7 @@ def _extract_archive(archive: Path, out_dir: Path) -> bool:
     name = archive.name.lower()
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        if name.endswith(".zip") or name.endswith(".nupkg") or name.endswith(".msix"):
+        if name.endswith((".zip", ".nupkg", ".msix")):
             with zipfile.ZipFile(archive, "r") as zf:
                 zf.extractall(out_dir)
             return True
@@ -1044,11 +1055,7 @@ def _arch_pkg_urls(pkg_name: str) -> list[str]:
         )
         if r.returncode != 0:
             return []
-        return [
-            ln.strip()
-            for ln in r.stdout.splitlines()
-            if ln.strip().startswith(("http://", "https://", "file://"))
-        ]
+        return [ln.strip() for ln in r.stdout.splitlines() if ln.strip().startswith(("http://", "https://", "file://"))]
     except Exception:
         return []
 
@@ -1126,9 +1133,9 @@ def run_arch_native_recipe(
     is_terminal_desktop = False
     for df in desktops:
         txt = df.read_text(errors="replace")
-        if re.search(r"(?m)^NoDisplay\s*=\s*true", txt, re.I):
+        if re.search(r"(?m)^NoDisplay\s*=\s*true", txt, re.IGNORECASE):
             continue
-        if re.search(r"(?m)^Terminal\s*=\s*true", txt, re.I):
+        if re.search(r"(?m)^Terminal\s*=\s*true", txt, re.IGNORECASE):
             is_terminal_desktop = True
             continue
         m = re.search(r"(?m)^Exec\s*=\s*(.+)$", txt)
@@ -1145,11 +1152,15 @@ def run_arch_native_recipe(
     # 1. If GUI app, verify real Wayland window render!
     if gui_cmd and not is_terminal_desktop:
         shot = job_dir / "shot.png"
-        ok, code, proof = verify_gui_process(comp, gui_cmd, env, root, shot, timeout_secs=10.0)
+        ok, _code, proof = verify_gui_process(comp, gui_cmd, env, root, shot, timeout_secs=10.0)
         if ok:
             recipe["kind"] = "gui"
             recipe["toolkits"] = ["Native Wayland"]
-            recipe["launch"] = {"exe_rel": str(Path(gui_cmd[0]).relative_to(root)), "probe_type": "gui", "args": gui_cmd[1:]}
+            recipe["launch"] = {
+                "exe_rel": str(Path(gui_cmd[0]).relative_to(root)),
+                "probe_type": "gui",
+                "args": gui_cmd[1:],
+            }
             return True, proof, recipe
         # Fall through to CLI check only if it exited because it requires args/display
 
@@ -1186,8 +1197,7 @@ def run_arch_native_recipe(
 def _has_real_exe(root_dir: Path) -> bool:
     bad = ("unins", "setup", "elevat", "crashpad")
     return any(
-        p.suffix.lower() == ".exe" and not any(b in p.name.lower() for b in bad)
-        for p in root_dir.rglob("*.exe")
+        p.suffix.lower() == ".exe" and not any(b in p.name.lower() for b in bad) for p in root_dir.rglob("*.exe")
     )
 
 
@@ -1204,7 +1214,11 @@ def _unpack_windows_installer(dl_file: Path, app_root: Path, job_dir: Path) -> b
             check=False,
         )
         if r_inno.returncode == 0 and inno_probe.is_dir():
-            src_dir = inno_probe / "app" if (inno_probe / "app").is_dir() and _has_real_exe(inno_probe / "app") else inno_probe
+            src_dir = (
+                inno_probe / "app"
+                if (inno_probe / "app").is_dir() and _has_real_exe(inno_probe / "app")
+                else inno_probe
+            )
             if _has_real_exe(src_dir):
                 shutil.copytree(src_dir, app_root, dirs_exist_ok=True)
                 return True
@@ -1308,7 +1322,11 @@ def run_windows_portable_or_installer(
             # Unwrap single nested archive or installer inside a zip bundle if no top-level EXEs exist yet
             if not _has_real_exe(app_root):
                 inner_bins = sorted(
-                    [p for p in app_root.rglob("*") if p.is_file() and p.suffix.lower() in (".exe", ".msi", ".7z", ".zip", ".nupkg")],
+                    [
+                        p
+                        for p in app_root.rglob("*")
+                        if p.is_file() and p.suffix.lower() in (".exe", ".msi", ".7z", ".zip", ".nupkg")
+                    ],
                     key=lambda p: -p.stat().st_size,
                 )
                 for ib in inner_bins[:2]:
@@ -1322,7 +1340,11 @@ def run_windows_portable_or_installer(
             # Scoop `.exe` payloads may be portable EXEs OR Inno/NSIS/Electron-builder installers!
             unpacked = _unpack_windows_installer(dl_file, app_root, job_dir)
             if not unpacked:
-                exe_name = inst.get("exe_name") or (Path(hint_name).name if hint_name.lower().endswith(".exe") else f"{re.sub(r'[^a-zA-Z0-9_-]', '', recipe['name']) or 'app'}.exe")
+                exe_name = inst.get("exe_name") or (
+                    Path(hint_name).name
+                    if hint_name.lower().endswith(".exe")
+                    else f"{re.sub(r'[^a-zA-Z0-9_-]', '', recipe['name']) or 'app'}.exe"
+                )
                 shutil.copy2(dl_file, app_root / exe_name)
         else:
             # First try fast native unpack (Inno Setup / NSIS / Electron-builder / MSI) with ZERO Wine prefix churn!
@@ -1399,7 +1421,9 @@ def run_windows_portable_or_installer(
             all_exes = [
                 p
                 for p in app_root.rglob("*.exe")
-                if not any(bad in p.name.lower() for bad in ("unins", "crashpad", "elevat", "update", "helper", "installer"))
+                if not any(
+                    bad in p.name.lower() for bad in ("unins", "crashpad", "elevat", "update", "helper", "installer")
+                )
             ]
             # Prefer GUI executables first, then matching app name
             slug = re.sub(r"[^a-z0-9]", "", recipe["name"].lower())
@@ -1421,12 +1445,21 @@ def run_windows_portable_or_installer(
             env["WINEPREFIX"] = str(pfx)
             env["WINEDEBUG"] = "-all"
             env["WINEDLLOVERRIDES"] = "dxgi,d3d11,d3d10core,d3d9=n,b;winemenubuilder.exe=d"
+        else:
+            env = comp.env()
+            env["WINEPREFIX"] = str(pfx)
+            env["WINEDEBUG"] = "-all"
+            env["WINEDLLOVERRIDES"] = "dxgi,d3d11,d3d10core,d3d9=n,b;winemenubuilder.exe=d"
 
         toolkits = detect_toolkits(app_root, is_windows=True)
         recipe["toolkits"] = toolkits
         for exe in candidates:
             subsys = detect_pe_subsystem(exe)
-            rel = str(exe.relative_to(app_root)) if exe.is_relative_to(app_root) else str(exe.relative_to(pfx / "drive_c"))
+            rel = (
+                str(exe.relative_to(app_root))
+                if exe.is_relative_to(app_root)
+                else str(exe.relative_to(pfx / "drive_c"))
+            )
             if subsys == "gui" or recipe.get("launch", {}).get("probe_type") == "gui":
                 shot = job_dir / "shot.png"
                 ok, code, proof = verify_gui_process(
@@ -1440,7 +1473,9 @@ def run_windows_portable_or_installer(
                     return False, code, recipe
             else:
                 saved_args = recipe.get("launch", {}).get("cli_args")
-                probes = [saved_args] + WIN_CLI_PROBES if isinstance(saved_args, list) and saved_args else WIN_CLI_PROBES
+                probes = (
+                    [saved_args] + WIN_CLI_PROBES if isinstance(saved_args, list) and saved_args else WIN_CLI_PROBES
+                )
                 ok, used_args, proof = verify_cli_binary(
                     [WINE_BIN, str(exe)], env, exe.parent, probe_args=probes, timeout_secs=9.0
                 )
@@ -1454,9 +1489,7 @@ def run_windows_portable_or_installer(
             kill_wineserver(pfx)
 
 
-def run_flathub_recipe(
-    recipe: dict[str, Any], comp: HeadlessComp, job_dir: Path
-) -> tuple[bool, str, dict[str, Any]]:
+def run_flathub_recipe(recipe: dict[str, Any], comp: HeadlessComp, job_dir: Path) -> tuple[bool, str, dict[str, Any]]:
     app_id = recipe["install"]["pkg_id"]
     try:
         r = subprocess.run(
@@ -1772,7 +1805,14 @@ def _cached_gh_token() -> str:
     global _GH_TOKEN_CACHE
     if _GH_TOKEN_CACHE is None:
         try:
-            r = subprocess.run(["gh", "auth", "token"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5, check=False)
+            r = subprocess.run(
+                ["gh", "auth", "token"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=5,
+                check=False,
+            )
             _GH_TOKEN_CACHE = r.stdout.strip() if r.returncode == 0 else ""
         except Exception:
             _GH_TOKEN_CACHE = ""
@@ -2168,7 +2208,7 @@ def merge_results() -> dict[str, Any]:
     multi_gpu = sum(1 for e in entries if len(e.get("devices", {})) >= 2)
     total_runs = sum(len(e.get("devices", {})) for e in entries)
     summary = {
-        "updated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "updated": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "unique_verified_apps": len(entries),
         "unique_verified_gui": gui_count,
         "unique_verified_cli": cli_count,
@@ -2234,7 +2274,9 @@ def execute_recipe(
                         recipe["install"]["installer_url"] = u.split("#", 1)[0]
                         recipe["install"]["installer_type"] = (
                             "portable_archive"
-                            if recipe["install"]["installer_url"].lower().endswith((".zip", ".7z", ".tar.gz", ".tar.xz", ".rar"))
+                            if recipe["install"]["installer_url"]
+                            .lower()
+                            .endswith((".zip", ".7z", ".tar.gz", ".tar.xz", ".rar"))
                             else "portable_exe"
                         )
             return run_windows_portable_or_installer(recipe, comp, pfx_tpl, job_dir, max_mb=max_mb)
@@ -2419,14 +2461,22 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=500, help="Max candidates to process in this batch")
     ap.add_argument("--offset", type=int, default=0, help="Candidate offset for sharding across machines")
     ap.add_argument("--workers", type=int, default=2, help="Parallel isolated worker count")
-    ap.add_argument("--work-root", default="/var/tmp/fleet-work", help="Disposable scratch directory (on NVMe, not /tmp)")
+    ap.add_argument(
+        "--work-root", default="/var/tmp/fleet-work", help="Disposable scratch directory (on NVMe, not /tmp)"
+    )
     ap.add_argument("--min-free-gb", type=float, default=14.0, help="Hard free disk floor on / in GiB")
     ap.add_argument("--min-tmp-gb", type=float, default=1.5, help="Hard free disk floor on /tmp in GiB")
     ap.add_argument("--min-ram-mb", type=int, default=2048, help="Min available RAM in MiB before starting a job")
     ap.add_argument("--max-load", type=float, default=6.0, help="Max 1-min loadavg before throttling")
     ap.add_argument("--max-download-mb", type=int, default=100, help="Max single installer/package size in MiB")
-    ap.add_argument("--retry-codes", default="", help="Comma-separated failure proof prefixes to retry (e.g. too_large,install_timeout)")
-    ap.add_argument("--backfill-recipes", action="store_true", help="Backfill recipes for existing fleet-catalog.json entries")
+    ap.add_argument(
+        "--retry-codes",
+        default="",
+        help="Comma-separated failure proof prefixes to retry (e.g. too_large,install_timeout)",
+    )
+    ap.add_argument(
+        "--backfill-recipes", action="store_true", help="Backfill recipes for existing fleet-catalog.json entries"
+    )
     ap.add_argument("--merge", action="store_true", help="Merge all fleet-results-*.jsonl into fleet-catalog.json")
     ap.add_argument("--clean-after", action="store_true", help="Wipe work-root completely after batch completes")
     args = ap.parse_args()

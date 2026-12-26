@@ -1446,10 +1446,8 @@ fn build_detail_about(detail: &PackageDetail, profile: Option<&showcase::Storefr
     let about_hdr = gtk::Label::builder().label("ABOUT").xalign(0.0).build();
     about_hdr.add_css_class("store-meta-label");
     desc_card.append(&about_hdr);
-    let body_text = profile.map_or_else(
-        || if entry.summary.is_empty() { "No description available." } else { entry.summary.as_str() },
-        |p| p.description,
-    );
+    let fallback = if entry.summary.is_empty() { "No description available." } else { entry.summary.as_str() };
+    let body_text = profile.map_or(fallback, |p| p.description);
     let desc_lbl = gtk::Label::builder().label(body_text).xalign(0.0).wrap(true).selectable(true).build();
     desc_card.append(&desc_lbl);
     if !detail.url.is_empty() {

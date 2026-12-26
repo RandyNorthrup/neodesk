@@ -64,9 +64,6 @@ const RELOAD_ALL: &str = "";
 /// DBusMenu toggle-state: 1 on, 0 off, -1 indeterminate.
 const TOGGLED: i64 = 1;
 const MIXED: i64 = -1;
-/// Synthetic DBusMenu IDs appended to SNI right-click menus for quick Pin/Unpin without colliding with app IDs.
-const PIN_MENU_SEP_ID: i32 = i32::MIN + 1;
-const PIN_MENU_ITEM_ID: i32 = i32::MIN;
 
 // Reading items -----------------------------------------------------------------------------------------------------
 
@@ -1183,9 +1180,9 @@ impl TrayIcon {
                 let item = icon.item.borrow().clone();
                 let shift = gesture.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
                 if shift {
-                    popup_fallback_sni_menu(&tray_p, &item, icon.root.upcast_ref(), x, y);
+                    popup_fallback_sni_menu(&tray_p, &item, icon.image.upcast_ref(), x, y);
                 } else {
-                    tray_p.clicked(&item, icon.root.upcast_ref(), RIGHT, x, y);
+                    tray_p.clicked(&item, icon.image.upcast_ref(), RIGHT, x, y);
                 }
             }
         });
@@ -1207,7 +1204,7 @@ impl TrayIcon {
             }
             if let Some(icon) = weak_r.upgrade() {
                 let item = icon.item.borrow().clone();
-                tray_r.clicked(&item, icon.root.upcast_ref(), button, x, y);
+                tray_r.clicked(&item, icon.image.upcast_ref(), button, x, y);
             }
         });
         image.add_controller(click);
@@ -1658,9 +1655,8 @@ impl DBusMenu {
                 }
                 return;
             }
-            let with_pin = menu.with_pin_action(lines);
             let hooks = Self::build_hooks(&menu);
-            let tray_menu = TrayMenu::new(&with_pin, hooks);
+            let tray_menu = TrayMenu::new(&lines, hooks);
             tray_menu.popover().set_parent(&under);
             let held = Rc::clone(&menu);
             tray_menu.popover().connect_closed(move |popover| held.closed(popover));
@@ -1675,29 +1671,18 @@ impl DBusMenu {
         Rc::new(Hooks {
             chosen: Box::new(move |id| {
                 if let Some(menu) = chosen.upgrade() {
-                    if id == PIN_MENU_ITEM_ID {
-                        let pin = menu.tray.is_hidden(&menu.item);
-                        menu.tray.set_pinned(&menu.item, pin);
-                    } else {
-                        menu.event(id, "clicked");
-                    }
+                    menu.event(id, "clicked");
                 }
             }),
             opened: Box::new(move |id| {
-                if let Some(menu) = opened.upgrade()
-                    && id != PIN_MENU_ITEM_ID
-                    && id != PIN_MENU_SEP_ID
-                {
+                if let Some(menu) = opened.upgrade() {
                     let about = Rc::clone(&menu);
                     dbus::spawn(async move { about.about_to_show(id).await });
                     menu.event(id, "opened");
                 }
             }),
             closed: Box::new(move |id| {
-                if let Some(menu) = closed.upgrade()
-                    && id != PIN_MENU_ITEM_ID
-                    && id != PIN_MENU_SEP_ID
-                {
+                if let Some(menu) = closed.upgrade() {
                     menu.event(id, "closed");
                 }
             }),
@@ -1732,7 +1717,7 @@ impl DBusMenu {
                                     && !lines.is_empty()
                                     && let Some(open) = menu.menu.borrow().as_ref()
                                 {
-                                    open.show_entries(&menu.with_pin_action(lines));
+                                    open.show_entries(&lines);
                                 }
                             });
                         }
@@ -1742,13 +1727,6 @@ impl DBusMenu {
             }
             self.subscriptions.replace(subscriptions);
         }
-    }
-
-    fn with_pin_action(&self, mut lines: Vec<Entry>) -> Vec<Entry> {
-        let hidden = self.tray.is_hidden(&self.item);
-        lines.push(Entry::separator(PIN_MENU_SEP_ID));
-        lines.push(Entry::item(PIN_MENU_ITEM_ID, if hidden { "Pin visible in bar" } else { "Unpin to hidden tray" }));
-        lines
     }
 
     async fn about_to_show(&self, item_id: i32) {

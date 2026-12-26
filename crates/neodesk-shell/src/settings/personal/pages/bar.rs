@@ -101,7 +101,7 @@ impl BarPage {
                         "Pin a tray icon",
                         always(String::new),
                         set(move |v: String| p13.add_pinned_tray_icon(&v)),
-                        "wine:Stream Deck or app name",
+                        "Stream Deck or app name",
                         "Type a tray app ID or title and press Enter to pin it visible directly on the top bar",
                     ),
                 ],

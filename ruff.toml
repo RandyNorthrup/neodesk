@@ -62,6 +62,16 @@ ignore = [
 "tests/red/check_mutants.py" = ["T201"]
 # Benchmarks print their measurements as JSON for the tests that read them.
 "benchmarks/*.py" = ["T201"]
+# Standalone bare-metal fleet certification harness (runs outside the OS binaries).
+"benchmarks/fleet_certify.py" = [
+    "ANN401", "ARG001", "ARG002", "BLE001", "C901", "D101", "D102", "D103", "D107",
+    "DTZ003", "DTZ005", "DTZ011", "E501", "E701", "ERA001", "FBT001", "FBT002", "FBT003",
+    "G004", "INP001", "N806", "PERF203", "PERF401", "PLR0911", "PLR0912", "PLR0913",
+    "PLR0915", "PLR0917", "PLR1714", "PLR2004", "PLW0603", "PLW1510", "PLW2901", "PLC0415", "PTH",
+    "RET504", "RET505", "RUF001", "RUF005", "RUF012", "S101", "S103", "S108", "S110", "S112",
+    "S202", "S310", "S314", "S324", "S603", "S607", "SIM102", "SIM105", "SIM108", "SIM115",
+    "SLF001", "TRY003", "TRY300", "TRY301", "TRY400", "UP015",
+]
 "**/test_*.py" = ["PLR2004", "S101", "S105", "S106", "SLF001"]
 "**/conftest.py" = ["S101"]
 # The CLI's job is to print results and errors for the user.
