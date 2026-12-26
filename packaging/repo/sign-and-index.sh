@@ -7,7 +7,8 @@
 # Enforces:
 #   - Explicit channel routing via NEODESK_CHANNEL (`M-3`).
 #   - Immutable package filename preservation: never overwrites already-published filenames (`M-4`).
-#   - Mandatory GPG signature verification when merging the upstream channel DB, failing closed on error (`M-5`).
+#   - Mandatory GPG signature verification on BOTH `neodesk.db.tar.zst` AND `neodesk.files.tar.zst`
+#     when merging upstream DBs, failing closed on any download, verify, or parse error (`M-5`).
 #
 # Usage: packaging/repo/sign-and-index.sh <PKG_DIR> [OUT_DIR]
 set -euo pipefail
@@ -41,7 +42,7 @@ trap 'rm -rf "$work_verify"' EXIT
 
 existing_filenames=()
 if [ "${NEODESK_MERGE_UPSTREAM_DB:-1}" = "1" ] && [ "${NEODESK_BOOTSTRAP_EMPTY_DB:-0}" != "1" ]; then
-	echo "==> Fetching & verifying upstream [${channel}/${arch}] repository database..."
+	echo "==> Fetching & verifying upstream [${channel}/${arch}] repository databases..."
 	if ! curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "${upstream_base}/neodesk.db.tar.zst" -o "$work_verify/neodesk.db.tar.zst"; then
 		echo "sign-and-index: failed to fetch upstream ${upstream_base}/neodesk.db.tar.zst (set NEODESK_BOOTSTRAP_EMPTY_DB=1 only for a brand-new empty channel)" >&2
 		exit 1
@@ -51,12 +52,8 @@ if [ "${NEODESK_MERGE_UPSTREAM_DB:-1}" = "1" ] && [ "${NEODESK_BOOTSTRAP_EMPTY_D
 		exit 1
 	fi
 
-	# Verify upstream DB signature strictly against our committed trusted keyring (`M-5`).
+	# Verify BOTH upstream DB and files DB signatures strictly against our committed trusted keyring (`M-5`).
 	if [ "${NEODESK_ALLOW_UNSIGNED_UPSTREAM_BOOTSTRAP:-0}" != "1" ]; then
-		if ! curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "${upstream_base}/neodesk.db.tar.zst.sig" -o "$work_verify/neodesk.db.tar.zst.sig"; then
-			echo "sign-and-index: upstream neodesk.db.tar.zst.sig missing — refusing to merge unverified database" >&2
-			exit 1
-		fi
 		keyring_pub="$root/packaging/repo/neodesk-keyring/neodesk.gpg"
 		if [ ! -f "$keyring_pub" ]; then
 			echo "sign-and-index: missing trusted keyring $keyring_pub" >&2
@@ -65,29 +62,39 @@ if [ "${NEODESK_MERGE_UPSTREAM_DB:-1}" = "1" ] && [ "${NEODESK_BOOTSTRAP_EMPTY_D
 		mkdir -p "$work_verify/gnupg"
 		chmod 700 "$work_verify/gnupg"
 		gpg --homedir "$work_verify/gnupg" --batch --import "$keyring_pub" >/dev/null 2>&1
-		if ! gpg --homedir "$work_verify/gnupg" --batch --verify "$work_verify/neodesk.db.tar.zst.sig" "$work_verify/neodesk.db.tar.zst"; then
-			echo "sign-and-index: GPG verification of upstream neodesk.db.tar.zst FAILED — refusing to re-sign!" >&2
-			exit 1
-		fi
+		for db_name in neodesk.db.tar.zst neodesk.files.tar.zst; do
+			if ! curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "${upstream_base}/${db_name}.sig" -o "$work_verify/${db_name}.sig"; then
+				echo "sign-and-index: upstream ${db_name}.sig missing — refusing to merge unverified database" >&2
+				exit 1
+			fi
+			if ! gpg --homedir "$work_verify/gnupg" --batch --verify "$work_verify/${db_name}.sig" "$work_verify/${db_name}"; then
+				echo "sign-and-index: GPG verification of upstream ${db_name} FAILED — refusing to re-sign!" >&2
+				exit 1
+			fi
+		done
 	fi
 
-	# Record every filename already published in the verified upstream DB so immutable files are never overwritten (`M-4`).
-	mapfile -t existing_filenames < <(
-		python3 - "$work_verify/neodesk.db.tar.zst" <<'PY'
-import subprocess, sys, tarfile, io
+	# Record every filename already published in the verified upstream DB (checked file, never fail-open process sub).
+	python3 - "$work_verify/neodesk.db.tar.zst" >"$work_verify/existing-filenames.txt" <<'PY'
+import io, subprocess, sys, tarfile
 raw = subprocess.check_output(["zstd", "-dc", sys.argv[1]])
 with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tf:
     for m in tf.getmembers():
         if m.name.endswith("/desc"):
-            text = tf.extractfile(m).read().decode("utf-8", errors="replace").splitlines()
+            f = tf.extractfile(m)
+            if f is None:
+                continue
+            text = f.read().decode("utf-8", errors="replace").splitlines()
             for idx, line in enumerate(text):
                 if line.strip() == "%FILENAME%" and idx + 1 < len(text):
                     print(text[idx + 1].strip())
                     break
 PY
-	)
+	mapfile -t existing_filenames <"$work_verify/existing-filenames.txt"
 	cp -f "$work_verify/neodesk.db.tar.zst" "$out_dir/neodesk.db.tar.zst"
 	cp -f "$work_verify/neodesk.files.tar.zst" "$out_dir/neodesk.files.tar.zst"
+	[ -f "$work_verify/neodesk.db.tar.zst.sig" ] && cp -f "$work_verify/neodesk.db.tar.zst.sig" "$out_dir/neodesk.db.tar.zst.sig"
+	[ -f "$work_verify/neodesk.files.tar.zst.sig" ] && cp -f "$work_verify/neodesk.files.tar.zst.sig" "$out_dir/neodesk.files.tar.zst.sig"
 fi
 
 # Never overwrite an already-published immutable package filename (`M-4`).
@@ -132,8 +139,12 @@ fi
 			rel_pkgs+=("./$(basename "$pkg")")
 		done
 		repo-add "${repo_args[@]}" neodesk.db.tar.zst "${rel_pkgs[@]}"
+	elif [ -n "${NEODESK_GPG_KEY:-}" ]; then
+		# Ensure signed DBs and `.sig` files remain present even on a no-new-packages index refresh.
+		[ -f neodesk.db.tar.zst.sig ] || gpg --batch --yes --detach-sign --no-armor -u "$NEODESK_GPG_KEY" -o neodesk.db.tar.zst.sig neodesk.db.tar.zst
+		[ -f neodesk.files.tar.zst.sig ] || gpg --batch --yes --detach-sign --no-armor -u "$NEODESK_GPG_KEY" -o neodesk.files.tar.zst.sig neodesk.files.tar.zst
 	fi
-	# Replace symlinks with real copies so object storage (Cloudflare R2 / S3) serves neodesk.db & neodesk.files directly.
+	# Replace symlinks (or create plain copies) so object storage serves neodesk.db & neodesk.files directly.
 	for sym in neodesk.db neodesk.db.sig neodesk.files neodesk.files.sig; do
 		if [ -L "$sym" ]; then
 			target="$(readlink -f "$sym")"
@@ -141,7 +152,15 @@ fi
 			cp "$target" "$sym"
 		fi
 	done
-	sha512sum ./*.pkg.tar.zst neodesk.db.tar.zst >SHA512SUMS
+	[ -f neodesk.db ] || cp -f neodesk.db.tar.zst neodesk.db
+	[ -f neodesk.files ] || cp -f neodesk.files.tar.zst neodesk.files
+	[ -f neodesk.db.tar.zst.sig ] && [ ! -f neodesk.db.sig ] && cp -f neodesk.db.tar.zst.sig neodesk.db.sig
+	[ -f neodesk.files.tar.zst.sig ] && [ ! -f neodesk.files.sig ] && cp -f neodesk.files.tar.zst.sig neodesk.files.sig
+
+	# Hash the authoritative repository databases + any newly built package archives cleanly.
+	shopt -s nullglob
+	sum_targets=(neodesk.db.tar.zst neodesk.files.tar.zst ./*.pkg.tar.zst)
+	sha512sum "${sum_targets[@]}" >SHA512SUMS
 	if [ -n "${NEODESK_GPG_KEY:-}" ]; then
 		gpg --batch --yes --armor --detach-sign -u "$NEODESK_GPG_KEY" -o SHA512SUMS.asc SHA512SUMS
 	fi

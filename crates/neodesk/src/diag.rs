@@ -479,8 +479,9 @@ fn redact_line_tokens(line: &str) -> String {
         }
         let before = result[..delim_idx].trim_end();
         let key_start = before
-            .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '"' | '\'')))
-            .map_or(0, |pos| pos + 1);
+            .char_indices()
+            .rfind(|&(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '"' | '\'')))
+            .map_or(0, |(pos, c)| pos + c.len_utf8());
         let key = &before[key_start..];
         if is_sensitive_key_name(key) {
             return format!("{} <REDACTED>", &result[..=delim_idx]);
@@ -783,9 +784,15 @@ mod tests {
              {{\"api_key\": \"LEAK_JSON_API\"}}\n\
              MY_SECRET_KEY=LEAK_ENV\n\
              token=AAA111 password=hunter2\n\
+             Größe: 5\n\
+             Café_token=UTF8_LEAK\n\
+             日本語: ok\n\
              gtok={fake_google} jwt={fake_jwt}\n"
         );
         let scrubbed = redact_sensitive_text(&raw, None, None, None);
+        assert!(scrubbed.contains("Größe: 5"), "benign UTF-8 line altered: {scrubbed}");
+        assert!(scrubbed.contains("日本語: ok"), "benign CJK line altered: {scrubbed}");
+        assert!(!scrubbed.contains("UTF8_LEAK"), "UTF-8 prefixed token leaked: {scrubbed}");
         assert!(!scrubbed.contains("2001:db8"), "IPv6 leaked: {scrubbed}");
         assert!(!scrubbed.contains("fe80::1ff"), "link-local IPv6 leaked: {scrubbed}");
         assert!(scrubbed.contains("::1"), "IPv6 loopback should remain visible: {scrubbed}");

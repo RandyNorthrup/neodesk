@@ -292,10 +292,13 @@ pub fn ensure_runtime_ready(needs_arm: bool, on_status: &dyn Fn(&str)) -> Result
         on_status("Enabling native Bluetooth & BLE hardware passthrough…");
         let _ = run_helper(&["android-enable-bluetooth"]);
     }
-    // Ensure real $HOME folder bind mounts, USB Host, gamepads, and firewalld NAT are wired BEFORE
-    // starting the background container/session so mounts take effect immediately.
+    // Ensure descriptor-bound `/run/neodesk/android-mounts` bind mounts, USB Host, gamepads, and
+    // firewalld NAT are wired (and migrate any legacy `$HOME` `config_neodesk` automatically).
+    let lxc_neodesk = Path::new("/var/lib/waydroid/lxc/waydroid/config_neodesk");
+    let needs_io_cfg = !lxc_neodesk.is_file()
+        || !fs::read_to_string(lxc_neodesk).is_ok_and(|s| s.contains("/run/neodesk/android-mounts/"));
     if let Ok(resolved) = neodesk_core::paths::resolve()
-        && !Path::new("/var/lib/waydroid/lxc/waydroid/config_neodesk").is_file()
+        && needs_io_cfg
     {
         sync_android_user_folders(&resolved);
     }

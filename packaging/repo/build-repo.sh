@@ -171,9 +171,25 @@ echo "==> Building google-chrome ($chrome_ver) native Arch package..."
 (cd "$work/google-chrome" && makepkg --nodeps --noconfirm)
 
 if [ "${NEODESK_BUILD_NVIDIA_580XX:-0}" = "1" ]; then
-	echo "==> Building NVIDIA 580xx legacy proprietary driver suite (Maxwell/Pascal/Volta — GTX 1080 Ti, etc.)..."
+	if [ -z "${NVIDIA_580XX_AUR_COMMITS:-}" ]; then
+		echo "build-repo: NEODESK_BUILD_NVIDIA_580XX=1 requires explicit pinned commits via NVIDIA_580XX_AUR_COMMITS='utils=<sha>,lib32=<sha>,settings=<sha>'" >&2
+		exit 1
+	fi
+	echo "==> Building pinned NVIDIA 580xx legacy proprietary driver suite (Maxwell/Pascal/Volta — GTX 1080 Ti, etc.)..."
 	for nv_aur in nvidia-580xx-utils lib32-nvidia-580xx-utils nvidia-580xx-settings; do
-		git clone --depth=1 "https://aur.archlinux.org/${nv_aur}.git" "$work/$nv_aur"
+		key="${nv_aur##*-}"
+		[ "$nv_aur" = "lib32-nvidia-580xx-utils" ] && key="lib32"
+		nv_sha="$(printf '%s' "$NVIDIA_580XX_AUR_COMMITS" | tr ',' '\n' | awk -F= -v k="$key" '$1 == k { print $2; exit }')"
+		if [[ ! "$nv_sha" =~ ^[0-9a-f]{40}$ ]]; then
+			echo "build-repo: missing or invalid pinned 40-hex commit SHA for ${nv_aur} (key=${key})" >&2
+			exit 1
+		fi
+		git clone "https://aur.archlinux.org/${nv_aur}.git" "$work/$nv_aur"
+		git -C "$work/$nv_aur" checkout --detach "$nv_sha"
+		if [ "$(git -C "$work/$nv_aur" rev-parse HEAD)" != "$nv_sha" ]; then
+			echo "build-repo: ${nv_aur} commit mismatch (expected $nv_sha)" >&2
+			exit 1
+		fi
 		if [ "$nv_aur" = "lib32-nvidia-580xx-utils" ]; then
 			ln -sf "$work"/nvidia-580xx-utils/NVIDIA-Linux-x86_64-*.run "$work/$nv_aur/"
 		fi

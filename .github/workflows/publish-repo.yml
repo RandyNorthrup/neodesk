@@ -86,6 +86,7 @@ jobs:
   sign-and-publish-r2:
     name: Sign & Publish [neodesk] Repo to Cloudflare R2 (Isolated)
     needs: build-packages
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     permissions:
       contents: read

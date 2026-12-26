@@ -50,22 +50,39 @@ echo "==> Generating channel.json metadata..."
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python3 "$script_dir/generate-channel-json.py" "$repo_dir" "$channel" "$arch" >"$repo_dir/channel.json"
 
-echo "==> Step 1/2: Uploading new immutable package archives & signatures to ${prefix}/ ..."
+echo "==> Step 1/2: Checking immutability & uploading new package archives + signatures to ${prefix}/ ..."
 shopt -s nullglob
-for f in "$repo_dir"/*.pkg.tar.zst "$repo_dir"/*.pkg.tar.zst.sig; do
-	base="$(basename "$f")"
-	# Never overwrite an already-published immutable package archive (`M-4`).
-	if [[ "$base" == *.pkg.tar.zst ]] && aws s3api head-object \
+for pkg in "$repo_dir"/*.pkg.tar.zst; do
+	base="$(basename "$pkg")"
+	# Never overwrite an already-published immutable package archive OR desync its `.sig` on retry (`M-4`).
+	if aws s3api head-object \
 		--bucket "$bucket" \
 		--key "${channel}/${arch}/${base}" \
 		--endpoint-url "$endpoint" >/dev/null 2>&1; then
-		echo "  -> skipping already-published immutable archive ${base}"
+		if [ "${NEODESK_FORCE_RESIGN_EXISTING:-0}" != "1" ]; then
+			echo "error: immutable archive ${channel}/${arch}/${base} already exists in R2 — refusing to overwrite archive or desync its .sig/DB!" >&2
+			echo "       bump pkgver/pkgrel, or re-run sign-and-index against the live DB so duplicate builds are skipped." >&2
+			exit 1
+		fi
+		# When bootstrapping signatures for existing immutable archives, upload ONLY the missing `.sig`, never overwrite `.pkg.tar.zst`.
+		if [ -f "${pkg}.sig" ]; then
+			aws s3 cp "${pkg}.sig" "${prefix}/${base}.sig" \
+				--endpoint-url "$endpoint" \
+				--cache-control "public, max-age=31536000, immutable" \
+				--only-show-errors
+		fi
 		continue
 	fi
-	aws s3 cp "$f" "${prefix}/${base}" \
+	aws s3 cp "$pkg" "${prefix}/${base}" \
 		--endpoint-url "$endpoint" \
 		--cache-control "public, max-age=31536000, immutable" \
 		--only-show-errors
+	if [ -f "${pkg}.sig" ]; then
+		aws s3 cp "${pkg}.sig" "${prefix}/${base}.sig" \
+			--endpoint-url "$endpoint" \
+			--cache-control "public, max-age=31536000, immutable" \
+			--only-show-errors
+	fi
 done
 
 echo "==> Step 2/2: Atomically publishing repo databases, checksums, and channel.json..."
