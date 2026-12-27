@@ -1091,8 +1091,8 @@
 - [~] **LAUNCH-1. Public Launch Content: README, Website Introduction, Tester Call & ISO Links (`README.md`, `docs/features.md`, `docs/install.md`, `docs/wiki/Installation-and-Setup.md`, `docs/compat-index/{index.html,style.css,slideshow.js}`, `docs/media/hero-slideshow.webp`, `.github/workflows/pages.yml`)** *(Owner requested 2026-12-27: "it would be really great if people would help test it and obviously the more stars we get the more eyes will get on it", "you are authorized to make the repo nicer looking or change any of the content to make it better as well if needed", and "the hero should be a gallery slideshow")*
   - Shortened `README.md` and moved the showcase, feature list and command table to `docs/features.md`; added a tester invite.
   - Website opens with a short introduction, a slideshow of nine real app screenshots, Download, Star and Test buttons, and link-preview tags. Checked in Chrome at desktop and phone widths, including the slideshow controls.
-  - ISO and `SHA512SUMS` links pointed at the latest release, which has neither; they now point at the v0.2.0 files.
-  - **Open:** switch the links to the next ISO once it is published and its checksum matches.
+  - ISO and `SHA512SUMS` links pointed at the latest release, which has neither; they now point at the v0.2.10 online ISO (downloaded and checked against `ISO-SHA512SUMS`), the v0.2.0 offline ISO and their checksum files.
+  - **Open:** switch the offline ISO link to v0.2.10 once it is published.
 
 ---
 

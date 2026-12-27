@@ -10,7 +10,7 @@ All notable changes to NeoDesk are recorded here. The format follows
 - **Website introduction:** the compatibility index now opens with what NeoDesk is, a slideshow of real apps, and Download, Star and Test buttons. Shared links show a preview image.
 
 ### Fixed
-- **ISO download links:** the README, `docs/install.md` and the wiki pointed the online ISO and `SHA512SUMS` at the latest release, which has neither. They now link to the v0.2.0 files directly.
+- **ISO download links:** the README, `docs/install.md` and the wiki pointed the online ISO and `SHA512SUMS` at the latest release, which has neither. They now link to the v0.2.10 online ISO, the v0.2.0 offline ISO and their checksum files.
 
 ## [0.2.10] - 2026-12-27
 

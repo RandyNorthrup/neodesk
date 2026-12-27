@@ -85,14 +85,15 @@ NeoDesk already runs on Intel and NVIDIA graphics, from a MacBook Air to a works
 
 | ISO | Size | Notes |
 |---|---:|---|
-| [**Online installer**](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/neodesk-os-online-0.2.0-x86_64.iso) | 1.6 GiB | Downloads packages during setup |
+| [**Online installer**](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.10/neodesk-os-online-0.2.10-x86_64.iso) | 1.7 GiB | Downloads packages during setup |
 | [**Offline installer**](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.0/neodesk-os-0.2.0-x86_64.iso) | 4.2 GiB | Drivers, Steam, Wine and emulators included |
 
 1. Write the ISO to a USB stick with Rufus, Ventoy, balenaEtcher or `dd`.
 2. Turn off Secure Boot, start from the stick and follow the installer. Replace what is on the drive, or keep Windows and install next to it.
 
-Newer ISOs appear on the [Releases](https://github.com/RandyNorthrup/neodesk/releases) page. To check a download, use
-[`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/SHA512SUMS): `sha512sum -c --ignore-missing SHA512SUMS`
+To check a download, put its checksum file next to it ([online](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.10/ISO-SHA512SUMS), [offline](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/SHA512SUMS)) and run
+`sha512sum -c --ignore-missing ISO-SHA512SUMS` or `sha512sum -c --ignore-missing SHA512SUMS`.
+Every release is on the [Releases](https://github.com/RandyNorthrup/neodesk/releases) page.
 
 ### On Arch Linux
 
