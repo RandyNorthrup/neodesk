@@ -10,6 +10,7 @@ function initSlideshow(root) {
   const toggle = root.querySelector('[data-slide="toggle"]');
   let index = 0;
   let timer = null;
+  const canHover = matchMedia("(hover: hover)");
   let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const load = (i) => {
@@ -44,9 +45,13 @@ function initSlideshow(root) {
     load(index + 1);
   }
 
+  // Someone is looking at a slide or using the controls: keep it still until they leave.
+  const isHeld = () => (canHover.matches && root.matches(":hover")) || root.querySelector(":focus-visible") !== null;
+
   function schedule() {
     clearInterval(timer);
-    timer = playing ? setInterval(() => show(index + 1), SLIDE_MS) : null;
+    const running = playing && !document.hidden && !isHeld();
+    timer = running ? setInterval(() => show(index + 1), SLIDE_MS) : null;
     toggle.textContent = playing ? "\u275A\u275A" : "\u25B6";
     toggle.setAttribute("aria-label", playing ? "Pause slideshow" : "Play slideshow");
   }
@@ -58,9 +63,11 @@ function initSlideshow(root) {
     if (action === "toggle") playing = !playing;
     if (action) schedule();
   });
-  root.addEventListener("mouseenter", () => clearInterval(timer));
+  root.addEventListener("mouseenter", schedule);
   root.addEventListener("mouseleave", schedule);
-  document.addEventListener("visibilitychange", () => (document.hidden ? clearInterval(timer) : schedule()));
+  root.addEventListener("focusin", schedule);
+  root.addEventListener("focusout", () => setTimeout(schedule));
+  document.addEventListener("visibilitychange", schedule);
 
   controls.hidden = false;
   show(0);
