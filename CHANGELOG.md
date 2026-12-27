@@ -8,6 +8,7 @@ All notable changes to NeoDesk are recorded here. The format follows
 ### Changed
 - **Shorter README:** what NeoDesk is, what runs on it, a call for testers and the install steps. The full showcase, feature list and command table moved to `docs/features.md`.
 - **Website introduction:** the compatibility index now opens with what NeoDesk is, a slideshow of real apps, and Download, Star and Test buttons. Shared links show a preview image.
+- **Processor requirement:** the README, `docs/install.md` and the wiki now say which processors the ISO and packages run on (AVX2: Intel Core 4th gen or newer, or AMD Ryzen).
 
 ### Fixed
 - **ISO download links:** the README, `docs/install.md` and the wiki pointed the online ISO and `SHA512SUMS` at the latest release, which has neither. They now link to the v0.2.10 online ISO, the v0.2.0 offline ISO and their checksum files.

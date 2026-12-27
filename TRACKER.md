@@ -1092,6 +1092,7 @@
   - Shortened `README.md` and moved the showcase, feature list and command table to `docs/features.md`; added a tester invite.
   - Website opens with a short introduction, a slideshow of nine real app screenshots, Download, Star and Test buttons, and link-preview tags. Checked in Chrome at desktop and phone widths, including the slideshow controls.
   - ISO and `SHA512SUMS` links pointed at the latest release, which has neither; they now point at the v0.2.10 online ISO (downloaded and checked against `ISO-SHA512SUMS`), the v0.2.0 offline ISO and their checksum files.
+  - Boot-tested the v0.2.10 online ISO in VirtualBox and filed what it found: AVX2 requirement without a message (#105) and no software renderer fallback (#106). Added the processor requirement to the install pages.
   - **Open:** switch the offline ISO link to v0.2.10 once it is published.
 
 ---

@@ -81,6 +81,8 @@ NeoDesk already runs on Intel and NVIDIA graphics, from a MacBook Air to a works
 <a id="install"></a>
 ## Install
 
+Works on 64-bit PCs with an Intel Core (4th gen or newer) or AMD Ryzen processor. Any other processor needs AVX2.
+
 ### As a full OS
 
 | ISO | Size | Notes |

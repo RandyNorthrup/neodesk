@@ -17,7 +17,7 @@ Download a QEMU-verified NeoDesk OS ISO directly (both editions install the exac
 | **Direct Online Live ISO** | **1.7 GiB** | Fast download directly from GitHub Releases (bootstraps the latest signed `[neodesk]` packages & full gaming/console stack online during setup) | [`neodesk-os-online-0.2.10-x86_64.iso`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.10/neodesk-os-online-0.2.10-x86_64.iso) |
 | **Full Offline Live ISO** | **4.2 GiB** | Air-gapped / 100% offline installs (all kernels, GPU drivers, Steam, Wine & emulators preloaded) | [**`neodesk-os-0.2.0-x86_64.iso`**](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.0/neodesk-os-0.2.0-x86_64.iso) *(Cloudflare R2)* |
 
-Turn off Secure Boot before you start from the USB stick. Every release is on the [Releases](https://github.com/RandyNorthrup/neodesk/releases) page.
+Works on 64-bit PCs with an Intel Core (4th gen or newer) or AMD Ryzen processor. Any other processor needs AVX2. Turn off Secure Boot before you start from the USB stick. Every release is on the [Releases](https://github.com/RandyNorthrup/neodesk/releases) page.
 
 Verify your download with the checksum file for that ISO, [`ISO-SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.10/ISO-SHA512SUMS) (online) or [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/SHA512SUMS) (offline):
 

@@ -52,6 +52,7 @@ cd neodesk
 
 ## Requirements
 
+- **Processor:** 64-bit x86 with AVX2 (Intel Core 4th gen or newer, or AMD Ryzen). To build for another x86-64 processor, set `NEODESK_PORTABLE_X86_64=1` when you run `makepkg`.
 - **OS & Compositor:** Arch Linux (or NeoDesk OS ISO) running NeoDesk's native **`neodesk-comp`** Wayland compositor (Hyprland remains supported as an optional backend via `[compositor] backend = "auto"`)
 - **Runtime Libraries (installed automatically by `PKGBUILD`):**
   `glib2`, `gtk4>=4.24`, `gtk4-layer-shell`, `cairo`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber`, `graphene`, `gdk-pixbuf2`, `pango`, `fontconfig`, `freetype2`, `harfbuzz`, `pixman`, `sqlite`, `libsoup3`, `libseccomp`, `pam`, `noto-fonts-emoji`
