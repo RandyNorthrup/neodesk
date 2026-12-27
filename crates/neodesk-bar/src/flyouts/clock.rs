@@ -1416,11 +1416,16 @@ struct DayAgenda {
 fn load_calendar_agenda(dates: &[Day], selected: Day, today: Day) -> (HashSet<String>, Option<DayAgenda>) {
     let Ok(path) = CalendarStore::default_path() else { return (HashSet::new(), None) };
     if !path.is_file() {
-        return (HashSet::new(), Some(DayAgenda { events: Vec::new(), reminders: Vec::new() }));
+        return (HashSet::new(), None);
     }
     let Ok(store) = CalendarStore::open(&path) else {
-        return (HashSet::new(), Some(DayAgenda { events: Vec::new(), reminders: Vec::new() }));
+        return (HashSet::new(), None);
     };
+    let has_accounts = store.accounts().is_ok_and(|accs| accs.iter().any(|acc| acc.enabled));
+    let has_reminders = store.all_reminders(false).is_ok_and(|rems| !rems.is_empty());
+    if !has_accounts && !has_reminders {
+        return (HashSet::new(), None);
+    }
     let mut months: Vec<(i32, i32)> = Vec::new();
     for day in dates {
         let key = (day.year, day.month);
