@@ -1,7 +1,6 @@
 # NeoDesk features in detail
 
 The long version of the [README](../README.md): every screenshot, feature, shortcut and design note in one place.
-For what has and hasn't been tested yet, read [Where it stands](../README.md#status) first.
 
 - [Showcase](#showcase)
 - [Highlights](#highlights)

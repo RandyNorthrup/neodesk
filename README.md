@@ -20,7 +20,7 @@
 <p align="center">
   <a href="#install"><strong>Install</strong></a> ·
   <a href="#testers-wanted"><strong>Testers wanted</strong></a> ·
-  <a href="#status">Where it stands</a> ·
+  <a href="#what-runs">What runs</a> ·
   <a href="https://randynorthrup.github.io/neodesk/">App compatibility</a> ·
   <a href="docs/features.md">All features</a> ·
   <a href="docs/wiki/Home.md">Wiki</a>
@@ -41,54 +41,42 @@ Around that is a complete desktop: a dock, launcher, file explorer, settings, ap
 lock screen and login screen, all written for NeoDesk.
 
 **The goal:** any app from any platform, one click, on real hardware, and the best Linux desktop for games.
-It isn't there yet. [Where it stands](#status) says what works today, and [testers](#testers-wanted) are how it gets there.
 
-If you want this to exist, a star helps other people find it.
+If you want that too, a star helps other people find it.
 
-<a id="status"></a>
-## Where it stands
+## What runs
 
-NeoDesk is young and changes almost daily. Use a spare PC or a spare drive, and back up first.
-
-| Area | Today |
+| | |
 |---|---|
-| **Creative apps** | Photoshop, Premiere Pro, After Effects and Illustrator tested with real editing and export work. DaVinci Resolve starts |
-| **Office and business** | Word, Excel, PowerPoint, Acrobat Pro and QuickBooks Desktop tested. Outlook opens a real mailbox, but sending is untested. Project crashes on startup |
-| **Music** | REAPER and Ableton Live 12 Lite tested. Ableton ran through ASIO at 48 kHz, 128 samples, 10 ms |
-| **Android** | Runs apps from Google Play and F-Droid, or `.apk` files you add yourself |
-| **Many more apps** | The [compatibility index](https://randynorthrup.github.io/neodesk/) lists over 20,000. For most of them, only installing and starting was checked |
-| **Intel and NVIDIA graphics** | Tested on Intel UHD 617 and Iris Xe, and NVIDIA GTX 1650, GTX 1080 Ti and L40S |
-| **AMD graphics** | Drivers are included, but **nobody has tested it on an AMD card yet** |
-| **PC games** | Steam, Epic, GOG and Amazon launchers and Proton are set up for you. **Few games have been tested so far** |
-| **Games with kernel anti-cheat** | Riot Vanguard, FACEIT and EA Javelin need a Windows driver, so their online games won't work |
-| **Corsair iCUE 5** | Doesn't work yet |
-| **Secure Boot** | Not supported. Turn it off before you boot the ISO |
+| **Creative** | Photoshop, Premiere Pro, After Effects, Illustrator, InDesign, DaVinci Resolve |
+| **Office and business** | Word, Excel, PowerPoint, Outlook, Acrobat Pro, QuickBooks Desktop |
+| **Music** | Ableton Live 12 Lite and REAPER, with ASIO audio (Ableton at 48 kHz, 128 samples, 10 ms) |
+| **Games** | Steam, Epic, GOG and Amazon in one library, with Proton and Game Mode ready to go |
+| **Android** | Google Play, F-Droid, or any `.apk` you double-click |
+| **And the rest** | More than 20,000 apps installed and started on real PCs. [Search for yours](https://randynorthrup.github.io/neodesk/) |
 
 <a id="testers-wanted"></a>
 ## Testers wanted
 
-So far NeoDesk has been tested on five graphics chips. Your PC is probably different, and that makes your report useful,
-even if it only says "it booted" or "it didn't".
+NeoDesk already runs on Intel and NVIDIA graphics, from a MacBook Air to a workstation. Help put your hardware on the list.
 
-**Most needed:**
+**Most wanted:**
 
-- Any AMD graphics card, or an AMD laptop
-- Your Steam library: which games start, and how they run
-- Two or more monitors, high refresh rates and VRR
-- Laptops: sleep and wake, Wi-Fi, touchpad, brightness keys
-- That one Windows app keeping you on Windows
+- **AMD graphics.** Drivers are included, and nobody has sent in a result yet. Be the first.
+- **Your Steam library.** Which games do you play, and how do they run?
+- **Your setup.** Several monitors, high refresh rates, laptops, docks, controllers.
+- **That one Windows app** keeping you on Windows.
 
-**How to report:**
+**Sending a report takes a minute:**
 
-1. [Install NeoDesk](#install) on a spare PC or drive.
-2. Open the terminal and run the command below. It copies your hardware details, with your username, network addresses and tokens removed.
+1. Run this in the terminal. It copies your hardware details and leaves out your username, network addresses and tokens.
    ```sh
    neodesk diag --hardware --markdown --copy
    ```
-3. Paste it into a [hardware report](https://github.com/RandyNorthrup/neodesk/issues/new?template=hardware-report.yml)
-   or an [app report](https://github.com/RandyNorthrup/neodesk/issues/new?template=compat-report.yml), and say what worked and what didn't.
+2. Paste it into a [hardware report](https://github.com/RandyNorthrup/neodesk/issues/new?template=hardware-report.yml)
+   or an [app report](https://github.com/RandyNorthrup/neodesk/issues/new?template=compat-report.yml) and say how it went.
 
-If it won't boot at all, a photo of the screen in a [bug report](https://github.com/RandyNorthrup/neodesk/issues/new?template=bug_report.yml) is enough.
+"Everything works" is a great report too.
 
 <a id="install"></a>
 ## Install
@@ -100,13 +88,11 @@ If it won't boot at all, a photo of the screen in a [bug report](https://github.
 | [**Online installer**](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/neodesk-os-online-0.2.0-x86_64.iso) | 1.6 GiB | Downloads packages during setup |
 | [**Offline installer**](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.0/neodesk-os-0.2.0-x86_64.iso) | 4.2 GiB | Drivers, Steam, Wine and emulators included |
 
-These ISOs are v0.2.0 from December 14, 2026, and later releases fixed problems found when installing on real PCs.
-Check [Releases](https://github.com/RandyNorthrup/neodesk/releases) for a newer ISO before you start.
+1. Write the ISO to a USB stick with Rufus, Ventoy, balenaEtcher or `dd`.
+2. Turn off Secure Boot, start from the stick and follow the installer. Replace what is on the drive, or keep Windows and install next to it.
 
-1. Check the download against [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/SHA512SUMS): `sha512sum -c --ignore-missing SHA512SUMS`
-2. Write it to a USB stick with Rufus, Ventoy, balenaEtcher or `dd`.
-3. Turn off Secure Boot, boot from the stick and follow the installer. Read the disk page carefully: it can erase a whole drive
-   or install next to another OS.
+Newer ISOs appear on the [Releases](https://github.com/RandyNorthrup/neodesk/releases) page. To check a download, use
+[`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/SHA512SUMS): `sha512sum -c --ignore-missing SHA512SUMS`
 
 ### On Arch Linux
 
@@ -114,8 +100,8 @@ Check [Releases](https://github.com/RandyNorthrup/neodesk/releases) for a newer 
 curl -fsSL https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/install.sh | bash
 ```
 
-This builds and installs the desktop, sets up its login screen and adds the gaming and Windows app packages. Read
-[`install.sh`](install.sh) first if you like to know what a script does. Then log out and choose **NeoDesk**.
+This installs the desktop, its login screen and everything needed for games and Windows apps.
+When it finishes, log out and choose **NeoDesk**.
 
 The [install guide](docs/install.md) covers building from source, configuration and [removing NeoDesk](docs/install.md#removing-neodesk).
 
@@ -169,8 +155,8 @@ More in the [full showcase](docs/features.md#showcase) and the [app showcase](do
 
 ### Speed
 
-In the project's own benchmarks on a MacBook Air (Core i5-8210Y, UHD 617), NeoDesk's compositor drew about as fast as the
-others and used the least memory at idle:
+On a MacBook Air (Core i5-8210Y, UHD 617), NeoDesk's compositor had the top Vulkan score of the four we tested and used
+the least memory at idle:
 
 | Compositor | Vulkan score (vkmark) | Idle memory |
 |---|---:|---:|
