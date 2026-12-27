@@ -5,22 +5,47 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NeoDesk OS — Compatibility Index</title>
-  <meta name="description" content="Interactive NeoDesk OS Compatibility Index covering Windows, Android, macOS/Apple, Native Linux apps, USB/Thunderbolt/VR hardware, and Console systems.">
+  <title>NeoDesk: a Linux desktop that runs Windows and Android apps</title>
+  <meta name="description" content="A free Linux desktop that runs Windows and Android apps with one click. See what runs, download it, or add your hardware to the list.">
+  <link rel="canonical" href="https://randynorthrup.github.io/neodesk/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://randynorthrup.github.io/neodesk/">
+  <meta property="og:title" content="NeoDesk: a Linux desktop that runs Windows and Android apps">
+  <meta property="og:description" content="A free Linux desktop that runs Windows and Android apps with one click. See what runs, download it, or add your hardware to the list.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="NeoDesk">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="hero">
     <div class="hero-inner">
+      <section class="intro" aria-labelledby="intro-title">
+        <div class="intro-text">
+          <h1 id="intro-title">NeoDesk</h1>
+          <p class="intro-lead">A Linux desktop that runs your Windows and Android apps with one click.</p>
+          <p class="subtitle">
+            Double-click an .exe, .msi or .apk and it installs like any other app. Photoshop, Office, QuickBooks, Ableton
+            and Steam, on a fast desktop written in Rust. Free and open source.
+          </p>
+          <div class="intro-actions">
+            <a href="https://github.com/RandyNorthrup/neodesk#install" class="btn btn-primary">Download</a>
+            <a href="https://github.com/RandyNorthrup/neodesk" class="btn btn-ghost">&#9733; Star on GitHub</a>
+            <a href="https://github.com/RandyNorthrup/neodesk#testers-wanted" class="btn btn-ghost">Test it on your PC</a>
+          </div>
+        </div>
+        <a class="intro-shot" href="media/showcase/adobe-photoshop.png">
+          <img src="media/showcase/adobe-photoshop.png" width="2560" height="1600" alt="Adobe Photoshop 2027 open on the NeoDesk desktop">
+        </a>
+      </section>
       <div class="brand-row">
         <div>
-          <p class="eyebrow">NEODESK OS &bull; UNIVERSAL APP, PLATFORM &amp; HARDWARE COMPATIBILITY INDEX</p>
-          <h1>NeoDesk Compatibility Index</h1>
+          <h2 class="index-title">What runs on NeoDesk</h2>
           <p class="subtitle">
-            Honest, evidence-scoped bare-metal test results across <strong>Windows</strong>, <strong>Android</strong>, <strong>macOS &amp; Apple ecosystem</strong>,
-            <strong>Native Linux</strong>, <strong>USB / Thunderbolt / Audio / VR Hardware</strong>, and <strong>43 Console Systems</strong>
-            on <strong>NeoDesk OS</strong>. We never claim "perfect" without exhaustive community verification across every menu and shortcut &mdash;
-            each badge reflects exactly what was observed on real hardware.
+            Results from real PCs for <strong>Windows</strong>, <strong>Android</strong>, <strong>Linux</strong> and <strong>Apple</strong>
+            apps, plus <strong>USB, audio and VR hardware</strong>. Each badge shows what was tested and on which machine.
           </p>
         </div>
         <div class="hero-actions">
@@ -36,9 +61,6 @@
           <button id="open-diag-btn" class="btn btn-ghost" type="button">
             Dump Diagnostics
           </button>
-          <a href="https://github.com/RandyNorthrup/neodesk" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">
-            GitHub
-          </a>
         </div>
       </div>
 

@@ -7,6 +7,7 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ### Changed
 - **Shorter README:** what NeoDesk is, what runs on it, a call for testers and the install steps. The full showcase, feature list and command table moved to `docs/features.md`.
+- **Website introduction:** the compatibility index now opens with what NeoDesk is, a screenshot, and Download, Star and Test buttons. Shared links show a preview image.
 
 ### Fixed
 - **ISO download links:** the README, `docs/install.md` and the wiki pointed the online ISO and `SHA512SUMS` at the latest release, which has neither. They now link to the v0.2.0 files directly.
