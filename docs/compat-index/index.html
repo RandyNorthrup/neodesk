@@ -36,9 +36,52 @@
             <a href="https://github.com/RandyNorthrup/neodesk#testers-wanted" class="btn btn-ghost">Test it on your PC</a>
           </div>
         </div>
-        <a class="intro-shot" href="media/showcase/adobe-photoshop.png">
-          <img src="media/showcase/adobe-photoshop.png" width="2560" height="1600" alt="Adobe Photoshop 2027 open on the NeoDesk desktop">
-        </a>
+        <div class="slideshow" id="slideshow" role="group" aria-roledescription="carousel" aria-label="Apps running on NeoDesk">
+          <div class="slides">
+            <figure class="slide is-active">
+              <img src="media/showcase/adobe-photoshop.png" alt="Photoshop 2027 running on NeoDesk">
+              <figcaption>Photoshop 2027</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/adobe-premiere-pro.png" alt="Premiere Pro 2027 running on NeoDesk">
+              <figcaption>Premiere Pro 2027</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/adobe-illustrator.png" alt="Illustrator 2026 running on NeoDesk">
+              <figcaption>Illustrator 2026</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/microsoft-365-word.png" alt="Microsoft Word running on NeoDesk">
+              <figcaption>Microsoft Word</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/android-google-play.png" alt="Google Play and Android apps running on NeoDesk">
+              <figcaption>Google Play and Android apps</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/mtgo.png" alt="Magic: The Gathering Online running on NeoDesk">
+              <figcaption>Magic: The Gathering Online</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/resolume-arena-7.png" alt="Resolume Arena 7 running on NeoDesk">
+              <figcaption>Resolume Arena 7</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/quickbooks-desktop.png" alt="QuickBooks Desktop Pro running on NeoDesk">
+              <figcaption>QuickBooks Desktop Pro</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/vr-quest2-pcvr.png" alt="NeoDesk Games with a Meta Quest 2 running on NeoDesk">
+              <figcaption>NeoDesk Games with a Meta Quest 2</figcaption>
+            </figure>
+          </div>
+          <div class="slide-controls" hidden>
+            <button class="slide-btn" type="button" data-slide="prev" aria-label="Previous screenshot">&#8249;</button>
+            <div class="slide-dots"></div>
+            <button class="slide-btn" type="button" data-slide="toggle" aria-label="Pause slideshow">&#10074;&#10074;</button>
+            <button class="slide-btn" type="button" data-slide="next" aria-label="Next screenshot">&#8250;</button>
+          </div>
+        </div>
       </section>
       <div class="brand-row">
         <div>
@@ -415,6 +458,7 @@
     </div>
   </dialog>
 
+  <script src="slideshow.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

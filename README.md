@@ -27,8 +27,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/showcase/adobe-photoshop.png" alt="Adobe Photoshop 2027 open on the NeoDesk desktop, with the NeoDesk top bar above it" width="100%"><br>
-  <sub>Photoshop 2027 on NeoDesk, running on a MacBook Air with Intel graphics. No virtual machine.</sub>
+  <img src="docs/media/hero-slideshow.webp" alt="Slideshow of apps running on NeoDesk: Photoshop, Premiere Pro, Illustrator, Word, Google Play, Magic: The Gathering Online, Resolume Arena, QuickBooks and NeoDesk Games" width="100%"><br>
+  <sub>Real apps running on NeoDesk. No virtual machine.</sub>
 </p>
 
 ## What it is
@@ -110,32 +110,32 @@ The [install guide](docs/install.md) covers building from source, configuration 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/media/showcase/adobe-premiere-pro.png" alt="Adobe Premiere Pro 2027 with a clip on the timeline" width="100%"><br>
-      <sub>Premiere Pro 2027</sub>
+      <img src="docs/media/app-store-gaming.png" alt="App Store with Steam and other launchers" width="100%"><br>
+      <sub>App Store: Steam and the other launchers</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/media/showcase/ableton-live-12.png" alt="Ableton Live 12 Lite audio settings showing the WineASIO driver" width="100%"><br>
-      <sub>Ableton Live 12 Lite using ASIO</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/quickbooks-desktop.png" alt="QuickBooks Desktop Pro with the sample company open" width="100%"><br>
-      <sub>QuickBooks Desktop Pro</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/vr-quest2-pcvr.png" alt="The VR page of NeoDesk Games with a Meta Quest 2 connected" width="100%"><br>
-      <sub>NeoDesk Games with a Quest 2 plugged in</sub>
+      <img src="docs/media/theme-slate-settings.png" alt="Settings in the Slate theme" width="100%"><br>
+      <sub>Settings, Slate theme</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/media/file-explorer.png" alt="NeoDesk File Explorer" width="100%"><br>
+      <img src="docs/media/file-explorer.png" alt="File Explorer" width="100%"><br>
       <sub>File Explorer</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/media/theme-powder-blue-performance.png" alt="NeoDesk Task Manager performance page in the Powder Blue theme" width="100%"><br>
+      <img src="docs/media/theme-powder-blue-performance.png" alt="Task Manager in the Powder Blue theme" width="100%"><br>
       <sub>Task Manager, Powder Blue theme</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/ableton-live-12.png" alt="Ableton Live 12 Lite audio settings with the ASIO driver" width="100%"><br>
+      <sub>Ableton Live 12 Lite using ASIO</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/terminal.png" alt="NeoDesk Terminal" width="100%"><br>
+      <sub>Terminal</sub>
     </td>
   </tr>
 </table>
