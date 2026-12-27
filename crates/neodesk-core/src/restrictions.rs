@@ -353,7 +353,7 @@ pub fn current_username() -> String {
             }
         }
     }
-    std::env::var("USER").ok().map(|s| s.trim().to_owned()).unwrap_or_default()
+    std::env::var("USER").ok().map_or_default(|s| s.trim().to_owned())
 }
 
 /// Validate a path entry for `blocked_paths` / `allowed_paths` (must be absolute, no NUL/newline/..).

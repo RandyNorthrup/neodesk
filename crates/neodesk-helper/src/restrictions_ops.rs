@@ -2448,8 +2448,7 @@ fn html_escape(raw: &str) -> String {
 
 fn build_forbidden_response(host: &str, username: Option<&str>) -> String {
     let safe_host = html_escape(host);
-    let account_note =
-        username.map(|u| format!(" for account <strong>{}</strong>", html_escape(u))).unwrap_or_default();
+    let account_note = username.map_or_default(|u| format!(" for account <strong>{}</strong>", html_escape(u)));
     let body = format!(
         "<!DOCTYPE html>\n\
          <html lang=\"en\"><head><meta charset=\"utf-8\"><title>Website Blocked — NeoDesk OS</title>\n\
