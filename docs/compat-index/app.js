@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // NeoDesk OS Interactive Compatibility Index (zero-dependency vanilla ES2022)
 // Displays both the deep-certified Flagship Stress Showcase (data.json) and the
-// multi-thousand bare-metal Fleet Verified Catalog (fleet-catalog.json) across 5 GPUs.
+// multi-thousand bare-metal Fleet Verified Catalog (fleet-catalog.json), showing ONLY
+// the hardware devices each app has actually been tested on.
 
 const REPO = "RandyNorthrup/neodesk";
 const PAGE_SIZE = 100;
@@ -15,13 +16,38 @@ const STATUS_META = {
 };
 
 const DEVICE_META = {
-  uhd617:   { short: "UHD 617",    full: "Apple MacBook Air T2 · Intel Core i5-8210Y · Intel UHD 617 (2x Retina)" },
-  irisxe:   { short: "Iris Xe",    full: "Lenovo ThinkPad L14 Gen 2 · Intel Core i5-1135G7 · Intel Iris Xe" },
-  gtx1650:  { short: "GTX 1650",   full: "Acer Aspire TC-865 · Intel Core i5-8400 · NVIDIA GeForce GTX 1650 4 GB" },
-  gtx1080ti:{ short: "GTX 1080 Ti",full: "Acer Aspire TC-865 · Intel Core i5-8400 · NVIDIA GeForce GTX 1080 Ti 11 GB (nvidia-580xx)" },
-  l40s:     { short: "L40S 48GB",  full: "AMD EPYC 9124 (15 vCPU) · NVIDIA L40S 48 GB (CUDA / Vulkan)" },
+  uhd617:   { short: "UHD 617",    option: "Intel UHD 617 (MacBook Air T2)",             full: "Apple MacBook Air T2 · Intel Core i5-8210Y · Intel UHD 617 (2x Retina)" },
+  irisxe:   { short: "Iris Xe",    option: "Intel Iris Xe (ThinkPad L14 Gen 2)",         full: "Lenovo ThinkPad L14 Gen 2 · Intel Core i5-1135G7 · Intel Iris Xe" },
+  gtx1650:  { short: "GTX 1650",   option: "NVIDIA GTX 1650 4 GB (Acer TC-865)",         full: "Acer Aspire TC-865 · Intel Core i5-8400 · NVIDIA GeForce GTX 1650 4 GB" },
+  l40s:     { short: "L40S 48GB",  option: "NVIDIA L40S 48 GB (EPYC Workstation)",       full: "AMD EPYC 9124 (15 vCPU) · NVIDIA L40S 48 GB (CUDA / Vulkan)" },
 };
-const DEVICE_ORDER = ["uhd617", "irisxe", "gtx1650", "gtx1080ti", "l40s"];
+const DEVICE_ORDER = ["uhd617", "irisxe", "gtx1650", "l40s"];
+const TESTED_STATUSES = new Set(["stress", "certified", "launch_ui", "issue"]);
+
+function testedDevicesForEntry(entry) {
+  const devices = entry?.devices;
+  if (!devices) return [];
+  return DEVICE_ORDER
+    .filter((key) => {
+      const rec = devices[key];
+      return rec && TESTED_STATUSES.has(rec.status);
+    })
+    .map((key) => [key, devices[key]]);
+}
+
+function activeTestedDevices() {
+  const counts = new Map();
+  for (const entry of state.allEntries) {
+    for (const [key] of testedDevicesForEntry(entry)) {
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  return DEVICE_ORDER.filter((key) => (counts.get(key) || 0) > 0).map((key) => ({
+    key,
+    count: counts.get(key) || 0,
+    meta: DEVICE_META[key],
+  }));
+}
 
 const state = {
   featured: [],
@@ -90,10 +116,12 @@ function issueReportUrl(entry) {
 
 function screenshotCandidates(filename) {
   if (!filename) return [];
+  const base = String(filename).split("/").pop();
+  if (!base) return [];
   return [
-    `./media/showcase/${filename}`,
-    `../media/showcase/${filename}`,
-    `https://raw.githubusercontent.com/${REPO}/main/docs/media/showcase/${filename}`,
+    `./media/showcase/${base}`,
+    `../media/showcase/${base}`,
+    `https://raw.githubusercontent.com/${REPO}/main/docs/media/showcase/${base}`,
   ];
 }
 
@@ -115,7 +143,7 @@ function normalizeFleetEntry(raw) {
     "fdroid": "F-Droid Android APK",
     "izzyondroid": "IzzyOnDroid Android APK",
   }[raw.source] || raw.source || "Verified";
-  const devKeys = Object.keys(raw.devices || {});
+  const devKeys = testedDevicesForEntry(raw).map(([k]) => k);
   const hwNames = devKeys.map((k) => DEVICE_META[k]?.short || k).join(" / ");
   const isAndroid = (raw.platform || "").toLowerCase() === "android";
   const isLinux = (raw.platform || "").toLowerCase().includes("linux");
@@ -147,23 +175,34 @@ function normalizeFleetEntry(raw) {
   };
 }
 
+function renderDeviceFilter() {
+  const select = document.getElementById("device-filter");
+  if (!select) return;
+  const active = activeTestedDevices();
+  const prev = state.device;
+  const validKeys = new Set(active.map((d) => d.key));
+  if (prev !== "all" && !validKeys.has(prev)) {
+    state.device = "all";
+  }
+  select.replaceChildren(
+    el("option", { value: "all", text: `All Hardware (${active.length} GPU${active.length === 1 ? "" : "s"})` }),
+    ...active.map(({ key, meta }) => el("option", { value: key, text: meta.option || meta.short }))
+  );
+  select.value = state.device;
+}
+
 function renderSummary() {
   const totalVerified = state.allEntries.length;
   const guiCount = state.allEntries.filter((e) => e.kind !== "cli").length;
-  const multiGpu = state.allEntries.filter((e) => {
-    const d = e.devices || {};
-    return DEVICE_ORDER.filter((k) => d[k] && (d[k].status === "certified" || d[k].status === "stress")).length >= 2;
-  }).length;
-  const totalHwRuns = state.allEntries.reduce((acc, e) => {
-    const d = e.devices || {};
-    return acc + DEVICE_ORDER.filter((k) => d[k] && (d[k].status === "certified" || d[k].status === "stress")).length;
-  }, 0);
+  const activeDevs = activeTestedDevices();
+  const multiGpu = state.allEntries.filter((e) => testedDevicesForEntry(e).length >= 2).length;
+  const totalHwRuns = state.allEntries.reduce((acc, e) => acc + testedDevicesForEntry(e).length, 0);
 
   const stats = [
     { label: "Total Verified Apps", value: totalVerified.toLocaleString(), color: "#ffffff" },
     { label: "Modern GUI Verified", value: guiCount.toLocaleString(), color: STATUS_META.high_confidence.color },
     { label: "Multi-GPU Tested", value: multiGpu.toLocaleString(), color: "#38bdf8" },
-    { label: "Hardware GPU Runs (5 GPUs)", value: totalHwRuns.toLocaleString(), color: "#a78bfa" },
+    { label: `Hardware GPU Runs (${activeDevs.length} GPUs)`, value: totalHwRuns.toLocaleString(), color: "#a78bfa" },
   ];
 
   const cardsHost = document.getElementById("stat-cards");
@@ -229,29 +268,22 @@ function renderCategories() {
 
 function deviceCertifiedOn(entry, devKey) {
   const rec = entry.devices?.[devKey];
-  if (rec) return rec.status === "certified" || rec.status === "stress";
-  return false;
+  return Boolean(rec && TESTED_STATUSES.has(rec.status));
 }
 
 function renderDevicePills(entry) {
-  const devices = entry.devices;
-  if (!devices) return el("div", { class: "app-sub", text: entry.hardware || "" });
-  const pills = DEVICE_ORDER.map((key) => {
-    const rec = devices[key];
+  const tested = testedDevicesForEntry(entry);
+  if (tested.length === 0) return el("div", { class: "app-sub", text: entry.hardware || "" });
+  const pills = tested.map(([key, rec]) => {
     const meta = DEVICE_META[key];
-    if (!rec) {
-      return el("span", { class: "dev-pill dev-pending", title: `${meta.full}: Not tested on this GPU`, text: `${meta.short} ·` });
-    }
     if (rec.status === "stress") {
       return el("span", { class: "dev-pill dev-stress", title: `${meta.full} — ${rec.proof || "Stress Verified"}`, text: `${meta.short} ★` });
     }
-    if (rec.status === "certified") {
-      return el("span", { class: "dev-pill dev-ok", title: `${meta.full} — ${rec.proof || "Verified"}`, text: `${meta.short} ✓` });
+    if (rec.status === "issue") {
+      return el("span", { class: "dev-pill dev-issue", title: `${meta.full} — ${rec.proof || "Known Issue (Tested)"}`, text: `${meta.short} !` });
     }
-    if (rec.status === "na") {
-      return el("span", { class: "dev-pill dev-na", title: `${meta.full} — ${rec.proof || "Hardware N/A"}`, text: `${meta.short} N/A` });
-    }
-    return el("span", { class: "dev-pill dev-pending", title: `${meta.full} — ${rec.proof || "Pending"}`, text: `${meta.short} ·` });
+    const fallback = rec.status === "launch_ui" ? "Launch & UI Verified" : "Verified";
+    return el("span", { class: "dev-pill dev-ok", title: `${meta.full} — ${rec.proof || fallback}`, text: `${meta.short} ✓` });
   });
   return el("div", { class: "dev-pill-row" }, pills);
 }
@@ -288,10 +320,11 @@ function renderTable() {
   const tbody = document.getElementById("compat-tbody");
   const empty = document.getElementById("empty-state");
   const pagBar = document.getElementById("pagination-bar");
+  const activeGpuCount = activeTestedDevices().length;
   document.getElementById("results-count").textContent =
     rows.length === 0
       ? `0 matching entries (out of ${state.allEntries.length.toLocaleString()} verified apps)`
-      : `Showing ${(start + 1).toLocaleString()}–${Math.min(start + PAGE_SIZE, rows.length).toLocaleString()} of ${rows.length.toLocaleString()} matching verified apps (${state.allEntries.length.toLocaleString()} total across 5 GPUs)`;
+      : `Showing ${(start + 1).toLocaleString()}–${Math.min(start + PAGE_SIZE, rows.length).toLocaleString()} of ${rows.length.toLocaleString()} matching verified apps (${state.allEntries.length.toLocaleString()} total across ${activeGpuCount} GPU${activeGpuCount === 1 ? "" : "s"})`;
 
   if (rows.length === 0) {
     tbody.replaceChildren();
@@ -392,14 +425,22 @@ function openModal(entry) {
 
   const devWrap = document.getElementById("modal-devices-wrap");
   const devHost = document.getElementById("modal-devices");
-  if (entry.devices && Object.keys(entry.devices).length > 0) {
+  const tested = testedDevicesForEntry(entry);
+  if (tested.length > 0) {
     devWrap.hidden = false;
     devHost.replaceChildren(
-      ...DEVICE_ORDER.map((key) => {
-        const rec = entry.devices[key] || { status: "pending", proof: "Not yet tested on this GPU" };
+      ...tested.map(([key, rec]) => {
         const dmeta = DEVICE_META[key];
-        const statusCls = rec.status === "stress" ? "dev-stress" : rec.status === "certified" ? "dev-ok" : rec.status === "na" ? "dev-na" : "dev-pending";
-        const statusLabel = rec.status === "stress" ? "Stress Tested ★" : rec.status === "certified" ? "Observed Working ✓" : rec.status === "na" ? "Hardware N/A" : "Not Tested";
+        const statusCls =
+          rec.status === "stress" ? "dev-stress" : rec.status === "issue" ? "dev-issue" : "dev-ok";
+        const statusLabel =
+          rec.status === "stress"
+            ? "Stress Tested ★"
+            : rec.status === "issue"
+              ? "Known Issue · Tested"
+              : rec.status === "launch_ui"
+                ? "Launch & UI Verified ✓"
+                : "Observed Working ✓";
         return el("div", { class: "device-row" }, [
           el("div", { class: "device-row-head" }, [
             el("span", { class: "device-name", text: dmeta.full }),
@@ -655,6 +696,7 @@ async function boot() {
         .map(normalizeFleetEntry);
     }
     state.allEntries = [...state.featured, ...state.fleet];
+    renderDeviceFilter();
     renderSummary();
     renderCategories();
     renderTable();

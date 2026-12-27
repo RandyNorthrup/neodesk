@@ -62,12 +62,11 @@
           <option value="Hardware & OS">Hardware, USB, Audio &amp; VR</option>
           <option value="Console & Handheld">Console &amp; Handheld Systems</option>
         </select>
-        <select id="device-filter" aria-label="Filter by certified hardware device">
-          <option value="all">All Hardware (5 GPUs)</option>
+        <select id="device-filter" aria-label="Filter by tested hardware device">
+          <option value="all">All Hardware</option>
           <option value="uhd617">Intel UHD 617 (MacBook Air T2)</option>
           <option value="irisxe">Intel Iris Xe (ThinkPad L14 Gen 2)</option>
           <option value="gtx1650">NVIDIA GTX 1650 4 GB (Acer TC-865)</option>
-          <option value="gtx1080ti">NVIDIA GTX 1080 Ti 11 GB (Acer TC-865)</option>
           <option value="l40s">NVIDIA L40S 48 GB (EPYC Workstation)</option>
         </select>
         <select id="status-filter" aria-label="Filter by verification confidence">
@@ -107,7 +106,7 @@
               <th>Category</th>
               <th>Platform &amp; Runtime</th>
               <th>Status</th>
-              <th>Hardware Fleet Matrix (5 GPUs)</th>
+              <th>Tested Hardware</th>
               <th class="col-actions">Actions</th>
             </tr>
           </thead>
@@ -176,7 +175,7 @@
       <div class="modal-body">
         <dl class="detail-grid" id="modal-meta"></dl>
         <div id="modal-devices-wrap" class="detail-devices" hidden>
-          <h4>Multi-Device Functional &amp; Stress Certification</h4>
+          <h4>Verified Hardware Results</h4>
           <div id="modal-devices" class="device-matrix-list"></div>
         </div>
         <div class="detail-notes">

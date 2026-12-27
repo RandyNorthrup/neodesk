@@ -2,11 +2,11 @@
   "summary": {
     "consoleSystems": 43,
     "packageManagerCertified": 500,
-    "updated": "2026-12-26",
-    "devicesCertified": 5,
+    "updated": "2026-12-27",
+    "devicesCertified": 4,
     "fleetCatalogCertified": 20507,
     "fleetGuiCertified": 10759,
-    "totalHardwareRuns": 25716
+    "totalHardwareRuns": 25912
   },
   "entries": [
     {
@@ -506,10 +506,6 @@
         "irisxe": {
           "status": "stress",
           "proof": "Ableton Live 12.3.5 Lite verified with physical Akai MPK mini 3 (09e8:1049) USB MIDI & WineASIO."
-        },
-        "l40s": {
-          "status": "pending",
-          "proof": "Verified live with WineASIO & physical Akai MPK mini 3 on Intel UHD 617 & Intel Iris Xe; not captured on cloud L40S before teardown."
         }
       }
     },
@@ -534,10 +530,6 @@
         "irisxe": {
           "status": "certified",
           "proof": "Reason 13.1.0d330 live green WineASIO Driver & XWayland OpenGL auto-recipe verified visually."
-        },
-        "l40s": {
-          "status": "pending",
-          "proof": "Commercial installer stored on local studio NAS only; certified across both physical audio laptops (UHD 617 & Iris Xe)."
         }
       }
     },
@@ -590,10 +582,6 @@
         "irisxe": {
           "status": "certified",
           "proof": "Resolume Arena 7.21.3 full DXV 3.0 OpenGL 4.6 VJ studio verified on physical ThinkPad display."
-        },
-        "l40s": {
-          "status": "na",
-          "proof": "Headless cloud datacenter GPU has no physical display/EDID output for Resolume DisplayCollection (OpenGL 4.6 & NVX GPUMonitor verified)."
         }
       }
     },
@@ -618,10 +606,6 @@
         "irisxe": {
           "status": "certified",
           "proof": "Q-SYS Designer 9.10.0 full-screen WPF DSP schematic studio (Core 8 Flex, Audio/Control/Video Components) verified visually."
-        },
-        "l40s": {
-          "status": "pending",
-          "proof": "Commercial installer archived on local studio NAS; certified on ThinkPad Iris Xe."
         }
       }
     },
@@ -646,10 +630,6 @@
         "irisxe": {
           "status": "certified",
           "proof": "NovaLCT V5.7.0 LED wall controller UI + MarsServerProvider 3.1.1 verified on Intel Iris Xe."
-        },
-        "l40s": {
-          "status": "pending",
-          "proof": "Verified live on Intel Iris Xe; not executed on cloud L40S before instance teardown."
         }
       }
     },
@@ -1010,10 +990,6 @@
         "irisxe": {
           "status": "stress",
           "proof": "Real physical Meta Quest 2 (2833:5010 USB 3.20 5 Gbps Link) live detection & OpenXR hub verified on ThinkPad."
-        },
-        "l40s": {
-          "status": "na",
-          "proof": "Cloud VM has no physical USB headset port; WiVRn/Vulkan OpenXR runtime & NVIDIA Vulkan stack verified."
         }
       }
     },
@@ -1090,14 +1066,6 @@
         "uhd617": {
           "status": "stress",
           "proof": "QuickBooks Desktop Pro + SQL Anywhere 17 company database, banking & invoicing visually audited error-free."
-        },
-        "irisxe": {
-          "status": "pending",
-          "proof": "Unpacked QuickBooks.msi clears LaunchConditions via PARENTAPP=INSTALLMANAGER; requires commercial Intuit license key at ValidateKeyCode."
-        },
-        "l40s": {
-          "status": "pending",
-          "proof": "Requires commercial Intuit license/product key; certified on MacBook Air T2 UHD 617."
         }
       }
     },
@@ -1122,10 +1090,6 @@
         "irisxe": {
           "status": "certified",
           "proof": "Quicken Home & Business 2016 R3 SKU-activated ledger UI & native .QDF file creation verified on Iris Xe."
-        },
-        "l40s": {
-          "status": "pending",
-          "proof": "Verified live on Intel Iris Xe; installer extraction did not complete on cloud L40S before teardown."
         }
       }
     },
@@ -1206,10 +1170,6 @@
         "irisxe": {
           "status": "certified",
           "proof": "Drug Wars: Underworld 1.31 live gameplay verified on Intel Iris Xe."
-        },
-        "l40s": {
-          "status": "pending",
-          "proof": "Verified live gameplay on Intel Iris Xe; not executed on cloud L40S before teardown."
         }
       }
     },
@@ -1542,10 +1502,6 @@
         "irisxe": {
           "status": "stress",
           "proof": "Live multi-window Android 13 F-Droid hardware-accelerated UI verified visually on Intel Iris Xe."
-        },
-        "l40s": {
-          "status": "na",
-          "proof": "Cloud VM runs stock 7.3.9-arch1-1 kernel without binder_linux; NeoDesk OS desktop ISO ships linux-zen with binder built-in."
         }
       }
     },
@@ -1570,10 +1526,6 @@
         "irisxe": {
           "status": "certified",
           "proof": "android-tools, android-udev & gvfs-mtp pre-wired and verified ready on Intel Iris Xe."
-        },
-        "l40s": {
-          "status": "na",
-          "proof": "Cloud datacenter VM has no physical USB host ports; adb/fastboot toolchain installed."
         }
       }
     },
@@ -1598,10 +1550,6 @@
         "irisxe": {
           "status": "certified",
           "proof": "neodesk-setup --restore GTK 4 migration UI + privileged read-only helper verified on Intel Iris Xe."
-        },
-        "l40s": {
-          "status": "pending",
-          "proof": "Verified read-only APFS/FileVault2 restore on MacBook Air T2 (UHD 617) and migration UI on Iris Xe; no APFS volume mounted on cloud L40S."
         }
       }
     },
@@ -2195,25 +2143,13 @@
       "runtime": "NeoDesk Invisible Mobile Runtime + GApps + neodesk-android-sync.service",
       "graphics": "Native Wayland Hardware GPU (GLES 3.2 / Vulkan 1.3)",
       "hardware": "Intel UHD 617 (2560x1600@2x)",
-      "screenshot": "../media/showcase/android-google-play.png",
-      "verified": "2026-12-26",
+      "screenshot": "android-google-play.png",
+      "verified": "2026-12-27",
       "notes": "Built-in Google Play Store with 1-click GSF Device Certification ID helper and real-time background sync daemon: any app installed or uninstalled inside Google Play Store automatically adds or removes a zero-branding native .desktop launcher and extracted PNG icon in Applications, Dock, and App Store.",
       "devices": {
         "uhd617": {
           "status": "stress",
-          "proof": "Google Play Store rendered natively at 2560x1600@2x; numeric GSF ID read cleanly; neodesk-android-sync.service verified automatic .desktop + PNG icon creation and removal with 0 Waydroid leaks."
-        },
-        "irisxe": {
-          "status": "pending",
-          "proof": "Packaged into neodesk 0.2.8; awaiting Iris Xe replay."
-        },
-        "gtx1650": {
-          "status": "pending",
-          "proof": "Awaiting Acer GPU replay."
-        },
-        "l40s": {
-          "status": "na",
-          "proof": "Cloud VM kernel lacks binder_linux; NeoDesk OS desktop ISO ships linux-zen."
+          "proof": "Signed-in Google Play Store live install of Google Calculator (8 s) with automatic neodesk-android-sync .desktop + PNG registration (3 s), updated GMS 26.49.34, automatic portrait/landscape reflow, physical-keyboard OSK suppression, and clean uninstall (0 leaks)."
         }
       }
     },
@@ -2227,25 +2163,13 @@
       "runtime": "neodesk-store + neodesk-compat + wine-neodesk 11.10.272-3 (AppModel Patch 70)",
       "graphics": "Native Wayland Hardware GPU / DXVK",
       "hardware": "Intel UHD 617 (2560x1600@2x)",
-      "screenshot": "../media/showcase/neodesk-microsoft-store.png",
+      "screenshot": "neodesk-microsoft-store.png",
       "verified": "2026-12-26",
       "notes": "Built-in Microsoft Store inside NeoDesk App Store and standalone launcher with live full-catalog search, Microsoft Account Entra ID OAuth sign-in, mandatory SHA-256 verification on Win32 (XP*) packages, and Microsoft Root CA 2011 pinned FE3 SOAP delivery for MSIX/APPX (9*) packages.",
       "devices": {
         "uhd617": {
           "status": "stress",
           "proof": "Verified live search, SHA-256 Win32 install/launch/uninstall (VLC XPDM1ZW6815MQM) and CA-pinned FE3 MSIX install/AppxManifest.xml/uninstall (Windows Calculator 9WZDNCRFHVN5) with 0 Wine dialogs."
-        },
-        "irisxe": {
-          "status": "pending",
-          "proof": "Packaged into neodesk 0.2.8; awaiting Iris Xe replay."
-        },
-        "gtx1650": {
-          "status": "pending",
-          "proof": "Awaiting Acer GPU replay."
-        },
-        "l40s": {
-          "status": "pending",
-          "proof": "Awaiting cloud replay."
         }
       }
     },
@@ -2259,25 +2183,13 @@
       "runtime": "NeoDesk Invisible Mobile Runtime + PipeWire Audio + Shared $HOME FUSE",
       "graphics": "Native Wayland Hardware GPU (GLES 3.2 / Vulkan 1.3)",
       "hardware": "Intel UHD 617 (2560x1600@2x)",
-      "screenshot": "../media/showcase/android-vlc.png",
+      "screenshot": "android-vlc.png",
       "verified": "2026-12-26",
       "notes": "Installed via neodesk-compat with zero translation-layer dialogs, automatic native .desktop launcher & icon, PipeWire audio output, and direct access to real host ~/Videos, ~/Music, and ~/Downloads folders.",
       "devices": {
         "uhd617": {
           "status": "stress",
           "proof": "Bare-metal GPU 2560x1600@2x launch via neodesk-compat, PipeWire AudioOut + shared host folders verified, clean pm uninstall with 0 leaks."
-        },
-        "irisxe": {
-          "status": "pending",
-          "proof": "Awaiting Iris Xe replay."
-        },
-        "gtx1650": {
-          "status": "pending",
-          "proof": "Awaiting Acer GPU replay."
-        },
-        "l40s": {
-          "status": "na",
-          "proof": "Cloud VM lacks binder_linux."
         }
       }
     },
@@ -2291,25 +2203,13 @@
       "runtime": "NeoDesk Invisible Mobile Runtime + Boot-Time FUSE Propagation + media_rw ACLs",
       "graphics": "Native Wayland Hardware GPU (GLES 3.2)",
       "hardware": "Intel UHD 617 (2560x1600@2x)",
-      "screenshot": "../media/showcase/android-material-files.png",
+      "screenshot": "android-material-files.png",
       "verified": "2026-12-26",
       "notes": "Directly browses, creates, edits, and deletes real host files inside ~/Downloads, ~/Documents, ~/Pictures, ~/Music, and ~/Videos through Android's /storage/emulated/0/* FUSE layer via symmetric POSIX ACLs.",
       "devices": {
         "uhd617": {
           "status": "stress",
           "proof": "Verified live bidirectional host<->Android read/write/delete across Download, Documents, and Pictures + crisp 2560x1600@2x Material UI."
-        },
-        "irisxe": {
-          "status": "pending",
-          "proof": "Awaiting Iris Xe replay."
-        },
-        "gtx1650": {
-          "status": "pending",
-          "proof": "Awaiting Acer GPU replay."
-        },
-        "l40s": {
-          "status": "na",
-          "proof": "Cloud VM lacks binder_linux."
         }
       }
     },
@@ -2323,25 +2223,13 @@
       "runtime": "NeoDesk Invisible Mobile Runtime + pyclip Clipboard Bridge + V4L2 Camera",
       "graphics": "Native Wayland Hardware GPU (GLES 3.2)",
       "hardware": "Intel UHD 617 (2560x1600@2x)",
-      "screenshot": "../media/showcase/android-aegis.png",
+      "screenshot": "android-aegis.png",
       "verified": "2026-12-26",
       "notes": "Native-feeling Material You 2FA vault with bidirectional Wayland clipboard sync (python-pyclip), V4L2 camera QR scan device visibility, and zero Waydroid desktop leaks.",
       "devices": {
         "uhd617": {
           "status": "stress",
           "proof": "Installed, launched at 2560x1600@2x, verified pyclip clipboard service + /dev/video0 visibility + clean uninstall."
-        },
-        "irisxe": {
-          "status": "pending",
-          "proof": "Awaiting Iris Xe replay."
-        },
-        "gtx1650": {
-          "status": "pending",
-          "proof": "Awaiting Acer GPU replay."
-        },
-        "l40s": {
-          "status": "na",
-          "proof": "Cloud VM lacks binder_linux."
         }
       }
     },
@@ -2355,25 +2243,13 @@
       "runtime": "NeoDesk Invisible Mobile Runtime + firewalld NAT + Native Bluetooth/BLE HAL",
       "graphics": "Native Wayland Hardware GPU (GLES 3.2)",
       "hardware": "Intel UHD 617 (2560x1600@2x)",
-      "screenshot": "../media/showcase/android-kdeconnect.png",
+      "screenshot": "android-kdeconnect.png",
       "verified": "2026-12-26",
       "notes": "Demonstrates full declarative firewalld waydroid0 NAT networking, DNS/HTTPS connectivity, host-safe Bluetooth/BLE adapter passthrough, and shared Downloads folder access.",
       "devices": {
         "uhd617": {
           "status": "stress",
           "proof": "Verified live 192.168.240.112 NAT/ICMP/HTTPS, Bluetooth adapter ON (F0:18:98:92:76:C7), and 2560x1600@2x UI via neodesk-compat."
-        },
-        "irisxe": {
-          "status": "pending",
-          "proof": "Awaiting Iris Xe replay."
-        },
-        "gtx1650": {
-          "status": "pending",
-          "proof": "Awaiting Acer GPU replay."
-        },
-        "l40s": {
-          "status": "na",
-          "proof": "Cloud VM lacks binder_linux."
         }
       }
     }

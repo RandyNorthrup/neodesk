@@ -531,16 +531,10 @@ dialog.modal::backdrop {
   border-color: rgba(56, 189, 248, 0.42);
 }
 
-.dev-na {
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(164, 189, 218, 0.18);
-}
-
-.dev-pending {
-  color: var(--workaround);
-  background: var(--workaround-bg);
-  border-color: rgba(251, 191, 36, 0.32);
+.dev-issue {
+  color: var(--issue);
+  background: var(--issue-bg);
+  border-color: rgba(248, 113, 113, 0.38);
 }
 
 .detail-devices {
