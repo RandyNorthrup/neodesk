@@ -46,7 +46,7 @@ If you want that too, a star helps other people find it.
 
 ## What runs
 
-| | |
+| For | Runs on NeoDesk |
 |---|---|
 | **Creative** | Photoshop, Premiere Pro, After Effects, Illustrator, InDesign, DaVinci Resolve |
 | **Office and business** | Word, Excel, PowerPoint, Outlook, Acrobat Pro, QuickBooks Desktop |
