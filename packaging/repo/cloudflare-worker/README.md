@@ -18,8 +18,14 @@ Zero-egress-fee signed Arch/pacman binary repository for NeoDesk OS (`neodesk`, 
    - `CLOUDFLARE_ACCOUNT_ID`
    - `R2_ACCESS_KEY_ID`
    - `R2_SECRET_ACCESS_KEY`
-   - `NEODESK_GPG_PRIVATE_KEY` (optional armored signing key for `SigLevel = Required DatabaseOptional`)
+   - `NEODESK_GPG_PRIVATE_KEY` (required Ed25519 armored signing key for mandatory `SigLevel = Required DatabaseRequired`, signing every package, `neodesk.db.sig`, and `neodesk.files.sig` inside an isolated CI signing job)
+   - `NEODESK_PQ_SIGNING_KEY` (optional NIST FIPS 204 ML-DSA-87 post-quantum signing key for dual-signed release verification via `neodesk-keyring`)
    - `NEODESK_REPO_URL` (e.g. `https://neodesk-updates.<your-subdomain>.workers.dev`)
+
+## Security Guarantees
+
+- **Mandatory Cryptographic Verification:** `/etc/pacman.conf` enforces `SigLevel = Required DatabaseRequired` backed by `neodesk-keyring` (Ed25519 PGP + ML-DSA-87).
+- **Fail-Closed Immutability:** Published package artifacts on R2 are immutable; metadata databases (`neodesk.db`, `neodesk.files`) are atomically signed and published only after full artifact verification.
 
 ## How NeoDesk OS Consumes Updates Automatically
 

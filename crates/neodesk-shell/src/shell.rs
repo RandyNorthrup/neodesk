@@ -51,6 +51,7 @@ use crate::packages;
 use crate::polkit::PolkitAgent;
 use crate::power_menu::actions as power_actions;
 use crate::power_menu::window::PowerMenu;
+use crate::reminders::ReminderScheduler;
 use crate::screensaver::ScreenSaver;
 use crate::screenshot::{self, Screenshots};
 use crate::settings::window::{Hooks, Settings};
@@ -191,6 +192,8 @@ struct Surfaces {
     osd: Option<Osd>,
     /// Native desktop notification daemon & frosted-glass toast stack (None without session bus).
     notifications: Option<NotificationDaemon>,
+    /// Resident reminders due-alert poller and background calendar sync (`H269`).
+    reminders: ReminderScheduler,
     /// Native Polkit authentication agent (None without system bus).
     _polkit: Option<PolkitAgent>,
     /// Native `UDisks2` removable-media CLI/eject manager (None without system bus).
@@ -341,6 +344,7 @@ impl Shell {
         crate::trace::startup("key OSD made");
         let notifications = Self::notifications(display, cfg.notifications.clone());
         crate::trace::startup("notifications daemon started");
+        let reminders = ReminderScheduler::start(notifications.clone());
         let polkit = Self::polkit();
         crate::trace::startup("polkit agent started");
         let media = MediaManager::start();
@@ -404,6 +408,7 @@ impl Shell {
             launcher,
             osd,
             notifications,
+            reminders,
             _polkit: polkit,
             media,
             drives,
@@ -900,6 +905,7 @@ impl Surfaces {
         handlers.extend(self.clipboard_handler());
         handlers.insert(self.colour_picker_handler().0, self.colour_picker_handler().1);
         handlers.extend(self.notifications_handler());
+        handlers.insert(self.reminders_handler().0, self.reminders_handler().1);
         let surfaces = Rc::clone(self);
         handlers.insert(
             "power-menu".to_owned(),
@@ -1241,6 +1247,11 @@ impl Surfaces {
         let surfaces = Rc::clone(self);
         let handler: Handler = Box::new(move |args| surfaces.colour_picker.handle_request(args));
         ("colour-picker".to_owned(), handler)
+    }
+
+    fn reminders_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        ("reminders".to_owned(), Box::new(move |_args| Ok(json!({"fired": surfaces.reminders.check_now()}))))
     }
 
     fn notifications_handler(self: &Rc<Self>) -> Option<(String, Handler)> {

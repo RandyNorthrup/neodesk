@@ -82,15 +82,15 @@ Certified bare-metal against live physical hardware attached directly to NeoDesk
 
 ---
 
-## Resident Background Apps, Hideable Tray Overflow & Updaters
+## Resident Background Apps, Inline Sliding Tray Overflow & Updaters
 
-Always-running backup clients and background updaters (Microsoft OneDrive, Office C2R, Adobe Creative Cloud, Apple USB Bridge, OS updates) run under resource-capped systemd units and integrate into the Top Bar's frosted-glass **`▾` Hidden Background Apps** overflow popout and cascading **Background Services & Updaters** submenu.
+Always-running backup clients and background updaters (Microsoft OneDrive, Office C2R, Adobe Creative Cloud, Apple USB Bridge, OS updates) run under resource-capped systemd units and integrate into the Top Bar's **inline horizontal sliding chevron drawer (`‹` / `›`)** positioned to the left of Bluetooth (clicking slides hidden background icons out/in horizontally right inside the bar with full click/right-click menus and discreet hover/long-press pinning) alongside the cascading **Background Services & Updaters** submenu.
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/bar-tray-overflow.png" alt="NeoDesk Bar Collapsible Hidden Background Apps Popout" width="100%"><br>
-      <sub><strong>Collapsible <code>▾</code> Tray Overflow Popout</strong> — 1-click Hide/Show for any resident backup or background app</sub>
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/bar-tray-overflow.png" alt="NeoDesk Bar Inline Sliding Tray Overflow" width="100%"><br>
+      <sub><strong>Inline Sliding <code>‹</code>/<code>›</code> Tray Drawer</strong> — Hidden background icons slide horizontally out and in beside Bluetooth with discreet hover pinning</sub>
     </td>
     <td width="50%" align="center">
       <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/bar-onedrive-services.png" alt="NeoDesk OneDrive Dropdown and Background Updaters Submenu" width="100%"><br>

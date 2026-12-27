@@ -26,7 +26,7 @@ systemctl --user restart \
 ```
 
 ### Top Bar does not appear after enabling `neodesk-bar.service`
-Check `~/.config/neodesk/config.toml` — `[bar] enabled` defaults to `false` so it never collides with an existing Waybar setup until you opt in:
+Check `~/.config/neodesk/config.toml` — `[bar] enabled` defaults to `true`, so confirm it was not set to `false`:
 
 ```toml
 [bar]
@@ -36,11 +36,11 @@ enabled = true
 Then run `systemctl --user restart neodesk-bar.service`.
 
 ### File Explorer does not appear for browser Open/Save dialogs
-Verify `~/.config/xdg-desktop-portal/portals.conf` contains:
+NeoDesk packages `/usr/share/xdg-desktop-portal/neodesk-portals.conf` automatically for `neodesk-comp`. If a custom override exists in `~/.config/xdg-desktop-portal/`, ensure it routes `FileChooser` to `neodesk`:
 
 ```ini
 [preferred]
-default=gtk
+default=neodesk;gtk
 org.freedesktop.impl.portal.FileChooser=neodesk
 ```
 
@@ -49,6 +49,17 @@ Then restart `xdg-desktop-portal` and confirm `neodesk-explorer.service` is acti
 ```sh
 systemctl --user restart xdg-desktop-portal neodesk-explorer.service
 ```
+
+### Dumping Privacy-Sanitized Diagnostics for Issue Reports
+Run `neodesk diag` (or click **Diagnostics & Support** in NeoDesk Games / Apps Hub) to generate a redacted summary with `$HOME`, username, hostname, IPs, MACs, emails, and tokens automatically scrubbed:
+
+```sh
+neodesk diag --markdown --copy            # Copy collapsible Markdown straight to clipboard
+neodesk diag --hardware --app "AppName"   # Include PCI/USB hardware & specific app context
+neodesk diag --bundle                     # Export a 0600 .tar.gz support bundle to ~/Downloads
+```
+
+Attach the output on the [Compatibility Index Submissions & Troubleshooting Hub](https://randynorthrup.github.io/neodesk/#submit).
 
 ### Monochrome emojis in On-Screen Keyboard or Emoji Picker
 Ensure `noto-fonts-emoji` is installed (included automatically in `packaging/arch/PKGBUILD`) and refresh the font cache:

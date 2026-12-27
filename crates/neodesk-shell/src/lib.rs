@@ -30,6 +30,7 @@ pub mod packages;
 pub mod polkit;
 pub mod power_menu;
 pub mod preload;
+pub mod reminders;
 pub mod screensaver;
 pub mod screenshot;
 pub mod settings;

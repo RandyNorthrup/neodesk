@@ -1,6 +1,6 @@
 # On-Screen Keyboard & Emoji Picker
 
-NeoDesk ships a fully native, resizable Wayland **On-Screen Keyboard (`neodesk keyboard`, `Super+Ctrl+K`)** paired with a standalone **Emoji & Symbol Picker (`neodesk emoji`, `Super+.`)**, both rendered in full-color **Noto Color Emoji** over frosted glass.
+NeoDesk ships a fully native, resizable Wayland **On-Screen Keyboard (`neodesk keyboard`, `Super+Ctrl+K`)** supporting **5 native keyboard layouts (`QWERTY`, `AZERTY`, `QWERTZ`, `Dvorak`, `Colemak`)** paired with a standalone **Emoji & Symbol Picker (`neodesk emoji`)**, both rendered in full-color **Noto Color Emoji** over frosted glass.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/demo-osk-flip.webp" alt="NeoDesk On-Screen Keyboard 3D Flip Animation between QWERTY and Full-Color Emoji" width="90%">
@@ -28,7 +28,7 @@ NeoDesk ships a fully native, resizable Wayland **On-Screen Keyboard (`neodesk k
 |---|---|
 | ![OSK Landscape QWERTY](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/osk-landscape-qwerty.png) | ![OSK Landscape Emoji](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/osk-landscape-emoji.png) |
 
-| Portrait QWERTY | Portrait Emoji | Standalone Emoji Picker (`Super+.`) |
+| Portrait QWERTY | Portrait Emoji | Standalone Emoji Picker (`neodesk emoji`) |
 |---|---|---|
 | ![OSK Portrait QWERTY](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/osk-portrait-qwerty.png) | ![OSK Portrait Emoji](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/osk-portrait-emoji.png) | ![Emoji Picker](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/emoji-picker.png) |
 

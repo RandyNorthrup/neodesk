@@ -97,7 +97,7 @@ Measured directly across a **real physical Thunderbolt 4 cable** connecting two 
 
 ### 3. Distributed Supercomputer Video Encode (`neodesk cluster encode`, 30 s 1080p30 73 MB MP4, `ffprobe`-Verified)
 
-| Codec / Workload | `randys-air` Alone (4T) | `neodesk-pc` Alone (8T) | 2-Node TB4 Cluster (8 Chunks Naive) | **2-Node TB4 Cluster (15 Chunks ETA Work-Stealing)** | Speedup vs Air |
+| Codec / Workload | MacBook Air T2 Alone (4T) | `neodesk-pc` Alone (8T) | 2-Node TB4 Cluster (8 Chunks Naive) | **2-Node TB4 Cluster (15 Chunks ETA Work-Stealing)** | Speedup vs Air |
 |---|---:|---:|---:|---:|---:|
 | **H.264** (`libx264 veryfast crf 21`) | `12,901 ms` | `4,400 ms` | **`5,743 ms`** | `5,907 ms` | **`2.25×`** |
 | **HEVC** (`libx265 fast crf 24`) | `59,217 ms` | `18,294 ms` | `22,194 ms` | **`17,366 ms`** *(11 chunks PC `15.98 s` + 4 chunks Air `16.20 s` = `98.7%` balance)* | **`3.41×` (and `1.05×` faster than ThinkPad alone)** |
@@ -108,12 +108,12 @@ Measured directly across a **real physical Thunderbolt 4 cable** connecting two 
 
 | Model & Placement (`31` prompt / `63` gen tokens, bit-identical output) | Model Load | Prompt Eval | Token Gen | Infer Time | Total Wall | Key Takeaway |
 |---|---:|---:|---:|---:|---:|---|
-| **Qwen2.5-3B Q4_K_M (`1.95 GiB`)** — `randys-air` UHD 617 local | `3,987 ms` | `8.58 tok/s` | `4.83 tok/s` | `16,699 ms` | `20,686 ms` | Single 7W iGPU baseline |
+| **Qwen2.5-3B Q4_K_M (`1.95 GiB`)** — MacBook Air T2 UHD 617 local | `3,987 ms` | `8.58 tok/s` | `4.83 tok/s` | `16,699 ms` | `20,686 ms` | Single 7W iGPU baseline |
 | Qwen2.5-3B — 2-Node **Wi-Fi** (`0.34 Gbps`) | `32,127 ms` | `16.63 tok/s` | `2.22 tok/s` | `30,404 ms` | `64,493 ms` | **Wi-Fi RPC is slower than local!** |
 | Qwen2.5-3B — 2-Node **TB4** (`12.35 Gbps`, auto split) | `3,999 ms` | `24.80 tok/s` | `7.45 tok/s` | `9,821 ms` | `14,973 ms` | **`8.03×` faster load / `3.36×` faster gen vs Wi-Fi** |
 | **Qwen2.5-3B — 2-Node TB4 (`--tensor-split 0.85,0.15`)** | **`3,422 ms`** | **`32.97 tok/s`** | **`8.39 tok/s`** | **`8,587 ms`** | **`13,241 ms`** | **`3.84×` prompt / `1.74×` gen vs Air; `4.87×` wall vs Wi-Fi** |
 | Qwen2.5-3B — `neodesk-pc` Iris Xe local | `1,321 ms` | `74.33 tok/s` | `10.59 tok/s` | `6,395 ms` | `7,716 ms` | Single Iris Xe local ceiling |
-| **Qwen2.5-7B Q4_K_M (`4.36 GiB`, exceeds Air free VRAM!)** — `randys-air` local (spills to CPU) | `6,599 ms` | `5.17 tok/s` | `2.09 tok/s` | `30,830 ms` | `38,318 ms` | Forced CPU spill on 4.4 GiB free VRAM |
+| **Qwen2.5-7B Q4_K_M (`4.36 GiB`, exceeds Air free VRAM!)** — MacBook Air T2 local (spills to CPU) | `6,599 ms` | `5.17 tok/s` | `2.09 tok/s` | `30,830 ms` | `38,318 ms` | Forced CPU spill on 4.4 GiB free VRAM |
 | **Qwen2.5-7B — 2-Node TB4 Pooled VRAM (`RPC0` 21L + `Vulkan0` 7L = 28/28 GPU)** | **`6,730 ms`** | **`15.18 tok/s`** | **`3.48 tok/s`** | **`16,379 ms`** | **`23,109 ms`** | **`2.94×` prompt / `1.67×` gen / `1.88×` faster infer; 100% GPU offloaded!** |
 
 - **Cluster control-plane latency:** Caching `llama-server --list-devices` GPU detection via `OnceLock` cut live TB4 cluster status probe RTT **`14.2×`** (`275.3 ms → 19.4 ms`).
@@ -138,7 +138,7 @@ Measured directly across a **real physical Thunderbolt 4 cable** connecting two 
 | `neodesk --version` (p50 / p95) | `7.85 ms` / `7.92 ms` | `≤ 12 ms` |
 | `neodesk config check` (p50 / p95) | `7.85 ms` / `7.90 ms` | `≤ 18 ms` |
 | `neodesk compat --caps` (p50 / p95) | `7.91 ms` / `7.98 ms` | `≤ 15 ms` |
-| `neodesk compat --recipes` (34 recipes, p50 / p95) | `7.96 ms` / `7.99 ms` | `≤ 15 ms` |
+| `neodesk compat --recipes` (63 recipes, p50 / p95) | `7.96 ms` / `7.99 ms` | `≤ 15 ms` |
 | `neodesk compat --systems` (43 console systems, p50 / p95) | `7.97 ms` / `8.04 ms` | `≤ 15 ms` |
 | `neodesk compat --firmware` (p50 / p95) | `7.97 ms` / `8.01 ms` | `≤ 15 ms` |
 | `neodesk compat --inspect` (Rich PE32+ binary, p50 / p95) | `7.85 ms` / `7.88 ms` | `≤ 15 ms` |
@@ -170,7 +170,7 @@ Measured directly on all 3 physical NeoDesk OS fleet machines (zero VMs, zero sy
 | --- | --- | --- | --- | --- | --- | --- |
 | **Lenovo ThinkPad L14 Gen 2** (`neodesk-pc`, i5-1135G7) | Intel Iris Xe · Mesa `26.3.2` (Vulkan `1.4.363`) | `7.3.9-zen1-1-zen` | **`2.162 s`** | `scx_lavd 1.1.5` · MGLRU `0x0007` · THP `always` · `zram0` `15.3G` · `bbr`+`cake` · `/dev/ntsync` | `16.4 MiB` (`0.0%`) / `28.9 MiB` (`0.1%`) / `61.7 MiB` (`0.2%`) / `2.7 MiB` (`0.0%`) | **`0`** |
 | **Acer Aspire TC-865** (`neodesk-acer`, i5-8400) | NVIDIA GeForce GTX 1650 · `620.85.02` (Vulkan `1.4.357`) | `7.3.9-zen1-1-zen` | **`5.971 s`** | `scx_lavd 1.1.5` · MGLRU `0x0007` · THP `always` · `zram0 lz4` `15.5G` · `bbr`+`cake` · `/dev/ntsync` | GPU idle `0%` (`341 MiB`) · `neodesk-explorer` `13.9 MiB` (`0.0%`) | **`0`** |
-| **Apple MacBook Air 8,2** (`randys-air`, i5-8210Y, T2) | Intel UHD 617 · Mesa `26.3.1` (Vulkan `1.4.363`) | `7.2.11-t2` | **`10.181 s`** | `scx_lavd 1.1.5` · MGLRU `0x0007` · THP `always` · `zram0 lz4` `7.6G` · `bbr`+`cake` · `/dev/ntsync` | `56.9 MiB` / `30.9 MiB` / `40.7 MiB` (`0.0%`) / `9.2 MiB` (`0.0%`) | `0` OS units (`oad-awdl` owner side-project) |
+| **Apple MacBook Air 8,2** (`macbook-air-t2`, i5-8210Y, T2) | Intel UHD 617 · Mesa `26.3.1` (Vulkan `1.4.363`) | `7.2.11-t2` | **`10.181 s`** | `scx_lavd 1.1.5` · MGLRU `0x0007` · THP `always` · `zram0 lz4` `7.6G` · `bbr`+`cake` · `/dev/ntsync` | `56.9 MiB` / `30.9 MiB` / `40.7 MiB` (`0.0%`) / `9.2 MiB` (`0.0%`) | **`0`** |
 
 Reproduce both suites anytime:
 
@@ -183,7 +183,7 @@ python3 benchmarks/bench_compare.py
 
 ## Engineering for Gaming, Zero Overhead & Rapid Dev
 
-1. **Zero Interpreter Startup Cost & Lean Compositor Footprint:** All 20 packaged binaries compile with `[profile.release] lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, and `panic = "abort"`. `neodesk-comp` starts in **`5.82 ms`** with **`7.18 MiB`** idle PSS (`12.02 MiB` RSS) and lazy offscreen capture renderer initialization (`HeadlessCaptureRenderer`).
+1. **Zero Interpreter Startup Cost & Lean Compositor Footprint:** All 20 packaged binaries compile with `[profile.release] lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`, and `panic = "abort"`. `neodesk-comp` starts in **`5.82 ms`** with **`7.18 MiB`** idle PSS (`12.02 MiB` RSS) and lazy offscreen capture renderer initialization (`HeadlessCaptureRenderer`).
 2. **Event-Driven Idle & Automatic Gaming Yield:**
    - Bare-metal DRM `neodesk-comp` sleeps in true event-driven `epoll` (`None` timeout) when idle instead of 60 Hz polling, and ignores non-damage Wayland traffic for redraws.
    - Resting Arc Burst orb enters automatic 30 s deep-sleep (`0.00%` CPU, 60 fps wake).

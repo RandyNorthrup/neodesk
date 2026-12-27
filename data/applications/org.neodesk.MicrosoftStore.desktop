@@ -2,10 +2,10 @@
 Type=Application
 Name=Microsoft Store
 GenericName=App Store
-Comment=Sign in with your Microsoft account to browse and install official Windows apps and MSIX packages natively on NeoDesk OS
-Exec=neodesk store --category msstore
+Comment=Browse and install official Windows apps and MSIX packages natively with your Microsoft account
+Exec=neodesk store --msstore-app
 Icon=org.neodesk.MicrosoftStore
 Terminal=false
 Categories=System;PackageManager;
 Keywords=microsoft;store;windows;apps;msix;winget;install;office;
-StartupWMClass=org.neodesk.AppStore
+StartupWMClass=org.neodesk.MicrosoftStore

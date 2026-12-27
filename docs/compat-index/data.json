@@ -3,7 +3,7 @@
     "consoleSystems": 43,
     "packageManagerCertified": 500,
     "updated": "2026-12-26",
-    "devicesCertified": 4,
+    "devicesCertified": 5,
     "fleetCatalogCertified": 20507,
     "fleetGuiCertified": 10759,
     "totalHardwareRuns": 25716
@@ -1806,7 +1806,7 @@
       "name": "Blackmagic Desktop Video, Disk Speed Test & Media Express",
       "version": "16.6 (Native Linux & Windows)",
       "category": "Broadcast & Creator Hardware",
-      "platform": "Native Linux & Windows",
+      "platform": "Native Linux",
       "status": "high_confidence",
       "runtime": "Native Linux + wine-neodesk 11.10.270-1",
       "graphics": "Native Wayland / XWayland / DXVK",
@@ -2010,7 +2010,7 @@
       "name": "OpenRGB 1.1 (Built-In Native)",
       "version": "1.1-1",
       "category": "Hardware, RGB & Peripherals",
-      "platform": "Linux",
+      "platform": "Native Linux",
       "status": "high_confidence",
       "runtime": "Native Linux + 71-neodesk-rgb-peripherals.rules (uaccess) + i2c-dev",
       "graphics": "Native Wayland",
@@ -2030,7 +2030,7 @@
       "name": "liquidctl 1.16.0 (Built-In Native)",
       "version": "1.16.0-1",
       "category": "Hardware, RGB & Peripherals",
-      "platform": "Linux",
+      "platform": "Native Linux",
       "status": "high_confidence",
       "runtime": "Native Linux + 71-neodesk-rgb-peripherals.rules (uaccess)",
       "graphics": "CLI / Hardware Control",
@@ -2130,7 +2130,7 @@
       "name": "OpenDeck + Loupedeck Plugin (Native Linux)",
       "version": "2.14.3",
       "category": "Hardware, RGB & Peripherals",
-      "platform": "Linux",
+      "platform": "Native Linux",
       "status": "high_confidence",
       "runtime": "Native Linux + 71-neodesk-rgb-peripherals.rules (ID_MM_DEVICE_IGNORE)",
       "graphics": "Native Wayland",
@@ -2171,7 +2171,7 @@
       "version": "5.54.46",
       "category": "Hardware, RGB & Peripherals",
       "platform": "Windows",
-      "status": "known_issue",
+      "status": "issue",
       "runtime": "wine-neodesk 11.10.272-2 (Native alternative: OpenRGB 1.1 + liquidctl 1.16.0)",
       "graphics": "WinUI 3 XAML Islands (not yet supported in Wine)",
       "hardware": "Intel UHD 617",
@@ -2180,7 +2180,7 @@
       "notes": "Honest known issue: Install_iCUE.exe fails on RoGetActivationFactory(Windows.UI.Xaml.Hosting.WindowsXamlManager) -> 0x80040154 (0xc0000409). Built-in native OpenRGB 1.1, Windows OpenRGB.exe 1.1.0, and native liquidctl 1.16.0 all directly detect and control Corsair Lighting Node PRO / Commander / AIO hardware out of the box.",
       "devices": {
         "uhd617": {
-          "status": "known_issue",
+          "status": "issue",
           "proof": "Install_iCUE.exe hit Windows.UI.Xaml.Hosting.WindowsXamlManager 0x80040154; Corsair Lighting Node PRO (1B1C:0C0B) verified fully working via built-in OpenRGB 1.1, Windows OpenRGB.exe, and liquidctl 1.16.0."
         }
       }

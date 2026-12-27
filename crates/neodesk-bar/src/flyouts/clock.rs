@@ -130,14 +130,27 @@ window.dropdown .agenda-box { margin-top: 10px; padding-top: 8px; border-top: 1p
 window.dropdown .agenda-heading { font-size: 8.5pt; font-weight: bold; letter-spacing: 0.8px;
                                   color: rgba(224, 191, 184, 0.55); margin-bottom: 4px; }
 window.dropdown .agenda-item { font-size: 9.5pt; color: #f0d4cf; }
+window.dropdown .agenda-item.done { color: rgba(224, 191, 184, 0.45); text-decoration: line-through; }
 window.dropdown .agenda-meta { font-size: 8.5pt; color: rgba(224, 191, 184, 0.62); }
 window.dropdown .agenda-empty { font-size: 9pt; color: rgba(224, 191, 184, 0.50); }
 window.dropdown button.agenda-action { background: none; border: none; box-shadow: none; color: #b76e79;
                                        min-width: 24px; min-height: 24px; padding: 0 4px; border-radius: 7px; }
 window.dropdown button.agenda-action:hover { background: rgba(224, 191, 184, 0.10); color: #f0d4cf; }
+window.dropdown button.agenda-rem-check { background: none; border: none; box-shadow: none; color: #d79aa3;
+                                          min-width: 22px; min-height: 22px; padding: 0; border-radius: 6px; font-size: 11pt; }
+window.dropdown button.agenda-rem-check:hover { background: rgba(224, 191, 184, 0.12); color: #f0d4cf; }
+window.dropdown button.agenda-rem-dismiss { background: none; border: none; box-shadow: none;
+                                            color: rgba(224, 191, 184, 0.46); min-width: 22px; min-height: 22px;
+                                            padding: 0; border-radius: 6px; font-size: 9.5pt; }
+window.dropdown button.agenda-rem-dismiss:hover { background: rgba(224, 191, 184, 0.12); color: #f0d4cf; }
 window.dropdown .agenda-form { margin-top: 6px; padding: 8px; border-radius: 10px;
                                background: rgba(255, 255, 255, 0.04);
                                border: 1px solid rgba(224, 191, 184, 0.16); }
+window.dropdown button.agenda-mode { background: rgba(255, 255, 255, 0.04); color: rgba(224, 191, 184, 0.72);
+                                     border: 1px solid rgba(224, 191, 184, 0.16); border-radius: 7px;
+                                     padding: 2px 10px; font-size: 8.5pt; font-weight: bold; min-height: 24px; }
+window.dropdown button.agenda-mode.active { background: linear-gradient(180deg, #d79aa3, #b76e79); color: #1a0f12;
+                                            border-color: transparent; }
 window.dropdown .agenda-entry { background: rgba(0, 0, 0, 0.22); color: #f0d4cf;
                                 border: 1px solid rgba(224, 191, 184, 0.20); border-radius: 8px;
                                 padding: 4px 8px; font-size: 9pt; min-height: 26px; }
@@ -208,20 +221,19 @@ pub fn format_event_meta(event: &CalendarEvent) -> String {
     parts.join(" \u{00b7} ")
 }
 
-/// Subtitle metadata for a synced reminder (plain text).
+/// Subtitle metadata for a synced or local reminder (plain text).
 #[must_use]
 pub fn format_reminder_meta(reminder: &Reminder) -> String {
     let mut parts: Vec<String> = Vec::new();
-    parts.push(
-        if reminder.completed {
-            "Done"
-        } else if reminder.due_date.is_empty() {
-            "Reminder"
-        } else {
-            "Due"
-        }
-        .to_owned(),
-    );
+    parts.push(if reminder.completed {
+        "Done".to_owned()
+    } else if !reminder.due_time.is_empty() {
+        format!("Due {}", reminder.due_time)
+    } else if reminder.due_date.is_empty() {
+        "Reminder".to_owned()
+    } else {
+        "Due".to_owned()
+    });
     if !reminder.list_name.is_empty() {
         parts.push(reminder.list_name.clone());
     }
@@ -567,6 +579,8 @@ struct Widgets {
     agenda_sync_btn: gtk4::Button,
     agenda_add_btn: gtk4::Button,
     agenda_form: gtk4::Box,
+    agenda_event_mode: gtk4::Button,
+    agenda_rem_mode: gtk4::Button,
     agenda_title_entry: gtk4::Entry,
     agenda_start_entry: gtk4::Entry,
     agenda_end_entry: gtk4::Entry,
@@ -585,6 +599,7 @@ struct Inner {
     today: Cell<Day>,
     tick: RefCell<Option<glib::SourceId>>,
     sync_busy: Cell<bool>,
+    adding_reminder: Cell<bool>,
     shown: RefCell<(String, String, String, String)>,
     /// The day each calendar button shows, in the buttons' order.
     days: RefCell<Vec<Day>>,
@@ -614,6 +629,7 @@ impl ClockFlyout {
             today: Cell::new(today),
             tick: RefCell::new(None),
             sync_busy: Cell::new(false),
+            adding_reminder: Cell::new(false),
             shown: RefCell::new(moment.as_ref().map_or_default(clock_text)),
             days: RefCell::new(Vec::new()),
             listener: Cell::new(None),
@@ -689,6 +705,10 @@ impl ClockFlyout {
                 }
             });
         });
+        let weak = self.weak();
+        w.agenda_event_mode.connect_clicked(move |_| Self::with(&weak, |f| f.set_add_mode(false)));
+        let weak = self.weak();
+        w.agenda_rem_mode.connect_clicked(move |_| Self::with(&weak, |f| f.set_add_mode(true)));
         let weak = self.weak();
         w.agenda_save_btn.connect_clicked(move |_| Self::with(&weak, ClockFlyout::submit_new_event));
         let weak = self.weak();
@@ -833,7 +853,117 @@ impl ClockFlyout {
                 }
             }
         }
-        render_agenda(w, selected, today, agenda.as_ref());
+        self.render_agenda_items(selected, today, agenda.as_ref());
+    }
+
+    fn set_add_mode(&self, is_reminder: bool) {
+        self.0.adding_reminder.set(is_reminder);
+        let w = &self.0.widgets;
+        if is_reminder {
+            w.agenda_event_mode.remove_css_class("active");
+            w.agenda_rem_mode.add_css_class("active");
+            w.agenda_title_entry.set_placeholder_text(Some("Reminder title…"));
+            w.agenda_start_entry.set_placeholder_text(Some("Time (HH:MM)"));
+            w.agenda_end_entry.set_visible(false);
+        } else {
+            w.agenda_rem_mode.remove_css_class("active");
+            w.agenda_event_mode.add_css_class("active");
+            w.agenda_title_entry.set_placeholder_text(Some("Event title…"));
+            w.agenda_start_entry.set_placeholder_text(Some("09:00"));
+            w.agenda_end_entry.set_visible(true);
+        }
+        w.agenda_title_entry.grab_focus();
+    }
+
+    fn toggle_reminder_completed(&self, rem: Reminder) {
+        let next_done = !rem.completed;
+        if let Ok(store) = CalendarStore::open_default() {
+            let _ = store.set_reminder_completed(&rem.account_id, &rem.id, next_done);
+        }
+        self.render_calendar();
+        if matches!(rem.provider, Provider::Google | Provider::Microsoft) {
+            std::thread::spawn(move || {
+                if let Ok(store) = CalendarStore::open_default()
+                    && let Some(acc) = store.accounts().unwrap_or_default().into_iter().find(|a| a.id == rem.account_id)
+                    && cal_sync::complete_remote_reminder(&acc, &SecretServiceKeyring, &rem, next_done).is_ok()
+                {
+                    let _ = store.clear_reminder_pending_completion(&rem.account_id, &rem.id);
+                }
+            });
+        }
+    }
+
+    fn dismiss_reminder_item(&self, rem: &Reminder) {
+        if let Ok(store) = CalendarStore::open_default() {
+            let _ = store.dismiss_reminder(&rem.account_id, &rem.id);
+        }
+        self.render_calendar();
+    }
+
+    fn render_agenda_items(&self, selected: Day, today: Day, agenda: Option<&DayAgenda>) {
+        let w = &self.0.widgets;
+        clear_box(&w.agenda_list);
+        let Some(agenda) = agenda else {
+            w.agenda_box.set_visible(false);
+            return;
+        };
+        let label = if selected == today { "TODAY".to_owned() } else { selected.format("%b %d").to_uppercase() };
+        w.agenda_heading.set_label(&format!("AGENDA \u{00b7} {label}"));
+        let mut shown = 0usize;
+        for ev in &agenda.events {
+            if shown >= MAX_AGENDA_ITEMS {
+                break;
+            }
+            let row = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+            let title = text_label(&ev.title, &["agenda-item"], 0.0);
+            title.set_ellipsize(pango::EllipsizeMode::End);
+            let meta = text_label(&format_event_meta(ev), &["agenda-meta"], 0.0);
+            meta.set_ellipsize(pango::EllipsizeMode::End);
+            row.append(&title);
+            row.append(&meta);
+            w.agenda_list.append(&row);
+            shown += 1;
+        }
+        for rem in &agenda.reminders {
+            if shown >= MAX_AGENDA_ITEMS {
+                break;
+            }
+            let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+            let check = gtk4::Button::with_label(if rem.completed { "\u{2611}" } else { "\u{2610}" });
+            check.add_css_class("agenda-rem-check");
+            check.set_valign(gtk4::Align::Center);
+            check.set_tooltip_text(Some(if rem.completed { "Mark incomplete" } else { "Mark completed" }));
+            let weak_c = self.weak();
+            let rem_c = rem.clone();
+            check.connect_clicked(move |_| Self::with(&weak_c, |f| f.toggle_reminder_completed(rem_c.clone())));
+
+            let text_col = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).hexpand(true).build();
+            let title_classes: &[&str] = if rem.completed { &["agenda-item", "done"] } else { &["agenda-item"] };
+            let title = text_label(&rem.title, title_classes, 0.0);
+            title.set_ellipsize(pango::EllipsizeMode::End);
+            let meta = text_label(&format_reminder_meta(rem), &["agenda-meta"], 0.0);
+            meta.set_ellipsize(pango::EllipsizeMode::End);
+            text_col.append(&title);
+            text_col.append(&meta);
+
+            let dismiss = gtk4::Button::with_label("\u{00d7}");
+            dismiss.add_css_class("agenda-rem-dismiss");
+            dismiss.set_valign(gtk4::Align::Center);
+            dismiss.set_tooltip_text(Some("Dismiss reminder"));
+            let weak_d = self.weak();
+            let rem_d = rem.clone();
+            dismiss.connect_clicked(move |_| Self::with(&weak_d, |f| f.dismiss_reminder_item(&rem_d)));
+
+            row.append(&check);
+            row.append(&text_col);
+            row.append(&dismiss);
+            w.agenda_list.append(&row);
+            shown += 1;
+        }
+        if shown == 0 {
+            w.agenda_list.append(&text_label("No Events or Reminders", &["agenda-empty"], 0.0));
+        }
+        w.agenda_box.set_visible(true);
     }
 
     /// Page the calendar by `delta` months.
@@ -939,15 +1069,20 @@ impl ClockFlyout {
         });
     }
 
-    /// Create an event on the user's primary linked OAuth calendar (or local cache) and refresh the view (`H265`).
+    /// Create a calendar event or reminder on the user's primary linked OAuth account (or local store) (`H265`, `H269`).
     fn submit_new_event(&self) {
         if self.0.sync_busy.get() {
             return;
         }
+        let is_reminder = self.0.adding_reminder.get();
         let w = &self.0.widgets;
         let title = w.agenda_title_entry.text().trim().to_owned();
         if title.is_empty() {
-            w.agenda_status.set_label("Enter an event title first");
+            w.agenda_status.set_label(if is_reminder {
+                "Enter a reminder first"
+            } else {
+                "Enter an event title first"
+            });
             w.agenda_status.set_visible(true);
             return;
         }
@@ -958,36 +1093,12 @@ impl ClockFlyout {
 
         self.0.sync_busy.set(true);
         w.agenda_save_btn.set_sensitive(false);
-        w.agenda_status.set_label("Saving event…");
+        w.agenda_status.set_label(if is_reminder { "Saving reminder…" } else { "Saving event…" });
         w.agenda_status.set_visible(true);
 
         let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
         std::thread::spawn(move || {
-            let res = (|| -> Result<String, String> {
-                let path = CalendarStore::default_path().map_err(|e| e.0)?;
-                let store = CalendarStore::open(&path).map_err(|e| e.0)?;
-                let accounts = store.accounts().map_err(|e| e.0)?;
-                if let Some(acc) =
-                    accounts.iter().find(|a| a.enabled && matches!(a.provider, Provider::Google | Provider::Microsoft))
-                {
-                    let input = cal_sync::NewCalendarEvent {
-                        title: title.clone(),
-                        date: date.clone(),
-                        start_time: start_time.clone(),
-                        end_time: end_time.clone(),
-                        location: String::new(),
-                        all_day,
-                    };
-                    let created = cal_sync::create_remote_event(acc, &SecretServiceKeyring, &input).map_err(|e| e.0)?;
-                    store.upsert_event(&created).map_err(|e| e.0)?;
-                    Ok(format!("Added \"{title}\" to {}", acc.provider.label()))
-                } else if accounts.iter().any(|a| a.enabled) {
-                    Err("Creating events requires a linked Google or Microsoft account".to_owned())
-                } else {
-                    Err("Connect a Google or Microsoft account in Settings first".to_owned())
-                }
-            })();
-            let _ = tx.send(res);
+            let _ = tx.send(save_agenda_item(is_reminder, &title, &date, &start_time, &end_time, all_day));
         });
 
         let weak = self.weak();
@@ -1023,6 +1134,54 @@ impl ClockFlyout {
                 glib::ControlFlow::Break
             }
         });
+    }
+}
+
+fn save_agenda_item(
+    is_reminder: bool,
+    title: &str,
+    date: &str,
+    start_time: &str,
+    end_time: &str,
+    all_day: bool,
+) -> Result<String, String> {
+    let path = CalendarStore::default_path().map_err(|e| e.0)?;
+    let store = CalendarStore::open(&path).map_err(|e| e.0)?;
+    let accounts = store.accounts().map_err(|e| e.0)?;
+    if is_reminder {
+        if let Some(acc) =
+            accounts.iter().find(|a| a.enabled && matches!(a.provider, Provider::Google | Provider::Microsoft))
+        {
+            let input = cal_sync::NewReminder {
+                title: title.to_owned(),
+                due_date: date.to_owned(),
+                due_time: start_time.to_owned(),
+            };
+            let created = cal_sync::create_remote_reminder(acc, &SecretServiceKeyring, &input).map_err(|e| e.0)?;
+            store.upsert_reminder(&created).map_err(|e| e.0)?;
+            Ok(format!("Added reminder \"{title}\" to {}", acc.provider.label()))
+        } else {
+            store.create_local_reminder(title, date, start_time).map_err(|e| e.0)?;
+            Ok(format!("Added local reminder \"{title}\""))
+        }
+    } else if let Some(acc) =
+        accounts.iter().find(|a| a.enabled && matches!(a.provider, Provider::Google | Provider::Microsoft))
+    {
+        let input = cal_sync::NewCalendarEvent {
+            title: title.to_owned(),
+            date: date.to_owned(),
+            start_time: start_time.to_owned(),
+            end_time: end_time.to_owned(),
+            location: String::new(),
+            all_day,
+        };
+        let created = cal_sync::create_remote_event(acc, &SecretServiceKeyring, &input).map_err(|e| e.0)?;
+        store.upsert_event(&created).map_err(|e| e.0)?;
+        Ok(format!("Added \"{title}\" to {}", acc.provider.label()))
+    } else if accounts.iter().any(|a| a.enabled) {
+        Err("Creating events requires a linked Google or Microsoft account".to_owned())
+    } else {
+        Err("Connect a Google or Microsoft account in Settings first".to_owned())
     }
 }
 
@@ -1105,6 +1264,94 @@ fn build_calendar(page: &gtk4::Box) -> Calendar {
     Calendar { month_label, today_button, prev_button, next_button, day_buttons }
 }
 
+struct AgendaWidgets {
+    root: gtk4::Box,
+    heading: gtk4::Label,
+    sync_btn: gtk4::Button,
+    add_btn: gtk4::Button,
+    form: gtk4::Box,
+    event_mode: gtk4::Button,
+    rem_mode: gtk4::Button,
+    title_entry: gtk4::Entry,
+    start_entry: gtk4::Entry,
+    end_entry: gtk4::Entry,
+    save_btn: gtk4::Button,
+    status: gtk4::Label,
+    list: gtk4::Box,
+}
+
+fn build_agenda_widgets() -> AgendaWidgets {
+    let root = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    root.add_css_class("agenda-box");
+    root.set_visible(false);
+    let hdr = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(4).build();
+    let heading = text_label("AGENDA", &["agenda-heading"], 0.0);
+    heading.set_hexpand(true);
+    let sync_btn = gtk4::Button::from_icon_name("view-refresh-symbolic");
+    sync_btn.add_css_class("agenda-action");
+    sync_btn.set_tooltip_text(Some("Sync Calendars Now"));
+    sync_btn.update_property(&[gtk4::accessible::Property::Label("Sync calendars now")]);
+    let add_btn = gtk4::Button::from_icon_name("list-add-symbolic");
+    add_btn.add_css_class("agenda-action");
+    add_btn.set_tooltip_text(Some("Add Event or Reminder"));
+    add_btn.update_property(&[gtk4::accessible::Property::Label("Add event or reminder")]);
+    hdr.append(&heading);
+    hdr.append(&sync_btn);
+    hdr.append(&add_btn);
+
+    let form = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+    form.add_css_class("agenda-form");
+    form.set_visible(false);
+    let mode_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    let event_mode = gtk4::Button::with_label("Event");
+    event_mode.add_css_class("agenda-mode");
+    event_mode.add_css_class("active");
+    event_mode.set_hexpand(true);
+    let rem_mode = gtk4::Button::with_label("Reminder");
+    rem_mode.add_css_class("agenda-mode");
+    rem_mode.set_hexpand(true);
+    mode_row.append(&event_mode);
+    mode_row.append(&rem_mode);
+    let title_entry = gtk4::Entry::builder().placeholder_text("Event title…").build();
+    title_entry.add_css_class("agenda-entry");
+    let time_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    let start_entry = gtk4::Entry::builder().placeholder_text("09:00").width_chars(6).hexpand(true).build();
+    start_entry.add_css_class("agenda-entry");
+    let end_entry = gtk4::Entry::builder().placeholder_text("10:00").width_chars(6).hexpand(true).build();
+    end_entry.add_css_class("agenda-entry");
+    let save_btn = gtk4::Button::with_label("Add");
+    save_btn.add_css_class("agenda-save");
+    time_row.append(&start_entry);
+    time_row.append(&end_entry);
+    time_row.append(&save_btn);
+    form.append(&mode_row);
+    form.append(&title_entry);
+    form.append(&time_row);
+
+    let status = text_label("", &["agenda-status"], 0.0);
+    status.set_visible(false);
+    let list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    root.append(&hdr);
+    root.append(&form);
+    root.append(&status);
+    root.append(&list);
+    AgendaWidgets {
+        root,
+        heading,
+        sync_btn,
+        add_btn,
+        form,
+        event_mode,
+        rem_mode,
+        title_entry,
+        start_entry,
+        end_entry,
+        save_btn,
+        status,
+        list,
+    }
+}
+
 fn build_widgets() -> Widgets {
     let panel = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     panel.add_css_class("panel"); // the shared glass style
@@ -1125,50 +1372,8 @@ fn build_widgets() -> Widgets {
     let clock_page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     let Face { display, am, pm, date_label, zone_label } = build_face(&clock_page);
     let Calendar { month_label, today_button, prev_button, next_button, day_buttons } = build_calendar(&clock_page);
-    let agenda_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-    agenda_box.add_css_class("agenda-box");
-    agenda_box.set_visible(false);
-    let agenda_hdr = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(4).build();
-    let agenda_heading = text_label("AGENDA", &["agenda-heading"], 0.0);
-    agenda_heading.set_hexpand(true);
-    let agenda_sync_btn = gtk4::Button::from_icon_name("view-refresh-symbolic");
-    agenda_sync_btn.add_css_class("agenda-action");
-    agenda_sync_btn.set_tooltip_text(Some("Sync Calendars Now"));
-    agenda_sync_btn.update_property(&[gtk4::accessible::Property::Label("Sync calendars now")]);
-    let agenda_add_btn = gtk4::Button::from_icon_name("list-add-symbolic");
-    agenda_add_btn.add_css_class("agenda-action");
-    agenda_add_btn.set_tooltip_text(Some("Add Event to Selected Day"));
-    agenda_add_btn.update_property(&[gtk4::accessible::Property::Label("Add event")]);
-    agenda_hdr.append(&agenda_heading);
-    agenda_hdr.append(&agenda_sync_btn);
-    agenda_hdr.append(&agenda_add_btn);
-
-    let agenda_form = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-    agenda_form.add_css_class("agenda-form");
-    agenda_form.set_visible(false);
-    let agenda_title_entry = gtk4::Entry::builder().placeholder_text("Event title…").build();
-    agenda_title_entry.add_css_class("agenda-entry");
-    let time_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-    let agenda_start_entry = gtk4::Entry::builder().placeholder_text("09:00").width_chars(6).hexpand(true).build();
-    agenda_start_entry.add_css_class("agenda-entry");
-    let agenda_end_entry = gtk4::Entry::builder().placeholder_text("10:00").width_chars(6).hexpand(true).build();
-    agenda_end_entry.add_css_class("agenda-entry");
-    let agenda_save_btn = gtk4::Button::with_label("Add");
-    agenda_save_btn.add_css_class("agenda-save");
-    time_row.append(&agenda_start_entry);
-    time_row.append(&agenda_end_entry);
-    time_row.append(&agenda_save_btn);
-    agenda_form.append(&agenda_title_entry);
-    agenda_form.append(&time_row);
-
-    let agenda_status = text_label("", &["agenda-status"], 0.0);
-    agenda_status.set_visible(false);
-    let agenda_list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-    agenda_box.append(&agenda_hdr);
-    agenda_box.append(&agenda_form);
-    agenda_box.append(&agenda_status);
-    agenda_box.append(&agenda_list);
-    clock_page.append(&agenda_box);
+    let agenda = build_agenda_widgets();
+    clock_page.append(&agenda.root);
     stack.add_named(&clock_page, Some(ClockTab::Clock.stack_name()));
     panel.append(&stack);
 
@@ -1187,17 +1392,19 @@ fn build_widgets() -> Widgets {
         prev_button,
         next_button,
         settings_button,
-        agenda_box,
-        agenda_heading,
-        agenda_sync_btn,
-        agenda_add_btn,
-        agenda_form,
-        agenda_title_entry,
-        agenda_start_entry,
-        agenda_end_entry,
-        agenda_save_btn,
-        agenda_status,
-        agenda_list,
+        agenda_box: agenda.root,
+        agenda_heading: agenda.heading,
+        agenda_sync_btn: agenda.sync_btn,
+        agenda_add_btn: agenda.add_btn,
+        agenda_form: agenda.form,
+        agenda_event_mode: agenda.event_mode,
+        agenda_rem_mode: agenda.rem_mode,
+        agenda_title_entry: agenda.title_entry,
+        agenda_start_entry: agenda.start_entry,
+        agenda_end_entry: agenda.end_entry,
+        agenda_save_btn: agenda.save_btn,
+        agenda_status: agenda.status,
+        agenda_list: agenda.list,
     }
 }
 
@@ -1209,13 +1416,11 @@ struct DayAgenda {
 fn load_calendar_agenda(dates: &[Day], selected: Day, today: Day) -> (HashSet<String>, Option<DayAgenda>) {
     let Ok(path) = CalendarStore::default_path() else { return (HashSet::new(), None) };
     if !path.is_file() {
-        return (HashSet::new(), None);
+        return (HashSet::new(), Some(DayAgenda { events: Vec::new(), reminders: Vec::new() }));
     }
-    let Ok(store) = CalendarStore::open(&path) else { return (HashSet::new(), None) };
-    let Ok(accounts) = store.accounts() else { return (HashSet::new(), None) };
-    if !accounts.iter().any(|acc| acc.enabled) {
-        return (HashSet::new(), None);
-    }
+    let Ok(store) = CalendarStore::open(&path) else {
+        return (HashSet::new(), Some(DayAgenda { events: Vec::new(), reminders: Vec::new() }));
+    };
     let mut months: Vec<(i32, i32)> = Vec::new();
     for day in dates {
         let key = (day.year, day.month);
@@ -1239,50 +1444,6 @@ fn clear_box(container: &gtk4::Box) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
     }
-}
-
-fn render_agenda(w: &Widgets, selected: Day, today: Day, agenda: Option<&DayAgenda>) {
-    clear_box(&w.agenda_list);
-    let Some(agenda) = agenda else {
-        w.agenda_box.set_visible(false);
-        return;
-    };
-    let label = if selected == today { "TODAY".to_owned() } else { selected.format("%b %d").to_uppercase() };
-    w.agenda_heading.set_label(&format!("AGENDA \u{00b7} {label}"));
-    let mut shown = 0usize;
-    for ev in &agenda.events {
-        if shown >= MAX_AGENDA_ITEMS {
-            break;
-        }
-        let row = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        let title = text_label(&ev.title, &["agenda-item"], 0.0);
-        title.set_ellipsize(pango::EllipsizeMode::End);
-        let meta = text_label(&format_event_meta(ev), &["agenda-meta"], 0.0);
-        meta.set_ellipsize(pango::EllipsizeMode::End);
-        row.append(&title);
-        row.append(&meta);
-        w.agenda_list.append(&row);
-        shown += 1;
-    }
-    for rem in &agenda.reminders {
-        if shown >= MAX_AGENDA_ITEMS {
-            break;
-        }
-        let row = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        let prefix = if rem.completed { "\u{2611} " } else { "\u{2610} " };
-        let title = text_label(&format!("{prefix}{}", rem.title), &["agenda-item"], 0.0);
-        title.set_ellipsize(pango::EllipsizeMode::End);
-        let meta = text_label(&format_reminder_meta(rem), &["agenda-meta"], 0.0);
-        meta.set_ellipsize(pango::EllipsizeMode::End);
-        row.append(&title);
-        row.append(&meta);
-        w.agenda_list.append(&row);
-        shown += 1;
-    }
-    if shown == 0 {
-        w.agenda_list.append(&text_label("No Events or Reminders", &["agenda-empty"], 0.0));
-    }
-    w.agenda_box.set_visible(true);
 }
 
 #[cfg(test)]
@@ -1349,10 +1510,17 @@ mod tests {
             provider: Provider::Microsoft,
             title: "Pay bill".into(),
             due_date: "2026-12-03".into(),
+            due_time: String::new(),
             completed: false,
+            dismissed: false,
+            snoozed_until: 0,
+            notified_at: 0,
             list_name: "Tasks".into(),
+            list_id: String::new(),
         };
         assert_eq!(format_reminder_meta(&rem), "Due \u{00b7} Tasks \u{00b7} Microsoft");
+        let timed_rem = Reminder { due_time: "14:30".into(), ..rem.clone() };
+        assert_eq!(format_reminder_meta(&timed_rem), "Due 14:30 \u{00b7} Tasks \u{00b7} Microsoft");
         let done = Reminder { completed: true, ..rem };
         assert_eq!(format_reminder_meta(&done), "Done \u{00b7} Tasks \u{00b7} Microsoft");
     }

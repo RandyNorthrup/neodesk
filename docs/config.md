@@ -20,7 +20,7 @@ neodesk config show
 
 | Key | Default | Values | Meaning |
 |---|---|---|---|
-| `theme` | `"rose-gold"` | `rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand` | Active frosted-glass desktop theme |
+| `theme` | `"slate"` | `rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand` | Active frosted-glass desktop theme |
 | `animations` | `"full"` | `full`, `reduced`, `off` | Animation level (`reduced` / `off` disable NeoDesk animations and sync GTK animation settings) |
 | `glass_opacity` | `0.88` | `0.88` to `1.0` | Frosted panel opacity (minimum enforces WCAG readability over bright wallpapers) |
 | `glass_blur` | `22` | `10` to `48` | Compositor backdrop blur radius in pixels (clamped to `10` at runtime with a warning if lower) |
@@ -52,18 +52,24 @@ neodesk config show
 | `magnification` | `1.5` | `1.0` to `2.0` | Peak magnification scale factor |
 | `animation_speed` | `1.0` | `0.25` to `4.0` | Arc burst animation speed multiplier |
 | `monitor` | `""` | output name | Specific monitor for the dock (empty = compositor default) |
+| `monitors` | `[]` | list of output names or `["all"]` | Multi-monitor synchronized dock placement (`[]` = primary monitor only) |
 
 ### `[wallpaper]`
 
 | Key | Default | Values | Meaning |
 |---|---|---|---|
-| `mode` | `"colour"` | `image`, `colour` | Render a static/live wallpaper or solid colour |
+| `mode` | `"image"` | `image`, `colour` | Render a static/live wallpaper or solid colour |
 | `image` | `""` | file or folder path | Wallpaper path across all monitors — empty automatically uses the theme-matched 4K **Arc Burst Eclipse** wallpaper; supports static images (`png`, `jpg`, `webp`), animated/video live wallpapers (`mp4`, `webm`, `mkv`, `mov`, `gif`, animated `webp`), and Wallpaper Engine (`project.json`), Lively (`LivelyInfo.json`), or Hidamari folders (live wallpapers pause automatically during Game Mode or fullscreen apps) |
 | `colour` | `"#0d0809"` | `#rrggbb` | Solid background colour |
 | `fit` | `"fill"` | `fill`, `fit`, `centre`, `stretch` | Image scaling behaviour |
 | `per_monitor` | `[]` | `OUTPUT=path` | Monitor-specific static or live wallpaper overrides |
 | `slideshow_folder` | `""` | folder path | Directory for automatic wallpaper slideshow (empty = off) |
 | `slideshow_minutes` | `30` | `1` to `1440` | Slideshow interval in minutes |
+| `live_playing` | `true` | `true`, `false` | Play or pause active video/animated live wallpapers |
+| `live_muted` | `true` | `true`, `false` | Mute audio track of video live wallpapers |
+| `live_volume` | `0.25` | `0.0` to `1.0` | Live wallpaper audio volume when unmuted |
+| `live_pause_fullscreen` | `true` | `true`, `false` | Automatically pause live wallpapers when a fullscreen app or Game Mode is active |
+| `live_pause_battery` | `false` | `true`, `false` | Automatically pause live wallpapers while running on battery power |
 
 ### `[notifications]`
 
@@ -89,11 +95,11 @@ Network profiles live in NetworkManager; saved Wi-Fi and VPN credentials are sto
 
 ### `[bar]`
 
-The native Top Bar (`neodesk-bar.service`) displays Hyprland workspaces with hover thumbnails, a centered clock, macOS-style vector status icons (Bluetooth, Wi-Fi/VPN, Volume, Battery), a StatusNotifierItem tray, and **6 uniform 420 px Control Center flyouts** (Calendar/Timers/Alarms, Sound + Per-App Mixer + Now Playing, Wi-Fi + QR + VPN, Bluetooth, Power + Brightness + Night Light, Notification Centre).
+The native Top Bar (`neodesk-bar.service`) displays `neodesk-comp` workspaces with hover thumbnails, a centered clock, macOS-style vector status icons (Bluetooth, Wi-Fi/VPN, Volume, Battery), a `StatusNotifierItem` tray with an **inline horizontal sliding chevron drawer (`‹`/`›`)** to the left of Bluetooth (discreet hover/long-press pinning), an always-available **Slide-Out App Menu Bar & customizable Smart Widget Strip**, and **6 uniform 420 px Control Center flyouts** (Clock, Calendar & interactive Reminders / Timers / Alarms, Sound + Per-App Mixer + Now Playing, Wi-Fi + QR + VPN, Bluetooth, Power + Brightness + Night Light, Notification Centre).
 
 | Key | Default | Values | Meaning |
 |---|---|---|---|
-| `enabled` | `false` | `true`, `false` | Enable `neodesk-bar` (when `false`, `neodesk bar` exits immediately) |
+| `enabled` | `true` | `true`, `false` | Enable `neodesk-bar` (when `false`, `neodesk bar` exits immediately) |
 | `clock_click` | `""` | shell command | Custom click override (empty = built-in Calendar/Timers/Alarms flyout) |
 | `bluetooth_click`, `bluetooth_right_click` | `""` | shell command | Custom click overrides (empty = built-in Bluetooth flyout) |
 | `network_click`, `network_right_click` | `""` | shell command | Custom click overrides (empty = built-in Wi-Fi/QR/VPN flyout) |
@@ -152,8 +158,7 @@ Captures save to `$XDG_PICTURES_DIR/Screenshots` (owner-only permissions) and co
 
 ### `[compositor]`
 
-NeoDesk's own tiling compositor (`neodesk-comp`). Every window tiles; no window floats. Settings → Appearance → Windows
-edits these keys.
+NeoDesk's own tiling compositor (`neodesk-comp`). Top-level application windows tile cleanly while modal/small dialogs auto-float and center cleanly (and any window can toggle floating via `neodesk comp float [ADDR]`). Settings → Appearance → Windows edits these keys.
 
 | Key | Default | Values | Meaning |
 |---|---|---|---|
@@ -189,7 +194,9 @@ Independent per-monitor empty-screen OLED burn-in protection (`neodesk-shell`). 
 | `lock.toml` | `neodesk-lock` | Lock screen wallpaper override (`image`), Touch ID / `fprintd` toggle (`fingerprint`), input pill styling |
 | `idle.toml` | Native `ext-idle-notify-v1` idle manager | Screen dim, lock, DPMS off, and suspend timeouts (AC vs battery) |
 | `night-light.toml` | Native `wlr-gamma-control-v1` Night Light | Enabled state, colour temperature (K), and schedule |
-| `oauth.toml` | Calendar sync (`neodesk-bar` / `neodesk-services`) | CalDAV, Google Calendar, and Microsoft Graph OAuth2 sync configuration |
+| `oauth.toml` | Online Accounts, Calendar & Reminders (`neodesk-services` / `neodesk accounts`) | OS-wide Google & Microsoft OAuth2 clients, Apple iCloud CalDAV, Calendar sync & Reminders |
+| `menubar-shift.toml` | Top Bar Smart Widget Strip (`neodesk-bar`) | Enabled widgets, display order, and left/center/right alignment for the Slide-Out Smart Widget Strip |
+| `tray-visibility.toml` | Top Bar System Tray (`neodesk-bar`) | Pinned vs hidden background tray icons for the inline horizontal sliding chevron drawer |
 | `shortcuts.toml` | `neodesk-comp` | Live-reloaded compositor keyboard shortcuts (editable in Settings → Keyboard & touchpad) |
 | `templates/` | `neodesk theme apply` | Editable theme templates for external programs |
 
@@ -217,7 +224,7 @@ Stores optional per-user Login & Lock PINs (`4-digit`, `6-digit`, or `alphanumer
 |---|---|---|
 | `$XDG_STATE_HOME/neodesk/keyboard.json` | `0600` | Persistent On-Screen Keyboard default starting position (`bottom`, `top`, `left`, `right`, `floating`) |
 | `$XDG_STATE_HOME/neodesk/favorites.json` | `0600` | Dock / All Apps favourites |
-| `$XDG_STATE_HOME/neodesk/hyprland-settings.json` | `0600` | Source state for generated Hyprland Lua settings |
+| `$XDG_STATE_HOME/neodesk/hyprland-settings.json` | `0600` | Input/pointer preferences (applied live by `neodesk-comp` and optional Hyprland fallback) |
 | `$XDG_DATA_HOME/neodesk/clipboard.db` | `0600` | Local SQLite Clipboard History store |
 | `$XDG_DATA_HOME/neodesk/notes/` | `0700` | Local NeoDesk Notes storage |
 | `$XDG_RUNTIME_DIR/neodesk-*.sock` | `0600` | Private Unix IPC sockets (`neodesk-warm.sock`, `neodesk-indexer.sock`, `neodesk-explorer.sock`) |

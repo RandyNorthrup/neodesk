@@ -254,6 +254,26 @@ pub fn default_end_time(start: &str) -> String {
     "10:00".to_owned()
 }
 
+fn is_valid_iso_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..10].iter().all(u8::is_ascii_digit)
+}
+
+fn is_valid_hhmm(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 5
+        && b[2] == b':'
+        && b[0..2].iter().all(u8::is_ascii_digit)
+        && b[3..5].iter().all(u8::is_ascii_digit)
+        && s[0..2].parse::<u8>().is_ok_and(|h| h < 24)
+        && s[3..5].parse::<u8>().is_ok_and(|m| m < 60)
+}
+
 /// Create a calendar event directly on the user's linked Google Calendar or Microsoft Outlook Calendar
 /// in the user's local IANA timezone and persist any rotated OAuth refresh token back into `keyring`.
 ///
@@ -268,6 +288,15 @@ pub fn create_remote_event(
     let title = input.title.trim();
     if title.is_empty() {
         return Err(CalendarError::new("event title must not be empty"));
+    }
+    if !is_valid_iso_date(input.date.trim()) {
+        return Err(CalendarError(format!("invalid date '{}' (expected YYYY-MM-DD)", input.date)));
+    }
+    if !input.all_day && !input.start_time.trim().is_empty() && !is_valid_hhmm(input.start_time.trim()) {
+        return Err(CalendarError(format!("invalid start time '{}' (expected HH:MM)", input.start_time)));
+    }
+    if !input.all_day && !input.end_time.trim().is_empty() && !is_valid_hhmm(input.end_time.trim()) {
+        return Err(CalendarError(format!("invalid end time '{}' (expected HH:MM)", input.end_time)));
     }
     let secret = keyring
         .lookup(&account.id, account.provider)?
@@ -386,9 +415,402 @@ pub fn create_remote_event(
                 all_day: input.all_day,
             })
         }
-        Provider::Apple => {
+        Provider::Apple | Provider::Local => {
             Err(CalendarError::new("remote event creation currently supports Google & Microsoft OAuth accounts"))
         }
+    }
+}
+
+/// Parameters for creating a new synced or local reminder (`H269`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewReminder {
+    /// Reminder title / task text.
+    pub title: String,
+    /// Optional due date (`YYYY-MM-DD`, empty for undated).
+    pub due_date: String,
+    /// Optional local due time (`HH:MM`, empty for anytime/all-day).
+    pub due_time: String,
+}
+
+/// Create a remote reminder/task on a linked Google Tasks or Microsoft To Do account (`H269`).
+///
+/// # Errors
+/// Returns an error if validation fails, credentials are missing, or the remote API rejects creation.
+pub fn create_remote_reminder(
+    account: &Account,
+    keyring: &dyn Keyring,
+    input: &NewReminder,
+) -> Result<Reminder, CalendarError> {
+    let title = input.title.trim();
+    if title.is_empty() {
+        return Err(CalendarError::new("reminder title cannot be empty"));
+    }
+    let due_date = input.due_date.trim();
+    if !due_date.is_empty() && !is_valid_iso_date(due_date) {
+        return Err(CalendarError::new("reminder date must be YYYY-MM-DD"));
+    }
+    let due_time = input.due_time.trim();
+    if !due_time.is_empty() && !is_valid_hhmm(due_time) {
+        return Err(CalendarError::new("reminder time must be HH:MM (24-hour)"));
+    }
+    let secret = keyring
+        .lookup(&account.id, account.provider)?
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| CalendarError::new("no credential stored in the login keyring"))?;
+    let base = validate_endpoint(&account.endpoint)?;
+    let session = soup::Session::builder().timeout(REQUEST_TIMEOUT_S).build();
+
+    match account.provider {
+        Provider::Google => {
+            create_google_reminder(account, keyring, &session, &base, &secret, title, due_date, due_time)
+        }
+        Provider::Microsoft => {
+            create_microsoft_reminder(account, keyring, &session, &base, &secret, title, due_date, due_time)
+        }
+        Provider::Apple | Provider::Local => {
+            Err(CalendarError::new("remote reminder creation supports Google Tasks & Microsoft To Do accounts"))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_google_reminder(
+    account: &Account,
+    keyring: &dyn Keyring,
+    session: &soup::Session,
+    base: &str,
+    secret: &str,
+    title: &str,
+    due_date: &str,
+    due_time: &str,
+) -> Result<Reminder, CalendarError> {
+    let resolved = resolve_oauth_token(session, secret, "https://oauth2.googleapis.com/token")?;
+    if let Some(updated) = &resolved.updated_bundle {
+        let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+    }
+    let mut body = serde_json::Map::new();
+    body.insert("title".to_owned(), Value::String(title.to_owned()));
+    if !due_date.is_empty() {
+        body.insert("due".to_owned(), Value::String(format!("{due_date}T00:00:00.000Z")));
+    }
+    if !due_time.is_empty() {
+        body.insert("notes".to_owned(), Value::String(format!("due_time={due_time}")));
+    }
+    let url = format!("{base}/tasks/v1/lists/@default/tasks");
+    let reply = http_request(
+        session,
+        "POST",
+        &url,
+        &format!("Bearer {}", resolved.access_token),
+        &[],
+        Some(("application/json", &Value::Object(body).to_string())),
+    )?;
+    let parsed: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+    let remote_id = parsed
+        .get("id")
+        .and_then(Value::as_str)
+        .map_or_else(|| format!("gt-{}", glib::uuid_string_random()), str::to_owned);
+    Ok(Reminder {
+        id: remote_id,
+        account_id: account.id.clone(),
+        provider: Provider::Google,
+        title: title.to_owned(),
+        due_date: due_date.to_owned(),
+        due_time: due_time.to_owned(),
+        completed: false,
+        dismissed: false,
+        snoozed_until: 0,
+        notified_at: 0,
+        list_name: "Google Tasks".to_owned(),
+        list_id: "@default".to_owned(),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_microsoft_reminder(
+    account: &Account,
+    keyring: &dyn Keyring,
+    session: &soup::Session,
+    base: &str,
+    secret: &str,
+    title: &str,
+    due_date: &str,
+    due_time: &str,
+) -> Result<Reminder, CalendarError> {
+    let resolved = resolve_oauth_token(session, secret, "https://login.microsoftonline.com/common/oauth2/v2.0/token")?;
+    if let Some(updated) = &resolved.updated_bundle {
+        let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+    }
+    let auth = format!("Bearer {}", resolved.access_token);
+    let (list_id, list_name) = resolve_microsoft_default_list(session, base, &auth)?;
+    let tz = local_iana_timezone();
+    let mut body = serde_json::Map::new();
+    body.insert("title".to_owned(), Value::String(title.to_owned()));
+    if !due_date.is_empty() {
+        let t = if due_time.is_empty() { "09:00" } else { due_time };
+        body.insert(
+            "dueDateTime".to_owned(),
+            serde_json::json!({ "dateTime": format!("{due_date}T{t}:00"), "timeZone": tz }),
+        );
+        body.insert("isReminderOn".to_owned(), Value::Bool(true));
+        body.insert(
+            "reminderDateTime".to_owned(),
+            serde_json::json!({ "dateTime": format!("{due_date}T{t}:00"), "timeZone": tz }),
+        );
+    }
+    let url = format!("{base}/me/todo/lists/{}/tasks", glib::Uri::escape_string(&list_id, None, false));
+    let reply =
+        http_request(session, "POST", &url, &auth, &[], Some(("application/json", &Value::Object(body).to_string())))?;
+    let parsed: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+    let remote_id = parsed
+        .get("id")
+        .and_then(Value::as_str)
+        .map_or_else(|| format!("mst-{}", glib::uuid_string_random()), str::to_owned);
+    Ok(Reminder {
+        id: remote_id,
+        account_id: account.id.clone(),
+        provider: Provider::Microsoft,
+        title: title.to_owned(),
+        due_date: due_date.to_owned(),
+        due_time: due_time.to_owned(),
+        completed: false,
+        dismissed: false,
+        snoozed_until: 0,
+        notified_at: 0,
+        list_name,
+        list_id,
+    })
+}
+
+fn resolve_microsoft_default_list(
+    session: &soup::Session,
+    base: &str,
+    auth: &str,
+) -> Result<(String, String), CalendarError> {
+    let lists_url = format!("{base}/me/todo/lists");
+    let body = http_request(session, "GET", &lists_url, auth, &[], None)?;
+    let parsed: Value = serde_json::from_str(&body)
+        .map_err(|err| CalendarError(format!("invalid Microsoft To Do lists JSON: {err}")))?;
+    let lists = parsed
+        .get("value")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+        .ok_or_else(|| CalendarError::new("no Microsoft To Do task list found on this account"))?;
+    let chosen = lists
+        .iter()
+        .find(|l| l.get("wellknownListName").and_then(Value::as_str) == Some("defaultList"))
+        .unwrap_or(&lists[0]);
+    let list_id = chosen
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CalendarError::new("Microsoft To Do list missing id"))?
+        .to_owned();
+    let list_name = chosen.get("displayName").and_then(Value::as_str).unwrap_or("Tasks").to_owned();
+    Ok((list_id, list_name))
+}
+
+/// Update completion status of a remote Google Tasks or Microsoft To Do reminder (`H269`).
+///
+/// # Errors
+/// Returns an error if credentials are missing or the remote API rejects the update.
+pub fn complete_remote_reminder(
+    account: &Account,
+    keyring: &dyn Keyring,
+    reminder: &Reminder,
+    completed: bool,
+) -> Result<(), CalendarError> {
+    let task_id = reminder.id.trim();
+    if task_id.is_empty() || task_id.contains('/') || task_id.contains("..") {
+        return Err(CalendarError::new("invalid reminder ID"));
+    }
+    let secret = keyring
+        .lookup(&account.id, account.provider)?
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| CalendarError::new("no credential stored in the login keyring"))?;
+    let base = validate_endpoint(&account.endpoint)?;
+    let session = soup::Session::builder().timeout(REQUEST_TIMEOUT_S).build();
+    let escaped_task = glib::Uri::escape_string(task_id, None, false);
+
+    match account.provider {
+        Provider::Google => {
+            let resolved = resolve_oauth_token(&session, &secret, "https://oauth2.googleapis.com/token")?;
+            if let Some(updated) = &resolved.updated_bundle {
+                let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+            }
+            let list = if reminder.list_id.is_empty() { "@default" } else { reminder.list_id.as_str() };
+            let url =
+                format!("{base}/tasks/v1/lists/{}/tasks/{escaped_task}", glib::Uri::escape_string(list, None, false));
+            let payload = serde_json::json!({ "status": if completed { "completed" } else { "needsAction" } });
+            let _ = http_request(
+                &session,
+                "PATCH",
+                &url,
+                &format!("Bearer {}", resolved.access_token),
+                &[],
+                Some(("application/json", &payload.to_string())),
+            )?;
+            Ok(())
+        }
+        Provider::Microsoft => {
+            let resolved =
+                resolve_oauth_token(&session, &secret, "https://login.microsoftonline.com/common/oauth2/v2.0/token")?;
+            if let Some(updated) = &resolved.updated_bundle {
+                let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+            }
+            let auth = format!("Bearer {}", resolved.access_token);
+            let list_id = if reminder.list_id.is_empty() {
+                resolve_microsoft_default_list(&session, &base, &auth)?.0
+            } else {
+                reminder.list_id.clone()
+            };
+            let url = format!(
+                "{base}/me/todo/lists/{}/tasks/{escaped_task}",
+                glib::Uri::escape_string(&list_id, None, false)
+            );
+            let payload = serde_json::json!({ "status": if completed { "completed" } else { "notStarted" } });
+            let _ =
+                http_request(&session, "PATCH", &url, &auth, &[], Some(("application/json", &payload.to_string())))?;
+            Ok(())
+        }
+        Provider::Apple => Err(CalendarError::new(
+            "Apple iCloud reminder completion is saved locally (remote CalDAV VTODO write-back is not enabled)",
+        )),
+        Provider::Local => Ok(()),
+    }
+}
+
+/// Delete a remote Google Tasks or Microsoft To Do reminder (`H269`).
+///
+/// # Errors
+/// Returns an error if credentials are missing or the remote API rejects deletion.
+pub fn delete_remote_reminder(
+    account: &Account,
+    keyring: &dyn Keyring,
+    reminder: &Reminder,
+) -> Result<(), CalendarError> {
+    let task_id = reminder.id.trim();
+    if task_id.is_empty() || task_id.contains('/') || task_id.contains("..") {
+        return Err(CalendarError::new("invalid reminder ID"));
+    }
+    let secret = keyring
+        .lookup(&account.id, account.provider)?
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| CalendarError::new("no credential stored in the login keyring"))?;
+    let base = validate_endpoint(&account.endpoint)?;
+    let session = soup::Session::builder().timeout(REQUEST_TIMEOUT_S).build();
+    let escaped_task = glib::Uri::escape_string(task_id, None, false);
+
+    let (token_url, delete_url) = match account.provider {
+        Provider::Google => {
+            let list = if reminder.list_id.is_empty() { "@default" } else { reminder.list_id.as_str() };
+            (
+                "https://oauth2.googleapis.com/token",
+                format!("{base}/tasks/v1/lists/{}/tasks/{escaped_task}", glib::Uri::escape_string(list, None, false)),
+            )
+        }
+        Provider::Microsoft => {
+            let resolved =
+                resolve_oauth_token(&session, &secret, "https://login.microsoftonline.com/common/oauth2/v2.0/token")?;
+            if let Some(updated) = &resolved.updated_bundle {
+                let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+            }
+            let auth = format!("Bearer {}", resolved.access_token);
+            let list_id = if reminder.list_id.is_empty() {
+                resolve_microsoft_default_list(&session, &base, &auth)?.0
+            } else {
+                reminder.list_id.clone()
+            };
+            let url = format!(
+                "{base}/me/todo/lists/{}/tasks/{escaped_task}",
+                glib::Uri::escape_string(&list_id, None, false)
+            );
+            let msg = soup::Message::new("DELETE", &url)
+                .map_err(|err| CalendarError(format!("invalid delete URL: {err}")))?;
+            if let Some(headers) = msg.request_headers() {
+                headers.replace("Authorization", &auth);
+            }
+            let _ = session
+                .send_and_read(&msg, gio::Cancellable::NONE)
+                .map_err(|err| CalendarError(format!("delete reminder request failed: {err}")))?;
+            let status = msg.status_code();
+            return if (200..300).contains(&status) || status == 404 {
+                Ok(())
+            } else {
+                Err(CalendarError(format!("reminder server returned HTTP {status} on delete")))
+            };
+        }
+        Provider::Apple | Provider::Local => return Ok(()),
+    };
+    let resolved = resolve_oauth_token(&session, &secret, token_url)?;
+    if let Some(updated) = &resolved.updated_bundle {
+        let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+    }
+    let msg =
+        soup::Message::new("DELETE", &delete_url).map_err(|err| CalendarError(format!("invalid delete URL: {err}")))?;
+    if let Some(headers) = msg.request_headers() {
+        headers.replace("Authorization", &format!("Bearer {}", resolved.access_token));
+    }
+    let _ = session
+        .send_and_read(&msg, gio::Cancellable::NONE)
+        .map_err(|err| CalendarError(format!("delete reminder request failed: {err}")))?;
+    let status = msg.status_code();
+    if (200..300).contains(&status) || status == 404 {
+        Ok(())
+    } else {
+        Err(CalendarError(format!("reminder server returned HTTP {status} on delete")))
+    }
+}
+
+/// Delete a remote calendar event by ID (accepts either raw remote ID or `<account_id>:<remote_id>`)
+/// from a linked Google Calendar or Microsoft Outlook Calendar (`H265`).
+///
+/// # Errors
+/// Returns an error if credentials are missing or the calendar server rejects the deletion.
+pub fn delete_remote_event(account: &Account, keyring: &dyn Keyring, event_id: &str) -> Result<(), CalendarError> {
+    let raw = event_id.trim();
+    let remote_id = raw.strip_prefix(&format!("{}:", account.id)).unwrap_or(raw).trim();
+    if remote_id.is_empty() || remote_id.contains('/') || remote_id.contains("..") {
+        return Err(CalendarError::new("invalid calendar event ID"));
+    }
+    let secret = keyring
+        .lookup(&account.id, account.provider)?
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| CalendarError::new("no credential stored in the login keyring"))?;
+    let base = validate_endpoint(&account.endpoint)?;
+    let session = soup::Session::builder().timeout(REQUEST_TIMEOUT_S).build();
+    let escaped = glib::Uri::escape_string(remote_id, None, false);
+
+    let (token_url, delete_url) = match account.provider {
+        Provider::Google => {
+            ("https://oauth2.googleapis.com/token", format!("{base}/calendar/v3/calendars/primary/events/{escaped}"))
+        }
+        Provider::Microsoft => {
+            ("https://login.microsoftonline.com/common/oauth2/v2.0/token", format!("{base}/me/events/{escaped}"))
+        }
+        Provider::Apple | Provider::Local => {
+            return Err(CalendarError::new(
+                "remote event deletion currently supports Google & Microsoft OAuth accounts",
+            ));
+        }
+    };
+    let resolved = resolve_oauth_token(&session, &secret, token_url)?;
+    if let Some(updated) = &resolved.updated_bundle {
+        let _ = keyring.store(&account.id, account.provider, &account.username, updated);
+    }
+    let msg =
+        soup::Message::new("DELETE", &delete_url).map_err(|err| CalendarError(format!("invalid delete URL: {err}")))?;
+    if let Some(headers) = msg.request_headers() {
+        headers.replace("Authorization", &format!("Bearer {}", resolved.access_token));
+    }
+    let _ = session
+        .send_and_read(&msg, gio::Cancellable::NONE)
+        .map_err(|err| CalendarError(format!("delete event request failed: {err}")))?;
+    let status = msg.status_code();
+    if (200..300).contains(&status) || status == 404 {
+        Ok(())
+    } else {
+        Err(CalendarError(format!("calendar server returned HTTP {status} on delete")))
     }
 }
 
@@ -405,7 +827,9 @@ pub fn active_bearer_token(account: &Account, keyring: &dyn Keyring) -> Result<S
     let default_url = match account.provider {
         Provider::Google => "https://oauth2.googleapis.com/token",
         Provider::Microsoft => "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-        Provider::Apple => return Err(CalendarError::new("Apple iCloud does not use OAuth bearer tokens")),
+        Provider::Apple | Provider::Local => {
+            return Err(CalendarError::new("this provider does not use OAuth bearer tokens"));
+        }
     };
     let session = soup::Session::builder().timeout(REQUEST_TIMEOUT_S).build();
     let resolved = resolve_oauth_token(&session, &secret, default_url)?;
@@ -501,12 +925,13 @@ fn sync_account_with_rotation(account: &Account, secret: &str) -> Result<SyncWit
                         glib::Uri::escape_string(list_id, None, false)
                     );
                     if let Ok(task_body) = http_request(&session, "GET", &tasks_url, &auth, &[], None) {
-                        reminders.extend(parse_microsoft_tasks(&task_body, &account.id, list_name));
+                        reminders.extend(parse_microsoft_tasks(&task_body, &account.id, list_name, list_id));
                     }
                 }
             }
             Ok((events, reminders, resolved.updated_bundle))
         }
+        Provider::Local => Ok((Vec::new(), Vec::new(), None)),
     }
 }
 
@@ -768,5 +1193,9 @@ mod tests {
         assert_eq!(next_iso_date("2026-12-31"), "2027-01-01");
         assert_eq!(default_end_time("14:00"), "15:00");
         assert_eq!(default_end_time("23:30"), "23:59");
+        assert!(is_valid_iso_date("2026-12-27"));
+        assert!(!is_valid_iso_date("--provider"));
+        assert!(is_valid_hhmm("14:30"));
+        assert!(!is_valid_hhmm("25:99"));
     }
 }

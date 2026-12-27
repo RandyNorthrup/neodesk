@@ -1,5 +1,7 @@
 # NeoDesk delivery plan
 
+> **Historical Archive Notice (`v0.1.0`, completed 2026-12-13):** This file preserves the original `v0.1.0` delivery plan, prototype-migration history, and acceptance ledger. NeoDesk OS (`v0.2.8+`) is now a 100% pure native Rust + GTK 4 workspace (`29` crates, `20` binaries, zero Python GTK runtime, standalone `neodesk-comp` Wayland compositor). For current architecture, active feature status, and roadmap, see [`README.md`](README.md), [`TRACKER.md`](TRACKER.md), [`ROADMAP.md`](ROADMAP.md), and [`docs/wiki/Architecture.md`](docs/wiki/Architecture.md).
+
 The product contract is [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md) (confirmed 2026-11-19). This plan says how v0.1.0 is
 built: architecture, technical decisions, milestones and the gates each must pass. Requirements, acceptance criteria
 and task status live only in the ledger at the end; prose refers to their IDs.

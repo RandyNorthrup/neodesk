@@ -1,5 +1,7 @@
 # File Explorer for NeoDesk: porting Files
 
+> **Archived Historical Port Design Specification (Shipped):** `neodesk-explorer` (`neodesk-explorer.service`) is now shipped as NeoDesk OS's sole native File Explorer, complete with Dual-Pane tabs, Quick Look, POSIX Permissions & streaming Hashes, `ffmpegthumbnailer` + Windows `.exe`/Android `.apk` sandboxed thumbnails, OneDrive & iCloud Drive, AQS Power Search, and XDG `FileChooser` portal. See [`docs/wiki/File-Explorer.md`](../wiki/File-Explorer.md) for current user documentation.
+
 ## The goal
 
 The owner, 2026-11-23: *"we are porting files because files is basically windows explorer and my goal is to use

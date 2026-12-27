@@ -159,7 +159,8 @@ pub fn parse_ics(ics: &str, account_id: &str, provider: Provider) -> (Vec<Calend
                 kind = Kind::None;
                 if !summary.is_empty() {
                     seq += 1;
-                    let due_date = parse_ics_datetime(&due).map_or_default(|(d, _, _)| d);
+                    let (due_date, due_time) =
+                        parse_ics_datetime(&due).map_or_else(Default::default, |(d, t, _)| (d, t));
                     let id = if uid.is_empty() { format!("todo-{seq}") } else { uid.clone() };
                     reminders.push(Reminder {
                         id,
@@ -167,8 +168,13 @@ pub fn parse_ics(ics: &str, account_id: &str, provider: Provider) -> (Vec<Calend
                         provider,
                         title: summary.clone(),
                         due_date,
+                        due_time,
                         completed: status.eq_ignore_ascii_case("COMPLETED"),
+                        dismissed: false,
+                        snoozed_until: 0,
+                        notified_at: 0,
                         list_name: "Reminders".to_owned(),
+                        list_id: String::new(),
                     });
                 }
                 continue;
@@ -259,6 +265,23 @@ pub fn parse_google_events(json_text: &str, account_id: &str) -> Vec<CalendarEve
     events
 }
 
+/// Extract optional `due_time=HH:MM` tag stored in Google Tasks `notes` (since Google Tasks strips time-of-day from `due`).
+fn parse_notes_due_time(notes: &str) -> String {
+    for line in notes.lines() {
+        if let Some(rest) = line.trim().strip_prefix("due_time=") {
+            let t = rest.trim();
+            if t.len() == 5
+                && t.as_bytes()[2] == b':'
+                && t[..2].bytes().all(|b| b.is_ascii_digit())
+                && t[3..].bytes().all(|b| b.is_ascii_digit())
+            {
+                return t.to_owned();
+            }
+        }
+    }
+    String::new()
+}
+
 /// Parse a Google Tasks v1 `/lists/@default/tasks` JSON response.
 #[must_use]
 pub fn parse_google_tasks(json_text: &str, account_id: &str, list_name: &str) -> Vec<Reminder> {
@@ -273,6 +296,7 @@ pub fn parse_google_tasks(json_text: &str, account_id: &str, list_name: &str) ->
         let id = item.get("id").and_then(Value::as_str).map_or_else(|| format!("gt-{idx}"), str::to_owned);
         let due_date =
             item.get("due").and_then(Value::as_str).and_then(parse_iso_date_time).map_or_default(|(d, _, _)| d);
+        let due_time = item.get("notes").and_then(Value::as_str).map_or_default(parse_notes_due_time);
         let completed = item.get("status").and_then(Value::as_str) == Some("completed");
         found.push(Reminder {
             id,
@@ -280,8 +304,13 @@ pub fn parse_google_tasks(json_text: &str, account_id: &str, list_name: &str) ->
             provider: Provider::Google,
             title: title.to_owned(),
             due_date,
+            due_time,
             completed,
+            dismissed: false,
+            snoozed_until: 0,
+            notified_at: 0,
             list_name: list_name.to_owned(),
+            list_id: "@default".to_owned(),
         });
     }
     found
@@ -339,9 +368,32 @@ pub fn parse_microsoft_events(json_text: &str, account_id: &str) -> Vec<Calendar
     events
 }
 
+/// Parse a Microsoft Graph `dateTimeTimeZone` object (`{"dateTime": "...", "timeZone": "UTC"}`),
+/// converting UTC timestamps to the system local timezone when `convert_midnight` is true or when
+/// the timestamp carries a non-midnight clock time. Microsoft To Do encodes date-only `dueDateTime`
+/// values as `YYYY-MM-DDT00:00:00` in UTC; keeping midnight date-only values unconverted prevents
+/// west-of-UTC time zones from shifting the due date backward by one day.
+fn parse_ms_datetime_tz(obj: &Value, convert_midnight: bool) -> Option<(String, String, bool)> {
+    let raw = obj.get("dateTime").and_then(Value::as_str)?;
+    let (date, time, all_day) = parse_iso_date_time(raw)?;
+    if !convert_midnight && (all_day || time.is_empty() || time == "00:00") {
+        return Some((date, String::new(), true));
+    }
+    let tz = obj.get("timeZone").and_then(Value::as_str).unwrap_or("");
+    if tz.eq_ignore_ascii_case("UTC")
+        && !all_day
+        && let Ok(utc) = glib::DateTime::from_iso8601(&format!("{date}T{time}:00Z"), None)
+        && let Ok(local) = utc.to_local()
+        && let (Ok(ld), Ok(lt)) = (local.format("%Y-%m-%d"), local.format("%H:%M"))
+    {
+        return Some((ld.to_string(), lt.to_string(), false));
+    }
+    Some((date, time, all_day))
+}
+
 /// Parse a Microsoft Graph `/v1.0/me/todo/lists/{id}/tasks` JSON response.
 #[must_use]
-pub fn parse_microsoft_tasks(json_text: &str, account_id: &str, list_name: &str) -> Vec<Reminder> {
+pub fn parse_microsoft_tasks(json_text: &str, account_id: &str, list_name: &str, list_id: &str) -> Vec<Reminder> {
     let Ok(root) = serde_json::from_str::<Value>(json_text) else { return Vec::new() };
     let Some(items) = root.get("value").and_then(Value::as_array) else { return Vec::new() };
     let mut found = Vec::new();
@@ -351,12 +403,22 @@ pub fn parse_microsoft_tasks(json_text: &str, account_id: &str, list_name: &str)
             continue;
         }
         let id = item.get("id").and_then(Value::as_str).map_or_else(|| format!("mst-{idx}"), str::to_owned);
-        let due_date = item
-            .get("dueDateTime")
-            .and_then(|d| d.get("dateTime"))
-            .and_then(Value::as_str)
-            .and_then(parse_iso_date_time)
-            .map_or_default(|(d, _, _)| d);
+        let reminder_dt = item
+            .get("isReminderOn")
+            .and_then(Value::as_bool)
+            .filter(|on| *on)
+            .and_then(|_| item.get("reminderDateTime"))
+            .and_then(|v| parse_ms_datetime_tz(v, true));
+        let due_dt = item.get("dueDateTime").and_then(|v| parse_ms_datetime_tz(v, false));
+        let due_date = reminder_dt
+            .as_ref()
+            .map(|(d, _, _)| d.clone())
+            .or_else(|| due_dt.as_ref().map(|(d, _, _)| d.clone()))
+            .unwrap_or_default();
+        let due_time = reminder_dt
+            .map(|(_, t, _)| t)
+            .or_else(|| due_dt.and_then(|(_, t, all_day)| (!all_day && !t.is_empty() && t != "00:00").then_some(t)))
+            .unwrap_or_default();
         let completed = item.get("status").and_then(Value::as_str) == Some("completed");
         found.push(Reminder {
             id,
@@ -364,8 +426,13 @@ pub fn parse_microsoft_tasks(json_text: &str, account_id: &str, list_name: &str)
             provider: Provider::Microsoft,
             title: title.to_owned(),
             due_date,
+            due_time,
             completed,
+            dismissed: false,
+            snoozed_until: 0,
+            notified_at: 0,
             list_name: list_name.to_owned(),
+            list_id: list_id.to_owned(),
         });
     }
     found
@@ -468,14 +535,14 @@ END:VCALENDAR</C:calendar-data>
 
         let todo_json = r#"{
             "value": [
-                {"id": "mt1", "title": "Call contractor", "dueDateTime": {"dateTime": "2026-12-03T00:00:00"}, "status": "notStarted"}
+                {"id": "mt1", "title": "Call contractor", "dueDateTime": {"dateTime": "2026-12-03T00:00:00.0000000", "timeZone": "UTC"}, "status": "notStarted"}
             ]
         }"#;
-        let tasks = parse_microsoft_tasks(todo_json, "acc-m", "Tasks");
+        let tasks = parse_microsoft_tasks(todo_json, "acc-m", "Tasks", "list-1");
         assert_eq!(tasks.len(), 1);
         assert_eq!(
-            (tasks[0].title.as_str(), tasks[0].due_date.as_str(), tasks[0].completed),
-            ("Call contractor", "2026-12-03", false)
+            (tasks[0].title.as_str(), tasks[0].due_date.as_str(), tasks[0].due_time.as_str(), tasks[0].completed),
+            ("Call contractor", "2026-12-03", "", false)
         );
     }
 
@@ -484,7 +551,7 @@ END:VCALENDAR</C:calendar-data>
         assert_eq!(parse_google_events("not json", "a").len(), 0);
         assert_eq!(parse_google_tasks("{", "a", "Tasks").len(), 0);
         assert_eq!(parse_microsoft_events("null", "a").len(), 0);
-        assert_eq!(parse_microsoft_tasks("[]", "a", "Tasks").len(), 0);
+        assert_eq!(parse_microsoft_tasks("[]", "a", "Tasks", "l1").len(), 0);
         assert_eq!(extract_caldav_ics("<broken><calendar-data>").len(), 0);
     }
 }

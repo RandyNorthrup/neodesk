@@ -190,16 +190,18 @@ impl NotificationDaemon {
     pub fn post_local(&self, incoming: IncomingNotification, on_action: Option<LocalActionCallback>) {
         let outcome = self.inner.store.borrow_mut().notify(incoming, now_unix_s());
         self.cancel_timer(outcome.id);
-        if let Some(cb) = on_action {
-            self.inner.local_actions.borrow_mut().insert(outcome.id, cb);
-        } else {
-            self.inner.local_actions.borrow_mut().remove(&outcome.id);
-        }
         if outcome.show_toast {
+            if let Some(cb) = on_action {
+                self.inner.local_actions.borrow_mut().insert(outcome.id, cb);
+            } else {
+                self.inner.local_actions.borrow_mut().remove(&outcome.id);
+            }
             self.render();
             if outcome.timeout_ms > 0 {
                 self.arm_timer(outcome.id, outcome.timeout_ms);
             }
+        } else {
+            self.inner.local_actions.borrow_mut().remove(&outcome.id);
         }
         self.emit_changed();
     }

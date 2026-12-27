@@ -1,5 +1,7 @@
 # The native desktop process (`neodesk-shell`)
 
+> **Archived Historical Port Specification (Completed):** The pure-Rust `neodesk-shell` replacement is 100% shipped (`src/neodesk/` removed; Settings now has 24 pages; native `neodesk-comp`, `neodesk-lock`, `neodesk-greeter`, and `neodesk-shell`'s notification daemon replaced Hyprland/hyprlock/mako; `Super+M` minimize was replaced by workspace parking). Preserved as historical design context.
+
 One resident process replaces the Python warm host (`src/neodesk/warm.py`, `surfaces.py`): the dock, All
 applications, the launcher, Settings, the key OSD, the power menu, the window switcher, the wallpaper and the
 prompts. It serves the same socket (`$XDG_RUNTIME_DIR/neodesk-warm.sock`) with the same requests and replies, so

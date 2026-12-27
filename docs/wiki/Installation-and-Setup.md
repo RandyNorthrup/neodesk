@@ -14,10 +14,10 @@ Download a QEMU-verified NeoDesk OS ISO directly (both editions install the exac
 
 | Edition | Size | Best For | Direct Download |
 |---|---:|---|---|
-| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (automatically installs the latest `v0.2.1` NeoDesk packages & full gaming/console stack online from `[neodesk]` during setup) | [**`neodesk-os-online-0.2.0-x86_64.iso`**](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/neodesk-os-online-0.2.0-x86_64.iso) |
+| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (bootstraps the latest signed `[neodesk]` packages & full gaming/console stack online during setup) | [**Latest Releases**](https://github.com/RandyNorthrup/neodesk/releases/latest) |
 | **Full Offline Live ISO** | **4.2 GiB** | Air-gapped / 100% offline installs (all kernels, GPU drivers, Steam, Wine & emulators preloaded) | [**`neodesk-os-0.2.0-x86_64.iso`**](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.0/neodesk-os-0.2.0-x86_64.iso) *(Cloudflare R2)* |
 
-Verify your download with [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/SHA512SUMS):
+Verify your download with [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/latest):
 
 ```sh
 sha512sum -c --ignore-missing SHA512SUMS
@@ -60,7 +60,7 @@ cd neodesk
 ./install.sh
 ```
 
-`install.sh` automatically builds and installs all **20 native binaries**, `pam_neodesk_pin.so`, all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, audio/network/biometrics/sandboxing), **5 theme-matched Arc Burst Eclipse Plymouth themes**, 15 bespoke Fluent app icons + Win11 icon theme, silent `greetd` + `neodesk-comp --greeter --quiet`, systemd user presets, kernel `ntsync` + `binfmt_misc`, pro-audio realtime limits (`/etc/security/limits.d/98-neodesk-audio.conf`), and launches **First-Run Setup** (`neodesk setup`).
+`install.sh` automatically builds and installs all **20 native binaries**, `pam_neodesk_pin.so`, all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, audio/network/biometrics/sandboxing), **5 theme-matched Arc Burst Eclipse Plymouth themes**, **20** bespoke Fluent app icons + Win11 icon theme, silent `greetd` + `neodesk-comp --greeter --quiet`, systemd user presets, kernel `ntsync` + `binfmt_misc`, pro-audio realtime limits (`/etc/security/limits.d/98-neodesk-audio.conf`), and launches **First-Run Setup** (`neodesk setup`).
 
 ---
 
@@ -70,9 +70,9 @@ cd neodesk
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/settings-updates.png" alt="NeoDesk Settings — System Updates" width="88%">
 </p>
 
-Open **Settings → System updates** for one-click updates with zero manual terminal commands:
-- **Update NeoDesk now:** Checks official GitHub Releases (`RandyNorthrup/neodesk/releases/latest`), downloads the `.pkg.tar.zst` package + `SHA256SUMS`, verifies the exact 64-hex SHA-256 digest through `neodesk-helper`, installs via Polkit, and restarts resident user services.
-- **Install all system updates:** Runs a Polkit-authenticated system-wide Arch & NeoDesk upgrade directly in Settings (with an optional **Review updates in Terminal** mode for power users).
+Open **Settings → System updates** (or **App Store → Updates**) for one-click updates with zero manual terminal commands:
+- **Signed `[neodesk]` Pacman Repository:** Every NeoDesk OS installation pulls signed packages automatically from the zero-egress Cloudflare R2 `[neodesk]` repository secured by **`neodesk-keyring`** (Ed25519 PGP + NIST FIPS 204 ML-DSA-87 under strict `SigLevel = Required DatabaseRequired`, with automatic Btrfs pre-update snapshots when installed on Btrfs).
+- **Install all system updates:** Runs a Polkit-authenticated upgrade covering NeoDesk custom packages, Arch security/system updates, Flatpak apps, firmware (`fwupd`), and Windows/Office runtimes together directly in Settings (with an optional **Review updates in Terminal** mode for power users).
 
 ---
 

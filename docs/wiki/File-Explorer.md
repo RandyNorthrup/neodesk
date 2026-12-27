@@ -11,8 +11,8 @@
 ## Key Capabilities
 
 - **Dual-Pane & Multi-Tab Browsing:** Split any tab into side-by-side panes, drag-and-drop between panes/tabs, open cleanly to the **Home** tab on every launch (`startup = "new-tab"` default; optional `"continue"` / `"pages"` in Settings), and reopen prior tabs anytime with `Ctrl+Shift+T`.
-- **Home Page Widgets:** Quick Access, Favorites, and **live Drive Capacity Bars** showing mounted disks and removable UDisks2 media.
-- **Views & Natural Sorting:** Switch seamlessly between **Details** (5 row densities, reorderable & resizable columns) and **Grid** (12 icon sizes), sorted with full Unicode **ICU4X** collation (`CompareOptions.IgnoreCase`).
+- **Home Page Widgets, OS Drive Letters & Built-In Cloud Drives:** Quick Access, Favorites, **live Drive Capacity Bars** (`C:`, `D:`, … with instant refresh after deletes/mounts), and integrated **OneDrive** & **iCloud Drive** cloud sidebar entries, plus seamless access to shared Android `$HOME` folders and MTP phones/tablets.
+- **AQS Power Search & Natural Sorting:** Instant Advanced Query Syntax search (`kind:image`, `ext:pdf`, `size:>10mb`) plus **Details** (5 row densities, reorderable & resizable columns) and **Grid** (12 icon sizes), sorted with full Unicode **ICU4X** collation (`CompareOptions.IgnoreCase`).
 - **Spacebar Quick Look:** Tap `Space` on any selected image, text/code file, or document for an instant inline preview.
 - **Native Archive Creation:** Compress files/folders into `.zip` or `.tar.zst` archives with built-in zip-slip path-traversal protection.
 - **Properties — General, Permissions & Hashes:** Inspect file/folder metadata, manage POSIX owner/group/mode permissions with an interactive 3×3 Read/Write/Execute matrix and executable toggle (**Permissions**), and compute streaming **SHA-256, SHA-1, MD5, and SHA-512** checksums with 1-click Copy and expected-hash verification (**Hashes**) — complete with Back navigation history.
@@ -25,7 +25,7 @@
 
 | Shortcut | Action |
 |---|---|
-| `Super + E` | Open File Explorer |
+| `Super + E` / `Super + F` | Open File Explorer |
 | `Ctrl + T` / `Ctrl + W` | New tab / Close tab |
 | `Ctrl + B` | Toggle compact / expanded sidebar |
 | `Ctrl + H` | Show / hide hidden files |

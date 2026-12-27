@@ -128,7 +128,7 @@ impl OAuthConfig {
                     client_secret: None,
                 })
             }
-            Provider::Apple => Err(CalendarError::new("Apple iCloud uses an app-specific password, not OAuth")),
+            Provider::Apple | Provider::Local => Err(CalendarError::new("this provider does not use OAuth sign-in")),
         }
     }
 }
@@ -221,7 +221,9 @@ pub fn fetch_account_identity(provider: Provider, access_token: &str) -> Result<
     let url = match provider {
         Provider::Google => GOOGLE_USERINFO_URL,
         Provider::Microsoft => MICROSOFT_USERINFO_URL,
-        Provider::Apple => return Err(CalendarError::new("Apple iCloud does not expose an OAuth userinfo endpoint")),
+        Provider::Apple | Provider::Local => {
+            return Err(CalendarError::new("this provider does not expose an OAuth userinfo endpoint"));
+        }
     };
     let session = soup::Session::builder().timeout(TOKEN_TIMEOUT_S).build();
     let msg = soup::Message::new("GET", url).map_err(|err| CalendarError(format!("invalid userinfo URL: {err}")))?;
@@ -260,7 +262,7 @@ fn parse_identity_json(provider: Provider, body: &[u8]) -> Result<AccountIdentit
             let name = parsed.get("displayName").and_then(Value::as_str).unwrap_or("").trim().to_owned();
             (email, name)
         }
-        Provider::Apple => (String::new(), String::new()),
+        Provider::Apple | Provider::Local => (String::new(), String::new()),
     };
     if email.is_empty() {
         return Err(CalendarError::new("OAuth profile response did not include an email address"));

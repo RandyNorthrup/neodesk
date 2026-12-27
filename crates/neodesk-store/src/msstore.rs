@@ -24,10 +24,16 @@ pub struct FeaturedMsStoreApp {
     pub title: &'static str,
     /// Publisher display name.
     pub publisher: &'static str,
+    /// Store shelf / category label (`Productivity`, `Developer`, `Media`, `Creative`, `Gaming`, `Utilities`).
+    pub category: &'static str,
+    /// User-facing Store rating string (e.g. `"4.8"`).
+    pub rating: &'static str,
     /// Concise description.
     pub summary: &'static str,
     /// Fallback icon name.
     pub icon: &'static str,
+    /// Tile accent tint CSS class (`tile-blue`, `tile-purple`, `tile-orange`, `tile-teal`, `tile-green`, `tile-indigo`).
+    pub tile_tone: &'static str,
 }
 
 /// Verified official Microsoft Store applications ready for 1-click install on NeoDesk OS.
@@ -36,99 +42,181 @@ pub const FEATURED_MSSTORE_APPS: &[FeaturedMsStoreApp] = &[
         product_id: "XP9KHM4BK9FZ7Q",
         title: "Visual Studio Code",
         publisher: "Microsoft Corporation",
-        summary: "Official Microsoft Store Win32 build of Visual Studio Code with Git, debugging, and extensions",
+        category: "Developer",
+        rating: "4.9",
+        summary: "Official Microsoft Store build of Visual Studio Code with Git, debugging, Copilot, and extensions",
         icon: "utilities-terminal-symbolic",
+        tile_tone: "tile-blue",
     },
     FeaturedMsStoreApp {
         product_id: "XP89DCGQ3K6VLD",
         title: "Microsoft PowerToys",
         publisher: "Microsoft Corporation",
-        summary: "Official suite of Windows productivity utilities from Microsoft",
+        category: "Productivity",
+        rating: "4.8",
+        summary: "Official suite of Windows power-user utilities from Microsoft — FancyZones, PowerRename, and Command Palette",
         icon: "applications-utilities-symbolic",
+        tile_tone: "tile-teal",
     },
     FeaturedMsStoreApp {
         product_id: "9N0DX20HK701",
         title: "Windows Terminal",
         publisher: "Microsoft Corporation",
-        summary: "Official Microsoft Store MSIX tabbed terminal with PowerShell and GPU rendering",
+        category: "Developer",
+        rating: "4.8",
+        summary: "Modern tabbed terminal with PowerShell, GPU-accelerated text rendering, and custom themes",
         icon: "utilities-terminal-symbolic",
+        tile_tone: "tile-slate",
     },
     FeaturedMsStoreApp {
         product_id: "XPDM1ZW6815MQM",
         title: "VLC",
         publisher: "VideoLAN",
-        summary: "Official Microsoft Store release of VLC Media Player for every video and audio format",
+        category: "Media",
+        rating: "4.7",
+        summary: "Free open-source multimedia player for every video, audio, Blu-ray, and streaming format",
         icon: "camera-video-symbolic",
+        tile_tone: "tile-orange",
     },
     FeaturedMsStoreApp {
         product_id: "XPFFH613W8V6LV",
         title: "OBS Studio",
         publisher: "OBS Project",
-        summary: "Official Microsoft Store release of OBS Studio for recording and live streaming",
+        category: "Gaming",
+        rating: "4.8",
+        summary: "Free and open-source studio for high-performance screen recording and live streaming",
         icon: "camera-video-symbolic",
+        tile_tone: "tile-indigo",
+    },
+    FeaturedMsStoreApp {
+        product_id: "XPDC2RH70K22MN",
+        title: "Discord",
+        publisher: "Discord Inc.",
+        category: "Gaming",
+        rating: "4.6",
+        summary: "Voice, video, and text chat designed for gaming communities, streams, and friends",
+        icon: "mail-unread-symbolic",
+        tile_tone: "tile-indigo",
     },
     FeaturedMsStoreApp {
         product_id: "9NZVDKPMR9RD",
         title: "Mozilla Firefox",
         publisher: "Mozilla",
-        summary: "Official Microsoft Store MSIX package of Mozilla Firefox",
+        category: "Productivity",
+        rating: "4.7",
+        summary: "Fast, private web browser backed by Mozilla with built-in Enhanced Tracking Protection",
         icon: "web-browser-symbolic",
+        tile_tone: "tile-orange",
     },
     FeaturedMsStoreApp {
         product_id: "9PP3C07GTVRH",
         title: "Blender",
         publisher: "Blender Foundation",
-        summary: "Official Microsoft Store MSIX release of Blender 3D creation suite",
+        category: "Creative",
+        rating: "4.9",
+        summary: "Complete 3D creation suite — modeling, sculpting, animation, simulation, rendering, and compositing",
         icon: "applications-graphics-symbolic",
+        tile_tone: "tile-orange",
     },
     FeaturedMsStoreApp {
         product_id: "9PNSJCLXDZ0V",
         title: "GIMP",
         publisher: "GIMP",
-        summary: "Official Microsoft Store MSIX package of GNU Image Manipulation Program",
+        category: "Creative",
+        rating: "4.5",
+        summary: "GNU Image Manipulation Program for photo retouching, image composition, and graphic design",
         icon: "applications-graphics-symbolic",
+        tile_tone: "tile-purple",
+    },
+    FeaturedMsStoreApp {
+        product_id: "9NCBCSZSJRSB",
+        title: "Spotify",
+        publisher: "Spotify AB",
+        category: "Media",
+        rating: "4.6",
+        summary: "Stream millions of songs, playlists, audiobooks, and podcasts from your desktop",
+        icon: "audio-x-generic-symbolic",
+        tile_tone: "tile-green",
     },
     FeaturedMsStoreApp {
         product_id: "XP99J3KP4XZ4VV",
         title: "Zoom Workplace",
         publisher: "Zoom Communications, Inc.",
-        summary: "Official Microsoft Store desktop app for HD video meetings, chat, and collaboration",
+        category: "Productivity",
+        rating: "4.4",
+        summary: "HD video meetings, team chat, whiteboards, and calendar collaboration",
         icon: "camera-video-symbolic",
+        tile_tone: "tile-blue",
     },
     FeaturedMsStoreApp {
         product_id: "9WZDNCRDK3WP",
         title: "Slack",
         publisher: "Slack Technologies Inc.",
-        summary: "Official Microsoft Store desktop app for team messaging, channels, and huddles",
+        category: "Productivity",
+        rating: "4.5",
+        summary: "Team messaging, channels, huddles, and workflow integrations",
         icon: "mail-unread-symbolic",
+        tile_tone: "tile-purple",
     },
     FeaturedMsStoreApp {
         product_id: "XPDBVSS44R0L9H",
         title: "Notion",
         publisher: "Notion Labs Inc.",
-        summary: "Official Microsoft Store desktop workspace for notes, docs, wikis, and projects",
+        category: "Productivity",
+        rating: "4.7",
+        summary: "All-in-one workspace for notes, docs, wikis, databases, and project tracking",
         icon: "accessories-text-editor-symbolic",
+        tile_tone: "tile-slate",
     },
     FeaturedMsStoreApp {
         product_id: "9NBLGGH5R558",
         title: "Microsoft To Do",
         publisher: "Microsoft Corporation",
-        summary: "Official Microsoft Store task manager synced with your Microsoft account",
+        category: "Productivity",
+        rating: "4.6",
+        summary: "Smart daily task planner synced across your Microsoft account and devices",
         icon: "accessories-text-editor-symbolic",
+        tile_tone: "tile-blue",
+    },
+    FeaturedMsStoreApp {
+        product_id: "9P7KNL5RWT25",
+        title: "Sysinternals Suite",
+        publisher: "Microsoft Corporation",
+        category: "Developer",
+        rating: "4.9",
+        summary: "Official Microsoft diagnostic utilities including Process Explorer, Autoruns, and TCPView",
+        icon: "utilities-system-monitor-symbolic",
+        tile_tone: "tile-teal",
     },
     FeaturedMsStoreApp {
         product_id: "9NCVDN91XZQP",
         title: "Python 3.12",
         publisher: "Python Software Foundation",
-        summary: "Official Microsoft Store MSIX release of Python 3.12 for Windows workflows",
+        category: "Developer",
+        rating: "4.7",
+        summary: "Official Microsoft Store MSIX distribution of Python 3.12 with pip and IDLE",
         icon: "utilities-terminal-symbolic",
+        tile_tone: "tile-blue",
     },
     FeaturedMsStoreApp {
         product_id: "9WZDNCRFHVN5",
         title: "Windows Calculator",
         publisher: "Microsoft Corporation",
-        summary: "Official Microsoft Store MSIX Scientific, Programmer, and Graphing Calculator",
+        category: "Utilities",
+        rating: "4.7",
+        summary: "Standard, Scientific, Graphing, Programmer, and Unit Converter Calculator",
         icon: "accessories-calculator-symbolic",
+        tile_tone: "tile-teal",
+    },
+    FeaturedMsStoreApp {
+        product_id: "9NKSQGP7F2NH",
+        title: "WhatsApp",
+        publisher: "WhatsApp Inc.",
+        category: "Productivity",
+        rating: "4.6",
+        summary: "Fast, private messaging and voice/video calling synced with your phone",
+        icon: "mail-unread-symbolic",
+        tile_tone: "tile-green",
     },
 ];
 
@@ -330,23 +418,66 @@ pub fn list_installed_play_apps() -> Vec<AppEntry> {
     out
 }
 
-/// Query `neodesk accounts list --json` to check whether a Microsoft Account is signed in on this OS.
+/// Linked Microsoft Account identity displayed in the Microsoft Store profile button (`H266`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MsAccountInfo {
+    /// Display label (e.g. `"Randy Northrup"` or email).
+    pub display_name: String,
+    /// Account email address.
+    pub email: String,
+    /// Two-letter avatar initials (e.g. `"RN"`).
+    pub initials: String,
+}
+
+/// Derive 1–2 uppercase avatar initials from a display name or email.
 #[must_use]
-pub fn linked_microsoft_account() -> Option<String> {
+pub fn account_initials(name: &str, email: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().filter(|w| !w.starts_with('(')).collect();
+    if words.len() >= 2
+        && let (Some(a), Some(b)) = (words[0].chars().next(), words[1].chars().next())
+    {
+        return format!("{}{}", a.to_ascii_uppercase(), b.to_ascii_uppercase());
+    }
+    let fallback = if name.trim().is_empty() { email.trim() } else { name.trim() };
+    let chars: Vec<char> = fallback.chars().filter(char::is_ascii_alphanumeric).take(2).collect();
+    if chars.is_empty() { "MS".to_owned() } else { chars.into_iter().map(|c| c.to_ascii_uppercase()).collect() }
+}
+
+/// Query `neodesk accounts list --json` for structured signed-in Microsoft Account profile details.
+#[must_use]
+pub fn linked_microsoft_account_info() -> Option<MsAccountInfo> {
     let out = Command::new("neodesk").args(["accounts", "list", "--json"]).stdin(Stdio::null()).output().ok()?;
     if !out.status.success() {
         return None;
     }
     let val: Value = serde_json::from_slice(&out.stdout).ok()?;
-    val.get("accounts")?
-        .as_array()?
-        .iter()
-        .find(|a| {
-            a.get("provider").and_then(Value::as_str) == Some("microsoft")
-                && a.get("enabled").and_then(Value::as_bool) != Some(false)
-        })
-        .and_then(|a| a.get("label").or_else(|| a.get("username")).and_then(Value::as_str))
-        .map(str::to_owned)
+    let acc = val.get("accounts")?.as_array()?.iter().find(|a| {
+        a.get("provider").and_then(Value::as_str) == Some("microsoft")
+            && a.get("enabled").and_then(Value::as_bool) != Some(false)
+    })?;
+    let raw_label = acc.get("label").and_then(Value::as_str).unwrap_or("").trim();
+    let email = acc.get("username").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    let display_name = if let Some((n, _)) = raw_label.split_once(" (") {
+        n.trim().to_owned()
+    } else if !raw_label.is_empty() {
+        raw_label.to_owned()
+    } else {
+        email.clone()
+    };
+    let initials = account_initials(&display_name, &email);
+    Some(MsAccountInfo { display_name, email, initials })
+}
+
+/// Query `neodesk accounts list --json` to check whether a Microsoft Account is signed in on this OS.
+#[must_use]
+pub fn linked_microsoft_account() -> Option<String> {
+    linked_microsoft_account_info().map(|info| {
+        if info.email.is_empty() || info.display_name == info.email {
+            info.display_name
+        } else {
+            format!("{} ({})", info.display_name, info.email)
+        }
+    })
 }
 
 #[cfg(test)]

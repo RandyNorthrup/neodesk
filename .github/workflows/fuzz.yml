@@ -50,8 +50,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust nightly and cargo-fuzz
+      - name: Install Rust nightly, GLib dev headers, and cargo-fuzz
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev
           rustup toolchain install nightly --profile minimal
           cargo +nightly install cargo-fuzz --locked
       - name: Run bounded libFuzzer targets under ASan

@@ -33,7 +33,7 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	done
 	useradd -m builder
 	chown -R builder /build
-	su builder -c "makepkg --noconfirm"
+	su builder -c "CARGO_BUILD_JOBS=2 makepkg --noconfirm"
 	# the package itself, not the neodesk-debug package that the "debug" option of makepkg.conf splits off beside it
 	pkg=$(ls neodesk-[0-9]*.pkg.tar.zst)
 	pacman -U --noconfirm "$pkg" >/dev/null

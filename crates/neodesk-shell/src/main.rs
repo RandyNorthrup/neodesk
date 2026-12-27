@@ -317,11 +317,12 @@ fn accounts_cli(args: &[String]) -> ExitCode {
             let (Some(date), Some(title)) = (args.get(1), args.get(2)) else {
                 write_line(
                     true,
-                    "usage: neodesk accounts add-event <YYYY-MM-DD> <TITLE> [--start HH:MM] [--end HH:MM] [--location LOC]",
+                    "usage: neodesk accounts add-event <YYYY-MM-DD> <TITLE> [--provider google|microsoft] [--start HH:MM] [--end HH:MM] [--location LOC]",
                 );
                 return ExitCode::from(2);
             };
-            let (mut start, mut end, mut location) = (String::new(), String::new(), String::new());
+            let (mut start, mut end, mut location, mut provider_filter) =
+                (String::new(), String::new(), String::new(), Option::<Provider>::None);
             let mut idx = 3;
             while idx < args.len() {
                 match args[idx].as_str() {
@@ -337,6 +338,17 @@ fn accounts_cli(args: &[String]) -> ExitCode {
                         location.clone_from(&args[idx + 1]);
                         idx += 2;
                     }
+                    "--provider" if idx + 1 < args.len() => {
+                        provider_filter = match args[idx + 1].to_ascii_lowercase().as_str() {
+                            "google" => Some(Provider::Google),
+                            "microsoft" | "ms" | "outlook" | "azure" => Some(Provider::Microsoft),
+                            other => {
+                                write_line(true, &format!("neodesk accounts: unknown provider '{other}'"));
+                                return ExitCode::from(2);
+                            }
+                        };
+                        idx += 2;
+                    }
                     _ => idx += 1,
                 }
             }
@@ -348,11 +360,14 @@ fn accounts_cli(args: &[String]) -> ExitCode {
                 }
             };
             let accounts = store.accounts().unwrap_or_default();
-            let Some(acc) = accounts
-                .into_iter()
-                .find(|a| a.enabled && matches!(a.provider, Provider::Google | Provider::Microsoft))
-            else {
-                write_line(true, "neodesk accounts: no linked Google or Microsoft OAuth account found");
+            let Some(acc) = accounts.into_iter().find(|a| {
+                a.enabled
+                    && match provider_filter {
+                        Some(want) => a.provider == want,
+                        None => matches!(a.provider, Provider::Google | Provider::Microsoft),
+                    }
+            }) else {
+                write_line(true, "neodesk accounts: no matching linked Google or Microsoft OAuth account found");
                 return ExitCode::FAILURE;
             };
             let all_day = start.is_empty();
@@ -369,12 +384,378 @@ fn accounts_cli(args: &[String]) -> ExitCode {
                     let _ = store.upsert_event(&ev);
                     write_line(
                         false,
-                        &format!("Created '{}' on {} ({})", ev.title, ev.start_date, acc.provider.label()),
+                        &format!(
+                            "Created '{}' on {} ({}) [id={}]",
+                            ev.title,
+                            ev.start_date,
+                            acc.provider.label(),
+                            ev.id
+                        ),
                     );
                     ExitCode::SUCCESS
                 }
                 Err(err) => {
                     write_line(true, &format!("neodesk accounts: {err}"));
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "delete-event" => {
+            let Some(event_id) = args.get(1) else {
+                write_line(true, "usage: neodesk accounts delete-event <EVENT_ID> [--provider google|microsoft]");
+                return ExitCode::from(2);
+            };
+            let mut provider_filter = Option::<Provider>::None;
+            let mut idx = 2;
+            while idx < args.len() {
+                if args[idx] == "--provider" && idx + 1 < args.len() {
+                    provider_filter = match args[idx + 1].to_ascii_lowercase().as_str() {
+                        "google" => Some(Provider::Google),
+                        "microsoft" | "ms" | "outlook" | "azure" => Some(Provider::Microsoft),
+                        _ => None,
+                    };
+                    idx += 2;
+                } else {
+                    idx += 1;
+                }
+            }
+            let store = match CalendarStore::open_default() {
+                Ok(s) => s,
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let accounts = store.accounts().unwrap_or_default();
+            let linked: Vec<_> = accounts
+                .into_iter()
+                .filter(|a| a.enabled && matches!(a.provider, Provider::Google | Provider::Microsoft))
+                .collect();
+            let acc = if let Some(exact) = linked.iter().find(|a| event_id.starts_with(&format!("{}:", a.id))) {
+                if let Some(want) = provider_filter
+                    && exact.provider != want
+                {
+                    write_line(true, "neodesk accounts: event ID account does not match --provider");
+                    return ExitCode::FAILURE;
+                }
+                exact.clone()
+            } else if let Some(want) = provider_filter {
+                let mut matches: Vec<_> = linked.into_iter().filter(|a| a.provider == want).collect();
+                if matches.len() != 1 {
+                    write_line(
+                        true,
+                        "neodesk accounts: expected one linked account for --provider (or pass <account_id>:<event_id>)",
+                    );
+                    return ExitCode::FAILURE;
+                }
+                matches.remove(0)
+            } else if let [only] = linked.as_slice() {
+                only.clone()
+            } else if linked.is_empty() {
+                write_line(true, "neodesk accounts: no matching linked Google or Microsoft OAuth account found");
+                return ExitCode::FAILURE;
+            } else {
+                write_line(
+                    true,
+                    "neodesk accounts: multiple accounts linked; pass --provider <google|microsoft> or <account_id>:<event_id>",
+                );
+                return ExitCode::FAILURE;
+            };
+            match cal_sync::delete_remote_event(&acc, &SecretServiceKeyring, event_id) {
+                Ok(()) => {
+                    let _ = store.delete_event(&acc.id, event_id);
+                    write_line(false, &format!("Deleted event '{}' from {}.", event_id, acc.provider.label()));
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "reminders" => {
+            let include_closed = args.iter().any(|a| a == "--all");
+            let json_out = args.iter().any(|a| a == "--json");
+            let store = match CalendarStore::open_default() {
+                Ok(s) => s,
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let list = store.all_reminders(include_closed).unwrap_or_default();
+            if json_out {
+                let items: Vec<serde_json::Value> = list
+                    .iter()
+                    .map(|r| {
+                        serde_json::json!({
+                            "id": r.id,
+                            "account_id": r.account_id,
+                            "provider": r.provider.key(),
+                            "title": r.title,
+                            "due_date": r.due_date,
+                            "due_time": r.due_time,
+                            "completed": r.completed,
+                            "dismissed": r.dismissed,
+                            "snoozed_until": r.snoozed_until,
+                            "notified_at": r.notified_at,
+                            "list_name": r.list_name,
+                        })
+                    })
+                    .collect();
+                write_line(false, &serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".to_owned()));
+                return ExitCode::SUCCESS;
+            }
+            if list.is_empty() {
+                write_line(false, "No active reminders.");
+            } else {
+                for r in &list {
+                    let mark = if r.completed {
+                        "[x]"
+                    } else if r.dismissed {
+                        "[-]"
+                    } else {
+                        "[ ]"
+                    };
+                    let when = match (r.due_date.is_empty(), r.due_time.is_empty()) {
+                        (false, false) => format!(" · {} {}", r.due_date, r.due_time),
+                        (false, true) => format!(" · {}", r.due_date),
+                        _ => String::new(),
+                    };
+                    write_line(false, &format!("  {mark} {} ({}{when}) [id={}]", r.title, r.provider.label(), r.id));
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        "add-reminder" => {
+            let Some(title) = args.get(1) else {
+                write_line(
+                    true,
+                    "usage: neodesk accounts add-reminder <TITLE> [--date YYYY-MM-DD] [--time HH:MM] [--provider google|microsoft|local]",
+                );
+                return ExitCode::from(2);
+            };
+            let mut due_date = String::new();
+            let mut due_time = String::new();
+            let mut provider_choice: Option<Provider> = None;
+            let mut idx = 2_usize;
+            while idx < args.len() {
+                match args[idx].as_str() {
+                    "--date" if idx + 1 < args.len() => {
+                        due_date.clone_from(&args[idx + 1]);
+                        idx += 2;
+                    }
+                    "--time" if idx + 1 < args.len() => {
+                        due_time.clone_from(&args[idx + 1]);
+                        idx += 2;
+                    }
+                    "--provider" if idx + 1 < args.len() => {
+                        provider_choice = match args[idx + 1].to_ascii_lowercase().as_str() {
+                            "google" => Some(Provider::Google),
+                            "microsoft" | "ms" | "outlook" | "azure" => Some(Provider::Microsoft),
+                            "local" => Some(Provider::Local),
+                            other => {
+                                write_line(
+                                    true,
+                                    &format!(
+                                        "neodesk accounts: unknown provider '{other}' (use google, microsoft, or local)"
+                                    ),
+                                );
+                                return ExitCode::from(2);
+                            }
+                        };
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            if due_date.is_empty() && !due_time.is_empty() {
+                due_date = glib::DateTime::now_local()
+                    .ok()
+                    .and_then(|d| d.format("%Y-%m-%d").ok())
+                    .map_or_default(|s| s.to_string());
+            }
+            let store = match CalendarStore::open_default() {
+                Ok(s) => s,
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let accounts = store.accounts().unwrap_or_default();
+            let cloud_acc = if provider_choice == Some(Provider::Local) {
+                None
+            } else {
+                accounts.into_iter().find(|a| {
+                    a.enabled
+                        && match provider_choice {
+                            Some(want) => a.provider == want,
+                            None => matches!(a.provider, Provider::Google | Provider::Microsoft),
+                        }
+                })
+            };
+            let created = if let Some(acc) = cloud_acc {
+                let input = cal_sync::NewReminder {
+                    title: title.clone(),
+                    due_date: due_date.clone(),
+                    due_time: due_time.clone(),
+                };
+                match cal_sync::create_remote_reminder(&acc, &SecretServiceKeyring, &input) {
+                    Ok(rem) => {
+                        let _ = store.upsert_reminder(&rem);
+                        Ok(rem)
+                    }
+                    Err(err) => Err(err),
+                }
+            } else if matches!(provider_choice, Some(Provider::Google | Provider::Microsoft)) {
+                Err(neodesk_services::calendar::CalendarError::new("requested cloud provider is not linked"))
+            } else {
+                store.create_local_reminder(title, &due_date, &due_time)
+            };
+            match created {
+                Ok(rem) => {
+                    write_line(
+                        false,
+                        &format!("Created reminder '{}' ({}) [id={}]", rem.title, rem.provider.label(), rem.id),
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "complete-reminder" => {
+            let Some(id) = args.get(1) else {
+                write_line(true, "usage: neodesk accounts complete-reminder <ID> [--undo]");
+                return ExitCode::from(2);
+            };
+            let completed = !args.iter().any(|a| a == "--undo");
+            let store = match CalendarStore::open_default() {
+                Ok(s) => s,
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let Some(rem) = store.find_reminder(id).ok().flatten() else {
+                write_line(true, &format!("neodesk accounts: no reminder matching '{id}'"));
+                return ExitCode::FAILURE;
+            };
+            if let Err(err) = store.set_reminder_completed(&rem.account_id, &rem.id, completed) {
+                write_line(true, &format!("neodesk accounts: {err}"));
+                return ExitCode::FAILURE;
+            }
+            if matches!(rem.provider, Provider::Google | Provider::Microsoft)
+                && let Some(acc) = store.accounts().unwrap_or_default().into_iter().find(|a| a.id == rem.account_id)
+            {
+                if let Err(err) = cal_sync::complete_remote_reminder(&acc, &SecretServiceKeyring, &rem, completed) {
+                    write_line(true, &format!("neodesk accounts: remote update failed: {err}"));
+                    return ExitCode::FAILURE;
+                }
+                let _ = store.clear_reminder_pending_completion(&rem.account_id, &rem.id);
+            }
+            let verb = if completed { "Completed" } else { "Reopened" };
+            write_line(false, &format!("{verb} reminder '{}' ({}).", rem.title, rem.provider.label()));
+            ExitCode::SUCCESS
+        }
+        "snooze-reminder" => {
+            let Some(id) = args.get(1) else {
+                write_line(true, "usage: neodesk accounts snooze-reminder <ID> [MINUTES]");
+                return ExitCode::from(2);
+            };
+            let mins: i64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(15).max(1);
+            let store = match CalendarStore::open_default() {
+                Ok(s) => s,
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let Some(rem) = store.find_reminder(id).ok().flatten() else {
+                write_line(true, &format!("neodesk accounts: no reminder matching '{id}'"));
+                return ExitCode::FAILURE;
+            };
+            let now_epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+            if let Err(err) = store.snooze_reminder(&rem.account_id, &rem.id, now_epoch.saturating_add(mins * 60)) {
+                write_line(true, &format!("neodesk accounts: {err}"));
+                return ExitCode::FAILURE;
+            }
+            write_line(false, &format!("Snoozed reminder '{}' for {mins} minute(s).", rem.title));
+            ExitCode::SUCCESS
+        }
+        "dismiss-reminder" => {
+            let Some(id) = args.get(1) else {
+                write_line(true, "usage: neodesk accounts dismiss-reminder <ID>");
+                return ExitCode::from(2);
+            };
+            let store = match CalendarStore::open_default() {
+                Ok(s) => s,
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let Some(rem) = store.find_reminder(id).ok().flatten() else {
+                write_line(true, &format!("neodesk accounts: no reminder matching '{id}'"));
+                return ExitCode::FAILURE;
+            };
+            if let Err(err) = store.dismiss_reminder(&rem.account_id, &rem.id) {
+                write_line(true, &format!("neodesk accounts: {err}"));
+                return ExitCode::FAILURE;
+            }
+            write_line(false, &format!("Dismissed reminder '{}'.", rem.title));
+            ExitCode::SUCCESS
+        }
+        "delete-reminder" => {
+            let Some(id) = args.get(1) else {
+                write_line(true, "usage: neodesk accounts delete-reminder <ID>");
+                return ExitCode::from(2);
+            };
+            let store = match CalendarStore::open_default() {
+                Ok(s) => s,
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let Some(rem) = store.find_reminder(id).ok().flatten() else {
+                write_line(true, &format!("neodesk accounts: no reminder matching '{id}'"));
+                return ExitCode::FAILURE;
+            };
+            if matches!(rem.provider, Provider::Google | Provider::Microsoft)
+                && let Some(acc) = store.accounts().unwrap_or_default().into_iter().find(|a| a.id == rem.account_id)
+                && let Err(err) = cal_sync::delete_remote_reminder(&acc, &SecretServiceKeyring, &rem)
+            {
+                write_line(true, &format!("neodesk accounts: remote delete failed: {err}"));
+                return ExitCode::FAILURE;
+            }
+            if let Err(err) = store.delete_reminder(&rem.account_id, &rem.id) {
+                write_line(true, &format!("neodesk accounts: {err}"));
+                return ExitCode::FAILURE;
+            }
+            write_line(false, &format!("Deleted reminder '{}' ({}).", rem.title, rem.provider.label()));
+            ExitCode::SUCCESS
+        }
+        "check-reminders" => {
+            let socket = match dirs.socket(ipc::WARM_SOCKET) {
+                Ok(s) => s,
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            match ipc::call(&socket, &ipc::Request::new("reminders"), std::time::Duration::from_secs(5)) {
+                Ok(val) => {
+                    let fired = val.get("fired").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                    write_line(false, &format!("Checked reminders: posted {fired} due notification(s)."));
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    write_line(true, &format!("neodesk accounts: shell not reachable ({err})"));
                     ExitCode::FAILURE
                 }
             }
@@ -431,7 +812,7 @@ fn accounts_cli(args: &[String]) -> ExitCode {
             write_line(
                 true,
                 &format!(
-                    "neodesk accounts: unknown action '{other}' (try list, sign-in, sync, add-event, remove, configure-google)"
+                    "neodesk accounts: unknown action '{other}' (try list, sign-in, sync, add-event, delete-event, reminders, add-reminder, complete-reminder, snooze-reminder, dismiss-reminder, delete-reminder, check-reminders, remove, configure-google)"
                 ),
             );
             ExitCode::from(2)

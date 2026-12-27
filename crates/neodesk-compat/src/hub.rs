@@ -784,6 +784,7 @@ fn build_windows_apps_pane(ctx: &HubCtx, query: &str) -> gtk::ScrolledWindow {
             .css_classes(["compat-title"])
             .build(),
     );
+    let _ = crate::prune_orphaned_windows_launchers(&ctx.dirs);
     let installed: Vec<AppManifest> = list_installed_apps(&ctx.dirs)
         .into_iter()
         .filter(|m| query.is_empty() || m.name.to_ascii_lowercase().contains(query))

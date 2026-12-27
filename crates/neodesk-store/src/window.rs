@@ -898,7 +898,8 @@ impl StoreWindow {
                     Ok(()) => {
                         let verb = if installed { "Installed" } else { "Uninstalled" };
                         self.set_status(&format!("{verb} {title}"), false, false);
-                        if let Some(mut detail) = self.active_detail.borrow().clone()
+                        let current_detail = self.active_detail.borrow().clone();
+                        if let Some(mut detail) = current_detail
                             && detail.entry.package == package
                         {
                             detail.entry.installed = installed;
@@ -1038,12 +1039,18 @@ impl StoreWindow {
 
         let actions =
             gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::Start).build();
+        let open_ms = gtk::Button::with_label("Open Microsoft Store");
+        open_ms.add_css_class("store-primary-btn");
+        open_ms.connect_clicked(|_| {
+            let _ = neodesk_core::launching::spawn_here(&["neodesk-store".to_owned(), "--msstore-app".to_owned()]);
+        });
+        actions.append(&open_ms);
         if signed.is_some() {
             let badge = pill("Microsoft Account Connected", Some("installed"));
             actions.append(&badge);
         } else {
             let sign_in = gtk::Button::with_label("Sign in with Microsoft");
-            sign_in.add_css_class("store-primary-btn");
+            sign_in.add_css_class("store-secondary-btn");
             let weak = Rc::downgrade(self);
             sign_in.connect_clicked(move |_| {
                 if let Some(store) = weak.upgrade() {

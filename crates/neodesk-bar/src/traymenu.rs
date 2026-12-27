@@ -78,23 +78,23 @@ popover.neodesk-tray-menu menuitem arrow { min-width: 16px; min-height: 16px; ma
 popover.neodesk-tray-menu menuitem accelerator { color: rgba(224, 191, 184, 0.5); margin: 0 3px 0 0; }
 popover.neodesk-tray-menu separator { min-height: 1px; margin: 0; background-color: rgba(183, 110, 121, 0.25); }
 button.tray-overflow-btn { background: transparent; border: none; box-shadow: none; outline: none;
-  color: #2b1a1e; border-radius: 6px; min-width: 20px; min-height: 20px; padding: 1px 4px; margin: 0 2px 0 0; }
+  color: #2b1a1e; border-radius: 6px; min-width: 20px; min-height: 20px; padding: 1px 4px; margin: 0; }
 button.tray-overflow-btn:hover, button.tray-overflow-btn.open { background: rgba(43, 26, 30, 0.28); color: #ffffff; }
 button.tray-overflow-btn image { color: inherit; }
-popover.neodesk-tray-overflow { background: none; border: none; box-shadow: none; padding: 0; margin: 0; }
-popover.neodesk-tray-overflow > contents {
-  background: linear-gradient(170deg, rgba(74, 44, 51, 0.95) 0%, rgba(20, 12, 14, 0.96) 50%, rgba(13, 8, 9, 0.98) 100%);
-  border: 1px solid rgba(224, 191, 184, 0.34); border-radius: 12px; padding: 6px; color: #e0bfb8;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px rgba(255, 255, 255, 0.10); }
-popover.neodesk-tray-overflow .tray-overflow-tile { min-width: 36px; min-height: 36px; border-radius: 8px; }
-popover.neodesk-tray-overflow .tray-tile-hit { min-width: 36px; min-height: 36px; border-radius: 8px; }
-popover.neodesk-tray-overflow .tray-overflow-tile:hover .tray-tile-hit { background: rgba(183, 110, 121, 0.28); }
+.tray-overflow-drawer {
+  background: rgba(43, 26, 30, 0.20);
+  border: 1px solid rgba(43, 26, 30, 0.28);
+  border-radius: 7px;
+  padding: 0 5px;
+  margin: 0 4px 0 0;
+  min-height: 22px;
+}
 .tray-bar-tile { min-width: 22px; min-height: 22px; border-radius: 5px; }
+.tray-bar-tile:hover { background: rgba(43, 26, 30, 0.22); }
 button.tray-tile-pin {
-  min-width: 13px; min-height: 13px; padding: 0; margin: 1px; border-radius: 999px;
+  min-width: 11px; min-height: 11px; padding: 0; margin: 0; border-radius: 999px;
   background: rgba(20, 12, 14, 0.88); border: 1px solid rgba(224, 191, 184, 0.42);
   color: #e0bfb8; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); outline: none; }
-.tray-bar-tile button.tray-tile-pin { min-width: 10px; min-height: 10px; margin: 0; }
 button.tray-tile-pin.pinned { background: rgba(183, 110, 121, 0.90); color: #ffffff; border-color: rgba(255, 255, 255, 0.55); }
 button.tray-tile-pin:hover { background: rgba(183, 110, 121, 0.98); color: #ffffff; border-color: #ffffff; }
 ";

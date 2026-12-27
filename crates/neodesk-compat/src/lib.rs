@@ -2513,6 +2513,196 @@ pub fn repair_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
     repair_environment(&pfx).map(|_| ()).map_err(|err| format!("repair '{app_id}' failed: {err}"))
 }
 
+/// Collect every desktop launcher filename owned by any installed Windows prefix (`desktop_entry`
+/// plus `extra_desktop_entries`, e.g. Microsoft Office suite and multi-shortcut apps) and every
+/// active prefix directory name. Returns `None` if any existing manifest fails to read or parse
+/// so pruning never deletes live shortcuts during transient I/O errors or corruption.
+fn collect_owned_windows_launchers(dirs: &XdgDirs) -> Option<(HashSet<String>, HashSet<String>)> {
+    let mut owned = HashSet::new();
+    let mut live_ids = HashSet::new();
+    let windows_root = dirs.data_home.join("neodesk").join(neodesk_compat_core::prefix::WINDOWS_PREFIXES_SUBDIR);
+    let entries = match fs::read_dir(&windows_root) {
+        Ok(rd) => rd,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Some((owned, live_ids)),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        let Ok(entry) = entry else { return None };
+        let Ok(ft) = entry.file_type() else { return None };
+        if !ft.is_dir() {
+            continue;
+        }
+        let pfx = entry.path();
+        if let Some(dir_name) = entry.file_name().to_str() {
+            live_ids.insert(dir_name.to_owned());
+            owned.insert(format!("neodesk-win-{dir_name}.desktop"));
+        }
+        let manifest_path = pfx.join("manifest.toml");
+        match fs::symlink_metadata(&manifest_path) {
+            Ok(_) => {
+                let Ok(manifest) = load_manifest(&pfx) else { return None };
+                live_ids.insert(manifest.app_id.clone());
+                owned.insert(format!("neodesk-win-{}.desktop", manifest.app_id));
+                for desktop in manifest.desktop_entry.iter().chain(manifest.extra_desktop_entries.iter()) {
+                    if let Some(fname) = desktop.file_name().and_then(|n| n.to_str()) {
+                        owned.insert(fname.to_owned());
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                // Prefix directory exists without manifest.toml yet (install in progress); live_ids protects it.
+            }
+            Err(_) => return None,
+        }
+    }
+    Some((owned, live_ids))
+}
+
+/// Prune orphaned Windows desktop launchers whose prefix directory definitely no longer exists,
+/// along with stale Wine-generated `wine-extension-*.desktop`, `wine-protocol-*.desktop`, and
+/// `applications/wine/**/*.desktop` files pointing at deleted prefixes (`H267`).
+#[must_use]
+pub fn prune_orphaned_windows_launchers(dirs: &XdgDirs) -> usize {
+    let apps_dir = dirs.data_home.join("applications");
+    let mut removed = 0_usize;
+    let Ok(entries) = fs::read_dir(&apps_dir) else {
+        return 0;
+    };
+    let ownership = collect_owned_windows_launchers(dirs);
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() || !ft.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { continue };
+        if let Some(app_id) = name.strip_prefix("neodesk-win-").and_then(|s| s.strip_suffix(".desktop")) {
+            let Some((owned, live_ids)) = &ownership else { continue };
+            if owned.contains(name) || live_ids.iter().any(|id| app_id == id || app_id.starts_with(&format!("{id}-"))) {
+                continue;
+            }
+            let pfx = prefix_dir(dirs, app_id);
+            let definitely_missing =
+                matches!(fs::symlink_metadata(&pfx), Err(err) if err.kind() == std::io::ErrorKind::NotFound);
+            if definitely_missing {
+                if fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                }
+                let _ = fs::remove_file(dirs.data_home.join("neodesk/compat/icons").join(format!("{app_id}.png")));
+                let _ = fs::remove_file(
+                    dirs.data_home.join("icons/hicolor/256x256/apps").join(format!("neodesk-win-{app_id}.png")),
+                );
+            }
+        } else if (name.starts_with("wine-extension-") || name.starts_with("wine-protocol-"))
+            && name.ends_with(".desktop")
+            && is_stale_wine_desktop(&path)
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    let wine_dir = apps_dir.join("wine");
+    if fs::symlink_metadata(&wine_dir).is_ok_and(|meta| meta.is_dir()) {
+        removed += prune_stale_wine_tree(&wine_dir);
+    }
+    if removed > 0 {
+        let _ = Command::new("/usr/bin/update-desktop-database")
+            .arg(&apps_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    removed
+}
+
+/// Tokenize a Freedesktop Desktop Entry `Exec=` value honoring `"..."` quoting and backslash escapes.
+fn parse_desktop_exec_tokens(exec_val: &str) -> Option<Vec<String>> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut in_quotes = false;
+    let mut chars = exec_val.chars();
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            match ch {
+                '"' => in_quotes = false,
+                '\\' => {
+                    let next = chars.next()?;
+                    current.push(next);
+                }
+                _ => current.push(ch),
+            }
+        } else {
+            match ch {
+                '"' => {
+                    in_quotes = true;
+                    in_token = true;
+                }
+                '\\' => {
+                    let next = chars.next()?;
+                    current.push(next);
+                    in_token = true;
+                }
+                c if c.is_ascii_whitespace() => {
+                    if in_token {
+                        tokens.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                }
+                _ => {
+                    current.push(ch);
+                    in_token = true;
+                }
+            }
+        }
+    }
+    if in_quotes {
+        return None;
+    }
+    if in_token {
+        tokens.push(current);
+    }
+    Some(tokens)
+}
+
+fn is_stale_wine_desktop(path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(path) else { return false };
+    let Some(exec_val) = text.lines().find_map(|l| l.strip_prefix("Exec=")) else { return false };
+    let Some(tokens) = parse_desktop_exec_tokens(exec_val) else { return false };
+    let Some(pfx_str) = tokens.iter().find_map(|tok| tok.strip_prefix("WINEPREFIX=")) else { return false };
+    if pfx_str.is_empty() || !Path::new(pfx_str).is_absolute() {
+        return false;
+    }
+    matches!(fs::symlink_metadata(pfx_str), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn prune_stale_wine_tree(dir: &Path) -> usize {
+    let mut removed = 0_usize;
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
+            removed += prune_stale_wine_tree(&path);
+        } else if ft.is_file()
+            && path.extension().and_then(|e| e.to_str()) == Some("desktop")
+            && is_stale_wine_desktop(&path)
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    if fs::read_dir(dir).is_ok_and(|mut it| it.next().is_none()) {
+        let _ = fs::remove_dir(dir);
+    }
+    removed
+}
+
 /// Atomically uninstall an isolated Windows app (removes prefix, `.desktop` files, and extracted icons).
 ///
 /// # Errors
@@ -2520,10 +2710,13 @@ pub fn repair_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
 pub fn uninstall_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> {
     let pfx = prefix_dir(dirs, app_id);
     if !pfx.exists() {
+        let _ = prune_orphaned_windows_launchers(dirs);
         return Err(format!("unknown Windows app '{app_id}'"));
     }
     stop_prefix_wineserver(&pfx);
-    uninstall_app(&pfx).map_err(|err| format!("uninstall '{app_id}' failed: {err}"))
+    let res = uninstall_app(&pfx).map_err(|err| format!("uninstall '{app_id}' failed: {err}"));
+    let _ = prune_orphaned_windows_launchers(dirs);
+    res
 }
 
 /// Add a locally installed PC (Windows `.exe`) or native Linux game directly into NeoDesk Games.
@@ -2677,6 +2870,30 @@ mod tests {
         uninstall_installed_app(&dirs, "my-tool").expect("uninstall");
         assert_eq!(list_installed_apps(&dirs), Vec::new());
         assert!(!manifest.desktop_entry.as_ref().expect("desktop path").exists());
+
+        // Plant orphaned Windows & stale Wine desktop entries and verify automatic pruning (`H267`).
+        let apps_dir = dirs.data_home.join("applications");
+        let icons_dir = dirs.data_home.join("neodesk/compat/icons");
+        fs::create_dir_all(&apps_dir).unwrap();
+        fs::create_dir_all(&icons_dir).unwrap();
+        let orphan = apps_dir.join("neodesk-win-ghost-app.desktop");
+        let orphan_icon = icons_dir.join("ghost-app.png");
+        fs::write(&orphan, "[Desktop Entry]\nName=Ghost\nExec=neodesk compat launch ghost-app\n").unwrap();
+        fs::write(&orphan_icon, b"PNG").unwrap();
+        let stale_wine = apps_dir.join("wine-extension-foo.desktop");
+        fs::write(&stale_wine, "[Desktop Entry]\nName=Old\nExec=env \"WINEPREFIX=/nonexistent/pfx\" wine start %f\n")
+            .unwrap();
+        let stale_prog_dir = apps_dir.join("wine/Programs");
+        fs::create_dir_all(&stale_prog_dir).unwrap();
+        let stale_prog = stale_prog_dir.join("Broken.desktop");
+        fs::write(&stale_prog, "[Desktop Entry]\nName=Broken\nExec=env WINEPREFIX=\"/nonexistent/pfx2\" wine x.exe\n")
+            .unwrap();
+        assert_eq!(prune_orphaned_windows_launchers(&dirs), 3);
+        assert!(!orphan.exists());
+        assert!(!orphan_icon.exists());
+        assert!(!stale_wine.exists());
+        assert!(!stale_prog.exists());
+        assert!(!apps_dir.join("wine").exists());
     }
 
     #[test]
@@ -3158,5 +3375,105 @@ WINE REGISTRY Version 2
         );
         assert!(!wp.contains("win-arm64"), "win-arm64 must be excluded: {wp}");
         assert!(!wp.contains("win-x86"), "win-x86 must be excluded for 64-bit apps: {wp}");
+    }
+
+    #[test]
+    fn prune_preserves_quoted_wine_prefixes_extra_office_shortcuts_and_skips_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: td.path().to_path_buf(),
+            config_home: td.path().join("config"),
+            data_home: td.path().join("data"),
+            cache_home: td.path().join("cache"),
+            state_home: td.path().join("state"),
+            runtime_dir: Some(td.path().join("run")),
+        };
+        let apps_dir = dirs.data_home.join("applications");
+        let wine_prog = apps_dir.join("wine/Programs/Suite");
+        fs::create_dir_all(&wine_prog).expect("wine prog");
+
+        // 1. Live prefix with spaces in path and winemenubuilder-style quoted Exec=env "WINEPREFIX=..."
+        let live_wine_pfx = td.path().join("live prefix with spaces");
+        fs::create_dir_all(&live_wine_pfx).expect("live pfx");
+        let live_wine_desktop = wine_prog.join("LiveApp.desktop");
+        fs::write(
+            &live_wine_desktop,
+            format!("[Desktop Entry]\nExec=env \"WINEPREFIX={}\" wine C:\\\\app.exe\n", live_wine_pfx.display()),
+        )
+        .expect("live wine desktop");
+        let dead_wine_desktop = wine_prog.join("DeadApp.desktop");
+        fs::write(
+            &dead_wine_desktop,
+            format!(
+                "[Desktop Entry]\nExec=env \"WINEPREFIX={}\" wine C:\\\\gone.exe\n",
+                td.path().join("gone prefix").display()
+            ),
+        )
+        .expect("dead wine desktop");
+
+        // 2. Installed Office-style prefix owning extra_desktop_entries (Word/Excel) + dead orphan launcher
+        let office_pfx = prefix_dir(&dirs, "office365");
+        fs::create_dir_all(&office_pfx).expect("office pfx");
+        let word_desktop = apps_dir.join("neodesk-win-office365-word.desktop");
+        let orphan_desktop = apps_dir.join("neodesk-win-deleted-app.desktop");
+        fs::write(&word_desktop, "[Desktop Entry]\nName=Word\n").expect("word");
+        fs::write(&orphan_desktop, "[Desktop Entry]\nName=Deleted\n").expect("orphan");
+        let mut manifest = AppManifest {
+            app_id: "office365".to_owned(),
+            name: "Microsoft 365".to_owned(),
+            executable: "C:\\Program Files\\Office\\WINWORD.EXE".to_owned(),
+            engine: WindowsEngine::Wine11,
+            extra_desktop_entries: vec![word_desktop.clone()],
+            ..AppManifest::default()
+        };
+        manifest.desktop_entry = Some(apps_dir.join("neodesk-win-office365.desktop"));
+        save_manifest(&office_pfx, &manifest).expect("save manifest");
+
+        // 3. Symlinked directory inside applications/wine/ pointing outside must NOT be traversed
+        let outside = td.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside");
+        let outside_desktop = outside.join("KeepMe.desktop");
+        fs::write(
+            &outside_desktop,
+            format!(
+                "[Desktop Entry]\nExec=env \"WINEPREFIX={}\" wine C:\\\\gone.exe\n",
+                td.path().join("nonexistent").display()
+            ),
+        )
+        .expect("outside desktop");
+        symlink(&outside, apps_dir.join("wine/escaped-link")).expect("symlink");
+
+        let removed = prune_orphaned_windows_launchers(&dirs);
+        assert_eq!(removed, 2, "must prune only DeadApp.desktop and neodesk-win-deleted-app.desktop");
+        assert!(live_wine_desktop.exists(), "quoted live WINEPREFIX launcher must be preserved");
+        assert!(!dead_wine_desktop.exists(), "stale WINEPREFIX launcher must be removed");
+        assert!(word_desktop.exists(), "Office extra_desktop_entries launcher must be preserved");
+        assert!(!orphan_desktop.exists(), "orphaned launcher must be removed");
+        assert!(outside_desktop.exists(), "pruner must never traverse symlinked directories");
+    }
+
+    #[test]
+    fn prune_aborts_neodesk_win_removal_when_any_manifest_is_corrupt() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: td.path().to_path_buf(),
+            config_home: td.path().join("config"),
+            data_home: td.path().join("data"),
+            cache_home: td.path().join("cache"),
+            state_home: td.path().join("state"),
+            runtime_dir: Some(td.path().join("run")),
+        };
+        let apps_dir = dirs.data_home.join("applications");
+        fs::create_dir_all(&apps_dir).expect("apps");
+        let bad_pfx = prefix_dir(&dirs, "corrupt-app");
+        fs::create_dir_all(&bad_pfx).expect("bad pfx");
+        fs::write(bad_pfx.join("manifest.toml"), "not valid toml = [[[").expect("corrupt manifest");
+        let launcher = apps_dir.join("neodesk-win-corrupt-app-extra.desktop");
+        fs::write(&launcher, "[Desktop Entry]\nName=Extra\n").expect("launcher");
+
+        assert_eq!(prune_orphaned_windows_launchers(&dirs), 0);
+        assert!(launcher.exists(), "must never prune neodesk-win launchers when any manifest is unreadable");
     }
 }

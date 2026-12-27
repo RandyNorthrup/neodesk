@@ -11,10 +11,10 @@ Switch themes instantly from **Settings → Appearance**, `neodesk theme apply <
 | Theme | Aesthetic |
 |---|---|
 | **`sand`** | Warm desert-sand champagne accents (`#cdab7e`) over espresso glass (`#110e0a`) — also the signature theme of the NeoDesk OS Installer |
-| **`slate`** | Crisp cool steel-slate neutrals over charcoal glass |
+| **`slate`** *(default)* | Crisp cool steel-slate neutrals over charcoal glass |
 | **`forest-green`** | Calm emerald-sage accents over deep pine glass |
 | **`powder-blue`** | Soft sky-blue accents over midnight glass |
-| **`rose-gold`** *(default)* | Warm rose-gold highlights over deep obsidian glass |
+| **`rose-gold`** | Warm rose-gold highlights over deep obsidian glass |
 
 ### Theme-Matched 4K Wallpapers & Live Wallpapers
 
@@ -79,7 +79,7 @@ Run `neodesk theme apply [NAME]` to theme external desktop surfaces and re-sync 
 
 - **GTK 3 & GTK 4** (`NeoDesk` + `NeoDesk-Glass` themes)
 - **Installed Apps (`neodesk-compat`)** — automatically re-synced via `Win32Palette::from_theme` on every `neodesk theme apply` and silently synced on launch
-- **Icons** (`NeoDesk` 15 bespoke Windows 11 Fluent scalable app SVGs + 21 Console ROM MIME SVGs + Win11 icon theme)
+- **Icons** (`NeoDesk` 20 bespoke Windows 11 Fluent scalable app SVGs + 21 Console ROM MIME SVGs + Win11 icon theme)
 - **Boot & Shutdown Splash** (5 theme-matched **Arc Burst Eclipse** Plymouth themes synced automatically via `neodesk-helper plymouth-theme <theme>`)
 - **Compositor** window borders & active glow (`neodesk-comp`)
 - **NeoDesk Terminal** (live theme-synced Arc Burst Eclipse wallpaper watermark + palette via `gio::FileMonitor`)

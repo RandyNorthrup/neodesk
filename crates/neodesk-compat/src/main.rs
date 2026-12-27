@@ -291,9 +291,15 @@ fn main() -> ExitCode {
 
     let open_mode = match words.as_slice() {
         ["--list" | "list"] => {
+            let _ = neodesk_compat::prune_orphaned_windows_launchers(&dirs);
             if let Ok(json) = serde_json::to_string_pretty(&list_installed_apps(&dirs)) {
                 write_stdout(&json);
             }
+            return ExitCode::SUCCESS;
+        }
+        ["--prune-orphans" | "prune-orphans"] => {
+            let removed = neodesk_compat::prune_orphaned_windows_launchers(&dirs);
+            write_stdout(&format!("Removed {removed} orphaned Windows launcher(s)."));
             return ExitCode::SUCCESS;
         }
         ["--games" | "games"] => {

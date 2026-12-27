@@ -38,12 +38,12 @@ flowchart LR
 1. **Untrusted Media & Executable Thumbnailing (`neodesk-explorer`, `neodesk-compat`):**
    - *Threat:* Malicious images, videos, `.exe`, or `.apk` files triggering memory corruption or host file exfiltration during thumbnail generation.
    - *Controls:* All thumbnailers execute inside `bubblewrap` (`--unshare-all`, `--clearenv`, read-only `/usr`, private empty `$HOME`, `--die-with-parent`) combined with a `libseccomp` syscall filter (`crates/neodesk-explorer-core`). Stateless `--thumbnail` / `--thumbnail-apk` paths run without touching user XDG directories.
-   - *Verification:* `sandbox_probe` integration tests + `test_explorer_*` UI/integration suite + `361/361` red drills.
+   - *Verification:* `sandbox_probe` integration tests + `test_explorer_*` UI/integration suite + `362/362` red drills.
 
 2. **Untrusted Binary & Package Format Parsers (`neodesk-compat-core`):**
    - *Threat:* Crafted PE32/PE32+ `.exe`, OLE2 `.msi`, `.lnk` (`MS-SHLLINK`), console ROM headers, Android `AXML`, Office C2R binary manifests / `regf` hives, ClickOnce XML, `winget` YAML, or Chocolatey Atom/NuSpec XML triggering panics, OOM, integer overflow, or path traversal.
    - *Controls:* Pure safe Rust (`unsafe_code = "deny"`), checked integer arithmetic, bounded file reads (`FULL_READ_LIMIT = 32 MiB`), strict path-traversal rejection (`sanitize_relative_path`, `sanitize_c2r_db_path`, `sanitize_app_id`, `sanitize_shim_name`), SHA-256 verification before execution, and isolated per-app Wine prefixes.
-   - *Verification:* Unit tests (`57/57` in `neodesk-compat-core`), mutation parser fuzz tests (`crates/neodesk-compat-core/tests/fuzz_parsers.rs`), and continuous libFuzzer targets (`fuzz/`, `.github/workflows/fuzz.yml`).
+   - *Verification:* Unit tests (`82/82` in `neodesk-compat-core`), mutation parser fuzz tests (`crates/neodesk-compat-core/tests/fuzz_parsers.rs`), and continuous libFuzzer targets (`fuzz/`, `.github/workflows/fuzz.yml`).
 
 3. **Archive Extraction & File Operations (`neodesk-explorer-core`):**
    - *Threat:* Zip-slip (`../../etc/cron.d/...`) or symlink escape during archive extraction.
@@ -81,14 +81,14 @@ flowchart LR
 | **Supply-Chain & Secrets** | `cargo-deny`, `osv-scanner`, `pip-audit --require-hashes`, `gitleaks`, `OpenSSF Scorecard` | Every push, PR & weekly |
 | **Dynamic Analysis (Sanitizers)** | `clang -fsanitize=address,undefined -D_FORTIFY_SOURCE=2 -fstack-protector-strong` (`just sanitizers`) | Every push & PR |
 | **Continuous Fuzzing** | `crates/neodesk-compat-core/tests/fuzz_parsers.rs` + `fuzz/` libFuzzer + `.github/workflows/fuzz.yml` | Every push, PR & weekly |
-| **Fault-Injection Red Drills** | `tests/red/drills.py` (361 mutation/defect verification drills) | Every push & PR |
+| **Fault-Injection Red Drills** | `tests/red/drills.py` (362 mutation/defect verification drills) | Every push & PR |
 | **Packaging Verification** | `packaging/arch/check-in-container.sh` + `namcap` clean-container build & install | Every push & PR |
 
 ---
 
 ## 4. 2026 Security Review Record
 
-- **Review Date:** December 2026 (completed prior to `v0.2.0` and re-verified on `main`).
+- **Review Date:** December 2026 (initial 7-boundary audit prior to `v0.2.0`; multi-pass security hardening audit completed for `v0.2.8` / `H259`–`H260`).
 - **Reviewer(s):** Lead Maintainer (`@RandyNorthrup`) with automated SAST/DAST/supply-chain verification (`CodeQL` security-extended, `semgrep`, `zizmor`, `cargo-deny`, `osv-scanner`, `pip-audit`, `gitleaks`, `ASan`/`UBSan`, and `libFuzzer`).
 - **Scope:** All 7 trust boundaries documented in Section 2 — (1) `bwrap+seccomp` thumbnailer sandboxing, (2) pure-Rust PE/MSI/LNK/ROM/APK/ClickOnce/Office C2R/winget/Chocolatey parsers, (3) archive zip-slip extraction containment, (4) `neodesk-helper` Polkit privilege separation and command-injection allowlists, (5) `neodesk-pam` PBKDF2-SHA256 / `libsecret` / `systemd-creds` authentication and `0600` socket/ledger permissions, (6) Wayland compositor & hardware bridges, and (7) Cloudflare Worker update CDN and GitHub Actions release supply chain.
 - **Key Findings Remediated During Review:**
@@ -96,5 +96,6 @@ flowchart LR
   - Added path-traversal sanitization (`sanitize_relative_path`, `sanitize_c2r_db_path`, `sanitize_app_id`, `sanitize_shim_name`) and bounded `32 MiB` parser reads in `neodesk-compat-core`, backed by 6 `libFuzzer` targets and continuous mutation fuzzing.
   - Hardened `packaging/repo/cloudflare-worker/` against path traversal with 9 dedicated security unit tests.
   - Eliminated all `zizmor` workflow-injection / excessive-permission findings, pinned every GitHub Action to 40-char commit SHAs, added keyless Sigstore `cosign` + SLSA v1.0 provenance + CycloneDX 1.6 SBOM generation, and brought CodeQL (`actions`, `python`, `rust`, `c-cpp`, `javascript-typescript`, `security-extended`) to `0` open alerts.
-  - Added automated `ASan` + `UBSan` + `-D_FORTIFY_SOURCE=2 -fstack-protector-strong` sanitizer testing (`just sanitizers`) and `361` fault-injection red drills (`tests/red/drills.py`).
+  - Added automated `ASan` + `UBSan` + `-D_FORTIFY_SOURCE=2 -fstack-protector-strong` sanitizer testing (`just sanitizers`) and `362` fault-injection red drills (`tests/red/drills.py`).
+  - Completed `v0.2.8` multi-pass hardening (`H259`/`H260`): fail-closed all-bus HID keyboard isolation (`71-neodesk-rgb-peripherals.rules`), descriptor-bound Android shared mounts & `O_NOFOLLOW` split-APK staging, Microsoft Root CA 2011 pinned MSIX FE3 SHA-256 verification, UTF-8-safe diagnostics redaction (`neodesk diag`), mandatory Ed25519 PGP + NIST FIPS 204 ML-DSA-87 `[neodesk]` repo signing (`SigLevel = Required DatabaseRequired`, `neodesk.files.sig`, isolated CI signing job, and fail-closed R2 immutability).
 - **Outcome:** All security requirements (C1–C6) verified with `0` open Critical/High/Medium findings; next formal review scheduled for `v0.3.0` (or immediately upon any trust-boundary architectural change).

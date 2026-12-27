@@ -941,6 +941,7 @@ fn export_installed_android_icon(dirs: &XdgDirs, pkg: &str, icon_dst: &Path) -> 
 /// Long-running lightweight daemon (`neodesk-android-sync.service`) that keeps native `.desktop`
 /// launchers & icons automatically in sync with apps installed or removed in Google Play Store (`H263`).
 pub fn watch_android_apps(dirs: &XdgDirs) {
+    let _ = crate::prune_orphaned_windows_launchers(dirs);
     loop {
         if session_is_running() {
             let _ = sync_android_apps_once(dirs, true);

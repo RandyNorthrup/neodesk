@@ -1,5 +1,7 @@
 # Project brief — NeoDesk
 
+> **Historical Archive Notice (`v0.1.0` Product Contract, 2026-11–2026-12):** This document records the original `v0.1.0` product contract and early scope expansions (including early Hyprland/Python prototype context). NeoDesk OS (`v0.2.8+`) has since graduated to a 29-crate pure native Rust + GTK 4 OS with its own Wayland compositor (`neodesk-comp`), `slate` default theme, floating modal dialogs, Microsoft Store & Google Play Store integration, OAuth Calendar & Reminders, and Ed25519 PGP + ML-DSA-87 signed package repos. For current specifications see [`README.md`](README.md), [`ROADMAP.md`](ROADMAP.md), [`docs/config.md`](docs/config.md), and [`TRACKER.md`](TRACKER.md).
+
 | Field | Value |
 |---|---|
 | Status | Confirmed |

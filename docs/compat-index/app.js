@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // NeoDesk OS Interactive Compatibility Index (zero-dependency vanilla ES2022)
 // Displays both the deep-certified Flagship Stress Showcase (data.json) and the
-// multi-thousand bare-metal Fleet Verified Catalog (fleet-catalog.json) across 4 GPUs.
+// multi-thousand bare-metal Fleet Verified Catalog (fleet-catalog.json) across 5 GPUs.
 
 const REPO = "RandyNorthrup/neodesk";
 const PAGE_SIZE = 100;

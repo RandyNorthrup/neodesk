@@ -11,7 +11,7 @@ Double-click any Windows installer/portable `.exe`/`.msi` **or** any console ROM
 - **1-Click Native-Feel Windows Apps:** Pure-Rust static PE32/PE32+/MSI/CLR/`VS_VERSION_INFO`/import/installer/anti-cheat inspection (`neodesk-compat-core`) automatically identifies apps, synthesizes a zero-config runtime plan, runs portable executables in-place so sibling DLLs work immediately, registers newly installed Start Menu `.lnk` shortcuts + real embedded `.exe` icons automatically, syncs HiDPI + ClearType + your active NeoDesk glass theme palette, and exposes app actions right in NeoDesk's existing **Top Bar Slide-Out Menu Bar Tray** (`Super+Alt+M`).
 - **Native 1-Click Console ROM Execution (43 Systems):** Run NES, SNES, N64, GameCube, Wii, Wii U, Switch, GB/GBC/GBA, NDS/3DS, PS1/PS2/PS3/PSP/Vita, Master System, Game Gear, Genesis/Mega Drive, 32X, Sega CD, Saturn, Dreamcast, Atari 2600/5200/7800/Lynx/Jaguar, PC Engine/CD, Neo Geo/Pocket, WonderSwan, 3DO, Xbox/360, Arcade, C64, Amiga, DOS, and ScummVM titles natively via bounded cartridge/disc header disambiguation (including automatic provisioning of the official upstream **RPCS3** Linux AppImage from `RPCS3/rpcs3-binaries-linux` with dark zero-popup configuration and native Linux **`xenia_canary`** Vulkan builds). Every ROM file shows its own crisp **scalable console MIME SVG icon** in File Explorer and across the OS, and exposes live settings (**Save/Load State, Fast Forward, Rewind, Pause, Reset, Screenshot, Fullscreen, Video/Shader controls**) right in NeoDesk's **Top Bar Slide-Out Menu Bar Tray**.
 - **Optional Console Firmware Setup:** Systems that require console BIOS/firmware (e.g. PS1, PS2, Saturn, Dreamcast, GBA, Sega CD, NDS, Switch) are clearly documented as optional setup items inside **Settings → Gaming & Consoles** and the **Consoles & Firmware** tab of `neodesk-compat`, with plain-English legal instructions for dumping from your own hardware and 1-click import into NeoDesk's unified firmware vault.
-- **Built-In NeoDesk Games Hub, Scripted Game Installer Engine & Runner Manager (`neodesk games`):** Replaces external third-party game managers directly inside NeoDesk OS with a clean separation from App Store — install PC storefronts and native game launchers in one place via **App Store → Gaming**, then organize, configure, and launch your entire **Steam**, **Epic Games**, **GOG**, **Amazon Games**, **Minecraft (native & Flatpak Prism Launcher instances with icons & playtime)**, native Linux, standalone Windows, and **43-system Console ROM** library in **NeoDesk Games**. Includes a pure-Rust YAML/JSON scripted game installer engine (`--install-script`), live community game catalog search (`--search-games`), a built-in GE-Proton/Steam Proton/Wine 11/DXVK/VKD3D-Proton/`umu-run` Runner Manager (`--runners`), full per-game Gamescope/MangoHud/DLL-override/env tuning, 34 automatic app recipes, and 1-click Game Mode (`/dev/ntsync` + `scx_lavd`).
+- **Built-In NeoDesk Games Hub, Scripted Game Installer Engine & Runner Manager (`neodesk games`):** Replaces external third-party game managers directly inside NeoDesk OS with a clean separation from App Store — install PC storefronts and native game launchers in one place via **App Store → Gaming**, then organize, configure, and launch your entire **Steam**, **Epic Games**, **GOG**, **Amazon Games**, **Minecraft (native & Flatpak Prism Launcher instances with icons & playtime)**, native Linux, standalone Windows, and **43-system Console ROM** library in **NeoDesk Games**. Includes a pure-Rust YAML/JSON scripted game installer engine (`--install-script`), live community game catalog search (`--search-games`), a built-in GE-Proton/Steam Proton/Wine 11/DXVK/VKD3D-Proton/`umu-run` Runner Manager (`--runners`), full per-game Gamescope/MangoHud/DLL-override/env tuning, **63 automatic app recipes**, automatic orphan `.desktop` launcher pruning, 1-click **Diagnostics & Support** export (`neodesk diag`), and 1-click Game Mode (`/dev/ntsync` + `scx_lavd`).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-compat.png" alt="NeoDesk Games Hub in Sand Theme" width="88%">
@@ -19,17 +19,26 @@ Double-click any Windows installer/portable `.exe`/`.msi` **or** any console ROM
 
 ---
 
-## App Store (`neodesk store`)
+## App Store (`neodesk store`), Microsoft Store & Google Play Store
 
-An Apple App Store-inspired native frosted-glass storefront with **Editorial Today** showcase cards, authentic full-color OEM & Fluent icons, rich developer descriptions, horizontal **Graphic Preview** galleries, **Ratings & Reviews**, universal slide-down App Menu integration, and **one single place** to install and uninstall every app and game launcher across four verified sources:
-- **Arch Official Repos** (`core`/`extra`/`multilib`/`[neodesk]`, including **Steam**, **Prism Launcher**, **RetroArch**, **Dolphin**, **PPSSPP**, **mGBA**, **MangoHud**, **GOverlay**, and **OST**)
-- **Flathub** (`flatpak --user`, automatic remote bootstrap — **Heroic Games Launcher**, **PCSX2**, **RPCS3**, **Cemu**, **Ryujinx**, Brave, Slack, Zoom, Bottles, Postman, PyCharm)
-- **11 Built-In 1-Click PC Storefronts** (**Battle.net**, **Epic Games Store**, **EA App**, **Ubisoft Connect**, **GOG Galaxy**, **Rockstar Games Launcher**, **Amazon Games**, **Star Citizen RSI Launcher**, **HoYoPlay**, **Wargaming.net Game Center**, and native Linux **itch.io**) — installed cleanly via `neodesk-compat --install-storefront <slug>` directly from **App Store → Gaming** (`neodesk-store --category gaming`)
-- **Official Vendor Direct** (SHA-256 / SHA-512 verified HTTPS manifests for **Claude Code**, **Antigravity CLI**, **Cursor**, and **Visual Studio Code** — zero pinned versions)
+NeoDesk OS integrates native Linux, Windows, and Android storefronts seamlessly into Applications:
+- **NeoDesk App Store (`neodesk store`):** Apple App Store-inspired native frosted-glass storefront with **Editorial Today** showcase cards, full-color OEM & Fluent icons, **Graphic Preview** galleries, **Ratings & Reviews**, and one place to install/update apps across **Arch Official Repos** (`core`/`extra`/`multilib`/`[neodesk]`), **Flathub**, **11 Built-In 1-Click PC Storefronts** (`neodesk-store --category gaming`), and **Official Vendor Direct** manifests (Claude Code, Antigravity CLI, Cursor, Visual Studio Code).
+- **Microsoft Store (`neodesk store --msstore-app` / `org.neodesk.MicrosoftStore.desktop`):** Dedicated Windows 11 Fluent/Mica dark Store application featuring a slim `76 px` left icon rail (`Home`, `Apps`, `Gaming`, `Library`), live `storeedgefd.dsx.mp.microsoft.com` catalog search, circular Microsoft Account OAuth profile badge, official Win32 (`XP*`) SHA-256 verification, and Microsoft Root 2011 CA-pinned MSIX/APPX (`9*`) FE3 installation with automatic Applications menu launchers and 1-click uninstall.
+- **Google Play Store & Invisible Android Runtime (`org.neodesk.GooglePlayStore.desktop`):** Built-in GApps + Google Play Store with GSF device certification (`neodesk-compat --certify-play-device`) and real-time `neodesk-android-sync.service` that automatically registers every app installed from Google Play Store or sideloaded `.apk`/`.xapk`/`.apkm`/`.apks` directly in Applications with extracted icons and full 10/10 bare-metal hardware I/O (FUSE `$HOME`, Vulkan/GLES, audio/mic, Bluetooth/BLE, USB Host, V4L2 camera, clipboard).
 
 | App Store — Featured Showcase | App Store — Unified Gaming & Storefronts |
 |---|---|
 | ![NeoDesk App Store](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/app-store.png) | ![NeoDesk App Store Gaming](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/app-store-gaming.png) |
+
+---
+
+## Hardware, Cluster & Everyday Utilities
+
+- **Device Manager (`neodesk devices`):** Native Windows-style frosted-glass hardware tree with PCI/USB vendor/device ID resolution, problem-device alerts, 4-tab Properties inspector, and safe `neodesk-helper` rescan/driver actions.
+- **Target Drive Share (`neodesk drive-share`):** Expose selected drives read/write over direct Thunderbolt 4 / USB-C (`SMB3 fruit:aapl`, `426.7 MiB/s` verified writes) strictly while enabled, accessible from Windows, macOS, iOS, iPadOS, and Linux.
+- **Thunderbolt Supercomputer Cluster (`neodesk cluster`):** Pool multi-device CPU, RAM, and GPU VRAM over direct Thunderbolt 4 (`12.35 Gbps`) for ETA-work-stealing distributed `ffmpeg` encodes, pooled-VRAM `llama.cpp --rpc` local LLMs, and Moonlight GPU offload.
+- **Camera (`neodesk camera`) & Text Editor (`neodesk edit`):** Native frosted-glass V4L2 Photo Booth/Video Recorder and tabbed syntax-aware Text & Codepad Editor.
+- **Terminal (`neodesk terminal`) & PowerShell 7 (`Ctrl+Shift+P`):** Built-in native PowerShell 7 profile tab alongside Bash/Zsh/Fish inside the frosted-glass Wayland terminal.
 
 ---
 
@@ -85,7 +94,7 @@ A **7-tab** Windows 11-inspired native system monitor:
   - `←` / `→`, `Space` / `Backspace`, scroll wheel: browse folder in natural order (`img2` before `img10`)
   - `F` or double-click: toggle fit-to-window vs 1:1 actual size · `R` / `Shift+R`: rotate · `M`: Markup & Crop · `E`: open in GIMP · `F11`: fullscreen
 
-Every applicable NeoDesk native app (**File Explorer, App Store, Notes, Calculator, Media Player, Image Viewer, Document Viewer, Text Editor, Terminal, Camera**) publishes a native `com.canonical.dbusmenu` menu tree to the manual slide-down **App Menu Bar Tray**.
+Every applicable NeoDesk native app (**File Explorer, App Store, Notes, Calculator, Media Player, Image Viewer, Document Viewer, Text Editor, Terminal, Camera**) publishes a native `com.canonical.dbusmenu` menu tree to the always-available **Slide-Out Menu Bar & customizable Smart Widget Strip**.
 
 ---
 

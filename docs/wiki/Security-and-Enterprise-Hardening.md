@@ -19,7 +19,7 @@ NeoDesk OS ships compliant with **NSA CNSA 2.0** and **NIST FIPS 203–205** pos
 
 - **TLS 1.3 & SSH:** OpenSSL (`X25519MLKEM768` / `ML-KEM-1024`) and OpenSSH (`mlkem768x25519-sha256` + `sntrup761x25519-sha512`, `aes256-gcm`, `chacha20-poly1305`) hybrid post-quantum key exchange enabled by default.
 - **Full-Disk Encryption + Non-Lockout Recovery Keys:** Optional **LUKS2 AES-256-XTS (512-bit key) + SHA-512 + Argon2id** in `neodesk-installer`, automatically enrolling a cryptographically random **256-bit Recovery Key** saved `0600` to `~/Desktop/NeoDesk-Recovery-Key.txt` with a clear disclaimer to move it off-device.
-- **Signed Package Repositories & ISO Checksums:** `[neodesk]` packages are GPG-signed and verified, and ISO builds emit `SHA512SUMS`.
+- **Signed Package Repositories & ISO Checksums:** `[neodesk]` packages, `neodesk.db`, and `neodesk.files` are signed with Ed25519 PGP + NIST FIPS 204 ML-DSA-87 (`neodesk-keyring`, enforced via `SigLevel = Required DatabaseRequired` with fail-closed R2 immutability and an isolated CI signing job), Microsoft Store MSIX payloads are verified against the pinned Microsoft Root Certificate Authority 2011 (`microsoft-root-2011.pem`) + SHA-256 digests, and ISO builds emit `SHA512SUMS`.
 - **Guest Account Isolation:** Optional Guest sessions run without `wheel`/`sudo` privileges and wipe `/home/guest` automatically on boot via `/etc/tmpfiles.d/neodesk-guest.conf`.
 
 ---
@@ -49,11 +49,11 @@ NeoDesk OS ships compliant with **NSA CNSA 2.0** and **NIST FIPS 203–205** pos
 ## Automated Security Gates & OpenSSF Best Practices
 
 Every push and pull request runs:
-- **Rust:** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, full workspace `cargo test` (`1,150+` Rust tests), and `cargo llvm-cov` statement coverage tracking (`just coverage-rust`)
+- **Rust:** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, full workspace `cargo test` (`1,500+` Rust tests), and `cargo llvm-cov` statement coverage tracking (`just coverage-rust`, `90.66%` core line coverage)
 - **Static & Supply Chain:** GitHub `CodeQL` (`0` open alerts), `semgrep`, `gitleaks`, `osv-scanner`, `pip-audit --require-hashes`, `actionlint`, `zizmor --offline --min-severity=low`, `shellcheck`, `ruff` (`ALL`), `mypy --strict`, `vulture`, and workspace-wide `cargo-deny check` (`just deny`)
 - **Dynamic Analysis & Continuous Fuzzing:** C AddressSanitizer + UndefinedBehaviorSanitizer + `-D_FORTIFY_SOURCE=2` + `-fstack-protector-strong` (`just sanitizers` & CI `sanitizers` job), deterministic adversarial parser mutation fuzzing (`just fuzz-smoke` / [`.github/workflows/fuzz.yml`](https://github.com/RandyNorthrup/neodesk/blob/main/.github/workflows/fuzz.yml)), and 6 dedicated `libFuzzer` + ASan targets in [`fuzz/`](https://github.com/RandyNorthrup/neodesk/tree/main/fuzz)
 - **OpenSSF Scorecard & Signed Releases:** Continuous SARIF Scorecard publishing ([`.github/workflows/scorecard.yml`](https://github.com/RandyNorthrup/neodesk/blob/main/.github/workflows/scorecard.yml)), reproducible `SOURCE_DATE_EPOCH` builds, SLSA v1.0 provenance attestations, and CycloneDX 1.6 SBOMs
-- **Red Drills:** Automated defect-injection suite (`361/361` green) proving every acceptance gate fails when its invariant is broken
+- **Red Drills:** Automated defect-injection suite (`362/362` green) proving every acceptance gate fails when its invariant is broken
 - **Isolated Testing:** Every test and drill runs in a private PID namespace (`packaging/test-scope.sh`) with private `HOME`, `XDG_RUNTIME_DIR`, headless `neodesk-comp`, and private D-Bus so tests can never touch the host desktop session.
 
 ### Security & Governance Documentation

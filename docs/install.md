@@ -1,6 +1,6 @@
 # Installing NeoDesk
 
-NeoDesk is a **pure native Rust + GTK 4** frosted-glass desktop environment and standalone Arch-based OS (**NeoDesk OS**). It runs natively on its own pure-Rust Wayland compositor (**`neodesk-comp`**) and ships as a single compiled Arch package (or bootable silent UEFI+BIOS ISO) with **zero Python runtime dependencies**, bundling all **20 native binaries**, `pam_neodesk_pin.so`, 4 systemd user units, full XDG Desktop Portals, PAM/Polkit policies, silent `greetd` greeter configuration, 5 bespoke 4K **Arc Burst Eclipse** wallpapers, 21 scalable console ROM MIME SVG icons, and desktop entries.
+NeoDesk is a **pure native Rust + GTK 4** frosted-glass desktop environment and standalone Arch-based OS (**NeoDesk OS**). It runs natively on its own pure-Rust Wayland compositor (**`neodesk-comp`**) and ships as a single compiled Arch package (or bootable silent UEFI+BIOS ISO) with **zero Python runtime dependencies**, bundling all **20 native binaries**, `pam_neodesk_pin.so`, **16** packaged systemd user unit/timer/target files, full XDG Desktop Portals, PAM/Polkit policies, silent `greetd` greeter configuration, 5 bespoke 4K **Arc Burst Eclipse** wallpapers, 20 bespoke app SVG icons, 21 scalable console ROM MIME SVG icons, and 21 desktop entries.
 
 ---
 
@@ -10,10 +10,10 @@ Both ISOs are QEMU-verified to boot silently (zero GRUB, zero kernel/VT text fla
 
 | Edition | Size | Best For | Direct Download |
 |---|---:|---|---|
-| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (installs remaining gaming/console stack online) | [`neodesk-os-online-0.2.0-x86_64.iso`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/neodesk-os-online-0.2.0-x86_64.iso) |
+| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (bootstraps the latest signed `[neodesk]` packages & gaming/console stack online) | [Latest Releases](https://github.com/RandyNorthrup/neodesk/releases/latest) |
 | **Full Offline Live ISO** | **4.2 GiB** | Air-gapped / 100% offline installs (all kernels, GPU drivers, Steam, Wine & emulators preloaded) | [`neodesk-os-0.2.0-x86_64.iso`](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.0/neodesk-os-0.2.0-x86_64.iso) *(Cloudflare R2)* |
 
-Verify your download against [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/SHA512SUMS):
+Verify your download against [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/latest):
 
 ```sh
 sha512sum -c --ignore-missing SHA512SUMS
@@ -43,7 +43,7 @@ cd neodesk
 ./install.sh
 ```
 
-`install.sh` automatically compiles and installs all 20 native binaries (`CARGO_BUILD_JOBS=1` on low-RAM machines), installs all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, networking, Bluetooth, audio, biometrics, sandboxing, screen recording), installs all 5 theme-matched Arc Burst Eclipse Plymouth themes and 15 bespoke Fluent app icons, registers ROM/Windows MIME icons & thumbnailers, configures silent `greetd` + `neodesk-comp --greeter --quiet`, and launches **First-Run Setup & Cross-OS Data Restore (`neodesk setup`)** automatically on your first login.
+`install.sh` automatically compiles and installs all 20 native binaries (`CARGO_BUILD_JOBS=1` on low-RAM machines), installs all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, networking, Bluetooth, audio, biometrics, sandboxing, screen recording), installs all 5 theme-matched Arc Burst Eclipse Plymouth themes and 20 bespoke Fluent app icons, registers ROM/Windows/Android MIME icons & thumbnailers, configures silent `greetd` + `neodesk-comp --greeter --quiet`, and launches **First-Run Setup & Cross-OS Data Restore (`neodesk setup`)** automatically on your first login.
 
 ---
 
@@ -62,7 +62,7 @@ cd neodesk
 
 ## Install from Source (Arch Package)
 
-Building through `makepkg` compiles the entire 29-crate Rust workspace in release mode (`lto = "thin"`) and installs all 20 binaries, `pam_neodesk_pin.so`, systemd units, portal files, ROM MIME icons, desktop entries, PAM rules, and Polkit policies cleanly into pacman:
+Building through `makepkg` compiles the entire 29-crate Rust workspace in release mode (`lto = "fat"`) and installs all 20 binaries, `pam_neodesk_pin.so`, systemd units, portal files, ROM MIME icons, desktop entries, PAM rules, and Polkit policies cleanly into pacman:
 
 ```sh
 git clone https://github.com/RandyNorthrup/neodesk.git
@@ -81,23 +81,25 @@ rm -rf "$work"
 
 ## Enable the Resident Services
 
-NeoDesk ships four systemd user units:
+NeoDesk ships **4 core resident desktop services** plus **12 background sync, bridge, and update units/timers** (all enabled automatically by `80-neodesk.preset` and `neodesk-session.target`):
 
 | Service | Binary | Purpose |
 |---|---|---|
-| `neodesk-warm.service` | `neodesk-shell` | Resident desktop host (Dock, Launcher, Switcher, Settings, Task Manager, OSK, Emoji, Clipboard, Snap Zones, Notifications, Polkit Agent, Idle, Night Light, Screenshots, Wallpaper) |
-| `neodesk-bar.service` | `neodesk-bar` | Native Top Bar with workspace thumbnails, StatusNotifierItem tray, and 6 Control Center flyouts |
+| `neodesk-warm.service` | `neodesk-shell` | Resident desktop host (Dock, Launcher, Switcher, Settings, Task Manager, OSK, Emoji, Clipboard, Snap Zones, Notifications, Reminders scheduler, Polkit Agent, Idle, Night Light, Screenshots, Wallpaper) |
+| `neodesk-bar.service` | `neodesk-bar` | Native Top Bar with workspace thumbnails, inline horizontal sliding tray drawer, Slide-Out Menu Bar & Smart Widget Strip, and 6 Control Center flyouts |
 | `neodesk-indexer.service` | `neodesk-indexer` | Live `inotify` + SQLite FTS5 file indexer |
 | `neodesk-explorer.service` | `neodesk-explorer` | Resident dual-pane File Explorer, `FileManager1`, and XDG `FileChooser` portal |
+| `neodesk-android-sync.service` | `neodesk-compat` | Real-time native Applications sync for Google Play Store & Android apps |
 
-Enable all four in your graphical user session:
+Enable the core session target (or individual services) in your graphical user session:
 
 ```sh
 systemctl --user enable --now \
   neodesk-warm.service \
   neodesk-bar.service \
   neodesk-indexer.service \
-  neodesk-explorer.service
+  neodesk-explorer.service \
+  neodesk-android-sync.service
 ```
 
 Verify the desktop host responds:
@@ -107,12 +109,7 @@ neodesk ping
 neodesk config check
 ```
 
-To enable the native Top Bar in `~/.config/neodesk/config.toml`, set:
-
-```toml
-[bar]
-enabled = true
-```
+The native Top Bar (`[bar] enabled = true`) is enabled by default in `~/.config/neodesk/config.toml`.
 
 Run the interactive **First-Run Setup & Cross-OS Data Restore Wizard** at any time (or jump straight to Windows/Mac/Time Machine restore):
 
@@ -129,48 +126,16 @@ scripts/dev-live-reload.sh all
 
 ---
 
-## Hyprland Keybindings
+## Keyboard Shortcuts (`neodesk-comp`)
 
-NeoDesk automatically manages its screenshot keys (`Alt+Shift+Super+3/4/5`, `Print`), workspace overview, and optional `Super` tap dock wake in `~/.config/neodesk/generated/hyprland-settings.lua`. Add your preferred core desktop shortcuts to `~/.config/hypr/hyprland.lua`:
+`neodesk-comp` ships with a full default shortcut map editable live in **Settings → Keyboard & touchpad** (`~/.config/neodesk/shortcuts.toml`, viewable anytime via **`Super+H`** or **`Super+F1`**):
 
-```lua
--- Core Shell
-hl.bind("SUPER + SPACE",       hl.dsp.exec_cmd("neodesk launcher"))
-hl.bind("SUPER + A",           hl.dsp.exec_cmd("neodesk apps"))
-hl.bind("SUPER + TAB",         hl.dsp.exec_cmd("neodesk overview"))
-hl.bind("XF86LaunchA",         hl.dsp.exec_cmd("neodesk switcher"))      -- Mission Control (F3)
-hl.bind("XF86PowerOff",        hl.dsp.exec_cmd("neodesk power-menu"))
+- **Core Shell:** `Super` tap (Arc Burst Dock), `Super+Space` (Spotlight Launcher), `Alt+Tab` / `Super+Tab` / `XF86LaunchA` (Window Switcher), `Super+H` / `Super+F1` (Shortcuts Overlay), `Super+G` (Game Mode), `Super+L` (Lock), `Super+C` (Close Window), `Super+Shift+E` (Log Out), `XF86PowerOff` (Power Menu)
+- **Apps & Overlays:** `Super+Return` / `Super+Q` (Terminal), `Super+E` / `Super+F` (File Explorer), `Ctrl+Alt+Delete` (Task Manager), `Super+Alt+M` (Slide-Out Menu Bar / Smart Widget Strip), `Super+Shift+V` (Clipboard History), `Super+Ctrl+V` (Send Clipboard as Typed Text), `Super+Alt+S` (Snap Zones), `Super+Ctrl+K` (On-Screen Keyboard), `Alt+Shift+Super+3/4/5` & `Print` (Screenshots & Recording)
+- **Window & Workspace Navigation:** `Super+Arrows` (Focus), `Super+Shift+Arrows` (Swap), `Super+Ctrl+Arrows` (Resize), `Super+1..9` (Switch Workspace), `Super+Shift+1..9` (Move Window)
+- **Hardware Keys:** Media, Volume, Brightness, and Keyboard Backlight keys route automatically through `neodesk osd` (including on the lock screen).
 
--- Productivity & Input Overlays
-hl.bind("SUPER + E",           hl.dsp.exec_cmd("neodesk explorer"))
-hl.bind("SUPER + PERIOD",      hl.dsp.exec_cmd("neodesk emoji"))
-hl.bind("SUPER + V",           hl.dsp.exec_cmd("neodesk clipboard"))
-hl.bind("SUPER + CTRL + K",    hl.dsp.exec_cmd("neodesk keyboard"))
-hl.bind("SUPER + SHIFT + C",   hl.dsp.exec_cmd("neodesk colour-picker"))
-hl.bind("SUPER + Z",           hl.dsp.exec_cmd("neodesk snap"))
-hl.bind("CTRL + SHIFT + ESC",  hl.dsp.exec_cmd("neodesk task-manager"))
-hl.bind("SUPER + COMMA",       hl.dsp.exec_cmd("neodesk settings"))
-```
-
-### Top-Row Hardware Keys (OSD)
-
-Bind media, brightness, and volume keys with `locked = true` so they continue working on the lock screen:
-
-```lua
-hl.bind("XF86AudioRaiseVolume",  hl.dsp.exec_cmd("neodesk osd volume-up"),        { locked = true, repeating = true })
-hl.bind("XF86AudioLowerVolume",  hl.dsp.exec_cmd("neodesk osd volume-down"),      { locked = true, repeating = true })
-hl.bind("XF86AudioMute",         hl.dsp.exec_cmd("neodesk osd mute"),             { locked = true })
-hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("neodesk osd brightness-up"),    { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("neodesk osd brightness-down"),  { locked = true, repeating = true })
-hl.bind("XF86KbdBrightnessUp",   hl.dsp.exec_cmd("neodesk osd kbd-up"),           { locked = true, repeating = true })
-hl.bind("XF86KbdBrightnessDown", hl.dsp.exec_cmd("neodesk osd kbd-down"),         { locked = true, repeating = true })
-hl.bind("XF86AudioPrev",         hl.dsp.exec_cmd("neodesk osd media-previous"),   { locked = true })
-hl.bind("XF86AudioPlay",         hl.dsp.exec_cmd("neodesk osd media-play-pause"), { locked = true })
-hl.bind("XF86AudioPause",        hl.dsp.exec_cmd("neodesk osd media-play-pause"), { locked = true })
-hl.bind("XF86AudioNext",         hl.dsp.exec_cmd("neodesk osd media-next"),       { locked = true })
-```
-
-> For `XF86PowerOff` to reach Hyprland cleanly, set **Settings → Power → Power button → Do nothing** (`HandlePowerKey=ignore`).
+*(Optional legacy Hyprland fallback: if running under Hyprland instead of `neodesk-comp`, bind the same `neodesk` commands in `~/.config/hypr/hyprland.lua`.)*
 
 ---
 
@@ -197,34 +162,18 @@ Customize the greeter's theme, wallpaper, default session, or clock format in `/
 
 ## XDG FileChooser Portal
 
-The package installs `/usr/share/xdg-desktop-portal/portals/neodesk.portal` and its D-Bus activation file. To make GTK, Qt, Firefox, and Electron apps open NeoDesk's File Explorer for Open/Save dialogs, configure `~/.config/xdg-desktop-portal/hyprland-portals.conf`:
-
-```ini
-[preferred]
-default=hyprland;gtk
-org.freedesktop.impl.portal.FileChooser=neodesk
-```
-
-Then restart `xdg-desktop-portal`:
-
-```sh
-systemctl --user restart xdg-desktop-portal
-```
+The package installs `/usr/share/xdg-desktop-portal/portals/neodesk.portal`, `/usr/share/xdg-desktop-portal/neodesk-portals.conf`, and its D-Bus activation file so GTK, Qt, Firefox, and Electron apps open NeoDesk's File Explorer for Open/Save dialogs automatically under `neodesk-comp` with zero manual configuration.
 
 ---
 
 ## Default Apps & Native Utilities
 
-All native apps register standard `.desktop` entries automatically:
+All **21** built-in `.desktop` entries register automatically:
 
-- **File Explorer** (`neodesk explorer` / `org.neodesk.FileExplorer.desktop`)
-- **Image Viewer** (`neodesk view` / `org.neodesk.ImageViewer.desktop`)
-- **Settings** (`neodesk settings` / `neodesk-settings.desktop`)
-- **Task Manager** (`neodesk task-manager` / `neodesk-task-manager.desktop`)
-- **Notes** (`neodesk notes` / `org.neodesk.Notes.desktop`)
-- **Calculator** (`neodesk calculator` / `org.neodesk.Calculator.desktop`)
-- **App Store** (`neodesk store` / `org.neodesk.AppStore.desktop`)
-- **First-Run Setup** (`neodesk setup` / `org.neodesk.Setup.desktop`)
+- **Core Apps:** File Explorer (`org.neodesk.FileExplorer.desktop`), Terminal (`org.neodesk.Terminal.desktop`), PowerShell 7 (`org.neodesk.PowerShell.desktop`), Text Editor (`org.neodesk.TextEditor.desktop`), Notes (`org.neodesk.Notes.desktop`), Calculator (`org.neodesk.Calculator.desktop`)
+- **Media & Viewers:** Image Viewer (`org.neodesk.ImageViewer.desktop`), Document Viewer (`org.neodesk.DocumentViewer.desktop`), Media Player (`org.neodesk.MediaPlayer.desktop`), Camera (`org.neodesk.Camera.desktop`)
+- **App Stores & Compatibility:** App Store (`org.neodesk.AppStore.desktop`), Microsoft Store (`org.neodesk.MicrosoftStore.desktop`), Google Play Store (`org.neodesk.GooglePlayStore.desktop`), NeoDesk Games (`org.neodesk.Games.desktop`), Windows & ROM Runner (`org.neodesk.Compat.desktop`)
+- **System & Hardware:** Settings (`neodesk-settings.desktop`), Task Manager (`neodesk-task-manager.desktop`), Device Manager (`org.neodesk.DeviceManager.desktop`), Target Drive Share (`org.neodesk.DriveShare.desktop`), Thunderbolt Cluster (`org.neodesk.Cluster.desktop`), First-Run Setup (`org.neodesk.Setup.desktop`)
 
 Set NeoDesk File Explorer or Image Viewer as your system defaults in **Settings → Default apps**.
 

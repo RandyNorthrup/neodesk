@@ -1,5 +1,7 @@
 # File Explorer: what Phase 1 still lacks
 
+> **Archived Historical Phase-1 Audit Log (2026-11-25 — All Core Gaps Resolved):** All Phase-1 core items tracked below (including `VIEW-12`/`Q14` `ffmpegthumbnailer` video thumbnails, `PROP-04`/`OPS-38` `dosfstools`, `PROP-11` Permissions, `PROP-14` Hashes, `PANE-01..04` Dual Pane, Quick Look, and default terminal integration) have since been built, verified end-to-end, and shipped (`TRACKER.md` `G5`). Preserved solely as historical audit provenance.
+
 Phase 1 (`files-port.md`, "Phases") is every Core row. An audit of all 161 Core rows and Q1–Q28 on 2026-11-25 (by an
 independent reader; about a dozen entries checked again by the author of the code, the rest not) found the rows below
 not built or different. A row is struck from here only when it is built as written, tested, and seen working on the

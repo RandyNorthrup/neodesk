@@ -12,7 +12,7 @@ Tap `Super` (or approach the bottom edge with the pointer) to wake the frosted-g
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/dock-arc-burst.png" alt="NeoDesk Arc Burst Dock" width="90%">
 </p>
 
-Press `Super+A` (or click the grid tile on the dock) to open **All Applications** — a frosted-glass app launcher with instant search, category filters (`Internet`, `Development`, `Media`, `Graphics`, `Office`, `Utilities`, `System`, `Other`), sorting, and Favorites.
+Click the grid tile on the dock or open via Launcher (`neodesk apps`, bindable in `shortcuts.toml`) to open **All Applications** — a frosted-glass app launcher with instant search, category filters (`Internet`, `Development`, `Media`, `Graphics`, `Office`, `Utilities`, `System`, `Other`), sorting, and Favorites.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/all-apps.png" alt="NeoDesk All Applications" width="88%">
@@ -34,9 +34,8 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 
 - **Multi-Monitor `Super + 1–9` Swapping & Parking:** Pressing `Super + N` (or clicking workspace `N` on any monitor's Top Bar) while active on Monitor A **swaps** A's workspace with Monitor B's if `N` is currently shown on B (keeping keyboard focus on A and re-tiling both workspaces cleanly onto their new monitors). If `N` is not on any monitor, it activates `N` on A and **parks** A's previous occupied workspace in the background — replacing legacy window minimizing (`Super + M` minimize is intentionally removed in favor of workspace parking).
 - **Per-Monitor Empty-Screen OLED Screensaver:** Any secondary or primary monitor with **no open windows** and no recent pointer/keyboard activity enters an independent burn-in-safe screensaver (`arc-drift`, `clock-drift`, or `blackout`) after `idle_seconds` (configurable in **Settings → Gaming & Consoles**). While Game Mode or any fullscreen game is active, empty monitors drop automatically to **0% CPU / 0% GPU pure `#000000` OLED blackout**, waking in `<16 ms` the moment you move the mouse onto that screen or open a window.
-- **Window Snap Zones (`Super+Z` / `neodesk snap`):** Hover or press `1–8` to snap the focused window into Left/Right Halves, Quarters, Center Focus, or Maximize with a real-time frosted-glass target preview.
-- **Workspace Overview (`Super+Tab` / `neodesk overview`):** Live bird's-eye overview across active and parked workspaces.
-- **Window Switcher (`F3` / `neodesk switcher`):** Grid, List, and Gallery views with crisp HiDPI `ext-image-copy-capture-v1` window thumbnails.
+- **Window Snap Zones (`Super+Alt+S` / `neodesk snap`):** Hover or press `1–8` to snap the focused window into Left/Right Halves, Quarters, Center Focus, or Maximize with a real-time frosted-glass target preview.
+- **Window Switcher & Overview (`Alt+Tab` / `Super+Tab` / `F3` / `neodesk switcher`, plus `neodesk overview`):** Grid, List, and Gallery views with crisp HiDPI `ext-image-copy-capture-v1` window thumbnails across active and parked workspaces.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/snap-zones.png" alt="NeoDesk Window Snap Zones" width="88%">
@@ -46,10 +45,10 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 
 ## Screenshots, Screen Recording, Clipboard & Colour Picker
 
-- **macOS-Style Screenshots & Recording (`Alt+Shift+Super+3/4/5`, `Print`):** Full screen, single isolated window (native Wayland capture), adjustable region, freehand transparent lasso, and video recording with selectable system/mic/mixed audio (`wf-recorder` + `ffmpeg`). Saves to `~/Pictures/Screenshots` and copies to clipboard with a floating bottom-right preview thumbnail.
-- **Clipboard History (`Super+V` / `Super+Shift+V` / `neodesk clipboard`):** Local `0600` SQLite clipboard history with instant search, pinning, and clear controls.
+- **macOS-Style Screenshots & Recording (`Alt+Shift+Super+3/4/5`, `Print`):** Full screen, single isolated window (native Wayland capture), adjustable region, freehand transparent lasso, inline **Annotate & Crop** editor, and video recording with selectable system/mic/mixed audio (`wf-recorder` + `ffmpeg`). Saves to `~/Pictures/Screenshots` and copies to clipboard with a floating bottom-right preview thumbnail.
+- **Clipboard History (`Super+Shift+V` / `neodesk clipboard`):** Local `0600` SQLite clipboard history with instant search, pinning, and clear controls.
 - **Native Send Clipboard as Typed Text (`Super+Ctrl+V` / `neodesk clipboard type`):** Types the current Wayland clipboard text directly into the focused window as real keystrokes via `zwp_virtual_keyboard_v1` — ideal for remote consoles, VM prompts, BIOS/KVM viewers, or fields that block paste.
-- **Screen Colour Picker (`Super+Shift+C` / `neodesk colour-picker`):** Magnified pixel picker with instant HEX, RGB, HSL copy and swatch history.
+- **Screen Colour Picker (`neodesk colour-picker`):** Magnified pixel picker with instant HEX, RGB, HSL copy and swatch history (launchable from Spotlight/Apps or custom shortcut).
 - **Touchscreen & Touchpad Gestures + Automatic Touch OSK:** Native `wl_touch` panel-to-monitor mapping with bottom-edge swipe up (Dock), top-edge swipe down (Workspace Overview), left/right edge & 3-finger horizontal swipes (Workspace switch), 3-finger vertical swipes (Overview/Dock), 2-finger pinch zoom, 550 ms long-press right-click, and automatic `zwp_text_input_v3` On-Screen Keyboard show/hide when tapping text fields on touchscreens.
 - **Interactive Keyboard Shortcuts Overlay (`Super+H` / `Super+F1` / `neodesk shortcuts`):** Live searchable frosted-glass shortcut cheat-sheet reflecting your active `shortcuts.toml` keybindings, grouped by category with a 1-click **Customize in Settings…** button.
 
@@ -65,25 +64,26 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 |---|---|---|
 | `Super` (tap) | `neodesk dock toggle` | Wake / toggle Arc Burst Dock |
 | `Super + H` / `Super + F1` | `neodesk shortcuts` | Toggle live searchable Keyboard Shortcuts & Help Overlay |
-| `Super + Space` | `neodesk launcher` | Toggle Spotlight Launcher |
-| `Super + A` | `neodesk apps` | Toggle All Applications |
-| `Super + Tab` | `neodesk overview` | Toggle Workspace Overview |
-| `F3` (`XF86LaunchA`) | `neodesk switcher` | Toggle Window Switcher |
-| `Super + C` | `neodesk-comp` close | Close focused window cleanly (repeating within 6 s safely escalates hung single-window apps to `SIGTERM` / `SIGKILL`) |
+| `Super + Space` / `XF86LaunchB` | `neodesk launcher` | Toggle Spotlight Launcher |
+| `Alt + Tab` / `Alt + Shift + Tab` / `Super + Tab` / `F3` (`XF86LaunchA`) | `neodesk switcher` | Toggle Window Switcher with live thumbnails |
+| `Super + Return` / `Super + Q` | `neodesk terminal` | Open native frosted-glass Terminal (`Ctrl+Shift+P` for PowerShell 7) |
+| `Super + E` / `Super + F` | `neodesk explorer` | Open Dual-Pane File Explorer |
+| `Super + C` | `@close-focused` | Close focused window cleanly (repeating within 6 s safely escalates hung single-window apps to `SIGTERM` / `SIGKILL`) |
+| `Super + L` | `@lock-session` | Lock session immediately (`neodesk-lock`) |
+| `Super + Shift + E` | `@exit-session` | Log out of NeoDesk session |
 | `Super + G` | `neodesk game-mode toggle` | Toggle NeoDesk Game Mode (VRR, direct scanout, low latency, OLED empty-screen blackout + OSD) |
-| `Super + E` | `neodesk explorer` | Open File Explorer |
 | `Super + Alt + S` | `neodesk snap toggle` | Open Window Snap Zones (`1–8` to snap focused window) |
-| `Super + 1–9` | `neodesk-comp` workspace | Swap workspace with another monitor or park current workspace in background |
-| `Super + Shift + 1–9` | `neodesk-comp` move | Move focused window to workspace `1–9` |
+| `Super + Arrows` / `Shift + Arrows` / `Ctrl + Arrows` | `@focus` / `@swap` / `@resize` | Focus, swap, or resize tiled windows |
+| `Super + 1–9` | `@workspace` | Swap workspace with another monitor or park current workspace in background |
+| `Super + Shift + 1–9` | `@move-to-workspace` | Move focused window to workspace `1–9` |
 | `Super + Alt + M` / Click Open Top Bar | `neodesk bar menubar toggle` | Toggle Top Bar Slide-Out Menu Bar & Smart Widget Strip (hold `Shift` on app menu bar to flip; click right-side `⚙` gear to customize widgets & Left/Center/Right alignment) |
-| `Super + .` | `neodesk emoji` | Open Emoji & Symbol Picker |
-| `Super + V` / `Super + Shift + V` | `neodesk clipboard` | Open Clipboard History |
+| `Super + Shift + V` | `neodesk clipboard` | Open Clipboard History |
 | `Super + Ctrl + V` | `neodesk clipboard type` | Type current clipboard directly into the focused window |
-| `Super + Ctrl + K` | `neodesk keyboard` | Toggle On-Screen Keyboard |
-| `Super + Shift + C` | `neodesk colour-picker` | Open Screen Colour Picker |
-| `Super + ,` | `neodesk settings` | Open Settings (23 pages) |
-| `Ctrl + Alt + Delete` | `neodesk task-manager` | Open Task Manager |
+| `Super + Ctrl + K` | `neodesk keyboard` | Toggle On-Screen Keyboard (5 layouts + full-color Emoji flip) |
+| `Ctrl + Alt + Delete` | `neodesk task-manager` | Open 7-tab Task Manager |
 | `Alt + Shift + Super + 3` | `neodesk screenshot screen` | Capture full screen |
 | `Alt + Shift + Super + 4` | `neodesk screenshot selection` | Freeze screen for region / Space window pick |
 | `Alt + Shift + Super + 5` / `Print` | `neodesk screenshot toolbar` | Open full capture & recording toolbar |
 | `Power Key` (`XF86PowerOff`) | `neodesk power-menu` | Open Lock / Sleep / Restart / Shut down / Log out |
+
+*(Additional surfaces like `neodesk apps`, `neodesk overview`, `neodesk settings` (24 pages), `neodesk emoji`, and `neodesk colour-picker` are accessible from the Dock, Spotlight Launcher, or custom bindings in `~/.config/neodesk/shortcuts.toml`.)*
