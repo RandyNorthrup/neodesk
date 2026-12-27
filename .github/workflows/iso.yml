@@ -12,6 +12,8 @@ name: Build & Publish Live ISO
 #   - Skips prereleases so prereleases never overwrite `releases/latest/`.
 
 on:
+  # Dispatched automatically by publish-repo.yml right AFTER signed packages are live on R2 (#115),
+  # or manually via `gh workflow run iso.yml -f tag=v0.2.11 -f flavor=online`.
   workflow_dispatch:
     inputs:
       tag:
@@ -26,34 +28,27 @@ on:
         options:
           - online
           - full
-  release:
-    types:
-      - published
 
 permissions: {}
 
 concurrency:
-  group: iso-${{ github.ref }}
+  group: iso-${{ github.ref }}-${{ inputs.flavor || 'online' }}
   cancel-in-progress: false
 
 jobs:
   build-iso:
     name: Build & QEMU-Verify NeoDesk Live ISO (Secretless)
-    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
     env:
-      EVENT_NAME: ${{ github.event_name }}
-      RELEASE_TAG: ${{ github.event.release.tag_name }}
       INPUT_TAG: ${{ inputs.tag }}
       ISO_FLAVOR: ${{ inputs.flavor || 'online' }}
       ARCH_IMAGE: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
-      cdn_ready: ${{ steps.cdn.outputs.ready }}
     steps:
       - name: Free runner disk space for mkarchiso
         run: |
@@ -69,9 +64,7 @@ jobs:
         id: meta
         run: |
           cargo_ver="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          if [ "$EVENT_NAME" = "release" ] && [ -n "${RELEASE_TAG:-}" ]; then
-            tag="$RELEASE_TAG"
-          elif [ -n "${INPUT_TAG:-}" ]; then
+          if [ -n "${INPUT_TAG:-}" ]; then
             tag="$INPUT_TAG"
           else
             tag="v${cargo_ver}"
@@ -80,23 +73,19 @@ jobs:
           echo "tag=${tag}" >>"$GITHUB_OUTPUT"
           echo "version=${ver}" >>"$GITHUB_OUTPUT"
 
-      - name: Verify signed [neodesk] CDN already serves target release version
-        id: cdn
+      - name: Verify signed [neodesk] CDN serves target release version (#115 fail-closed)
         env:
           ISO_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           found_ver="$(curl -fsSL https://neodesk-updates.objectipy.workers.dev/stable/x86_64/channel.json | \
             python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((p["version"] for p in d["packages"] if p["name"]=="neodesk"), ""))')"
           echo "CDN neodesk version: ${found_ver} (expected: ${ISO_VERSION}-*)"
-          if [[ "$found_ver" == "${ISO_VERSION}" || "$found_ver" == "${ISO_VERSION}-"* ]]; then
-            echo "ready=true" >>"$GITHUB_OUTPUT"
-          else
-            echo "::notice::Signed [neodesk] CDN serves ${found_ver}, not ${ISO_VERSION} yet. Publish signed ${ISO_VERSION} packages first, then dispatch Build & Publish Live ISO."
-            echo "ready=false" >>"$GITHUB_OUTPUT"
+          if [[ "$found_ver" != "${ISO_VERSION}" && "$found_ver" != "${ISO_VERSION}-"* ]]; then
+            echo "::error::Signed [neodesk] CDN serves '${found_ver}', not '${ISO_VERSION}-*'. Publish signed ${ISO_VERSION} packages before running Build & Publish Live ISO."
+            exit 1
           fi
 
       - name: Build version-pinned signed-repo Live ISO inside privileged Arch container
-        if: steps.cdn.outputs.ready == 'true'
         env:
           ISO_VERSION: ${{ steps.meta.outputs.version }}
         run: |
@@ -124,7 +113,6 @@ jobs:
           ls -lh "$GITHUB_WORKSPACE/dist/iso/"
 
       - name: Boot-verify built ISO in QEMU under non-AVX2 CPU + 3D-off VMSVGA (Issues #105 & #106)
-        if: steps.cdn.outputs.ready == 'true'
         env:
           ISO_VERSION: ${{ steps.meta.outputs.version }}
         run: |
@@ -139,7 +127,6 @@ jobs:
           ./packaging/iso/test-iso-qemu.sh --mode vbox-compat --wait 180 "$iso"
 
       - name: Upload verified ISO artifact for isolated signing job
-        if: steps.cdn.outputs.ready == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neodesk-verified-iso
@@ -149,7 +136,6 @@ jobs:
   sign-and-publish-iso:
     name: Sign & Publish Verified ISO (Isolated)
     needs: build-iso
-    if: needs.build-iso.outputs.cdn_ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
