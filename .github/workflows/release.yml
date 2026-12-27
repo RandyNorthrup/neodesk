@@ -117,7 +117,7 @@ jobs:
           cp packaging/arch/neodesk.install "$work/neodesk.install"
           cp packaging/arch/neodesk.install dist/neodesk.install
           cp "dist/neodesk-$ver-source.tar.gz" "$work/neodesk-$pkgver.tar.gz"
-          (cd "$work" && CARGO_INCREMENTAL=0 makepkg -s --noconfirm)
+          (cd "$work" && CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 makepkg -s --noconfirm)
           cp "$work"/neodesk-"$pkgver"-*.pkg.tar.zst dist/
           pkg_file="$(basename dist/neodesk-"$pkgver"-*.pkg.tar.zst)"
           pkg_sha="$(sha256sum "dist/$pkg_file" | cut -d' ' -f1)"

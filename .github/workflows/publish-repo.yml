@@ -68,7 +68,7 @@ jobs:
           chown builder:builder /tmp/neodesk-pkgs
           sudo -u builder env \
             HOME=/home/builder \
-            CARGO_BUILD_JOBS="$(nproc)" \
+            CARGO_BUILD_JOBS=2 \
             NEODESK_CHANNEL="$NEODESK_CHANNEL" \
             NEODESK_BUILD_WINE="$NEODESK_BUILD_WINE" \
             NEODESK_BUILD_DISPLAYLINK=0 \
