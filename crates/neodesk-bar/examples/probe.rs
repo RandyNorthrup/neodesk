@@ -33,7 +33,7 @@ use neodesk_bar::power::Power;
 use neodesk_bar::text::{BluetoothState, VolumeState};
 use neodesk_services::keep_awake::KeepAwake;
 use serde_json::{Value, json};
-use zbus::zvariant::Value as Variant;
+use zbus::Variant;
 
 const RTTIME_WAIT: Duration = Duration::from_secs(5);
 
@@ -72,7 +72,7 @@ fn value_json(value: &Variant<'_>) -> Value {
         Variant::F64(f) => json!(f),
         Variant::Str(s) => json!(s.as_str()),
         Variant::ObjectPath(p) => json!(p.as_str()),
-        Variant::Value(inner) => value_json(inner),
+        Variant::Variant(inner) => value_json(inner),
         other => dbus::value_integer(other).map_or(Value::Null, |n| json!(n)),
     }
 }

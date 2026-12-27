@@ -24,7 +24,7 @@ use neodesk_core::biometric::{
 };
 use neodesk_core::compositor::{PrimaryCandidate, choose_primary_monitor};
 use neodesk_core::theme::model::{self as theme_model, Theme};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::protocol::GreetdClient;
 use crate::sessions::{GreeterConfig, SessionEntry, UserAccount, discover_system_sessions, discover_system_users};
@@ -191,9 +191,9 @@ async fn connect_system_bus() -> zbus::Result<zbus::Connection> {
         && let UnixSocket::File(path) = unix.path()
     {
         let stream = UnixStream::connect(path).map_err(|err| zbus::Error::InputOutput(std::sync::Arc::new(err)))?;
-        return zbus::connection::Builder::async_io_unix_stream(stream).build().await;
+        return zbus::connection::Builder::unix_stream(stream).build().await;
     }
-    zbus::connection::Builder::address(address)?.build().await
+    zbus::connection::Builder::address(address).build().await
 }
 
 /// Probe `fprintd` over System D-Bus without WirePlumber so Touch ID / fingerprint hints are shown strictly when a
@@ -215,7 +215,7 @@ async fn probe_user_biometric(username: &str) -> BiometricStatus {
         .call_method(Some(FPRINT_BUS), device.as_str(), Some(DBUS_PROPS), "Get", &(FPRINT_DEVICE, "name"))
         .await
         .ok()
-        .and_then(|m| m.body().deserialize::<(OwnedValue,)>().ok())
+        .and_then(|m| m.body().deserialize::<(OwnedVariant,)>().ok())
         .and_then(|(v,)| String::try_from(v).ok())
         .unwrap_or_default();
     let t2_path = Path::new(TOUCHID_STATUS_PATH);

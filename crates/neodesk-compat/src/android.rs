@@ -613,7 +613,7 @@ fn collect_waydroid_window_sync() -> WaydroidWindowSync {
         _ => std::collections::HashMap::new(),
     };
 
-    let tile_cache = cached_tile_sizes().lock().ok().map(|g| g.clone()).unwrap_or_default();
+    let tile_cache = cached_tile_sizes().lock().ok().map_or_default(|g| g.clone());
     let mut seen = std::collections::HashSet::new();
     let mut entries: Vec<(String, String, bool)> = Vec::new();
     for win in windows {

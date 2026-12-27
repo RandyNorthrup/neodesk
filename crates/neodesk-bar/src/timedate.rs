@@ -123,7 +123,7 @@ impl TimeDate {
 
     fn change<B>(&self, method: &'static str, body: B, what: &'static str, done: Done)
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType + 'static,
+        B: serde::Serialize + zbus::DynamicType + 'static,
     {
         let Some(bus) = self.bus.clone() else {
             done(format!("Failed to set {what}: timedated is not available"));

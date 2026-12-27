@@ -22,8 +22,7 @@ use std::time::Duration;
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::pyjson;
 use serde_json::{Map, Value as Json};
-use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::dbus::{self, Subscription};
 use crate::listeners::Listeners;
@@ -152,7 +151,7 @@ async fn read_unit(bus: &Connection, state_file: &Path) -> Option<Awake> {
     let active = match unit {
         Err(_) => false, // no such unit: keep awake is off
         Ok((path,)) => {
-            let state: Result<(OwnedValue,), _> = dbus::call_for(
+            let state: Result<(OwnedVariant,), _> = dbus::call_for(
                 bus,
                 (SYSTEMD, path.as_str(), dbus::PROPERTIES, "Get"),
                 &(SYSTEMD_UNIT, "ActiveState"),
@@ -328,11 +327,11 @@ impl KeepAwake {
             "sleep".to_owned(),
             seconds,
         ];
-        let properties: Vec<(String, OwnedValue)> = vec![
-            ("Description".to_owned(), owned(&Value::from(format!("Keep awake {ends}")))),
-            ("ExecStart".to_owned(), owned(&Value::from(vec![(inhibit, argv, false)]))),
+        let properties: Vec<(String, OwnedVariant)> = vec![
+            ("Description".to_owned(), owned(&Variant::from(format!("Keep awake {ends}")))),
+            ("ExecStart".to_owned(), owned(&Variant::from(vec![(inhibit, argv, false)]))),
         ];
-        let aux: Vec<(String, Vec<(String, OwnedValue)>)> = Vec::new();
+        let aux: Vec<(String, Vec<(String, OwnedVariant)>)> = Vec::new();
         let body = (KEEP_AWAKE_UNIT.to_owned(), "replace".to_owned(), properties, aux);
         self.save(until, lid, choice);
         let number = self.begin(Some(Awake { until, lid, choice }));
@@ -368,8 +367,8 @@ impl KeepAwake {
     }
 }
 
-fn owned(value: &Value<'_>) -> OwnedValue {
-    value.try_to_owned().unwrap_or_else(|_| OwnedValue::from(false))
+fn owned(value: &Variant<'_>) -> OwnedVariant {
+    value.try_to_owned().unwrap_or_else(|_| OwnedVariant::from(false))
 }
 
 /// Write `text` to `path`, creating its folder first (as `mkdir(parents=True)` then `write_text`).

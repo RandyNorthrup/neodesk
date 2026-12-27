@@ -1,20 +1,4 @@
-# Informational RustSec unmaintained notices for zbus's companion crates (no vulnerability, no fix version).
-# Re-evaluate when zbus ships a successor release.
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0370"
-ignoreUntil = 2027-06-01
-reason = "Informational unmaintained notice for zvariant (transitive via zbus); no security vulnerability or fix available."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0371"
-ignoreUntil = 2027-06-01
-reason = "Informational unmaintained notice for zbus_names (transitive via zbus); no security vulnerability or fix available."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0372"
-ignoreUntil = 2027-06-01
-reason = "Informational unmaintained notice for zvariant_derive (transitive via zbus); no security vulnerability or fix available."
+# Informational RustSec notices for smithay 0.7's transitive dependencies (no newer upstream release yet).
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0196"

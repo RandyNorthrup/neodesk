@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, glib};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 use super::frame::{
     self, Action, Anchor, Column, Flyout, HeaderToggle, Item, KeyHandler, Menu, MenuSpec, Section, cells, label,
@@ -2695,13 +2695,13 @@ fn build_wifi_qr_card(ssid: &str, password: Option<&str>, sec_text: &str) -> Opt
     Some(qr_frame)
 }
 
-fn owned(value: &Value<'_>) -> OwnedValue {
-    value.try_to_owned().unwrap_or_else(|_| OwnedValue::from(false))
+fn owned(value: &Variant<'_>) -> OwnedVariant {
+    value.try_to_owned().unwrap_or_else(|_| OwnedVariant::from(false))
 }
 
 /// A profile for a network not saved before, with default auto-connect enabled and no embedded password.
 #[must_use]
-pub fn new_profile(point: &AccessPoint, adapter: &Device, sec: &str) -> HashMap<String, HashMap<String, OwnedValue>> {
+pub fn new_profile(point: &AccessPoint, adapter: &Device, sec: &str) -> HashMap<String, HashMap<String, OwnedVariant>> {
     new_profile_with_options(point, adapter, sec, None, true)
 }
 
@@ -2713,7 +2713,7 @@ pub fn new_profile_with_options(
     sec: &str,
     password: Option<&str>,
     autoconnect: bool,
-) -> HashMap<String, HashMap<String, OwnedValue>> {
+) -> HashMap<String, HashMap<String, OwnedVariant>> {
     build_wifi_profile(point.ssid.as_deref(), &point.name(), adapter, sec, password, autoconnect, false)
 }
 
@@ -2725,7 +2725,7 @@ pub fn new_hidden_profile(
     sec: &str,
     password: Option<&str>,
     autoconnect: bool,
-) -> HashMap<String, HashMap<String, OwnedValue>> {
+) -> HashMap<String, HashMap<String, OwnedVariant>> {
     build_wifi_profile(Some(ssid.as_bytes()), ssid, adapter, sec, password, autoconnect, true)
 }
 
@@ -2737,8 +2737,8 @@ fn build_wifi_profile(
     password: Option<&str>,
     autoconnect: bool,
     hidden: bool,
-) -> HashMap<String, HashMap<String, OwnedValue>> {
-    let text = |s: &str| owned(&Value::from(s.to_owned()));
+) -> HashMap<String, HashMap<String, OwnedVariant>> {
+    let text = |s: &str| owned(&Variant::from(s.to_owned()));
     let mut profile = HashMap::new();
     profile.insert(
         "connection".to_owned(),
@@ -2746,19 +2746,19 @@ fn build_wifi_profile(
             ("id".to_owned(), text(name)),
             ("uuid".to_owned(), text(&glib::uuid_string_random())),
             ("type".to_owned(), text("802-11-wireless")),
-            ("autoconnect".to_owned(), owned(&Value::from(autoconnect))),
+            ("autoconnect".to_owned(), owned(&Variant::from(autoconnect))),
             ("interface-name".to_owned(), text(&adapter.interface)),
         ]),
     );
     let mut wireless = HashMap::from([("mode".to_owned(), text("infrastructure"))]);
     if let Some(ssid) = ssid_bytes {
-        wireless.insert("ssid".to_owned(), owned(&Value::from(ssid.to_vec())));
+        wireless.insert("ssid".to_owned(), owned(&Variant::from(ssid.to_vec())));
     }
     if hidden {
-        wireless.insert("hidden".to_owned(), owned(&Value::from(true)));
+        wireless.insert("hidden".to_owned(), owned(&Variant::from(true)));
     }
     if let Some(mac) = nm::hwaddr_aton(&adapter.permanent_hw_address) {
-        wireless.insert("mac-address".to_owned(), owned(&Value::from(mac)));
+        wireless.insert("mac-address".to_owned(), owned(&Variant::from(mac)));
     }
     profile.insert("802-11-wireless".to_owned(), wireless);
     for config in ["ipv4", "ipv6"] {
@@ -2775,7 +2775,7 @@ fn build_wifi_profile(
             }
         } else if sec.contains("WEP") {
             secured.insert("key-mgmt".to_owned(), text("None"));
-            secured.insert("wep-key-type".to_owned(), owned(&Value::U32(2))); // NM_WEP_KEY_TYPE_PASSPHRASE
+            secured.insert("wep-key-type".to_owned(), owned(&Variant::U32(2))); // NM_WEP_KEY_TYPE_PASSPHRASE
             if let Some(pw) = password.filter(|p| !p.is_empty()) {
                 secured.insert("wep-key0".to_owned(), text(pw));
             }
@@ -2797,12 +2797,12 @@ pub fn new_enterprise_profile(
     password: &str,
     ca_cert_path: Option<&str>,
     autoconnect: bool,
-) -> HashMap<String, HashMap<String, OwnedValue>> {
-    let text = |s: &str| owned(&Value::from(s.to_owned()));
+) -> HashMap<String, HashMap<String, OwnedVariant>> {
+    let text = |s: &str| owned(&Variant::from(s.to_owned()));
     let mut profile = build_wifi_profile(point.ssid.as_deref(), &point.name(), adapter, "--", None, autoconnect, false);
     profile.insert("802-11-wireless-security".to_owned(), HashMap::from([("key-mgmt".to_owned(), text("wpa-eap"))]));
     let mut dot1x = HashMap::from([
-        ("eap".to_owned(), owned(&Value::from(vec![eap.to_owned()]))),
+        ("eap".to_owned(), owned(&Variant::from(vec![eap.to_owned()]))),
         ("phase2-auth".to_owned(), text(phase2_auth)),
         ("identity".to_owned(), text(identity)),
         ("password".to_owned(), text(password)),
@@ -2813,9 +2813,9 @@ pub fn new_enterprise_profile(
         if ca_path.starts_with("file://") {
             uri = format!("{ca_path}\0").into_bytes();
         }
-        dot1x.insert("ca-cert".to_owned(), owned(&Value::from(uri)));
+        dot1x.insert("ca-cert".to_owned(), owned(&Variant::from(uri)));
     } else {
-        dot1x.insert("system-ca-certs".to_owned(), owned(&Value::from(true)));
+        dot1x.insert("system-ca-certs".to_owned(), owned(&Variant::from(true)));
     }
     profile.insert("802-1x".to_owned(), dot1x);
     profile
@@ -2884,15 +2884,12 @@ Wiphy phy1
         let ap = AccessPoint { ssid: Some(b"CafeNet".to_vec()), ..AccessPoint::default() };
         let dev = Device { interface: "wlan1".to_owned(), ..Device::default() };
         let profile = new_profile_with_options(&ap, &dev, "WPA2", Some("s3cr3tpass"), false);
-        assert_eq!(profile["connection"]["interface-name"], OwnedValue::from(zbus::zvariant::Str::from("wlan1")));
-        assert_eq!(profile["connection"]["autoconnect"], OwnedValue::from(false));
-        assert_eq!(
-            profile["802-11-wireless-security"]["psk"],
-            OwnedValue::from(zbus::zvariant::Str::from("s3cr3tpass"))
-        );
+        assert_eq!(profile["connection"]["interface-name"], OwnedVariant::from(zbus::Str::from("wlan1")));
+        assert_eq!(profile["connection"]["autoconnect"], OwnedVariant::from(false));
+        assert_eq!(profile["802-11-wireless-security"]["psk"], OwnedVariant::from(zbus::Str::from("s3cr3tpass")));
 
         let open = new_profile(&ap, &dev, "--");
-        assert_eq!(open["connection"]["autoconnect"], OwnedValue::from(true));
+        assert_eq!(open["connection"]["autoconnect"], OwnedVariant::from(true));
         assert!(!open.contains_key("802-11-wireless-security"));
     }
 
@@ -2900,32 +2897,23 @@ Wiphy phy1
     fn new_hidden_profile_and_transition_mode_security() {
         let dev = Device { interface: "wlan0".to_owned(), ..Device::default() };
         let hidden = new_hidden_profile("SecretLab", &dev, "WPA2", Some("correct-horse"), true);
-        assert_eq!(hidden["802-11-wireless"]["hidden"], OwnedValue::from(true));
-        assert_eq!(hidden["connection"]["id"], OwnedValue::from(zbus::zvariant::Str::from("SecretLab")));
-        assert_eq!(
-            hidden["802-11-wireless-security"]["key-mgmt"],
-            OwnedValue::from(zbus::zvariant::Str::from("wpa-psk"))
-        );
+        assert_eq!(hidden["802-11-wireless"]["hidden"], OwnedVariant::from(true));
+        assert_eq!(hidden["connection"]["id"], OwnedVariant::from(zbus::Str::from("SecretLab")));
+        assert_eq!(hidden["802-11-wireless-security"]["key-mgmt"], OwnedVariant::from(zbus::Str::from("wpa-psk")));
         assert!(!hidden["802-11-wireless-security"].contains_key("auth-alg"));
 
         // WPA2/WPA3 transition AP uses wpa-psk; WPA3-only AP uses sae (never with auth-alg).
         let ap = AccessPoint { ssid: Some(b"Office".to_vec()), ..AccessPoint::default() };
         let transition = new_profile_with_options(&ap, &dev, "WPA2 WPA3", Some("correct-horse"), true);
-        assert_eq!(
-            transition["802-11-wireless-security"]["key-mgmt"],
-            OwnedValue::from(zbus::zvariant::Str::from("wpa-psk"))
-        );
+        assert_eq!(transition["802-11-wireless-security"]["key-mgmt"], OwnedVariant::from(zbus::Str::from("wpa-psk")));
         assert!(!transition["802-11-wireless-security"].contains_key("auth-alg"));
 
         let wpa3_only = new_profile_with_options(&ap, &dev, "WPA3", Some("correct-horse"), true);
-        assert_eq!(
-            wpa3_only["802-11-wireless-security"]["key-mgmt"],
-            OwnedValue::from(zbus::zvariant::Str::from("sae"))
-        );
+        assert_eq!(wpa3_only["802-11-wireless-security"]["key-mgmt"], OwnedVariant::from(zbus::Str::from("sae")));
         assert!(!wpa3_only["802-11-wireless-security"].contains_key("auth-alg"));
 
         let open_hidden = new_hidden_profile("OpenSecret", &dev, "--", None, false);
-        assert_eq!(open_hidden["802-11-wireless"]["hidden"], OwnedValue::from(true));
+        assert_eq!(open_hidden["802-11-wireless"]["hidden"], OwnedVariant::from(true));
         assert!(!open_hidden.contains_key("802-11-wireless-security"));
     }
 
@@ -2947,11 +2935,11 @@ Wiphy phy1
         };
         let make_profile = |id: &str, ssid: &[u8], ts: u64| -> Profile {
             let mut conn = HashMap::new();
-            conn.insert("id".to_owned(), OwnedValue::from(zbus::zvariant::Str::from(id.to_owned())));
-            conn.insert("type".to_owned(), OwnedValue::from(zbus::zvariant::Str::from("802-11-wireless")));
-            conn.insert("timestamp".to_owned(), OwnedValue::from(ts));
+            conn.insert("id".to_owned(), OwnedVariant::from(zbus::Str::from(id.to_owned())));
+            conn.insert("type".to_owned(), OwnedVariant::from(zbus::Str::from("802-11-wireless")));
+            conn.insert("timestamp".to_owned(), OwnedVariant::from(ts));
             let mut wifi = HashMap::new();
-            wifi.insert("ssid".to_owned(), owned(&Value::from(ssid.to_vec())));
+            wifi.insert("ssid".to_owned(), owned(&Variant::from(ssid.to_vec())));
             Profile {
                 path: format!("/org/freedesktop/NetworkManager/Settings/{id}"),
                 settings: HashMap::from([("connection".to_owned(), conn), ("802-11-wireless".to_owned(), wifi)]),
@@ -2966,13 +2954,13 @@ Wiphy phy1
     fn extract_secret_reads_psk_and_wep_and_ignores_missing() {
         let psk = HashMap::from([(
             "802-11-wireless-security".to_owned(),
-            HashMap::from([("psk".to_owned(), OwnedValue::from(zbus::zvariant::Str::from("hunter22")))]),
+            HashMap::from([("psk".to_owned(), OwnedVariant::from(zbus::Str::from("hunter22")))]),
         )]);
         assert_eq!(extract_secret(&psk), Some("hunter22".to_owned()));
 
         let wep = HashMap::from([(
             "802-11-wireless-security".to_owned(),
-            HashMap::from([("wep-key0".to_owned(), OwnedValue::from(zbus::zvariant::Str::from("1234567890")))]),
+            HashMap::from([("wep-key0".to_owned(), OwnedVariant::from(zbus::Str::from("1234567890")))]),
         )]);
         assert_eq!(extract_secret(&wep), Some("1234567890".to_owned()));
 
@@ -2984,18 +2972,15 @@ Wiphy phy1
         let ap = AccessPoint { ssid: Some(b"CorpWifi".to_vec()), ..AccessPoint::default() };
         let dev = Device { interface: "wlan0".to_owned(), ..Device::default() };
         let profile = new_enterprise_profile(&ap, &dev, "peap", "mschapv2", "alice@corp.example", "s3cr3t", None, true);
-        assert_eq!(
-            profile["802-11-wireless-security"]["key-mgmt"],
-            OwnedValue::from(zbus::zvariant::Str::from("wpa-eap"))
-        );
-        assert_eq!(profile["802-1x"]["identity"], OwnedValue::from(zbus::zvariant::Str::from("alice@corp.example")));
-        assert_eq!(profile["802-1x"]["phase2-auth"], OwnedValue::from(zbus::zvariant::Str::from("mschapv2")));
-        assert_eq!(profile["802-1x"]["password"], OwnedValue::from(zbus::zvariant::Str::from("s3cr3t")));
-        assert_eq!(profile["802-1x"]["system-ca-certs"], OwnedValue::from(true));
+        assert_eq!(profile["802-11-wireless-security"]["key-mgmt"], OwnedVariant::from(zbus::Str::from("wpa-eap")));
+        assert_eq!(profile["802-1x"]["identity"], OwnedVariant::from(zbus::Str::from("alice@corp.example")));
+        assert_eq!(profile["802-1x"]["phase2-auth"], OwnedVariant::from(zbus::Str::from("mschapv2")));
+        assert_eq!(profile["802-1x"]["password"], OwnedVariant::from(zbus::Str::from("s3cr3t")));
+        assert_eq!(profile["802-1x"]["system-ca-certs"], OwnedVariant::from(true));
 
         let with_ca =
             new_enterprise_profile(&ap, &dev, "ttls", "pap", "bob", "pass", Some("/etc/ssl/certs/corp-ca.pem"), false);
-        assert_eq!(with_ca["connection"]["autoconnect"], OwnedValue::from(false));
+        assert_eq!(with_ca["connection"]["autoconnect"], OwnedVariant::from(false));
         assert!(with_ca["802-1x"].contains_key("ca-cert"));
         assert!(!with_ca["802-1x"].contains_key("system-ca-certs"));
     }

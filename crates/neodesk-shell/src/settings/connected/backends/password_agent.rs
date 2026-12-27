@@ -18,7 +18,7 @@ use std::rc::{Rc, Weak};
 
 use gio::prelude::*;
 use neodesk_services::nm::{self, Nm};
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use crate::settings::context::{Desktop, OnAnswer};
 use crate::settings::view::{Answer, FieldView, QuestionId, QuestionView};
@@ -551,15 +551,15 @@ pub fn flagged(settings: &nm::Settings, setting_name: &str, keys: &[String], sav
             data.push((name, flag.to_string()));
         }
         let data: HashMap<String, String> = data.into_iter().collect();
-        vpn.insert("data".to_owned(), OwnedValue::from(data));
+        vpn.insert("data".to_owned(), OwnedVariant::from(data));
     } else if setting_name == DOT1X {
         let dot1x = edited.entry(DOT1X.to_owned()).or_default();
         for key in keys {
-            dot1x.insert(format!("{key}-flags"), OwnedValue::from(flag));
+            dot1x.insert(format!("{key}-flags"), OwnedVariant::from(flag));
         }
     } else {
         let security = edited.entry(WIFI_SECURITY.to_owned()).or_default();
-        security.insert("psk-flags".to_owned(), OwnedValue::from(flag));
+        security.insert("psk-flags".to_owned(), OwnedVariant::from(flag));
     }
     edited // the cache holds no secrets (NetworkManager's GetSettings leaves them out): none are sent back
 }
@@ -970,7 +970,7 @@ mod tests {
         );
         assert_eq!(*h.flags_saved.borrow(), [true]);
         let updated = flagged(&nm::Settings::new(), DOT1X, &["password".to_owned()], true);
-        assert_eq!(updated[DOT1X]["password-flags"], OwnedValue::from(AGENT_OWNED));
+        assert_eq!(updated[DOT1X]["password-flags"], OwnedVariant::from(AGENT_OWNED));
     }
 
     #[test]
@@ -1019,7 +1019,7 @@ mod tests {
         let mut settings = nm::Settings::new();
         settings.insert(WIFI_SECURITY.into(), neodesk_services::dbus::Props::new());
         let wifi_saved = flagged(&settings, WIFI_SECURITY, &["psk".into()], true);
-        assert_eq!(wifi_saved[WIFI_SECURITY].get("psk-flags"), Some(&OwnedValue::from(AGENT_OWNED)));
+        assert_eq!(wifi_saved[WIFI_SECURITY].get("psk-flags"), Some(&OwnedVariant::from(AGENT_OWNED)));
         let vpn_asked = flagged(&nm::Settings::new(), VPN, &["password".into(), "otp".into()], false);
         let data = <HashMap<String, String>>::try_from(vpn_asked[VPN]["data"].try_clone().unwrap()).unwrap();
         let expected: HashMap<String, String> =

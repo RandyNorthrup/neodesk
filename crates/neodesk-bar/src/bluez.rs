@@ -20,8 +20,7 @@ use std::time::Duration;
 use futures_channel::{mpsc, oneshot};
 use futures_util::StreamExt;
 use indexmap::IndexMap;
-use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::dbus::notify::Notifier;
 use crate::dbus::{self, CallError, Props, Subscription};
@@ -55,24 +54,24 @@ pub type Interfaces = IndexMap<String, Props>;
 /// `GetManagedObjects`' answer, in BlueZ's order.
 #[derive(serde::Deserialize)]
 #[serde(transparent)]
-struct Managed(IndexMap<OwnedObjectPath, IndexMap<String, HashMap<String, OwnedValue>>>);
+struct Managed(IndexMap<OwnedObjectPath, IndexMap<String, HashMap<String, OwnedVariant>>>);
 
-impl zbus::zvariant::Type for Managed {
-    const SIGNATURE: &'static zbus::zvariant::Signature =
-        <HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>> as zbus::zvariant::Type>::SIGNATURE;
+impl zbus::Type for Managed {
+    const SIGNATURE: &'static zbus::Signature =
+        <HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>> as zbus::Type>::SIGNATURE;
 }
 
 /// `InterfacesAdded`' arguments, in BlueZ's order.
-#[derive(serde::Deserialize, zbus::zvariant::Type)]
+#[derive(serde::Deserialize, zbus::Type)]
 struct Added(OwnedObjectPath, OrderedInterfaces);
 
 #[derive(serde::Deserialize)]
 #[serde(transparent)]
-struct OrderedInterfaces(IndexMap<String, HashMap<String, OwnedValue>>);
+struct OrderedInterfaces(IndexMap<String, HashMap<String, OwnedVariant>>);
 
-impl zbus::zvariant::Type for OrderedInterfaces {
-    const SIGNATURE: &'static zbus::zvariant::Signature =
-        <HashMap<String, HashMap<String, OwnedValue>> as zbus::zvariant::Type>::SIGNATURE;
+impl zbus::Type for OrderedInterfaces {
+    const SIGNATURE: &'static zbus::Signature =
+        <HashMap<String, HashMap<String, OwnedVariant>> as zbus::Type>::SIGNATURE;
 }
 
 /// A device as the flyout shows it.
@@ -166,7 +165,7 @@ pub struct BlueZ {
     subscriptions: RefCell<Vec<Subscription>>,
 }
 
-fn props_of(map: HashMap<String, OwnedValue>) -> Props {
+fn props_of(map: HashMap<String, OwnedVariant>) -> Props {
     map
 }
 
@@ -220,7 +219,7 @@ impl BlueZ {
                 move |message| {
                     let path = message.header().path().map(ToString::to_string);
                     let body = message.body();
-                    let args = body.deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>();
+                    let args = body.deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>();
                     if let (Some(bluez), Some(path), Ok((interface, changed, gone))) = (weak.upgrade(), path, args) {
                         bluez.changed(&path, &interface, changed, &gone);
                     }
@@ -288,7 +287,7 @@ impl BlueZ {
         });
     }
 
-    fn added(&self, path: &str, interfaces: IndexMap<String, HashMap<String, OwnedValue>>) {
+    fn added(&self, path: &str, interfaces: IndexMap<String, HashMap<String, OwnedVariant>>) {
         let connected = interfaces.get(DEVICE).map(|p| dbus::boolean(p, "Connected"));
         {
             let mut objects = self.objects.borrow_mut();
@@ -320,8 +319,8 @@ impl BlueZ {
         self.listeners.notify();
     }
 
-    fn changed(&self, path: &str, interface: &str, changed: HashMap<String, OwnedValue>, gone: &[String]) {
-        let connected = changed.get("Connected").map(|v| matches!(**v, Value::Bool(true)));
+    fn changed(&self, path: &str, interface: &str, changed: HashMap<String, OwnedVariant>, gone: &[String]) {
+        let connected = changed.get("Connected").map(|v| matches!(**v, Variant::Bool(true)));
         {
             let mut objects = self.objects.borrow_mut();
             let Some(held) = objects.get_mut(path) else { return };
@@ -442,7 +441,7 @@ impl BlueZ {
         timeout: Duration,
         then: impl FnOnce(Result<(), CallError>) + 'static,
     ) where
-        B: serde::Serialize + zbus::zvariant::DynamicType + 'static,
+        B: serde::Serialize + zbus::DynamicType + 'static,
     {
         let Some(bus) = self.bus.clone() else { return };
         dbus::spawn(async move {
@@ -468,7 +467,7 @@ impl BlueZ {
         let this = Rc::clone(self);
         let set_power = move || {
             let notify = this.notify.clone();
-            let body = (ADAPTER, "Powered", Value::from(on));
+            let body = (ADAPTER, "Powered", Variant::from(on));
             this.call_with((BLUEZ.into(), path, dbus::PROPERTIES.into(), "Set"), body, CALL_TIMEOUT, move |result| {
                 if let Err(err) = result {
                     notify.send("Could not change Bluetooth power", &err.message, None, -1);
@@ -510,7 +509,7 @@ impl BlueZ {
     /// Unpair and remove a device.
     pub fn forget(&self, path: &str, name: &str) {
         let (Some(adapter), _) = self.adapter() else { return };
-        let Ok(device) = zbus::zvariant::ObjectPath::try_from(path.to_owned()) else { return };
+        let Ok(device) = ObjectPath::try_from(path.to_owned()) else { return };
         let (notify, name) = (self.notify.clone(), name.to_owned());
         let body = (device,);
         self.call_with((BLUEZ.into(), adapter, ADAPTER.into(), "RemoveDevice"), body, CALL_TIMEOUT, move |result| {
@@ -574,7 +573,7 @@ enum AgentError {
 }
 
 impl Agent {
-    fn check(&self, device: &zbus::zvariant::ObjectPath<'_>) -> Result<(), AgentError> {
+    fn check(&self, device: &ObjectPath<'_>) -> Result<(), AgentError> {
         if device.as_str() == self.device {
             Ok(())
         } else {
@@ -612,52 +611,43 @@ impl Agent {
 impl Agent {
     fn release(&self) {}
 
-    async fn request_pin_code(&self, device: zbus::zvariant::ObjectPath<'_>) -> Result<String, AgentError> {
+    async fn request_pin_code(&self, device: ObjectPath<'_>) -> Result<String, AgentError> {
         self.check(&device)?;
         let raw = self.ask_secret(format!("Enter the PIN code for {}", self.name), SecretKind::PinCode).await?;
         validate_pin_code(&raw).map_err(|msg| AgentError::Rejected(msg.to_owned()))
     }
 
-    fn display_pin_code(&self, device: zbus::zvariant::ObjectPath<'_>, pincode: String) -> Result<(), AgentError> {
+    fn display_pin_code(&self, device: ObjectPath<'_>, pincode: String) -> Result<(), AgentError> {
         self.check(&device)?;
         self.tell(format!("Pairing with {}", self.name), format!("Type {pincode} on it, then press Enter."));
         Ok(())
     }
 
-    async fn request_passkey(&self, device: zbus::zvariant::ObjectPath<'_>) -> Result<u32, AgentError> {
+    async fn request_passkey(&self, device: ObjectPath<'_>) -> Result<u32, AgentError> {
         self.check(&device)?;
         let raw =
             self.ask_secret(format!("Enter the 6-digit passkey shown on {}", self.name), SecretKind::Passkey).await?;
         parse_passkey(&raw).map_err(|msg| AgentError::Rejected(msg.to_owned()))
     }
 
-    fn display_passkey(
-        &self,
-        device: zbus::zvariant::ObjectPath<'_>,
-        passkey: u32,
-        entered: u16,
-    ) -> Result<(), AgentError> {
+    fn display_passkey(&self, device: ObjectPath<'_>, passkey: u32, entered: u16) -> Result<(), AgentError> {
         let _ = entered; // how many digits were typed: the notification says what to type
         self.check(&device)?;
         self.tell(format!("Pairing with {}", self.name), format!("Type {passkey:06} on it, then press Enter."));
         Ok(())
     }
 
-    async fn request_confirmation(
-        &self,
-        device: zbus::zvariant::ObjectPath<'_>,
-        passkey: u32,
-    ) -> Result<(), AgentError> {
+    async fn request_confirmation(&self, device: ObjectPath<'_>, passkey: u32) -> Result<(), AgentError> {
         self.check(&device)?;
         self.ask(format!("Does {} show {passkey:06}?", self.name), "Code did not match").await
     }
 
-    async fn request_authorization(&self, device: zbus::zvariant::ObjectPath<'_>) -> Result<(), AgentError> {
+    async fn request_authorization(&self, device: ObjectPath<'_>) -> Result<(), AgentError> {
         self.check(&device)?;
         self.ask(format!("Pair with {}?", self.name), "Declined").await
     }
 
-    fn authorize_service(&self, device: zbus::zvariant::ObjectPath<'_>, uuid: String) -> Result<(), AgentError> {
+    fn authorize_service(&self, device: ObjectPath<'_>, uuid: String) -> Result<(), AgentError> {
         let _ = uuid; // any service of the device being paired
         self.check(&device)
     }
@@ -694,7 +684,7 @@ pub async fn serve_agent(
 ) -> ServedAgent {
     let (events, mut received) = mpsc::unbounded();
     let agent = Agent { device: path.to_owned(), name: name.to_owned(), events };
-    let served = bus.object_server().at(AGENT_PATH, agent).await.unwrap_or(false);
+    let served = matches!(bus.object_server().at(AGENT_PATH, agent).await, Ok(None));
     let (bluez, name) = (Rc::clone(bluez), name.to_owned());
     let answering = dbus::spawn(async move {
         while let Some(event) = received.next().await {
@@ -720,7 +710,7 @@ async fn pair(
     prompt_secret: PromptSecret,
 ) {
     let agent = serve_agent(&bluez, &bus, &path, &name, confirm, prompt_secret).await;
-    let Ok(agent_path) = zbus::zvariant::ObjectPath::try_from(AGENT_PATH) else { return };
+    let Ok(agent_path) = ObjectPath::try_from(AGENT_PATH) else { return };
     let register = (BLUEZ, AGENT_MANAGER_PATH, AGENT_MANAGER, "RegisterAgent");
     let _ = dbus::call(&bus, register, &(agent_path.clone(), "KeyboardDisplay"), CALL_TIMEOUT).await;
     let paired = dbus::call(&bus, (BLUEZ, &path, DEVICE, "Pair"), &(), PAIR_TIMEOUT).await;
@@ -739,7 +729,7 @@ async fn pair(
         bluez.notify.send(&format!("Could not pair with {name}"), &explain(&err.message), None, -1);
         return;
     }
-    let trust = (DEVICE, "Trusted", Value::from(true));
+    let trust = (DEVICE, "Trusted", Variant::from(true));
     let _ = dbus::call(&bus, (BLUEZ, &path, dbus::PROPERTIES, "Set"), &trust, CALL_TIMEOUT).await;
     bluez.notify.say(&format!("Paired with {name}"));
     bluez.connect(&path, &name);

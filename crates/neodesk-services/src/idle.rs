@@ -28,7 +28,7 @@ use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1::{self, ExtIdleNotificationV1},
     ext_idle_notifier_v1::ExtIdleNotifierV1,
 };
-use zbus::zvariant::{OwnedFd, OwnedValue};
+use zbus::{OwnedFd, OwnedVariant};
 
 use crate::compositor::{Hyprland, hyprland_dir};
 use crate::dbus::{self, Subscription};
@@ -728,7 +728,7 @@ impl LogindIdle {
         self.subscriptions.replace(subs);
 
         // Read initial BlockInhibited value
-        if let Ok((value,)) = dbus::call_for::<_, (OwnedValue,)>(
+        if let Ok((value,)) = dbus::call_for::<_, (OwnedVariant,)>(
             &bus,
             (LOGIND, LOGIND_PATH, dbus::PROPERTIES, "Get"),
             &(LOGIND_MANAGER, "BlockInhibited"),

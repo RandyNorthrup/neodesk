@@ -309,14 +309,14 @@ def _download(url: str) -> bytes:
         msg = f"refusing a non-HTTPS reference URL: {url}"
         raise UpstreamUnavailableError(msg)
     last_error: OSError | None = None
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:  # noqa: S310 - HTTPS checked above
                 data: bytes = response.read()
         except OSError as error:
             last_error = error
-            if attempt < 2:
-                time.sleep(attempt + 1)
+            if attempt < 4:
+                time.sleep(2**attempt)
                 continue
         else:
             return data

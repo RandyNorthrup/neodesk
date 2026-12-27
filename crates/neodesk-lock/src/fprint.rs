@@ -14,8 +14,7 @@ use neodesk_core::biometric::{
     BiometricKind, TOUCHID_STATUS_PATH, classify_biometric_kind, is_apple_hardware, read_dmi_vendor,
 };
 use neodesk_services::dbus::{self, Subscription};
-use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant};
 
 const FPRINT_BUS: &str = "net.reactivated.Fprint";
 const FPRINT_MANAGER_PATH: &str = "/net/reactivated/Fprint/Manager";
@@ -226,7 +225,7 @@ impl FprintVerifier {
 
         if dbus::call(&bus, (FPRINT_BUS, &device, FPRINT_DEVICE, "VerifyStart"), &("any",), CALL_TIMEOUT).await.is_ok()
         {
-            let name = dbus::call_for::<_, (OwnedValue,)>(
+            let name = dbus::call_for::<_, (OwnedVariant,)>(
                 &bus,
                 (FPRINT_BUS, &device, DBUS_PROPS, "Get"),
                 &(FPRINT_DEVICE, "name"),

@@ -27,8 +27,7 @@ use gtk4::{gdk, gio, glib, graphene};
 use indexmap::IndexMap;
 use neodesk_core::paths::{self, XdgDirs};
 use neodesk_services::{onedrive, tray_prefs};
-use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Structure, Value};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Structure, Variant};
 
 use crate::dbus::{self, Subscription};
 use crate::flyouts::frame;
@@ -198,44 +197,44 @@ pub fn best_pixmap(pixmaps: &[Pixmap], size: i32) -> Option<&Pixmap> {
     best
 }
 
-fn string_of(value: Option<&OwnedValue>) -> String {
+fn string_of(value: Option<&OwnedVariant>) -> String {
     match value.map(|v| &**v) {
-        Some(Value::Str(s)) => s.to_string(),
-        Some(Value::ObjectPath(p)) => p.to_string(),
+        Some(Variant::Str(s)) => s.to_string(),
+        Some(Variant::ObjectPath(p)) => p.to_string(),
         _ => String::new(),
     }
 }
 
-fn pixmaps_of(value: Option<&OwnedValue>) -> Vec<Pixmap> {
-    let Some(Value::Array(array)) = value.map(|v| &**v) else { return Vec::new() };
+fn pixmaps_of(value: Option<&OwnedVariant>) -> Vec<Pixmap> {
+    let Some(Variant::Array(array)) = value.map(|v| &**v) else { return Vec::new() };
     if array.element_signature().to_string() != "(iiay)" {
         return Vec::new();
     }
     array
         .iter()
         .filter_map(|entry| {
-            let Value::Structure(fields) = entry else { return None };
+            let Variant::Structure(fields) = entry else { return None };
             let fields = fields.fields();
-            let (Some(Value::I32(w)), Some(Value::I32(h)), Some(bytes)) =
+            let (Some(Variant::I32(w)), Some(Variant::I32(h)), Some(bytes)) =
                 (fields.first(), fields.get(1), fields.get(2))
             else {
                 return None;
             };
-            let Value::Array(bytes) = bytes else { return None };
+            let Variant::Array(bytes) = bytes else { return None };
             let data: Vec<u8> =
-                bytes.iter().filter_map(|b| if let Value::U8(b) = b { Some(*b) } else { None }).collect();
+                bytes.iter().filter_map(|b| if let Variant::U8(b) = b { Some(*b) } else { None }).collect();
             Some(Pixmap { width: *w, height: *h, data: glib::Bytes::from_owned(data) })
         })
         .collect()
 }
 
-fn tooltip_of(value: Option<&OwnedValue>) -> String {
-    let Some(Value::Structure(tooltip)) = value.map(|v| &**v) else { return String::new() };
+fn tooltip_of(value: Option<&OwnedVariant>) -> String {
+    let Some(Variant::Structure(tooltip)) = value.map(|v| &**v) else { return String::new() };
     if tooltip.signature().to_string() != "(sa(iiay)ss)" {
         return String::new();
     }
     let text = |index: usize| match tooltip.fields().get(index) {
-        Some(Value::Str(s)) => s.to_string(),
+        Some(Variant::Str(s)) => s.to_string(),
         _ => String::new(),
     };
     [text(2), text(3)].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
@@ -246,31 +245,31 @@ type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
 
 /// The properties of a `GetAll` reply when they have the types the specification gives (read without copying
 /// every pixel into a variant: the common case).
-#[derive(serde::Deserialize, zbus::zvariant::Type, Default)]
-#[zvariant(signature = "a{sv}")]
+#[derive(serde::Deserialize, zbus::Type, Default)]
+#[zbus(signature = "a{sv}")]
 #[serde(default)]
 struct Typed {
-    #[serde(rename = "Title", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "Title", with = "zbus::as_variant::optional")]
     title: Option<String>,
-    #[serde(rename = "Id", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "Id", with = "zbus::as_variant::optional")]
     id: Option<String>,
-    #[serde(rename = "Status", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "Status", with = "zbus::as_variant::optional")]
     status: Option<String>,
-    #[serde(rename = "IconName", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "IconName", with = "zbus::as_variant::optional")]
     icon_name: Option<String>,
-    #[serde(rename = "IconThemePath", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "IconThemePath", with = "zbus::as_variant::optional")]
     icon_theme_path: Option<String>,
-    #[serde(rename = "IconPixmap", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "IconPixmap", with = "zbus::as_variant::optional")]
     icon_pixmap: Option<Vec<(i32, i32, Vec<u8>)>>,
-    #[serde(rename = "AttentionIconName", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "AttentionIconName", with = "zbus::as_variant::optional")]
     attention_icon_name: Option<String>,
-    #[serde(rename = "AttentionIconPixmap", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "AttentionIconPixmap", with = "zbus::as_variant::optional")]
     attention_icon_pixmap: Option<Vec<(i32, i32, Vec<u8>)>>,
-    #[serde(rename = "Menu", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "Menu", with = "zbus::as_variant::optional")]
     menu: Option<OwnedObjectPath>,
-    #[serde(rename = "ItemIsMenu", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "ItemIsMenu", with = "zbus::as_variant::optional")]
     item_is_menu: Option<bool>,
-    #[serde(rename = "ToolTip", with = "zbus::zvariant::as_value::optional")]
+    #[serde(rename = "ToolTip", with = "zbus::as_variant::optional")]
     tool_tip: Option<ToolTip>,
 }
 
@@ -310,7 +309,7 @@ fn item_from(key: &str, bus_name: &str, path: &str, reply: &zbus::Message) -> Op
             item_is_menu: typed.item_is_menu.unwrap_or(false),
         });
     }
-    let (props,) = body.deserialize::<(HashMap<String, OwnedValue>,)>().ok()?;
+    let (props,) = body.deserialize::<(HashMap<String, OwnedVariant>,)>().ok()?;
     let id = string_of(props.get("Id"));
     let title = Some(string_of(props.get("Title"))).filter(|t| !t.is_empty()).unwrap_or_else(|| id.clone());
     let tooltip = Some(tooltip_of(props.get("ToolTip"))).filter(|t| !t.is_empty()).unwrap_or_else(|| title.clone());
@@ -328,7 +327,7 @@ fn item_from(key: &str, bus_name: &str, path: &str, reply: &zbus::Message) -> Op
         attention_icon_name: string_of(props.get("AttentionIconName")),
         attention_pixmaps: pixmaps_of(props.get("AttentionIconPixmap")),
         menu: if NO_MENU.contains(&menu.as_str()) { String::new() } else { menu },
-        item_is_menu: matches!(props.get("ItemIsMenu").map(|v| &**v), Some(Value::Bool(true))),
+        item_is_menu: matches!(props.get("ItemIsMenu").map(|v| &**v), Some(Variant::Bool(true))),
         title,
     })
 }
@@ -436,7 +435,7 @@ impl Watcher {
             let bus = bus.clone();
             dbus::spawn(async move {
                 let _ = bus.object_server().at(WATCHER_PATH, interface).await;
-                let _ = bus.request_name_with_flags(WATCHER, enumflags2::BitFlags::default()).await;
+                let _ = bus.request_name_with_flags(WATCHER, zbus::fdo::RequestNameFlags::empty()).await;
             });
         }
         let on_change = Rc::clone(&changed);
@@ -539,7 +538,7 @@ impl Tray {
         let Some(bus) = bus else { return tray };
         let host = format!("org.kde.StatusNotifierHost-{}", std::process::id());
         let has_owner = glib::MainContext::default().block_on(async {
-            let _ = bus.request_name_with_flags(host.as_str(), enumflags2::BitFlags::default()).await;
+            let _ = bus.request_name_with_flags(host.as_str(), zbus::fdo::RequestNameFlags::empty()).await;
             dbus::call_for::<_, (bool,)>(
                 &bus,
                 (dbus::DBUS, dbus::DBUS_PATH, dbus::DBUS, "NameHasOwner"),
@@ -737,7 +736,7 @@ impl Tray {
         }
         let weak = Rc::downgrade(&self.0);
         dbus::spawn(async move {
-            let reply: Result<(OwnedValue,), _> = dbus::call_for(
+            let reply: Result<(OwnedVariant,), _> = dbus::call_for(
                 &bus,
                 (WATCHER, WATCHER_PATH, dbus::PROPERTIES, "Get"),
                 &(WATCHER, "RegisteredStatusNotifierItems"),
@@ -749,7 +748,7 @@ impl Tray {
                 return;
             };
             let keys: Vec<String> = match &*val {
-                Value::Array(array) => array.iter().map(dbus::value_string).collect(),
+                Variant::Array(array) => array.iter().map(dbus::value_string).collect(),
                 _ => return,
             };
             if let Some(inner) = weak.upgrade() {
@@ -1658,53 +1657,53 @@ pub(crate) async fn read_dbusmenu(bus: &Connection, bus_name: &str, path: &str) 
 /// Send a `com.canonical.dbusmenu` `Event` (`"clicked"`, `"opened"`, `"closed"`).
 pub(crate) fn dbusmenu_event(bus: &Connection, bus_name: &str, path: &str, item_id: i32, kind: &str) {
     let (bus, name, path) = (bus.clone(), bus_name.to_owned(), path.to_owned());
-    let body = (item_id, kind.to_owned(), Value::from(0_i32), 0_u32);
+    let body = (item_id, kind.to_owned(), Variant::from(0_i32), 0_u32);
     dbus::spawn(async move {
         let _ = dbus::call(&bus, (&name, &path, MENU, "Event"), &body, CALL_TIMEOUT).await;
     });
 }
 
-fn props_of(value: &Value<'_>) -> HashMap<String, Value<'static>> {
+fn props_of(value: &Variant<'_>) -> HashMap<String, Variant<'static>> {
     let mut found = HashMap::new();
-    if let Value::Dict(dict) = value {
+    if let Variant::Dict(dict) = value {
         for (key, value) in dict.iter() {
-            let (Value::Str(key), value) = (key, value) else { continue };
-            let value = if let Value::Value(inner) = value { &**inner } else { value };
+            let (Variant::Str(key), value) = (key, value) else { continue };
+            let value = if let Variant::Variant(inner) = value { &**inner } else { value };
             if let Ok(owned) = value.try_to_owned() {
-                found.insert(key.to_string(), Value::from(owned));
+                found.insert(key.to_string(), Variant::from(owned));
             }
         }
     }
     found
 }
 
-fn bool_or(props: &HashMap<String, Value<'static>>, name: &str, default: bool) -> bool {
+fn bool_or(props: &HashMap<String, Variant<'static>>, name: &str, default: bool) -> bool {
     match props.get(name) {
-        Some(Value::Bool(b)) => *b,
+        Some(Variant::Bool(b)) => *b,
         _ => default,
     }
 }
 
-fn text(props: &HashMap<String, Value<'static>>, name: &str) -> String {
+fn text(props: &HashMap<String, Variant<'static>>, name: &str) -> String {
     match props.get(name) {
-        Some(Value::Str(s)) => s.to_string(),
-        Some(Value::ObjectPath(p)) => p.to_string(),
+        Some(Variant::Str(s)) => s.to_string(),
+        Some(Variant::ObjectPath(p)) => p.to_string(),
         _ => String::new(),
     }
 }
 
 /// The visible entries of a DBusMenu layout `(ia{sv}av)`, separators included where the app put them.
 #[must_use]
-pub fn entries(layout: &Value<'_>) -> Vec<Entry> {
-    let layout = if let Value::Value(inner) = layout { &**inner } else { layout };
-    let Value::Structure(node) = layout else { return Vec::new() };
-    let Some(Value::Array(children)) = node.fields().get(2) else { return Vec::new() };
+pub fn entries(layout: &Variant<'_>) -> Vec<Entry> {
+    let layout = if let Variant::Variant(inner) = layout { &**inner } else { layout };
+    let Variant::Structure(node) = layout else { return Vec::new() };
+    let Some(Variant::Array(children)) = node.fields().get(2) else { return Vec::new() };
     let mut found = Vec::new();
     for child in children.iter() {
-        let child = if let Value::Value(inner) = child { &**inner } else { child };
-        let Value::Structure(fields) = child else { continue };
+        let child = if let Variant::Variant(inner) = child { &**inner } else { child };
+        let Variant::Structure(fields) = child else { continue };
         let fields = fields.fields();
-        let Some(Value::I32(id)) = fields.first() else { continue };
+        let Some(Variant::I32(id)) = fields.first() else { continue };
         let props = fields.get(1).map_or_default(props_of);
         if !bool_or(&props, "visible", true) {
             continue;
@@ -1713,18 +1712,18 @@ pub fn entries(layout: &Value<'_>) -> Vec<Entry> {
             found.push(Entry::separator(*id));
             continue;
         }
-        let has_children = matches!(fields.get(2), Some(Value::Array(a)) if !a.is_empty());
+        let has_children = matches!(fields.get(2), Some(Variant::Array(a)) if !a.is_empty());
         let submenu = text(&props, "children-display") == "submenu" || has_children;
         let toggle_state = match props.get("toggle-state") {
-            Some(Value::I32(n)) => i64::from(*n),
+            Some(Variant::I32(n)) => i64::from(*n),
             _ => 0,
         };
         let icon_name = text(&props, "icon-name");
         let icon = if icon_name.is_empty() {
             match props.get("icon-data") {
-                Some(Value::Array(bytes)) if !bytes.is_empty() && bytes.element_signature().to_string() == "y" => {
+                Some(Variant::Array(bytes)) if !bytes.is_empty() && bytes.element_signature().to_string() == "y" => {
                     Some(Icon::Data(
-                        bytes.iter().filter_map(|b| if let Value::U8(b) = b { Some(*b) } else { None }).collect(),
+                        bytes.iter().filter_map(|b| if let Variant::U8(b) = b { Some(*b) } else { None }).collect(),
                     ))
                 }
                 _ => None,
@@ -1773,12 +1772,12 @@ pub fn plain_label(label: &str) -> String {
 
 /// A DBusMenu `shortcut` (`aas`, e.g. `[["Control", "q"]]`) as GTK labels it ("Ctrl+Q"); the first one only.
 #[must_use]
-pub fn shortcut_label(value: Option<&Value<'_>>) -> String {
-    let Some(Value::Array(shortcuts)) = value else { return String::new() };
+pub fn shortcut_label(value: Option<&Variant<'_>>) -> String {
+    let Some(Variant::Array(shortcuts)) = value else { return String::new() };
     if shortcuts.element_signature().to_string() != "as" {
         return String::new();
     }
-    let Some(Value::Array(first)) = shortcuts.iter().next() else { return String::new() };
+    let Some(Variant::Array(first)) = shortcuts.iter().next() else { return String::new() };
     let keys: Vec<String> = first.iter().map(dbus::value_string).collect();
     shortcut_text(&keys)
 }
@@ -1849,32 +1848,32 @@ mod tests {
     #[test]
     fn parses_real_dbusmenu_getlayout_body_structure() {
         use std::collections::HashMap;
-        use zbus::zvariant::OwnedValue;
+        use zbus::Str;
 
-        type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+        type Node = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
-        let mut item_props: HashMap<String, OwnedValue> = HashMap::new();
-        item_props.insert("label".into(), OwnedValue::from(zbus::zvariant::Str::from("Save State")));
-        item_props.insert("enabled".into(), OwnedValue::from(true));
-        item_props.insert("visible".into(), OwnedValue::from(true));
+        let mut item_props: HashMap<String, OwnedVariant> = HashMap::new();
+        item_props.insert("label".into(), OwnedVariant::from(Str::from("Save State")));
+        item_props.insert("enabled".into(), OwnedVariant::from(true));
+        item_props.insert("visible".into(), OwnedVariant::from(true));
         let item_node: Node = (101, item_props, Vec::new());
-        let item_val: OwnedValue = Value::from(item_node).try_into().unwrap();
+        let item_val: OwnedVariant = Variant::from(item_node).try_into().unwrap();
 
-        let mut menu_props: HashMap<String, OwnedValue> = HashMap::new();
-        menu_props.insert("label".into(), OwnedValue::from(zbus::zvariant::Str::from("Game")));
-        menu_props.insert("children-display".into(), OwnedValue::from(zbus::zvariant::Str::from("submenu")));
-        menu_props.insert("enabled".into(), OwnedValue::from(true));
-        menu_props.insert("visible".into(), OwnedValue::from(true));
+        let mut menu_props: HashMap<String, OwnedVariant> = HashMap::new();
+        menu_props.insert("label".into(), OwnedVariant::from(Str::from("Game")));
+        menu_props.insert("children-display".into(), OwnedVariant::from(Str::from("submenu")));
+        menu_props.insert("enabled".into(), OwnedVariant::from(true));
+        menu_props.insert("visible".into(), OwnedVariant::from(true));
         let menu_node: Node = (10, menu_props, vec![item_val]);
-        let menu_val: OwnedValue = Value::from(menu_node).try_into().unwrap();
+        let menu_val: OwnedVariant = Variant::from(menu_node).try_into().unwrap();
 
-        let mut root_props: HashMap<String, OwnedValue> = HashMap::new();
-        root_props.insert("children-display".into(), OwnedValue::from(zbus::zvariant::Str::from("submenu")));
-        root_props.insert("visible".into(), OwnedValue::from(true));
+        let mut root_props: HashMap<String, OwnedVariant> = HashMap::new();
+        root_props.insert("children-display".into(), OwnedVariant::from(Str::from("submenu")));
+        root_props.insert("visible".into(), OwnedVariant::from(true));
         let root_node: Node = (0, root_props, vec![menu_val]);
 
-        let call = zbus::Message::method_call("/Menu", "GetLayout").unwrap().build(&()).unwrap();
-        let reply = zbus::Message::method_return(&call.header()).unwrap().build(&(1_u32, root_node)).unwrap();
+        let call = zbus::Message::method_call("/Menu", "GetLayout").build(&()).unwrap();
+        let reply = zbus::Message::method_return(&call.header()).build(&(1_u32, root_node)).unwrap();
         let body = reply.body();
         let parsed = body.deserialize::<Structure<'_>>().expect("GetLayout body deserializes as Structure");
         let parsed_entries = entries(parsed.fields().get(1).expect("field 1 exists"));

@@ -342,7 +342,7 @@ mod dbus_ifaces {
     use std::sync::atomic::Ordering;
 
     use futures_channel::mpsc;
-    use zbus::zvariant::OwnedObjectPath;
+    use zbus::OwnedObjectPath;
 
     use super::{MenuTarget, SharedRegistry, SharedShiftForced, Signal};
 

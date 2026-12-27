@@ -18,8 +18,7 @@ use std::time::Duration;
 
 use futures_channel::oneshot;
 use indexmap::IndexMap;
-use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::dbus::{self, CallError, Props, Subscription};
 
@@ -130,11 +129,11 @@ type Interfaces = IndexMap<String, Props>;
 
 #[derive(serde::Deserialize)]
 #[serde(transparent)]
-struct Managed(IndexMap<OwnedObjectPath, IndexMap<String, HashMap<String, OwnedValue>>>);
+struct Managed(IndexMap<OwnedObjectPath, IndexMap<String, HashMap<String, OwnedVariant>>>);
 
-impl zbus::zvariant::Type for Managed {
-    const SIGNATURE: &'static zbus::zvariant::Signature =
-        <HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>> as zbus::zvariant::Type>::SIGNATURE;
+impl zbus::Type for Managed {
+    const SIGNATURE: &'static zbus::Signature =
+        <HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>> as zbus::Type>::SIGNATURE;
 }
 
 type Listener = Rc<dyn Fn(&Event)>;
@@ -153,26 +152,28 @@ pub struct Nm {
     subscriptions: RefCell<Vec<Subscription>>,
 }
 
-fn bytes_of(value: &Value<'_>) -> Option<Vec<u8>> {
+fn bytes_of(value: &Variant<'_>) -> Option<Vec<u8>> {
     match value {
-        Value::Array(array) => array.iter().map(|item| if let Value::U8(b) = item { Some(*b) } else { None }).collect(),
-        Value::Value(inner) => bytes_of(inner),
+        Variant::Array(array) => {
+            array.iter().map(|item| if let Variant::U8(b) = item { Some(*b) } else { None }).collect()
+        }
+        Variant::Variant(inner) => bytes_of(inner),
         _ => None,
     }
 }
 
 /// The object paths in a property (an `ao`; empty for anything else).
 #[must_use]
-pub fn paths_of(value: Option<&OwnedValue>) -> Vec<String> {
+pub fn paths_of(value: Option<&OwnedVariant>) -> Vec<String> {
     match value.map(|v| &**v) {
-        Some(Value::Array(array)) => array.iter().map(dbus::value_string).filter(|p| !p.is_empty()).collect(),
+        Some(Variant::Array(array)) => array.iter().map(dbus::value_string).filter(|p| !p.is_empty()).collect(),
         _ => Vec::new(),
     }
 }
 
-fn strings_of(value: Option<&OwnedValue>) -> Vec<String> {
+fn strings_of(value: Option<&OwnedVariant>) -> Vec<String> {
     match value.map(|v| &**v) {
-        Some(Value::Array(array)) => array.iter().map(dbus::value_string).collect(),
+        Some(Variant::Array(array)) => array.iter().map(dbus::value_string).collect(),
         _ => Vec::new(),
     }
 }
@@ -223,7 +224,7 @@ pub struct Profile {
 }
 
 impl Profile {
-    fn get(&self, setting: &str, key: &str) -> Option<&OwnedValue> {
+    fn get(&self, setting: &str, key: &str) -> Option<&OwnedVariant> {
         self.settings.get(setting)?.get(key)
     }
 
@@ -645,16 +646,16 @@ pub struct LiveConnectionInfo {
     pub wifi_security_flags: Option<(i64, i64, i64)>,
 }
 
-fn dict_entry<'a>(value: &'a Value<'a>, key: &str) -> Option<&'a Value<'a>> {
+fn dict_entry<'a>(value: &'a Variant<'a>, key: &str) -> Option<&'a Variant<'a>> {
     match value {
-        Value::Dict(dict) => dict.iter().find(|(k, _)| dbus::value_string(k) == key).map(|(_, v)| v),
-        Value::Value(inner) => dict_entry(inner, key),
+        Variant::Dict(dict) => dict.iter().find(|(k, _)| dbus::value_string(k) == key).map(|(_, v)| v),
+        Variant::Variant(inner) => dict_entry(inner, key),
         _ => None,
     }
 }
 
 fn parse_ip_addresses(props: &Props) -> Vec<String> {
-    let Some(Value::Array(entries)) = props.get("AddressData").map(|v| &**v) else {
+    let Some(Variant::Array(entries)) = props.get("AddressData").map(|v| &**v) else {
         return Vec::new();
     };
     entries
@@ -668,7 +669,7 @@ fn parse_ip_addresses(props: &Props) -> Vec<String> {
 }
 
 fn parse_ip_nameservers(props: &Props) -> Vec<String> {
-    let Some(Value::Array(entries)) = props.get("NameserverData").map(|v| &**v) else {
+    let Some(Variant::Array(entries)) = props.get("NameserverData").map(|v| &**v) else {
         return Vec::new();
     };
     entries
@@ -744,7 +745,7 @@ impl Nm {
             {
                 let weak = weak.clone();
                 move |message| {
-                    type Added = (OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>);
+                    type Added = (OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>);
                     if let (Some(nm), Ok((path, interfaces))) = (weak.upgrade(), message.body().deserialize::<Added>())
                     {
                         Nm::added(&nm, path.as_str(), interfaces);
@@ -780,7 +781,7 @@ impl Nm {
                 move |message| {
                     let path = message.header().path().map(ToString::to_string);
                     let body = message.body();
-                    let args = body.deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>();
+                    let args = body.deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>();
                     if let (Some(nm), Some(path), Ok((interface, changed, _gone))) = (weak.upgrade(), path, args) {
                         Nm::changed(&nm, &path, &interface, changed);
                     }
@@ -880,7 +881,7 @@ impl Nm {
         }
     }
 
-    fn added(this: &Rc<Self>, path: &str, interfaces: HashMap<String, HashMap<String, OwnedValue>>) {
+    fn added(this: &Rc<Self>, path: &str, interfaces: HashMap<String, HashMap<String, OwnedVariant>>) {
         let is_connection = interfaces.contains_key(CONNECTION);
         {
             let mut objects = this.objects.borrow_mut();
@@ -925,7 +926,7 @@ impl Nm {
         });
     }
 
-    fn changed(this: &Rc<Self>, path: &str, interface: &str, changed: HashMap<String, OwnedValue>) {
+    fn changed(this: &Rc<Self>, path: &str, interface: &str, changed: HashMap<String, OwnedVariant>) {
         let names: Vec<String> = changed.keys().cloned().collect();
         let old_connections = this.listed_connections();
         let old_points = this.points_of(path);
@@ -1209,7 +1210,7 @@ impl Nm {
         if zone.is_empty() {
             conn.remove("zone");
         } else {
-            let val = Value::from(zone.to_owned())
+            let val = Variant::from(zone.to_owned())
                 .try_to_owned()
                 .map_err(|e| CallError { name: None, message: e.to_string() })?;
             conn.insert("zone".to_owned(), val);
@@ -1275,7 +1276,7 @@ impl Nm {
     /// NetworkManager refused.
     pub async fn add_and_activate(
         &self,
-        settings: HashMap<String, HashMap<String, OwnedValue>>,
+        settings: HashMap<String, HashMap<String, OwnedVariant>>,
         device: &str,
         point: &str,
     ) -> Result<Option<Active>, CallError> {
@@ -1373,7 +1374,7 @@ impl Nm {
     /// # Errors
     /// NetworkManager refused.
     pub async fn update2(&self, profile: &str, settings: Settings, flags: u32) -> Result<(), CallError> {
-        let args: HashMap<String, OwnedValue> = HashMap::new();
+        let args: HashMap<String, OwnedVariant> = HashMap::new();
         dbus::call(&self.bus, (NM, profile, CONNECTION, "Update2"), &(settings, flags, args), CALL_TIMEOUT)
             .await
             .map(|_| ())
@@ -1394,13 +1395,13 @@ impl Nm {
     /// # Errors
     /// NetworkManager refused.
     pub async fn request_scan(&self, device: &str) -> Result<(), CallError> {
-        let options: HashMap<String, OwnedValue> = HashMap::new();
+        let options: HashMap<String, OwnedVariant> = HashMap::new();
         dbus::call(&self.bus, (NM, device, WIRELESS, "RequestScan"), &(options,), CALL_TIMEOUT).await.map(|_| ())
     }
 
     /// Set a manager property that is a boolean (`dbus_set_property`), without waiting.
     pub fn set_flag(&self, name: &str, on: bool) {
-        let (bus, body) = (self.bus.clone(), (NM.to_owned(), name.to_owned(), Value::from(on)));
+        let (bus, body) = (self.bus.clone(), (NM.to_owned(), name.to_owned(), Variant::from(on)));
         dbus::spawn(async move {
             let _ = dbus::call(&bus, (NM, NM_PATH, dbus::PROPERTIES, "Set"), &body, CALL_TIMEOUT).await;
         });
@@ -1547,7 +1548,7 @@ pub fn hotspot_settings(
     ssid: &str,
     password: &str,
     interface: Option<&str>,
-) -> Result<HashMap<String, HashMap<String, OwnedValue>>, CallError> {
+) -> Result<HashMap<String, HashMap<String, OwnedVariant>>, CallError> {
     let ssid_clean = ssid.trim();
     if ssid_clean.is_empty() || ssid_clean.len() > 32 {
         return Err(CallError { name: None, message: "Hotspot name must be between 1 and 32 characters".to_owned() });
@@ -1559,38 +1560,38 @@ pub fn hotspot_settings(
             message: "Hotspot password must be 8 to 63 printable characters".to_owned(),
         });
     }
-    let to_val = |v: Value<'_>| v.try_to_owned().map_err(|e| CallError { name: None, message: e.to_string() });
+    let to_val = |v: Variant<'_>| v.try_to_owned().map_err(|e| CallError { name: None, message: e.to_string() });
     let mut conn = HashMap::from([
-        ("id".to_owned(), to_val(Value::from(HOTSPOT_PROFILE_ID.to_owned()))?),
-        ("uuid".to_owned(), to_val(Value::from(glib::uuid_string_random().to_string()))?),
-        ("type".to_owned(), to_val(Value::from("802-11-wireless".to_owned()))?),
-        ("autoconnect".to_owned(), to_val(Value::from(false))?),
-        ("zone".to_owned(), to_val(Value::from(ZONE_PRIVATE.to_owned()))?),
+        ("id".to_owned(), to_val(Variant::from(HOTSPOT_PROFILE_ID.to_owned()))?),
+        ("uuid".to_owned(), to_val(Variant::from(glib::uuid_string_random().to_string()))?),
+        ("type".to_owned(), to_val(Variant::from("802-11-wireless".to_owned()))?),
+        ("autoconnect".to_owned(), to_val(Variant::from(false))?),
+        ("zone".to_owned(), to_val(Variant::from(ZONE_PRIVATE.to_owned()))?),
     ]);
     if let Some(iface) = interface.filter(|s| !s.is_empty()) {
-        conn.insert("interface-name".to_owned(), to_val(Value::from(iface.to_owned()))?);
+        conn.insert("interface-name".to_owned(), to_val(Variant::from(iface.to_owned()))?);
     }
     let wireless = HashMap::from([
-        ("ssid".to_owned(), to_val(Value::from(ssid_clean.as_bytes().to_vec()))?),
-        ("mode".to_owned(), to_val(Value::from("ap".to_owned()))?),
-        ("band".to_owned(), to_val(Value::from("bg".to_owned()))?),
+        ("ssid".to_owned(), to_val(Variant::from(ssid_clean.as_bytes().to_vec()))?),
+        ("mode".to_owned(), to_val(Variant::from("ap".to_owned()))?),
+        ("band".to_owned(), to_val(Variant::from("bg".to_owned()))?),
     ]);
     let security = HashMap::from([
-        ("key-mgmt".to_owned(), to_val(Value::from("wpa-psk".to_owned()))?),
-        ("proto".to_owned(), to_val(Value::from(vec!["rsn".to_owned()]))?),
-        ("pairwise".to_owned(), to_val(Value::from(vec!["ccmp".to_owned()]))?),
-        ("group".to_owned(), to_val(Value::from(vec!["ccmp".to_owned()]))?),
-        ("psk".to_owned(), to_val(Value::from(password.to_owned()))?),
+        ("key-mgmt".to_owned(), to_val(Variant::from("wpa-psk".to_owned()))?),
+        ("proto".to_owned(), to_val(Variant::from(vec!["rsn".to_owned()]))?),
+        ("pairwise".to_owned(), to_val(Variant::from(vec!["ccmp".to_owned()]))?),
+        ("group".to_owned(), to_val(Variant::from(vec!["ccmp".to_owned()]))?),
+        ("psk".to_owned(), to_val(Variant::from(password.to_owned()))?),
     ]);
-    let mut ipv4 = HashMap::from([("method".to_owned(), to_val(Value::from("shared".to_owned()))?)]);
+    let mut ipv4 = HashMap::from([("method".to_owned(), to_val(Variant::from("shared".to_owned()))?)]);
     if let Some(gw_ip) = choose_non_colliding_shared_gateway(interface) {
-        let addr_entry: HashMap<String, OwnedValue> = HashMap::from([
-            ("address".to_owned(), to_val(Value::from(gw_ip))?),
-            ("prefix".to_owned(), to_val(Value::from(24_u32))?),
+        let addr_entry: HashMap<String, OwnedVariant> = HashMap::from([
+            ("address".to_owned(), to_val(Variant::from(gw_ip))?),
+            ("prefix".to_owned(), to_val(Variant::from(24_u32))?),
         ]);
-        ipv4.insert("address-data".to_owned(), to_val(Value::from(vec![addr_entry]))?);
+        ipv4.insert("address-data".to_owned(), to_val(Variant::from(vec![addr_entry]))?);
     }
-    let ipv6 = HashMap::from([("method".to_owned(), to_val(Value::from("ignore".to_owned()))?)]);
+    let ipv6 = HashMap::from([("method".to_owned(), to_val(Variant::from("ignore".to_owned()))?)]);
     Ok(HashMap::from([
         ("connection".to_owned(), conn),
         ("802-11-wireless".to_owned(), wireless),
@@ -1611,7 +1612,7 @@ pub fn hotspot_profile_settings(
     password: &str,
     interface: Option<&str>,
     zone: &str,
-) -> Result<HashMap<String, HashMap<String, OwnedValue>>, CallError> {
+) -> Result<HashMap<String, HashMap<String, OwnedVariant>>, CallError> {
     let ssid_clean = profile.ssid.trim();
     if ssid_clean.is_empty() || ssid_clean.len() > 32 {
         return Err(CallError { name: None, message: "Hotspot name must be between 1 and 32 characters".to_owned() });
@@ -1626,39 +1627,39 @@ pub fn hotspot_profile_settings(
             });
         }
     }
-    let to_val = |v: Value<'_>| v.try_to_owned().map_err(|e| CallError { name: None, message: e.to_string() });
+    let to_val = |v: Variant<'_>| v.try_to_owned().map_err(|e| CallError { name: None, message: e.to_string() });
     let mut conn = HashMap::from([
-        ("id".to_owned(), to_val(Value::from(HOTSPOT_PROFILE_ID.to_owned()))?),
-        ("uuid".to_owned(), to_val(Value::from(glib::uuid_string_random().to_string()))?),
-        ("type".to_owned(), to_val(Value::from("802-11-wireless".to_owned()))?),
-        ("autoconnect".to_owned(), to_val(Value::from(false))?),
-        ("zone".to_owned(), to_val(Value::from(zone.to_owned()))?),
+        ("id".to_owned(), to_val(Variant::from(HOTSPOT_PROFILE_ID.to_owned()))?),
+        ("uuid".to_owned(), to_val(Variant::from(glib::uuid_string_random().to_string()))?),
+        ("type".to_owned(), to_val(Variant::from("802-11-wireless".to_owned()))?),
+        ("autoconnect".to_owned(), to_val(Variant::from(false))?),
+        ("zone".to_owned(), to_val(Variant::from(zone.to_owned()))?),
     ]);
     if let Some(iface) = interface.filter(|s| !s.is_empty()) {
-        conn.insert("interface-name".to_owned(), to_val(Value::from(iface.to_owned()))?);
+        conn.insert("interface-name".to_owned(), to_val(Variant::from(iface.to_owned()))?);
     }
     let mut wireless = HashMap::from([
-        ("ssid".to_owned(), to_val(Value::from(ssid_clean.as_bytes().to_vec()))?),
-        ("mode".to_owned(), to_val(Value::from("ap".to_owned()))?),
+        ("ssid".to_owned(), to_val(Variant::from(ssid_clean.as_bytes().to_vec()))?),
+        ("mode".to_owned(), to_val(Variant::from("ap".to_owned()))?),
     ]);
     if matches!(profile.band.as_str(), "a" | "bg") {
-        wireless.insert("band".to_owned(), to_val(Value::from(profile.band.clone()))?);
+        wireless.insert("band".to_owned(), to_val(Variant::from(profile.band.clone()))?);
     }
     if profile.hidden_ssid {
-        wireless.insert("hidden".to_owned(), to_val(Value::from(true))?);
+        wireless.insert("hidden".to_owned(), to_val(Variant::from(true))?);
     }
     if profile.ap_isolation {
-        wireless.insert("ap-isolation".to_owned(), to_val(Value::from(1_i32))?);
+        wireless.insert("ap-isolation".to_owned(), to_val(Variant::from(1_i32))?);
     }
-    let mut ipv4 = HashMap::from([("method".to_owned(), to_val(Value::from("shared".to_owned()))?)]);
+    let mut ipv4 = HashMap::from([("method".to_owned(), to_val(Variant::from("shared".to_owned()))?)]);
     if let Some(gw_ip) = choose_non_colliding_shared_gateway(interface) {
-        let addr_entry: HashMap<String, OwnedValue> = HashMap::from([
-            ("address".to_owned(), to_val(Value::from(gw_ip))?),
-            ("prefix".to_owned(), to_val(Value::from(24_u32))?),
+        let addr_entry: HashMap<String, OwnedVariant> = HashMap::from([
+            ("address".to_owned(), to_val(Variant::from(gw_ip))?),
+            ("prefix".to_owned(), to_val(Variant::from(24_u32))?),
         ]);
-        ipv4.insert("address-data".to_owned(), to_val(Value::from(vec![addr_entry]))?);
+        ipv4.insert("address-data".to_owned(), to_val(Variant::from(vec![addr_entry]))?);
     }
-    let ipv6 = HashMap::from([("method".to_owned(), to_val(Value::from("ignore".to_owned()))?)]);
+    let ipv6 = HashMap::from([("method".to_owned(), to_val(Variant::from("ignore".to_owned()))?)]);
     let mut map = HashMap::from([
         ("connection".to_owned(), conn),
         ("802-11-wireless".to_owned(), wireless),
@@ -1668,16 +1669,16 @@ pub fn hotspot_profile_settings(
     if !is_open {
         let security = if profile.security == "wpa3" {
             HashMap::from([
-                ("key-mgmt".to_owned(), to_val(Value::from("sae".to_owned()))?),
-                ("psk".to_owned(), to_val(Value::from(password.to_owned()))?),
+                ("key-mgmt".to_owned(), to_val(Variant::from("sae".to_owned()))?),
+                ("psk".to_owned(), to_val(Variant::from(password.to_owned()))?),
             ])
         } else {
             HashMap::from([
-                ("key-mgmt".to_owned(), to_val(Value::from("wpa-psk".to_owned()))?),
-                ("proto".to_owned(), to_val(Value::from(vec!["rsn".to_owned()]))?),
-                ("pairwise".to_owned(), to_val(Value::from(vec!["ccmp".to_owned()]))?),
-                ("group".to_owned(), to_val(Value::from(vec!["ccmp".to_owned()]))?),
-                ("psk".to_owned(), to_val(Value::from(password.to_owned()))?),
+                ("key-mgmt".to_owned(), to_val(Variant::from("wpa-psk".to_owned()))?),
+                ("proto".to_owned(), to_val(Variant::from(vec!["rsn".to_owned()]))?),
+                ("pairwise".to_owned(), to_val(Variant::from(vec!["ccmp".to_owned()]))?),
+                ("group".to_owned(), to_val(Variant::from(vec!["ccmp".to_owned()]))?),
+                ("psk".to_owned(), to_val(Variant::from(password.to_owned()))?),
             ])
         };
         map.insert("802-11-wireless-security".to_owned(), security);
@@ -1727,7 +1728,7 @@ fn pick_non_colliding_shared_gateway(ip_output: &str, exclude_iface: Option<&str
 mod tests {
     use super::*;
 
-    fn profile(settings: &[(&str, &[(&str, Value<'static>)])]) -> Profile {
+    fn profile(settings: &[(&str, &[(&str, Variant<'static>)])]) -> Profile {
         let mut all = Settings::new();
         for (name, props) in settings {
             let props: Props = props.iter().map(|(k, v)| ((*k).to_owned(), v.try_to_owned().unwrap())).collect();
@@ -1753,9 +1754,12 @@ mod tests {
     #[test]
     fn a_saved_profile_fits_its_network() {
         let saved = profile(&[
-            ("connection", &[("type", Value::from("802-11-wireless")), ("id", Value::from("Home"))]),
-            ("802-11-wireless", &[("ssid", Value::from(b"Home".to_vec())), ("mode", Value::from("infrastructure"))]),
-            ("802-11-wireless-security", &[("key-mgmt", Value::from("wpa-psk"))]),
+            ("connection", &[("type", Variant::from("802-11-wireless")), ("id", Variant::from("Home"))]),
+            (
+                "802-11-wireless",
+                &[("ssid", Variant::from(b"Home".to_vec())), ("mode", Variant::from("infrastructure"))],
+            ),
+            ("802-11-wireless-security", &[("key-mgmt", Variant::from("wpa-psk"))]),
         ]);
         assert!(connection_valid(&point(SEC_KEY_MGMT_PSK), &saved));
         assert!(!connection_valid(&point(0), &saved)); // the network became open: not this profile

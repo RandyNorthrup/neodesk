@@ -23,6 +23,10 @@ All notable changes to NeoDesk are recorded here. The format follows
   - Fixed a 60-second cold-boot timeout stall in `ensure_runtime_ready()` by polling unprivileged `waydroid app list` instead of root-only `waydroid shell getprop` and verifying PackageManager readiness before returning.
   - Enabled automatic native `.desktop` registration and clean uninstallation for user-installed Play Store Google apps (`com.google.android.calculator`, `youtube`, `gm`, `deskclock`, `contacts`, `dialer`, `com.android.chrome`) while keeping core GApps/ROM system packages strictly protected via core allowlist + `/data/app/` verification.
 
+### Security
+- **Upgraded `zbus` `5.19.0` → `6.9.0` (`RUSTSEC-2026-0724` / `GHSA-pw6x-mf6v-82h4`, `Cargo.toml`, `Cargo.lock`, `osv-scanner.toml`, `crates/neodesk-{services,bar,greeter,lock,shell}/`):**
+  - Migrated all five D-Bus crates to `zbus 6.9.0`, resolving the D-Bus unknown-header-field disconnect DoS (`RUSTSEC-2026-0724`), eliminating the three legacy unmaintained `zvariant`/`zbus_names`/`zvariant_derive` companion crates, and passing both `osv-scanner` and `cargo deny check advisories` with zero findings.
+
 ## [0.2.9] - 2026-12-26
 
 ### Added

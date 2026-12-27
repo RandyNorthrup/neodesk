@@ -29,7 +29,7 @@ use neodesk_shell::settings::controls::{Control, Res, Row};
 use neodesk_shell::settings::tools::Runner;
 use neodesk_shell::settings::view::QuestionView;
 use serde_json::{Value, json};
-use zbus::zvariant::{self, OwnedValue, Value as ZValue};
+use zbus::{Array, Dict, ObjectPath, OwnedVariant, Signature, Structure, Variant as ZVariant};
 
 fn cases() -> Value {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/settings_connected_cases.json");
@@ -61,46 +61,46 @@ fn failed(message: &str) -> Value {
 
 // GVariant text → D-Bus values ---------------------------------------------------------------------------------------
 
-fn signature(text: &str) -> zvariant::Signature {
+fn signature(text: &str) -> Signature {
     text.parse().unwrap()
 }
 
-fn to_value(variant: &glib::Variant) -> ZValue<'static> {
+fn to_value(variant: &glib::Variant) -> ZVariant<'static> {
     let kind = variant.type_().as_str().to_owned();
     match kind.as_str() {
-        "b" => ZValue::Bool(variant.get::<bool>().unwrap()),
-        "y" => ZValue::U8(variant.get::<u8>().unwrap()),
-        "n" => ZValue::I16(variant.get::<i16>().unwrap()),
-        "q" => ZValue::U16(variant.get::<u16>().unwrap()),
-        "i" => ZValue::I32(variant.get::<i32>().unwrap()),
-        "u" => ZValue::U32(variant.get::<u32>().unwrap()),
-        "x" => ZValue::I64(variant.get::<i64>().unwrap()),
-        "t" => ZValue::U64(variant.get::<u64>().unwrap()),
-        "d" => ZValue::F64(variant.get::<f64>().unwrap()),
-        "s" => ZValue::from(variant.str().unwrap().to_owned()),
-        "o" => ZValue::ObjectPath(zvariant::ObjectPath::try_from(variant.str().unwrap().to_owned()).unwrap()),
-        "v" => ZValue::Value(Box::new(to_value(&variant.as_variant().unwrap()))),
+        "b" => ZVariant::Bool(variant.get::<bool>().unwrap()),
+        "y" => ZVariant::U8(variant.get::<u8>().unwrap()),
+        "n" => ZVariant::I16(variant.get::<i16>().unwrap()),
+        "q" => ZVariant::U16(variant.get::<u16>().unwrap()),
+        "i" => ZVariant::I32(variant.get::<i32>().unwrap()),
+        "u" => ZVariant::U32(variant.get::<u32>().unwrap()),
+        "x" => ZVariant::I64(variant.get::<i64>().unwrap()),
+        "t" => ZVariant::U64(variant.get::<u64>().unwrap()),
+        "d" => ZVariant::F64(variant.get::<f64>().unwrap()),
+        "s" => ZVariant::from(variant.str().unwrap().to_owned()),
+        "o" => ZVariant::ObjectPath(ObjectPath::try_from(variant.str().unwrap().to_owned()).unwrap()),
+        "v" => ZVariant::Variant(Box::new(to_value(&variant.as_variant().unwrap()))),
         _ if kind.starts_with("a{") => {
             let (key, value) = (&kind[2..3], &kind[3..kind.len() - 1]);
-            let mut dict = zvariant::Dict::new(&signature(key), &signature(value));
+            let mut dict = Dict::new(&signature(key), &signature(value));
             for entry in variant.iter() {
                 dict.append(to_value(&entry.child_value(0)), to_value(&entry.child_value(1))).unwrap();
             }
-            ZValue::Dict(dict)
+            ZVariant::Dict(dict)
         }
         _ if kind.starts_with('a') => {
-            let mut array = zvariant::Array::new(&signature(&kind[1..]));
+            let mut array = Array::new(&signature(&kind[1..]));
             for item in variant.iter() {
                 array.append(to_value(&item)).unwrap();
             }
-            ZValue::Array(array)
+            ZVariant::Array(array)
         }
         _ if kind.starts_with('(') => {
-            let mut builder = zvariant::StructureBuilder::new();
+            let mut builder = Structure::builder();
             for field in variant.iter() {
                 builder = builder.append_field(to_value(&field));
             }
-            ZValue::Structure(builder.build().unwrap())
+            ZVariant::Structure(builder.build().unwrap())
         }
         other => panic!("no conversion for {other}"),
     }
@@ -118,24 +118,24 @@ fn settings(text: &str) -> nm::Settings {
         let mut props = HashMap::new();
         for entry in setting.child_value(1).iter() {
             let key = entry.child_value(0).str().unwrap().to_owned();
-            props.insert(key, OwnedValue::try_from(to_value(&entry.child_value(1).as_variant().unwrap())).unwrap());
+            props.insert(key, OwnedVariant::try_from(to_value(&entry.child_value(1).as_variant().unwrap())).unwrap());
         }
         found.insert(name, props);
     }
     found
 }
 
-fn to_json(value: &ZValue<'_>) -> Value {
+fn to_json(value: &ZVariant<'_>) -> Value {
     match value {
-        ZValue::Bool(b) => json!(b),
-        ZValue::U8(n) => json!(n),
-        ZValue::I32(n) => json!(n),
-        ZValue::U32(n) => json!(n),
-        ZValue::I64(n) => json!(n),
-        ZValue::Str(s) => json!(s.as_str()),
-        ZValue::Value(inner) => to_json(inner),
-        ZValue::Array(array) => Value::Array(array.inner().iter().map(to_json).collect()),
-        ZValue::Dict(dict) => {
+        ZVariant::Bool(b) => json!(b),
+        ZVariant::U8(n) => json!(n),
+        ZVariant::I32(n) => json!(n),
+        ZVariant::U32(n) => json!(n),
+        ZVariant::I64(n) => json!(n),
+        ZVariant::Str(s) => json!(s.as_str()),
+        ZVariant::Variant(inner) => to_json(inner),
+        ZVariant::Array(array) => Value::Array(array.inner().iter().map(to_json).collect()),
+        ZVariant::Dict(dict) => {
             Value::Object(dict.iter().map(|(k, v)| (to_json(k).as_str().unwrap().to_owned(), to_json(v))).collect())
         }
         other => panic!("no JSON for {other:?}"),

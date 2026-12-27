@@ -11,8 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{Connection, OwnedObjectPath, Variant};
 
 use crate::dbus::{self, Props, Subscription};
 use crate::sources::Listeners;
@@ -79,7 +78,7 @@ pub fn parse_peripheral_battery(path: &str, props: &Props) -> Option<PeripheralB
     let pct = props
         .get("Percentage")
         .and_then(|v| match **v {
-            Value::F64(f) => Some(f.round_ties_even() as i64),
+            Variant::F64(f) => Some(f.round_ties_even() as i64),
             _ => dbus::value_integer(v),
         })?
         .clamp(0, 100);
@@ -223,13 +222,13 @@ impl Power {
                 power.battery.replace(values);
             } else if interface == UPOWER {
                 let on_battery = values.get("OnBattery").and_then(|v| match **v {
-                    Value::Bool(b) => Some(b),
+                    Variant::Bool(b) => Some(b),
                     _ => None,
                 });
                 power.on_battery.set(on_battery);
             } else {
                 let profile = values.get("ActiveProfile").and_then(|v| match &**v {
-                    Value::Str(s) => Some(s.to_string()),
+                    Variant::Str(s) => Some(s.to_string()),
                     _ => None,
                 });
                 power.profile.replace(profile);
@@ -241,7 +240,7 @@ impl Power {
     /// Switch power-profiles-daemon to `profile` (its change signal then updates `profile`).
     pub fn set_profile(&self, profile: &str) {
         let Some(bus) = self.bus.clone() else { return };
-        let body = (PROFILES.to_owned(), "ActiveProfile".to_owned(), Value::from(profile.to_owned()));
+        let body = (PROFILES.to_owned(), "ActiveProfile".to_owned(), Variant::from(profile.to_owned()));
         dbus::spawn(async move {
             let _ = dbus::call(&bus, (PROFILES, PROFILES_PATH, dbus::PROPERTIES, "Set"), &body, CALL_TIMEOUT).await;
         });
@@ -250,19 +249,19 @@ impl Power {
 
 #[cfg(test)]
 mod tests {
-    use zbus::zvariant::OwnedValue;
+    use zbus::OwnedVariant;
 
     use super::*;
 
     #[test]
     fn parses_upower_peripheral_batteries_and_skips_system_batteries() {
         let mut mouse = Props::new();
-        mouse.insert("PowerSupply".into(), OwnedValue::from(false));
-        mouse.insert("IsPresent".into(), OwnedValue::from(true));
-        mouse.insert("Type".into(), OwnedValue::from(5_u32));
-        mouse.insert("Model".into(), Value::from("MX Master 3S").try_to_owned().unwrap());
-        mouse.insert("Percentage".into(), Value::F64(82.0).try_to_owned().unwrap());
-        mouse.insert("State".into(), OwnedValue::from(2_u32));
+        mouse.insert("PowerSupply".into(), OwnedVariant::from(false));
+        mouse.insert("IsPresent".into(), OwnedVariant::from(true));
+        mouse.insert("Type".into(), OwnedVariant::from(5_u32));
+        mouse.insert("Model".into(), Variant::from("MX Master 3S").try_to_owned().unwrap());
+        mouse.insert("Percentage".into(), Variant::F64(82.0).try_to_owned().unwrap());
+        mouse.insert("State".into(), OwnedVariant::from(2_u32));
         let parsed = parse_peripheral_battery("/org/freedesktop/UPower/devices/mouse_dev_1", &mouse).expect("mouse");
         assert_eq!(parsed.name, "MX Master 3S");
         assert_eq!(parsed.kind, "Mouse");
@@ -271,7 +270,7 @@ mod tests {
 
         // Laptop system battery (PowerSupply=true) must be excluded from peripherals list.
         let mut sys_bat = mouse;
-        sys_bat.insert("PowerSupply".into(), OwnedValue::from(true));
+        sys_bat.insert("PowerSupply".into(), OwnedVariant::from(true));
         assert!(parse_peripheral_battery("/org/freedesktop/UPower/devices/battery_BAT0", &sys_bat).is_none());
     }
 }

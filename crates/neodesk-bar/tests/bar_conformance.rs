@@ -16,7 +16,7 @@ use neodesk_bar::flyouts::{battery, network};
 use neodesk_bar::text::{self, BatteryState, BluetoothState, Link, NetworkState, Power, VolumeState};
 use neodesk_bar::{audio, tooltip};
 use serde_json::Value as Json;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 fn cases() -> Json {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/bar_cases.json");
@@ -164,12 +164,12 @@ fn props(json: &Json) -> Props {
     let mut props = Props::new();
     for (key, typed) in json.as_object().unwrap() {
         let value = match typed[0].as_str().unwrap() {
-            "b" => Value::from(typed[1].as_bool().unwrap()),
-            "i" => Value::from(typed[1].as_i64().unwrap()),
-            "d" => Value::from(typed[1].as_f64().unwrap()),
-            _ => Value::from(string(&typed[1])),
+            "b" => Variant::from(typed[1].as_bool().unwrap()),
+            "i" => Variant::from(typed[1].as_i64().unwrap()),
+            "d" => Variant::from(typed[1].as_f64().unwrap()),
+            _ => Variant::from(string(&typed[1])),
         };
-        props.insert(key.clone(), OwnedValue::try_from(value).unwrap());
+        props.insert(key.clone(), OwnedVariant::try_from(value).unwrap());
     }
     props
 }

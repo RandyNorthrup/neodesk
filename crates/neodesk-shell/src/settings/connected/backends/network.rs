@@ -23,7 +23,7 @@ use neodesk_core::hotspot::{HotspotProfile, HotspotProfileStore};
 use neodesk_services::dbus::{self, CallError};
 use neodesk_services::nm::{self, Nm};
 use wait_timeout::ChildExt;
-use zbus::zvariant::{OwnedValue, Str, Value};
+use zbus::{OwnedVariant, Str, Variant};
 
 use super::ipaddr::{self, IPV4, IPV6, Interface, Ip};
 use crate::settings::controls::{Res, SettingError};
@@ -734,40 +734,40 @@ pub fn networks_from(adapters: &[(Option<String>, Vec<nm::AccessPoint>)], saved:
 
 // Reading a profile's settings --------------------------------------------------------------------------------------
 
-fn value_text(value: &Value<'_>) -> Option<String> {
+fn value_text(value: &Variant<'_>) -> Option<String> {
     match value {
-        Value::Str(text) => Some(text.to_string()),
-        Value::Value(inner) => value_text(inner),
+        Variant::Str(text) => Some(text.to_string()),
+        Variant::Variant(inner) => value_text(inner),
         _ => None,
     }
 }
 
-fn value_bool(value: &Value<'_>) -> Option<bool> {
+fn value_bool(value: &Variant<'_>) -> Option<bool> {
     match value {
-        Value::Bool(flag) => Some(*flag),
-        Value::Value(inner) => value_bool(inner),
+        Variant::Bool(flag) => Some(*flag),
+        Variant::Variant(inner) => value_bool(inner),
         _ => None,
     }
 }
 
-fn items<'a>(value: &'a Value<'a>) -> &'a [Value<'a>] {
+fn items<'a>(value: &'a Variant<'a>) -> &'a [Variant<'a>] {
     match value {
-        Value::Array(array) => array.inner(),
-        Value::Value(inner) => items(inner),
+        Variant::Array(array) => array.inner(),
+        Variant::Variant(inner) => items(inner),
         _ => &[],
     }
 }
 
-fn dict_entry<'a>(value: &'a Value<'a>, key: &str) -> Option<&'a Value<'a>> {
+fn dict_entry<'a>(value: &'a Variant<'a>, key: &str) -> Option<&'a Variant<'a>> {
     match value {
-        Value::Dict(dict) => dict.iter().find(|(k, _)| value_text(k).as_deref() == Some(key)).map(|(_, v)| v),
-        Value::Value(inner) => dict_entry(inner, key),
+        Variant::Dict(dict) => dict.iter().find(|(k, _)| value_text(k).as_deref() == Some(key)).map(|(_, v)| v),
+        Variant::Variant(inner) => dict_entry(inner, key),
         _ => None,
     }
 }
 
-fn bytes(value: &Value<'_>) -> Option<Vec<u8>> {
-    items(value).iter().map(|v| if let Value::U8(b) = v { Some(*b) } else { None }).collect()
+fn bytes(value: &Variant<'_>) -> Option<Vec<u8>> {
+    items(value).iter().map(|v| if let Variant::U8(b) = v { Some(*b) } else { None }).collect()
 }
 
 fn text_of(props: Option<&dbus::Props>, key: &str) -> Option<String> {
@@ -801,7 +801,7 @@ fn addresses(props: &dbus::Props, family: u8) -> Vec<(String, i64)> {
 }
 
 /// A legacy address: (address, prefix, gateway).
-fn legacy_address(entry: &Value<'_>, family: u8) -> Option<(String, i64, String)> {
+fn legacy_address(entry: &Variant<'_>, family: u8) -> Option<(String, i64, String)> {
     if family == IPV4 {
         let parts: Vec<i64> = items(entry).iter().filter_map(dbus::value_integer).collect();
         let (address, prefix, gateway) = (*parts.first()?, *parts.get(1)?, parts.get(2).copied().unwrap_or(0));
@@ -809,7 +809,7 @@ fn legacy_address(entry: &Value<'_>, family: u8) -> Option<(String, i64, String)
         let gateway = if gateway == 0 { String::new() } else { ipaddr::from_legacy_v4(as_u32(gateway)) };
         return Some((ipaddr::from_legacy_v4(as_u32(address)), prefix, gateway));
     }
-    let Value::Structure(structure) = entry else { return None };
+    let Variant::Structure(structure) = entry else { return None };
     let fields = structure.fields();
     let address = ipaddr::from_bytes_v6(&bytes(fields.first()?)?)?;
     let prefix = fields.get(1).and_then(dbus::value_integer).unwrap_or(0);
@@ -897,12 +897,12 @@ pub fn details_of(settings: &nm::Settings) -> Details {
 
 // Editing a profile's settings ---------------------------------------------------------------------------------------
 
-fn owned(value: Value<'_>) -> Res<OwnedValue> {
+fn owned(value: Variant<'_>) -> Res<OwnedVariant> {
     value.try_into_owned().map_err(|err| SettingError(err.to_string()))
 }
 
-fn text_value(text: &str) -> OwnedValue {
-    OwnedValue::from(Str::from(text.to_owned()))
+fn text_value(text: &str) -> OwnedVariant {
+    OwnedVariant::from(Str::from(text.to_owned()))
 }
 
 fn setting_mut<'a>(settings: &'a mut nm::Settings, name: &str) -> &'a mut dbus::Props {
@@ -923,31 +923,31 @@ pub fn apply_ip(settings: &mut nm::Settings, family: u8, method: &str, fixed: Op
         props.remove(key);
     }
     let Some(fixed) = fixed else { return Ok(()) };
-    let entry: HashMap<String, Value<'static>> = [
-        ("address".to_owned(), Value::from(fixed.interface.ip.without_zone().ntop())),
-        ("prefix".to_owned(), Value::from(fixed.interface.prefix)),
+    let entry: HashMap<String, Variant<'static>> = [
+        ("address".to_owned(), Variant::from(fixed.interface.ip.without_zone().ntop())),
+        ("prefix".to_owned(), Variant::from(fixed.interface.prefix)),
     ]
     .into_iter()
     .collect();
-    props.insert("address-data".to_owned(), owned(Value::from(vec![entry]))?);
+    props.insert("address-data".to_owned(), owned(Variant::from(vec![entry]))?);
     if let Some(gateway) = &fixed.gateway {
         props.insert("gateway".to_owned(), text_value(&gateway.ntop()));
     }
     if !fixed.servers.is_empty() {
         let servers: Vec<String> = fixed.servers.iter().map(Ip::ntop).collect();
-        props.insert("dns-data".to_owned(), owned(Value::from(servers))?);
+        props.insert("dns-data".to_owned(), owned(Variant::from(servers))?);
     }
     Ok(())
 }
 
 /// Join automatically.
 pub fn apply_autoconnect(settings: &mut nm::Settings, enabled: bool) {
-    setting_mut(settings, "connection").insert("autoconnect".to_owned(), OwnedValue::from(enabled));
+    setting_mut(settings, "connection").insert("autoconnect".to_owned(), OwnedVariant::from(enabled));
 }
 
 /// Metered (an `NMMetered` value).
 pub fn apply_metered(settings: &mut nm::Settings, value: i32) {
-    setting_mut(settings, "connection").insert("metered".to_owned(), OwnedValue::from(value));
+    setting_mut(settings, "connection").insert("metered".to_owned(), OwnedVariant::from(value));
 }
 
 /// Firewall zone (`""` for default, `"public"`, or `"home"`).
@@ -980,7 +980,7 @@ pub fn apply_mac_policy(settings: &mut nm::Settings, policy: &str) -> Res<()> {
 /// A proxy auto-configuration URL ("" for no proxy).
 pub fn apply_proxy(settings: &mut nm::Settings, url: &str) {
     let proxy = setting_mut(settings, "proxy");
-    proxy.insert("method".to_owned(), OwnedValue::from(if url.is_empty() { PROXY_NONE } else { PROXY_AUTO }));
+    proxy.insert("method".to_owned(), OwnedVariant::from(if url.is_empty() { PROXY_NONE } else { PROXY_AUTO }));
     if url.is_empty() {
         proxy.remove("pac-url");
     } else {
@@ -1057,10 +1057,10 @@ pub fn verify(settings: &nm::Settings) -> Option<String> {
 /// A value cannot be written.
 pub fn new_wifi(ssid: &str, password: &str, hidden: bool) -> Res<nm::Settings> {
     let mut wifi = dbus::Props::new();
-    wifi.insert("ssid".to_owned(), owned(Value::from(ssid.as_bytes().to_vec()))?);
-    wifi.insert("mac-address-denylist".to_owned(), owned(Value::from(Vec::<String>::new()))?);
+    wifi.insert("ssid".to_owned(), owned(Variant::from(ssid.as_bytes().to_vec()))?);
+    wifi.insert("mac-address-denylist".to_owned(), owned(Variant::from(Vec::<String>::new()))?);
     if hidden {
-        wifi.insert("hidden".to_owned(), OwnedValue::from(true));
+        wifi.insert("hidden".to_owned(), OwnedVariant::from(true));
     }
     let mut settings = nm::Settings::new();
     if !password.is_empty() {
@@ -1101,20 +1101,20 @@ pub fn new_enterprise_wifi(
         return Err(SettingError(format!("unsupported inner authentication '{phase2_auth}'")));
     }
     let mut wifi = dbus::Props::new();
-    wifi.insert("ssid".to_owned(), owned(Value::from(ssid.as_bytes().to_vec()))?);
-    wifi.insert("mac-address-denylist".to_owned(), owned(Value::from(Vec::<String>::new()))?);
+    wifi.insert("ssid".to_owned(), owned(Variant::from(ssid.as_bytes().to_vec()))?);
+    wifi.insert("mac-address-denylist".to_owned(), owned(Variant::from(Vec::<String>::new()))?);
     wifi.insert("security".to_owned(), text_value(SECURITY));
     if hidden {
-        wifi.insert("hidden".to_owned(), OwnedValue::from(true));
+        wifi.insert("hidden".to_owned(), OwnedVariant::from(true));
     }
     let mut security = dbus::Props::new();
     security.insert("key-mgmt".to_owned(), text_value("wpa-eap"));
     let mut dot1x = dbus::Props::new();
-    dot1x.insert("eap".to_owned(), owned(Value::from(vec![eap.to_owned()]))?);
+    dot1x.insert("eap".to_owned(), owned(Variant::from(vec![eap.to_owned()]))?);
     dot1x.insert("phase2-auth".to_owned(), text_value(phase2_auth));
     dot1x.insert("identity".to_owned(), text_value(identity));
     dot1x.insert("password".to_owned(), text_value(password));
-    dot1x.insert("system-ca-certs".to_owned(), OwnedValue::from(true));
+    dot1x.insert("system-ca-certs".to_owned(), OwnedVariant::from(true));
     let mut settings = nm::Settings::new();
     settings.insert(WIRELESS.to_owned(), wifi);
     settings.insert(SECURITY.to_owned(), security);
@@ -3403,7 +3403,7 @@ mod tests {
                 let value = if let Some(id) = inner.str() {
                     text_value(id)
                 } else {
-                    owned(Value::from(inner.fixed_array::<u8>().unwrap().to_vec())).unwrap()
+                    owned(Variant::from(inner.fixed_array::<u8>().unwrap().to_vec())).unwrap()
                 };
                 props.insert(entry.child_value(0).str().unwrap().to_owned(), value);
             }

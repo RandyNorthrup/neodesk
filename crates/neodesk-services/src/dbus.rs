@@ -15,8 +15,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use zbus::message::Type as MessageType;
-use zbus::zvariant::{DynamicType, OwnedValue, Value};
-use zbus::{Connection, MatchRule, Message, MessageStream};
+use zbus::{Connection, DynamicType, MatchRule, Message, MessageStream, OwnedVariant, Variant};
 
 use crate::log;
 
@@ -48,9 +47,9 @@ pub async fn connect(address: zbus::Result<zbus::Address>) -> zbus::Result<Conne
     match stream {
         Some(stream) => {
             let stream = stream.map_err(|err| zbus::Error::InputOutput(std::sync::Arc::new(err)))?;
-            zbus::connection::Builder::async_io_unix_stream(stream).build().await
+            zbus::connection::Builder::unix_stream(stream).build().await
         }
-        None => zbus::connection::Builder::address(address)?.build().await,
+        None => zbus::connection::Builder::address(address).build().await,
     }
 }
 
@@ -118,12 +117,6 @@ impl From<zbus::Error> for CallError {
     }
 }
 
-impl From<zbus::zvariant::Error> for CallError {
-    fn from(err: zbus::zvariant::Error) -> Self {
-        Self { name: None, message: err.to_string() }
-    }
-}
-
 /// Where a call goes: (bus name, object path, interface, method).
 pub type Target<'a> = (&'a str, &'a str, &'a str, &'a str);
 
@@ -158,13 +151,13 @@ where
 {
     let (name, path, interface, method) = target;
     let proxy = zbus::proxy::Builder::<zbus::Proxy<'_>>::new(conn)
-        .destination(name)?
-        .path(path)?
-        .interface(interface)?
+        .destination(name)
+        .path(path)
+        .interface(interface)
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await?;
-    let reply = proxy.call_with_flags::<_, _, ()>(method, zbus::proxy::MethodFlags::AllowInteractiveAuth.into(), body);
+    let reply = proxy.call_with_flags::<_, _, ()>(method, zbus::proxy::MethodFlags::ALLOW_INTERACTIVE_AUTH, body);
     match glib::future_with_timeout(timeout, reply).await {
         Ok(result) => result.map(|_| ()).map_err(CallError::from),
         Err(_elapsed) => Err(CallError::timed_out()),
@@ -178,7 +171,7 @@ where
 pub async fn call_for<B, R>(conn: &Connection, target: Target<'_>, body: &B, timeout: Duration) -> Result<R, CallError>
 where
     B: serde::Serialize + DynamicType,
-    R: for<'de> serde::Deserialize<'de> + zbus::zvariant::Type,
+    R: for<'de> serde::Deserialize<'de> + zbus::Type,
 {
     let reply = call(conn, target, body, timeout).await?;
     Ok(reply.body().deserialize::<R>()?)
@@ -212,48 +205,43 @@ pub fn rule(
 ) -> Option<MatchRule<'static>> {
     let mut builder = MatchRule::builder().msg_type(MessageType::Signal);
     if let Some(sender) = sender {
-        builder = builder.sender(sender.to_owned()).ok()?;
+        builder = builder.sender(sender.to_owned());
     }
     if let Some(interface) = interface {
-        builder = builder.interface(interface.to_owned()).ok()?;
+        builder = builder.interface(interface.to_owned());
     }
     if let Some(member) = member {
-        builder = builder.member(member.to_owned()).ok()?;
+        builder = builder.member(member.to_owned());
     }
     if let Some(path) = path {
-        builder = builder.path(path.to_owned()).ok()?;
+        builder = builder.path(path.to_owned());
     }
-    Some(builder.build())
+    builder.build().ok()
 }
 
 /// A signal match rule for `interface`'s `member` on `path` whose first argument is `arg0`.
 #[must_use]
 pub fn rule_arg0(interface: &str, member: &str, path: &str, arg0: &str) -> Option<MatchRule<'static>> {
-    let builder = MatchRule::builder()
+    MatchRule::builder()
         .msg_type(MessageType::Signal)
         .interface(interface.to_owned())
-        .ok()?
         .member(member.to_owned())
-        .ok()?
         .path(path.to_owned())
-        .ok()?
         .arg(0, arg0.to_owned())
-        .ok()?;
-    Some(builder.build())
+        .build()
+        .ok()
 }
 
 /// A signal match rule for `interface`'s `member` on any object under `namespace`.
 #[must_use]
 pub fn rule_in(interface: &str, member: &str, namespace: &str) -> Option<MatchRule<'static>> {
-    let builder = MatchRule::builder()
+    MatchRule::builder()
         .msg_type(MessageType::Signal)
         .interface(interface.to_owned())
-        .ok()?
         .member(member.to_owned())
-        .ok()?
         .path_namespace(namespace.to_owned())
-        .ok()?;
-    Some(builder.build())
+        .build()
+        .ok()
 }
 
 /// Call `handler` with every signal `rule` matches, on the main loop, once the bus is listening (then `ready`).
@@ -286,12 +274,12 @@ pub fn subscribe(
 }
 
 /// A property map (`a{sv}`).
-pub type Props = HashMap<String, OwnedValue>;
+pub type Props = HashMap<String, OwnedVariant>;
 
 /// A boolean property (false when missing or of another type).
 #[must_use]
 pub fn boolean(props: &Props, name: &str) -> bool {
-    props.get(name).is_some_and(|v| matches!(**v, Value::Bool(true)))
+    props.get(name).is_some_and(|v| matches!(**v, Variant::Bool(true)))
 }
 
 /// A string or object path property ("" when missing or of another type).
@@ -302,12 +290,12 @@ pub fn string(props: &Props, name: &str) -> String {
 
 /// A string or object path value ("" for any other type).
 #[must_use]
-pub fn value_string(value: &Value<'_>) -> String {
+pub fn value_string(value: &Variant<'_>) -> String {
     match value {
-        Value::Str(text) => text.to_string(),
-        Value::ObjectPath(path) => path.to_string(),
-        Value::Signature(signature) => signature.to_string(),
-        Value::Value(inner) => value_string(inner),
+        Variant::Str(text) => text.to_string(),
+        Variant::ObjectPath(path) => path.to_string(),
+        Variant::Signature(signature) => signature.to_string(),
+        Variant::Variant(inner) => value_string(inner),
         _ => String::new(),
     }
 }
@@ -320,16 +308,16 @@ pub fn integer(props: &Props, name: &str) -> Option<i64> {
 
 /// An integer value of any D-Bus integer type.
 #[must_use]
-pub fn value_integer(value: &Value<'_>) -> Option<i64> {
+pub fn value_integer(value: &Variant<'_>) -> Option<i64> {
     Some(match value {
-        Value::U8(n) => i64::from(*n),
-        Value::I16(n) => i64::from(*n),
-        Value::U16(n) => i64::from(*n),
-        Value::I32(n) => i64::from(*n),
-        Value::U32(n) => i64::from(*n),
-        Value::I64(n) => *n,
-        Value::U64(n) => i64::try_from(*n).ok()?,
-        Value::Value(inner) => return value_integer(inner),
+        Variant::U8(n) => i64::from(*n),
+        Variant::I16(n) => i64::from(*n),
+        Variant::U16(n) => i64::from(*n),
+        Variant::I32(n) => i64::from(*n),
+        Variant::U32(n) => i64::from(*n),
+        Variant::I64(n) => *n,
+        Variant::U64(n) => i64::try_from(*n).ok()?,
+        Variant::Variant(inner) => return value_integer(inner),
         _ => return None,
     })
 }
@@ -343,10 +331,10 @@ pub fn number(props: &Props, name: &str) -> Option<f64> {
 /// A number value: an integer or a double.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
-pub fn value_number(value: &Value<'_>) -> Option<f64> {
+pub fn value_number(value: &Variant<'_>) -> Option<f64> {
     match value {
-        Value::F64(n) => Some(*n),
-        Value::Value(inner) => value_number(inner),
+        Variant::F64(n) => Some(*n),
+        Variant::Variant(inner) => value_number(inner),
         other => value_integer(other).map(|n| n as f64),
     }
 }
@@ -356,8 +344,7 @@ pub mod notify {
     use std::collections::HashMap;
     use std::time::Duration;
 
-    use zbus::Connection;
-    use zbus::zvariant::OwnedValue;
+    use zbus::{Connection, OwnedVariant};
 
     use super::{call, spawn};
 
@@ -394,9 +381,9 @@ pub mod notify {
         /// Show `summary` and `body`; `urgency` None sends no urgency hint, as notify-send without -u.
         pub fn send(&self, summary: &str, body: &str, urgency: Option<Urgency>, timeout_ms: i32) {
             let Some(session) = self.session.clone() else { return };
-            let mut hints: HashMap<String, OwnedValue> = HashMap::new();
+            let mut hints: HashMap<String, OwnedVariant> = HashMap::new();
             if let Some(urgency) = urgency {
-                hints.insert("urgency".to_owned(), OwnedValue::from(urgency as u8));
+                hints.insert("urgency".to_owned(), OwnedVariant::from(urgency as u8));
             }
             let message = (
                 self.app.clone(),

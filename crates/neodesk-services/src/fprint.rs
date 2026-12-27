@@ -10,7 +10,7 @@ use neodesk_core::biometric::{
     BiometricKind, BiometricStatus, TOUCHID_STATUS_PATH, classify_biometric_kind, read_dmi_vendor,
     read_touchid_status_locked,
 };
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::dbus;
 
@@ -22,7 +22,7 @@ const DBUS_PROPS: &str = "org.freedesktop.DBus.Properties";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 async fn read_device_name(bus: &zbus::Connection, device: &str) -> String {
-    dbus::call_for::<_, (OwnedValue,)>(
+    dbus::call_for::<_, (OwnedVariant,)>(
         bus,
         (FPRINT_BUS, device, DBUS_PROPS, "Get"),
         &(FPRINT_DEVICE, "name"),

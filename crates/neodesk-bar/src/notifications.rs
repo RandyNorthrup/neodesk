@@ -144,7 +144,7 @@ impl Notifications {
 
     fn fire<B>(&self, method: &'static str, body: B)
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType + 'static,
+        B: serde::Serialize + zbus::DynamicType + 'static,
     {
         let Some(bus) = self.bus.clone() else { return };
         dbus::spawn(async move {
