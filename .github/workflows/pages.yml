@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/compat-index/**"
       - "docs/media/showcase/**"
+      - "docs/media/social-preview.png"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -35,6 +36,7 @@ jobs:
           mkdir -p _site/media/showcase
           cp -R docs/compat-index/. _site/
           cp docs/media/showcase/*.png _site/media/showcase/
+          cp docs/media/social-preview.png _site/media/
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

@@ -5,22 +5,90 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NeoDesk OS — Compatibility Index</title>
-  <meta name="description" content="Interactive NeoDesk OS Compatibility Index covering Windows, Android, macOS/Apple, Native Linux apps, USB/Thunderbolt/VR hardware, and Console systems.">
+  <title>NeoDesk: a Linux desktop that runs Windows and Android apps</title>
+  <meta name="description" content="A free Linux desktop that runs Windows and Android apps with one click. See what runs, download it, or add your hardware to the list.">
+  <link rel="canonical" href="https://randynorthrup.github.io/neodesk/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://randynorthrup.github.io/neodesk/">
+  <meta property="og:title" content="NeoDesk: a Linux desktop that runs Windows and Android apps">
+  <meta property="og:description" content="A free Linux desktop that runs Windows and Android apps with one click. See what runs, download it, or add your hardware to the list.">
+  <meta property="og:image" content="https://randynorthrup.github.io/neodesk/media/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="NeoDesk">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="hero">
     <div class="hero-inner">
+      <section class="intro" aria-labelledby="intro-title">
+        <div class="intro-text">
+          <h1 id="intro-title">NeoDesk</h1>
+          <p class="intro-lead">A Linux desktop that runs your Windows and Android apps with one click.</p>
+          <p class="subtitle">
+            Double-click an .exe, .msi or .apk and it installs like any other app. Photoshop, Office, QuickBooks, Ableton
+            and Steam, on a fast desktop written in Rust. Free and open source.
+          </p>
+          <div class="intro-actions">
+            <a href="https://github.com/RandyNorthrup/neodesk#install" class="btn btn-primary">Download</a>
+            <a href="https://github.com/RandyNorthrup/neodesk" class="btn btn-ghost">&#9733; Star on GitHub</a>
+            <a href="https://github.com/RandyNorthrup/neodesk#testers-wanted" class="btn btn-ghost">Test it on your PC</a>
+          </div>
+        </div>
+        <div class="slideshow" id="slideshow" role="group" aria-roledescription="carousel" aria-label="Apps running on NeoDesk">
+          <div class="slides">
+            <figure class="slide is-active">
+              <img src="media/showcase/adobe-photoshop.png" alt="Photoshop 2027 running on NeoDesk">
+              <figcaption>Photoshop 2027</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/adobe-premiere-pro.png" alt="Premiere Pro 2027 running on NeoDesk">
+              <figcaption>Premiere Pro 2027</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/adobe-illustrator.png" alt="Illustrator 2026 running on NeoDesk">
+              <figcaption>Illustrator 2026</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/microsoft-365-word.png" alt="Microsoft Word running on NeoDesk">
+              <figcaption>Microsoft Word</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/android-google-play.png" alt="Google Play and Android apps running on NeoDesk">
+              <figcaption>Google Play and Android apps</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/mtgo.png" alt="Magic: The Gathering Online running on NeoDesk">
+              <figcaption>Magic: The Gathering Online</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/resolume-arena-7.png" alt="Resolume Arena 7 running on NeoDesk">
+              <figcaption>Resolume Arena 7</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/quickbooks-desktop.png" alt="QuickBooks Desktop Pro running on NeoDesk">
+              <figcaption>QuickBooks Desktop Pro</figcaption>
+            </figure>
+            <figure class="slide" aria-hidden="true">
+              <img data-src="media/showcase/vr-quest2-pcvr.png" alt="NeoDesk Games with a Meta Quest 2 running on NeoDesk">
+              <figcaption>NeoDesk Games with a Meta Quest 2</figcaption>
+            </figure>
+          </div>
+          <div class="slide-controls" hidden>
+            <button class="slide-btn" type="button" data-slide="prev" aria-label="Previous screenshot">&#8249;</button>
+            <div class="slide-dots"></div>
+            <button class="slide-btn" type="button" data-slide="toggle" aria-label="Pause slideshow">&#10074;&#10074;</button>
+            <button class="slide-btn" type="button" data-slide="next" aria-label="Next screenshot">&#8250;</button>
+          </div>
+        </div>
+      </section>
       <div class="brand-row">
         <div>
-          <p class="eyebrow">NEODESK OS &bull; UNIVERSAL APP, PLATFORM &amp; HARDWARE COMPATIBILITY INDEX</p>
-          <h1>NeoDesk Compatibility Index</h1>
+          <h2 class="index-title">What runs on NeoDesk</h2>
           <p class="subtitle">
-            Honest, evidence-scoped bare-metal test results across <strong>Windows</strong>, <strong>Android</strong>, <strong>macOS &amp; Apple ecosystem</strong>,
-            <strong>Native Linux</strong>, <strong>USB / Thunderbolt / Audio / VR Hardware</strong>, and <strong>43 Console Systems</strong>
-            on <strong>NeoDesk OS</strong>. We never claim "perfect" without exhaustive community verification across every menu and shortcut &mdash;
-            each badge reflects exactly what was observed on real hardware.
+            Results from real PCs for <strong>Windows</strong>, <strong>Android</strong>, <strong>Linux</strong> and <strong>Apple</strong>
+            apps, plus <strong>USB, audio and VR hardware</strong>. Each badge shows what was tested and on which machine.
           </p>
         </div>
         <div class="hero-actions">
@@ -36,9 +104,6 @@
           <button id="open-diag-btn" class="btn btn-ghost" type="button">
             Dump Diagnostics
           </button>
-          <a href="https://github.com/RandyNorthrup/neodesk" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">
-            GitHub
-          </a>
         </div>
       </div>
 
@@ -393,6 +458,7 @@
     </div>
   </dialog>
 
+  <script src="slideshow.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

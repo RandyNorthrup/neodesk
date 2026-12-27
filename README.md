@@ -1,397 +1,210 @@
 <p align="center">
-  <img src="docs/media/banner.png" alt="NeoDesk OS — Native Rust & GTK 4 Frosted-Glass Wayland Desktop" width="100%">
+  <img src="docs/media/banner.png" alt="NeoDesk OS" width="100%">
 </p>
 
 <h1 align="center">NeoDesk</h1>
 
 <p align="center">
-  <strong>A pure native Rust &amp; GTK 4 frosted-glass desktop environment and standalone Arch-based OS.</strong><br>
-  Pure-Rust Wayland Compositor · Multi-Monitor Workspace Swapping · 1-Click Windows Apps &amp; 43-System Console ROMs · Live Wallpapers &amp; OLED Empty-Monitor Screensaver · Windows/Mac/Time Machine Onboarding Restore · Silent Boot + PIN · CNSA 2.0 Post-Quantum Security
+  <strong>A Linux desktop that runs your Windows and Android apps with one click.</strong><br>
+  Its own Wayland compositor and desktop, written in Rust and GTK 4. Install it as a full OS or on top of Arch Linux.
 </p>
 
 <p align="center">
   <a href="https://github.com/RandyNorthrup/neodesk/releases"><img src="https://img.shields.io/github/v/release/RandyNorthrup/neodesk?include_prereleases&style=flat-square&color=d48c9c&label=release" alt="Release"></a>
-  <a href="https://github.com/RandyNorthrup/neodesk/releases"><img src="https://img.shields.io/github/downloads/RandyNorthrup/neodesk/total?style=flat-square&color=c47b8c&label=downloads" alt="Downloads"></a>
-  <a href="https://github.com/RandyNorthrup/neodesk/stargazers"><img src="https://img.shields.io/github/stars/RandyNorthrup/neodesk?style=flat-square&color=e0a4b2&label=stars" alt="Stars"></a>
-  <a href="https://github.com/RandyNorthrup/neodesk/actions"><img src="https://img.shields.io/github/actions/workflow/status/RandyNorthrup/neodesk/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status"></a>
+  <a href="https://github.com/RandyNorthrup/neodesk"><img src="https://img.shields.io/github/stars/RandyNorthrup/neodesk?style=flat-square&color=e0a4b2&label=stars" alt="Stars"></a>
+  <a href="https://github.com/RandyNorthrup/neodesk/actions"><img src="https://img.shields.io/github/actions/workflow/status/RandyNorthrup/neodesk/ci.yml?branch=main&style=flat-square&label=CI" alt="CI status"></a>
   <a href="https://securityscorecards.dev/viewer/?uri=github.com/RandyNorthrup/neodesk"><img src="https://img.shields.io/ossf-scorecard/github.com/RandyNorthrup/neodesk?style=flat-square&label=OpenSSF%20Scorecard" alt="OpenSSF Scorecard"></a>
-  <a href="https://www.bestpractices.dev/en/projects/18433"><img src="https://www.bestpractices.dev/projects/18433/badge" alt="OpenSSF Best Practices"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/OSS-Open%20Source%20MIT-2ea44f?style=flat-square" alt="Open Source MIT"></a>
-  <img src="https://img.shields.io/badge/Rust-Pure%20Native%20GTK%204-dea584?style=flat-square&logo=rust&logoColor=white" alt="Pure Native Rust + GTK 4">
-  <img src="https://img.shields.io/badge/Wayland-neodesk--comp%20%7C%20Arch%20Linux-1793d1?style=flat-square&logo=archlinux&logoColor=white" alt="NeoDesk Wayland & Arch Linux">
-  <a href="https://github.com/sponsors/RandyNorthrup"><img src="https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
-  <a href="https://www.paypal.com/donate/?hosted_button_id=Q9VC7B42R7K82"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=flat-square&logo=paypal&logoColor=white" alt="Donate via PayPal"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <a href="#showcase">Showcase</a> ·
-  <a href="#highlights">Highlights</a> ·
-  <a href="#install">Download ISO &amp; Install</a> ·
-  <a href="#shortcuts--commands">Shortcuts &amp; CLI</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="https://randynorthrup.github.io/neodesk/">Compatibility Index</a> ·
-  <a href="docs/wiki/Home.md">Wiki</a> ·
-  <a href="docs/config.md">Configuration</a> ·
-  <a href="#sponsor--donate">Sponsor</a>
-</p>
-
----
-
-<a id="showcase"></a>
-## Live Desktop Showcase
-
-<p align="center">
-  <img src="docs/media/demo-desktop-tour.webp" alt="NeoDesk Frosted-Glass Desktop Tour" width="90%">
-</p>
-
-### Arc Burst Dock &amp; On-Screen / Full-Color Emoji Keyboard
-
-<p align="center">
-  <img src="docs/media/dock-arc-burst.png" alt="NeoDesk Arc Burst Dock" width="90%">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="#testers-wanted"><strong>Testers wanted</strong></a> ·
+  <a href="#what-runs">What runs</a> ·
+  <a href="https://randynorthrup.github.io/neodesk/">App compatibility</a> ·
+  <a href="docs/features.md">All features</a> ·
+  <a href="docs/wiki/Home.md">Wiki</a>
 </p>
 
 <p align="center">
-  <img src="docs/media/demo-osk-flip.webp" alt="NeoDesk On-Screen Keyboard 3D Flip Animation between QWERTY and Full-Color Emoji" width="90%">
+  <img src="docs/media/hero-slideshow.webp" alt="Slideshow of apps running on NeoDesk: Photoshop, Premiere Pro, Illustrator, Word, Google Play, Magic: The Gathering Online, Resolume Arena, QuickBooks and NeoDesk Games" width="100%"><br>
+  <sub>Real apps running on NeoDesk. No virtual machine.</sub>
 </p>
 
-### Five Frosted-Glass Themes &amp; 4K Arc Burst Eclipse Wallpapers
+## What it is
 
-NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest Green**, **Powder Blue**, and **Rose Gold**) paired with five bespoke 4K **Arc Burst Eclipse** wallpapers that switch automatically with your theme unless you set a custom static or live wallpaper:
+Double-click an `.exe`, `.msi` or `.apk` and NeoDesk sets up what the app needs, installs it and adds it to your
+app menu. Windows apps run through Wine and Proton, and Android apps through Waydroid, so there is no virtual machine
+to manage.
 
-<p align="center">
-  <img src="docs/media/wallpapers-arc-burst.png" alt="NeoDesk Arc Burst Eclipse 4K Theme-Matched Wallpapers" width="94%">
-</p>
+Around that is a complete desktop: a dock, launcher, file explorer, settings, app store, games hub, task manager,
+lock screen and login screen, all written for NeoDesk.
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/theme-sand-installer.png" alt="NeoDesk Sand Theme — Centered OS Installer" width="100%"><br>
-      <sub><strong>Sand</strong> — Centered frosted-glass NeoDesk OS Installer</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/theme-slate-settings.png" alt="NeoDesk Slate Theme — Settings Appearance" width="100%"><br>
-      <sub><strong>Slate</strong> — 24-page Settings: Gaming &amp; Consoles, Empty-Monitor OLED Screensaver, Storage &amp; Diagnostics</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/theme-forest-green-snap.png" alt="NeoDesk Forest Green Theme — Window Snap Zones" width="100%"><br>
-      <sub><strong>Forest Green</strong> — Instant 1–8 Window Snap Zones</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/theme-powder-blue-performance.png" alt="NeoDesk Powder Blue Theme — Task Manager Performance" width="100%"><br>
-      <sub><strong>Powder Blue</strong> — Live Task Manager Performance graphs</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/theme-sand-compat.png" alt="NeoDesk Sand Theme — NeoDesk Games Hub" width="100%"><br>
-      <sub><strong>Sand</strong> — Built-in <strong>NeoDesk Games</strong> Hub &amp; 43 Native Consoles (<code>neodesk games</code>)</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/settings-appearance.png" alt="NeoDesk Rose Gold Theme — Settings Appearance" width="100%"><br>
-      <sub><strong>Rose Gold</strong> — Warm rose-gold obsidian frosted glass</sub>
-    </td>
-  </tr>
-</table>
+**The goal:** any app from any platform, one click, on real hardware, and the best Linux desktop for games.
 
-### Desktop Gallery
+If you want that too, a star helps other people find it.
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/terminal.png" alt="NeoDesk Native PTY Terminal with Arc Burst Eclipse Watermark" width="100%"><br>
-      <sub><strong>NeoDesk Terminal</strong> — 26 px top strip, full VT/TUI support &amp; live theme-synced Arc Burst Eclipse watermark</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/app-store-gaming.png" alt="NeoDesk App Store — Unified Gaming & Storefronts" width="100%"><br>
-      <sub><strong>App Store → Gaming</strong> — One place for Steam, Heroic, Prism, Console Runtimes &amp; 11 1-Click PC Storefronts</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/settings-updates.png" alt="NeoDesk Settings — One-Click System Updates" width="100%"><br>
-      <sub><strong>One-Click System Updates</strong> — SHA-256 verified NeoDesk releases &amp; Polkit upgrades</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/file-explorer.png" alt="NeoDesk Dual-Pane File Explorer" width="100%"><br>
-      <sub><strong>Dual-Pane File Explorer</strong> — Quick Look, XDG FileChooser portal, bwrap+seccomp thumbnails</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/control-center-flyouts.png" alt="NeoDesk Top Bar Control Center Flyouts" width="100%"><br>
-      <sub><strong>Top Bar &amp; 6 Control Center Flyouts</strong> — Calendar/Timers, Sound &amp; Mixer, Wi-Fi/QR/VPN, Power</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/launcher.png" alt="NeoDesk Spotlight Launcher" width="100%"><br>
-      <sub><strong>Spotlight Launcher</strong> — FTS5 live file index, exact BigInt math, unit conversion, window jump</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/snap-zones.png" alt="NeoDesk Window Snap Zones" width="100%"><br>
-      <sub><strong>Window Snap Zones</strong> — Instant 1–8 keyboard &amp; hover window placement</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/task-manager.png" alt="NeoDesk Task Manager" width="100%"><br>
-      <sub><strong>7-Tab Task Manager</strong> — Processes, per-core Performance graphs, Startup, Users, Details, Services, Health &amp; Security</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/app-store.png" alt="NeoDesk Native App Store" width="100%"><br>
-      <sub><strong>Native App Store</strong> — Editorial Today cards, full-color OEM icons, graphic previews &amp; ratings</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/notes.png" alt="NeoDesk Notes" width="100%"><br>
-      <sub><strong>NeoDesk Notes (Forest Green)</strong> — 3-pane glass notes &amp; checklists backed by 0600 SQLite</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/media-player.png" alt="NeoDesk Media Player" width="100%"><br>
-      <sub><strong>Media Player (Slate)</strong> — Arc-curved floating deck clearing the bottom dock</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/image-viewer.png" alt="NeoDesk Image Viewer" width="100%"><br>
-      <sub><strong>Image &amp; PDF Viewer</strong> — Instant file chooser, drag-and-drop, inline Markup &amp; Crop</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/emoji-picker.png" alt="NeoDesk Full-Color Emoji Picker" width="100%"><br>
-      <sub><strong>Full-Color Emoji Picker</strong> — 10 categories, search, 6 Fitzpatrick skin tones</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/all-apps.png" alt="NeoDesk All Applications Grid" width="100%"><br>
-      <sub><strong>All Applications Overlay</strong> — Instant search, categories, Favorites</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/shortcuts-overlay.png" alt="NeoDesk Keyboard Shortcuts & Help Overlay (Super+H)" width="100%"><br>
-      <sub><strong>Keyboard Shortcuts Overlay (<code>Super+H</code>)</strong> — Live searchable keybinding cheat-sheet synced with <code>shortcuts.toml</code></sub>
-    </td>
-    <td width="50%" align="center"></td>
-  </tr>
-</table>
+## What runs
 
-### Certified Windows, Cloud &amp; Pro Apps (Bare-Metal Native, Zero VMs)
+| For | Runs on NeoDesk |
+|---|---|
+| **Creative** | Photoshop, Premiere Pro, After Effects, Illustrator, InDesign, DaVinci Resolve |
+| **Office and business** | Word, Excel, PowerPoint, Outlook, Acrobat Pro, QuickBooks Desktop |
+| **Music** | Ableton Live 12 Lite and REAPER, with ASIO audio (Ableton at 48 kHz, 128 samples, 10 ms) |
+| **Games** | Steam, Epic, GOG and Amazon in one library, with Proton and Game Mode ready to go |
+| **Android** | Google Play, F-Droid, or any `.apk` you double-click |
+| **And the rest** | More than 20,000 apps installed and started on real PCs. [Search for yours](https://randynorthrup.github.io/neodesk/) |
 
-NeoDesk OS runs mainstream Windows, Apple, Android, Pro Audio/Video, CAD/CAM, AV/LED control, hardware peripheral utilities, PCVR, and cloud applications **natively on Wayland** (verified across 5 GPUs: Intel UHD 617, Intel Iris Xe, NVIDIA GTX 1650, NVIDIA GTX 1080 Ti, and NVIDIA L40S 48 GB — **20,507** verified fleet apps including **529** bare-metal GPU-verified Android apps and **90** deep-certified flagship entries) with zero virtual machines, zero RDP, and real hardware &amp; folder passthrough — see the **[Interactive Compatibility Index](https://randynorthrup.github.io/neodesk/)** and the **[Certified Showcase Gallery](docs/wiki/Certified-Apps-Showcase.md)**:
+<a id="testers-wanted"></a>
+## Testers wanted
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/adobe-photoshop.png" alt="Adobe Photoshop 2027 Native on NeoDesk OS" width="100%"><br>
-      <sub><strong>Adobe Photoshop 2027</strong> — Full Creative Cloud suite (22/22 certified) on DX12 VKD3D-Proton</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/adobe-premiere-pro.png" alt="Adobe Premiere Pro 2027 Native on NeoDesk OS" width="100%"><br>
-      <sub><strong>Adobe Premiere Pro 2027</strong> — Hardware H.264/HEVC decode/encode, OpenCL 3.1 &amp; verified MP4 export</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/microsoft-365-word.png" alt="Microsoft 365 Word Native on NeoDesk OS" width="100%"><br>
-      <sub><strong>Microsoft 365 (Word, Excel &amp; PowerPoint)</strong> — Native pure-Rust Click-to-Run engine &amp; genuine OneAuth</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/apple-itunes.png" alt="Apple iTunes with Live USB iPhone on NeoDesk OS" width="100%"><br>
-      <sub><strong>Apple iTunes &amp; iCloud Drive</strong> — Live physical USB iPhone detection via <code>neodesk-usbmux-bridge</code></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/quickbooks-desktop.png" alt="Intuit QuickBooks Desktop Pro Native on NeoDesk OS" width="100%"><br>
-      <sub><strong>Intuit QuickBooks Desktop Pro</strong> — Full <code>.NET 4.8</code>, native MSXML6 &amp; live SQL Anywhere 17 company file</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/mtgo.png" alt="Magic: The Gathering Online (MTGO) Native on NeoDesk OS" width="100%"><br>
-      <sub><strong>Magic: The Gathering Online (MTGO)</strong> — Native pure-Rust ClickOnce engine, <code>.NET 4.8</code> WPF &amp; 2× Retina Wayland</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/ableton-live-12.png" alt="Ableton Live 12 Lite with PipeWire-JACK WineASIO and Akai MPK mini 3 on NeoDesk OS" width="100%"><br>
-      <sub><strong>Ableton Live 12 Lite (ASIO + MIDI)</strong> — Live <code>WineASIO 1.3.0</code> (48 kHz / 128 samples / 10 ms) &amp; Akai MPK mini 3</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/resolume-arena-7.png" alt="Resolume Arena 7 with OpenGL 4.6 DXV 3.0 and Logitech C920 on NeoDesk OS" width="100%"><br>
-      <sub><strong>Resolume Arena 7 (Live Visuals)</strong> — OpenGL 4.6 DXV 3.0, Logitech C920 webcam &amp; MIDI hardware</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/vr-quest2-pcvr.png" alt="NeoDesk Games VR and Spatial Link with Live Meta Quest 2 USB 3.20" width="100%"><br>
-      <sub><strong>VR &amp; Spatial Link (Meta Quest 2)</strong> — Live 5 Gbps USB 3.20 Link, WiVRn OpenXR, ALVR SteamVR &amp; RiftLift Oculus library</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/microsoft-office-2021.png" alt="Microsoft Office ProPlus 2021 Native on NeoDesk OS" width="100%"><br>
-      <sub><strong>Microsoft Office ProPlus 2021</strong> — Zero-touch pure-Rust Click-to-Run <code>.img</code> deployment on 2× Retina Wayland</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/explorer-cloud-drives.png" alt="Native OneDrive and iCloud Drive in NeoDesk File Explorer" width="100%"><br>
-      <sub><strong>Native Cloud Drives in File Explorer</strong> — Built-in <code>OneDrive</code> Known Folder backup &amp; <code>iCloud Drive</code></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/media/showcase/bar-onedrive-services.png" alt="NeoDesk OneDrive Dropdown and Background Updaters Submenu" width="100%"><br>
-      <sub><strong>Inline Sliding Tray Overflow &amp; Updaters</strong> — Horizontal <code>‹</code>/<code>›</code> sliding tray drawer left of Bluetooth, Office/Adobe/OneDrive &amp; OS updaters</sub>
-    </td>
-  </tr>
-</table>
+NeoDesk already runs on Intel and NVIDIA graphics, from a MacBook Air to a workstation. Help put your hardware on the list.
 
----
+**Most wanted:**
 
-<a id="highlights"></a>
-## Why NeoDesk
+- **AMD graphics.** Drivers are included, and nobody has sent in a result yet. Be the first.
+- **Your Steam library.** Which games do you play, and how do they run?
+- **Your setup.** Several monitors, high refresh rates, laptops, docks, controllers.
+- **That one Windows app** keeping you on Windows.
 
-NeoDesk runs natively on its own standalone pure-Rust Wayland compositor (**`neodesk-comp`**), delivering a single cohesive, **100% pure native Rust + GTK 4** workspace (29 crates, 20 packaged binaries, zero Python runtime dependencies, zero Electron/WebView overhead):
+**Sending a report takes a minute:**
 
-- **Pure-Rust Wayland Compositor (`neodesk-comp`):** Standalone Smithay-based Wayland compositor (`DRM/KMS` + nested + headless + silent `--greeter --quiet` + `XWayland`) with **`5.82 ms`** p50 cold start, **`50.8 µs`** p50 native IPC (`37.7 µs` workspace switch, `488.4 µs` live zero-logout `reload_config`), **`0.000%`** idle CPU &amp; **`7.18 MiB`** idle PSS (`128.09 MiB` combined live session PSS for compositor + bar + shell), **`169 ms`** user login-to-desktop (`11.37 s` full cold boot), **120 Hz wire-exact Smooth Scrolling** (enabled by default with a slide toggle in Mouse settings and zero idle CPU at rest), hardware-VBlank-aligned frame callbacks + atomic `configure` → `commit` resize relocation when slide-down menus adjust tiles, multi-monitor `Super+1–9` workspace swapping &amp; background parking, reliable null-buffer unmap + safe stuck-app close escalation, crisp 2× HiDPI cursor scaling, and `NeoDesk Game Mode` (`scx_lavd` + `/dev/ntsync` + tearing control).
-- **Core Desktop Shell (`neodesk-shell`):** Arc Burst Dock, All Applications (with 20 bespoke Windows 11 Fluent-style scalable SVG icons), Spotlight Launcher, Window Switcher, Workspace Overview, Snap Zones (`1–8`), Clipboard History (`0600` SQLite) + **Send Clipboard as Typed Text (`Super+Ctrl+V`)**, Colour Picker, macOS-style Screenshots &amp; Screen Recording (with inline Annotate &amp; Crop), Power Menu, Key OSD, Static &amp; **Live Wallpapers** (`MP4`/`WebM`/`MKV`/`MOV`/`GIF`/`WebP`, Wallpaper Engine, Lively, Hidamari — pausing automatically in Game Mode/fullscreen), **Per-Monitor Empty-Screen OLED Screensaver** (independent per-monitor idle with 0% CPU `#000000` blackout during gaming), Notification Daemon + resident **Reminders Due-Alert Scheduler** (interactive **Mark Done**, **Snooze 15m**, **Dismiss** actions), Polkit Agent, Wayland Idle, Night Light, and UDisks2 Removable Media.
-- **Native Top Bar &amp; Control Center (`neodesk-bar`):** All-monitor workspaces with `.active` / `.other-monitor` highlights and instant indicator updates on window move, crisp `Hyper`-filtered 2× HiDPI hover thumbnails mirroring live theme/wallpaper changes (including empty and parked background workspaces), vector icons, `StatusNotifierItem` tray with an **inline horizontal sliding chevron drawer (`‹`/`›`) to the left of Bluetooth** (hidden icons slide smoothly out and in horizontally with discreet hover/long-press pinning), **always-available Slide-Out App / Game / ROM Menu Bar &amp; customizable Smart Widget Strip (`Super+Alt+M`)** (defaults to the Smart Widget Strip when a window has no menu bar, with `⚙` gear widget reorder &amp; left/center/right alignment), `inotify` mic/camera privacy dots, and **6 uniform 420 px glass flyouts** including Calendar &amp; interactive **Reminders** (Google Calendar/Tasks, Microsoft Outlook/To Do, Apple iCloud CalDAV, and local on-device Reminders).
-- **Dual-Pane File Explorer (`neodesk-explorer`):** Multi-tab dual-pane browsing, live Drive Capacity Bars, built-in **OneDrive** &amp; **iCloud Drive** cloud sidebar, ICU4X natural sorting (`16.5 ms` for 10k entries), AQS Power Search, Spacebar Quick Look, POSIX **Permissions** &amp; worker-thread **Hashes** (SHA-256/SHA-1/MD5/SHA-512) Properties pages, zip-slip-safe archives, **`bubblewrap` + `libseccomp`** thumbnail sandbox (video filmstrips via `ffmpegthumbnailer` + embedded Windows `.exe`/Android `.apk` icons), **21 scalable Console ROM MIME SVG icons**, `FileManager1`, and full **XDG Desktop Portals**.
-- **Native `winget` &amp; `choco` (`Chocolatey`) Windows Package Managers — 500 Certified Apps ([`Certified-500-Apps`](docs/wiki/Certified-500-Apps.md)):** Zero-stub native `/usr/bin/winget` (Microsoft `source2.msix` SQLite catalog + YAML manifest resolver + SHA-256 verification) and `/usr/bin/choco` (Chocolatey Community Repository OData v2 + native PowerShell 7 `neodesk-choco-helpers.psm1` executing real `chocolateyInstall.ps1` scripts), plus `C:\Windows\System32\{winget,choco}.exe` Win32 PE32+ shims, automatic `.desktop` + PE icon registration for GUI apps, automatic `PATH` shims for CLI tools across Bash/Zsh/Fish/PowerShell, and **500/500 real Windows applications certified end-to-end (`250 winget` + `250 choco`, `164 GUI` + `336 CLI` across 16 categories)** in [`reports/certified-500-apps.json`](reports/certified-500-apps.json).
-- **Unified App Store, Authentic Windows 11 Microsoft Store, Built-In Google Play Store, NeoDesk Games &amp; 43-System Console ROMs (`neodesk-store`, `neodesk-compat`):**
-  - **NeoDesk App Store (`neodesk store`):** Arch/Flatpak/vendor apps, console runtimes, and **11 built-in 1-click PC Storefronts** in one place.
-  - **Microsoft Store (`neodesk store --msstore-app` / `org.neodesk.MicrosoftStore.desktop`):** Dedicated Windows 11 Fluent/Mica dark Store app with slim left icon rail, live `storeedgefd` catalog search, circular Microsoft Account OAuth profile badge, Win32 SHA-256 verification, and CA-pinned (`microsoft-root-2011.pem`) MSIX FE3 installation with automatic Applications menu integration.
-  - **Google Play Store &amp; Invisible Android Runtime (`org.neodesk.GooglePlayStore.desktop`):** Built-in GApps + Google Play Store with GSF device certification (`neodesk-compat --certify-play-device`), real-time `neodesk-android-sync.service` syncing Play Store &amp; sideloaded `.apk`/`.xapk`/`.apkm`/`.apks` apps seamlessly into Applications (`529` bare-metal GPU-verified Android apps, full 10/10 hardware I/O: FUSE `$HOME`, GPU Vulkan/GLES, audio/mic, Bluetooth/BLE, USB Host, V4L2 camera, clipboard).
-  - **NeoDesk Games (`neodesk games`):** Unified Steam/Epic/GOG/Amazon/Minecraft/Linux/Windows/ROM library with pure-Rust PE32/PE32+/MSI inspection (`7.85 ms` p50), **63 automatic app recipes**, **43 native Console ROM systems** (22 firmware-free, `8.18 ms` header inspection), and a GE-Proton/Steam Proton/Wine 11/DXVK/VKD3D-Proton/`umu-run` Runner Manager.
-- **Standalone Bootable NeoDesk OS &amp; Cross-OS Onboarding Restore (`neodesk-installer`, `neodesk-setup`):** QEMU-verified (UEFI + Legacy BIOS) silent zero-GRUB, zero-VT-flash boot straight into **5 theme-matched Arc Burst Eclipse Plymouth** boot/shutdown animations and `neodesk-greeter` (password, Touch ID, or optional **4-digit / 6-digit / alphanumeric PIN** via `pam_neodesk_pin.so` with `systemd-creds` seamless login keyring unlock), **10 curated installer software categories** (155 official Arch packages including **Penetration Testing &amp; Security**, **Reverse Engineering**, and **Console &amp; Retro Systems**), optional **CNSA 2.0 LUKS2** encryption with 256-bit Recovery Keys, and a 7-step **First-Run Onboarding &amp; Data Restore Wizard (`neodesk setup` / `--restore`)** that restores users, personal files, browser profiles, app/dev settings, and matched apps from **Windows drives/File History, macOS drives, Time Machine (`Backups.backupdb` &amp; APFS `*.backup`), and BitLocker / FileVault / LUKS encrypted drives** (with inline read-only recovery-key unlock &amp; new user creation).
-- **Complete Built-In Native Apps:** **24-page Zero-Clutter Hardware-Adaptive Settings** (dynamically hiding sections/controls for unconnected devices or absent hardware, including **Storage &amp; Diagnostics**, **Connected Input Devices**, **Online Accounts &amp; Calendar/Reminders**, and **Gaming &amp; Consoles**), Windows-style frosted-glass **Device Manager (`neodesk devices`)** with live categorized hardware tree, PCI/USB ID resolution, problem-device alerts, 4-tab Properties inspector &amp; safe `neodesk-helper` rescan/toggle/reload, 1-click privacy-sanitized **Diagnostics Dumper (`neodesk diag` / `support-bundle`)**, 7-tab **Task Manager**, **App Store**, **Microsoft Store**, **Google Play Store**, **NeoDesk Games**, **Camera**, **Document Viewer** &amp; **Image Viewer** (with inline Markup), **Media Player**, **Text Editor**, **Terminal** (with native PowerShell 7 tab `Ctrl+Shift+P`), **Notes**, **Calculator**, **Wayland Lock Screen**, **Login Greeter**, and **First-Run Setup &amp; Transfer Assistant**.
-- **Enterprise-Grade Engineering &amp; Honest Proven Benchmarks:** `unsafe_code = "deny"` workspace-wide, `clippy::pedantic` (`-D warnings`), `0600` private IPC sockets and SQLite stores, Polkit-gated `neodesk-helper`, 5 WCAG-checked frosted-glass themes, **19-metric provenance-stamped OS suite (`just bench-os`) + thermally-equalized head-to-head compositor &amp; GPU suite (`benchmarks/bench_compare.py`)** where NeoDesk leads Sway, Labwc, and Weston on Vulkan `vkmark` (`3821`), Vulkan Avg/1%/0.1% Low FPS (`1510` / `1195` / `1059`), p99 frametime (`0.836 ms`), cold start (`5.82 ms`), idle PSS (`7.18 MiB`), and native IPC (`50.8 µs`), plus **physical Thunderbolt 4 direct-link &amp; cluster benchmarks (`reports/thunderbolt-cluster-benchmarks.json`)** proving **`12.35 Gbps`** jumbo-frame networking (`36.6×` Wi-Fi), **`426.7 MiB/s`** SMB3 Target Drive Share writes, **`3.41×`** ETA-work-stealing distributed HEVC `ffmpeg` (`1.05×` faster than the faster laptop alone), and **`17.2 GiB` pooled-VRAM `llama.cpp --rpc`** (`2.94×` prompt / `1.67×` gen on 7B 100% GPU-offloaded) — see [Performance &amp; Benchmarks](docs/wiki/Performance-and-Benchmarks.md) for full methodology and raw numbers.
+1. Run this in the terminal. It copies your hardware details and leaves out your username, network addresses and tokens.
+   ```sh
+   neodesk diag --hardware --markdown --copy
+   ```
+2. Paste it into a [hardware report](https://github.com/RandyNorthrup/neodesk/issues/new?template=hardware-report.yml)
+   or an [app report](https://github.com/RandyNorthrup/neodesk/issues/new?template=compat-report.yml) and say how it went.
 
----
+"Everything works" is a great report too.
 
 <a id="install"></a>
-## Download NeoDesk OS ISOs &amp; One-Command Install
+## Install
 
-### Option 1: Bootable NeoDesk OS ISO (Silent UEFI + Legacy BIOS)
+Works on 64-bit PCs with an Intel Core (4th gen or newer) or AMD Ryzen processor. Any other processor needs AVX2.
 
-Both ISOs are QEMU-verified to boot silently (zero GRUB, zero VT text flash) through the animated **Arc Burst Eclipse** Sand Plymouth splash straight into the frosted-glass **Sand `neodesk-installer` GUI**, and install the exact same complete NeoDesk OS:
+### As a full OS
 
-| Edition | Size | Best For | Direct Download |
-|---|---:|---|---|
-| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (automatically installs the latest signed NeoDesk packages &amp; full gaming/console stack online from `[neodesk]` during setup) | [**Latest Releases**](https://github.com/RandyNorthrup/neodesk/releases/latest) *(e.g. `neodesk-os-online-0.2.0-x86_64.iso` bootstraps the live `[neodesk]` repo)* |
-| **Full Offline Live ISO** | **4.2 GiB** | Air-gapped / 100% offline installs (dual kernels, NVIDIA/AMD/Intel drivers, Steam, Wine &amp; emulators preloaded) | [**`neodesk-os-0.2.0-x86_64.iso`**](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.0/neodesk-os-0.2.0-x86_64.iso) *(Cloudflare R2)* |
+| ISO | Size | Notes |
+|---|---:|---|
+| [**Online installer**](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.10/neodesk-os-online-0.2.10-x86_64.iso) | 1.7 GiB | Downloads packages during setup |
+| [**Offline installer**](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.0/neodesk-os-0.2.0-x86_64.iso) | 4.2 GiB | Drivers, Steam, Wine and emulators included |
 
-Verify your ISO with [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/latest) (`sha512sum -c --ignore-missing SHA512SUMS`) and flash to USB with `dd`, Rufus, Ventoy, or balenaEtcher. Existing installations upgrade automatically from the Ed25519 PGP + ML-DSA-87 signed `[neodesk]` repository (`SigLevel = Required DatabaseRequired`).
+1. Write the ISO to a USB stick with Rufus, Ventoy, balenaEtcher or `dd`.
+2. Turn off Secure Boot, start from the stick and follow the installer. Replace what is on the drive, or keep Windows and install next to it.
 
-### Option 2: Turnkey One-Command Install on Existing Arch Linux
+To check a download, put its checksum file next to it ([online](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.10/ISO-SHA512SUMS), [offline](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/SHA512SUMS)) and run
+`sha512sum -c --ignore-missing ISO-SHA512SUMS` or `sha512sum -c --ignore-missing SHA512SUMS`.
+Every release is on the [Releases](https://github.com/RandyNorthrup/neodesk/releases) page.
 
-NeoDesk also installs as a **complete, turn-key Arch Linux desktop system** in a single command — all 20 native Rust + GTK 4 binaries, Wayland compositor (`neodesk-comp`) + `XWayland`, silent login greeter (`greetd` + `neodesk-comp --greeter --quiet`), 5 theme-matched Plymouth boot/shutdown animations, Windows app &amp; Game Mode subsystem (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `ntsync`, `qt6-wayland`, `binfmt_misc`), Win11 + NeoDesk Fluent icons, hardware daemons, and resident services are installed and enabled automatically:
+### On Arch Linux
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/install.sh | bash
 ```
 
-Or from a local checkout:
+This installs the desktop, its login screen and everything needed for games and Windows apps.
+When it finishes, log out and choose **NeoDesk**.
+
+The [install guide](docs/install.md) covers building from source, configuration and [removing NeoDesk](docs/install.md#removing-neodesk).
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/app-store-gaming.png" alt="App Store with Steam and other launchers" width="100%"><br>
+      <sub>App Store: Steam and the other launchers</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/theme-slate-settings.png" alt="Settings in the Slate theme" width="100%"><br>
+      <sub>Settings, Slate theme</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/file-explorer.png" alt="File Explorer" width="100%"><br>
+      <sub>File Explorer</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/theme-powder-blue-performance.png" alt="Task Manager in the Powder Blue theme" width="100%"><br>
+      <sub>Task Manager, Powder Blue theme</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/ableton-live-12.png" alt="Ableton Live 12 Lite audio settings with the ASIO driver" width="100%"><br>
+      <sub>Ableton Live 12 Lite using ASIO</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/terminal.png" alt="NeoDesk Terminal" width="100%"><br>
+      <sub>Terminal</sub>
+    </td>
+  </tr>
+</table>
+
+More in the [full showcase](docs/features.md#showcase) and the [app showcase](docs/wiki/Certified-Apps-Showcase.md).
+
+## Highlights
+
+- **Its own compositor.** `neodesk-comp` is a Wayland compositor built on Smithay, with XWayland for older apps.
+- **Game Mode.** `Super+G` turns on variable refresh rate, direct scanout and a low-latency scheduler.
+- **Familiar tools.** `winget` and `choco` work in the terminal and install real Windows apps.
+- **Bring your files.** Setup can copy files and settings from a Windows drive, a Mac drive or a Time Machine backup.
+- **No telemetry.**
+- **Five themes,** live wallpapers, snap zones and an on-screen keyboard.
+
+[Every feature in detail](docs/features.md#highlights)
+
+### Speed
+
+On a MacBook Air (Core i5-8210Y, UHD 617), NeoDesk's compositor had the top Vulkan score of the four we tested and used
+the least memory at idle:
+
+| Compositor | Vulkan score (vkmark) | Idle memory |
+|---|---:|---:|
+| **NeoDesk** | 3821 | 7.2 MiB |
+| Weston | 3785 | 9.4 MiB |
+| Labwc | 3744 | 34.8 MiB |
+| Sway | 3549 | 23.0 MiB |
+
+That is the compositor alone; a full NeoDesk session uses about 128 MiB. [Method and raw numbers](docs/wiki/Performance-and-Benchmarks.md)
+
+### Handy shortcuts
+
+| Keys | Action |
+|---|---|
+| `Super+Space` | Search apps, files and windows, or do math |
+| `Super` | Open the dock |
+| `Super+E` | File Explorer |
+| `Super+Return` | Terminal |
+| `Super+Alt+S` | Snap the window |
+| `Super+G` | Game Mode |
+| `Super+H` | Show every shortcut |
+
+[All shortcuts and commands](docs/features.md#shortcuts--commands)
+
+## Contributing
+
+Bug reports, test reports and pull requests are all welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md);
+the [architecture guide](docs/wiki/Architecture.md) explains how the 29 crates fit together.
 
 ```sh
-git clone https://github.com/RandyNorthrup/neodesk.git && cd neodesk && ./install.sh
+just setup      # development tools and the pre-commit hook
+just rust       # format, lint and test the workspace
+just quality    # every check
+just iso-online # build the online ISO
 ```
 
-Reboot or log out and choose **NeoDesk** on the login screen — the First-Run Setup Wizard launches automatically on your first login. Full reference and uninstall instructions live in [docs/install.md](docs/install.md) and the [NeoDesk Wiki](docs/wiki/Home.md).
+NeoDesk is built by [Randy Northrup](https://github.com/RandyNorthrup) with the help of AI coding agents. The rules they
+work under are in [AGENTS.md](AGENTS.md).
 
----
-
-<a id="shortcuts--commands"></a>
-## Shortcuts &amp; CLI Commands
-
-| Command | Default Key | What It Does |
-|---|---|---|
-| `neodesk launcher [QUERY]` | `Super+Space` / `XF86LaunchB` | Spotlight Launcher (apps, FTS5 files, BigInt math, unit conversion, windows) |
-| `neodesk shortcuts [toggle\|open\|close]` | `Super+H` / `Super+F1` | Live searchable Keyboard Shortcuts &amp; Help overlay reflecting `shortcuts.toml` |
-| `neodesk game-mode [toggle\|on\|off\|status]` | `Super+G` | Toggle NeoDesk Game Mode (VRR, direct scanout, low latency, OLED empty-screen blackout + OSD) |
-| `neodesk dock wake` / `toggle` | `Super` (tap) | Wake the orb or open/close the Arc Burst Dock |
-| `neodesk switcher [--view grid\|list\|gallery]` | `Alt+Tab` / `Super+Tab` / `XF86LaunchA` | Open Window Switcher with live thumbnails |
-| `neodesk snap [open\|left\|right\|...]` | `Super+Alt+S` | Visual Window Snap Zones (`1–8`) or immediate window snap |
-| `neodesk explorer [PATH...]` | `Super+E` / `Super+F` | Open Dual-Pane File Explorer |
-| `neodesk terminal` | `Super+Return` / `Super+Q` | Open native frosted-glass PTY Terminal (`Ctrl+Shift+P` for PowerShell 7) |
-| `neodesk task-manager [TAB]` | `Ctrl+Alt+Delete` | Open 7-tab Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
-| `neodesk keyboard [toggle\|flip\|position ...]` | `Super+Ctrl+K` | Toggle resizable tiled Wayland On-Screen &amp; Full-Color Emoji Keyboard (5 layouts) |
-| `neodesk clipboard [toggle\|type\|list\|clear]` | `Super+Shift+V` / `Super+Ctrl+V` | Open `0600` SQLite Clipboard History (`Super+Shift+V`), or type clipboard into any window (`Super+Ctrl+V`) |
-| `neodesk bar menubar toggle` | `Super+Alt+M` / Top Bar Click | Toggle the 30 px Top Bar Slide-Out Menu Bar &amp; Smart Widget Strip (`⚙` gear customizes widgets &amp; alignment) |
-| `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | `Alt+Shift+Super+3/4/5`, `Print` | macOS-style screenshots (region, window, freehand lasso, inline annotate/crop) &amp; screen recording |
-| `neodesk osd ACTION` | Media / Brightness / Vol keys | Hardware action + frosted-glass OSD card |
-| `neodesk power-menu` | `XF86PowerOff` | Lock, Sleep, Restart, Shut down, Log out (`Super+L` locks immediately) |
-| `neodesk apps` / `overview` / `emoji` / `colour-picker` | Dock / Launcher *(customizable in `shortcuts.toml`)* | All Applications, Workspace Overview, Emoji Picker, or Screen Colour Picker |
-| `neodesk settings [PAGE]` | Dock / Launcher / Bar | Open Settings (24 hardware-adaptive pages including `maintenance`, `keyboard`, `datetime`, `gaming`) |
-| `neodesk devices [toggle\|open\|close\|scan\|list]` | Launcher / Settings | Open native Windows-style Device Manager, rescan hardware, or list devices (`--all`, `--json`) |
-| `neodesk accounts {list\|sign-in\|sync\|add-event\|reminders\|add-reminder\|...}` | Settings / Clock Flyout | Manage Google, Microsoft &amp; Apple accounts, OAuth sign-in, bidirectional calendar sync &amp; native Reminders |
-| `neodesk diag [--markdown\|--copy\|--hardware\|--app NAME\|--bundle]` | Compat Hub / CLI | Dump privacy-sanitized OS, GPU, hardware &amp; app diagnostics for troubleshooting &amp; reports |
-| `neodesk drives` / `drive-share` / `cluster` | Launcher / CLI | Manage OS drive letters &amp; AutoPlay, Thunderbolt Target Drive Share, or Thunderbolt Supercomputer Cluster |
-| `neodesk view FILE...` | — | Open NeoDesk Image &amp; PDF Preview Viewer (`--markup` for inline editor) |
-| `neodesk play` / `camera` / `edit` | — | Launch native Media Player, Camera, or Text/Code Editor |
-| `neodesk notes` / `calculator` / `store [--msstore-app\|--play\|--category gaming]` / `setup [--restore]` | — | Launch Notes, Calculator, App Store / standalone Windows 11 Microsoft Store, or First-Run Setup &amp; Transfer Assistant |
-| `neodesk games` / `compat [--launchers\|--runners\|--caps\|--recipes\|--systems\|--firmware\|--prune-orphans]` | — | Open NeoDesk Games Hub, manage GE-Proton/DXVK/VKD3D runners, inspect Windows/Android/ROM files &amp; console firmware |
-| `neodesk comp` | — | Run standalone pure-Rust Wayland compositor (`--auto\|--drm\|--nested\|--headless\|--greeter\|--quiet`) |
-| `neodesk notifications [state\|dnd-toggle\|...]` | — | Inspect or control native desktop notifications &amp; Do Not Disturb |
-| `neodesk media [list\|eject TARGET]` | — | List or safely power off UDisks2 removable drives |
-| `neodesk theme {list\|apply\|status\|restore}` | — | Manage the 5 glass themes &amp; byte-identical external config backups |
-| `neodesk config {check\|show\|path}` | — | Validate or inspect `~/.config/neodesk/config.toml` |
-| `neodesk indexer {serve\|search\|status\|rebuild}` | — | Query or manage the live SQLite FTS5 file index |
-| `neodesk migrate [--rollback]` / `ping` / `stats` / `--version` | — | Legacy config migration, health check, live key-to-screen latency stats, and version |
-
-Full command reference: [docs/wiki/CLI-Reference.md](docs/wiki/CLI-Reference.md).
-
----
-
-<a id="architecture"></a>
-## Architecture &amp; Configuration
-
-- **29-Crate Rust Workspace (`crates/`):** 20 packaged native binaries (`neodesk`, `neodesk-comp`, `neodesk-shell`, `neodesk-bar`, `neodesk-explorer`, `neodesk-indexer`, `neodesk-lock`, `neodesk-greeter`, `neodesk-helper`, `neodesk-view`, `neodesk-player`, `neodesk-camera`, `neodesk-edit`, `neodesk-terminal`, `neodesk-notes`, `neodesk-calculator`, `neodesk-store`, `neodesk-setup`, `neodesk-compat`, `neodesk-installer`) + 9 shared/FFI libraries (`neodesk-core`, `neodesk-services`, `neodesk-explorer-core`, `neodesk-compat-core`, `wp`, `wp-sys`, `neodesk-pam`, `gtk4-session-lock`, `neodesk-test-glass`). See [docs/wiki/Architecture.md](docs/wiki/Architecture.md).
-- **Configuration:** Hot-reloaded, strictly validated `~/.config/neodesk/config.toml` plus modular companion files (`lock.toml`, `idle.toml`, `night-light.toml`, `oauth.toml`, `/etc/neodesk/greeter.toml`). See [docs/config.md](docs/config.md).
-- **Privacy:** Zero telemetry, zero automatic update pings. Optional Spotlight web suggestions (`web_suggestions = false`), local Chromium history lookup (`browser_history = false`), and captive-portal sign-in popups (`open_login_pages = false`) can all be disabled. Wi-Fi/VPN passwords stay in your Secret Service keyring; screenshots and clipboard history remain strictly owner-only on disk.
-
----
-
-## Development &amp; Quality Gates
-
-```sh
-just setup          # Local dev venv + locked test/lint tools + pre-commit hook
-just rust           # cargo fmt --check, clippy -D warnings, full workspace cargo test
-just coverage-rust  # Rust core line coverage gate (cargo-llvm-cov -> reports/rust-coverage.json)
-just deny           # Workspace-wide supply-chain, license & advisory gate via cargo-deny
-just sanitizers     # C ASan + UBSan + -D_FORTIFY_SOURCE=2 dynamic analysis & PAM FFI tests
-just fuzz-smoke     # Adversarial parser mutation fuzzing with debug assertions (neodesk-compat-core)
-just bench-os       # OS-wide performance benchmark suite with strict budget enforcement
-just quality        # Format, lint, strict types, unit/integration/UI tests, security & build
-just test-red       # Defect-injection red drills across acceptance criteria
-just package        # Build & verify the Arch package in a clean container
-just repo           # Build the signed [neodesk] Pacman repository (SHA-512 + ML-DSA-87)
-just iso-online     # Build the <2.0 GiB Direct Online Live ISO (UEFI + Legacy BIOS)
-just iso            # Build the Full Offline NeoDesk OS ISO (UEFI + Legacy BIOS)
-```
-
-All tests run inside an isolated PID namespace (`packaging/test-scope.sh`) with a private `HOME`, private headless `neodesk-comp` compositor, and private D-Bus so tests never touch your active desktop session. Contributor &amp; agent rules live in [AGENTS.md](AGENTS.md).
-
----
+Found a security problem? Please report it privately: [SECURITY.md](SECURITY.md).
 
 <a id="sponsor--donate"></a>
-## Sponsor &amp; Donate
+## Support the project
 
-NeoDesk is free, open-source software released under the [MIT License](LICENSE). If NeoDesk makes your Linux desktop faster and cleaner, consider sponsoring development:
+NeoDesk is free and open source under the [MIT License](LICENSE). You can help by testing it, starring it, or
+[sponsoring on GitHub](https://github.com/sponsors/RandyNorthrup) or [PayPal](https://www.paypal.com/donate/?hosted_button_id=Q9VC7B42R7K82).
 
-<p align="center">
-  <a href="https://github.com/sponsors/RandyNorthrup">
-    <img src="https://img.shields.io/badge/Sponsor_on_GitHub-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub" height="36">
-  </a>
-  &nbsp;&nbsp;
-  <a href="https://www.paypal.com/donate/?hosted_button_id=Q9VC7B42R7K82">
-    <img src="https://img.shields.io/badge/Donate_via_PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate via PayPal" height="36">
-  </a>
-</p>
-
----
-
-## License, Governance &amp; Security
-
-- **License:** MIT — see [LICENSE](LICENSE) (File Explorer third-party notices in `crates/neodesk-explorer/NOTICE.md`).
-- **Security &amp; Threat Model:** Private vulnerability disclosure in [SECURITY.md](SECURITY.md), formal assurance case in [docs/security/assurance-case.md](docs/security/assurance-case.md), and OpenSSF Best Practices / Scorecard evidence ledger in [docs/openssf-gold-checklist.md](docs/openssf-gold-checklist.md).
-- **Contributing &amp; Governance:** [CONTRIBUTING.md](CONTRIBUTING.md) (DCO 1.1, code review &amp; test policy), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [GOVERNANCE.md](GOVERNANCE.md), [MAINTAINERS.md](MAINTAINERS.md), and [ROADMAP.md](ROADMAP.md).
-- **Changelog:** Tracked in [CHANGELOG.md](CHANGELOG.md).
+[Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Governance](GOVERNANCE.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
