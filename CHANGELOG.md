@@ -5,6 +5,24 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-27
+
+### Added
+- **OS-Wide Responsive Portrait & Landscape Layout Adaptation Across ALL Apps (`H274`, `crates/neodesk-helper/src/android_ops.rs`, `crates/neodesk-store/src/{msstore_app,window}.rs`, `crates/neodesk-compat/src/{hub,window}.rs`, `crates/neodesk-shell/src/{device_manager,settings/window,task_manager/window}.rs`, `crates/neodesk-player/src/window.rs`, `crates/neodesk-explorer/src/{quicklook,window}.rs`):**
+  - **All Android Apps:** Permanently enabled `force_resizable_activities=1`, `enable_freeform_support=1`, `wm set-ignore-orientation-request true`, `wm set-sandbox-display-apis true`, and zero fixed-orientation letterboxing (`--aspectRatio 1.0 --minAspectRatioForUnresizable 1.0`) both in boot-time vendor init and via per-boot `sys.neodesk.wm_resizable` runtime sync so every Android app dynamically reflows between portrait (`w < h`) and landscape (`w >= h`) UIs matching its live NeoDesk tile.
+  - **All Native NeoDesk GTK 4 Apps:** Added full `neodesk_core::responsive` portrait/landscape and narrow-tile reflow across the standalone **Microsoft Store** app (horizontal bottom nav bar in narrow portrait, stacked hero/promos, 1–6 dynamic grid columns, adaptive headerbar clamping), **NeoDesk Store** (portrait collapsible sidebar + stacked editorial/detail views), **NeoDesk Games Hub & Compat Installer** (top horizontal scrollable pill strip in portrait + live card reflow without rebuilding views), **Device Manager** (viewport-clamped sheet + vertical tree-over-inspector stacking in portrait), **Settings & Task Manager** (portrait-orientation stacked sheets), **Media Player**, and **File Explorer Quick Look**, preserving all `1280×800` desktop layouts unchanged.
+- **Event-Driven Android Multi-Window Tiled Auto-Fit (`H272`, `crates/neodesk-core/src/compositor/neodesk.rs`, `crates/neodesk-comp/src/{state,handlers}.rs`, `crates/neodesk-helper/src/{android_ops,main}.rs`, `crates/neodesk-compat/src/android.rs`, `data/polkit/50-neodesk-trusted.rules`):**
+  - Added `Event::WindowGeometryChanged`, authoritative `tile_rect` reporting in `wire_window_for` for tiled `waydroid.*` windows (eliminating Waydroid's `+12 px` subsurface decoration-outset drift), largest-tile-last multi-window configure ordering (`relayout_workspace` + `ensure_largest_waydroid_configured_last`), and `resync_active_waydroid_display()` on workspace switch and Android window close in `neodesk-comp`.
+  - Added Polkit-trusted `neodesk-helper android-sync-desktop` (whole-token `bounds=` container parsing and idempotent `am task resize`) driven by an event-driven, debounced `neodesk-comp-events.sock` watcher in `neodesk-android-sync.service` with monitor-origin/rotation awareness, mutex serialization, and zero idle polling.
+
+### Fixed
+- **Permanent Physical-Keyboard Android Soft-Keyboard Suppression (`H271`, `crates/neodesk-core/src/devices.rs`, `crates/neodesk-helper/src/android_ops.rs`, `crates/neodesk-comp/src/state.rs`):**
+  - Added `neodesk_core::devices::has_physical_keyboard()` (recognizing built-in, USB, PS/2, I2C, Bluetooth HID, and wireless keyboard+mouse combo receivers while ignoring gaming-mouse macro sub-interfaces and virtual keyboards).
+  - Permanently disabled enabled Android soft IMEs (`ime disable` + `com.android.inputmethod.latin`) alongside `show_ime_with_hard_keyboard=0` whenever a physical keyboard is attached (preventing Android 13 `SHOW_EXPLICIT` on-screen keyboard popups while keeping full hardware keyboard input), automatically re-enabling `LatinIME` on keyboardless touch tablets, and floating `waydroid.InputMethod` in `neodesk-comp` so tablet soft keyboards never split tiled workspaces.
+- **Google Play Store Cold-Boot Readiness & User-Installed Google App Sync/Uninstall (`H263`, `H273`, `crates/neodesk-compat/src/android.rs`, `crates/neodesk-helper/src/android_ops.rs`):**
+  - Fixed a 60-second cold-boot timeout stall in `ensure_runtime_ready()` by polling unprivileged `waydroid app list` instead of root-only `waydroid shell getprop` and verifying PackageManager readiness before returning.
+  - Enabled automatic native `.desktop` registration and clean uninstallation for user-installed Play Store Google apps (`com.google.android.calculator`, `youtube`, `gm`, `deskclock`, `contacts`, `dialer`, `com.android.chrome`) while keeping core GApps/ROM system packages strictly protected via core allowlist + `/data/app/` verification.
+
 ## [0.2.9] - 2026-12-26
 
 ### Added

@@ -1205,6 +1205,75 @@ fn clean_input_name(raw: &str) -> String {
     trimmed.to_owned()
 }
 
+/// Fast check for whether at least one real physical keyboard (built-in, USB, PS/2, I2C, wireless
+/// keyboard+mouse combo receiver, or Bluetooth HID) is connected under `sys_root` (`/sys`),
+/// suppressing only virtual macro-keyboard sub-interfaces exposed by gaming mice and synthetic
+/// virtual keyboards (`H271`).
+#[must_use]
+pub fn has_physical_keyboard(sys_root: &Path) -> bool {
+    let dir = sys_root.join("class/input");
+    let Ok(entries) = fs::read_dir(&dir) else { return false };
+    let mut mouse_names_by_vid_pid: HashMap<(String, String), Vec<String>> = HashMap::new();
+    let mut keyboards: Vec<(String, String, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let Some(ev_name) = entry.file_name().to_str().map(str::to_owned) else { continue };
+        if !ev_name.starts_with("event") {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let Some(raw_name) = read_trim(&dev.join("name")) else { continue };
+        let lower = raw_name.to_ascii_lowercase();
+        if lower.contains("waydroid") || lower.contains("ydotool") || lower.contains("virtual") {
+            continue;
+        }
+        let caps_dir = dev.join("capabilities");
+        let ev = read_trim(&caps_dir.join("ev")).unwrap_or_default();
+        let key = read_trim(&caps_dir.join("key")).unwrap_or_default();
+        let abs = read_trim(&caps_dir.join("abs")).unwrap_or_default();
+        let rel = read_trim(&caps_dir.join("rel")).unwrap_or_default();
+        let props = read_trim(&dev.join("properties")).unwrap_or_default();
+        let Some((kind, _)) = classify_evdev_input(&raw_name, &ev, &key, &abs, &rel, &props) else {
+            continue;
+        };
+        let vid = read_hex_4(&dev.join("id/vendor")).unwrap_or_default();
+        let pid = read_hex_4(&dev.join("id/product")).unwrap_or_default();
+        let clean = clean_input_name(&raw_name).to_ascii_lowercase();
+        match kind {
+            InputKind::Mouse => {
+                if !vid.is_empty() && vid != "0000" {
+                    mouse_names_by_vid_pid.entry((vid, pid)).or_default().push(clean);
+                }
+                // Combo single-evdev nodes (e.g. unified dongle / KVM) advertising full QWERTY keys
+                // alongside pointer axes are real physical keyboards too.
+                if sysfs_bit_is_set(&ev, 1)
+                    && sysfs_bit_is_set(&key, 16)
+                    && sysfs_bit_is_set(&key, 17)
+                    && sysfs_bit_is_set(&key, 18)
+                    && sysfs_bit_is_set(&key, 28)
+                    && !lower.contains("mouse")
+                {
+                    return true;
+                }
+            }
+            InputKind::Keyboard => {
+                keyboards.push((vid, pid, clean));
+            }
+            _ => {}
+        }
+    }
+    keyboards.into_iter().any(|(vid, pid, kb_name)| {
+        let Some(mouse_names) = (!vid.is_empty()).then(|| mouse_names_by_vid_pid.get(&(vid, pid))).flatten() else {
+            return true;
+        };
+        // Suppress only when the keyboard interface shares the gaming mouse's model name or
+        // explicitly labels itself as a mouse sub-interface (preserves Logitech Unifying/Bolt
+        // combo receivers, TrackPoint keyboards, and QMK/MouseKeys keyboards).
+        let is_gaming_mouse_macro =
+            kb_name.contains("mouse") || mouse_names.iter().any(|m| !m.is_empty() && kb_name.starts_with(m.as_str()));
+        !is_gaming_mouse_macro
+    })
+}
+
 fn collect_input_devices(sys_root: &Path, usb_db: &IdLookup, kernel: &str, out: &mut Vec<DeviceEntry>) {
     let dir = sys_root.join("class/input");
     let Ok(entries) = fs::read_dir(&dir) else { return };
@@ -2019,5 +2088,68 @@ mod tests {
         assert_eq!(pci_class_classification(0x0013_0000, Some("misc")), (DeviceCategory::SystemDevices, true));
         assert!(!sysfs_bit_is_set("", 0));
         assert!(!sysfs_bit_is_set("1", 999));
+    }
+
+    #[test]
+    fn detects_physical_keyboard_and_ignores_gaming_mouse_macro_or_virtual_keyboards() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let sys = tmp.path();
+        let write = |rel: &str, text: &str| {
+            let p = sys.join(rel);
+            fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+            fs::write(&p, text).expect("write");
+        };
+
+        // Empty / tablet without keyboard → false
+        assert!(!has_physical_keyboard(sys));
+
+        // Gaming mouse + its macro keyboard sub-interface with same VID:PID → still false (no real keyboard)
+        write("class/input/event0/device/name", "Razer DeathAdder V2\n");
+        write("class/input/event0/device/id/vendor", "1532\n");
+        write("class/input/event0/device/id/product", "0084\n");
+        write("class/input/event0/device/capabilities/ev", "17\n");
+        write("class/input/event0/device/capabilities/rel", "903\n");
+        write("class/input/event0/device/capabilities/key", "10000 0 0 0 0\n");
+
+        write("class/input/event1/device/name", "Razer DeathAdder V2 Keyboard\n");
+        write("class/input/event1/device/id/vendor", "1532\n");
+        write("class/input/event1/device/id/product", "0084\n");
+        write("class/input/event1/device/capabilities/ev", "120013\n");
+        write("class/input/event1/device/capabilities/key", "10070000\n");
+
+        // Synthetic Waydroid virtual keyboard → ignored
+        write("class/input/event2/device/name", "waydroid_virtual_keyboard\n");
+        write("class/input/event2/device/capabilities/ev", "120013\n");
+        write("class/input/event2/device/capabilities/key", "10070000\n");
+        assert!(!has_physical_keyboard(sys));
+
+        // Wireless keyboard + mouse combo dongle sharing USB VID:PID (distinct keyboard name) → true!
+        let tmp_combo = tempfile::tempdir().expect("combo tempdir");
+        let csys = tmp_combo.path();
+        let cwrite = |rel: &str, text: &str| {
+            let p = csys.join(rel);
+            fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+            fs::write(&p, text).expect("write");
+        };
+        cwrite("class/input/event0/device/name", "Logitech M185\n");
+        cwrite("class/input/event0/device/id/vendor", "046d\n");
+        cwrite("class/input/event0/device/id/product", "c52b\n");
+        cwrite("class/input/event0/device/capabilities/ev", "17\n");
+        cwrite("class/input/event0/device/capabilities/rel", "903\n");
+        cwrite("class/input/event0/device/capabilities/key", "10000 0 0 0 0\n");
+        cwrite("class/input/event1/device/name", "Logitech K270\n");
+        cwrite("class/input/event1/device/id/vendor", "046d\n");
+        cwrite("class/input/event1/device/id/product", "c52b\n");
+        cwrite("class/input/event1/device/capabilities/ev", "120013\n");
+        cwrite("class/input/event1/device/capabilities/key", "10070000\n");
+        assert!(has_physical_keyboard(csys), "wireless combo keyboard sharing VID:PID must be detected");
+
+        // Real built-in / USB / Bluetooth keyboard → true
+        write("class/input/event3/device/name", "Apple Internal Keyboard\n");
+        write("class/input/event3/device/id/vendor", "05ac\n");
+        write("class/input/event3/device/id/product", "027a\n");
+        write("class/input/event3/device/capabilities/ev", "120013\n");
+        write("class/input/event3/device/capabilities/key", "10070000\n");
+        assert!(has_physical_keyboard(sys));
     }
 }

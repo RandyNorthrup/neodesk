@@ -222,7 +222,12 @@ fn start_persistent_session() -> Result<(), String> {
     let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".to_owned());
     let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
     let iso_xdg = neodesk_core::paths::resolve().ok().and_then(|dirs| prepare_isolated_session_xdg(&dirs).ok());
-    let _ = Command::new("/usr/bin/systemctl").args(["--user", "stop", "neodesk-android-session.service"]).status();
+    let _ = Command::new("/usr/bin/systemctl")
+        .args(["--user", "stop", "neodesk-android-session.service"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 
     let mut cmd = Command::new("/usr/bin/systemd-run");
     cmd.args([
@@ -292,11 +297,17 @@ pub fn ensure_runtime_ready(needs_arm: bool, on_status: &dyn Fn(&str)) -> Result
         on_status("Enabling native Bluetooth & BLE hardware passthrough…");
         let _ = run_helper(&["android-enable-bluetooth"]);
     }
-    // Ensure descriptor-bound `/run/neodesk/android-mounts` bind mounts, USB Host, gamepads, and
-    // firewalld NAT are wired (and migrate any legacy `$HOME` `config_neodesk` automatically).
+    // Ensure descriptor-bound `/run/neodesk/android-mounts` bind mounts, USB Host, gamepads,
+    // physical-keyboard soft-IME suppression (`H271`), and firewalld NAT are wired on new and upgraded hosts.
     let lxc_neodesk = Path::new("/var/lib/waydroid/lxc/waydroid/config_neodesk");
+    let boot_sh = Path::new("/var/lib/waydroid/overlay/vendor/bin/neodesk-mount-shared-folders.sh");
     let needs_io_cfg = !lxc_neodesk.is_file()
-        || !fs::read_to_string(lxc_neodesk).is_ok_and(|s| s.contains("/run/neodesk/android-mounts/"));
+        || !fs::read_to_string(lxc_neodesk).is_ok_and(|s| s.contains("/run/neodesk/android-mounts/"))
+        || !fs::read_to_string(boot_sh).is_ok_and(|s| {
+            s.contains("show_ime_with_hard_keyboard")
+                && s.contains("com.android.inputmethod.latin")
+                && s.contains("set-sandbox-display-apis")
+        });
     if let Ok(resolved) = neodesk_core::paths::resolve()
         && needs_io_cfg
     {
@@ -314,20 +325,24 @@ pub fn ensure_runtime_ready(needs_arm: bool, on_status: &dyn Fn(&str)) -> Result
         start_persistent_session()?;
 
         let deadline = Instant::now() + SESSION_BOOT_TIMEOUT;
+        let mut pm_ready = false;
         while Instant::now() < deadline {
             if session_is_running() {
-                // Give PackageManager a brief moment to finish boot_completed on cold boot.
-                let boot_ok = Command::new(WAYDROID)
-                    .args(["shell", "--", "getprop", "sys.boot_completed"])
+                // `waydroid app list` runs unprivileged over session D-Bus and succeeds as soon
+                // as Android user 0 and PackageManager finish booting (no root `waydroid shell`).
+                pm_ready = Command::new(WAYDROID)
+                    .args(["app", "list"])
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
                     .output()
-                    .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1");
-                if boot_ok {
+                    .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("packageName:"));
+                if pm_ready {
                     break;
                 }
             }
             std::thread::sleep(Duration::from_millis(600));
         }
-        if !session_is_running() {
+        if !session_is_running() || !pm_ready {
             return Err("App runtime session timed out while starting.".to_owned());
         }
     }
@@ -537,10 +552,138 @@ pub fn launch_android_app(package_name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// After launching an Android app, inspect its tiled NeoDesk Wayland window dimensions & output scale via
-/// `neodesk-comp` IPC and fit the Android task bounds `(0, 0, phys_w, phys_h)` so the app fills its tile edge-to-edge.
-fn fit_android_window_to_tile(package_name: &str) {
+/// Process-wide serialization lock preventing concurrent `android-sync-desktop` helper invocations
+/// between the event watcher, periodic sync loop, and direct app launch path (`H272`).
+fn desktop_sync_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+/// Authoritative compositor target tile sizes keyed by window address, populated from
+/// `Event::WindowGeometryChanged` so left/top split tiles with oversized Waydroid buffers still
+/// resize cleanly to their exact assigned NeoDesk tile (`H272`).
+fn cached_tile_sizes() -> &'static std::sync::Mutex<std::collections::HashMap<String, (i32, i32)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (i32, i32)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Snapshot of live mapped `waydroid.*` windows from `neodesk-comp` for desktop sync (`H272`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct WaydroidWindowSync {
+    /// Total mapped non-IME `waydroid.*` windows (used for change detection & idle gating).
+    window_count: usize,
+    /// Stable change-detection signature across window addresses, workspaces, and dimensions.
+    signature: Vec<String>,
+    /// Explicit `<pkg>:<phys_w>x<phys_h>` overrides passed to `android-sync-desktop`.
+    /// Empty when a single window has no authoritative `WindowGeometryChanged` tile size cached so
+    /// `android-sync-desktop` fits directly to Android's hotplugged `Display 0` without subsurface
+    /// shadow-outset feedback drift.
+    explicit_specs: Vec<String>,
+}
+
+/// Collect currently mapped `waydroid.<pkg>` NeoDesk windows with their exact physical pixel tile
+/// dimensions (`logical_size * monitor_scale`) for `neodesk-helper android-sync-desktop` (`H272`).
+#[must_use]
+fn collect_waydroid_window_sync() -> WaydroidWindowSync {
     use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply, Request};
+
+    let Some(comp) = NeoDeskComp::from_env() else {
+        return WaydroidWindowSync::default();
+    };
+    let Ok(windows) = comp.wire_windows() else {
+        return WaydroidWindowSync::default();
+    };
+    let monitors: std::collections::HashMap<String, (i32, i32, i32, i32, f64)> = match comp.send(&Request::Monitors) {
+        Ok(Reply::Monitors { monitors }) => monitors
+            .into_iter()
+            .map(|m| {
+                let s = m.scale.max(1.0);
+                let (raw_w, raw_h) =
+                    if m.transform % 2 != 0 { (m.mode.height, m.mode.width) } else { (m.mode.width, m.mode.height) };
+                #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                let lw = ((raw_w as f64) / s).round() as i32;
+                #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                let lh = ((raw_h as f64) / s).round() as i32;
+                let mx = i32::try_from(m.x).unwrap_or(0);
+                let my = i32::try_from(m.y).unwrap_or(0);
+                (m.name, (mx, my, lw, lh, s))
+            })
+            .collect(),
+        _ => std::collections::HashMap::new(),
+    };
+
+    let tile_cache = cached_tile_sizes().lock().ok().map(|g| g.clone()).unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    let mut entries: Vec<(String, String, bool)> = Vec::new();
+    for win in windows {
+        let Some(pkg) = win.wm_class.strip_prefix("waydroid.") else { continue };
+        if pkg.eq_ignore_ascii_case("inputmethod")
+            || !is_valid_package_name(pkg)
+            || win.workspace.starts_with("special:")
+            || !seen.insert(pkg.to_owned())
+        {
+            continue;
+        }
+        let cached = tile_cache.get(&win.address).copied().filter(|&(w, h)| w > 0 && h > 0);
+        let (logical_w, logical_h) = cached.unwrap_or((win.width, win.height));
+        if logical_w <= 0 || logical_h <= 0 {
+            continue;
+        }
+        let (mon_x, mon_y, mon_w, mon_h, scale) =
+            monitors.get(&win.monitor).copied().unwrap_or((win.x, win.y, logical_w, logical_h, 1.0));
+        // Clamp against remaining monitor bounds relative to monitor origin `(mon_x, mon_y)` in case
+        // a freshly-mapped Waydroid window reports its pre-tile full-display buffer width.
+        let avail_w = (mon_x + mon_w - win.x - 6).max(320);
+        let avail_h = (mon_y + mon_h - win.y - 6).max(320);
+        let tile_w = logical_w.min(avail_w).clamp(200, 16384);
+        let tile_h = logical_h.min(avail_h).clamp(200, 16384);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let phys_w = ((f64::from(tile_w) * scale).round() as u32).clamp(200, 16384);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let phys_h = ((f64::from(tile_h) * scale).round() as u32).clamp(200, 16384);
+        let spec = format!("{pkg}:{phys_w}x{phys_h}");
+        let sig = format!("{}@{}@{}:{phys_w}x{phys_h}", win.address, win.workspace, pkg);
+        entries.push((sig, spec, cached.is_some()));
+        if entries.len() >= 16 {
+            break;
+        }
+    }
+
+    let window_count = entries.len();
+    let signature = entries.iter().map(|(sig, _, _)| sig.clone()).collect();
+    // When only 1 Android window exists and no authoritative `WindowGeometryChanged` tile size is
+    // cached yet, omit explicit specs so `android-sync-desktop` fits cleanly to Android's hotplugged
+    // `Display 0` (preventing Waydroid's +12px subsurface decoration-outset bbox feedback loop).
+    let explicit_specs =
+        if window_count == 1 && !entries[0].2 { Vec::new() } else { entries.into_iter().map(|(_, s, _)| s).collect() };
+    WaydroidWindowSync { window_count, signature, explicit_specs }
+}
+
+/// Synchronize Android's physical-keyboard soft-IME policy (`H271`), dynamic portrait/landscape
+/// resizability (`H274`), and fit every visible Android freeform task cleanly to its assigned
+/// NeoDesk Wayland tile (`H272`). Serialized process-wide to prevent overlapping helper calls.
+pub fn sync_android_desktop_windows() {
+    let _guard = match desktop_sync_lock().lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if !Path::new(HELPER).is_file() || !session_is_running() {
+        return;
+    }
+    let sync = collect_waydroid_window_sync();
+    let mut args: Vec<&str> = Vec::with_capacity(1 + sync.explicit_specs.len());
+    args.push("android-sync-desktop");
+    for s in &sync.explicit_specs {
+        args.push(s.as_str());
+    }
+    let _ = run_helper(&args);
+}
+
+/// After launching an Android app, wait briefly for its tiled NeoDesk Wayland window to map & settle,
+/// then fit every running Android task cleanly to its tile and enforce physical-keyboard IME policy.
+fn fit_android_window_to_tile(package_name: &str) {
+    use neodesk_core::compositor::neodesk::NeoDeskComp;
 
     let Some(comp) = NeoDeskComp::from_env() else {
         return;
@@ -552,36 +695,9 @@ fn fit_android_window_to_tile(package_name: &str) {
         if !windows.iter().any(|w| w.wm_class == expected_class) {
             continue;
         }
-        // Let compositor tiling configure settle before reading final window bounds.
-        std::thread::sleep(Duration::from_millis(600));
-        let Ok(settled) = comp.wire_windows() else { return };
-        let Some(win) = settled.into_iter().find(|w| w.wm_class == expected_class) else {
-            return;
-        };
-        let (mon_w, mon_h, scale) = match comp.send(&Request::Monitors) {
-            Ok(Reply::Monitors { monitors }) => {
-                monitors.into_iter().find(|m| m.name == win.monitor).map_or((win.width, win.height, 1.0), |m| {
-                    let s = m.scale.max(1.0);
-                    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-                    let lw = ((m.mode.width as f64) / s).round() as i32;
-                    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-                    let lh = ((m.mode.height as f64) / s).round() as i32;
-                    (lw, lh, s)
-                })
-            }
-            _ => (win.width, win.height, 1.0),
-        };
-        // Clamp against remaining monitor bounds from `win.x`/`win.y` because Waydroid reports its initial
-        // pre-tile full-display buffer width until `am task resize` fits the task to its NeoDesk tile.
-        let tile_w = win.width.min((mon_w - win.x - 6).max(320)).max(200);
-        let tile_h = win.height.min((mon_h - win.y - 6).max(320)).max(200);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let phys_w = (f64::from(tile_w) * scale).round() as u32;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let phys_h = (f64::from(tile_h) * scale).round() as u32;
-        let w_s = phys_w.to_string();
-        let h_s = phys_h.to_string();
-        let _ = run_helper(&["android-fit-window", package_name, &w_s, &h_s]);
+        // Let compositor tiling configure & Waydroid Display 0 hotplug settle before resizing tasks.
+        std::thread::sleep(Duration::from_millis(450));
+        sync_android_desktop_windows();
         return;
     }
 }
@@ -742,11 +858,7 @@ pub fn is_system_android_package(pkg: &str) -> bool {
         "com.google.android.onetimeinitializer",
         "com.google.android.printservice.recommendation",
         "com.google.android.inputmethod.latin",
-        "com.google.android.contacts",
         "com.google.android.apps.messaging",
-        "com.google.android.dialer",
-        "com.google.android.deskclock",
-        "com.google.android.calculator",
         "org.chromium.webview_shell",
         "org.microg.gms.droidguard",
     ];
@@ -938,15 +1050,155 @@ fn export_installed_android_icon(dirs: &XdgDirs, pkg: &str, icon_dst: &Path) -> 
     false
 }
 
+fn handle_compositor_android_event(ev: neodesk_core::compositor::neodesk::Event, schedule: &dyn Fn(Duration)) {
+    use neodesk_core::compositor::neodesk::Event;
+
+    match ev {
+        Event::WindowOpened { window } if window.wm_class.starts_with("waydroid.") => {
+            if window.width > 0
+                && window.height > 0
+                && let Ok(mut cache) = cached_tile_sizes().lock()
+            {
+                cache.insert(window.address, (window.width, window.height));
+            }
+            // Allow Waydroid Display 0 hotplug + initial Activity start to settle.
+            schedule(Duration::from_millis(350));
+        }
+        Event::WindowGeometryChanged { address, wm_class, width, height } if wm_class.starts_with("waydroid.") => {
+            if width > 0
+                && height > 0
+                && let Ok(mut cache) = cached_tile_sizes().lock()
+            {
+                cache.insert(address, (width, height));
+            }
+            schedule(Duration::from_millis(180));
+        }
+        Event::WindowClosed { address } => {
+            if let Ok(mut cache) = cached_tile_sizes().lock() {
+                cache.remove(&address);
+            }
+            if collect_waydroid_window_sync().window_count > 0 {
+                schedule(Duration::from_millis(220));
+            }
+        }
+        Event::ActiveWindowChanged { wm_class: Some(cls), .. } if cls.starts_with("waydroid.") => {
+            schedule(Duration::from_millis(180));
+        }
+        Event::WindowOpened { .. } | Event::WorkspaceChanged { .. }
+            if collect_waydroid_window_sync().window_count > 0 =>
+        {
+            schedule(Duration::from_millis(400));
+        }
+        _ => {}
+    }
+}
+
+/// Spawn an event-driven `neodesk-comp` IPC listener with 180 ms trailing debounce so every Android
+/// window automatically snaps to its exact NeoDesk tile whenever it opens, moves workspaces, splits
+/// with a sibling, closes a sibling, toggles the Top Bar slide-out, or finishes a border drag (`H272`).
+fn spawn_compositor_android_fit_watcher() {
+    use neodesk_core::compositor::neodesk::{Event, NeoDeskComp};
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+    use std::sync::{Arc, Condvar, Mutex};
+
+    let trigger = Arc::new((Mutex::new(None::<Instant>), Condvar::new()));
+    let worker_trigger = Arc::clone(&trigger);
+    let _ = std::thread::Builder::new().name("android-fit-worker".to_owned()).spawn(move || {
+        loop {
+            let mut guard = match worker_trigger.0.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            while guard.is_none() {
+                guard = match worker_trigger.1.wait(guard) {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+            }
+            while let Some(target) = *guard {
+                let now = Instant::now();
+                if now >= target {
+                    *guard = None;
+                    break;
+                }
+                let wait_for = target.saturating_duration_since(now);
+                guard = match worker_trigger.1.wait_timeout(guard, wait_for) {
+                    Ok((g, _)) => g,
+                    Err(poisoned) => poisoned.into_inner().0,
+                };
+            }
+            drop(guard);
+            if session_is_running() && collect_waydroid_window_sync().window_count > 0 {
+                sync_android_desktop_windows();
+            }
+        }
+    });
+
+    let _ = std::thread::Builder::new().name("android-comp-events".to_owned()).spawn(move || {
+        let schedule = |delay: Duration| {
+            let mut guard = match trigger.0.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            *guard = Some(Instant::now() + delay);
+            trigger.1.notify_one();
+        };
+        loop {
+            let Some(comp) = NeoDeskComp::from_env() else {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            };
+            let Ok(stream) = UnixStream::connect(comp.events_socket_path()) else {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            };
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if let Ok(ev) = serde_json::from_str::<Event>(line.trim()) {
+                            handle_compositor_android_event(ev, &schedule);
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
 /// Long-running lightweight daemon (`neodesk-android-sync.service`) that keeps native `.desktop`
-/// launchers & icons automatically in sync with apps installed or removed in Google Play Store (`H263`).
+/// launchers & icons automatically in sync with apps installed or removed in Google Play Store (`H263`),
+/// suppresses Android's soft on-screen keyboard whenever a physical keyboard is attached (`H271`),
+/// and fits every Android window cleanly to its NeoDesk tile across launches and resizes (`H272`).
 pub fn watch_android_apps(dirs: &XdgDirs) {
     let _ = crate::prune_orphaned_windows_launchers(dirs);
+    spawn_compositor_android_fit_watcher();
+    let mut was_running = false;
+    let mut last_has_kbd: Option<bool> = None;
+    let mut last_specs: Vec<String> = Vec::new();
     loop {
         if session_is_running() {
             let _ = sync_android_apps_once(dirs, true);
+            let has_kbd = neodesk_core::devices::has_physical_keyboard(Path::new("/sys"));
+            let sync = collect_waydroid_window_sync();
+            // Only invoke the privileged helper on session startup, physical keyboard hotplug, or
+            // actual Waydroid window-set/geometry changes — zero idle polling or Polkit log spam.
+            if !was_running || last_has_kbd != Some(has_kbd) || sync.signature != last_specs {
+                sync_android_desktop_windows();
+                was_running = true;
+                last_has_kbd = Some(has_kbd);
+                last_specs = sync.signature;
+            }
             std::thread::sleep(Duration::from_secs(4));
         } else {
+            was_running = false;
+            last_has_kbd = None;
+            last_specs.clear();
             // Near-zero idle overhead while Android runtime is not running.
             std::thread::sleep(Duration::from_secs(10));
         }
@@ -1071,8 +1323,10 @@ Name: Play Store\npackageName: com.android.vending\ncategories:\nName: YouTube\n
         assert_eq!(parsed.len(), 4);
         assert!(is_system_android_package("com.android.vending"));
         assert!(is_system_android_package("com.android.settings"));
+        assert!(is_system_android_package("com.android.calculator2"));
         assert!(is_system_android_package("com.google.android.gms"));
         assert!(is_system_android_package("org.lineageos.jelly"));
+        assert!(!is_system_android_package("com.google.android.calculator"));
         assert!(!is_system_android_package("com.google.android.youtube"));
         assert!(!is_system_android_package("com.android.chrome"));
         assert!(!is_system_android_package("org.videolan.vlc"));

@@ -468,6 +468,17 @@ pub enum Event {
         /// Closed window handle.
         address: String,
     },
+    /// A tiled window's target compositor geometry changed (split, close, seam drag, or bar resize).
+    WindowGeometryChanged {
+        /// Window handle (`WireWindow::address`).
+        address: String,
+        /// Current app ID / class (`WireWindow::wm_class`).
+        wm_class: String,
+        /// New logical tile width.
+        width: i32,
+        /// New logical tile height.
+        height: i32,
+    },
     /// Keyboard focus moved to another window (or none).
     ActiveWindowChanged {
         /// Focused window handle (`None` when unfocused).

@@ -15,7 +15,7 @@
 //!   Esync, `GameMode`, `MangoHud`, Gamescope resolution/upscaler/FPS/HDR, custom env vars, DLL
 //!   overrides, and 1-click runtime component installation).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,10 +33,11 @@ use neodesk_compat_core::prefix::{AppManifest, GraphicsDriver, WindowsEngine, lo
 use neodesk_compat_core::recipes::{GAME_LAUNCHERS, GameLauncherSpec};
 use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
 
 use crate::runners::{self, AvailableRelease};
 use crate::script_runner;
-use crate::window::{self, OpenMode};
+use crate::window::{self, OpenMode, wrap_label};
 use crate::{
     add_local_game, capability_badges, discover_games, install_runtime_component_for_app, list_installed_apps,
     repair_installed_app, save_windows_settings, toggle_game_favorite, uninstall_installed_app,
@@ -44,6 +45,9 @@ use crate::{
 
 const HUB_WIDTH: i32 = 1040;
 const HUB_HEIGHT: i32 = 660;
+const HUB_SIDEBAR_WIDTH: i32 = 214;
+const HUB_STACKED_MAX_W: i32 = 780;
+const HUB_COMPACT_BAR_MAX_W: i32 = 540;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HubSection {
@@ -136,6 +140,51 @@ window.neodesk-compat-win button.hub-nav-btn.hub-nav-active {
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.32);
 }
+.hub-card-title {
+  font-weight: 600;
+  color: #fff2ee;
+}
+window.neodesk-compat-win flowboxchild {
+  padding: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+window.neodesk-compat-win flowboxchild:selected {
+  background: transparent;
+}
+window.neodesk-compat-win.hub-stacked .hub-sidebar,
+window.neodesk-compat-win.orient-portrait .hub-sidebar {
+  border-right: none;
+  border-bottom: 1px solid rgba(224, 191, 184, 0.16);
+  padding: 8px 10px;
+}
+window.neodesk-compat-win.hub-stacked button.hub-nav-btn,
+window.neodesk-compat-win.orient-portrait button.hub-nav-btn {
+  border-radius: 999px;
+  padding: 5px 12px;
+  min-height: 28px;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(224, 191, 184, 0.16);
+}
+window.neodesk-compat-win.hub-stacked button.hub-nav-btn:hover,
+window.neodesk-compat-win.orient-portrait button.hub-nav-btn:hover {
+  background: rgba(224, 191, 184, 0.14);
+}
+window.neodesk-compat-win.hub-stacked button.hub-nav-btn.hub-nav-active,
+window.neodesk-compat-win.orient-portrait button.hub-nav-btn.hub-nav-active {
+  background: rgba(183, 110, 121, 0.40);
+  border-color: rgba(224, 191, 184, 0.44);
+}
+window.neodesk-compat-win.tier-compact .hub-game-card,
+window.neodesk-compat-win.density-compact .hub-game-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+window.neodesk-compat-win.tier-compact .hub-search,
+window.neodesk-compat-win.density-compact .hub-search {
+  padding: 3px 8px;
+}
 ";
 
 #[derive(Clone)]
@@ -147,9 +196,22 @@ pub(crate) struct HubCtx {
     query: Rc<RefCell<String>>,
     content_host: gtk::Box,
     nav_buttons: Rc<RefCell<Vec<(HubSection, gtk::Button)>>>,
+    compact_cards: Rc<Cell<bool>>,
+    reflow_rows: Rc<RefCell<Vec<glib::WeakRef<gtk::Box>>>>,
 }
 
 impl HubCtx {
+    fn register_reflow_row(&self, bx: &gtk::Box) {
+        bx.set_orientation(if self.compact_cards.get() {
+            gtk::Orientation::Vertical
+        } else {
+            gtk::Orientation::Horizontal
+        });
+        let mut rows = self.reflow_rows.borrow_mut();
+        rows.retain(|w| w.upgrade().is_some());
+        rows.push(bx.downgrade());
+    }
+
     fn select(&self, section: HubSection) {
         *self.section.borrow_mut() = section;
         for (sec, btn) in self.nav_buttons.borrow().iter() {
@@ -166,6 +228,7 @@ impl HubCtx {
         while let Some(child) = self.content_host.first_child() {
             self.content_host.remove(&child);
         }
+        self.reflow_rows.borrow_mut().clear();
         let sec = *self.section.borrow();
         let q = self.query.borrow().trim().to_ascii_lowercase();
         let view: gtk::Widget = match sec {
@@ -180,10 +243,121 @@ impl HubCtx {
             HubSection::WindowsApps => build_windows_apps_pane(self, &q).upcast(),
             HubSection::InstallScripts => build_install_scripts_pane(self).upcast(),
             HubSection::Runners => build_runners_pane(self).upcast(),
-            HubSection::Firmware => window::build_systems_firmware_tab(&self.window, &self.dirs).upcast(),
+            HubSection::Firmware => {
+                window::build_systems_firmware_tab(&self.window, &self.dirs, &|row| self.register_reflow_row(row))
+                    .upcast()
+            }
             HubSection::VrHeadsets => build_vr_headsets_pane(self).upcast(),
         };
         self.content_host.append(&view);
+    }
+}
+
+struct HubLayoutState {
+    window: glib::WeakRef<gtk::ApplicationWindow>,
+    outer: gtk::Box,
+    side_scroll: gtk::ScrolledWindow,
+    sidebar: gtk::Box,
+    sidebar_title: gtk::Label,
+    nav_headings: Vec<gtk::Label>,
+    sidebar_spacer: gtk::Box,
+    support_btn: gtk::MenuButton,
+    header: gtk::Box,
+    bar_row: gtk::Box,
+    bar_actions: gtk::Box,
+    content_host: gtk::Box,
+    compact_cards: Rc<Cell<bool>>,
+    reflow_rows: Rc<RefCell<Vec<glib::WeakRef<gtk::Box>>>>,
+}
+
+impl HubLayoutState {
+    fn apply(&self, w: i32, h: i32) {
+        let Some(win) = self.window.upgrade() else { return };
+        let tier = WidthTier::for_width(w);
+        let density = Density::for_size(w, h);
+        let orient = Orientation::for_size(w, h);
+        for cls in responsive::ALL_LAYOUT_CLASSES {
+            win.remove_css_class(cls);
+        }
+        win.add_css_class(tier.css_class());
+        win.add_css_class(density.css_class());
+        win.add_css_class(orient.css_class());
+
+        let stacked = orient == Orientation::Portrait || w < HUB_STACKED_MAX_W;
+        let compact = tier == WidthTier::Compact;
+        let compact_bar = w < HUB_COMPACT_BAR_MAX_W;
+
+        if stacked {
+            win.add_css_class("hub-stacked");
+            self.outer.set_orientation(gtk::Orientation::Vertical);
+            self.side_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+            self.side_scroll.set_propagate_natural_width(false);
+            self.side_scroll.set_propagate_natural_height(true);
+            self.side_scroll.set_vexpand(false);
+            self.side_scroll.set_hexpand(true);
+            self.sidebar.set_orientation(gtk::Orientation::Horizontal);
+            self.sidebar.set_spacing(6);
+            self.sidebar.set_width_request(-1);
+            self.sidebar_title.set_visible(false);
+            self.sidebar_spacer.set_visible(false);
+            self.support_btn.set_margin_top(0);
+            self.support_btn.set_valign(gtk::Align::Center);
+        } else {
+            win.remove_css_class("hub-stacked");
+            self.outer.set_orientation(gtk::Orientation::Horizontal);
+            self.side_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            self.side_scroll.set_propagate_natural_width(true);
+            self.side_scroll.set_propagate_natural_height(false);
+            self.side_scroll.set_vexpand(true);
+            self.side_scroll.set_hexpand(false);
+            self.sidebar.set_orientation(gtk::Orientation::Vertical);
+            self.sidebar.set_spacing(3);
+            self.sidebar.set_width_request(HUB_SIDEBAR_WIDTH);
+            self.sidebar_title.set_visible(true);
+            self.sidebar_spacer.set_visible(true);
+            self.support_btn.set_margin_top(8);
+            self.support_btn.set_valign(gtk::Align::Fill);
+        }
+        for heading in &self.nav_headings {
+            heading.set_visible(!stacked);
+        }
+
+        if compact_bar {
+            self.bar_row.set_orientation(gtk::Orientation::Vertical);
+            self.bar_row.set_spacing(8);
+            self.bar_actions.set_halign(gtk::Align::End);
+        } else {
+            self.bar_row.set_orientation(gtk::Orientation::Horizontal);
+            self.bar_row.set_spacing(if stacked { 8 } else { 10 });
+            self.bar_actions.set_halign(gtk::Align::Fill);
+        }
+
+        let (mx, mt, mb) = if compact || density == Density::Compact {
+            (10, 8, 10)
+        } else if stacked {
+            (14, 10, 12)
+        } else {
+            (18, 14, 16)
+        };
+        self.header.set_margin_top(mt);
+        self.header.set_margin_start(mx);
+        self.header.set_margin_end(mx);
+        self.content_host.set_margin_start(mx);
+        self.content_host.set_margin_end(mx);
+        self.content_host.set_margin_bottom(mb);
+
+        if self.compact_cards.replace(compact) != compact {
+            let row_orient = if compact { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
+            let mut rows = self.reflow_rows.borrow_mut();
+            rows.retain(|weak| {
+                if let Some(bx) = weak.upgrade() {
+                    bx.set_orientation(row_orient);
+                    true
+                } else {
+                    false
+                }
+            });
+        }
     }
 }
 
@@ -211,11 +385,12 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
     let sidebar = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(3)
-        .width_request(214)
+        .width_request(HUB_SIDEBAR_WIDTH)
         .css_classes(["hub-sidebar"])
         .build();
 
-    let main_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).hexpand(true).build();
+    let main_col =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).hexpand(true).vexpand(true).build();
     let content_host = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(8)
@@ -226,6 +401,9 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
         .hexpand(true)
         .build();
 
+    let compact_cards = Rc::new(Cell::new(false));
+    let reflow_rows = Rc::new(RefCell::new(Vec::new()));
+
     let ctx = HubCtx {
         app: app.clone(),
         window: window.clone(),
@@ -234,19 +412,20 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
         query: Rc::new(RefCell::new(String::new())),
         content_host: content_host.clone(),
         nav_buttons: Rc::new(RefCell::new(Vec::new())),
+        compact_cards: Rc::clone(&compact_cards),
+        reflow_rows: Rc::clone(&reflow_rows),
     };
 
     // Sidebar title
-    sidebar.append(
-        &gtk::Label::builder()
-            .label("NeoDesk Games")
-            .halign(gtk::Align::Start)
-            .margin_start(8)
-            .margin_top(4)
-            .margin_bottom(6)
-            .css_classes(["compat-title"])
-            .build(),
-    );
+    let sidebar_title = gtk::Label::builder()
+        .label("NeoDesk Games")
+        .halign(gtk::Align::Start)
+        .margin_start(8)
+        .margin_top(4)
+        .margin_bottom(6)
+        .css_classes(["compat-title"])
+        .build();
+    sidebar.append(&sidebar_title);
 
     let nav_groups: &[(&str, &[(HubSection, &str)])] = &[
         (
@@ -279,10 +458,12 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
         ),
     ];
 
+    let mut nav_headings = Vec::new();
     for (heading, items) in nav_groups {
-        sidebar.append(
-            &gtk::Label::builder().label(*heading).halign(gtk::Align::Start).css_classes(["hub-nav-heading"]).build(),
-        );
+        let heading_lbl =
+            gtk::Label::builder().label(*heading).halign(gtk::Align::Start).css_classes(["hub-nav-heading"]).build();
+        sidebar.append(&heading_lbl);
+        nav_headings.push(heading_lbl);
         for &(sec, label) in *items {
             let btn = gtk::Button::builder().css_classes(["hub-nav-btn"]).build();
             btn.set_child(Some(&gtk::Label::builder().label(label).halign(gtk::Align::Start).build()));
@@ -293,9 +474,10 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
         }
     }
 
-    let spacer = gtk::Box::builder().vexpand(true).build();
-    sidebar.append(&spacer);
-    sidebar.append(&build_support_menu_button());
+    let sidebar_spacer = gtk::Box::builder().vexpand(true).build();
+    let support_btn = build_support_menu_button();
+    sidebar.append(&sidebar_spacer);
+    sidebar.append(&support_btn);
 
     // Top toolbar (search + capability badges + "+ Add Game" menu)
     let header = gtk::Box::builder()
@@ -309,6 +491,7 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
     let bar_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
     let search = gtk::SearchEntry::builder()
         .placeholder_text("Search your library…")
+        .width_chars(8)
         .hexpand(true)
         .css_classes(["hub-search"])
         .build();
@@ -333,13 +516,20 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
         refresh_btn.connect_clicked(move |_| c.rebuild_content());
     }
 
+    let bar_actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    bar_actions.append(&refresh_btn);
+    bar_actions.append(&add_btn);
+
     bar_row.append(&search);
-    bar_row.append(&refresh_btn);
-    bar_row.append(&add_btn);
+    bar_row.append(&bar_actions);
     header.append(&bar_row);
 
-    let chips =
-        gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(6).row_spacing(4).build();
+    let chips = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .column_spacing(6)
+        .row_spacing(4)
+        .min_children_per_line(1)
+        .build();
     for badge in capability_badges(GameModeCapabilities::detect()) {
         chips.insert(&gtk::Label::builder().label(badge).css_classes(["compat-chip"]).build(), -1);
     }
@@ -348,10 +538,34 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
     main_col.append(&header);
     main_col.append(&content_host);
 
-    let side_scroll =
-        gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&sidebar).vexpand(true).build();
+    let side_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .propagate_natural_width(true)
+        .propagate_natural_height(false)
+        .child(&sidebar)
+        .vexpand(true)
+        .build();
     outer.append(&side_scroll);
     outer.append(&main_col);
+
+    let layout = HubLayoutState {
+        window: window.downgrade(),
+        outer: outer.clone(),
+        side_scroll,
+        sidebar,
+        sidebar_title,
+        nav_headings,
+        sidebar_spacer,
+        support_btn,
+        header,
+        bar_row,
+        bar_actions,
+        content_host,
+        compact_cards,
+        reflow_rows,
+    };
+    window::wire_surface_layout(&window, move |w, h| layout.apply(w, h));
 
     window.set_child(Some(&outer));
     ctx.select(initial_section);
@@ -607,14 +821,9 @@ fn launch_prism_manager() {
 fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::ScrolledWindow {
     let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     let header = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-    header.append(
-        &gtk::Label::builder()
-            .label(sec.title())
-            .halign(gtk::Align::Start)
-            .hexpand(true)
-            .css_classes(["compat-title"])
-            .build(),
-    );
+    let title_lbl = wrap_label(sec.title(), Some("compat-title"));
+    title_lbl.set_hexpand(true);
+    header.append(&title_lbl);
     if sec == HubSection::Minecraft {
         let manage_btn = gtk::Button::builder().label("Manage Instances").build();
         manage_btn.connect_clicked(|_| launch_prism_manager());
@@ -647,15 +856,15 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
                 "No games found in this view yet. Add local games or ROM folders with '+ Add Game', search community game scripts, or install PC storefronts and launchers from App Store → Gaming."
             }
         };
-        empty.append(
-            &gtk::Label::builder()
-                .label(msg)
-                .wrap(true)
-                .halign(gtk::Align::Start)
-                .css_classes(["compat-subtitle"])
-                .build(),
-        );
-        let cta_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+        empty.append(&wrap_label(msg, Some("compat-subtitle")));
+        let cta_row = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .column_spacing(8)
+            .row_spacing(8)
+            .min_children_per_line(1)
+            .max_children_per_line(2)
+            .build();
         let install_cta = gtk::Button::builder()
             .label("Browse Community Game Scripts")
             .halign(gtk::Align::Start)
@@ -668,8 +877,8 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
             let argv = vec!["neodesk-store".to_owned(), "--category".to_owned(), "gaming".to_owned()];
             let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
         });
-        cta_row.append(&install_cta);
-        cta_row.append(&store_cta);
+        cta_row.insert(&install_cta, -1);
+        cta_row.insert(&store_cta, -1);
         empty.append(&cta_row);
         list.append(&empty);
     } else {
@@ -678,24 +887,17 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
         }
     }
 
-    gtk::ScrolledWindow::builder().child(&list).vexpand(true).build()
+    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list).vexpand(true).build()
 }
 
-fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
-    let row = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["hub-game-card"])
-        .build();
-
-    let thumb: gtk::Widget = if let Some(tex) =
-        game.cover_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok())
-    {
+fn build_game_thumb(game: &InstalledGame) -> gtk::Widget {
+    if let Some(tex) = game.cover_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok()) {
         gtk::Picture::builder()
             .paintable(&tex)
             .width_request(52)
             .height_request(52)
             .content_fit(gtk::ContentFit::Cover)
+            .valign(gtk::Align::Center)
             .css_classes(["hub-cover"])
             .build()
             .upcast()
@@ -705,13 +907,32 @@ fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
         let pic = gtk::Picture::for_filename(svg_path);
         pic.set_size_request(52, 52);
         pic.set_content_fit(gtk::ContentFit::Contain);
+        pic.set_valign(gtk::Align::Center);
         pic.add_css_class("hub-cover");
         pic.upcast()
     } else {
         let icon_name = if game.store == GameStore::Rom { "input-gaming-symbolic" } else { "org.neodesk.Games" };
-        gtk::Image::builder().icon_name(icon_name).pixel_size(40).width_request(52).height_request(52).build().upcast()
-    };
-    row.append(&thumb);
+        gtk::Image::builder()
+            .icon_name(icon_name)
+            .pixel_size(40)
+            .width_request(52)
+            .height_request(52)
+            .valign(gtk::Align::Center)
+            .build()
+            .upcast()
+    }
+}
+
+fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
+    let row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(10)
+        .css_classes(["hub-game-card"])
+        .build();
+    ctx.register_reflow_row(&row);
+
+    let main_part = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).hexpand(true).build();
+    main_part.append(&build_game_thumb(game));
 
     let info_col = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -719,15 +940,22 @@ fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
         .hexpand(true)
         .valign(gtk::Align::Center)
         .build();
-    info_col.append(&gtk::Label::builder().label(&game.name).halign(gtk::Align::Start).wrap(true).build());
+    info_col.append(&wrap_label(&game.name, None));
     let mut meta = game.store.label().to_owned();
     if game.playtime_secs >= 60 {
         let mins = game.playtime_secs / 60;
         let _ = std::fmt::Write::write_fmt(&mut meta, format_args!(" • {}h {}m played", mins / 60, mins % 60));
     }
-    info_col
-        .append(&gtk::Label::builder().label(&meta).halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build());
-    row.append(&info_col);
+    info_col.append(&wrap_label(&meta, Some("compat-subtitle")));
+    main_part.append(&info_col);
+    row.append(&main_part);
+
+    let actions = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Center)
+        .build();
 
     if let Some(ref app_id) = game.app_id {
         let star = gtk::Button::builder()
@@ -741,13 +969,13 @@ fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
             let _ = toggle_game_favorite(&c.dirs, &id);
             c.rebuild_content();
         });
-        row.append(&star);
+        actions.append(&star);
 
         let cfg_btn = gtk::Button::builder().label("Configure").valign(gtk::Align::Center).build();
         let c = ctx.clone();
         let id = app_id.clone();
         cfg_btn.connect_clicked(move |_| open_game_config_dialog(&c, &id));
-        row.append(&cfg_btn);
+        actions.append(&cfg_btn);
     }
 
     let play_btn =
@@ -771,19 +999,14 @@ fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
             let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
         }
     });
-    row.append(&play_btn);
+    actions.append(&play_btn);
+    row.append(&actions);
     row
 }
 
 fn build_windows_apps_pane(ctx: &HubCtx, query: &str) -> gtk::ScrolledWindow {
     let apps_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    apps_box.append(
-        &gtk::Label::builder()
-            .label("Installed Applications")
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-title"])
-            .build(),
-    );
+    apps_box.append(&wrap_label("Installed Applications", Some("compat-title")));
     let _ = crate::prune_orphaned_windows_launchers(&ctx.dirs);
     let installed: Vec<AppManifest> = list_installed_apps(&ctx.dirs)
         .into_iter()
@@ -798,70 +1021,75 @@ fn build_windows_apps_pane(ctx: &HubCtx, query: &str) -> gtk::ScrolledWindow {
         })
         .collect::<Vec<_>>();
     if installed.is_empty() && android_apps.is_empty() {
-        apps_box.append(
-            &gtk::Label::builder()
-                .label("No installed applications yet. Double-click any .exe, .msi, or .apk package in File Explorer to install and run it natively.")
-                .wrap(true)
-                .halign(gtk::Align::Start)
-                .css_classes(["compat-subtitle"])
-                .build(),
-        );
+        apps_box.append(&wrap_label(
+            "No installed applications yet. Double-click any .exe, .msi, or .apk package in File Explorer to install and run it natively.",
+            Some("compat-subtitle"),
+        ));
     } else {
-        for item in installed {
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Horizontal)
-                .spacing(10)
-                .css_classes(["hub-game-card"])
-                .build();
-            let icon = item.icon_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok()).map_or_else(
-                || gtk::Image::builder().icon_name("org.neodesk.Compat").pixel_size(32).build(),
-                |tex| gtk::Image::builder().paintable(&tex).pixel_size(32).build(),
-            );
-            row.append(&icon);
-            let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-            col.append(&gtk::Label::builder().label(&item.name).halign(gtk::Align::Start).build());
-            let engine_str = if item.is_native_linux {
-                "Native Linux"
-            } else if item.engine == WindowsEngine::GeProton {
-                "High-Performance Gaming"
-            } else {
-                "Standard Desktop"
-            };
-            col.append(
-                &gtk::Label::builder()
-                    .label(engine_str)
-                    .halign(gtk::Align::Start)
-                    .css_classes(["compat-subtitle"])
-                    .build(),
-            );
-            row.append(&col);
-
-            let cfg_btn = gtk::Button::builder().label("Configure").build();
-            let c_cfg = ctx.clone();
-            let id_cfg = item.app_id.clone();
-            cfg_btn.connect_clicked(move |_| open_game_config_dialog(&c_cfg, &id_cfg));
-
-            let launch_btn = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
-            let app_ref = ctx.app.clone();
-            let launch_dirs = ctx.dirs.clone();
-            let app_id_launch = item.app_id.clone();
-            launch_btn.connect_clicked(move |_| {
-                window::open_mode(
-                    &app_ref,
-                    launch_dirs.clone(),
-                    OpenMode::LaunchInstalled { app_id: app_id_launch.clone(), extra_args: Vec::new() },
-                );
-            });
-
-            row.append(&cfg_btn);
-            row.append(&launch_btn);
-            apps_box.append(&row);
+        for item in &installed {
+            apps_box.append(&build_windows_app_row(ctx, item));
         }
         for app in android_apps {
             apps_box.append(&build_android_app_row(ctx, app));
         }
     }
-    gtk::ScrolledWindow::builder().child(&apps_box).vexpand(true).build()
+    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&apps_box).vexpand(true).build()
+}
+
+fn build_windows_app_row(ctx: &HubCtx, item: &AppManifest) -> gtk::Box {
+    let row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(10)
+        .css_classes(["hub-game-card"])
+        .build();
+    ctx.register_reflow_row(&row);
+
+    let left = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).hexpand(true).build();
+    let icon = item.icon_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok()).map_or_else(
+        || gtk::Image::builder().icon_name("org.neodesk.Compat").pixel_size(32).valign(gtk::Align::Center).build(),
+        |tex| gtk::Image::builder().paintable(&tex).pixel_size(32).valign(gtk::Align::Center).build(),
+    );
+    left.append(&icon);
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    col.append(&wrap_label(&item.name, None));
+    let engine_str = if item.is_native_linux {
+        "Native Linux"
+    } else if item.engine == WindowsEngine::GeProton {
+        "High-Performance Gaming"
+    } else {
+        "Standard Desktop"
+    };
+    col.append(&wrap_label(engine_str, Some("compat-subtitle")));
+    left.append(&col);
+    row.append(&left);
+
+    let actions = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Center)
+        .build();
+    let cfg_btn = gtk::Button::builder().label("Configure").build();
+    let c_cfg = ctx.clone();
+    let id_cfg = item.app_id.clone();
+    cfg_btn.connect_clicked(move |_| open_game_config_dialog(&c_cfg, &id_cfg));
+
+    let launch_btn = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
+    let app_ref = ctx.app.clone();
+    let launch_dirs = ctx.dirs.clone();
+    let app_id_launch = item.app_id.clone();
+    launch_btn.connect_clicked(move |_| {
+        window::open_mode(
+            &app_ref,
+            launch_dirs.clone(),
+            OpenMode::LaunchInstalled { app_id: app_id_launch.clone(), extra_args: Vec::new() },
+        );
+    });
+
+    actions.append(&cfg_btn);
+    actions.append(&launch_btn);
+    row.append(&actions);
+    row
 }
 
 fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp) -> gtk::Box {
@@ -870,18 +1098,26 @@ fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp)
         .spacing(10)
         .css_classes(["hub-game-card"])
         .build();
-    let icon = app.icon_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok()).map_or_else(
-        || gtk::Image::builder().icon_name("org.neodesk.Compat").pixel_size(32).build(),
-        |tex| gtk::Image::builder().paintable(&tex).pixel_size(32).build(),
-    );
-    row.append(&icon);
-    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    col.append(&gtk::Label::builder().label(&app.name).halign(gtk::Align::Start).build());
-    col.append(
-        &gtk::Label::builder().label("Mobile App").halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build(),
-    );
-    row.append(&col);
+    ctx.register_reflow_row(&row);
 
+    let left = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).hexpand(true).build();
+    let icon = app.icon_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok()).map_or_else(
+        || gtk::Image::builder().icon_name("org.neodesk.Compat").pixel_size(32).valign(gtk::Align::Center).build(),
+        |tex| gtk::Image::builder().paintable(&tex).pixel_size(32).valign(gtk::Align::Center).build(),
+    );
+    left.append(&icon);
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    col.append(&wrap_label(&app.name, None));
+    col.append(&wrap_label("Mobile App", Some("compat-subtitle")));
+    left.append(&col);
+    row.append(&left);
+
+    let actions = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Center)
+        .build();
     let remove_btn = gtk::Button::builder().label("Uninstall").build();
     let dirs_rm = ctx.dirs.clone();
     let pkg_rm = app.package_name.clone();
@@ -901,41 +1137,37 @@ fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp)
         });
     });
 
-    row.append(&remove_btn);
-    row.append(&launch_btn);
+    actions.append(&remove_btn);
+    actions.append(&launch_btn);
+    row.append(&actions);
     row
 }
 
 #[allow(clippy::too_many_lines)] // composes community search, built-in storefront scripts, and local YAML/JSON runner
 fn build_install_scripts_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
     let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-    root.append(
-        &gtk::Label::builder()
-            .label("Install Games & PC Storefronts")
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-title"])
-            .build(),
-    );
-    root.append(
-        &gtk::Label::builder()
-            .label("Search community PC game installer scripts, install major PC storefronts with 1 click, or run any local .yml / .json installer script — all built natively into NeoDesk OS.")
-            .wrap(true)
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
+    root.append(&wrap_label("Install Games & PC Storefronts", Some("compat-title")));
+    root.append(&wrap_label(
+        "Search community PC game installer scripts, install major PC storefronts with 1 click, or run any local .yml / .json installer script — all built natively into NeoDesk OS.",
+        Some("compat-subtitle"),
+    ));
 
     // Search Community Installer Catalog bar
     let search_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    ctx.register_reflow_row(&search_row);
     let entry = gtk::Entry::builder()
         .placeholder_text("Search community game installers (e.g. Battle.net, World of Warcraft, Guild Wars 2)…")
+        .width_chars(8)
         .hexpand(true)
         .build();
+    let search_btns =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
     let search_btn = gtk::Button::builder().label("Search Catalog").css_classes(["compat-primary"]).build();
     let local_script_btn = gtk::Button::builder().label("Load .yml / .json Script…").build();
+    search_btns.append(&search_btn);
+    search_btns.append(&local_script_btn);
     search_row.append(&entry);
-    search_row.append(&search_btn);
-    search_row.append(&local_script_btn);
+    search_row.append(&search_btns);
     root.append(&search_row);
 
     let results_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
@@ -1039,24 +1271,17 @@ fn build_install_scripts_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         .margin_top(6)
         .css_classes(["hub-game-card"])
         .build();
+    ctx.register_reflow_row(&store_card);
     let store_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    store_col.append(
-        &gtk::Label::builder()
-            .label("Need Steam, Heroic, Battle.net, Epic, EA, GOG, or Console Apps?")
-            .halign(gtk::Align::Start)
-            .build(),
-    );
-    store_col.append(
-        &gtk::Label::builder()
-            .label("Install and uninstall all PC storefronts and native game launchers in one place via App Store → Gaming.")
-            .wrap(true)
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
+    store_col.append(&wrap_label("Need Steam, Heroic, Battle.net, Epic, EA, GOG, or Console Apps?", None));
+    store_col.append(&wrap_label(
+        "Install and uninstall all PC storefronts and native game launchers in one place via App Store → Gaming.",
+        Some("compat-subtitle"),
+    ));
     store_card.append(&store_col);
     let open_store_btn = gtk::Button::builder()
         .label("Open App Store")
+        .halign(gtk::Align::End)
         .valign(gtk::Align::Center)
         .css_classes(["compat-primary"])
         .build();
@@ -1067,7 +1292,7 @@ fn build_install_scripts_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
     store_card.append(&open_store_btn);
     root.append(&store_card);
 
-    gtk::ScrolledWindow::builder().child(&root).vexpand(true).build()
+    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&root).vexpand(true).build()
 }
 
 /// Detect how `spec` is currently installed on this system (`"native"`, `"flatpak"`, `"script"`, or `None`).
@@ -1135,23 +1360,28 @@ fn build_catalog_result_card(ctx: &HubCtx, game: &CatalogGame) -> gtk::Box {
         .spacing(12)
         .css_classes(["hub-game-card"])
         .build();
+    ctx.register_reflow_row(&card);
     let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
     let title = match game.year {
         Some(y) => format!("{} ({y})", game.name),
         None => game.name.clone(),
     };
-    col.append(&gtk::Label::builder().label(&title).halign(gtk::Align::Start).build());
+    col.append(&wrap_label(&title, None));
     let mut sub =
         if game.builtin { "NeoDesk Built-in Recipe".to_owned() } else { "Community Installer Script".to_owned() };
     if !game.platforms.is_empty() {
         sub.push_str(" • ");
         sub.push_str(&game.platforms.join(", "));
     }
-    col.append(&gtk::Label::builder().label(&sub).halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build());
+    col.append(&wrap_label(&sub, Some("compat-subtitle")));
     card.append(&col);
 
-    let install_btn =
-        gtk::Button::builder().label("Install…").valign(gtk::Align::Center).css_classes(["compat-primary"]).build();
+    let install_btn = gtk::Button::builder()
+        .label("Install…")
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Center)
+        .css_classes(["compat-primary"])
+        .build();
     let c = ctx.clone();
     let slug = game.slug.clone();
     let cover = game.coverart.clone().or_else(|| game.banner_url.clone());
@@ -1276,17 +1506,12 @@ fn run_script_with_progress(
         .margin_start(22)
         .margin_end(22)
         .build();
-    root.append(&gtk::Label::builder().label(&heading).halign(gtk::Align::Start).css_classes(["compat-title"]).build());
+    root.append(&wrap_label(&heading, Some("compat-title")));
     let card =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).css_classes(["compat-card"]).build();
     let spinner = gtk::Spinner::builder().spinning(true).valign(gtk::Align::Center).build();
-    let status = gtk::Label::builder()
-        .label("Preparing isolated game environment…")
-        .halign(gtk::Align::Start)
-        .wrap(true)
-        .hexpand(true)
-        .css_classes(["compat-subtitle"])
-        .build();
+    let status = wrap_label("Preparing isolated game environment…", Some("compat-subtitle"));
+    status.set_hexpand(true);
     card.append(&spinner);
     card.append(&status);
     root.append(&card);
@@ -1348,21 +1573,8 @@ fn show_script_complete_window(app: &gtk::Application, dirs: &XdgDirs, manifest:
         .margin_start(22)
         .margin_end(22)
         .build();
-    root.append(
-        &gtk::Label::builder()
-            .label(format!("{} is ready to play", manifest.name))
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-title"])
-            .build(),
-    );
-    root.append(
-        &gtk::Label::builder()
-            .label("Added to your NeoDesk Games library and Applications launcher.")
-            .wrap(true)
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
+    root.append(&wrap_label(&format!("{} is ready to play", manifest.name), Some("compat-title")));
+    root.append(&wrap_label("Added to your NeoDesk Games library and Applications launcher.", Some("compat-subtitle")));
     let actions =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
     let close_btn = gtk::Button::with_label("Close");
@@ -1391,34 +1603,33 @@ fn show_script_complete_window(app: &gtk::Application, dirs: &XdgDirs, manifest:
 #[allow(clippy::too_many_lines)] // complete native Runner & Runtime Manager view
 fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
     let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-    root.append(
-        &gtk::Label::builder()
-            .label("App & Graphics Engines")
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-title"])
-            .build(),
-    );
-    root.append(
-        &gtk::Label::builder()
-            .label("Manage NeoDesk OS gaming performance engines and DirectX hardware graphics pipelines.")
-            .wrap(true)
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
+    root.append(&wrap_label("App & Graphics Engines", Some("compat-title")));
+    root.append(&wrap_label(
+        "Manage NeoDesk OS gaming performance engines and DirectX hardware graphics pipelines.",
+        Some("compat-subtitle"),
+    ));
 
-    let action_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-    let fetch_ge_btn =
-        gtk::Button::builder().label("Browse Gaming Engine Updates").css_classes(["compat-primary"]).build();
-    let dxvk_btn = gtk::Button::builder().label("Update DirectX 8–11 Graphics").build();
-    let vkd3d_btn = gtk::Button::builder().label("Update DirectX 12 Graphics").build();
-    action_row.append(&fetch_ge_btn);
-    action_row.append(&dxvk_btn);
-    action_row.append(&vkd3d_btn);
+    let action_row = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(false)
+        .column_spacing(8)
+        .row_spacing(8)
+        .min_children_per_line(1)
+        .max_children_per_line(3)
+        .build();
+    let fetch_ge_btn = gtk::Button::builder()
+        .label("Browse Gaming Engine Updates")
+        .halign(gtk::Align::Start)
+        .css_classes(["compat-primary"])
+        .build();
+    let dxvk_btn = gtk::Button::builder().label("Update DirectX 8–11 Graphics").halign(gtk::Align::Start).build();
+    let vkd3d_btn = gtk::Button::builder().label("Update DirectX 12 Graphics").halign(gtk::Align::Start).build();
+    action_row.insert(&fetch_ge_btn, -1);
+    action_row.insert(&dxvk_btn, -1);
+    action_row.insert(&vkd3d_btn, -1);
     root.append(&action_row);
 
-    let status_lbl =
-        gtk::Label::builder().label("").halign(gtk::Align::Start).wrap(true).css_classes(["compat-subtitle"]).build();
+    let status_lbl = wrap_label("", Some("compat-subtitle"));
     root.append(&status_lbl);
 
     let available_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
@@ -1552,6 +1763,7 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
                 .spacing(10)
                 .css_classes(["hub-game-card"])
                 .build();
+            ctx.register_reflow_row(&card);
             let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
             // Present clean native component labels without raw filesystem paths or internal engine branding (`M6`).
             let ver_suffix = r
@@ -1565,25 +1777,19 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
             } else {
                 r.kind.label().to_owned()
             };
-            col.append(&gtk::Label::builder().label(&display_name).halign(gtk::Align::Start).build());
+            col.append(&wrap_label(&display_name, None));
             let mut detail =
                 if r.removable { "Managed component".to_owned() } else { "Built into NeoDesk OS".to_owned() };
             if r.size_bytes > 0 {
                 let mb = r.size_bytes / (1024 * 1024);
                 let _ = std::fmt::Write::write_fmt(&mut detail, format_args!(" • {mb} MiB"));
             }
-            col.append(
-                &gtk::Label::builder()
-                    .label(&detail)
-                    .wrap(true)
-                    .halign(gtk::Align::Start)
-                    .css_classes(["compat-subtitle"])
-                    .build(),
-            );
+            col.append(&wrap_label(&detail, Some("compat-subtitle")));
             card.append(&col);
             if r.removable {
                 let del_btn = gtk::Button::builder()
                     .label("Remove")
+                    .halign(gtk::Align::End)
                     .valign(gtk::Align::Center)
                     .css_classes(["compat-danger"])
                     .build();
@@ -1600,29 +1806,32 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         }
     }
 
-    gtk::ScrolledWindow::builder().child(&root).vexpand(true).build()
+    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&root).vexpand(true).build()
 }
 
 fn build_available_ge_row(ctx: &HubCtx, rel: AvailableRelease, status_lbl: &gtk::Label) -> gtk::Box {
     let row =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).css_classes(["compat-card"]).build();
+    ctx.register_reflow_row(&row);
     let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
     let display_tag = rel.tag.trim_start_matches("GE-Proton").trim_start_matches('-');
     let title =
         if display_tag.is_empty() { "Game Engine Update".to_owned() } else { format!("Game Engine {display_tag}") };
-    col.append(&gtk::Label::builder().label(&title).halign(gtk::Align::Start).build());
+    col.append(&wrap_label(&title, None));
     let subtitle = if rel.sha512_url.is_some() {
         format!("Released {} • SHA-512 verified", rel.published_at)
     } else {
         format!("Released {}", rel.published_at)
     };
-    col.append(
-        &gtk::Label::builder().label(&subtitle).halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build(),
-    );
+    col.append(&wrap_label(&subtitle, Some("compat-subtitle")));
     row.append(&col);
 
-    let install_btn =
-        gtk::Button::builder().label("Download").valign(gtk::Align::Center).css_classes(["compat-primary"]).build();
+    let install_btn = gtk::Button::builder()
+        .label("Download")
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Center)
+        .css_classes(["compat-primary"])
+        .build();
     let c = ctx.clone();
     let st = status_lbl.clone();
     install_btn.connect_clicked(move |btn| {
@@ -2101,15 +2310,8 @@ fn show_info_dialog(app: &gtk::Application, parent: &gtk::ApplicationWindow, tit
         .margin_start(20)
         .margin_end(20)
         .build();
-    root.append(&gtk::Label::builder().label(title).halign(gtk::Align::Start).css_classes(["compat-title"]).build());
-    root.append(
-        &gtk::Label::builder()
-            .label(message)
-            .wrap(true)
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
+    root.append(&wrap_label(title, Some("compat-title")));
+    root.append(&wrap_label(message, Some("compat-subtitle")));
     let ok = gtk::Button::builder().label("Close").halign(gtk::Align::End).css_classes(["compat-primary"]).build();
     let w = win.clone();
     ok.connect_clicked(move |_| w.close());
@@ -2125,23 +2327,15 @@ fn build_vr_headsets_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
 
     // Header
     let hdr_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    ctx.register_reflow_row(&hdr_row);
     let hdr_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    hdr_col.append(
-        &gtk::Label::builder()
-            .label("VR & Spatial Link")
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-title"])
-            .build(),
-    );
-    hdr_col.append(
-        &gtk::Label::builder()
-            .label("Native 5 Gbps USB Link & Wi-Fi PCVR for Steam, SteamVR, OpenXR, and Oculus / Meta Rift libraries")
-            .halign(gtk::Align::Start)
-            .wrap(true)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
-    let sync_btn = gtk::Button::builder().label("Sync USB Link").valign(gtk::Align::Center).build();
+    hdr_col.append(&wrap_label("VR & Spatial Link", Some("compat-title")));
+    hdr_col.append(&wrap_label(
+        "Native 5 Gbps USB Link & Wi-Fi PCVR for Steam, SteamVR, OpenXR, and Oculus / Meta Rift libraries",
+        Some("compat-subtitle"),
+    ));
+    let sync_btn =
+        gtk::Button::builder().label("Sync USB Link").halign(gtk::Align::End).valign(gtk::Align::Center).build();
     {
         let c = ctx.clone();
         sync_btn.connect_clicked(move |_| match crate::vr::sync_usb_link_tunnels() {
@@ -2184,14 +2378,13 @@ fn build_vr_headsets_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         for h in &report.usb_headsets {
             let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
             let title = format!("{}  ({}:{})", h.model, h.vendor_id, h.product_id);
-            row.append(
-                &gtk::Label::builder().label(&title).halign(gtk::Align::Start).css_classes(["hub-card-title"]).build(),
-            );
+            row.append(&wrap_label(&title, Some("hub-card-title")));
 
             let pills = gtk::FlowBox::builder()
                 .selection_mode(gtk::SelectionMode::None)
                 .column_spacing(6)
                 .row_spacing(4)
+                .min_children_per_line(1)
                 .build();
             let speed_label = if h.speed_mbps >= 5000 {
                 format!("USB 3.20 · {} Gbps SuperSpeed", h.speed_mbps / 1000)
@@ -2235,8 +2428,12 @@ fn build_vr_headsets_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
     }
 
     // System PCVR Readiness chips
-    let sys_chips =
-        gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(6).row_spacing(4).build();
+    let sys_chips = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .column_spacing(6)
+        .row_spacing(4)
+        .min_children_per_line(1)
+        .build();
     let chip_data = [
         (report.openxr_loader_installed, "OpenXR 1.1 Ready", "OpenXR Missing"),
         (report.adb_available, "ADB USB Link Ready", "ADB Missing"),
@@ -2317,26 +2514,22 @@ fn build_vr_runtime_card(
 ) -> gtk::Box {
     let card =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).css_classes(["compat-card"]).build();
+    ctx.register_reflow_row(&card);
     let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(true).build();
     let state_tag = match (&status.installed, &status.version) {
         (true, Some(ver)) => format!("{title}  •  Ready ({ver})"),
         (true, None) => format!("{title}  •  Ready"),
         (false, _) => format!("{title}  •  Available"),
     };
-    left.append(
-        &gtk::Label::builder().label(&state_tag).halign(gtk::Align::Start).css_classes(["hub-card-title"]).build(),
-    );
-    left.append(
-        &gtk::Label::builder()
-            .label(description)
-            .halign(gtk::Align::Start)
-            .wrap(true)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
+    left.append(&wrap_label(&state_tag, Some("hub-card-title")));
+    left.append(&wrap_label(description, Some("compat-subtitle")));
 
-    let actions =
-        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).valign(gtk::Align::Center).build();
+    let actions = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Center)
+        .build();
     if status.installed {
         if slug == "wivrn" {
             let rt_btn = gtk::Button::builder().label("Set Active OpenXR").build();

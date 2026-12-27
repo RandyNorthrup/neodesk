@@ -1270,6 +1270,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             android_ops::android_fit_window(package_name, width, height, env)?;
             Ok(EXIT_OK)
         }
+        ["android-sync-desktop", rest @ ..] => {
+            android_ops::android_sync_desktop(rest, env)?;
+            Ok(EXIT_OK)
+        }
         ["snapshot-create", reason] => {
             snapshot_ops::snapshot_create(reason, env)?;
             Ok(EXIT_OK)

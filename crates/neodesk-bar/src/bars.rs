@@ -355,7 +355,10 @@ impl Bars {
                             bar.set_preview_zoom(*pressed);
                         }
                     }
-                    CompEvent::LockChanged { .. } | CompEvent::GameModeChanged { .. } | CompEvent::EscapePressed => {}
+                    CompEvent::LockChanged { .. }
+                    | CompEvent::GameModeChanged { .. }
+                    | CompEvent::EscapePressed
+                    | CompEvent::WindowGeometryChanged { .. } => {}
                 }
             }));
             self.sync_menubar_focus_from_comp();

@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use neodesk_core::devices::{DeviceCategory, DeviceEntry, DeviceHealth, DeviceInventory, InputKind};
+use neodesk_core::responsive::{self, Orientation};
 use serde_json::{Value, json};
 
 use crate::ui::{a11y, overlay::Overlay, style};
@@ -43,6 +44,7 @@ const PKEXEC: &str = "/usr/bin/pkexec";
 /// Theme-adaptive styling layered over NeoDesk's shared `.neodesk-glass` stylesheet (zero hard-coded theme colours).
 pub const CSS: &str = "
 .dm-sheet { padding: 18px 20px; }
+.dm-sheet.dm-compact { padding: 12px 12px; }
 .dm-title { font-size: 14pt; font-weight: 800; }
 .dm-subtitle { font-size: 9pt; opacity: 0.74; }
 .dm-section { font-size: 8.5pt; font-weight: 700; letter-spacing: 0.8px; opacity: 0.68; }
@@ -177,6 +179,7 @@ struct Inner {
     show_hidden: Cell<bool>,
     query: RefCell<String>,
     busy: Cell<bool>,
+    compact_props: Cell<bool>,
     // Widgets updated dynamically
     subtitle_label: gtk::Label,
     summary_pill: gtk::Label,
@@ -211,12 +214,6 @@ impl DeviceManager {
         sheet.add_css_class("neodesk-glass");
         sheet.add_css_class("neodesk-sheet");
         sheet.add_css_class("dm-sheet");
-
-        // Responsive viewport fit on compact/portrait/HiDPI screens.
-        let sheet_resize = sheet.clone();
-        surface.connect_viewport_resize(move |vw, vh| {
-            sheet_resize.set_size_request((vw - 48).clamp(680, WIDTH_PX), (vh - 56).clamp(480, HEIGHT_PX));
-        });
 
         // Header row: icon + title/host node + summary pills + close button.
         let header = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
@@ -273,9 +270,12 @@ impl DeviceManager {
         hidden_box.append(&hidden_lbl);
         hidden_box.append(&hidden_switch);
 
+        let toolbar_actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+        toolbar_actions.append(&scan_btn);
+        toolbar_actions.append(&hidden_box);
+
         toolbar.append(&search_entry);
-        toolbar.append(&scan_btn);
-        toolbar.append(&hidden_box);
+        toolbar.append(&toolbar_actions);
         sheet.append(&toolbar);
 
         // Main split pane: Left categorized hardware tree | Right multi-tab Properties inspector.
@@ -359,9 +359,10 @@ impl DeviceManager {
             show_hidden: Cell::new(false),
             query: RefCell::new(String::new()),
             busy: Cell::new(false),
+            compact_props: Cell::new(false),
             subtitle_label,
-            summary_pill,
-            health_pill,
+            summary_pill: summary_pill.clone(),
+            health_pill: health_pill.clone(),
             search_entry: search_entry.clone(),
             scan_btn: scan_btn.clone(),
             tree_box,
@@ -370,8 +371,68 @@ impl DeviceManager {
         });
 
         let dm = Self { inner };
+        dm.wire_responsive(&sheet, &summary_pill, &health_pill, &toolbar, &split, &tree_pane);
         dm.connect_controls(&close_btn, &search_entry, &scan_btn, &hidden_switch);
         dm
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wire_responsive(
+        &self,
+        sheet: &gtk::Box,
+        summary_pill: &gtk::Label,
+        health_pill: &gtk::Label,
+        toolbar: &gtk::Box,
+        split: &gtk::Box,
+        tree_pane: &gtk::Box,
+    ) {
+        let sheet_ref = sheet.clone();
+        let summary_ref = summary_pill.clone();
+        let health_ref = health_pill.clone();
+        let toolbar_ref = toolbar.clone();
+        let split_ref = split.clone();
+        let tree_ref = tree_pane.clone();
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.surface.connect_viewport_resize(move |vw, vh| {
+            let (sw, sh) = responsive::overlay_sheet_size(vw, vh, WIDTH_PX, HEIGHT_PX, 320, 320);
+            let portrait = Orientation::for_size(vw, vh) == Orientation::Portrait
+                || Orientation::for_size(sw, sh) == Orientation::Portrait;
+            let compact = sw < 780 || sh < 480 || (portrait && sw < 960);
+            sheet_ref.set_size_request(sw, sh);
+            summary_ref.set_visible(sw >= 720);
+            health_ref.set_visible(sw >= 500);
+            toolbar_ref.set_orientation(if sw < 720 {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
+            if compact {
+                sheet_ref.add_css_class("dm-compact");
+                split_ref.set_orientation(gtk::Orientation::Vertical);
+                tree_ref.set_width_request(-1);
+                tree_ref.set_hexpand(true);
+                tree_ref.set_vexpand(false);
+                tree_ref.set_height_request((sh / 3).clamp(120, 240));
+            } else {
+                sheet_ref.remove_css_class("dm-compact");
+                split_ref.set_orientation(gtk::Orientation::Horizontal);
+                tree_ref.set_width_request(TREE_WIDTH_PX);
+                tree_ref.set_hexpand(false);
+                tree_ref.set_vexpand(true);
+                tree_ref.set_height_request(-1);
+            }
+            let stack_props = sw < 540;
+            if let Some(inner) = weak.upgrade()
+                && inner.compact_props.replace(stack_props) != stack_props
+            {
+                let weak_rebuild = Rc::downgrade(&inner);
+                glib::idle_add_local_once(move || {
+                    if let Some(inner) = weak_rebuild.upgrade() {
+                        Self { inner }.rebuild_detail();
+                    }
+                });
+            }
+        });
     }
 
     fn connect_controls(
@@ -798,24 +859,25 @@ impl DeviceManager {
             InspectorTab::General => self.build_general_tab(&dev),
             InspectorTab::Driver => self.build_driver_tab(&dev),
             InspectorTab::Details => self.build_details_tab(&dev),
-            InspectorTab::Resources => Self::build_resources_tab(&dev),
+            InspectorTab::Resources => self.build_resources_tab(&dev),
         };
         self.inner.detail_box.append(&body);
     }
 
     fn build_general_tab(&self, dev: &DeviceEntry) -> gtk::Box {
+        let stacked = self.inner.compact_props.get();
         let box_ = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
 
         // Facts card.
         let info_card =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["dm-card"]).build();
-        info_card.append(&prop_row("Device type", dev.category.label(), false));
+        info_card.append(&prop_row("Device type", dev.category.label(), false, stacked));
         if let Some(kind) = dev.input_kind {
-            info_card.append(&prop_row("Input class", kind.label(), false));
+            info_card.append(&prop_row("Input class", kind.label(), false, stacked));
         }
-        info_card.append(&prop_row("Manufacturer", &dev.manufacturer, false));
-        info_card.append(&prop_row("Bus / transport", &dev.bus, false));
-        info_card.append(&prop_row("Location", &dev.location, true));
+        info_card.append(&prop_row("Manufacturer", &dev.manufacturer, false, stacked));
+        info_card.append(&prop_row("Bus / transport", &dev.bus, false, stacked));
+        info_card.append(&prop_row("Location", &dev.location, true, stacked));
         box_.append(&info_card);
 
         // Device status box (authentic Windows Device Manager status readout).
@@ -848,8 +910,17 @@ impl DeviceManager {
         }
         box_.append(&status_card);
 
-        // Action bar: Enable/Disable, Reload Driver, Open Input Settings.
-        let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+        if let Some(actions) = self.build_general_actions(dev, stacked) {
+            box_.append(&actions);
+        }
+        box_
+    }
+
+    fn build_general_actions(&self, dev: &DeviceEntry, stacked: bool) -> Option<gtk::Box> {
+        let actions = gtk::Box::builder()
+            .orientation(if stacked { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal })
+            .spacing(8)
+            .build();
         let mut has_action = false;
 
         if dev.control.can_toggle()
@@ -905,26 +976,25 @@ impl DeviceManager {
             actions.append(&btn);
         }
 
-        if has_action {
-            box_.append(&actions);
-        }
-        box_
+        has_action.then_some(actions)
     }
 
     fn build_driver_tab(&self, dev: &DeviceEntry) -> gtk::Box {
+        let stacked = self.inner.compact_props.get();
         let box_ = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
 
         let card =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["dm-card"]).build();
         card.append(&section_heading("KERNEL DRIVER"));
-        card.append(&prop_row("Driver module", dev.driver.as_deref().unwrap_or("None (unbound)"), true));
+        card.append(&prop_row("Driver module", dev.driver.as_deref().unwrap_or("None (unbound)"), true, stacked));
         card.append(&prop_row(
             "Driver version",
             dev.driver_version.as_deref().unwrap_or("Kernel built-in / not reported"),
             true,
+            stacked,
         ));
-        card.append(&prop_row("Binding status", dev.health.short_label(), false));
-        card.append(&prop_row("Sysfs node", &dev.sysfs_path, true));
+        card.append(&prop_row("Binding status", dev.health.short_label(), false, stacked));
+        card.append(&prop_row("Sysfs node", &dev.sysfs_path, true, stacked));
         box_.append(&card);
 
         let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
@@ -1024,16 +1094,18 @@ impl DeviceManager {
         });
         props_hdr.append(&copy_all_btn);
         props_card.append(&props_hdr);
-        props_card.append(&prop_row("Device ID", &dev.id, true));
-        props_card.append(&prop_row("Sysfs Path", &dev.sysfs_path, true));
+        let stacked = self.inner.compact_props.get();
+        props_card.append(&prop_row("Device ID", &dev.id, true, stacked));
+        props_card.append(&prop_row("Sysfs Path", &dev.sysfs_path, true, stacked));
         for (k, v) in &dev.details {
-            props_card.append(&prop_row(k, v, true));
+            props_card.append(&prop_row(k, v, true, stacked));
         }
         box_.append(&props_card);
         box_
     }
 
-    fn build_resources_tab(dev: &DeviceEntry) -> gtk::Box {
+    fn build_resources_tab(&self, dev: &DeviceEntry) -> gtk::Box {
+        let stacked = self.inner.compact_props.get();
         let box_ = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
         let card =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["dm-card"]).build();
@@ -1049,7 +1121,7 @@ impl DeviceManager {
             );
         } else {
             for (k, v) in &dev.resources {
-                card.append(&prop_row(k, v, true));
+                card.append(&prop_row(k, v, true, stacked));
             }
         }
         box_.append(&card);
@@ -1135,13 +1207,16 @@ fn health_badge(health: &DeviceHealth, compact: bool) -> gtk::Label {
         .build()
 }
 
-fn prop_row(key: &str, value: &str, monospace: bool) -> gtk::Box {
-    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
+fn prop_row(key: &str, value: &str, monospace: bool, stacked: bool) -> gtk::Box {
+    let row = gtk::Box::builder()
+        .orientation(if stacked { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal })
+        .spacing(if stacked { 2 } else { 12 })
+        .build();
     let k = gtk::Label::builder()
         .label(key)
         .css_classes(["dm-prop-key"])
         .xalign(0.0)
-        .width_request(150)
+        .width_request(if stacked { -1 } else { 150 })
         .valign(gtk::Align::Start)
         .build();
     let v = gtk::Label::builder()

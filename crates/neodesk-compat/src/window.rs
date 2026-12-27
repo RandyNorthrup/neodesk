@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use gtk::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gdk, gio, glib, pango};
 use neodesk_compat_core::games::GameModeCapabilities;
 use neodesk_compat_core::pe::{BinaryKind, InstallerFramework};
 use neodesk_compat_core::prefix::{GraphicsDriver, WindowsEngine};
@@ -19,6 +19,7 @@ use neodesk_compat_core::rom::{
     self, CONSOLE_SYSTEMS, ConsoleSystemSpec, FirmwareRequirement, FirmwareStatus, RomInspection,
 };
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, launching};
 
@@ -174,6 +175,36 @@ window.neodesk-compat-win menubutton.compat-primary > button {
   font-weight: 700;
   box-shadow: none;
 }
+window.neodesk-compat-win.tier-compact .compat-header,
+window.neodesk-compat-win.density-compact .compat-header {
+  padding: 12px 14px 8px 14px;
+}
+window.neodesk-compat-win.tier-compact .compat-title,
+window.neodesk-compat-win.density-compact .compat-title {
+  font-size: 16px;
+}
+window.neodesk-compat-win.tier-compact .compat-card,
+window.neodesk-compat-win.density-compact .compat-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+window.neodesk-compat-win.tier-compact .compat-chip,
+window.neodesk-compat-win.tier-compact .compat-chip-ok,
+window.neodesk-compat-win.tier-compact .compat-chip-warn {
+  padding: 2px 8px;
+  font-size: 10px;
+}
+window.neodesk-compat-win.tier-compact button.compat-primary,
+window.neodesk-compat-win.density-compact button.compat-primary {
+  padding: 6px 14px;
+}
+window.neodesk-compat-win.tier-compact menubutton.compat-primary > button,
+window.neodesk-compat-win.density-compact menubutton.compat-primary > button {
+  padding: 6px 12px;
+}
+window.neodesk-compat-win.tier-compact button:not(.compat-primary):not(.compat-danger):not(.titlebutton):not(.hub-nav-btn):not(.minimize):not(.maximize):not(.close) {
+  padding: 5px 10px;
+}
 "
 );
 
@@ -187,6 +218,100 @@ fn load_theme_css(dirs: &XdgDirs) {
     if let Some(display) = gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
+}
+
+fn apply_window_layout_classes(window: &gtk::ApplicationWindow, w: i32, h: i32) -> (WidthTier, Density) {
+    let tier = WidthTier::for_width(w);
+    let density = Density::for_size(w, h);
+    let orientation = Orientation::for_size(w, h);
+    for cls in responsive::ALL_LAYOUT_CLASSES {
+        window.remove_css_class(cls);
+    }
+    window.add_css_class(tier.css_class());
+    window.add_css_class(density.css_class());
+    window.add_css_class(orientation.css_class());
+    (tier, density)
+}
+
+/// Observe live GTK 4 surface layout changes (works reliably under both floating and tiling
+/// Wayland compositors such as `neodesk-comp`) and invoke `on_resize(w, h)` whenever dimensions
+/// change.
+pub(crate) fn wire_surface_layout<F>(window: &gtk::ApplicationWindow, on_resize: F)
+where
+    F: Fn(i32, i32) + 'static,
+{
+    let cb = std::rc::Rc::new(on_resize);
+    let last = std::rc::Rc::new(std::cell::Cell::new((0_i32, 0_i32)));
+
+    let cb_realize = std::rc::Rc::clone(&cb);
+    let last_realize = std::rc::Rc::clone(&last);
+    window.connect_realize(move |win| {
+        if let Some(surface) = win.surface() {
+            let cb_layout = std::rc::Rc::clone(&cb_realize);
+            let last_layout = std::rc::Rc::clone(&last_realize);
+            surface.connect_layout(move |surf, w, h| {
+                let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
+                    let g = mon.geometry();
+                    (w.min(g.width().max(320)), h.min(g.height().max(300)))
+                });
+                if eff_w > 0 && eff_h > 0 && last_layout.get() != (eff_w, eff_h) {
+                    last_layout.set((eff_w, eff_h));
+                    cb_layout(eff_w, eff_h);
+                }
+            });
+        }
+    });
+
+    let cb_map = std::rc::Rc::clone(&cb);
+    let last_map = std::rc::Rc::clone(&last);
+    window.connect_map(move |win| {
+        let win_weak = win.downgrade();
+        let cb_idle = std::rc::Rc::clone(&cb_map);
+        let last_idle = std::rc::Rc::clone(&last_map);
+        glib::idle_add_local_once(move || {
+            let Some(w_ref) = win_weak.upgrade() else { return };
+            let w = w_ref.width();
+            let h = w_ref.height();
+            if w > 0 && h > 0 && last_idle.get() != (w, h) {
+                last_idle.set((w, h));
+                cb_idle(w, h);
+            }
+        });
+    });
+}
+
+/// Build a left-aligned, word/character-wrapped label safe for narrow portrait tiles.
+pub(crate) fn wrap_label(text: &str, css_class: Option<&str>) -> gtk::Label {
+    let lbl = gtk::Label::builder()
+        .label(text)
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .xalign(0.0)
+        .build();
+    if let Some(cls) = css_class {
+        lbl.add_css_class(cls);
+    }
+    lbl
+}
+
+fn wire_card_window_responsive(window: &gtk::ApplicationWindow, root: &gtk::Box, reflow_rows: Vec<gtk::Box>) {
+    let win_weak = window.downgrade();
+    let root_ref = root.clone();
+    wire_surface_layout(window, move |w, h| {
+        let Some(win) = win_weak.upgrade() else { return };
+        let (tier, density) = apply_window_layout_classes(&win, w, h);
+        let compact = tier == WidthTier::Compact || density == Density::Compact;
+        let (my, mx) = if compact { (12, 12) } else { (18, 22) };
+        root_ref.set_margin_top(my);
+        root_ref.set_margin_bottom(my);
+        root_ref.set_margin_start(mx);
+        root_ref.set_margin_end(mx);
+        let orient = if tier == WidthTier::Compact { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
+        for row in &reflow_rows {
+            row.set_orientation(orient);
+        }
+    });
 }
 
 /// Entry mode when opening `neodesk-compat`.
@@ -436,20 +561,16 @@ fn build_preparing_window(
         .margin_start(22)
         .margin_end(22)
         .build();
-    root.append(&gtk::Label::builder().label(heading).halign(gtk::Align::Start).css_classes(["compat-title"]).build());
+    root.append(&wrap_label(heading, Some("compat-title")));
     let card =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).css_classes(["compat-card"]).build();
     let spinner = gtk::Spinner::builder().spinning(true).valign(gtk::Align::Center).build();
-    let status = gtk::Label::builder()
-        .label(subtitle)
-        .halign(gtk::Align::Start)
-        .wrap(true)
-        .hexpand(true)
-        .css_classes(["compat-subtitle"])
-        .build();
+    let status = wrap_label(subtitle, Some("compat-subtitle"));
+    status.set_hexpand(true);
     card.append(&spinner);
     card.append(&status);
     root.append(&card);
+    wire_card_window_responsive(&window, &root, Vec::new());
     window.set_child(Some(&root));
     (window, status)
 }
@@ -609,10 +730,10 @@ fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
         .margin_start(22)
         .margin_end(22)
         .build();
-    root.append(&gtk::Label::builder().label(heading).halign(gtk::Align::Start).css_classes(["compat-title"]).build());
+    root.append(&wrap_label(heading, Some("compat-title")));
     let card =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).css_classes(["compat-card"]).build();
-    card.append(&gtk::Label::builder().label(message).wrap(true).halign(gtk::Align::Start).build());
+    card.append(&wrap_label(message, None));
     let actions =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
     let store_btn = gtk::Button::with_label("Open App Store");
@@ -627,7 +748,13 @@ fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
     actions.append(&close_btn);
     card.append(&actions);
     root.append(&card);
-    window.set_child(Some(&root));
+    wire_card_window_responsive(&window, &root, Vec::new());
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .child(&root)
+        .build();
+    window.set_child(Some(&scroll));
     window.present();
 }
 
@@ -648,39 +775,19 @@ fn open_firmware_needed_window(app: &gtk::Application, dirs: XdgDirs, rom_info: 
         .margin_start(22)
         .margin_end(22)
         .build();
-    root.append(
-        &gtk::Label::builder()
-            .label(format!("{} Needs System Firmware", spec.name))
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-title"])
-            .build(),
-    );
-    root.append(
-        &gtk::Label::builder()
-            .label(format!("Ready to launch: {}", rom_info.display_name))
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
+    root.append(&wrap_label(&format!("{} Needs System Firmware", spec.name), Some("compat-title")));
+    root.append(&wrap_label(&format!("Ready to launch: {}", rom_info.display_name), Some("compat-subtitle")));
 
     let card =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).css_classes(["compat-card"]).build();
-    card.append(&gtk::Label::builder().label(spec.firmware_guide).wrap(true).halign(gtk::Align::Start).build());
+    card.append(&wrap_label(spec.firmware_guide, None));
     let expected: String =
         spec.firmware_files.iter().map(|f| format!("• {} — {}", f.filename, f.label)).collect::<Vec<_>>().join("\n");
     if !expected.is_empty() {
-        card.append(
-            &gtk::Label::builder()
-                .label(&expected)
-                .wrap(true)
-                .halign(gtk::Align::Start)
-                .css_classes(["compat-subtitle"])
-                .build(),
-        );
+        card.append(&wrap_label(&expected, Some("compat-subtitle")));
     }
 
-    let status_lbl =
-        gtk::Label::builder().label("").wrap(true).halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build();
+    let status_lbl = wrap_label("", Some("compat-subtitle"));
     card.append(&status_lbl);
 
     let actions =
@@ -734,7 +841,13 @@ fn open_firmware_needed_window(app: &gtk::Application, dirs: XdgDirs, rom_info: 
     actions.append(&import_btn);
     card.append(&actions);
     root.append(&card);
-    window.set_child(Some(&root));
+    wire_card_window_responsive(&window, &root, vec![actions]);
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .child(&root)
+        .build();
+    window.set_child(Some(&scroll));
     window.present();
 }
 
@@ -753,17 +866,11 @@ fn open_anticheat_warning_window(app: &gtk::Application, dirs: XdgDirs, info: Fi
         .margin_start(22)
         .margin_end(22)
         .build();
-    root.append(
-        &gtk::Label::builder()
-            .label(format!("Compatibility Note for {}", info.suggested_name))
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-title"])
-            .build(),
-    );
+    root.append(&wrap_label(&format!("Compatibility Note for {}", info.suggested_name), Some("compat-title")));
     let card =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).css_classes(["compat-card"]).build();
     let summary = info.anti_cheat.as_ref().map_or("Anti-cheat compatibility notice.", |a| a.summary.as_str());
-    card.append(&gtk::Label::builder().label(summary).wrap(true).halign(gtk::Align::Start).build());
+    card.append(&wrap_label(summary, None));
     let actions =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
     let cancel_btn = gtk::Button::with_label("Cancel");
@@ -787,7 +894,13 @@ fn open_anticheat_warning_window(app: &gtk::Application, dirs: XdgDirs, info: Fi
     actions.append(&run_btn);
     card.append(&actions);
     root.append(&card);
-    window.set_child(Some(&root));
+    wire_card_window_responsive(&window, &root, Vec::new());
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .child(&root)
+        .build();
+    window.set_child(Some(&scroll));
     window.present();
 }
 
@@ -814,27 +927,24 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
     let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
     let icon_widget =
         info.icon.as_ref().and_then(|ic| gdk::Texture::from_bytes(&glib::Bytes::from(&ic.bytes)).ok()).map_or_else(
-            || gtk::Image::builder().icon_name("application-x-executable").pixel_size(44).build(),
-            |tex| gtk::Image::builder().paintable(&tex).pixel_size(44).build(),
+            || {
+                gtk::Image::builder()
+                    .icon_name("application-x-executable")
+                    .pixel_size(44)
+                    .valign(gtk::Align::Start)
+                    .build()
+            },
+            |tex| gtk::Image::builder().paintable(&tex).pixel_size(44).valign(gtk::Align::Start).build(),
         );
     top.append(&icon_widget);
 
     let title_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).build();
-    let title_lbl = gtk::Label::builder()
-        .label(format!("Installing {}", info.suggested_name))
-        .halign(gtk::Align::Start)
-        .css_classes(["compat-title"])
-        .build();
+    let title_lbl = wrap_label(&format!("Installing {}", info.suggested_name), Some("compat-title"));
     let subtitle_text = info.version.company_name.as_deref().map_or_else(
         || "Running setup automatically — follow the installer window.".to_owned(),
         |c| format!("{c}  •  Running setup automatically"),
     );
-    let status_lbl = gtk::Label::builder()
-        .label(&subtitle_text)
-        .halign(gtk::Align::Start)
-        .wrap(true)
-        .css_classes(["compat-subtitle"])
-        .build();
+    let status_lbl = wrap_label(&subtitle_text, Some("compat-subtitle"));
     title_col.append(&title_lbl);
     title_col.append(&status_lbl);
     top.append(&title_col);
@@ -859,7 +969,13 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
     actions.append(&options_btn);
     card.append(&actions);
     root.append(&card);
-    window.set_child(Some(&root));
+    wire_card_window_responsive(&window, &root, Vec::new());
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .child(&root)
+        .build();
+    window.set_child(Some(&scroll));
     window.present();
 
     let hold_guard = std::rc::Rc::new(std::cell::RefCell::new(Some(app.hold())));
@@ -947,38 +1063,63 @@ fn open_configure_window(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
     let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
     root.append(&build_header("Install or Configure Application"));
 
-    match inspect_file(path) {
-        Ok(info) => root.append(&build_installer_view(app, &window, dirs, info)),
+    let (body_box, reflow_rows) = match inspect_file(path) {
+        Ok(info) => build_installer_view(app, &window, dirs, info),
         Err(err) => {
             let err_box = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .spacing(10)
                 .margin_start(22)
                 .margin_end(22)
+                .margin_bottom(22)
                 .css_classes(["compat-card"])
                 .build();
-            err_box.append(&gtk::Label::builder().label(&err).wrap(true).halign(gtk::Align::Start).build());
-            root.append(&err_box);
+            err_box.append(&wrap_label(&err, None));
+            (err_box, Vec::new())
         }
-    }
+    };
+    root.append(&body_box);
 
-    window.set_child(Some(&root));
+    let win_weak = window.downgrade();
+    wire_surface_layout(&window, move |w, h| {
+        let Some(win) = win_weak.upgrade() else { return };
+        let (tier, density) = apply_window_layout_classes(&win, w, h);
+        let compact = tier == WidthTier::Compact || density == Density::Compact;
+        let mx = if compact { 12 } else { 22 };
+        body_box.set_margin_start(mx);
+        body_box.set_margin_end(mx);
+        body_box.set_margin_bottom(mx);
+        let (orient, spacing) = if tier == WidthTier::Compact {
+            (gtk::Orientation::Vertical, 4)
+        } else {
+            (gtk::Orientation::Horizontal, 10)
+        };
+        for row in &reflow_rows {
+            row.set_orientation(orient);
+            row.set_spacing(spacing);
+        }
+    });
+
+    let scroll =
+        gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&root).build();
+    window.set_child(Some(&scroll));
     window.present();
 }
 
 fn build_header(title: &str) -> gtk::Box {
     let header =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["compat-header"]).build();
-    header.append(&gtk::Label::builder().label(title).halign(gtk::Align::Start).css_classes(["compat-title"]).build());
-    header.append(
-        &gtk::Label::builder()
-            .label("One-click native apps, all console ROMs, slide-down controls, and automatic Game Mode")
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
-    let chips =
-        gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(6).row_spacing(6).build();
+    header.append(&wrap_label(title, Some("compat-title")));
+    header.append(&wrap_label(
+        "One-click native apps, all console ROMs, slide-down controls, and automatic Game Mode",
+        Some("compat-subtitle"),
+    ));
+    let chips = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .column_spacing(6)
+        .row_spacing(6)
+        .min_children_per_line(1)
+        .build();
     for badge in capability_badges(GameModeCapabilities::detect()) {
         chips.insert(&gtk::Label::builder().label(badge).css_classes(["compat-chip"]).build(), -1);
     }
@@ -998,24 +1139,10 @@ fn build_recipe_card(recipe: &neodesk_compat_core::recipes::AppRecipe) -> gtk::B
     if recipe.realtime_audio {
         headline.push_str("  •  Sub-5 ms Studio Audio");
     }
-    recipe_box.append(&gtk::Label::builder().label(&headline).halign(gtk::Align::Start).wrap(true).build());
-    recipe_box.append(
-        &gtk::Label::builder()
-            .label(recipe.notes)
-            .halign(gtk::Align::Start)
-            .wrap(true)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
+    recipe_box.append(&wrap_label(&headline, None));
+    recipe_box.append(&wrap_label(recipe.notes, Some("compat-subtitle")));
     if let Some(alt) = recipe.native_alternative {
-        recipe_box.append(
-            &gtk::Label::builder()
-                .label(format!("Also available natively: {alt}"))
-                .halign(gtk::Align::Start)
-                .wrap(true)
-                .css_classes(["compat-subtitle"])
-                .build(),
-        );
+        recipe_box.append(&wrap_label(&format!("Also available natively: {alt}"), Some("compat-subtitle")));
     }
     recipe_box
 }
@@ -1026,7 +1153,7 @@ fn build_installer_view(
     window: &gtk::ApplicationWindow,
     dirs: XdgDirs,
     info: FileInspection,
-) -> gtk::Box {
+) -> (gtk::Box, Vec<gtk::Box>) {
     let container = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(12)
@@ -1041,13 +1168,24 @@ fn build_installer_view(
     let top_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
     let icon_widget =
         info.icon.as_ref().and_then(|ic| gdk::Texture::from_bytes(&glib::Bytes::from(&ic.bytes)).ok()).map_or_else(
-            || gtk::Image::builder().icon_name("application-x-executable").pixel_size(48).build(),
-            |tex| gtk::Image::builder().paintable(&tex).pixel_size(48).build(),
+            || {
+                gtk::Image::builder()
+                    .icon_name("application-x-executable")
+                    .pixel_size(48)
+                    .valign(gtk::Align::Start)
+                    .build()
+            },
+            |tex| gtk::Image::builder().paintable(&tex).pixel_size(48).valign(gtk::Align::Start).build(),
         );
     top_row.append(&icon_widget);
 
     let meta_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(true).build();
-    let name_entry = gtk::Entry::builder().text(&info.suggested_name).placeholder_text("Application name").build();
+    let name_entry = gtk::Entry::builder()
+        .text(&info.suggested_name)
+        .placeholder_text("Application name")
+        .width_chars(8)
+        .hexpand(true)
+        .build();
     let kind_label = match info.binary_kind {
         Some(BinaryKind::Installer(InstallerFramework::Msi)) => "MSI Installer",
         Some(BinaryKind::Installer(InstallerFramework::Msix)) => "Windows App Package",
@@ -1063,14 +1201,7 @@ fn build_installer_view(
         info.source_path.file_name().and_then(|n| n.to_str()).unwrap_or("Application"),
     );
     meta_col.append(&name_entry);
-    meta_col.append(
-        &gtk::Label::builder()
-            .label(&detail_text)
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .wrap(true)
-            .build(),
-    );
+    meta_col.append(&wrap_label(&detail_text, Some("compat-subtitle")));
     top_row.append(&meta_col);
     card.append(&top_row);
 
@@ -1100,8 +1231,7 @@ fn build_installer_view(
 
     card.append(&gtk::Expander::builder().label("Advanced Options").expanded(false).child(&advanced_box).build());
 
-    let status_lbl =
-        gtk::Label::builder().label("").halign(gtk::Align::Start).wrap(true).css_classes(["compat-subtitle"]).build();
+    let status_lbl = wrap_label("", Some("compat-subtitle"));
     card.append(&status_lbl);
 
     let actions =
@@ -1133,33 +1263,30 @@ fn build_installer_view(
     actions.append(&install_btn);
     card.append(&actions);
     container.append(&card);
-    container
+    (container, vec![engine_row, drv_row])
 }
 
-pub(crate) fn build_systems_firmware_tab(window: &gtk::ApplicationWindow, dirs: &XdgDirs) -> gtk::ScrolledWindow {
+pub(crate) fn build_systems_firmware_tab(
+    window: &gtk::ApplicationWindow,
+    dirs: &XdgDirs,
+    register_reflow: &impl Fn(&gtk::Box),
+) -> gtk::ScrolledWindow {
     let box_ = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     let ready_no_fw = CONSOLE_SYSTEMS.iter().filter(|s| s.firmware_requirement == FirmwareRequirement::None).count();
 
     let summary_card =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["compat-card"]).build();
-    summary_card.append(
-        &gtk::Label::builder()
-            .label(format!(
-                "{} Console Systems Supported Natively ({ready_no_fw} Work Immediately Out of the Box)",
-                CONSOLE_SYSTEMS.len()
-            ))
-            .halign(gtk::Align::Start)
-            .wrap(true)
-            .build(),
-    );
-    summary_card.append(
-        &gtk::Label::builder()
-            .label("Double-click any ROM in File Explorer to play natively with NeoDesk's slide-down options menu. Below are the optional systems that accept or require your own console firmware, with clear setup instructions.")
-            .halign(gtk::Align::Start)
-            .wrap(true)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
+    summary_card.append(&wrap_label(
+        &format!(
+            "{} Console Systems Supported Natively ({ready_no_fw} Work Immediately Out of the Box)",
+            CONSOLE_SYSTEMS.len()
+        ),
+        None,
+    ));
+    summary_card.append(&wrap_label(
+        "Double-click any ROM in File Explorer to play natively with NeoDesk's slide-down options menu. Below are the optional systems that accept or require your own console firmware, with clear setup instructions.",
+        Some("compat-subtitle"),
+    ));
     let open_vault_btn = gtk::Button::builder().label("Open Firmware Folder").halign(gtk::Align::Start).build();
     let dirs_vault = dirs.clone();
     open_vault_btn.connect_clicked(move |_| {
@@ -1171,42 +1298,57 @@ pub(crate) fn build_systems_firmware_tab(window: &gtk::ApplicationWindow, dirs: 
     summary_card.append(&open_vault_btn);
     box_.append(&summary_card);
 
-    box_.append(
-        &gtk::Label::builder()
-            .label("OPTIONAL & REQUIRED CONSOLE FIRMWARE SETUP")
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-section-heading"])
-            .build(),
-    );
+    box_.append(&wrap_label("OPTIONAL & REQUIRED CONSOLE FIRMWARE SETUP", Some("compat-section-heading")));
 
     for spec in rom::firmware_capable_systems() {
-        box_.append(&build_firmware_system_card(window, dirs, spec));
+        box_.append(&build_firmware_system_card(window, dirs, spec, register_reflow));
     }
 
-    gtk::ScrolledWindow::builder().child(&box_).vexpand(true).build()
+    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&box_).vexpand(true).build()
+}
+
+fn build_firmware_guide_box(spec: &'static ConsoleSystemSpec) -> gtk::Box {
+    let guide_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_top(4).build();
+    guide_box.append(&wrap_label(spec.firmware_guide, Some("compat-subtitle")));
+    for fw in spec.firmware_files {
+        guide_box.append(&wrap_label(&format!("• {} — {}", fw.filename, fw.label), Some("compat-subtitle")));
+    }
+    guide_box
 }
 
 fn build_firmware_system_card(
     window: &gtk::ApplicationWindow,
     dirs: &XdgDirs,
     spec: &'static ConsoleSystemSpec,
+    register_reflow: &impl Fn(&gtk::Box),
 ) -> gtk::Box {
     let card =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["compat-card"]).build();
     let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    top.append(&gtk::Image::builder().icon_name(spec.icon_name).pixel_size(28).build());
+    register_reflow(&top);
+
+    let left = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).hexpand(true).build();
+    left.append(&gtk::Image::builder().icon_name(spec.icon_name).pixel_size(28).valign(gtk::Align::Start).build());
 
     let title_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    title_col.append(&gtk::Label::builder().label(spec.name).halign(gtk::Align::Start).build());
+    title_col.append(&wrap_label(spec.name, None));
     let status = rom::firmware_status(dirs, spec.system);
     let (badge_text, badge_class) = match status {
         FirmwareStatus::Ready | FirmwareStatus::NotNeeded => ("Firmware Ready", "compat-chip-ok"),
         FirmwareStatus::OptionalMissing => ("Optional — Built-in Open Firmware Active", "compat-chip"),
         FirmwareStatus::RequiredMissing => ("Optional Setup — Firmware Required to Boot", "compat-chip-warn"),
     };
-    let badge = gtk::Label::builder().label(badge_text).halign(gtk::Align::Start).css_classes([badge_class]).build();
+    let badge = wrap_label(badge_text, Some(badge_class));
     title_col.append(&badge);
-    top.append(&title_col);
+    left.append(&title_col);
+    top.append(&left);
+
+    let actions = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Center)
+        .build();
 
     if matches!(spec.system, rom::ConsoleSystem::Switch | rom::ConsoleSystem::PlayStation2) {
         let folder_btn = gtk::Button::builder().label("Import Folder…").build();
@@ -1235,7 +1377,7 @@ fn build_firmware_system_card(
                 }
             });
         });
-        top.append(&folder_btn);
+        actions.append(&folder_btn);
     }
 
     let import_btn = gtk::Button::builder().label("Import File…").css_classes(["compat-primary"]).build();
@@ -1264,29 +1406,12 @@ fn build_firmware_system_card(
             }
         });
     });
-    top.append(&import_btn);
+    actions.append(&import_btn);
+    top.append(&actions);
     card.append(&top);
 
     // Collapsible plain-English legal setup guide & expected filenames
-    let guide_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_top(4).build();
-    guide_box.append(
-        &gtk::Label::builder()
-            .label(spec.firmware_guide)
-            .wrap(true)
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .build(),
-    );
-    for fw in spec.firmware_files {
-        guide_box.append(
-            &gtk::Label::builder()
-                .label(format!("• {} — {}", fw.filename, fw.label))
-                .wrap(true)
-                .halign(gtk::Align::Start)
-                .css_classes(["compat-subtitle"])
-                .build(),
-        );
-    }
+    let guide_box = build_firmware_guide_box(spec);
     card.append(&gtk::Expander::builder().label("How to Set Up").expanded(false).child(&guide_box).build());
     card
 }

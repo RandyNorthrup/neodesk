@@ -167,6 +167,7 @@ pub type StepCallback = Rc<dyn Fn(i32)>;
 pub struct QuickLook {
     /// Root overlay widget (hidden when closed so zero pixels change).
     pub root: gtk::Box,
+    card: gtk::Box,
     title: gtk::Label,
     subtitle: gtk::Label,
     body: gtk::Box,
@@ -233,6 +234,8 @@ impl QuickLook {
         let hint = gtk::Label::builder()
             .label("Space / Esc to close  ·  ← → to step  ·  Enter to open")
             .halign(gtk::Align::Center)
+            .justify(gtk::Justification::Center)
+            .wrap(true)
             .build();
         hint.add_css_class("explorer-quicklook-hint");
         card.append(&hint);
@@ -242,6 +245,7 @@ impl QuickLook {
 
         let ql = Rc::new(Self {
             root: root.clone(),
+            card: card.clone(),
             title,
             subtitle,
             body,
@@ -330,8 +334,18 @@ impl QuickLook {
         }
     }
 
+    /// Resize the preview card cleanly so it never clips outside portrait, narrow, or zoomed windows.
+    pub fn fit_viewport(&self, avail_w: i32, avail_h: i32) {
+        if avail_w <= 0 || avail_h <= 0 {
+            return;
+        }
+        let (w, h) = neodesk_core::responsive::overlay_sheet_size(avail_w, avail_h, 760, 520, 260, 240);
+        self.card.set_size_request(w, h);
+    }
+
     /// Show Quick Look for `path`.
     pub fn show(&self, path: &Path) {
+        self.fit_viewport(self.root.width(), self.root.height());
         self.current_path.replace(Some(path.to_path_buf()));
         let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
         self.title.set_label(&name);

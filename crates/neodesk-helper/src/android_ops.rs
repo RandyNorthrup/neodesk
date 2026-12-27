@@ -56,9 +56,21 @@ const SHARED_FOLDERS_MOUNT_SH: &str = r#"#!/system/bin/sh
 # /mnt/pass_through/0/emulated/0/* after vold starts so Linux mount propagation
 # exposes them atomically to /data/media/0/* and MediaProvider's /storage/emulated/0/* FUSE view.
 # Also disable Google Play Protect cloud-verifier stalls on local sideloaded APKs so F-Droid /
-# third-party APK installs complete natively in ~1s without requiring a Google Play sign-in.
+# third-party APK installs complete natively in ~1s without requiring a Google Play sign-in,
+# suppress Android's on-screen soft keyboard by default when a physical keyboard is attached (H271),
+# and enable full dynamic portrait/landscape resizability across all Android apps (H274).
 settings put global package_verifier_enable 0 2>/dev/null || true
 settings put global verifier_verify_adb_installs 0 2>/dev/null || true
+settings put global force_resizable_activities 1 2>/dev/null || true
+settings put global enable_freeform_support 1 2>/dev/null || true
+settings put secure show_ime_with_hard_keyboard 0 2>/dev/null || true
+for ime_id in $(ime list -s 2>/dev/null); do
+    ime disable "$ime_id" 2>/dev/null || true
+done
+pm disable-user --user 0 com.android.inputmethod.latin 2>/dev/null || true
+wm set-ignore-orientation-request true 2>/dev/null || true
+wm set-sandbox-display-apis true 2>/dev/null || true
+wm set-letterbox-style --aspectRatio 1.0 --minAspectRatioForUnresizable 1.0 2>/dev/null || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ -d /mnt/pass_through/0/emulated/0 ] && break
     sleep 0.5
@@ -778,6 +790,13 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
         0o644,
     )?;
 
+    // Apply physical-keyboard soft-IME policy (`H271`) and full dynamic portrait/landscape
+    // resizability (`H274`) immediately only if the runtime container is actively running.
+    if container_is_running() {
+        sync_android_soft_ime(neodesk_core::devices::has_physical_keyboard(Path::new("/sys")));
+        apply_android_orientation_resizability();
+    }
+
     // 5. Ensure `firewalld` has loaded the declarative `neodesk-android` zone & NAT policy.
     if Path::new(FIREWALL_CMD).is_file()
         && Command::new(SYSTEMCTL)
@@ -1058,7 +1077,253 @@ pub(crate) fn android_start(env: &mut Environment<'_>) -> Result<(), HelperError
     Ok(())
 }
 
-/// Resize the running Android task for `package_name` to `(0, 0, width, height)` physical pixels so it fills its
+/// Parsed freeform Android standard task from `dumpsys activity containers`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AndroidFreeformTask {
+    task_id: String,
+    bounds: (i32, i32, i32, i32),
+    packages: Vec<String>,
+}
+
+/// Snapshot of Android `Display 0` size and visible freeform tasks parsed from `dumpsys activity containers`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct AndroidContainerSnapshot {
+    display_size: Option<(u32, u32)>,
+    freeform_tasks: Vec<AndroidFreeformTask>,
+}
+
+fn container_is_running() -> bool {
+    run_checked(WAYDROID, &["status"])
+        .is_ok_and(|s| s.contains("Container:\tRUNNING") || s.contains("Container: RUNNING"))
+}
+
+fn parse_rect_bounds(line: &str, key: &str) -> Option<(i32, i32, i32, i32)> {
+    // Match strictly whole whitespace-delimited tokens so `"bounds="` never matches `"requested-bounds="`.
+    let rest = line.split_whitespace().find_map(|tok| tok.strip_prefix(key))?;
+    let rest = rest.strip_prefix('[')?;
+    let (first, after_first) = rest.split_once("][")?;
+    let (second, _) = after_first.split_once(']')?;
+    let (l, t) = first.split_once(',')?;
+    let (r, b) = second.split_once(',')?;
+    Some((l.trim().parse().ok()?, t.trim().parse().ok()?, r.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
+fn extract_activity_package(line: &str) -> Option<String> {
+    let ar_pos = line.find("ActivityRecord{")?;
+    let rest = &line[ar_pos + "ActivityRecord{".len()..];
+    for tok in rest.split_whitespace() {
+        if let Some((pkg, _)) = tok.split_once('/')
+            && validate_android_pkg_name(pkg).is_ok()
+        {
+            return Some(pkg.to_owned());
+        }
+    }
+    None
+}
+
+fn parse_android_containers(dump: &str) -> AndroidContainerSnapshot {
+    let mut snap = AndroidContainerSnapshot::default();
+    let mut cur_task_idx: Option<(usize, usize)> = None; // (indent, idx)
+
+    for line in dump.lines() {
+        let indent = line.bytes().take_while(|b| *b == b' ').count();
+        let trimmed = line.trim();
+        if let Some((task_indent, _)) = cur_task_idx
+            && indent <= task_indent
+        {
+            cur_task_idx = None;
+        }
+
+        if (trimmed.contains("Display 0 ") || (snap.display_size.is_none() && trimmed.starts_with("ROOT ")))
+            && let Some((l, t, r, b)) = parse_rect_bounds(trimmed, "bounds=")
+            && r > l
+            && b > t
+            && let (Ok(w), Ok(h)) = (u32::try_from(r - l), u32::try_from(b - t))
+            && (200..=16384).contains(&w)
+            && (200..=16384).contains(&h)
+        {
+            snap.display_size = Some((w, h));
+        }
+
+        if let Some(tpos) = trimmed.find("Task=")
+            && trimmed.contains("type=standard")
+            && trimmed.contains("mode=freeform")
+            && let Some(bounds) = parse_rect_bounds(trimmed, "bounds=")
+        {
+            let digits: String = trimmed[tpos + "Task=".len()..].chars().take_while(char::is_ascii_digit).collect();
+            if !digits.is_empty() {
+                let idx = snap.freeform_tasks.len();
+                snap.freeform_tasks.push(AndroidFreeformTask { task_id: digits, bounds, packages: Vec::new() });
+                cur_task_idx = Some((indent, idx));
+            }
+            continue;
+        }
+
+        if let Some((_, idx)) = cur_task_idx
+            && let Some(pkg) = extract_activity_package(trimmed)
+            && !snap.freeform_tasks[idx].packages.contains(&pkg)
+        {
+            snap.freeform_tasks[idx].packages.push(pkg);
+        }
+    }
+    snap
+}
+
+fn parse_window_spec(raw: &str) -> Result<(String, u32, u32), HelperError> {
+    let (pkg, dims) = raw
+        .split_once(':')
+        .ok_or_else(|| HelperError::Refused(format!("invalid window fit spec {raw:?} (expected pkg:WxH)")))?;
+    validate_android_pkg_name(pkg)?;
+    let (w_s, h_s) = dims
+        .split_once('x')
+        .ok_or_else(|| HelperError::Refused(format!("invalid dimensions in window fit spec {raw:?}")))?;
+    let w: u32 = w_s
+        .parse()
+        .ok()
+        .filter(|&v| (200..=16384).contains(&v))
+        .ok_or_else(|| HelperError::Refused(format!("invalid window width {w_s:?}")))?;
+    let h: u32 = h_s
+        .parse()
+        .ok()
+        .filter(|&v| (200..=16384).contains(&v))
+        .ok_or_else(|| HelperError::Refused(format!("invalid window height {h_s:?}")))?;
+    Ok((pkg.to_owned(), w, h))
+}
+
+fn compute_task_resizes(
+    snap: &AndroidContainerSnapshot,
+    specs: &BTreeMap<String, (u32, u32)>,
+) -> Vec<(String, u32, u32)> {
+    let mut actions = Vec::new();
+    for task in &snap.freeform_tasks {
+        let target = task.packages.iter().find_map(|p| specs.get(p).copied()).or(snap.display_size);
+        let Some((target_width, target_height)) = target else { continue };
+        let Ok(right_px) = i32::try_from(target_width) else { continue };
+        let Ok(bottom_px) = i32::try_from(target_height) else { continue };
+        if task.bounds != (0, 0, right_px, bottom_px) {
+            actions.push((task.task_id.clone(), target_width, target_height));
+        }
+    }
+    actions
+}
+
+/// Ensure Android 13 `WindowManager` allows EVERY app (including fixed-orientation or non-resizable
+/// phone apps) to dynamically reflow between portrait (`w < h`) and landscape (`w >= h`) layouts
+/// matching its live NeoDesk tile dimensions without letterboxing (`H274`).
+///
+/// Gated by volatile per-boot property `sys.neodesk.wm_resizable` so volatile in-memory `wm`
+/// settings (`set-sandbox-display-apis`, `set-letterbox-style`, `set-ignore-orientation-request`)
+/// are always applied once per container boot even when persistent `enable_freeform_support` is
+/// already `1`, while subsequent syncs pay only a single `getprop` check.
+fn apply_android_orientation_resizability() {
+    let applied = run_checked(WAYDROID, &["shell", "--", "getprop", "sys.neodesk.wm_resizable"]).unwrap_or_default();
+    if applied.trim() == "1" {
+        return;
+    }
+    let _ = run_checked(WAYDROID, &["shell", "--", "settings", "put", "global", "force_resizable_activities", "1"]);
+    let _ = run_checked(WAYDROID, &["shell", "--", "settings", "put", "global", "enable_freeform_support", "1"]);
+    let _ = run_checked(WAYDROID, &["shell", "--", "wm", "set-ignore-orientation-request", "true"]);
+    let _ = run_checked(WAYDROID, &["shell", "--", "wm", "set-sandbox-display-apis", "true"]);
+    let _ = run_checked(
+        WAYDROID,
+        &["shell", "--", "wm", "set-letterbox-style", "--aspectRatio", "1.0", "--minAspectRatioForUnresizable", "1.0"],
+    );
+    let _ = run_checked(WAYDROID, &["shell", "--", "setprop", "sys.neodesk.wm_resizable", "1"]);
+}
+
+/// Validate an Android IME component identifier (e.g. `com.android.inputmethod.latin/.LatinIME`).
+fn is_valid_ime_component(id: &str) -> bool {
+    let Some((pkg, svc)) = id.split_once('/') else {
+        return false;
+    };
+    validate_android_pkg_name(pkg).is_ok()
+        && !svc.is_empty()
+        && svc.len() <= 200
+        && svc.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$'))
+}
+
+/// Enforce Android soft on-screen keyboard suppression whenever a physical keyboard is attached
+/// (`H271`), and automatically re-enable `LatinIME` on keyboardless touch tablets.
+///
+/// Android 13 ignores `show_ime_with_hard_keyboard=0` whenever an app calls `showSoftInput`
+/// explicitly (`SHOW_EXPLICIT`), so disabling enabled soft IME services + `com.android.inputmethod.latin`
+/// while a physical keyboard is present guarantees the Android on-screen keyboard can NEVER pop up,
+/// while physical hardware keyboard input (`wayland_keyboard`) continues working natively.
+fn sync_android_soft_ime(has_physical_keyboard: bool) {
+    let desired_setting = if has_physical_keyboard { "0" } else { "1" };
+    let current_setting =
+        run_checked(WAYDROID, &["shell", "--", "settings", "get", "secure", "show_ime_with_hard_keyboard"])
+            .unwrap_or_default();
+    if current_setting.trim() != desired_setting {
+        let _ = run_checked(
+            WAYDROID,
+            &["shell", "--", "settings", "put", "secure", "show_ime_with_hard_keyboard", desired_setting],
+        );
+    }
+
+    let enabled_imes = run_checked(WAYDROID, &["shell", "--", "ime", "list", "-s"]).unwrap_or_default();
+    let active_ids: Vec<&str> = enabled_imes.lines().map(str::trim).filter(|l| is_valid_ime_component(l)).collect();
+    if has_physical_keyboard {
+        if !active_ids.is_empty() {
+            for ime_id in active_ids {
+                let _ = run_checked(WAYDROID, &["shell", "--", "ime", "disable", ime_id]);
+            }
+            let _ = run_checked(
+                WAYDROID,
+                &["shell", "--", "pm", "disable-user", "--user", "0", "com.android.inputmethod.latin"],
+            );
+        }
+    } else if active_ids.is_empty() {
+        let _ = run_checked(WAYDROID, &["shell", "--", "pm", "enable", "com.android.inputmethod.latin"]);
+        let _ = run_checked(WAYDROID, &["shell", "--", "ime", "enable", "com.android.inputmethod.latin/.LatinIME"]);
+        let _ = run_checked(WAYDROID, &["shell", "--", "ime", "set", "com.android.inputmethod.latin/.LatinIME"]);
+    }
+}
+
+/// Synchronize live desktop ergonomics inside the running Android runtime (`H271`, `H272`, `H274`):
+/// 1. Suppress Android's software on-screen keyboard (`show_ime_with_hard_keyboard=0` + soft IME
+///    disable) whenever a real physical keyboard is attached (or re-enable on touch tablets).
+/// 2. Ensure dynamic portrait/landscape resizability (`force_resizable_activities=1`,
+///    `enable_freeform_support=1`, `set-ignore-orientation-request true`, `set-sandbox-display-apis true`).
+/// 3. Fit every visible freeform standard Android task cleanly to `(0, 0, target_w, target_h)` —
+///    using each mapped `neodesk-comp` Wayland window's exact physical tile dimensions (or `Display 0`
+///    size for auxiliary/in-app tasks) — skipping tasks whose bounds already match so zero flicker occurs.
+pub(crate) fn android_sync_desktop(specs_raw: &[&str], _env: &mut Environment<'_>) -> Result<(), HelperError> {
+    if specs_raw.len() > 16 {
+        return Err(HelperError::Refused("too many Android window specs (maximum 16)".to_owned()));
+    }
+    let mut specs = BTreeMap::new();
+    for &raw in specs_raw {
+        let (pkg, w, h) = parse_window_spec(raw)?;
+        specs.insert(pkg, (w, h));
+    }
+
+    // 1. Enforce physical-keyboard soft IME suppression idempotently (`H271`).
+    let has_kbd = neodesk_core::devices::has_physical_keyboard(Path::new("/sys"));
+    sync_android_soft_ime(has_kbd);
+    let desired_ime = if has_kbd { "0" } else { "1" };
+
+    // 2. Enforce dynamic portrait/landscape orientation & resizability across all Android apps (`H274`).
+    apply_android_orientation_resizability();
+
+    // 2. Fit every visible freeform task whose bounds differ from `[0, 0][target_w, target_h]` (`H272`).
+    let dump = run_checked(WAYDROID, &["shell", "--", "dumpsys", "activity", "containers"])?;
+    let snap = parse_android_containers(&dump);
+    let resizes = compute_task_resizes(&snap, &specs);
+    for (task_id, tw, th) in &resizes {
+        let w_s = tw.to_string();
+        let h_s = th.to_string();
+        let _ = run_checked(WAYDROID, &["shell", "--", "am", "task", "resize", task_id, "0", "0", &w_s, &h_s]);
+    }
+    let _ = writeln!(
+        std::io::stdout(),
+        "Synced Android desktop (show_ime_with_hard_keyboard={desired_ime}, resized {} task(s)).",
+        resizes.len()
+    );
+    Ok(())
+}
+
+/// Resize the running Android task(s) for `package_name` to `(0, 0, width, height)` physical pixels so it fills its
 /// tiled NeoDesk Wayland window edge-to-edge without freeform pillarbox offset.
 pub(crate) fn android_fit_window(
     package_name: &str,
@@ -1066,13 +1331,7 @@ pub(crate) fn android_fit_window(
     height_raw: &str,
     _env: &mut Environment<'_>,
 ) -> Result<(), HelperError> {
-    if package_name.is_empty()
-        || package_name.len() > 200
-        || !package_name.contains('.')
-        || !package_name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
-    {
-        return Err(HelperError::Refused(format!("invalid Android package name {package_name:?}")));
-    }
+    validate_android_pkg_name(package_name)?;
     let width: u32 = width_raw
         .parse()
         .ok()
@@ -1084,12 +1343,32 @@ pub(crate) fn android_fit_window(
         .filter(|&v| (200..=16384).contains(&v))
         .ok_or_else(|| HelperError::Refused(format!("invalid window height {height_raw:?}")))?;
 
+    let w_s = width.to_string();
+    let h_s = height.to_string();
+    if let Ok(containers) = run_checked(WAYDROID, &["shell", "--", "dumpsys", "activity", "containers"]) {
+        let snap = parse_android_containers(&containers);
+        let mut matched = false;
+        let Ok(width_px) = i32::try_from(width) else { return Ok(()) };
+        let Ok(height_px) = i32::try_from(height) else { return Ok(()) };
+        for task in snap.freeform_tasks.iter().filter(|t| t.packages.iter().any(|p| p == package_name)) {
+            matched = true;
+            if task.bounds != (0, 0, width_px, height_px) {
+                let _ = run_checked(
+                    WAYDROID,
+                    &["shell", "--", "am", "task", "resize", &task.task_id, "0", "0", &w_s, &h_s],
+                );
+            }
+            let _ = writeln!(std::io::stdout(), "Fitted {package_name} task #{} to {width}x{height}.", task.task_id);
+        }
+        if matched {
+            return Ok(());
+        }
+    }
+
     let dump = run_checked(WAYDROID, &["shell", "--", "dumpsys", "activity", "activities"])?;
     let Some(task_id) = find_task_id_for_package(&dump, package_name) else {
         return Ok(()); // task not visible yet; harmless no-op
     };
-    let w_s = width.to_string();
-    let h_s = height.to_string();
     let _ = run_checked(WAYDROID, &["shell", "--", "am", "task", "resize", &task_id, "0", "0", &w_s, &h_s]);
     let _ = writeln!(std::io::stdout(), "Fitted {package_name} task #{task_id} to {width}x{height}.");
     Ok(())
@@ -1460,13 +1739,71 @@ pub(crate) fn android_export_icon(package_name: &str, env: &mut Environment<'_>)
     Ok(())
 }
 
-/// Atomically uninstall a third-party Android app cleanly inside the running container via `pm uninstall`
+/// Core Android / `LineageOS` / `GApps` system packages that must never be uninstalled, while
+/// allowing user-installed Play Store Google apps (`com.google.android.youtube`, `com.google.android.gm`,
+/// `com.google.android.calculator`, `com.android.chrome`, etc.) that reside under `/data/app/`.
+fn is_protected_android_system_pkg(pkg: &str) -> bool {
+    const EXACT_PROTECTED: &[&str] = &[
+        "com.android.vending",
+        "com.google.android.gms",
+        "com.google.android.gsf",
+        "com.google.android.gsf.login",
+        "com.google.android.setupwizard",
+        "com.google.android.packageinstaller",
+        "com.google.android.permissioncontroller",
+        "com.google.android.webview",
+        "com.google.android.googlequicksearchbox",
+        "com.google.android.tts",
+        "com.google.android.inputmethod.latin",
+        "com.google.android.partnersetup",
+        "com.google.android.feedback",
+        "com.google.android.backuptransport",
+        "com.google.android.configupdater",
+        "com.google.android.onetimeinitializer",
+    ];
+    if EXACT_PROTECTED.contains(&pkg) {
+        return true;
+    }
+    if pkg == "com.android.chrome" {
+        return false;
+    }
+    for prefix in [
+        "com.android.",
+        "org.lineageos.",
+        "android.",
+        "com.google.android.ext.",
+        "com.google.android.overlay.",
+        "com.google.android.providers.",
+    ] {
+        if pkg.starts_with(prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Atomically uninstall a user-installed Android app cleanly inside the running container via `pm uninstall`
 /// (upstream `waydroid app remove` fails with code `-3` on Android 13 while still returning exit code 0).
+/// Protects both core system/GApps packages AND any ROM-resident package outside `/data/app/`.
 pub(crate) fn android_uninstall(package_name: &str, _env: &mut Environment<'_>) -> Result<(), HelperError> {
     validate_android_pkg_name(package_name)?;
-    for protected in ["com.android.", "com.google.android.", "org.lineageos.", "android."] {
-        if package_name.starts_with(protected) {
-            return Err(HelperError::Refused(format!("refusing to uninstall system Android package {package_name:?}")));
+    if is_protected_android_system_pkg(package_name) {
+        return Err(HelperError::Refused(format!("refusing to uninstall system Android package {package_name:?}")));
+    }
+    // Defense in depth: verify installed package lives in `/data/app/` (never `/system/`, `/product/`, `/vendor/`).
+    if let Ok(paths) = run_checked(WAYDROID, &["shell", "--", "pm", "path", package_name]) {
+        let mut saw_path = false;
+        let mut has_data_apk = false;
+        for line in paths.lines() {
+            if let Some(p) = line.trim().strip_prefix("package:") {
+                saw_path = true;
+                if p.starts_with("/data/app/") {
+                    has_data_apk = true;
+                }
+            }
+        }
+        if saw_path && !has_data_apk {
+            return Err(HelperError::Refused(format!("refusing to uninstall ROM system package {package_name:?}")));
         }
     }
     let out = run_checked(WAYDROID, &["shell", "--", "pm", "uninstall", package_name])?;
@@ -1572,7 +1909,12 @@ mod tests {
         assert!(matches!(android_install_arm("evil;rm", &mut env), Err(HelperError::Refused(_))));
         assert!(matches!(android_install_splits("../etc", &mut env), Err(HelperError::Refused(_))));
         assert!(matches!(android_uninstall("com.android.settings", &mut env), Err(HelperError::Refused(_))));
+        assert!(matches!(android_uninstall("com.google.android.gms", &mut env), Err(HelperError::Refused(_))));
+        assert!(matches!(android_uninstall("com.android.vending", &mut env), Err(HelperError::Refused(_))));
         assert!(matches!(android_uninstall("bad;pkg", &mut env), Err(HelperError::Refused(_))));
+        assert!(!is_protected_android_system_pkg("com.google.android.calculator"));
+        assert!(!is_protected_android_system_pkg("com.google.android.youtube"));
+        assert!(!is_protected_android_system_pkg("com.android.chrome"));
 
         assert_eq!(parse_pm_session_id("Success: created install session [184920341]"), Some("184920341".to_owned()));
         assert_eq!(parse_pm_session_id("Failure: error"), None);
@@ -1712,6 +2054,14 @@ mod tests {
         assert!(cfg.contains("/dev/input/event14 dev/input/event14 none bind,create=file,optional 0 0"));
         assert!(SHARED_FOLDERS_INIT_RC.contains("sys.boot_completed=1"));
         assert!(SHARED_FOLDERS_MOUNT_SH.contains("/mnt/pass_through/0/emulated/0/"));
+        assert!(SHARED_FOLDERS_MOUNT_SH.contains("show_ime_with_hard_keyboard 0"));
+        assert!(SHARED_FOLDERS_MOUNT_SH.contains("com.android.inputmethod.latin"));
+        assert!(SHARED_FOLDERS_MOUNT_SH.contains("force_resizable_activities 1"));
+        assert!(SHARED_FOLDERS_MOUNT_SH.contains("enable_freeform_support 1"));
+        assert!(SHARED_FOLDERS_MOUNT_SH.contains("set-ignore-orientation-request true"));
+        assert!(SHARED_FOLDERS_MOUNT_SH.contains("set-sandbox-display-apis true"));
+        assert!(is_valid_ime_component("com.android.inputmethod.latin/.LatinIME"));
+        assert!(!is_valid_ime_component("bad;cmd/.Ime"));
 
         let base = "lxc.include = /var/lib/waydroid/lxc/waydroid/config_nodes\nlxc.include = /var/lib/waydroid/lxc/waydroid/config_session\nlxc.uts.name = waydroid\n";
         let updated = ensure_lxc_include_line(base, Path::new(WAYDROID_LXC_NEODESK));
@@ -1750,5 +2100,56 @@ mod tests {
             resolve_authorized_human_user("alex", &env).expect("alex"),
             (1000, 1000, PathBuf::from("/home/alex"))
         );
+    }
+
+    #[test]
+    fn parses_android_containers_and_computes_minimal_idempotent_task_resizes() {
+        let sample = "\
+ACTIVITY MANAGER CONTAINERS (dumpsys activity containers)
+ROOT type=undefined mode=fullscreen override-mode=undefined requested-bounds=[0,0][0,0] bounds=[0,0][1260,1516]
+  #0 Display 0 name=\"Built-in Screen\" type=undefined mode=fullscreen override-mode=fullscreen requested-bounds=[0,0][0,0] bounds=[0,0][1260,1516]
+       #1 DefaultTaskDisplayArea type=undefined mode=freeform override-mode=freeform requested-bounds=[0,0][0,0] bounds=[0,0][1260,1516]
+        #4 Task=170 type=standard mode=freeform override-mode=undefined requested-bounds=[0,0][1260,1516] bounds=[0,0][2519,1456]
+         #0 ActivityRecord{31a7a4d u0 com.android.vending/com.google.android.finsky.activities.MainActivityPrivate} t170} type=standard mode=freeform
+        #3 Task=171 type=standard mode=freeform override-mode=undefined requested-bounds=[0,0][0,0] bounds=[841,61][1696,1515]
+         #0 ActivityRecord{abc1234 u0 com.google.android.gms/.auth.uiflows.minutemaid.MinuteMaidActivity} t171} type=standard mode=freeform
+        #2 Task=172 type=standard mode=freeform override-mode=undefined requested-bounds=[0,0][0,0] bounds=[0,0][960,1516]
+         #0 ActivityRecord{def5678 u0 com.google.android.calculator/com.android.calculator2.Calculator} t172} type=standard mode=freeform
+        #1 Task=173 type=standard mode=freeform override-mode=undefined requested-bounds=[0,0][1260,1516] bounds=[120,40][1380,1556]
+         #0 ActivityRecord{fed9999 u0 com.example.offset/.MainActivity} t173} type=standard mode=freeform
+        #0 Task=1 type=home mode=fullscreen override-mode=undefined requested-bounds=[0,0][0,0] bounds=[0,0][1260,1516]
+         #0 ActivityRecord{f7b4026 u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t161} type=home mode=fullscreen
+";
+        let snap = parse_android_containers(sample);
+        assert_eq!(snap.display_size, Some((1260, 1516)), "must parse bounds=, never requested-bounds=[0,0][0,0]");
+        assert_eq!(snap.freeform_tasks.len(), 4, "home fullscreen task must be excluded");
+        assert_eq!(snap.freeform_tasks[0].task_id, "170");
+        assert_eq!(snap.freeform_tasks[0].bounds, (0, 0, 2519, 1456), "must use actual bounds, not requested-bounds");
+        assert_eq!(snap.freeform_tasks[0].packages, vec!["com.android.vending"]);
+        assert_eq!(snap.freeform_tasks[1].bounds, (841, 61, 1696, 1515));
+        assert_eq!(snap.freeform_tasks[2].packages, vec!["com.google.android.calculator"]);
+        assert_eq!(snap.freeform_tasks[2].bounds, (0, 0, 960, 1516));
+        assert_eq!(snap.freeform_tasks[3].bounds, (120, 40, 1380, 1556));
+
+        let mut specs = BTreeMap::new();
+        specs.insert("com.android.vending".to_owned(), (1260, 1516));
+        specs.insert("com.google.android.calculator".to_owned(), (960, 1516));
+        let resizes = compute_task_resizes(&snap, &specs);
+        // Task 170 overflows (despite requested-bounds matching) -> resize to 1260x1516;
+        // Task 171 (gms) has offset -> fallback to Display 0 1260x1516;
+        // Task 172 (calculator) actual bounds match [0,0][960,1516] (despite requested-bounds=[0,0][0,0]) -> skipped!
+        // Task 173 (offset) requested-bounds matched but actual bounds shifted -> resized to Display 0 1260x1516!
+        assert_eq!(
+            resizes,
+            vec![("170".to_owned(), 1260, 1516), ("171".to_owned(), 1260, 1516), ("173".to_owned(), 1260, 1516)]
+        );
+
+        let mut runner = |_cmd: &[&str]| 0;
+        let mut env = Environment::system(&mut runner);
+        assert!(matches!(android_sync_desktop(&["bad;pkg:1200x800"], &mut env), Err(HelperError::Refused(_))));
+        assert!(matches!(android_sync_desktop(&["com.example.app:50x50"], &mut env), Err(HelperError::Refused(_))));
+        assert!(matches!(android_sync_desktop(&["com.example.app:99999x800"], &mut env), Err(HelperError::Refused(_))));
+        let too_many = vec!["com.example.app:1200x800"; 17];
+        assert!(matches!(android_sync_desktop(&too_many, &mut env), Err(HelperError::Refused(_))));
     }
 }

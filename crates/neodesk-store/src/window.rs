@@ -290,6 +290,9 @@ window.store-app.tier-compact .store-content { padding: 12px 12px 18px 12px; }
 window.store-app.tier-compact .store-hero { padding: 14px 16px; margin-bottom: 12px; }
 window.store-app.tier-compact .store-hero-title { font-size: 14pt; }
 window.store-app.tier-compact .store-card { padding: 10px 12px; }
+window.store-app.orient-portrait .store-content { padding: 14px 16px 20px 16px; }
+window.store-app.orient-portrait .store-hero { padding: 16px 18px; margin-bottom: 14px; }
+window.store-app.orient-portrait .store-detail-card { padding: 16px 16px; }
 "#;
 
 /// Install the active NeoDesk theme-recoloured stylesheet on `display`.
@@ -342,7 +345,15 @@ pub struct StoreWindow {
     detail_box: gtk::Box,
     updates_box: gtk::Box,
     active_flow: RefCell<Option<gtk::FlowBox>>,
+    editorial_grid: RefCell<Option<gtk::Box>>,
+    hero_top: RefCell<Option<gtk::Box>>,
+    hero_actions: RefCell<Option<gtk::Box>>,
+    detail_header: RefCell<Option<gtk::Box>>,
+    detail_meta_flow: RefCell<Option<gtk::FlowBox>>,
+    detail_reviews_row: RefCell<Option<gtk::Box>>,
+    updates_header: RefCell<Option<gtk::Box>>,
     window_width: Cell<i32>,
+    window_height: Cell<i32>,
     spinner: gtk::Spinner,
     status_label: gtk::Label,
     status_bar: gtk::Box,
@@ -409,7 +420,15 @@ impl StoreWindow {
             detail_box,
             updates_box,
             active_flow: RefCell::new(None),
+            editorial_grid: RefCell::new(None),
+            hero_top: RefCell::new(None),
+            hero_actions: RefCell::new(None),
+            detail_header: RefCell::new(None),
+            detail_meta_flow: RefCell::new(None),
+            detail_reviews_row: RefCell::new(None),
+            updates_header: RefCell::new(None),
             window_width: Cell::new(DEFAULT_WIDTH),
+            window_height: Cell::new(DEFAULT_HEIGHT),
             spinner,
             status_label,
             status_bar,
@@ -547,7 +566,7 @@ impl StoreWindow {
         self.sidebar_toggle_btn.connect_toggled(move |btn| {
             if let Some(store) = weak.upgrade() {
                 store.sidebar_scroll.set_visible(btn.is_active());
-                store.update_flow_columns();
+                store.sync_responsive_widgets();
             }
         });
 
@@ -586,17 +605,25 @@ impl StoreWindow {
         });
     }
 
+    fn is_collapsible_sidebar(&self) -> bool {
+        let w = self.window_width.get();
+        let h = self.window_height.get();
+        w < 780 || responsive::Orientation::for_size(w, h) == responsive::Orientation::Portrait
+    }
+
     fn apply_responsive_layout(&self, w: i32, h: i32) {
         self.window_width.set(w);
+        self.window_height.set(h);
         let tier = WidthTier::for_width(w);
+        let orient = responsive::Orientation::for_size(w, h);
         for cls in responsive::ALL_LAYOUT_CLASSES {
             self.window.remove_css_class(cls);
         }
         self.window.add_css_class(tier.css_class());
         self.window.add_css_class(responsive::Density::for_size(w, h).css_class());
-        self.window.add_css_class(responsive::Orientation::for_size(w, h).css_class());
+        self.window.add_css_class(orient.css_class());
 
-        let collapsible = w < 780;
+        let collapsible = w < 780 || orient == responsive::Orientation::Portrait;
         self.sidebar_toggle_btn.set_visible(collapsible);
         if collapsible {
             self.sidebar_scroll.set_visible(self.sidebar_toggle_btn.is_active());
@@ -613,7 +640,7 @@ impl StoreWindow {
             responsive::centered_clamp_width(w, 180, 360, 140)
         };
         self.search_entry.set_width_request(search_w);
-        self.update_flow_columns();
+        self.sync_responsive_widgets();
     }
 
     fn content_viewport_width(&self) -> i32 {
@@ -621,11 +648,61 @@ impl StoreWindow {
         (self.window_width.get() - side).max(260)
     }
 
-    fn update_flow_columns(&self) {
-        let cols = responsive::store_grid_columns(self.content_viewport_width());
+    fn sync_responsive_widgets(&self) {
+        let content_w = self.content_viewport_width();
+        let portrait = responsive::Orientation::for_size(self.window_width.get(), self.window_height.get())
+            == responsive::Orientation::Portrait;
+
+        let cols = responsive::store_grid_columns(content_w);
         if let Some(flow) = self.active_flow.borrow().as_ref() {
             flow.set_min_children_per_line(1);
             flow.set_max_children_per_line(cols);
+        }
+        if let Some(grid) = self.editorial_grid.borrow().as_ref() {
+            let stack = content_w < 640 || (portrait && content_w < 720);
+            grid.set_orientation(if stack { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+            grid.set_homogeneous(!stack);
+        }
+        if let Some(top) = self.hero_top.borrow().as_ref() {
+            top.set_orientation(if content_w < 500 {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
+        }
+        if let Some(actions) = self.hero_actions.borrow().as_ref() {
+            actions.set_orientation(if content_w < 520 {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
+        }
+        if let Some(header) = self.detail_header.borrow().as_ref() {
+            let stack = content_w < 620;
+            header.set_orientation(if stack { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+            header.set_spacing(if stack { 12 } else { 18 });
+        }
+        if let Some(meta) = self.detail_meta_flow.borrow().as_ref() {
+            meta.set_min_children_per_line(1);
+            meta.set_max_children_per_line(if content_w < 420 {
+                1
+            } else if content_w < 680 {
+                2
+            } else {
+                4
+            });
+        }
+        if let Some(reviews) = self.detail_reviews_row.borrow().as_ref() {
+            let stack = content_w < 580;
+            reviews.set_orientation(if stack { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+            reviews.set_homogeneous(!stack);
+        }
+        if let Some(upd_hdr) = self.updates_header.borrow().as_ref() {
+            upd_hdr.set_orientation(if content_w < 560 {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
         }
     }
 
@@ -658,7 +735,7 @@ impl StoreWindow {
         if !self.search_entry.text().is_empty() {
             self.search_entry.set_text("");
         }
-        if self.window_width.get() < 780 {
+        if self.is_collapsible_sidebar() {
             self.sidebar_toggle_btn.set_active(false);
             self.sidebar_scroll.set_visible(false);
         }
@@ -953,7 +1030,7 @@ impl StoreWindow {
             self.run_search(&query);
             return;
         }
-        if self.window_width.get() < 780 {
+        if self.is_collapsible_sidebar() {
             self.sidebar_toggle_btn.set_active(false);
             self.sidebar_scroll.set_visible(false);
         }
@@ -1007,6 +1084,7 @@ impl StoreWindow {
         let hero = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
         hero.add_css_class("store-hero");
         let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).build();
+        self.hero_top.replace(Some(top.clone()));
         top.append(&showcase::build_oem_icon_widget(
             "org.neodesk.MicrosoftStore",
             "microsoft-store",
@@ -1039,6 +1117,7 @@ impl StoreWindow {
 
         let actions =
             gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::Start).build();
+        self.hero_actions.replace(Some(actions.clone()));
         let open_ms = gtk::Button::with_label("Open Microsoft Store");
         open_ms.add_css_class("store-primary-btn");
         open_ms.connect_clicked(|_| {
@@ -1072,6 +1151,7 @@ impl StoreWindow {
         let hero = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
         hero.add_css_class("store-hero");
         let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).build();
+        self.hero_top.replace(Some(top.clone()));
         top.append(&showcase::build_oem_icon_widget(
             "org.neodesk.GooglePlayStore",
             "google-play-store",
@@ -1100,6 +1180,7 @@ impl StoreWindow {
 
         let actions =
             gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::Start).build();
+        self.hero_actions.replace(Some(actions.clone()));
         let open_btn = gtk::Button::with_label("Open Google Play Store");
         open_btn.add_css_class("store-primary-btn");
         let weak = Rc::downgrade(self);
@@ -1157,6 +1238,10 @@ impl StoreWindow {
         empty_text: &str,
     ) {
         clear_box(&self.browse_box);
+        self.active_flow.replace(None);
+        self.editorial_grid.replace(None);
+        self.hero_top.replace(None);
+        self.hero_actions.replace(None);
         if show_hero {
             self.browse_box.append(&self.build_editorial_stories(items));
         } else if self.category.get() == Category::MicrosoftStore {
@@ -1188,9 +1273,10 @@ impl StoreWindow {
         self.browse_box.append(&heading_row);
 
         if items.is_empty() {
-            let empty = gtk::Label::builder().label(empty_text).halign(gtk::Align::Center).build();
+            let empty = gtk::Label::builder().label(empty_text).halign(gtk::Align::Center).wrap(true).build();
             empty.add_css_class("store-empty");
             self.browse_box.append(&empty);
+            self.sync_responsive_widgets();
             return;
         }
 
@@ -1209,6 +1295,7 @@ impl StoreWindow {
         }
         self.active_flow.replace(Some(flow.clone()));
         self.browse_box.append(&flow);
+        self.sync_responsive_widgets();
     }
 
     fn build_editorial_stories(self: &Rc<Self>, featured_items: &[AppEntry]) -> gtk::Box {
@@ -1218,6 +1305,7 @@ impl StoreWindow {
             .homogeneous(true)
             .margin_bottom(20)
             .build();
+        self.editorial_grid.replace(Some(grid.clone()));
         for story in showcase::EDITORIAL_STORIES {
             let card = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
@@ -1375,18 +1463,30 @@ impl StoreWindow {
 
     fn render_detail(self: &Rc<Self>, detail: &PackageDetail) {
         clear_box(&self.detail_box);
+        self.detail_header.replace(None);
+        self.detail_meta_flow.replace(None);
+        self.detail_reviews_row.replace(None);
         let profile = showcase::profile_for(&detail.entry.package);
         let developer = profile.map_or(detail.entry.repo.as_str(), |p| p.developer);
-        self.detail_box.append(&self.build_detail_header(detail, profile));
+        let header = self.build_detail_header(detail, profile);
+        self.detail_header.replace(Some(header.clone()));
+        self.detail_box.append(&header);
         self.detail_box.append(&showcase::build_preview_gallery(&detail.entry.title, developer, profile));
         self.detail_box.append(&build_detail_about(detail, profile));
         if let Some(prof) = profile {
-            self.detail_box.append(&showcase::build_ratings_and_reviews(prof));
+            let ratings = showcase::build_ratings_and_reviews(prof);
+            if let Some(reviews_row) = ratings.last_child().and_downcast::<gtk::Box>() {
+                self.detail_reviews_row.replace(Some(reviews_row));
+            }
+            self.detail_box.append(&ratings);
         }
-        self.detail_box.append(&build_detail_meta(detail, profile));
+        let meta = build_detail_meta(detail, profile);
+        self.detail_meta_flow.replace(Some(meta.clone()));
+        self.detail_box.append(&meta);
         if let Some(extra) = build_detail_extra(detail) {
             self.detail_box.append(&extra);
         }
+        self.sync_responsive_widgets();
     }
 
     fn build_detail_header(
@@ -1395,8 +1495,6 @@ impl StoreWindow {
         profile: Option<&showcase::StorefrontProfile>,
     ) -> gtk::Box {
         let entry = &detail.entry;
-        let is_busy = self.busy_package.borrow().as_deref() == Some(entry.package.as_str());
-        let any_busy = self.busy_package.borrow().is_some();
 
         let top_card =
             gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(18).margin_bottom(16).build();
@@ -1409,14 +1507,25 @@ impl StoreWindow {
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
-        let title = gtk::Label::builder().label(&entry.title).xalign(0.0).build();
+        let title = gtk::Label::builder()
+            .label(&entry.title)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .build();
         title.add_css_class("store-detail-title");
         heading_col.append(&title);
 
         if let Some(prof) = profile {
             let sub = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
             sub.append(
-                &gtk::Label::builder().label(prof.developer).xalign(0.0).css_classes(["store-dev-line"]).build(),
+                &gtk::Label::builder()
+                    .label(prof.developer)
+                    .xalign(0.0)
+                    .ellipsize(pango::EllipsizeMode::End)
+                    .width_chars(1)
+                    .css_classes(["store-dev-line"])
+                    .build(),
             );
             sub.append(
                 &gtk::Label::builder()
@@ -1427,6 +1536,9 @@ impl StoreWindow {
                         prof.age_rating
                     ))
                     .xalign(0.0)
+                    .ellipsize(pango::EllipsizeMode::End)
+                    .width_chars(1)
+                    .hexpand(true)
                     .css_classes(["store-stars"])
                     .build(),
             );
@@ -1443,6 +1555,14 @@ impl StoreWindow {
         }
         heading_col.append(&pills);
         top_card.append(&heading_col);
+        top_card.append(&self.build_detail_actions(detail));
+        top_card
+    }
+
+    fn build_detail_actions(self: &Rc<Self>, detail: &PackageDetail) -> gtk::Box {
+        let entry = &detail.entry;
+        let is_busy = self.busy_package.borrow().as_deref() == Some(entry.package.as_str());
+        let any_busy = self.busy_package.borrow().is_some();
 
         let actions =
             gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).valign(gtk::Align::Center).build();
@@ -1482,17 +1602,18 @@ impl StoreWindow {
             });
             actions.append(&install_btn);
         }
-        top_card.append(&actions);
-        top_card
+        actions
     }
 
     fn render_updates(self: &Rc<Self>) {
         clear_box(&self.updates_box);
+        self.updates_header.replace(None);
         let updates = self.updates.borrow().clone();
 
         let header =
             gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).margin_bottom(16).build();
         header.add_css_class("store-detail-card");
+        self.updates_header.replace(Some(header.clone()));
         let text_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(true).build();
         let title = gtk::Label::builder()
             .label(if updates.is_empty() {
@@ -1547,6 +1668,7 @@ impl StoreWindow {
             let ver = gtk::Label::builder()
                 .label(format!("{} \u{2192} {}", upd.old_version, upd.new_version))
                 .xalign(1.0)
+                .ellipsize(pango::EllipsizeMode::End)
                 .build();
             ver.add_css_class("store-pill");
             row.append(&name);
@@ -1554,6 +1676,7 @@ impl StoreWindow {
             list.append(&row);
         }
         self.updates_box.append(&list);
+        self.sync_responsive_widgets();
     }
 }
 
@@ -1692,7 +1815,7 @@ fn build_detail_meta(detail: &PackageDetail, profile: Option<&showcase::Storefro
     let meta_grid = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .homogeneous(true)
-        .min_children_per_line(2)
+        .min_children_per_line(1)
         .max_children_per_line(4)
         .column_spacing(12)
         .row_spacing(12)

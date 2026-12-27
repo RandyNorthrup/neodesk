@@ -13,7 +13,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
-use neodesk_core::responsive::WidthTier;
+use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, launching, paths};
 
@@ -140,6 +140,18 @@ button.player-transport.primary-play:hover { background: #c98591; }
 button.player-transport:disabled { opacity: 0.35; }
 .player-time { font-size: 9.5pt; color: rgba(224, 191, 184, 0.78); font-feature-settings: "tnum"; margin-bottom: 6px; }
 .player-mute-wing { margin-bottom: 2px; }
+window.neodesk-player.tier-compact .player-audio-card { padding: 18px 18px; }
+window.neodesk-player.tier-compact .player-deck { padding: 0 8px 8px 8px; }
+window.neodesk-player.tier-compact button.player-transport,
+window.neodesk-player.tier-compact togglebutton.player-transport {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 6px;
+}
+window.neodesk-player.tier-compact button.player-transport.primary-play {
+  min-width: 38px;
+  min-height: 38px;
+}
 "#;
 
 /// Install the recoloured NeoDesk Media Player stylesheet on `display`.
@@ -200,7 +212,11 @@ impl PlayerWindow {
             .max_width_chars(38)
             .css_classes(["player-title"])
             .build();
-        let subtitle = gtk::Label::builder().css_classes(["player-subtitle"]).build();
+        let subtitle = gtk::Label::builder()
+            .ellipsize(pango::EllipsizeMode::End)
+            .max_width_chars(34)
+            .css_classes(["player-subtitle"])
+            .build();
         let title_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
         title_box.append(&title);
         title_box.append(&subtitle);
@@ -239,10 +255,10 @@ impl PlayerWindow {
         let empty_page = build_empty_state(&open_btn);
         stack.add_named(&empty_page, Some(PAGE_EMPTY));
 
-        let (deck, prev_btn, play_btn, next_btn, seek_back, seek_fwd, mute_btn, time_label) = build_deck();
+        let deck = build_deck();
 
         let overlay = gtk::Overlay::builder().child(&stack).hexpand(true).vexpand(true).build();
-        overlay.add_overlay(&deck);
+        overlay.add_overlay(&deck.wrap);
         window.set_child(Some(&overlay));
 
         let this = Rc::new(Self {
@@ -253,12 +269,12 @@ impl PlayerWindow {
             video,
             audio_title,
             audio_meta,
-            play_btn,
-            prev_btn,
-            next_btn,
-            mute_btn,
+            play_btn: deck.play,
+            prev_btn: deck.prev,
+            next_btn: deck.next,
+            mute_btn: deck.mute,
             loop_btn,
-            time_label,
+            time_label: deck.time,
             playlist: RefCell::new(Vec::new()),
             index: Cell::new(0),
             media: RefCell::new(None),
@@ -267,9 +283,9 @@ impl PlayerWindow {
             menu_reg: RefCell::default(),
         });
 
-        this.wire_controls(&open_btn, &reveal_btn, &fullscreen_btn, &seek_back, &seek_fwd);
+        this.wire_controls(&open_btn, &reveal_btn, &fullscreen_btn, &deck.seek_back, &deck.seek_fwd);
         this.wire_app_menu();
-        this.wire_responsive(&deck, &audio_page);
+        this.wire_responsive(&deck.bar, &deck.controls, &audio_page);
 
         if let Some(path) = initial_path {
             this.load_file(path);
@@ -401,24 +417,58 @@ impl PlayerWindow {
         self.menu_reg.replace(reg);
     }
 
-    fn wire_responsive(&self, deck: &gtk::Overlay, audio_page: &gtk::Box) {
-        let _ = deck;
+    fn wire_responsive(&self, deck_bar: &gtk::Box, controls: &gtk::Box, audio_page: &gtk::Box) {
+        let win_weak = self.window.downgrade();
+        let bar_ref = deck_bar.clone();
+        let ctrl_ref = controls.clone();
         let audio_ref = audio_page.clone();
-        let prev = Cell::new((0_i32, 0_i32));
+        let prev = Rc::new(Cell::new((0_i32, 0_i32)));
+        let prev_apply = Rc::clone(&prev);
+        let apply = Rc::new(move |w: i32, h: i32| {
+            if w <= 0 || h <= 0 || prev_apply.get() == (w, h) {
+                return;
+            }
+            let Some(win_ref) = win_weak.upgrade() else { return };
+            prev_apply.set((w, h));
+            let tier = WidthTier::for_width(w);
+            for cls in responsive::ALL_LAYOUT_CLASSES {
+                win_ref.remove_css_class(cls);
+            }
+            win_ref.add_css_class(tier.css_class());
+            win_ref.add_css_class(Density::for_size(w, h).css_class());
+            win_ref.add_css_class(Orientation::for_size(w, h).css_class());
+
+            let compact = matches!(tier, WidthTier::Compact) || h < 480;
+            let pad = if compact { 12 } else { 32 };
+            audio_ref.set_margin_start(pad);
+            audio_ref.set_margin_end(pad);
+            bar_ref.set_spacing(if compact { 6 } else { 12 });
+            ctrl_ref.set_spacing(if compact { 6 } else { 14 });
+        });
+        let apply_realize = Rc::clone(&apply);
         self.window.connect_realize(move |win| {
             if let Some(surface) = win.surface() {
-                let a = audio_ref.clone();
-                let p = prev.clone();
-                surface.connect_layout(move |_, w, h| {
-                    if w > 0 && h > 0 && p.get() != (w, h) {
-                        p.set((w, h));
-                        let compact = matches!(WidthTier::for_width(w), WidthTier::Compact) || h < 480;
-                        let pad = if compact { 12 } else { 32 };
-                        a.set_margin_start(pad);
-                        a.set_margin_end(pad);
+                let cb = Rc::clone(&apply_realize);
+                surface.connect_layout(move |surf, w, h| {
+                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
+                        let g = mon.geometry();
+                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
+                    });
+                    if eff_w > 0 && eff_h > 0 {
+                        cb(eff_w, eff_h);
                     }
                 });
             }
+        });
+        let apply_map = apply;
+        self.window.connect_map(move |win| {
+            let w_weak = win.downgrade();
+            let cb = Rc::clone(&apply_map);
+            glib::idle_add_local_once(move || {
+                if let Some(w_ref) = w_weak.upgrade() {
+                    cb(w_ref.width(), w_ref.height());
+                }
+            });
         });
     }
 
@@ -682,7 +732,8 @@ fn build_audio_card() -> (gtk::Box, gtk::Label, gtk::Label) {
         .max_width_chars(34)
         .css_classes(["player-audio-title"])
         .build();
-    let meta = gtk::Label::builder().css_classes(["player-audio-meta"]).build();
+    let meta =
+        gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).css_classes(["player-audio-meta"]).build();
     card.append(&icon);
     card.append(&title);
     card.append(&meta);
@@ -696,11 +747,20 @@ fn build_empty_state(header_open_btn: &gtk::Button) -> gtk::Box {
         .spacing(12)
         .halign(gtk::Align::Center)
         .valign(gtk::Align::Center)
+        .margin_start(16)
+        .margin_end(16)
         .build();
     let icon = gtk::Image::builder().icon_name("video-x-generic-symbolic").pixel_size(64).build();
-    let title = gtk::Label::builder().label("Open a Video or Audio File").css_classes(["player-audio-title"]).build();
+    let title = gtk::Label::builder()
+        .label("Open a Video or Audio File")
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .css_classes(["player-audio-title"])
+        .build();
     let sub = gtk::Label::builder()
         .label("Supports MP4, MKV, WebM, MOV, MP3, FLAC, OGG, and WAV")
+        .wrap(true)
+        .justify(gtk::Justification::Center)
         .css_classes(["player-audio-meta"])
         .build();
     let btn =
@@ -798,9 +858,20 @@ fn draw_arched_deck_bg(cr: &gtk::cairo::Context, width: i32, height: i32) {
     let _ = cr.stroke();
 }
 
-#[allow(clippy::type_complexity)] // fixed tuple of full-width arched transport deck controls
-fn build_deck()
--> (gtk::Overlay, gtk::Button, gtk::Button, gtk::Button, gtk::Button, gtk::Button, gtk::ToggleButton, gtk::Label) {
+struct DeckWidgets {
+    wrap: gtk::Overlay,
+    bar: gtk::Box,
+    controls: gtk::Box,
+    prev: gtk::Button,
+    play: gtk::Button,
+    next: gtk::Button,
+    seek_back: gtk::Button,
+    seek_fwd: gtk::Button,
+    mute: gtk::ToggleButton,
+    time: gtk::Label,
+}
+
+fn build_deck() -> DeckWidgets {
     let wrap = gtk::Overlay::builder()
         .halign(gtk::Align::Fill)
         .valign(gtk::Align::End)
@@ -886,5 +957,5 @@ fn build_deck()
     deck.append(&controls);
     deck.append(&mute);
     wrap.add_overlay(&deck);
-    (wrap, prev, play, next, seek_back, seek_fwd, mute, time)
+    DeckWidgets { wrap, bar: deck, controls, prev, play, next, seek_back, seek_fwd, mute, time }
 }

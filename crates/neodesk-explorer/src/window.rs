@@ -366,6 +366,9 @@ impl Window {
                     window.set_minimal(sidebar_mode::mode(width, true) == DisplayMode::Minimal);
                     window.window_height.set(height);
                     window.sidebar_room();
+                    if let Some(ql) = window.quicklook.borrow().as_ref() {
+                        ql.fit_viewport(width, height);
+                    }
                 }
                 glib::ControlFlow::Break
             });

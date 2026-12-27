@@ -302,7 +302,11 @@ fn wire_responsive_sheet(
     let perf_side = perf_list.clone();
     surface.connect_viewport_resize(move |w, h| {
         let (sw, sh) = neodesk_core::responsive::overlay_sheet_size(w, h, WIDTH_PX, HEIGHT_PX, 320, 320);
-        let compact = sw < 760;
+        let portrait = neodesk_core::responsive::Orientation::for_size(w, h)
+            == neodesk_core::responsive::Orientation::Portrait
+            || neodesk_core::responsive::Orientation::for_size(sw, sh)
+                == neodesk_core::responsive::Orientation::Portrait;
+        let compact = sw < 760 || sh < 480 || (portrait && sw < 960);
         sheet_ref.set_size_request(sw, sh);
         if compact {
             sheet_ref.add_css_class("tm-compact");

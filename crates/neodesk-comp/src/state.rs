@@ -438,12 +438,15 @@ impl ManagedWindow {
     #[must_use]
     pub fn is_floating_dialog_identity(app_id: &str, title: &str) -> bool {
         let lower_id = app_id.trim().to_ascii_lowercase();
-        if matches!(lower_id.as_str(), "kdialog" | "zenity" | "yad" | "gcr-prompter" | "neodesk-filechooser")
-            || lower_id.starts_with("xdg-desktop-portal")
+        if matches!(
+            lower_id.as_str(),
+            "kdialog" | "zenity" | "yad" | "gcr-prompter" | "neodesk-filechooser" | "waydroid.inputmethod"
+        ) || lower_id.starts_with("xdg-desktop-portal")
             || lower_id.starts_with("org.freedesktop.impl.portal")
             || lower_id.starts_with("polkit-")
             || lower_id.starts_with("pinentry")
             || lower_id.ends_with(".filechooser")
+            || lower_id.ends_with(".inputmethod")
         {
             return true;
         }
@@ -2271,6 +2274,7 @@ impl NeoDeskComp {
             }
         } else if self.windows[idx].mapping == SurfaceMappingState::Mapped {
             let address = self.windows[idx].address.clone();
+            let was_waydroid = self.windows[idx].app_id().starts_with("waydroid.");
             let win = self.windows[idx].window.clone();
             let handle = self.windows[idx].foreign_handle.take();
             self.windows[idx].mapping = SurfaceMappingState::Unmapped;
@@ -2283,6 +2287,9 @@ impl NeoDeskComp {
             self.emit_event(&Event::WindowClosed { address });
             self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
             self.relayout_workspace();
+            if was_waydroid {
+                self.resync_active_waydroid_display();
+            }
             self.focus_top_on_active_workspace();
             self.needs_redraw = true;
         } else if self.windows[idx].is_unmapped() {
@@ -2314,6 +2321,7 @@ impl NeoDeskComp {
     fn remove_window_at(&mut self, idx: usize) {
         let parent_addr = self.windows.get(idx).and_then(|m| self.parent_address_for_window(&m.window));
         let removed = self.windows.remove(idx);
+        let was_waydroid = removed.app_id().starts_with("waydroid.");
         self.space.unmap_elem(&removed.window);
         if let Some(ref handle) = removed.foreign_handle {
             self.foreign_toplevel_list_state.remove_toplevel(handle);
@@ -2323,6 +2331,9 @@ impl NeoDeskComp {
             self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
         }
         self.relayout_workspace();
+        if was_waydroid {
+            self.resync_active_waydroid_display();
+        }
         // When a floating child/modal dialog closes, return keyboard focus directly to its parent window.
         let focused_parent = parent_addr.as_deref().is_some_and(|addr| {
             self.windows.iter().any(|m| m.address == addr && m.is_visible() && m.workspace == self.active_workspace)
@@ -3457,10 +3468,22 @@ impl NeoDeskComp {
     #[must_use]
     pub fn wire_window_for(&self, m: &ManagedWindow) -> WireWindow {
         let pid = self.client_pid_for(m);
-        let frame = self.space.element_geometry(&m.window).or(m.last_frame);
+        let floating = self.window_is_floating_child(m);
+        // Waydroid's Wayland subsurface bbox lags behind compositor tiling and carries a +12 px
+        // decoration outset until `am task resize` completes; report the authoritative compositor
+        // tile rect for tiled `waydroid.*` windows so desktop sync never drifts (`H272`).
+        let frame = if !floating && !m.fullscreen && m.app_id().starts_with("waydroid.") {
+            m.pending_tile_loc
+                .map(|p| Rectangle::new(p.location, p.size))
+                .or(m.tile_rect)
+                .or_else(|| self.space.element_geometry(&m.window))
+                .or(m.last_frame)
+        } else {
+            self.space.element_geometry(&m.window).or(m.last_frame)
+        };
         let monitor = self.monitor_of_workspace(&m.workspace);
         let mut wire = m.to_wire(pid, monitor, frame);
-        wire.floating = self.window_is_floating_child(m);
+        wire.floating = floating;
         wire
     }
 
@@ -3842,9 +3865,32 @@ impl NeoDeskComp {
         self.clear_workspace_urgent(workspace);
         self.effects.start_workspace_slide(if new_num >= old_num { 1.0 } else { -1.0 });
         self.sync_space();
+        self.resync_active_waydroid_display();
         self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
         self.focus_top_on_active_workspace();
         self.needs_redraw = true;
+    }
+
+    /// Re-send `xdg_toplevel.configure` to the largest visible tiled `waydroid.*` window on the
+    /// active workspace so Waydroid's shared Android `Display 0` always matches the active
+    /// workspace's tile dimensions after workspace switches or sibling Android window closes (`H272`).
+    fn resync_active_waydroid_display(&self) {
+        let ws = &self.active_workspace;
+        let largest = self
+            .windows
+            .iter()
+            .filter(|m| m.is_visible() && m.workspace == *ws && m.app_id().starts_with("waydroid."))
+            .filter_map(|m| {
+                let sz = m.pending_tile_loc.map(|p| p.size).or_else(|| m.tile_rect.map(|r| r.size))?;
+                Some((i64::from(sz.w) * i64::from(sz.h), m.window.clone()))
+            })
+            .max_by_key(|(area, _)| *area)
+            .map(|(_, win)| win);
+        if let Some(win) = largest
+            && let Some(toplevel) = win.toplevel()
+        {
+            toplevel.send_configure();
+        }
     }
 
     /// Whether `managed` should float as a child/transient/dialog window rather than claim a tiled grid slot.
@@ -4112,6 +4158,8 @@ impl NeoDeskComp {
         let mut tile_rects: Vec<(String, Option<Rectangle<i32, Logical>>)> = Vec::new();
         let mut floating_children: Vec<(u64, Window)> = Vec::new();
         let mut transition_updates: Vec<(String, Option<WindowTransition>)> = Vec::new();
+        let mut geometry_events: Vec<(String, String, i32, i32)> = Vec::new();
+        let mut waydroid_tiled: Vec<(String, i32, i32, bool)> = Vec::new();
         let now = Instant::now();
         let active_resize_on_ws = self.active_grab.as_ref().is_some_and(|g| match &g.mode {
             GrabMode::SplitResize { workspace: ws, .. } => ws == workspace,
@@ -4332,6 +4380,20 @@ impl NeoDeskComp {
                 });
                 let configured_serial = if initial_done { toplevel.send_pending_configure() } else { None };
                 let target_rect = Rectangle::new(place_loc, target_size);
+                let prev_target_size =
+                    managed.pending_tile_loc.map(|p| p.size).or_else(|| managed.tile_rect.map(|r| r.size));
+                let app_id = managed.app_id();
+                if prev_target_size != Some(target_size) && target_size.w > 0 && target_size.h > 0 {
+                    geometry_events.push((managed.address.clone(), app_id.clone(), target_size.w, target_size.h));
+                }
+                if initial_done && app_id.starts_with("waydroid.") {
+                    waydroid_tiled.push((
+                        managed.address.clone(),
+                        target_size.w,
+                        target_size.h,
+                        configured_serial.is_some(),
+                    ));
+                }
                 let transition = maybe_transition(prev_visual_f64, target_rect, &managed.address, &mut next_gen);
                 let clear_stale_transition = managed.transition.is_some()
                     && prev_visual_f64.is_some_and(|from| {
@@ -4410,9 +4472,36 @@ impl NeoDeskComp {
                 self.space.map_element(managed.window.clone(), target_rect.loc, false);
                 pending_updates.push((managed.address.clone(), None));
                 tile_rects.push((managed.address.clone(), Some(target_rect)));
+                if managed.tile_rect.map(|r| r.size) != Some(target_rect.size)
+                    && target_rect.size.w > 0
+                    && target_rect.size.h > 0
+                {
+                    geometry_events.push((
+                        managed.address.clone(),
+                        managed.app_id(),
+                        target_rect.size.w,
+                        target_rect.size.h,
+                    ));
+                }
                 let _ = x11.set_maximized(false);
                 let _ = x11.configure(target_rect);
             }
+        }
+        // Waydroid shares one Android Display 0 across multi-window toplevels and hotplugs it to
+        // the LAST `xdg_toplevel.configure` received. Only when a smaller `waydroid.*` window was
+        // actually configured after a larger one during THIS relayout, send a final configure to
+        // the largest one last so Display 0 stays big enough for every tile without redundant
+        // hotplugs on unrelated relayouts (`H272`).
+        if waydroid_tiled.len() >= 2
+            && let Some((largest_idx, (largest_addr, lw, lh, _))) =
+                waydroid_tiled.iter().enumerate().max_by_key(|(_, (_, w, h, _))| i64::from(*w) * i64::from(*h))
+            && waydroid_tiled[largest_idx + 1..]
+                .iter()
+                .any(|(_, w, h, configured)| *configured && (*w != *lw || *h != *lh))
+            && let Some(m) = self.windows.iter().find(|w| w.address == *largest_addr)
+            && let Some(toplevel) = m.window.toplevel()
+        {
+            toplevel.send_configure();
         }
         self.transition_generation = next_gen;
         floating_children.sort_by_key(|(rank, _)| *rank);
@@ -4439,7 +4528,51 @@ impl NeoDeskComp {
                 m.transition = transition;
             }
         }
+        for (address, wm_class, width, height) in geometry_events {
+            self.emit_event(&Event::WindowGeometryChanged { address, wm_class, width, height });
+        }
         self.needs_redraw = true;
+    }
+
+    /// After sending the initial configure for a newly committed `waydroid.*` window, ensure any
+    /// larger sibling `waydroid.*` window on the same workspace is configured last so Android's
+    /// shared Display 0 is never shrunk below the largest visible tile (`H272`).
+    pub fn ensure_largest_waydroid_configured_last(&mut self, newly_configured_surface: &WlSurface) {
+        let Some(new_m) = self
+            .windows
+            .iter()
+            .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == newly_configured_surface.id()))
+        else {
+            return;
+        };
+        if !new_m.app_id().starts_with("waydroid.") {
+            return;
+        }
+        let ws = new_m.workspace.clone();
+        let new_addr = new_m.address.clone();
+        let new_area = new_m
+            .pending_tile_loc
+            .map(|p| p.size)
+            .or_else(|| new_m.tile_rect.map(|r| r.size))
+            .map_or(0_i64, |s| i64::from(s.w) * i64::from(s.h));
+        let largest_sibling = self
+            .windows
+            .iter()
+            .filter(|m| {
+                m.is_visible() && m.workspace == ws && m.address != new_addr && m.app_id().starts_with("waydroid.")
+            })
+            .filter_map(|m| {
+                let sz = m.pending_tile_loc.map(|p| p.size).or_else(|| m.tile_rect.map(|r| r.size))?;
+                let area = i64::from(sz.w) * i64::from(sz.h);
+                (area > new_area).then_some((area, m.window.clone()))
+            })
+            .max_by_key(|(area, _)| *area)
+            .map(|(_, win)| win);
+        if let Some(win) = largest_sibling
+            && let Some(toplevel) = win.toplevel()
+        {
+            toplevel.send_configure();
+        }
     }
 
     /// Apply a deferred synchronized tile relocation on the exact commit where the client attaches its resized buffer.

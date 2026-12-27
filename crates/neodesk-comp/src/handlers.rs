@@ -223,6 +223,7 @@ impl CompositorHandler for NeoDeskComp {
                 // before sending the spec-compliant initial xdg_surface.configure.
                 self.relayout_workspace();
                 toplevel.send_configure();
+                self.ensure_largest_waydroid_configured_last(&root);
             }
             self.sync_wayland_surface_mapping(&root);
             self.refresh_window_metadata(&root);
