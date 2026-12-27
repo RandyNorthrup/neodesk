@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use neodesk_core::desktop_entries::{App, CATEGORY_GROUPS, OTHER};
+use neodesk_core::restrictions::AccountRestrictions;
 use neodesk_indexer::store::{lower, words};
 
 use crate::packages::PackageInfo;
@@ -92,6 +93,31 @@ pub fn visible<'a>(
         .collect())
 }
 
+/// Like [`visible`], additionally hiding applications blocked by the active account's [`AccountRestrictions`].
+///
+/// # Errors
+/// `category` is not one of the chips.
+pub fn visible_permitted<'a>(
+    apps: &'a [App],
+    query: &str,
+    category: &str,
+    favorites_only: bool,
+    favorites: &dyn Fn(&str) -> bool,
+    policy: &AccountRestrictions,
+) -> Result<Vec<&'a App>, UnknownCategory> {
+    let found = visible(apps, query, category, favorites_only, favorites)?;
+    if !policy.enabled {
+        return Ok(found);
+    }
+    Ok(found
+        .into_iter()
+        .filter(|app| {
+            let exec = (!app.executable.is_empty()).then_some(app.executable.as_str());
+            crate::launcher::is_app_permitted(policy, &app.id, exec)
+        })
+        .collect())
+}
+
 fn by_name(a: &App, b: &App) -> Ordering {
     lower(&a.name).cmp(&lower(&b.name))
 }
@@ -161,5 +187,25 @@ mod tests {
         assert_eq!(names(ordered(&refs, Sort::Name, &usage, &HashMap::new())), ["A", "b", "c"]);
         assert_eq!(names(ordered(&refs, Sort::NameDesc, &usage, &HashMap::new())), ["c", "b", "A"]);
         assert_eq!(names(ordered(&refs, Sort::MostUsed, &usage, &HashMap::new())), ["A", "b", "c"]);
+    }
+
+    #[test]
+    fn visible_permitted_hides_blocked_apps_and_keeps_settings() {
+        let mut settings = app("Settings", &["Settings"]);
+        settings.id = "org.neodesk.Settings.desktop".to_owned();
+        let apps = [app("Browser", &["WebBrowser"]), app("Steam", &["Game"]), settings];
+        let policy = AccountRestrictions {
+            enabled: true,
+            app_mode: neodesk_core::restrictions::AppRestrictionMode::Allowlist,
+            allowed_apps: vec!["browser".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        let names: Vec<String> = visible_permitted(&apps, "", ALL, false, &|_| true, &policy)
+            .expect("visible")
+            .into_iter()
+            .map(|a| a.name.clone())
+            .collect();
+        assert_eq!(names, vec!["Browser", "Settings"]);
     }
 }

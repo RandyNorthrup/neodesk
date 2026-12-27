@@ -725,8 +725,16 @@ impl GreeterWindow {
 
     fn refresh_input_state(&self) {
         let status = self.biometric.get();
+        let username = self.selected_username();
         let has_pin = self.user_has_pin();
-        self.password_entry.set_placeholder_text(Some(greeter_placeholder(status, has_pin, self.busy.get())));
+        let placeholder = if guest_allows_empty_login(&username, has_pin) && !self.busy.get() {
+            "Press Enter for Guest session"
+        } else if username == "guest" && has_pin && !self.busy.get() {
+            "Enter Guest PIN"
+        } else {
+            greeter_placeholder(status, has_pin, self.busy.get())
+        };
+        self.password_entry.set_placeholder_text(Some(placeholder));
         self.touchid_banner.set_visible(status.show_t2_lockout());
         self.refresh_ring_classes();
     }
@@ -794,10 +802,24 @@ impl GreeterWindow {
             self.user_entry.grab_focus();
             return;
         }
+        if let neodesk_core::restrictions::TimeAccessDecision::Denied(reason) =
+            neodesk_core::restrictions::check_system_login_allowed(&username)
+        {
+            self.set_status(&reason, true);
+            self.password_entry.set_text("");
+            return;
+        }
         let password = self.password_entry.text().to_string();
         let bio = self.biometric.get();
-        if password.is_empty() && !bio.can_authenticate() {
-            self.set_status(greeter_empty_password_error(bio, self.user_has_pin()), true);
+        let has_pin = self.user_has_pin();
+        let guest_passwordless = guest_allows_empty_login(&username, has_pin);
+        if password.is_empty() && !bio.can_authenticate() && !guest_passwordless {
+            let msg = if username == "guest" && has_pin {
+                "Enter Guest PIN"
+            } else {
+                greeter_empty_password_error(bio, has_pin)
+            };
+            self.set_status(msg, true);
             self.password_entry.grab_focus();
             return;
         }
@@ -815,7 +837,14 @@ impl GreeterWindow {
         ];
 
         self.set_busy(true);
-        self.set_status(if password.is_empty() { greeter_biometric_prompt(bio.kind) } else { "Checking…" }, false);
+        let busy_status = if guest_passwordless && password.is_empty() {
+            "Starting Guest session…"
+        } else if password.is_empty() {
+            greeter_biometric_prompt(bio.kind)
+        } else {
+            "Checking…"
+        };
+        self.set_status(busy_status, false);
 
         let (tx, rx) = mpsc::channel::<Result<(), String>>();
         thread::spawn(move || {
@@ -845,6 +874,12 @@ impl GreeterWindow {
             }
         });
     }
+}
+
+/// Guest allows empty-password login only when no Guest PIN has been configured (`H282`).
+#[must_use]
+fn guest_allows_empty_login(username: &str, has_pin: bool) -> bool {
+    username == "guest" && !has_pin
 }
 
 fn build_backdrop(wallpaper: &str) -> gtk::Overlay {
@@ -1032,5 +1067,13 @@ mod tests {
 
         fs::write(bat.join("status"), "Charging\n").expect("charging");
         assert_eq!(read_battery_pill(dir.path()).as_deref(), Some("\u{26a1} 84%"));
+    }
+
+    #[test]
+    fn guest_login_allows_empty_password_only_when_unprotected_by_pin() {
+        assert!(guest_allows_empty_login("guest", false));
+        assert!(!guest_allows_empty_login("guest", true));
+        assert!(!guest_allows_empty_login("alice", false));
+        assert!(!guest_allows_empty_login("alice", true));
     }
 }

@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 /// System-wide greeter configuration file.
 pub const SYSTEM_CONFIG: &str = "/etc/neodesk/greeter.toml";
+const PLYMOUTH_CONFIG: &str = "/etc/plymouth/plymouthd.conf";
 const WAYLAND_SESSIONS_DIR: &str = "/usr/share/wayland-sessions";
 const PASSWD_PATH: &str = "/etc/passwd";
 const MIN_HUMAN_UID: u32 = 1000;
@@ -46,11 +47,43 @@ impl Default for GreeterConfig {
     }
 }
 
+/// Extract a built-in NeoDesk theme key from `plymouthd.conf` (`Theme=neodesk-<key>`).
+#[must_use]
+pub fn plymouth_theme_from(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Theme=")
+            && let Some(key) = rest.trim().strip_prefix("neodesk-")
+            && neodesk_core::theme::model::builtin(key).is_ok()
+        {
+            return Some(key.to_owned());
+        }
+    }
+    None
+}
+
 impl GreeterConfig {
-    /// Load config from `path`, falling back cleanly to [`GreeterConfig::default()`] if absent or invalid.
+    /// Load config from `path`, falling back cleanly to Plymouth's active NeoDesk theme (if any)
+    /// and then [`GreeterConfig::default()`] when `path` is absent or invalid.
     #[must_use]
     pub fn load(path: &Path) -> Self {
-        fs::read_to_string(path).ok().and_then(|raw| toml::from_str::<Self>(&raw).ok()).unwrap_or_default()
+        Self::load_with_plymouth(path, Path::new(PLYMOUTH_CONFIG))
+    }
+
+    /// Load config from `path`, falling back to `plymouth_path` (`Theme=neodesk-<key>`) when `path` is absent.
+    #[must_use]
+    pub fn load_with_plymouth(path: &Path, plymouth_path: &Path) -> Self {
+        if let Ok(raw) = fs::read_to_string(path)
+            && let Ok(cfg) = toml::from_str::<Self>(&raw)
+        {
+            return cfg;
+        }
+        let mut fallback = Self::default();
+        if let Some(theme) = plymouth_theme_from(plymouth_path) {
+            fallback.theme = theme;
+        }
+        fallback
     }
 
     /// Resolve the effective login wallpaper: explicit custom `wallpaper`, else the built-in NeoDesk wallpaper for
@@ -292,6 +325,21 @@ mod tests {
         assert_eq!(sessions[1].name, "Hyprland");
         assert_eq!(sessions[1].cmd, vec!["start-hyprland", "--flag"]);
         assert_eq!(sessions[2].name, "Sway");
+    }
+
+    #[test]
+    fn missing_greeter_toml_inherits_active_plymouth_theme() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("greeter.toml");
+        let ply = dir.path().join("plymouthd.conf");
+        fs::write(&ply, "[Daemon]\nTheme=neodesk-rose-gold\nShowDelay=0\n").expect("plymouth");
+        let cfg = GreeterConfig::load_with_plymouth(&missing, &ply);
+        assert_eq!(cfg.theme, "rose-gold");
+
+        // Explicit greeter.toml always overrides Plymouth fallback.
+        fs::write(&missing, "theme = \"powder-blue\"\n").expect("greeter");
+        let explicit = GreeterConfig::load_with_plymouth(&missing, &ply);
+        assert_eq!(explicit.theme, "powder-blue");
     }
 
     #[test]

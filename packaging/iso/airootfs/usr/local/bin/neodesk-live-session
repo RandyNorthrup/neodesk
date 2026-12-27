@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# Live ISO session launcher invoked by greetd (`packaging/iso/airootfs/etc/greetd/config.toml`).
+#
+# Launches `neodesk-installer` inside `cage` with hardware acceleration first, then automatically
+# falls back to wlroots Pixman + GTK Cairo software rendering on GPUs/VMs without 3D acceleration
+# (e.g. VirtualBox VMSVGA with 3D acceleration off, Bochs VGA, Cirrus, QXL — Issue #106).
+# If the installer still exits with an error, displays a plain diagnostic message on the console
+# instead of letting greetd loop silently into a failed state (Issue #105).
+set -uo pipefail
+
+log="/tmp/neodesk-live-session.log"
+reload_dir="$(mktemp -d /tmp/neodesk-live-kb.XXXXXX)"
+chmod 0700 "$reload_dir"
+trap 'rm -rf "$reload_dir"' EXIT
+kb_reload_file="$reload_dir/reload"
+: >"$log"
+rm -f "$kb_reload_file"
+
+cur_kb="us"
+cur_tz=""
+use_software=0
+
+run_installer() {
+	local mode="$1"
+	shift
+	local extra_args=()
+	if [ -n "$cur_kb" ]; then
+		extra_args+=(--initial-kb "$cur_kb")
+	fi
+	if [ -n "$cur_tz" ]; then
+		extra_args+=(--initial-tz "$cur_tz")
+	fi
+	printf '=== neodesk-live-session (%s kb=%s) ===\n' "$mode" "$cur_kb" >>"$log"
+	env "$@" \
+		XKB_DEFAULT_LAYOUT="$cur_kb" \
+		NEODESK_LIVE_KB_RELOAD_FILE="$kb_reload_file" \
+		/usr/bin/cage -s -- /usr/bin/sudo -E /usr/bin/neodesk-installer "${extra_args[@]}" >>"$log" 2>&1
+}
+
+consume_kb_reload() {
+	if [ ! -s "$kb_reload_file" ]; then
+		return 1
+	fi
+	local new_kb new_tz
+	new_kb="$(sed -n '1p' "$kb_reload_file" | tr -cd 'a-z0-9_-')"
+	new_tz="$(sed -n '2p' "$kb_reload_file" | tr -cd 'A-Za-z0-9_/+.-')"
+	rm -f "$kb_reload_file"
+	if [ -n "$new_kb" ]; then
+		cur_kb="$new_kb"
+		cur_tz="$new_tz"
+		return 0
+	fi
+	return 1
+}
+
+while true; do
+	if [ "$use_software" -eq 0 ]; then
+		# Attempt 1: Hardware-accelerated wlroots + GTK 4.
+		run_installer "hardware" \
+			WLR_NO_HARDWARE_CURSORS=1 \
+			WLR_LIBINPUT_NO_DEVICES=1
+		rc=$?
+		if [ "$rc" -eq 0 ]; then
+			exit 0
+		fi
+		if consume_kb_reload; then
+			continue
+		fi
+		# Skip software retry only on SIGILL (132), which cannot recover by changing the renderer.
+		if [ "$rc" -eq 132 ]; then
+			break
+		fi
+		use_software=1
+	fi
+
+	# Attempt 2: Software renderer fallback (VirtualBox VMSVGA 3D off, simpledrm, legacy VM GPUs).
+	run_installer "software-pixman" \
+		WLR_RENDERER=pixman \
+		WLR_NO_HARDWARE_CURSORS=1 \
+		WLR_LIBINPUT_NO_DEVICES=1 \
+		LIBGL_ALWAYS_SOFTWARE=1 \
+		GALLIUM_DRIVER=llvmpipe \
+		GSK_RENDERER=cairo \
+		GDK_DISABLE=gl,vulkan
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		exit 0
+	fi
+	if consume_kb_reload; then
+		continue
+	fi
+	break
+done
+
+# Never fail silently back to a dead console: clear Plymouth and explain what happened.
+plymouth quit --wait >/dev/null 2>&1 || true
+printf '\033[2J\033[H'
+printf 'NeoDesk OS Installer could not start (exit code %d).\n\n' "$rc"
+if [ "$rc" -eq 132 ] || grep -qi "Illegal instruction" "$log"; then
+	printf 'Reason: CPU instruction set mismatch (Illegal instruction / SIGILL).\n'
+	printf 'Please download a portable x86_64 NeoDesk OS ISO (v0.2.11+).\n\n'
+else
+	printf 'Last log lines (%s):\n' "$log"
+	tail -n 15 "$log"
+	printf '\n'
+fi
+printf 'Press Ctrl+Alt+F2 and log in as "live" to inspect %s or run diagnostics.\n' "$log"
+sleep 30
+exit "$rc"

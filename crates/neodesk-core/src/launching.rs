@@ -183,11 +183,315 @@ fn strings(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| (*s).to_owned()).collect()
 }
 
+const SYSTEM_BIN_DIRS: &[&str] = &["/usr/bin", "/bin", "/usr/local/bin", "/usr/lib", "/opt"];
+
+/// Parse the primary executable and argument tokens from a `.desktop` file using GLib's own
+/// `KeyFile` and `shell_parse_argv` so `Exec =` whitespace and `\s` escapes match `gio launch`
+/// byte-for-byte.
+///
+/// For user-owned `.desktop` files (`user_owned == true`), also rejects duplicate `Exec` keys,
+/// `DBusActivatable=true` (which bypasses `Exec=`), and `env` / `KEY=VAL` wrappers (`H5`).
+fn parse_desktop_entry(desktop_path: &Path, user_owned: bool) -> Option<Vec<String>> {
+    let raw = std::fs::read_to_string(desktop_path).ok()?;
+    if user_owned {
+        let mut in_entry = false;
+        let mut exec_count = 0_usize;
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_entry = trimmed == "[Desktop Entry]";
+                continue;
+            }
+            if in_entry && trimmed.split_once('=').is_some_and(|(k, _)| k.trim() == "Exec") {
+                exec_count += 1;
+            }
+        }
+        if exec_count != 1 {
+            return None;
+        }
+    }
+
+    let kf = glib::KeyFile::new();
+    kf.load_from_data(&raw, glib::KeyFileFlags::NONE).ok()?;
+    if user_owned
+        && (kf.boolean("Desktop Entry", "DBusActivatable").unwrap_or(false)
+            || kf.boolean("Desktop Entry", "Terminal").unwrap_or(false))
+    {
+        return None;
+    }
+    let exec_val = kf.string("Desktop Entry", "Exec").ok()?;
+    let raw_tokens: Vec<String> =
+        glib::shell_parse_argv(exec_val.as_str()).ok()?.into_iter().map(|s| s.to_string_lossy().into_owned()).collect();
+    let mut tokens = raw_tokens.into_iter().filter(|t| !t.is_empty()).peekable();
+    let first = tokens.peek()?;
+    if first == "env" || first.ends_with("/env") || first.contains('=') {
+        if user_owned {
+            return None;
+        }
+        if first == "env" || first.ends_with("/env") {
+            tokens.next();
+        }
+        while tokens.peek().is_some_and(|t| t.contains('=') && !t.starts_with('/')) {
+            tokens.next();
+        }
+    }
+    let collected: Vec<String> = tokens.collect();
+    if collected.is_empty() { None } else { Some(collected) }
+}
+
+fn is_in_trusted_dirs(path: &Path, trusted_dirs: &[&Path]) -> bool {
+    trusted_dirs
+        .iter()
+        .any(|dir| path.starts_with(dir) || std::fs::canonicalize(dir).is_ok_and(|canon| path.starts_with(canon)))
+}
+
+fn resolve_executable_in_path(bin: &str, path_env: Option<&std::ffi::OsStr>) -> Option<(PathBuf, PathBuf)> {
+    if bin.contains('/') {
+        let p = PathBuf::from(bin);
+        let dir = p.parent()?.to_path_buf();
+        return std::fs::symlink_metadata(&p).ok().map(|_| (dir, p));
+    }
+    let path_env = path_env?;
+    for dir in std::env::split_paths(path_env) {
+        let candidate = dir.join(bin);
+        if std::fs::symlink_metadata(&candidate).is_ok() {
+            return Some((dir, candidate));
+        }
+    }
+    None
+}
+
+/// True when UID 0 is mapped in `/proc/self/uid_map` (always true on normal host sessions;
+/// false inside `unshare --user --map-current-user` test sandboxes where host UID 0 appears
+/// as kernel overflow UID `65534`).
+fn uid_zero_is_mapped() -> bool {
+    let Ok(raw) = std::fs::read_to_string("/proc/self/uid_map") else {
+        return true;
+    };
+    raw.lines().any(|line| {
+        let mut parts = line.split_whitespace();
+        let Some(inside) = parts.next().and_then(|v| v.parse::<u32>().ok()) else { return false };
+        let Some(_outside) = parts.next().and_then(|v| v.parse::<u32>().ok()) else { return false };
+        let Some(len) = parts.next().and_then(|v| v.parse::<u32>().ok()) else { return false };
+        inside == 0 && len > 0
+    })
+}
+
+fn is_root_owned(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let uid = meta.uid();
+    // Linux symlinks always report mode `0777`; the containing directory and canonical target
+    // are checked separately for world-writability.
+    let world_writable = !meta.file_type().is_symlink() && (meta.mode() & 0o002) != 0;
+    !world_writable && (uid == 0 || (uid == 65_534 && !uid_zero_is_mapped()))
+}
+
+/// Resolve `bin` to a real, existing, canonical system binary inside `trusted_dirs` (and root-owned
+/// when `require_root` is true), returning `(entry_name, canonical_path)`.
+///
+/// Refuses relative paths with `/` (preventing `Path=` + `Exec=u/firefox` redirection), `..`
+/// traversal, missing binaries, user-dir symlinks in `PATH`, and shell/wrapper names (`H5`).
+fn resolve_trusted_system_binary(
+    bin: &str,
+    path_env: Option<&std::ffi::OsStr>,
+    trusted_dirs: &[&Path],
+    require_root: bool,
+) -> Option<(String, PathBuf)> {
+    if bin.is_empty() || bin.contains('=') {
+        return None;
+    }
+    let p = Path::new(bin);
+    if (bin.contains('/') && !p.is_absolute()) || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    if !bin.contains('/')
+        && matches!(bin, "env" | "sh" | "bash" | "dash" | "zsh" | "fish" | "ksh" | "csh" | "tcsh" | "busybox")
+    {
+        return None;
+    }
+    let (containing_dir, candidate) = resolve_executable_in_path(bin, path_env)?;
+    // Require the directory where `bin` was found (not just the symlink target) to be trusted,
+    // blocking `~/.local/bin/firefox -> /usr/bin/bash` (`H5`).
+    let dir_canon = std::fs::canonicalize(&containing_dir).ok()?;
+    if !is_in_trusted_dirs(&dir_canon, trusted_dirs) {
+        return None;
+    }
+    let dir_meta = std::fs::metadata(&dir_canon).ok()?;
+    let cand_lmeta = std::fs::symlink_metadata(&candidate).ok()?;
+    if require_root && (!is_root_owned(&dir_meta) || !is_root_owned(&cand_lmeta)) {
+        return None;
+    }
+    let canon = std::fs::canonicalize(&candidate).ok()?;
+    if !is_in_trusted_dirs(&canon, trusted_dirs) {
+        return None;
+    }
+    let meta = std::fs::metadata(&canon).ok()?;
+    if !meta.is_file() || (require_root && !is_root_owned(&meta)) {
+        return None;
+    }
+    let entry_name = candidate.file_name()?.to_str()?.to_owned();
+    Some((entry_name, canon))
+}
+
+/// Extract the delegated target `(desktop_id, app_id)` when a launcher invokes `neodesk-compat`
+/// or `neodesk compat` (Windows/Android app launchers) (`H5`).
+fn compat_delegated_target(canon_bin_name: &str, tokens: &[String]) -> Option<(String, String)> {
+    let rest: &[String] = if canon_bin_name == "neodesk-compat" {
+        tokens.get(1..)?
+    } else if canon_bin_name == "neodesk" && tokens.get(1).is_some_and(|a| a == "compat") {
+        tokens.get(2..)?
+    } else {
+        return None;
+    };
+    match rest {
+        [flag, id, ..] if matches!(flag.as_str(), "--launch" | "launch" | "--launch-in") => {
+            Some((format!("neodesk-win-{id}"), id.clone()))
+        }
+        [flag, pkg, ..] if flag == "--launch-android" => Some((format!("neodesk-android-{pkg}"), pkg.clone())),
+        [flag, ..] if matches!(flag.as_str(), "--play-store" | "play-store") => {
+            Some(("neodesk-android-com.android.vending".to_owned(), "com.android.vending".to_owned()))
+        }
+        _ => None,
+    }
+}
+
+fn is_system_desktop_dir(path: &Path) -> bool {
+    path.starts_with("/usr/share/applications")
+        || path.starts_with("/usr/local/share/applications")
+        || path.starts_with("/var/lib/flatpak/exports/share/applications")
+}
+
+fn is_system_owned_desktop_path(path: &Path) -> bool {
+    if !path.is_absolute()
+        || path.components().any(|c| matches!(c, std::path::Component::ParentDir))
+        || !is_system_desktop_dir(path)
+    {
+        return false;
+    }
+    if std::fs::symlink_metadata(path).is_ok() {
+        let Ok(canon) = std::fs::canonicalize(path) else {
+            return false;
+        };
+        let Ok(meta) = std::fs::metadata(&canon) else {
+            return false;
+        };
+        return is_system_desktop_dir(&canon) && is_root_owned(&meta);
+    }
+    true
+}
+
+/// Verify `desktop_file` is permitted under `policy`, preventing Dock bypasses and user-owned
+/// `.desktop` spoofing (Settings filename spoofing, `Exec =` duplicates, `\s` escapes, `..`
+/// traversal, `env` wrappers, `PATH` symlinks, and `DBusActivatable=true`), while allowing
+/// permitted Windows/Android launchers that delegate through `neodesk-compat` (`H5`).
+fn check_launch_policy(policy: &crate::restrictions::AccountRestrictions, desktop_file: &str) -> io::Result<()> {
+    let trusted_dirs: Vec<&Path> = SYSTEM_BIN_DIRS.iter().map(Path::new).collect();
+    let path_env = std::env::var_os("PATH");
+    check_launch_policy_with(policy, desktop_file, path_env.as_deref(), &trusted_dirs, true)
+}
+
+fn check_launch_policy_with(
+    policy: &crate::restrictions::AccountRestrictions,
+    desktop_file: &str,
+    path_env: Option<&std::ffi::OsStr>,
+    trusted_dirs: &[&Path],
+    require_root: bool,
+) -> io::Result<()> {
+    if !policy.enabled {
+        return Ok(());
+    }
+    let path = Path::new(desktop_file);
+    let desktop_id = path.file_name().and_then(|n| n.to_str()).unwrap_or(desktop_file);
+    let system_owned_file = is_system_owned_desktop_path(path);
+    let user_owned_file = !system_owned_file;
+
+    // Settings / Shell remain reachable ONLY via verified root-owned system `.desktop` files (`H5`).
+    if system_owned_file {
+        let norm_id = crate::restrictions::normalize_app_id(desktop_id);
+        if matches!(
+            norm_id.as_str(),
+            "org.neodesk.settings" | "neodesk-settings" | "org.neodesk.shell" | "neodesk-shell"
+        ) {
+            return Ok(());
+        }
+    }
+
+    let tokens = parse_desktop_entry(path, user_owned_file);
+    let raw_bin = tokens.as_ref().and_then(|t| t.first()).map(String::as_str);
+    let raw_exec_name = raw_bin.and_then(|b| Path::new(b).file_name().and_then(|n| n.to_str()));
+    let allowed = match policy.app_mode {
+        crate::restrictions::AppRestrictionMode::All => true,
+        crate::restrictions::AppRestrictionMode::Allowlist => {
+            if user_owned_file {
+                // User-writable `.desktop` files MUST parse cleanly via GLib KeyFile (no duplicate
+                // `Exec`, no `DBusActivatable=true`, no `env` wrappers) and resolve to an existing,
+                // canonical, root-owned system binary whose OWN canonical name is permitted (`H5`).
+                let trusted =
+                    raw_bin.and_then(|b| resolve_trusted_system_binary(b, path_env, trusted_dirs, require_root));
+                if let Some((entry_name, canon_path)) = trusted
+                    && let Some(canon_name) = canon_path.file_name().and_then(|n| n.to_str())
+                {
+                    if let Some((compat_desktop_id, compat_app_id)) =
+                        tokens.as_deref().and_then(|t| compat_delegated_target(canon_name, t))
+                    {
+                        policy.is_app_allowed(&compat_desktop_id, Some(&compat_app_id))
+                    } else {
+                        policy.is_app_allowed(&entry_name, Some(canon_name))
+                    }
+                } else {
+                    false
+                }
+            } else {
+                policy.is_app_allowed(desktop_id, raw_exec_name)
+            }
+        }
+        crate::restrictions::AppRestrictionMode::Blocklist => {
+            if user_owned_file && tokens.is_none() {
+                false
+            } else {
+                let resolved_canon = raw_bin
+                    .and_then(|b| resolve_executable_in_path(b, path_env))
+                    .and_then(|(_, cand)| std::fs::canonicalize(cand).ok());
+                let canon_name =
+                    resolved_canon.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).or(raw_exec_name);
+                let id_ok = policy.is_app_allowed(desktop_id, None);
+                let raw_ok = raw_exec_name.is_none_or(|ex| policy.is_app_allowed(ex, Some(ex)));
+                let canon_ok = canon_name.is_none_or(|ex| policy.is_app_allowed(ex, Some(ex)));
+                let compat_ok = canon_name
+                    .and_then(|cn| tokens.as_deref().and_then(|t| compat_delegated_target(cn, t)))
+                    .is_none_or(|(cid, aid)| policy.is_app_allowed(&cid, Some(&aid)));
+                id_ok && raw_ok && canon_ok && compat_ok
+            }
+        }
+    };
+    if !allowed {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("Application '{desktop_id}' is restricted by your administrator."),
+        ));
+    }
+    Ok(())
+}
+
 /// Start the app described by `desktop_file` (on `files`, if given).
 ///
 /// # Errors
-/// Whatever `run` reports.
+/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions, or whatever `run` reports.
 pub fn launch_app(desktop_file: &str, run: Spawner<'_>, files: &[String]) -> io::Result<()> {
+    let policy = crate::restrictions::AccountRestrictions::load_current_user();
+    check_launch_policy(&policy, desktop_file)?;
+    if policy.enabled {
+        for f in files {
+            let p = Path::new(f);
+            if p.is_absolute() && !policy.is_path_allowed(p) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("Access to '{f}' is restricted by your administrator."),
+                ));
+            }
+        }
+    }
     let mut argv = strings(&["gio", "launch", desktop_file]);
     argv.extend_from_slice(files);
     run(&argv)
@@ -196,8 +500,19 @@ pub fn launch_app(desktop_file: &str, run: Spawner<'_>, files: &[String]) -> io:
 /// Open a path or URL with its default application.
 ///
 /// # Errors
-/// Whatever `run` reports.
+/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions, or whatever `run` reports.
 pub fn open_target(target: &str, run: Spawner<'_>) -> io::Result<()> {
+    let policy = crate::restrictions::AccountRestrictions::load_current_user();
+    if policy.enabled {
+        let local_path = target.strip_prefix("file://").unwrap_or(target);
+        let p = Path::new(local_path);
+        if p.is_absolute() && !policy.is_path_allowed(p) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("Access to '{local_path}' is restricted by your administrator."),
+            ));
+        }
+    }
     run(&strings(&["gio", "open", target]))
 }
 
@@ -336,5 +651,143 @@ mod tests {
         std::fs::write(dir.path().join("X0"), b"").unwrap();
         std::fs::write(dir.path().join("ignored"), b"").unwrap();
         assert_eq!(first_x11_socket_display(dir.path()), Some(":0".to_owned()));
+    }
+
+    #[test]
+    fn launch_policy_blocks_spoofed_user_desktop_files() {
+        use crate::restrictions::{AccountRestrictions, AppRestrictionMode};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let user_bin = tmp.path().join("user-bin");
+        std::fs::create_dir_all(&user_bin).expect("mkdir user-bin");
+        std::os::unix::fs::symlink("/usr/bin/sh", user_bin.join("true")).expect("symlink");
+
+        let cases = [
+            ("true.desktop", "[Desktop Entry]\nName=True\nExec=/usr/bin/false\n"),
+            ("true-home.desktop", "[Desktop Entry]\nName=True\nExec=/home/kid/bin/true\n"),
+            ("true-trav.desktop", "[Desktop Entry]\nName=True\nExec=/usr/bin/../../home/kid/bin/true\n"),
+            ("true-env.desktop", "[Desktop Entry]\nName=True\nExec=env PATH=/home/kid/bin true\n"),
+            ("true-dup.desktop", "[Desktop Entry]\nName=True\nExec=/usr/bin/true\nExec=/usr/bin/false\n"),
+            ("true-dup-space.desktop", "[Desktop Entry]\nName=True\nExec=/usr/bin/true\nExec =/usr/bin/false\n"),
+            ("true-escape.desktop", "[Desktop Entry]\nName=True\nExec=/usr/bin/sh\\s/home/kid/bin/true\n"),
+            ("true-missing.desktop", "[Desktop Entry]\nName=True\nExec=/usr/bin/nonexistent-true\n"),
+            ("true-dbus.desktop", "[Desktop Entry]\nName=True\nDBusActivatable=true\nExec=/usr/bin/true\n"),
+            ("true-term.desktop", "[Desktop Entry]\nName=True\nTerminal=true\nExec=/usr/bin/true\n"),
+            ("true-relpath.desktop", "[Desktop Entry]\nName=True\nPath=/tmp\nExec=u/true\n"),
+            ("org.neodesk.Settings.desktop", "[Desktop Entry]\nName=Settings\nExec=/usr/bin/false\n"),
+        ];
+        let allowlist = AccountRestrictions {
+            enabled: true,
+            app_mode: AppRestrictionMode::Allowlist,
+            allowed_apps: vec!["true".to_owned(), "firefox".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+
+        for (file, body) in cases {
+            let p = tmp.path().join(file);
+            std::fs::write(&p, body).expect("write spoof case");
+            assert!(
+                check_launch_policy(&allowlist, &p.to_string_lossy()).is_err(),
+                "expected spoofed desktop file to be blocked: {file}"
+            );
+        }
+        let spoof = tmp.path().join("true.desktop");
+        assert!(
+            check_launch_policy(&allowlist, &format!("/usr/share/applications/../../..{}", spoof.display())).is_err()
+        );
+
+        let spoof_bare = tmp.path().join("true-bare.desktop");
+        std::fs::write(&spoof_bare, "[Desktop Entry]\nName=True\nExec=true /tmp/evil.sh\n").expect("write bare");
+        let poisoned_path = OsString::from(format!("{}:/usr/bin:/bin", user_bin.display()));
+        let sys_dirs: Vec<&Path> = SYSTEM_BIN_DIRS.iter().map(Path::new).collect();
+        assert!(
+            check_launch_policy_with(&allowlist, &spoof_bare.to_string_lossy(), Some(&poisoned_path), &sys_dirs, true)
+                .is_err()
+        );
+
+        let real_ok = tmp.path().join("real-true.desktop");
+        std::fs::write(&real_ok, "[Desktop Entry]\nName=True\nExec=/usr/bin/true\n").expect("write real ok");
+        assert!(check_launch_policy(&allowlist, &real_ok.to_string_lossy()).is_ok());
+
+        // Root-owned system symlink (e.g. `/usr/bin/sh -> bash`) MUST NOT fail on symlink mode `0777`
+        // when its entry name is explicitly allowlisted.
+        let symlink_allowlist = AccountRestrictions {
+            enabled: true,
+            app_mode: AppRestrictionMode::Allowlist,
+            allowed_apps: vec!["sh".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        let sys_link_ok = tmp.path().join("sys-link-sh.desktop");
+        std::fs::write(&sys_link_ok, "[Desktop Entry]\nName=Shell\nExec=/usr/bin/sh\n").expect("write sys link");
+        assert!(check_launch_policy(&symlink_allowlist, &sys_link_ok.to_string_lossy()).is_ok());
+    }
+
+    #[test]
+    fn launch_policy_enforces_blocklist_and_compat_delegation() {
+        use crate::restrictions::{AccountRestrictions, AppRestrictionMode};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let user_bin = tmp.path().join("user-bin");
+        std::fs::create_dir_all(&user_bin).expect("mkdir user-bin");
+        std::os::unix::fs::symlink("/usr/bin/sh", user_bin.join("true")).expect("symlink");
+        let fake_sys_bin = tmp.path().join("fake-sys-bin");
+        std::fs::create_dir_all(&fake_sys_bin).expect("mkdir fake-sys-bin");
+        let fake_compat = fake_sys_bin.join("neodesk-compat");
+        std::fs::write(&fake_compat, "#!/bin/sh\nexit 0\n").expect("write fake compat");
+
+        let spoof_settings = tmp.path().join("org.neodesk.Settings.desktop");
+        std::fs::write(&spoof_settings, "[Desktop Entry]\nName=Settings\nExec=/usr/bin/false\n").expect("settings");
+        let spoof_dup_space = tmp.path().join("dup.desktop");
+        std::fs::write(&spoof_dup_space, "[Desktop Entry]\nName=True\nExec=/usr/bin/true\nExec =/usr/bin/false\n")
+            .expect("dup");
+        let spoof_dbus = tmp.path().join("dbus.desktop");
+        std::fs::write(&spoof_dbus, "[Desktop Entry]\nName=True\nDBusActivatable=true\nExec=/usr/bin/true\n")
+            .expect("dbus");
+        let spoof_bare = tmp.path().join("bare.desktop");
+        std::fs::write(&spoof_bare, "[Desktop Entry]\nName=True\nExec=true /tmp/evil.sh\n").expect("bare");
+        let win_ok = tmp.path().join("neodesk-win-calc.desktop");
+        std::fs::write(&win_ok, format!("[Desktop Entry]\nName=Calc\nExec={} --launch calc\n", fake_compat.display()))
+            .expect("win ok");
+        let win_bad = tmp.path().join("neodesk-win-steam.desktop");
+        std::fs::write(
+            &win_bad,
+            format!("[Desktop Entry]\nName=Steam\nExec={} --launch steam\n", fake_compat.display()),
+        )
+        .expect("win bad");
+
+        let blocklist = AccountRestrictions {
+            enabled: true,
+            app_mode: AppRestrictionMode::Blocklist,
+            blocked_apps: vec!["false".to_owned(), "sh".to_owned(), "bash".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        let poisoned_path = OsString::from(format!("{}:/usr/bin:/bin", user_bin.display()));
+        let sys_dirs: Vec<&Path> = SYSTEM_BIN_DIRS.iter().map(Path::new).collect();
+        assert!(check_launch_policy(&blocklist, &spoof_settings.to_string_lossy()).is_err());
+        assert!(check_launch_policy(&blocklist, &spoof_dup_space.to_string_lossy()).is_err());
+        assert!(check_launch_policy(&blocklist, &spoof_dbus.to_string_lossy()).is_err());
+        assert!(
+            check_launch_policy_with(&blocklist, &spoof_bare.to_string_lossy(), Some(&poisoned_path), &sys_dirs, true)
+                .is_err()
+        );
+
+        let allowlist = AccountRestrictions {
+            enabled: true,
+            app_mode: AppRestrictionMode::Allowlist,
+            allowed_apps: vec!["firefox".to_owned(), "neodesk-win-calc".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        let test_dirs = [fake_sys_bin.as_path()];
+        assert!(check_launch_policy_with(&allowlist, &win_ok.to_string_lossy(), None, &test_dirs, false).is_ok());
+        assert!(check_launch_policy_with(&allowlist, &win_bad.to_string_lossy(), None, &test_dirs, false).is_err());
+
+        // System-owned Settings stays reachable; system-owned firefox passes; system-owned steam is blocked.
+        assert!(check_launch_policy(&allowlist, "/usr/share/applications/org.neodesk.Settings.desktop").is_ok());
+        assert!(check_launch_policy(&allowlist, "/usr/share/applications/firefox.desktop").is_ok());
+        assert!(check_launch_policy(&allowlist, "/usr/share/applications/steam.desktop").is_err());
     }
 }

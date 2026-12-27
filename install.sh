@@ -421,6 +421,8 @@ configure_services() {
 		bolt.service \
 		power-profiles-daemon.service \
 		scx_lavd.service \
+		neodesk-restrictions.service \
+		neodesk-restrictions-time.timer \
 		seatd.service; do
 		if [ -f "/usr/lib/systemd/system/${opt_unit}" ]; then
 			sudo systemctl enable --now "$opt_unit" || echo "warning: could not enable optional unit ${opt_unit}" >&2

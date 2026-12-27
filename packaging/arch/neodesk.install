@@ -33,8 +33,10 @@ post_install() {
 			scx_lavd.service \
 			neodesk-davinci-fix.path \
 			neodesk-gpu-driver.service \
+			neodesk-restrictions.service \
+			neodesk-restrictions-time.timer \
 			seatd.service >/dev/null 2>&1 || true
-		systemctl start neodesk-davinci-fix.path >/dev/null 2>&1 || true
+		systemctl start neodesk-davinci-fix.path neodesk-restrictions-time.timer >/dev/null 2>&1 || true
 		if [ -f /usr/lib/systemd/system/nvidia-suspend.service ]; then
 			systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service >/dev/null 2>&1 || true
 		fi
@@ -115,6 +117,43 @@ post_install() {
 	if [ -f /usr/share/neodesk/os/plymouthd.conf ] && [ ! -f /etc/plymouth/plymouthd.conf ]; then
 		install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf >/dev/null 2>&1 || true
 	fi
+	# Preserve user login screen theme & custom settings across upgrades (`H281`, `H10`):
+	# If pacman moved an edited 0.2.10-owned greeter.toml to .pacsave, restore it intact first.
+	# Only sync from Plymouth when freshly seeding a brand-new greeter.toml so deliberate `slate`
+	# choices are never overwritten on later upgrades.
+	_greeter_seeded=0
+	if [ ! -e /etc/neodesk/greeter.toml ] && [ -f /etc/neodesk/greeter.toml.pacsave ]; then
+		mv /etc/neodesk/greeter.toml.pacsave /etc/neodesk/greeter.toml >/dev/null 2>&1 || true
+	fi
+	if [ ! -e /etc/neodesk/greeter.toml ] && [ -f /usr/share/neodesk/greeter.toml ]; then
+		install -Dm644 /usr/share/neodesk/greeter.toml /etc/neodesk/greeter.toml >/dev/null 2>&1 || true
+		_greeter_seeded=1
+	fi
+	if [ "$_greeter_seeded" -eq 1 ] && [ -f /etc/neodesk/greeter.toml ] && [ -f /etc/plymouth/plymouthd.conf ]; then
+		ply_theme="$(sed -n 's/^Theme=neodesk-\([a-z0-9-]*\)$/\1/p' /etc/plymouth/plymouthd.conf | head -n 1)"
+		case "$ply_theme" in
+		rose-gold | slate | powder-blue | forest-green | sand)
+			sed -i "s/^theme = .*/theme = \"${ply_theme}\"/" /etc/neodesk/greeter.toml >/dev/null 2>&1 || true
+			;;
+		esac
+	fi
+	# Harden existing Guest accounts against raw input/audio/video sniffing (`H7`) and migrate
+	# ephemeral Guest home cleanup to `neodesk-guest-reset.service` (`M1`).
+	if id -u guest >/dev/null 2>&1; then
+		for _grp in input audio video; do
+			if id -nG guest 2>/dev/null | grep -qw "$_grp"; then
+				gpasswd -d guest "$_grp" >/dev/null 2>&1 || true
+			fi
+		done
+		rm -f /etc/tmpfiles.d/neodesk-guest.conf >/dev/null 2>&1 || true
+		if [ -d /run/systemd/system ]; then
+			systemctl enable neodesk-guest-reset.service >/dev/null 2>&1 || true
+		fi
+	fi
+	# Ensure upgraded systems enforce PAM screen-time account limits on greetd logins (`M7`).
+	if [ -f /etc/pam.d/greetd ] && ! grep -q 'neodesk-helper check-time' /etc/pam.d/greetd; then
+		sed -i '/^account[[:space:]]\+include[[:space:]]\+system-local-login/a account    required    pam_exec.so stdout /usr/lib/neodesk/neodesk-helper check-time' /etc/pam.d/greetd >/dev/null 2>&1 || true
+	fi
 	# Keep login.keyring, KWallet, and sealed credentials in sync on password changes & sudo auth.
 	if [ -f /etc/pam.d/passwd ]; then
 		grep -q 'pam_gnome_keyring.so' /etc/pam.d/passwd || printf '\n-password   optional    pam_gnome_keyring.so use_authtok\n' >>/etc/pam.d/passwd
@@ -131,7 +170,14 @@ post_upgrade() {
 }
 
 pre_remove() {
+	if [ -f /etc/pam.d/greetd ]; then
+		sed -i '/neodesk-helper check-time/d' /etc/pam.d/greetd >/dev/null 2>&1 || true
+	fi
 	if [ -d /run/systemd/system ]; then
+		systemctl disable \
+			neodesk-guest-reset.service \
+			neodesk-restrictions.service \
+			neodesk-restrictions-time.timer >/dev/null 2>&1 || true
 		systemctl --global disable \
 			neodesk-warm.service \
 			neodesk-bar.service \

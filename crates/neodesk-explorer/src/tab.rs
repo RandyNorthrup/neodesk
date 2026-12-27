@@ -23,13 +23,14 @@ use neodesk_explorer_core::search::Search;
 use neodesk_explorer_core::sorting::SortSettings;
 
 use neodesk_core::config::{Section, Value};
+use neodesk_core::restrictions::AccountRestrictions;
 use neodesk_explorer_core::columns::{self, ColumnId, ColumnLayout, Location};
 use neodesk_explorer_core::layouts::{Mode, Prefs};
 
 use crate::clock::Clock;
 use crate::model::ItemModel;
 use crate::selection_rectangle::Rectangles;
-use crate::services::{Services, on_change};
+use crate::services::{Services, is_path_permitted, on_change, restriction_denied_message};
 use crate::strings;
 use crate::views::{self, RowHost, Tap};
 
@@ -679,6 +680,16 @@ impl Tab {
             Place::Settings => self.show_settings(),
             Place::Folder(uri) => {
                 let file = gio::File::for_uri(uri);
+                let policy = AccountRestrictions::load_current_user();
+                if let Some(path) = file.path()
+                    && !is_path_permitted(&policy, &path)
+                {
+                    self.model.set(Vec::new());
+                    self.complete.set(true);
+                    self.show_message(&restriction_denied_message(&path, &policy));
+                    self.emit(Event::Moved);
+                    return;
+                }
                 if file.uri_scheme().is_some_and(|s| s.eq_ignore_ascii_case("smb"))
                     && file.find_enclosing_mount(gio::Cancellable::NONE).is_err()
                 {
@@ -696,6 +707,16 @@ impl Tab {
                 self.list(file);
             }
             Place::Search { root, query } => {
+                let policy = AccountRestrictions::load_current_user();
+                if let Some(path) = gio::File::for_uri(root).path()
+                    && !is_path_permitted(&policy, &path)
+                {
+                    self.model.set(Vec::new());
+                    self.complete.set(true);
+                    self.show_message(&restriction_denied_message(&path, &policy));
+                    self.emit(Event::Moved);
+                    return;
+                }
                 self.columns.set(default_columns(&self.services.options()));
                 self.use_columns(Location::Search);
                 self.model.set(Vec::new());
@@ -1455,6 +1476,7 @@ impl Tab {
                 let _ = sender.unbounded_send(batch); // the tab moved on
             });
         });
+        let policy = AccountRestrictions::load_current_user();
         let weak = self.me.borrow().clone();
         glib::spawn_future_local(async move {
             while let Some(batch) = receiver.next().await {
@@ -1462,9 +1484,16 @@ impl Tab {
                 if cancellable.is_cancelled() {
                     return;
                 }
-                tab.model.extend(batch.into_iter().map(Rc::new).collect());
-                tab.page.set_visible_child_name("folder");
-                tab.items_arrived();
+                let allowed: Vec<Rc<Item>> = batch
+                    .into_iter()
+                    .filter(|item| gio::File::for_uri(&item.uri).path().is_none_or(|p| is_path_permitted(&policy, &p)))
+                    .map(Rc::new)
+                    .collect();
+                if !allowed.is_empty() {
+                    tab.model.extend(allowed);
+                    tab.page.set_visible_child_name("folder");
+                    tab.items_arrived();
+                }
             }
             if let Some(tab) = weak.upgrade()
                 && !cancellable.is_cancelled()
@@ -1540,6 +1569,7 @@ impl Tab {
             search.run(&worker_cancel, |batch, _| all.extend(batch));
             let _ = sender.send(all); // the tab moved on
         });
+        let policy = AccountRestrictions::load_current_user();
         let weak = self.me.borrow().clone();
         glib::spawn_future_local(async move {
             let (Ok(all), Some(tab)) = (receiver.await, weak.upgrade()) else { return };
@@ -1547,7 +1577,12 @@ impl Tab {
                 return;
             }
             let selected: Vec<String> = tab.selected().iter().map(|i| i.uri.clone()).collect();
-            tab.model.set(all.into_iter().map(Rc::new).collect());
+            let allowed: Vec<Rc<Item>> = all
+                .into_iter()
+                .filter(|item| gio::File::for_uri(&item.uri).path().is_none_or(|p| is_path_permitted(&policy, &p)))
+                .map(Rc::new)
+                .collect();
+            tab.model.set(allowed);
             tab.select_uris(&selected);
             tab.page.set_visible_child_name(if tab.model.len() == 0 { "message" } else { "folder" });
             tab.emit(Event::Selection);

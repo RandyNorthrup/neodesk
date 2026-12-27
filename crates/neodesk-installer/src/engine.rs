@@ -15,7 +15,8 @@ use std::time::Duration;
 use crate::crypto::{DESKTOP_RECOVERY_FILENAME, RecoveryKey, render_recovery_key_document, write_recovery_key_file};
 use crate::disk::{FreeSpaceSide, PartitionPlan, format_bytes};
 use crate::hardware::{collect_selected_packages, packages_for_bundle};
-use crate::live::{self, AccountSpec, ExtraUser, GUEST_USERNAME};
+use crate::live::{self, AccountSpec, ExtraUser, GUEST_USERNAME, PinSetup, RegionConfig};
+use neodesk_pam::pin::{PinKind, validate_pin};
 
 /// How long the install worker waits for a UI command before checking progress again.
 const COMMAND_WAIT: Duration = Duration::from_millis(120);
@@ -31,6 +32,27 @@ pub struct InstallProgress {
     pub finished: bool,
     /// Non-empty if the install failed (technical log written to `/var/log/neodesk-installer.log`).
     pub error: Option<String>,
+}
+
+/// Committed account, PIN, and region/keyboard payload sent from the UI to the install worker.
+#[derive(Debug, Clone)]
+pub struct CommittedAccount {
+    /// Primary administrator full display name.
+    pub full_name: String,
+    /// Validated POSIX lowercase username.
+    pub username: String,
+    /// Account password (piped strictly over stdin in live mode; never logged).
+    pub password: String,
+    /// Additional standard or administrator accounts created alongside the primary user.
+    pub extra_users: Vec<ExtraUser>,
+    /// Whether to enable the sandboxed Guest account.
+    pub enable_guest: bool,
+    /// Optional quick-unlock PIN for the primary administrator account (`H282`).
+    pub primary_pin: Option<PinSetup>,
+    /// Optional PIN protecting the Guest account from unwanted entry (`H282`).
+    pub guest_pin: Option<PinSetup>,
+    /// Selected time zone and keyboard layout (`#111`).
+    pub region: RegionConfig,
 }
 
 /// Messages sent from the UI to the running background worker while the base OS unpacks.
@@ -50,19 +72,32 @@ pub enum WorkerCommand {
         /// Whether the package is selected.
         selected: bool,
     },
-    /// Commit primary administrator, optional additional users, and guest account setting.
-    CommitAccount {
-        /// Primary administrator full display name.
-        full_name: String,
-        /// Validated POSIX lowercase username.
-        username: String,
-        /// Account password (piped strictly over stdin in live mode; never logged).
-        password: String,
-        /// Additional standard or administrator accounts created alongside the primary user.
-        extra_users: Vec<ExtraUser>,
-        /// Whether to enable the sandboxed passwordless Guest account.
-        enable_guest: bool,
-    },
+    /// Commit primary administrator, optional additional users, optional PINs, region, and guest account setting.
+    CommitAccount(Box<CommittedAccount>),
+}
+
+/// Validate an optional PIN setup form (`label`, `enabled`, `kind`, `pin`, `confirm`) (`H282`).
+///
+/// # Errors
+/// Returns a user-facing validation error if the PIN is enabled and invalid or confirmation differs.
+pub fn validate_pin_setup(
+    label: &str,
+    enabled: bool,
+    kind: PinKind,
+    pin: &str,
+    confirm: &str,
+) -> Result<Option<PinSetup>, String> {
+    if !enabled {
+        return Ok(None);
+    }
+    if pin.is_empty() {
+        return Err(format!("{label}: enter a {} or turn off the PIN switch.", kind.label()));
+    }
+    validate_pin(kind, pin).map_err(|err| format!("{label}: {err}"))?;
+    if pin != confirm {
+        return Err(format!("{label}: PIN and confirmation do not match."));
+    }
+    Ok(Some(PinSetup { kind, pin: pin.to_owned() }))
 }
 
 /// Validate a POSIX Linux username cleanly (`^[a-z_][a-z0-9_-]{0,31}$`).
@@ -123,6 +158,9 @@ struct PendingAccount {
     password: String,
     extra_users: Vec<ExtraUser>,
     enable_guest: bool,
+    primary_pin: Option<PinSetup>,
+    guest_pin: Option<PinSetup>,
+    region: RegionConfig,
     committed: bool,
 }
 
@@ -150,13 +188,26 @@ fn apply_worker_command(cmd: WorkerCommand, packages: &mut BTreeSet<String>, acc
                 packages.remove(&package);
             }
         }
-        WorkerCommand::CommitAccount { full_name, username, password, extra_users, enable_guest } => {
+        WorkerCommand::CommitAccount(payload) => {
+            let CommittedAccount {
+                full_name,
+                username,
+                password,
+                extra_users,
+                enable_guest,
+                primary_pin,
+                guest_pin,
+                region,
+            } = *payload;
             if validate_account_plan(&username, &password, &extra_users, enable_guest).is_ok() {
                 acct.full_name = full_name;
                 acct.username = username;
                 acct.password = password;
                 acct.extra_users = extra_users;
                 acct.enable_guest = enable_guest;
+                acct.primary_pin = primary_pin;
+                acct.guest_pin = if enable_guest { guest_pin } else { None };
+                acct.region = region;
                 acct.committed = true;
             }
         }
@@ -212,6 +263,9 @@ fn run_live_worker(
         password: String::new(),
         extra_users: Vec::new(),
         enable_guest: false,
+        primary_pin: None,
+        guest_pin: None,
+        region: RegionConfig::default(),
         committed: false,
     };
 
@@ -263,6 +317,9 @@ fn run_live_worker(
         device_label,
         extra_users: &acct.extra_users,
         enable_guest: acct.enable_guest,
+        primary_pin: acct.primary_pin.as_ref(),
+        guest_pin: acct.guest_pin.as_ref(),
+        region: &acct.region,
     };
     match live::finalize_live_target(plan, &mounted, &spec, recovery_key, &extra_pkgs, &mut emit) {
         Ok(()) => {
@@ -345,6 +402,9 @@ fn run_demo_worker(
         password: String::new(),
         extra_users: Vec::new(),
         enable_guest: false,
+        primary_pin: None,
+        guest_pin: None,
+        region: RegionConfig::default(),
         committed: false,
     };
 
@@ -449,7 +509,7 @@ mod tests {
             Some(tmp.path().to_path_buf()),
         );
         tx.send(WorkerCommand::SetBundle { id: "gaming".to_owned(), selected: true }).expect("bundle");
-        tx.send(WorkerCommand::CommitAccount {
+        tx.send(WorkerCommand::CommitAccount(Box::new(CommittedAccount {
             full_name: "Alex Rivera".to_owned(),
             username: "alex".to_owned(),
             password: "test-password".to_owned(),
@@ -460,7 +520,14 @@ mod tests {
                 is_admin: false,
             }],
             enable_guest: true,
-        })
+            primary_pin: Some(PinSetup { kind: PinKind::Pin4, pin: "4242".to_owned() }),
+            guest_pin: Some(PinSetup { kind: PinKind::Pin6, pin: "112233".to_owned() }),
+            region: RegionConfig {
+                timezone: "America/Los_Angeles".to_owned(),
+                kb_layout: "de".to_owned(),
+                vconsole_keymap: "de-latin1".to_owned(),
+            },
+        })))
         .expect("account");
 
         let mut last = None;
@@ -506,5 +573,21 @@ mod tests {
         };
         assert!(validate_account_plan("alex", "pass", std::slice::from_ref(&guest_clash), true).is_err());
         assert!(validate_account_plan("alex", "pass", &[guest_clash], false).is_ok());
+    }
+
+    #[test]
+    fn pin_setup_validator_checks_format_and_confirmation_for_primary_and_guest() {
+        assert_eq!(validate_pin_setup("Primary", false, PinKind::Pin4, "", "").expect("disabled"), None);
+        assert_eq!(
+            validate_pin_setup("Primary", true, PinKind::Pin4, "2468", "2468").expect("pin4"),
+            Some(PinSetup { kind: PinKind::Pin4, pin: "2468".to_owned() })
+        );
+        assert_eq!(
+            validate_pin_setup("Guest", true, PinKind::Alphanumeric, "guest99", "guest99").expect("alpha"),
+            Some(PinSetup { kind: PinKind::Alphanumeric, pin: "guest99".to_owned() })
+        );
+        assert!(validate_pin_setup("Primary", true, PinKind::Pin4, "123", "123").is_err());
+        assert!(validate_pin_setup("Guest", true, PinKind::Pin6, "123456", "654321").is_err());
+        assert!(validate_pin_setup("Guest", true, PinKind::Pin4, "", "").is_err());
     }
 }

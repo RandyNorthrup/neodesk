@@ -17,6 +17,7 @@ use neodesk_compat_core::games::GameModeCapabilities;
 use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{self, CONSOLE_SYSTEMS};
 use neodesk_core::paths;
+use neodesk_core::restrictions::{AccountRestrictions, AppRestrictionMode};
 
 const APP_ID: &str = "org.neodesk.Compat";
 
@@ -26,6 +27,78 @@ fn write_stdout(text: &str) {
 
 fn write_stderr(text: &str) {
     let _ = writeln!(std::io::stderr(), "{text}");
+}
+
+fn is_path_permitted(policy: &AccountRestrictions, path: &Path) -> bool {
+    if !policy.enabled {
+        return true;
+    }
+    if !policy.is_path_allowed(path) {
+        return false;
+    }
+    if let Ok(canon) = std::fs::canonicalize(path)
+        && !policy.is_path_allowed(&canon)
+    {
+        return false;
+    }
+    true
+}
+
+fn compat_app_allowed(policy: &AccountRestrictions, desktop_id: &str, app_id: &str, exec: &str) -> bool {
+    if !policy.enabled {
+        return true;
+    }
+    match policy.app_mode {
+        AppRestrictionMode::All => true,
+        AppRestrictionMode::Allowlist => {
+            policy.is_app_allowed(desktop_id, Some(exec))
+                || policy.is_app_allowed(app_id, Some(exec))
+                || policy.is_app_allowed("neodesk-compat", Some(exec))
+        }
+        AppRestrictionMode::Blocklist => {
+            policy.is_app_allowed(desktop_id, Some(exec))
+                && policy.is_app_allowed(app_id, Some(exec))
+                && policy.is_app_allowed("neodesk-compat", Some(exec))
+        }
+    }
+}
+
+fn check_compat_launch(
+    policy: &AccountRestrictions,
+    desktop_id: &str,
+    app_id: &str,
+    exec: &str,
+    display_name: &str,
+) -> Result<(), String> {
+    if compat_app_allowed(policy, desktop_id, app_id, exec) {
+        Ok(())
+    } else {
+        Err(format!("launching '{display_name}' is restricted by your administrator."))
+    }
+}
+
+fn check_file_launch(policy: &AccountRestrictions, path: &Path) -> Result<(), String> {
+    if !is_path_permitted(policy, path) {
+        return Err(format!("access to '{}' is restricted by your administrator.", path.display()));
+    }
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(file_name);
+    let is_rom = rom::inspect_rom_path(path).is_some() || rom::icon_name_for_filename(file_name).is_some();
+    let (desktop_id, exec) = if is_rom {
+        ("org.neodesk.Games".to_owned(), "retroarch".to_owned())
+    } else {
+        (format!("neodesk-win-{stem}"), file_name.to_owned())
+    };
+    check_compat_launch(policy, &desktop_id, stem, &exec, if file_name.is_empty() { stem } else { file_name })
+}
+
+fn installed_exec_for(dirs: &paths::XdgDirs, app_id: &str) -> String {
+    list_installed_apps(dirs)
+        .into_iter()
+        .find(|m| m.app_id == app_id)
+        .and_then(|m| Path::new(&m.executable).file_name().and_then(|n| n.to_str()).map(str::to_owned))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| app_id.to_owned())
 }
 
 #[allow(clippy::too_many_lines)] // top-level CLI subcommand dispatch
@@ -52,6 +125,12 @@ fn main() -> ExitCode {
         None
     };
     if let Some((is_winget, sub_args)) = pkgmgr_mode {
+        let policy = AccountRestrictions::load_current_user();
+        let tool_name = if is_winget { "winget" } else { "choco" };
+        if let Err(err) = check_compat_launch(&policy, tool_name, tool_name, tool_name, tool_name) {
+            write_stderr(&format!("neodesk-compat: {err}"));
+            return ExitCode::FAILURE;
+        }
         let dirs = match paths::resolve() {
             Ok(d) => d,
             Err(err) => {
@@ -289,6 +368,8 @@ fn main() -> ExitCode {
         }
     };
 
+    let policy = AccountRestrictions::load_current_user();
+
     let open_mode = match words.as_slice() {
         ["--list" | "list"] => {
             let _ = neodesk_compat::prune_orphaned_windows_launchers(&dirs);
@@ -332,8 +413,18 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        ["--install-script" | "install-script", file] => window::OpenMode::RunScript(PathBuf::from(file)),
+        ["--install-script" | "install-script", file] => {
+            if let Err(err) = check_file_launch(&policy, Path::new(file)) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            window::OpenMode::RunScript(PathBuf::from(file))
+        }
         ["--install-storefront" | "install-storefront", slug] => {
+            if let Err(err) = check_compat_launch(&policy, &format!("neodesk-win-{slug}"), slug, slug, slug) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
             window::OpenMode::InstallStorefront((*slug).to_owned())
         }
         ["--firmware" | "firmware"] => {
@@ -372,6 +463,11 @@ fn main() -> ExitCode {
             }
         }
         ["--launch-headless", app_id, rest @ ..] => {
+            let exec = installed_exec_for(&dirs, app_id);
+            if let Err(err) = check_compat_launch(&policy, &format!("neodesk-win-{app_id}"), app_id, &exec, app_id) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
             let extra: Vec<String> = rest.iter().map(|s| (*s).to_owned()).collect();
             match launch_installed_app_with_args(&dirs, app_id, &extra) {
                 Ok(()) => return ExitCode::SUCCESS,
@@ -381,13 +477,25 @@ fn main() -> ExitCode {
                 }
             }
         }
-        ["--launch-android", pkg] => match neodesk_compat::android::launch_android_app(pkg) {
-            Ok(()) => return ExitCode::SUCCESS,
-            Err(err) => {
+        ["--launch-android", pkg] => {
+            if policy.web_filter_active() {
+                write_stderr(
+                    "neodesk-compat: mobile apps are disabled while website filtering is active on this account.",
+                );
+                return ExitCode::FAILURE;
+            }
+            if let Err(err) = check_compat_launch(&policy, &format!("neodesk-android-{pkg}"), pkg, "waydroid", pkg) {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
             }
-        },
+            match neodesk_compat::android::launch_android_app(pkg) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         ["--list-android" | "list-android"] => {
             let apps = neodesk_compat::android::list_installed_android_apps(&dirs);
             if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::android::installed_android_to_json(&apps)) {
@@ -396,7 +504,23 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         ["--install-android", file] => {
-            match neodesk_compat::android::install_android_package(&dirs, Path::new(file), &|msg| write_stdout(msg)) {
+            if policy.web_filter_active() {
+                write_stderr(
+                    "neodesk-compat: mobile apps are disabled while website filtering is active on this account.",
+                );
+                return ExitCode::FAILURE;
+            }
+            let file_path = Path::new(file);
+            let stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or(file);
+            if !is_path_permitted(&policy, file_path) {
+                write_stderr(&format!("neodesk-compat: access to '{file}' is restricted by your administrator."));
+                return ExitCode::FAILURE;
+            }
+            if let Err(err) = check_compat_launch(&policy, "waydroid", stem, "waydroid", file) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            match neodesk_compat::android::install_android_package(&dirs, file_path, &|msg| write_stdout(msg)) {
                 Ok(info) => {
                     write_stdout(&format!("Installed and launched {} ({})", info.app_name, info.package_name));
                     return ExitCode::SUCCESS;
@@ -408,7 +532,23 @@ fn main() -> ExitCode {
             }
         }
         ["--install-android-only", file] => {
-            match neodesk_compat::android::install_android_package_only(&dirs, Path::new(file), &|msg| {
+            if policy.web_filter_active() {
+                write_stderr(
+                    "neodesk-compat: mobile apps are disabled while website filtering is active on this account.",
+                );
+                return ExitCode::FAILURE;
+            }
+            let file_path = Path::new(file);
+            let stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or(file);
+            if !is_path_permitted(&policy, file_path) {
+                write_stderr(&format!("neodesk-compat: access to '{file}' is restricted by your administrator."));
+                return ExitCode::FAILURE;
+            }
+            if let Err(err) = check_compat_launch(&policy, "waydroid", stem, "waydroid", file) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            match neodesk_compat::android::install_android_package_only(&dirs, file_path, &|msg| {
                 write_stdout(msg);
             }) {
                 Ok(info) => {
@@ -429,6 +569,22 @@ fn main() -> ExitCode {
             }
         },
         ["--play-store" | "play-store"] => {
+            if policy.web_filter_active() {
+                write_stderr(
+                    "neodesk-compat: mobile apps are disabled while website filtering is active on this account.",
+                );
+                return ExitCode::FAILURE;
+            }
+            if let Err(err) = check_compat_launch(
+                &policy,
+                "neodesk-android-com.android.vending",
+                "com.android.vending",
+                "waydroid",
+                "Google Play Store",
+            ) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
             match neodesk_compat::android::launch_play_store(&dirs, &|msg| write_stdout(msg)) {
                 Ok(()) => return ExitCode::SUCCESS,
                 Err(err) => {
@@ -495,6 +651,13 @@ fn main() -> ExitCode {
             }
         },
         ["--install-msstore" | "install-msstore", product_id] => {
+            let app_id = neodesk_compat::msstore::msstore_app_id(product_id);
+            if let Err(err) =
+                check_compat_launch(&policy, &format!("neodesk-win-{app_id}"), &app_id, "neodesk-compat", product_id)
+            {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
             match neodesk_compat::msstore::install_msstore_product(&dirs, product_id) {
                 Ok(pkg) => {
                     write_stdout(&format!("Installed {} ({}) -> {}", pkg.name, pkg.id, pkg.app_id));
@@ -517,6 +680,10 @@ fn main() -> ExitCode {
             }
         }
         ["--install-office" | "install-office", path] => {
+            if let Err(err) = check_file_launch(&policy, Path::new(path)) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
             match neodesk_compat::office_c2r::install_office_c2r_with_progress(&dirs, Path::new(path), &mut |msg| {
                 write_stdout(msg);
             }) {
@@ -532,6 +699,10 @@ fn main() -> ExitCode {
         }
         ["--install-clickonce" | "install-clickonce", path] => {
             let src = Path::new(path);
+            if let Err(err) = check_file_launch(&policy, src) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
             let inspection = match inspect_file(src) {
                 Ok(info) => info,
                 Err(err) => {
@@ -623,15 +794,49 @@ fn main() -> ExitCode {
             }
             return if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS };
         }
-        ["--launch-in", app_id, exe, rest @ ..] => window::OpenMode::LaunchInPrefix {
-            app_id: (*app_id).to_owned(),
-            executable: PathBuf::from(exe),
-            args: rest.iter().map(|s| (*s).to_owned()).collect(),
-        },
-        ["--launch" | "launch", app_id, rest @ ..] => window::OpenMode::LaunchInstalled {
-            app_id: (*app_id).to_owned(),
-            extra_args: rest.iter().map(|s| (*s).to_owned()).collect(),
-        },
+        ["--launch-in", app_id, exe, rest @ ..] => {
+            let exe_path = Path::new(exe);
+            let exe_name = exe_path.file_name().and_then(|n| n.to_str()).unwrap_or(exe);
+            if !is_path_permitted(&policy, exe_path) {
+                write_stderr(&format!("neodesk-compat: access to '{exe}' is restricted by your administrator."));
+                return ExitCode::FAILURE;
+            }
+            // When app restrictions are active, prevent `--launch-in <allowed_id> /any/evil.exe`
+            // from executing arbitrary binaries outside the allowed app's installed prefix (`H5`).
+            if policy.enabled && policy.app_mode != AppRestrictionMode::All {
+                let pfx = neodesk_compat_core::prefix::prefix_dir(&dirs, app_id);
+                let inside_prefix = std::fs::canonicalize(&pfx)
+                    .ok()
+                    .zip(std::fs::canonicalize(exe_path).ok())
+                    .is_some_and(|(pfx_c, exe_c)| exe_c.starts_with(&pfx_c));
+                if !inside_prefix {
+                    write_stderr(&format!(
+                        "neodesk-compat: launching external executable '{exe_name}' inside '{app_id}' is restricted by your administrator."
+                    ));
+                    return ExitCode::FAILURE;
+                }
+            }
+            if let Err(err) = check_compat_launch(&policy, &format!("neodesk-win-{app_id}"), app_id, exe_name, app_id) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            window::OpenMode::LaunchInPrefix {
+                app_id: (*app_id).to_owned(),
+                executable: PathBuf::from(exe),
+                args: rest.iter().map(|s| (*s).to_owned()).collect(),
+            }
+        }
+        ["--launch" | "launch", app_id, rest @ ..] => {
+            let exec = installed_exec_for(&dirs, app_id);
+            if let Err(err) = check_compat_launch(&policy, &format!("neodesk-win-{app_id}"), app_id, &exec, app_id) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            window::OpenMode::LaunchInstalled {
+                app_id: (*app_id).to_owned(),
+                extra_args: rest.iter().map(|s| (*s).to_owned()).collect(),
+            }
+        }
         ["--uninstall" | "uninstall", app_id] => match uninstall_installed_app(&dirs, app_id) {
             Ok(()) => return ExitCode::SUCCESS,
             Err(err) => {
@@ -687,14 +892,46 @@ fn main() -> ExitCode {
                 }
             }
         }
-        ["--vr-hub" | "vr-hub"] => window::OpenMode::VrHub,
-        ["--configure" | "configure", file] => window::OpenMode::Configure(PathBuf::from(file)),
+        ["--vr-hub" | "vr-hub"] => {
+            if let Err(err) =
+                check_compat_launch(&policy, "org.neodesk.Games", "org.neodesk.Games", "neodesk-compat", "VR Hub")
+            {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            window::OpenMode::VrHub
+        }
+        ["--configure" | "configure", file] => {
+            if let Err(err) = check_file_launch(&policy, Path::new(file)) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            window::OpenMode::Configure(PathBuf::from(file))
+        }
         [flag] if flag.starts_with('-') && !Path::new(flag).exists() => {
             write_stderr(&format!("neodesk-compat: unknown option '{flag}' (try --help)"));
             return ExitCode::from(2);
         }
-        [file] => window::OpenMode::NativeOpen(PathBuf::from(file)),
-        _ => window::OpenMode::Hub,
+        [file] => {
+            if let Err(err) = check_file_launch(&policy, Path::new(file)) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            window::OpenMode::NativeOpen(PathBuf::from(file))
+        }
+        _ => {
+            if let Err(err) = check_compat_launch(
+                &policy,
+                "org.neodesk.Games",
+                "org.neodesk.Games",
+                "neodesk-compat",
+                "Apps & Games Hub",
+            ) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            window::OpenMode::Hub
+        }
     };
 
     let app = gtk::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
@@ -704,4 +941,55 @@ fn main() -> ExitCode {
     let empty: [&str; 0] = [];
     let code = app.run_with_args(&empty);
     if code == glib::ExitCode::SUCCESS { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+#[cfg(test)]
+mod tests {
+    use neodesk_core::restrictions::FileRestrictions;
+
+    use super::*;
+
+    #[test]
+    fn compat_launch_enforcement_checks_windows_android_roms_and_paths() {
+        let allowlist = AccountRestrictions {
+            enabled: true,
+            app_mode: AppRestrictionMode::Allowlist,
+            allowed_apps: vec!["neodesk-win-calc".to_owned(), "org.khanacademy.android".to_owned()],
+            files: FileRestrictions {
+                allow_external_drives: false,
+                blocked_paths: vec!["/home/admin".to_owned()],
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .sanitized();
+
+        assert!(check_compat_launch(&allowlist, "neodesk-win-calc", "calc", "calc.exe", "calc").is_ok());
+        assert!(check_compat_launch(&allowlist, "neodesk-win-steam", "steam", "steam.exe", "steam").is_err());
+        assert!(
+            check_compat_launch(
+                &allowlist,
+                "neodesk-android-org.khanacademy.android",
+                "org.khanacademy.android",
+                "waydroid",
+                "Khan Academy",
+            )
+            .is_ok()
+        );
+        assert!(check_compat_launch(&allowlist, "neodesk-android-com.game", "com.game", "waydroid", "Game").is_err());
+        assert!(check_file_launch(&allowlist, Path::new("/home/guest/mario.nes")).is_err());
+        assert!(check_file_launch(&allowlist, Path::new("/run/media/guest/USB/calc.exe")).is_err());
+        assert!(check_file_launch(&allowlist, Path::new("/home/admin/calc.exe")).is_err());
+
+        let blocklist = AccountRestrictions {
+            enabled: true,
+            app_mode: AppRestrictionMode::Blocklist,
+            blocked_apps: vec!["retroarch".to_owned(), "steam".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        assert!(check_file_launch(&blocklist, Path::new("/home/guest/mario.nes")).is_err());
+        assert!(check_compat_launch(&blocklist, "neodesk-win-steam", "steam", "steam.exe", "steam").is_err());
+        assert!(check_compat_launch(&blocklist, "neodesk-win-notepad", "notepad", "notepad.exe", "notepad").is_ok());
+    }
 }

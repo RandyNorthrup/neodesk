@@ -7,7 +7,7 @@ iso_name="neodesk-os"
 iso_label="NEODESK_OS"
 iso_publisher="NeoDesk OS <https://github.com/RandyNorthrup/neodesk>"
 iso_application="NeoDesk OS Live & Turnkey Installer"
-iso_version="0.2.10"
+iso_version="0.2.11"
 install_dir="arch"
 buildmodes=('iso')
 bootmodes=('bios.syslinux' 'uefi.systemd-boot')
@@ -20,5 +20,6 @@ file_permissions=(
 	["/etc/gshadow"]="0:0:400"
 	["/root"]="0:0:750"
 	["/etc/sudoers.d/10-neodesk-live"]="0:0:440"
+	["/usr/local/bin/neodesk-live-session"]="0:0:755"
 	["/usr/local/bin/neodesk-pxe-monitor"]="0:0:755"
 )

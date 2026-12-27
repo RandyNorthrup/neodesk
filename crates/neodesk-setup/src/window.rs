@@ -77,8 +77,19 @@ window.setup-app.density-compact .setup-card { padding: 14px 18px; margin: 8px; 
 window.setup-app.density-compact .setup-heading { font-size: 16pt; }
 ";
 
-/// Install or live-update the theme-recoloured CSS provider on `display`.
+/// Choose the GTK dark/light interface color scheme matching `theme_name` so native GTK 4 controls
+/// (dropdowns, switches, checkbuttons) match NeoDesk's theme even on a fresh first boot (`#114`).
+#[must_use]
+pub fn color_scheme_for_theme(theme_name: &str) -> gtk::InterfaceColorScheme {
+    let is_light = theme_model::builtin(theme_name).is_ok_and(|t| t.bg.luminance() > 0.4);
+    if is_light { gtk::InterfaceColorScheme::Light } else { gtk::InterfaceColorScheme::Dark }
+}
+
+/// Install or live-update the theme-recoloured CSS provider and GTK color scheme on `display`.
 pub fn apply_theme_css(provider: &gtk::CssProvider, theme_name: &str) {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_interface_color_scheme(color_scheme_for_theme(theme_name));
+    }
     let css = theme_model::builtin(theme_name)
         .and_then(|theme| recolour::recolour(CSS, &theme))
         .unwrap_or_else(|_| CSS.to_owned());

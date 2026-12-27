@@ -134,6 +134,8 @@ openssh
 openssl
 flatpak
 firewalld
+acl
+nftables
 gamescope
 gamemode
 mangohud

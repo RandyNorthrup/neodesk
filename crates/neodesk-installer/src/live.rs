@@ -9,21 +9,29 @@
 //! unless running as `root` inside an actual NeoDesk OS live ISO (`/run/archiso/bootmnt`).
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use neodesk_pam::pin::{self, DEFAULT_ITERATIONS, PinKind, PinMeta};
+
+use neodesk_core::compositor::hyprland_settings::STATE_FILE as HYPRLAND_SETTINGS_FILE;
 use neodesk_core::nvidia::{
     NvidiaDriverBranch, conflicting_driver_packages, detect_nvidia_gpus_in, required_driver_branch,
 };
+use neodesk_core::paths::APP_NAME as NEODESK_APP_NAME;
+use serde_json::{Map, Value};
 
 use crate::crypto::{
     DESKTOP_RECOVERY_FILENAME, RecoveryKey, luks2_add_recovery_key_argv, luks2_format_argv,
     render_recovery_key_document, write_recovery_key_file,
 };
 use crate::disk::{
-    BTRFS_MOUNT_OPTS, ESP_SIZE_MIB, FreeSpaceSide, PartitionPlan, ResizeMoveOp, TargetKind, format_bytes, render_fstab,
+    BTRFS_MOUNT_OPTS, ESP_SIZE_MIB, FreeSpaceSide, InstallTarget, PartitionPlan, ResizablePartition, ResizeMoveOp,
+    TargetKind, format_bytes, parse_lsblk_targets, parse_resizable_partitions, render_fstab,
     render_installed_limine_conf,
 };
 use crate::hardware::{GpuVendor, detect_gpus_in, gpu_driver_packages_with_nvidia};
@@ -174,6 +182,20 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "btrfs-progs",
     "rsync",
     "udisks2",
+    "acl",
+    "nftables",
+    "alsa-utils",
+    "hwdata",
+    "openxr",
+    "pacman-contrib",
+    "pciutils",
+    "pipewire-alsa",
+    "rclone",
+    "smartmontools",
+    "udftools",
+    "unixodbc",
+    "vulkan-tools",
+    "xcb-util-cursor",
     // Full-ISO dual-kernel (+ DKMS headers), multilib gaming, and standalone emulator suite
     "linux-zen-headers",
     "linux-lts",
@@ -823,6 +845,11 @@ pub fn prepare_and_unpack_base(
     log_line(&format!("Using live root image: {root_image_str}"));
 
     emit(0.12, "Partitioning target drive cleanly in the background…");
+    // Clean up any leftover mount or LUKS mapping from an earlier aborted/retried attempt (`#107`).
+    let _ = run_logged("/usr/bin/umount", &["-R", TARGET_MOUNT], None);
+    if Path::new("/dev/mapper/neodesk_root").exists() {
+        let _ = run_logged("/usr/bin/cryptsetup", &["close", "neodesk_root"], None);
+    }
     let (esp_dev, raw_root_dev) = match plan.kind {
         TargetKind::WholeDisk => {
             let script = render_sfdisk_gpt_script(ESP_SIZE_MIB);
@@ -907,6 +934,370 @@ pub fn prepare_and_unpack_base(
 /// Reserved username for the optional passwordless, non-privileged Guest account.
 pub const GUEST_USERNAME: &str = "guest";
 
+/// Supplementary groups granted to the sandboxed Guest account (`H7`: omit `input`/`audio`/`video`;
+/// `logind` `uaccess` dynamically grants active-seat media/input access only while logged in).
+pub const GUEST_GROUPS: &str = "seat";
+
+/// Systemd service that cleanly wipes and recreates `/home/guest` (including dotfiles) on boot (`M1`).
+pub const GUEST_RESET_SERVICE: &str = "neodesk-guest-reset.service";
+
+const LSBLK_COLUMNS: &str =
+    "NAME,PATH,SIZE,TYPE,MODEL,TRAN,FSTYPE,FSUSED,MOUNTPOINT,MOUNTPOINTS,LABEL,PARTLABEL,PARTTYPE";
+
+fn run_lsblk_json() -> Result<String, String> {
+    let output = Command::new("/usr/bin/lsblk")
+        .args(["--json", "--bytes", "--output", LSBLK_COLUMNS])
+        .output()
+        .map_err(|err| format!("run lsblk: {err}"))?;
+    if !output.status.success() {
+        return Err(format!("lsblk failed with status {}", output.status));
+    }
+    String::from_utf8(output.stdout).map_err(|err| format!("lsblk UTF-8: {err}"))
+}
+
+/// Discover all safe installation targets (whole disks and usable partitions) from the live `lsblk` table.
+///
+/// # Errors
+/// Returns an error if `lsblk` fails or emits invalid JSON.
+pub fn discover_install_targets() -> Result<Vec<InstallTarget>, String> {
+    let text = run_lsblk_json()?;
+    parse_lsblk_targets(&text)
+}
+
+/// Discover existing partitions eligible for non-destructive shrink/move from the live `lsblk` table.
+///
+/// # Errors
+/// Returns an error if `lsblk` fails or emits invalid JSON.
+pub fn discover_resizable_partitions() -> Result<Vec<ResizablePartition>, String> {
+    let text = run_lsblk_json()?;
+    parse_resizable_partitions(&text)
+}
+
+/// Clean up any leftover failed-install mount under `/mnt` (strictly when running as root inside a
+/// live ISO), settle udev, and re-scan the live partition table (`H11`).
+///
+/// # Errors
+/// Returns an error if `lsblk` fails or emits invalid JSON.
+pub fn rescan_live_storage() -> Result<(Vec<InstallTarget>, Vec<ResizablePartition>), String> {
+    let is_root = fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| s.lines().find(|l| l.starts_with("Uid:")).map(str::to_owned))
+        .is_some_and(|line| line.split_whitespace().nth(1) == Some("0"));
+    let live_markers: Vec<&Path> = LIVE_ISO_MARKERS.iter().map(Path::new).collect();
+    if verify_live_iso_environment_any(&live_markers, is_root).is_ok() {
+        let _ = run_logged("/usr/bin/umount", &["-R", TARGET_MOUNT], None);
+        if Path::new("/dev/mapper/neodesk_root").exists() {
+            let _ = run_logged("/usr/bin/cryptsetup", &["close", "neodesk_root"], None);
+        }
+        let _ = run_logged("/usr/bin/udevadm", &["settle"], None);
+    }
+    let text = run_lsblk_json()?;
+    Ok((parse_lsblk_targets(&text)?, parse_resizable_partitions(&text)?))
+}
+
+/// Selectable keyboard layout mapping a human display label to its `XKB` layout and Linux virtual
+/// console keymap (`#111`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardLayout {
+    /// Human-readable layout label shown in the installer dropdown.
+    pub label: &'static str,
+    /// `XKB` layout code persisted to `neodesk-comp` (`hyprland-settings.json`) and `/etc/vconsole.conf`.
+    pub xkb_layout: &'static str,
+    /// Linux virtual console keymap written as `KEYMAP=` in `/etc/vconsole.conf`.
+    pub vconsole_keymap: &'static str,
+}
+
+const KEYBOARD_LAYOUTS: &[KeyboardLayout] = &[
+    KeyboardLayout { label: "English (US)", xkb_layout: "us", vconsole_keymap: "us" },
+    KeyboardLayout { label: "English (UK)", xkb_layout: "gb", vconsole_keymap: "uk" },
+    KeyboardLayout { label: "German (DE)", xkb_layout: "de", vconsole_keymap: "de-latin1" },
+    KeyboardLayout { label: "French (FR)", xkb_layout: "fr", vconsole_keymap: "fr-latin9" },
+    KeyboardLayout { label: "Spanish (ES)", xkb_layout: "es", vconsole_keymap: "es" },
+    KeyboardLayout { label: "Spanish (Latin America)", xkb_layout: "latam", vconsole_keymap: "la-latin1" },
+    KeyboardLayout { label: "Italian (IT)", xkb_layout: "it", vconsole_keymap: "it" },
+    KeyboardLayout { label: "Portuguese (PT)", xkb_layout: "pt", vconsole_keymap: "pt-latin1" },
+    KeyboardLayout { label: "Portuguese (Brazil)", xkb_layout: "br", vconsole_keymap: "br-abnt2" },
+    KeyboardLayout { label: "Canadian French (CA)", xkb_layout: "ca", vconsole_keymap: "cf" },
+    KeyboardLayout { label: "Dutch (NL)", xkb_layout: "nl", vconsole_keymap: "nl" },
+    KeyboardLayout { label: "Belgian (BE)", xkb_layout: "be", vconsole_keymap: "be-latin1" },
+    KeyboardLayout { label: "Swiss German (CH)", xkb_layout: "ch", vconsole_keymap: "sg-latin1" },
+    KeyboardLayout { label: "Swedish (SE)", xkb_layout: "se", vconsole_keymap: "sv-latin1" },
+    KeyboardLayout { label: "Norwegian (NO)", xkb_layout: "no", vconsole_keymap: "no-latin1" },
+    KeyboardLayout { label: "Danish (DK)", xkb_layout: "dk", vconsole_keymap: "dk-latin1" },
+    KeyboardLayout { label: "Finnish (FI)", xkb_layout: "fi", vconsole_keymap: "fi" },
+    KeyboardLayout { label: "Polish (PL)", xkb_layout: "pl", vconsole_keymap: "pl" },
+    KeyboardLayout { label: "Czech (CZ)", xkb_layout: "cz", vconsole_keymap: "cz-lat2" },
+    KeyboardLayout { label: "Turkish (TR)", xkb_layout: "tr", vconsole_keymap: "trq" },
+    KeyboardLayout { label: "Greek (GR)", xkb_layout: "gr", vconsole_keymap: "gr" },
+    KeyboardLayout { label: "Russian (RU)", xkb_layout: "ru", vconsole_keymap: "ru" },
+    KeyboardLayout { label: "Ukrainian (UA)", xkb_layout: "ua", vconsole_keymap: "ua" },
+    KeyboardLayout { label: "Japanese (JP)", xkb_layout: "jp", vconsole_keymap: "jp106" },
+    KeyboardLayout { label: "Korean (KR)", xkb_layout: "kr", vconsole_keymap: "us" },
+    KeyboardLayout { label: "Arabic (ARA)", xkb_layout: "ara", vconsole_keymap: "us" },
+    KeyboardLayout { label: "Hebrew (IL)", xkb_layout: "il", vconsole_keymap: "il" },
+];
+
+/// Return all curated international keyboard layouts supported by the NeoDesk OS installer (`#111`).
+#[must_use]
+pub const fn keyboard_layouts() -> &'static [KeyboardLayout] {
+    KEYBOARD_LAYOUTS
+}
+
+/// Curated fallback `IANA` time zones used when `/usr/share/zoneinfo` is unavailable (e.g. minimal tests).
+pub const FALLBACK_TIMEZONES: &[&str] = &[
+    "UTC",
+    "America/Los_Angeles",
+    "America/Denver",
+    "America/Chicago",
+    "America/New_York",
+    "Europe/London",
+    "Europe/Berlin",
+    "Europe/Paris",
+    "Asia/Tokyo",
+    "Australia/Sydney",
+];
+
+const IANA_AREAS: &[&str] =
+    &["Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific"];
+
+/// Time zone and keyboard layout selected during installation (`#111`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionConfig {
+    /// Validated `IANA` time zone name (e.g. `"America/Los_Angeles"`, `"UTC"`).
+    pub timezone: String,
+    /// Validated `XKB` keyboard layout code (e.g. `"us"`, `"de"`).
+    pub kb_layout: String,
+    /// Validated Linux virtual console keymap (e.g. `"us"`, `"de-latin1"`).
+    pub vconsole_keymap: String,
+}
+
+impl Default for RegionConfig {
+    fn default() -> Self {
+        Self { timezone: "UTC".to_owned(), kb_layout: "us".to_owned(), vconsole_keymap: "us".to_owned() }
+    }
+}
+
+/// Validate an `IANA` time zone name strictly (non-empty, ASCII alphanumeric plus `/`, `_`, `-`, `+`,
+/// no `..`, no leading/trailing `/`, and no `.` or `-`-prefixed path components).
+#[must_use]
+pub fn is_valid_timezone(tz: &str) -> bool {
+    if tz.is_empty() || tz.len() > 128 || tz.starts_with('/') || tz.ends_with('/') || tz.contains("..") {
+        return false;
+    }
+    if !tz.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+')) {
+        return false;
+    }
+    tz.split('/').all(|seg| !seg.is_empty() && !seg.starts_with('.') && !seg.starts_with('-'))
+}
+
+/// Validate an `XKB` keyboard layout code (e.g. `"us"`, `"de"`, `"latam"`, `"ara"`).
+#[must_use]
+pub fn is_valid_xkb_layout(layout: &str) -> bool {
+    let mut bytes = layout.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    layout.len() <= 32
+        && first.is_ascii_alphabetic()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b','))
+}
+
+/// Validate a Linux virtual console keymap name (e.g. `"us"`, `"de-latin1"`, `"br-abnt2"`).
+#[must_use]
+pub fn is_valid_vconsole_keymap(keymap: &str) -> bool {
+    let mut bytes = keymap.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    keymap.len() <= 64
+        && !keymap.contains("..")
+        && first.is_ascii_alphanumeric()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn collect_zone_entries(dir: &Path, prefix: &str, depth: u8, out: &mut BTreeSet<String>) {
+    if depth > 2 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let path = entry.path();
+        let rel = format!("{prefix}/{name}");
+        if path.is_dir() {
+            collect_zone_entries(&path, &rel, depth + 1, out);
+        } else if path.is_file() && is_valid_timezone(&rel) {
+            out.insert(rel);
+        }
+    }
+}
+
+/// Discover all valid `Area/Location` `IANA` time zones under `zoneinfo_dir`, falling back to
+/// [`FALLBACK_TIMEZONES`] when the directory is missing or empty.
+#[must_use]
+pub fn discover_timezones_in(zoneinfo_dir: &Path) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    if zoneinfo_dir.join("UTC").is_file() {
+        found.insert("UTC".to_owned());
+    }
+    for area in IANA_AREAS {
+        let area_dir = zoneinfo_dir.join(area);
+        if area_dir.is_dir() {
+            collect_zone_entries(&area_dir, area, 1, &mut found);
+        }
+    }
+    if found.is_empty() {
+        return FALLBACK_TIMEZONES.iter().map(|&z| z.to_owned()).collect();
+    }
+    found.into_iter().collect()
+}
+
+/// Discover all valid `Area/Location` `IANA` time zones from `/usr/share/zoneinfo`.
+#[must_use]
+pub fn discover_timezones() -> Vec<String> {
+    discover_timezones_in(Path::new("/usr/share/zoneinfo"))
+}
+
+/// Resolve the current `IANA` time zone from a `/etc/localtime` symlink path, falling back to `"UTC"`.
+#[must_use]
+pub fn detect_host_timezone_from(localtime_path: &Path) -> String {
+    let target = fs::read_link(localtime_path).or_else(|_| fs::canonicalize(localtime_path));
+    let Ok(path) = target else {
+        return "UTC".to_owned();
+    };
+    let text = path.to_string_lossy();
+    if let Some((_, tail)) = text.rsplit_once("zoneinfo/") {
+        let clean = tail.strip_prefix("posix/").or_else(|| tail.strip_prefix("right/")).unwrap_or(tail);
+        if is_valid_timezone(clean) {
+            return clean.to_owned();
+        }
+    }
+    "UTC".to_owned()
+}
+
+/// Resolve the host's current time zone from `/etc/localtime`, falling back to `"UTC"`.
+#[must_use]
+pub fn detect_host_timezone() -> String {
+    detect_host_timezone_from(Path::new("/etc/localtime"))
+}
+
+/// Merge `config.input.kb_layout` into a `hyprland-settings.json` state file read by `neodesk-comp`
+/// (`$XDG_STATE_HOME/neodesk/hyprland-settings.json`), preserving all existing JSON keys (`#111`).
+///
+/// # Errors
+/// Returns an error if `kb_layout` is invalid or the JSON file cannot be created or written.
+pub fn write_hyprland_kb_layout(path: &Path, kb_layout: &str) -> Result<(), String> {
+    if !is_valid_xkb_layout(kb_layout) {
+        return Err(format!("invalid XKB keyboard layout '{kb_layout}'"));
+    }
+    let mut root = fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| Value::Object(Map::new()));
+    let Value::Object(root_map) = &mut root else {
+        return Err("unexpected non-object JSON root".to_owned());
+    };
+    let cfg_val = root_map.entry("config".to_owned()).or_insert_with(|| Value::Object(Map::new()));
+    if !cfg_val.is_object() {
+        *cfg_val = Value::Object(Map::new());
+    }
+    if let Value::Object(cfg_map) = cfg_val {
+        let input_val = cfg_map.entry("input".to_owned()).or_insert_with(|| Value::Object(Map::new()));
+        if !input_val.is_object() {
+            *input_val = Value::Object(Map::new());
+        }
+        if let Value::Object(input_map) = input_val {
+            input_map.insert("kb_layout".to_owned(), Value::String(kb_layout.to_owned()));
+        }
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
+    }
+    let rendered =
+        serde_json::to_string_pretty(&root).map_err(|err| format!("serialize {}: {err}", path.display()))? + "\n";
+    fs::write(path, rendered).map_err(|err| format!("write {}: {err}", path.display()))
+}
+
+/// Write `kb_layout` into `<home>/.local/state/neodesk/hyprland-settings.json` (`$XDG_STATE_HOME`)
+/// so `neodesk-comp` and NeoDesk Settings load the chosen keyboard layout automatically (`#111`).
+///
+/// # Errors
+/// Returns an error if `kb_layout` is invalid or the file cannot be written.
+pub fn write_user_keyboard_layout(home: &Path, kb_layout: &str) -> Result<(), String> {
+    let settings_path = home.join(".local/state").join(NEODESK_APP_NAME).join(HYPRLAND_SETTINGS_FILE);
+    write_hyprland_kb_layout(&settings_path, kb_layout)
+}
+
+/// Persist the selected time zone and keyboard layout into the installed target root (`#111`):
+/// - Symlinks `<root>/etc/localtime -> /usr/share/zoneinfo/<timezone>` (removing any stale link first).
+/// - Writes `KEYMAP=<vconsole_keymap>` and `XKBLAYOUT=<kb_layout>` to `<root>/etc/vconsole.conf`.
+/// - Writes `<root>/etc/X11/xorg.conf.d/00-keyboard.conf` and `<root>/etc/environment.d/90-neodesk-keyboard.conf`.
+/// - Persists `config.input.kb_layout` into `<root>/etc/skel/.local/state/neodesk/hyprland-settings.json`.
+///
+/// # Errors
+/// Returns an error if any input fails strict validation, the target zoneinfo file is missing or escapes
+/// `/usr/share/zoneinfo`, or any file write/symlink fails.
+pub fn configure_target_region_and_keyboard(root: &Path, region: &RegionConfig) -> Result<(), String> {
+    if !is_valid_timezone(&region.timezone) {
+        return Err(format!("invalid time zone '{}'", region.timezone));
+    }
+    if !is_valid_xkb_layout(&region.kb_layout) {
+        return Err(format!("invalid XKB keyboard layout '{}'", region.kb_layout));
+    }
+    if !is_valid_vconsole_keymap(&region.vconsole_keymap) {
+        return Err(format!("invalid virtual console keymap '{}'", region.vconsole_keymap));
+    }
+
+    let zoneinfo_root = root.join("usr/share/zoneinfo");
+    let target_tz = zoneinfo_root.join(&region.timezone);
+    if !target_tz.is_file() {
+        return Err(format!("time zone '{}' not found under {}", region.timezone, zoneinfo_root.display()));
+    }
+    if let (Ok(canon_root), Ok(canon_tz)) = (fs::canonicalize(&zoneinfo_root), fs::canonicalize(&target_tz))
+        && !canon_tz.starts_with(&canon_root)
+    {
+        return Err(format!("time zone '{}' escapes {}", region.timezone, zoneinfo_root.display()));
+    }
+
+    let etc_dir = root.join("etc");
+    fs::create_dir_all(&etc_dir).map_err(|err| format!("mkdir {}: {err}", etc_dir.display()))?;
+    let localtime = etc_dir.join("localtime");
+    if localtime.exists() || localtime.is_symlink() {
+        fs::remove_file(&localtime).map_err(|err| format!("remove stale {}: {err}", localtime.display()))?;
+    }
+    std::os::unix::fs::symlink(format!("/usr/share/zoneinfo/{}", region.timezone), &localtime)
+        .map_err(|err| format!("symlink {}: {err}", localtime.display()))?;
+
+    let vconsole = format!("KEYMAP={}\nXKBLAYOUT={}\n", region.vconsole_keymap, region.kb_layout);
+    fs::write(etc_dir.join("vconsole.conf"), vconsole).map_err(|err| format!("write vconsole.conf: {err}"))?;
+
+    let xorg_dir = etc_dir.join("X11/xorg.conf.d");
+    fs::create_dir_all(&xorg_dir).map_err(|err| format!("mkdir {}: {err}", xorg_dir.display()))?;
+    let xorg_kbd = format!(
+        "# Generated by NeoDesk OS Installer\n\
+         Section \"InputClass\"\n\
+         \tIdentifier \"system-keyboard\"\n\
+         \tMatchIsKeyboard \"on\"\n\
+         \tOption \"XkbLayout\" \"{}\"\n\
+         EndSection\n",
+        region.kb_layout
+    );
+    fs::write(xorg_dir.join("00-keyboard.conf"), xorg_kbd).map_err(|err| format!("write 00-keyboard.conf: {err}"))?;
+
+    let env_dir = etc_dir.join("environment.d");
+    fs::create_dir_all(&env_dir).map_err(|err| format!("mkdir {}: {err}", env_dir.display()))?;
+    fs::write(env_dir.join("90-neodesk-keyboard.conf"), format!("XKB_DEFAULT_LAYOUT={}\n", region.kb_layout))
+        .map_err(|err| format!("write 90-neodesk-keyboard.conf: {err}"))?;
+
+    write_user_keyboard_layout(&root.join("etc/skel"), &region.kb_layout)?;
+    Ok(())
+}
+
 /// Additional user account created alongside the primary administrator during installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtraUser {
@@ -920,21 +1311,85 @@ pub struct ExtraUser {
     pub is_admin: bool,
 }
 
-/// Return the supplementary group list for an installed user (`wheel` granted only to administrators).
+/// Return the supplementary group list for an installed user (`wheel` granted only to administrators;
+/// standard users omit `input`/`audio`/`video` so `logind` `uaccess` dynamically grants active-seat
+/// device access without permitting background keylogging or raw audio capture, `H7`).
 #[must_use]
 pub const fn user_groups(is_admin: bool) -> &'static str {
-    if is_admin { "wheel,video,input,audio,seat,storage" } else { "video,input,audio,seat,storage" }
+    if is_admin { "wheel,video,input,audio,seat,storage,network,lp,uucp" } else { "seat,network,lp" }
 }
 
-/// Install a `systemd-tmpfiles` rule that wipes `/home/guest` cleanly on boot for visitor privacy.
+/// Remove any legacy `/etc/tmpfiles.d/neodesk-guest.conf` (which skipped dotfiles via `R! /home/guest/*`, `M1`).
 ///
 /// # Errors
-/// Returns an error if `/etc/tmpfiles.d/neodesk-guest.conf` cannot be written.
-pub fn write_guest_cleanup_conf(root: &Path) -> Result<(), String> {
-    let dir = root.join("etc/tmpfiles.d");
-    fs::create_dir_all(&dir).map_err(|err| format!("mkdir etc/tmpfiles.d: {err}"))?;
-    let conf = "# NeoDesk OS Guest session reset on boot (visitor privacy)\ne /home/guest 0700 guest guest -\nR! /home/guest/* - - - -\n";
-    fs::write(dir.join("neodesk-guest.conf"), conf).map_err(|err| format!("write neodesk-guest.conf: {err}"))
+/// Returns an error if the stale file exists and cannot be removed.
+pub fn remove_stale_guest_tmpfiles(root: &Path) -> Result<(), String> {
+    let stale = root.join("etc/tmpfiles.d/neodesk-guest.conf");
+    if stale.exists() || stale.is_symlink() {
+        fs::remove_file(&stale).map_err(|err| format!("remove stale {}: {err}", stale.display()))?;
+    }
+    Ok(())
+}
+
+/// Optional login/unlock PIN configured during installer setup (`H282`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct PinSetup {
+    /// PIN format (`Pin4`, `Pin6`, or `Alphanumeric`).
+    pub kind: PinKind,
+    /// Cleartext PIN hashed via PBKDF2-HMAC-SHA256 into `/etc/neodesk/pins/<user>.toml`.
+    pub pin: String,
+}
+
+impl fmt::Debug for PinSetup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PinSetup").field("kind", &self.kind).field("pin", &"[REDACTED]").finish()
+    }
+}
+
+/// Write salted PBKDF2-HMAC-SHA256 PIN record (`0600` -> `0640`) and public `.meta` (`0644`)
+/// inside `<root>/etc/neodesk/pins/` for `username` (`H282`).
+///
+/// # Errors
+/// Returns a human-readable error if the username or PIN is invalid or writing fails.
+pub fn write_target_pin_files(
+    root: &Path,
+    username: &str,
+    setup: &PinSetup,
+    iterations: u32,
+) -> Result<PathBuf, String> {
+    if !pin::is_valid_username(username) {
+        return Err(format!("invalid username for PIN setup: {username:?}"));
+    }
+    let record = pin::create_record(setup.kind, &setup.pin, iterations)?;
+    let pins_dir = root.join("etc/neodesk/pins");
+    fs::create_dir_all(&pins_dir).map_err(|err| format!("mkdir etc/neodesk/pins: {err}"))?;
+    fs::set_permissions(&pins_dir, fs::Permissions::from_mode(0o755))
+        .map_err(|err| format!("chmod etc/neodesk/pins: {err}"))?;
+    let rec_path = pin::record_path(&pins_dir, username).ok_or_else(|| "invalid PIN record path".to_owned())?;
+    let meta_path = pin::meta_path(&pins_dir, username).ok_or_else(|| "invalid PIN meta path".to_owned())?;
+
+    let rec_fd = rustix::fs::open(
+        &rec_path,
+        rustix::fs::OFlags::WRONLY
+            | rustix::fs::OFlags::CREATE
+            | rustix::fs::OFlags::TRUNC
+            | rustix::fs::OFlags::NOFOLLOW,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+    )
+    .map_err(|err| format!("create PIN record {}: {err}", rec_path.display()))?;
+    let mut rec_file = fs::File::from(rec_fd);
+    rec_file
+        .write_all(pin::render_record(&record).as_bytes())
+        .map_err(|err| format!("write PIN record {}: {err}", rec_path.display()))?;
+    rec_file.sync_all().map_err(|err| format!("sync PIN record {}: {err}", rec_path.display()))?;
+    drop(rec_file);
+    fs::set_permissions(&rec_path, fs::Permissions::from_mode(0o640))
+        .map_err(|err| format!("chmod PIN record {}: {err}", rec_path.display()))?;
+    fs::write(&meta_path, pin::render_meta(PinMeta { enabled: true, kind: setup.kind }))
+        .map_err(|err| format!("write PIN metadata {}: {err}", meta_path.display()))?;
+    fs::set_permissions(&meta_path, fs::Permissions::from_mode(0o644))
+        .map_err(|err| format!("chmod PIN metadata {}: {err}", meta_path.display()))?;
+    Ok(rec_path)
 }
 
 /// New user account credentials passed cleanly into [`finalize_live_target`] (never logged or put in argv).
@@ -952,6 +1407,12 @@ pub struct AccountSpec<'a> {
     pub extra_users: &'a [ExtraUser],
     /// Whether to enable the sandboxed, non-admin Guest account.
     pub enable_guest: bool,
+    /// Optional login/unlock PIN for the primary administrator account (`H282`).
+    pub primary_pin: Option<&'a PinSetup>,
+    /// Optional PIN protecting the Guest account from unwanted entry (`H282`).
+    pub guest_pin: Option<&'a PinSetup>,
+    /// Selected time zone and keyboard layout (`#111`).
+    pub region: &'a RegionConfig,
 }
 
 /// Strip live-ISO-only artifacts from the installed target root and write installed greeter,
@@ -987,6 +1448,13 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
         fs::create_dir_all(&greetd_dir).map_err(|err| format!("mkdir etc/greetd: {err}"))?;
         fs::copy(&installed_greeter, greetd_dir.join("config.toml"))
             .map_err(|err| format!("install greetd config: {err}"))?;
+    }
+    let greeter_tpl = root.join("usr/share/neodesk/greeter.toml");
+    let greeter_dest = root.join("etc/neodesk/greeter.toml");
+    if greeter_tpl.is_file() && !greeter_dest.exists() {
+        let neodesk_etc = root.join("etc/neodesk");
+        fs::create_dir_all(&neodesk_etc).map_err(|err| format!("mkdir etc/neodesk: {err}"))?;
+        fs::copy(&greeter_tpl, &greeter_dest).map_err(|err| format!("install etc/neodesk/greeter.toml: {err}"))?;
     }
     // Install greetd silent handoff drop-ins (holds Plymouth splash seamlessly until neodesk-greeter draws, zero VT text).
     let greetd_dropin_src = root.join("usr/lib/systemd/system/greetd.service.d/10-neodesk-silent.conf");
@@ -1045,7 +1513,6 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
             .map_err(|err| format!("chmod 10-wheel: {err}"))?;
     }
     fs::write(root.join("etc/hostname"), "neodesk\n").map_err(|err| format!("write hostname: {err}"))?;
-    fs::write(root.join("etc/vconsole.conf"), "KEYMAP=us\n").map_err(|err| format!("write vconsole.conf: {err}"))?;
     configure_target_locale_files(root)?;
     Ok(())
 }
@@ -1241,10 +1708,17 @@ fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), 
         &[TARGET_MOUNT, "/usr/bin/useradd", "-m", "-G", user_groups(true), "-c", account.full_name, account.username],
         None,
     )?;
+    write_user_keyboard_layout(&root.join("home").join(account.username), &account.region.kb_layout)?;
     provision_user_standard_folders(root, account.username);
     let chpasswd_input = format!("{}:{}\n", account.username, account.password);
     run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(chpasswd_input.as_bytes()))?;
     seal_target_user_keyring(root, account.username, account.password);
+    if let Some(pin_setup) = account.primary_pin {
+        write_target_pin_files(root, account.username, pin_setup, DEFAULT_ITERATIONS)?;
+        let owner_group = format!("root:{}", account.username);
+        let target_rec = format!("/etc/neodesk/pins/{}.toml", account.username);
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chown", &owner_group, "--", &target_rec], None)?;
+    }
 
     for extra in account.extra_users {
         run_logged(
@@ -1261,6 +1735,7 @@ fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), 
             ],
             None,
         )?;
+        write_user_keyboard_layout(&root.join("home").join(&extra.username), &account.region.kb_layout)?;
         provision_user_standard_folders(root, &extra.username);
         let extra_pass = format!("{}:{}\n", extra.username, extra.password);
         run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(extra_pass.as_bytes()))?;
@@ -1270,12 +1745,26 @@ fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), 
     if account.enable_guest {
         run_logged(
             "/usr/bin/arch-chroot",
-            &[TARGET_MOUNT, "/usr/bin/useradd", "-m", "-G", user_groups(false), "-c", "Guest", GUEST_USERNAME],
+            &[TARGET_MOUNT, "/usr/bin/useradd", "-m", "-G", GUEST_GROUPS, "-c", "Guest", GUEST_USERNAME],
             None,
         )?;
+        write_user_keyboard_layout(&root.join("home").join(GUEST_USERNAME), &account.region.kb_layout)?;
         provision_user_standard_folders(root, GUEST_USERNAME);
-        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/passwd", "-d", GUEST_USERNAME], None)?;
-        write_guest_cleanup_conf(root)?;
+        if let Some(guest_pin) = account.guest_pin {
+            // Lock Unix password so empty-password login is blocked by PAM and only the Guest PIN succeeds (`H282`).
+            run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/passwd", "-l", GUEST_USERNAME], None)?;
+            write_target_pin_files(root, GUEST_USERNAME, guest_pin, DEFAULT_ITERATIONS)?;
+            let owner_group = format!("root:{GUEST_USERNAME}");
+            let target_rec = format!("/etc/neodesk/pins/{GUEST_USERNAME}.toml");
+            run_logged(
+                "/usr/bin/arch-chroot",
+                &[TARGET_MOUNT, "/usr/bin/chown", &owner_group, "--", &target_rec],
+                None,
+            )?;
+        } else {
+            run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/passwd", "-d", GUEST_USERNAME], None)?;
+        }
+        remove_stale_guest_tmpfiles(root)?;
     }
     Ok(())
 }
@@ -1385,6 +1874,7 @@ pub fn finalize_live_target(
     fs::write(mkinit_dir.join("99-neodesk.conf"), render_mkinitcpio_neodesk_conf())
         .map_err(|err| format!("write mkinitcpio conf: {err}"))?;
     cleanup_live_artifacts_for_target(root)?;
+    configure_target_region_and_keyboard(root, account.region)?;
     initialize_target_machine_and_services(root)?;
 
     emit(0.84, "Creating user accounts and saving Recovery Key safely…");
@@ -1408,7 +1898,7 @@ pub fn finalize_live_target(
         matches!(nvidia_branch, Some(NvidiaDriverBranch::OpenModern | NvidiaDriverBranch::Legacy580));
     let (_, flatpak_apps) = split_target_packages(extra_packages);
     install_missing_target_packages(root, &gpus, nvidia_branch, is_online_iso, extra_packages, emit)?;
-    enable_target_services(root)?;
+    enable_target_services(root, account.enable_guest)?;
     let nvidia_module_ready = configure_target_nvidia_support(root, nvidia_branch);
 
     finalize_target_services_and_caches(root, &flatpak_apps, emit)?;
@@ -1467,11 +1957,22 @@ fn initialize_target_machine_and_services(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Enable target systemd units AFTER all packages (including online-ISO completion packages and
+/// Return the mandatory target `systemd` units to enable inside `/mnt` (`neodesk-guest-reset.service`
+/// is included strictly when `enable_guest` is true, `M1`).
+#[must_use]
+pub fn mandatory_target_services(enable_guest: bool) -> Vec<&'static str> {
+    let mut units = vec!["greetd.service", "NetworkManager.service", "firewalld.service"];
+    if enable_guest {
+        units.push(GUEST_RESET_SERVICE);
+    }
+    units
+}
+
+/// Enable target `systemd` units AFTER all packages (including online-ISO completion packages and
 /// `neodesk`) are installed, enabling each unit individually so one optional missing unit never
-/// aborts the rest, and treating `greetd.service` and `firewalld.service` as mandatory (`H2`).
-fn enable_target_services(root: &Path) -> Result<(), String> {
-    const MANDATORY_UNITS: &[&str] = &["greetd.service", "NetworkManager.service", "firewalld.service"];
+/// aborts the rest, treating `greetd.service` and `firewalld.service` as mandatory (`H2`), and
+/// enabling `neodesk-guest-reset.service` only when Guest is enabled (`M1`).
+fn enable_target_services(root: &Path, enable_guest: bool) -> Result<(), String> {
     const OPTIONAL_UNITS: &[&str] = &[
         "bluetooth.service",
         "avahi-daemon.socket",
@@ -1483,10 +1984,15 @@ fn enable_target_services(root: &Path) -> Result<(), String> {
         "power-profiles-daemon.service",
         "scx_lavd.service",
         "neodesk-gpu-driver.service",
+        "neodesk-restrictions.service",
+        "neodesk-restrictions-time.timer",
         "seatd.service",
         "displaylink.service",
     ];
-    for unit in MANDATORY_UNITS {
+    if enable_guest {
+        remove_stale_guest_tmpfiles(root)?;
+    }
+    for unit in mandatory_target_services(enable_guest) {
         run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/systemctl", "enable", unit], None)
             .map_err(|err| format!("failed to enable mandatory service {unit}: {err}"))?;
     }
@@ -1529,16 +2035,49 @@ pub fn ensure_nsswitch_mdns(text: &str) -> String {
     lines.join("\n") + "\n"
 }
 
-fn initialize_target_pacman_keyring(root: &Path) -> Result<(), String> {
+/// Compute the ordered `pacman-key` commands needed inside target `/mnt` (`#107`).
+///
+/// `neodesk-keyring`'s `post_install` creates `etc/pacman.d/gnupg/pubring.gpg` containing ONLY
+/// NeoDesk's signing key while building the ISO, so gating `--populate archlinux` behind
+/// `!pubring.gpg` left target installs with `"unknown trust"` on every Arch package. Always run
+/// `--populate archlinux` and `--populate neodesk` whenever their keyring files are present,
+/// keeping only `--init` conditional on an absent `pubring.gpg`.
+#[must_use]
+pub fn target_keyring_commands(root: &Path) -> Vec<Vec<String>> {
+    let mut cmds = Vec::new();
     if !root.join("etc/pacman.d/gnupg/pubring.gpg").is_file() {
-        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--init"], None)
-            .map_err(|err| format!("initialize target pacman keyring: {err}"))?;
-        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--populate", "archlinux"], None)
-            .map_err(|err| format!("populate archlinux pacman keyring: {err}"))?;
+        cmds.push(vec!["/usr/bin/pacman-key".to_owned(), "--init".to_owned()]);
+    }
+    if root.join("usr/share/pacman/keyrings/archlinux.gpg").is_file() {
+        cmds.push(vec!["/usr/bin/pacman-key".to_owned(), "--populate".to_owned(), "archlinux".to_owned()]);
     }
     if root.join("usr/share/pacman/keyrings/neodesk.gpg").is_file() {
-        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--populate", "neodesk"], None)
-            .map_err(|err| format!("populate neodesk pacman keyring: {err}"))?;
+        cmds.push(vec!["/usr/bin/pacman-key".to_owned(), "--populate".to_owned(), "neodesk".to_owned()]);
+    }
+    cmds
+}
+
+/// Build the `arch-chroot` argument vector that replaces `neodesk-live` with the staged full
+/// `neodesk` package inside `/mnt` using the target's configured Arch mirrorlist (`#109`).
+#[must_use]
+pub fn offline_package_install_argv(pkg_filename: &str) -> Vec<String> {
+    vec![
+        TARGET_MOUNT.to_owned(),
+        "/usr/bin/pacman".to_owned(),
+        "-U".to_owned(),
+        "--noconfirm".to_owned(),
+        "--ask".to_owned(),
+        "4".to_owned(),
+        format!("/{ONLINE_OFFLINE_PKG_DIR}/{pkg_filename}"),
+    ]
+}
+
+fn initialize_target_pacman_keyring(root: &Path) -> Result<(), String> {
+    for cmd in target_keyring_commands(root) {
+        let mut argv = vec![TARGET_MOUNT];
+        argv.extend(cmd.iter().map(String::as_str));
+        run_logged("/usr/bin/arch-chroot", &argv, None)
+            .map_err(|err| format!("configure target pacman keyring ({}): {err}", cmd.join(" ")))?;
     }
     Ok(())
 }
@@ -1599,11 +2138,13 @@ fn install_missing_target_packages(
             .map(|e| e.path())
             .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".pkg.tar.zst")));
         if let Some(full_pkg) = full_pkg
-            && let Some(pkg_str) = full_pkg.to_str()
+            && let Some(pkg_name) = full_pkg.file_name().and_then(|n| n.to_str())
         {
-            // Replace `neodesk-live` with full `neodesk` atomically via `--ask 4` (never `-Rdd` first,
-            // so a failure cannot leave the installed drive without a desktop package, `H1`).
-            run_logged("/usr/bin/pacman", &["--root", TARGET_MOUNT, "-U", "--noconfirm", "--ask", "4", pkg_str], None)
+            // Replace `neodesk-live` with full `neodesk` atomically inside `arch-chroot /mnt` so
+            // pacman uses the target's configured Arch mirrors and keyring (`H1`, `#109`).
+            let argv_owned = offline_package_install_argv(pkg_name);
+            let argv_refs: Vec<&str> = argv_owned.iter().map(String::as_str).collect();
+            run_logged("/usr/bin/arch-chroot", &argv_refs, None)
                 .map_err(|err| format!("failed to install full NeoDesk desktop package: {err}"))?;
         } else {
             run_logged(
@@ -2179,15 +2720,243 @@ mod tests {
 
     #[test]
     fn user_groups_and_guest_cleanup_isolate_non_admin_and_guest_accounts() {
-        assert!(user_groups(true).split(',').any(|g| g == "wheel"));
-        assert!(!user_groups(false).split(',').any(|g| g == "wheel"));
-        assert!(user_groups(false).split(',').any(|g| g == "audio"));
+        let admin: Vec<&str> = user_groups(true).split(',').collect();
+        assert!(admin.contains(&"wheel"));
+        assert!(admin.contains(&"seat"));
+        assert!(admin.contains(&"network"));
+        assert!(admin.contains(&"lp"));
+        assert!(admin.contains(&"uucp"));
+
+        let standard: Vec<&str> = user_groups(false).split(',').collect();
+        assert!(standard.contains(&"seat"));
+        assert!(standard.contains(&"network"));
+        assert!(standard.contains(&"lp"));
+        assert!(!standard.contains(&"wheel"), "standard user must never get wheel");
+        assert!(!standard.contains(&"input"), "standard user must omit input (H7)");
+        assert!(!standard.contains(&"audio"), "standard user must omit audio (H7)");
+        assert!(!standard.contains(&"video"), "standard user must omit video (H7)");
+
+        assert_eq!(GUEST_GROUPS, "seat", "guest must only be in seat (H7)");
+        assert!(!mandatory_target_services(false).contains(&GUEST_RESET_SERVICE));
+        assert!(mandatory_target_services(true).contains(&GUEST_RESET_SERVICE));
 
         let tmp = tempfile::tempdir().expect("tempdir");
-        write_guest_cleanup_conf(tmp.path()).expect("guest tmpfiles");
-        let conf = fs::read_to_string(tmp.path().join("etc/tmpfiles.d/neodesk-guest.conf")).expect("read");
-        assert!(conf.contains("/home/guest"));
-        assert!(conf.contains("0700 guest guest"));
+        let stale = tmp.path().join("etc/tmpfiles.d/neodesk-guest.conf");
+        fs::create_dir_all(stale.parent().expect("parent")).expect("mkdir tmpfiles.d");
+        fs::write(&stale, "R! /home/guest/* - - - -\n").expect("write stale tmpfiles");
+        remove_stale_guest_tmpfiles(tmp.path()).expect("remove stale tmpfiles");
+        assert!(!stale.exists(), "stale neodesk-guest.conf must be removed (M1)");
+        remove_stale_guest_tmpfiles(tmp.path()).expect("idempotent when absent");
+    }
+
+    #[test]
+    fn configure_target_region_and_keyboard_sets_localtime_vconsole_and_hyprland_settings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        let tz_file = root.join("usr/share/zoneinfo/America/Los_Angeles");
+        fs::create_dir_all(tz_file.parent().expect("parent")).expect("mkdir zoneinfo");
+        fs::write(&tz_file, b"TZif2-stub").expect("write tz stub");
+        fs::create_dir_all(root.join("etc")).expect("mkdir etc");
+        std::os::unix::fs::symlink("/usr/share/zoneinfo/UTC", root.join("etc/localtime")).expect("stale link");
+
+        // Pre-seed skel hyprland-settings.json to verify existing keys are preserved cleanly.
+        let skel_settings = root.join("etc/skel/.local/state/neodesk/hyprland-settings.json");
+        fs::create_dir_all(skel_settings.parent().expect("parent")).expect("mkdir skel state");
+        fs::write(&skel_settings, r#"{"config":{"input":{"smooth_scroll":false}},"gestures":[]}"#).expect("seed json");
+
+        let region = RegionConfig {
+            timezone: "America/Los_Angeles".to_owned(),
+            kb_layout: "de".to_owned(),
+            vconsole_keymap: "de-latin1".to_owned(),
+        };
+        configure_target_region_and_keyboard(root, &region).expect("configure region & keyboard");
+
+        assert_eq!(
+            fs::read_link(root.join("etc/localtime")).expect("read localtime symlink"),
+            Path::new("/usr/share/zoneinfo/America/Los_Angeles")
+        );
+        let vconsole = fs::read_to_string(root.join("etc/vconsole.conf")).expect("read vconsole.conf");
+        assert!(vconsole.contains("KEYMAP=de-latin1\n"), "vconsole missing KEYMAP: {vconsole}");
+        assert!(vconsole.contains("XKBLAYOUT=de\n"), "vconsole missing XKBLAYOUT: {vconsole}");
+        let xorg_kbd = fs::read_to_string(root.join("etc/X11/xorg.conf.d/00-keyboard.conf")).expect("read xorg kbd");
+        assert!(xorg_kbd.contains("Option \"XkbLayout\" \"de\""));
+        let env_kbd =
+            fs::read_to_string(root.join("etc/environment.d/90-neodesk-keyboard.conf")).expect("read env kbd");
+        assert_eq!(env_kbd, "XKB_DEFAULT_LAYOUT=de\n");
+
+        let skel_raw = fs::read_to_string(&skel_settings).expect("read skel hyprland-settings.json");
+        let parsed: Value = serde_json::from_str(&skel_raw).expect("parse skel json");
+        assert_eq!(parsed["config"]["input"]["kb_layout"], Value::String("de".to_owned()));
+        assert_eq!(parsed["config"]["input"]["smooth_scroll"], Value::Bool(false));
+        let hypr = neodesk_core::compositor::hyprland_settings::HyprSettings::from_json(&skel_raw)
+            .expect("neodesk-comp/Settings HyprSettings must parse written file");
+        assert_eq!(hypr.config["input"]["kb_layout"], Value::String("de".to_owned()));
+
+        // Path traversal & malformed time zones must be strictly refused.
+        for bad_tz in ["../../etc/passwd", "../UTC", "/America/Los_Angeles", "America/Los_Angeles/", "UTC\nfoo", ""] {
+            assert!(!is_valid_timezone(bad_tz), "expected invalid tz: {bad_tz:?}");
+            let bad = RegionConfig { timezone: bad_tz.to_owned(), ..region.clone() };
+            assert!(configure_target_region_and_keyboard(root, &bad).is_err());
+        }
+        let missing_tz = RegionConfig { timezone: "Mars/Olympus".to_owned(), ..region };
+        assert!(configure_target_region_and_keyboard(root, &missing_tz).is_err());
+
+        // Host timezone detection, zoneinfo discovery, and curated keyboard layouts table.
+        assert_eq!(detect_host_timezone_from(&root.join("etc/localtime")), "America/Los_Angeles");
+        assert_eq!(detect_host_timezone_from(&root.join("etc/no-such-localtime")), "UTC");
+        let discovered = discover_timezones_in(&root.join("usr/share/zoneinfo"));
+        assert_eq!(discovered, vec!["America/Los_Angeles".to_owned()]);
+        let fallback = discover_timezones_in(&root.join("missing/zoneinfo"));
+        assert!(fallback.contains(&"UTC".to_owned()));
+        assert!(fallback.contains(&"America/Los_Angeles".to_owned()));
+
+        let layouts = keyboard_layouts();
+        assert_eq!(layouts.len(), 27);
+        assert!(layouts.iter().any(|l| l.xkb_layout == "de" && l.vconsole_keymap == "de-latin1"));
+        assert!(layouts.iter().any(|l| l.xkb_layout == "jp" && l.vconsole_keymap == "jp106"));
+        for layout in layouts {
+            assert_ne!(layout.label, "");
+            assert!(is_valid_xkb_layout(layout.xkb_layout), "invalid xkb: {}", layout.xkb_layout);
+            assert!(is_valid_vconsole_keymap(layout.vconsole_keymap), "invalid keymap: {}", layout.vconsole_keymap);
+        }
+    }
+
+    #[test]
+    fn target_pin_files_hash_and_verify_for_primary_and_guest_accounts() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let primary = PinSetup { kind: PinKind::Pin4, pin: "4829".to_owned() };
+        let guest = PinSetup { kind: PinKind::Pin6, pin: "192837".to_owned() };
+        assert!(!format!("{primary:?}").contains("4829"), "PinSetup Debug must redact secret PIN");
+
+        let p_rec = write_target_pin_files(tmp.path(), "alex", &primary, 1_000).expect("primary pin");
+        let g_rec = write_target_pin_files(tmp.path(), GUEST_USERNAME, &guest, 1_000).expect("guest pin");
+
+        let pins_dir = tmp.path().join("etc/neodesk/pins");
+        assert_eq!(fs::metadata(&p_rec).expect("meta").permissions().mode() & 0o777, 0o640);
+        assert_eq!(fs::metadata(&g_rec).expect("meta").permissions().mode() & 0o777, 0o640);
+        assert_eq!(pin::read_pin_meta(&pins_dir, "alex"), Some(PinMeta { enabled: true, kind: PinKind::Pin4 }));
+        assert_eq!(pin::read_pin_meta(&pins_dir, GUEST_USERNAME), Some(PinMeta { enabled: true, kind: PinKind::Pin6 }));
+        assert_eq!(pin::verify_user_pin(&pins_dir, "alex", "4829", 100), pin::PinVerifyOutcome::Matched);
+        assert!(matches!(pin::verify_user_pin(&pins_dir, "alex", "0000", 100), pin::PinVerifyOutcome::Mismatch { .. }));
+        assert_eq!(pin::verify_user_pin(&pins_dir, GUEST_USERNAME, "192837", 100), pin::PinVerifyOutcome::Matched);
+        assert!(matches!(
+            pin::verify_user_pin(&pins_dir, GUEST_USERNAME, "", 100),
+            pin::PinVerifyOutcome::Mismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn target_keyring_commands_always_populates_archlinux_even_when_neodesk_pubring_exists() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let kr_dir = tmp.path().join("usr/share/pacman/keyrings");
+        let gnupg_dir = tmp.path().join("etc/pacman.d/gnupg");
+        fs::create_dir_all(&kr_dir).expect("mkdir keyrings");
+        fs::write(kr_dir.join("archlinux.gpg"), b"arch").expect("arch gpg");
+        fs::write(kr_dir.join("neodesk.gpg"), b"neodesk").expect("neodesk gpg");
+
+        // Fresh target without pubring.gpg runs --init, --populate archlinux, and --populate neodesk.
+        let fresh = target_keyring_commands(tmp.path());
+        assert_eq!(
+            fresh,
+            vec![
+                vec!["/usr/bin/pacman-key", "--init"],
+                vec!["/usr/bin/pacman-key", "--populate", "archlinux"],
+                vec!["/usr/bin/pacman-key", "--populate", "neodesk"],
+            ]
+        );
+
+        // ISO target where neodesk-keyring already created pubring.gpg MUST still populate archlinux (`#107`).
+        fs::create_dir_all(&gnupg_dir).expect("mkdir gnupg");
+        fs::write(gnupg_dir.join("pubring.gpg"), b"neodesk-only-keyring").expect("pubring");
+        let existing = target_keyring_commands(tmp.path());
+        assert_eq!(
+            existing,
+            vec![
+                vec!["/usr/bin/pacman-key", "--populate", "archlinux"],
+                vec!["/usr/bin/pacman-key", "--populate", "neodesk"],
+            ]
+        );
+    }
+
+    #[test]
+    fn offline_package_install_uses_arch_chroot_and_target_path() {
+        let argv = offline_package_install_argv("neodesk-0.2.11-1-x86_64.pkg.tar.zst");
+        assert_eq!(
+            argv,
+            vec![
+                TARGET_MOUNT,
+                "/usr/bin/pacman",
+                "-U",
+                "--noconfirm",
+                "--ask",
+                "4",
+                "/usr/share/neodesk/offline-pkg/neodesk-0.2.11-1-x86_64.pkg.tar.zst",
+            ]
+        );
+    }
+
+    fn parse_pkgbuild_array(text: &str, name: &str) -> Vec<String> {
+        let needle = format!("{name}=(");
+        let Some(start) = text.find(&needle) else { return Vec::new() };
+        let body = &text[start + needle.len()..];
+        let Some(end) = body.find(')') else { return Vec::new() };
+        let slice = &body[..end];
+        let mut items = Vec::new();
+        let mut chars = slice.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\'' {
+                let mut tok = String::new();
+                for inner in chars.by_ref() {
+                    if inner == '\'' {
+                        break;
+                    }
+                    tok.push(inner);
+                }
+                let base = tok.split(&['<', '>', '='][..]).next().unwrap_or(&tok).trim();
+                if !base.is_empty() {
+                    items.push(base.to_owned());
+                }
+            }
+        }
+        items
+    }
+
+    #[test]
+    fn online_completion_packages_cover_every_pkgbuild_dependency() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pk_path = repo_root.join("packaging/arch/PKGBUILD");
+        let live_pk_path = repo_root.join("packaging/repo/neodesk-live/PKGBUILD");
+        let online_iso_path = repo_root.join("packaging/iso/packages.online.x86_64");
+        if !pk_path.is_file() || !live_pk_path.is_file() || !online_iso_path.is_file() {
+            return;
+        }
+        let pk_text = fs::read_to_string(&pk_path).expect("read PKGBUILD");
+        let live_pk_text = fs::read_to_string(&live_pk_path).expect("read neodesk-live PKGBUILD");
+        let online_iso_text = fs::read_to_string(&online_iso_path).expect("read packages.online.x86_64");
+
+        let mut covered: BTreeSet<String> = ONLINE_COMPLETION_PACKAGES.iter().map(|s| (*s).to_owned()).collect();
+        covered.extend(parse_pkgbuild_array(&live_pk_text, "depends"));
+        for line in online_iso_text.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                covered.insert(trimmed.to_owned());
+            }
+        }
+        // `wine-neodesk` provides `wine`, and `opencl-mesa-neodesk` provides `opencl-mesa`.
+        if covered.contains("wine-neodesk") {
+            covered.insert("wine".to_owned());
+        }
+        if covered.contains("opencl-mesa-neodesk") {
+            covered.insert("opencl-mesa".to_owned());
+        }
+
+        let mut required: BTreeSet<String> = parse_pkgbuild_array(&pk_text, "depends").into_iter().collect();
+        required.extend(parse_pkgbuild_array(&pk_text, "depends_x86_64"));
+        let missing: Vec<&String> = required.iter().filter(|dep| !covered.contains(*dep)).collect();
+        assert!(
+            missing.is_empty(),
+            "ONLINE_COMPLETION_PACKAGES drifted from packaging/arch/PKGBUILD depends (#109): missing {missing:?}"
+        );
     }
 
     #[test]

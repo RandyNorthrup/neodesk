@@ -290,7 +290,7 @@ pub(crate) fn migrate_create_user(
         "false" => false,
         _ => return Err(HelperError::Refused(format!("is_admin must be true or false, got {is_admin_raw:?}"))),
     };
-    let groups = if is_admin { "wheel,video,input,audio,seat,storage" } else { "video,input,audio,seat,storage" };
+    let groups = if is_admin { "wheel,video,input,audio,seat,storage" } else { "seat,network,lp" };
     let code = (env.run)(&[USERADD, "-m", "-s", "/bin/bash", "-c", full_name, "-G", groups, "--", username]);
     if code == 9 {
         return Err(HelperError::Refused(format!("user account {username:?} already exists")));

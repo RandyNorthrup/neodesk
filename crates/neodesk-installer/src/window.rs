@@ -13,13 +13,16 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use neodesk_core::compositor::hyprland_settings::STATE_FILE as HYPRLAND_SETTINGS_FILE;
+use neodesk_core::compositor::neodesk::NeoDeskComp;
 use neodesk_core::config::AppearanceConfig;
+use neodesk_core::paths;
 use neodesk_core::responsive::overlay_sheet_size;
 use neodesk_core::theme::model;
 use neodesk_core::theme::render::neodesk_css::{self, DEFAULT_BLUR_PX, DEFAULT_RADIUS_PX};
@@ -29,10 +32,14 @@ use crate::disk::{
     FreeSpaceSide, InstallTarget, MIN_INSTALL_BYTES, ONE_GIB, ResizablePartition, TargetKind, build_partition_plan,
     build_resize_move_plan, describe_resize_move, format_bytes, low_battery_warning,
 };
-use crate::engine::{WorkerCommand, start_background_install, validate_account_plan};
+use crate::engine::{WorkerCommand, start_background_install, validate_account_plan, validate_pin_setup};
 use crate::hardware::{CURATED_BUNDLES, detect_gpus_in, media_codec_summary};
-use crate::live::ExtraUser;
+use crate::live::{
+    ExtraUser, RegionConfig, detect_host_timezone, discover_timezones, is_valid_timezone, is_valid_vconsole_keymap,
+    is_valid_xkb_layout, keyboard_layouts, rescan_live_storage, write_hyprland_kb_layout,
+};
 use crate::showcase::{AUTO_ADVANCE_SECS, SHOWCASE_SLIDES, ShowcaseSlide, next_slide_index, prev_slide_index};
+use neodesk_pam::pin::PinKind;
 
 /// Centred glass sheet default width (matches Settings' floating overlay scale).
 pub const SHEET_WIDTH_PX: i32 = 920;
@@ -41,6 +48,8 @@ pub const SHEET_HEIGHT_PX: i32 = 640;
 const SHEET_MIN_W: i32 = 340;
 /// How often the window polls install progress updates.
 const PROGRESS_POLL: Duration = Duration::from_millis(80);
+/// How often the window polls the non-blocking background `GeoIP` time zone lookup.
+const GEOIP_POLL: Duration = Duration::from_millis(250);
 const SHEET_MIN_H: i32 = 340;
 const ALL_EDGES: [Edge; 4] = [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom];
 
@@ -126,6 +135,19 @@ window.neodesk-surface {
   border: 1px solid rgba(138, 157, 182, 0.45);
   border-radius: 10px;
   padding: 10px 14px;
+}
+.inst-log-scroll {
+  background: rgba(11, 14, 18, 0.78);
+  border: 1px solid rgba(138, 157, 182, 0.34);
+  border-radius: 12px;
+  padding: 6px;
+}
+textview.inst-log-view,
+textview.inst-log-view text {
+  background: transparent;
+  color: #dce4ef;
+  font-family: monospace;
+  font-size: 9pt;
 }
 .neodesk-glass button.inst-primary {
   background: #8a9db6;
@@ -356,6 +378,10 @@ pub struct WindowOptions {
     pub demo_mode: bool,
     /// Optional sandbox root where the `0600` Desktop Recovery Key is written in `--demo` mode.
     pub demo_recovery_root: Option<PathBuf>,
+    /// Optional initial XKB keyboard layout (used when `neodesk-live-session` reloads `cage`).
+    pub initial_kb: Option<String>,
+    /// Optional initial IANA time zone (preserved across a live `cage` keyboard layout reload).
+    pub initial_tz: Option<String>,
     /// Available safe destinations (live USB already excluded).
     pub targets: Vec<InstallTarget>,
     /// Existing partitions eligible for non-destructive shrink/move alongside NeoDesk OS.
@@ -370,17 +396,41 @@ struct ResizeChoice {
     side: FreeSpaceSide,
 }
 
+#[derive(Debug, Clone, Default)]
+struct AccountDraft {
+    full_name: String,
+    username: String,
+    password: String,
+    extra_users: Vec<ExtraUser>,
+    enable_guest: bool,
+    region: RegionConfig,
+}
+
+struct PinStepWidgets {
+    primary_title: gtk::Label,
+    guest_card: gtk::Box,
+    guest_switch: gtk::Switch,
+    err_lbl: gtk::Label,
+    finish_btn: gtk::Button,
+}
+
 struct InstallerState {
     window: gtk::ApplicationWindow,
     stack: gtk::Stack,
-    targets: Vec<InstallTarget>,
-    resizable_partitions: Vec<ResizablePartition>,
+    targets: RefCell<Vec<InstallTarget>>,
+    resizable_partitions: RefCell<Vec<ResizablePartition>>,
+    disk_list_box: gtk::Box,
+    resize_section_box: gtk::Box,
     target_buttons: RefCell<Vec<gtk::Button>>,
     selected_idx: Cell<usize>,
     resize_choice: RefCell<ResizeChoice>,
     resize_switch: RefCell<Option<gtk::Switch>>,
     encrypt_enabled: Cell<bool>,
     recovery_key: RefCell<Option<RecoveryKey>>,
+    region: RefCell<RegionConfig>,
+    tz_user_modified: Cell<bool>,
+    account_draft: RefCell<AccountDraft>,
+    pin_widgets: RefCell<Option<PinStepWidgets>>,
     worker_tx: RefCell<Option<Sender<WorkerCommand>>>,
     progress_bar: gtk::ProgressBar,
     progress_lbl: gtk::Label,
@@ -392,8 +442,22 @@ struct InstallerState {
     recovery_saved_lbl: gtk::Label,
     done_note_lbl: gtk::Label,
     showcase_continue_btn: gtk::Button,
+    error_summary_lbl: gtk::Label,
+    error_log_buf: gtk::TextBuffer,
     demo_mode: bool,
     demo_recovery_root: Option<PathBuf>,
+}
+
+/// Condense a potentially multi-line command error (such as full `pacman` output) into a concise
+/// single-line headline so the installer layout never stretches horizontally (`#107`).
+#[must_use]
+pub fn summarize_install_error(raw: &str) -> String {
+    const MAX_CHARS: usize = 160;
+    let first =
+        raw.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("An unexpected installation error occurred.");
+    let mut chars = first.chars();
+    let truncated: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() { format!("{truncated}…") } else { truncated }
 }
 
 fn wire_demo_dismiss(window: &gtk::ApplicationWindow, sheet: &gtk::Box) {
@@ -515,7 +579,13 @@ fn build_installer_state(
     opts: WindowOptions,
 ) -> Rc<InstallerState> {
     let progress_bar = gtk::ProgressBar::builder().css_classes(["inst-progress"]).build();
-    let progress_lbl = gtk::Label::builder().halign(gtk::Align::Start).css_classes(["inst-sub"]).wrap(true).build();
+    let progress_lbl = gtk::Label::builder()
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .max_width_chars(74)
+        .css_classes(["inst-sub"])
+        .build();
     let confirm_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
@@ -541,14 +611,28 @@ fn build_installer_state(
         .visible(false)
         .css_classes(["inst-primary"])
         .build();
+    let error_summary_lbl = gtk::Label::builder()
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .css_classes(["inst-warn"])
+        .build();
+    let error_log_buf = gtk::TextBuffer::new(None);
 
     let default_neodesk = opts.resizable_partitions.first().map_or(MIN_INSTALL_BYTES, default_neodesk_bytes_for);
+    let disk_list_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let resize_section_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(0).build();
+    let tz_user_modified = opts.initial_tz.as_deref().is_some_and(is_valid_timezone);
+    let initial_region = initial_region_from_opts(opts.initial_kb.as_deref(), opts.initial_tz.as_deref());
 
     Rc::new(InstallerState {
         window: window.clone(),
         stack: stack.clone(),
-        targets: opts.targets,
-        resizable_partitions: opts.resizable_partitions,
+        targets: RefCell::new(opts.targets),
+        resizable_partitions: RefCell::new(opts.resizable_partitions),
+        disk_list_box,
+        resize_section_box,
         target_buttons: RefCell::new(Vec::new()),
         selected_idx: Cell::new(0),
         resize_choice: RefCell::new(ResizeChoice {
@@ -560,6 +644,10 @@ fn build_installer_state(
         resize_switch: RefCell::new(None),
         encrypt_enabled: Cell::new(false),
         recovery_key: RefCell::new(None),
+        region: RefCell::new(initial_region),
+        tz_user_modified: Cell::new(tz_user_modified),
+        account_draft: RefCell::new(AccountDraft::default()),
+        pin_widgets: RefCell::new(None),
         worker_tx: RefCell::new(None),
         progress_bar,
         progress_lbl,
@@ -571,6 +659,8 @@ fn build_installer_state(
         recovery_saved_lbl,
         done_note_lbl,
         showcase_continue_btn,
+        error_summary_lbl,
+        error_log_buf,
         demo_mode: opts.demo_mode,
         demo_recovery_root: opts.demo_recovery_root,
     })
@@ -607,7 +697,7 @@ pub fn open_window(app: &gtk::Application, opts: WindowOptions) {
     let state = build_installer_state(&window, &stack, opts);
 
     let step_lbl = gtk::Label::builder()
-        .label("Step 1 of 3 · Storage")
+        .label("Step 1 of 5 · Region & Keyboard")
         .valign(gtk::Align::Center)
         .css_classes(["inst-sub"])
         .build();
@@ -615,12 +705,15 @@ pub fn open_window(app: &gtk::Application, opts: WindowOptions) {
     progress_banner.append(&state.progress_bar);
     progress_banner.append(&state.progress_lbl);
 
+    stack.add_named(&build_region_screen(&state), Some("region"));
     stack.add_named(&build_disk_screen(&state), Some("disk"));
     stack.add_named(&build_optional_software_screen(&state), Some("apps"));
     stack.add_named(&build_account_screen(&state), Some("account"));
+    stack.add_named(&build_pin_screen(&state), Some("pin"));
     stack.add_named(&build_showcase_screen(&state), Some("showcase"));
+    stack.add_named(&build_error_screen(&state), Some("error"));
     stack.add_named(&build_done_screen(&state), Some("done"));
-    stack.set_visible_child_name("disk");
+    stack.set_visible_child_name("region");
 
     let inner_scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
@@ -639,11 +732,14 @@ pub fn open_window(app: &gtk::Application, opts: WindowOptions) {
         scroll_reset.vadjustment().set_value(0.0);
         let name = s.visible_child_name();
         let (title, show_progress) = match name.as_deref() {
-            Some("apps") => ("Step 2 of 3 · Optional Software", true),
-            Some("account") => ("Step 3 of 3 · Accounts", true),
+            Some("disk") => ("Step 2 of 5 · Storage", false),
+            Some("apps") => ("Step 3 of 5 · Optional Software", true),
+            Some("account") => ("Step 4 of 5 · Accounts", true),
+            Some("pin") => ("Step 5 of 5 · Quick-Unlock PIN (Optional)", true),
             Some("showcase") => ("Installing NeoDesk OS", true),
+            Some("error") => ("Installation Stopped", false),
             Some("done") => ("Complete", false),
-            _ => ("Step 1 of 3 · Storage", false),
+            _ => ("Step 1 of 5 · Region & Keyboard", false),
         };
         step_ref.set_label(title);
         banner_ref.set_visible(show_progress);
@@ -700,9 +796,11 @@ fn build_disk_screen(state: &Rc<InstallerState>) -> gtk::Box {
         page.append(&warn);
     }
 
-    page.append(&build_target_cards(state));
+    rebuild_disk_list_box(state);
+    page.append(&state.disk_list_box);
     page.append(&build_encryption_row(state));
-    page.append(&build_resize_move_section(state));
+    rebuild_resize_section_box(state);
+    page.append(&state.resize_section_box);
 
     // Inline confirmation gate (destructive erase for disks/partitions, or calm non-destructive check for resize/move).
     state.confirm_box.append(&state.confirm_lbl);
@@ -726,12 +824,12 @@ fn build_disk_screen(state: &Rc<InstallerState>) -> gtk::Box {
     start_btn.connect_clicked(move |_| {
         let choice = st_start.resize_choice.borrow().clone();
         if choice.enabled {
-            let Some(part) = st_start.resizable_partitions.get(choice.part_idx) else { return };
-            match build_resize_move_plan(part, choice.neodesk_bytes, choice.side, st_start.encrypt_enabled.get()) {
+            let Some(part) = st_start.resizable_partitions.borrow().get(choice.part_idx).cloned() else { return };
+            match build_resize_move_plan(&part, choice.neodesk_bytes, choice.side, st_start.encrypt_enabled.get()) {
                 Ok(_) => {
                     st_start.confirm_lbl.set_label(&format!(
                         "Non-destructive resize & install: {}",
-                        describe_resize_move(part, choice.neodesk_bytes, choice.side)
+                        describe_resize_move(&part, choice.neodesk_bytes, choice.side)
                     ));
                     st_start.confirm_go.set_label("Confirm Resize & Start Install");
                     st_start.confirm_go.remove_css_class("inst-danger");
@@ -747,7 +845,7 @@ fn build_disk_screen(state: &Rc<InstallerState>) -> gtk::Box {
             }
             return;
         }
-        let Some(target) = st_start.targets.get(st_start.selected_idx.get()) else { return };
+        let Some(target) = st_start.targets.borrow().get(st_start.selected_idx.get()).cloned() else { return };
         if target.has_data || target.kind == TargetKind::ReplacePartition {
             let action = if target.kind == TargetKind::ReplacePartition {
                 format!("Delete partition {} ({}) and replace it with NeoDesk OS? All data on this partition will be permanently erased.", target.display_name, target.data_summary)
@@ -765,13 +863,37 @@ fn build_disk_screen(state: &Rc<InstallerState>) -> gtk::Box {
             begin_install_now(&st_start);
         }
     });
-    page.append(&start_btn);
+    let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    let back_btn = gtk::Button::builder().label("Back to Region & Keyboard").css_classes(["inst-secondary"]).build();
+    let st_back = Rc::clone(state);
+    back_btn.connect_clicked(move |_| st_back.stack.set_visible_child_name("region"));
+    actions.append(&back_btn);
+    actions.append(&gtk::Box::builder().hexpand(true).build());
+    actions.append(&start_btn);
+    page.append(&actions);
     page
 }
 
-fn build_target_cards(state: &Rc<InstallerState>) -> gtk::Box {
-    let cards_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    for (idx, target) in state.targets.iter().enumerate() {
+fn rebuild_disk_list_box(state: &Rc<InstallerState>) {
+    while let Some(child) = state.disk_list_box.first_child() {
+        state.disk_list_box.remove(&child);
+    }
+    state.target_buttons.borrow_mut().clear();
+
+    let targets = state.targets.borrow().clone();
+    if targets.is_empty() {
+        state.disk_list_box.append(
+            &gtk::Label::builder()
+                .label("No installable disks detected. Connect a drive and try again.")
+                .halign(gtk::Align::Start)
+                .wrap(true)
+                .css_classes(["inst-warn"])
+                .build(),
+        );
+        return;
+    }
+
+    for (idx, target) in targets.iter().enumerate() {
         let btn_inner = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).build();
         let kind_tag = if target.kind == TargetKind::WholeDisk { "Whole Disk" } else { "Partition" };
         btn_inner.append(
@@ -797,7 +919,8 @@ fn build_target_cards(state: &Rc<InstallerState>) -> gtk::Box {
         btn.connect_clicked(move |_| {
             st.selected_idx.set(idx);
             st.confirm_box.set_visible(false);
-            if let Some(sw) = st.resize_switch.borrow().as_ref()
+            let resize_sw = st.resize_switch.borrow().clone();
+            if let Some(sw) = resize_sw
                 && sw.is_active()
             {
                 sw.set_active(false);
@@ -810,9 +933,41 @@ fn build_target_cards(state: &Rc<InstallerState>) -> gtk::Box {
                 }
             }
         });
-        cards_box.append(&btn);
+        state.disk_list_box.append(&btn);
     }
-    cards_box
+}
+
+fn rebuild_resize_section_box(state: &Rc<InstallerState>) {
+    while let Some(child) = state.resize_section_box.first_child() {
+        state.resize_section_box.remove(&child);
+    }
+    *state.resize_switch.borrow_mut() = None;
+    state.resize_section_box.append(&build_resize_move_section(state));
+}
+
+/// Re-scan live storage after a failed install (`H11`), reset disk & resize selection state,
+/// and rebuild the disk cards + resize dropdown so a post-partition retry never double-shrinks.
+fn refresh_disk_screen_on_retry(state: &Rc<InstallerState>) {
+    if !state.demo_mode
+        && let Ok((fresh_targets, fresh_resizable)) = rescan_live_storage()
+    {
+        *state.targets.borrow_mut() = fresh_targets;
+        *state.resizable_partitions.borrow_mut() = fresh_resizable;
+    }
+    state.selected_idx.set(0);
+    state.confirm_box.set_visible(false);
+    let prev_switch = state.resize_switch.borrow().clone();
+    if let Some(sw) = prev_switch
+        && sw.is_active()
+    {
+        sw.set_active(false);
+    }
+    let default_neodesk =
+        state.resizable_partitions.borrow().first().map_or(MIN_INSTALL_BYTES, default_neodesk_bytes_for);
+    *state.resize_choice.borrow_mut() =
+        ResizeChoice { enabled: false, part_idx: 0, neodesk_bytes: default_neodesk, side: FreeSpaceSide::After };
+    rebuild_disk_list_box(state);
+    rebuild_resize_section_box(state);
 }
 
 fn build_encryption_row(state: &Rc<InstallerState>) -> gtk::Box {
@@ -915,12 +1070,12 @@ fn draw_resize_bar(
 
 fn sync_resize_preview(state: &Rc<InstallerState>, widgets: &ResizePreviewWidgets) {
     let choice = state.resize_choice.borrow().clone();
-    let Some(part) = state.resizable_partitions.get(choice.part_idx) else { return };
+    let Some(part) = state.resizable_partitions.borrow().get(choice.part_idx).cloned() else { return };
     let kept = part.size_bytes.saturating_sub(choice.neodesk_bytes);
 
     widgets.kept_lbl.set_label(&format!("Kept: {} ({} files safe)", format_bytes(kept), format_bytes(part.used_bytes)));
     widgets.neodesk_lbl.set_label(&format!("New for NeoDesk OS: {}", format_bytes(choice.neodesk_bytes)));
-    widgets.summary_lbl.set_label(&describe_resize_move(part, choice.neodesk_bytes, choice.side));
+    widgets.summary_lbl.set_label(&describe_resize_move(&part, choice.neodesk_bytes, choice.side));
 
     if choice.enabled {
         widgets.status_pill.set_label(&format!("Active · {}", format_bytes(choice.neodesk_bytes)));
@@ -987,7 +1142,7 @@ fn build_resize_move_section(state: &Rc<InstallerState>) -> gtk::Box {
         .css_classes(["inst-dropdown-body"])
         .build();
 
-    if state.resizable_partitions.is_empty() {
+    if state.resizable_partitions.borrow().is_empty() {
         body.append(
             &gtk::Label::builder()
                 .label("No resizable partitions detected on this computer. Select a disk above to install.")
@@ -1029,7 +1184,8 @@ fn populate_resize_move_body(state: &Rc<InstallerState>, body: &gtk::Box, status
     enable_row.append(&enable_sw);
     body.append(&enable_row);
 
-    let names: Vec<&str> = state.resizable_partitions.iter().map(|p| p.display_name.as_str()).collect();
+    let parts = state.resizable_partitions.borrow().clone();
+    let names: Vec<&str> = parts.iter().map(|p| p.display_name.as_str()).collect();
     let part_drop = gtk::DropDown::new(Some(gtk::StringList::new(&names)), gtk::Expression::NONE);
     part_drop.update_property(&[gtk::accessible::Property::Label("Partition to resize")]);
     body.append(&part_drop);
@@ -1038,7 +1194,7 @@ fn populate_resize_move_body(state: &Rc<InstallerState>, body: &gtk::Box, status
     let st_draw = Rc::clone(state);
     bar.set_draw_func(move |_, cr, w, h| {
         let choice = st_draw.resize_choice.borrow();
-        if let Some(part) = st_draw.resizable_partitions.get(choice.part_idx) {
+        if let Some(part) = st_draw.resizable_partitions.borrow().get(choice.part_idx) {
             draw_resize_bar(cr, w, h, part, choice.neodesk_bytes, choice.side);
         }
     });
@@ -1064,7 +1220,7 @@ fn populate_resize_move_body(state: &Rc<InstallerState>, body: &gtk::Box, status
     scale.set_draw_value(false);
     scale.add_css_class("inst-scale");
     scale.update_property(&[gtk::accessible::Property::Label("Space for NeoDesk OS")]);
-    if let Some(first) = state.resizable_partitions.first() {
+    if let Some(first) = parts.first() {
         update_slider_bounds(&scale, first, state.resize_choice.borrow().neodesk_bytes);
     }
 
@@ -1083,28 +1239,7 @@ fn populate_resize_move_body(state: &Rc<InstallerState>, body: &gtk::Box, status
         before_btn: before_btn.clone(),
     });
 
-    for (label, target_gib) in [("64 GB", Some(64_u64)), ("128 GB", Some(128)), ("Half", None), ("Max", Some(u64::MAX))]
-    {
-        let btn = gtk::Button::builder().label(label).css_classes(["inst-mini"]).build();
-        let st_p = Rc::clone(state);
-        let w_p = Rc::clone(&widgets);
-        btn.connect_clicked(move |_| {
-            let idx = st_p.resize_choice.borrow().part_idx;
-            if let Some(part) = st_p.resizable_partitions.get(idx) {
-                let max_bytes = part.max_neodesk_bytes().max(MIN_INSTALL_BYTES);
-                let desired = match target_gib {
-                    Some(u64::MAX) => max_bytes,
-                    Some(g) => g.saturating_mul(ONE_GIB).clamp(MIN_INSTALL_BYTES, max_bytes),
-                    None => (max_bytes / 2).clamp(MIN_INSTALL_BYTES, max_bytes),
-                };
-                let rounded = (desired / ONE_GIB).max(16).saturating_mul(ONE_GIB);
-                st_p.resize_choice.borrow_mut().neodesk_bytes = rounded;
-                update_slider_bounds(&w_p.scale, part, rounded);
-                sync_resize_preview(&st_p, &w_p);
-            }
-        });
-        presets.append(&btn);
-    }
+    append_resize_preset_buttons(state, &presets, &widgets);
     body.append(&presets);
     body.append(&scale);
 
@@ -1124,6 +1259,31 @@ fn populate_resize_move_body(state: &Rc<InstallerState>, body: &gtk::Box, status
 
     wire_resize_controls(state, &enable_sw, &part_drop, &widgets);
     sync_resize_preview(state, &widgets);
+}
+
+fn append_resize_preset_buttons(state: &Rc<InstallerState>, presets: &gtk::Box, widgets: &Rc<ResizePreviewWidgets>) {
+    for (label, target_gib) in [("64 GB", Some(64_u64)), ("128 GB", Some(128)), ("Half", None), ("Max", Some(u64::MAX))]
+    {
+        let btn = gtk::Button::builder().label(label).css_classes(["inst-mini"]).build();
+        let st_p = Rc::clone(state);
+        let w_p = Rc::clone(widgets);
+        btn.connect_clicked(move |_| {
+            let idx = st_p.resize_choice.borrow().part_idx;
+            if let Some(part) = st_p.resizable_partitions.borrow().get(idx).cloned() {
+                let max_bytes = part.max_neodesk_bytes().max(MIN_INSTALL_BYTES);
+                let desired = match target_gib {
+                    Some(u64::MAX) => max_bytes,
+                    Some(g) => g.saturating_mul(ONE_GIB).clamp(MIN_INSTALL_BYTES, max_bytes),
+                    None => (max_bytes / 2).clamp(MIN_INSTALL_BYTES, max_bytes),
+                };
+                let rounded = (desired / ONE_GIB).max(16).saturating_mul(ONE_GIB);
+                st_p.resize_choice.borrow_mut().neodesk_bytes = rounded;
+                update_slider_bounds(&w_p.scale, &part, rounded);
+                sync_resize_preview(&st_p, &w_p);
+            }
+        });
+        presets.append(&btn);
+    }
 }
 
 fn wire_resize_controls(
@@ -1153,14 +1313,14 @@ fn wire_resize_controls(
     let w_drop = Rc::clone(widgets);
     part_drop.connect_selected_notify(move |dd| {
         let idx = usize::try_from(dd.selected()).unwrap_or(0);
-        if let Some(part) = st_drop.resizable_partitions.get(idx) {
-            let def = default_neodesk_bytes_for(part);
+        if let Some(part) = st_drop.resizable_partitions.borrow().get(idx).cloned() {
+            let def = default_neodesk_bytes_for(&part);
             {
                 let mut ch = st_drop.resize_choice.borrow_mut();
                 ch.part_idx = idx;
                 ch.neodesk_bytes = def;
             }
-            update_slider_bounds(&w_drop.scale, part, def);
+            update_slider_bounds(&w_drop.scale, &part, def);
             sync_resize_preview(&st_drop, &w_drop);
         }
     });
@@ -1193,9 +1353,9 @@ fn begin_install_now(state: &Rc<InstallerState>) {
     let encrypt = state.encrypt_enabled.get();
     let choice = state.resize_choice.borrow().clone();
     let (plan, device_label) = if choice.enabled {
-        let Some(part) = state.resizable_partitions.get(choice.part_idx) else { return };
-        match build_resize_move_plan(part, choice.neodesk_bytes, choice.side, encrypt) {
-            Ok(p) => (p, part.display_name.clone()),
+        let Some(part) = state.resizable_partitions.borrow().get(choice.part_idx).cloned() else { return };
+        match build_resize_move_plan(&part, choice.neodesk_bytes, choice.side, encrypt) {
+            Ok(p) => (p, part.display_name),
             Err(err) => {
                 state.confirm_lbl.set_label(&err);
                 state.confirm_go.set_visible(false);
@@ -1204,7 +1364,7 @@ fn begin_install_now(state: &Rc<InstallerState>) {
             }
         }
     } else {
-        let Some(target) = state.targets.get(state.selected_idx.get()).cloned() else { return };
+        let Some(target) = state.targets.borrow().get(state.selected_idx.get()).cloned() else { return };
         let Ok(p) = build_partition_plan(&target, encrypt) else {
             state
                 .confirm_lbl
@@ -1236,7 +1396,10 @@ fn begin_install_now(state: &Rc<InstallerState>) {
             st_poll.progress_bar.set_fraction(prog.fraction);
             st_poll.progress_lbl.set_label(&prog.status);
             if let Some(err) = prog.error {
-                st_poll.progress_lbl.set_label(&format!("Install error: {err}"));
+                st_poll.progress_lbl.set_label("Installation stopped — see details below.");
+                st_poll.error_summary_lbl.set_label(&summarize_install_error(&err));
+                st_poll.error_log_buf.set_text(&err);
+                st_poll.stack.set_visible_child_name("error");
                 return glib::ControlFlow::Break;
             }
             if prog.finished {
@@ -1278,7 +1441,7 @@ fn build_optional_software_screen(state: &Rc<InstallerState>) -> gtk::Box {
     );
     page.append(
         &gtk::Label::builder()
-            .label("NeoDesk OS is already installing in the background. Pick any extra apps to install in parallel, or continue straight to account setup.")
+            .label("NeoDesk OS is already installing in the background. Pick any extra apps to install in parallel, or continue to create your user accounts.")
             .halign(gtk::Align::Start)
             .wrap(true)
             .css_classes(["inst-sub"])
@@ -1289,7 +1452,7 @@ fn build_optional_software_screen(state: &Rc<InstallerState>) -> gtk::Box {
     page.append(&build_optional_software_card(state));
 
     let next_btn = gtk::Button::builder()
-        .label("Continue to Account")
+        .label("Continue to Accounts")
         .halign(gtk::Align::End)
         .css_classes(["inst-primary"])
         .build();
@@ -1297,6 +1460,283 @@ fn build_optional_software_screen(state: &Rc<InstallerState>) -> gtk::Box {
     next_btn.connect_clicked(move |_| {
         st_next.stack.set_visible_child_name("account");
     });
+    page.append(&next_btn);
+    page
+}
+
+/// Exit code understood by `neodesk-live-session` to restart `cage` with a new `XKB_DEFAULT_LAYOUT`.
+const LIVE_KB_RELOAD_EXIT_CODE: i32 = 42;
+const LIVE_KB_RELOAD_ENV: &str = "NEODESK_LIVE_KB_RELOAD_FILE";
+
+fn initial_region_from_opts(initial_kb: Option<&str>, initial_tz: Option<&str>) -> RegionConfig {
+    let timezone = initial_tz.filter(|tz| is_valid_timezone(tz)).map_or_else(detect_host_timezone, str::to_owned);
+    let env_kb = std::env::var("XKB_DEFAULT_LAYOUT").ok();
+    let requested_kb = initial_kb.or(env_kb.as_deref());
+    let matched = requested_kb
+        .filter(|kb| is_valid_xkb_layout(kb))
+        .and_then(|kb| keyboard_layouts().iter().find(|l| l.xkb_layout == kb));
+    let (kb_layout, vconsole_keymap) = matched.map_or(("us", "us"), |l| (l.xkb_layout, l.vconsole_keymap));
+    RegionConfig { timezone, kb_layout: kb_layout.to_owned(), vconsole_keymap: vconsole_keymap.to_owned() }
+}
+
+fn write_live_kb_reload_file(path: &Path, xkb_layout: &str, tz: Option<&str>) -> std::io::Result<()> {
+    if !is_valid_xkb_layout(xkb_layout) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid XKB layout"));
+    }
+    let clean_tz = tz.filter(|t| is_valid_timezone(t)).unwrap_or("");
+    std::fs::write(path, format!("{xkb_layout}\n{clean_tz}\n"))
+}
+
+fn apply_vconsole_keymap_sync(keymap: &str) {
+    if !is_valid_vconsole_keymap(keymap) {
+        return;
+    }
+    let localectl_ok = std::process::Command::new("/usr/bin/localectl")
+        .args(["set-keymap", "--no-convert", keymap])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !localectl_ok {
+        let _ = std::process::Command::new("/usr/bin/loadkeys")
+            .arg(keymap)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+fn apply_live_keyboard_layout(xkb_layout: &str, vconsole_keymap: &str) {
+    if !is_valid_xkb_layout(xkb_layout) || !is_valid_vconsole_keymap(vconsole_keymap) {
+        return;
+    }
+    let xkb = xkb_layout.to_owned();
+    let keymap = vconsole_keymap.to_owned();
+    std::thread::spawn(move || {
+        apply_vconsole_keymap_sync(&keymap);
+        if let Some(comp) = NeoDeskComp::from_env()
+            && let Ok(dirs) = paths::resolve()
+        {
+            let state_path = dirs.state_dir().join(HYPRLAND_SETTINGS_FILE);
+            if write_hyprland_kb_layout(&state_path, &xkb).is_ok() {
+                let _ = comp.reload_config();
+            }
+        }
+    });
+}
+
+fn fetch_geoip_timezone() -> Option<String> {
+    const ENDPOINTS: [&str; 2] = ["https://ipapi.co/timezone/", "http://ip-api.com/line/?fields=timezone"];
+    for url in ENDPOINTS {
+        let Ok(output) = std::process::Command::new("/usr/bin/curl")
+            .args(["-fsSL", "--max-time", "3", url])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        if let Ok(text) = String::from_utf8(output.stdout) {
+            let tz = text.trim();
+            if is_valid_timezone(tz) {
+                return Some(tz.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn spawn_geoip_timezone_lookup(
+    state: &Rc<InstallerState>,
+    tz_drop: &gtk::DropDown,
+    tz_hint_lbl: &gtk::Label,
+    zones: &Rc<Vec<String>>,
+    user_modified: &Rc<Cell<bool>>,
+    programmatic: &Rc<Cell<bool>>,
+) {
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        if let Some(tz) = fetch_geoip_timezone() {
+            let _ = tx.send(tz);
+        }
+    });
+
+    let st = Rc::clone(state);
+    let drop_ref = tz_drop.clone();
+    let hint_ref = tz_hint_lbl.clone();
+    let zones_ref = Rc::clone(zones);
+    let modified_ref = Rc::clone(user_modified);
+    let prog_ref = Rc::clone(programmatic);
+    glib::timeout_add_local(GEOIP_POLL, move || match rx.try_recv() {
+        Ok(suggested_tz) => {
+            if !modified_ref.get()
+                && let Some(pos) = zones_ref.iter().position(|z| z == &suggested_tz)
+            {
+                prog_ref.set(true);
+                drop_ref.set_selected(u32::try_from(pos).unwrap_or(0));
+                prog_ref.set(false);
+                st.region.borrow_mut().timezone = suggested_tz;
+                hint_ref.set_visible(true);
+            }
+            glib::ControlFlow::Break
+        }
+        Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+    });
+}
+
+fn build_keyboard_card(state: &Rc<InstallerState>) -> gtk::Box {
+    let card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["inst-card"]).build();
+    card.append(&gtk::Label::builder().label("Keyboard Layout").halign(gtk::Align::Start).build());
+    card.append(
+        &gtk::Label::builder()
+            .label("Applied immediately in the live session and saved for your installed system and boot unlock.")
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .css_classes(["inst-sub"])
+            .build(),
+    );
+
+    let layouts = keyboard_layouts();
+    let labels: Vec<&str> = layouts.iter().map(|l| l.label).collect();
+    let kb_drop = gtk::DropDown::from_strings(&labels);
+    kb_drop.set_enable_search(true);
+    kb_drop.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
+    let current_kb = state.region.borrow().kb_layout.clone();
+    let initial_idx = layouts.iter().position(|l| l.xkb_layout == current_kb).unwrap_or(0);
+    kb_drop.set_selected(u32::try_from(initial_idx).unwrap_or(0));
+    kb_drop.update_property(&[gtk::accessible::Property::Label("Keyboard Layout")]);
+    card.append(&kb_drop);
+
+    let test_entry = gtk::Entry::builder()
+        .placeholder_text("Test your keyboard here (try z, y, @, # before entering your password)")
+        .build();
+    test_entry.update_property(&[gtk::accessible::Property::Label("Test your keyboard here")]);
+    card.append(&test_entry);
+
+    let st_kb = Rc::clone(state);
+    kb_drop.connect_selected_notify(move |dd| {
+        let idx = usize::try_from(dd.selected()).unwrap_or(0);
+        let Some(layout) = keyboard_layouts().get(idx) else { return };
+        let changed = {
+            let mut reg = st_kb.region.borrow_mut();
+            if reg.kb_layout == layout.xkb_layout {
+                false
+            } else {
+                layout.xkb_layout.clone_into(&mut reg.kb_layout);
+                layout.vconsole_keymap.clone_into(&mut reg.vconsole_keymap);
+                true
+            }
+        };
+        if !changed || st_kb.demo_mode {
+            return;
+        }
+        // Under the live ISO `cage` kiosk session (which reads `XKB_DEFAULT_LAYOUT` only on start),
+        // persist the chosen layout & optional user-picked timezone and exit 42 so
+        // `neodesk-live-session` immediately restarts `cage` with the live XKB keymap (#111).
+        if NeoDeskComp::from_env().is_none()
+            && let Some(reload_path) = std::env::var_os(LIVE_KB_RELOAD_ENV).filter(|v| !v.is_empty())
+        {
+            apply_vconsole_keymap_sync(layout.vconsole_keymap);
+            let tz_keep = st_kb.tz_user_modified.get().then(|| st_kb.region.borrow().timezone.clone());
+            if write_live_kb_reload_file(Path::new(&reload_path), layout.xkb_layout, tz_keep.as_deref()).is_ok() {
+                std::process::exit(LIVE_KB_RELOAD_EXIT_CODE);
+            }
+        }
+        apply_live_keyboard_layout(layout.xkb_layout, layout.vconsole_keymap);
+    });
+    card
+}
+
+fn build_timezone_card(state: &Rc<InstallerState>) -> gtk::Box {
+    let card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["inst-card"]).build();
+    card.append(&gtk::Label::builder().label("Time Zone").halign(gtk::Align::Start).build());
+    let tz_hint_lbl = gtk::Label::builder()
+        .label("Suggested from network — confirm or choose below")
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .visible(false)
+        .css_classes(["inst-sub"])
+        .build();
+    card.append(&tz_hint_lbl);
+
+    let zones = Rc::new(discover_timezones());
+    let tz_refs: Vec<&str> = zones.iter().map(String::as_str).collect();
+    let tz_drop = gtk::DropDown::from_strings(&tz_refs);
+    tz_drop.set_enable_search(true);
+    tz_drop.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
+    tz_drop.update_property(&[gtk::accessible::Property::Label("Time Zone")]);
+
+    let initial_tz = state.region.borrow().timezone.clone();
+    let default_idx =
+        zones.iter().position(|z| z == &initial_tz).or_else(|| zones.iter().position(|z| z == "UTC")).unwrap_or(0);
+    tz_drop.set_selected(u32::try_from(default_idx).unwrap_or(0));
+    if let Some(initial) = zones.get(default_idx) {
+        state.region.borrow_mut().timezone.clone_from(initial);
+    }
+    card.append(&tz_drop);
+
+    let user_modified = Rc::new(Cell::new(state.tz_user_modified.get()));
+    let programmatic = Rc::new(Cell::new(false));
+    let st_tz = Rc::clone(state);
+    let zones_sel = Rc::clone(&zones);
+    let mod_sel = Rc::clone(&user_modified);
+    let prog_sel = Rc::clone(&programmatic);
+    let hint_sel = tz_hint_lbl.clone();
+    tz_drop.connect_selected_notify(move |dd| {
+        let idx = usize::try_from(dd.selected()).unwrap_or(0);
+        if let Some(tz) = zones_sel.get(idx) {
+            st_tz.region.borrow_mut().timezone.clone_from(tz);
+        }
+        if !prog_sel.get() {
+            mod_sel.set(true);
+            st_tz.tz_user_modified.set(true);
+            hint_sel.set_visible(false);
+        }
+    });
+
+    if !state.demo_mode && !state.tz_user_modified.get() {
+        spawn_geoip_timezone_lookup(state, &tz_drop, &tz_hint_lbl, &zones, &user_modified, &programmatic);
+    }
+    card
+}
+
+fn build_region_screen(state: &Rc<InstallerState>) -> gtk::Box {
+    let page =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).css_classes(["inst-page"]).build();
+    page.append(
+        &gtk::Label::builder()
+            .label("Region & Keyboard")
+            .halign(gtk::Align::Start)
+            .css_classes(["inst-heading"])
+            .build(),
+    );
+    page.append(
+        &gtk::Label::builder()
+            .label("Choose your keyboard layout and time zone so your keys work as expected throughout installation.")
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .css_classes(["inst-sub"])
+            .build(),
+    );
+
+    page.append(&build_keyboard_card(state));
+    page.append(&build_timezone_card(state));
+
+    let next_btn = gtk::Button::builder()
+        .label("Continue to Storage")
+        .halign(gtk::Align::End)
+        .css_classes(["inst-primary"])
+        .build();
+    let st_next = Rc::clone(state);
+    next_btn.connect_clicked(move |_| st_next.stack.set_visible_child_name("disk"));
     page.append(&next_btn);
     page
 }
@@ -1582,7 +2022,7 @@ fn build_guest_card() -> (gtk::Box, gtk::Switch) {
     col.append(&gtk::Label::builder().label("Enable Guest Account").halign(gtk::Align::Start).build());
     col.append(
         &gtk::Label::builder()
-            .label("Passwordless sandboxed session for visitors; files are cleared automatically on reboot.")
+            .label("Sandboxed session for visitors (files clear automatically on reboot). You can optionally protect it with a PIN in the next step.")
             .halign(gtk::Align::Start)
             .wrap(true)
             .css_classes(["inst-sub"])
@@ -1610,12 +2050,7 @@ fn build_primary_account_card() -> (gtk::Box, gtk::Entry, gtk::Entry, gtk::Passw
     (primary, name_entry, user_entry, pass_entry)
 }
 
-fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
-    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-    let (primary, name_entry, user_entry, pass_entry) = build_primary_account_card();
-    outer.append(&primary);
-
-    // Additional Users card.
+fn build_additional_users_card() -> (gtk::Box, Rc<RefCell<Vec<ExtraUserRow>>>) {
     let extra_card =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["inst-card"]).build();
     let extra_hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
@@ -1639,15 +2074,21 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
     extra_card.append(&extra_hdr);
     extra_card.append(&empty_lbl);
     extra_card.append(&extra_list);
-    outer.append(&extra_card);
 
     let extra_rows: Rc<RefCell<Vec<ExtraUserRow>>> = Rc::new(RefCell::new(Vec::new()));
     let next_id = Rc::new(Cell::new(1_usize));
-    let list_ref = extra_list.clone();
     let rows_add = Rc::clone(&extra_rows);
-    let id_ref = Rc::clone(&next_id);
-    let empty_add = empty_lbl.clone();
-    add_user_btn.connect_clicked(move |_| append_extra_user_row(&list_ref, &rows_add, &id_ref, &empty_add));
+    add_user_btn.connect_clicked(move |_| append_extra_user_row(&extra_list, &rows_add, &next_id, &empty_lbl));
+    (extra_card, extra_rows)
+}
+
+fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
+    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+    let (primary, name_entry, user_entry, pass_entry) = build_primary_account_card();
+    outer.append(&primary);
+
+    let (extra_card, extra_rows) = build_additional_users_card();
+    outer.append(&extra_card);
 
     // Guest Account card.
     let (guest_card, guest_sw) = build_guest_card();
@@ -1656,8 +2097,8 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
     let err_lbl = gtk::Label::builder().halign(gtk::Align::Start).css_classes(["inst-warn"]).visible(false).build();
     outer.append(&err_lbl);
 
-    let finish_btn = gtk::Button::builder()
-        .label("Finish Setup & Complete Install")
+    let next_btn = gtk::Button::builder()
+        .label("Continue to Security PIN")
         .halign(gtk::Align::End)
         .css_classes(["inst-primary"])
         .build();
@@ -1668,7 +2109,7 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
     let e_ref = err_lbl.clone();
     let rows_fin = Rc::clone(&extra_rows);
     let g_ref = guest_sw.clone();
-    finish_btn.connect_clicked(move |btn| {
+    next_btn.connect_clicked(move |_| {
         let username = u_ref.text().trim().to_owned();
         let password = p_ref.text().to_string();
         let enable_guest = g_ref.is_active();
@@ -1687,18 +2128,24 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
             e_ref.set_visible(true);
             return;
         }
-        if let Some(tx) = st.worker_tx.borrow().as_ref() {
-            let _ = tx.send(WorkerCommand::CommitAccount {
-                full_name: n_ref.text().trim().to_owned(),
-                username,
-                password,
-                extra_users,
-                enable_guest,
-            });
-            e_ref.set_visible(false);
-            btn.set_sensitive(false);
-            st.stack.set_visible_child_name("showcase");
+        e_ref.set_visible(false);
+        *st.account_draft.borrow_mut() = AccountDraft {
+            full_name: n_ref.text().trim().to_owned(),
+            username: username.clone(),
+            password,
+            extra_users,
+            enable_guest,
+            region: st.region.borrow().clone(),
+        };
+        if let Some(pw) = st.pin_widgets.borrow().as_ref() {
+            pw.primary_title.set_label(&format!("Set a Quick-Unlock PIN for {username}"));
+            pw.guest_card.set_visible(enable_guest);
+            if !enable_guest {
+                pw.guest_switch.set_active(false);
+            }
+            pw.err_lbl.set_visible(false);
         }
+        st.stack.set_visible_child_name("pin");
     });
 
     let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
@@ -1709,9 +2156,226 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
     });
     actions.append(&back_btn);
     actions.append(&gtk::Box::builder().hexpand(true).build());
-    actions.append(&finish_btn);
+    actions.append(&next_btn);
     outer.append(&actions);
     outer
+}
+
+fn pin_kind_from_dropdown(dd: &gtk::DropDown) -> PinKind {
+    match dd.selected() {
+        1 => PinKind::Pin6,
+        2 => PinKind::Alphanumeric,
+        _ => PinKind::Pin4,
+    }
+}
+
+#[derive(Clone)]
+struct PinCardControls {
+    card: gtk::Box,
+    title: gtk::Label,
+    switch: gtk::Switch,
+    format_dd: gtk::DropDown,
+    pin_entry: gtk::PasswordEntry,
+    confirm_entry: gtk::PasswordEntry,
+}
+
+impl PinCardControls {
+    fn validate(&self, label: &str, allowed: bool) -> Result<Option<crate::live::PinSetup>, String> {
+        validate_pin_setup(
+            label,
+            allowed && self.switch.is_active(),
+            pin_kind_from_dropdown(&self.format_dd),
+            &self.pin_entry.text(),
+            &self.confirm_entry.text(),
+        )
+    }
+}
+
+fn build_pin_card(title_text: &str, subtitle_text: &str, switch_a11y: &str) -> PinCardControls {
+    let card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).css_classes(["inst-card"]).build();
+    let header = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
+    let copy = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    let title = gtk::Label::builder().label(title_text).halign(gtk::Align::Start).build();
+    let sub = gtk::Label::builder()
+        .label(subtitle_text)
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .css_classes(["inst-sub"])
+        .build();
+    copy.append(&title);
+    copy.append(&sub);
+    let sw = gtk::Switch::builder().valign(gtk::Align::Center).build();
+    sw.update_property(&[gtk::accessible::Property::Label(switch_a11y)]);
+    header.append(&copy);
+    header.append(&sw);
+    card.append(&header);
+
+    let fields = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).visible(false).build();
+    let format_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    format_row.append(
+        &gtk::Label::builder()
+            .label("PIN format")
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .css_classes(["inst-sub"])
+            .build(),
+    );
+    let format_dd = gtk::DropDown::from_strings(&["4-digit PIN", "6-digit PIN", "Alphanumeric PIN"]);
+    format_dd.set_selected(0);
+    format_row.append(&format_dd);
+    fields.append(&format_row);
+
+    let entry_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).homogeneous(true).build();
+    let pin_entry = gtk::PasswordEntry::builder().placeholder_text("Enter 4-digit PIN").show_peek_icon(true).build();
+    let confirm_entry =
+        gtk::PasswordEntry::builder().placeholder_text("Confirm 4-digit PIN").show_peek_icon(true).build();
+    entry_row.append(&pin_entry);
+    entry_row.append(&confirm_entry);
+    fields.append(&entry_row);
+    card.append(&fields);
+
+    let pin_ph = pin_entry.clone();
+    let conf_ph = confirm_entry.clone();
+    format_dd.connect_selected_notify(move |dd| {
+        let kind = pin_kind_from_dropdown(dd);
+        pin_ph.set_placeholder_text(Some(&format!("Enter {}", kind.label())));
+        conf_ph.set_placeholder_text(Some(&format!("Confirm {}", kind.label())));
+    });
+
+    let fields_ref = fields;
+    let pin_focus = pin_entry.clone();
+    sw.connect_active_notify(move |toggle| {
+        let active = toggle.is_active();
+        fields_ref.set_visible(active);
+        if active {
+            pin_focus.grab_focus();
+        }
+    });
+
+    PinCardControls { card, title, switch: sw, format_dd, pin_entry, confirm_entry }
+}
+
+fn build_pin_screen(state: &Rc<InstallerState>) -> gtk::Box {
+    let page =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).css_classes(["inst-page"]).build();
+    page.append(
+        &gtk::Label::builder()
+            .label("Optional Quick-Unlock PIN")
+            .halign(gtk::Align::Start)
+            .css_classes(["inst-heading"])
+            .build(),
+    );
+    page.append(
+        &gtk::Label::builder()
+            .label("Would you like to set a quick-unlock PIN for your primary account, or protect the Guest account from unwanted entry? You can skip this and configure PINs anytime in Settings.")
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .css_classes(["inst-sub"])
+            .build(),
+    );
+
+    let primary = build_pin_card(
+        "Set a Quick-Unlock PIN for Primary Account",
+        "Sign in and unlock your desktop faster with a 4-digit, 6-digit, or alphanumeric PIN while keeping your full password.",
+        "Set a PIN for primary account",
+    );
+    let guest = build_pin_card(
+        "Protect Guest Account with a PIN",
+        "Require a PIN to enter the Guest session and prevent unwanted entry. Leave off for 1-click passwordless Guest login.",
+        "Set a PIN for Guest account",
+    );
+    guest.card.set_visible(false);
+    page.append(&primary.card);
+    page.append(&guest.card);
+
+    let err_lbl =
+        gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["inst-warn"]).visible(false).build();
+    page.append(&err_lbl);
+
+    let finish_btn = gtk::Button::builder()
+        .label("Skip PIN & Finish Install")
+        .halign(gtk::Align::End)
+        .css_classes(["inst-primary"])
+        .build();
+
+    *state.pin_widgets.borrow_mut() = Some(PinStepWidgets {
+        primary_title: primary.title.clone(),
+        guest_card: guest.card.clone(),
+        guest_switch: guest.switch.clone(),
+        err_lbl: err_lbl.clone(),
+        finish_btn: finish_btn.clone(),
+    });
+
+    let update_label = {
+        let p_sw = primary.switch.clone();
+        let g_sw = guest.switch.clone();
+        let fin = finish_btn.clone();
+        move || {
+            let any = p_sw.is_active() || g_sw.is_active();
+            fin.set_label(if any { "Save PIN & Finish Install" } else { "Skip PIN & Finish Install" });
+        }
+    };
+    let u1 = update_label.clone();
+    primary.switch.connect_active_notify(move |_| u1());
+    guest.switch.connect_active_notify(move |_| update_label());
+
+    wire_pin_finish_button(state, &finish_btn, primary, guest, err_lbl);
+
+    let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    let back_btn = gtk::Button::builder().label("Back to Accounts").css_classes(["inst-secondary"]).build();
+    let st_back = Rc::clone(state);
+    back_btn.connect_clicked(move |_| st_back.stack.set_visible_child_name("account"));
+    actions.append(&back_btn);
+    actions.append(&gtk::Box::builder().hexpand(true).build());
+    actions.append(&finish_btn);
+    page.append(&actions);
+    page
+}
+
+fn wire_pin_finish_button(
+    state: &Rc<InstallerState>,
+    finish_btn: &gtk::Button,
+    primary: PinCardControls,
+    guest: PinCardControls,
+    err_lbl: gtk::Label,
+) {
+    let st = Rc::clone(state);
+    finish_btn.connect_clicked(move |btn| {
+        let draft = st.account_draft.borrow().clone();
+        let primary_pin = match primary.validate("Primary PIN", true) {
+            Ok(pin) => pin,
+            Err(msg) => {
+                err_lbl.set_label(&msg);
+                err_lbl.set_visible(true);
+                return;
+            }
+        };
+        let guest_pin = match guest.validate("Guest PIN", draft.enable_guest) {
+            Ok(pin) => pin,
+            Err(msg) => {
+                err_lbl.set_label(&msg);
+                err_lbl.set_visible(true);
+                return;
+            }
+        };
+        if let Some(tx) = st.worker_tx.borrow().as_ref() {
+            let _ = tx.send(WorkerCommand::CommitAccount(Box::new(crate::engine::CommittedAccount {
+                full_name: draft.full_name,
+                username: draft.username,
+                password: draft.password,
+                extra_users: draft.extra_users,
+                enable_guest: draft.enable_guest,
+                primary_pin,
+                guest_pin,
+                region: draft.region,
+            })));
+            err_lbl.set_visible(false);
+            btn.set_sensitive(false);
+            st.stack.set_visible_child_name("showcase");
+        }
+    });
 }
 
 fn build_showcase_slide_widget(slide: &ShowcaseSlide) -> gtk::Box {
@@ -1890,6 +2554,82 @@ fn build_showcase_screen(state: &Rc<InstallerState>) -> gtk::Box {
     page
 }
 
+fn build_error_screen(state: &Rc<InstallerState>) -> gtk::Box {
+    let page =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).css_classes(["inst-page"]).build();
+    page.append(
+        &gtk::Label::builder()
+            .label("Installation Could Not Finish")
+            .halign(gtk::Align::Start)
+            .css_classes(["inst-heading"])
+            .build(),
+    );
+    page.append(
+        &gtk::Label::builder()
+            .label(format!(
+                "Check your network connection or drive selection and try again. Full technical log: {}",
+                crate::live::INSTALLER_LOG_PATH
+            ))
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .css_classes(["inst-sub"])
+            .build(),
+    );
+    page.append(&state.error_summary_lbl);
+
+    let log_view = gtk::TextView::builder()
+        .buffer(&state.error_log_buf)
+        .editable(false)
+        .cursor_visible(false)
+        .monospace(true)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .css_classes(["inst-log-view"])
+        .build();
+    let log_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .min_content_height(170)
+        .max_content_height(250)
+        .vexpand(true)
+        .css_classes(["inst-scroll", "inst-log-scroll"])
+        .child(&log_view)
+        .build();
+    page.append(&log_scroll);
+
+    let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    let exit_label = if state.demo_mode { "Close Preview" } else { "Restart" };
+    let exit_btn = gtk::Button::builder().label(exit_label).css_classes(["inst-secondary"]).build();
+    let win = state.window.clone();
+    let demo = state.demo_mode;
+    exit_btn.connect_clicked(move |_| {
+        if !demo {
+            let _ = std::process::Command::new("/usr/bin/systemctl").arg("reboot").spawn();
+        }
+        win.close();
+    });
+
+    let retry_btn = gtk::Button::builder().label("Try Again").css_classes(["inst-primary"]).build();
+    let st_retry = Rc::clone(state);
+    retry_btn.connect_clicked(move |_| {
+        *st_retry.worker_tx.borrow_mut() = None;
+        st_retry.progress_bar.set_fraction(0.0);
+        st_retry.progress_lbl.set_label("");
+        st_retry.showcase_continue_btn.set_visible(false);
+        if let Some(ref pw) = *st_retry.pin_widgets.borrow() {
+            pw.finish_btn.set_sensitive(true);
+            pw.err_lbl.set_visible(false);
+        }
+        refresh_disk_screen_on_retry(&st_retry);
+        st_retry.stack.set_visible_child_name("disk");
+    });
+
+    actions.append(&exit_btn);
+    actions.append(&gtk::Box::builder().hexpand(true).build());
+    actions.append(&retry_btn);
+    page.append(&actions);
+    page
+}
+
 fn build_done_screen(state: &Rc<InstallerState>) -> gtk::Box {
     let page =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).css_classes(["inst-page"]).build();
@@ -1926,5 +2666,33 @@ mod tests {
         assert!(css.contains(".neodesk-scrim"), "missing Settings-style scrim");
         assert!(css.contains(".neodesk-sheet.inst-sheet"), "missing centred installer sheet rules");
         assert!(css.contains("#8a9db6"), "missing canonical Slate accent");
+        assert!(css.contains(".inst-log-scroll"), "missing scrollable error log styling");
+    }
+
+    #[test]
+    fn summarize_install_error_condenses_multiline_pacman_output_cleanly() {
+        let raw = "online OS package installation failed: pacman exited with 1: error: gvfs-mtp: unknown trust\nerror: smbclient: unknown trust\nerror: lib32-openssl: unknown trust\n";
+        let summary = summarize_install_error(raw);
+        assert!(!summary.contains('\n'), "summary must stay single-line");
+        assert!(summary.chars().count() <= 161, "summary exceeded max width: {summary}");
+        assert!(summary.starts_with("online OS package installation failed:"));
+    }
+
+    #[test]
+    fn initial_region_and_live_kb_reload_file_round_trip() {
+        let reg = initial_region_from_opts(Some("de"), Some("Europe/Berlin"));
+        assert_eq!(reg.kb_layout, "de");
+        assert_eq!(reg.vconsole_keymap, "de-latin1");
+        assert_eq!(reg.timezone, "Europe/Berlin");
+
+        let bad = initial_region_from_opts(Some("us;rm -rf /"), Some("../etc/passwd"));
+        assert_eq!(bad.kb_layout, "us");
+        assert_ne!(bad.timezone, "../etc/passwd");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let reload_file = dir.path().join("reload");
+        write_live_kb_reload_file(&reload_file, "de", Some("Europe/Berlin")).expect("write reload");
+        assert_eq!(std::fs::read_to_string(&reload_file).expect("read"), "de\nEurope/Berlin\n");
+        assert!(write_live_kb_reload_file(&reload_file, "de;id", None).is_err());
     }
 }

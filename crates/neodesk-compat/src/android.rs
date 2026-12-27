@@ -209,7 +209,65 @@ pub fn sync_android_user_folders(_dirs: &XdgDirs) {
     }
 }
 
+/// Map a Wayland monitor scale factor (`1.0`, `1.25`, `1.5`, `2.0`, …) to the exact Android
+/// logical density in DPI (`160 * scale`, snapped to 20-dpi steps in `160..=480`) so Google Play
+/// Store and Android apps scale 1:1 with native NeoDesk GTK apps instead of Waydroid's oversized
+/// 360 dpi default (`H287`).
+#[must_use]
+pub fn target_android_dpi_for_scale(scale: f64) -> u32 {
+    let clamped = if scale.is_finite() { scale.clamp(1.0, 3.0) } else { 1.0 };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let raw = (clamped * 160.0).round() as u32;
+    let snapped = ((raw + 10) / 20) * 20;
+    snapped.clamp(160, 480)
+}
+
+/// Convert a Wayland monitor scale factor into Waydroid's `GRID_UNIT_PX` (`dpi / 20`) env value
+/// read by `session_manager.py` on session start (`H287`).
+#[must_use]
+pub fn grid_unit_px_for_scale(scale: f64) -> u32 {
+    target_android_dpi_for_scale(scale) / 20
+}
+
+fn active_monitor_scale() -> f64 {
+    use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply, Request};
+
+    let Some(comp) = NeoDeskComp::from_env() else {
+        return 1.0;
+    };
+    match comp.send(&Request::Monitors) {
+        Ok(Reply::Monitors { monitors }) => {
+            monitors.iter().find(|m| m.focused).or_else(|| monitors.first()).map_or(1.0, |m| m.scale.max(1.0))
+        }
+        _ => 1.0,
+    }
+}
+
+/// Zero-fork fast check: returns `true` only when a live `waydroid session start` process exists
+/// in `/proc`, avoiding a Python `waydroid status` fork every 10 s while the runtime is stopped (`C2`).
+fn has_live_waydroid_session_process() -> bool {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return true; // fall back to `waydroid status` if `/proc` is unavailable
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        let Ok(raw) = fs::read(entry.path().join("cmdline")) else { continue };
+        let args: Vec<&str> = raw.split(|&b| b == 0).filter_map(|s| std::str::from_utf8(s).ok()).collect();
+        let has_waydroid = args.iter().any(|a| *a == "waydroid" || a.ends_with("/waydroid"));
+        if has_waydroid && args.windows(2).any(|w| w[0] == "session" && w[1] == "start") {
+            return true;
+        }
+    }
+    false
+}
+
 fn session_is_running() -> bool {
+    if !has_live_waydroid_session_process() {
+        return false;
+    }
     Command::new(WAYDROID).arg("status").output().is_ok_and(|o| {
         let text = String::from_utf8_lossy(&o.stdout);
         let sess = text.contains("Session:\tRUNNING") || text.contains("Session: RUNNING");
@@ -221,6 +279,7 @@ fn session_is_running() -> bool {
 fn start_persistent_session() -> Result<(), String> {
     let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".to_owned());
     let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+    let grid_unit_px = grid_unit_px_for_scale(active_monitor_scale());
     let iso_xdg = neodesk_core::paths::resolve().ok().and_then(|dirs| prepare_isolated_session_xdg(&dirs).ok());
     let _ = Command::new("/usr/bin/systemctl")
         .args(["--user", "stop", "neodesk-android-session.service"])
@@ -237,6 +296,7 @@ fn start_persistent_session() -> Result<(), String> {
         "--collect",
         &format!("--setenv=WAYLAND_DISPLAY={wayland}"),
         "--setenv=XDG_SESSION_TYPE=wayland",
+        &format!("--setenv=GRID_UNIT_PX={grid_unit_px}"),
     ]);
     if !runtime.is_empty() {
         cmd.arg(format!("--setenv=XDG_RUNTIME_DIR={runtime}"));
@@ -251,6 +311,7 @@ fn start_persistent_session() -> Result<(), String> {
     }
     // Fallback if systemd --user is unavailable (e.g. minimal non-systemd test session).
     let mut fallback = Command::new(WAYDROID);
+    fallback.env("GRID_UNIT_PX", grid_unit_px.to_string());
     if let Some(ref xdg) = iso_xdg {
         fallback.env("XDG_DATA_HOME", xdg);
     }
@@ -399,6 +460,13 @@ fn install_obb_files(dirs: &XdgDirs, archive: &Path, info: &AndroidPackageInfo) 
     Ok(())
 }
 
+fn check_android_web_filter_allowed() -> Result<(), String> {
+    if neodesk_core::restrictions::AccountRestrictions::load_current_user().web_filter_active() {
+        return Err("Mobile apps are disabled while website filtering is active on this account.".to_owned());
+    }
+    Ok(())
+}
+
 /// Install an `.apk`, `.xapk`, `.apkm`, or `.apks` seamlessly and register its zero-branding native
 /// `.desktop` launcher and extracted icon without launching immediately.
 ///
@@ -409,6 +477,7 @@ pub fn install_android_package_only(
     package_path: &Path,
     on_status: &dyn Fn(&str),
 ) -> Result<AndroidPackageInfo, String> {
+    check_android_web_filter_allowed()?;
     on_status("Inspecting application package…");
     let info = inspect_package(package_path)?;
     if !is_valid_package_name(&info.package_name) {
@@ -529,6 +598,7 @@ pub fn install_android_package(
 /// # Errors
 /// Returns an error if the package name is invalid or launch fails.
 pub fn launch_android_app(package_name: &str) -> Result<(), String> {
+    check_android_web_filter_allowed()?;
     if !is_valid_package_name(package_name) {
         return Err(format!("Invalid package identifier '{package_name}'."));
     }
@@ -568,17 +638,16 @@ fn cached_tile_sizes() -> &'static std::sync::Mutex<std::collections::HashMap<St
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-/// Snapshot of live mapped `waydroid.*` windows from `neodesk-comp` for desktop sync (`H272`).
+/// Snapshot of live mapped `waydroid.*` windows from `neodesk-comp` for desktop sync (`H272`, `H287`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct WaydroidWindowSync {
     /// Total mapped non-IME `waydroid.*` windows (used for change detection & idle gating).
     window_count: usize,
-    /// Stable change-detection signature across window addresses, workspaces, and dimensions.
+    /// Stable change-detection signature across window addresses, workspaces, density, and dimensions.
     signature: Vec<String>,
-    /// Explicit `<pkg>:<phys_w>x<phys_h>` overrides passed to `android-sync-desktop`.
-    /// Empty when a single window has no authoritative `WindowGeometryChanged` tile size cached so
-    /// `android-sync-desktop` fits directly to Android's hotplugged `Display 0` without subsurface
-    /// shadow-outset feedback drift.
+    /// Target Android logical display density (`160 * scale`, snapped to `160..=480`) matching the monitor.
+    target_dpi: Option<u32>,
+    /// Explicit `<pkg>:<phys_w>x<phys_h>` specs derived from `neodesk-comp`'s authoritative `tile_rect`.
     explicit_specs: Vec<String>,
 }
 
@@ -615,7 +684,8 @@ fn collect_waydroid_window_sync() -> WaydroidWindowSync {
 
     let tile_cache = cached_tile_sizes().lock().ok().map_or_default(|g| g.clone());
     let mut seen = std::collections::HashSet::new();
-    let mut entries: Vec<(String, String, bool)> = Vec::new();
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut target_dpi: Option<u32> = None;
     for win in windows {
         let Some(pkg) = win.wm_class.strip_prefix("waydroid.") else { continue };
         if pkg.eq_ignore_ascii_case("inputmethod")
@@ -632,6 +702,8 @@ fn collect_waydroid_window_sync() -> WaydroidWindowSync {
         }
         let (mon_x, mon_y, mon_w, mon_h, scale) =
             monitors.get(&win.monitor).copied().unwrap_or((win.x, win.y, logical_w, logical_h, 1.0));
+        let dpi = target_android_dpi_for_scale(scale);
+        target_dpi.get_or_insert(dpi);
         // Clamp against remaining monitor bounds relative to monitor origin `(mon_x, mon_y)` in case
         // a freshly-mapped Waydroid window reports its pre-tile full-display buffer width.
         let avail_w = (mon_x + mon_w - win.x - 6).max(320);
@@ -643,26 +715,25 @@ fn collect_waydroid_window_sync() -> WaydroidWindowSync {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let phys_h = ((f64::from(tile_h) * scale).round() as u32).clamp(200, 16384);
         let spec = format!("{pkg}:{phys_w}x{phys_h}");
-        let sig = format!("{}@{}@{}:{phys_w}x{phys_h}", win.address, win.workspace, pkg);
-        entries.push((sig, spec, cached.is_some()));
+        let sig = format!("{}@{}@{}:{phys_w}x{phys_h}@{dpi}", win.address, win.workspace, pkg);
+        entries.push((sig, spec));
         if entries.len() >= 16 {
             break;
         }
     }
 
     let window_count = entries.len();
-    let signature = entries.iter().map(|(sig, _, _)| sig.clone()).collect();
-    // When only 1 Android window exists and no authoritative `WindowGeometryChanged` tile size is
-    // cached yet, omit explicit specs so `android-sync-desktop` fits cleanly to Android's hotplugged
-    // `Display 0` (preventing Waydroid's +12px subsurface decoration-outset bbox feedback loop).
-    let explicit_specs =
-        if window_count == 1 && !entries[0].2 { Vec::new() } else { entries.into_iter().map(|(_, s, _)| s).collect() };
-    WaydroidWindowSync { window_count, signature, explicit_specs }
+    let signature = entries.iter().map(|(sig, _)| sig.clone()).collect();
+    // Always pass authoritative tile specs (neodesk-comp reports exact tile_rect for tiled
+    // waydroid.* windows) so even a single Android app tiled beside a native Linux/Windows app
+    // resizes strictly to its assigned tile instead of overflowing Display 0 (`H287`).
+    let explicit_specs = entries.into_iter().map(|(_, s)| s).collect();
+    WaydroidWindowSync { window_count, signature, target_dpi, explicit_specs }
 }
 
 /// Synchronize Android's physical-keyboard soft-IME policy (`H271`), dynamic portrait/landscape
-/// resizability (`H274`), and fit every visible Android freeform task cleanly to its assigned
-/// NeoDesk Wayland tile (`H272`). Serialized process-wide to prevent overlapping helper calls.
+/// resizability (`H274`), native monitor DPI (`H287`), and fit every visible Android freeform task
+/// cleanly to its assigned NeoDesk Wayland tile (`H272`, `H287`).
 pub fn sync_android_desktop_windows() {
     let _guard = match desktop_sync_lock().lock() {
         Ok(g) => g,
@@ -672,8 +743,12 @@ pub fn sync_android_desktop_windows() {
         return;
     }
     let sync = collect_waydroid_window_sync();
-    let mut args: Vec<&str> = Vec::with_capacity(1 + sync.explicit_specs.len());
+    let dpi_arg = sync.target_dpi.map(|dpi| format!("dpi:{dpi}"));
+    let mut args: Vec<&str> = Vec::with_capacity(2 + sync.explicit_specs.len());
     args.push("android-sync-desktop");
+    if let Some(ref dpi) = dpi_arg {
+        args.push(dpi.as_str());
+    }
     for s in &sync.explicit_specs {
         args.push(s.as_str());
     }
@@ -689,14 +764,16 @@ fn fit_android_window_to_tile(package_name: &str) {
         return;
     };
     let expected_class = format!("waydroid.{package_name}");
-    for _ in 0..16 {
-        std::thread::sleep(Duration::from_millis(300));
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(250));
         let Ok(windows) = comp.wire_windows() else { continue };
         if !windows.iter().any(|w| w.wm_class == expected_class) {
             continue;
         }
-        // Let compositor tiling configure & Waydroid Display 0 hotplug settle before resizing tasks.
-        std::thread::sleep(Duration::from_millis(450));
+        // First immediate fit + one settle verification after cold Activity launch completes (`H287`).
+        std::thread::sleep(Duration::from_millis(250));
+        sync_android_desktop_windows();
+        std::thread::sleep(Duration::from_millis(1000));
         sync_android_desktop_windows();
         return;
     }
@@ -1050,7 +1127,10 @@ fn export_installed_android_icon(dirs: &XdgDirs, pkg: &str, icon_dst: &Path) -> 
     false
 }
 
-fn handle_compositor_android_event(ev: neodesk_core::compositor::neodesk::Event, schedule: &dyn Fn(Duration)) {
+fn handle_compositor_android_event(
+    ev: neodesk_core::compositor::neodesk::Event,
+    schedule: &dyn Fn(Duration, Option<Duration>),
+) {
     use neodesk_core::compositor::neodesk::Event;
 
     match ev {
@@ -1061,8 +1141,8 @@ fn handle_compositor_android_event(ev: neodesk_core::compositor::neodesk::Event,
             {
                 cache.insert(window.address, (window.width, window.height));
             }
-            // Allow Waydroid Display 0 hotplug + initial Activity start to settle.
-            schedule(Duration::from_millis(350));
+            // Fast initial fit + follow-up settle sweep for slow-launching cold Activities (e.g. Play Store).
+            schedule(Duration::from_millis(180), Some(Duration::from_millis(1400)));
         }
         Event::WindowGeometryChanged { address, wm_class, width, height } if wm_class.starts_with("waydroid.") => {
             if width > 0
@@ -1071,38 +1151,39 @@ fn handle_compositor_android_event(ev: neodesk_core::compositor::neodesk::Event,
             {
                 cache.insert(address, (width, height));
             }
-            schedule(Duration::from_millis(180));
+            schedule(Duration::from_millis(120), Some(Duration::from_millis(850)));
         }
         Event::WindowClosed { address } => {
             if let Ok(mut cache) = cached_tile_sizes().lock() {
                 cache.remove(&address);
             }
             if collect_waydroid_window_sync().window_count > 0 {
-                schedule(Duration::from_millis(220));
+                schedule(Duration::from_millis(200), Some(Duration::from_millis(900)));
             }
         }
         Event::ActiveWindowChanged { wm_class: Some(cls), .. } if cls.starts_with("waydroid.") => {
-            schedule(Duration::from_millis(180));
+            schedule(Duration::from_millis(160), None);
         }
         Event::WindowOpened { .. } | Event::WorkspaceChanged { .. }
             if collect_waydroid_window_sync().window_count > 0 =>
         {
-            schedule(Duration::from_millis(400));
+            schedule(Duration::from_millis(300), Some(Duration::from_millis(1100)));
         }
         _ => {}
     }
 }
 
-/// Spawn an event-driven `neodesk-comp` IPC listener with 180 ms trailing debounce so every Android
-/// window automatically snaps to its exact NeoDesk tile whenever it opens, moves workspaces, splits
-/// with a sibling, closes a sibling, toggles the Top Bar slide-out, or finishes a border drag (`H272`).
+/// Spawn an event-driven `neodesk-comp` IPC listener with trailing debounce and a follow-up settle
+/// pass so every Android window automatically snaps to its exact NeoDesk tile whenever it opens,
+/// cold-starts a task, moves workspaces, splits with a sibling, closes a sibling, toggles the Top
+/// Bar slide-out, or finishes a border drag (`H272`, `H287`).
 fn spawn_compositor_android_fit_watcher() {
     use neodesk_core::compositor::neodesk::{Event, NeoDeskComp};
     use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixStream;
     use std::sync::{Arc, Condvar, Mutex};
 
-    let trigger = Arc::new((Mutex::new(None::<Instant>), Condvar::new()));
+    let trigger = Arc::new((Mutex::new((None::<Instant>, None::<Instant>)), Condvar::new()));
     let worker_trigger = Arc::clone(&trigger);
     let _ = std::thread::Builder::new().name("android-fit-worker".to_owned()).spawn(move || {
         loop {
@@ -1110,16 +1191,28 @@ fn spawn_compositor_android_fit_watcher() {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            while guard.is_none() {
+            while guard.0.is_none() && guard.1.is_none() {
                 guard = match worker_trigger.1.wait(guard) {
                     Ok(g) => g,
                     Err(poisoned) => poisoned.into_inner(),
                 };
             }
-            while let Some(target) = *guard {
+            loop {
+                let next = match (guard.0, guard.1) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+                let Some(target) = next else { break };
                 let now = Instant::now();
                 if now >= target {
-                    *guard = None;
+                    if guard.0.is_some_and(|t| t <= now) {
+                        guard.0 = None;
+                    }
+                    if guard.1.is_some_and(|t| t <= now) {
+                        guard.1 = None;
+                    }
                     break;
                 }
                 let wait_for = target.saturating_duration_since(now);
@@ -1136,12 +1229,16 @@ fn spawn_compositor_android_fit_watcher() {
     });
 
     let _ = std::thread::Builder::new().name("android-comp-events".to_owned()).spawn(move || {
-        let schedule = |delay: Duration| {
+        let schedule = |delay: Duration, followup: Option<Duration>| {
+            let now = Instant::now();
             let mut guard = match trigger.0.lock() {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            *guard = Some(Instant::now() + delay);
+            guard.0 = Some(now + delay);
+            if let Some(f) = followup {
+                guard.1 = Some(now + f);
+            }
             trigger.1.notify_one();
         };
         loop {
@@ -1255,6 +1352,7 @@ pub fn certify_play_device(open_browser: bool, on_status: &dyn Fn(&str)) -> Resu
 /// # Errors
 /// Returns an error if `GApps` runtime initialization or launching Play Store fails.
 pub fn launch_play_store(dirs: &XdgDirs, on_status: &dyn Fn(&str)) -> Result<(), String> {
+    check_android_web_filter_allowed()?;
     on_status("Starting Google Play Store…");
     ensure_runtime_ready(true, on_status)?;
     // Ensure the real-time package integration watcher is running for Play Store installs/uninstalls.
@@ -1330,5 +1428,15 @@ Name: Play Store\npackageName: com.android.vending\ncategories:\nName: YouTube\n
         assert!(!is_system_android_package("com.google.android.youtube"));
         assert!(!is_system_android_package("com.android.chrome"));
         assert!(!is_system_android_package("org.videolan.vlc"));
+
+        // Verify native Wayland scale -> Android logical DPI & GRID_UNIT_PX mapping (`H287`).
+        assert_eq!(target_android_dpi_for_scale(1.0), 160);
+        assert_eq!(target_android_dpi_for_scale(1.25), 200);
+        assert_eq!(target_android_dpi_for_scale(1.5), 240);
+        assert_eq!(target_android_dpi_for_scale(2.0), 320);
+        assert_eq!(target_android_dpi_for_scale(2.5), 400);
+        assert_eq!(target_android_dpi_for_scale(3.0), 480);
+        assert_eq!(grid_unit_px_for_scale(1.0), 8);
+        assert_eq!(grid_unit_px_for_scale(2.0), 16);
     }
 }

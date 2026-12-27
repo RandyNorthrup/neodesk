@@ -1,0 +1,12 @@
+[Unit]
+Description=Reset NeoDesk OS Ephemeral Guest Home Directory
+Documentation=https://github.com/RandyNorthrup/neodesk
+Before=greetd.service display-manager.service
+ConditionPathExists=/home/guest
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/neodesk/neodesk-helper reset-guest-home
+
+[Install]
+WantedBy=multi-user.target

@@ -18,6 +18,7 @@ use gio::prelude::*;
 use gtk::prelude::*;
 use neodesk_core::desktop_entries::App;
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::restrictions::AccountRestrictions;
 
 use super::model::{self, ALL, Sort};
 use crate::apps::Apps;
@@ -536,8 +537,16 @@ impl AllApps {
         }
         let apps = inner.apps.borrow();
         let favorites = inner.favorites.borrow();
-        let shown = model::visible(&apps, &query, &category, face.favorites_only, &|id| favorites.contains(id))
-            .unwrap_or_default();
+        let policy = AccountRestrictions::load_current_user();
+        let shown = model::visible_permitted(
+            &apps,
+            &query,
+            &category,
+            face.favorites_only,
+            &|id| favorites.contains(id),
+            &policy,
+        )
+        .unwrap_or_default();
         let ordered = model::ordered(&shown, inner.sort.get(), &inner.usage.borrow(), &inner.packages.borrow());
         let same = {
             let current = face.tiles.borrow();
@@ -773,6 +782,13 @@ impl AllApps {
     }
 
     fn open_app(&self, app: &App) {
+        let policy = AccountRestrictions::load_current_user();
+        let exec = (!app.executable.is_empty()).then_some(app.executable.as_str());
+        if !crate::launcher::is_app_permitted(&policy, &app.id, exec) {
+            glib::g_warning!("neodesk-shell", "blocked launch of restricted app '{}' from All applications", app.id);
+            self.show_error(self.shown(), &format!("{} is restricted by your administrator.", app.name));
+            return;
+        }
         (self.inner.env.close)();
         (self.inner.env.launch)(&app.filename);
         if let Err(err) = self.inner.usage.borrow_mut().record(&format!("app:{}", app.id), state::now()) {

@@ -1,6 +1,6 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk
-pkgver=0.2.10
+pkgver=0.2.11
 pkgrel=1
 pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
 arch=('x86_64' 'aarch64')
@@ -21,7 +21,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly'
          'gst-libav' 'gst-plugin-va' 'gst-plugin-pipewire' 'libva-utils'
          'libheif' 'libavif' 'libjxl' 'dav1d' 'x264' 'x265' 'libdvdcss'
-         'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'udftools' 'btrfs-progs' 'smartmontools' 'pacman-contrib' 'rsync' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator'
+         'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'udftools' 'btrfs-progs' 'smartmontools' 'pacman-contrib' 'rsync' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator' 'acl' 'nftables'
          'avahi' 'nss-mdns' 'cups-browsed' 'sane' 'sane-airscan'
          'gvfs' 'gvfs-mtp' 'gvfs-gphoto2' 'gvfs-afc' 'gvfs-smb' 'gvfs-dnssd' 'rclone'
          'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools' 'waydroid' 'python-pyclip' 'openxr'
@@ -35,7 +35,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libretro-mame' 'libretro-scummvm')
 depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks' 'lib32-ocl-icd' 'lib32-opencl-mesa')
 install=neodesk.install
-backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check' 'etc/neodesk/greeter.toml'
+backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check'
         'etc/udisks2/mount_options.conf'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
 # Only non-official AUR packages or optional third-party editors remain here.
@@ -65,7 +65,10 @@ build() {
 	local target_dir="${NEODESK_CARGO_TARGET_DIR:-target}"
 	local repro_flags="--remap-path-prefix=$PWD=/usr/src/neodesk --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/usr/src/cargo"
 	export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$repro_flags"
-	if [ "${CARCH:-$(uname -m)}" = "x86_64" ] && [ "${NEODESK_PORTABLE_X86_64:-0}" != "1" ]; then
+	# Default to portable x86-64 baseline so published packages and ISOs run cleanly on pre-Haswell
+	# CPUs, Pentiums/Celerons, and Windows 11 Hyper-V VirtualBox VMs without AVX2 (Issue #105).
+	# Set NEODESK_PORTABLE_X86_64=0 for custom local x86-64-v3 builds.
+	if [ "${CARCH:-$(uname -m)}" = "x86_64" ] && [ "${NEODESK_PORTABLE_X86_64:-1}" != "1" ]; then
 		export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-cpu=x86-64-v3"
 	fi
 	CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$target_dir" cargo build --frozen --release --workspace
@@ -97,7 +100,7 @@ package() {
 	# Native Wayland greetd login greeter (replaces SDDM) + silent zero-VT-flash boot handoff drop-in.
 	install -Dm755 target/release/neodesk-greeter "$pkgdir/usr/bin/neodesk-greeter"
 	install -Dm644 data/greetd/config.toml "$pkgdir/usr/share/neodesk/greetd.toml"
-	install -Dm644 data/greetd/greeter.toml "$pkgdir/etc/neodesk/greeter.toml"
+	install -Dm644 data/greetd/greeter.toml "$pkgdir/usr/share/neodesk/greeter.toml"
 	install -Dm644 data/greetd/greetd-silent.conf "$pkgdir/usr/lib/systemd/system/greetd.service.d/10-neodesk-silent.conf"
 	install -Dm644 data/greetd/plymouth-quit-wait-neodesk.conf "$pkgdir/usr/lib/systemd/system/plymouth-quit-wait.service.d/10-neodesk-greetd.conf"
 	install -Dm644 data/os/sysusers/neodesk-greeter.conf "$pkgdir/usr/lib/sysusers.d/neodesk-greeter.conf"
@@ -108,6 +111,10 @@ package() {
 	install -Dm644 data/systemd/neodesk-davinci-fix.path "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.path"
 	install -Dm644 data/systemd/neodesk-davinci-fix.service "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.service"
 	install -Dm644 data/systemd/neodesk-gpu-driver.service "$pkgdir/usr/lib/systemd/system/neodesk-gpu-driver.service"
+	install -Dm644 data/systemd/neodesk-guest-reset.service "$pkgdir/usr/lib/systemd/system/neodesk-guest-reset.service"
+	install -Dm644 data/systemd/neodesk-restrictions.service "$pkgdir/usr/lib/systemd/system/neodesk-restrictions.service"
+	install -Dm644 data/systemd/neodesk-restrictions-time.service "$pkgdir/usr/lib/systemd/system/neodesk-restrictions-time.service"
+	install -Dm644 data/systemd/neodesk-restrictions-time.timer "$pkgdir/usr/lib/systemd/system/neodesk-restrictions-time.timer"
 	install -Dm644 data/systemd/neodesk-session.target "$pkgdir/usr/lib/systemd/user/neodesk-session.target"
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
@@ -295,6 +302,7 @@ package() {
 	install -Dm644 data/os/fontconfig/60-neodesk-windows-fonts.conf "$pkgdir/etc/fonts/conf.d/60-neodesk-windows-fonts.conf"
 	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-selawik" data/os/fonts/selawik/*.ttf data/os/fonts/selawik/OFL.txt
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"
+	install -Dm644 data/os/profile/neodesk-restrictions.sh "$pkgdir/etc/profile.d/neodesk-restrictions.sh"
 	install -Dm644 data/os/fish/neodesk-drives.fish "$pkgdir/etc/fish/conf.d/neodesk-drives.fish"
 	install -Dm644 data/os/powershell/neodesk-profile.ps1 "$pkgdir/usr/share/neodesk/os/neodesk-profile.ps1"
 	install -Dm644 data/os/powershell/neodesk-choco-helpers.psm1 "$pkgdir/usr/share/neodesk/os/neodesk-choco-helpers.psm1"

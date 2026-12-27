@@ -44,12 +44,16 @@ fn discover_live_storage() -> Result<(Vec<InstallTarget>, Vec<ResizablePartition
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
-        write_stdout("Usage: neodesk-installer [--demo] [--demo-out DIR] [--plan-json]");
+        write_stdout(
+            "Usage: neodesk-installer [--demo] [--demo-out DIR] [--initial-kb LAYOUT] [--initial-tz TIMEZONE] [--plan-json]",
+        );
         return ExitCode::SUCCESS;
     }
 
     let demo_mode = args.iter().any(|a| a == "--demo");
     let demo_recovery_root = args.windows(2).find(|w| w[0] == "--demo-out").map(|w| PathBuf::from(&w[1]));
+    let initial_kb = args.windows(2).find(|w| w[0] == "--initial-kb").map(|w| w[1].clone());
+    let initial_tz = args.windows(2).find(|w| w[0] == "--initial-tz").map(|w| w[1].clone());
 
     let (targets, resizable_partitions) = if demo_mode {
         (demo_targets(), demo_resizable_partitions())
@@ -70,7 +74,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let opts = WindowOptions { demo_mode, demo_recovery_root, targets, resizable_partitions };
+    let opts = WindowOptions { demo_mode, demo_recovery_root, initial_kb, initial_tz, targets, resizable_partitions };
     let app = gtk::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(move |app| {
         window::open_window(app, opts.clone());

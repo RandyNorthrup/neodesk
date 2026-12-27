@@ -1,0 +1,12 @@
+[Unit]
+Description=Enforce NeoDesk OS per-account screen-time limits every minute
+Documentation=https://github.com/RandyNorthrup/neodesk
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=neodesk-restrictions-time.service
+
+[Install]
+WantedBy=timers.target

@@ -90,6 +90,32 @@ fn parse_args(args: &[String]) -> Result<Option<CompConfig>, String> {
     Ok(Some(cfg))
 }
 
+const SW_RENDER_FALLBACK_ENV: &str = "NEODESK_SW_RENDER_FALLBACK";
+
+/// True when `err` indicates hardware DRM/EGL initialization failed (such as `VirtualBox` VMSVGA
+/// with 3D acceleration disabled) and we have not yet retried with Mesa `kms_swrast`/`llvmpipe`.
+fn should_retry_with_software_renderer(err: &str, already_fallback: bool) -> bool {
+    !already_fallback
+        && (err.contains("no usable DRM/KMS GPU could be opened") || err.contains("multi-GPU EGL manager init failed"))
+}
+
+fn exec_with_software_renderer(args: &[String]) -> String {
+    use std::os::unix::process::CommandExt;
+    let Ok(exe) = env::current_exe() else {
+        return "could not resolve neodesk-comp executable for software fallback".to_owned();
+    };
+    let err = std::process::Command::new(exe)
+        .args(args)
+        .env(SW_RENDER_FALLBACK_ENV, "1")
+        .env("LIBGL_ALWAYS_SOFTWARE", "1")
+        .env("GALLIUM_DRIVER", "llvmpipe")
+        .env("MESA_LOADER_DRIVER_OVERRIDE", "kms_swrast")
+        .env("GSK_RENDERER", "cairo")
+        .env("GDK_DISABLE", "gl,vulkan")
+        .exec();
+    format!("software renderer re-exec failed: {err}")
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match parse_args(&args) {
@@ -107,8 +133,23 @@ fn main() -> ExitCode {
             match backend::run(&cfg) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
-                    let _ =
-                        std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {err}\n").as_bytes());
+                    let already_sw = env::var(SW_RENDER_FALLBACK_ENV).is_ok_and(|v| v == "1");
+                    if should_retry_with_software_renderer(&err, already_sw) {
+                        let _ = std::io::Write::write_all(
+                            &mut std::io::stderr(),
+                            b"neodesk-comp: hardware EGL unavailable; retrying with software renderer (llvmpipe/cairo)\n",
+                        );
+                        let exec_err = exec_with_software_renderer(&args);
+                        let _ = std::io::Write::write_all(
+                            &mut std::io::stderr(),
+                            format!("neodesk-comp: {exec_err}\n").as_bytes(),
+                        );
+                    } else {
+                        let _ = std::io::Write::write_all(
+                            &mut std::io::stderr(),
+                            format!("neodesk-comp: {err}\n").as_bytes(),
+                        );
+                    }
                     ExitCode::FAILURE
                 }
             }
@@ -157,5 +198,13 @@ mod tests {
             assert!(err.contains(wanted), "{raw}: {err}");
         }
         assert!(parse_args(&args(&["--output"])).expect_err("missing value").contains("requires"));
+    }
+
+    #[test]
+    fn software_renderer_fallback_triggers_once_on_drm_egl_failure() {
+        assert!(should_retry_with_software_renderer("no usable DRM/KMS GPU could be opened", false));
+        assert!(should_retry_with_software_renderer("multi-GPU EGL manager init failed: EGL_NOT_INITIALIZED", false));
+        assert!(!should_retry_with_software_renderer("no usable DRM/KMS GPU could be opened", true));
+        assert!(!should_retry_with_software_renderer("libseat session init failed", false));
     }
 }

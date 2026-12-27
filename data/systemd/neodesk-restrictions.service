@@ -1,0 +1,19 @@
+[Unit]
+Description=NeoDesk OS Per-Account Restrictions & Local Domain Filter Proxy
+Documentation=https://github.com/RandyNorthrup/neodesk
+After=local-fs.target network.target
+Before=greetd.service display-manager.service
+ConditionDirectoryNotEmpty=/etc/neodesk/restrictions
+
+[Service]
+Type=simple
+ExecStartPre=/usr/lib/neodesk/neodesk-helper enforce-restrictions
+ExecStart=/usr/lib/neodesk/neodesk-helper restrictions-proxy
+Restart=on-failure
+RestartSec=2
+MemoryHigh=128M
+MemoryMax=256M
+TasksMax=1024
+
+[Install]
+WantedBy=multi-user.target

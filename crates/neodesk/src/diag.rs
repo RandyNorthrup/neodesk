@@ -396,6 +396,39 @@ fn collect_journal_section() -> String {
     )
 }
 
+fn is_word_char(b: u8, include_punct: bool) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || (include_punct && matches!(b, b'-' | b'.'))
+}
+
+/// Replace occurrences of `needle` in `text` only when bounded on both sides by non-word characters.
+/// When `include_punct` is true, `-`, `_`, and `.` count as word characters (so hostname `"neodesk"`
+/// or `"work"` never corrupts package names like `wine-neodesk` or `neodesk-shell`).
+fn replace_whole_word(text: &str, needle: &str, replacement: &str, include_punct: bool) -> String {
+    if needle.is_empty() || !text.contains(needle) {
+        return text.to_owned();
+    }
+    let bytes = text.as_bytes();
+    let nlen = needle.len();
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0_usize;
+    while let Some(rel) = text[cursor..].find(needle) {
+        let start = cursor + rel;
+        let end = start + nlen;
+        let left_ok = start == 0 || !is_word_char(bytes[start - 1], include_punct);
+        let right_ok = end == bytes.len() || !is_word_char(bytes[end], include_punct);
+        if left_ok && right_ok {
+            out.push_str(&text[cursor..start]);
+            out.push_str(replacement);
+            cursor = end;
+        } else {
+            out.push_str(&text[cursor..end]);
+            cursor = end;
+        }
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
 /// Scrub private user identifiers, MAC/IP addresses, emails, secret key=value assignments,
 /// known token prefixes, and PEM private key blocks so diagnostics are safe to post publicly.
 #[must_use]
@@ -417,12 +450,22 @@ pub fn redact_sensitive_text(
     {
         text = text.replace(&format!("/home/{user}"), "~");
         text = text.replace(&format!("user={user}"), "user=<user>");
+        // Scrub `username@hostname` (e.g. PipeWire `wpctl status` lines) BEFORE hostname redaction
+        // so single-label hostnames like `tester@neodesk` never leak the username (`#110`).
+        if let Some(host) = hostname
+            && !host.is_empty()
+        {
+            text = replace_whole_word(&text, &format!("{user}@{host}"), "<user>@<host>", false);
+        }
+        text = replace_whole_word(&text, &format!("{user}@<host>"), "<user>@<host>", false);
+        text = replace_whole_word(&text, user, "<user>", false);
     }
     if let Some(host) = hostname
         && host.len() >= 3
-        && host != "localhost"
+        && !host.eq_ignore_ascii_case("localhost")
+        && !host.eq_ignore_ascii_case("neodesk")
     {
-        text = text.replace(host, "<host>");
+        text = replace_whole_word(&text, host, "<host>", true);
     }
 
     let mut out_lines = Vec::new();
@@ -823,6 +866,29 @@ mod tests {
         assert!(!safe.contains("leak_me"));
         assert!(!safe.contains("do_not_leak"));
         assert!(safe.contains("[env] (1 entries redacted)"));
+    }
+
+    #[test]
+    fn redacts_pipewire_user_at_host_and_preserves_neodesk_package_names() {
+        let sample = "\
+PipeWire 'pipewire-0' [1.6.12, tester@neodesk, cookie: 2948102341]\n\
+    32. pipewire                            [1.6.12, tester@neodesk, pid:810]\n\
+Packages: neodesk 0.2.10-1, wine-neodesk 11.10.272-3, neodesk-shell\n";
+        let scrubbed = redact_sensitive_text(sample, Some(Path::new("/home/tester")), Some("tester"), Some("neodesk"));
+        assert!(!scrubbed.contains("tester"), "username leaked in PipeWire output: {scrubbed}");
+        assert!(scrubbed.contains("<user>@<host>"), "expected <user>@<host> placeholder: {scrubbed}");
+        assert!(scrubbed.contains("neodesk 0.2.10-1"), "default hostname clobbered package name: {scrubbed}");
+        assert!(scrubbed.contains("wine-neodesk 11.10.272-3"), "default hostname clobbered wine-neodesk: {scrubbed}");
+        assert!(scrubbed.contains("neodesk-shell"), "default hostname clobbered neodesk-shell: {scrubbed}");
+
+        let custom_host =
+            "Host: workbox\nPackages: workbox-tools 1.0, my.workbox.pkg\nPipeWire [1.6.12, tester@workbox]\n";
+        let scrubbed2 = redact_sensitive_text(custom_host, None, Some("tester"), Some("workbox"));
+        assert!(!scrubbed2.contains("tester"), "username leaked with custom host: {scrubbed2}");
+        assert!(scrubbed2.contains("Host: <host>"), "standalone custom hostname should redact: {scrubbed2}");
+        assert!(scrubbed2.contains("workbox-tools 1.0"), "hyphenated package name must stay intact: {scrubbed2}");
+        assert!(scrubbed2.contains("my.workbox.pkg"), "dotted package name must stay intact: {scrubbed2}");
+        assert!(scrubbed2.contains("<user>@<host>"), "user@custom-host must redact: {scrubbed2}");
     }
 
     #[test]

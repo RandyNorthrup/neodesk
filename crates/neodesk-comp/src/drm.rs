@@ -1493,7 +1493,12 @@ impl DrmRuntime {
             DrmDevice::new(device_fd.clone(), true).map_err(|err| format!("DrmDevice {}: {err}", path.display()))?;
         let gbm = GbmDevice::new(device_fd).map_err(|err| format!("GbmDevice {}: {err}", path.display()))?;
 
-        let own_render_node = node.node_with_type(smithay::backend::drm::NodeType::Render).and_then(Result::ok);
+        let sw_fallback = std::env::var("NEODESK_SW_RENDER_FALLBACK").is_ok_and(|v| v == "1");
+        let own_render_node = if sw_fallback {
+            None
+        } else {
+            node.node_with_type(smithay::backend::drm::NodeType::Render).and_then(Result::ok)
+        };
         let own_egl_ok = own_render_node
             .and_then(|rn| rt.gpu_manager.as_mut().add_node(rn, gbm.clone()).ok().map(|()| rn))
             .or_else(|| {
@@ -1542,7 +1547,9 @@ impl DrmRuntime {
             }
             let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
             let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(rn));
-            (rn, rn, false, allocator, exporter, formats)
+            // Under software-renderer VM fallback (`vmwgfx` / 3D off), disable hardware cursor planes
+            // and keep scanout buffers strictly linear so the cursor never turns invisible or corrupt.
+            (rn, rn, sw_fallback, allocator, exporter, formats)
         } else if let Some((primary_rn, primary_gbm, primary_formats)) = rt.primary_render.clone() {
             // Display-only secondary DRM device (`vkms`, DisplayLink `evdi`, USB `udl`, BMC VGA):
             // First try registering the display node itself with `GpuManager` (e.g. `kms_swrast` on `vkms`)
@@ -2594,6 +2601,16 @@ pub fn session_env_pairs(
         let value = std::env::var(key).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default_val.to_owned());
         pairs.push((key, value));
     }
+    if std::env::var("NEODESK_SW_RENDER_FALLBACK").is_ok_and(|v| v == "1") {
+        for (key, val) in [
+            ("LIBGL_ALWAYS_SOFTWARE", "1"),
+            ("GALLIUM_DRIVER", "llvmpipe"),
+            ("GSK_RENDERER", "cairo"),
+            ("GDK_DISABLE", "gl,vulkan"),
+        ] {
+            pairs.push((key, val.to_owned()));
+        }
+    }
     if let Some(disp) = x11_display.filter(|d| !d.is_empty()) {
         pairs.push(("DISPLAY", disp.to_owned()));
     }
@@ -2842,7 +2859,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             log_drm(&format!("GPU {} failed: {err}", path.display()));
         }
     }
-    if runtime.borrow().devices.is_empty() {
+    if runtime.borrow().devices.is_empty() || runtime.borrow().devices.values().all(|g| g.crtcs.is_empty()) {
         cleanup_sockets(&control_path, &events_path);
         return Err("no usable DRM/KMS GPU could be opened".to_owned());
     }

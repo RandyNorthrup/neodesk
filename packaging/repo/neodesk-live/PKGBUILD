@@ -1,6 +1,6 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk-live
-pkgver=0.2.8
+pkgver=0.2.11
 pkgrel=1
 pkgdesc="NeoDesk live installer & desktop runtime (lean image for the <2 GiB Direct Online ISO)"
 arch=('x86_64' 'aarch64')
@@ -21,7 +21,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
 provides=("neodesk=$pkgver")
 conflicts=('neodesk')
 install=neodesk.install
-backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check' 'etc/neodesk/greeter.toml'
+backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
 source=("neodesk-$pkgver-$pkgrel-$CARCH.pkg.tar.zst")
 noextract=("neodesk-$pkgver-$pkgrel-$CARCH.pkg.tar.zst")

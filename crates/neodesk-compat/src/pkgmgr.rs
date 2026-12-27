@@ -96,30 +96,122 @@ fn url_encode_query(s: &str) -> String {
     out
 }
 
-fn curl_fetch_text(url: &str, accept: Option<&str>) -> Result<String, String> {
-    let mut cmd = Command::new("/usr/bin/curl");
-    cmd.args([
-        "-fsSL",
-        "--retry",
-        "2",
-        "--retry-delay",
-        "1",
-        "--connect-timeout",
-        "15",
-        "--max-time",
-        "45",
-        "-A",
-        concat!("NeoDesk-PkgMgr/", env!("CARGO_PKG_VERSION")),
-    ]);
-    if let Some(hdr) = accept {
-        cmd.args(["-H", &format!("Accept: {hdr}")]);
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HttpFetchError {
+    NotFound(String),
+    TransientBusy { status: u16, url: String },
+    Other(String),
+}
+
+impl HttpFetchError {
+    fn into_user_message(self, id: &str, version: &str) -> String {
+        match self {
+            Self::TransientBusy { status, .. } => {
+                format!("GitHub is busy right now (HTTP {status} fetching {id} {version}) — try again in a minute.")
+            }
+            Self::NotFound(url) => format!("winget manifest not found for {id} {version} ({url})"),
+            Self::Other(msg) => format!("fetch winget manifest for {id} {version}: {msg}"),
+        }
     }
-    let output = cmd.arg(url).stdin(Stdio::null()).output().map_err(|err| format!("spawn curl for {url}: {err}"))?;
-    if !output.status.success() {
+}
+
+fn curl_fetch_text_classified(url: &str, accept: Option<&str>) -> Result<String, HttpFetchError> {
+    const BACKOFF_SECS: &[Option<u64>] = &[Some(2), Some(4), Some(8), None];
+    const STATUS_SENTINEL: &str = "\nNEODESK_HTTP_STATUS:";
+
+    for &next_delay in BACKOFF_SECS {
+        let mut cmd = Command::new("/usr/bin/curl");
+        cmd.args([
+            "-sSL",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "45",
+            "-A",
+            concat!("NeoDesk-PkgMgr/", env!("CARGO_PKG_VERSION")),
+            "-w",
+            "\nNEODESK_HTTP_STATUS:%{http_code}",
+        ]);
+        if let Some(hdr) = accept {
+            cmd.args(["-H", &format!("Accept: {hdr}")]);
+        }
+        let output = cmd
+            .arg(url)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| HttpFetchError::Other(format!("spawn curl for {url}: {err}")))?;
+        let raw = String::from_utf8_lossy(&output.stdout);
+        let (body, status_str) = raw.rsplit_once(STATUS_SENTINEL).unwrap_or((raw.as_ref(), "0"));
+        let status: u16 = status_str.trim().parse().unwrap_or(0);
+        if output.status.success() && (200..300).contains(&status) {
+            return Ok(body.to_owned());
+        }
+        if status == 404 {
+            return Err(HttpFetchError::NotFound(url.to_owned()));
+        }
+        if status == 429 || (500..=599).contains(&status) {
+            if let Some(delay) = next_delay {
+                std::thread::sleep(Duration::from_secs(delay));
+                continue;
+            }
+            return Err(HttpFetchError::TransientBusy { status, url: url.to_owned() });
+        }
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("HTTP fetch failed for {url}: {}", stderr.trim()));
+        if status == 0
+            && let Some(delay) = next_delay
+        {
+            std::thread::sleep(Duration::from_secs(delay));
+            continue;
+        }
+        return Err(HttpFetchError::Other(format!("HTTP {status} for {url}: {}", stderr.trim())));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Err(HttpFetchError::Other(format!("HTTP fetch failed for {url}")))
+}
+
+fn is_winget_version_manifest(yaml: &str) -> bool {
+    yaml.lines().any(|line| {
+        let trimmed = line.trim();
+        trimmed.split_once(':').is_some_and(|(k, v)| {
+            k.trim().eq_ignore_ascii_case("ManifestType") && v.trim().eq_ignore_ascii_case("version")
+        })
+    })
+}
+
+fn fetch_winget_manifest_with<F>(
+    id: &str,
+    version: &str,
+    mut fetch: F,
+) -> Result<(neodesk_compat_core::pkgmgr::WingetManifest, neodesk_compat_core::pkgmgr::WingetLocale), String>
+where
+    F: FnMut(&str) -> Result<String, HttpFetchError>,
+{
+    let urls = winget_manifest_urls(id, version);
+    // Only fall back to `<id>.yaml` (singleton manifest) when `<id>.installer.yaml` returns 404.
+    // Never mask transient 429/503 GitHub errors by downloading the `<id>.yaml` version stub (`#113`).
+    let yaml = match fetch(&urls.installer_yaml) {
+        Ok(body) => body,
+        Err(HttpFetchError::NotFound(_)) => {
+            fetch(&urls.singleton_yaml).map_err(|err| err.into_user_message(id, version))?
+        }
+        Err(err) => return Err(err.into_user_message(id, version)),
+    };
+    if is_winget_version_manifest(&yaml) {
+        return Err(format!(
+            "winget manifest for {id} {version} is a version stub (ManifestType: version) without installer entries — try again shortly."
+        ));
+    }
+    let manifest = parse_winget_manifest(&yaml);
+    let locale = fetch(&urls.locale_yaml)
+        .map_or_else(|_| neodesk_compat_core::pkgmgr::WingetLocale::default(), |raw| parse_winget_locale(&raw));
+    Ok((manifest, locale))
+}
+
+fn curl_fetch_text(url: &str, accept: Option<&str>) -> Result<String, String> {
+    curl_fetch_text_classified(url, accept).map_err(|err| match err {
+        HttpFetchError::NotFound(u) => format!("HTTP 404 for {u}"),
+        HttpFetchError::TransientBusy { status, url: u } => format!("GitHub/upstream busy (HTTP {status} for {u})"),
+        HttpFetchError::Other(msg) => msg,
+    })
 }
 
 pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
@@ -410,14 +502,7 @@ fn fetch_winget_manifest_and_locale(
     id: &str,
     version: &str,
 ) -> Result<(neodesk_compat_core::pkgmgr::WingetManifest, neodesk_compat_core::pkgmgr::WingetLocale), String> {
-    let urls = winget_manifest_urls(id, version);
-    let yaml = curl_fetch_text(&urls.installer_yaml, None)
-        .or_else(|_| curl_fetch_text(&urls.singleton_yaml, None))
-        .map_err(|err| format!("fetch winget manifest for {id} {version}: {err}"))?;
-    let manifest = parse_winget_manifest(&yaml);
-    let locale = curl_fetch_text(&urls.locale_yaml, None)
-        .map_or_else(|_| neodesk_compat_core::pkgmgr::WingetLocale::default(), |raw| parse_winget_locale(&raw));
-    Ok((manifest, locale))
+    fetch_winget_manifest_with(id, version, |url| curl_fetch_text_classified(url, None))
 }
 
 pub(crate) fn prepare_isolated_pkg_prefix(
@@ -2911,5 +2996,46 @@ mod webview2_detection_tests {
         fs::write(plugins.join("app-64.7z"), b"x64").expect("x64");
         assert_eq!(select_electron_builder_archive(&plugins), Some(plugins.join("app-64.7z")));
         let _ = fs::remove_dir_all(&plugins);
+    }
+
+    #[test]
+    fn winget_manifest_fetch_never_falls_back_to_version_stub_on_503() {
+        use super::{HttpFetchError, fetch_winget_manifest_with};
+
+        // 503 on .installer.yaml MUST report GitHub busy, never download the 200 version stub (#113).
+        let version_stub = "PackageIdentifier: VideoLAN.VLC\nPackageVersion: 3.0.24\nManifestType: version\n";
+        let err = fetch_winget_manifest_with("VideoLAN.VLC", "3.0.24", |url| {
+            if url.ends_with(".installer.yaml") {
+                Err(HttpFetchError::TransientBusy { status: 503, url: url.to_owned() })
+            } else {
+                Ok(version_stub.to_owned())
+            }
+        })
+        .expect_err("503 must not succeed via version stub");
+        assert!(err.contains("GitHub is busy right now"), "expected busy error, got: {err}");
+        assert!(err.contains("503"), "expected status 503 in error: {err}");
+
+        // 404 on .installer.yaml that falls back to a version-only .yaml must also error clearly.
+        let err_ver = fetch_winget_manifest_with("VideoLAN.VLC", "3.0.24", |url| {
+            if url.ends_with(".installer.yaml") {
+                Err(HttpFetchError::NotFound(url.to_owned()))
+            } else {
+                Ok(version_stub.to_owned())
+            }
+        })
+        .expect_err("ManifestType: version must be rejected");
+        assert!(err_ver.contains("ManifestType: version"), "expected version-stub error, got: {err_ver}");
+
+        // 404 on .installer.yaml with a valid singleton .yaml succeeds cleanly.
+        let singleton = "PackageIdentifier: Example.App\nPackageVersion: 1.0\nManifestType: singleton\nInstallers:\n- Architecture: x64\n  InstallerType: inno\n  InstallerUrl: https://example.com/app.exe\n  InstallerSha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+        let (manifest, _) = fetch_winget_manifest_with("Example.App", "1.0", |url| {
+            if url.ends_with(".installer.yaml") || url.ends_with(".locale.en-US.yaml") {
+                Err(HttpFetchError::NotFound(url.to_owned()))
+            } else {
+                Ok(singleton.to_owned())
+            }
+        })
+        .expect("404 should fall back to singleton manifest");
+        assert_eq!(manifest.installers.len(), 1);
     }
 }

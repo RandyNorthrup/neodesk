@@ -58,10 +58,13 @@ fn every_packaged_service_unit_is_described() {
             "neodesk-davinci-fix.service",
             "neodesk-explorer.service",
             "neodesk-gpu-driver.service",
+            "neodesk-guest-reset.service",
             "neodesk-headless-audio.service",
             "neodesk-indexer.service",
             "neodesk-office-update.service",
             "neodesk-onedrive.service",
+            "neodesk-restrictions-time.service",
+            "neodesk-restrictions.service",
             "neodesk-update-check.service",
             "neodesk-usbmux-bridge.service",
             "neodesk-vr-bridge.service",
@@ -139,7 +142,16 @@ fn systemd_analyze_accepts_every_packaged_unit() {
         fs::write(&copy, text).expect("write unit copy");
 
         let mut cmd = Command::new(analyze);
-        if name != "scx_lavd.service" && name != "neodesk-davinci-fix.service" && name != "neodesk-gpu-driver.service" {
+        let is_system_unit = matches!(
+            name.as_str(),
+            "scx_lavd.service"
+                | "neodesk-davinci-fix.service"
+                | "neodesk-gpu-driver.service"
+                | "neodesk-guest-reset.service"
+                | "neodesk-restrictions.service"
+                | "neodesk-restrictions-time.service"
+        );
+        if !is_system_unit {
             cmd.arg("--user");
         }
         let output =

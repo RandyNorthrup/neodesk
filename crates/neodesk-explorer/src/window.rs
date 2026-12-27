@@ -19,6 +19,7 @@ use gtk::{gdk, gio, glib};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::launching;
+use neodesk_core::restrictions::AccountRestrictions;
 use neodesk_explorer_core::address::{self, Place, TRASH_URI};
 use neodesk_explorer_core::drives::DriveKind;
 use neodesk_explorer_core::item::Item;
@@ -44,7 +45,9 @@ use crate::menu::{self, Opening};
 use crate::mica::Mica;
 use crate::properties;
 use crate::quicklook::QuickLook;
-use crate::services::{Change, Palette, Services};
+use crate::services::{
+    Change, Palette, Services, drive_allowed_by_policy, is_path_permitted, restriction_denied_message,
+};
 use crate::sidebar::{self, Entry, Sidebar};
 use crate::strings;
 use crate::tab::{self, Layout, Tab};
@@ -1305,18 +1308,52 @@ impl Window {
     /// with its default app.
     fn open_file(&self, uri: &str) {
         let file = gio::File::for_uri(uri);
-        if let Some(path) = file.path()
-            && path.is_file()
-            && neodesk_core::drives::is_mountable_disk_image(&path)
-        {
-            self.mount_and_open_image(path);
-            return;
+        let policy = AccountRestrictions::load_current_user();
+        if let Some(path) = file.path() {
+            if !is_path_permitted(&policy, &path) {
+                dialogs::tell(
+                    self.window.upcast_ref(),
+                    "Access Restricted",
+                    &restriction_denied_message(&path, &policy),
+                );
+                return;
+            }
+            if path.is_file() && neodesk_core::drives::is_mountable_disk_image(&path) {
+                if policy.enabled && !policy.files.allow_external_drives {
+                    dialogs::tell(
+                        self.window.upcast_ref(),
+                        "Access Restricted",
+                        "Mounting external or virtual disk images is disabled for this account by your administrator.",
+                    );
+                    return;
+                }
+                self.mount_and_open_image(path);
+                return;
+            }
         }
         let result = match (file.path(), program_kind(&file)) {
             (Some(path), Some(Program::Launcher)) => {
+                let id = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                if policy.enabled && !policy.is_app_allowed(id, None) {
+                    dialogs::tell(
+                        self.window.upcast_ref(),
+                        "Access Restricted",
+                        &format!("Launching '{id}' is restricted by your administrator."),
+                    );
+                    return;
+                }
                 launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &[])
             }
             (Some(path), Some(Program::Runs)) => {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                if policy.enabled && !policy.is_app_allowed(name, Some(name)) {
+                    dialogs::tell(
+                        self.window.upcast_ref(),
+                        "Access Restricted",
+                        &format!("Running '{name}' is restricted by your administrator."),
+                    );
+                    return;
+                }
                 let folder = path.parent().map_or_else(|| std::path::PathBuf::from("/"), std::path::Path::to_owned);
                 launching::spawn_in(&[path.to_string_lossy().into_owned()], &folder)
             }
@@ -1349,6 +1386,15 @@ impl Window {
     }
 
     fn run(&self, request: Request) {
+        let policy = AccountRestrictions::load_current_user();
+        if policy.enabled && policy.files.read_only_files {
+            dialogs::tell(
+                self.window.upcast_ref(),
+                "Read-Only Account",
+                "Modifying, moving, or deleting files is restricted to read-only by your administrator.",
+            );
+            return;
+        }
         jobs::run(self.window.upcast_ref(), &self.center, &self.services, request, Purpose::New);
     }
 
@@ -1391,6 +1437,15 @@ impl Window {
     }
 
     fn rename(&self, item: &Rc<Item>, name: &str) {
+        let policy = AccountRestrictions::load_current_user();
+        if policy.enabled && policy.files.read_only_files {
+            dialogs::tell(
+                self.window.upcast_ref(),
+                "Read-Only Account",
+                "Renaming files is restricted to read-only by your administrator.",
+            );
+            return;
+        }
         let old_extension = item.extension().to_owned();
         let new_extension = name.rfind('.').filter(|at| *at > 0).map_or("", |at| &name[at + 1..]).to_owned();
         let weak = self.me.borrow().clone();
@@ -1422,6 +1477,15 @@ impl Window {
     }
 
     fn new_folder(&self) {
+        let policy = AccountRestrictions::load_current_user();
+        if policy.enabled && policy.files.read_only_files {
+            dialogs::tell(
+                self.window.upcast_ref(),
+                "Read-Only Account",
+                "Creating folders is restricted to read-only by your administrator.",
+            );
+            return;
+        }
         let Some(tab) = self.tab() else { return };
         let Place::Folder(uri) = tab.place() else { return };
         match operations::new_folder(&Location::from_uri(&uri)) {
@@ -1471,6 +1535,15 @@ impl Window {
 
     /// `CreateFileFromDialogResultTypeAsync`: ask for the name ("Create new folder"), make it, and select it.
     fn name_new(&self, kind: Kind) {
+        let policy = AccountRestrictions::load_current_user();
+        if policy.enabled && policy.files.read_only_files {
+            dialogs::tell(
+                self.window.upcast_ref(),
+                "Read-Only Account",
+                "Creating new files or folders is restricted to read-only by your administrator.",
+            );
+            return;
+        }
         let Some(tab) = self.tab() else { return };
         let Place::Folder(uri) = tab.place() else { return };
         let parent = Location::from_uri(&uri);
@@ -3123,6 +3196,15 @@ impl sidebar::Host for Window {
     fn mount_drive(&self, index: usize, new_tab: bool) {
         let drive = self.services.drives.borrow().get(index).cloned();
         let Some(drive) = drive else { return };
+        let policy = AccountRestrictions::load_current_user();
+        if !drive_allowed_by_policy(&drive, &policy) {
+            dialogs::tell(
+                self.window.upcast_ref(),
+                "Access Restricted",
+                "External and removable drives are disabled for this account by your administrator.",
+            );
+            return;
+        }
         if let Some(root) = drive.root {
             self.open(Place::Folder(root), new_tab);
             return;

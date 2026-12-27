@@ -15,6 +15,7 @@ mod gpu_ops;
 mod keyring_ops;
 mod maint_ops;
 mod migrate_ops;
+mod restrictions_ops;
 mod security_ops;
 mod snapshot_ops;
 
@@ -151,6 +152,18 @@ struct Environment<'a> {
     migrate_root: PathBuf,
     migrate_stage_root: PathBuf,
     passwd_file: PathBuf,
+    group_file: PathBuf,
+    restrictions_dir: PathBuf,
+    usage_dir: PathBuf,
+    polkit_rules_dir: PathBuf,
+    udev_rules_dir: PathBuf,
+    wireplumber_conf_dir: PathBuf,
+    wireplumber_state_dir: PathBuf,
+    systemd_system_dir: PathBuf,
+    guest_home_dir: PathBuf,
+    skel_dir: PathBuf,
+    profile_d_dir: PathBuf,
+    dev_dir: PathBuf,
     apfs_fuse_bin: PathBuf,
     fvdemount_bin: PathBuf,
     pacman_conf: PathBuf,
@@ -198,6 +211,18 @@ impl<'a> Environment<'a> {
             migrate_root: PathBuf::from("/run/neodesk-migrate"),
             migrate_stage_root: PathBuf::from("/tmp"),
             passwd_file: PathBuf::from("/etc/passwd"),
+            group_file: PathBuf::from("/etc/group"),
+            restrictions_dir: PathBuf::from(neodesk_core::restrictions::SYSTEM_RESTRICTIONS_DIR),
+            usage_dir: PathBuf::from(neodesk_core::restrictions::SYSTEM_USAGE_DIR),
+            polkit_rules_dir: PathBuf::from("/etc/polkit-1/rules.d"),
+            udev_rules_dir: PathBuf::from("/etc/udev/rules.d"),
+            wireplumber_conf_dir: PathBuf::from("/etc/wireplumber/wireplumber.conf.d"),
+            wireplumber_state_dir: PathBuf::from("/var/lib/neodesk/wireplumber"),
+            systemd_system_dir: PathBuf::from("/etc/systemd/system"),
+            guest_home_dir: PathBuf::from("/home/guest"),
+            skel_dir: PathBuf::from("/etc/skel"),
+            profile_d_dir: PathBuf::from("/etc/profile.d"),
+            dev_dir: PathBuf::from("/dev"),
             apfs_fuse_bin: PathBuf::from(migrate_ops::DEFAULT_APFS_FUSE),
             fvdemount_bin: PathBuf::from(migrate_ops::DEFAULT_FVDEMOUNT),
             pacman_conf: PathBuf::from("/etc/pacman.conf"),
@@ -1343,6 +1368,54 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             cluster_ops::cluster_fabric_down(env);
             Ok(EXIT_OK)
         }
+        ["set-restrictions", username] => {
+            restrictions_ops::set_restrictions(username, env)?;
+            Ok(EXIT_OK)
+        }
+        ["clear-restrictions", username] => {
+            restrictions_ops::clear_restrictions(username, env)?;
+            Ok(EXIT_OK)
+        }
+        ["enable-guest"] => {
+            restrictions_ops::enable_guest(env)?;
+            Ok(EXIT_OK)
+        }
+        ["disable-guest"] => {
+            restrictions_ops::disable_guest(env)?;
+            Ok(EXIT_OK)
+        }
+        ["reset-guest-home"] => {
+            restrictions_ops::reset_guest_home(env)?;
+            Ok(EXIT_OK)
+        }
+        ["add-bonus-time", username, minutes] => {
+            restrictions_ops::add_bonus_time(username, minutes, env)?;
+            Ok(EXIT_OK)
+        }
+        ["reset-usage", username] => {
+            restrictions_ops::reset_usage(username, env)?;
+            Ok(EXIT_OK)
+        }
+        ["enforce-restrictions"] => {
+            restrictions_ops::apply_all_restrictions(env);
+            Ok(EXIT_OK)
+        }
+        ["enforce-time"] => {
+            restrictions_ops::enforce_time(env)?;
+            Ok(EXIT_OK)
+        }
+        ["check-time"] => {
+            restrictions_ops::check_time(None, env)?;
+            Ok(EXIT_OK)
+        }
+        ["check-time", username] => {
+            restrictions_ops::check_time(Some(username), env)?;
+            Ok(EXIT_OK)
+        }
+        ["restrictions-proxy"] => {
+            restrictions_ops::restrictions_proxy(env)?;
+            Ok(EXIT_OK)
+        }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),
     }
 }
@@ -1368,6 +1441,17 @@ fn pin_set(username: &str, kind_raw: &str, env: &mut Environment<'_>) -> Result<
     };
     let secret = raw_pin.trim_end_matches(['\r', '\n']);
     let record = pin::create_record(kind, secret, env.pin_iterations).map_err(HelperError::Refused)?;
+
+    // When protecting the Guest account with a PIN, lock its blank Linux password FIRST and fail
+    // closed if locking fails so `pam_unix nullok` can never allow passwordless Guest entry (`H282`, `M6`).
+    if username == "guest" && env.pins_dir == Path::new(pin::SYSTEM_PINS_DIR) {
+        let code = (env.run)(&["/usr/bin/passwd", "-l", "--", "guest"]);
+        if code != 0 {
+            return Err(HelperError::Failed(format!(
+                "failed to lock guest password before enabling Guest PIN (passwd -l exited {code})"
+            )));
+        }
+    }
 
     fs::create_dir_all(&env.pins_dir)?;
     fs::set_permissions(&env.pins_dir, fs::Permissions::from_mode(0o755))?;
@@ -1407,7 +1491,7 @@ fn pin_set(username: &str, kind_raw: &str, env: &mut Environment<'_>) -> Result<
     Ok(())
 }
 
-fn pin_clear(username: &str, env: &Environment<'_>) -> Result<(), HelperError> {
+fn pin_clear(username: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
     use neodesk_pam::pin;
 
     if !pin::is_valid_username(username) {
@@ -1422,6 +1506,14 @@ fn pin_clear(username: &str, env: &Environment<'_>) -> Result<(), HelperError> {
         && m_path.exists()
     {
         fs::remove_file(m_path)?;
+    }
+    // Restoring passwordless Guest sign-in when its PIN is removed (only if Guest is active).
+    if username == "guest" && env.pins_dir == Path::new(pin::SYSTEM_PINS_DIR) {
+        let active_guest = fs::read_to_string(&env.passwd_file)
+            .is_ok_and(|raw| raw.lines().any(|l| l.starts_with("guest:") && !l.trim_end().ends_with("nologin")));
+        if active_guest {
+            let _ = (env.run)(&["/usr/bin/passwd", "-d", "--", "guest"]);
+        }
     }
     Ok(())
 }
@@ -1483,6 +1575,18 @@ mod tests {
             migrate_root: root.join("run-migrate"),
             migrate_stage_root: root.join("stage"),
             passwd_file: root.join("passwd"),
+            group_file: root.join("group"),
+            restrictions_dir: root.join("etc/neodesk/restrictions"),
+            usage_dir: root.join("var/lib/neodesk/usage"),
+            polkit_rules_dir: root.join("etc/polkit-1/rules.d"),
+            udev_rules_dir: root.join("etc/udev/rules.d"),
+            wireplumber_conf_dir: root.join("etc/wireplumber/wireplumber.conf.d"),
+            wireplumber_state_dir: root.join("var/lib/neodesk/wireplumber"),
+            systemd_system_dir: root.join("etc/systemd/system"),
+            guest_home_dir: root.join("home/guest"),
+            skel_dir: root.join("etc/skel"),
+            profile_d_dir: root.join("etc/profile.d"),
+            dev_dir: root.join("dev"),
             apfs_fuse_bin: root.join("bin/apfs-fuse"),
             fvdemount_bin: root.join("bin/fvdemount"),
             pacman_conf: root.join("etc/pacman.conf"),

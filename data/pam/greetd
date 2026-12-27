@@ -14,6 +14,7 @@ auth        [success=2 default=ignore]                      pam_succeed_if.so qu
 -auth       optional                                        pam_kwallet5.so
 
 account     include                                         system-local-login
+account     required                                        pam_exec.so stdout /usr/lib/neodesk/neodesk-helper check-time
 
 password    include                                         system-local-login
 -password   optional                                        pam_gnome_keyring.so use_authtok

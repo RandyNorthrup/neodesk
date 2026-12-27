@@ -1,0 +1,12 @@
+[Unit]
+Description=NeoDesk OS Account Screen-Time Enforcement
+Documentation=https://github.com/RandyNorthrup/neodesk
+After=systemd-logind.service
+ConditionDirectoryNotEmpty=/etc/neodesk/restrictions
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/neodesk/neodesk-helper enforce-time
+Nice=10
+MemoryHigh=64M
+MemoryMax=128M

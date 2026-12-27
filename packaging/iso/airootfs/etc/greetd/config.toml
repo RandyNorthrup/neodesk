@@ -1,12 +1,12 @@
-# Live ISO auto-login straight from Sand Plymouth into the Sand GUI installer (zero login prompt, zero TTY text).
-# Runs inside cage (wlroots kiosk) so the full-screen Sand installer renders on every GPU (AMD, Intel, NVIDIA, VMs, and Legacy BIOS).
+# Live ISO auto-login straight from Plymouth into the frosted-glass GUI installer (zero login prompt, zero TTY text).
+# Uses neodesk-live-session to launch cage with automatic Pixman + Cairo software fallback on VMs without 3D acceleration.
 [terminal]
 vt = 1
 
 [initial_session]
-command = "env WLR_NO_HARDWARE_CURSORS=1 WLR_LIBINPUT_NO_DEVICES=1 /usr/bin/cage -s -- /usr/bin/sudo -E /usr/bin/neodesk-installer"
+command = "/usr/local/bin/neodesk-live-session"
 user = "live"
 
 [default_session]
-command = "env WLR_NO_HARDWARE_CURSORS=1 WLR_LIBINPUT_NO_DEVICES=1 /usr/bin/cage -s -- /usr/bin/sudo -E /usr/bin/neodesk-installer"
+command = "/usr/local/bin/neodesk-live-session"
 user = "live"

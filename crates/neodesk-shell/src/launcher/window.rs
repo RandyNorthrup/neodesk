@@ -9,7 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -19,6 +19,7 @@ use neodesk_core::compositor::{Backend as _, Window as CompositorWindow};
 use neodesk_core::config::SearchConfig;
 use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::restrictions::AccountRestrictions;
 use soup::prelude::*;
 
 use super::calculator;
@@ -430,12 +431,14 @@ impl Launcher {
         }
         self.inner.pill.add_css_class("expanded");
         self.fit_results();
+        let policy = AccountRestrictions::load_current_user();
         let sections = {
             let state = self.inner.state.borrow();
             let usage = self.inner.usage.borrow();
             let index = self.inner.dirs.cache_dir().join(neodesk_indexer::store::DB_NAME);
+            let allowed_apps = super::filter_permitted_apps(&state.apps.installed, &policy);
             let sources = Sources {
-                apps: &state.apps.installed,
+                apps: &allowed_apps,
                 index: &index,
                 home: &self.inner.dirs.home,
                 websites: state.websites.as_deref(),
@@ -443,7 +446,8 @@ impl Launcher {
                 now: state::now(),
             };
             let suggested = state.suggested.get(&query).cloned().unwrap_or_default();
-            ranking::results_enriched(&query, &sources, &suggested, &state.windows, true)
+            let sections = ranking::results_enriched(&query, &sources, &suggested, &state.windows, true);
+            super::filter_sections_for_policy(sections, &policy)
         };
         if !keep_selection {
             self.ask_suggestions(&query);
@@ -629,6 +633,7 @@ impl Launcher {
 
     /// Open `row` with the desktop's defaults (copy a sum or a link; reveal a file with Ctrl+Enter).
     pub fn open_row(&self, row: &Row, reveal: bool) {
+        let policy = AccountRestrictions::load_current_user();
         let opened = match row.kind {
             Kind::Calc => {
                 report(launching::copy_text(&row.target));
@@ -650,6 +655,10 @@ impl Launcher {
                 return;
             }
             Kind::Action => {
+                if !super::is_quick_action_permitted(&policy, &row.target) {
+                    glib::g_warning!("neodesk-shell", "blocked restricted launcher quick action '{}'", row.target);
+                    return;
+                }
                 let runner = self.inner.action_runner.borrow().clone();
                 if let Some(runner) = runner {
                     runner(&row.target);
@@ -660,8 +669,39 @@ impl Launcher {
                 report(launching::copy_text(&row.target));
                 return;
             }
-            Kind::Dir | Kind::File if reveal => launching::reveal(&row.target, &mut launching::spawn_here),
-            Kind::App => launching::launch_app(&row.target, &mut launching::spawn_here, &[]),
+            Kind::Dir | Kind::File => {
+                if !super::is_path_permitted(&policy, Path::new(&row.target)) {
+                    glib::g_warning!("neodesk-shell", "blocked restricted path '{}'", row.target);
+                    return;
+                }
+                if reveal {
+                    launching::reveal(&row.target, &mut launching::spawn_here)
+                } else {
+                    launching::open_target(&row.target, &mut launching::spawn_here)
+                }
+            }
+            Kind::App => {
+                let (app_id, exec) = {
+                    let state = self.inner.state.borrow();
+                    let key_id = row.key.strip_prefix("app:");
+                    let matched = state
+                        .apps
+                        .installed
+                        .iter()
+                        .find(|a| a.filename == row.target || key_id.is_some_and(|id| a.id == id));
+                    let id = matched
+                        .map(|a| a.id.clone())
+                        .or_else(|| key_id.map(str::to_owned))
+                        .unwrap_or_else(|| row.target.clone());
+                    let exec = matched.and_then(|a| (!a.executable.is_empty()).then(|| a.executable.clone()));
+                    (id, exec)
+                };
+                if !super::is_app_permitted(&policy, &app_id, exec.as_deref()) {
+                    glib::g_warning!("neodesk-shell", "blocked launch of restricted app '{app_id}'");
+                    return;
+                }
+                launching::launch_app(&row.target, &mut launching::spawn_here, &[])
+            }
             _ => launching::open_target(&row.target, &mut launching::spawn_here),
         };
         report(opened);

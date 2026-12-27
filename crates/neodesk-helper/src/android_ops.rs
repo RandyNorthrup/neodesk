@@ -1190,14 +1190,56 @@ fn parse_window_spec(raw: &str) -> Result<(String, u32, u32), HelperError> {
     Ok((pkg.to_owned(), w, h))
 }
 
+fn parse_dpi_spec(raw: &str) -> Result<Option<u32>, HelperError> {
+    let Some(val) = raw.strip_prefix("dpi:") else {
+        return Ok(None);
+    };
+    let dpi: u32 =
+        val.parse().ok().filter(|&v| (120..=480).contains(&v)).ok_or_else(|| {
+            HelperError::Refused(format!("invalid Android display density {val:?} (expected 120..=480)"))
+        })?;
+    Ok(Some(dpi))
+}
+
+fn parse_effective_wm_density(output: &str) -> Option<u32> {
+    let mut physical = None;
+    let mut override_dpi = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(val) = trimmed.strip_prefix("Override density:") {
+            override_dpi = val.trim().parse::<u32>().ok();
+        } else if let Some(val) = trimmed.strip_prefix("Physical density:") {
+            physical = val.trim().parse::<u32>().ok();
+        }
+    }
+    override_dpi.or(physical)
+}
+
+fn sync_android_display_density(target_dpi: u32) {
+    let cur = run_checked(WAYDROID, &["shell", "--", "wm", "density"]).unwrap_or_default();
+    if parse_effective_wm_density(&cur) == Some(target_dpi) {
+        return;
+    }
+    let dpi_s = target_dpi.to_string();
+    let _ = run_checked(WAYDROID, &["shell", "--", "wm", "density", &dpi_s]);
+}
+
 fn compute_task_resizes(
     snap: &AndroidContainerSnapshot,
     specs: &BTreeMap<String, (u32, u32)>,
 ) -> Vec<(String, u32, u32)> {
+    let single_tile_fallback = (specs.len() == 1).then(|| specs.values().next().copied()).flatten();
     let mut actions = Vec::new();
     for task in &snap.freeform_tasks {
-        let target = task.packages.iter().find_map(|p| specs.get(p).copied()).or(snap.display_size);
-        let Some((target_width, target_height)) = target else { continue };
+        let raw_target =
+            task.packages.iter().find_map(|p| specs.get(p).copied()).or(single_tile_fallback).or(snap.display_size);
+        let Some((mut target_width, mut target_height)) = raw_target else { continue };
+        // Never resize a task larger than Android's active Display 0 bounds so app contents never
+        // overflow past the visible Wayland tile surface (`H287`).
+        if let Some((disp_w, disp_h)) = snap.display_size {
+            target_width = target_width.min(disp_w).max(200);
+            target_height = target_height.min(disp_h).max(200);
+        }
         let Ok(right_px) = i32::try_from(target_width) else { continue };
         let Ok(bottom_px) = i32::try_from(target_height) else { continue };
         if task.bounds != (0, 0, right_px, bottom_px) {
@@ -1289,11 +1331,18 @@ fn sync_android_soft_ime(has_physical_keyboard: bool) {
 ///    using each mapped `neodesk-comp` Wayland window's exact physical tile dimensions (or `Display 0`
 ///    size for auxiliary/in-app tasks) — skipping tasks whose bounds already match so zero flicker occurs.
 pub(crate) fn android_sync_desktop(specs_raw: &[&str], _env: &mut Environment<'_>) -> Result<(), HelperError> {
-    if specs_raw.len() > 16 {
-        return Err(HelperError::Refused("too many Android window specs (maximum 16)".to_owned()));
-    }
+    let mut target_dpi: Option<u32> = None;
     let mut specs = BTreeMap::new();
+    let mut window_spec_count = 0_usize;
     for &raw in specs_raw {
+        if let Some(dpi) = parse_dpi_spec(raw)? {
+            target_dpi = Some(dpi);
+            continue;
+        }
+        window_spec_count += 1;
+        if window_spec_count > 16 {
+            return Err(HelperError::Refused("too many Android window specs (maximum 16)".to_owned()));
+        }
         let (pkg, w, h) = parse_window_spec(raw)?;
         specs.insert(pkg, (w, h));
     }
@@ -1306,7 +1355,13 @@ pub(crate) fn android_sync_desktop(specs_raw: &[&str], _env: &mut Environment<'_
     // 2. Enforce dynamic portrait/landscape orientation & resizability across all Android apps (`H274`).
     apply_android_orientation_resizability();
 
-    // 2. Fit every visible freeform task whose bounds differ from `[0, 0][target_w, target_h]` (`H272`).
+    // 3. Match Android logical display density (160 dpi * Wayland monitor scale) so Play Store and
+    //    Android apps scale 1:1 with native desktop UI instead of Waydroid's oversized 360 dpi default (`H287`).
+    if let Some(dpi) = target_dpi {
+        sync_android_display_density(dpi);
+    }
+
+    // 4. Fit every visible freeform task whose bounds differ from `[0, 0][target_w, target_h]` (`H272`, `H287`).
     let dump = run_checked(WAYDROID, &["shell", "--", "dumpsys", "activity", "containers"])?;
     let snap = parse_android_containers(&dump);
     let resizes = compute_task_resizes(&snap, &specs);
@@ -2151,5 +2206,17 @@ ROOT type=undefined mode=fullscreen override-mode=undefined requested-bounds=[0,
         assert!(matches!(android_sync_desktop(&["com.example.app:99999x800"], &mut env), Err(HelperError::Refused(_))));
         let too_many = vec!["com.example.app:1200x800"; 17];
         assert!(matches!(android_sync_desktop(&too_many, &mut env), Err(HelperError::Refused(_))));
+        assert!(matches!(android_sync_desktop(&["dpi:90"], &mut env), Err(HelperError::Refused(_))));
+        assert!(matches!(android_sync_desktop(&["dpi:999"], &mut env), Err(HelperError::Refused(_))));
+        assert_eq!(parse_dpi_spec("dpi:320").expect("valid dpi"), Some(320));
+        assert_eq!(parse_dpi_spec("dpi:160").expect("valid dpi"), Some(160));
+        assert_eq!(parse_effective_wm_density("Physical density: 360\nOverride density: 320\n"), Some(320));
+        assert_eq!(parse_effective_wm_density("Physical density: 360\n"), Some(360));
+
+        // Oversized spec is safely clamped to Display 0 bounds (1260x1516) so contents never clip (`H287`).
+        let mut oversized_specs = BTreeMap::new();
+        oversized_specs.insert("com.android.vending".to_owned(), (2536, 1516));
+        let clamped = compute_task_resizes(&snap, &oversized_specs);
+        assert_eq!(clamped[0], ("170".to_owned(), 1260, 1516));
     }
 }

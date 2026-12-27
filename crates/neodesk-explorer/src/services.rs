@@ -10,14 +10,15 @@
 //! (its theme's accent, the wallpaper Mica is made from: THEME-04) takes effect in every window at once.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use neodesk_core::config;
 use neodesk_core::paths::XdgDirs;
-use neodesk_explorer_core::drives::{self, DriveInfo, LetterBook};
+use neodesk_core::restrictions::AccountRestrictions;
+use neodesk_explorer_core::drives::{self, DriveInfo, DriveKind, LetterBook};
 use neodesk_explorer_core::operations::Touched;
 use neodesk_explorer_core::pins::Pins;
 
@@ -616,6 +617,10 @@ impl Services {
         if self.dirs.runtime_dir.as_ref().is_some_and(|rt| rt.join("neodesk-warm.sock").exists()) {
             return;
         }
+        let policy = AccountRestrictions::load_current_user();
+        if policy.enabled && (!policy.files.allow_external_drives || !policy.hardware.allow_usb_storage) {
+            return;
+        }
         for volume in self.monitor.volumes() {
             if volume.get_mount().is_some() || !volume.can_mount() {
                 continue;
@@ -623,7 +628,7 @@ impl Services {
             let Some(dev) = volume.identifier("unix-device").map(|s| s.to_string()) else {
                 continue;
             };
-            let props = read_udev_props(std::path::Path::new(&dev));
+            let props = read_udev_props(Path::new(&dev));
             let hint_ignore = props.get("UDISKS_IGNORE").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
             let label = volume.name().to_string();
             if neodesk_core::drives::is_hidden_partition(
@@ -645,7 +650,8 @@ impl Services {
     /// List the drives again (and keep their letters); returns `true` when the drive list changed.
     pub fn refresh_drives(&self) -> bool {
         let mut book = self.letters.borrow_mut();
-        let found = drives::discover(&self.monitor, &mut book);
+        let policy = AccountRestrictions::load_current_user();
+        let found = filter_drives_for_restrictions(drives::discover(&self.monitor, &mut book), &policy);
         if let Err(err) = book.save() {
             self.problems.borrow_mut().push(format!("drive letters could not be saved: {err}"));
         }
@@ -696,7 +702,7 @@ impl Services {
 
     /// The file index to ask for a search under `folder`, when the index covers it.
     #[must_use]
-    pub fn index_for(&self, folder: &std::path::Path) -> Option<PathBuf> {
+    pub fn index_for(&self, folder: &Path) -> Option<PathBuf> {
         let (db, rules) = self.index.as_ref()?;
         neodesk_explorer_core::search::indexed(folder, rules).then(|| db.clone())
     }
@@ -748,7 +754,7 @@ fn first_run(pins: Pins) -> Pins {
     pins
 }
 
-fn read_udev_props(dev_path: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+fn read_udev_props(dev_path: &Path) -> std::collections::BTreeMap<String, String> {
     use std::os::unix::fs::MetadataExt;
     let mut map = std::collections::BTreeMap::new();
     let Ok(meta) = std::fs::metadata(dev_path) else {
@@ -771,4 +777,132 @@ fn read_udev_props(dev_path: &std::path::Path) -> std::collections::BTreeMap<Str
         }
     }
     map
+}
+
+/// Whether `drive` is visible and accessible under `policy`.
+///
+/// The root filesystem (`/`) always stays accessible; removable drives, connected devices, and mounts
+/// under `/run/media`, `/media`, or `/mnt` are hidden when external drives or USB storage are disabled.
+#[must_use]
+pub fn drive_allowed_by_policy(drive: &DriveInfo, policy: &AccountRestrictions) -> bool {
+    if !policy.enabled {
+        return true;
+    }
+    if drive.mount_point.as_deref() == Some(Path::new("/")) {
+        return true;
+    }
+    let external_blocked = !policy.files.allow_external_drives || !policy.hardware.allow_usb_storage;
+    if external_blocked && matches!(drive.kind, DriveKind::Removable | DriveKind::Device) {
+        return false;
+    }
+    if let Some(mp) = drive.mount_point.as_deref() {
+        if external_blocked && (mp.starts_with("/run/media") || mp.starts_with("/media") || mp.starts_with("/mnt")) {
+            return false;
+        }
+        if !is_path_permitted(policy, mp) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Filter `drives` according to `policy` so blocked external drives never appear in Sidebar or Home.
+#[must_use]
+pub fn filter_drives_for_restrictions(drives: Vec<DriveInfo>, policy: &AccountRestrictions) -> Vec<DriveInfo> {
+    if !policy.enabled {
+        return drives;
+    }
+    drives.into_iter().filter(|d| drive_allowed_by_policy(d, policy)).collect()
+}
+
+/// Whether `path` (and its canonical symlink target, if resolvable) is permitted by `policy`.
+#[must_use]
+pub fn is_path_permitted(policy: &AccountRestrictions, path: &Path) -> bool {
+    if !policy.enabled {
+        return true;
+    }
+    if !policy.is_path_allowed(path) {
+        return false;
+    }
+    if let Ok(canon) = std::fs::canonicalize(path)
+        && !policy.is_path_allowed(&canon)
+    {
+        return false;
+    }
+    true
+}
+
+/// User-facing banner message shown when File Explorer blocks navigation or file access under `policy`.
+#[must_use]
+pub fn restriction_denied_message(path: &Path, policy: &AccountRestrictions) -> String {
+    let external_mount = |p: &Path| p.starts_with("/run/media") || p.starts_with("/media") || p.starts_with("/mnt");
+    let is_external = external_mount(path) || std::fs::canonicalize(path).is_ok_and(|c| external_mount(&c));
+    if (!policy.files.allow_external_drives || !policy.hardware.allow_usb_storage) && is_external {
+        "Access Restricted\n\nExternal and removable drives are disabled for this account by your administrator."
+            .to_owned()
+    } else {
+        format!("Access Restricted\n\nOpening '{}' is blocked for this account by your administrator.", path.display())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use neodesk_core::restrictions::{FileRestrictions, HardwareRestrictions};
+
+    use super::*;
+
+    fn fake_drive(label: &str, mount: &str, kind: DriveKind) -> DriveInfo {
+        DriveInfo {
+            id: None,
+            letter: None,
+            label: label.to_owned(),
+            root: Some(format!("file://{mount}")),
+            mount_point: Some(PathBuf::from(mount)),
+            kind,
+            can_eject: kind == DriveKind::Removable,
+            icon_names: Vec::new(),
+            device: None,
+            fstype: None,
+            block_size_bytes: None,
+        }
+    }
+
+    #[test]
+    fn external_drives_and_blocked_paths_are_enforced_including_symlinks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocked = dir.path().join("private");
+        let shared = blocked.join("Public");
+        let link = dir.path().join("sneaky-link");
+        std::fs::create_dir_all(&shared).expect("dirs");
+        std::os::unix::fs::symlink(&blocked, &link).expect("symlink");
+
+        let policy = AccountRestrictions {
+            enabled: true,
+            hardware: HardwareRestrictions { allow_usb_storage: true, ..Default::default() },
+            files: FileRestrictions {
+                allow_external_drives: false,
+                read_only_files: false,
+                blocked_paths: vec![blocked.display().to_string()],
+                allowed_paths: vec![shared.display().to_string()],
+            },
+            ..Default::default()
+        }
+        .sanitized();
+
+        let drives = vec![
+            fake_drive("Local Disk", "/", DriveKind::Fixed),
+            fake_drive("USB Stick", "/run/media/guest/USB", DriveKind::Removable),
+            fake_drive("Phone", "/run/user/1001/gvfs/mtp", DriveKind::Device),
+            fake_drive("External SSD", "/mnt/backup", DriveKind::Fixed),
+        ];
+        let kept = filter_drives_for_restrictions(drives, &policy);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].mount_point.as_deref(), Some(Path::new("/")));
+
+        assert!(!is_path_permitted(&policy, &blocked));
+        assert!(!is_path_permitted(&policy, &link), "symlink to blocked folder must be denied");
+        assert!(is_path_permitted(&policy, &shared), "explicit allowed shared subfolder remains permitted");
+        assert!(restriction_denied_message(Path::new("/run/media/guest/USB"), &policy).contains("External"));
+        assert!(restriction_denied_message(&blocked, &policy).contains("Access Restricted"));
+    }
 }

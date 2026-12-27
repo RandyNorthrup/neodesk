@@ -1,0 +1,212 @@
+name: Build & Publish Live ISO
+
+# Builds the NeoDesk OS Live ISO from the signed [neodesk] repository, boot-verifies it in QEMU
+# under a non-AVX2 CPU + 3D-off VMSVGA GPU (`--mode vbox-compat`, guarding Issues #105 and #106),
+# and publishes signed checksums + ISO assets when signing keys are configured.
+#
+# Enforces:
+#   - Strict version verification (`NEODESK_EXPECT_VERSION`): fails closed if the signed [neodesk]
+#     CDN does not yet serve `neodesk` + `neodesk-live` at the requested release version.
+#   - Never overwrites signed checksums with unsigned ones: skips release/R2 publication cleanly
+#     when signing keys are not configured in GitHub Secrets.
+#   - Skips prereleases so prereleases never overwrite `releases/latest/`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.2.11); defaults to Cargo.toml version"
+        required: false
+        type: string
+      flavor:
+        description: "ISO flavor to build"
+        required: true
+        default: "online"
+        type: choice
+        options:
+          - online
+          - full
+  release:
+    types:
+      - published
+
+permissions: {}
+
+concurrency:
+  group: iso-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-iso:
+    name: Build & QEMU-Verify NeoDesk Live ISO (Secretless)
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      INPUT_TAG: ${{ inputs.tag }}
+      ISO_FLAVOR: ${{ inputs.flavor || 'online' }}
+      ARCH_IMAGE: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      cdn_ready: ${{ steps.cdn.outputs.ready }}
+    steps:
+      - name: Free runner disk space for mkarchiso
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve release version and tag
+        id: meta
+        run: |
+          cargo_ver="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          if [ "$EVENT_NAME" = "release" ] && [ -n "${RELEASE_TAG:-}" ]; then
+            tag="$RELEASE_TAG"
+          elif [ -n "${INPUT_TAG:-}" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="v${cargo_ver}"
+          fi
+          ver="${tag#v}"
+          echo "tag=${tag}" >>"$GITHUB_OUTPUT"
+          echo "version=${ver}" >>"$GITHUB_OUTPUT"
+
+      - name: Verify signed [neodesk] CDN already serves target release version
+        id: cdn
+        env:
+          ISO_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          found_ver="$(curl -fsSL https://neodesk-updates.objectipy.workers.dev/stable/x86_64/channel.json | \
+            python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((p["version"] for p in d["packages"] if p["name"]=="neodesk"), ""))')"
+          echo "CDN neodesk version: ${found_ver} (expected: ${ISO_VERSION}-*)"
+          if [[ "$found_ver" == "${ISO_VERSION}" || "$found_ver" == "${ISO_VERSION}-"* ]]; then
+            echo "ready=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::Signed [neodesk] CDN serves ${found_ver}, not ${ISO_VERSION} yet. Publish signed ${ISO_VERSION} packages first, then dispatch Build & Publish Live ISO."
+            echo "ready=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Build version-pinned signed-repo Live ISO inside privileged Arch container
+        if: steps.cdn.outputs.ready == 'true'
+        env:
+          ISO_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist/iso"
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -e ISO_FLAVOR="$ISO_FLAVOR" \
+            -e ISO_VERSION="$ISO_VERSION" \
+            "$ARCH_IMAGE" \
+            bash -euo pipefail -c '
+              printf "\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n" >>/etc/pacman.conf
+              pacman -Syu --noconfirm --needed archiso libisoburn squashfs-tools curl gnupg python zstd
+              install -Dm644 /work/packaging/repo/neodesk-keyring/neodesk.gpg /usr/share/pacman/keyrings/neodesk.gpg
+              install -Dm644 /work/packaging/repo/neodesk-keyring/neodesk-trusted /usr/share/pacman/keyrings/neodesk-trusted
+              install -Dm644 /work/packaging/repo/neodesk-keyring/neodesk-revoked /usr/share/pacman/keyrings/neodesk-revoked
+              pacman-key --init
+              pacman-key --populate archlinux neodesk
+              cd /work
+              chmod +x packaging/iso/stage-signed-repo.sh packaging/iso/build-iso.sh
+              NEODESK_EXPECT_VERSION="$ISO_VERSION" \
+                ./packaging/iso/stage-signed-repo.sh "$ISO_FLAVOR" /var/tmp/neodesk-iso-repo
+              TMPDIR=/var/tmp NEODESK_ISO_FLAVOR="$ISO_FLAVOR" NEODESK_REPO_DIR=/var/tmp/neodesk-iso-repo \
+                ./packaging/iso/build-iso.sh /work/dist/iso
+            '
+          ls -lh "$GITHUB_WORKSPACE/dist/iso/"
+
+      - name: Boot-verify built ISO in QEMU under non-AVX2 CPU + 3D-off VMSVGA (Issues #105 & #106)
+        if: steps.cdn.outputs.ready == 'true'
+        env:
+          ISO_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 ovmf
+          chmod +x packaging/iso/test-iso-qemu.sh
+          if [ "$ISO_FLAVOR" = "online" ]; then
+            iso="dist/iso/neodesk-os-online-${ISO_VERSION}-x86_64.iso"
+          else
+            iso="dist/iso/neodesk-os-${ISO_VERSION}-x86_64.iso"
+          fi
+          ./packaging/iso/test-iso-qemu.sh --mode vbox-compat --wait 180 "$iso"
+
+      - name: Upload verified ISO artifact for isolated signing job
+        if: steps.cdn.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: neodesk-verified-iso
+          path: dist/iso/neodesk-os-*.iso
+          retention-days: 1
+
+  sign-and-publish-iso:
+    name: Sign & Publish Verified ISO (Isolated)
+    needs: build-iso
+    if: needs.build-iso.outputs.cdn_ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.build-iso.outputs.tag }}
+      VERSION: ${{ needs.build-iso.outputs.version }}
+      ISO_FLAVOR: ${{ inputs.flavor || 'online' }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout publishing scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download verified ISO artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neodesk-verified-iso
+          path: dist/iso
+
+      - name: Sign & publish ISO to GitHub Release and Cloudflare R2 (requires signing key)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEODESK_GPG_PRIVATE_KEY: ${{ secrets.NEODESK_GPG_PRIVATE_KEY }}
+          NEODESK_MLDSA87_PRIVATE_KEY: ${{ secrets.NEODESK_MLDSA87_PRIVATE_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          NEODESK_ISO_R2_BUCKET: ${{ secrets.R2_ISO_BUCKET || 'neodesk-os-releases' }}
+        run: |
+          if [ -z "${NEODESK_GPG_PRIVATE_KEY:-}" ]; then
+            echo "::notice::NEODESK_GPG_PRIVATE_KEY secret not configured; skipping ISO release/R2 publish to avoid overwriting signed checksums with unsigned files."
+            exit 0
+          fi
+          gpg --batch --import <<<"$NEODESK_GPG_PRIVATE_KEY"
+          key_id="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+          if [ -z "$key_id" ]; then
+            echo "::error::Failed to extract GPG fingerprint from NEODESK_GPG_PRIVATE_KEY"
+            exit 1
+          fi
+          mldsa_path=""
+          if [ -n "${NEODESK_MLDSA87_PRIVATE_KEY:-}" ]; then
+            install -dm700 /tmp/neodesk-iso-pqc
+            printf '%s\n' "$NEODESK_MLDSA87_PRIVATE_KEY" >/tmp/neodesk-iso-pqc/mldsa87.pem
+            chmod 600 /tmp/neodesk-iso-pqc/mldsa87.pem
+            mldsa_path="/tmp/neodesk-iso-pqc/mldsa87.pem"
+          fi
+          skip_r2=0
+          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${R2_ACCESS_KEY_ID:-}" ] || [ -z "${R2_SECRET_ACCESS_KEY:-}" ]; then
+            echo "::notice::Cloudflare R2 credentials not configured; publishing signed Online ISO to GitHub Release only."
+            skip_r2=1
+          fi
+          chmod +x packaging/iso/publish-iso.sh
+          NEODESK_GPG_KEY="$key_id" \
+          NEODESK_MLDSA_KEY="$mldsa_path" \
+          NEODESK_REQUIRE_SIGNING=1 \
+          NEODESK_SKIP_R2_UPLOAD="$skip_r2" \
+          NEODESK_GITHUB_REPO="$REPO" \
+            ./packaging/iso/publish-iso.sh "$VERSION" dist/iso
