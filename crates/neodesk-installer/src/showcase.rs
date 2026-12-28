@@ -33,7 +33,7 @@ pub struct ShowcaseSlide {
 pub const SHOWCASE_SLIDES: &[ShowcaseSlide] = &[
     ShowcaseSlide {
         category: "DESKTOP",
-        icon_name: "preferences-desktop-theme-symbolic",
+        icon_name: "preferences-desktop-appearance-symbolic",
         title: "Meet Your Sand Frosted-Glass Desktop",
         body: "NeoDesk is built from the ground up in pure Rust and GTK 4 for instant responsiveness and 0% idle CPU. Switch between five curated frosted-glass themes anytime, and pull down the discreet App Menu Bar Tray whenever you need classic menus.",
         highlights: ["5 Frosted-Glass Themes", "0% Idle CPU", "Slide-Out Menu Bar"],

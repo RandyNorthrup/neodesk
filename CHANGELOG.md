@@ -17,6 +17,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   - Added unified `render_app_chrome` (`window.neodesk-app`) with a consistent `32 px` compact titlebar, theme-matched AA-contrast controls, and responsive overflow/wrapping so buttons, tabs, and action bars never clip off-screen on narrow split tiles (including `neodesk-view` `⋮` overflow at narrow widths, `neodesk-player` empty-state deck hiding, `neodesk-edit` readable tab pills, `Settings` `.wallpaper-actions` FlowBox & theme-token `.settings-danger`, and byte-exact `.neodesk-glass` preservation).
 
 ### Fixed
+- **Icons that showed something else than they mean (`packaging/win11-icons/PKGBUILD`, `crates/neodesk-installer/src/showcase.rs`, fixes `#162`):**
+  - `win11-icon-theme-neodesk` replaces the theme's pictures for settings (a "build project" gear), passwords (1Password's logo), history (an hourglass), utilities and keyboard shortcuts (a Mac's command key) in both themes and every size.
+  - The installer's first slide has its icon, and a test checks that the theme has every icon the programs name.
 - **File Explorer's first window opens without waiting for the wallpaper blur (`crates/neodesk-explorer/src/mica.rs`, fixes `#160`):**
   - The blurred wallpaper behind File Explorer, its file chooser and Properties is made once per picture, monitor size and fit and shared by all windows; every window made its own before.
   - It is blurred on a copy 1/8 the size, and no longer while the window draws. In a VM without a GPU the first window shows its first picture after 0.38 s instead of 1.75 s and uses 0.8 s of processor time instead of 11.1 s.
