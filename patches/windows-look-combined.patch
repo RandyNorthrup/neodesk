@@ -1288,6 +1288,74 @@ index 5e5991e..5447880 100644
      user_api->pNonClientButtonDraw( params->hwnd, params->hdc, params->type, params->rect,
                                      params->down, params->grayed, params->hot );
      return STATUS_SUCCESS;
+diff --git a/dlls/win32u/bitblt.c b/dlls/win32u/bitblt.c
+index c6021dd..1800ee7 100644
+--- a/dlls/win32u/bitblt.c
++++ b/dlls/win32u/bitblt.c
+@@ -43,6 +43,7 @@ static inline BOOL rop_uses_src( DWORD rop )
+ BOOL intersect_vis_rectangles( struct bitblt_coords *dst, struct bitblt_coords *src )
+ {
+     RECT rect;
++    int margin_x, margin_y;
+ 
+     /* intersect the rectangles */
+ 
+@@ -102,11 +103,14 @@ BOOL intersect_vis_rectangles( struct bitblt_coords *dst, struct bitblt_coords *
+         rect.bottom = src->y + rect.bottom * src->height / dst->height;
+         order_rect( &rect );
+ 
+-        /* avoid rounding errors */
+-        rect.left--;
+-        rect.top--;
+-        rect.right++;
+-        rect.bottom++;
++        /* avoid rounding errors, and keep all src pixels that are merged into the outermost
++         * visible dst pixels, or, for HALFTONE, into their neighbours */
++        margin_x = 3 + abs( src->width / dst->width );
++        margin_y = 3 + abs( src->height / dst->height );
++        rect.left   -= margin_x;
++        rect.top    -= margin_y;
++        rect.right  += margin_x;
++        rect.bottom += margin_y;
+         if (!intersect_rect( &src->visrect, &rect, &src->visrect )) return FALSE;
+     }
+     return TRUE;
+@@ -193,7 +197,7 @@ DWORD convert_bits( const BITMAPINFO *src_info, struct bitblt_coords *src,
+ 
+ DWORD stretch_bits( const BITMAPINFO *src_info, struct bitblt_coords *src,
+                     BITMAPINFO *dst_info, struct bitblt_coords *dst,
+-                    struct gdi_image_bits *bits, int mode )
++                    struct gdi_image_bits *bits, int mode, BOOL is_dib )
+ {
+     void *ptr;
+     DWORD err;
+@@ -206,7 +210,7 @@ DWORD stretch_bits( const BITMAPINFO *src_info, struct bitblt_coords *src,
+     if (!(ptr = malloc( dst_info->bmiHeader.biSizeImage )))
+         return ERROR_OUTOFMEMORY;
+ 
+-    err = stretch_bitmapinfo( src_info, bits->ptr, src, dst_info, ptr, dst, mode );
++    err = stretch_bitmapinfo( src_info, bits->ptr, src, dst_info, ptr, dst, mode, is_dib );
+     if (bits->free) bits->free( bits );
+     bits->ptr = ptr;
+     bits->is_copy = TRUE;
+@@ -317,7 +321,7 @@ BOOL nulldrv_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
+         ((src->width != dst->width) || (src->height != dst->height)))
+     {
+         copy_bitmapinfo( src_info, dst_info );
+-        err = stretch_bits( src_info, src, dst_info, dst, &bits, dc_dst->attr->stretch_blt_mode );
++        err = stretch_bits( src_info, src, dst_info, dst, &bits, dc_dst->attr->stretch_blt_mode, FALSE );
+         if (!err) err = dst_dev->funcs->pPutImage( dst_dev, 0, dst_info, &bits, src, dst, rop );
+     }
+ 
+@@ -354,7 +358,7 @@ BOOL nulldrv_AlphaBlend( PHYSDEV dst_dev, struct bitblt_coords *dst,
+         ((src->width != dst->width) || (src->height != dst->height)))
+     {
+         copy_bitmapinfo( src_info, dst_info );
+-        err = stretch_bits( src_info, src, dst_info, dst, &bits, COLORONCOLOR );
++        err = stretch_bits( src_info, src, dst_info, dst, &bits, COLORONCOLOR, FALSE );
+         if (!err) err = dst_dev->funcs->pBlendImage( dst_dev, dst_info, &bits, src, dst, func );
+     }
+ 
 diff --git a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
 index 8131153..d85e9dc 100644
 --- a/dlls/win32u/defwnd.c
@@ -2205,6 +2273,1316 @@ index 8131153..d85e9dc 100644
      }
  
      memset( info->rgstate, 0, sizeof(info->rgstate) );
+diff --git a/dlls/win32u/dib.c b/dlls/win32u/dib.c
+index 8c0783b..ea4b459 100644
+--- a/dlls/win32u/dib.c
++++ b/dlls/win32u/dib.c
+@@ -610,7 +610,7 @@ INT nulldrv_StretchDIBits( PHYSDEV dev, INT xDst, INT yDst, INT widthDst, INT he
+     if (err == ERROR_TRANSFORM_NOT_SUPPORTED)
+     {
+         copy_bitmapinfo( src_info, dst_info );
+-        err = stretch_bits( src_info, &src, dst_info, &dst, &src_bits, dc->attr->stretch_blt_mode );
++        err = stretch_bits( src_info, &src, dst_info, &dst, &src_bits, dc->attr->stretch_blt_mode, TRUE );
+         if (!err) err = dev->funcs->pPutImage( dev, NULL, dst_info, &src_bits, &src, &dst, rop );
+     }
+     if (err) ret = 0;
+diff --git a/dlls/win32u/dibdrv/bitblt.c b/dlls/win32u/dibdrv/bitblt.c
+index 0a6916d..4dcd4ba 100644
+--- a/dlls/win32u/dibdrv/bitblt.c
++++ b/dlls/win32u/dibdrv/bitblt.c
+@@ -1094,118 +1094,108 @@ update_format:
+ /****************************************************************************
+  *               calc_1d_stretch_params   (helper for stretch_bitmapinfo)
+  *
+- * If one plots the dst axis vertically, the src axis horizontally, then a
+- * 1-d stretch/shrink is rather like finding the pixels to draw a straight
+- * line.  Following a Bresenham type argument from point (s_i, d_i) we must
+- * pick either (s_i + 1, d_i) or (s_i + 1, d_i + 1), however the choice
+- * depends on where the centre of the next pixel is, ie whether the
+- * point (s_i + 3/2, d_i + 1) (the mid-point between the two centres)
+- * lies above or below the idea line.  The differences in error between
+- * both choices and the current pixel is the same as per Bresenham,
+- * the only difference is the error between the zeroth and first pixel.
+- * This is now 3 dy - 2 dx (cf 2 dy - dx for the line case).
++ * A dst pixel shows the src pixel under its centre: pixel x of dst_length takes
++ * pixel (2 * x + 1) * src_length / (2 * dst_length), rounded down. When
++ * shrinking, that is the last one of the src pixels that are merged into x.
++ * The dst is always walked upwards, so that a mirrored picture is the exact
++ * mirror image and halves are rounded the same way.
+  *
+- * Here we use the Bresenham line clipper to provide the start and end points
+- * and add the additional dy - dx error term by passing this as the bias.
++ * A picture that has to grow or shrink by one pixel at most is copied instead,
++ * with the last pixel left out or repeated (see is_plain_copy()).
+  *
++ * The rows are then drawn with a Bresenham type error term, that says when to
++ * go to the next src pixel (stretch) or the next dst pixel (shrink).
+  */
++static int get_stretch_src_pos( int x, int src_len, int dst_len, BOOL copy )
++{
++    if (copy) return min( x, src_len - 1 );
++    return ((LONGLONG)2 * x + 1) * src_len / (2 * (LONGLONG)dst_len);
++}
++
+ static DWORD calc_1d_stretch_params( INT dst_start, INT dst_length, INT dst_vis_start, INT dst_vis_end,
+                                      INT src_start, INT src_length, INT src_vis_start, INT src_vis_end,
+                                      LONG *dst_clipped_start, LONG *src_clipped_start,
+                                      LONG *dst_clipped_end, LONG *src_clipped_end,
+-                                     struct stretch_params *stretch_params, BOOL *stretch )
++                                     struct stretch_params *stretch_params, BOOL *stretch, BOOL copy )
+ {
+-    bres_params bres_params;
+-    POINT start, end, clipped_start, clipped_end;
+-    RECT clip;
+-    int clip_status, m, n;
++    int src_len = abs( src_length ), dst_len = abs( dst_length );
++    int x, x_end, pos, pos_end, vis_start, vis_end;
+ 
+-    stretch_params->src_inc = stretch_params->dst_inc = 1;
++    if (!src_len || !dst_len) return ERROR_NO_DATA;
+ 
+-    bres_params.dy = abs( dst_length );
+-    bres_params.dx = abs( src_length );
+-
+-    if (bres_params.dx > bres_params.dy) bres_params.octant = 1;
+-    else bres_params.octant = 2;
+-    if (src_length < 0)
+-    {
+-        bres_params.octant = 5 - bres_params.octant;
+-        stretch_params->src_inc = -1;
+-    }
+     if (dst_length < 0)
+     {
+-        bres_params.octant = 9 - bres_params.octant;
+-        stretch_params->dst_inc = -1;
++        dst_start -= dst_len - 1;
++        src_start += src_length > 0 ? src_len - 1 : 1 - src_len;
++        src_length = -src_length;
+     }
+-    bres_params.octant = 1 << (bres_params.octant - 1);
+-
+-    if (bres_params.dx > bres_params.dy)
+-        bres_params.bias = bres_params.dy - bres_params.dx;
+-    else
+-        bres_params.bias = bres_params.dx - bres_params.dy;
+-
+-    start.x = src_start;
+-    start.y = dst_start;
+-    end.x   = src_start + src_length;
+-    end.y   = dst_start + dst_length;
+-
+-    clip.left   = src_vis_start;
+-    clip.right  = src_vis_end;
+-    clip.top    = dst_vis_start;
+-    clip.bottom = dst_vis_end;
++    stretch_params->dst_inc = 1;
++    stretch_params->src_inc = src_length > 0 ? 1 : -1;
+ 
+-    clip_status = clip_line( &start, &end, &clip, &bres_params, &clipped_start, &clipped_end );
++    /* visible src pixels, counted from src_start */
++    vis_start = max( 0, src_length > 0 ? src_vis_start - src_start : src_start - src_vis_end + 1 );
++    vis_end = min( src_len, src_length > 0 ? src_vis_end - src_start : src_start - src_vis_start + 1 );
++    x = max( 0, dst_vis_start - dst_start );
++    x_end = min( dst_len, dst_vis_end - dst_start );
+ 
+-    if (!clip_status) return ERROR_NO_DATA;
++    while (x < x_end && get_stretch_src_pos( x, src_len, dst_len, copy ) < vis_start) x++;
++    *stretch = src_len <= dst_len;
+ 
+-    m = abs( clipped_start.x - start.x );
+-    n = abs( clipped_start.y - start.y );
+-
+-    if (bres_params.dx > bres_params.dy)
++    if (*stretch)
+     {
+-        stretch_params->err_start = 3 * bres_params.dy - 2 * bres_params.dx +
+-            m * 2 * bres_params.dy - n * 2 * bres_params.dx;
+-        stretch_params->err_add_1 = 2 * bres_params.dy - 2 * bres_params.dx;
+-        stretch_params->err_add_2 = 2 * bres_params.dy;
+-        stretch_params->length = abs( clipped_end.x - clipped_start.x );
+-        *stretch = FALSE;
++        while (x < x_end && get_stretch_src_pos( x_end - 1, src_len, dst_len, copy ) >= vis_end) x_end--;
++        if (x >= x_end) return ERROR_NO_DATA;
++        pos = get_stretch_src_pos( x, src_len, dst_len, copy );
++        pos_end = get_stretch_src_pos( x_end - 1, src_len, dst_len, copy ) + 1;
++
++        /* > 0 if the next dst pixel needs the next src pixel */
++        if (copy) stretch_params->err_start = 2 * (src_len - 1 - pos);
++        else stretch_params->err_start = ((LONGLONG)2 * x + 3) * src_len - 2 * (LONGLONG)dst_len * (pos + 1) + 1;
++        stretch_params->err_add_1 = 2 * src_len - 2 * dst_len;
++        stretch_params->err_add_2 = 2 * src_len;
++        stretch_params->length = x_end - x;
+     }
+     else
+     {
+-        stretch_params->err_start = 3 * bres_params.dx - 2 * bres_params.dy +
+-            n * 2 * bres_params.dx - m * 2 * bres_params.dy;
+-        stretch_params->err_add_1 = 2 * bres_params.dx - 2 * bres_params.dy;
+-        stretch_params->err_add_2 = 2 * bres_params.dx;
+-        stretch_params->length = abs( clipped_end.y - clipped_start.y );
+-        *stretch = TRUE;
++        if (x >= x_end) return ERROR_NO_DATA;
++        pos = max( vis_start, x ? get_stretch_src_pos( x - 1, src_len, dst_len, copy ) + 1 : 0 );
++        pos_end = min( vis_end, get_stretch_src_pos( x_end - 1, src_len, dst_len, copy ) + 1 );
++        if (pos >= pos_end) return ERROR_NO_DATA;
++        while (x_end - 1 > x && get_stretch_src_pos( x_end - 2, src_len, dst_len, copy ) >= pos_end - 1) x_end--;
++
++        /* > 0 if this is the last src pixel for this dst pixel */
++        if (copy) stretch_params->err_start = 2 * (dst_len - pos);
++        else stretch_params->err_start = 2 * (LONGLONG)dst_len * (pos + 1) - ((LONGLONG)2 * x + 1) * src_len;
++        stretch_params->err_add_1 = 2 * dst_len - 2 * src_len;
++        stretch_params->err_add_2 = 2 * dst_len;
++        stretch_params->length = pos_end - pos;
+     }
+ 
+-    /* The endpoint will usually have been clipped out as we don't want to touch
+-       that pixel, if it is we'll increment the length. */
+-    if (end.x != clipped_end.x || end.y != clipped_end.y)
+-    {
+-        clipped_end.x += stretch_params->src_inc;
+-        clipped_end.y += stretch_params->dst_inc;
+-        stretch_params->length++;
+-    }
+-
+-    *src_clipped_start = clipped_start.x;
+-    *dst_clipped_start = clipped_start.y;
+-    *src_clipped_end   = clipped_end.x;
+-    *dst_clipped_end   = clipped_end.y;
+-
++    *dst_clipped_start = dst_start + x;
++    *dst_clipped_end = dst_start + x_end;
++    *src_clipped_start = src_start + pos * stretch_params->src_inc;
++    *src_clipped_end = src_start + pos_end * stretch_params->src_inc;
+     return ERROR_SUCCESS;
+ }
+ 
+ 
++/* StretchBlt and AlphaBlend don't scale by a single pixel, if that is all there is to do in
++ * both directions and the picture isn't mirrored. StretchDIBits does. */
++static BOOL is_plain_copy( const struct bitblt_coords *src, const struct bitblt_coords *dst )
++{
++    return (src->width > 0) == (dst->width > 0) && (src->height > 0) == (dst->height > 0) &&
++           abs( abs( src->width ) - abs( dst->width )) <= 1 &&
++           abs( abs( src->height ) - abs( dst->height )) <= 1;
++}
++
+ DWORD stretch_bitmapinfo( const BITMAPINFO *src_info, void *src_bits, struct bitblt_coords *src,
+                           const BITMAPINFO *dst_info, void *dst_bits, struct bitblt_coords *dst,
+-                          INT mode )
++                          INT mode, BOOL is_dib )
+ {
+     dib_info src_dib, dst_dib;
+     POINT dst_start, src_start, dst_end, src_end;
+     RECT rect;
+-    BOOL hstretch, vstretch;
++    BOOL hstretch, vstretch, copy = !is_dib && is_plain_copy( src, dst );
+     struct stretch_params v_params, h_params;
+     int err;
+     DWORD ret;
+@@ -1230,14 +1220,14 @@ DWORD stretch_bitmapinfo( const BITMAPINFO *src_info, void *src_bits, struct bit
+     ret = calc_1d_stretch_params( dst->y, dst->height, dst->visrect.top, dst->visrect.bottom,
+                                   src->y, src->height, src->visrect.top, src->visrect.bottom,
+                                   &dst_start.y, &src_start.y, &dst_end.y, &src_end.y,
+-                                  &v_params, &vstretch );
++                                  &v_params, &vstretch, copy );
+     if (ret) return ret;
+ 
+     /* h */
+     ret = calc_1d_stretch_params( dst->x, dst->width, dst->visrect.left, dst->visrect.right,
+                                   src->x, src->width, src->visrect.left, src->visrect.right,
+                                   &dst_start.x, &src_start.x, &dst_end.x, &src_end.x,
+-                                  &h_params, &hstretch );
++                                  &h_params, &hstretch, copy );
+     if (ret) return ret;
+ 
+     TRACE("got dst start %d, %d inc %d, %d. src start %d, %d inc %d, %d len %d x %d\n",
+@@ -1295,8 +1285,11 @@ DWORD stretch_bitmapinfo( const BITMAPINFO *src_info, void *src_bits, struct bit
+ 
+         while (v_params.length--)
+         {
+-            if (mode != STRETCH_DELETESCANS || !merged_rows)
++            /* the last one of the merged rows is the one to keep */
++            if (mode != STRETCH_DELETESCANS)
+                 row_fn( &dst_dib, &dst_start, &src_dib, &src_start, &h_params, mode, merged_rows != 0 );
++            else if (err > 0 || !v_params.length)
++                row_fn( &dst_dib, &dst_start, &src_dib, &src_start, &h_params, mode, FALSE );
+             merged_rows++;
+ 
+             if (err > 0)
+@@ -1409,9 +1402,6 @@ BOOL dibdrv_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
+ {
+     DC *dc_dst = get_physdev_dc( dst_dev );
+ 
+-    if (dst->width == 1 && src->width > 1) src->width--;
+-    if (dst->height == 1 && src->height > 1) src->height--;
+-
+     return dc_dst->nulldrv.funcs->pStretchBlt( &dc_dst->nulldrv, dst, src_dev, src, rop );
+ }
+ 
+diff --git a/dlls/win32u/dibdrv/primitives.c b/dlls/win32u/dibdrv/primitives.c
+index 3090142..610bd6f 100644
+--- a/dlls/win32u/dibdrv/primitives.c
++++ b/dlls/win32u/dibdrv/primitives.c
+@@ -7646,611 +7646,528 @@ static void shrink_row_null(const dib_info *dst_dib, const POINT *dst_start,
+     return;
+ }
+ 
+-static INT64 clamp64( INT64 value, INT64 min, INT64 max )
++/* HALFTONE stretching
++ *
++ * Every row of pixels goes through the same steps, whatever the format is:
++ *  - directions that shrink: a pixel is the average of all src pixels it covers. The result is
++ *    then sharpened a little, like Windows does it.
++ *  - directions that grow: the src pixel under the centre is repeated. Only if the other direction
++ *    shrinks, two neighbours are mixed.
++ * The scale always comes from the whole rectangles, so that a picture that is drawn in several
++ * parts looks the same as one drawn at once.
++ */
++struct halftone_axis
++{
++    int     src_len, dst_len;   /* lengths of the whole src and dst */
++    int     src_start;          /* coordinate of the first src pixel */
++    int     src_min, src_max;   /* first and last src coordinate that can be read */
++    int     dst_pos, dst_count; /* visible dst pixels, counted from the start of the dst */
++    BOOL    mirrored;
++    int     grid_len;           /* length after shrinking */
++    int     start, count;       /* part of that grid that is needed */
++};
++
++typedef void (*get_rgb_row_func)( const dib_info *dib, int x, int y, int count, RGBQUAD *row );
++typedef void (*put_rgb_row_func)( const dib_info *dib, int y, int count, const RGBQUAD *row );
++
++/* src pixel for a dst pixel of an axis that grows; with frac: position between two pixels */
++static int halftone_grow_pos( const struct halftone_axis *axis, int x, float *frac )
+ {
+-    return max( min, min( value, max ) );
++    INT64 pos;
++
++    if (frac) *frac = 0;
++    if (axis->src_len >= axis->dst_len) return x;
++    if (!frac) return (((INT64)2 * x + 1) * axis->src_len - 1) / (2 * (INT64)axis->dst_len);
++    pos = max( 0, ((INT64)2 * x + 1) * axis->src_len - axis->dst_len );
++    *frac = (float)(pos % (2 * (INT64)axis->dst_len)) / (2 * (INT64)axis->dst_len);
++    return pos / (2 * (INT64)axis->dst_len);
+ }
+ 
+-static int clamp( int value, int min, int max )
++static void init_halftone_axis( struct halftone_axis *axis, int src_pos, int src_len, int src_vis_start, int src_vis_end,
++                                int dst_pos, int dst_len, int dst_vis_start, int dst_vis_end )
+ {
+-    return max( min, min( value, max ) );
++    int first, last;
++
++    axis->mirrored  = (src_len < 0) != (dst_len < 0);
++    axis->src_start = src_len < 0 ? src_pos + src_len + 1 : src_pos;
++    axis->src_len   = abs( src_len );
++    axis->src_min   = src_vis_start;
++    axis->src_max   = src_vis_end - 1;
++    if (dst_len < 0) dst_pos += dst_len + 1;
++    axis->dst_len   = abs( dst_len );
++    axis->dst_pos   = dst_vis_start - dst_pos;
++    axis->dst_count = dst_vis_end - dst_vis_start;
++    axis->grid_len  = min( axis->src_len, axis->dst_len );
++
++    first = axis->dst_pos;
++    last = axis->dst_pos + axis->dst_count - 1;
++    if (axis->mirrored)
++    {
++        int tmp = axis->dst_len - 1 - first;
++        first = axis->dst_len - 1 - last;
++        last = tmp;
++    }
++    /* one more on both sides for the sharpening, and one for mixing */
++    first = max( 0, halftone_grow_pos( axis, first, NULL ) - 2 );
++    last = min( axis->grid_len - 1, halftone_grow_pos( axis, last, NULL ) + 2 );
++    axis->start = first;
++    axis->count = last - first + 1;
+ }
+ 
+-static BYTE linear_interpolate( BYTE start, BYTE end, UINT32 delta )
++static inline int halftone_dst_index( const struct halftone_axis *axis, int i )
+ {
+-    return start + (int)(((INT64)(end - start) * delta + (1ll << 31)) >> 32);
++    return axis->mirrored ? axis->dst_len - 1 - (axis->dst_pos + i) : axis->dst_pos + i;
+ }
+ 
+-static BYTE bilinear_interpolate( BYTE c00, BYTE c01, BYTE c10, BYTE c11, UINT32 dx, UINT32 dy )
++/* src pixels that are covered by pixel x of the grid */
++static void halftone_src_range( const struct halftone_axis *axis, int x, int *first, int *last )
+ {
+-    return linear_interpolate( linear_interpolate( c00, c01, dx ),
+-                               linear_interpolate( c10, c11, dx ), dy );
++    if (axis->src_len <= axis->dst_len) *first = *last = x;
++    else
++    {
++        *first = (INT64)x * axis->src_len / axis->dst_len;
++        *last = ((INT64)(x + 1) * axis->src_len - 1) / axis->dst_len;
++    }
++}
++
++/* how much of pixel x of the grid is covered by src pixel pos */
++static float halftone_weight( const struct halftone_axis *axis, int x, int pos )
++{
++    if (axis->src_len <= axis->dst_len) return 1.0f;
++    return (float)(min( (INT64)(x + 1) * axis->src_len, (INT64)(pos + 1) * axis->dst_len ) -
++                   max( (INT64)x * axis->src_len, (INT64)pos * axis->dst_len )) / axis->src_len;
++}
++
++struct halftone_state
++{
++    struct halftone_axis h, v;
++    const dib_info  *src_dib;
++    get_rgb_row_func get_row;
++    int              read_first, read_count; /* src pixels that are read from every row */
++    RGBQUAD         *line;                   /* those pixels */
++    int             *counts;                 /* number of src pixels for every pixel of the grid */
++    int             *indices;                /* and where they are in line */
++    float           *weights;                /* and how much they count */
++    float           *shrunk;                 /* line after horizontal shrinking */
++    int              shrunk_y;
++    float           *grid[3];                /* the last three rows of the grid */
++    int              grid_y[3];
++    float           *sharp[2];               /* the last two rows of the grid after sharpening */
++    int              sharp_y[2];
++    float            h_sharp, v_sharp;
++};
++
++/* row of the grid, 3 values for every pixel */
++static const float *get_halftone_grid_row( struct halftone_state *state, int y )
++{
++    const struct halftone_axis *v = &state->v;
++    float *ret = state->grid[y % 3], w;
++    int i, x, pos, first, last, len = 3 * state->h.count;
++
++    if (state->grid_y[y % 3] == y) return ret;
++    state->grid_y[y % 3] = y;
++
++    halftone_src_range( v, y, &first, &last );
++    for (pos = first; pos <= last; pos++)
++    {
++        int src_y = max( v->src_min, min( v->src_start + pos, v->src_max ));
++
++        if (src_y != state->shrunk_y)
++        {
++            const float *weight = state->weights;
++            const int *index = state->indices;
++            float *shrunk = state->shrunk;
++
++            state->get_row( state->src_dib, state->read_first, src_y, state->read_count, state->line );
++            for (x = 0; x < state->h.count; x++, shrunk += 3)
++            {
++                float r = 0, g = 0, b = 0;
++
++                for (i = state->counts[x]; i; i--, index++, weight++)
++                {
++                    const RGBQUAD *rgb = state->line + *index;
++                    r += *weight * rgb->rgbRed;
++                    g += *weight * rgb->rgbGreen;
++                    b += *weight * rgb->rgbBlue;
++                }
++                shrunk[0] = r;
++                shrunk[1] = g;
++                shrunk[2] = b;
++            }
++            state->shrunk_y = src_y;
++        }
++        w = halftone_weight( v, y, pos );
++        if (pos == first) for (i = 0; i < len; i++) ret[i] = w * state->shrunk[i];
++        else for (i = 0; i < len; i++) ret[i] += w * state->shrunk[i];
++    }
++    return ret;
+ }
+ 
+-/* fixed_src_inc_x and fixed_src_inc_y are 32.32 fixed-point integers */
+-static void calc_halftone_params( const struct bitblt_coords *dst, const struct bitblt_coords *src,
+-                                  RECT *dst_rect, RECT *src_rect, int *src_start_x,
+-                                  int *src_start_y, INT64 *fixed_src_inc_x, INT64 *fixed_src_inc_y )
++/* the same after sharpening */
++static const float *get_halftone_sharp_row( struct halftone_state *state, int y )
+ {
+-    int src_width, src_height, dst_width, dst_height;
+-    BOOL mirrored_x, mirrored_y;
++    const float *up, *cur, *down, h_sharp = state->h_sharp, v_sharp = state->v_sharp;
++    float *ret = state->sharp[y & 1];
++    int i, len = 3 * state->h.count;
+ 
+-    get_bounding_rect( src_rect, src->x, src->y, src->width, src->height );
+-    get_bounding_rect( dst_rect, dst->x, dst->y, dst->width, dst->height );
+-    intersect_rect( src_rect, &src->visrect, src_rect );
+-    intersect_rect( dst_rect, &dst->visrect, dst_rect );
+-    OffsetRect( dst_rect, -dst_rect->left, -dst_rect->top );
++    if (state->sharp_y[y & 1] == y) return ret;
++    state->sharp_y[y & 1] = y;
+ 
+-    src_width = src_rect->right - src_rect->left;
+-    src_height = src_rect->bottom - src_rect->top;
+-    dst_width = dst_rect->right - dst_rect->left;
+-    dst_height = dst_rect->bottom - dst_rect->top;
++    up = get_halftone_grid_row( state, max( y - 1, state->v.start ));
++    cur = get_halftone_grid_row( state, y );
++    down = get_halftone_grid_row( state, min( y + 1, state->v.start + state->v.count - 1 ));
+ 
+-    mirrored_x = (dst->width < 0) != (src->width < 0);
+-    mirrored_y = (dst->height < 0) != (src->height < 0);
+-    *src_start_x = mirrored_x ? src_rect->right - 1 : src_rect->left;
+-    *src_start_y = mirrored_y ? src_rect->bottom - 1 : src_rect->top;
+-    *fixed_src_inc_x = mirrored_x ? -((INT64)src_width << 32) / dst_width : ((INT64)src_width << 32) / dst_width;
+-    *fixed_src_inc_y = mirrored_y ? -((INT64)src_height << 32) / dst_height : ((INT64)src_height << 32) / dst_height;
++    for (i = 0; i < len; i++)
++    {
++        float left = cur[i < 3 ? i : i - 3], right = cur[i < len - 3 ? i + 3 : i];
++        float val = cur[i] + (2 * cur[i] - left - right) * h_sharp + (2 * cur[i] - up[i] - down[i]) * v_sharp;
++
++        ret[i] = val < 0 ? 0 : val > 255 ? 255 : val;
++    }
++    return ret;
++}
++
++static void stretch_halftone( const dib_info *dst_dib, const struct bitblt_coords *dst,
++                              const dib_info *src_dib, const struct bitblt_coords *src,
++                              get_rgb_row_func get_row, put_rgb_row_func put_row )
++{
++    struct halftone_state state = { .src_dib = src_dib, .get_row = get_row, .shrunk_y = INT_MIN,
++                                    .grid_y = { -1, -1, -1 }, .sharp_y = { -1, -1 }};
++    struct halftone_axis *h = &state.h, *v = &state.v;
++    int i, x, y, y0, pos, first, last, src_first, src_last, prev_y = -1;
++    BOOL shrink_h, shrink_v;
++    int *index, *columns = NULL;
++    float *fracs = NULL, *weight, *floats = NULL, fy;
++    RGBQUAD *out;
++    SIZE_T len;
++
++    init_halftone_axis( h, src->x, src->width, src->visrect.left, src->visrect.right,
++                        dst->x, dst->width, dst->visrect.left, dst->visrect.right );
++    init_halftone_axis( v, src->y, src->height, src->visrect.top, src->visrect.bottom,
++                        dst->y, dst->height, dst->visrect.top, dst->visrect.bottom );
++    if (h->count <= 0 || v->count <= 0) return;
++
++    shrink_h = h->src_len > h->dst_len;
++    shrink_v = v->src_len > v->dst_len;
++    if (shrink_h && shrink_v) state.h_sharp = state.v_sharp = 0.125f;
++    else if (shrink_h || shrink_v)
++    {
++        if (h->src_len != h->dst_len) state.h_sharp = 0.25f;
++        if (v->src_len != v->dst_len) state.v_sharp = 0.25f;
++    }
++
++    halftone_src_range( h, h->start, &src_first, &i );
++    halftone_src_range( h, h->start + h->count - 1, &i, &src_last );
++    state.read_first = max( h->src_min, min( h->src_start + src_first, h->src_max ));
++    state.read_count = max( h->src_min, min( h->src_start + src_last, h->src_max )) - state.read_first + 1;
++
++    /* two neighbours share one src pixel at most */
++    len = (SIZE_T)src_last - src_first + 1 + h->count;
++    state.line = malloc( ((SIZE_T)state.read_count + h->dst_count) * sizeof(*state.line) );
++    state.counts = malloc( (h->count + len + h->dst_count) * sizeof(int) );
++    floats = malloc( ((SIZE_T)h->count * 18 + len + h->dst_count) * sizeof(float) );
++    if (!state.line || !state.counts || !floats) goto done;
++
++    out = state.line + state.read_count;
++    state.indices = state.counts + h->count;
++    columns = state.indices + len;
++    state.shrunk = floats;
++    for (i = 0; i < 3; i++) state.grid[i] = floats + (SIZE_T)h->count * 3 * (i + 1);
++    for (i = 0; i < 2; i++) state.sharp[i] = floats + (SIZE_T)h->count * 3 * (i + 4);
++    state.weights = floats + (SIZE_T)h->count * 18;
++    fracs = state.weights + len;
++
++    for (x = 0, weight = state.weights, index = state.indices; x < h->count; x++)
++    {
++        halftone_src_range( h, h->start + x, &first, &last );
++        state.counts[x] = last - first + 1;
++        for (pos = first; pos <= last; pos++)
++        {
++            *weight++ = halftone_weight( h, h->start + x, pos );
++            *index++ = max( 0, min( h->src_start + pos - state.read_first, state.read_count - 1 ));
++        }
++    }
++    for (x = 0; x < h->dst_count; x++)
++    {
++        pos = h->mirrored ? h->dst_len - 1 - (h->dst_pos + x) : h->dst_pos + x;
++        columns[x] = halftone_grow_pos( h, pos, shrink_v ? &fracs[x] : NULL ) - h->start;
++    }
++
++    /* from the first to the last src row, that may be from the bottom to the top of the dst */
++    for (i = 0; i < v->dst_count; i++)
++    {
++        y = v->mirrored ? v->dst_count - 1 - i : i;
++        pos = v->mirrored ? v->dst_len - 1 - (v->dst_pos + y) : v->dst_pos + y;
++
++        if (!shrink_h && !shrink_v)
++        {
++            y0 = halftone_grow_pos( v, pos, NULL );
++            if (y0 != prev_y)
++            {
++                get_row( src_dib, state.read_first, max( v->src_min, min( v->src_start + y0, v->src_max )),
++                         state.read_count, state.line );
++                for (x = 0; x < h->dst_count; x++)
++                {
++                    out[x] = state.line[state.indices[columns[x]]];
++                    out[x].rgbReserved = 0;
++                }
++                prev_y = y0;
++            }
++        }
++        else
++        {
++            const float *top, *bottom;
++
++            y0 = halftone_grow_pos( v, pos, shrink_h ? &fy : NULL );
++            if (!shrink_h) fy = 0;
++            top = bottom = get_halftone_sharp_row( &state, y0 );
++            if (fy && y0 + 1 < v->grid_len) bottom = get_halftone_sharp_row( &state, y0 + 1 );
++
++            for (x = 0; x < h->dst_count; x++)
++            {
++                float val[3] = { top[3 * columns[x]], top[3 * columns[x] + 1], top[3 * columns[x] + 2] };
++
++                if (fy)
++                {
++                    for (pos = 0; pos < 3; pos++)
++                        val[pos] += (bottom[3 * columns[x] + pos] - val[pos]) * fy;
++                }
++                else if (h->src_len < h->dst_len && columns[x] + 1 < h->count)
++                {
++                    for (pos = 0; pos < 3; pos++)
++                        val[pos] += (top[3 * columns[x] + 3 + pos] - val[pos]) * fracs[x];
++                }
++                /* rounded down, the small part makes up for the rounding errors */
++                out[x].rgbRed   = min( 255, (int)(val[0] + 0.004f) );
++                out[x].rgbGreen = min( 255, (int)(val[1] + 0.004f) );
++                out[x].rgbBlue  = min( 255, (int)(val[2] + 0.004f) );
++                out[x].rgbReserved = 0;
++            }
++        }
++        put_row( dst_dib, y, h->dst_count, out );
++    }
++
++done:
++    free( state.line );
++    free( state.counts );
++    free( floats );
++}
++
++static void get_rgb_row_888( const dib_info *dib, int x, int y, int count, RGBQUAD *row )
++{
++    memcpy( row, get_pixel_ptr_32( dib, x, y ), count * sizeof(*row) );
++}
++
++static void put_rgb_row_888( const dib_info *dib, int y, int count, const RGBQUAD *row )
++{
++    memcpy( get_pixel_ptr_32( dib, 0, y ), row, count * sizeof(*row) );
+ }
+ 
+ static void halftone_888( const dib_info *dst_dib, const struct bitblt_coords *dst,
+                           const dib_info *src_dib, const struct bitblt_coords *src )
+ {
+-    int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+-    DWORD *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    INT64 fixed_src_inc_x, fixed_src_inc_y, fixed_x, fixed_y;
+-    BYTE c00_r, c01_r, c10_r, c11_r;
+-    BYTE c00_g, c01_g, c10_g, c11_g;
+-    BYTE c00_b, c01_b, c10_b, c11_b;
+-    RECT dst_rect, src_rect;
+-    UINT32 dx, dy;
+-    BYTE r, g, b;
++    stretch_halftone( dst_dib, dst, src_dib, src, get_rgb_row_888, put_rgb_row_888 );
++}
+ 
+-    calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &fixed_src_inc_x,
+-                          &fixed_src_inc_y );
+-
+-    fixed_y = (INT64)src_start_y << 32;
+-    dst_ptr = get_pixel_ptr_32( dst_dib, dst_rect.left, dst_rect.top );
+-    for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+-    {
+-        fixed_y = clamp64( fixed_y, (INT64)src_rect.top << 32, (INT64)(src_rect.bottom - 1) << 32 );
+-        y0 = fixed_y >> 32;
+-        y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = fixed_y;
+-
+-        fixed_x = (INT64)src_start_x << 32;
+-        src_ptr = get_pixel_ptr_32( src_dib, 0, y0 );
+-        src_ptr_dy = (y1 - y0) * src_dib->stride / 4;
+-        for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+-        {
+-            fixed_x = clamp64( fixed_x, (INT64)src_rect.left << 32, (INT64)(src_rect.right - 1) << 32 );
+-            x0 = fixed_x >> 32;
+-            x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = fixed_x;
+-
+-            c00_ptr = src_ptr + x0;
+-            c01_ptr = src_ptr + x1;
+-            c10_ptr = c00_ptr + src_ptr_dy;
+-            c11_ptr = c01_ptr + src_ptr_dy;
+-            c00_r = (*c00_ptr >> 16) & 0xff;
+-            c01_r = (*c01_ptr >> 16) & 0xff;
+-            c10_r = (*c10_ptr >> 16) & 0xff;
+-            c11_r = (*c11_ptr >> 16) & 0xff;
+-            c00_g = (*c00_ptr >> 8) & 0xff;
+-            c01_g = (*c01_ptr >> 8) & 0xff;
+-            c10_g = (*c10_ptr >> 8) & 0xff;
+-            c11_g = (*c11_ptr >> 8) & 0xff;
+-            c00_b = *c00_ptr & 0xff;
+-            c01_b = *c01_ptr & 0xff;
+-            c10_b = *c10_ptr & 0xff;
+-            c11_b = *c11_ptr & 0xff;
+-            r = bilinear_interpolate( c00_r, c01_r, c10_r, c11_r, dx, dy );
+-            g = bilinear_interpolate( c00_g, c01_g, c10_g, c11_g, dx, dy );
+-            b = bilinear_interpolate( c00_b, c01_b, c10_b, c11_b, dx, dy );
+-            dst_ptr[dst_x] = ((r << 16) & 0xff0000) | ((g << 8) & 0x00ff00) | (b & 0x0000ff);
+-
+-            fixed_x += fixed_src_inc_x;
+-        }
+-
+-        dst_ptr += dst_dib->stride / 4;
+-        fixed_y += fixed_src_inc_y;
++static void get_rgb_row_32( const dib_info *dib, int x, int y, int count, RGBQUAD *row )
++{
++    const DWORD *ptr = get_pixel_ptr_32( dib, x, y );
++
++    for (; count--; ptr++, row++)
++    {
++        row->rgbRed   = get_field( *ptr, dib->red_shift, dib->red_len );
++        row->rgbGreen = get_field( *ptr, dib->green_shift, dib->green_len );
++        row->rgbBlue  = get_field( *ptr, dib->blue_shift, dib->blue_len );
+     }
+ }
+ 
++static void put_rgb_row_32( const dib_info *dib, int y, int count, const RGBQUAD *row )
++{
++    DWORD *ptr = get_pixel_ptr_32( dib, 0, y );
++
++    for (; count--; row++) *ptr++ = rgb_to_pixel_masks( dib, row->rgbRed, row->rgbGreen, row->rgbBlue );
++}
++
+ static void halftone_32( const dib_info *dst_dib, const struct bitblt_coords *dst,
+                          const dib_info *src_dib, const struct bitblt_coords *src )
+ {
+-    int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+-    DWORD *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    INT64 fixed_src_inc_x, fixed_src_inc_y, fixed_x, fixed_y;
+-    BYTE c00_r, c01_r, c10_r, c11_r;
+-    BYTE c00_g, c01_g, c10_g, c11_g;
+-    BYTE c00_b, c01_b, c10_b, c11_b;
+-    RECT dst_rect, src_rect;
+-    UINT32 dx, dy;
+-    BYTE r, g, b;
++    stretch_halftone( dst_dib, dst, src_dib, src, get_rgb_row_32, put_rgb_row_32 );
++}
++
++static void get_rgb_row_24( const dib_info *dib, int x, int y, int count, RGBQUAD *row )
++{
++    const BYTE *ptr = get_pixel_ptr_24( dib, x, y );
+ 
+-    calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &fixed_src_inc_x,
+-                          &fixed_src_inc_y );
+-
+-    fixed_y = (INT64)src_start_y << 32;
+-    dst_ptr = get_pixel_ptr_32( dst_dib, dst_rect.left, dst_rect.top );
+-    for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+-    {
+-        fixed_y = clamp64( fixed_y, (INT64)src_rect.top << 32, (INT64)(src_rect.bottom - 1) << 32 );
+-        y0 = fixed_y >> 32;
+-        y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = fixed_y;
+-
+-        fixed_x = (INT64)src_start_x << 32;
+-        src_ptr = get_pixel_ptr_32( src_dib, 0, y0 );
+-        src_ptr_dy = (y1 - y0) * src_dib->stride / 4;
+-        for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+-        {
+-            fixed_x = clamp64( fixed_x, (INT64)src_rect.left << 32, (INT64)(src_rect.right - 1) << 32 );
+-            x0 = fixed_x >> 32;
+-            x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = fixed_x;
+-
+-            c00_ptr = src_ptr + x0;
+-            c01_ptr = src_ptr + x1;
+-            c10_ptr = c00_ptr + src_ptr_dy;
+-            c11_ptr = c01_ptr + src_ptr_dy;
+-            c00_r = get_field( *c00_ptr, src_dib->red_shift, src_dib->red_len );
+-            c01_r = get_field( *c01_ptr, src_dib->red_shift, src_dib->red_len );
+-            c10_r = get_field( *c10_ptr, src_dib->red_shift, src_dib->red_len );
+-            c11_r = get_field( *c11_ptr, src_dib->red_shift, src_dib->red_len );
+-            c00_g = get_field( *c00_ptr, src_dib->green_shift, src_dib->green_len );
+-            c01_g = get_field( *c01_ptr, src_dib->green_shift, src_dib->green_len );
+-            c10_g = get_field( *c10_ptr, src_dib->green_shift, src_dib->green_len );
+-            c11_g = get_field( *c11_ptr, src_dib->green_shift, src_dib->green_len );
+-            c00_b = get_field( *c00_ptr, src_dib->blue_shift, src_dib->blue_len );
+-            c01_b = get_field( *c01_ptr, src_dib->blue_shift, src_dib->blue_len );
+-            c10_b = get_field( *c10_ptr, src_dib->blue_shift, src_dib->blue_len );
+-            c11_b = get_field( *c11_ptr, src_dib->blue_shift, src_dib->blue_len );
+-            r = bilinear_interpolate( c00_r, c01_r, c10_r, c11_r, dx, dy );
+-            g = bilinear_interpolate( c00_g, c01_g, c10_g, c11_g, dx, dy );
+-            b = bilinear_interpolate( c00_b, c01_b, c10_b, c11_b, dx, dy );
+-            dst_ptr[dst_x] = rgb_to_pixel_masks( dst_dib, r, g, b );
+-
+-            fixed_x += fixed_src_inc_x;
+-        }
+-
+-        dst_ptr += dst_dib->stride / 4;
+-        fixed_y += fixed_src_inc_y;
++    for (; count--; ptr += 3, row++)
++    {
++        row->rgbBlue  = ptr[0];
++        row->rgbGreen = ptr[1];
++        row->rgbRed   = ptr[2];
++    }
++}
++
++static void put_rgb_row_24( const dib_info *dib, int y, int count, const RGBQUAD *row )
++{
++    BYTE *ptr = get_pixel_ptr_24( dib, 0, y );
++
++    for (; count--; ptr += 3, row++)
++    {
++        ptr[0] = row->rgbBlue;
++        ptr[1] = row->rgbGreen;
++        ptr[2] = row->rgbRed;
+     }
+ }
+ 
+ static void halftone_24( const dib_info *dst_dib, const struct bitblt_coords *dst,
+                          const dib_info *src_dib, const struct bitblt_coords *src )
+ {
+-    int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+-    BYTE *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    INT64 fixed_src_inc_x, fixed_src_inc_y, fixed_x, fixed_y;
+-    BYTE c00_r, c01_r, c10_r, c11_r;
+-    BYTE c00_g, c01_g, c10_g, c11_g;
+-    BYTE c00_b, c01_b, c10_b, c11_b;
+-    RECT dst_rect, src_rect;
+-    UINT32 dx, dy;
+-    BYTE r, g, b;
++    stretch_halftone( dst_dib, dst, src_dib, src, get_rgb_row_24, put_rgb_row_24 );
++}
+ 
+-    calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &fixed_src_inc_x,
+-                          &fixed_src_inc_y );
+-
+-    fixed_y = (INT64)src_start_y << 32;
+-    dst_ptr = get_pixel_ptr_24( dst_dib, dst_rect.left, dst_rect.top );
+-    for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+-    {
+-        fixed_y = clamp64( fixed_y, (INT64)src_rect.top << 32, (INT64)(src_rect.bottom - 1) << 32 );
+-        y0 = fixed_y >> 32;
+-        y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = fixed_y;
+-
+-        fixed_x = (INT64)src_start_x << 32;
+-        src_ptr = get_pixel_ptr_24( src_dib, 0, y0 );
+-        src_ptr_dy = (y1 - y0) * src_dib->stride;
+-        for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+-        {
+-            fixed_x = clamp64( fixed_x, (INT64)src_rect.left << 32, (INT64)(src_rect.right - 1) << 32 );
+-            x0 = fixed_x >> 32;
+-            x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = fixed_x;
+-
+-            c00_ptr = src_ptr + x0 * 3;
+-            c01_ptr = src_ptr + x1 * 3;
+-            c10_ptr = c00_ptr + src_ptr_dy;
+-            c11_ptr = c01_ptr + src_ptr_dy;
+-            c00_b = c00_ptr[0];
+-            c01_b = c01_ptr[0];
+-            c10_b = c10_ptr[0];
+-            c11_b = c11_ptr[0];
+-            c00_g = c00_ptr[1];
+-            c01_g = c01_ptr[1];
+-            c10_g = c10_ptr[1];
+-            c11_g = c11_ptr[1];
+-            c00_r = c00_ptr[2];
+-            c01_r = c01_ptr[2];
+-            c10_r = c10_ptr[2];
+-            c11_r = c11_ptr[2];
+-            r = bilinear_interpolate( c00_r, c01_r, c10_r, c11_r, dx, dy );
+-            g = bilinear_interpolate( c00_g, c01_g, c10_g, c11_g, dx, dy );
+-            b = bilinear_interpolate( c00_b, c01_b, c10_b, c11_b, dx, dy );
+-            dst_ptr[dst_x * 3] = b;
+-            dst_ptr[dst_x * 3 + 1] = g;
+-            dst_ptr[dst_x * 3 + 2] = r;
+-
+-            fixed_x += fixed_src_inc_x;
+-        }
+-
+-        dst_ptr += dst_dib->stride;
+-        fixed_y += fixed_src_inc_y;
++static void get_rgb_row_555( const dib_info *dib, int x, int y, int count, RGBQUAD *row )
++{
++    const WORD *ptr = get_pixel_ptr_16( dib, x, y );
++
++    for (; count--; ptr++, row++)
++    {
++        row->rgbRed   = ((*ptr >> 7) & 0xf8) | ((*ptr >> 12) & 0x07);
++        row->rgbGreen = ((*ptr >> 2) & 0xf8) | ((*ptr >>  7) & 0x07);
++        row->rgbBlue  = ((*ptr << 3) & 0xf8) | ((*ptr >>  2) & 0x07);
+     }
+ }
+ 
++static void put_rgb_row_555( const dib_info *dib, int y, int count, const RGBQUAD *row )
++{
++    WORD *ptr = get_pixel_ptr_16( dib, 0, y );
++
++    for (; count--; row++)
++        *ptr++ = ((row->rgbRed << 7) & 0x7c00) | ((row->rgbGreen << 2) & 0x03e0) | (row->rgbBlue >> 3);
++}
++
+ static void halftone_555( const dib_info *dst_dib, const struct bitblt_coords *dst,
+                           const dib_info *src_dib, const struct bitblt_coords *src )
+ {
+-    int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+-    WORD *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    INT64 fixed_src_inc_x, fixed_src_inc_y, fixed_x, fixed_y;
+-    BYTE c00_r, c01_r, c10_r, c11_r;
+-    BYTE c00_g, c01_g, c10_g, c11_g;
+-    BYTE c00_b, c01_b, c10_b, c11_b;
+-    RECT dst_rect, src_rect;
+-    UINT32 dx, dy;
+-    BYTE r, g, b;
++    stretch_halftone( dst_dib, dst, src_dib, src, get_rgb_row_555, put_rgb_row_555 );
++}
++
++static void get_rgb_row_16( const dib_info *dib, int x, int y, int count, RGBQUAD *row )
++{
++    const WORD *ptr = get_pixel_ptr_16( dib, x, y );
+ 
+-    calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &fixed_src_inc_x,
+-                          &fixed_src_inc_y );
+-
+-    fixed_y = (INT64)src_start_y << 32;
+-    dst_ptr = get_pixel_ptr_16( dst_dib, dst_rect.left, dst_rect.top );
+-    for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+-    {
+-        fixed_y = clamp64( fixed_y, (INT64)src_rect.top << 32, (INT64)(src_rect.bottom - 1) << 32 );
+-        y0 = fixed_y >> 32;
+-        y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = fixed_y;
+-
+-        fixed_x = (INT64)src_start_x << 32;
+-        src_ptr = get_pixel_ptr_16( src_dib, 0, y0 );
+-        src_ptr_dy = (y1 - y0) * src_dib->stride / 2;
+-        for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+-        {
+-            fixed_x = clamp64( fixed_x, (INT64)src_rect.left << 32, (INT64)(src_rect.right - 1) << 32 );
+-            x0 = fixed_x >> 32;
+-            x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = fixed_x;
+-
+-            c00_ptr = src_ptr + x0;
+-            c01_ptr = src_ptr + x1;
+-            c10_ptr = c00_ptr + src_ptr_dy;
+-            c11_ptr = c01_ptr + src_ptr_dy;
+-            c00_r = ((*c00_ptr >> 7) & 0xf8) | ((*c00_ptr >> 12) & 0x07);
+-            c01_r = ((*c01_ptr >> 7) & 0xf8) | ((*c01_ptr >> 12) & 0x07);
+-            c10_r = ((*c10_ptr >> 7) & 0xf8) | ((*c10_ptr >> 12) & 0x07);
+-            c11_r = ((*c11_ptr >> 7) & 0xf8) | ((*c11_ptr >> 12) & 0x07);
+-            c00_g = ((*c00_ptr >> 2) & 0xf8) | ((*c00_ptr >>  7) & 0x07);
+-            c01_g = ((*c01_ptr >> 2) & 0xf8) | ((*c01_ptr >>  7) & 0x07);
+-            c10_g = ((*c10_ptr >> 2) & 0xf8) | ((*c10_ptr >>  7) & 0x07);
+-            c11_g = ((*c11_ptr >> 2) & 0xf8) | ((*c11_ptr >>  7) & 0x07);
+-            c00_b = ((*c00_ptr << 3) & 0xf8) | ((*c00_ptr >>  2) & 0x07);
+-            c01_b = ((*c01_ptr << 3) & 0xf8) | ((*c01_ptr >>  2) & 0x07);
+-            c10_b = ((*c10_ptr << 3) & 0xf8) | ((*c10_ptr >>  2) & 0x07);
+-            c11_b = ((*c11_ptr << 3) & 0xf8) | ((*c11_ptr >>  2) & 0x07);
+-            r = bilinear_interpolate( c00_r, c01_r, c10_r, c11_r, dx, dy );
+-            g = bilinear_interpolate( c00_g, c01_g, c10_g, c11_g, dx, dy );
+-            b = bilinear_interpolate( c00_b, c01_b, c10_b, c11_b, dx, dy );
+-            dst_ptr[dst_x] = ((r << 7) & 0x7c00) | ((g << 2) & 0x03e0) | ((b >> 3) & 0x001f);
+-
+-            fixed_x += fixed_src_inc_x;
+-        }
+-
+-        dst_ptr += dst_dib->stride / 2;
+-        fixed_y += fixed_src_inc_y;
++    for (; count--; ptr++, row++)
++    {
++        row->rgbRed   = get_field( *ptr, dib->red_shift, dib->red_len );
++        row->rgbGreen = get_field( *ptr, dib->green_shift, dib->green_len );
++        row->rgbBlue  = get_field( *ptr, dib->blue_shift, dib->blue_len );
+     }
+ }
+ 
++static void put_rgb_row_16( const dib_info *dib, int y, int count, const RGBQUAD *row )
++{
++    WORD *ptr = get_pixel_ptr_16( dib, 0, y );
++
++    for (; count--; row++) *ptr++ = rgb_to_pixel_masks( dib, row->rgbRed, row->rgbGreen, row->rgbBlue );
++}
++
+ static void halftone_16( const dib_info *dst_dib, const struct bitblt_coords *dst,
+                          const dib_info *src_dib, const struct bitblt_coords *src )
+ {
+-    int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+-    WORD *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    INT64 fixed_src_inc_x, fixed_src_inc_y, fixed_x, fixed_y;
+-    BYTE c00_r, c01_r, c10_r, c11_r;
+-    BYTE c00_g, c01_g, c10_g, c11_g;
+-    BYTE c00_b, c01_b, c10_b, c11_b;
+-    RECT dst_rect, src_rect;
+-    UINT32 dx, dy;
+-    BYTE r, g, b;
++    stretch_halftone( dst_dib, dst, src_dib, src, get_rgb_row_16, put_rgb_row_16 );
++}
+ 
+-    calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &fixed_src_inc_x,
+-                          &fixed_src_inc_y );
+-
+-    fixed_y = (INT64)src_start_y << 32;
+-    dst_ptr = get_pixel_ptr_16( dst_dib, dst_rect.left, dst_rect.top );
+-    for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+-    {
+-        fixed_y = clamp64( fixed_y, (INT64)src_rect.top << 32, (INT64)(src_rect.bottom - 1) << 32 );
+-        y0 = fixed_y >> 32;
+-        y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = fixed_y;
+-
+-        fixed_x = (INT64)src_start_x << 32;
+-        src_ptr = get_pixel_ptr_16( src_dib, 0, y0 );
+-        src_ptr_dy = (y1 - y0) * src_dib->stride / 2;
+-        for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+-        {
+-            fixed_x = clamp64( fixed_x, (INT64)src_rect.left << 32, (INT64)(src_rect.right - 1) << 32 );
+-            x0 = fixed_x >> 32;
+-            x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = fixed_x;
+-
+-            c00_ptr = src_ptr + x0;
+-            c01_ptr = src_ptr + x1;
+-            c10_ptr = c00_ptr + src_ptr_dy;
+-            c11_ptr = c01_ptr + src_ptr_dy;
+-            c00_r = get_field( *c00_ptr, src_dib->red_shift, src_dib->red_len );
+-            c01_r = get_field( *c01_ptr, src_dib->red_shift, src_dib->red_len );
+-            c10_r = get_field( *c10_ptr, src_dib->red_shift, src_dib->red_len );
+-            c11_r = get_field( *c11_ptr, src_dib->red_shift, src_dib->red_len );
+-            c00_g = get_field( *c00_ptr, src_dib->green_shift, src_dib->green_len );
+-            c01_g = get_field( *c01_ptr, src_dib->green_shift, src_dib->green_len );
+-            c10_g = get_field( *c10_ptr, src_dib->green_shift, src_dib->green_len );
+-            c11_g = get_field( *c11_ptr, src_dib->green_shift, src_dib->green_len );
+-            c00_b = get_field( *c00_ptr, src_dib->blue_shift, src_dib->blue_len );
+-            c01_b = get_field( *c01_ptr, src_dib->blue_shift, src_dib->blue_len );
+-            c10_b = get_field( *c10_ptr, src_dib->blue_shift, src_dib->blue_len );
+-            c11_b = get_field( *c11_ptr, src_dib->blue_shift, src_dib->blue_len );
+-            r = bilinear_interpolate( c00_r, c01_r, c10_r, c11_r, dx, dy );
+-            g = bilinear_interpolate( c00_g, c01_g, c10_g, c11_g, dx, dy );
+-            b = bilinear_interpolate( c00_b, c01_b, c10_b, c11_b, dx, dy );
+-            dst_ptr[dst_x] = rgb_to_pixel_masks( dst_dib, r, g, b );
+-
+-            fixed_x += fixed_src_inc_x;
+-        }
+-
+-        dst_ptr += dst_dib->stride / 2;
+-        fixed_y += fixed_src_inc_y;
+-    }
++static inline RGBQUAD get_color_table_entry( const dib_info *dib, const RGBQUAD *table, DWORD index )
++{
++    static const RGBQUAD black;
++
++    return table && index < dib->color_table_size ? table[index] : black;
++}
++
++static void get_rgb_row_8( const dib_info *dib, int x, int y, int count, RGBQUAD *row )
++{
++    const RGBQUAD *table = get_dib_color_table( dib );
++    const BYTE *ptr = get_pixel_ptr_8( dib, x, y );
++
++    while (count--) *row++ = get_color_table_entry( dib, table, *ptr++ );
++}
++
++static void put_rgb_row_8( const dib_info *dib, int y, int count, const RGBQUAD *row )
++{
++    BYTE *ptr = get_pixel_ptr_8( dib, 0, y );
++
++    for (; count--; row++) *ptr++ = rgb_to_pixel_colortable( dib, row->rgbRed, row->rgbGreen, row->rgbBlue );
+ }
+ 
+ static void halftone_8( const dib_info *dst_dib, const struct bitblt_coords *dst,
+                         const dib_info *src_dib, const struct bitblt_coords *src )
+ {
+-    int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+-    BYTE *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    RGBQUAD c00_rgb, c01_rgb, c10_rgb, c11_rgb, zero_rgb = {0};
+-    INT64 fixed_src_inc_x, fixed_src_inc_y, fixed_x, fixed_y;
+-    const RGBQUAD *src_clr_table;
+-    RECT dst_rect, src_rect;
+-    UINT32 dx, dy;
+-    BYTE r, g, b;
++    stretch_halftone( dst_dib, dst, src_dib, src, get_rgb_row_8, put_rgb_row_8 );
++}
+ 
+-    calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &fixed_src_inc_x,
+-                          &fixed_src_inc_y );
+-
+-    fixed_y = (INT64)src_start_y << 32;
+-    src_clr_table = get_dib_color_table( src_dib );
+-    dst_ptr = get_pixel_ptr_8( dst_dib, dst_rect.left, dst_rect.top );
+-    for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+-    {
+-        fixed_y = clamp64( fixed_y, (INT64)src_rect.top << 32, (INT64)(src_rect.bottom - 1) << 32 );
+-        y0 = fixed_y >> 32;
+-        y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = fixed_y;
+-
+-        fixed_x = (INT64)src_start_x << 32;
+-        src_ptr = get_pixel_ptr_8( src_dib, 0, y0 );
+-        src_ptr_dy = (y1 - y0) * src_dib->stride;
+-        for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+-        {
+-            fixed_x = clamp64( fixed_x, (INT64)src_rect.left << 32, (INT64)(src_rect.right - 1) << 32 );
+-            x0 = fixed_x >> 32;
+-            x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = fixed_x;
+-
+-            c00_ptr = src_ptr + x0;
+-            c01_ptr = src_ptr + x1;
+-            c10_ptr = c00_ptr + src_ptr_dy;
+-            c11_ptr = c01_ptr + src_ptr_dy;
+-            if (src_clr_table)
+-            {
+-                c00_rgb = *c00_ptr < src_dib->color_table_size ? src_clr_table[*c00_ptr] : zero_rgb;
+-                c01_rgb = *c01_ptr < src_dib->color_table_size ? src_clr_table[*c01_ptr] : zero_rgb;
+-                c10_rgb = *c10_ptr < src_dib->color_table_size ? src_clr_table[*c10_ptr] : zero_rgb;
+-                c11_rgb = *c11_ptr < src_dib->color_table_size ? src_clr_table[*c11_ptr] : zero_rgb;
+-                r = bilinear_interpolate( c00_rgb.rgbRed, c01_rgb.rgbRed, c10_rgb.rgbRed, c11_rgb.rgbRed, dx, dy );
+-                g = bilinear_interpolate( c00_rgb.rgbGreen, c01_rgb.rgbGreen, c10_rgb.rgbGreen, c11_rgb.rgbGreen, dx, dy );
+-                b = bilinear_interpolate( c00_rgb.rgbBlue, c01_rgb.rgbBlue, c10_rgb.rgbBlue, c11_rgb.rgbBlue, dx, dy );
+-            }
+-            else
+-            {
+-                r = 0;
+-                g = 0;
+-                b = 0;
+-            }
+-            dst_ptr[dst_x] = rgb_to_pixel_colortable( dst_dib, r, g, b );
++static void get_rgb_row_4( const dib_info *dib, int x, int y, int count, RGBQUAD *row )
++{
++    const RGBQUAD *table = get_dib_color_table( dib );
++    const BYTE *ptr = get_pixel_ptr_4( dib, x, y );
+ 
+-            fixed_x += fixed_src_inc_x;
+-        }
++    for (x += dib->rect.left; count--; x++)
++    {
++        if (x & 1) *row++ = get_color_table_entry( dib, table, *ptr++ & 0x0f );
++        else *row++ = get_color_table_entry( dib, table, *ptr >> 4 );
++    }
++}
+ 
+-        dst_ptr += dst_dib->stride;
+-        fixed_y += fixed_src_inc_y;
++static void put_rgb_row_4( const dib_info *dib, int y, int count, const RGBQUAD *row )
++{
++    BYTE *ptr = get_pixel_ptr_4( dib, 0, y );
++    int x;
++
++    for (x = dib->rect.left; count--; x++, row++)
++    {
++        BYTE val = rgb_to_pixel_colortable( dib, row->rgbRed, row->rgbGreen, row->rgbBlue );
++
++        if (x & 1)
++        {
++            *ptr = (*ptr & 0xf0) | (val & 0x0f);
++            ptr++;
++        }
++        else *ptr = (*ptr & 0x0f) | (val << 4);
+     }
+ }
+ 
+ static void halftone_4( const dib_info *dst_dib, const struct bitblt_coords *dst,
+                         const dib_info *src_dib, const struct bitblt_coords *src )
+ {
+-    BYTE *dst_col_ptr, *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+-    RGBQUAD c00_rgb, c01_rgb, c10_rgb, c11_rgb, zero_rgb = {0};
+-    INT64 fixed_src_inc_x, fixed_src_inc_y, fixed_x, fixed_y;
+-    BYTE r, g, b, val, c00, c01, c10, c11;
+-    const RGBQUAD *src_clr_table;
+-    RECT dst_rect, src_rect;
+-    UINT32 dx, dy;
+-
+-    calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &fixed_src_inc_x,
+-                          &fixed_src_inc_y );
+-
+-    fixed_y = (INT64)src_start_y << 32;
+-    src_clr_table = get_dib_color_table( src_dib );
+-    dst_col_ptr = (BYTE *)dst_dib->bits.ptr + (dst_dib->rect.top + dst_rect.top) * dst_dib->stride;
+-    for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+-    {
+-        fixed_y = clamp64( fixed_y, (INT64)src_rect.top << 32, (INT64)(src_rect.bottom - 1) << 32 );
+-        y0 = fixed_y >> 32;
+-        y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = fixed_y;
+-
+-        fixed_x = (INT64)src_start_x << 32;
+-        src_ptr = (BYTE *)src_dib->bits.ptr + (src_dib->rect.top + y0) * src_dib->stride;
+-        src_ptr_dy = (y1 - y0) * src_dib->stride;
+-        for (dst_x = dst_rect.left; dst_x < dst_rect.right; ++dst_x)
+-        {
+-            fixed_x = clamp64( fixed_x, (INT64)src_rect.left << 32, (INT64)(src_rect.right - 1) << 32 );
+-            x0 = fixed_x >> 32;
+-            x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = fixed_x;
+-
+-            c00_ptr = src_ptr + (src_dib->rect.left + x0) / 2;
+-            c01_ptr = src_ptr + (src_dib->rect.left + x1) / 2;
+-            c10_ptr = c00_ptr + src_ptr_dy;
+-            c11_ptr = c01_ptr + src_ptr_dy;
+-            if ((src_dib->rect.left + x0) & 1)
+-            {
+-                c00 = *c00_ptr & 0x0f;
+-                c10 = *c10_ptr & 0x0f;
+-            }
+-            else
+-            {
+-                c00 = (*c00_ptr >> 4) & 0x0f;
+-                c10 = (*c10_ptr >> 4) & 0x0f;
+-            }
+-            if ((src_dib->rect.left + x1) & 1)
+-            {
+-                c01 = *c01_ptr & 0x0f;
+-                c11 = *c11_ptr & 0x0f;
+-            }
+-            else
+-            {
+-                c01 = (*c01_ptr >> 4) & 0x0f;
+-                c11 = (*c11_ptr >> 4) & 0x0f;
+-            }
++    stretch_halftone( dst_dib, dst, src_dib, src, get_rgb_row_4, put_rgb_row_4 );
++}
+ 
+-            if (src_clr_table)
+-            {
+-                c00_rgb = c00 < src_dib->color_table_size ? src_clr_table[c00] : zero_rgb;
+-                c01_rgb = c01 < src_dib->color_table_size ? src_clr_table[c01] : zero_rgb;
+-                c10_rgb = c10 < src_dib->color_table_size ? src_clr_table[c10] : zero_rgb;
+-                c11_rgb = c11 < src_dib->color_table_size ? src_clr_table[c11] : zero_rgb;
+-                r = bilinear_interpolate( c00_rgb.rgbRed, c01_rgb.rgbRed, c10_rgb.rgbRed, c11_rgb.rgbRed, dx, dy );
+-                g = bilinear_interpolate( c00_rgb.rgbGreen, c01_rgb.rgbGreen, c10_rgb.rgbGreen, c11_rgb.rgbGreen, dx, dy );
+-                b = bilinear_interpolate( c00_rgb.rgbBlue, c01_rgb.rgbBlue, c10_rgb.rgbBlue, c11_rgb.rgbBlue, dx, dy );
+-            }
+-            else
+-            {
+-                r = 0;
+-                g = 0;
+-                b = 0;
+-            }
++static void get_rgb_row_1( const dib_info *dib, int x, int y, int count, RGBQUAD *row )
++{
++    const RGBQUAD *table = get_dib_color_table( dib );
++    const BYTE *ptr = get_pixel_ptr_1( dib, x, y );
+ 
+-            dst_ptr = dst_col_ptr + (dst_dib->rect.left + dst_x) / 2;
+-            val = rgb_to_pixel_colortable( dst_dib, r, g, b );
+-            if ((dst_x + dst_dib->rect.left) & 1)
+-                *dst_ptr = (val & 0x0f) | (*dst_ptr & 0xf0);
+-            else
+-                *dst_ptr = (val << 4) & 0xf0;
++    for (x = (dib->rect.left + x) & 7; count--; x++)
++        *row++ = get_color_table_entry( dib, table, (ptr[x / 8] & pixel_masks_1[x & 7]) != 0 );
++}
+ 
+-            fixed_x += fixed_src_inc_x;
+-        }
++static void put_rgb_row_1( const dib_info *dib, int y, int count, const RGBQUAD *row )
++{
++    RGBQUAD bg_entry = *get_dib_color_table( dib );
++    DWORD bg_pixel = FILTER_DIBINDEX( bg_entry, RGB( bg_entry.rgbRed, bg_entry.rgbGreen, bg_entry.rgbBlue ));
++    BYTE *ptr = get_pixel_ptr_1( dib, 0, y );
++    int x, bit = dib->rect.left & 7;
+ 
+-        dst_col_ptr += dst_dib->stride;
+-        fixed_y += fixed_src_inc_y;
++    for (x = 0; x < count; x++, bit++, row++)
++    {
++        BYTE mask = pixel_masks_1[bit & 7];
++        BYTE val = rgb_to_pixel_mono( dib, FALSE, x, y, RGB( row->rgbRed, row->rgbGreen, row->rgbBlue ), bg_pixel,
++                                      row->rgbRed, row->rgbGreen, row->rgbBlue );
++        ptr[bit / 8] = (ptr[bit / 8] & ~mask) | (val & mask);
+     }
+ }
+ 
+ static void halftone_1( const dib_info *dst_dib, const struct bitblt_coords *dst,
+                         const dib_info *src_dib, const struct bitblt_coords *src )
+ {
+-    int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1, bit_pos;
+-    BYTE *dst_col_ptr, *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    RGBQUAD c00_rgb, c01_rgb, c10_rgb, c11_rgb, zero_rgb = {0};
+-    INT64 fixed_src_inc_x, fixed_src_inc_y, fixed_x, fixed_y;
+-    BYTE r, g, b, val, c00, c01, c10, c11;
+-    const RGBQUAD *src_clr_table;
+-    RECT dst_rect, src_rect;
+-    RGBQUAD bg_entry;
+-    DWORD bg_pixel;
+-    UINT32 dx, dy;
+-
+-    calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &fixed_src_inc_x,
+-                          &fixed_src_inc_y );
+-
+-    fixed_y = (INT64)src_start_y << 32;
+-    bg_entry = *get_dib_color_table( dst_dib );
+-    src_clr_table = get_dib_color_table( src_dib );
+-    dst_col_ptr = (BYTE *)dst_dib->bits.ptr + (dst_dib->rect.top + dst_rect.top) * dst_dib->stride;
+-    for (dst_y = dst_rect.top; dst_y < dst_rect.bottom; ++dst_y)
+-    {
+-        fixed_y = clamp64( fixed_y, (INT64)src_rect.top << 32, (INT64)(src_rect.bottom - 1) << 32 );
+-        y0 = fixed_y >> 32;
+-        y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = fixed_y;
+-
+-        fixed_x = (INT64)src_start_x << 32;
+-        src_ptr = (BYTE *)src_dib->bits.ptr + (src_dib->rect.top + y0) * src_dib->stride;
+-        src_ptr_dy = (y1 - y0) * src_dib->stride;
+-        for (dst_x = dst_rect.left; dst_x < dst_rect.right; ++dst_x)
+-        {
+-            fixed_x = clamp64( fixed_x, (INT64)src_rect.left << 32, (INT64)(src_rect.right - 1) << 32 );
+-            x0 = fixed_x >> 32;
+-            x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = fixed_x;
+-
+-            c00_ptr = src_ptr + (src_dib->rect.left + x0) / 8;
+-            c01_ptr = src_ptr + (src_dib->rect.left + x1) / 8;
+-            c10_ptr = c00_ptr + src_ptr_dy;
+-            c11_ptr = c01_ptr + src_ptr_dy;
+-            c00 = (*c00_ptr & pixel_masks_1[(src_dib->rect.left + x0) & 7]) ? 1 : 0;
+-            c01 = (*c01_ptr & pixel_masks_1[(src_dib->rect.left + x1) & 7]) ? 1 : 0;
+-            c10 = (*c10_ptr & pixel_masks_1[(src_dib->rect.left + x0) & 7]) ? 1 : 0;
+-            c11 = (*c11_ptr & pixel_masks_1[(src_dib->rect.left + x1) & 7]) ? 1 : 0;
+-
+-            if (src_clr_table)
+-            {
+-                c00_rgb = c00 < src_dib->color_table_size ? src_clr_table[c00] : zero_rgb;
+-                c01_rgb = c01 < src_dib->color_table_size ? src_clr_table[c01] : zero_rgb;
+-                c10_rgb = c10 < src_dib->color_table_size ? src_clr_table[c10] : zero_rgb;
+-                c11_rgb = c11 < src_dib->color_table_size ? src_clr_table[c11] : zero_rgb;
+-                r = bilinear_interpolate( c00_rgb.rgbRed, c01_rgb.rgbRed, c10_rgb.rgbRed, c11_rgb.rgbRed, dx, dy );
+-                g = bilinear_interpolate( c00_rgb.rgbGreen, c01_rgb.rgbGreen, c10_rgb.rgbGreen, c11_rgb.rgbGreen, dx, dy );
+-                b = bilinear_interpolate( c00_rgb.rgbBlue, c01_rgb.rgbBlue, c10_rgb.rgbBlue, c11_rgb.rgbBlue, dx, dy );
+-            }
+-            else
+-            {
+-                r = 0;
+-                g = 0;
+-                b = 0;
+-            }
+-
+-            dst_ptr = dst_col_ptr + (dst_dib->rect.left + dst_x) / 8;
+-            bit_pos = (dst_x + dst_dib->rect.left) & 7;
+-            bg_pixel = FILTER_DIBINDEX(bg_entry, RGB(bg_entry.rgbRed, bg_entry.rgbGreen, bg_entry.rgbBlue));
+-            val = rgb_to_pixel_mono( dst_dib, FALSE, dst_x, dst_y, RGB(r, g, b), bg_pixel, r, g, b );
+-            if (bit_pos == 0)
+-                *dst_ptr = 0;
+-            *dst_ptr = (*dst_ptr & ~pixel_masks_1[bit_pos]) | (val & pixel_masks_1[bit_pos]);
+-
+-            fixed_x += fixed_src_inc_x;
+-        }
+-
+-        dst_col_ptr += dst_dib->stride;
+-        fixed_y += fixed_src_inc_y;
+-    }
++    stretch_halftone( dst_dib, dst, src_dib, src, get_rgb_row_1, put_rgb_row_1 );
+ }
+ 
+ static void halftone_null( const dib_info *dst_dib, const struct bitblt_coords *dst,
 diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
 index b603f80..0b34b3f 100644
 --- a/dlls/win32u/menu.c
@@ -2343,6 +3721,28 @@ index b603f80..0b34b3f 100644
      init_tracking( hwnd, menu, FALSE, flags );
  
      /* fetch the window menu again, it may have changed */
+diff --git a/dlls/win32u/ntgdi_private.h b/dlls/win32u/ntgdi_private.h
+index 90b6019..a772ed6 100644
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -166,7 +166,7 @@ extern DWORD convert_bits( const BITMAPINFO *src_info, struct bitblt_coords *src
+ extern BOOL intersect_vis_rectangles( struct bitblt_coords *dst, struct bitblt_coords *src );
+ extern DWORD stretch_bits( const BITMAPINFO *src_info, struct bitblt_coords *src,
+                            BITMAPINFO *dst_info, struct bitblt_coords *dst,
+-                           struct gdi_image_bits *bits, int mode );
++                           struct gdi_image_bits *bits, int mode, BOOL is_dib );
+ extern void get_mono_dc_colors( DC *dc, int color_table_size, BITMAPINFO *info, int count );
+ 
+ /* brush.c */
+@@ -217,7 +217,7 @@ extern DWORD convert_bitmapinfo( const BITMAPINFO *src_info, void *src_bits, str
+ 
+ extern DWORD stretch_bitmapinfo( const BITMAPINFO *src_info, void *src_bits, struct bitblt_coords *src,
+                                  const BITMAPINFO *dst_info, void *dst_bits, struct bitblt_coords *dst,
+-                                 INT mode );
++                                 INT mode, BOOL is_dib );
+ extern DWORD blend_bitmapinfo( const BITMAPINFO *src_info, void *src_bits, struct bitblt_coords *src,
+                                const BITMAPINFO *dst_info, void *dst_bits, struct bitblt_coords *dst,
+                                BLENDFUNCTION blend );
 diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
 index a957cc7..986a0a2 100644
 --- a/dlls/win32u/win32u_private.h
