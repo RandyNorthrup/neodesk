@@ -1,0 +1,4 @@
+[org.gnome.desktop.interface]
+font-rendering='manual'
+icon-theme='Win11-dark'
+font-name='Selawik 10'

@@ -700,7 +700,11 @@ impl NetworkFlyout {
         let down = down_mbps.to_string();
         let up = up_mbps.to_string();
         std::thread::spawn(move || {
-            let _ = std::process::Command::new(PKEXEC).args([HELPER, "hotspot-limits", &iface, &down, &up]).status();
+            match std::process::Command::new(PKEXEC).args([HELPER, "hotspot-limits", &iface, &down, &up]).status() {
+                Ok(s) if s.success() => {}
+                Ok(s) => log::warn(&format!("hotspot-limits exited with status {:?}", s.code())),
+                Err(err) => log::warn(&format!("failed to run hotspot-limits helper: {err}")),
+            }
         });
     }
 

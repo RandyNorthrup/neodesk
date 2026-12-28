@@ -2269,6 +2269,15 @@ impl NeoDeskComp {
                 self.emit_event(&Event::WindowOpened { window: wire });
                 self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
                 self.needs_redraw = true;
+            } else if self.windows[idx].mapping == SurfaceMappingState::PendingInitialBuffer {
+                // First non-null buffer commit (`#120`): the window is now ready to paint at its
+                // provisional tile size, so bring it on top and run normal dwindle layout now
+                // (never shrinking neighbors earlier while it still had no picture).
+                self.windows[idx].mapping = SurfaceMappingState::Mapped;
+                let win = self.windows[idx].window.clone();
+                self.space.raise_element(&win, false);
+                self.relayout_workspace();
+                self.needs_redraw = true;
             } else {
                 self.windows[idx].mapping = SurfaceMappingState::Mapped;
             }
@@ -4023,7 +4032,7 @@ impl NeoDeskComp {
         let Some(managed) = self.windows.iter().find(|m| m.window == *window) else {
             return true;
         };
-        if !managed.is_visible() {
+        if !managed.is_visible() || managed.mapping == SurfaceMappingState::PendingInitialBuffer {
             return false;
         }
         if self.active_grab.as_ref().is_some_and(|g| g.mode == GrabMode::Move && g.address == managed.address) {
@@ -4134,11 +4143,15 @@ impl NeoDeskComp {
     /// while child/transient/dialog windows float centered above their parent without splitting the grid.
     #[allow(clippy::too_many_lines)] // handles fullscreen, floating children, tiled Wayland/X11, and atomic configure->commit sync
     fn tile_workspace(&mut self, workspace: &str, area: Rectangle<i32, Logical>, output_rect: Rectangle<i32, Logical>) {
+        // Keep already-mapped neighbors completely undisturbed while a newly opened window is still
+        // `PendingInitialBuffer` (`#120`): reconcile the real dwindle tree over `Mapped` windows only,
+        // and compute a separate provisional layout solely to send the pending window its initial tile size.
         let tiled: Vec<String> = self
             .windows
             .iter()
             .filter(|m| {
-                m.is_visible()
+                m.mapping == SurfaceMappingState::Mapped
+                    && !m.minimised
                     && !m.fullscreen
                     && !m.is_auxiliary_tiny()
                     && !self.window_is_floating_child(m)
@@ -4146,14 +4159,39 @@ impl NeoDeskComp {
             })
             .map(|m| m.address.clone())
             .collect();
+        let pending_tiled: Vec<String> = self
+            .windows
+            .iter()
+            .filter(|m| {
+                m.mapping == SurfaceMappingState::PendingInitialBuffer
+                    && !m.minimised
+                    && !m.fullscreen
+                    && !m.is_auxiliary_tiny()
+                    && !self.window_is_floating_child(m)
+                    && m.workspace == workspace
+            })
+            .map(|m| m.address.clone())
+            .collect();
+        let tree = self.dwindle.entry(workspace.to_owned()).or_default();
+        // Prefer the most recently focused window already present in `tree` so the split target when a
+        // pending window transitions `PendingInitialBuffer -> Mapped` matches the provisional layout.
         let focused = self
             .windows
             .iter()
-            .filter(|m| tiled.contains(&m.address))
+            .filter(|m| tiled.contains(&m.address) && tree.as_ref().is_some_and(|n| n.contains(&m.address)))
             .max_by_key(|m| m.focus_rank)
+            .or_else(|| self.windows.iter().filter(|m| tiled.contains(&m.address)).max_by_key(|m| m.focus_rank))
             .map(|m| m.address.clone());
-        let tree = self.dwindle.entry(workspace.to_owned()).or_default();
         let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area, self.gaps);
+        let provisional_cells = if pending_tiled.is_empty() {
+            Vec::new()
+        } else {
+            let mut provisional_tree = tree.clone();
+            let mut all_tiled = Vec::with_capacity(tiled.len() + pending_tiled.len());
+            all_tiled.extend(tiled.iter().cloned());
+            all_tiled.extend(pending_tiled.iter().cloned());
+            crate::layout::reconcile(&mut provisional_tree, &all_tiled, focused.as_deref(), area, self.gaps)
+        };
         let mut pending_updates: Vec<(String, Option<PendingTileLocation>)> = Vec::new();
         let mut tile_rects: Vec<(String, Option<Rectangle<i32, Logical>>)> = Vec::new();
         let mut floating_children: Vec<(u64, Window)> = Vec::new();
@@ -4309,8 +4347,11 @@ impl NeoDeskComp {
                 floating_children.push((managed.focus_rank, managed.window.clone()));
                 continue;
             }
+            let is_pending_initial = managed.mapping == SurfaceMappingState::PendingInitialBuffer;
             let placed = if managed.fullscreen {
                 Some((output_rect, false))
+            } else if is_pending_initial {
+                provisional_cells.iter().find(|(a, _)| *a == managed.address).map(|(_, rect)| (*rect, true))
             } else {
                 cells.iter().find(|(a, _)| *a == managed.address).map(|(_, rect)| (*rect, true))
             };
@@ -4439,7 +4480,9 @@ impl NeoDeskComp {
                 } else {
                     self.space.map_element(managed.window.clone(), place_loc, false);
                     pending_updates.push((managed.address.clone(), None));
-                    tile_rects.push((managed.address.clone(), Some(target_rect)));
+                    // Do not draw a focus border or tile clip for a window that has not committed its
+                    // first buffer yet (`#120`).
+                    tile_rects.push((managed.address.clone(), (!is_pending_initial).then_some(target_rect)));
                 }
             } else if let Some(x11) = managed.window.x11_surface() {
                 let target_rect = x11

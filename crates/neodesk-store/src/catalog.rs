@@ -1371,7 +1371,7 @@ pub fn search_packages(query: &str, index: &RepoIndex) -> Vec<AppEntry> {
         }
     }
 
-    // Include matching Flathub apps via `flatpak search` (with curated Flathub fallback when offline).
+    // Include matching Flathub apps via `flatpak search` (only when `flatpak` is installed).
     if index.has_flatpak {
         let fp_argv =
             [FLATPAK, "search", "--columns=application,name,version,description", "--", trimmed].map(str::to_owned);
@@ -1382,21 +1382,21 @@ pub fn search_packages(query: &str, index: &RepoIndex) -> Vec<AppEntry> {
                 }
             }
         }
-    }
-    for app in FLATHUB_APPS {
-        let hay = format!("{} {} {}", app.app_id, app.title, app.summary).to_lowercase();
-        if hay.contains(&needle) && seen_pkgs.insert(app.app_id.to_owned()) {
-            results.push(AppEntry {
-                package: app.app_id.to_owned(),
-                title: app.title.to_owned(),
-                summary: app.summary.to_owned(),
-                repo: "flathub".to_owned(),
-                version: index.flatpak_installed.get(app.app_id).cloned().unwrap_or_default(),
-                source: PackageSource::Flatpak,
-                installed: index.flatpak_installed.contains_key(app.app_id),
-                system: false,
-                icon: app.icon.to_owned(),
-            });
+        for app in FLATHUB_APPS {
+            let hay = format!("{} {} {}", app.app_id, app.title, app.summary).to_lowercase();
+            if hay.contains(&needle) && seen_pkgs.insert(app.app_id.to_owned()) {
+                results.push(AppEntry {
+                    package: app.app_id.to_owned(),
+                    title: app.title.to_owned(),
+                    summary: app.summary.to_owned(),
+                    repo: "flathub".to_owned(),
+                    version: index.flatpak_installed.get(app.app_id).cloned().unwrap_or_default(),
+                    source: PackageSource::Flatpak,
+                    installed: index.flatpak_installed.contains_key(app.app_id),
+                    system: false,
+                    icon: app.icon.to_owned(),
+                });
+            }
         }
     }
 

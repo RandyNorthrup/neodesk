@@ -16,7 +16,7 @@ use gtk::{gdk, gio, glib, pango};
 use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
-use neodesk_services::calendar::parsers::parse_ics;
+use neodesk_services::calendar::parsers::{IcsEventMeta, parse_ics_document};
 use neodesk_services::calendar::sync::{self as cal_sync, NewCalendarEvent};
 use neodesk_services::calendar::{
     Account, CalendarError, CalendarEvent, CalendarStore, LOCAL_ACCOUNT_ID, Provider, Reminder, SecretServiceKeyring,
@@ -40,6 +40,24 @@ window.ics-viewer { background: #140c0f; color: #f0d4cf; }
 .ics-dim { font-size: 9.5pt; color: rgba(224, 191, 184, 0.62); }
 .ics-status { font-size: 9.5pt; font-weight: 600; color: #b7d9b0; }
 .ics-error { font-size: 9.5pt; font-weight: 600; color: #e8737c; }
+.ics-badge-cancel {
+  background: rgba(232, 115, 124, 0.20);
+  color: #f4b2b7;
+  border: 1px solid rgba(232, 115, 124, 0.45);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 8.5pt;
+  font-weight: 700;
+}
+.ics-badge-repeat {
+  background: rgba(183, 110, 121, 0.22);
+  color: #f5deda;
+  border: 1px solid rgba(183, 110, 121, 0.40);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 8.5pt;
+  font-weight: 600;
+}
 button.ics-primary {
   background: #b76e79;
   color: #1a0f12;
@@ -64,8 +82,10 @@ button.ics-secondary:hover { background: rgba(224, 191, 184, 0.14); }
 pub struct ParsedIcsFile {
     /// Display filename of the invitation.
     pub filename: String,
-    /// Calendar events (`VEVENT`) parsed from the file.
+    /// Calendar events (`VEVENT`) parsed from the file in local time.
     pub events: Vec<CalendarEvent>,
+    /// Per-event cancellation and recurrence metadata parallel to `events`.
+    pub event_meta: Vec<IcsEventMeta>,
     /// Reminders (`VTODO`) parsed from the file.
     pub reminders: Vec<Reminder>,
 }
@@ -81,33 +101,42 @@ pub fn resolve_ics_path(arg: &str) -> PathBuf {
     PathBuf::from(arg)
 }
 
-/// Read and parse an `.ics` file from disk into events and reminders.
+/// Read and parse an `.ics` file from disk into events, metadata, and reminders in local time.
 ///
 /// # Errors
 /// Returns an error if the file cannot be read or contains no events or reminders.
 pub fn load_ics_file(path: &Path) -> Result<ParsedIcsFile, String> {
     let raw = std::fs::read_to_string(path).map_err(|err| format!("Could not read {}: {err}", path.display()))?;
-    let (events, reminders) = parse_ics(&raw, LOCAL_ACCOUNT_ID, Provider::Local);
-    if events.is_empty() && reminders.is_empty() {
+    let doc = parse_ics_document(&raw, LOCAL_ACCOUNT_ID, Provider::Local);
+    if doc.events.is_empty() && doc.reminders.is_empty() {
         return Err("This calendar file does not contain any events or reminders.".to_owned());
     }
     let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("Calendar Invitation").to_owned();
-    Ok(ParsedIcsFile { filename, events, reminders })
+    Ok(ParsedIcsFile { filename, events: doc.events, event_meta: doc.event_meta, reminders: doc.reminders })
 }
 
-/// Format an event's date and time window in 12-hour or 24-hour style.
+/// Format an event's date (or inclusive multi-day range) and time window in 12-hour or 24-hour style (`#158`).
 #[must_use]
 pub fn format_event_schedule(ev: &CalendarEvent, clock_24h: bool) -> String {
-    let date_pretty = format_iso_date(&ev.start_date);
+    let start_pretty = format_iso_date(&ev.start_date);
+    let multi_day = !ev.end_date.is_empty() && ev.end_date != ev.start_date;
     if ev.all_day || ev.start_time.is_empty() {
-        return format!("{date_pretty}  ·  All day");
+        if multi_day {
+            let end_pretty = format_iso_date(&ev.end_date);
+            return format!("{start_pretty} – {end_pretty}  ·  All day");
+        }
+        return format!("{start_pretty}  ·  All day");
     }
     let start = format_hhmm(&ev.start_time, clock_24h);
-    if ev.end_time.is_empty() || ev.end_time == ev.start_time {
-        format!("{date_pretty}  ·  {start}")
+    if ev.end_time.is_empty() || (!multi_day && ev.end_time == ev.start_time) {
+        format!("{start_pretty}  ·  {start}")
+    } else if multi_day {
+        let end_pretty = format_iso_date(&ev.end_date);
+        let end = format_hhmm(&ev.end_time, clock_24h);
+        format!("{start_pretty}, {start} – {end_pretty}, {end}")
     } else {
         let end = format_hhmm(&ev.end_time, clock_24h);
-        format!("{date_pretty}  ·  {start} – {end}")
+        format!("{start_pretty}  ·  {start} – {end}")
     }
 }
 
@@ -179,12 +208,31 @@ fn install_style(display: &gdk::Display) {
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
+fn remove_canceled_events(parsed: &ParsedIcsFile) -> Result<String, CalendarError> {
+    let store = CalendarStore::open_default()?;
+    let mut removed = 0_usize;
+    for (ev, meta) in parsed.events.iter().zip(&parsed.event_meta) {
+        if meta.canceled && !ev.id.is_empty() {
+            store.delete_event(LOCAL_ACCOUNT_ID, &ev.id)?;
+            removed += 1;
+        }
+    }
+    Ok(if removed == 1 {
+        "Removed canceled event from Local Calendar.".to_owned()
+    } else {
+        format!("Removed {removed} canceled events from Local Calendar.")
+    })
+}
+
 fn import_into_calendar(parsed: &ParsedIcsFile, target_account: Option<&Account>) -> Result<String, CalendarError> {
     let store = CalendarStore::open_default()?;
     let mut imported_events = 0_usize;
     let mut imported_reminders = 0_usize;
 
-    for ev in &parsed.events {
+    for (ev, meta) in parsed.events.iter().zip(&parsed.event_meta) {
+        if meta.canceled {
+            continue;
+        }
         if let Some(acc) = target_account
             && matches!(acc.provider, Provider::Google | Provider::Microsoft)
         {
@@ -232,8 +280,7 @@ fn import_into_calendar(parsed: &ParsedIcsFile, target_account: Option<&Account>
 }
 
 /// Launch the native GTK 4 `.ics` Calendar Invitation window for `raw_arg`.
-#[must_use]
-#[allow(clippy::too_many_lines)] // builds declarative GTK invitation dialog with destination selector and import handler
+#[allow(clippy::too_many_lines, clippy::must_use_candidate)] // ExitCode is #[must_use] on Rust >= 1.101
 pub fn run_open_ics_window(raw_arg: &str) -> ExitCode {
     let path = resolve_ics_path(raw_arg);
     let parsed_result = load_ics_file(&path);
@@ -311,13 +358,26 @@ pub fn run_open_ics_window(raw_arg: &str) -> ExitCode {
                 root.append(&actions);
             }
             Ok(parsed) => {
+                let all_canceled = !parsed.events.is_empty()
+                    && parsed.reminders.is_empty()
+                    && parsed.event_meta.iter().all(|m| m.canceled);
                 let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-                for ev in &parsed.events {
+                for (idx, ev) in parsed.events.iter().enumerate() {
+                    let meta = parsed.event_meta.get(idx);
+                    let canceled = meta.is_some_and(|m| m.canceled);
                     let card = gtk::Box::builder()
                         .orientation(gtk::Orientation::Vertical)
                         .spacing(6)
                         .css_classes(["ics-card"])
                         .build();
+                    if canceled {
+                        let badge = gtk::Label::builder()
+                            .label("Canceled")
+                            .halign(gtk::Align::Start)
+                            .css_classes(["ics-badge-cancel"])
+                            .build();
+                        card.append(&badge);
+                    }
                     let title = gtk::Label::builder()
                         .label(&ev.title)
                         .halign(gtk::Align::Start)
@@ -334,6 +394,34 @@ pub fn run_open_ics_window(raw_arg: &str) -> ExitCode {
                         .build();
                     card.append(&title);
                     card.append(&sched);
+                    if canceled {
+                        let note = gtk::Label::builder()
+                            .label("This meeting was canceled.")
+                            .halign(gtk::Align::Start)
+                            .xalign(0.0)
+                            .wrap(true)
+                            .css_classes(["ics-error"])
+                            .build();
+                        card.append(&note);
+                    }
+                    if let Some(m) = meta
+                        && !m.repeat_summary.is_empty()
+                    {
+                        let r_badge = gtk::Label::builder()
+                            .label(&m.repeat_summary)
+                            .halign(gtk::Align::Start)
+                            .css_classes(["ics-badge-repeat"])
+                            .build();
+                        let r_note = gtk::Label::builder()
+                            .label("Recurring schedules cannot be stored yet — only the first date will be added.")
+                            .halign(gtk::Align::Start)
+                            .xalign(0.0)
+                            .wrap(true)
+                            .css_classes(["ics-dim"])
+                            .build();
+                        card.append(&r_badge);
+                        card.append(&r_note);
+                    }
                     if !ev.location.is_empty() {
                         let loc = gtk::Label::builder()
                             .label(format!("Location: {}", ev.location))
@@ -408,7 +496,9 @@ pub fn run_open_ics_window(raw_arg: &str) -> ExitCode {
                 target_drop.set_hexpand(true);
                 dest_row.append(&dest_lbl);
                 dest_row.append(&target_drop);
-                root.append(&dest_row);
+                if !all_canceled {
+                    root.append(&dest_row);
+                }
 
                 let status =
                     gtk::Label::builder().halign(gtk::Align::Start).xalign(0.0).wrap(true).visible(false).build();
@@ -420,7 +510,9 @@ pub fn run_open_ics_window(raw_arg: &str) -> ExitCode {
                     .halign(gtk::Align::End)
                     .build();
                 let close_btn = gtk::Button::builder().label("Close").css_classes(["ics-secondary"]).build();
-                let add_label = if parsed.events.len() + parsed.reminders.len() > 1 {
+                let add_label = if all_canceled {
+                    "Remove from Calendar"
+                } else if parsed.events.len() + parsed.reminders.len() > 1 {
                     "Add All to Calendar"
                 } else {
                     "Add to Calendar"
@@ -439,15 +531,20 @@ pub fn run_open_ics_window(raw_arg: &str) -> ExitCode {
                 let add_ref = add_btn.clone();
                 let drop_ref = target_drop.clone();
                 add_btn.connect_clicked(move |_| {
-                    let idx = usize::try_from(drop_ref.selected()).unwrap_or(0);
-                    let target = idx.checked_sub(1).and_then(|i| accounts_rc.get(i));
-                    match import_into_calendar(&parsed_rc, target) {
+                    let result = if all_canceled {
+                        remove_canceled_events(&parsed_rc)
+                    } else {
+                        let idx = usize::try_from(drop_ref.selected()).unwrap_or(0);
+                        let target = idx.checked_sub(1).and_then(|i| accounts_rc.get(i));
+                        import_into_calendar(&parsed_rc, target)
+                    };
+                    match result {
                         Ok(msg) => {
                             status_ref.remove_css_class("ics-error");
                             status_ref.add_css_class("ics-status");
                             status_ref.set_label(&msg);
                             status_ref.set_visible(true);
-                            add_ref.set_label("Added");
+                            add_ref.set_label(if all_canceled { "Removed" } else { "Added" });
                             add_ref.set_sensitive(false);
                         }
                         Err(err) => {
@@ -474,12 +571,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loads_valid_ics_event_and_formats_12h_and_24h_schedules() {
+    fn loads_valid_ics_event_and_formats_12h_24h_and_multiday_schedules() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("invite.ics");
+        // Floating local time so formatting test is independent of host TZ.
         std::fs::write(
             &path,
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:test-1@example.com\r\nSUMMARY:Design Review\r\nDTSTART:20261229T143000Z\r\nDTEND:20261229T151500Z\r\nLOCATION:Conference Room B\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:test-1@example.com\r\nSUMMARY:Design Review\r\nDTSTART:20261229T143000\r\nDTEND:20261229T151500\r\nLOCATION:Conference Room B\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
         )
         .expect("write");
 
@@ -493,6 +591,16 @@ mod tests {
         assert!(s12.contains("2:30 PM – 3:15 PM"), "12h schedule: {s12}");
         let s24 = format_event_schedule(&parsed.events[0], true);
         assert!(s24.contains("14:30 – 15:15"), "24h schedule: {s24}");
+
+        let days_path = dir.path().join("days.ics");
+        std::fs::write(
+            &days_path,
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:qa-days\r\nDTSTART;VALUE=DATE:20270105\r\nDTEND;VALUE=DATE:20270109\r\nSUMMARY:Trip\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+        .expect("write");
+        let parsed_days = load_ics_file(&days_path).expect("parse days");
+        let days_sched = format_event_schedule(&parsed_days.events[0], false);
+        assert!(days_sched.contains("January 5, 2027") && days_sched.contains("January 8, 2027"), "days: {days_sched}");
     }
 
     #[test]

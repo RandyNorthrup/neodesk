@@ -28,6 +28,7 @@ pub mod window;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::UNIX_EPOCH;
@@ -1016,9 +1017,19 @@ fn clone_base_prefix_into<S: std::hash::BuildHasher>(
     if let (Some(b), Some(a)) = (base_reg, app_reg)
         && b == a
     {
-        let _ = fs::write(pfx.join(".reg-applied"), b"ok\n");
-    } else {
-        let _ = fs::remove_file(pfx.join(".reg-applied"));
+        if let Err(err) = fs::write(pfx.join(".reg-applied"), b"ok\n") {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("neodesk-compat: could not write .reg-applied stamp: {err}\n"),
+            );
+        }
+    } else if let Err(err) = fs::remove_file(pfx.join(".reg-applied"))
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!("neodesk-compat: could not clear .reg-applied stamp: {err}\n"),
+        );
     }
     true
 }
@@ -2703,18 +2714,47 @@ fn prune_stale_wine_tree(dir: &Path) -> usize {
     removed
 }
 
-/// Atomically uninstall an isolated Windows app (removes prefix, `.desktop` files, and extracted icons).
+/// Atomically uninstall an isolated Windows app (removes prefix, `.desktop` files, extracted icons,
+/// CLI shims, and any matching `packages.toml` ledger record so `winget list` / `choco list` stay in sync).
 ///
 /// # Errors
 /// Returns an error if the app does not exist or cannot be removed.
 pub fn uninstall_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> {
-    let pfx = prefix_dir(dirs, app_id);
-    if !pfx.exists() {
-        let _ = prune_orphaned_windows_launchers(dirs);
-        return Err(format!("unknown Windows app '{app_id}'"));
+    let ledger_path = neodesk_compat_core::pkgmgr::package_ledger_path(dirs);
+    let mut removed_ledger_records = Vec::new();
+    let mut ledger_dirty = false;
+    let mut ledger = match neodesk_compat_core::pkgmgr::PackageLedger::load(&ledger_path) {
+        Ok(l) => Some(l),
+        Err(err) => {
+            let _ = writeln!(std::io::stderr(), "neodesk-compat: load package ledger during uninstall: {err}");
+            None
+        }
+    };
+    if let Some(ref mut l) = ledger {
+        removed_ledger_records = l.remove_by_app_id(app_id);
+        ledger_dirty = !removed_ledger_records.is_empty();
     }
-    stop_prefix_wineserver(&pfx);
-    let res = uninstall_app(&pfx).map_err(|err| format!("uninstall '{app_id}' failed: {err}"));
+    for rec in &removed_ledger_records {
+        pkgmgr::remove_cli_shims(dirs, &rec.commands);
+    }
+
+    let pfx = prefix_dir(dirs, app_id);
+    let res = if pfx.exists() {
+        stop_prefix_wineserver(&pfx);
+        uninstall_app(&pfx).map_err(|err| format!("uninstall '{app_id}' failed: {err}"))
+    } else if ledger_dirty {
+        Ok(())
+    } else {
+        Err(format!("unknown Windows app '{app_id}'"))
+    };
+
+    if res.is_ok()
+        && ledger_dirty
+        && let Some(ref l) = ledger
+        && let Err(err) = l.save(&ledger_path)
+    {
+        let _ = writeln!(std::io::stderr(), "neodesk-compat: save package ledger during uninstall: {err}");
+    }
     let _ = prune_orphaned_windows_launchers(dirs);
     res
 }
@@ -2867,9 +2907,36 @@ mod tests {
         assert!(manifest.desktop_entry.as_ref().is_some_and(|p| p.exists()));
         assert_eq!(list_installed_apps(&dirs).len(), 1);
 
+        // Register a matching package ledger entry + CLI shim and verify `uninstall_installed_app`
+        // cleans up BOTH the prefix and `packages.toml` + CLI shims (`#124`).
+        let ledger_path = neodesk_compat_core::pkgmgr::package_ledger_path(&dirs);
+        let mut ledger = neodesk_compat_core::pkgmgr::PackageLedger::default();
+        ledger.upsert(neodesk_compat_core::pkgmgr::InstalledPackage {
+            source: neodesk_compat_core::pkgmgr::PkgSource::Winget,
+            id: "Example.MyTool".to_owned(),
+            name: "My Tool".to_owned(),
+            version: "1.0.0".to_owned(),
+            app_id: "my-tool".to_owned(),
+            executable: manifest.executable.clone(),
+            subsystem: "gui".to_owned(),
+            installer_type: "portable".to_owned(),
+            commands: vec!["mytool".to_owned()],
+            installed_epoch: 1_700_000_000,
+            checksum_verified: true,
+            source_url: None,
+        });
+        ledger.save(&ledger_path).expect("save ledger");
+        let shim_dir = neodesk_compat_core::pkgmgr::compat_bin_dir(&dirs);
+        fs::create_dir_all(&shim_dir).expect("create shim dir");
+        let shim_path = shim_dir.join("mytool");
+        fs::write(&shim_path, "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim\n").expect("write shim");
+
         uninstall_installed_app(&dirs, "my-tool").expect("uninstall");
         assert_eq!(list_installed_apps(&dirs), Vec::new());
         assert!(!manifest.desktop_entry.as_ref().expect("desktop path").exists());
+        assert!(!shim_path.exists(), "CLI shim must be removed on uninstall");
+        let reloaded = neodesk_compat_core::pkgmgr::PackageLedger::load(&ledger_path).expect("reload ledger");
+        assert!(reloaded.packages.is_empty(), "packages.toml entry must be removed on Settings uninstall");
 
         // Plant orphaned Windows & stale Wine desktop entries and verify automatic pruning (`H267`).
         let apps_dir = dirs.data_home.join("applications");

@@ -126,6 +126,9 @@ fn follow_colour_scheme(settings: &gtk::Settings, services: &Rc<services::Servic
 /// reduced or off).
 fn follow_desktop(display: &gtk::gdk::Display, services: &Rc<services::Services>, accent: gtk::CssProvider) {
     icons::register(display);
+    // Keep Explorer's font & manual font-rendering synchronized with GSettings while preserving
+    // Explorer's light/dark Win11 file icon theme management (`icons::follow_palette`) (`#159`, `#163`).
+    neodesk_services::theming::follow_gsettings_interface(display, false);
     let settings = gtk::Settings::for_display(display);
     follow_colour_scheme(&settings, services);
     let motion = |settings: &gtk::Settings, services: &services::Services| {

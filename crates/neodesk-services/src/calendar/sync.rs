@@ -6,6 +6,7 @@
 //! All network endpoints must use HTTPS (except `http://127.0.0.1:` / `http://[::1]:` for local mock testing).
 //! Credentials are read exclusively from the provided [`Keyring`] and never logged.
 
+use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -349,17 +350,21 @@ pub fn create_remote_event(
                 &[],
                 Some(("application/json", &payload.to_string())),
             )?;
-            let parsed: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+            let parsed: Value = serde_json::from_str(&reply)
+                .map_err(|err| CalendarError(format!("invalid Google Calendar event reply: {err}")))?;
             let remote_id = parsed
                 .get("id")
                 .and_then(Value::as_str)
-                .map_or_else(|| format!("local-{}", glib::uuid_string_random()), str::to_owned);
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| CalendarError::new("Google Calendar create response omitted event id"))?
+                .to_owned();
             Ok(CalendarEvent {
                 id: format!("{}:{remote_id}", account.id),
                 account_id: account.id.clone(),
                 provider: Provider::Google,
                 title: title.to_owned(),
                 start_date: input.date.clone(),
+                end_date: input.date.clone(),
                 start_time: if input.all_day { String::new() } else { start_t },
                 end_time: if input.all_day { String::new() } else { end_t },
                 location: input.location.trim().to_owned(),
@@ -398,17 +403,21 @@ pub fn create_remote_event(
                 &[],
                 Some(("application/json", &payload.to_string())),
             )?;
-            let parsed: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+            let parsed: Value = serde_json::from_str(&reply)
+                .map_err(|err| CalendarError(format!("invalid Microsoft Calendar event reply: {err}")))?;
             let remote_id = parsed
                 .get("id")
                 .and_then(Value::as_str)
-                .map_or_else(|| format!("local-{}", glib::uuid_string_random()), str::to_owned);
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| CalendarError::new("Microsoft Graph create response omitted event id"))?
+                .to_owned();
             Ok(CalendarEvent {
                 id: format!("{}:{remote_id}", account.id),
                 account_id: account.id.clone(),
                 provider: Provider::Microsoft,
                 title: title.to_owned(),
                 start_date: input.date.clone(),
+                end_date: input.date.clone(),
                 start_time: if input.all_day { String::new() } else { start_t },
                 end_time: if input.all_day { String::new() } else { end_t },
                 location: input.location.trim().to_owned(),
@@ -467,10 +476,100 @@ pub fn create_remote_reminder(
         Provider::Microsoft => {
             create_microsoft_reminder(account, keyring, &session, &base, &secret, title, due_date, due_time)
         }
-        Provider::Apple | Provider::Local => {
-            Err(CalendarError::new("remote reminder creation supports Google Tasks & Microsoft To Do accounts"))
+        Provider::Apple => create_apple_reminder(account, &session, &base, &secret, title, due_date, due_time),
+        Provider::Local => {
+            Err(CalendarError::new("remote reminder creation requires a synced Google, Microsoft, or Apple account"))
         }
     }
+}
+
+fn escape_ics_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            ';' => out.push_str("\\;"),
+            ',' => out.push_str("\\,"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn current_ics_utc_stamp() -> String {
+    glib::DateTime::now_utc()
+        .ok()
+        .and_then(|d| d.format("%Y%m%dT%H%M%SZ").ok())
+        .map_or_else(|| "20260101T000000Z".to_owned(), |s| s.to_string())
+}
+
+fn render_caldav_vtodo(uid: &str, title: &str, due_date: &str, due_time: &str, completed: bool) -> String {
+    let stamp = current_ics_utc_stamp();
+    let mut ics = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//NeoDesk OS//Calendar//EN\r\nBEGIN:VTODO\r\nUID:{uid}\r\nDTSTAMP:{stamp}\r\nSUMMARY:{}\r\n",
+        escape_ics_text(title)
+    );
+    if !due_date.is_empty() {
+        let compact_date = due_date.replace('-', "");
+        if due_time.is_empty() {
+            let _ = write!(ics, "DUE;VALUE=DATE:{compact_date}\r\n");
+        } else {
+            let compact_time = due_time.replace(':', "");
+            let _ = write!(ics, "DUE:{compact_date}T{compact_time}00Z\r\n");
+        }
+    }
+    if completed {
+        ics.push_str("STATUS:COMPLETED\r\nPERCENT-COMPLETE:100\r\n");
+        let _ = write!(ics, "COMPLETED:{stamp}\r\n");
+    } else {
+        ics.push_str("STATUS:NEEDS-ACTION\r\nPERCENT-COMPLETE:0\r\n");
+    }
+    ics.push_str("END:VTODO\r\nEND:VCALENDAR\r\n");
+    ics
+}
+
+fn caldav_vtodo_url(base: &str, uid: &str) -> String {
+    let escaped = glib::Uri::escape_string(uid, None, false);
+    format!("{base}/{escaped}.ics")
+}
+
+fn create_apple_reminder(
+    account: &Account,
+    session: &soup::Session,
+    base: &str,
+    secret: &str,
+    title: &str,
+    due_date: &str,
+    due_time: &str,
+) -> Result<Reminder, CalendarError> {
+    let uid = format!("neodesk-{}", glib::uuid_string_random());
+    let auth = format!("Basic {}", base64_encode(format!("{}:{}", account.username, secret).as_bytes()));
+    let ics = render_caldav_vtodo(&uid, title, due_date, due_time, false);
+    let url = caldav_vtodo_url(base, &uid);
+    let _ = http_request(
+        session,
+        "PUT",
+        &url,
+        &auth,
+        &[("If-None-Match", "*")],
+        Some(("text/calendar; charset=utf-8", &ics)),
+    )?;
+    Ok(Reminder {
+        id: uid,
+        account_id: account.id.clone(),
+        provider: Provider::Apple,
+        title: title.to_owned(),
+        due_date: due_date.to_owned(),
+        due_time: due_time.to_owned(),
+        completed: false,
+        dismissed: false,
+        snoozed_until: 0,
+        notified_at: 0,
+        list_name: "iCloud Reminders".to_owned(),
+        list_id: String::new(),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -505,11 +604,14 @@ fn create_google_reminder(
         &[],
         Some(("application/json", &Value::Object(body).to_string())),
     )?;
-    let parsed: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+    let parsed: Value = serde_json::from_str(&reply)
+        .map_err(|err| CalendarError(format!("invalid Google Tasks create reply: {err}")))?;
     let remote_id = parsed
         .get("id")
         .and_then(Value::as_str)
-        .map_or_else(|| format!("gt-{}", glib::uuid_string_random()), str::to_owned);
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CalendarError::new("Google Tasks create response omitted task id"))?
+        .to_owned();
     Ok(Reminder {
         id: remote_id,
         account_id: account.id.clone(),
@@ -561,11 +663,14 @@ fn create_microsoft_reminder(
     let url = format!("{base}/me/todo/lists/{}/tasks", glib::Uri::escape_string(&list_id, None, false));
     let reply =
         http_request(session, "POST", &url, &auth, &[], Some(("application/json", &Value::Object(body).to_string())))?;
-    let parsed: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+    let parsed: Value = serde_json::from_str(&reply)
+        .map_err(|err| CalendarError(format!("invalid Microsoft To Do create reply: {err}")))?;
     let remote_id = parsed
         .get("id")
         .and_then(Value::as_str)
-        .map_or_else(|| format!("mst-{}", glib::uuid_string_random()), str::to_owned);
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CalendarError::new("Microsoft To Do create response omitted task id"))?
+        .to_owned();
     Ok(Reminder {
         id: remote_id,
         account_id: account.id.clone(),
@@ -673,9 +778,13 @@ pub fn complete_remote_reminder(
                 http_request(&session, "PATCH", &url, &auth, &[], Some(("application/json", &payload.to_string())))?;
             Ok(())
         }
-        Provider::Apple => Err(CalendarError::new(
-            "Apple iCloud reminder completion is saved locally (remote CalDAV VTODO write-back is not enabled)",
-        )),
+        Provider::Apple => {
+            let auth = format!("Basic {}", base64_encode(format!("{}:{}", account.username, secret).as_bytes()));
+            let url = caldav_vtodo_url(&base, task_id);
+            let ics = render_caldav_vtodo(task_id, &reminder.title, &reminder.due_date, &reminder.due_time, completed);
+            let _ = http_request(&session, "PUT", &url, &auth, &[], Some(("text/calendar; charset=utf-8", &ics)))?;
+            Ok(())
+        }
         Provider::Local => Ok(()),
     }
 }
@@ -740,7 +849,25 @@ pub fn delete_remote_reminder(
                 Err(CalendarError(format!("reminder server returned HTTP {status} on delete")))
             };
         }
-        Provider::Apple | Provider::Local => return Ok(()),
+        Provider::Apple => {
+            let auth = format!("Basic {}", base64_encode(format!("{}:{}", account.username, secret).as_bytes()));
+            let url = caldav_vtodo_url(&base, task_id);
+            let msg = soup::Message::new("DELETE", &url)
+                .map_err(|err| CalendarError(format!("invalid CalDAV delete URL: {err}")))?;
+            if let Some(headers) = msg.request_headers() {
+                headers.replace("Authorization", &auth);
+            }
+            let _ = session
+                .send_and_read(&msg, gio::Cancellable::NONE)
+                .map_err(|err| CalendarError(format!("CalDAV delete reminder request failed: {err}")))?;
+            let status = msg.status_code();
+            return if (200..300).contains(&status) || status == 404 {
+                Ok(())
+            } else {
+                Err(CalendarError(format!("CalDAV server returned HTTP {status} on reminder delete")))
+            };
+        }
+        Provider::Local => return Ok(()),
     };
     let resolved = resolve_oauth_token(&session, &secret, token_url)?;
     if let Some(updated) = &resolved.updated_bundle {
@@ -1197,5 +1324,128 @@ mod tests {
         assert!(!is_valid_iso_date("--provider"));
         assert!(is_valid_hhmm("14:30"));
         assert!(!is_valid_hhmm("25:99"));
+    }
+
+    fn read_full_http_request(stream: &mut std::net::TcpStream) -> String {
+        let mut raw = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        let mut header_end: Option<usize> = None;
+        let mut content_len: usize = 0;
+        loop {
+            let n = stream.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&chunk[..n]);
+            if header_end.is_none()
+                && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+            {
+                header_end = Some(pos + 4);
+                let hdrs = String::from_utf8_lossy(&raw[..pos]);
+                for line in hdrs.lines() {
+                    if let Some((k, v)) = line.split_once(':')
+                        && k.trim().eq_ignore_ascii_case("content-length")
+                    {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            if let Some(end) = header_end
+                && raw.len() >= end + content_len
+            {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&raw).into_owned()
+    }
+
+    #[test]
+    fn apple_caldav_vtodo_create_complete_and_delete_round_trip() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            // 1. PUT create
+            let (mut s1, _) = listener.accept().unwrap();
+            let r1 = read_full_http_request(&mut s1);
+            assert!(r1.starts_with("PUT /cal/neodesk-"), "expected CalDAV PUT create: {r1}");
+            assert!(r1.contains("BEGIN:VTODO") && r1.contains("SUMMARY:Buy milk"), "got: {r1}");
+            s1.write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+
+            // 2. PUT complete
+            let (mut s2, _) = listener.accept().unwrap();
+            let r2 = read_full_http_request(&mut s2);
+            assert!(r2.starts_with("PUT /cal/neodesk-"), "expected CalDAV PUT complete: {r2}");
+            assert!(r2.contains("STATUS:COMPLETED"), "got: {r2}");
+            s2.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+
+            // 3. DELETE
+            let (mut s3, _) = listener.accept().unwrap();
+            let r3 = read_full_http_request(&mut s3);
+            assert!(r3.starts_with("DELETE /cal/neodesk-"), "expected CalDAV DELETE: {r3}");
+            s3.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+
+        let account = Account {
+            id: "apple-rt".into(),
+            provider: Provider::Apple,
+            label: "iCloud".into(),
+            username: "alex@icloud.com".into(),
+            endpoint: format!("http://{addr}/cal"),
+            enabled: true,
+            last_sync: String::new(),
+            last_error: String::new(),
+        };
+        let keyring = MemKeyring(std::cell::RefCell::new(std::collections::HashMap::new()));
+        keyring.store("apple-rt", Provider::Apple, "iCloud", "app-pass").unwrap();
+
+        let created = create_remote_reminder(
+            &account,
+            &keyring,
+            &NewReminder { title: "Buy milk".into(), due_date: "2026-12-28".into(), due_time: "15:30".into() },
+        )
+        .unwrap();
+        assert!(created.id.starts_with("neodesk-"));
+        complete_remote_reminder(&account, &keyring, &created, true).unwrap();
+        delete_remote_reminder(&account, &keyring, &created).unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn remote_create_errors_when_server_omits_id() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 4096];
+            let _ = s.read(&mut buf);
+            let body = r#"{"title":"Missing id"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let account = Account {
+            id: "g-1".into(),
+            provider: Provider::Google,
+            label: "Google".into(),
+            username: "alex@gmail.com".into(),
+            endpoint: format!("http://{addr}"),
+            enabled: true,
+            last_sync: String::new(),
+            last_error: String::new(),
+        };
+        let keyring = MemKeyring(std::cell::RefCell::new(std::collections::HashMap::new()));
+        keyring.store("g-1", Provider::Google, "Google", "tok-123").unwrap();
+
+        let err = create_remote_reminder(
+            &account,
+            &keyring,
+            &NewReminder { title: "Missing id".into(), due_date: String::new(), due_time: String::new() },
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(err.0.contains("omitted task id"), "{err:?}");
     }
 }

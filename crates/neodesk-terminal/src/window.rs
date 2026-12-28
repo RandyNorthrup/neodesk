@@ -219,6 +219,56 @@ fn sync_color_scheme(display: &gdk::Display, theme_name: &str) {
     gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
 }
 
+thread_local! {
+    static TERMINAL_INTERFACE_SETTINGS: RefCell<Vec<gio::Settings>> = const { RefCell::new(Vec::new()) };
+}
+
+fn follow_interface_gsettings(display: &gdk::Display) {
+    let Some(schema) = gio::SettingsSchemaSource::default().and_then(|s| s.lookup("org.gnome.desktop.interface", true))
+    else {
+        return;
+    };
+    let gs = gio::Settings::new("org.gnome.desktop.interface");
+    let has_override = Path::new("/usr/share/glib-2.0/schemas/99-neodesk.gschema.override").is_file();
+    let has_font = schema.has_key("font-name");
+    let has_icon = schema.has_key("icon-theme");
+    let has_rendering = schema.has_key("font-rendering");
+    let apply = {
+        let display = display.clone();
+        move |s: &gio::Settings| {
+            let gtk_settings = gtk::Settings::for_display(&display);
+            if has_font && (has_override || s.user_value("font-name").is_some()) {
+                let font = s.string("font-name");
+                if !font.is_empty() {
+                    gtk_settings.set_gtk_font_name(Some(&font));
+                }
+            }
+            if has_icon && (has_override || s.user_value("icon-theme").is_some()) {
+                let icon = s.string("icon-theme");
+                if !icon.is_empty() {
+                    gtk_settings.set_gtk_icon_theme_name(Some(&icon));
+                }
+            }
+            if has_rendering && (has_override || s.user_value("font-rendering").is_some()) {
+                let mode = s.string("font-rendering");
+                if mode.eq_ignore_ascii_case("manual") {
+                    gtk_settings.set_gtk_font_rendering(gtk::FontRendering::Manual);
+                    gtk_settings.set_gtk_hint_font_metrics(true);
+                } else if mode.eq_ignore_ascii_case("automatic") {
+                    gtk_settings.set_gtk_font_rendering(gtk::FontRendering::Automatic);
+                }
+            }
+        }
+    };
+    apply(&gs);
+    let af = apply.clone();
+    gs.connect_changed(Some("font-name"), move |s, _| af(s));
+    let ai = apply.clone();
+    gs.connect_changed(Some("icon-theme"), move |s, _| ai(s));
+    gs.connect_changed(Some("font-rendering"), move |s, _| apply(s));
+    TERMINAL_INTERFACE_SETTINGS.with_borrow_mut(|slot| slot.push(gs));
+}
+
 /// Install the recoloured NeoDesk Terminal stylesheet on `display` and return its [`gtk::CssProvider`] for live
 /// theme updates.
 #[must_use]
@@ -228,6 +278,7 @@ pub fn install_style(display: &gdk::Display) -> gtk::CssProvider {
     provider.load_from_string(&recoloured_css(&cfg.appearance.theme));
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     sync_color_scheme(display, &cfg.appearance.theme);
+    follow_interface_gsettings(display);
     provider
 }
 

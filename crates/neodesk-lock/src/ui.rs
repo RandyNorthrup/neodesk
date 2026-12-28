@@ -234,7 +234,11 @@ fn build_touch_keypad(entry: &gtk::Entry) -> gtk::Revealer {
 }
 
 fn apply_css(display: &gdk::Display, css: &str) {
-    gtk::Settings::for_display(display).set_gtk_entry_select_on_focus(false);
+    let settings = gtk::Settings::for_display(display);
+    settings.set_gtk_entry_select_on_focus(false);
+    settings.set_gtk_font_rendering(gtk::FontRendering::Manual);
+    settings.set_gtk_hint_font_metrics(true);
+    neodesk_services::theming::follow_gsettings_interface(display, true);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(css);
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);

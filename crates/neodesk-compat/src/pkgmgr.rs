@@ -1119,7 +1119,7 @@ fn create_cli_shim(dirs: &XdgDirs, cmd_name: &str, pfx: &Path, exe_path: &Path, 
     Some(clean)
 }
 
-fn remove_cli_shims(dirs: &XdgDirs, commands: &[String]) {
+pub(crate) fn remove_cli_shims(dirs: &XdgDirs, commands: &[String]) {
     let bin_dir = compat_bin_dir(dirs);
     for cmd in commands {
         if let Some(clean) = sanitize_shim_name(cmd) {
@@ -2278,14 +2278,13 @@ pub fn install_choco_package(
 /// Returns an error if the package is not installed or removal fails.
 pub fn uninstall_managed_package(dirs: &XdgDirs, source: PkgSource, query: &str) -> Result<InstalledPackage, String> {
     let ledger_path = package_ledger_path(dirs);
-    let mut ledger = PackageLedger::load(&ledger_path)?;
-    let removed = ledger
-        .remove(source, query)
+    let ledger = PackageLedger::load(&ledger_path)?;
+    let target = ledger
+        .find(source, query)
+        .cloned()
         .ok_or_else(|| format!("no installed {} package matching '{query}'", source.as_str()))?;
-    remove_cli_shims(dirs, &removed.commands);
-    let _ = uninstall_installed_app(dirs, &removed.app_id);
-    ledger.save(&ledger_path)?;
-    Ok(removed)
+    uninstall_installed_app(dirs, &target.app_id)?;
+    Ok(target)
 }
 
 fn truncate_col(s: &str, max: usize) -> String {

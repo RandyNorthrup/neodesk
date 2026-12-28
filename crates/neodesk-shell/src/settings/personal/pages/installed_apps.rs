@@ -253,11 +253,7 @@ impl InstalledAppsPage {
         };
         if self.state.borrow().confirming != app_id {
             app_id.clone_into(&mut self.state.borrow_mut().confirming);
-            return Ok(format!(
-                "Press Really uninstall to remove {} ({})",
-                app.name,
-                meta.package.as_deref().unwrap_or("None")
-            ));
+            return Ok(format!("Press Really uninstall to remove {}", app.name));
         }
         self.state.borrow_mut().confirming.clear();
         (self.uninstall)(&meta).map_err(|err| SettingError(err.0))?;
@@ -590,7 +586,7 @@ pub(crate) mod tests {
     #[test]
     fn uninstall_asks_twice() {
         let (page, removed, _home) = page();
-        assert_eq!(page.remove("viewer.desktop"), Ok("Press Really uninstall to remove Viewer (viewer)".to_owned()));
+        assert_eq!(page.remove("viewer.desktop"), Ok("Press Really uninstall to remove Viewer".to_owned()));
         let rows = page.rows().unwrap_or_default();
         let viewer = rows.iter().find(|r| r.title == "Viewer").map(|r| r.actions[1].label.clone());
         assert_eq!(viewer.as_deref(), Some("Really uninstall"));

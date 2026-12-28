@@ -281,7 +281,7 @@ pub(crate) fn drive_share_start(env: &mut Environment<'_>) -> Result<DriveShareS
             let _ = (env.run)(&[IP, "link", "set", "dev", iface, "up"]);
             let _ = (env.run)(&[IP, "addr", "replace", &cidr, "dev", iface]);
             ips.push(THUNDERBOLT_HOST_IP.to_owned());
-            if !env.use_mock_stdin_exec && Path::new(DNSMASQ).is_file() {
+            if !env.is_test_mock() && Path::new(DNSMASQ).is_file() {
                 let dhcp_pidfile = rt.join("dnsmasq.pid");
                 let dhcp_lease = rt.join("dnsmasq.leases");
                 let child = Command::new(DNSMASQ)
@@ -313,7 +313,7 @@ pub(crate) fn drive_share_start(env: &mut Environment<'_>) -> Result<DriveShareS
 
     let mut avahi_pid = None;
 
-    let smbd_pid = if env.use_mock_stdin_exec {
+    let smbd_pid = if env.is_test_mock() {
         let smb_conf_str = smb_conf.display().to_string();
         let rc = (env.run)(&[SMBPASSWD, "-a", "-s", "-c", &smb_conf_str, &req.unix_user]);
         if rc != 0 {
@@ -402,7 +402,7 @@ pub(crate) fn drive_share_start(env: &mut Environment<'_>) -> Result<DriveShareS
     // Optional hardware USB-C Direct Block Mass Storage UDC gadget.
     let mut gadget_udc = None;
     if let Some(block_dev) = &req.gadget_block_device
-        && !env.use_mock_stdin_exec
+        && !env.is_test_mock()
         && let Ok(mut udcs) = fs::read_dir("/sys/class/udc")
         && let Some(Ok(first)) = udcs.next()
     {
@@ -439,7 +439,7 @@ pub(crate) fn drive_share_stop(env: &mut Environment<'_>) -> Result<(), HelperEr
     let state_path = rt.join("state.json");
     if let Ok(raw) = fs::read_to_string(&state_path)
         && let Ok(status) = DriveShareStatus::from_json(&raw)
-        && !env.use_mock_stdin_exec
+        && !env.is_test_mock()
     {
         if let Some(pid) = status.avahi_pid {
             terminate_pid(pid);
@@ -480,7 +480,7 @@ pub(crate) fn drive_share_status(env: &Environment<'_>) -> DriveShareStatus {
     let Ok(mut status) = DriveShareStatus::from_json(&raw) else {
         return DriveShareStatus::default();
     };
-    if !env.use_mock_stdin_exec
+    if !env.is_test_mock()
         && let Some(pid) = status.smbd_pid
         && !is_pid_alive(pid)
     {

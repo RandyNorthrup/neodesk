@@ -18,7 +18,8 @@ use gtk::prelude::*;
 use super::arrangement_view::ArrangementView;
 use super::controls::{GalleryState, fmt_g};
 use super::view::{
-    Command, ControlId, ControlView, Input, Kind, PageView, Reading, RowActionView, RowView, SectionView, Status, Value,
+    Command, ControlId, ControlView, Input, Kind, PageView, Reading, RowActionView, RowView, SectionView, Status,
+    StatusMessage, Value,
 };
 use crate::ui::a11y;
 
@@ -145,9 +146,20 @@ impl Page {
             .visible(false)
             .build();
         pinned.add_css_class("settings-pinned-zone");
-        let message = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
+        // Float status/confirmation banners inside an overlay over the scroller so showing or hiding
+        // a notice never shifts the list rows underneath the pointer (`#124`).
+        let message = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .visible(false)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::End)
+            .margin_bottom(14)
+            .margin_start(24)
+            .margin_end(24)
+            .can_target(false)
+            .build();
         message.add_css_class("settings-message");
-        pinned.append(&message);
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).hexpand(true).build();
         body.add_css_class("settings-scroll-body");
         let scroller = gtk::ScrolledWindow::builder()
@@ -160,8 +172,10 @@ impl Page {
             .build();
         scroller.set_overflow(gtk::Overflow::Hidden);
         scroller.add_css_class("settings-page-scroll");
+        let overlay = gtk::Overlay::builder().child(&scroller).hexpand(true).vexpand(true).build();
+        overlay.add_overlay(&message);
         root.append(&pinned);
-        root.append(&scroller);
+        root.append(&overlay);
         let page = Self {
             inner: Rc::new(Inner {
                 id: id.to_owned(),
@@ -291,10 +305,7 @@ impl Page {
     }
 
     fn sync_pinned_visibility(&self) {
-        // Use our own state instead of GTK `is_visible()` on children, because `gtk_widget_is_visible()`
-        // returns false whenever an ancestor (`pinned`) is currently hidden, which hid status messages forever.
-        let visible = self.inner.has_pinned.get() || !self.inner.message.label().is_empty();
-        self.inner.pinned.set_visible(visible);
+        self.inner.pinned.set_visible(self.inner.has_pinned.get());
     }
 
     fn editing(&self) -> Vec<ControlId> {
@@ -352,12 +363,17 @@ impl Page {
         }
     }
 
-    /// Show (or hide) the page's status line.
-    pub fn show_message(&self, text: Option<&str>) {
-        let text = text.unwrap_or_default();
+    /// Show (or hide) the page's status banner, styling errors distinctly from neutral/success notices (`#124`).
+    pub fn show_message(&self, msg: Option<&StatusMessage>) {
+        let text = msg.map_or("", |m| m.text.as_str());
+        let is_error = msg.is_some_and(|m| m.is_error);
         self.inner.message.set_label(text);
+        if is_error {
+            self.inner.message.add_css_class("settings-message-error");
+        } else {
+            self.inner.message.remove_css_class("settings-message-error");
+        }
         self.inner.message.set_visible(!text.is_empty());
-        self.sync_pinned_visibility();
     }
 
     /// Apply what the controls read (after showing or hiding `message`); the first problem is shown.
@@ -368,7 +384,7 @@ impl Page {
             *count = count.saturating_sub(1);
         }
         if let Status::Set(message) = message {
-            self.show_message(message.as_deref());
+            self.show_message(message.as_ref());
         }
         let mut problems = Vec::new();
         for (id, reading) in readings {
@@ -379,7 +395,8 @@ impl Page {
             }
         }
         if let Some(first) = problems.first() {
-            self.show_message(Some(first));
+            let err = StatusMessage::error(first.clone());
+            self.show_message(Some(&err));
         }
         if self.inner.built.get() {
             self.inner.ready.set(true);

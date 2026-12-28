@@ -74,7 +74,7 @@ struct ClusterPaths {
 
 impl ClusterPaths {
     fn from_env(env: &Environment<'_>) -> Self {
-        if env.use_mock_stdin_exec {
+        if env.is_test_mock() {
             let root = env.sys_net.parent().unwrap_or_else(|| Path::new("/tmp"));
             Self {
                 enabled_marker: root.join("etc/neodesk/cluster-enabled"),
@@ -130,7 +130,7 @@ fn thunderbolt_ifaces_in(sys_net: &Path) -> Vec<String> {
 }
 
 fn firewalld_active(env: &Environment<'_>) -> bool {
-    if env.use_mock_stdin_exec {
+    if env.is_test_mock() {
         return true;
     }
     Path::new(FIREWALL_CMD).is_file()
@@ -235,7 +235,7 @@ fn active_bridge_ipv4(env: &Environment<'_>) -> Option<String> {
     if !bridge_dir.exists() {
         return None;
     }
-    if env.use_mock_stdin_exec {
+    if env.is_test_mock() {
         return fs::read_to_string(bridge_dir.join(".mock_ipv4"))
             .ok()
             .map(|s| s.trim().to_owned())
@@ -861,7 +861,7 @@ pub(crate) fn cluster_ram_export(
         return Err(HelperError::Failed("failed to load nvmet-tcp kernel module".to_owned()));
     }
 
-    if !env.use_mock_stdin_exec && !paths.nvmet_root.exists() {
+    if !env.is_test_mock() && !paths.nvmet_root.exists() {
         let _ = (env.run)(&[MOUNT, "-t", "configfs", "none", "/sys/kernel/config"]);
     }
 
@@ -1014,7 +1014,7 @@ pub(crate) fn cluster_ram_attach(ip: &str, env: &mut Environment<'_>) -> Result<
         return Err(HelperError::Failed(format!("nvme connect to {ip}:{port_str} ({subsys_nqn}) failed ({rc_conn})")));
     }
 
-    let require_exists = !env.use_mock_stdin_exec;
+    let require_exists = !env.is_test_mock();
     let mut found_dev = find_nvme_ram_device(&paths.sys_nvme, &subsys_nqn, ip, require_exists);
     if require_exists && found_dev.is_none() {
         for _ in 0..80 {
@@ -1106,7 +1106,7 @@ pub(crate) fn cluster_ram_detach(ip: &str, env: &mut Environment<'_>) -> Result<
     let mapper_name = recorded_mapper.unwrap_or(default_mapper);
     let mapper_dev = format!("/dev/mapper/{mapper_name}");
     let raw_dev =
-        recorded_backing.or_else(|| find_nvme_ram_device(&paths.sys_nvme, &subsys_nqn, ip, !env.use_mock_stdin_exec));
+        recorded_backing.or_else(|| find_nvme_ram_device(&paths.sys_nvme, &subsys_nqn, ip, !env.is_test_mock()));
 
     let rc_off = (env.run)(&[SWAPOFF, &mapper_dev]);
     if rc_off != 0 {
@@ -1152,8 +1152,18 @@ pub(crate) fn cluster_ram_detach(ip: &str, env: &mut Environment<'_>) -> Result<
     Ok(())
 }
 
-fn run_sccache_auth(args: &[&str], mock_output: &str, env: &mut Environment<'_>) -> Result<String, HelperError> {
-    if env.use_mock_stdin_exec {
+#[cfg(test)]
+fn sccache_test_mock_token(args: &[&str]) -> &'static str {
+    match args.get(1).copied() {
+        Some("generate-jwt-hs256-key") => "mock_jwt_hs256_secret_key_0123456789abcdef",
+        Some("generate-shared-token") => "mock_shared_client_token_0123456789abcdef",
+        _ => "mock.jwt.minted_worker_token",
+    }
+}
+
+fn run_sccache_auth(args: &[&str], env: &mut Environment<'_>) -> Result<String, HelperError> {
+    #[cfg(test)]
+    if env.is_test_mock() {
         let mut cmd_line = Vec::with_capacity(args.len() + 1);
         cmd_line.push(SCCACHE_DIST);
         cmd_line.extend_from_slice(args);
@@ -1161,8 +1171,10 @@ fn run_sccache_auth(args: &[&str], mock_output: &str, env: &mut Environment<'_>)
         if rc != 0 {
             return Err(HelperError::Failed(format!("sccache-dist auth failed ({rc})")));
         }
-        return Ok(mock_output.to_owned());
+        return Ok(sccache_test_mock_token(args).to_owned());
     }
+    #[cfg(not(test))]
+    let _ = env;
     let out = Command::new(SCCACHE_DIST)
         .args(args)
         .stdin(Stdio::null())
@@ -1309,11 +1321,9 @@ pub(crate) fn cluster_build_up(
         } else {
             let jwt_key = run_sccache_auth(
                 &["auth", "generate-jwt-hs256-key"], // gitleaks:allow (sccache-dist CLI subcommand name)
-                "mock_jwt_hs256_secret_key_0123456789abcdef",
                 env,
             )?;
-            let fresh_client_token =
-                run_sccache_auth(&["auth", "generate-shared-token"], "mock_shared_client_token_0123456789abcdef", env)?;
+            let fresh_client_token = run_sccache_auth(&["auth", "generate-shared-token"], env)?;
             let sched_body = format!(
                 "# NeoDesk Cluster sccache-dist scheduler (0600, strictly on nd-cluster0).\n\
                      public_addr = \"{scheduler_addr}\"\n\
@@ -1333,7 +1343,6 @@ pub(crate) fn cluster_build_up(
         let sched_conf_str = scheduler_conf.to_string_lossy().into_owned();
         let server_jwt = run_sccache_auth(
             &["auth", "generate-jwt-hs256-server-token", "--server", &local_server_addr, "--config", &sched_conf_str],
-            "mock.jwt.server_token_coordinator",
             env,
         )?;
         (server_jwt, Some(client_token))
@@ -1356,7 +1365,6 @@ pub(crate) fn cluster_build_up(
                     "--config",
                     &sched_conf_str,
                 ],
-                "mock.jwt.server_token_worker",
                 env,
             )?
         } else {
@@ -1461,11 +1469,7 @@ pub(crate) fn cluster_build_token(worker_ip: &str, env: &mut Environment<'_>) ->
     }
     let server_addr = format!("{worker_ip}:{DEFAULT_SCCACHE_SERVER_PORT}");
     let conf_str = scheduler_conf.to_string_lossy().into_owned();
-    run_sccache_auth(
-        &["auth", "generate-jwt-hs256-server-token", "--server", &server_addr, "--config", &conf_str],
-        "mock.jwt.minted_worker_token",
-        env,
-    )
+    run_sccache_auth(&["auth", "generate-jwt-hs256-server-token", "--server", &server_addr, "--config", &conf_str], env)
 }
 
 /// Mint a signed HS256 JWT server token AND read the active shared `client.token` for `worker_ip`

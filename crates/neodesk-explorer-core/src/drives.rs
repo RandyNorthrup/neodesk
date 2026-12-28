@@ -1272,8 +1272,9 @@ mod tests {
             can_eject: true,
             icon_names: vec!["folder-remote".to_owned()],
         };
+        let smb_uri = smb.root.uri().to_string();
         let smb_info = drive_from_mount(smb, &uuid_at, &table, &tree, &mut seen).unwrap();
-        assert_eq!(smb_info.id, DriveId::location("smb://fileserver/media"));
+        assert_eq!(smb_info.id, DriveId::location(&smb_uri));
         assert_eq!(smb_info.fstype.as_deref(), Some("smb"));
         assert_eq!(smb_info.kind, DriveKind::Network);
     }

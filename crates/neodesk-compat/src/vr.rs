@@ -388,15 +388,55 @@ pub fn sync_usb_link_tunnels() -> Result<usize, String> {
 /// Lightweight background daemon (`neodesk-vr-bridge.service` / `--vr-bridge`) that keeps
 /// `WiVRn` + ALVR USB ADB Link tunnels active whenever an ADB-capable headset is plugged in.
 ///
-/// Consumes `0.00%` idle CPU and spawns zero subprocesses while no VR headset is attached.
+/// Event-driven via `udevadm monitor --udev --subsystem-match=usb`: consumes `0.00%` idle CPU
+/// with zero periodic polling while no USB topology changes occur.
 pub fn run_vr_bridge_loop() -> ! {
-    loop {
+    use std::io::{BufRead as _, BufReader};
+
+    let sync_if_attached = || {
         let headsets = detect_usb_vr_headsets_in(Path::new(SYSFS_USB_ROOT), false);
         let has_adb_capable = headsets.iter().any(|h| matches!(h.vendor_id.as_str(), "2833" | "2d40"));
-        if has_adb_capable && crate::binary_in_path("adb") {
-            let _ = sync_usb_link_tunnels();
+        if has_adb_capable
+            && crate::binary_in_path("adb")
+            && let Err(err) = sync_usb_link_tunnels()
+        {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("neodesk-compat: vr-bridge adb tunnel sync warning: {err}\n"),
+            );
         }
-        thread::sleep(Duration::from_secs(4));
+    };
+
+    sync_if_attached();
+    loop {
+        match Command::new("udevadm")
+            .args(["monitor", "--udev", "--subsystem-match=usb"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                if let Some(stdout) = child.stdout.take() {
+                    let reader = BufReader::new(stdout);
+                    for line in reader.lines().map_while(Result::ok) {
+                        if line.starts_with("UDEV") && (line.contains(" add ") || line.contains(" bind ")) {
+                            sync_if_attached();
+                        }
+                    }
+                }
+                let _ = child.wait();
+                thread::sleep(Duration::from_secs(2));
+            }
+            Err(err) => {
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!("neodesk-compat: udevadm monitor unavailable ({err}); waiting before retry\n"),
+                );
+                thread::sleep(Duration::from_secs(10));
+                sync_if_attached();
+            }
+        }
     }
 }
 

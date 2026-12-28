@@ -390,7 +390,7 @@ pub fn query_cloud_quota(dirs: &XdgDirs, remote_name: &str) -> CloudQuota {
 /// Returns a user-facing error if `rclone` is unavailable or sign-in was cancelled/failed.
 pub fn connect_interactive(dirs: &XdgDirs) -> Result<OneDriveStatus, String> {
     if !rclone_available() {
-        return Err("rclone is not installed (run: sudo pacman -S rclone)".to_owned());
+        return Err("OneDrive sync service is unavailable — check System Updates to repair it.".to_owned());
     }
     let mut cfg = load_config(dirs);
     let rclone_cfg = rclone_config_path(dirs);

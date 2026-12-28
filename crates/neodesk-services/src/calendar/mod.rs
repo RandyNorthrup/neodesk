@@ -165,6 +165,8 @@ pub struct CalendarEvent {
     pub title: String,
     /// Start calendar date (`YYYY-MM-DD`).
     pub start_date: String,
+    /// Inclusive end calendar date (`YYYY-MM-DD`; empty or equal to `start_date` for single-day events).
+    pub end_date: String,
     /// Start wall-clock time (`HH:MM`, empty when `all_day`).
     pub start_time: String,
     /// End wall-clock time (`HH:MM`, optional).
@@ -328,6 +330,7 @@ impl CalendarStore {
                  provider TEXT NOT NULL,
                  title TEXT NOT NULL,
                  start_date TEXT NOT NULL,
+                 end_date TEXT NOT NULL DEFAULT '',
                  start_time TEXT NOT NULL,
                  end_time TEXT NOT NULL,
                  location TEXT NOT NULL,
@@ -354,8 +357,9 @@ impl CalendarStore {
              CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(due_date);",
         )
         .map_err(|err| CalendarError(format!("could not initialize calendar database: {err}")))?;
-        // Non-destructive upgrade for pre-H269 SQLite databases.
+        // Non-destructive upgrade for pre-H269 / pre-#158 SQLite databases.
         for alter in [
+            "ALTER TABLE events ADD COLUMN end_date TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE reminders ADD COLUMN due_time TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE reminders ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE reminders ADD COLUMN snoozed_until INTEGER NOT NULL DEFAULT 0",
@@ -554,16 +558,18 @@ impl CalendarStore {
         tx.execute("DELETE FROM reminders WHERE account_id = ?1", params![account_id])
             .map_err(|err| CalendarError(err.to_string()))?;
         for ev in events {
+            let eff_end = if ev.end_date.is_empty() { ev.start_date.as_str() } else { ev.end_date.as_str() };
             tx.execute(
                 "INSERT OR REPLACE INTO events
-                 (account_id, id, provider, title, start_date, start_time, end_time, location, all_day)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (account_id, id, provider, title, start_date, end_date, start_time, end_time, location, all_day)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     account_id,
                     ev.id,
                     ev.provider.key(),
                     ev.title,
                     ev.start_date,
+                    eff_end,
                     ev.start_time,
                     ev.end_time,
                     ev.location,
@@ -623,10 +629,12 @@ impl CalendarStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT e.id, e.account_id, e.provider, e.title, e.start_date, e.start_time, e.end_time, e.location, e.all_day
+                "SELECT e.id, e.account_id, e.provider, e.title, e.start_date, e.end_date, e.start_time, e.end_time, e.location, e.all_day
                  FROM events e
                  JOIN accounts a ON a.id = e.account_id
-                 WHERE a.enabled = 1 AND e.start_date = ?1
+                 WHERE a.enabled = 1
+                   AND e.start_date <= ?1
+                   AND (CASE WHEN e.end_date != '' THEN e.end_date ELSE e.start_date END) >= ?1
                  ORDER BY e.all_day DESC, e.start_time ASC, lower(e.title) ASC",
             )
             .map_err(|err| CalendarError(err.to_string()))?;
@@ -641,21 +649,24 @@ impl CalendarStore {
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, String>(7)?,
-                    row.get::<_, i64>(8)? != 0,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, i64>(9)? != 0,
                 ))
             })
             .map_err(|err| CalendarError(err.to_string()))?;
         let mut found = Vec::new();
         for item in rows {
-            let (id, account_id, provider_key, title, start_date, start_time, end_time, location, all_day) =
+            let (id, account_id, provider_key, title, start_date, end_date, start_time, end_time, location, all_day) =
                 item.map_err(|err| CalendarError(err.to_string()))?;
             if let Some(provider) = Provider::parse(&provider_key) {
+                let eff_end = if end_date.is_empty() { start_date.clone() } else { end_date };
                 found.push(CalendarEvent {
                     id,
                     account_id,
                     provider,
                     title,
                     start_date,
+                    end_date: eff_end,
                     start_time,
                     end_time,
                     location,
@@ -834,13 +845,18 @@ impl CalendarStore {
     /// # Errors
     /// SQLite write failed.
     pub fn upsert_event(&self, ev: &CalendarEvent) -> Result<(), CalendarError> {
+        if ev.provider == Provider::Local {
+            self.ensure_local_account()?;
+        }
+        let eff_end = if ev.end_date.is_empty() { ev.start_date.as_str() } else { ev.end_date.as_str() };
         self.conn
             .execute(
-                "INSERT INTO events (account_id, id, provider, title, start_date, start_time, end_time, location, all_day)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "INSERT INTO events (account_id, id, provider, title, start_date, end_date, start_time, end_time, location, all_day)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(account_id, id) DO UPDATE SET
                     title = excluded.title,
                     start_date = excluded.start_date,
+                    end_date = excluded.end_date,
                     start_time = excluded.start_time,
                     end_time = excluded.end_time,
                     location = excluded.location,
@@ -851,6 +867,7 @@ impl CalendarStore {
                     ev.provider.key(),
                     ev.title,
                     ev.start_date,
+                    eff_end,
                     ev.start_time,
                     ev.end_time,
                     ev.location,
@@ -1004,14 +1021,38 @@ impl CalendarStore {
     /// SQLite query failed.
     pub fn marked_dates_in_month(&self, year: i32, month: i32) -> Result<HashSet<String>, CalendarError> {
         let prefix = format!("{year:04}-{month:02}-%");
+        let month_start = format!("{year:04}-{month:02}-01");
+        let month_end = format!("{year:04}-{month:02}-31");
         let mut dates = HashSet::new();
-        for sql in [
-            "SELECT DISTINCT e.start_date FROM events e JOIN accounts a ON a.id = e.account_id
-             WHERE a.enabled = 1 AND e.start_date LIKE ?1",
-            "SELECT DISTINCT r.due_date FROM reminders r JOIN accounts a ON a.id = r.account_id
-             WHERE a.enabled = 1 AND r.completed = 0 AND r.dismissed = 0 AND r.due_date LIKE ?1",
-        ] {
-            let mut stmt = self.conn.prepare(sql).map_err(|err| CalendarError(err.to_string()))?;
+        {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT e.start_date, CASE WHEN e.end_date != '' THEN e.end_date ELSE e.start_date END
+                     FROM events e JOIN accounts a ON a.id = e.account_id
+                     WHERE a.enabled = 1
+                       AND e.start_date <= ?2
+                       AND (CASE WHEN e.end_date != '' THEN e.end_date ELSE e.start_date END) >= ?1",
+                )
+                .map_err(|err| CalendarError(err.to_string()))?;
+            let rows = stmt
+                .query_map(params![month_start, month_end], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|err| CalendarError(err.to_string()))?;
+            for item in rows {
+                let (s, e) = item.map_err(|err| CalendarError(err.to_string()))?;
+                expand_dates_in_month(&s, &e, year, month, &mut dates);
+            }
+        }
+        {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT DISTINCT r.due_date FROM reminders r JOIN accounts a ON a.id = r.account_id
+                     WHERE a.enabled = 1 AND r.completed = 0 AND r.dismissed = 0 AND r.due_date LIKE ?1",
+                )
+                .map_err(|err| CalendarError(err.to_string()))?;
             let rows = stmt
                 .query_map(params![prefix], |row| row.get::<_, String>(0))
                 .map_err(|err| CalendarError(err.to_string()))?;
@@ -1020,6 +1061,35 @@ impl CalendarStore {
             }
         }
         Ok(dates)
+    }
+}
+
+fn expand_dates_in_month(start: &str, end: &str, year: i32, month: i32, out: &mut HashSet<String>) {
+    let parse_ymd = |s: &str| -> Option<glib::DateTime> {
+        let mut p = s.split('-');
+        let y = p.next()?.parse::<i32>().ok()?;
+        let m = p.next()?.parse::<i32>().ok()?;
+        let d = p.next()?.parse::<i32>().ok()?;
+        glib::DateTime::from_utc(y, m, d, 12, 0, 0.0).ok()
+    };
+    let (Some(mut cur), Some(last)) = (parse_ymd(start), parse_ymd(end)) else {
+        out.insert(start.to_owned());
+        return;
+    };
+    if let Ok(first_of_month) = glib::DateTime::from_utc(year, month, 1, 12, 0, 0.0)
+        && cur.difference(&first_of_month).as_seconds() < 0
+    {
+        cur = first_of_month;
+    }
+    for _ in 0..32 {
+        if cur.difference(&last).as_seconds() > 0 || cur.year() != year || cur.month() != month {
+            break;
+        }
+        if let Ok(iso) = cur.format("%Y-%m-%d") {
+            out.insert(iso.to_string());
+        }
+        let Ok(next) = cur.add_days(1) else { break };
+        cur = next;
     }
 }
 
@@ -1141,6 +1211,7 @@ mod tests {
             provider: Provider::Apple,
             title: "Dentist".into(),
             start_date: "2026-12-03".into(),
+            end_date: "2026-12-03".into(),
             start_time: "14:00".into(),
             end_time: "15:00".into(),
             location: "Downtown".into(),

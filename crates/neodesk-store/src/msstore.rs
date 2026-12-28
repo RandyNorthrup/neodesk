@@ -343,6 +343,26 @@ pub struct StoreHomeCharts {
     pub top_free_games: Vec<StoreProductCard>,
     /// Trending apps chart (no duplicates across shelves).
     pub trending_apps: Vec<StoreProductCard>,
+    /// `true` when live Microsoft Store APIs were unreachable and offline featured fallback is shown.
+    pub offline: bool,
+}
+
+/// Live apps catalog payload for the Microsoft Store **Apps** page.
+#[derive(Debug, Clone, Default)]
+pub struct StoreAppsCatalog {
+    /// Apps returned by live charts or offline saved featured list.
+    pub items: Vec<StoreProductCard>,
+    /// `true` when live Microsoft Store APIs were unreachable.
+    pub offline: bool,
+}
+
+/// Live search payload for Microsoft Store `v9.0/search`.
+#[derive(Debug, Clone, Default)]
+pub struct StoreSearchResult {
+    /// Matching products from live search or offline saved featured catalog.
+    pub items: Vec<StoreProductCard>,
+    /// `true` when live Microsoft Store search APIs were unreachable.
+    pub offline: bool,
 }
 
 /// Live Games charts for the Microsoft Store **Gaming** page.
@@ -352,6 +372,8 @@ pub struct StoreGamesCharts {
     pub top_free_games: Vec<StoreProductCard>,
     /// Best-rated & trending PC games (deduplicated against `top_free_games`).
     pub popular_games: Vec<StoreProductCard>,
+    /// `true` when live Microsoft Store games charts were unreachable.
+    pub offline: bool,
 }
 
 /// Search media-type filter for Microsoft Store `v9.0/search`.
@@ -998,10 +1020,10 @@ pub fn dedup_home_charts(
     let top_free_games = take_unique(top_games_raw, 12);
     let trending_apps = take_unique(trending_raw, 12);
 
-    StoreHomeCharts { hero_items, top_free_apps, top_free_games, trending_apps }
+    StoreHomeCharts { hero_items, top_free_apps, top_free_games, trending_apps, offline: false }
 }
 
-/// Fetch live deduplicated Home charts (Top free apps, Top free games, Trending) with clean offline fallback.
+/// Fetch live deduplicated Home charts (Top free apps, Top free games, Trending) with explicit offline indicator.
 #[must_use]
 pub fn fetch_home_charts() -> StoreHomeCharts {
     let top_apps = fetch_chart("TopFree", "apps", "AllProducts", 16);
@@ -1010,7 +1032,7 @@ pub fn fetch_home_charts() -> StoreHomeCharts {
     if !top_apps.is_empty() || !top_games.is_empty() || !trending.is_empty() {
         return dedup_home_charts(top_apps, top_games, trending);
     }
-    // Offline fallback: distinct non-overlapping slices, ZERO fabricated ratings.
+    // Offline fallback: distinct non-overlapping slices, ZERO fabricated ratings, explicitly flagged offline.
     let all: Vec<StoreProductCard> = FEATURED_MSSTORE_APPS
         .iter()
         .map(|a| StoreProductCard::from_featured(a, is_msstore_installed(a.product_id)))
@@ -1018,12 +1040,12 @@ pub fn fetch_home_charts() -> StoreHomeCharts {
     let hero_items = all.iter().take(4).cloned().collect();
     let top_free_apps = all.iter().take(6).cloned().collect();
     let trending_apps = all.iter().skip(6).take(6).cloned().collect();
-    StoreHomeCharts { hero_items, top_free_apps, top_free_games: Vec::new(), trending_apps }
+    StoreHomeCharts { hero_items, top_free_apps, top_free_games: Vec::new(), trending_apps, offline: true }
 }
 
-/// Fetch live apps catalog for the **Apps** tab.
+/// Fetch live apps catalog for the **Apps** tab with explicit offline indicator.
 #[must_use]
-pub fn fetch_apps_catalog() -> Vec<StoreProductCard> {
+pub fn fetch_apps_catalog() -> StoreAppsCatalog {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for card in fetch_chart("TopFree", "apps", "AllProducts", 24).into_iter().chain(fetch_chart(
@@ -1037,12 +1059,13 @@ pub fn fetch_apps_catalog() -> Vec<StoreProductCard> {
         }
     }
     if out.is_empty() {
-        return FEATURED_MSSTORE_APPS
+        let items = FEATURED_MSSTORE_APPS
             .iter()
             .map(|a| StoreProductCard::from_featured(a, is_msstore_installed(a.product_id)))
             .collect();
+        return StoreAppsCatalog { items, offline: true };
     }
-    out
+    StoreAppsCatalog { items: out, offline: false }
 }
 
 /// Fetch live PC games charts for the **Gaming** tab (real games from Microsoft Store charts).
@@ -1061,19 +1084,21 @@ pub fn fetch_games_charts() -> StoreGamesCharts {
             popular_games.push(card);
         }
     }
-    StoreGamesCharts { top_free_games, popular_games }
+    let offline = top_free_games.is_empty() && popular_games.is_empty();
+    StoreGamesCharts { top_free_games, popular_games, offline }
 }
 
-/// Live search via Microsoft's `v9.0/search` endpoint (returns ~20 real results with logos & ratings).
+/// Live search via Microsoft's `v9.0/search` endpoint with explicit offline indicator.
 #[must_use]
-pub fn search_store_cards(query: &str, filter: SearchMediaFilter) -> Vec<StoreProductCard> {
+pub fn search_store_cards(query: &str, filter: SearchMediaFilter) -> StoreSearchResult {
     let q = query.trim();
     if q.is_empty() {
-        return Vec::new();
+        return StoreSearchResult::default();
     }
     let encoded = url_encode_component(q);
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    let mut any_endpoint_ok = false;
     let kinds: &[(&str, bool)] = match filter {
         SearchMediaFilter::All => &[("apps", false), ("games", true)],
         SearchMediaFilter::Apps => &[("apps", false)],
@@ -1084,6 +1109,7 @@ pub fn search_store_cards(query: &str, filter: SearchMediaFilter) -> Vec<StorePr
             "{STOREEDGE_BASE}/search?market=US&locale=en-us&deviceFamily=Windows.Desktop&query={encoded}&mediaType={media_type}"
         );
         if let Some(val) = fetch_json_get(&url) {
+            any_endpoint_ok = true;
             for card in parse_v9_search(&val, is_game) {
                 if seen.insert(card.product_id.clone()) {
                     out.push(card);
@@ -1091,11 +1117,11 @@ pub fn search_store_cards(query: &str, filter: SearchMediaFilter) -> Vec<StorePr
             }
         }
     }
-    if !out.is_empty() {
-        return out;
+    if any_endpoint_ok {
+        return StoreSearchResult { items: out, offline: false };
     }
     let needle = q.to_ascii_lowercase();
-    FEATURED_MSSTORE_APPS
+    let items = FEATURED_MSSTORE_APPS
         .iter()
         .filter(|a| {
             a.title.to_ascii_lowercase().contains(&needle)
@@ -1103,7 +1129,8 @@ pub fn search_store_cards(query: &str, filter: SearchMediaFilter) -> Vec<StorePr
                 || a.product_id.to_ascii_lowercase().contains(&needle)
         })
         .map(|a| StoreProductCard::from_featured(a, is_msstore_installed(a.product_id)))
-        .collect()
+        .collect();
+    StoreSearchResult { items, offline: true }
 }
 
 /// Fetch full live product detail (`v9.0/products/<ID>`) plus category-matched related apps.
@@ -1160,7 +1187,7 @@ pub fn search_live(query: &str) -> Vec<AppEntry> {
     if query.trim().is_empty() {
         return featured_entries();
     }
-    search_store_cards(query, SearchMediaFilter::All).iter().map(StoreProductCard::to_app_entry).collect()
+    search_store_cards(query, SearchMediaFilter::All).items.iter().map(StoreProductCard::to_app_entry).collect()
 }
 
 /// List all installed Microsoft Store applications with their real cached/desktop icons.

@@ -187,7 +187,7 @@ pub(crate) fn migrate_unlock(device: &str, kind: &str, env: &mut Environment<'_>
     match kind {
         "luks" | "bitlocker" => {
             let crypt_type = if kind == "bitlocker" { "bitlk" } else { "luks" };
-            let code = if env.use_mock_stdin_exec {
+            let code = if env.is_test_mock() {
                 (env.run)(&[CRYPTSETUP, "open", "--type", crypt_type, "--readonly", "--key-file=-", "--", device, &id])
             } else {
                 run_with_stdin_bytes(
@@ -216,7 +216,7 @@ pub(crate) fn migrate_unlock(device: &str, kind: &str, env: &mut Environment<'_>
                 ));
             }
             let apfs_bin = env.apfs_fuse_bin.to_string_lossy().into_owned();
-            let code = if env.use_mock_stdin_exec {
+            let code = if env.is_test_mock() {
                 (env.run)(&[&apfs_bin, "-o", "ro,allow_other", device, &mp_str])
             } else {
                 run_with_stdin_bytes(
@@ -238,7 +238,7 @@ pub(crate) fn migrate_unlock(device: &str, kind: &str, env: &mut Environment<'_>
                 ));
             }
             let fvde_bin = env.fvdemount_bin.to_string_lossy().into_owned();
-            let code = if env.use_mock_stdin_exec {
+            let code = if env.is_test_mock() {
                 (env.run)(&[&fvde_bin, "-p", "-", device, &mp_str])
             } else {
                 run_with_stdin_bytes(&fvde_bin, &["-p", "-", device, &mp_str], format!("{secret}\n").as_bytes())?
@@ -266,7 +266,7 @@ pub(crate) fn migrate_cleanup(mount_id: &str, env: &mut Environment<'_>) -> Resu
         let _ = fs::remove_dir(&mount_point);
     }
     let mapped = Path::new("/dev/mapper").join(mount_id);
-    if mapped.exists() || env.use_mock_stdin_exec {
+    if mapped.exists() || env.is_test_mock() {
         let _ = (env.run)(&[CRYPTSETUP, "close", "--", mount_id]);
     }
     Ok(())
@@ -301,7 +301,7 @@ pub(crate) fn migrate_create_user(
     let password = read_secret_stdin(env)?;
     if !password.is_empty() {
         let line = format!("{username}:{password}\n");
-        let ch_code = if env.use_mock_stdin_exec {
+        let ch_code = if env.is_test_mock() {
             (env.run)(&[CHPASSWD])
         } else {
             run_with_stdin_bytes(CHPASSWD, &[], line.as_bytes())?
@@ -310,7 +310,7 @@ pub(crate) fn migrate_create_user(
             let _ = (env.run)(&["/usr/bin/userdel", "-r", "--", username]);
             return Err(HelperError::Failed(format!("failed to set password for {username}")));
         }
-        if !env.use_mock_stdin_exec {
+        if !env.is_test_mock() {
             let _ = neodesk_pam::keyring_seal::seal_password_with_bin(
                 &env.systemd_creds_bin,
                 &env.keyring_seal_dir,

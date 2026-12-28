@@ -239,9 +239,41 @@ XDG_PICTURES_DIR=\"$HOME/Pictures\"
 XDG_VIDEOS_DIR=\"$HOME/Videos\"
 ";
 
+/// Ensure `~/.config/gtk-4.0/settings.ini` sets `gtk-font-rendering=manual` (without overriding an
+/// explicit user preference) so small GTK 4 text never clips its top pixel row at 100% scale (`#159`).
+pub fn ensure_gtk4_font_rendering_setting(config_home: &Path) {
+    let ini_path = config_home.join("gtk-4.0/settings.ini");
+    if let Ok(existing) = fs::read_to_string(&ini_path) {
+        if existing.lines().any(|line| line.trim_start().starts_with("gtk-font-rendering")) {
+            return;
+        }
+        let mut updated = String::with_capacity(existing.len() + 48);
+        let mut inserted = false;
+        for line in existing.lines() {
+            updated.push_str(line);
+            updated.push('\n');
+            if !inserted && line.trim() == "[Settings]" {
+                updated.push_str("gtk-font-rendering=manual\n");
+                inserted = true;
+            }
+        }
+        if !inserted {
+            if !updated.is_empty() && !updated.ends_with("\n\n") {
+                updated.push('\n');
+            }
+            updated.push_str("[Settings]\ngtk-font-rendering=manual\n");
+        }
+        let _ = write_atomic(&ini_path, &updated);
+    } else {
+        let default_ini = "[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-icon-theme-name=Win11-dark\ngtk-font-name=Selawik 10\ngtk-font-rendering=manual\ngtk-hint-font-metrics=1\n";
+        let _ = write_atomic(&ini_path, default_ini);
+    }
+}
+
 /// Ensure all standard NeoDesk user folders (`Desktop`, `Documents`, `Downloads`, `Music`,
-/// `Pictures`, `Videos`, `Saved Games`, `Public`, `Templates`) and `~/.config/user-dirs.dirs`
-/// exist under `home`. Non-destructive: existing directories and custom `user-dirs.dirs` stay untouched.
+/// `Pictures`, `Videos`, `Saved Games`, `Public`, `Templates`), `~/.config/user-dirs.dirs`,
+/// and GTK 4 manual font rendering exist under `home`. Non-destructive: existing directories
+/// and custom user settings stay untouched.
 pub fn ensure_standard_user_dirs(home: &Path) {
     for dir in STANDARD_USER_DIRS {
         let _ = fs::create_dir_all(home.join(dir));
@@ -250,6 +282,7 @@ pub fn ensure_standard_user_dirs(home: &Path) {
     if !user_dirs.exists() {
         let _ = write_atomic(&user_dirs, DEFAULT_USER_DIRS_FILE);
     }
+    ensure_gtk4_font_rendering_setting(&home.join(".config"));
 }
 
 #[cfg(test)]
@@ -341,5 +374,17 @@ mod tests {
         fs::write(&cfg, "XDG_DESKTOP_DIR=\"$HOME/Desk\"\n").unwrap_or_else(|e| unreachable!("{e}"));
         ensure_standard_user_dirs(scratch.path());
         assert_eq!(fs::read_to_string(&cfg).unwrap_or_default(), "XDG_DESKTOP_DIR=\"$HOME/Desk\"\n");
+
+        // GTK 4 manual font rendering is seeded cleanly without clobbering existing settings (#159).
+        let gtk4_ini = scratch.path().join(".config/gtk-4.0/settings.ini");
+        assert!(fs::read_to_string(&gtk4_ini).unwrap_or_default().contains("gtk-font-rendering=manual"));
+        fs::write(&gtk4_ini, "[Settings]\ngtk-font-name=Selawik 10\n").unwrap_or_else(|e| unreachable!("{e}"));
+        ensure_gtk4_font_rendering_setting(&scratch.path().join(".config"));
+        let migrated = fs::read_to_string(&gtk4_ini).unwrap_or_default();
+        assert!(migrated.contains("gtk-font-rendering=manual"));
+        assert!(migrated.contains("gtk-font-name=Selawik 10"));
+        fs::write(&gtk4_ini, "[Settings]\ngtk-font-rendering=automatic\n").unwrap_or_else(|e| unreachable!("{e}"));
+        ensure_gtk4_font_rendering_setting(&scratch.path().join(".config"));
+        assert_eq!(fs::read_to_string(&gtk4_ini).unwrap_or_default(), "[Settings]\ngtk-font-rendering=automatic\n");
     }
 }

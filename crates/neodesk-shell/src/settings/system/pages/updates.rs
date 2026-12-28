@@ -227,7 +227,7 @@ impl UpdatesPage {
                         action(
                             "Review updates in Terminal",
                             get(move || b_term.launch_upgrade().map(Some)),
-                            "Opens NeoDesk Terminal running sudo pacman -Syu for interactive package review",
+                            "Opens NeoDesk Terminal for interactive system update review",
                             false,
                         ),
                     ],

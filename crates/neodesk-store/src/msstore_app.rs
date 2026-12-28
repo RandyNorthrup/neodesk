@@ -22,8 +22,8 @@ use neodesk_core::helper;
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
 
 use crate::catalog::msstore::{
-    SearchMediaFilter, SearchPriceFilter, StoreGamesCharts, StoreHomeCharts, StoreProductCard, StoreProductDetail,
-    StoreReview,
+    SearchMediaFilter, SearchPriceFilter, StoreAppsCatalog, StoreGamesCharts, StoreHomeCharts, StoreProductCard,
+    StoreProductDetail, StoreReview, StoreSearchResult,
 };
 use crate::catalog::{self, AppEntry, msstore};
 
@@ -118,9 +118,9 @@ enum ImageSlot {
 enum MsWorkerEvent {
     Refreshed { installed: Vec<AppEntry>, account: Option<msstore::MsAccountInfo> },
     HomeLoaded(StoreHomeCharts),
-    AppsLoaded(Vec<StoreProductCard>),
+    AppsLoaded(StoreAppsCatalog),
     GamesLoaded(StoreGamesCharts),
-    SearchResults { seq: u64, query: String, items: Vec<StoreProductCard> },
+    SearchResults { seq: u64, query: String, result: StoreSearchResult },
     DetailLoaded { product_id: String, detail: Option<Box<StoreProductDetail>>, reviews: Vec<StoreReview> },
     ImageReady { cache_key: String, path: PathBuf },
     InstallProgress { product_id: String, pct: u8, received: String, total: String, phase: String },
@@ -707,14 +707,14 @@ pub struct MsStoreWindow {
     page: Cell<NavPage>,
     spotlight_idx: Cell<usize>,
     home_charts: RefCell<StoreHomeCharts>,
-    apps_catalog: RefCell<Vec<StoreProductCard>>,
+    apps_catalog: RefCell<StoreAppsCatalog>,
     games_charts: RefCell<StoreGamesCharts>,
     home_loaded: Cell<bool>,
     apps_loaded: Cell<bool>,
     games_loaded: Cell<bool>,
     search_active: Cell<bool>,
     search_query_text: RefCell<String>,
-    search_results_cache: RefCell<Vec<StoreProductCard>>,
+    search_results_cache: RefCell<StoreSearchResult>,
     search_media_filter: Cell<SearchMediaFilter>,
     search_price_filter: Cell<SearchPriceFilter>,
     active_detail_card: RefCell<Option<StoreProductCard>>,
@@ -799,14 +799,14 @@ impl MsStoreWindow {
             page: Cell::new(NavPage::Home),
             spotlight_idx: Cell::new(0),
             home_charts: RefCell::new(StoreHomeCharts::default()),
-            apps_catalog: RefCell::new(Vec::new()),
+            apps_catalog: RefCell::new(StoreAppsCatalog::default()),
             games_charts: RefCell::new(StoreGamesCharts::default()),
             home_loaded: Cell::new(false),
             apps_loaded: Cell::new(false),
             games_loaded: Cell::new(false),
             search_active: Cell::new(false),
             search_query_text: RefCell::new(String::new()),
-            search_results_cache: RefCell::new(Vec::new()),
+            search_results_cache: RefCell::new(StoreSearchResult::default()),
             search_media_filter: Cell::new(SearchMediaFilter::All),
             search_price_filter: Cell::new(SearchPriceFilter::All),
             active_detail_card: RefCell::new(None),
@@ -1222,8 +1222,8 @@ impl MsStoreWindow {
         let filter = self.search_media_filter.get();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let items = msstore::search_store_cards(&q, filter);
-            let _ = tx.send(MsWorkerEvent::SearchResults { seq, query: q, items });
+            let result = msstore::search_store_cards(&q, filter);
+            let _ = tx.send(MsWorkerEvent::SearchResults { seq, query: q, result });
             wake_msstore_ui();
         });
     }
@@ -1395,12 +1395,12 @@ impl MsStoreWindow {
                     self.render_games_page();
                 }
             }
-            MsWorkerEvent::SearchResults { seq, query, items } => {
+            MsWorkerEvent::SearchResults { seq, query, result } => {
                 if seq != self.search_seq.get() {
                     return;
                 }
                 self.search_query_text.replace(query);
-                self.search_results_cache.replace(items);
+                self.search_results_cache.replace(result);
                 if self.search_active.get() && self.active_detail_card.borrow().is_none() {
                     self.render_search_results();
                 }
@@ -1649,19 +1649,35 @@ impl MsStoreWindow {
         }
 
         let charts = self.home_charts.borrow().clone();
+        if charts.offline {
+            self.append_offline_banner(
+                "Offline — Microsoft Store live charts are unreachable. Showing saved featured apps.",
+            );
+        }
         if !charts.hero_items.is_empty() {
             self.content_box.append(&self.build_spotlight_banner(&charts.hero_items));
         }
         if !charts.top_free_apps.is_empty() {
-            self.append_card_shelf("Top free apps", Some(NavPage::Apps), &charts.top_free_apps, 6);
+            let heading = if charts.offline { "Featured apps (offline)" } else { "Top free apps" };
+            self.append_card_shelf(heading, Some(NavPage::Apps), &charts.top_free_apps, 6);
         }
         if !charts.top_free_games.is_empty() {
             self.append_card_shelf("Top free games", Some(NavPage::Gaming), &charts.top_free_games, 6);
         }
         if !charts.trending_apps.is_empty() {
-            self.append_card_shelf("Trending", Some(NavPage::Apps), &charts.trending_apps, 6);
+            let heading = if charts.offline { "More featured apps (offline)" } else { "Trending" };
+            self.append_card_shelf(heading, Some(NavPage::Apps), &charts.trending_apps, 6);
         }
         self.sync_active_page_layout();
+    }
+
+    fn append_offline_banner(&self, message: &str) {
+        let banner = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+        banner.add_css_class("ms-notice-bar");
+        banner.append(&gtk::Image::from_icon_name("network-offline-symbolic"));
+        let lbl = gtk::Label::builder().label(message).xalign(0.0).wrap(true).hexpand(true).build();
+        banner.append(&lbl);
+        self.content_box.append(&banner);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1925,7 +1941,12 @@ impl MsStoreWindow {
         self.content_box.append(&h);
         self.content_box.append(&sub);
 
-        let apps = self.apps_catalog.borrow().clone();
+        let catalog = self.apps_catalog.borrow().clone();
+        if catalog.offline {
+            self.append_offline_banner(
+                "Offline — Microsoft Store live catalog is unreachable. Showing saved featured apps.",
+            );
+        }
         let cols = msstore_grid_columns(self.content_viewport_width());
         let flow = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -1935,7 +1956,7 @@ impl MsStoreWindow {
             .min_children_per_line(1)
             .max_children_per_line(cols)
             .build();
-        for card in &apps {
+        for card in &catalog.items {
             flow.insert(&self.build_store_card(card), -1);
         }
         self.active_flows.borrow_mut().push(flow.clone());
@@ -1963,15 +1984,10 @@ impl MsStoreWindow {
         self.content_box.append(&sub);
 
         let charts = self.games_charts.borrow().clone();
-        if charts.top_free_games.is_empty() && charts.popular_games.is_empty() {
-            let empty = gtk::Label::builder()
-                .label("Connect to the internet to load the live Microsoft Store PC games charts.")
-                .halign(gtk::Align::Start)
-                .xalign(0.0)
-                .wrap(true)
-                .build();
-            empty.add_css_class("ms-app-sub");
-            self.content_box.append(&empty);
+        if charts.offline || (charts.top_free_games.is_empty() && charts.popular_games.is_empty()) {
+            self.append_offline_banner(
+                "Offline — connect to the internet to load live Microsoft Store PC games charts.",
+            );
             return;
         }
         if !charts.top_free_games.is_empty() {
@@ -2045,8 +2061,14 @@ impl MsStoreWindow {
         }
         self.content_box.append(&filters_row);
 
-        let all_items = self.search_results_cache.borrow().clone();
-        let filtered: Vec<&StoreProductCard> = all_items
+        let search_res = self.search_results_cache.borrow().clone();
+        if search_res.offline {
+            self.append_offline_banner(
+                "Offline — Microsoft Store live search is unreachable. Showing matches from saved featured apps.",
+            );
+        }
+        let filtered: Vec<&StoreProductCard> = search_res
+            .items
             .iter()
             .filter(|c| match cur_price {
                 SearchPriceFilter::All => true,

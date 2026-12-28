@@ -2327,7 +2327,9 @@ fn spawn_helper_best_effort(args: &'static [&'static str]) {
         return;
     }
     std::thread::spawn(move || {
-        let _ = run_pkexec_helper(args, None);
+        if let Err(err) = run_pkexec_helper(args, None) {
+            glib::g_warning!("neodesk-shell", "cluster helper {args:?} warning: {err}");
+        }
     });
 }
 

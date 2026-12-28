@@ -208,7 +208,11 @@ impl Day {
 pub fn format_event_meta(event: &CalendarEvent) -> String {
     let mut parts: Vec<String> = Vec::new();
     if event.all_day {
-        parts.push("All day".to_owned());
+        if !event.end_date.is_empty() && event.end_date != event.start_date {
+            parts.push(format!("All day ({} \u{2013} {})", event.start_date, event.end_date));
+        } else {
+            parts.push("All day".to_owned());
+        }
     } else if !event.start_time.is_empty() && !event.end_time.is_empty() {
         parts.push(format!("{}\u{2013}{}", event.start_time, event.end_time));
     } else if !event.start_time.is_empty() {
@@ -1501,6 +1505,7 @@ mod tests {
             provider: Provider::Apple,
             title: "Dentist".into(),
             start_date: "2026-12-03".into(),
+            end_date: "2026-12-03".into(),
             start_time: "14:00".into(),
             end_time: "15:00".into(),
             location: "Main St".into(),

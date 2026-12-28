@@ -1304,6 +1304,21 @@ impl PackageLedger {
         Some(self.packages.remove(idx))
     }
 
+    /// Remove and return all installed package records sharing isolated prefix `app_id` (case-insensitively).
+    pub fn remove_by_app_id(&mut self, app_id: &str) -> Vec<InstalledPackage> {
+        let needle = app_id.trim();
+        let mut removed = Vec::new();
+        let mut idx = 0;
+        while idx < self.packages.len() {
+            if self.packages[idx].app_id.eq_ignore_ascii_case(needle) {
+                removed.push(self.packages.remove(idx));
+            } else {
+                idx += 1;
+            }
+        }
+        removed
+    }
+
     /// Filter installed packages by optional source.
     #[must_use]
     pub fn list(&self, source: Option<PkgSource>) -> Vec<&InstalledPackage> {

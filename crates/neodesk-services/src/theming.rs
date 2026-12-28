@@ -12,8 +12,8 @@
 
 use std::cell::RefCell;
 
-use gtk::gdk;
 use gtk::prelude::*;
+use gtk::{gdk, gio};
 use neodesk_core::theme::model::{self, Theme};
 use neodesk_core::theme::recolour;
 use neodesk_core::theme::render::neodesk_css;
@@ -36,6 +36,63 @@ thread_local! {
     static STATE: RefCell<Installed> = const {
         RefCell::new(Installed { theme: None, providers: Vec::new(), chrome_providers: Vec::new(), keys: Vec::new() })
     };
+    /// Keeps `org.gnome.desktop.interface` `gio::Settings` instances alive so live font/icon changes fire (`#163`).
+    static INTERFACE_SETTINGS: RefCell<Vec<gio::Settings>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Follow `org.gnome.desktop.interface` (`font-name`, `icon-theme`, `font-rendering`) for NeoDesk processes
+/// that call `gtk::disable_portals()` (`#159`, `#163`).
+///
+/// Applies `GSettings` values when either the user explicitly changed them (`user_value` is set) or NeoDesk's
+/// system `GSettings` override (`/usr/share/glib-2.0/schemas/99-neodesk.gschema.override`) is installed, so
+/// isolated headless test runs without system overrides retain GTK's plain defaults while real NeoDesk OS
+/// sessions stay 100% unified and live-reactive to Settings → Appearance changes.
+pub fn follow_gsettings_interface(display: &gdk::Display, sync_icon_theme: bool) {
+    let Some(schema) = gio::SettingsSchemaSource::default().and_then(|s| s.lookup("org.gnome.desktop.interface", true))
+    else {
+        return;
+    };
+    let gsettings = gio::Settings::new("org.gnome.desktop.interface");
+    let has_override = std::path::Path::new("/usr/share/glib-2.0/schemas/99-neodesk.gschema.override").is_file();
+    let has_font = schema.has_key("font-name");
+    let has_icon = sync_icon_theme && schema.has_key("icon-theme");
+    let has_rendering = schema.has_key("font-rendering");
+    let apply = {
+        let display = display.clone();
+        move |gs: &gio::Settings| {
+            let gtk_settings = gtk::Settings::for_display(&display);
+            if has_font && (has_override || gs.user_value("font-name").is_some()) {
+                let font = gs.string("font-name");
+                if !font.is_empty() {
+                    gtk_settings.set_gtk_font_name(Some(&font));
+                }
+            }
+            if has_icon && (has_override || gs.user_value("icon-theme").is_some()) {
+                let icon = gs.string("icon-theme");
+                if !icon.is_empty() {
+                    gtk_settings.set_gtk_icon_theme_name(Some(&icon));
+                }
+            }
+            if has_rendering && (has_override || gs.user_value("font-rendering").is_some()) {
+                let mode = gs.string("font-rendering");
+                if mode.eq_ignore_ascii_case("manual") {
+                    gtk_settings.set_gtk_font_rendering(gtk::FontRendering::Manual);
+                    gtk_settings.set_gtk_hint_font_metrics(true);
+                } else if mode.eq_ignore_ascii_case("automatic") {
+                    gtk_settings.set_gtk_font_rendering(gtk::FontRendering::Automatic);
+                }
+            }
+        }
+    };
+    apply(&gsettings);
+    let apply_font = apply.clone();
+    gsettings.connect_changed(Some("font-name"), move |gs, _| apply_font(gs));
+    if sync_icon_theme {
+        let apply_icon = apply.clone();
+        gsettings.connect_changed(Some("icon-theme"), move |gs, _| apply_icon(gs));
+    }
+    gsettings.connect_changed(Some("font-rendering"), move |gs, _| apply(gs));
+    INTERFACE_SETTINGS.with_borrow_mut(|slot| slot.push(gsettings));
 }
 
 fn sync_color_scheme(display: &gdk::Display, theme: Option<&Theme>) {

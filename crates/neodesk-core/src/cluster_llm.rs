@@ -1681,7 +1681,7 @@ impl WorkerLlmManager {
 
         // MEDIUM-1: Loop around BOTH session_slot validation AND starter_cv wait so `session_slot`
         // is ALWAYS re-validated after waking (preventing cross-peer overwrite if Peer B acquired the GPU!).
-        let (generation, cancel_flag, server_bin, mock_opt) = {
+        let starter_state = {
             let mut g = self.inner.lock().map_err(|_| "worker llm state poisoned".to_owned())?;
             let wait_deadline = Instant::now() + Duration::from_secs(5);
             loop {
@@ -1732,10 +1732,16 @@ impl WorkerLlmManager {
             let bin = g.server_bin_override.clone().unwrap_or_else(|| PathBuf::from(LLAMA_SERVER_BIN));
             #[cfg(test)]
             let mock = g.mock_backend_port_and_key.clone();
+            #[cfg(test)]
+            let ret = (slot_gen, cancel, bin, mock);
             #[cfg(not(test))]
-            let mock: Option<(u16, String)> = None;
-            (slot_gen, cancel, bin, mock)
+            let ret = (slot_gen, cancel, bin);
+            ret
         };
+        #[cfg(test)]
+        let (generation, cancel_flag, server_bin, mock_opt) = starter_state;
+        #[cfg(not(test))]
+        let (generation, cancel_flag, server_bin) = starter_state;
         let _starter_exit_guard = StarterExitGuard { manager: self };
 
         let clear_starting_if_mine = || {
@@ -1746,7 +1752,7 @@ impl WorkerLlmManager {
             }
         };
 
-        // Test mock path (compiled only under #[cfg(test)]).
+        #[cfg(test)]
         if let Some((mock_port, mock_key)) = mock_opt {
             let dummy_key_file = match self.key_dir() {
                 Ok(d) => d.join(format!("mock-{}-{session_id}.key", std::process::id())),
@@ -5812,5 +5818,302 @@ Available devices:\n\
         local_h.join().unwrap();
         backup_stop.store(true, Ordering::Relaxed);
         backup_h.join().unwrap();
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // exercises full ClusterLlmSession::start_pool + run_cluster_llm_benchmark + lifecycle helpers
+    fn start_pool_benchmark_health_wait_key_sweep_and_revocation_cover_end_to_end() {
+        let tmp = tempfile::tempdir().unwrap();
+        let secret = try_generate_cluster_secret().unwrap();
+        let cfg =
+            ClusterConfig { role: ClusterRole::Worker, shared_secret: secret.clone(), ..ClusterConfig::default() };
+        let state = Arc::new(ClusterRuntimeState::from_config(&cfg, None, None));
+        state.set_disable_external_side_effects(true);
+
+        let (mock_port, mock_stop, mock_h) =
+            spawn_mock_llama_http("pool-worker-key".to_owned(), "from-remote-pool".to_owned(), 38.0, false);
+        state.llm_manager().set_mock_backend(Some((mock_port, "pool-worker-key".to_owned())));
+        state.llm_manager().set_dirs_for_test(tmp.path().join("pool-cache"), tmp.path().join("pool-keys"));
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let st_bg = Arc::clone(&state);
+        let stop_bg = Arc::clone(&stop);
+        let daemon_h = std::thread::spawn(move || {
+            let _ = run_worker_daemon_with_notify("127.0.0.1", 0, None, &st_bg, &stop_bg, Some(tx));
+        });
+        let worker_addr = rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
+
+        let model_file = tmp.path().join("pool-model.gguf");
+        let draft_file = tmp.path().join("pool-draft.gguf");
+        fs::write(&model_file, b"GGUF\x03\x00\x00\x00pool-main-model-weights-0123456789").unwrap();
+        fs::write(&draft_file, b"GGUF\x03\x00\x00\x00pool-draft-model-weights-0123456789").unwrap();
+
+        // Distinct cluster IPs for planner + error-path checks.
+        let local_tiny = make_node("local-tiny", "10.240.1.1", 2, "Tiny", 0, false, None);
+        let mut remote_peer =
+            make_node("remote-gpu", "10.240.1.2", 8, "Intel Iris Xe", 11_730, false, Some(DEFAULT_LLM_RPC_PORT));
+        remote_peer.control_port = worker_addr.port();
+
+        // Error-path validation on start_pool (missing file, directory, incompatible Rpc strategy).
+        assert!(
+            ClusterLlmSession::start_pool(
+                &local_tiny,
+                &[(remote_peer.clone(), secret.clone())],
+                &tmp.path().join("missing.gguf"),
+                None,
+                0,
+                LlmMode::Pool,
+                LlmSplitMode::Layer,
+                2048,
+                2,
+                true,
+            )
+            .is_err()
+        );
+        assert!(
+            ClusterLlmSession::start_pool(
+                &local_tiny,
+                &[(remote_peer.clone(), secret.clone())],
+                tmp.path(),
+                None,
+                0,
+                LlmMode::Pool,
+                LlmSplitMode::Layer,
+                2048,
+                2,
+                true,
+            )
+            .is_err()
+        );
+        assert!(
+            ClusterLlmSession::start_pool(
+                &local_tiny,
+                &[(remote_peer.clone(), secret.clone())],
+                &model_file,
+                Some(tmp.path()),
+                0,
+                LlmMode::Speculative,
+                LlmSplitMode::Layer,
+                2048,
+                2,
+                true,
+            )
+            .is_err()
+        );
+        assert!(
+            ClusterLlmSession::start_pool(
+                &local_tiny,
+                &[(remote_peer.clone(), secret.clone())],
+                &model_file,
+                None,
+                0,
+                LlmMode::Rpc,
+                LlmSplitMode::Layer,
+                2048,
+                2,
+                true,
+            )
+            .is_err()
+        );
+
+        // Cover remaining LlmExecutionPlan::select branches (duplicate peers, invalid IPs, Speculative -> PooledVramRpc,
+        // Auto -> SpeculativePool / PooledVramRpc without draft / SpeculativePool fallback without RPC).
+        let bad_ip_peer = make_node("bad", "192.168.1.50", 8, "GPU", 8_192, true, Some(50052));
+        let no_rpc_peer = make_node("norpc", "10.240.1.3", 8, "GPU", 8_192, false, None);
+        let p_spec_rpc = LlmExecutionPlan::select(
+            &local_tiny,
+            &[remote_peer.clone(), remote_peer.clone(), bad_ip_peer.clone()],
+            &model_file,
+            20_000,
+            Some(&draft_file),
+            Some(1_000),
+            8080,
+            LlmMode::Speculative,
+            LlmSplitMode::Layer,
+            4096,
+            2,
+        );
+        assert_eq!(p_spec_rpc.strategy, LlmStrategy::PooledVramRpc);
+        let p_spec_norpc = LlmExecutionPlan::select(
+            &local_tiny,
+            &[no_rpc_peer, bad_ip_peer],
+            &model_file,
+            12_000,
+            Some(&draft_file),
+            Some(1_000),
+            8080,
+            LlmMode::Speculative,
+            LlmSplitMode::Layer,
+            4096,
+            2,
+        );
+        assert_eq!(p_spec_norpc.strategy, LlmStrategy::SpeculativePool);
+        let p_spec_nodraft = LlmExecutionPlan::select(
+            &local_tiny,
+            std::slice::from_ref(&remote_peer),
+            &model_file,
+            2_000,
+            None,
+            None,
+            8080,
+            LlmMode::Speculative,
+            LlmSplitMode::Layer,
+            4096,
+            2,
+        );
+        assert_eq!(p_spec_nodraft.strategy, LlmStrategy::ReplicatedPool);
+        assert!(
+            run_cluster_llm_benchmark(
+                &local_tiny,
+                &[(remote_peer, secret.clone())],
+                &LlmBenchConfig {
+                    model_path: tmp.path().join("missing.gguf"),
+                    draft_path: None,
+                    ctx_size: 2048,
+                    parallel: 2,
+                    concurrency: 2,
+                    max_tokens: 16,
+                },
+            )
+            .is_err()
+        );
+
+        // Helper coverage: loopback port picker, disk query, key sweeping, ephemeral key file, health wait & child reap.
+        let free_port = pick_free_loopback_port().unwrap();
+        assert!(free_port > 0);
+        assert!(available_disk_bytes(tmp.path()).is_some_and(|b| b > 0));
+        assert!(default_cluster_model_cache_dir().is_ok());
+        assert!(default_llm_runtime_key_dir().is_ok());
+
+        let sweep_dir = tmp.path().join("sweep");
+        ensure_private_dir(&sweep_dir).unwrap();
+        let dead_key = sweep_dir.join("router-4194300-dead.key");
+        let live_key = sweep_dir.join(format!("router-{}-live.key", std::process::id()));
+        let other_file = sweep_dir.join("notes.txt");
+        fs::write(&dead_key, b"stale").unwrap();
+        fs::write(&live_key, b"alive").unwrap();
+        fs::write(&other_file, b"keep").unwrap();
+        sweep_stale_key_files(&sweep_dir);
+        assert!(!dead_key.exists(), "dead-PID key file must be swept");
+        assert!(live_key.exists(), "current-PID key file must stay");
+        assert!(other_file.exists(), "non-.key file must stay");
+
+        if let Ok(eph_path) = create_ephemeral_api_key_file("unit-test") {
+            assert!(eph_path.is_file());
+            let _ = fs::remove_file(eph_path);
+        }
+
+        // wait_for_llama_health_cancellable: immediate cancel, premature child exit, timeout + kill_and_reap_child.
+        let mut sleep_child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let cancel_flag = AtomicBool::new(true);
+        assert!(
+            wait_for_llama_health_cancellable(
+                free_port,
+                "k",
+                &mut sleep_child,
+                Duration::from_secs(2),
+                Some(&cancel_flag)
+            )
+            .is_err()
+        );
+        assert!(wait_for_llama_health(free_port, "k", &mut sleep_child, Duration::from_millis(150)).is_err());
+        kill_and_reap_child(&mut sleep_child);
+
+        let mut false_child = Command::new("/bin/false").spawn().unwrap();
+        assert!(wait_for_llama_health(free_port, "k", &mut false_child, Duration::from_secs(2)).is_err());
+        kill_and_reap_child(&mut false_child);
+
+        // WorkerLlmManager::revoke_unlisted_owners & serve_stop happy path + shutdown_all.
+        let model_sha = sha256_file_hex(&model_file).unwrap();
+        assert!(rpc_llm_sync_model(&worker_addr.to_string(), &secret, &model_file, &model_sha).unwrap());
+        let ready = rpc_llm_serve_start(&worker_addr.to_string(), &secret, &model_sha, None, 2048, 2).unwrap();
+        assert!(rpc_llm_serve_stop(&worker_addr.to_string(), &secret, &ready.session_id).unwrap());
+
+        let ready_b = rpc_llm_serve_start(&worker_addr.to_string(), &secret, &model_sha, None, 2048, 2).unwrap();
+        let other_allowed: IpAddr = "10.240.99.5".parse().unwrap();
+        assert!(state.llm_manager().revoke_unlisted_owners(&[other_allowed]));
+        assert!(!rpc_llm_serve_stop(&worker_addr.to_string(), &secret, &ready_b.session_id).unwrap());
+        state.llm_manager().shutdown_all();
+
+        // Raw-body (non-chunked Content-Length) SSE streaming through remote worker (`stream_raw_body_to_framed_rpc`)
+        // plus router HTTP parser rejection paths (bad request line, bad Content-Length, oversized body).
+        let raw_sse_srv = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let raw_sse_port = raw_sse_srv.local_addr().unwrap().port();
+        let raw_sse_stop = Arc::new(AtomicBool::new(false));
+        let raw_sse_stop_bg = Arc::clone(&raw_sse_stop);
+        let raw_sse_h = std::thread::spawn(move || {
+            let _ = raw_sse_srv.set_nonblocking(true);
+            while !raw_sse_stop_bg.load(Ordering::Relaxed) {
+                if let Ok((mut s, _)) = raw_sse_srv.accept() {
+                    let _ = s.set_nonblocking(false);
+                    let mut buf = [0_u8; 2048];
+                    let _ = s.read(&mut buf);
+                    let body = b"data: {\"choices\":[{\"delta\":{\"content\":\"raw-sse\"}}]}\n\ndata: [DONE]\n\n";
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = s.write_all(head.as_bytes());
+                    let _ = s.write_all(body);
+                } else {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        });
+        state.llm_manager().set_mock_backend(Some((raw_sse_port, "raw-key".to_owned())));
+        let ready_raw = rpc_llm_serve_start(&worker_addr.to_string(), &secret, &model_sha, None, 2048, 2).unwrap();
+        let mut raw_router = ClusterLlmRouter::start(
+            0,
+            LlmStrategy::ReplicatedPool,
+            vec![RouterBackendSpec {
+                name: "raw-remote".to_owned(),
+                initial_score: 20_000.0,
+                max_parallel: 2,
+                kind: RouterBackendKind::Remote {
+                    endpoint: worker_addr.to_string(),
+                    secret: secret.clone(),
+                    session_id: ready_raw.session_id.clone(),
+                },
+            }],
+            None,
+        )
+        .unwrap();
+        let rr_port = raw_router.bound_addr().port();
+        let raw_sse_out =
+            send_local_http_post(rr_port, "/v1/chat/completions", None, br#"{"messages":[],"stream":true}"#).unwrap();
+        assert!(String::from_utf8_lossy(&raw_sse_out).contains("raw-sse"));
+
+        let send_raw = |payload: &[u8]| -> String {
+            let mut s = TcpStream::connect(("127.0.0.1", rr_port)).unwrap();
+            let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = s.write_all(payload);
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        assert!(send_raw(b"BROKEN_REQUEST_LINE\r\n\r\n").contains("400"));
+        assert!(
+            send_raw(b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: notanumber\r\n\r\n")
+                .contains("400")
+        );
+        assert!(
+            send_raw(b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 999999999\r\n\r\n")
+                .contains("413")
+        );
+        assert!(
+            send_raw(
+                b"POST /v1/chat/completions HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+            )
+            .contains("400")
+        );
+
+        raw_router.shutdown();
+        raw_sse_stop.store(true, Ordering::Relaxed);
+        raw_sse_h.join().unwrap();
+        stop.store(true, Ordering::Relaxed);
+        daemon_h.join().unwrap();
+        mock_stop.store(true, Ordering::Relaxed);
+        mock_h.join().unwrap();
     }
 }

@@ -1622,8 +1622,8 @@ pub fn stage_universal_vcredist(dirs: &XdgDirs, pfx: &Path, allow_download: bool
             staged_all = false;
         }
     }
-    if staged_all {
-        let _ = fs::write(pfx.join(".vcrun2022-installed"), b"ok\n");
+    if staged_all && let Err(err) = fs::write(pfx.join(".vcrun2022-installed"), b"ok\n") {
+        log_warn(&format!("could not write .vcrun2022-installed stamp: {err}"));
     }
     staged_all
 }
@@ -1703,8 +1703,12 @@ fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(
             }
         }
     }
-    if ok && !is_wine_builtin_dll(&sys32.join("msvcp140.dll")) && !is_wine_builtin_dll(&syswow64.join("msvcp140.dll")) {
-        let _ = fs::write(&stamp, b"ok\n");
+    if ok
+        && !is_wine_builtin_dll(&sys32.join("msvcp140.dll"))
+        && !is_wine_builtin_dll(&syswow64.join("msvcp140.dll"))
+        && let Err(err) = fs::write(&stamp, b"ok\n")
+    {
+        log_warn(&format!("could not write {}: {err}", stamp.display()));
     }
 }
 
@@ -1739,8 +1743,8 @@ fn install_wineasio_if_needed<S: std::hash::BuildHasher>(
         .status()
         .is_ok_and(|s| s.success());
     crate::run_wineserver_wait(&headless);
-    if ok {
-        let _ = fs::write(&stamp, b"ok\n");
+    if ok && let Err(err) = fs::write(&stamp, b"ok\n") {
+        log_warn(&format!("could not write {}: {err}", stamp.display()));
     }
 }
 
@@ -1918,7 +1922,9 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
             None => status_ok,
         };
         if done {
-            let _ = fs::write(verb_stamp_path(pfx, verb), format!("{verb}\n"));
+            if let Err(err) = fs::write(verb_stamp_path(pfx, verb), format!("{verb}\n")) {
+                log_warn(&format!("could not write verb stamp for {verb}: {err}"));
+            }
         } else {
             all_ok = false;
         }
@@ -1929,8 +1935,8 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
     if ran_dotnet4 {
         restore_post_dotnet4_registry(pfx, env);
     }
-    if all_ok {
-        let _ = fs::write(pfx.join(".verbs-applied"), remaining.join("\n"));
+    if all_ok && let Err(err) = fs::write(pfx.join(".verbs-applied"), remaining.join("\n")) {
+        log_warn(&format!("could not write .verbs-applied stamp: {err}"));
     }
 }
 
@@ -2001,8 +2007,11 @@ pub fn ensure_console_assets(dirs: &XdgDirs, progress: &mut dyn FnMut(&str)) {
     if !sys_autoconfig && !autoconfig.join(".ready").exists() {
         progress("Setting up plug-and-play controller profiles…");
         let zip_path = dirs.cache_home.join(paths::APP_NAME).join("autoconfig.zip");
-        if curl_download(LIBRETRO_AUTOCONFIG_ZIP, &zip_path).is_ok() && extract_zip(&zip_path, &autoconfig).is_ok() {
-            let _ = fs::write(autoconfig.join(".ready"), b"ok\n");
+        if curl_download(LIBRETRO_AUTOCONFIG_ZIP, &zip_path).is_ok()
+            && extract_zip(&zip_path, &autoconfig).is_ok()
+            && let Err(err) = fs::write(autoconfig.join(".ready"), b"ok\n")
+        {
+            log_warn(&format!("could not write autoconfig .ready stamp: {err}"));
         }
         let _ = fs::remove_file(&zip_path);
     }
@@ -2012,8 +2021,11 @@ pub fn ensure_console_assets(dirs: &XdgDirs, progress: &mut dyn FnMut(&str)) {
     if !sys_shaders && !shaders.join(".ready").exists() {
         progress("Setting up CRT & handheld display filters…");
         let zip_path = dirs.cache_home.join(paths::APP_NAME).join("shaders_slang.zip");
-        if curl_download(LIBRETRO_SHADERS_ZIP, &zip_path).is_ok() && extract_zip(&zip_path, &shaders).is_ok() {
-            let _ = fs::write(shaders.join(".ready"), b"ok\n");
+        if curl_download(LIBRETRO_SHADERS_ZIP, &zip_path).is_ok()
+            && extract_zip(&zip_path, &shaders).is_ok()
+            && let Err(err) = fs::write(shaders.join(".ready"), b"ok\n")
+        {
+            log_warn(&format!("could not write shaders .ready stamp: {err}"));
         }
         let _ = fs::remove_file(&zip_path);
     }

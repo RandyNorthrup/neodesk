@@ -71,6 +71,8 @@ impl Stylesheet {
         // must be its dark variant whatever the desktop's colour scheme is.
         let settings = gtk::Settings::for_display(&display);
         settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+        // Follow live GSettings interface font/icon/rendering changes even with portals disabled (`#163`).
+        neodesk_services::theming::follow_gsettings_interface(&display, true);
         // GTK fades the text caret in and out on every display frame, so a window with a focused field redraws ~55
         // times a second while nothing changes, and on glass each of those frames makes the compositor re-blur
         // everything behind the panel. The caret stays, steady.

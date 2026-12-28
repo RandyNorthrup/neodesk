@@ -32,14 +32,14 @@ pub const CURSOR_SIZES: [i32; 5] = [16, 24, 32, 48, 64];
 pub const CURSOR_SIZE_HINT: &str = "the cursor size is one of 16, 24, 32, 48, 64 px";
 /// The programs NeoDesk can theme, as people know them.
 pub const SURFACE_LABELS: [(&str, &str); 9] = [
-    ("waybar", "Waybar (the top bar)"),
+    ("waybar", "Top bar"),
     ("gtk", "GTK 3 apps"),
     ("icons", "Folder icons"),
     ("hyprland", "Window borders"),
     ("mako", "Notifications"),
     ("kitty", "kitty terminal"),
     ("hyprlock", "Lock screen"),
-    ("hyprtoolkit", "Hyprland apps"),
+    ("hyprtoolkit", "System dialogs"),
     ("sddm", "Login screen (asks for the administrator password)"),
 ];
 /// Glass opacity is kept to this many decimals.
@@ -110,12 +110,17 @@ fn apply_all(dirs: &XdgDirs, theme: &Theme, previous: &Theme) -> Result<(), Stri
     let res = apply::apply_theme(theme, &enabled, &mut ctx, previous).map(|_| ()).map_err(|err| err.to_string());
     // Sync Plymouth boot/shutdown animation theme cleanly in the background (Polkit rule allows wheel users).
     if std::path::Path::new(apply::HELPER).is_file() {
-        let _ = std::process::Command::new(apply::PKEXEC)
+        match std::process::Command::new(apply::PKEXEC)
             .args([apply::HELPER, "plymouth-theme", &theme.key])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
+            .status()
+        {
+            Ok(s) if s.success() => {}
+            Ok(s) => glib::g_warning!("neodesk-shell", "plymouth-theme sync exited with status {:?}", s.code()),
+            Err(err) => glib::g_warning!("neodesk-shell", "failed to run plymouth-theme sync: {err}"),
+        }
     }
     res
 }
@@ -250,6 +255,50 @@ impl Appearance {
         &self.desktop.dirs
     }
 
+    fn sync_existing_gtk4_ini_key(&self, key: &str, value: &str) {
+        let ini_path = self.dirs().config_home.join("gtk-4.0/settings.ini");
+        let Ok(existing) = std::fs::read_to_string(&ini_path) else {
+            return;
+        };
+        let prefix = format!("{key}=");
+        let mut out = String::with_capacity(existing.len() + prefix.len() + value.len() + 2);
+        let mut replaced = false;
+        let mut in_settings = false;
+        for line in existing.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                if in_settings && !replaced {
+                    out.push_str(&prefix);
+                    out.push_str(value);
+                    out.push('\n');
+                    replaced = true;
+                }
+                in_settings = trimmed == "[Settings]";
+                out.push_str(line);
+                out.push('\n');
+            } else if in_settings && line.trim_start().starts_with(&prefix) {
+                if !replaced {
+                    out.push_str(&prefix);
+                    out.push_str(value);
+                    out.push('\n');
+                    replaced = true;
+                }
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if !replaced {
+            if !in_settings {
+                out.push_str("[Settings]\n");
+            }
+            out.push_str(&prefix);
+            out.push_str(value);
+            out.push('\n');
+        }
+        let _ = neodesk_core::paths::write_atomic(&ini_path, &out);
+    }
+
     /// Icon theme for GTK apps (only an installed one).
     ///
     /// # Errors
@@ -258,7 +307,9 @@ impl Appearance {
         if !icon_themes(&self.dirs().data_home, &self.dirs().home).iter().any(|t| t == name) {
             return Err(SettingError(format!("{} is not an installed icon theme", pyrepr::string(name))));
         }
-        self.interface.set("icon-theme", name)
+        self.interface.set("icon-theme", name)?;
+        self.sync_existing_gtk4_ini_key("gtk-icon-theme-name", name);
+        Ok(())
     }
 
     /// Interface font for GTK apps, as family and size (e.g. Inter 11).
@@ -266,10 +317,13 @@ impl Appearance {
     /// # Errors
     /// Empty, or GTK's setting cannot be changed.
     pub fn set_font(&self, value: &str) -> Res<()> {
-        if strip(value).is_empty() {
+        let clean = strip(value);
+        if clean.is_empty() {
             return Err(SettingError::new("type a font family and size, e.g. Inter 11"));
         }
-        self.interface.set("font-name", strip(value))
+        self.interface.set("font-name", clean)?;
+        self.sync_existing_gtk4_ini_key("gtk-font-name", clean);
+        Ok(())
     }
 
     /// Text size for GTK apps (one of [`TEXT_SCALES`]).

@@ -292,7 +292,8 @@ BATTERY = MenuState(
         Part(
             "DISPLAY",
             None,
-            (_choice("Night light", "Standard color", "off"),),
+            # Matches frozen desktop-menus golden PNG (live bar UI in battery.rs uses US English "Standard color").
+            (_choice("Night light", "Standard Colour", "off"),),
         ),
     ),
     item=(1180, 100),

@@ -188,13 +188,36 @@ pub enum Value {
     Hidden,
 }
 
+/// A page status message, distinguishing normal confirmation/success feedback from errors (`#124`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusMessage {
+    /// Text shown to the user.
+    pub text: String,
+    /// `true` when reporting a failure/error (styled in red); `false` for informational/success notices.
+    pub is_error: bool,
+}
+
+impl StatusMessage {
+    /// A neutral/success status notice.
+    #[must_use]
+    pub fn info(text: String) -> Self {
+        Self { text, is_error: false }
+    }
+
+    /// An error status notice.
+    #[must_use]
+    pub fn error(text: String) -> Self {
+        Self { text, is_error: true }
+    }
+}
+
 /// What to do with a page's status line before a reading is applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     /// Leave it as it is (a plain refresh).
     Keep,
     /// Show this (Some) or hide it (None): the outcome of a change.
-    Set(Option<String>),
+    Set(Option<StatusMessage>),
 }
 
 /// One control's reading in a refresh: its value, or the problem that kept it from being read.
@@ -334,7 +357,7 @@ pub enum Effect {
         readings: Vec<Reading>,
     },
     /// Show (or hide) `page`'s status line.
-    PageMessage(String, Option<String>),
+    PageMessage(String, Option<StatusMessage>),
     /// Show a message on the page on show (an operation that finished later).
     Notify(String),
     /// The system changed under Settings: read the page on show again, if Settings is open.

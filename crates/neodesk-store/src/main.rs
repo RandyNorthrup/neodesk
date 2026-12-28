@@ -6,6 +6,7 @@
 
 mod catalog;
 mod msstore_app;
+mod odrs;
 mod showcase;
 mod window;
 

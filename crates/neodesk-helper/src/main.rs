@@ -144,6 +144,7 @@ struct Environment<'a> {
     systemd_creds_bin: PathBuf,
     runtime_root: PathBuf,
     caller_uid_override: Option<u32>,
+    #[cfg(test)]
     mock_verify_password: Option<String>,
     pin_iterations: u32,
     pin_stdin: Option<String>,
@@ -175,11 +176,23 @@ struct Environment<'a> {
     resolved_dropin_dir: PathBuf,
     nm_conf_dir: PathBuf,
     drive_share_root: PathBuf,
+    #[cfg(test)]
     use_mock_stdin_exec: bool,
     run: &'a mut Runner<'a>,
 }
 
 impl<'a> Environment<'a> {
+    #[cfg(test)]
+    pub(crate) const fn is_test_mock(&self) -> bool {
+        self.use_mock_stdin_exec
+    }
+
+    #[cfg(not(test))]
+    #[allow(clippy::unused_self)]
+    pub(crate) const fn is_test_mock(&self) -> bool {
+        false
+    }
+
     fn system(run: &'a mut Runner<'a>) -> Self {
         Self {
             sddm_themes: PathBuf::from("/usr/share/sddm/themes"),
@@ -203,6 +216,7 @@ impl<'a> Environment<'a> {
             systemd_creds_bin: PathBuf::from("/usr/bin/systemd-creds"),
             runtime_root: PathBuf::from("/run/user"),
             caller_uid_override: None,
+            #[cfg(test)]
             mock_verify_password: None,
             pin_iterations: neodesk_pam::pin::DEFAULT_ITERATIONS,
             pin_stdin: None,
@@ -234,6 +248,7 @@ impl<'a> Environment<'a> {
             resolved_dropin_dir: PathBuf::from("/etc/systemd/resolved.conf.d"),
             nm_conf_dir: PathBuf::from("/etc/NetworkManager/conf.d"),
             drive_share_root: PathBuf::from(neodesk_core::drive_share::RUNTIME_DIR),
+            #[cfg(test)]
             use_mock_stdin_exec: false,
             run,
         }
@@ -870,7 +885,7 @@ fn plymouth_theme(theme_key: &str, sync_greeter: bool, env: &mut Environment<'_>
         sync_greeter_theme(&theme.key, &env.greeter_conf)?;
     }
     // Rebuild initramfs so the next boot animation matches too (shutdown already reads plymouthd.conf directly).
-    if Path::new(PLYMOUTH_SET_THEME).is_file() || env.use_mock_stdin_exec {
+    if Path::new(PLYMOUTH_SET_THEME).is_file() || env.is_test_mock() {
         let code = (env.run)(&[PLYMOUTH_SET_THEME, "-R", &ply_name]);
         if code != 0 {
             return Err(HelperError::Failed(format!("plymouth-set-default-theme -R {ply_name} exited with {code}")));
@@ -934,7 +949,7 @@ fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), HelperError
 /// single Polkit-authenticated transaction.
 fn system_upgrade(env: &mut Environment<'_>) -> i32 {
     let code = (env.run)(&[PACMAN, "-Syu", "--noconfirm"]);
-    if code == 0 && !env.use_mock_stdin_exec && Path::new(FWUPDMGR).is_file() {
+    if code == 0 && !env.is_test_mock() && Path::new(FWUPDMGR).is_file() {
         // Best-effort LVFS firmware update; fwupdmgr returns 2 when nothing is pending, so never
         // fail the OS update transaction over firmware availability.
         let _ = (env.run)(&[FWUPDMGR, "update", "-y", "--no-reboot-check"]);
@@ -1045,7 +1060,7 @@ fn install_verified_package(
     if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > MAX_LOCAL_PKG_BYTES {
         return Err(HelperError::Refused("update package must be a non-empty regular file (no symlinks)".to_owned()));
     }
-    if env.use_mock_stdin_exec {
+    if env.is_test_mock() {
         verify_file_sha256(path, expected_sha256)?;
         return Ok((env.run)(&[PACMAN, "-U", "--noconfirm", "--", path_text]));
     }

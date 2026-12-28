@@ -134,24 +134,41 @@ pub fn parse_info(text: &str) -> HashMap<String, HashMap<String, String>> {
 /// `neodesk-compat` binary used to uninstall Windows and Android apps.
 pub const COMPAT: &str = "neodesk-compat";
 
-fn dir_size_bounded(root: &std::path::Path, depth: u8) -> u64 {
-    if depth == 0 {
-        return 0;
-    }
-    let Ok(read) = std::fs::read_dir(root) else { return 0 };
-    let mut total = 0_u64;
-    for entry in read.flatten() {
-        let Ok(meta) = entry.metadata() else { continue };
-        if meta.file_type().is_symlink() {
-            continue;
+/// Sum an isolated Windows app's own files without counting the shared `drive_c/windows` runtime
+/// environment or following symlinks (`dosdevices`, user-folder links), using a generous recursion limit
+/// so deep application trees are measured accurately (`#124`).
+fn windows_app_size_bytes(app_dir: &std::path::Path) -> u64 {
+    fn walk(dir: &std::path::Path, depth: u8, in_drive_c: bool) -> u64 {
+        if depth == 0 {
+            return 0;
         }
-        if meta.is_file() {
-            total = total.saturating_add(meta.len());
-        } else if meta.is_dir() {
-            total = total.saturating_add(dir_size_bounded(&entry.path(), depth - 1));
+        let Ok(read) = std::fs::read_dir(dir) else { return 0 };
+        let mut total = 0_u64;
+        for entry in read.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if ft.is_dir() {
+                if name_str.eq_ignore_ascii_case("dosdevices") {
+                    continue;
+                }
+                if in_drive_c && name_str.eq_ignore_ascii_case("windows") {
+                    continue;
+                }
+                let child_in_drive_c = name_str.eq_ignore_ascii_case("drive_c");
+                total = total.saturating_add(walk(&entry.path(), depth - 1, child_in_drive_c));
+            } else if ft.is_file()
+                && let Ok(meta) = entry.metadata()
+            {
+                total = total.saturating_add(meta.len());
+            }
         }
+        total
     }
-    total
+    walk(app_dir, 32, false)
 }
 
 fn compat_desktop_info(path: &str, basename: &str) -> Option<(Source, String, Option<u64>)> {
@@ -160,7 +177,7 @@ fn compat_desktop_info(path: &str, basename: &str) -> Option<(Source, String, Op
     {
         let size = neodesk_core::paths::resolve().ok().and_then(|dirs| {
             let pfx = dirs.data_home.join("neodesk/compat/windows").join(app_id);
-            pfx.is_dir().then(|| dir_size_bounded(&pfx, 5))
+            pfx.is_dir().then(|| windows_app_size_bytes(&pfx))
         });
         return Some((Source::Windows, app_id.to_owned(), size));
     }
@@ -200,7 +217,7 @@ fn compat_desktop_info(path: &str, basename: &str) -> Option<(Source, String, Op
             .unwrap_or_else(|| basename.strip_suffix(".desktop").unwrap_or(basename).to_owned());
         let size = neodesk_core::paths::resolve().ok().and_then(|dirs| {
             let pfx = dirs.data_home.join("neodesk/compat/windows").join(&id);
-            pfx.is_dir().then(|| dir_size_bounded(&pfx, 5))
+            pfx.is_dir().then(|| windows_app_size_bytes(&pfx))
         });
         return Some((Source::Windows, id, size));
     }
@@ -440,5 +457,30 @@ mod tests {
                 vec!["neodesk-compat".to_owned(), "--uninstall-android".to_owned(), "com.spotify.music".to_owned()],
             ]
         );
+    }
+
+    #[test]
+    fn windows_app_size_excludes_drive_c_windows_and_symlinks_and_counts_deep_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app_dir = tmp.path().join("notepadpp");
+        // Shared Windows runtime files (must be excluded)
+        let win_sys = app_dir.join("pfx/drive_c/windows/system32");
+        std::fs::create_dir_all(&win_sys).unwrap();
+        std::fs::write(win_sys.join("shell32.dll"), vec![0_u8; 50_000]).unwrap();
+        // App files deeper than 5 levels (must be counted)
+        let deep = app_dir.join("pfx/drive_c/Program Files/Notepad++/plugins/a/b/c");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("plugin.dll"), vec![1_u8; 4_096]).unwrap();
+        // External symlink target (must NOT be followed)
+        let external = tmp.path().join("external");
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(external.join("huge.bin"), vec![2_u8; 80_000]).unwrap();
+        std::fs::create_dir_all(app_dir.join("pfx/dosdevices")).unwrap();
+        std::os::unix::fs::symlink(&external, app_dir.join("pfx/dosdevices/z:")).unwrap();
+        let users_dir = app_dir.join("pfx/drive_c/users/u");
+        std::fs::create_dir_all(&users_dir).unwrap();
+        std::os::unix::fs::symlink(&external, users_dir.join("Desktop")).unwrap();
+
+        assert_eq!(windows_app_size_bytes(&app_dir), 4_096);
     }
 }

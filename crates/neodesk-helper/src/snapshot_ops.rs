@@ -312,7 +312,7 @@ pub(crate) fn snapshot_create(reason: &str, env: &mut Environment<'_>) -> Result
         let _ = writeln!(std::io::stdout(), "Root filesystem is not Btrfs — skipping snapshot.");
         return Ok(());
     }
-    if !env.use_mock_stdin_exec && !env.btrfs_bin.is_file() {
+    if !env.is_test_mock() && !env.btrfs_bin.is_file() {
         return Err(HelperError::Failed("btrfs-progs (/usr/bin/btrfs) is not installed".to_owned()));
     }
 
@@ -343,7 +343,7 @@ pub(crate) fn snapshot_create(reason: &str, env: &mut Environment<'_>) -> Result
     if code != 0 {
         return Err(HelperError::Failed(format!("btrfs subvolume snapshot failed with exit status {code}")));
     }
-    if env.use_mock_stdin_exec && !target.exists() {
+    if env.is_test_mock() && !target.exists() {
         fs::create_dir_all(&target)?;
     }
 
@@ -355,7 +355,7 @@ pub(crate) fn snapshot_create(reason: &str, env: &mut Environment<'_>) -> Result
             let old_path = env.snapshots_dir.join(old);
             let old_str = old_path.to_string_lossy().into_owned();
             let del_rc = (env.run)(&[&btrfs_str, "subvolume", "delete", &old_str]);
-            if del_rc == 0 && env.use_mock_stdin_exec && old_path.exists() {
+            if del_rc == 0 && env.is_test_mock() && old_path.exists() {
                 let _ = fs::remove_dir_all(&old_path);
             }
         }
@@ -384,7 +384,7 @@ pub(crate) fn snapshot_delete(name: &str, env: &mut Environment<'_>) -> Result<(
     if code != 0 {
         return Err(HelperError::Failed(format!("btrfs subvolume delete failed with exit status {code}")));
     }
-    if env.use_mock_stdin_exec && target.exists() {
+    if env.is_test_mock() && target.exists() {
         fs::remove_dir_all(&target)?;
     }
 

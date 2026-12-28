@@ -18,6 +18,7 @@ use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
 use crate::catalog::{self, AppEntry, Category, PackageDetail, PackageSource, PendingUpdate, RepoIndex, msstore};
+use crate::odrs::{self, AppStorefrontMedia, OdrsRatingsIndex};
 use crate::showcase;
 
 const DEFAULT_WIDTH: i32 = 1120;
@@ -191,6 +192,15 @@ progressbar.store-rating-bar progress {
     background: rgba(18, 11, 14, 0.92);
     border: 1px solid rgba(224, 191, 184, 0.22);
     border-radius: 14px;
+    padding: 0;
+    box-shadow: none;
+}
+.store-preview-slide:hover {
+    border-color: rgba(240, 212, 207, 0.52);
+}
+window.store-lightbox {
+    background: rgba(14, 10, 12, 0.96);
+    color: #fff0ec;
 }
 .store-preview-caption {
     padding: 10px 12px;
@@ -305,18 +315,44 @@ pub fn install_style(display: &gdk::Display) {
 }
 
 enum WorkerEvent {
-    IndexLoaded { index: RepoIndex, installed: Vec<AppEntry>, updates: Vec<PendingUpdate>, ms_account: Option<String> },
-    SearchResults { seq: u64, query: String, items: Vec<AppEntry>, from_msstore: bool },
-    DetailLoaded { detail: PackageDetail },
-    PackageChanged { package: String, title: String, installed: bool, result: Result<(), String> },
-    SystemUpdated { result: Result<String, String> },
-    ActionFinished { message: String, is_error: bool, refresh: bool },
+    IndexLoaded {
+        index: RepoIndex,
+        installed: Vec<AppEntry>,
+        updates: Vec<PendingUpdate>,
+        ms_account: Option<String>,
+        odrs_ratings: OdrsRatingsIndex,
+    },
+    SearchResults {
+        seq: u64,
+        query: String,
+        items: Vec<AppEntry>,
+        from_msstore: bool,
+    },
+    DetailLoaded {
+        detail: PackageDetail,
+        media: AppStorefrontMedia,
+    },
+    PackageChanged {
+        package: String,
+        title: String,
+        installed: bool,
+        result: Result<(), String>,
+    },
+    SystemUpdated {
+        result: Result<String, String>,
+    },
+    ActionFinished {
+        message: String,
+        is_error: bool,
+        refresh: bool,
+    },
 }
 
 /// Top-level native GTK 4 **App Store** window controller.
 pub struct StoreWindow {
     window: gtk::ApplicationWindow,
     index: RefCell<RepoIndex>,
+    odrs_ratings: RefCell<OdrsRatingsIndex>,
     installed_apps: RefCell<Vec<AppEntry>>,
     updates: RefCell<Vec<PendingUpdate>>,
     ms_account: RefCell<Option<String>>,
@@ -326,6 +362,7 @@ pub struct StoreWindow {
     search_timer: RefCell<Option<glib::SourceId>>,
     busy_package: RefCell<Option<String>>,
     active_detail: RefCell<Option<PackageDetail>>,
+    active_media: RefCell<Option<AppStorefrontMedia>>,
 
     back_btn: gtk::Button,
     sidebar_toggle_btn: gtk::ToggleButton,
@@ -393,6 +430,7 @@ impl StoreWindow {
         let store = Rc::new(Self {
             window: window.clone(),
             index: RefCell::new(RepoIndex::default()),
+            odrs_ratings: RefCell::new(OdrsRatingsIndex::default()),
             installed_apps: RefCell::new(Vec::new()),
             updates: RefCell::new(Vec::new()),
             ms_account: RefCell::new(None),
@@ -402,6 +440,7 @@ impl StoreWindow {
             search_timer: RefCell::new(None),
             busy_package: RefCell::new(None),
             active_detail: RefCell::new(None),
+            active_media: RefCell::new(None),
             back_btn,
             sidebar_toggle_btn,
             refresh_btn,
@@ -733,6 +772,7 @@ impl StoreWindow {
         self.highlight_nav(category);
         self.back_btn.set_visible(false);
         self.active_detail.replace(None);
+        self.active_media.replace(None);
         if !self.search_entry.text().is_empty() {
             self.search_entry.set_text("");
         }
@@ -746,6 +786,7 @@ impl StoreWindow {
     fn leave_detail(self: &Rc<Self>) {
         self.back_btn.set_visible(false);
         self.active_detail.replace(None);
+        self.active_media.replace(None);
         if self.category.get() == Category::Updates && self.search_query.borrow().trim().is_empty() {
             self.stack.set_visible_child_name("updates");
         } else {
@@ -761,7 +802,8 @@ impl StoreWindow {
             let installed = index.list_installed();
             let updates = catalog::check_updates();
             let ms_account = msstore::linked_microsoft_account();
-            let _ = tx.send(WorkerEvent::IndexLoaded { index, installed, updates, ms_account });
+            let odrs_ratings = odrs::load_ratings_index();
+            let _ = tx.send(WorkerEvent::IndexLoaded { index, installed, updates, ms_account, odrs_ratings });
             wake_ui();
         });
     }
@@ -815,7 +857,7 @@ impl StoreWindow {
     fn open_detail(self: &Rc<Self>, entry: &AppEntry) {
         self.back_btn.set_visible(true);
         self.stack.set_visible_child_name("detail");
-        let placeholder = PackageDetail {
+        let loading = PackageDetail {
             entry: entry.clone(),
             download_size: "Loading…".to_owned(),
             installed_size: "Loading…".to_owned(),
@@ -824,12 +866,21 @@ impl StoreWindow {
             depends_on: Vec::new(),
             desktop_id: None,
         };
-        self.render_detail(&placeholder);
+        let initial_media = AppStorefrontMedia {
+            rating: self.odrs_ratings.borrow().get_for_entry(entry).cloned(),
+            rating_source: if entry.source == PackageSource::MicrosoftStore { "Microsoft Store" } else { "GNOME ODRS" },
+            ..AppStorefrontMedia::default()
+        };
+        self.active_detail.replace(Some(loading.clone()));
+        self.active_media.replace(Some(initial_media.clone()));
+        self.render_detail(&loading, Some(&initial_media));
         let entry = entry.clone();
+        let ratings_snapshot = self.odrs_ratings.borrow().clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let detail = catalog::load_detail(&entry);
-            let _ = tx.send(WorkerEvent::DetailLoaded { detail });
+            let media = odrs::load_storefront_media(&entry, &ratings_snapshot);
+            let _ = tx.send(WorkerEvent::DetailLoaded { detail, media });
             wake_ui();
         });
     }
@@ -920,11 +971,12 @@ impl StoreWindow {
     #[allow(clippy::too_many_lines)]
     fn handle_event(self: &Rc<Self>, event: WorkerEvent) {
         match event {
-            WorkerEvent::IndexLoaded { index, installed, updates, ms_account } => {
+            WorkerEvent::IndexLoaded { index, installed, updates, ms_account, odrs_ratings } => {
                 let avail_count = index.available.len();
                 let inst_count = installed.len();
                 let upd_count = updates.len();
                 self.index.replace(index);
+                self.odrs_ratings.replace(odrs_ratings);
                 self.installed_apps.replace(installed);
                 self.updates.replace(updates);
                 self.ms_account.replace(ms_account);
@@ -967,10 +1019,13 @@ impl StoreWindow {
                     false,
                 );
             }
-            WorkerEvent::DetailLoaded { detail } => {
-                self.active_detail.replace(Some(detail.clone()));
-                if self.stack.visible_child_name().as_deref() == Some("detail") {
-                    self.render_detail(&detail);
+            WorkerEvent::DetailLoaded { detail, media } => {
+                let matches_open =
+                    self.active_detail.borrow().as_ref().is_some_and(|cur| cur.entry.package == detail.entry.package);
+                if self.stack.visible_child_name().as_deref() == Some("detail") && matches_open {
+                    self.active_detail.replace(Some(detail.clone()));
+                    self.active_media.replace(Some(media.clone()));
+                    self.render_detail(&detail, Some(&media));
                 }
             }
             WorkerEvent::PackageChanged { package, title, installed, result } => {
@@ -980,6 +1035,7 @@ impl StoreWindow {
                         let verb = if installed { "Installed" } else { "Uninstalled" };
                         self.set_status(&format!("{verb} {title}"), false, false);
                         let current_detail = self.active_detail.borrow().clone();
+                        let current_media = self.active_media.borrow().clone();
                         if let Some(mut detail) = current_detail
                             && detail.entry.package == package
                         {
@@ -987,7 +1043,7 @@ impl StoreWindow {
                             detail.desktop_id = if installed { catalog::find_desktop_id(&package) } else { None };
                             self.active_detail.replace(Some(detail.clone()));
                             if self.stack.visible_child_name().as_deref() == Some("detail") {
-                                self.render_detail(&detail);
+                                self.render_detail(&detail, current_media.as_ref());
                             }
                         }
                         self.refresh_all();
@@ -1026,7 +1082,8 @@ impl StoreWindow {
         if self.stack.visible_child_name().as_deref() == Some("detail")
             && let Some(detail) = self.active_detail.borrow().clone()
         {
-            self.render_detail(&detail);
+            let media = self.active_media.borrow().clone();
+            self.render_detail(&detail, media.as_ref());
             return;
         }
         let query = self.search_query.borrow().clone();
@@ -1401,17 +1458,25 @@ impl StoreWindow {
         }
         info.append(&top_row);
 
-        if let Some(prof) = showcase::profile_for(&entry.package) {
-            let meta_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
-            meta_row.append(
-                &gtk::Label::builder()
-                    .label(prof.developer)
-                    .xalign(0.0)
-                    .ellipsize(pango::EllipsizeMode::End)
-                    .width_chars(1)
-                    .css_classes(["store-dev-line"])
-                    .build(),
-            );
+        let prof = showcase::profile_for(&entry.package);
+        let live_rating = self.odrs_ratings.borrow().get_for_entry(entry).cloned();
+        if prof.is_some() || live_rating.is_some() {
+            let meta_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+            if let Some(prof) = prof {
+                meta_row.append(
+                    &gtk::Label::builder()
+                        .label(prof.developer)
+                        .xalign(0.0)
+                        .ellipsize(pango::EllipsizeMode::End)
+                        .width_chars(1)
+                        .css_classes(["store-dev-line"])
+                        .build(),
+                );
+            }
+            if let Some(rating) = live_rating {
+                let lbl = format!("\u{2605} {:.1} ({})", rating.average, odrs::format_thousands(rating.total));
+                meta_row.append(&gtk::Label::builder().label(lbl).xalign(0.0).css_classes(["store-stars"]).build());
+            }
             info.append(&meta_row);
         }
 
@@ -1479,30 +1544,74 @@ impl StoreWindow {
         widget.add_controller(click);
     }
 
-    fn render_detail(self: &Rc<Self>, detail: &PackageDetail) {
+    fn render_detail(self: &Rc<Self>, detail: &PackageDetail, media: Option<&AppStorefrontMedia>) {
         clear_box(&self.detail_box);
         self.detail_header.replace(None);
         self.detail_meta_flow.replace(None);
         let profile = showcase::profile_for(&detail.entry.package);
-        let developer = profile.map_or_else(|| friendly_developer(&detail.entry), |p| p.developer);
-        let header = self.build_detail_header(detail, profile);
+        let header = self.build_detail_header(detail, profile, media);
         self.detail_header.replace(Some(header.clone()));
         self.detail_box.append(&header);
-        self.detail_box.append(&showcase::build_preview_gallery(&detail.entry.title, developer, profile));
+        if let Some(m) = media
+            && !m.screenshots.is_empty()
+        {
+            self.detail_box.append(&self.build_screenshots_gallery(&detail.entry.title, &m.screenshots));
+        }
         self.detail_box.append(&build_detail_about(detail, profile));
         let meta = build_detail_meta(detail, profile);
         self.detail_meta_flow.replace(Some(meta.clone()));
         self.detail_box.append(&meta);
+        if let Some(m) = media
+            && let Some(ratings_section) = build_detail_ratings(m)
+        {
+            self.detail_box.append(&ratings_section);
+        }
         if let Some(extra) = build_detail_extra(detail) {
             self.detail_box.append(&extra);
         }
         self.sync_responsive_widgets();
     }
 
+    fn build_screenshots_gallery(self: &Rc<Self>, app_title: &str, screenshots: &[odrs::CachedScreenshot]) -> gtk::Box {
+        let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_bottom(16).build();
+        section.add_css_class("store-detail-card");
+        section
+            .append(&gtk::Label::builder().label("SCREENSHOTS").xalign(0.0).css_classes(["store-meta-label"]).build());
+
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .build();
+        let strip = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
+        for shot in screenshots {
+            let pic = gtk::Picture::for_filename(&shot.path);
+            pic.set_content_fit(gtk::ContentFit::Cover);
+            pic.set_size_request(320, 196);
+            pic.set_can_shrink(true);
+            let btn = gtk::Button::builder().child(&pic).overflow(gtk::Overflow::Hidden).build();
+            btn.add_css_class("store-preview-slide");
+            if !shot.caption.is_empty() {
+                btn.set_tooltip_text(Some(&shot.caption));
+            }
+            let parent = self.window.clone();
+            let path = shot.path.clone();
+            let caption = if shot.caption.is_empty() { app_title.to_owned() } else { shot.caption.clone() };
+            btn.connect_clicked(move |_| {
+                open_screenshot_lightbox(&parent, &caption, &path);
+            });
+            strip.append(&btn);
+        }
+        scroller.set_child(Some(&strip));
+        section.append(&scroller);
+        section
+    }
+
     fn build_detail_header(
         self: &Rc<Self>,
         detail: &PackageDetail,
         profile: Option<&showcase::StorefrontProfile>,
+        media: Option<&AppStorefrontMedia>,
     ) -> gtk::Box {
         let entry = &detail.entry;
 
@@ -1526,21 +1635,27 @@ impl StoreWindow {
         title.add_css_class("store-detail-title");
         heading_col.append(&title);
 
-        if let Some(prof) = profile {
+        let age_rating = media.and_then(|m| m.age_rating.as_deref());
+        let rating = media.and_then(|m| m.rating.as_ref());
+        if profile.is_some() || age_rating.is_some() || rating.is_some() {
             let sub = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-            sub.append(
-                &gtk::Label::builder()
-                    .label(prof.developer)
-                    .xalign(0.0)
-                    .ellipsize(pango::EllipsizeMode::End)
-                    .width_chars(1)
-                    .css_classes(["store-dev-line"])
-                    .build(),
-            );
-            if !prof.age_rating.is_empty() {
+            if let Some(prof) = profile {
                 sub.append(
-                    &gtk::Label::builder().label(prof.age_rating).xalign(0.0).css_classes(["store-pill"]).build(),
+                    &gtk::Label::builder()
+                        .label(prof.developer)
+                        .xalign(0.0)
+                        .ellipsize(pango::EllipsizeMode::End)
+                        .width_chars(1)
+                        .css_classes(["store-dev-line"])
+                        .build(),
                 );
+            }
+            if let Some(r) = rating {
+                let lbl = format!("\u{2605} {:.1} ({})", r.average, odrs::format_thousands(r.total));
+                sub.append(&gtk::Label::builder().label(lbl).xalign(0.0).css_classes(["store-stars"]).build());
+            }
+            if let Some(age) = age_rating {
+                sub.append(&gtk::Label::builder().label(age).xalign(0.0).css_classes(["store-pill"]).build());
             }
             heading_col.append(&sub);
         }
@@ -1884,12 +1999,15 @@ fn build_detail_meta(detail: &PackageDetail, profile: Option<&showcase::Storefro
         .row_spacing(12)
         .margin_bottom(16)
         .build();
-    let meta_items = [
-        ("DEVELOPER", profile.map_or_else(|| friendly_developer(entry), |p| p.developer)),
-        ("VERSION", if entry.version.is_empty() { "—" } else { entry.version.as_str() }),
-        ("DOWNLOAD SIZE", if detail.download_size.is_empty() { "—" } else { detail.download_size.as_str() }),
-        ("INSTALLED SIZE", if detail.installed_size.is_empty() { "—" } else { detail.installed_size.as_str() }),
-    ];
+    let mut meta_items: Vec<(&str, &str)> =
+        vec![("DEVELOPER", profile.map_or_else(|| friendly_developer(entry), |p| p.developer))];
+    if !entry.version.is_empty() {
+        meta_items.push(("VERSION", entry.version.as_str()));
+    }
+    meta_items
+        .push(("DOWNLOAD SIZE", if detail.download_size.is_empty() { "—" } else { detail.download_size.as_str() }));
+    meta_items
+        .push(("INSTALLED SIZE", if detail.installed_size.is_empty() { "—" } else { detail.installed_size.as_str() }));
     for (label, value) in meta_items {
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 2);
         cell.add_css_class("store-detail-meta-tile");
@@ -1902,6 +2020,163 @@ fn build_detail_meta(detail: &PackageDetail, profile: Option<&showcase::Storefro
         meta_grid.insert(&cell, -1);
     }
     meta_grid
+}
+
+#[allow(clippy::too_many_lines)]
+fn build_detail_ratings(media: &AppStorefrontMedia) -> Option<gtk::Box> {
+    let rating = media.rating.as_ref()?;
+    if rating.total == 0 {
+        return None;
+    }
+    let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_bottom(16).build();
+    section.add_css_class("store-detail-card");
+    section.append(
+        &gtk::Label::builder().label("RATINGS & REVIEWS").xalign(0.0).css_classes(["store-meta-label"]).build(),
+    );
+
+    let summary_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(20).build();
+    let score_col =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).valign(gtk::Align::Center).build();
+    score_col.append(
+        &gtk::Label::builder()
+            .label(format!("{:.1}", rating.average))
+            .xalign(0.0)
+            .css_classes(["store-rating-big"])
+            .build(),
+    );
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let rounded = u8::try_from(rating.average.round().clamp(1.0, 5.0) as u64).unwrap_or(5);
+    score_col.append(
+        &gtk::Label::builder().label(odrs::stars_glyph(rounded)).xalign(0.0).css_classes(["store-stars"]).build(),
+    );
+    let count_lbl = format!(
+        "{} {} · {}",
+        odrs::format_thousands(rating.total),
+        if rating.total == 1 { "rating" } else { "ratings" },
+        media.rating_source
+    );
+    score_col.append(&gtk::Label::builder().label(count_lbl).xalign(0.0).css_classes(["store-dev-line"]).build());
+    summary_row.append(&score_col);
+
+    // Show genuine per-star histogram bars when star breakdown counts are present (ODRS).
+    let stars_sum: u64 = rating.stars.iter().sum();
+    if stars_sum > 0 {
+        let bars_col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        for star_idx in (0..5).rev() {
+            let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+            row.append(
+                &gtk::Label::builder()
+                    .label(format!("{} \u{2605}", star_idx + 1))
+                    .width_chars(3)
+                    .xalign(1.0)
+                    .css_classes(["store-dev-line"])
+                    .build(),
+            );
+            let bar = gtk::ProgressBar::new();
+            bar.add_css_class("store-rating-bar");
+            bar.set_hexpand(true);
+            bar.set_valign(gtk::Align::Center);
+            #[allow(clippy::cast_precision_loss)]
+            bar.set_fraction((rating.stars[star_idx] as f64) / (stars_sum as f64));
+            row.append(&bar);
+            row.append(
+                &gtk::Label::builder()
+                    .label(odrs::format_thousands(rating.stars[star_idx]))
+                    .width_chars(5)
+                    .xalign(1.0)
+                    .css_classes(["store-dev-line"])
+                    .build(),
+            );
+            bars_col.append(&row);
+        }
+        summary_row.append(&bars_col);
+    }
+    section.append(&summary_row);
+
+    for rev in media.reviews.iter().take(6) {
+        let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+        card.add_css_class("store-review-card");
+        let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+        top.append(
+            &gtk::Label::builder()
+                .label(odrs::stars_glyph(rev.rating))
+                .xalign(0.0)
+                .css_classes(["store-stars"])
+                .build(),
+        );
+        if !rev.summary.is_empty() {
+            top.append(
+                &gtk::Label::builder()
+                    .label(&rev.summary)
+                    .xalign(0.0)
+                    .ellipsize(pango::EllipsizeMode::End)
+                    .hexpand(true)
+                    .css_classes(["store-app-title"])
+                    .build(),
+            );
+        }
+        let meta = match (rev.author.as_str(), rev.date.as_str()) {
+            (a, d) if !d.is_empty() => format!("{a} · {d}"),
+            (a, _) => a.to_owned(),
+        };
+        top.append(&gtk::Label::builder().label(meta).xalign(1.0).css_classes(["store-dev-line"]).build());
+        card.append(&top);
+        if !rev.description.is_empty() {
+            card.append(
+                &gtk::Label::builder()
+                    .label(&rev.description)
+                    .xalign(0.0)
+                    .wrap(true)
+                    .wrap_mode(pango::WrapMode::WordChar)
+                    .css_classes(["store-app-summary"])
+                    .build(),
+            );
+        }
+        section.append(&card);
+    }
+    Some(section)
+}
+
+fn open_screenshot_lightbox(parent: &gtk::ApplicationWindow, title: &str, path: &std::path::Path) {
+    let win = gtk::Window::builder()
+        .transient_for(parent)
+        .modal(true)
+        .title(title)
+        .default_width(960)
+        .default_height(640)
+        .build();
+    win.add_css_class("store-lightbox");
+    let pic = gtk::Picture::for_filename(path);
+    pic.set_content_fit(gtk::ContentFit::Contain);
+    pic.set_can_shrink(true);
+    pic.set_hexpand(true);
+    pic.set_vexpand(true);
+    let container = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    container.append(&pic);
+    win.set_child(Some(&container));
+    let keys = gtk::EventControllerKey::new();
+    let w_close = win.clone();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            w_close.close();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    win.add_controller(keys);
+    win.present();
 }
 
 fn build_detail_extra(detail: &PackageDetail) -> Option<gtk::Box> {

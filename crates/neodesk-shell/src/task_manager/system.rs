@@ -360,13 +360,18 @@ impl Default for Collector {
 
 fn build_desktop_exe_index() -> HashMap<String, (String, Option<String>)> {
     let mut map = HashMap::new();
+    // Index by StartupWMClass, desktop stem, and last dotted segment (covers `notepad++.exe` -> "Notepad++").
+    for (key, win_app) in desktop_entries::by_window_class() {
+        let icon = win_app.icon.as_ref().and_then(IconExt::to_string).map(|s| s.to_string()).filter(|s| !s.is_empty());
+        map.entry(key).or_insert_with(|| (win_app.name, icon));
+    }
     for app in desktop_entries::user_applications() {
         let icon = app.icon.as_ref().and_then(IconExt::to_string).map(|s| s.to_string()).filter(|s| !s.is_empty());
         // Match by .desktop Exec= binary basename (skipping env / wrappers / neodesk-compat).
         if let Some(exec_key) = extract_desktop_exec_key(&app.executable) {
             map.entry(exec_key).or_insert_with(|| (app.name.clone(), icon.clone()));
         }
-        // Match by StartupWMClass / desktop id stem (e.g. `notepad++.exe` or `neodesk-explorer`).
+        // Match by desktop id stem (e.g. `neodesk-explorer`).
         let id_stem = app.id.trim_end_matches(".desktop").to_ascii_lowercase();
         if let Some(last) = id_stem.rsplit('.').next()
             && !last.is_empty()
@@ -416,17 +421,27 @@ fn extract_desktop_exec_key(exec: &str) -> Option<String> {
     None
 }
 
-/// Extract the full, untruncated executable name from `/proc/<pid>/cmdline` (falling back to `comm`).
+/// Extract the full, untruncated executable name from raw NUL-separated `/proc/<pid>/cmdline` bytes
+/// BEFORE joining arguments with spaces, so paths containing spaces (such as `Program Files/notepad++/notepad++.exe`)
+/// keep their real filename instead of truncating at `"Program"` (`#131`).
 #[must_use]
-pub fn extract_full_process_name(comm: &str, cmdline: &str) -> String {
-    let trimmed = cmdline.trim();
-    if trimmed.is_empty() || trimmed.starts_with('[') {
-        return comm.to_owned();
-    }
-    let mut tokens = trimmed.split_whitespace();
-    let Some(first) = tokens.next() else {
+pub fn extract_full_process_name_from_raw(comm: &str, raw_cmdline: &[u8]) -> String {
+    let args: Vec<String> = raw_cmdline
+        .split(|&b| b == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect();
+    extract_full_process_name_from_args(comm, &args)
+}
+
+fn extract_full_process_name_from_args(comm: &str, args: &[String]) -> String {
+    let Some(first) = args.first() else {
         return comm.to_owned();
     };
+    if first.starts_with('[') {
+        return comm.to_owned();
+    }
     let clean_first = first.trim_matches(['"', '\'']);
     let base_first = clean_first.rsplit(['/', '\\']).next().unwrap_or(clean_first);
     // If launched through a wine wrapper or interpreter, pick the Windows `.exe` argument when present.
@@ -434,9 +449,9 @@ pub fn extract_full_process_name(comm: &str, cmdline: &str) -> String {
         base_first.to_ascii_lowercase().as_str(),
         "wine" | "wine64" | "wine-preloader" | "wine64-preloader" | "start.exe"
     ) {
-        for tok in tokens {
-            let clean = tok.trim_matches(['"', '\'']);
-            if clean.starts_with('-') || clean.starts_with('/') {
+        for arg in args.iter().skip(1) {
+            let clean = arg.trim_matches(['"', '\'']);
+            if clean.starts_with('-') {
                 continue;
             }
             let b = clean.rsplit(['/', '\\']).next().unwrap_or(clean);
@@ -446,6 +461,25 @@ pub fn extract_full_process_name(comm: &str, cmdline: &str) -> String {
         }
     }
     if base_first.is_empty() { comm.to_owned() } else { base_first.to_owned() }
+}
+
+/// Extract the full, untruncated executable name from a command line string (falling back to `comm`).
+#[must_use]
+pub fn extract_full_process_name(comm: &str, cmdline: &str) -> String {
+    let trimmed = cmdline.trim();
+    if trimmed.is_empty() || trimmed.starts_with('[') {
+        return comm.to_owned();
+    }
+    // Preserve paths with spaces when the string itself ends with `.exe` or contains a path with `.exe`.
+    if let Some(pos) = trimmed.to_ascii_lowercase().find(".exe") {
+        let up_to_exe = &trimmed[..pos + 4];
+        let base = up_to_exe.rsplit(['/', '\\']).next().unwrap_or(up_to_exe).trim_matches(['"', '\'']);
+        if !base.is_empty() && !base.contains(' ') {
+            return base.to_owned();
+        }
+    }
+    let args: Vec<String> = trimmed.split_whitespace().map(str::to_owned).collect();
+    extract_full_process_name_from_args(comm, &args)
 }
 
 fn is_windows_helper_exe(exe_lower: &str) -> bool {
@@ -533,15 +567,53 @@ pub fn is_protected_process(pid: i32, self_pid: i32, exe_lower: &str) -> bool {
         )
 }
 
-fn live_compositor_window_classes(proc_root: &Path) -> HashSet<String> {
+/// Live compositor window ownership snapshot for classifying Apps vs Background Processes (`#131`).
+#[derive(Debug, Default)]
+struct CompositorWindows {
+    /// True when the compositor returned authoritative per-window PIDs (`neodesk-comp`).
+    has_pids: bool,
+    /// PIDs currently owning at least one mapped window.
+    pids: HashSet<i32>,
+    /// Mapped window `wm_class` (lowercase) by owning PID for `.desktop` display-name/icon lookup.
+    class_by_pid: HashMap<i32, String>,
+    /// Fallback window classes when running under a legacy compositor without `WireWindow.pid`.
+    classes: HashSet<String>,
+}
+
+fn live_compositor_windows(proc_root: &Path) -> CompositorWindows {
     if proc_root != Path::new("/proc") {
-        return HashSet::new();
+        return CompositorWindows::default();
+    }
+    if let Some(comp) = neodesk_core::compositor::neodesk::NeoDeskComp::from_env()
+        && let Ok(wins) = comp.wire_windows()
+    {
+        let mut out = CompositorWindows { has_pids: true, ..CompositorWindows::default() };
+        for w in wins {
+            let low = w.wm_class.trim().to_ascii_lowercase();
+            if let Some(pid_u32) = w.pid
+                && let Ok(pid) = i32::try_from(pid_u32)
+            {
+                out.pids.insert(pid);
+                if !low.is_empty() {
+                    out.class_by_pid.entry(pid).or_insert_with(|| low.clone());
+                }
+            }
+            if !low.is_empty() {
+                if let Some(last) = low.rsplit('.').next()
+                    && !last.is_empty()
+                {
+                    out.classes.insert(last.to_owned());
+                }
+                out.classes.insert(low);
+            }
+        }
+        return out;
     }
     let backend = neodesk_core::compositor::active_backend();
     let Ok(wins) = backend.windows() else {
-        return HashSet::new();
+        return CompositorWindows::default();
     };
-    let mut classes = HashSet::new();
+    let mut out = CompositorWindows::default();
     for w in wins {
         for raw in [&w.wm_class, &w.initial_class] {
             let low = raw.trim().to_ascii_lowercase();
@@ -549,13 +621,64 @@ fn live_compositor_window_classes(proc_root: &Path) -> HashSet<String> {
                 if let Some(last) = low.rsplit('.').next()
                     && !last.is_empty()
                 {
-                    classes.insert(last.to_owned());
+                    out.classes.insert(last.to_owned());
                 }
-                classes.insert(low);
+                out.classes.insert(low);
             }
         }
     }
-    classes
+    out
+}
+
+/// True when `neodesk-compat` is running as a headless background helper/bridge or app launcher wrapper
+/// rather than the interactive Games & Windows Apps Hub window (`#131`).
+fn is_compat_background_invocation(exe_lower: &str, raw_cmdline: &[u8]) -> bool {
+    if exe_lower != "neodesk-compat" {
+        return false;
+    }
+    let args: Vec<String> = raw_cmdline
+        .split(|&b| b == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).trim().to_owned())
+        .collect();
+    args.iter().skip(1).any(|a| {
+        matches!(
+            a.as_str(),
+            "--vr-bridge"
+                | "--ble-bridge"
+                | "--watch-android"
+                | "--usbmux-bridge"
+                | "--launch"
+                | "launch"
+                | "--launch-in"
+                | "--launch-android"
+                | "--sync-android"
+                | "--prune-orphans"
+                | "--warm-base-prefix"
+        )
+    })
+}
+
+fn classify_is_app(
+    is_user_proc: bool,
+    is_win_helper: bool,
+    protected: bool,
+    exe_lower: &str,
+    pid: i32,
+    comp_wins: &CompositorWindows,
+) -> bool {
+    if !is_user_proc || is_win_helper || protected || is_background_daemon_exe(exe_lower) {
+        return false;
+    }
+    if comp_wins.has_pids {
+        // Authoritative compositor window ownership: ONLY processes owning an open window appear under Apps (#131).
+        comp_wins.pids.contains(&pid)
+    } else if !comp_wins.classes.is_empty() {
+        comp_wins.classes.contains(exe_lower)
+    } else {
+        // Non-compositor / unit-test /proc snapshot fallback.
+        Path::new(exe_lower).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    }
 }
 
 impl Collector {
@@ -660,7 +783,7 @@ impl Collector {
     fn read_processes(&self, cpu_total_delta: u64, num_cores: usize) -> (Vec<ProcessInfo>, HashMap<i32, u64>, u32) {
         let page_bytes = page_size_bytes();
         let self_pid = i32::try_from(std::process::id()).unwrap_or(0);
-        let window_classes = live_compositor_window_classes(&self.proc_root);
+        let comp_wins = live_compositor_windows(&self.proc_root);
         let mut procs = Vec::new();
         let mut next_jiffies = HashMap::new();
         let mut total_threads = 0_u32;
@@ -674,11 +797,11 @@ impl Collector {
             let Ok(stat_str) = fs::read_to_string(dir.join("stat")) else { continue };
             let Some(parsed) = parse_proc_pid_stat(&stat_str, page_bytes) else { continue };
             let uid = fs::read_to_string(dir.join("status")).ok().and_then(|s| parse_proc_uid(&s)).unwrap_or(0);
-            let cmdline = fs::read(dir.join("cmdline"))
-                .ok()
-                .map(|raw| format_cmdline(&raw))
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| parsed.name.clone());
+            let raw_cmdline = fs::read(dir.join("cmdline")).unwrap_or_default();
+            let cmdline = {
+                let formatted = format_cmdline(&raw_cmdline);
+                if formatted.is_empty() { parsed.name.clone() } else { formatted }
+            };
             let cpu_pct = if cpu_total_delta > 0 {
                 self.prev_proc_jiffies.get(&pid).map_or(0.0, |prev| {
                     let dj = parsed.jiffies.saturating_sub(*prev);
@@ -689,23 +812,24 @@ impl Collector {
                 0.0
             };
             let user = self.passwd.get(&uid).cloned().unwrap_or_else(|| uid.to_string());
-            let full_exe = extract_full_process_name(&parsed.name, &cmdline);
+            let full_exe = extract_full_process_name_from_raw(&parsed.name, &raw_cmdline);
             let exe_lower = full_exe.to_ascii_lowercase();
             let is_win_helper = is_windows_helper_exe(&exe_lower);
+            let is_compat_bg = is_compat_background_invocation(&exe_lower, &raw_cmdline);
             let protected = is_protected_process(pid, self_pid, &exe_lower);
-            let desktop_hit = if is_win_helper { None } else { self.desktop_index.get(&exe_lower) };
+            let win_class_key = comp_wins.class_by_pid.get(&pid).map(String::as_str);
+            let desktop_hit = if is_win_helper || is_compat_bg {
+                None
+            } else {
+                self.desktop_index.get(&exe_lower).or_else(|| win_class_key.and_then(|cls| self.desktop_index.get(cls)))
+            };
             let (display_name, icon) = match desktop_hit {
                 Some((label, ico)) => (label.clone(), ico.clone()),
                 None => (full_exe, None),
             };
             let is_user_proc = uid == self.current_uid && parsed.rss_bytes > 0 && !cmdline.starts_with('[');
-            let is_app = is_user_proc
-                && !is_win_helper
-                && !protected
-                && !is_background_daemon_exe(&exe_lower)
-                && (window_classes.contains(&exe_lower)
-                    || desktop_hit.is_some()
-                    || Path::new(&exe_lower).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")));
+            let is_app =
+                !is_compat_bg && classify_is_app(is_user_proc, is_win_helper, protected, &exe_lower, pid, &comp_wins);
             let group_key = is_win_helper.then(|| "Windows app support".to_owned());
             total_threads = total_threads.saturating_add(parsed.threads);
             next_jiffies.insert(pid, parsed.jiffies);
@@ -1059,8 +1183,8 @@ pub fn signal_process(pid: i32, sig: Signal) -> Result<(), String> {
         return Err(format!("refusing to signal protected PID {pid}"));
     }
     let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-    let cmd = fs::read(format!("/proc/{pid}/cmdline")).map_or_else(|_| String::new(), |raw| format_cmdline(&raw));
-    let exe_lower = extract_full_process_name(comm.trim(), &cmd).to_ascii_lowercase();
+    let raw_cmd = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let exe_lower = extract_full_process_name_from_raw(comm.trim(), &raw_cmd).to_ascii_lowercase();
     if is_protected_process(pid, self_pid, &exe_lower) {
         return Err(format!("refusing to end protected desktop process '{exe_lower}' (PID {pid})"));
     }
@@ -1474,6 +1598,23 @@ mod tests {
             extract_full_process_name("notepad++.exe", "wine64 C:\\Program Files\\Notepad++\\notepad++.exe"),
             "notepad++.exe"
         );
+        // Real Wine process in /proc/<pid>/cmdline: single NUL-terminated argument containing spaces (#131).
+        let real_win_raw =
+            b"/home/user/.local/share/neodesk/compat/windows/notepad/pfx/drive_c/Program Files/notepad-notepad/notepad++.exe\0";
+        assert_eq!(extract_full_process_name_from_raw("notepad++.exe", real_win_raw), "notepad++.exe");
+
+        // Headless neodesk-compat bridges and windowless resident File Explorer stay in Background Processes (#131).
+        assert!(is_compat_background_invocation("neodesk-compat", b"/usr/bin/neodesk-compat\0--vr-bridge\0"));
+        assert!(is_compat_background_invocation("neodesk-compat", b"/usr/bin/neodesk-compat\0--ble-bridge\0"));
+        assert!(is_compat_background_invocation("neodesk-compat", b"/usr/bin/neodesk-compat\0launch\0wg-notepad\0"));
+        assert!(!is_compat_background_invocation("neodesk-compat", b"/usr/bin/neodesk-compat\0"));
+
+        let mut comp_wins = CompositorWindows { has_pids: true, ..CompositorWindows::default() };
+        comp_wins.pids.insert(4242);
+        assert!(classify_is_app(true, false, false, "notepad++.exe", 4242, &comp_wins));
+        assert!(!classify_is_app(true, false, false, "neodesk-explorer", 4300, &comp_wins));
+        assert!(!classify_is_app(true, false, false, "neodesk-compat", 4301, &comp_wins));
+
         assert!(is_windows_helper_exe("wineserver"));
         assert!(is_windows_helper_exe("winedevice.exe"));
         assert!(is_windows_helper_exe("services.exe"));

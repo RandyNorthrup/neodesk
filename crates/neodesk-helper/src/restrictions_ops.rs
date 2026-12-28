@@ -1445,7 +1445,7 @@ fn apply_camera_and_file_acls(
         }
     }
 
-    if needs_udev_reload && (env.use_mock_stdin_exec || Path::new(UDEVADM).is_file()) {
+    if needs_udev_reload && (env.is_test_mock() || Path::new(UDEVADM).is_file()) {
         let _ = (env.run)(&[UDEVADM, "trigger", "--subsystem-match=video4linux", "--action=change"]);
     }
 }
@@ -1536,7 +1536,7 @@ fn sync_wireplumber_for_uid(
             write_atomic_0644(&systemd_dropin, &unit_body)?;
             systemd_changed = true;
         }
-        if !env.use_mock_stdin_exec
+        if !env.is_test_mock()
             && let Some(user_entry) = entry
         {
             let machine = format!("{}@.host", user_entry.username);
@@ -1556,7 +1556,7 @@ fn sync_wireplumber_for_uid(
             systemd_changed = true;
         }
         if (had_wp || had_systemd)
-            && !env.use_mock_stdin_exec
+            && !env.is_test_mock()
             && let Some(user_entry) = entry
         {
             let machine = format!("{}@.host", user_entry.username);
@@ -1602,7 +1602,7 @@ fn apply_wireplumber_dropins(
         }
     }
 
-    if systemd_changed && (env.use_mock_stdin_exec || Path::new(SYSTEMCTL).is_file()) {
+    if systemd_changed && (env.is_test_mock() || Path::new(SYSTEMCTL).is_file()) {
         let _ = (env.run)(&[SYSTEMCTL, "daemon-reload"]);
     }
 }
@@ -1646,7 +1646,7 @@ fn apply_nftables_enforcement(
         .filter(|&uid| uid >= MIN_HUMAN_UID && uid != NOBODY_UID)
         .collect();
     let nft_script = render_nftables_ruleset(&web_uids);
-    if env.use_mock_stdin_exec {
+    if env.is_test_mock() {
         let code = (env.run)(&[NFT, "-f", "-"]);
         if code != 0 {
             warn_restriction("nftables", &format!("nft -f - exited with status {code}"));
@@ -1698,7 +1698,7 @@ fn apply_udev_enforcement(
         Ok(false)
     };
     match udev_res {
-        Ok(true) if env.use_mock_stdin_exec || Path::new(UDEVADM).is_file() => {
+        Ok(true) if env.is_test_mock() || Path::new(UDEVADM).is_file() => {
             let _ = (env.run)(&[UDEVADM, "control", "--reload-rules"]);
             let _ = (env.run)(&[UDEVADM, "trigger", "--subsystem-match=video4linux", "--action=change"]);
         }
@@ -1743,7 +1743,7 @@ pub(crate) fn set_restrictions(username: &str, env: &mut Environment<'_>) -> Res
     };
     write_atomic_0644(&path, &render_policy_toml(&policy))?;
     apply_all_restrictions(env);
-    if policy.web_filter_active() && !env.use_mock_stdin_exec {
+    if policy.web_filter_active() && !env.is_test_mock() {
         let _ = (env.run)(&[SYSTEMCTL, "start", "--no-block", "neodesk-restrictions.service"]);
     }
     Ok(())
@@ -1942,7 +1942,7 @@ pub(crate) fn reset_guest_home(env: &Environment<'_>) -> Result<(), HelperError>
 
     let uid = Uid::from_raw(entry.uid);
     let gid = Gid::from_raw(entry.gid);
-    let apply_chown = !env.use_mock_stdin_exec;
+    let apply_chown = !env.is_test_mock();
 
     if env.skel_dir.exists()
         && let Some(skel_st) = verify_no_symlink_abs(&env.skel_dir)
@@ -2026,7 +2026,7 @@ pub(crate) fn parse_loginctl_active_users(stdout: &str) -> BTreeSet<String> {
 }
 
 fn send_user_warning(entry: &PasswdEntry, urgency: &str, title: &str, body: &str, env: &Environment<'_>) {
-    if env.use_mock_stdin_exec || !Path::new(NOTIFY_SEND).is_file() {
+    if env.is_test_mock() || !Path::new(NOTIFY_SEND).is_file() {
         return;
     }
     let runtime_dir = env.runtime_root.join(entry.uid.to_string());
@@ -2163,7 +2163,7 @@ pub(crate) fn enforce_time_tick(
 
 /// `enforce-time`: inspect live `loginctl` sessions and run one 60-second accounting/enforcement tick.
 pub(crate) fn enforce_time(env: &mut Environment<'_>) -> Result<(), HelperError> {
-    let active_users = if env.use_mock_stdin_exec {
+    let active_users = if env.is_test_mock() {
         BTreeSet::new()
     } else {
         let out = Command::new(LOGINCTL)

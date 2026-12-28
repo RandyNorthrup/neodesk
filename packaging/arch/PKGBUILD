@@ -318,6 +318,8 @@ package() {
 	install -Dm644 data/os/xdg/user-dirs.defaults "$pkgdir/usr/share/neodesk/os/user-dirs.defaults"
 	install -Dm644 data/os/skel/.config/gtk-3.0/settings.ini "$pkgdir/etc/skel/.config/gtk-3.0/settings.ini"
 	install -Dm644 data/os/skel/.config/gtk-4.0/settings.ini "$pkgdir/etc/skel/.config/gtk-4.0/settings.ini"
+	install -Dm644 data/os/glib-2.0/99-neodesk.gschema.override \
+		"$pkgdir/usr/share/glib-2.0/schemas/99-neodesk.gschema.override"
 	install -Dm644 data/os/skel/.config/mimeapps.list "$pkgdir/etc/skel/.config/mimeapps.list"
 	install -Dm644 data/os/skel/.config/xdg-terminals.list "$pkgdir/etc/skel/.config/xdg-terminals.list"
 	install -Dm644 data/os/journald/10-neodesk-fast.conf "$pkgdir/usr/lib/systemd/journald.conf.d/10-neodesk-fast.conf"

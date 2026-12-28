@@ -736,12 +736,15 @@ fn sync_plymouth_and_greeter_theme(theme_key: &str, sync_greeter: bool) {
     if !sync_greeter {
         args.push("--no-greeter");
     }
-    let _ = Command::new(theme_apply::PKEXEC)
+    if let Err(err) = Command::new(theme_apply::PKEXEC)
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .spawn()
+    {
+        let _ = writeln!(io::stderr(), "neodesk: failed to spawn plymouth-theme sync: {err}");
+    }
 }
 
 /// Anything the native command does not implement is a usage error; there is no other CLI to hand it to.

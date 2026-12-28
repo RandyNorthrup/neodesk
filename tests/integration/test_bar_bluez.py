@@ -186,7 +186,7 @@ def test_the_pairing_agent_answers_as_bt_menu_did(mocked: Mocked) -> None:
     assert reply.get_child_value(0).get_uint32() == 42007
     assert secrets()[-1] == ("Pair with Speaker", "Enter the 6-digit passkey shown on Speaker", "passkey")
     _reply, error = ask(mocked, agent_bus, "RequestPasskey", GLib.Variant("(o)", (speaker,)), "(u)")
-    assert "cancelled" in error.lower()
+    assert "canceled" in error.lower()
     _reply, error = ask(mocked, agent_bus, "DisplayPasskey", GLib.Variant("(ouq)", (speaker, 123456, 0)), None)
     assert error == ""
     assert spin(lambda: ("Pairing with Speaker", "Type 123456 on it, then press Enter.") in mocked.notifications())

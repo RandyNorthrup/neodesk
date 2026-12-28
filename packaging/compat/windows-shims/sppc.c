@@ -753,15 +753,14 @@ API SLPersistApplicationPolicies(const SLID *app, const SLID *sku, DWORD flags) 
 API SLRegisterEvent(HSLC h, PCWSTR name, const SLID *app, HANDLE event) { (void)h; (void)event; TRACE_RET("SLRegisterEvent", app, NULL, name, S_OK); }
 API SLUnregisterEvent(HSLC h, PCWSTR name, const SLID *app, HANDLE event) { (void)h; (void)event; TRACE_RET("SLUnregisterEvent", app, NULL, name, S_OK); }
 
-#define OK_STUB(name) API name(void *a, void *b, void *c, void *d) { tracef("sppc shim: " #name "(%p, %p, %p, %p) -> S_OK", a, b, c, d); return S_OK; }
-OK_STUB(SLCallServer)
-OK_STUB(SLDepositMigrationBlob)
-OK_STUB(SLDepositOfflineConfirmationId)
-OK_STUB(SLDepositOfflineConfirmationIdEx)
-OK_STUB(SLDepositStoreToken)
-OK_STUB(SLFireEvent)
-OK_STUB(SLPersistRTSPayloadOverride)
-OK_STUB(SLReArm)
+static LONG activation_in_progress = 0;
+
+/* Benign event / plugin lifecycle hooks matching SLRegisterEvent/SLUnregisterEvent. */
+API SLFireEvent(void *a, void *b, void *c, void *d)
+{
+    tracef("sppc shim: SLFireEvent(%p, %p, %p, %p) -> S_OK", a, b, c, d);
+    return S_OK;
+}
 API SLRegisterPlugin(void *a, void *b, void *c, void *d)
 {
     tracef("sppc shim: SLRegisterPlugin(%p, %p, %p, %p)", a, b, c, d);
@@ -774,26 +773,53 @@ API SLRegisterPlugin(void *a, void *b, void *c, void *d)
     }
     return S_OK;
 }
-OK_STUB(SLSetGenuineInformation)
-OK_STUB(SLUnregisterPlugin)
-OK_STUB(SLpAuthenticateGenuineTicketResponse)
-OK_STUB(SLpBeginGenuineTicketTransaction)
-OK_STUB(SLpClearActivationInProgress)
-OK_STUB(SLpDepositDownlevelGenuineTicket)
-OK_STUB(SLpDepositTokenActivationResponse)
-OK_STUB(SLpGenerateTokenActivationChallenge)
-OK_STUB(SLpGetGenuineBlob)
-OK_STUB(SLpGetGenuineLocal)
-OK_STUB(SLpGetLicenseAcquisitionInfo)
-OK_STUB(SLpGetMSPidInformation)
-OK_STUB(SLpGetMachineUGUID)
-OK_STUB(SLpGetTokenActivationGrantInfo)
-OK_STUB(SLpIAActivateProduct)
-OK_STUB(SLpIsCurrentInstalledProductKeyDefaultKey)
-OK_STUB(SLpProcessVMPipeMessage)
-OK_STUB(SLpSetActivationInProgress)
-OK_STUB(SLpTriggerServiceWorker)
-OK_STUB(SLpVLActivateProduct)
+API SLUnregisterPlugin(void *a, void *b, void *c, void *d)
+{
+    tracef("sppc shim: SLUnregisterPlugin(%p, %p, %p, %p) -> S_OK", a, b, c, d);
+    return S_OK;
+}
+API SLpSetActivationInProgress(void *a, void *b, void *c, void *d)
+{
+    (void)a; (void)b; (void)c; (void)d;
+    InterlockedExchange(&activation_in_progress, 1);
+    tracef("sppc shim: SLpSetActivationInProgress -> S_OK");
+    return S_OK;
+}
+API SLpClearActivationInProgress(void *a, void *b, void *c, void *d)
+{
+    (void)a; (void)b; (void)c; (void)d;
+    InterlockedExchange(&activation_in_progress, 0);
+    tracef("sppc shim: SLpClearActivationInProgress -> S_OK");
+    return S_OK;
+}
+
+/* Honest fail-closed returns for unimplemented activation, server, genuine-ticket, and deposit APIs:
+ * never falsely claim S_OK for operations that were not performed. */
+#define UNIMPL_STUB(name) API name(void *a, void *b, void *c, void *d) { tracef("sppc shim: " #name "(%p, %p, %p, %p) -> E_NOTIMPL", a, b, c, d); return E_NOTIMPL; }
+UNIMPL_STUB(SLCallServer)
+UNIMPL_STUB(SLDepositMigrationBlob)
+UNIMPL_STUB(SLDepositOfflineConfirmationId)
+UNIMPL_STUB(SLDepositOfflineConfirmationIdEx)
+UNIMPL_STUB(SLDepositStoreToken)
+UNIMPL_STUB(SLPersistRTSPayloadOverride)
+UNIMPL_STUB(SLReArm)
+UNIMPL_STUB(SLSetGenuineInformation)
+UNIMPL_STUB(SLpAuthenticateGenuineTicketResponse)
+UNIMPL_STUB(SLpBeginGenuineTicketTransaction)
+UNIMPL_STUB(SLpDepositDownlevelGenuineTicket)
+UNIMPL_STUB(SLpDepositTokenActivationResponse)
+UNIMPL_STUB(SLpGenerateTokenActivationChallenge)
+UNIMPL_STUB(SLpGetGenuineBlob)
+UNIMPL_STUB(SLpGetGenuineLocal)
+UNIMPL_STUB(SLpGetLicenseAcquisitionInfo)
+UNIMPL_STUB(SLpGetMSPidInformation)
+UNIMPL_STUB(SLpGetMachineUGUID)
+UNIMPL_STUB(SLpGetTokenActivationGrantInfo)
+UNIMPL_STUB(SLpIAActivateProduct)
+UNIMPL_STUB(SLpIsCurrentInstalledProductKeyDefaultKey)
+UNIMPL_STUB(SLpProcessVMPipeMessage)
+UNIMPL_STUB(SLpTriggerServiceWorker)
+UNIMPL_STUB(SLpVLActivateProduct)
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 {

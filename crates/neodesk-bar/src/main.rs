@@ -78,6 +78,7 @@ fn serve(dirs: &XdgDirs, settings: &Config) -> u8 {
         log::warn("no Wayland display: the bar must run inside the graphical session");
         return EXIT_FAILED;
     };
+    neodesk_services::theming::follow_gsettings_interface(&display, true);
     use_theme(settings);
     let shown = Bars::new_with_config(settings, &display, feeds(), dirs.home.clone());
     shown.show();

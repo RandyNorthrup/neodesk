@@ -2973,7 +2973,7 @@ DRILLS = [
         "printers-rejects-uri-injection",
         "Printers backend rejects non-printer URI schemes like file://",
         "crates/neodesk-shell/src/settings/system/backends/printers.rs",
-        '    ["ipp://", "ipps://", "socket://", "usb://", "lpd://"].iter().any(|p| trimmed.starts_with(p))',
+        '    ["ipp://", "ipps://", "dnssd://", "socket://", "usb://", "lpd://"].iter().any(|p| trimmed.starts_with(p))',
         "    true",
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::system::backends::printers::tests"),
         r"printer_name_and_uri_validators_reject_injection",

@@ -2782,7 +2782,7 @@
         ],
         [
           "hyprtoolkit",
-          "Hyprland apps"
+          "System dialogs"
         ],
         [
           "sddm",
@@ -2824,7 +2824,7 @@
         ],
         [
           "waybar",
-          "Waybar (the top bar)"
+          "Top bar"
         ],
         [
           "gtk",
@@ -2852,7 +2852,7 @@
         ],
         [
           "hyprtoolkit",
-          "Hyprland apps"
+          "System dialogs"
         ],
         [
           "sddm",
@@ -2901,7 +2901,7 @@
         ],
         [
           "waybar",
-          "Waybar (the top bar)"
+          "Top bar"
         ],
         [
           "gtk",
@@ -2925,7 +2925,7 @@
         ],
         [
           "hyprtoolkit",
-          "Hyprland apps"
+          "System dialogs"
         ]
       ]
     },
@@ -5556,7 +5556,7 @@
     "removals": [
       {
         "app": "viewer.desktop",
-        "message": "Press Really uninstall to remove Viewer (viewer)",
+        "message": "Press Really uninstall to remove Viewer",
         "error": null
       },
       {
@@ -5566,7 +5566,7 @@
       },
       {
         "app": "big.desktop",
-        "message": "Press Really uninstall to remove Big Game (com.big.Game)",
+        "message": "Press Really uninstall to remove Big Game",
         "error": null
       },
       {
@@ -5581,7 +5581,7 @@
       },
       {
         "app": "half.desktop",
-        "message": "Press Really uninstall to remove Half (None)",
+        "message": "Press Really uninstall to remove Half",
         "error": null
       }
     ],

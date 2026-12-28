@@ -459,9 +459,9 @@ impl DockConfig {
 section! {
     /// `[wallpaper]`: the desktop background, drawn by NeoDesk.
     WallpaperConfig = "wallpaper" {
-        mode: String = s("image"), Kind::Str(Some(WALLPAPER_MODES)), "Show an image or a plain colour";
+        mode: String = s("image"), Kind::Str(Some(WALLPAPER_MODES)), "Show an image or a plain color";
         image: String = String::new(), Kind::Str(None), "Image file for every monitor (absolute path or ~/...)";
-        colour: String = s("#0d0809"), Kind::Str(None), "Background colour (#rrggbb)";
+        colour: String = s("#0d0809"), Kind::Str(None), "Background color (#rrggbb)";
         fit: String = s("fill"), Kind::Str(Some(WALLPAPER_FITS)), "How the image fits the screen";
         per_monitor: Vec<String> = Vec::new(), Kind::List(None),
             "Different images per monitor, as OUTPUT=path (e.g. HDMI-A-1=~/b.png)";
@@ -507,7 +507,7 @@ section! {
     /// The click commands run through `sh -c`, like Waybar's `on-click`; left empty, the clock, volume, battery,
     /// Bluetooth and network items open their built-in flyouts.
     BarConfig = "bar" {
-        enabled: bool = true, Kind::Bool, "Show NeoDesk's bar (in place of Waybar)";
+        enabled: bool = true, Kind::Bool, "Show the NeoDesk top bar";
         clock_click: String = String::new(), Kind::Str(None), "Command run when the clock is clicked";
         bluetooth_click: String = String::new(), Kind::Str(None), "Command run when the Bluetooth item is clicked";
         bluetooth_right_click: String = String::new(), Kind::Str(None),
@@ -523,7 +523,7 @@ section! {
             "Image drawn behind the windows in thumbnails (empty: none)";
         preview_wallpaper_fit: String = s("fill"), Kind::Str(Some(PREVIEW_FITS)), "How that image fills a thumbnail";
         preview_background: String = s("#00000000"), Kind::Str(None),
-            "Colour behind the windows in thumbnails (#rrggbb or #rrggbbaa)";
+            "Color behind the windows in thumbnails (#rrggbb or #rrggbbaa)";
     }
 }
 
@@ -552,7 +552,7 @@ section! {
     /// `[explorer]`: File Explorer (it remembers the choices made in it here).
     ExplorerConfig = "explorer" {
         theme: String = s("dark"), Kind::Str(Some(EXPLORER_THEMES)),
-            "File Explorer's palette (default: the desktop's colour scheme)";
+            "File Explorer's palette (default: the desktop's color scheme)";
         show_hidden_items: bool = false, Kind::Bool, "Show items with the Hidden attribute in File Explorer";
         show_dot_files: bool = false, Kind::Bool, "Show files whose name starts with a dot in File Explorer";
         date_format: String = s("application"), Kind::Str(Some(EXPLORER_DATE_FORMATS)), "How File Explorer says dates";
@@ -636,7 +636,7 @@ section! {
         backend: String = s("auto"), Kind::Str(Some(COMPOSITOR_BACKENDS)),
             "Compositor that runs the desktop: 'auto' uses the native compositor when its socket is live, else Hyprland";
         gaps_in: i64 = 2, Kind::Int(Some((Limit::Int(0), Limit::Int(16)))),
-            "Gap between neighbouring windows in logical pixels; 0 lets windows touch";
+            "Gap between neighboring windows in logical pixels; 0 lets windows touch";
         gaps_out: i64 = 4, Kind::Int(Some((Limit::Int(0), Limit::Int(32)))),
             "Gap between the windows and the screen edges in logical pixels";
         cursor_theme: String = String::new(), Kind::Str(None),

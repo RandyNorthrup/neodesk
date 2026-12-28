@@ -273,7 +273,17 @@ impl UpdatesBackend for ArchUpdatesBackend {
         // Ensure `[neodesk]` Cloudflare repository is active before upgrading so custom NeoDesk
         // packages (`neodesk`, `wine-neodesk`, `win11-icon-theme-neodesk`, `ost-bin`) update automatically.
         if !pre_repo.configured {
-            let _ = helper::run_status(&["configure-neodesk-repo".to_owned(), pre_repo.channel.as_str().to_owned()]);
+            match helper::run_status(&["configure-neodesk-repo".to_owned(), pre_repo.channel.as_str().to_owned()]) {
+                Ok((0, _)) => {}
+                Ok((code, detail)) => {
+                    return Err(SettingError(if detail.trim().is_empty() {
+                        format!("Could not configure the NeoDesk update repository (exit {code})")
+                    } else {
+                        detail.trim().to_owned()
+                    }));
+                }
+                Err(err) => return Err(SettingError(err)),
+            }
         }
 
         let argv = vec!["system-upgrade".to_owned()];

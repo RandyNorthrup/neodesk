@@ -114,6 +114,31 @@ post_install() {
 	if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 		gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 	fi
+	if command -v glib-compile-schemas >/dev/null 2>&1 && [ -d /usr/share/glib-2.0/schemas ]; then
+		glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
+	fi
+	# Ensure existing user accounts and greeter have gtk-font-rendering=manual so small GTK 4 text
+	# is never clipped at the top row of pixels at 100% display scale (#159).
+	for _gtk4_home in /home/* /var/lib/greeter; do
+		[ -d "$_gtk4_home" ] || continue
+		_gtk4_dir="$_gtk4_home/.config/gtk-4.0"
+		_gtk4_ini="$_gtk4_dir/settings.ini"
+		if [ -f "$_gtk4_ini" ]; then
+			if ! grep -q '^gtk-font-rendering=' "$_gtk4_ini" 2>/dev/null; then
+				if grep -q '^\[Settings\]' "$_gtk4_ini" 2>/dev/null; then
+					sed -i '/^\[Settings\]/a gtk-font-rendering=manual' "$_gtk4_ini" >/dev/null 2>&1 || true
+				else
+					printf '\n[Settings]\ngtk-font-rendering=manual\n' >>"$_gtk4_ini" 2>/dev/null || true
+				fi
+			fi
+		elif [ -f /etc/skel/.config/gtk-4.0/settings.ini ]; then
+			_owner="$(stat -c '%u:%g' "$_gtk4_home" 2>/dev/null || true)"
+			if [ -n "$_owner" ]; then
+				install -d -m 0755 -o "${_owner%:*}" -g "${_owner#*:}" "$_gtk4_home/.config" "$_gtk4_dir" >/dev/null 2>&1 || true
+				install -m 0644 -o "${_owner%:*}" -g "${_owner#*:}" /etc/skel/.config/gtk-4.0/settings.ini "$_gtk4_ini" >/dev/null 2>&1 || true
+			fi
+		fi
+	done
 	if [ -f /etc/nsswitch.conf ] && ! grep -q 'mdns_minimal' /etc/nsswitch.conf; then
 		sed -i -E 's/^(hosts:.*)\b(resolve|dns)\b/\1mdns_minimal [NOTFOUND=return] \2/' /etc/nsswitch.conf >/dev/null 2>&1 || true
 	fi

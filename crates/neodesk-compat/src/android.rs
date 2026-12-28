@@ -1045,7 +1045,12 @@ pub fn sync_android_apps_once(dirs: &XdgDirs, notify: bool) -> Result<AndroidSyn
                 let _ = export_installed_android_icon(dirs, pkg, &icon_dst);
                 if icon_dst.is_file() {
                     let desktop_text = render_native_desktop_entry(title, pkg, Some(icon_dst.as_path()));
-                    let _ = fs::write(desktop_path_for(dirs, pkg), desktop_text);
+                    if let Err(err) = fs::write(desktop_path_for(dirs, pkg), desktop_text) {
+                        let _ = std::io::Write::write_fmt(
+                            &mut std::io::stderr(),
+                            format_args!("neodesk-compat: could not update Android launcher for {pkg}: {err}\n"),
+                        );
+                    }
                 }
             }
             continue;

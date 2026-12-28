@@ -21,7 +21,7 @@ use super::context::{Desktop, Outbox};
 use super::controls::{Control, PageSpec, RowRun, Section};
 use super::view::{
     ActionId, Command, ControlId, ControlView, Effect, Input, Kind, PageView, Reading, RowActionView, RowView,
-    SectionView, Status, Value,
+    SectionView, Status, StatusMessage, Value,
 };
 
 /// Builds every page (and what the pages share: backends, agents) on Settings' thread.
@@ -203,14 +203,14 @@ impl Registry {
             Command::Refresh { page, editing } => self.refresh(&page, Status::Keep, &editing),
             Command::Set { page, control, input, editing } => {
                 let result = self.apply(&page, control, input);
-                self.refresh(&page, Status::Set(result.err().map(|err| err.0)), &editing);
+                self.refresh(&page, Status::Set(result.err().map(|err| StatusMessage::error(err.0))), &editing);
             }
             Command::Press { page, control } => {
                 let found = self.control(&page, control);
                 if let Some(Control::Action(action)) = found {
                     let message = match (action.run)() {
-                        Ok(message) => message,
-                        Err(err) => Some(err.0),
+                        Ok(message) => message.map(StatusMessage::info),
+                        Err(err) => Some(StatusMessage::error(err.0)),
                     };
                     self.out.send(Effect::PageMessage(page, message));
                 }
@@ -219,8 +219,8 @@ impl Registry {
                 let run = self.built.borrow().get(&page).and_then(|b| b.actions.get(&action).cloned());
                 if let Some(run) = run {
                     let message = match run(text) {
-                        Ok(message) => message,
-                        Err(err) => Some(err.0),
+                        Ok(message) => message.map(StatusMessage::info),
+                        Err(err) => Some(StatusMessage::error(err.0)),
                     };
                     self.refresh(&page, Status::Set(message), &editing);
                 }

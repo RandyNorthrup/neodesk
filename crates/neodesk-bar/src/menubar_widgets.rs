@@ -461,16 +461,22 @@ impl StripTelemetry {
         self.spawn_weather_probe();
     }
 
-    /// Send an MPRIS2 media control command off-thread and re-probe immediately afterward.
+    /// Send an MPRIS2 media control command off-thread and return as soon as the player reflects the change.
     pub fn control_media(&self, action: &'static str) {
         let weak = Rc::downgrade(&self.0);
+        let before = self.0.data.borrow().media.clone();
         let (tx, rx) = std::sync::mpsc::channel::<Option<MediaState>>();
         std::thread::spawn(move || {
             control_media_blocking(action);
-            std::thread::sleep(std::time::Duration::from_millis(80));
-            let _ = tx.send(read_media_blocking());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+            let mut latest = read_media_blocking();
+            while latest == before && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                latest = read_media_blocking();
+            }
+            let _ = tx.send(latest);
         });
-        glib::timeout_add_local(std::time::Duration::from_millis(60), move || match rx.try_recv() {
+        glib::timeout_add_local(std::time::Duration::from_millis(25), move || match rx.try_recv() {
             Ok(state) => {
                 if let Some(inner) = weak.upgrade() {
                     inner.data.borrow_mut().media = state;

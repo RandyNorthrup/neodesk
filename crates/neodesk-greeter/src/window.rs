@@ -15,7 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use gtk::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell as _};
 use neodesk_core::biometric::{
     BiometricKind, BiometricStatus, T2_SEP_LOCKED_MESSAGE, TOUCHID_STATUS_PATH, classify_biometric_kind,
@@ -148,9 +148,31 @@ pub fn build_css(theme: &Theme) -> String {
         .replace("@FAIL@", FAIL_COLOR)
 }
 
-/// Install the active NeoDesk theme CSS on `display` and disable GTK's automatic entry text selection on focus.
+/// Install the active NeoDesk theme CSS on `display`, prevent small-font top-row clipping (`#159`),
+/// sync system interface font/icon defaults (`#163`), and disable GTK's automatic entry text selection on focus.
 pub fn install_style(display: &gdk::Display, theme_name: &str) {
-    gtk::Settings::for_display(display).set_gtk_entry_select_on_focus(false);
+    let settings = gtk::Settings::for_display(display);
+    settings.set_gtk_entry_select_on_focus(false);
+    settings.set_gtk_font_rendering(gtk::FontRendering::Manual);
+    settings.set_gtk_hint_font_metrics(true);
+    if Path::new("/usr/share/glib-2.0/schemas/99-neodesk.gschema.override").is_file()
+        && let Some(schema) =
+            gio::SettingsSchemaSource::default().and_then(|s| s.lookup("org.gnome.desktop.interface", true))
+    {
+        let gs = gio::Settings::new("org.gnome.desktop.interface");
+        if schema.has_key("font-name") {
+            let font = gs.string("font-name");
+            if !font.is_empty() {
+                settings.set_gtk_font_name(Some(&font));
+            }
+        }
+        if schema.has_key("icon-theme") {
+            let icon = gs.string("icon-theme");
+            if !icon.is_empty() {
+                settings.set_gtk_icon_theme_name(Some(&icon));
+            }
+        }
+    }
     let theme = theme_model::builtin(theme_name)
         .or_else(|_| theme_model::builtin("slate"))
         .unwrap_or_else(|_| fallback_theme());

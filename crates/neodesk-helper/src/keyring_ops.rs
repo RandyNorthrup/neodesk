@@ -87,7 +87,8 @@ fn unlock_user_runtime_keyrings(uid: u32, gid: u32, password: &str, env: &Enviro
         return Ok(());
     }
 
-    if env.use_mock_stdin_exec {
+    #[cfg(test)]
+    if env.is_test_mock() {
         match keyring_control::unlock_session_keyrings(&runtime_dir, password) {
             Ok(UnlockOutcome::Unlocked | UnlockOutcome::Unavailable) => return Ok(()),
             Ok(UnlockOutcome::Denied) => {
@@ -129,10 +130,13 @@ pub(crate) fn keyring_seal(env: &mut Environment<'_>) -> Result<(), HelperError>
         return Err(HelperError::Refused("empty or invalid password".to_owned()));
     }
 
+    #[cfg(test)]
     let verified = match &env.mock_verify_password {
         Some(expected) => expected == &password,
         None => neodesk_pam::verify_unix_password(&username, &password).is_ok(),
     };
+    #[cfg(not(test))]
+    let verified = neodesk_pam::verify_unix_password(&username, &password).is_ok();
     if !verified {
         return Err(HelperError::Refused("password did not match Linux account".to_owned()));
     }

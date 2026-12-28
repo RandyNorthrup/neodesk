@@ -183,10 +183,15 @@ pub const CSS: &str = "
   min-width: 0;
 }
 .settings-message {
-  padding: 10px 14px;
+  padding: 10px 16px;
   border-radius: 12px;
-  background: rgba(232, 115, 124, 0.15);
-  border: 1px solid rgba(232, 115, 124, 0.30);
+  background: rgba(24, 20, 24, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+}
+.settings-message-error {
+  background: rgba(58, 22, 28, 0.95);
+  border: 1px solid rgba(232, 115, 124, 0.60);
 }
 .settings-danger { background: #e8737c; color: var(--neodesk-bg); font-weight: 600; }
 .settings-compact { padding: 10px; }
@@ -860,7 +865,8 @@ impl Settings {
     /// Show `text` on the page on show (an operation that finished later).
     fn show_message(&self, text: &str) {
         if let Some(page) = self.inner.pages.borrow().get(&self.current()) {
-            page.show_message(Some(text));
+            let msg = super::view::StatusMessage::info(text.to_owned());
+            page.show_message(Some(&msg));
         }
     }
 
@@ -931,7 +937,7 @@ impl Settings {
             }
             Effect::PageMessage(page, message) => {
                 if let Some(page) = self.inner.pages.borrow().get(&page) {
-                    page.show_message(message.as_deref());
+                    page.show_message(message.as_ref());
                 }
             }
             Effect::Notify(message) => self.show_message(&message),
