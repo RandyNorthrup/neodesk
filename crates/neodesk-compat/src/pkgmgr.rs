@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -214,6 +214,70 @@ fn curl_fetch_text(url: &str, accept: Option<&str>) -> Result<String, String> {
     })
 }
 
+/// Convert an internal compat prefix path into a clean Windows-style display path (`C:\...`).
+#[must_use]
+pub(crate) fn format_windows_display_path(unix_path: &str) -> String {
+    if let Some((_, rel)) = unix_path.split_once("/pfx/drive_c/") {
+        let win_rel = rel.replace('/', "\\");
+        return format!("C:\\{win_rel}");
+    }
+    if let Some((_, rel)) = unix_path.split_once("/drive_c/") {
+        let win_rel = rel.replace('/', "\\");
+        return format!("C:\\{win_rel}");
+    }
+    Path::new(unix_path).file_name().and_then(|n| n.to_str()).unwrap_or(unix_path).to_owned()
+}
+
+/// Emit a structured progress line when `NEODESK_PROGRESS=1` is active (consumed by Store UIs).
+pub(crate) fn emit_gui_progress(pct: u8, received: &str, total: &str, phase: &str) {
+    if std::env::var_os("NEODESK_PROGRESS").is_some_and(|v| v == "1") {
+        let _ = writeln!(std::io::stdout(), "NEODESK_PROGRESS:{pct}:{received}:{total}:{phase}");
+        let _ = std::io::stdout().flush();
+    }
+}
+
+/// Parsed fields from one line of `curl`'s standard transfer meter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CurlProgress {
+    pct: u8,
+    total: String,
+    received: String,
+}
+
+fn parse_curl_progress_line(line: &str) -> Option<CurlProgress> {
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    if cols.len() < 6 {
+        return None;
+    }
+    let pct: u8 = cols[0].parse().ok()?;
+    if pct > 100 {
+        return None;
+    }
+    // Verify cols[2] is also a percentage (0..=100) so header or error lines never match.
+    let recv_pct: u8 = cols[2].parse().ok()?;
+    if recv_pct > 100 {
+        return None;
+    }
+    let total = cols[1].to_owned();
+    let received = cols[3].to_owned();
+    Some(CurlProgress { pct, total, received })
+}
+
+fn format_winget_progress_bar(pct: u8, received: &str, total: &str) -> String {
+    const WIDTH: usize = 30;
+    let filled = ((usize::from(pct.min(100)) * WIDTH) + 50) / 100;
+    let empty = WIDTH.saturating_sub(filled);
+    let bar: String = "\u{2588}".repeat(filled) + &"\u{2591}".repeat(empty);
+    if total != "0" && !total.is_empty() {
+        format!("  [{bar}] {pct:>3}%  {received} / {total}")
+    } else if received != "0" && !received.is_empty() {
+        format!("  [{bar}]  {received} downloaded")
+    } else {
+        format!("  [{bar}] {pct:>3}%")
+    }
+}
+
+#[allow(clippy::too_many_lines)]
 pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
@@ -223,9 +287,13 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
     } else {
         concat!("NeoDesk-PkgMgr/", env!("CARGO_PKG_VERSION"))
     };
-    let output = Command::new("/usr/bin/curl")
+    let gui_mode = std::env::var_os("NEODESK_PROGRESS").is_some_and(|v| v == "1");
+    let quiet_cli = std::env::var_os("NEODESK_QUIET_PROGRESS").is_some_and(|v| v == "1");
+    let is_tty = std::io::stderr().is_terminal();
+
+    let mut child = Command::new("/usr/bin/curl")
         .args([
-            "-fsSL",
+            "-fSL",
             "--retry",
             "4",
             "--retry-delay",
@@ -242,11 +310,94 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
         .arg(dest)
         .arg(url)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|err| format!("spawn curl for {url}: {err}"))?;
-    if !output.status.success() || !dest.is_file() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("download failed for {url}: {}", stderr.trim()));
+
+    let mut error_lines = Vec::new();
+    let mut last_progress: Option<CurlProgress> = None;
+    let mut last_draw = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
+    let mut last_non_tty_pct: Option<u8> = None;
+    let mut drew_tty_line = false;
+
+    if let Some(mut stderr) = child.stderr.take() {
+        let mut buf = [0_u8; 512];
+        let mut line_buf = Vec::with_capacity(256);
+        let mut process_line = |raw: &[u8]| {
+            let text = String::from_utf8_lossy(raw);
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            if let Some(prog) = parse_curl_progress_line(trimmed) {
+                let now = Instant::now();
+                let should_emit = prog.pct == 100
+                    || last_progress.as_ref().is_none_or(|p| p.pct != prog.pct || p.received != prog.received)
+                        && now.duration_since(last_draw) >= Duration::from_millis(120);
+                if should_emit {
+                    last_draw = now;
+                    if gui_mode {
+                        let scaled = u8::try_from((u16::from(prog.pct) * 85) / 100).unwrap_or(85);
+                        emit_gui_progress(scaled, &prog.received, &prog.total, "Downloading");
+                    } else if !quiet_cli {
+                        let rendered = format_winget_progress_bar(prog.pct, &prog.received, &prog.total);
+                        if is_tty {
+                            let _ = write!(std::io::stderr(), "\r{rendered:<68}");
+                            let _ = std::io::stderr().flush();
+                            drew_tty_line = true;
+                        } else if prog.pct == 100 || last_non_tty_pct.is_none_or(|prev| prog.pct >= prev + 20) {
+                            let _ = writeln!(std::io::stderr(), "{rendered}");
+                            let _ = std::io::stderr().flush();
+                            last_non_tty_pct = Some(prog.pct);
+                        }
+                    }
+                }
+                last_progress = Some(prog);
+            } else if trimmed.starts_with("curl:") {
+                error_lines.push(trimmed.to_owned());
+            }
+        };
+
+        loop {
+            match stderr.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    for &b in &buf[..n] {
+                        if b == b'\r' || b == b'\n' {
+                            if !line_buf.is_empty() {
+                                process_line(&line_buf);
+                                line_buf.clear();
+                            }
+                        } else if line_buf.len() < 4096 {
+                            line_buf.push(b);
+                        }
+                    }
+                }
+            }
+        }
+        if !line_buf.is_empty() {
+            process_line(&line_buf);
+        }
+    }
+
+    let status = child.wait().map_err(|err| format!("wait curl for {url}: {err}"))?;
+    if drew_tty_line {
+        if status.success()
+            && let Some(ref prog) = last_progress
+        {
+            let total_disp = if prog.total == "0" { prog.received.as_str() } else { prog.total.as_str() };
+            let rendered = format_winget_progress_bar(100, total_disp, total_disp);
+            let _ = writeln!(std::io::stderr(), "\r{rendered:<68}");
+        } else {
+            let _ = writeln!(std::io::stderr());
+        }
+        let _ = std::io::stderr().flush();
+    }
+
+    if !status.success() || !dest.is_file() {
+        let detail = if error_lines.is_empty() { format!("exit status {status}") } else { error_lines.join("; ") };
+        return Err(format!("download failed for {url}: {detail}"));
     }
     Ok(())
 }
@@ -1517,7 +1668,7 @@ pub(crate) fn install_winget_payload(
     }
 
     let primary_exe = pick_primary_executable(&candidates, pkg_id, display_name, &resolved.commands)
-        .ok_or_else(|| format!("installer for {pkg_id} completed but no Windows executable was found in prefix"))?;
+        .ok_or_else(|| format!("installer for {pkg_id} completed but no Windows executable was found"))?;
 
     for cmd in &resolved.commands {
         if !explicit_bins.iter().any(|(c, _)| c.eq_ignore_ascii_case(cmd)) {
@@ -2162,7 +2313,7 @@ pub fn run_winget_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             out_line("Commands:");
             out_line("  search <query>     Search the official Microsoft winget catalog");
             out_line("  show <id>          Show manifest metadata for a package");
-            out_line("  install <id>       Download, verify SHA-256, and install into an isolated prefix");
+            out_line("  install <id>       Download, verify, and install a Windows app");
             out_line("  list [query]       List installed winget packages");
             out_line("  upgrade [id|--all] Upgrade installed winget packages");
             out_line("  uninstall <id>     Atomically remove an installed winget package");
@@ -2446,12 +2597,13 @@ fn run_winget_install(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                     out_line(&text);
                 }
             } else {
+                let win_path = format_windows_display_path(&pkg.executable);
                 out_line(&format!(
                     "Successfully installed {} [{}] v{} -> {} ({}, sha256={})",
                     pkg.name,
                     pkg.id,
                     pkg.version,
-                    pkg.executable,
+                    win_path,
                     pkg.subsystem,
                     if pkg.checksum_verified { "verified" } else { "unverified" },
                 ));
@@ -2633,7 +2785,7 @@ pub fn run_choco_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             out_line("Commands:");
             out_line("  search <query>     Search Chocolatey Community Repository (OData v2)");
             out_line("  info <id>          Display package metadata, tags & dependencies");
-            out_line("  install <id...>    Download .nupkg, execute install script via pwsh & Wine");
+            out_line("  install <id...>    Download, verify, and install a Windows app");
             out_line("  list [query]       List locally installed Chocolatey packages");
             out_line("  upgrade <id|all>   Upgrade installed Chocolatey packages");
             out_line("  uninstall <id...>  Atomically remove installed Chocolatey packages");
@@ -2788,11 +2940,12 @@ fn run_choco_install(dirs: &XdgDirs, args: &[String]) -> ExitCode {
         match install_choco_package(dirs, id, version.as_deref(), &params) {
             Ok(pkg) => {
                 if !json_out {
+                    let win_path = format_windows_display_path(&pkg.executable);
                     out_line(&format!(
                         "Chocolatey installed {} v{} -> {} ({}, checksum={})",
                         pkg.id,
                         pkg.version,
-                        pkg.executable,
+                        win_path,
                         pkg.subsystem,
                         if pkg.checksum_verified { "verified" } else { "nupkg" },
                     ));
@@ -3037,5 +3190,29 @@ mod webview2_detection_tests {
         })
         .expect("404 should fall back to singleton manifest");
         assert_eq!(manifest.installers.len(), 1);
+    }
+
+    #[test]
+    fn windows_display_path_and_curl_progress_bar_hide_internals() {
+        use super::{format_windows_display_path, format_winget_progress_bar, parse_curl_progress_line};
+
+        assert_eq!(
+            format_windows_display_path(
+                "/home/user/.local/share/neodesk/compat/windows/wg-notepad-notepad/pfx/drive_c/Program Files/Notepad++/notepad++.exe"
+            ),
+            r"C:\Program Files\Notepad++\notepad++.exe"
+        );
+        assert_eq!(format_windows_display_path("/tmp/tool.exe"), "tool.exe");
+
+        let line = " 42 43.8M   42 18.4M    0     0  12.3M      0  0:00:03  0:00:01  0:00:02 12.4M";
+        let p = parse_curl_progress_line(line).expect("parse curl meter");
+        assert_eq!(p.pct, 42);
+        assert_eq!(p.total, "43.8M");
+        assert_eq!(p.received, "18.4M");
+        let bar = format_winget_progress_bar(p.pct, &p.received, &p.total);
+        assert!(bar.contains("42%"));
+        assert!(bar.contains("18.4M / 43.8M"));
+        assert!(parse_curl_progress_line("  % Total    % Received % Xferd").is_none());
+        assert!(parse_curl_progress_line("curl: (22) The requested URL returned error: 404").is_none());
     }
 }

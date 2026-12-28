@@ -22,7 +22,7 @@ use crate::showcase;
 
 const DEFAULT_WIDTH: i32 = 1120;
 const DEFAULT_HEIGHT: i32 = 740;
-const SIDEBAR_WIDTH: i32 = 216;
+const SIDEBAR_WIDTH: i32 = 248;
 const SEARCH_DEBOUNCE_MS: u64 = 240;
 
 const STORE_MENU_PATH: &str = "/org/neodesk/AppStore/Menu";
@@ -345,7 +345,6 @@ pub struct StoreWindow {
     hero_actions: RefCell<Option<gtk::Box>>,
     detail_header: RefCell<Option<gtk::Box>>,
     detail_meta_flow: RefCell<Option<gtk::FlowBox>>,
-    detail_reviews_row: RefCell<Option<gtk::Box>>,
     updates_header: RefCell<Option<gtk::Box>>,
     window_width: Cell<i32>,
     window_height: Cell<i32>,
@@ -421,7 +420,6 @@ impl StoreWindow {
             hero_actions: RefCell::new(None),
             detail_header: RefCell::new(None),
             detail_meta_flow: RefCell::new(None),
-            detail_reviews_row: RefCell::new(None),
             updates_header: RefCell::new(None),
             window_width: Cell::new(DEFAULT_WIDTH),
             window_height: Cell::new(DEFAULT_HEIGHT),
@@ -700,11 +698,6 @@ impl StoreWindow {
                 4
             });
         }
-        if let Some(reviews) = self.detail_reviews_row.borrow().as_ref() {
-            let stack = content_w < 580;
-            reviews.set_orientation(if stack { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
-            reviews.set_homogeneous(!stack);
-        }
         if let Some(upd_hdr) = self.updates_header.borrow().as_ref() {
             upd_hdr.set_orientation(if content_w < 560 {
                 gtk::Orientation::Vertical
@@ -924,6 +917,7 @@ impl StoreWindow {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn handle_event(self: &Rc<Self>, event: WorkerEvent) {
         match event {
             WorkerEvent::IndexLoaded { index, installed, updates, ms_account } => {
@@ -939,10 +933,12 @@ impl StoreWindow {
                 self.updates_badge.set_label(&upd_count.to_string());
                 self.updates_badge.set_visible(upd_count > 0);
                 if self.busy_package.borrow().is_none() {
+                    let inst_fmt = format_count(inst_count);
                     let msg = if avail_count > 0 {
-                        format!("Ready · {avail_count} repository packages · {inst_count} installed")
+                        let avail_fmt = format_count(avail_count);
+                        format!("{avail_fmt} apps and packages available · {inst_fmt} installed")
                     } else {
-                        format!("Ready · {inst_count} installed")
+                        format!("{inst_fmt} installed")
                     };
                     self.set_status(&msg, false, false);
                 }
@@ -957,7 +953,7 @@ impl StoreWindow {
                 self.back_btn.set_visible(false);
                 self.active_detail.replace(None);
                 self.stack.set_visible_child_name("browse");
-                let scope = if from_msstore { "Microsoft Store" } else { "Arch repositories & stores" };
+                let scope = if from_msstore { "Microsoft Store" } else { "App Store & catalogs" };
                 self.render_cards_page(
                     &format!("Search results for \"{query}\""),
                     &format!("{count} package{} found in {scope}", if count == 1 { "" } else { "s" }),
@@ -1115,10 +1111,9 @@ impl StoreWindow {
         let signed = self.ms_account.borrow().clone();
         let sub_text = match &signed {
             Some(acct) => {
-                format!("Signed in as {acct} · Official Win32 & MSIX packages integrate natively into Applications")
+                format!("Signed in as {acct} · Apps from the Microsoft Store integrate directly into Applications")
             }
-            None => "Browse and install official Microsoft Store Win32 & MSIX apps natively with SHA-256 verification"
-                .to_owned(),
+            None => "Browse and install apps from the Microsoft Store directly into Applications".to_owned(),
         };
         let sub =
             gtk::Label::builder().label(&sub_text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
@@ -1401,7 +1396,9 @@ impl StoreWindow {
             .build();
         title_lbl.add_css_class("store-app-title");
         top_row.append(&title_lbl);
-        top_row.append(&status_pill(entry));
+        if let Some(badge) = status_pill(entry) {
+            top_row.append(&badge);
+        }
         info.append(&top_row);
 
         if let Some(prof) = showcase::profile_for(&entry.package) {
@@ -1413,13 +1410,6 @@ impl StoreWindow {
                     .ellipsize(pango::EllipsizeMode::End)
                     .width_chars(1)
                     .css_classes(["store-dev-line"])
-                    .build(),
-            );
-            meta_row.append(
-                &gtk::Label::builder()
-                    .label(format!("\u{2605} {}", showcase::format_rating(prof.rating_tenths)))
-                    .xalign(0.0)
-                    .css_classes(["store-stars"])
                     .build(),
             );
             info.append(&meta_row);
@@ -1493,21 +1483,13 @@ impl StoreWindow {
         clear_box(&self.detail_box);
         self.detail_header.replace(None);
         self.detail_meta_flow.replace(None);
-        self.detail_reviews_row.replace(None);
         let profile = showcase::profile_for(&detail.entry.package);
-        let developer = profile.map_or(detail.entry.repo.as_str(), |p| p.developer);
+        let developer = profile.map_or_else(|| friendly_developer(&detail.entry), |p| p.developer);
         let header = self.build_detail_header(detail, profile);
         self.detail_header.replace(Some(header.clone()));
         self.detail_box.append(&header);
         self.detail_box.append(&showcase::build_preview_gallery(&detail.entry.title, developer, profile));
         self.detail_box.append(&build_detail_about(detail, profile));
-        if let Some(prof) = profile {
-            let ratings = showcase::build_ratings_and_reviews(prof);
-            if let Some(reviews_row) = ratings.last_child().and_downcast::<gtk::Box>() {
-                self.detail_reviews_row.replace(Some(reviews_row));
-            }
-            self.detail_box.append(&ratings);
-        }
         let meta = build_detail_meta(detail, profile);
         self.detail_meta_flow.replace(Some(meta.clone()));
         self.detail_box.append(&meta);
@@ -1555,21 +1537,11 @@ impl StoreWindow {
                     .css_classes(["store-dev-line"])
                     .build(),
             );
-            sub.append(
-                &gtk::Label::builder()
-                    .label(format!(
-                        "\u{2605} {} · {} Ratings · {}",
-                        showcase::format_rating(prof.rating_tenths),
-                        prof.rating_count,
-                        prof.age_rating
-                    ))
-                    .xalign(0.0)
-                    .ellipsize(pango::EllipsizeMode::End)
-                    .width_chars(1)
-                    .hexpand(true)
-                    .css_classes(["store-stars"])
-                    .build(),
-            );
+            if !prof.age_rating.is_empty() {
+                sub.append(
+                    &gtk::Label::builder().label(prof.age_rating).xalign(0.0).css_classes(["store-pill"]).build(),
+                );
+            }
             heading_col.append(&sub);
         }
 
@@ -1762,9 +1734,14 @@ fn build_sidebar() -> (gtk::ScrolledWindow, Vec<(Category, gtk::Button)>, gtk::L
     let sidebar_scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .propagate_natural_width(false)
+        .hexpand(false)
         .width_request(SIDEBAR_WIDTH)
         .build();
-    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    sidebar_scroll.set_hexpand_set(true);
+    sidebar_scroll.set_hexpand(false);
+    let sidebar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(false).build();
+    sidebar.set_hexpand_set(true);
+    sidebar.set_hexpand(false);
     sidebar.add_css_class("store-sidebar");
 
     let discover_hdr = gtk::Label::builder().label("DISCOVER").xalign(0.0).build();
@@ -1830,11 +1807,37 @@ fn pill(text: &str, extra: Option<&str>) -> gtk::Label {
     lbl
 }
 
-fn status_pill(entry: &AppEntry) -> gtk::Label {
+fn format_count(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (idx, ch) in s.chars().enumerate() {
+        if idx > 0 && (s.len() - idx).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn friendly_developer(entry: &AppEntry) -> &'static str {
+    match entry.source {
+        PackageSource::MicrosoftStore => "Microsoft Store",
+        PackageSource::AndroidPlay => "Google Play",
+        PackageSource::Flatpak => "Flathub",
+        PackageSource::VendorDirect | PackageSource::CompatStorefront => "Official Publisher",
+        PackageSource::ArchRepo if entry.repo == "neodesk" => "NeoDesk",
+        PackageSource::ArchRepo | PackageSource::ArchForeign => "Community",
+    }
+}
+
+fn status_pill(entry: &AppEntry) -> Option<gtk::Label> {
     if entry.installed {
-        pill(if entry.system { "System" } else { "Installed" }, Some(if entry.system { "system" } else { "installed" }))
+        Some(pill(
+            if entry.system { "System" } else { "Installed" },
+            Some(if entry.system { "system" } else { "installed" }),
+        ))
     } else {
-        pill(&entry.repo, None)
+        None
     }
 }
 
@@ -1882,7 +1885,7 @@ fn build_detail_meta(detail: &PackageDetail, profile: Option<&showcase::Storefro
         .margin_bottom(16)
         .build();
     let meta_items = [
-        ("DEVELOPER", profile.map_or(entry.repo.as_str(), |p| p.developer)),
+        ("DEVELOPER", profile.map_or_else(|| friendly_developer(entry), |p| p.developer)),
         ("VERSION", if entry.version.is_empty() { "—" } else { entry.version.as_str() }),
         ("DOWNLOAD SIZE", if detail.download_size.is_empty() { "—" } else { detail.download_size.as_str() }),
         ("INSTALLED SIZE", if detail.installed_size.is_empty() { "—" } else { detail.installed_size.as_str() }),

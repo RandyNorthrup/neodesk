@@ -27,8 +27,8 @@ use neodesk_core::paths::XdgDirs;
 use serde_json::{Value, json};
 
 use crate::pkgmgr::{
-    TempWorkDir, compute_sha256_hex, curl_download_file, filename_from_url, install_winget_payload, pkgmgr_temp_dir,
-    prepare_isolated_pkg_prefix,
+    TempWorkDir, compute_sha256_hex, curl_download_file, emit_gui_progress, filename_from_url, install_winget_payload,
+    pkgmgr_temp_dir, prepare_isolated_pkg_prefix,
 };
 use crate::uninstall_installed_app;
 
@@ -678,6 +678,7 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
     }
     let app_id = msstore_app_id(pid);
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
+    emit_gui_progress(0, "", "", "Starting download");
 
     // 1. Inspect official StoreEdgeFD package manifest (handles Win32 XP* apps directly with mandatory SHA-256).
     let manifest_url = format!("{STOREEDGE_MANIFEST_BASE}/{pid}");
@@ -702,6 +703,7 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
         let dl_path = work.0.join(&dl_name);
         let _ = writeln!(std::io::stdout(), "Downloading {} ({pid}) from Microsoft Store…", em.name);
         curl_download_file(&inst.installer_url, &dl_path)?;
+        emit_gui_progress(86, "", "", "Verifying");
         let actual = compute_sha256_hex(&dl_path)?;
         if actual != expected_sha {
             return Err(format!("SHA-256 verification failed for {pid}: expected {expected_sha}, got {actual}"));
@@ -723,8 +725,9 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
         let (package_url, fname, ver, digest) =
             resolve_fe3_msix_download(&ca_file, &dc.wu_category_id, &dc.package_identity_name)?;
         let dl_path = work.0.join(&fname);
-        let _ = writeln!(std::io::stdout(), "Downloading {title} ({pid}) MSIX package from Microsoft Store…");
+        let _ = writeln!(std::io::stdout(), "Downloading {title} ({pid}) from Microsoft Store…");
         curl_download_file(&package_url, &dl_path)?;
+        emit_gui_progress(86, "", "", "Verifying");
         verify_fe3_digest(&dl_path, &digest)?;
         let inst = ResolvedWingetInstaller {
             architecture: "x64".to_owned(),
@@ -740,6 +743,7 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
         (title, ver, inst, dl_path, true)
     };
 
+    emit_gui_progress(90, "", "", "Installing");
     let (pfx, app_manifest, env) = prepare_isolated_pkg_prefix(dirs, &app_id, &display_name, &[])?;
     let res = install_winget_payload(
         dirs,
@@ -755,6 +759,9 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
         None,
         checksum_verified,
     );
+    if res.is_ok() {
+        emit_gui_progress(100, "", "", "Installed");
+    }
     if res.is_err() {
         let _ = uninstall_installed_app(dirs, &app_id);
     }

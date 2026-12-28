@@ -145,8 +145,8 @@ impl PackageSource {
     #[must_use]
     pub const fn badge(self) -> &'static str {
         match self {
-            Self::ArchRepo => "Arch Repo",
-            Self::ArchForeign => "Local / AUR",
+            Self::ArchRepo => "App Store",
+            Self::ArchForeign => "Third-party",
             Self::Flatpak => "Flathub",
             Self::VendorDirect => "Official Vendor",
             Self::CompatStorefront => "1-Click Storefront",
@@ -202,7 +202,7 @@ pub const FLATHUB_APPS: &[FlathubApp] = &[
     FlathubApp {
         app_id: "com.heroicgameslauncher.hgl",
         title: "Heroic Games Launcher",
-        summary: "Open-source launcher for Epic Games, GOG, and Amazon Games with Proton",
+        summary: "Open-source launcher for Epic Games, GOG, and Amazon Games",
         category: Category::Gaming,
         featured: true,
         icon: "applications-games-symbolic",
@@ -210,7 +210,7 @@ pub const FLATHUB_APPS: &[FlathubApp] = &[
     FlathubApp {
         app_id: "com.usebottles.bottles",
         title: "Bottles",
-        summary: "Sandboxed prefix manager for running Windows apps and games effortlessly",
+        summary: "Application environment manager for running Windows apps and games effortlessly",
         category: Category::Gaming,
         featured: false,
         icon: "applications-games-symbolic",
@@ -669,7 +669,7 @@ pub const CURATED_APPS: &[CuratedApp] = &[
     CuratedApp {
         package: "steam",
         title: "Steam",
-        summary: "PC gaming platform with Proton compatibility layer",
+        summary: "PC gaming platform with thousands of native and Windows games",
         category: Category::Gaming,
         featured: true,
         icon: "applications-games-symbolic",

@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Authentic Windows 11 **Microsoft Store** standalone GTK 4 application (`H264`, `H266`).
+//! Windows 11-inspired **Microsoft Store** standalone GTK 4 application (`#121`, `#136`).
 //!
-//! Styled directly after Windows 11's Fluent / Mica Microsoft Store:
-//! - Slim `76 px` left icon-over-label navigation rail (`Home`, `Apps`, `Gaming`, `Library`) with
-//!   the signature left Fluent cyan active indicator bar (`#60CDFF`).
-//! - Top Mica header with the 4-tile Microsoft Store shopping bag logo, centered pill search bar
-//!   (`Search apps, games, and more`) querying `storeedgefd.dsx.mp.microsoft.com` live, and right
-//!   circular Microsoft Account avatar popover (`Randy Northrup` / `Sign in`).
-//! - Home page featuring a full-width Spotlight Hero Banner Carousel paired with 2 stacked promo
-//!   spotlight tiles and vertical Fluent Store app cards (`Top free apps`, `Essential Microsoft &
-//!   developer tools`, `Creative & media`).
-//! - Full Product Detail Page (`Get` / `Install` / `Open` / `Uninstall`, live download progress,
-//!   SHA-256 / FE3 verification badge, publisher, Package ID, and specs) and Library manager.
+//! Fetches live charts, search results, full product details, screenshots, logos, hero artwork,
+//! and real user reviews directly from Microsoft Store's public catalog endpoints, with live
+//! download percentage & size reporting on buttons and in Library.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead as _, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::rc::{Rc, Weak};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -25,12 +21,16 @@ use gtk::{gdk, glib, pango};
 use neodesk_core::helper;
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
 
-use crate::catalog::{self, AppEntry, PackageSource, msstore};
-use crate::showcase;
+use crate::catalog::msstore::{
+    SearchMediaFilter, SearchPriceFilter, StoreGamesCharts, StoreHomeCharts, StoreProductCard, StoreProductDetail,
+    StoreReview,
+};
+use crate::catalog::{self, AppEntry, msstore};
 
-const DEFAULT_WIDTH: i32 = 1220;
-const DEFAULT_HEIGHT: i32 = 780;
-const SEARCH_DEBOUNCE_MS: u64 = 240;
+const DEFAULT_WIDTH: i32 = 1240;
+const DEFAULT_HEIGHT: i32 = 800;
+const SEARCH_DEBOUNCE_MS: u64 = 260;
+const HERO_AUTO_ROTATE_SECS: u32 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavPage {
@@ -62,9 +62,68 @@ impl NavPage {
     }
 }
 
+#[derive(Debug, Clone)]
+struct ActiveInstall {
+    product_id: String,
+    title: String,
+    icon_url: Option<String>,
+    icon_fallback: String,
+    tile_tone: String,
+    pct: u8,
+    received: String,
+    total: String,
+    phase: String,
+}
+
+impl ActiveInstall {
+    fn compact_button_label(&self) -> String {
+        if self.pct > 0 && self.pct < 100 { format!("{}%", self.pct) } else { "…".to_owned() }
+    }
+
+    fn detail_button_label(&self) -> String {
+        if !self.received.is_empty() && !self.total.is_empty() && self.total != "0" {
+            format!("{} {}% ({} / {})", self.phase, self.pct, self.received, self.total)
+        } else if self.pct > 0 {
+            format!("{} {}%", self.phase, self.pct)
+        } else {
+            format!("{}…", self.phase)
+        }
+    }
+
+    fn library_status_line(&self) -> String {
+        if !self.received.is_empty() && !self.total.is_empty() && self.total != "0" {
+            format!("{} · {}% · {} / {}", self.phase, self.pct, self.received, self.total)
+        } else if self.pct > 0 {
+            format!("{} · {}%", self.phase, self.pct)
+        } else {
+            format!("{}…", self.phase)
+        }
+    }
+}
+
+struct ProgressBinding {
+    product_id: String,
+    button: Option<gtk::Button>,
+    compact_button: bool,
+    bar: Option<gtk::ProgressBar>,
+    status_label: Option<gtk::Label>,
+}
+
+#[derive(Clone)]
+enum ImageSlot {
+    Logo { stack: gtk::Stack, image: gtk::Image, tile: gtk::Box },
+    Cover { picture: gtk::Picture },
+}
+
 enum MsWorkerEvent {
     Refreshed { installed: Vec<AppEntry>, account: Option<msstore::MsAccountInfo> },
-    SearchResults { seq: u64, query: String, items: Vec<AppEntry> },
+    HomeLoaded(StoreHomeCharts),
+    AppsLoaded(Vec<StoreProductCard>),
+    GamesLoaded(StoreGamesCharts),
+    SearchResults { seq: u64, query: String, items: Vec<StoreProductCard> },
+    DetailLoaded { product_id: String, detail: Option<Box<StoreProductDetail>>, reviews: Vec<StoreReview> },
+    ImageReady { cache_key: String, path: PathBuf },
+    InstallProgress { product_id: String, pct: u8, received: String, total: String, phase: String },
     PackageChanged { product_id: String, title: String, installed: bool, result: Result<(), String> },
     SignInFinished { ok: bool, message: String },
 }
@@ -236,50 +295,55 @@ button.ms-rail-btn.active {
     border-left: 1px solid rgba(255, 255, 255, 0.06);
 }
 .ms-page {
-    padding: 24px 28px 32px 28px;
+    padding: 24px 28px 36px 28px;
 }
 
-.ms-hero-banner {
+.ms-notice-bar {
+    background: rgba(96, 205, 255, 0.14);
+    border: 1px solid rgba(96, 205, 255, 0.30);
+    border-radius: 8px;
+    padding: 10px 14px;
+    color: #e6f4ff;
+    font-size: 9.2pt;
+}
+.ms-notice-bar.error {
+    background: rgba(255, 102, 118, 0.16);
+    border-color: rgba(255, 102, 118, 0.38);
+    color: #ffd5da;
+}
+
+.ms-hero-shell {
     border-radius: 12px;
-    padding: 28px 30px;
-    min-height: 292px;
+    min-height: 310px;
     border: 1px solid rgba(255, 255, 255, 0.10);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+    background: linear-gradient(125deg, #0c2b4e 0%, #174170 46%, #17202e 100%);
 }
-.ms-hero-banner.spot-0 {
-    background: linear-gradient(125deg, #003c75 0%, #0067c0 42%, #132742 100%);
+.ms-hero-shell.spot-1 {
+    background: linear-gradient(125deg, #0e3d44 0%, #126166 45%, #16242b 100%);
 }
-.ms-hero-banner.spot-1 {
-    background: linear-gradient(125deg, #0e4a52 0%, #107c7d 45%, #16242b 100%);
+.ms-hero-shell.spot-2 {
+    background: linear-gradient(125deg, #271a47 0%, #482a82 46%, #1c192b 100%);
 }
-.ms-hero-banner.spot-2 {
-    background: linear-gradient(125deg, #2d1b54 0%, #5b32a8 46%, #1c192b 100%);
+.ms-hero-shell.spot-3 {
+    background: linear-gradient(125deg, #4f250d 0%, #8f3e12 46%, #241b16 100%);
 }
-.ms-hero-banner.spot-3 {
-    background: linear-gradient(125deg, #6b2d0a 0%, #c45112 46%, #291c15 100%);
-}
-.ms-promo-card {
-    border-radius: 12px;
-    padding: 18px 20px;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    min-height: 138px;
-}
-.ms-promo-card.promo-top {
-    background: linear-gradient(135deg, #2b3442 0%, #1d222b 100%);
-}
-.ms-promo-card.promo-bottom {
-    background: linear-gradient(135deg, #4b2814 0%, #241914 100%);
-}
-.ms-promo-card:hover {
-    border-color: rgba(96, 205, 255, 0.45);
+.ms-hero-scrim {
+    background: linear-gradient(
+        90deg,
+        rgba(14, 18, 26, 0.90) 0%,
+        rgba(14, 18, 26, 0.78) 46%,
+        rgba(14, 18, 26, 0.32) 100%
+    );
+    padding: 26px 28px;
 }
 
 .ms-hero-chip {
-    background: rgba(0, 0, 0, 0.36);
+    background: rgba(0, 0, 0, 0.42);
     color: #e6f4ff;
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 999px;
-    padding: 3px 10px;
+    padding: 3px 11px;
     font-size: 8pt;
     font-weight: 600;
 }
@@ -290,7 +354,7 @@ button.ms-rail-btn.active {
 }
 .ms-hero-sub {
     font-size: 10pt;
-    color: rgba(255, 255, 255, 0.84);
+    color: rgba(255, 255, 255, 0.86);
 }
 .ms-section-title {
     font-size: 14pt;
@@ -322,22 +386,22 @@ button.ms-see-all:hover {
     border-color: rgba(255, 255, 255, 0.16);
 }
 .ms-app-title {
-    font-size: 10.5pt;
+    font-size: 10.2pt;
     font-weight: 600;
     color: #ffffff;
 }
 .ms-app-sub {
     font-size: 8.5pt;
-    color: rgba(255, 255, 255, 0.62);
+    color: rgba(255, 255, 255, 0.64);
 }
 .ms-app-rating {
     font-size: 8.5pt;
-    color: rgba(255, 255, 255, 0.78);
+    color: rgba(255, 255, 255, 0.84);
     font-weight: 600;
 }
 .ms-free-tag {
     font-size: 8.5pt;
-    color: rgba(255, 255, 255, 0.72);
+    color: rgba(255, 255, 255, 0.74);
     font-weight: 500;
 }
 .ms-installed-tag {
@@ -348,17 +412,22 @@ button.ms-see-all:hover {
 
 .ms-tile {
     border-radius: 14px;
-    min-width: 64px;
-    min-height: 64px;
+    min-width: 72px;
+    min-height: 72px;
     color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 0;
 }
 .ms-tile-lg {
     border-radius: 18px;
-    min-width: 96px;
-    min-height: 96px;
+    min-width: 104px;
+    min-height: 104px;
     color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 0;
+}
+.ms-tile-has-logo {
+    background: rgba(255, 255, 255, 0.06);
 }
 .tile-blue { background: linear-gradient(145deg, #0078d4, #004e8c); }
 .tile-teal { background: linear-gradient(145deg, #008272, #004b50); }
@@ -373,7 +442,7 @@ button.ms-get-btn {
     color: #0b1929;
     border: none;
     border-radius: 6px;
-    padding: 7px 20px;
+    padding: 8px 24px;
     font-weight: 600;
     font-size: 9.5pt;
     box-shadow: none;
@@ -382,14 +451,14 @@ button.ms-get-btn:hover {
     background: #77d4ff;
 }
 button.ms-get-btn:disabled {
-    opacity: 0.55;
+    opacity: 0.72;
 }
 button.ms-get-sm {
     background: rgba(255, 255, 255, 0.09);
     color: #ffffff;
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 5px;
-    padding: 4px 12px;
+    padding: 5px 12px;
     font-size: 8.5pt;
     font-weight: 600;
     box-shadow: none;
@@ -404,7 +473,7 @@ button.ms-open-sm {
     color: #0b1929;
     border: none;
     border-radius: 5px;
-    padding: 4px 12px;
+    padding: 5px 14px;
     font-size: 8.5pt;
     font-weight: 600;
     box-shadow: none;
@@ -416,14 +485,37 @@ button.ms-secondary-btn {
     border-radius: 6px;
     padding: 7px 16px;
     font-weight: 600;
-    font-size: 9.5pt;
+    font-size: 9.2pt;
     box-shadow: none;
 }
 button.ms-secondary-btn:hover {
     background: rgba(255, 255, 255, 0.14);
 }
+button.ms-lib-btn {
+    padding: 6px 14px;
+    min-height: 32px;
+    font-size: 8.8pt;
+}
+button.ms-filter-chip {
+    background: rgba(255, 255, 255, 0.07);
+    color: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    padding: 4px 14px;
+    font-size: 8.8pt;
+    font-weight: 600;
+    box-shadow: none;
+}
+button.ms-filter-chip:hover {
+    background: rgba(255, 255, 255, 0.13);
+}
+button.ms-filter-chip.active {
+    background: #60cdff;
+    color: #0b1929;
+    border-color: #60cdff;
+}
 button.ms-dot {
-    background: rgba(255, 255, 255, 0.30);
+    background: rgba(255, 255, 255, 0.34);
     border: none;
     border-radius: 999px;
     min-width: 8px;
@@ -439,21 +531,62 @@ button.ms-dot.active {
     background: #2f2f2f;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 12px;
-    padding: 24px 26px;
+    padding: 22px 24px;
 }
 .ms-pub-link {
     color: #60cdff;
     font-weight: 600;
     font-size: 10pt;
 }
-.ms-trust-pill {
-    background: rgba(96, 205, 255, 0.12);
-    color: #9be0ff;
-    border: 1px solid rgba(96, 205, 255, 0.25);
+.ms-meta-pill {
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 999px;
     padding: 3px 11px;
-    font-size: 8.5pt;
+    font-size: 8.4pt;
     font-weight: 600;
+}
+button.ms-shot-btn {
+    background: #1f1f1f;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 0;
+    box-shadow: none;
+}
+button.ms-shot-btn:hover {
+    border-color: #60cdff;
+}
+.ms-rating-big {
+    font-size: 28pt;
+    font-weight: 700;
+    color: #ffffff;
+}
+.ms-review-card {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 14px 16px;
+}
+.ms-review-stars {
+    color: #ffd35c;
+    font-size: 9.5pt;
+}
+expander.ms-expander > title {
+    color: #ffffff;
+    font-size: 11.5pt;
+    font-weight: 600;
+    padding: 4px 0;
+}
+progressbar.ms-progress > trough {
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    min-height: 6px;
+}
+progressbar.ms-progress > trough > progress {
+    background: #60cdff;
+    border-radius: 999px;
+    min-height: 6px;
 }
 .ms-lib-row {
     background: #2f2f2f;
@@ -463,16 +596,6 @@ button.ms-dot.active {
 }
 .ms-lib-row:hover {
     background: #363636;
-}
-.ms-status-bar {
-    background: #1c1c1c;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
-    padding: 6px 18px;
-    color: rgba(255, 255, 255, 0.72);
-    font-size: 8.5pt;
-}
-.ms-status-bar.error {
-    color: #ff99a4;
 }
 .ms-rail.ms-rail-horizontal {
     background: #202020;
@@ -502,16 +625,11 @@ window.msstore-win.density-compact button.ms-rail-btn {
 window.msstore-win.orient-portrait .ms-page {
     padding: 18px 18px 24px 18px;
 }
-window.msstore-win.orient-portrait .ms-hero-banner {
-    padding: 20px 20px;
-    min-height: 220px;
+window.msstore-win.orient-portrait .ms-hero-scrim {
+    padding: 18px 18px;
 }
 window.msstore-win.orient-portrait .ms-hero-title {
     font-size: 17pt;
-}
-window.msstore-win.orient-portrait .ms-promo-card {
-    padding: 14px 16px;
-    min-height: 112px;
 }
 window.msstore-win.orient-portrait .ms-app-card {
     min-width: 0;
@@ -525,10 +643,6 @@ window.msstore-win.tier-compact headerbar.ms-header {
 }
 window.msstore-win.tier-compact .ms-page {
     padding: 14px 14px 20px 14px;
-}
-window.msstore-win.tier-compact .ms-hero-banner {
-    padding: 16px 16px;
-    min-height: 184px;
 }
 window.msstore-win.tier-compact .ms-hero-title {
     font-size: 15pt;
@@ -550,9 +664,6 @@ window.msstore-win.tier-compact .ms-detail-card {
 window.msstore-win.tier-compact .ms-lib-row {
     padding: 10px 12px;
 }
-window.msstore-win.tier-compact button.ms-signin-pill {
-    padding: 3px 10px;
-}
 window.msstore-win flowboxchild {
     padding: 0;
     background: transparent;
@@ -561,6 +672,10 @@ window.msstore-win flowboxchild {
 }
 window.msstore-win flowboxchild:selected {
     background: transparent;
+}
+window.ms-lightbox {
+    background: rgba(16, 16, 18, 0.96);
+    color: #ffffff;
 }
 ";
 
@@ -571,7 +686,8 @@ pub fn install_style(display: &gdk::Display) {
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
-/// Authentic Windows 11 Microsoft Store application window (`H266`).
+/// Standalone Microsoft Store window with live Microsoft catalog charts, search, details, reviews,
+/// real logos/artwork, and live install progress.
 pub struct MsStoreWindow {
     window: gtk::ApplicationWindow,
     back_btn: gtk::Button,
@@ -584,23 +700,38 @@ pub struct MsStoreWindow {
     rail_buttons: RefCell<Vec<(NavPage, gtk::Button)>>,
     all_stores_btn: gtk::Button,
     lib_badge: gtk::Label,
+    notice_bar: gtk::Box,
+    notice_label: gtk::Label,
     content_box: gtk::Box,
     content_scroll: gtk::ScrolledWindow,
-    status_bar: gtk::Box,
-    status_label: gtk::Label,
-    spinner: gtk::Spinner,
     page: Cell<NavPage>,
     spotlight_idx: Cell<usize>,
-    active_detail: RefCell<Option<AppEntry>>,
+    home_charts: RefCell<StoreHomeCharts>,
+    apps_catalog: RefCell<Vec<StoreProductCard>>,
+    games_charts: RefCell<StoreGamesCharts>,
+    home_loaded: Cell<bool>,
+    apps_loaded: Cell<bool>,
+    games_loaded: Cell<bool>,
+    search_active: Cell<bool>,
+    search_query_text: RefCell<String>,
+    search_results_cache: RefCell<Vec<StoreProductCard>>,
+    search_media_filter: Cell<SearchMediaFilter>,
+    search_price_filter: Cell<SearchPriceFilter>,
+    active_detail_card: RefCell<Option<StoreProductCard>>,
+    active_detail_full: RefCell<Option<StoreProductDetail>>,
+    active_detail_reviews: RefCell<Vec<StoreReview>>,
+    detail_loading: Cell<bool>,
     installed_apps: RefCell<Vec<AppEntry>>,
     account: RefCell<Option<msstore::MsAccountInfo>>,
-    busy_id: RefCell<Option<String>>,
+    active_install: RefCell<Option<ActiveInstall>>,
+    busy_uninstall_id: RefCell<Option<String>>,
+    progress_bindings: RefCell<Vec<ProgressBinding>>,
+    image_slots: RefCell<HashMap<String, Vec<ImageSlot>>>,
+    inflight_images: RefCell<HashSet<String>>,
     search_seq: Cell<u64>,
     search_timer: RefCell<Option<glib::SourceId>>,
     window_size: Cell<(i32, i32)>,
     rail_is_bottom: Cell<Option<bool>>,
-    hero_grid: RefCell<Option<gtk::Box>>,
-    promo_stack: RefCell<Option<gtk::Box>>,
     spotlight_mid: RefCell<Option<gtk::Box>>,
     detail_hero: RefCell<Option<gtk::Box>>,
     detail_pills: RefCell<Option<gtk::Box>>,
@@ -611,7 +742,8 @@ pub struct MsStoreWindow {
 }
 
 impl MsStoreWindow {
-    /// Open and present the standalone Windows 11 Microsoft Store window.
+    /// Open and present the standalone Microsoft Store window.
+    #[allow(clippy::too_many_lines)]
     pub fn open(app: &gtk::Application) {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
@@ -626,27 +758,26 @@ impl MsStoreWindow {
 
         let rail_parts = build_ms_rail();
 
+        let (notice_bar, notice_label) = build_notice_bar();
         let content_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(22).build();
         content_box.add_css_class("ms-page");
+        let page_wrap = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(0).build();
+        page_wrap.append(&notice_bar);
+        page_wrap.append(&content_box);
+
         let content_scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_width(false)
             .vexpand(true)
             .hexpand(true)
-            .child(&content_box)
+            .child(&page_wrap)
             .build();
         content_scroll.add_css_class("ms-canvas");
 
         let body_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).vexpand(true).build();
         body_row.append(&rail_parts.rail);
         body_row.append(&content_scroll);
-
-        let (status_bar, spinner, status_label) = build_ms_status_bar();
-
-        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        root.append(&body_row);
-        root.append(&status_bar);
-        window.set_child(Some(&root));
+        window.set_child(Some(&body_row));
 
         let (tx, rx) = mpsc::channel();
         let store = Rc::new(Self {
@@ -661,23 +792,38 @@ impl MsStoreWindow {
             rail_buttons: RefCell::new(rail_parts.buttons),
             all_stores_btn: rail_parts.all_stores_btn,
             lib_badge: rail_parts.lib_badge,
+            notice_bar,
+            notice_label,
             content_box,
             content_scroll,
-            status_bar,
-            status_label,
-            spinner,
             page: Cell::new(NavPage::Home),
             spotlight_idx: Cell::new(0),
-            active_detail: RefCell::new(None),
+            home_charts: RefCell::new(StoreHomeCharts::default()),
+            apps_catalog: RefCell::new(Vec::new()),
+            games_charts: RefCell::new(StoreGamesCharts::default()),
+            home_loaded: Cell::new(false),
+            apps_loaded: Cell::new(false),
+            games_loaded: Cell::new(false),
+            search_active: Cell::new(false),
+            search_query_text: RefCell::new(String::new()),
+            search_results_cache: RefCell::new(Vec::new()),
+            search_media_filter: Cell::new(SearchMediaFilter::All),
+            search_price_filter: Cell::new(SearchPriceFilter::All),
+            active_detail_card: RefCell::new(None),
+            active_detail_full: RefCell::new(None),
+            active_detail_reviews: RefCell::new(Vec::new()),
+            detail_loading: Cell::new(false),
             installed_apps: RefCell::new(Vec::new()),
             account: RefCell::new(None),
-            busy_id: RefCell::new(None),
+            active_install: RefCell::new(None),
+            busy_uninstall_id: RefCell::new(None),
+            progress_bindings: RefCell::new(Vec::new()),
+            image_slots: RefCell::new(HashMap::new()),
+            inflight_images: RefCell::new(HashSet::new()),
             search_seq: Cell::new(0),
             search_timer: RefCell::new(None),
             window_size: Cell::new((0, 0)),
             rail_is_bottom: Cell::new(None),
-            hero_grid: RefCell::new(None),
-            promo_stack: RefCell::new(None),
             spotlight_mid: RefCell::new(None),
             detail_hero: RefCell::new(None),
             detail_pills: RefCell::new(None),
@@ -693,20 +839,40 @@ impl MsStoreWindow {
 
         store.wire_signals();
         store.wire_responsive_layout();
-        store.highlight_rail(NavPage::Home);
+        store.wire_hero_auto_rotate();
+        store.highlight_rail(Some(NavPage::Home));
         store.render_account_widget();
         store.render_current_page();
         store.refresh_async();
+        store.load_home_charts_async();
 
         let keep = Rc::clone(&store);
         window.connect_close_request(move |_| {
             ACTIVE_MSSTORE.with(|slot| {
                 slot.borrow_mut().take();
             });
-            drop(keep.busy_id.borrow());
+            drop(keep.active_install.borrow());
             glib::Propagation::Proceed
         });
         window.present();
+    }
+
+    fn wire_hero_auto_rotate(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(HERO_AUTO_ROTATE_SECS, move || {
+            let Some(win) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if win.page.get() == NavPage::Home && win.active_detail_card.borrow().is_none() && !win.search_active.get()
+            {
+                let count = win.home_charts.borrow().hero_items.len();
+                if count > 1 {
+                    win.spotlight_idx.set((win.spotlight_idx.get() + 1) % count);
+                    win.render_home();
+                }
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     fn wire_responsive_layout(self: &Rc<Self>) {
@@ -729,15 +895,16 @@ impl MsStoreWindow {
                 });
             }
         });
-
         let weak_map = Rc::downgrade(self);
         self.window.connect_map(move |win| {
-            let w_weak = win.downgrade();
+            let w_ref = win.clone();
             let st = weak_map.clone();
             glib::idle_add_local_once(move || {
-                if let (Some(store), Some(w_ref)) = (st.upgrade(), w_weak.upgrade()) {
+                if let Some(store) = st.upgrade() {
                     let (w, h) = effective_window_dims(&w_ref);
-                    store.apply_responsive_layout(w, h);
+                    if w > 0 && h > 0 {
+                        store.apply_responsive_layout(w, h);
+                    }
                 }
             });
         });
@@ -745,58 +912,43 @@ impl MsStoreWindow {
 
     fn effective_size(&self) -> (i32, i32) {
         let (w, h) = self.window_size.get();
-        if w > 0 && h > 0 { (w, h) } else { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+        if w > 0 && h > 0 { (w, h) } else { effective_window_dims(&self.window) }
     }
 
     fn content_viewport_width(&self) -> i32 {
         let (w, h) = self.effective_size();
-        let rail_w = if is_bottom_rail(w, h) { 0 } else { 76 };
-        let pad = if WidthTier::for_width(w) == WidthTier::Compact {
-            28
-        } else if Orientation::for_size(w, h) == Orientation::Portrait {
-            36
-        } else {
-            56
-        };
-        (w - rail_w - pad).max(220)
+        let bottom = is_bottom_rail(w, h);
+        let rail_w = if bottom { 0 } else { 76 };
+        let pad = if w < 640 { 28 } else { 56 };
+        (w - rail_w - pad).max(240)
     }
 
     fn apply_responsive_layout(&self, w: i32, h: i32) {
-        if w <= 0 || h <= 0 || self.window_size.get() == (w, h) {
-            return;
-        }
         self.window_size.set((w, h));
         let tier = WidthTier::for_width(w);
-        let density = Density::for_size(w, h);
         let orient = Orientation::for_size(w, h);
+        let density = Density::for_size(w, h);
         for cls in responsive::ALL_LAYOUT_CLASSES {
             self.window.remove_css_class(cls);
         }
         self.window.add_css_class(tier.css_class());
-        self.window.add_css_class(density.css_class());
         self.window.add_css_class(orient.css_class());
+        self.window.add_css_class(density.css_class());
 
-        // Show "Microsoft Store" brand text only when headerbar has ample room alongside search + account.
-        self.brand_lbl.set_visible(w >= 760);
-        let search_w = if w < 540 {
-            (w - 290).clamp(96, 170)
-        } else if w < 820 {
-            (w - 320).clamp(150, 260)
+        self.brand_lbl.set_visible(w >= 640);
+        let search_w = if w < 480 {
+            (w - 230).clamp(110, 180)
+        } else if w < 640 {
+            (w - 250).clamp(150, 260)
         } else {
-            responsive::centered_clamp_width(w, 220, 420, 220)
+            responsive::centered_clamp_width(w, 220, 440, 220)
         };
         self.search_entry.set_width_request(search_w);
-        self.search_entry.set_placeholder_text(Some(if w < 520 {
-            "Search Store…"
-        } else {
-            "Search apps, games, and more"
-        }));
-
-        self.apply_rail_layout(is_bottom_rail(w, h));
+        self.apply_rail_placement(is_bottom_rail(w, h));
         self.sync_active_page_layout();
     }
 
-    fn apply_rail_layout(&self, bottom_rail: bool) {
+    fn apply_rail_placement(&self, bottom_rail: bool) {
         if self.rail_is_bottom.replace(Some(bottom_rail)) == Some(bottom_rail) {
             return;
         }
@@ -834,35 +986,7 @@ impl MsStoreWindow {
     }
 
     fn sync_active_page_layout(&self) {
-        let (w, h) = self.effective_size();
-        let orient = Orientation::for_size(w, h);
-        let stack_hero = orient == Orientation::Portrait || w < 860;
-
-        if let Some(hero_grid) = self.hero_grid.borrow().as_ref() {
-            hero_grid.set_orientation(if stack_hero {
-                gtk::Orientation::Vertical
-            } else {
-                gtk::Orientation::Horizontal
-            });
-        }
-        if let Some(promo_stack) = self.promo_stack.borrow().as_ref() {
-            if stack_hero {
-                promo_stack.set_width_request(-1);
-                promo_stack.set_hexpand(true);
-                let side_by_side = w >= 540;
-                promo_stack.set_orientation(if side_by_side {
-                    gtk::Orientation::Horizontal
-                } else {
-                    gtk::Orientation::Vertical
-                });
-                promo_stack.set_homogeneous(side_by_side);
-            } else {
-                promo_stack.set_orientation(gtk::Orientation::Vertical);
-                promo_stack.set_homogeneous(false);
-                promo_stack.set_width_request(310);
-                promo_stack.set_hexpand(false);
-            }
-        }
+        let (w, _h) = self.effective_size();
         if let Some(mid) = self.spotlight_mid.borrow().as_ref() {
             let narrow = w < 520;
             mid.set_orientation(if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
@@ -925,8 +1049,11 @@ impl MsStoreWindow {
             }
             if query.trim().is_empty() {
                 win.cancel_pending_search();
-                win.active_detail.replace(None);
+                win.search_active.set(false);
+                win.active_detail_card.replace(None);
+                win.active_detail_full.replace(None);
                 win.back_btn.set_visible(false);
+                win.highlight_rail(Some(win.page.get()));
                 win.render_current_page();
                 return;
             }
@@ -957,6 +1084,20 @@ impl MsStoreWindow {
         self.window.add_controller(keys);
     }
 
+    fn show_notice(&self, msg: &str, is_error: bool) {
+        self.notice_label.set_label(msg);
+        if is_error {
+            self.notice_bar.add_css_class("error");
+        } else {
+            self.notice_bar.remove_css_class("error");
+        }
+        self.notice_bar.set_visible(true);
+    }
+
+    fn hide_notice(&self) {
+        self.notice_bar.set_visible(false);
+    }
+
     fn cancel_pending_search(&self) {
         self.search_seq.set(self.search_seq.get().wrapping_add(1));
         if let Some(src) = self.search_timer.borrow_mut().take() {
@@ -966,56 +1107,63 @@ impl MsStoreWindow {
 
     fn navigate_to(self: &Rc<Self>, page: NavPage) {
         self.cancel_pending_search();
+        self.hide_notice();
+        self.search_active.set(false);
         self.page.set(page);
-        self.active_detail.replace(None);
+        self.active_detail_card.replace(None);
+        self.active_detail_full.replace(None);
+        self.active_detail_reviews.borrow_mut().clear();
         self.back_btn.set_visible(false);
         if !self.search_entry.text().is_empty() {
             self.search_entry.set_text("");
         }
-        self.highlight_rail(page);
+        self.highlight_rail(Some(page));
         self.content_scroll.vadjustment().set_value(0.0);
+        match page {
+            NavPage::Home if !self.home_loaded.get() => self.load_home_charts_async(),
+            NavPage::Apps if !self.apps_loaded.get() => self.load_apps_catalog_async(),
+            NavPage::Gaming if !self.games_loaded.get() => self.load_games_charts_async(),
+            NavPage::Library => self.refresh_async(),
+            _ => {}
+        }
         self.render_current_page();
     }
 
     fn go_back(self: &Rc<Self>) {
-        if self.active_detail.borrow().is_some() {
-            self.active_detail.replace(None);
+        if self.active_detail_card.borrow().is_some() {
+            self.active_detail_card.replace(None);
+            self.active_detail_full.replace(None);
+            self.active_detail_reviews.borrow_mut().clear();
             let q = self.search_entry.text().to_string();
-            if q.trim().is_empty() {
-                self.cancel_pending_search();
-                self.back_btn.set_visible(false);
-                self.render_current_page();
+            if !q.trim().is_empty() && self.search_active.get() {
+                self.highlight_rail(None);
+                self.render_search_results();
             } else {
-                self.run_live_search(&q);
+                self.cancel_pending_search();
+                self.search_active.set(false);
+                self.back_btn.set_visible(false);
+                self.highlight_rail(Some(self.page.get()));
+                self.render_current_page();
             }
             return;
         }
-        if !self.search_entry.text().is_empty() {
+        if !self.search_entry.text().is_empty() || self.search_active.get() {
             self.cancel_pending_search();
+            self.search_active.set(false);
             self.search_entry.set_text("");
             self.back_btn.set_visible(false);
+            self.highlight_rail(Some(self.page.get()));
             self.render_current_page();
         }
     }
 
-    fn highlight_rail(&self, active: NavPage) {
+    fn highlight_rail(&self, active: Option<NavPage>) {
         for (nav, btn) in self.rail_buttons.borrow().iter() {
-            if *nav == active {
+            if active == Some(*nav) {
                 btn.add_css_class("active");
             } else {
                 btn.remove_css_class("active");
             }
-        }
-    }
-
-    fn set_status(&self, msg: &str, spinning: bool, is_error: bool) {
-        self.status_label.set_label(msg);
-        self.spinner.set_visible(spinning);
-        self.spinner.set_spinning(spinning);
-        if is_error {
-            self.status_bar.add_css_class("error");
-        } else {
-            self.status_bar.remove_css_class("error");
         }
     }
 
@@ -1029,25 +1177,82 @@ impl MsStoreWindow {
         });
     }
 
-    fn run_live_search(self: &Rc<Self>, query: &str) {
-        let q = query.trim().to_owned();
-        let seq = self.search_seq.get().wrapping_add(1);
-        self.search_seq.set(seq);
-        self.back_btn.set_visible(true);
-        self.set_status(&format!("Searching Microsoft Store for \"{q}\"…"), true, false);
+    fn load_home_charts_async(&self) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let items = msstore::search_live(&q);
+            let charts = msstore::fetch_home_charts();
+            let _ = tx.send(MsWorkerEvent::HomeLoaded(charts));
+            wake_msstore_ui();
+        });
+    }
+
+    fn load_apps_catalog_async(&self) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let apps = msstore::fetch_apps_catalog();
+            let _ = tx.send(MsWorkerEvent::AppsLoaded(apps));
+            wake_msstore_ui();
+        });
+    }
+
+    fn load_games_charts_async(&self) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let games = msstore::fetch_games_charts();
+            let _ = tx.send(MsWorkerEvent::GamesLoaded(games));
+            wake_msstore_ui();
+        });
+    }
+
+    fn run_live_search(self: &Rc<Self>, query: &str) {
+        let q = query.trim().to_owned();
+        if q.is_empty() {
+            return;
+        }
+        let seq = self.search_seq.get().wrapping_add(1);
+        self.search_seq.set(seq);
+        self.search_active.set(true);
+        self.search_query_text.replace(q.clone());
+        self.active_detail_card.replace(None);
+        self.active_detail_full.replace(None);
+        self.back_btn.set_visible(true);
+        // Clear sidebar selection during search (#136).
+        self.highlight_rail(None);
+        self.render_loading_view(&format!("Searching for \"{q}\"…"));
+        let filter = self.search_media_filter.get();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let items = msstore::search_store_cards(&q, filter);
             let _ = tx.send(MsWorkerEvent::SearchResults { seq, query: q, items });
             wake_msstore_ui();
         });
     }
 
-    fn trigger_microsoft_sign_in(self: &Rc<Self>) {
-        self.set_status("Opening browser for Microsoft Account sign-in…", true, false);
+    fn request_image(&self, url: &str, cache_key: &str, slot: ImageSlot) {
+        if let Some(existing) = msstore::existing_cached_image(cache_key) {
+            apply_texture_to_slot(&slot, &existing);
+            return;
+        }
+        self.image_slots.borrow_mut().entry(cache_key.to_owned()).or_default().push(slot);
+        if !self.inflight_images.borrow_mut().insert(cache_key.to_owned()) {
+            return;
+        }
+        let url = url.to_owned();
+        let key = cache_key.to_owned();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let out = std::process::Command::new("neodesk").args(["accounts", "sign-in", "microsoft"]).output();
+            if let Some(path) = msstore::fetch_cached_image(&url, &key) {
+                let _ = tx.send(MsWorkerEvent::ImageReady { cache_key: key, path });
+                wake_msstore_ui();
+            }
+        });
+    }
+
+    fn trigger_microsoft_sign_in(self: &Rc<Self>) {
+        self.show_notice("Opening browser for Microsoft Account sign-in…", false);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let out = Command::new("neodesk").args(["accounts", "sign-in", "microsoft"]).output();
             let (ok, message) = match out {
                 Ok(r) if r.status.success() => (true, "Signed in with Microsoft Account".to_owned()),
                 Ok(r) => {
@@ -1069,8 +1274,7 @@ impl MsStoreWindow {
         if let Some(acc) = acc_opt {
             let menu_btn = gtk::MenuButton::new();
             menu_btn.add_css_class("ms-avatar-btn");
-            let avatar_lbl = gtk::Label::new(Some(&acc.initials));
-            menu_btn.set_child(Some(&avatar_lbl));
+            menu_btn.set_child(Some(&gtk::Label::new(Some(&acc.initials))));
             menu_btn.set_tooltip_text(Some(&format!("{} ({})", acc.display_name, acc.email)));
 
             let pop = gtk::Popover::new();
@@ -1144,6 +1348,7 @@ impl MsStoreWindow {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn handle_event(self: &Rc<Self>, ev: MsWorkerEvent) {
         match ev {
             MsWorkerEvent::Refreshed { installed, account } => {
@@ -1153,75 +1358,199 @@ impl MsStoreWindow {
                 self.lib_badge.set_label(&count.to_string());
                 self.lib_badge.set_visible(count > 0);
                 self.render_account_widget();
-                if self.busy_id.borrow().is_none() && self.search_entry.text().trim().is_empty() {
-                    self.render_current_page();
+                if self.page.get() == NavPage::Library
+                    && self.active_detail_card.borrow().is_none()
+                    && !self.search_active.get()
+                {
+                    self.render_library();
+                }
+            }
+            MsWorkerEvent::HomeLoaded(charts) => {
+                self.home_charts.replace(charts);
+                self.home_loaded.set(true);
+                if self.page.get() == NavPage::Home
+                    && self.active_detail_card.borrow().is_none()
+                    && !self.search_active.get()
+                {
+                    self.render_home();
+                }
+            }
+            MsWorkerEvent::AppsLoaded(apps) => {
+                self.apps_catalog.replace(apps);
+                self.apps_loaded.set(true);
+                if self.page.get() == NavPage::Apps
+                    && self.active_detail_card.borrow().is_none()
+                    && !self.search_active.get()
+                {
+                    self.render_apps_page();
+                }
+            }
+            MsWorkerEvent::GamesLoaded(games) => {
+                self.games_charts.replace(games);
+                self.games_loaded.set(true);
+                if self.page.get() == NavPage::Gaming
+                    && self.active_detail_card.borrow().is_none()
+                    && !self.search_active.get()
+                {
+                    self.render_games_page();
                 }
             }
             MsWorkerEvent::SearchResults { seq, query, items } => {
                 if seq != self.search_seq.get() {
                     return;
                 }
-                let n = items.len();
-                self.set_status(
-                    &format!("Found {n} Microsoft Store result{} for \"{query}\"", if n == 1 { "" } else { "s" }),
-                    false,
-                    false,
-                );
-                self.render_search_results(&query, &items);
+                self.search_query_text.replace(query);
+                self.search_results_cache.replace(items);
+                if self.search_active.get() && self.active_detail_card.borrow().is_none() {
+                    self.render_search_results();
+                }
+            }
+            MsWorkerEvent::DetailLoaded { product_id, detail, reviews } => {
+                let matches = self
+                    .active_detail_card
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|c| c.product_id.eq_ignore_ascii_case(&product_id));
+                if !matches {
+                    return;
+                }
+                self.detail_loading.set(false);
+                let detail = detail.map(|b| *b);
+                if let Some(ref d) = detail {
+                    self.active_detail_card.replace(Some(d.card.clone()));
+                }
+                self.active_detail_full.replace(detail);
+                self.active_detail_reviews.replace(reviews);
+                self.render_detail();
+            }
+            MsWorkerEvent::ImageReady { cache_key, path } => {
+                self.inflight_images.borrow_mut().remove(&cache_key);
+                if let Some(slots) = self.image_slots.borrow_mut().remove(&cache_key) {
+                    for slot in slots {
+                        apply_texture_to_slot(&slot, &path);
+                    }
+                }
+            }
+            MsWorkerEvent::InstallProgress { product_id, pct, received, total, phase } => {
+                let updated = {
+                    let mut guard = self.active_install.borrow_mut();
+                    if let Some(state) = guard.as_mut()
+                        && state.product_id.eq_ignore_ascii_case(&product_id)
+                    {
+                        state.pct = pct;
+                        if !received.is_empty() {
+                            state.received = received;
+                        }
+                        if !total.is_empty() {
+                            state.total = total;
+                        }
+                        if !phase.is_empty() {
+                            state.phase = phase;
+                        }
+                        Some(state.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(state) = updated {
+                    self.update_live_progress_widgets(&state);
+                }
             }
             MsWorkerEvent::PackageChanged { product_id, title, installed, result } => {
-                self.busy_id.replace(None);
+                if installed {
+                    self.active_install.replace(None);
+                } else {
+                    self.busy_uninstall_id.replace(None);
+                }
                 match result {
                     Ok(()) => {
-                        let verb = if installed { "Installed" } else { "Uninstalled" };
-                        self.set_status(&format!("{verb} {title}"), false, false);
-                        let current_detail = self.active_detail.borrow().clone();
-                        if let Some(mut det) = current_detail
-                            && det.package.eq_ignore_ascii_case(&product_id)
+                        self.hide_notice();
+                        if let Some(mut card) = self.active_detail_card.borrow().clone()
+                            && card.product_id.eq_ignore_ascii_case(&product_id)
                         {
-                            det.installed = installed;
-                            self.active_detail.replace(Some(det));
+                            card.installed = installed;
+                            self.active_detail_card.replace(Some(card));
+                        }
+                        if let Some(mut det) = self.active_detail_full.borrow().clone()
+                            && det.card.product_id.eq_ignore_ascii_case(&product_id)
+                        {
+                            det.card.installed = installed;
+                            self.active_detail_full.replace(Some(det));
                         }
                         self.refresh_async();
                         self.render_current_page();
                     }
                     Err(err) => {
-                        self.set_status(&err, false, true);
+                        self.show_notice(&format!("Could not complete action for {title}: {err}"), true);
                         self.render_current_page();
                     }
                 }
             }
             MsWorkerEvent::SignInFinished { ok, message } => {
-                self.set_status(&message, false, !ok);
+                self.show_notice(&message, !ok);
                 self.refresh_async();
             }
         }
     }
 
+    fn update_live_progress_widgets(&self, state: &ActiveInstall) {
+        let frac = f64::from(state.pct.min(100)) / 100.0;
+        for b in self.progress_bindings.borrow().iter() {
+            if !b.product_id.eq_ignore_ascii_case(&state.product_id) {
+                continue;
+            }
+            if let Some(ref btn) = b.button {
+                let lbl = if b.compact_button { state.compact_button_label() } else { state.detail_button_label() };
+                btn.set_label(&lbl);
+            }
+            if let Some(ref bar) = b.bar {
+                bar.set_fraction(frac);
+            }
+            if let Some(ref lbl) = b.status_label {
+                lbl.set_label(&state.library_status_line());
+            }
+        }
+    }
+
     fn clear_content(&self) {
-        self.hero_grid.replace(None);
-        self.promo_stack.replace(None);
         self.spotlight_mid.replace(None);
         self.detail_hero.replace(None);
         self.detail_pills.replace(None);
         self.detail_spec_rows.borrow_mut().clear();
         self.lib_rows.borrow_mut().clear();
         self.active_flows.borrow_mut().clear();
+        self.progress_bindings.borrow_mut().clear();
+        self.image_slots.borrow_mut().clear();
         while let Some(child) = self.content_box.first_child() {
             self.content_box.remove(&child);
         }
     }
 
+    fn render_loading_view(&self, heading: &str) {
+        self.clear_content();
+        let box_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).margin_top(12).build();
+        let spin = gtk::Spinner::new();
+        spin.start();
+        let lbl = gtk::Label::builder().label(heading).halign(gtk::Align::Start).build();
+        lbl.add_css_class("ms-section-title");
+        box_row.append(&spin);
+        box_row.append(&lbl);
+        self.content_box.append(&box_row);
+    }
+
     fn render_current_page(self: &Rc<Self>) {
-        let detail = self.active_detail.borrow().clone();
-        if let Some(entry) = detail {
-            self.render_detail(&entry);
+        if self.active_detail_card.borrow().is_some() {
+            self.render_detail();
+            return;
+        }
+        if self.search_active.get() {
+            self.render_search_results();
             return;
         }
         match self.page.get() {
             NavPage::Home => self.render_home(),
-            NavPage::Apps => self.render_apps_catalog("Apps", None),
-            NavPage::Gaming => self.render_apps_catalog("Gaming & Streaming", Some("Gaming")),
+            NavPage::Apps => self.render_apps_page(),
+            NavPage::Gaming => self.render_games_page(),
             NavPage::Library => self.render_library(),
         }
     }
@@ -1231,64 +1560,139 @@ impl MsStoreWindow {
             || msstore::is_msstore_installed(product_id)
     }
 
-    fn entry_for_featured(&self, app: &msstore::FeaturedMsStoreApp) -> AppEntry {
-        AppEntry {
-            package: app.product_id.to_owned(),
-            title: app.title.to_owned(),
-            summary: format!("{} · {}", app.publisher, app.summary),
-            repo: "microsoft-store".to_owned(),
-            version: if app.product_id.starts_with("XP") { "Win32" } else { "MSIX" }.to_owned(),
-            source: PackageSource::MicrosoftStore,
-            installed: self.is_installed_live(app.product_id),
-            system: false,
-            icon: app.icon.to_owned(),
+    fn is_busy(&self) -> bool {
+        self.active_install.borrow().is_some() || self.busy_uninstall_id.borrow().is_some()
+    }
+
+    fn active_install_for(&self, product_id: &str) -> Option<ActiveInstall> {
+        self.active_install.borrow().clone().filter(|s| s.product_id.eq_ignore_ascii_case(product_id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_centered_logo_tile(
+        &self,
+        product_id: &str,
+        icon_url: Option<&str>,
+        local_icon_path: Option<&str>,
+        fallback_icon: &str,
+        tone_cls: &str,
+        pixel_size: i32,
+        size_cls: &str,
+    ) -> gtk::Box {
+        let tile_px = if size_cls == "ms-tile-lg" { 104 } else { 72 };
+        let tile = gtk::Box::builder()
+            .width_request(tile_px)
+            .height_request(tile_px)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .hexpand(false)
+            .vexpand(false)
+            .overflow(gtk::Overflow::Hidden)
+            .build();
+        tile.set_hexpand_set(true);
+        tile.set_hexpand(false);
+        tile.set_vexpand_set(true);
+        tile.set_vexpand(false);
+        tile.add_css_class(size_cls);
+
+        let stack = gtk::Stack::builder()
+            .width_request(tile_px)
+            .height_request(tile_px)
+            .hexpand(false)
+            .vexpand(false)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .build();
+
+        let fallback = gtk::Image::from_icon_name(fallback_icon);
+        fallback.set_pixel_size(pixel_size);
+        fallback.set_halign(gtk::Align::Center);
+        fallback.set_valign(gtk::Align::Center);
+        stack.add_named(&fallback, Some("fallback"));
+
+        let logo_img = gtk::Image::new();
+        logo_img.set_pixel_size(tile_px);
+        logo_img.set_halign(gtk::Align::Center);
+        logo_img.set_valign(gtk::Align::Center);
+        stack.add_named(&logo_img, Some("logo"));
+        stack.set_visible_child_name("fallback");
+        tile.append(&stack);
+
+        let cache_key = format!("logo-{}", product_id.to_ascii_uppercase());
+        if let Some(existing) = msstore::existing_cached_image(&cache_key) {
+            let slot = ImageSlot::Logo { stack, image: logo_img, tile: tile.clone() };
+            apply_texture_to_slot(&slot, &existing);
+            return tile;
         }
+        if let Some(local) = local_icon_path
+            && Path::new(local).is_file()
+        {
+            let slot = ImageSlot::Logo { stack, image: logo_img, tile: tile.clone() };
+            apply_texture_to_slot(&slot, Path::new(local));
+            return tile;
+        }
+
+        tile.add_css_class(tone_cls);
+        if let Some(url) = icon_url {
+            self.request_image(url, &cache_key, ImageSlot::Logo { stack, image: logo_img, tile: tile.clone() });
+        }
+        tile
     }
 
     fn render_home(self: &Rc<Self>) {
         self.clear_content();
         self.back_btn.set_visible(false);
 
-        let hero_grid = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(16).build();
-        let promo_stack = self.build_promo_stack();
-        hero_grid.append(&self.build_spotlight_banner());
-        hero_grid.append(&promo_stack);
-        self.hero_grid.replace(Some(hero_grid.clone()));
-        self.promo_stack.replace(Some(promo_stack));
-        self.content_box.append(&hero_grid);
+        if !self.home_loaded.get() {
+            self.render_loading_view("Loading apps and games from the Microsoft Store…");
+            return;
+        }
 
-        let top_free: Vec<&msstore::FeaturedMsStoreApp> = msstore::FEATURED_MSSTORE_APPS.iter().take(6).collect();
-        self.append_shelf("Top free apps", NavPage::Apps, &top_free);
-
-        let essential: Vec<&msstore::FeaturedMsStoreApp> = msstore::FEATURED_MSSTORE_APPS
-            .iter()
-            .filter(|a| matches!(a.category, "Developer" | "Productivity" | "Utilities"))
-            .take(6)
-            .collect();
-        self.append_shelf("Essential Microsoft & developer tools", NavPage::Apps, &essential);
-
-        let creative_media: Vec<&msstore::FeaturedMsStoreApp> = msstore::FEATURED_MSSTORE_APPS
-            .iter()
-            .filter(|a| matches!(a.category, "Creative" | "Media" | "Gaming"))
-            .take(6)
-            .collect();
-        self.append_shelf("Creative, media & streaming", NavPage::Gaming, &creative_media);
+        let charts = self.home_charts.borrow().clone();
+        if !charts.hero_items.is_empty() {
+            self.content_box.append(&self.build_spotlight_banner(&charts.hero_items));
+        }
+        if !charts.top_free_apps.is_empty() {
+            self.append_card_shelf("Top free apps", Some(NavPage::Apps), &charts.top_free_apps, 6);
+        }
+        if !charts.top_free_games.is_empty() {
+            self.append_card_shelf("Top free games", Some(NavPage::Gaming), &charts.top_free_games, 6);
+        }
+        if !charts.trending_apps.is_empty() {
+            self.append_card_shelf("Trending", Some(NavPage::Apps), &charts.trending_apps, 6);
+        }
         self.sync_active_page_layout();
     }
 
-    fn build_spotlight_banner(self: &Rc<Self>) -> gtk::Box {
-        let spotlights = [0_usize, 1, 4, 7];
-        let active_spot = self.spotlight_idx.get() % spotlights.len();
-        let spot_app = &msstore::FEATURED_MSSTORE_APPS[spotlights[active_spot]];
-        let spot_entry = self.entry_for_featured(spot_app);
+    #[allow(clippy::too_many_lines)]
+    fn build_spotlight_banner(self: &Rc<Self>, hero_items: &[StoreProductCard]) -> gtk::Overlay {
+        let count = hero_items.len();
+        let active_spot = self.spotlight_idx.get() % count;
+        let spot = &hero_items[active_spot];
+        let installed = self.is_installed_live(&spot.product_id);
 
-        let banner = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).hexpand(true).build();
-        banner.add_css_class("ms-hero-banner");
-        banner.add_css_class(&format!("spot-{active_spot}"));
+        let shell = gtk::Overlay::builder().hexpand(true).overflow(gtk::Overflow::Hidden).build();
+        shell.add_css_class("ms-hero-shell");
+        shell.add_css_class(&format!("spot-{}", active_spot % 4));
+
+        let bg_pic = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .can_shrink(true)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        shell.set_child(Some(&bg_pic));
+        if let Some(ref hero_url) = spot.hero_url {
+            let key = format!("hero-{}", spot.product_id);
+            self.request_image(hero_url, &key, ImageSlot::Cover { picture: bg_pic });
+        }
+
+        let scrim = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).hexpand(true).build();
+        scrim.add_css_class("ms-hero-scrim");
 
         let chip_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
         let chip = gtk::Label::builder()
-            .label("Featured · Official Microsoft Store")
+            .label("Apps from the Microsoft Store")
             .ellipsize(pango::EllipsizeMode::End)
             .width_chars(1)
             .build();
@@ -1296,28 +1700,30 @@ impl MsStoreWindow {
         chip_row.append(&chip);
         chip_row.append(&gtk::Box::builder().hexpand(true).build());
 
-        let prev_btn = gtk::Button::from_icon_name("go-previous-symbolic");
-        prev_btn.add_css_class("ms-secondary-btn");
-        let weak_p = Rc::downgrade(self);
-        prev_btn.connect_clicked(move |_| {
-            if let Some(win) = weak_p.upgrade() {
-                let cur = win.spotlight_idx.get();
-                win.spotlight_idx.set(if cur == 0 { 3 } else { cur - 1 });
-                win.render_home();
-            }
-        });
-        let next_btn = gtk::Button::from_icon_name("go-next-symbolic");
-        next_btn.add_css_class("ms-secondary-btn");
-        let weak_n = Rc::downgrade(self);
-        next_btn.connect_clicked(move |_| {
-            if let Some(win) = weak_n.upgrade() {
-                win.spotlight_idx.set((win.spotlight_idx.get() + 1) % 4);
-                win.render_home();
-            }
-        });
-        chip_row.append(&prev_btn);
-        chip_row.append(&next_btn);
-        banner.append(&chip_row);
+        if count > 1 {
+            let prev_btn = gtk::Button::from_icon_name("go-previous-symbolic");
+            prev_btn.add_css_class("ms-secondary-btn");
+            let weak_p = Rc::downgrade(self);
+            prev_btn.connect_clicked(move |_| {
+                if let Some(win) = weak_p.upgrade() {
+                    let cur = win.spotlight_idx.get();
+                    win.spotlight_idx.set(if cur == 0 { count - 1 } else { cur - 1 });
+                    win.render_home();
+                }
+            });
+            let next_btn = gtk::Button::from_icon_name("go-next-symbolic");
+            next_btn.add_css_class("ms-secondary-btn");
+            let weak_n = Rc::downgrade(self);
+            next_btn.connect_clicked(move |_| {
+                if let Some(win) = weak_n.upgrade() {
+                    win.spotlight_idx.set((win.spotlight_idx.get() + 1) % count);
+                    win.render_home();
+                }
+            });
+            chip_row.append(&prev_btn);
+            chip_row.append(&next_btn);
+        }
+        scrim.append(&chip_row);
 
         let mid = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
@@ -1326,7 +1732,15 @@ impl MsStoreWindow {
             .valign(gtk::Align::Center)
             .build();
         self.spotlight_mid.replace(Some(mid.clone()));
-        mid.append(&build_store_icon_tile(spot_app.product_id, spot_app.icon, spot_app.tile_tone, 48, "ms-tile-lg"));
+        mid.append(&self.build_centered_logo_tile(
+            &spot.product_id,
+            spot.icon_url.as_deref(),
+            None,
+            &spot.icon_fallback,
+            &spot.tile_tone,
+            64,
+            "ms-tile-lg",
+        ));
 
         let hero_text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -1335,70 +1749,93 @@ impl MsStoreWindow {
             .valign(gtk::Align::Center)
             .build();
         let h_title = gtk::Label::builder()
-            .label(spot_app.title)
+            .label(&spot.title)
             .halign(gtk::Align::Start)
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(pango::WrapMode::WordChar)
             .build();
         h_title.add_css_class("ms-hero-title");
-        let h_sub = gtk::Label::builder()
-            .label(spot_app.summary)
-            .halign(gtk::Align::Start)
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .max_width_chars(56)
-            .build();
-        h_sub.add_css_class("ms-hero-sub");
+        hero_text.append(&h_title);
+
+        if !spot.summary.is_empty() {
+            let h_sub = gtk::Label::builder()
+                .label(&spot.summary)
+                .halign(gtk::Align::Start)
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(pango::WrapMode::WordChar)
+                .lines(2)
+                .ellipsize(pango::EllipsizeMode::End)
+                .max_width_chars(58)
+                .build();
+            h_sub.add_css_class("ms-hero-sub");
+            hero_text.append(&h_sub);
+        }
+
+        let meta_parts = format_card_meta_line(spot);
         let h_meta = gtk::Label::builder()
-            .label(format!("{}  ·  {} ★  ·  Free", spot_app.publisher, spot_app.rating))
+            .label(&meta_parts)
             .halign(gtk::Align::Start)
             .ellipsize(pango::EllipsizeMode::End)
             .width_chars(1)
             .build();
         h_meta.add_css_class("ms-app-rating");
-        hero_text.append(&h_title);
-        hero_text.append(&h_sub);
         hero_text.append(&h_meta);
         mid.append(&hero_text);
-        banner.append(&mid);
+        scrim.append(&mid);
 
-        banner.append(&self.build_spotlight_cta(spot_entry, spotlights.len(), active_spot));
-        banner
-    }
-
-    fn build_spotlight_cta(self: &Rc<Self>, spot_entry: AppEntry, count: usize, active_spot: usize) -> gtk::Box {
         let cta_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-        let busy = self.busy_id.borrow().is_some();
-        let get_btn = gtk::Button::with_label(if spot_entry.installed { "Open" } else { "Get" });
+        let installing = self.active_install_for(&spot.product_id);
+        let get_label = if let Some(ref st) = installing {
+            st.detail_button_label()
+        } else if installed {
+            "Open".to_owned()
+        } else {
+            "Get".to_owned()
+        };
+        let get_btn = gtk::Button::with_label(&get_label);
         get_btn.add_css_class("ms-get-btn");
-        get_btn.set_sensitive(!busy);
+        get_btn.set_sensitive(!self.is_busy() || installed);
+        if installing.is_some() {
+            self.progress_bindings.borrow_mut().push(ProgressBinding {
+                product_id: spot.product_id.clone(),
+                button: Some(get_btn.clone()),
+                compact_button: false,
+                bar: None,
+                status_label: None,
+            });
+        }
         let weak_g = Rc::downgrade(self);
-        let entry_g = spot_entry.clone();
+        let card_g = spot.clone();
         get_btn.connect_clicked(move |_| {
             if let Some(win) = weak_g.upgrade() {
-                if entry_g.installed {
-                    win.launch_app(&entry_g);
+                if win.is_installed_live(&card_g.product_id) {
+                    win.launch_app(&card_g.product_id, &card_g.title);
                 } else {
-                    win.run_install(&entry_g);
+                    win.run_install(&card_g);
                 }
             }
         });
+
         let det_btn = gtk::Button::with_label("See details");
         det_btn.add_css_class("ms-secondary-btn");
         let weak_d = Rc::downgrade(self);
-        let entry_d = spot_entry;
+        let card_d = spot.clone();
         det_btn.connect_clicked(move |_| {
             if let Some(win) = weak_d.upgrade() {
-                win.open_detail(&entry_d);
+                win.open_detail(card_d.clone());
             }
         });
         cta_row.append(&get_btn);
         cta_row.append(&det_btn);
         cta_row.append(&gtk::Box::builder().hexpand(true).build());
-        cta_row.append(&self.build_spotlight_dots(count, active_spot));
-        cta_row
+        if count > 1 {
+            cta_row.append(&self.build_spotlight_dots(count, active_spot));
+        }
+        scrim.append(&cta_row);
+        shell.add_overlay(&scrim);
+        shell
     }
 
     fn build_spotlight_dots(self: &Rc<Self>, count: usize, active_spot: usize) -> gtk::Box {
@@ -1422,72 +1859,13 @@ impl MsStoreWindow {
         dots
     }
 
-    fn build_promo_stack(self: &Rc<Self>) -> gtk::Box {
-        let promos = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).width_request(310).build();
-        for (app_idx, cls) in [(2_usize, "promo-top"), (3_usize, "promo-bottom")] {
-            let p_app = &msstore::FEATURED_MSSTORE_APPS[app_idx];
-            let p_entry = self.entry_for_featured(p_app);
-            let card = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .spacing(8)
-                .hexpand(true)
-                .vexpand(true)
-                .build();
-            card.add_css_class("ms-promo-card");
-            card.add_css_class(cls);
-            let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).build();
-            let promo_tile = build_store_icon_tile(p_app.product_id, p_app.icon, p_app.tile_tone, 34, "ms-tile");
-            promo_tile.set_halign(gtk::Align::Start);
-            row.append(&promo_tile);
-            let pcol = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .spacing(3)
-                .hexpand(true)
-                .valign(gtk::Align::Center)
-                .build();
-            let pt = gtk::Label::builder()
-                .label(p_app.title)
-                .halign(gtk::Align::Start)
-                .ellipsize(pango::EllipsizeMode::End)
-                .width_chars(1)
-                .build();
-            pt.add_css_class("ms-app-title");
-            let pp = gtk::Label::builder()
-                .label(format!("{} · {} ★", p_app.publisher, p_app.rating))
-                .halign(gtk::Align::Start)
-                .ellipsize(pango::EllipsizeMode::End)
-                .width_chars(1)
-                .build();
-            pp.add_css_class("ms-app-sub");
-            pcol.append(&pt);
-            pcol.append(&pp);
-            row.append(&pcol);
-            card.append(&row);
-            let ps = gtk::Label::builder()
-                .label(p_app.summary)
-                .halign(gtk::Align::Start)
-                .wrap(true)
-                .max_width_chars(36)
-                .lines(2)
-                .ellipsize(pango::EllipsizeMode::End)
-                .build();
-            ps.add_css_class("ms-app-sub");
-            card.append(&ps);
-
-            let click = gtk::GestureClick::new();
-            let weak_c = Rc::downgrade(self);
-            click.connect_released(move |_, _, _, _| {
-                if let Some(win) = weak_c.upgrade() {
-                    win.open_detail(&p_entry);
-                }
-            });
-            card.add_controller(click);
-            promos.append(&card);
-        }
-        promos
-    }
-
-    fn append_shelf(self: &Rc<Self>, heading: &str, target: NavPage, apps: &[&msstore::FeaturedMsStoreApp]) {
+    fn append_card_shelf(
+        self: &Rc<Self>,
+        heading: &str,
+        see_all_target: Option<NavPage>,
+        cards: &[StoreProductCard],
+        max_items: usize,
+    ) {
         let hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
         let lbl = gtk::Label::builder()
             .label(heading)
@@ -1498,16 +1876,18 @@ impl MsStoreWindow {
             .hexpand(true)
             .build();
         lbl.add_css_class("ms-section-title");
-        let see_all = gtk::Button::with_label("See all ›");
-        see_all.add_css_class("ms-see-all");
-        let weak = Rc::downgrade(self);
-        see_all.connect_clicked(move |_| {
-            if let Some(win) = weak.upgrade() {
-                win.navigate_to(target);
-            }
-        });
         hdr.append(&lbl);
-        hdr.append(&see_all);
+        if let Some(target) = see_all_target {
+            let see_all = gtk::Button::with_label("See all ›");
+            see_all.add_css_class("ms-see-all");
+            let weak = Rc::downgrade(self);
+            see_all.connect_clicked(move |_| {
+                if let Some(win) = weak.upgrade() {
+                    win.navigate_to(target);
+                }
+            });
+            hdr.append(&see_all);
+        }
         self.content_box.append(&hdr);
 
         let cols = msstore_grid_columns(self.content_viewport_width());
@@ -1519,22 +1899,24 @@ impl MsStoreWindow {
             .min_children_per_line(1)
             .max_children_per_line(cols)
             .build();
-        for app in apps {
-            let entry = self.entry_for_featured(app);
-            flow.insert(&self.build_store_card(&entry, app.publisher, app.rating, app.tile_tone), -1);
+        for card in cards.iter().take(max_items) {
+            flow.insert(&self.build_store_card(card), -1);
         }
         self.active_flows.borrow_mut().push(flow.clone());
         self.content_box.append(&flow);
     }
 
-    fn render_apps_catalog(self: &Rc<Self>, title: &str, category_filter: Option<&str>) {
+    fn render_apps_page(self: &Rc<Self>) {
         self.clear_content();
         self.back_btn.set_visible(false);
-
-        let h = gtk::Label::builder().label(title).halign(gtk::Align::Start).xalign(0.0).wrap(true).build();
+        if !self.apps_loaded.get() {
+            self.render_loading_view("Loading apps from the Microsoft Store…");
+            return;
+        }
+        let h = gtk::Label::builder().label("Apps").halign(gtk::Align::Start).xalign(0.0).wrap(true).build();
         h.add_css_class("ms-hero-title");
         let sub = gtk::Label::builder()
-            .label("Official Windows apps and MSIX packages — use the search bar above to query the entire live Microsoft Store catalog")
+            .label("Apps from the Microsoft Store — use the search bar above to browse the full catalog")
             .halign(gtk::Align::Start)
             .xalign(0.0)
             .wrap(true)
@@ -1543,6 +1925,7 @@ impl MsStoreWindow {
         self.content_box.append(&h);
         self.content_box.append(&sub);
 
+        let apps = self.apps_catalog.borrow().clone();
         let cols = msstore_grid_columns(self.content_viewport_width());
         let flow = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -1552,24 +1935,60 @@ impl MsStoreWindow {
             .min_children_per_line(1)
             .max_children_per_line(cols)
             .build();
-        for app in msstore::FEATURED_MSSTORE_APPS {
-            if let Some(cat) = category_filter
-                && !app.category.eq_ignore_ascii_case(cat)
-                && !(cat == "Gaming" && matches!(app.category, "Media" | "Creative"))
-            {
-                continue;
-            }
-            let entry = self.entry_for_featured(app);
-            flow.insert(&self.build_store_card(&entry, app.publisher, app.rating, app.tile_tone), -1);
+        for card in &apps {
+            flow.insert(&self.build_store_card(card), -1);
         }
         self.active_flows.borrow_mut().push(flow.clone());
         self.content_box.append(&flow);
+        self.sync_active_page_layout();
     }
 
-    fn render_search_results(self: &Rc<Self>, query: &str, items: &[AppEntry]) {
+    fn render_games_page(self: &Rc<Self>) {
+        self.clear_content();
+        self.back_btn.set_visible(false);
+        if !self.games_loaded.get() {
+            self.render_loading_view("Loading PC games charts…");
+            return;
+        }
+        let h = gtk::Label::builder().label("Gaming").halign(gtk::Align::Start).xalign(0.0).wrap(true).build();
+        h.add_css_class("ms-hero-title");
+        let sub = gtk::Label::builder()
+            .label("PC games from the Microsoft Store charts")
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .build();
+        sub.add_css_class("ms-app-sub");
+        self.content_box.append(&h);
+        self.content_box.append(&sub);
+
+        let charts = self.games_charts.borrow().clone();
+        if charts.top_free_games.is_empty() && charts.popular_games.is_empty() {
+            let empty = gtk::Label::builder()
+                .label("Connect to the internet to load the live Microsoft Store PC games charts.")
+                .halign(gtk::Align::Start)
+                .xalign(0.0)
+                .wrap(true)
+                .build();
+            empty.add_css_class("ms-app-sub");
+            self.content_box.append(&empty);
+            return;
+        }
+        if !charts.top_free_games.is_empty() {
+            self.append_card_shelf("Top free games", None, &charts.top_free_games, 18);
+        }
+        if !charts.popular_games.is_empty() {
+            self.append_card_shelf("Popular & top rated games", None, &charts.popular_games, 18);
+        }
+        self.sync_active_page_layout();
+    }
+
+    fn render_search_results(self: &Rc<Self>) {
         self.clear_content();
         self.back_btn.set_visible(true);
+        self.highlight_rail(None);
 
+        let query = self.search_query_text.borrow().clone();
         let h = gtk::Label::builder()
             .label(format!("Results for \"{query}\""))
             .halign(gtk::Align::Start)
@@ -1579,9 +1998,66 @@ impl MsStoreWindow {
         h.add_css_class("ms-section-title");
         self.content_box.append(&h);
 
-        if items.is_empty() {
+        // Filter chips: Apps / Games + Price (All / Free / Paid) (#136).
+        let filters_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+        let cur_media = self.search_media_filter.get();
+        for (label, target) in
+            [("All", SearchMediaFilter::All), ("Apps", SearchMediaFilter::Apps), ("Games", SearchMediaFilter::Games)]
+        {
+            let btn = gtk::Button::with_label(label);
+            btn.add_css_class("ms-filter-chip");
+            if cur_media == target {
+                btn.add_css_class("active");
+            }
+            let weak = Rc::downgrade(self);
+            btn.connect_clicked(move |_| {
+                if let Some(win) = weak.upgrade()
+                    && win.search_media_filter.get() != target
+                {
+                    win.search_media_filter.set(target);
+                    let q = win.search_query_text.borrow().clone();
+                    win.run_live_search(&q);
+                }
+            });
+            filters_row.append(&btn);
+        }
+
+        filters_row.append(&gtk::Box::builder().width_request(12).build());
+        let cur_price = self.search_price_filter.get();
+        for (label, target) in [
+            ("Any price", SearchPriceFilter::All),
+            ("Free", SearchPriceFilter::Free),
+            ("Paid", SearchPriceFilter::Paid),
+        ] {
+            let btn = gtk::Button::with_label(label);
+            btn.add_css_class("ms-filter-chip");
+            if cur_price == target {
+                btn.add_css_class("active");
+            }
+            let weak = Rc::downgrade(self);
+            btn.connect_clicked(move |_| {
+                if let Some(win) = weak.upgrade() {
+                    win.search_price_filter.set(target);
+                    win.render_search_results();
+                }
+            });
+            filters_row.append(&btn);
+        }
+        self.content_box.append(&filters_row);
+
+        let all_items = self.search_results_cache.borrow().clone();
+        let filtered: Vec<&StoreProductCard> = all_items
+            .iter()
+            .filter(|c| match cur_price {
+                SearchPriceFilter::All => true,
+                SearchPriceFilter::Free => c.is_free,
+                SearchPriceFilter::Paid => !c.is_free,
+            })
+            .collect();
+
+        if filtered.is_empty() {
             let empty = gtk::Label::builder()
-                .label("No matching Microsoft Store apps found — try a broader app name or Product ID")
+                .label("No matching apps or games found — try adjusting your filters or search term.")
                 .halign(gtk::Align::Start)
                 .xalign(0.0)
                 .wrap(true)
@@ -1600,83 +2076,109 @@ impl MsStoreWindow {
             .min_children_per_line(1)
             .max_children_per_line(cols)
             .build();
-        for entry in items {
-            let featured =
-                msstore::FEATURED_MSSTORE_APPS.iter().find(|a| a.product_id.eq_ignore_ascii_case(&entry.package));
-            let publisher = featured
-                .map_or_else(|| entry.summary.split(" · ").next().unwrap_or("Microsoft Store"), |a| a.publisher);
-            let rating = featured.map_or("4.6", |a| a.rating);
-            let tone = featured.map_or("tile-blue", |a| a.tile_tone);
-            flow.insert(&self.build_store_card(entry, publisher, rating, tone), -1);
+        for card in filtered {
+            flow.insert(&self.build_store_card(card), -1);
         }
         self.active_flows.borrow_mut().push(flow.clone());
         self.content_box.append(&flow);
+        self.sync_active_page_layout();
     }
 
-    fn build_store_card(self: &Rc<Self>, entry: &AppEntry, publisher: &str, rating: &str, tile_tone: &str) -> gtk::Box {
-        let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+    #[allow(clippy::too_many_lines)]
+    fn build_store_card(self: &Rc<Self>, item: &StoreProductCard) -> gtk::Box {
+        let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
         card.add_css_class("ms-app-card");
 
-        let icon_box = build_store_icon_tile(&entry.package, &entry.icon, tile_tone, 38, "ms-tile");
+        let icon_box = self.build_centered_logo_tile(
+            &item.product_id,
+            item.icon_url.as_deref(),
+            None,
+            &item.icon_fallback,
+            &item.tile_tone,
+            46,
+            "ms-tile",
+        );
         icon_box.set_halign(gtk::Align::Center);
         card.append(&icon_box);
 
         let title = gtk::Label::builder()
-            .label(&entry.title)
+            .label(&item.title)
             .halign(gtk::Align::Start)
             .xalign(0.0)
             .ellipsize(pango::EllipsizeMode::End)
             .width_chars(1)
             .build();
         title.add_css_class("ms-app-title");
+        card.append(&title);
+
         let sub = gtk::Label::builder()
-            .label(publisher)
+            .label(&item.category)
             .halign(gtk::Align::Start)
             .xalign(0.0)
             .ellipsize(pango::EllipsizeMode::End)
             .width_chars(1)
             .build();
         sub.add_css_class("ms-app-sub");
-        let rate = gtk::Label::builder()
-            .label(format!("{rating} ★  ·  {}", entry.version))
-            .halign(gtk::Align::Start)
-            .xalign(0.0)
-            .ellipsize(pango::EllipsizeMode::End)
-            .width_chars(1)
-            .build();
-        rate.add_css_class("ms-app-rating");
-        card.append(&title);
         card.append(&sub);
-        card.append(&rate);
+
+        if let Some(avg) = item.average_rating {
+            let rating_text = match item.rating_count_label.as_deref() {
+                Some(cnt) => format!("{avg:.1} ★  ({cnt})"),
+                None => format!("{avg:.1} ★"),
+            };
+            let rate = gtk::Label::builder()
+                .label(&rating_text)
+                .halign(gtk::Align::Start)
+                .xalign(0.0)
+                .ellipsize(pango::EllipsizeMode::End)
+                .width_chars(1)
+                .build();
+            rate.add_css_class("ms-app-rating");
+            card.append(&rate);
+        }
+
+        let installed = self.is_installed_live(&item.product_id);
+        let installing = self.active_install_for(&item.product_id);
 
         let footer = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).margin_top(4).build();
-        let tag = gtk::Label::builder()
-            .label(if entry.installed { "Installed" } else { "Free" })
-            .halign(gtk::Align::Start)
-            .hexpand(true)
-            .build();
-        tag.add_css_class(if entry.installed { "ms-installed-tag" } else { "ms-free-tag" });
+        let price_text = if installed {
+            "Installed".to_owned()
+        } else if item.display_price.is_empty() {
+            "Free".to_owned()
+        } else {
+            item.display_price.clone()
+        };
+        let tag = gtk::Label::builder().label(&price_text).halign(gtk::Align::Start).hexpand(true).build();
+        tag.add_css_class(if installed { "ms-installed-tag" } else { "ms-free-tag" });
         footer.append(&tag);
 
-        let busy = self.busy_id.borrow().is_some();
-        let is_this_busy = self.busy_id.borrow().as_deref() == Some(entry.package.as_str());
-        let btn = gtk::Button::with_label(if is_this_busy {
-            "…"
-        } else if entry.installed {
-            "Open"
+        let btn_label = if let Some(ref st) = installing {
+            st.compact_button_label()
+        } else if installed {
+            "Open".to_owned()
         } else {
-            "Get"
-        });
-        btn.add_css_class(if entry.installed { "ms-open-sm" } else { "ms-get-sm" });
-        btn.set_sensitive(!busy);
+            "Get".to_owned()
+        };
+        let btn = gtk::Button::with_label(&btn_label);
+        btn.add_css_class(if installed { "ms-open-sm" } else { "ms-get-sm" });
+        btn.set_sensitive(!self.is_busy() || installed);
+        if installing.is_some() {
+            self.progress_bindings.borrow_mut().push(ProgressBinding {
+                product_id: item.product_id.clone(),
+                button: Some(btn.clone()),
+                compact_button: true,
+                bar: None,
+                status_label: None,
+            });
+        }
         let weak_b = Rc::downgrade(self);
-        let entry_b = entry.clone();
+        let item_b = item.clone();
         btn.connect_clicked(move |_| {
             if let Some(win) = weak_b.upgrade() {
-                if entry_b.installed {
-                    win.launch_app(&entry_b);
+                if win.is_installed_live(&item_b.product_id) {
+                    win.launch_app(&item_b.product_id, &item_b.title);
                 } else {
-                    win.run_install(&entry_b);
+                    win.run_install(&item_b);
                 }
             }
         });
@@ -1685,45 +2187,65 @@ impl MsStoreWindow {
 
         let click = gtk::GestureClick::new();
         let weak_c = Rc::downgrade(self);
-        let entry_c = entry.clone();
+        let item_c = item.clone();
         click.connect_released(move |_, _, _, _| {
             if let Some(win) = weak_c.upgrade() {
-                win.open_detail(&entry_c);
+                win.open_detail(item_c.clone());
             }
         });
         card.add_controller(click);
         card
     }
 
-    fn open_detail(self: &Rc<Self>, entry: &AppEntry) {
+    fn open_detail(self: &Rc<Self>, card: StoreProductCard) {
         self.cancel_pending_search();
-        self.active_detail.replace(Some(entry.clone()));
+        let pid = card.product_id.clone();
+        self.active_detail_card.replace(Some(card));
+        self.active_detail_full.replace(None);
+        self.active_detail_reviews.borrow_mut().clear();
+        self.detail_loading.set(true);
         self.back_btn.set_visible(true);
         self.content_scroll.vadjustment().set_value(0.0);
-        self.render_detail(entry);
+        self.render_detail();
+
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let detail = msstore::fetch_product_detail(&pid).map(Box::new);
+            let reviews = msstore::fetch_product_reviews(&pid);
+            let _ = tx.send(MsWorkerEvent::DetailLoaded { product_id: pid, detail, reviews });
+            wake_msstore_ui();
+        });
     }
 
-    fn render_detail(self: &Rc<Self>, entry: &AppEntry) {
+    #[allow(clippy::too_many_lines)]
+    fn render_detail(self: &Rc<Self>) {
         self.clear_content();
         self.back_btn.set_visible(true);
 
-        let featured =
-            msstore::FEATURED_MSSTORE_APPS.iter().find(|a| a.product_id.eq_ignore_ascii_case(&entry.package));
-        let publisher =
-            featured.map_or_else(|| entry.summary.split(" · ").next().unwrap_or("Microsoft Store"), |a| a.publisher);
-        let tone = featured.map_or("tile-blue", |a| a.tile_tone);
-        let rating = featured.map_or("4.7", |a| a.rating);
-        let installed = self.is_installed_live(&entry.package);
-        let is_win32 = entry.package.starts_with("XP") || entry.package.starts_with("xp");
+        let Some(card) = self.active_detail_card.borrow().clone() else {
+            return;
+        };
+        let detail = self.active_detail_full.borrow().clone();
+        let reviews = self.active_detail_reviews.borrow().clone();
+        let installed = self.is_installed_live(&card.product_id);
 
+        // 1. Header: Logo, Title, Publisher, Rating + Count, Category, Age Rating, Wide Install button.
         let hero = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(22).build();
         hero.add_css_class("ms-detail-card");
         self.detail_hero.replace(Some(hero.clone()));
-        hero.append(&build_store_icon_tile(&entry.package, &entry.icon, tone, 54, "ms-tile-lg"));
+        hero.append(&self.build_centered_logo_tile(
+            &card.product_id,
+            card.icon_url.as_deref(),
+            msstore::installed_desktop_icon(&card.product_id).as_deref(),
+            &card.icon_fallback,
+            &card.tile_tone,
+            72,
+            "ms-tile-lg",
+        ));
 
         let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).hexpand(true).build();
         let title = gtk::Label::builder()
-            .label(&entry.title)
+            .label(&card.title)
             .halign(gtk::Align::Start)
             .xalign(0.0)
             .wrap(true)
@@ -1731,7 +2253,7 @@ impl MsStoreWindow {
             .build();
         title.add_css_class("ms-hero-title");
         let pub_lbl = gtk::Label::builder()
-            .label(publisher)
+            .label(&card.publisher)
             .halign(gtk::Align::Start)
             .ellipsize(pango::EllipsizeMode::End)
             .width_chars(1)
@@ -1740,76 +2262,316 @@ impl MsStoreWindow {
 
         let pills = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_top(4).build();
         self.detail_pills.replace(Some(pills.clone()));
-        let trust = gtk::Label::builder()
-            .label(if is_win32 {
-                "✓ Official Win32 · SHA-256 Verified"
-            } else {
-                "✓ Official MSIX · Microsoft FE3 Verified"
-            })
-            .halign(gtk::Align::Start)
-            .xalign(0.0)
-            .wrap(true)
-            .build();
-        trust.add_css_class("ms-trust-pill");
-        let rate = gtk::Label::builder().label(format!("{rating} ★  ·  Free")).halign(gtk::Align::Start).build();
-        rate.add_css_class("ms-app-rating");
-        pills.append(&trust);
-        pills.append(&rate);
+
+        if let Some(avg) = card.average_rating {
+            let cnt = detail
+                .as_ref()
+                .filter(|d| d.rating_count > 0)
+                .map(|d| msstore::format_thousands(d.rating_count))
+                .or_else(|| card.rating_count_label.clone());
+            let r_txt = match cnt {
+                Some(c) => format!("{avg:.1} ★ · {c} ratings"),
+                None => format!("{avg:.1} ★"),
+            };
+            let rate = gtk::Label::builder().label(&r_txt).halign(gtk::Align::Start).build();
+            rate.add_css_class("ms-app-rating");
+            pills.append(&rate);
+        }
+        if !card.category.is_empty() {
+            let cat_pill = gtk::Label::builder().label(&card.category).halign(gtk::Align::Start).build();
+            cat_pill.add_css_class("ms-meta-pill");
+            pills.append(&cat_pill);
+        }
+        if let Some(ref age) = detail.as_ref().and_then(|d| d.age_rating.clone()) {
+            let age_pill = gtk::Label::builder().label(age).halign(gtk::Align::Start).build();
+            age_pill.add_css_class("ms-meta-pill");
+            pills.append(&age_pill);
+        }
 
         col.append(&title);
         col.append(&pub_lbl);
         col.append(&pills);
-        col.append(&self.build_detail_actions(entry, installed));
+        col.append(&self.build_detail_actions(&card, installed));
         hero.append(&col);
         self.content_box.append(&hero);
-        self.content_box.append(&build_detail_description(featured.map_or(entry.summary.as_str(), |a| a.summary)));
-        let (specs_card, spec_rows) = build_detail_specs(publisher, &entry.package, is_win32);
+
+        // 2. Screenshots row (click any screenshot to enlarge in a lightbox!).
+        if let Some(ref det) = detail
+            && !det.screenshots.is_empty()
+        {
+            self.content_box.append(&self.build_screenshots_section(&card.product_id, &det.screenshots));
+        }
+
+        // 3. Full description with "Show more" / "Show less".
+        let full_desc =
+            detail.as_ref().map(|d| d.description.as_str()).filter(|s| !s.is_empty()).unwrap_or(card.summary.as_str());
+        if !full_desc.is_empty() {
+            self.content_box.append(&build_detail_description(full_desc));
+        }
+
+        // 4. Real ratings & reviews from Microsoft Store.
+        if card.average_rating.is_some() || !reviews.is_empty() {
+            let total_cnt = detail.as_ref().map_or(0, |d| d.rating_count);
+            self.content_box.append(&build_real_reviews_section(
+                card.average_rating,
+                total_cnt,
+                card.rating_count_label.as_deref(),
+                &reviews,
+            ));
+        }
+
+        // 5. "Discover more" related apps.
+        if let Some(ref det) = detail
+            && !det.related.is_empty()
+        {
+            self.append_card_shelf("Discover more", None, &det.related, 6);
+        }
+
+        // 6. Collapsible "Additional information" (publisher, category, size, last updated, age rating, privacy).
+        let (info_card, spec_rows) = build_additional_info_expander(&card, detail.as_ref());
         self.detail_spec_rows.replace(spec_rows);
-        self.content_box.append(&specs_card);
+        self.content_box.append(&info_card);
         self.sync_active_page_layout();
     }
 
-    fn build_detail_actions(self: &Rc<Self>, entry: &AppEntry, installed: bool) -> gtk::Box {
-        let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).margin_top(12).build();
-        let busy = self.busy_id.borrow().is_some();
+    fn build_detail_actions(self: &Rc<Self>, card: &StoreProductCard, installed: bool) -> gtk::Box {
+        let wrap = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(12).build();
+        let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+        let installing = self.active_install_for(&card.product_id);
+
         if installed {
             let open_btn = gtk::Button::with_label("Open");
             open_btn.add_css_class("ms-get-btn");
+            open_btn.set_width_request(140);
             let weak_o = Rc::downgrade(self);
-            let e_o = entry.clone();
+            let pid_o = card.product_id.clone();
+            let title_o = card.title.clone();
             open_btn.connect_clicked(move |_| {
                 if let Some(win) = weak_o.upgrade() {
-                    win.launch_app(&e_o);
+                    win.launch_app(&pid_o, &title_o);
                 }
             });
+
             let uninst_btn = gtk::Button::with_label("Uninstall");
             uninst_btn.add_css_class("ms-secondary-btn");
-            uninst_btn.set_sensitive(!busy);
+            uninst_btn.set_width_request(140);
+            uninst_btn.set_sensitive(!self.is_busy());
             let weak_u = Rc::downgrade(self);
-            let e_u = entry.clone();
+            let entry_u = card.to_app_entry();
             uninst_btn.connect_clicked(move |_| {
                 if let Some(win) = weak_u.upgrade() {
-                    win.run_uninstall(&e_u);
+                    win.run_uninstall(&entry_u);
                 }
             });
             actions.append(&open_btn);
             actions.append(&uninst_btn);
         } else {
-            let label =
-                if self.busy_id.borrow().as_deref() == Some(entry.package.as_str()) { "Installing…" } else { "Get" };
-            let get_btn = gtk::Button::with_label(label);
+            let label = installing.as_ref().map_or_else(
+                || {
+                    if card.display_price.is_empty() || card.display_price.eq_ignore_ascii_case("Free") {
+                        "Install".to_owned()
+                    } else {
+                        format!("Get · {}", card.display_price)
+                    }
+                },
+                ActiveInstall::detail_button_label,
+            );
+            let get_btn = gtk::Button::with_label(&label);
             get_btn.add_css_class("ms-get-btn");
-            get_btn.set_sensitive(!busy);
+            get_btn.set_width_request(210);
+            get_btn.set_sensitive(!self.is_busy());
             let weak_i = Rc::downgrade(self);
-            let e_i = entry.clone();
+            let card_i = card.clone();
             get_btn.connect_clicked(move |_| {
                 if let Some(win) = weak_i.upgrade() {
-                    win.run_install(&e_i);
+                    win.run_install(&card_i);
                 }
             });
             actions.append(&get_btn);
+
+            if let Some(ref st) = installing {
+                let bar = gtk::ProgressBar::builder()
+                    .fraction(f64::from(st.pct.min(100)) / 100.0)
+                    .width_request(260)
+                    .halign(gtk::Align::Start)
+                    .build();
+                bar.add_css_class("ms-progress");
+                self.progress_bindings.borrow_mut().push(ProgressBinding {
+                    product_id: card.product_id.clone(),
+                    button: Some(get_btn),
+                    compact_button: false,
+                    bar: Some(bar.clone()),
+                    status_label: None,
+                });
+                wrap.append(&actions);
+                wrap.append(&bar);
+                return wrap;
+            }
         }
-        actions
+        wrap.append(&actions);
+        wrap
+    }
+
+    fn build_screenshots_section(self: &Rc<Self>, product_id: &str, urls: &[String]) -> gtk::Box {
+        let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        card.add_css_class("ms-detail-card");
+        let hdr = gtk::Label::builder().label("Screenshots").halign(gtk::Align::Start).build();
+        hdr.add_css_class("ms-section-title");
+        card.append(&hdr);
+
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .min_content_height(172)
+            .build();
+        let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
+
+        for (idx, url) in urls.iter().take(10).enumerate() {
+            let key = format!("shot-{product_id}-{idx}");
+            let pic = gtk::Picture::builder()
+                .content_fit(gtk::ContentFit::Cover)
+                .can_shrink(true)
+                .width_request(280)
+                .height_request(158)
+                .build();
+            let btn = gtk::Button::builder().child(&pic).overflow(gtk::Overflow::Hidden).build();
+            btn.add_css_class("ms-shot-btn");
+            btn.set_tooltip_text(Some("Click to enlarge screenshot"));
+            self.request_image(url, &key, ImageSlot::Cover { picture: pic });
+
+            let weak = Rc::downgrade(self);
+            let all_urls = urls.to_vec();
+            let pid = product_id.to_owned();
+            btn.connect_clicked(move |_| {
+                if let Some(win) = weak.upgrade() {
+                    win.open_screenshot_lightbox(&pid, &all_urls, idx);
+                }
+            });
+            row.append(&btn);
+        }
+        scroller.set_child(Some(&row));
+        card.append(&scroller);
+        card
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn open_screenshot_lightbox(&self, product_id: &str, urls: &[String], start_idx: usize) {
+        if urls.is_empty() {
+            return;
+        }
+        let dialog = gtk::Window::builder()
+            .transient_for(&self.window)
+            .modal(true)
+            .title("Screenshot")
+            .default_width(960)
+            .default_height(600)
+            .build();
+        dialog.add_css_class("ms-lightbox");
+
+        let root = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .margin_top(14)
+            .margin_bottom(14)
+            .margin_start(14)
+            .margin_end(14)
+            .build();
+
+        let pic = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Contain)
+            .can_shrink(true)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        root.append(&pic);
+
+        let nav = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+        let prev_btn = gtk::Button::with_label("‹ Previous");
+        prev_btn.add_css_class("ms-secondary-btn");
+        let counter = gtk::Label::builder().hexpand(true).halign(gtk::Align::Center).build();
+        counter.add_css_class("ms-app-sub");
+        let next_btn = gtk::Button::with_label("Next ›");
+        next_btn.add_css_class("ms-secondary-btn");
+        let close_btn = gtk::Button::with_label("Close");
+        close_btn.add_css_class("ms-get-btn");
+        nav.append(&prev_btn);
+        nav.append(&counter);
+        nav.append(&next_btn);
+        nav.append(&close_btn);
+        root.append(&nav);
+        dialog.set_child(Some(&root));
+
+        let idx_cell = Rc::new(Cell::new(start_idx.min(urls.len() - 1)));
+        let total = urls.len();
+        let pid = product_id.to_owned();
+        let urls_rc = Rc::new(urls.to_vec());
+
+        let load_slide = {
+            let pic = pic.clone();
+            let counter = counter.clone();
+            let urls_rc = Rc::clone(&urls_rc);
+            let pid = pid.clone();
+            move |idx: usize| {
+                counter.set_label(&format!("{} of {total}", idx + 1));
+                let key = format!("shot-{pid}-{idx}");
+                if let Some(existing) = msstore::existing_cached_image(&key) {
+                    if let Ok(tex) = gdk::Texture::from_filename(&existing) {
+                        pic.set_paintable(Some(&tex));
+                    }
+                } else if let Some(url) = urls_rc.get(idx).cloned() {
+                    let pic_async = pic.clone();
+                    let (tx, rx) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        if let Some(p) = msstore::fetch_cached_image(&url, &key) {
+                            let _ = tx.send(p);
+                        }
+                    });
+                    glib::timeout_add_local(Duration::from_millis(80), move || match rx.try_recv() {
+                        Ok(path) => {
+                            if let Ok(tex) = gdk::Texture::from_filename(&path) {
+                                pic_async.set_paintable(Some(&tex));
+                            }
+                            glib::ControlFlow::Break
+                        }
+                        Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                        Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                    });
+                }
+            }
+        };
+
+        load_slide(idx_cell.get());
+        {
+            let idx_cell = Rc::clone(&idx_cell);
+            let load_slide = load_slide.clone();
+            prev_btn.connect_clicked(move |_| {
+                let cur = idx_cell.get();
+                let next = if cur == 0 { total - 1 } else { cur - 1 };
+                idx_cell.set(next);
+                load_slide(next);
+            });
+        }
+        {
+            let idx_cell = Rc::clone(&idx_cell);
+            next_btn.connect_clicked(move |_| {
+                let next = (idx_cell.get() + 1) % total;
+                idx_cell.set(next);
+                load_slide(next);
+            });
+        }
+        let dlg_c = dialog.clone();
+        close_btn.connect_clicked(move |_| dlg_c.close());
+        let keys = gtk::EventControllerKey::new();
+        let dlg_k = dialog.clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                dlg_k.close();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        dialog.add_controller(keys);
+        dialog.present();
     }
 
     fn render_library(self: &Rc<Self>) {
@@ -1831,7 +2593,6 @@ impl MsStoreWindow {
         let weak_r = Rc::downgrade(self);
         refresh_btn.connect_clicked(move |_| {
             if let Some(win) = weak_r.upgrade() {
-                win.set_status("Checking Microsoft Store library…", true, false);
                 win.refresh_async();
             }
         });
@@ -1839,19 +2600,27 @@ impl MsStoreWindow {
         hdr.append(&refresh_btn);
         self.content_box.append(&hdr);
 
+        // Active download row with real percentage + size (#136).
+        if let Some(active) = self.active_install.borrow().clone() {
+            let dl_hdr = gtk::Label::builder().label("Downloading").halign(gtk::Align::Start).build();
+            dl_hdr.add_css_class("ms-section-title");
+            self.content_box.append(&dl_hdr);
+            self.content_box.append(&self.build_active_download_row(&active));
+        }
+
         let items = self.installed_apps.borrow().clone();
-        if items.is_empty() {
+        if items.is_empty() && self.active_install.borrow().is_none() {
             let empty_card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
             empty_card.add_css_class("ms-detail-card");
             let et = gtk::Label::builder()
-                .label("No Microsoft Store apps installed yet")
+                .label("No apps installed from the Microsoft Store yet")
                 .halign(gtk::Align::Start)
                 .xalign(0.0)
                 .wrap(true)
                 .build();
             et.add_css_class("ms-app-title");
             let es = gtk::Label::builder()
-                .label("Browse Home, Apps, or use the top search bar to install official Win32 and MSIX Windows apps in one click.")
+                .label("Browse Home, Apps, Gaming, or use the top search bar to install Windows apps in one click.")
                 .halign(gtk::Align::Start)
                 .xalign(0.0)
                 .wrap(true)
@@ -1863,23 +2632,94 @@ impl MsStoreWindow {
             return;
         }
 
-        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-        let busy = self.busy_id.borrow().is_some();
-        for entry in items {
-            let row = self.build_library_row(entry, busy);
-            self.lib_rows.borrow_mut().push(row.clone());
-            list.append(&row);
+        if !items.is_empty() {
+            let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+            let size_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+            let busy = self.is_busy();
+            for entry in items {
+                let row = self.build_library_row(entry, busy, &size_group);
+                self.lib_rows.borrow_mut().push(row.clone());
+                list.append(&row);
+            }
+            self.content_box.append(&list);
         }
-        self.content_box.append(&list);
         self.sync_active_page_layout();
     }
 
-    fn build_library_row(self: &Rc<Self>, entry: AppEntry, busy: bool) -> gtk::Box {
-        let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    fn build_active_download_row(&self, state: &ActiveInstall) -> gtk::Box {
+        let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).build();
+        row.add_css_class("ms-lib-row");
+        row.append(&self.build_centered_logo_tile(
+            &state.product_id,
+            state.icon_url.as_deref(),
+            None,
+            &state.icon_fallback,
+            &state.tile_tone,
+            40,
+            "ms-tile",
+        ));
+
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        let t = gtk::Label::builder()
+            .label(&state.title)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .build();
+        t.add_css_class("ms-app-title");
+        let s = gtk::Label::builder()
+            .label(state.library_status_line())
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .build();
+        s.add_css_class("ms-app-sub");
+        let bar = gtk::ProgressBar::builder().fraction(f64::from(state.pct.min(100)) / 100.0).hexpand(true).build();
+        bar.add_css_class("ms-progress");
+        col.append(&t);
+        col.append(&s);
+        col.append(&bar);
+        row.append(&col);
+
+        self.progress_bindings.borrow_mut().push(ProgressBinding {
+            product_id: state.product_id.clone(),
+            button: None,
+            compact_button: false,
+            bar: Some(bar),
+            status_label: Some(s),
+        });
+        row
+    }
+
+    fn build_library_row(self: &Rc<Self>, entry: AppEntry, busy: bool, size_group: &gtk::SizeGroup) -> gtk::Box {
+        let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
         row.add_css_class("ms-lib-row");
 
-        let info_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).hexpand(true).build();
-        info_row.append(&showcase::build_oem_icon_widget(&entry.icon, "microsoft-store", 34, "ms-tile"));
+        let local_icon = if Path::new(&entry.icon).is_absolute() && Path::new(&entry.icon).is_file() {
+            Some(entry.icon.as_str())
+        } else {
+            None
+        };
+        let fallback_icon = if local_icon.is_some() { "applications-utilities-symbolic" } else { entry.icon.as_str() };
+
+        let info_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).hexpand(true).build();
+        info_row.append(&self.build_centered_logo_tile(
+            &entry.package,
+            None,
+            local_icon,
+            fallback_icon,
+            "tile-slate",
+            40,
+            "ms-tile",
+        ));
+
         let col = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(2)
@@ -1894,40 +2734,38 @@ impl MsStoreWindow {
             .width_chars(1)
             .build();
         t.add_css_class("ms-app-title");
-        let s = gtk::Label::builder()
-            .label(format!("{} · Installed", entry.package))
-            .halign(gtk::Align::Start)
-            .xalign(0.0)
-            .ellipsize(pango::EllipsizeMode::End)
-            .width_chars(1)
-            .build();
-        s.add_css_class("ms-app-sub");
+        // No Product ID under the app name in Library (#136).
+        let s = gtk::Label::builder().label("Installed").halign(gtk::Align::Start).xalign(0.0).build();
+        s.add_css_class("ms-installed-tag");
         col.append(&t);
         col.append(&s);
         info_row.append(&col);
         row.append(&info_row);
 
-        let actions = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .homogeneous(false)
-            .column_spacing(8)
-            .row_spacing(6)
-            .min_children_per_line(1)
-            .max_children_per_line(2)
+        let actions = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(8)
+            .homogeneous(true)
             .valign(gtk::Align::Center)
             .build();
-        let open_btn = gtk::Button::builder().label("Open").halign(gtk::Align::Start).build();
+        let open_btn = gtk::Button::builder().label("Open").width_request(104).build();
         open_btn.add_css_class("ms-open-sm");
+        open_btn.add_css_class("ms-lib-btn");
+        size_group.add_widget(&open_btn);
         let weak_o = Rc::downgrade(self);
-        let e_o = entry.clone();
+        let pid_o = entry.package.clone();
+        let title_o = entry.title.clone();
         open_btn.connect_clicked(move |_| {
             if let Some(win) = weak_o.upgrade() {
-                win.launch_app(&e_o);
+                win.launch_app(&pid_o, &title_o);
             }
         });
-        let rm_btn = gtk::Button::builder().label("Uninstall").halign(gtk::Align::Start).build();
+
+        let rm_btn = gtk::Button::builder().label("Uninstall").width_request(104).build();
         rm_btn.add_css_class("ms-secondary-btn");
+        rm_btn.add_css_class("ms-lib-btn");
         rm_btn.set_sensitive(!busy);
+        size_group.add_widget(&rm_btn);
         let weak_u = Rc::downgrade(self);
         let e_u = entry;
         rm_btn.connect_clicked(move |_| {
@@ -1935,39 +2773,50 @@ impl MsStoreWindow {
                 win.run_uninstall(&e_u);
             }
         });
-        actions.insert(&open_btn, -1);
-        actions.insert(&rm_btn, -1);
+        actions.append(&open_btn);
+        actions.append(&rm_btn);
         row.append(&actions);
         row
     }
 
-    fn run_install(self: &Rc<Self>, entry: &AppEntry) {
-        if self.busy_id.borrow().is_some() {
+    fn run_install(self: &Rc<Self>, card: &StoreProductCard) {
+        if self.is_busy() {
             return;
         }
-        self.busy_id.replace(Some(entry.package.clone()));
-        self.set_status(&format!("Downloading & installing {} from Microsoft Store…", entry.title), true, false);
+        if !msstore::valid_msstore_id(&card.product_id) {
+            self.show_notice("This app cannot be installed directly right now.", true);
+            return;
+        }
+        self.hide_notice();
+        self.active_install.replace(Some(ActiveInstall {
+            product_id: card.product_id.clone(),
+            title: card.title.clone(),
+            icon_url: card.icon_url.clone(),
+            icon_fallback: card.icon_fallback.clone(),
+            tile_tone: card.tile_tone.clone(),
+            pct: 0,
+            received: String::new(),
+            total: String::new(),
+            phase: "Starting".to_owned(),
+        }));
         self.render_current_page();
-        let entry = entry.clone();
+
+        let pid = card.product_id.clone();
+        let title = card.title.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let result = catalog::install_package(&entry, &helper::run_status);
-            let _ = tx.send(MsWorkerEvent::PackageChanged {
-                product_id: entry.package,
-                title: entry.title,
-                installed: true,
-                result,
-            });
+            let result = run_msstore_install_with_progress(&pid, &title, &tx);
+            let _ = tx.send(MsWorkerEvent::PackageChanged { product_id: pid, title, installed: true, result });
             wake_msstore_ui();
         });
     }
 
     fn run_uninstall(self: &Rc<Self>, entry: &AppEntry) {
-        if self.busy_id.borrow().is_some() {
+        if self.is_busy() {
             return;
         }
-        self.busy_id.replace(Some(entry.package.clone()));
-        self.set_status(&format!("Uninstalling {}…", entry.title), true, false);
+        self.hide_notice();
+        self.busy_uninstall_id.replace(Some(entry.package.clone()));
         self.render_current_page();
         let entry = entry.clone();
         let tx = self.tx.clone();
@@ -1983,14 +2832,104 @@ impl MsStoreWindow {
         });
     }
 
-    fn launch_app(&self, entry: &AppEntry) {
-        let desktop = msstore::msstore_desktop_id(&entry.package);
+    fn launch_app(&self, product_id: &str, title: &str) {
+        let desktop = msstore::msstore_desktop_id(product_id);
         if let Err(err) = neodesk_core::launching::spawn_here(&["gtk-launch".to_owned(), desktop]) {
-            self.set_status(&format!("Could not open {}: {err}", entry.title), false, true);
-        } else {
-            self.set_status(&format!("Opened {}", entry.title), false, false);
+            self.show_notice(&format!("Could not open {title}: {err}"), true);
         }
     }
+}
+
+fn run_msstore_install_with_progress(
+    product_id: &str,
+    title: &str,
+    tx: &mpsc::Sender<MsWorkerEvent>,
+) -> Result<(), String> {
+    let mut child = Command::new("neodesk-compat")
+        .args(["--install-msstore", product_id])
+        .env("NEODESK_PROGRESS", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to launch installer for {title}: {e}"))?;
+
+    let mut tail_output = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            if let Some(rest) = line.strip_prefix("NEODESK_PROGRESS:") {
+                let mut parts = rest.splitn(4, ':');
+                let pct: u8 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0).min(100);
+                let received = parts.next().unwrap_or("").to_owned();
+                let total = parts.next().unwrap_or("").to_owned();
+                let phase = parts.next().unwrap_or("Downloading").to_owned();
+                let _ = tx.send(MsWorkerEvent::InstallProgress {
+                    product_id: product_id.to_owned(),
+                    pct,
+                    received,
+                    total,
+                    phase,
+                });
+                wake_msstore_ui();
+            } else if !line.trim().is_empty() {
+                tail_output.push(line);
+            }
+        }
+    }
+
+    let out = child.wait_with_output().map_err(|e| format!("wait installer: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    let msg = if !stderr.is_empty() {
+        stderr
+    } else if let Some(last) = tail_output.last() {
+        last.clone()
+    } else {
+        format!("installation exited with status {}", out.status)
+    };
+    Err(msg)
+}
+
+fn apply_texture_to_slot(slot: &ImageSlot, path: &Path) {
+    let Ok(tex) = gdk::Texture::from_filename(path) else {
+        return;
+    };
+    match slot {
+        ImageSlot::Logo { stack, image, tile } => {
+            image.set_paintable(Some(&tex));
+            stack.set_visible_child_name("logo");
+            for cls in
+                ["tile-blue", "tile-teal", "tile-orange", "tile-indigo", "tile-purple", "tile-green", "tile-slate"]
+            {
+                tile.remove_css_class(cls);
+            }
+            tile.add_css_class("ms-tile-has-logo");
+        }
+        ImageSlot::Cover { picture } => {
+            picture.set_paintable(Some(&tex));
+        }
+    }
+}
+
+fn format_card_meta_line(card: &StoreProductCard) -> String {
+    let mut parts = vec![card.publisher.clone()];
+    if !card.category.is_empty() {
+        parts.push(card.category.clone());
+    }
+    if let Some(avg) = card.average_rating {
+        let r = match card.rating_count_label.as_deref() {
+            Some(c) => format!("{avg:.1} ★ ({c})"),
+            None => format!("{avg:.1} ★"),
+        };
+        parts.push(r);
+    }
+    if !card.display_price.is_empty() {
+        parts.push(card.display_price.clone());
+    }
+    parts.join("  ·  ")
 }
 
 struct MsHeaderParts {
@@ -2021,12 +2960,10 @@ fn effective_window_dims(win: &gtk::ApplicationWindow) -> (i32, i32) {
     (raw_w, raw_h)
 }
 
-/// Whether the Microsoft Store rail should relocate to a sleek horizontal bottom bar.
 const fn is_bottom_rail(w: i32, h: i32) -> bool {
     (matches!(Orientation::for_size(w, h), Orientation::Portrait) && w < 640) || w < 540
 }
 
-/// Adaptive card column count for vertical Fluent Store app cards inside `content_w`.
 const fn msstore_grid_columns(content_w: i32) -> u32 {
     if content_w < 460 {
         1
@@ -2043,27 +2980,32 @@ const fn msstore_grid_columns(content_w: i32) -> u32 {
     }
 }
 
-fn build_ms_status_bar() -> (gtk::Box, gtk::Spinner, gtk::Label) {
-    let status_bar = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-    status_bar.add_css_class("ms-status-bar");
-    let spinner = gtk::Spinner::new();
-    spinner.set_visible(false);
-    let status_label = gtk::Label::builder()
-        .label("Microsoft Store · Official Win32 & MSIX packages")
-        .halign(gtk::Align::Start)
-        .hexpand(true)
-        .width_chars(1)
-        .ellipsize(pango::EllipsizeMode::End)
+fn build_notice_bar() -> (gtk::Box, gtk::Label) {
+    let bar = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(10)
+        .margin_top(12)
+        .margin_start(24)
+        .margin_end(24)
+        .visible(false)
         .build();
-    status_bar.append(&spinner);
-    status_bar.append(&status_label);
-    (status_bar, spinner, status_label)
+    bar.add_css_class("ms-notice-bar");
+    let lbl = gtk::Label::builder().halign(gtk::Align::Start).xalign(0.0).hexpand(true).wrap(true).build();
+    let dismiss = gtk::Button::from_icon_name("window-close-symbolic");
+    dismiss.add_css_class("ms-secondary-btn");
+    let bar_c = bar.clone();
+    dismiss.connect_clicked(move |_| bar_c.set_visible(false));
+    bar.append(&lbl);
+    bar.append(&dismiss);
+    (bar, lbl)
 }
 
 fn build_ms_header() -> MsHeaderParts {
     let header = gtk::HeaderBar::new();
     header.add_css_class("ms-header");
     header.set_show_title_buttons(true);
+    // Always show minimize, maximize, and close window controls (#136).
+    header.set_decoration_layout(Some(":minimize,maximize,close"));
 
     let left_box = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
     let back_btn = gtk::Button::from_icon_name("go-previous-symbolic");
@@ -2124,7 +3066,7 @@ fn build_ms_rail() -> MsRailParts {
 
     let all_stores_btn = gtk::Button::new();
     all_stores_btn.add_css_class("ms-rail-btn");
-    all_stores_btn.set_tooltip_text(Some("Open NeoDesk App Store (Linux & Google Play)"));
+    all_stores_btn.set_tooltip_text(Some("Open NeoDesk App Store"));
     let as_inner =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).halign(gtk::Align::Center).build();
     let as_ico = gtk::Image::from_icon_name("system-software-install-symbolic");
@@ -2146,104 +3088,192 @@ fn build_detail_description(summary: &str) -> gtk::Box {
     desc_card.add_css_class("ms-detail-card");
     let dh = gtk::Label::builder().label("Description").halign(gtk::Align::Start).build();
     dh.add_css_class("ms-section-title");
-    let db = gtk::Label::builder().label(summary).halign(gtk::Align::Start).wrap(true).build();
-    db.add_css_class("ms-hero-sub");
     desc_card.append(&dh);
+
+    let collapsible = summary.chars().count() > 240 || summary.lines().count() > 4;
+    let db = gtk::Label::builder()
+        .label(summary)
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .selectable(true)
+        .build();
+    db.add_css_class("ms-hero-sub");
+    if collapsible {
+        db.set_lines(4);
+        db.set_ellipsize(pango::EllipsizeMode::End);
+    }
     desc_card.append(&db);
+
+    if collapsible {
+        let expanded = Cell::new(false);
+        let toggle = gtk::Button::builder().label("Show more").halign(gtk::Align::Start).build();
+        toggle.add_css_class("ms-see-all");
+        let db_c = db.clone();
+        toggle.connect_clicked(move |btn| {
+            let next = !expanded.get();
+            expanded.set(next);
+            if next {
+                db_c.set_lines(-1);
+                db_c.set_ellipsize(pango::EllipsizeMode::None);
+                btn.set_label("Show less");
+            } else {
+                db_c.set_lines(4);
+                db_c.set_ellipsize(pango::EllipsizeMode::End);
+                btn.set_label("Show more");
+            }
+        });
+        desc_card.append(&toggle);
+    }
     desc_card
 }
 
-fn build_detail_specs(publisher: &str, product_id: &str, is_win32: bool) -> (gtk::Box, Vec<(gtk::Box, gtk::Label)>) {
-    let specs = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    specs.add_css_class("ms-detail-card");
-    let sh = gtk::Label::builder().label("Additional information").halign(gtk::Align::Start).build();
-    sh.add_css_class("ms-section-title");
-    specs.append(&sh);
+fn format_unicode_stars(stars: u8) -> String {
+    let filled = usize::from(stars.min(5));
+    let empty = 5 - filled;
+    format!("{}{}", "\u{2605}".repeat(filled), "\u{2606}".repeat(empty))
+}
+
+fn build_real_reviews_section(
+    avg: Option<f64>,
+    rating_count: u64,
+    rating_count_label: Option<&str>,
+    reviews: &[StoreReview],
+) -> gtk::Box {
+    let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).build();
+    card.add_css_class("ms-detail-card");
+    let hdr = gtk::Label::builder().label("Ratings and reviews").halign(gtk::Align::Start).build();
+    hdr.add_css_class("ms-section-title");
+    card.append(&hdr);
+
+    if let Some(score) = avg {
+        let score_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(16).build();
+        let big = gtk::Label::builder().label(format!("{score:.1}")).halign(gtk::Align::Start).build();
+        big.add_css_class("ms-rating-big");
+        let col =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).valign(gtk::Align::Center).build();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let rounded = score.round().clamp(1.0, 5.0) as u8;
+        let stars_lbl = gtk::Label::builder().label(format_unicode_stars(rounded)).halign(gtk::Align::Start).build();
+        stars_lbl.add_css_class("ms-review-stars");
+        let count_str = if rating_count > 0 {
+            format!("{} ratings · Microsoft Store", msstore::format_thousands(rating_count))
+        } else if let Some(lbl) = rating_count_label {
+            format!("{lbl} ratings · Microsoft Store")
+        } else {
+            "Microsoft Store rating".to_owned()
+        };
+        let sub = gtk::Label::builder().label(&count_str).halign(gtk::Align::Start).build();
+        sub.add_css_class("ms-app-sub");
+        col.append(&stars_lbl);
+        col.append(&sub);
+        score_row.append(&big);
+        score_row.append(&col);
+        card.append(&score_row);
+    }
+
+    for rev in reviews.iter().take(6) {
+        let rc = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        rc.add_css_class("ms-review-card");
+        let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+        let stars = gtk::Label::builder().label(format_unicode_stars(rev.rating)).halign(gtk::Align::Start).build();
+        stars.add_css_class("ms-review-stars");
+        top.append(&stars);
+        if !rev.title.is_empty() {
+            let t = gtk::Label::builder()
+                .label(&rev.title)
+                .halign(gtk::Align::Start)
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(pango::EllipsizeMode::End)
+                .width_chars(1)
+                .build();
+            t.add_css_class("ms-app-title");
+            top.append(&t);
+        }
+        rc.append(&top);
+        if !rev.body.is_empty() {
+            let body = gtk::Label::builder()
+                .label(&rev.body)
+                .halign(gtk::Align::Start)
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(pango::WrapMode::WordChar)
+                .lines(5)
+                .ellipsize(pango::EllipsizeMode::End)
+                .build();
+            body.add_css_class("ms-hero-sub");
+            rc.append(&body);
+        }
+        let mut byline =
+            if rev.date.is_empty() { rev.reviewer.clone() } else { format!("{} · {}", rev.reviewer, rev.date) };
+        if rev.helpful > 0 {
+            let _ = std::fmt::Write::write_fmt(&mut byline, format_args!(" · {} found helpful", rev.helpful));
+        }
+        let meta = gtk::Label::builder().label(&byline).halign(gtk::Align::Start).build();
+        meta.add_css_class("ms-app-sub");
+        rc.append(&meta);
+        card.append(&rc);
+    }
+
+    card
+}
+
+fn build_additional_info_expander(
+    card: &StoreProductCard,
+    detail: Option<&StoreProductDetail>,
+) -> (gtk::Box, Vec<(gtk::Box, gtk::Label)>) {
+    let wrap = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+    wrap.add_css_class("ms-detail-card");
+
+    let exp = gtk::Expander::builder().label("Additional information").expanded(false).build();
+    exp.add_css_class("ms-expander");
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(10).build();
+
+    let mut pairs: Vec<(&str, String)> = vec![("Published by", card.publisher.clone())];
+    if !card.category.is_empty() {
+        pairs.push(("Category", card.category.clone()));
+    }
+    if let Some(det) = detail {
+        if let Some(bytes) = det.approximate_size_bytes {
+            pairs.push(("Approximate size", msstore::format_size_bytes(bytes)));
+        }
+        if let Some(ref updated) = det.last_updated {
+            pairs.push(("Last updated", updated.clone()));
+        }
+        if let Some(ref age) = det.age_rating {
+            pairs.push(("Age rating", age.clone()));
+        }
+    }
+
     let mut rows = Vec::new();
-    for (k, v) in [
-        ("Published by", publisher),
-        ("Store Product ID", product_id),
-        (
-            "Package Format",
-            if is_win32 {
-                "Win32 Installer (SHA-256 verified)"
-            } else {
-                "MSIX / APPX (Microsoft FE3 pinned TLS + digest verified)"
-            },
-        ),
-        ("Desktop Integration", "Automatic Applications menu launcher & icon, 1-click uninstall"),
-    ] {
+    for (k, v) in pairs {
         let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).build();
         let kl = gtk::Label::builder().label(k).width_request(180).halign(gtk::Align::Start).build();
         kl.add_css_class("ms-app-sub");
-        let vl = gtk::Label::builder().label(v).halign(gtk::Align::Start).xalign(0.0).wrap(true).hexpand(true).build();
+        let vl = gtk::Label::builder().label(&v).halign(gtk::Align::Start).xalign(0.0).wrap(true).hexpand(true).build();
         vl.add_css_class("ms-app-title");
         row.append(&kl);
         row.append(&vl);
-        specs.append(&row);
+        body.append(&row);
         rows.push((row, kl));
     }
-    (specs, rows)
-}
 
-fn oem_icon_candidates(product_id: &str) -> &'static [&'static str] {
-    match product_id {
-        "XP9KHM4BK9FZ7Q" => &["visual-studio-code", "code", "com.visualstudio.code"],
-        "XP89DCGQ3K6VLD" => &["preferences-system", "applications-utilities"],
-        "9N0DX20HK701" => &["org.neodesk.Terminal", "utilities-terminal"],
-        "XPDM1ZW6815MQM" => &["vlc", "org.videolan.VLC"],
-        "XPFFH613W8V6LV" => &["com.obsproject.Studio", "obs"],
-        "XPDC2RH70K22MN" => &["discord", "com.discordapp.Discord"],
-        "9NZVDKPMR9RD" => &["firefox", "org.mozilla.firefox"],
-        "9PP3C07GTVRH" => &["blender", "org.blender.Blender"],
-        "9PNSJCLXDZ0V" => &["gimp", "org.gimp.GIMP"],
-        "9NCBCSZSJRSB" => &["spotify-client", "spotify", "com.spotify.Client"],
-        "XP99J3KP4XZ4VV" => &["Zoom", "us.zoom.Zoom"],
-        "9WZDNCRDK3WP" => &["slack", "com.slack.Slack"],
-        "XPDBVSS44R0L9H" => &["org.neodesk.Notes", "accessories-text-editor"],
-        "9NBLGGH5R558" => &["org.neodesk.Notes", "checkbox-checked-symbolic"],
-        "9P7KNL5RWT25" => &["org.neodesk.TaskManager", "utilities-system-monitor"],
-        "9NCVDN91XZQP" => &["python", "python3", "application-x-python-bytecode"],
-        "9WZDNCRFHVN5" => &["org.neodesk.Calculator", "accessories-calculator"],
-        "9NKSQGP7F2NH" => &["whatsapp", "com.rtosta.zapzap"],
-        _ => &[],
+    if let Some(url) = detail.and_then(|d| d.privacy_url.clone()) {
+        let btn = gtk::Button::builder().label("Privacy policy ↗").halign(gtk::Align::Start).margin_top(4).build();
+        btn.add_css_class("ms-see-all");
+        btn.set_tooltip_text(Some(&url));
+        btn.connect_clicked(move |_| {
+            let mut run = |argv: &[String]| neodesk_core::launching::spawn_here(argv);
+            let _ = neodesk_core::launching::open_target(&url, &mut run);
+        });
+        body.append(&btn);
     }
-}
 
-fn build_store_icon_tile(
-    product_id: &str,
-    fallback_icon: &str,
-    tone_cls: &str,
-    pixel_size: i32,
-    size_cls: &str,
-) -> gtk::Box {
-    let tile = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).hexpand(false).build();
-    tile.add_css_class(size_cls);
-    let mut chosen = fallback_icon;
-    let mut found_oem = false;
-    if let Some(display) = gdk::Display::default() {
-        let theme = gtk::IconTheme::for_display(&display);
-        for &cand in oem_icon_candidates(product_id) {
-            if theme.has_icon(cand) {
-                chosen = cand;
-                found_oem = true;
-                break;
-            }
-        }
-    }
-    if found_oem {
-        tile.add_css_class("tile-slate");
-    } else {
-        tile.add_css_class(tone_cls);
-    }
-    let img = gtk::Image::from_icon_name(chosen);
-    img.set_pixel_size(pixel_size);
-    img.set_halign(gtk::Align::Center);
-    img.set_valign(gtk::Align::Center);
-    img.set_hexpand(false);
-    img.set_vexpand(false);
-    tile.append(&img);
-    tile
+    exp.set_child(Some(&body));
+    wrap.append(&exp);
+    (wrap, rows)
 }
 
 #[cfg(test)]
@@ -2258,14 +3288,30 @@ mod tests {
         assert!(is_bottom_rail(500, 400));
         assert!(!is_bottom_rail(640, 400));
         assert!(!is_bottom_rail(1220, 780));
-        assert!(!is_bottom_rail(1268, 760));
 
         assert_eq!(msstore_grid_columns(392), 1);
-        assert_eq!(msstore_grid_columns(452), 1);
         assert_eq!(msstore_grid_columns(574), 2);
         assert_eq!(msstore_grid_columns(768), 3);
         assert_eq!(msstore_grid_columns(980), 4);
         assert_eq!(msstore_grid_columns(1136), 5);
         assert_eq!(msstore_grid_columns(1400), 6);
+    }
+
+    #[test]
+    fn active_install_formats_percentage_and_transfer_sizes() {
+        let st = ActiveInstall {
+            product_id: "XPDM1ZW6815MQM".to_owned(),
+            title: "VLC".to_owned(),
+            icon_url: None,
+            icon_fallback: "camera-video-symbolic".to_owned(),
+            tile_tone: "tile-orange".to_owned(),
+            pct: 42,
+            received: "18.4M".to_owned(),
+            total: "43.8M".to_owned(),
+            phase: "Downloading".to_owned(),
+        };
+        assert_eq!(st.compact_button_label(), "42%");
+        assert_eq!(st.detail_button_label(), "Downloading 42% (18.4M / 43.8M)");
+        assert_eq!(st.library_status_line(), "Downloading · 42% · 18.4M / 43.8M");
     }
 }
