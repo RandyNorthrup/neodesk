@@ -1874,5 +1874,282 @@ hl.exec_cmd(\"systemctl --user start password-agent keep-me\")
         ];
         assert!(revert("a\nb\nc\n", &overlap, "f").is_err());
         assert_eq!(MigrationError("oops".to_owned()).to_string(), "oops");
+        let io_err = MigrationError::from(std::io::Error::new(std::io::ErrorKind::NotFound, "missing file"));
+        assert!(io_err.to_string().contains("missing file"));
+        assert!(!desktop_entry_installed("org.neodesk.DefinitelyMissingTestApp.desktop"));
+    }
+
+    #[test]
+    fn hunks_widening_shell_words_swaybg_jsonc_and_explorer_helpers_cover_edges() {
+        // `find_block` empty/oversized & `hunks` identical + duplicate-context widening + pure deletion.
+        assert_eq!(find_block(&["a\n".to_owned()], &[]), Vec::<usize>::new());
+        assert_eq!(find_block(&["a\n".to_owned()], &["a\n".to_owned(), "b\n".to_owned()]), Vec::<usize>::new());
+        assert_eq!(hunks("same\nline\n", "same\nline\n"), Vec::<Hunk>::new());
+
+        // Replacement creates a duplicate line at EOF so widening must expand backward (`start_a -= 1`).
+        let dup_before = "dup\nalpha\nold\n";
+        let dup_after = "dup\nalpha\ndup\n";
+        let dup_hunks = hunks(dup_before, dup_after);
+        assert_eq!(revert(dup_after, &dup_hunks, "dup.lua").unwrap(), dup_before);
+
+        // Pure deletion at the beginning forces forward widening (`end_b < new.len()`).
+        let del_before = "drop-me\nkeep1\nkeep2\n";
+        let del_after = "keep1\nkeep2\n";
+        let del_hunks = hunks(del_before, del_after);
+        assert_eq!(revert(del_after, &del_hunks, "del.lua").unwrap(), del_before);
+
+        // Pure deletion to empty file hits the `break` guard when no more context exists,
+        // and `revert` reports `(the end of the file)` when an empty `after` block cannot match.
+        let empty_hunks = hunks("only\n", "");
+        assert_eq!(empty_hunks.len(), 1);
+        let empty_err = revert("", &empty_hunks, "only.lua").unwrap_err();
+        assert!(empty_err.to_string().contains("(the end of the file)"));
+
+        // `split_shell_words` quotes & escapes + `swaybg_wallpaper` modes and colour-only config.
+        assert_eq!(
+            split_shell_words(r#"swaybg -i '/tmp/my wall.png' -c "a\"b" /tmp/x\ y"#),
+            vec!["swaybg", "-i", "/tmp/my wall.png", "-c", r#"a"b"#, "/tmp/x y",]
+        );
+        assert!(swaybg_wallpaper("hl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"foot\"))\n").is_empty());
+
+        let color_only = swaybg_wallpaper("hl.exec_cmd(\"swaybg -c #AABBCC -m center\")\n");
+        assert_eq!(color_only.get("mode").map(String::as_str), Some("colour"));
+        assert_eq!(color_only.get("colour").map(String::as_str), Some("#aabbcc"));
+        assert_eq!(color_only.get("fit").map(String::as_str), Some("centre"));
+
+        assert_eq!(
+            swaybg_wallpaper("hl.exec_cmd(\"swaybg -i /tmp/a.png -m fit\")\n").get("fit").map(String::as_str),
+            Some("fit")
+        );
+        assert_eq!(
+            swaybg_wallpaper("hl.exec_cmd(\"swaybg -i /tmp/a.png -m stretch\")\n").get("fit").map(String::as_str),
+            Some("stretch")
+        );
+        assert_eq!(swaybg_wallpaper("hl.exec_cmd(\"swaybg -i /tmp/a.png -m unknown\")\n").get("fit"), None);
+
+        // `strip_jsonc` escaped quote inside string, EOF `//` without newline, and unterminated `/*`.
+        assert_eq!(strip_jsonc(r#"{"k": "a\"//b"} // eof comment"#).trim(), r#"{"k": "a\"//b"}"#);
+        assert_eq!(strip_jsonc(r#"{"k": 1} /* unterminated"#).trim(), r#"{"k": 1}"#);
+
+        // `bar_settings` skips missing click keys cleanly.
+        let wb_json: JsonValue = serde_json::json!({
+            "battery": { "on-click": "battery-menu" }
+        });
+        let parsed_bar = bar_settings(wb_json.as_object().unwrap());
+        assert_eq!(parsed_bar.get("battery_click"), Some(&ConfigValue::Str(String::new())));
+
+        // `edit_explorer_keys`: already-bound `SUPER + E`, Thunar with folder arg, non-Thunar bind, no trailing `\n`.
+        let already = "hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"neodesk explorer\"))\n\
+                       hl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"foot\"))\n\
+                       hl.bind(\"SUPER + F\", hl.dsp.exec_cmd(\"thunar ~/Downloads\"))";
+        let edited = edit_explorer_keys(already).expect("edit explorer keys");
+        assert!(edited.contains(r#"hl.dsp.exec_cmd("neodesk explorer ~/Downloads")"#));
+        assert_eq!(edited.matches("SUPER + E").count(), 1);
+
+        // `insert_line` appends newline when inserting after a non-newline-terminated line and at EOF.
+        let no_nl_bind = "hl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"foot\"))";
+        let with_e = edit_explorer_keys(no_nl_bind).expect("insert after bind without newline");
+        assert!(with_e.contains("foot\"))\nhl.bind(\"SUPER + E\""));
+        let no_binds = "-- comment without newline";
+        let with_e_eof = edit_explorer_keys(no_binds).expect("insert at eof without newline");
+        assert!(with_e_eof.starts_with("-- comment without newline\nhl.bind(\"SUPER + E\""));
+
+        // `edit_folder_default`: non-Thunar `[Added Associations]` unchanged, extra default handler preserved,
+        // existing `[Default Applications]` section without `inode/directory=` inserts inside that section.
+        let untouched_added = "[Added Associations]\ninode/directory=dolphin.desktop;\n";
+        let res_added = edit_folder_default(untouched_added);
+        assert!(res_added.contains("[Added Associations]\ninode/directory=dolphin.desktop;\n"));
+
+        let multi_default =
+            "[Default Applications]\ntext/plain=gedit.desktop\ninode/directory=thunar.desktop;dolphin.desktop;\n";
+        let res_multi = edit_folder_default(multi_default);
+        assert!(res_multi.contains("inode/directory=org.neodesk.FileExplorer.desktop;dolphin.desktop;\n"));
+        assert!(res_multi.contains("text/plain=gedit.desktop\n"));
+
+        let empty_defaults = "[Default Applications]\ntext/plain=gedit.desktop\n";
+        let res_insert = edit_folder_default(empty_defaults);
+        assert!(res_insert.starts_with("[Default Applications]\ninode/directory=org.neodesk.FileExplorer.desktop\n"));
+    }
+
+    #[test]
+    fn plan_undo_apply_undo_remove_created_and_layouts_cover_edge_branches() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().to_path_buf(),
+            config_home: tmp.path().join("cfg"),
+            data_home: tmp.path().join("data"),
+            state_home: tmp.path().join("state"),
+            cache_home: tmp.path().join("cache"),
+            runtime_dir: None,
+        };
+        assert_eq!(Layout::of(&dirs).state_dir, dirs.state_dir());
+        assert_eq!(DesktopLayout::of(&dirs).data_home, dirs.data_home);
+        assert_eq!(ExplorerLayout::of(&dirs).config_home, dirs.config_home);
+
+        // `plan_undo` with omitted `changes`, missing edited file, damaged `moved`, missing backup, conflicting content.
+        let empty_undo = plan_undo(&serde_json::json!({}), BACKUP).expect("empty undo");
+        assert_eq!(apply_undo(&empty_undo, BACKUP).expect("apply empty"), Vec::<String>::new());
+
+        let missing_file = tmp.path().join("gone.lua");
+        assert!(
+            plan_undo(&serde_json::json!({ "changes": { missing_file.to_string_lossy().as_ref(): [] } }), BACKUP)
+                .is_err()
+        );
+        assert!(plan_undo(&serde_json::json!({ "moved": { "/tmp/x": 123 } }), BACKUP).is_err());
+
+        let moved_orig = tmp.path().join("script");
+        let moved_bak = with_suffix(&moved_orig, BACKUP);
+        // Missing backup fails.
+        assert!(
+            plan_undo(&serde_json::json!({ "moved": { moved_orig.to_string_lossy().as_ref(): "deadbeef" } }), BACKUP)
+                .is_err()
+        );
+
+        // Backup exists, original is back with DIFFERENT content -> fails.
+        fs::write(&moved_bak, "original\n").unwrap();
+        let digest = sha256_file(&moved_bak).unwrap();
+        fs::write(&moved_orig, "different\n").unwrap();
+        assert!(
+            plan_undo(&serde_json::json!({ "moved": { moved_orig.to_string_lossy().as_ref(): digest } }), BACKUP)
+                .is_err()
+        );
+
+        // Backup exists, original is back with IDENTICAL content -> treated as duplicate and removed cleanly.
+        fs::write(&moved_orig, "original\n").unwrap();
+        let dup_undo =
+            plan_undo(&serde_json::json!({ "moved": { moved_orig.to_string_lossy().as_ref(): digest } }), BACKUP)
+                .expect("duplicate undo");
+        let dup_done = apply_undo(&dup_undo, BACKUP).expect("apply duplicate");
+        assert!(dup_done.iter().any(|m| m.contains("was already back")));
+        assert!(!moved_bak.exists());
+
+        // `apply_undo` keeps backup when later user edits remain after reverting migration lines.
+        let edited = tmp.path().join("edited.lua");
+        let edited_bak = with_suffix(&edited, BACKUP);
+        fs::write(&edited_bak, "a\nold\nb\n").unwrap();
+        fs::write(&edited, "a\nnew\nb\nuser-added\n").unwrap();
+        let rec = serde_json::json!({
+            "changes": { edited.to_string_lossy().as_ref(): hunks_to_json(&hunks("a\nold\nb\n", "a\nnew\nb\n")) }
+        });
+        let keep_undo = plan_undo(&rec, BACKUP).expect("plan keep undo");
+        let keep_done = apply_undo(&keep_undo, BACKUP).expect("apply keep undo");
+        assert!(keep_done.iter().any(|m| m.contains("later changes kept")));
+        assert!(edited_bak.is_file());
+        assert_eq!(fs::read_to_string(&edited).unwrap(), "a\nold\nb\nuser-added\n");
+
+        // `remove_created`: absent `created`, non-string entry, and modified created file kept.
+        assert_eq!(remove_created(&serde_json::json!({})).unwrap(), Vec::<String>::new());
+        let created_file = tmp.path().join("created.toml");
+        fs::write(&created_file, "changed-by-user\n").unwrap();
+        let created_done = remove_created(&serde_json::json!({
+            "created": {
+                "ignored-bad": 42,
+                created_file.to_string_lossy().as_ref(): sha256_bytes(b"original\n"),
+            }
+        }))
+        .unwrap();
+        assert!(created_done.iter().any(|m| m.contains("changed since the migration")));
+        assert!(created_file.is_file());
+    }
+
+    #[test]
+    fn switches_handle_existing_configs_backups_invalid_waybar_and_prereq_guards() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let config_home = tmp.path().join("config");
+        let data_home = tmp.path().join("data");
+        let state_dir = tmp.path().join("state").join("neodesk");
+        let hypr = config_home.join("hypr");
+        let waybar = config_home.join("waybar");
+        let neodesk_cfg_dir = config_home.join(APP_NAME);
+        for d in [&hypr, &waybar, &neodesk_cfg_dir] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let cfg_file = neodesk_cfg_dir.join(CONFIG_FILE_NAME);
+        fs::write(&cfg_file, config::render(&Config::default())).unwrap();
+
+        let mut sc_ok = |_: &[&str]| 0;
+
+        // Core `Migration` without `hyprland.lua` succeeds (wallpaper_config returns None), then with existing
+        // `config.toml` + `swaybg` edits `config.toml` in place and refuses pre-existing `.before-neodesk` backup.
+        let core_layout =
+            Layout { home: tmp.path().to_path_buf(), config_home: config_home.clone(), state_dir: state_dir.clone() };
+        {
+            let mut mig = Migration::new(core_layout.clone(), &mut sc_ok);
+            mig.run().expect("run without lua");
+            mig.rollback().expect("rollback without lua");
+        }
+        let lua_path = hypr.join("hyprland.lua");
+        fs::write(&lua_path, "-- hyprland config\nhl.exec_cmd(\"swaybg -i /tmp/w.png -m fill\")\n").unwrap();
+        let backup_cfg = with_suffix(&cfg_file, BACKUP);
+        fs::write(&backup_cfg, "stale").unwrap();
+        {
+            let mut mig = Migration::new(core_layout.clone(), &mut sc_ok);
+            assert!(mig.run().is_err());
+        }
+        fs::remove_file(&backup_cfg).unwrap();
+        {
+            let mut mig = Migration::new(core_layout.clone(), &mut sc_ok);
+            let done = mig.run().expect("run editing existing config.toml");
+            assert!(done.iter().any(|l| l.contains("edited config.toml")));
+            mig.rollback().expect("rollback existing config.toml");
+        }
+
+        // `DesktopSwitch` refuses before `--bar` is run.
+        let desktop_layout = DesktopLayout {
+            home: tmp.path().to_path_buf(),
+            config_home: config_home.clone(),
+            data_home: data_home.clone(),
+            state_dir: state_dir.clone(),
+        };
+        let mut inst_all = |_: &str| true;
+        {
+            let mut dsw = DesktopSwitch::new(desktop_layout, &mut sc_ok, &mut inst_all);
+            let err = dsw.run().unwrap_err();
+            assert!(err.to_string().contains("switch the bar first"));
+        }
+
+        // `BarSwitch` rejects invalid Waybar JSON and pre-existing `.before-neodesk-bar` backups, then edits existing
+        // `config.toml` cleanly.
+        let bar_layout = BarLayout { config_home: config_home.clone(), state_dir: state_dir.clone() };
+        fs::write(waybar.join("config.jsonc"), "{ invalid json").unwrap();
+        let mut wb_running = || false;
+        let mut noop = || {};
+        let mut noop2 = || {};
+        {
+            let mut bsw = BarSwitch::new(bar_layout.clone(), &mut sc_ok, &mut wb_running, &mut noop, &mut noop2);
+            assert!(bsw.run().is_err());
+        }
+        fs::remove_file(waybar.join("config.jsonc")).unwrap();
+        let bar_bak = with_suffix(&cfg_file, BAR_BACKUP);
+        fs::write(&bar_bak, "stale").unwrap();
+        {
+            let mut bsw = BarSwitch::new(bar_layout.clone(), &mut sc_ok, &mut wb_running, &mut noop, &mut noop2);
+            assert!(bsw.run().is_err());
+        }
+        fs::remove_file(&bar_bak).unwrap();
+        {
+            let mut bsw = BarSwitch::new(bar_layout, &mut sc_ok, &mut wb_running, &mut noop, &mut noop2);
+            let done = bsw.run().expect("bar switch edits existing config.toml");
+            assert!(done.iter().any(|l| l.contains("edited config.toml")));
+            bsw.rollback().expect("bar rollback");
+        }
+
+        // `ExplorerSwitch`: refuses when desktop entry missing, edits existing `mimeapps.list`, refuses double-run.
+        let exp_layout = ExplorerLayout { config_home: config_home.clone(), data_home, state_dir };
+        let mime_path = config_home.join("mimeapps.list");
+        fs::write(&mime_path, "[Default Applications]\ninode/directory=thunar.desktop;\n").unwrap();
+        let mut inst_none = |_: &str| false;
+        {
+            let mut esw = ExplorerSwitch::new(exp_layout.clone(), &mut sc_ok, &mut inst_none);
+            assert!(esw.run().is_err());
+        }
+        let mut inst_exp = |id: &str| id == EXPLORER_ENTRY;
+        {
+            let mut esw = ExplorerSwitch::new(exp_layout, &mut sc_ok, &mut inst_exp);
+            let done = esw.run().expect("explorer switch edits existing mimeapps");
+            assert!(done.iter().any(|l| l.contains("edited mimeapps.list")));
+            assert!(esw.run().is_err());
+            esw.rollback().expect("explorer rollback");
+        }
     }
 }

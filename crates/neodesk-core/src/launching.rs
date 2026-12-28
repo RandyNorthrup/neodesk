@@ -480,7 +480,16 @@ fn check_launch_policy_with(
 /// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions, or whatever `run` reports.
 pub fn launch_app(desktop_file: &str, run: Spawner<'_>, files: &[String]) -> io::Result<()> {
     let policy = crate::restrictions::AccountRestrictions::load_current_user();
-    check_launch_policy(&policy, desktop_file)?;
+    launch_app_with_policy(&policy, desktop_file, run, files)
+}
+
+fn launch_app_with_policy(
+    policy: &crate::restrictions::AccountRestrictions,
+    desktop_file: &str,
+    run: Spawner<'_>,
+    files: &[String],
+) -> io::Result<()> {
+    check_launch_policy(policy, desktop_file)?;
     if policy.enabled {
         for f in files {
             let p = Path::new(f);
@@ -503,6 +512,14 @@ pub fn launch_app(desktop_file: &str, run: Spawner<'_>, files: &[String]) -> io:
 /// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions, or whatever `run` reports.
 pub fn open_target(target: &str, run: Spawner<'_>) -> io::Result<()> {
     let policy = crate::restrictions::AccountRestrictions::load_current_user();
+    open_target_with_policy(&policy, target, run)
+}
+
+fn open_target_with_policy(
+    policy: &crate::restrictions::AccountRestrictions,
+    target: &str,
+    run: Spawner<'_>,
+) -> io::Result<()> {
     if policy.enabled {
         let local_path = target.strip_prefix("file://").unwrap_or(target);
         let p = Path::new(local_path);
@@ -521,14 +538,18 @@ pub fn open_target(target: &str, run: Spawner<'_>) -> io::Result<()> {
 /// # Errors
 /// wl-clipboard is not installed ([`io::ErrorKind::NotFound`]), or wl-copy could not run in time.
 pub fn copy_text(text: &str) -> io::Result<()> {
-    let wl_copy = find_program("wl-copy", std::env::var_os("PATH"))
+    copy_text_with(text, std::env::var_os("PATH"), COPY_TIMEOUT)
+}
+
+fn copy_text_with(text: &str, path_var: Option<OsString>, timeout: Duration) -> io::Result<()> {
+    let wl_copy = find_program("wl-copy", path_var)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "wl-copy is not installed (pacman -S wl-clipboard)"))?;
     let argv = vec![wl_copy.to_string_lossy().into_owned(), "--".to_owned(), text.to_owned()];
-    match process::run(&argv, COPY_TIMEOUT) {
+    match process::run(&argv, timeout) {
         Ok(_) => Ok(()),
         Err(process::RunError::Spawn(err) | process::RunError::Wait(err)) => Err(err),
         Err(err @ process::RunError::TimedOut) => {
-            Err(io::Error::new(io::ErrorKind::TimedOut, err.python_message(&argv, COPY_TIMEOUT)))
+            Err(io::Error::new(io::ErrorKind::TimedOut, err.python_message(&argv, timeout)))
         }
     }
 }
@@ -789,5 +810,166 @@ mod tests {
         assert!(check_launch_policy(&allowlist, "/usr/share/applications/org.neodesk.Settings.desktop").is_ok());
         assert!(check_launch_policy(&allowlist, "/usr/share/applications/firefox.desktop").is_ok());
         assert!(check_launch_policy(&allowlist, "/usr/share/applications/steam.desktop").is_err());
+    }
+
+    #[test]
+    fn parse_desktop_entry_strips_env_for_system_files_and_resolves_trusted_binaries() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        // System-owned desktop entries may unwrap `env` and `KEY=VAL` prefixes.
+        let env_entry = tmp.path().join("env.desktop");
+        std::fs::write(&env_entry, "[Desktop Entry]\nName=Env\nExec=env FOO=1 BAR=2 /usr/bin/true --flag\n")
+            .expect("write env");
+        assert_eq!(parse_desktop_entry(&env_entry, false), Some(strings(&["/usr/bin/true", "--flag"])));
+        assert_eq!(parse_desktop_entry(&env_entry, true), None);
+
+        let full_env_entry = tmp.path().join("full-env.desktop");
+        std::fs::write(&full_env_entry, "[Desktop Entry]\nName=Env\nExec=/usr/bin/env FOO=1 /usr/bin/true\n")
+            .expect("write full env");
+        assert_eq!(parse_desktop_entry(&full_env_entry, false), Some(strings(&["/usr/bin/true"])));
+
+        let kv_only_entry = tmp.path().join("kv-only.desktop");
+        std::fs::write(&kv_only_entry, "[Desktop Entry]\nName=KV\nExec=env FOO=1\n").expect("write kv");
+        assert_eq!(parse_desktop_entry(&kv_only_entry, false), None);
+
+        // `resolve_executable_in_path` returns None when bare command is absent from PATH.
+        assert_eq!(
+            resolve_executable_in_path("definitely-missing-neodesk-bin", Some(std::ffi::OsStr::new("/nonexistent"))),
+            None
+        );
+
+        // `uid_zero_is_mapped` reads `/proc/self/uid_map` cleanly without error.
+        let _ = uid_zero_is_mapped();
+
+        // `resolve_trusted_system_binary` edge rejections.
+        let trusted = tmp.path().join("trusted");
+        let untrusted = tmp.path().join("untrusted");
+        let subdir = trusted.join("subdir");
+        std::fs::create_dir_all(&subdir).expect("mkdir trusted/subdir");
+        std::fs::create_dir_all(&untrusted).expect("mkdir untrusted");
+        let real_bin = trusted.join("mytool");
+        std::fs::write(&real_bin, "#!/bin/sh\nexit 0\n").expect("write mytool");
+        let escaped_bin = untrusted.join("outside");
+        std::fs::write(&escaped_bin, "#!/bin/sh\nexit 0\n").expect("write outside");
+        let escape_link = trusted.join("escape");
+        std::os::unix::fs::symlink(&escaped_bin, &escape_link).expect("symlink escape");
+
+        let trusted_dirs = [trusted.as_path()];
+        let path_env = Some(trusted.as_os_str());
+        assert_eq!(resolve_trusted_system_binary("", path_env, &trusted_dirs, false), None);
+        assert_eq!(resolve_trusted_system_binary("FOO=bar", path_env, &trusted_dirs, false), None);
+        assert_eq!(resolve_trusted_system_binary("bash", path_env, &trusted_dirs, false), None);
+        assert_eq!(resolve_trusted_system_binary("env", path_env, &trusted_dirs, false), None);
+        // Non-root directory fails when `require_root == true`.
+        assert_eq!(resolve_trusted_system_binary("mytool", path_env, &trusted_dirs, true), None);
+        // Symlink inside trusted dir pointing outside trusted dir is rejected.
+        assert_eq!(resolve_trusted_system_binary("escape", path_env, &trusted_dirs, false), None);
+        // Directory inside trusted dir is rejected (not a regular file).
+        assert_eq!(resolve_trusted_system_binary("subdir", path_env, &trusted_dirs, false), None);
+        // Regular file inside trusted dir passes when `require_root == false`.
+        let (entry_name, canon) =
+            resolve_trusted_system_binary("mytool", path_env, &trusted_dirs, false).expect("trusted tool");
+        assert_eq!(entry_name, "mytool");
+        assert_eq!(canon, std::fs::canonicalize(&real_bin).expect("canon"));
+    }
+
+    #[test]
+    fn compat_delegation_policy_paths_and_clipboard_helpers_are_enforced() {
+        use crate::restrictions::{AccountRestrictions, AppRestrictionMode, FileRestrictions};
+
+        // All `compat_delegated_target` invocation forms.
+        assert_eq!(
+            compat_delegated_target("neodesk", &strings(&["neodesk", "compat", "--launch", "calc"])),
+            Some(("neodesk-win-calc".to_owned(), "calc".to_owned()))
+        );
+        assert_eq!(
+            compat_delegated_target("neodesk-compat", &strings(&["neodesk-compat", "launch", "notepad"])),
+            Some(("neodesk-win-notepad".to_owned(), "notepad".to_owned()))
+        );
+        assert_eq!(
+            compat_delegated_target("neodesk-compat", &strings(&["neodesk-compat", "--launch-in", "app1"])),
+            Some(("neodesk-win-app1".to_owned(), "app1".to_owned()))
+        );
+        assert_eq!(
+            compat_delegated_target(
+                "neodesk-compat",
+                &strings(&["neodesk-compat", "--launch-android", "org.example.app"])
+            ),
+            Some(("neodesk-android-org.example.app".to_owned(), "org.example.app".to_owned()))
+        );
+        assert_eq!(
+            compat_delegated_target("neodesk-compat", &strings(&["neodesk-compat", "--play-store"])),
+            Some(("neodesk-android-com.android.vending".to_owned(), "com.android.vending".to_owned()))
+        );
+        assert_eq!(
+            compat_delegated_target("neodesk", &strings(&["neodesk", "compat", "play-store"])),
+            Some(("neodesk-android-com.android.vending".to_owned(), "com.android.vending".to_owned()))
+        );
+        assert_eq!(compat_delegated_target("neodesk-compat", &strings(&["neodesk-compat", "--unknown"])), None);
+        assert_eq!(compat_delegated_target("neodesk", &strings(&["neodesk", "other", "--launch", "calc"])), None);
+
+        // `launch_app_with_policy` and `open_target_with_policy` enforce path restrictions and `AppRestrictionMode::All`.
+        let restricted = AccountRestrictions {
+            enabled: true,
+            app_mode: AppRestrictionMode::All,
+            files: FileRestrictions {
+                allow_external_drives: false,
+                blocked_paths: vec!["/srv/private".to_owned()],
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .sanitized();
+
+        let mut recorded: Vec<Vec<String>> = Vec::new();
+        let mut record = |argv: &[String]| {
+            recorded.push(argv.to_vec());
+            Ok(())
+        };
+        let err =
+            launch_app_with_policy(&restricted, "demo.desktop", &mut record, &["/srv/private/doc.txt".to_owned()])
+                .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        launch_app_with_policy(&restricted, "demo.desktop", &mut record, &["/tmp/public.txt".to_owned()])
+            .expect("allowed path launches");
+
+        let err = open_target_with_policy(&restricted, "file:///srv/private/doc.txt", &mut record).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        let err = open_target_with_policy(&restricted, "/run/media/guest/usb/file.txt", &mut record).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        open_target_with_policy(&restricted, "https://example.com", &mut record).expect("allowed url opens");
+        assert_eq!(recorded.len(), 2);
+
+        // `default_terminal` fallback scan when `xdg-terminals.list` is absent.
+        let empty_cfg = tempfile::tempdir().expect("tempdir");
+        let _ = default_terminal(empty_cfg.path());
+
+        // `resolve_session_display` read-only probe and `spawn_in` nonexistent working dir rejection.
+        if let Some(disp) = resolve_session_display() {
+            assert_ne!(disp, "");
+        }
+        let missing_dir = empty_cfg.path().join("no-such-workdir");
+        assert!(spawn_in(&["/bin/true".to_owned()], &missing_dir).is_err());
+
+        // `copy_text_with`: missing binary, success, spawn error, and timeout.
+        let err = copy_text_with("hello", Some(OsString::from("/nonexistent-neodesk-bin")), COPY_TIMEOUT).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+
+        let bin_dir = tempfile::tempdir().expect("tempdir");
+        let fake_wl = bin_dir.path().join("wl-copy");
+        std::fs::write(&fake_wl, "#!/bin/sh\nexit 0\n").expect("write fake wl-copy");
+        std::fs::set_permissions(&fake_wl, std::fs::Permissions::from_mode(0o755)).expect("chmod ok");
+        copy_text_with("hello", Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(2))
+            .expect("fake wl-copy succeeds");
+
+        std::fs::write(&fake_wl, "#!/bin/sh\nsleep 5\n").expect("write slow wl-copy");
+        let err = copy_text_with("hello", Some(bin_dir.path().as_os_str().to_owned()), Duration::from_millis(50))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+
+        std::fs::write(&fake_wl, "#!/nonexistent-neodesk-interp\n").expect("write broken wl-copy");
+        let err =
+            copy_text_with("hello", Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(1)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 }

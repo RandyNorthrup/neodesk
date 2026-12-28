@@ -389,4 +389,138 @@ mod tests {
         assert_eq!(installed_branch_from_packages(&after_swap), Some(NvidiaDriverBranch::Legacy580));
         assert!(packages_satisfy_branch(&after_swap, NvidiaDriverBranch::Legacy580, false));
     }
+
+    #[test]
+    fn branch_labels_and_fallback_classification_boundaries_are_consistent() {
+        assert_eq!(NvidiaDriverBranch::OpenModern.as_str(), "nvidia-open");
+        assert_eq!(NvidiaDriverBranch::Legacy580.as_str(), "nvidia-580xx");
+        assert_eq!(NvidiaDriverBranch::NouveauFallback.as_str(), "nouveau");
+
+        assert!(NvidiaDriverBranch::OpenModern.display_name().contains("Open Kernel Driver"));
+        assert!(NvidiaDriverBranch::Legacy580.display_name().contains("580xx"));
+        assert!(NvidiaDriverBranch::NouveauFallback.display_name().contains("Nouveau"));
+
+        // Boundary IDs around architectural ranges, including uncatalogued Maxwell/Pascal/Volta IDs.
+        assert_eq!(classify_nvidia_device(0x12ff), NvidiaDriverBranch::NouveauFallback);
+        assert_eq!(classify_nvidia_device(0x1300), NvidiaDriverBranch::Legacy580);
+        assert_eq!(classify_nvidia_device(0x1dff), NvidiaDriverBranch::Legacy580);
+        assert_eq!(classify_nvidia_device(0x1e00), NvidiaDriverBranch::OpenModern);
+    }
+
+    #[test]
+    fn detect_nvidia_gpus_handles_missing_dir_non_nvidia_invalid_entries_and_driver_symlinks() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        assert_eq!(detect_nvidia_gpus_in(&tmp.path().join("does-not-exist")), Vec::<DetectedNvidiaGpu>::new());
+
+        // Intel iGPU display controller (non-NVIDIA vendor) must be skipped.
+        let intel = tmp.path().join("0000:00:02.0");
+        fs::create_dir_all(&intel).expect("mkdir intel");
+        fs::write(intel.join("class"), "0x030000\n").expect("class");
+        fs::write(intel.join("vendor"), "0x8086\n").expect("vendor");
+        fs::write(intel.join("device"), "0x3e92\n").expect("device");
+
+        // Malformed NVIDIA entries (missing vendor, missing device, bad hex) must be ignored cleanly.
+        let no_vendor = tmp.path().join("0000:00:03.0");
+        fs::create_dir_all(&no_vendor).expect("mkdir no_vendor");
+        fs::write(no_vendor.join("class"), "0x030000\n").expect("class");
+
+        let bad_dev = tmp.path().join("0000:00:04.0");
+        fs::create_dir_all(&bad_dev).expect("mkdir bad_dev");
+        fs::write(bad_dev.join("class"), "0x030200\n").expect("class");
+        fs::write(bad_dev.join("vendor"), "0X10DE\n").expect("vendor");
+        fs::write(bad_dev.join("device"), "not-hex\n").expect("device");
+
+        // Two valid NVIDIA GPUs out of lexical order with a bound driver symlink on one.
+        let gpu_b = tmp.path().join("0000:05:00.0");
+        fs::create_dir_all(&gpu_b).expect("mkdir gpu_b");
+        fs::write(gpu_b.join("class"), "0x030000\n").expect("class");
+        fs::write(gpu_b.join("vendor"), "10de\n").expect("vendor");
+        fs::write(gpu_b.join("device"), "0x2684\n").expect("device"); // RTX 4090
+        std::os::unix::fs::symlink("../../../bus/pci/drivers/nvidia", gpu_b.join("driver")).expect("symlink");
+
+        let gpu_a = tmp.path().join("0000:01:00.0");
+        fs::create_dir_all(&gpu_a).expect("mkdir gpu_a");
+        fs::write(gpu_a.join("class"), "0x030000\n").expect("class");
+        fs::write(gpu_a.join("vendor"), "0x10de\n").expect("vendor");
+        fs::write(gpu_a.join("device"), "0x1180\n").expect("device"); // GTX 680 (Kepler)
+
+        let gpus = detect_nvidia_gpus_in(tmp.path());
+        assert_eq!(gpus.len(), 2);
+        assert_eq!(gpus[0].slot, "0000:01:00.0");
+        assert_eq!(gpus[0].branch, NvidiaDriverBranch::NouveauFallback);
+        assert_eq!(gpus[0].bound_driver, None);
+        assert_eq!(gpus[1].slot, "0000:05:00.0");
+        assert_eq!(gpus[1].branch, NvidiaDriverBranch::OpenModern);
+        assert_eq!(gpus[1].bound_driver.as_deref(), Some("nvidia"));
+
+        // Branch priority: empty -> None, modern + nouveau -> OpenModern, nouveau-only -> NouveauFallback.
+        assert_eq!(required_driver_branch(&[]), None);
+        assert_eq!(required_driver_branch(&gpus), Some(NvidiaDriverBranch::OpenModern));
+        assert_eq!(required_driver_branch(&gpus[..1]), Some(NvidiaDriverBranch::NouveauFallback));
+    }
+
+    #[test]
+    fn driver_packages_conflicts_and_satisfaction_cover_all_branches_and_hybrid_offload() {
+        let open_std = driver_packages(NvidiaDriverBranch::OpenModern, false);
+        assert!(open_std.contains(&"nvidia-open-dkms"));
+        assert!(!open_std.contains(&"nvidia-prime"));
+        let open_hybrid = driver_packages(NvidiaDriverBranch::OpenModern, true);
+        assert!(open_hybrid.contains(&"nvidia-prime"));
+
+        let legacy_hybrid = driver_packages(NvidiaDriverBranch::Legacy580, true);
+        assert!(legacy_hybrid.contains(&"nvidia-580xx-dkms"));
+        assert!(legacy_hybrid.contains(&"nvidia-prime"));
+
+        let nouveau_std = driver_packages(NvidiaDriverBranch::NouveauFallback, false);
+        let nouveau_hybrid = driver_packages(NvidiaDriverBranch::NouveauFallback, true);
+        assert_eq!(nouveau_std, vec!["mesa", "lib32-mesa", "vulkan-nouveau", "lib32-vulkan-nouveau"]);
+        assert_eq!(nouveau_hybrid, nouveau_std);
+
+        // Conflicting sets must never overlap the target branch's own packages.
+        for branch in
+            [NvidiaDriverBranch::OpenModern, NvidiaDriverBranch::Legacy580, NvidiaDriverBranch::NouveauFallback]
+        {
+            let target = driver_packages(branch, true);
+            let conflicts = conflicting_driver_packages(branch);
+            assert_ne!(conflicts, &[] as &[&str]);
+            for pkg in &target {
+                assert!(!conflicts.contains(pkg), "{pkg} in both driver_packages and conflicts for {branch:?}");
+            }
+        }
+        assert!(conflicting_driver_packages(NvidiaDriverBranch::Legacy580).contains(&"nvidia-open-dkms"));
+        assert!(conflicting_driver_packages(NvidiaDriverBranch::OpenModern).contains(&"nvidia-580xx-dkms"));
+        assert!(conflicting_driver_packages(NvidiaDriverBranch::NouveauFallback).contains(&"nvidia-open-dkms"));
+        assert!(conflicting_driver_packages(NvidiaDriverBranch::NouveauFallback).contains(&"nvidia-580xx-dkms"));
+
+        // Installed branch detection & satisfaction checks across kernel-module variants and hybrid iGPU flag.
+        let empty = BTreeSet::new();
+        assert_eq!(installed_branch_from_packages(&empty), None);
+        assert!(packages_satisfy_branch(&empty, NvidiaDriverBranch::NouveauFallback, false));
+        assert!(!packages_satisfy_branch(&empty, NvidiaDriverBranch::OpenModern, false));
+
+        for kmod in ["nvidia-open-dkms", "nvidia-open", "nvidia-open-lts"] {
+            let mut pkgs: BTreeSet<String> = [kmod, "nvidia-utils", "lib32-nvidia-utils", "libva-nvidia-driver"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(installed_branch_from_packages(&pkgs), Some(NvidiaDriverBranch::OpenModern));
+            assert!(packages_satisfy_branch(&pkgs, NvidiaDriverBranch::OpenModern, false));
+            assert!(!packages_satisfy_branch(&pkgs, NvidiaDriverBranch::OpenModern, true));
+            assert!(!packages_satisfy_branch(&pkgs, NvidiaDriverBranch::NouveauFallback, false));
+
+            pkgs.insert("nvidia-prime".to_owned());
+            assert!(packages_satisfy_branch(&pkgs, NvidiaDriverBranch::OpenModern, true));
+        }
+
+        let mut legacy_pkgs: BTreeSet<String> =
+            driver_packages(NvidiaDriverBranch::Legacy580, false).into_iter().map(str::to_owned).collect();
+        assert!(!packages_satisfy_branch(&legacy_pkgs, NvidiaDriverBranch::Legacy580, true));
+        legacy_pkgs.insert("nvidia-prime".to_owned());
+        assert!(packages_satisfy_branch(&legacy_pkgs, NvidiaDriverBranch::Legacy580, true));
+        assert!(!packages_satisfy_branch(&legacy_pkgs, NvidiaDriverBranch::NouveauFallback, false));
+
+        // Partial package install (kernel module without userspace utils) must not report installed.
+        let partial: BTreeSet<String> = ["nvidia-open-dkms".to_owned()].into_iter().collect();
+        assert_eq!(installed_branch_from_packages(&partial), None);
+    }
 }

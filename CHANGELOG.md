@@ -5,6 +5,20 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Unified Multi-Node Thunderbolt & Explicit-Pairing Ethernet Compute Cluster (`H293`, `crates/neodesk-core/src/cluster.rs`, `crates/neodesk-helper/src/{cluster_ops,main}.rs`, `crates/neodesk/src/main.rs`, `crates/neodesk-shell/src/cluster.rs`, `data/{os/udev/75-neodesk-thunderbolt-cluster.rules,systemd/neodesk-cluster-fabric@.service,polkit/50-neodesk-trusted.rules}`, `packaging/`):**
+  - Implemented transport-aware cluster trust: physical Thunderbolt links (`thunderbolt*` → `nd-cluster0` `10.240.0.0/16`, `MTU 65520`, dedicated `neodesk-cluster` firewalld zone blocking SSH/unrelated ports with zero `ip_forward`) auto-bring-up via per-interface `neodesk-cluster-fabric@.service` and authenticate with per-peer tokens, strict `(ip, node_id)` revocation + `neodesk cluster allow` / UI `"Allow again"`, anti-spoof authenticated re-bootstrap, and worker-side `tb-probe-ack` takeover protection.
+  - Ethernet/LAN peers NEVER auto-connect and require explicit 6-digit user pairing over pure-Rust RFC 7748 Curve25519 SPEKE PAKE (5-attempt offer burn, per-IP rate limiting, full canonical RPC body HMAC, `EncodeChunk` `payload_sha256` verification, runtime-only LAN port open/close, and 5 s Slowloris deadline + 4-connection/IP cap).
+  - Unified multi-node pooling across `1..N` devices: exclusive-hostNQN NVMe/TCP + ephemeral 512-bit AES-256-XTS `dm-crypt` kernel pooled remote RAM (`swapon` priority 100, fail-closed `/proc/swaps` & active port-4420 teardown guards), distributed `sccache-dist` build pool over `nd-cluster0` (`cluster-build-worker-creds`, `wayland_scanner` protocol XML `include_str!` remote packaging), strictly `nd-cluster0`-bound `ggml-rpc-server` LLM VRAM+RAM pooling, and distributed chunked `ffmpeg` media encoding.
+- **Unified Compact First-Party App Chrome & Responsive Viewport Fitting Across All 16 First-Party Apps (`H294`, `crates/neodesk-core/src/theme/render/neodesk_css.rs`, `crates/neodesk-services/src/theming.rs`, `crates/neodesk-{calculator,camera,compat,edit,explorer,notes,player,setup,shell,store,terminal,view}/`):**
+  - Added unified `render_app_chrome` (`window.neodesk-app`) with a consistent `32 px` compact titlebar, theme-matched AA-contrast controls, and responsive overflow/wrapping so buttons, tabs, and action bars never clip off-screen on narrow split tiles (including `neodesk-view` `⋮` overflow at narrow widths, `neodesk-player` empty-state deck hiding, `neodesk-edit` readable tab pills, `Settings` `.wallpaper-actions` FlowBox & theme-token `.settings-danger`, and byte-exact `.neodesk-glass` preservation).
+
+### Fixed
+- **Ubuntu CI OVMF UEFI Firmware Detection, 3D-Off QEMU Verification & R2 Edge Propagation (`H297`, fixes `#117`, `packaging/iso/{test-iso-qemu.sh,r2-multipart-upload.py}`, `.github/workflows/iso.yml`):**
+  - Added Ubuntu `/usr/share/OVMF/OVMF_CODE_4M.fd` & `/usr/share/OVMF/OVMF_CODE.fd` lookup in `test-iso-qemu.sh`, switched `--mode vbox-compat` from `-vga vmware` to `-vga virtio` (eliminating Linux 7.3 `vmwgfx` `-ENOSYS` probe failure), added an early OVMF pre-flight check in `.github/workflows/iso.yml`, and hardened `r2-multipart-upload.py` with 3-consecutive-ping edge propagation readiness checks and transient HTTP 401 retries.
+- **CI Test & Coverage Health (`H298`, fixes `#118`, `crates/neodesk-helper/src/main.rs`, `crates/neodesk-shell/src/settings/system/pages/users.rs`, `crates/neodesk-core/src/{nvidia,restrictions,launching,migrate}.rs`, `tests/ui/test_installer.py`, `tests/golden/settings/`):**
+  - Eliminated literal `/home/<user>` strings outside test modules (`test_paths.py`), updated `tests/ui/test_installer.py` for the new `Step 1 · Region & Keyboard` flow, synced Settings golden snapshots (adding `users-1.png`/`users-2.png` and reflecting theme-token & FlowBox polish), and lifted Rust core line coverage (`neodesk-core`, `neodesk-explorer-core`, `neodesk-compat-core`) to `90.69%` (`>= 90%` OpenSSF Gold floor).
+
 ## [0.2.11] - 2026-12-27
 
 ### Added

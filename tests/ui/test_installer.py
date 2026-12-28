@@ -45,6 +45,17 @@ pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("installer_built")]
 __all__ = ["installer_built"]
 
 
+def _advance_region_and_keyboard(shell: shell_driver.Shell) -> None:
+    """Verify Step 1 (Region & Keyboard) opens cleanly and advance to Step 2 (Storage)."""
+    assert wait_for(lambda: bool(shell.showing("Continue to Storage", "button"))), (
+        f"installer Region & Keyboard step never opened: {shell.output()[-1500:]}"
+    )
+    assert shell.act("Continue to Storage", "button")
+    assert wait_for(lambda: bool(shell.showing("Install NeoDesk OS", "button"))), (
+        f"installer Storage step never opened: {shell.output()[-1500:]}"
+    )
+
+
 def test_installer_confirms_data_erasure_and_generates_luks2_recovery_key(tmp_path: Path) -> None:
     """Sand installer requires confirmation on disks with data, shows software step, and displays the Recovery Key."""
     demo_out = tmp_path / "installed-home"
@@ -54,9 +65,7 @@ def test_installer_confirms_data_erasure_and_generates_luks2_recovery_key(tmp_pa
         ready_line="\0never\0",
         wait=False,
     ) as shell:
-        assert wait_for(lambda: bool(shell.showing("Install NeoDesk OS", "button"))), (
-            f"installer never opened: {shell.output()[-1500:]}"
-        )
+        _advance_region_and_keyboard(shell)
 
         # Toggle CNSA 2.0 LUKS2 disk encryption on.
         assert shell.act("Encrypt Disk", "switch")
@@ -72,12 +81,12 @@ def test_installer_confirms_data_erasure_and_generates_luks2_recovery_key(tmp_pa
         assert wait_for(lambda: bool(shell.showing("Choose Optional Software", "label"))), (
             f"Optional Software step not displayed: {shell.output()[-1500:]}"
         )
-        assert wait_for(lambda: bool(shell.showing("Continue to Account", "button"))), (
-            f"Continue to Account button missing: {shell.output()[-1500:]}"
+        assert wait_for(lambda: bool(shell.showing("Continue to Accounts", "button"))), (
+            f"Continue to Accounts button missing: {shell.output()[-1500:]}"
         )
 
-        # Advance to Step 3 (Accounts + 256-bit Recovery Key).
-        assert shell.act("Continue to Account", "button")
+        # Advance to Step 4 (Accounts + 256-bit Recovery Key).
+        assert shell.act("Continue to Accounts", "button")
         assert wait_for(lambda: bool(shell.showing("Your 256-Bit Disk Encryption Recovery Key", "label"))), (
             f"Recovery Key card not displayed: {shell.output()[-1500:]}"
         )
@@ -93,9 +102,7 @@ def test_installer_advanced_resize_and_move_non_destructive(tmp_path: Path) -> N
         ready_line="\0never\0",
         wait=False,
     ) as shell:
-        assert wait_for(lambda: bool(shell.showing("Install NeoDesk OS", "button"))), (
-            f"installer never opened: {shell.output()[-1500:]}"
-        )
+        _advance_region_and_keyboard(shell)
 
         # Expand Advanced Resize & Move section and enable non-destructive mode.
         assert shell.act("Advanced: Resize or Move Partition", "button")

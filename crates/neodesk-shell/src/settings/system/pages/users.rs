@@ -567,7 +567,7 @@ impl UsersPage {
                         Ok(())
                     })
                 }),
-                "/home/admin, /mnt/backup",
+                "/mnt/backup, /srv/private",
                 "Absolute folder paths blocked for this account (comma-separated, press Enter to save)",
             ),
             text(
@@ -586,7 +586,7 @@ impl UsersPage {
                         Ok(())
                     })
                 }),
-                "/home/shared, /home/admin/Public",
+                "/srv/shared, /mnt/public",
                 "Absolute shared folder paths explicitly permitted even inside blocked parents (press Enter to save)",
             ),
         ]

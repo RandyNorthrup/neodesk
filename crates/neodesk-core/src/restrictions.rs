@@ -732,5 +732,185 @@ mod tests {
         assert_eq!(sanitize_policy_path("/home/kid/../root"), None);
         assert_eq!(sanitize_policy_path("relative/path"), None);
         assert_eq!(sanitize_policy_path("/home/shared/"), Some("/home/shared".to_owned()));
+        assert_eq!(sanitize_policy_path("/"), Some("/".to_owned()));
+        assert_eq!(sanitize_policy_path("/bad\0path"), None);
+        assert_eq!(sanitize_policy_path("/bad\npath"), None);
+        assert!(!is_valid_restricted_username(""));
+        assert!(!is_valid_restricted_username("greeter"));
+        assert!(!is_valid_restricted_username("Upper"));
+        assert!(!is_valid_restricted_username(&"a".repeat(33)));
+    }
+
+    #[test]
+    fn restriction_mode_parsers_and_string_keys_roundtrip() {
+        for (mode, key, aliases) in [
+            (AppRestrictionMode::All, "all", &["all", "unrestricted", " ALL "][..]),
+            (AppRestrictionMode::Allowlist, "allowlist", &["allowlist", "allow", "only_allowed"][..]),
+            (AppRestrictionMode::Blocklist, "blocklist", &["blocklist", "block", "deny"][..]),
+        ] {
+            assert_eq!(mode.as_str(), key);
+            assert_eq!(AppRestrictionMode::parse(mode.as_str()), Some(mode));
+            for alias in aliases {
+                assert_eq!(AppRestrictionMode::parse(alias), Some(mode));
+            }
+        }
+        assert_eq!(AppRestrictionMode::parse("invalid"), None);
+
+        for (mode, key, aliases) in [
+            (WebRestrictionMode::Unrestricted, "unrestricted", &["unrestricted", "all", "off"][..]),
+            (WebRestrictionMode::Allowlist, "allowlist", &["allowlist", "allow", "only_allowed"][..]),
+            (WebRestrictionMode::Blocklist, "blocklist", &["blocklist", "block", "deny"][..]),
+            (WebRestrictionMode::BlockAll, "block_all", &["block_all", "none", "offline"][..]),
+        ] {
+            assert_eq!(mode.as_str(), key);
+            assert_eq!(WebRestrictionMode::parse(mode.as_str()), Some(mode));
+            for alias in aliases {
+                assert_eq!(WebRestrictionMode::parse(alias), Some(mode));
+            }
+        }
+        assert_eq!(WebRestrictionMode::parse("nope"), None);
+    }
+
+    #[test]
+    fn domain_normalization_and_matching_cover_ports_bad_labels_and_empty_inputs() {
+        assert_eq!(normalize_domain("http://Sub.Example.ORG:8080/page"), Some("sub.example.org".to_owned()));
+        assert_eq!(normalize_domain("example.com:443"), Some("example.com".to_owned()));
+        assert_eq!(normalize_domain("-leading.example.com"), None);
+        assert_eq!(normalize_domain("trailing-.example.com"), None);
+        assert_eq!(normalize_domain("double..dot.com"), None);
+        assert_eq!(normalize_domain("bad_char.example.com"), None);
+        assert_eq!(normalize_domain(&format!("{}.com", "a".repeat(64))), None);
+        assert_eq!(normalize_domain(""), None);
+
+        assert!(!domain_matches("", "example.com"));
+        assert!(!domain_matches("example.com", ""));
+        assert!(!domain_matches("example.com", "."));
+    }
+
+    #[test]
+    fn disabled_unrestricted_block_all_overnight_schedule_and_session_only_limits() {
+        // Disabled policy allows everything regardless of configured blocklists or limits.
+        let disabled = AccountRestrictions {
+            enabled: false,
+            app_mode: AppRestrictionMode::Blocklist,
+            blocked_apps: vec!["firefox".to_owned()],
+            web_mode: WebRestrictionMode::BlockAll,
+            files: FileRestrictions {
+                allow_external_drives: false,
+                blocked_paths: vec!["/srv/secret".to_owned()],
+                ..Default::default()
+            },
+            time: TimeRestrictions { daily_limit_minutes: 1, ..Default::default() },
+            ..Default::default()
+        };
+        assert!(!disabled.web_filter_active());
+        assert!(disabled.is_app_allowed("firefox.desktop", Some("firefox")));
+        assert!(disabled.is_domain_allowed("example.com"));
+        assert!(disabled.is_path_allowed(Path::new("/run/media/guest/usb")));
+        assert!(disabled.is_path_allowed(Path::new("/srv/secret/file")));
+        assert_eq!(
+            disabled.check_time_access("mon", 12, "2026-12-27", &UsageRecord::default()),
+            TimeAccessDecision::Allowed { remaining_daily_minutes: None }
+        );
+
+        // Enabled with AppRestrictionMode::All and WebRestrictionMode::Unrestricted vs BlockAll.
+        let mut enabled = AccountRestrictions {
+            enabled: true,
+            app_mode: AppRestrictionMode::All,
+            web_mode: WebRestrictionMode::Unrestricted,
+            ..Default::default()
+        };
+        assert!(!enabled.web_filter_active());
+        assert!(enabled.is_app_allowed("anything.desktop", None));
+        assert!(enabled.is_domain_allowed("example.com"));
+
+        enabled.web_mode = WebRestrictionMode::BlockAll;
+        assert!(enabled.web_filter_active());
+        assert!(!enabled.is_domain_allowed("example.com"));
+        assert!(enabled.is_domain_allowed("127.0.0.1"));
+        assert!(enabled.is_domain_allowed("::1"));
+
+        enabled.app_mode = AppRestrictionMode::Blocklist;
+        enabled.blocked_apps = vec!["steam".to_owned()];
+        assert!(enabled.is_app_allowed("firefox.desktop", Some("firefox")));
+        assert!(!enabled.is_app_allowed("com.valvesoftware.Steam.desktop", Some("/usr/bin/steam")));
+
+        // Overnight schedule window (start_hour > end_hour, e.g. 22:00..06:00).
+        enabled.time.schedule_enabled = true;
+        enabled.time.start_hour = 22;
+        enabled.time.end_hour = 6;
+        let empty_usage = UsageRecord::default();
+        assert_eq!(
+            enabled.check_time_access("mon", 23, "2026-12-27", &empty_usage),
+            TimeAccessDecision::Allowed { remaining_daily_minutes: None }
+        );
+        assert_eq!(
+            enabled.check_time_access("mon", 3, "2026-12-27", &empty_usage),
+            TimeAccessDecision::Allowed { remaining_daily_minutes: None }
+        );
+        assert!(matches!(
+            enabled.check_time_access("mon", 12, "2026-12-27", &empty_usage),
+            TimeAccessDecision::Denied(_)
+        ));
+
+        // Session-only limit (daily_limit_minutes == 0) and date rollover reset.
+        enabled.time.schedule_enabled = false;
+        enabled.time.daily_limit_minutes = 0;
+        enabled.time.session_limit_minutes = 45;
+        let active_usage =
+            UsageRecord { date: "2026-12-27".to_owned(), used_minutes: 15, bonus_minutes: 0, session_minutes: 15 };
+        assert_eq!(
+            enabled.check_time_access("mon", 12, "2026-12-27", &active_usage),
+            TimeAccessDecision::Allowed { remaining_daily_minutes: Some(30) }
+        );
+        // Different calendar day resets session_used to 0.
+        let stale_usage =
+            UsageRecord { date: "2026-12-26".to_owned(), used_minutes: 999, bonus_minutes: 0, session_minutes: 999 };
+        assert_eq!(
+            enabled.check_time_access("mon", 12, "2026-12-27", &stale_usage),
+            TimeAccessDecision::Allowed { remaining_daily_minutes: Some(45) }
+        );
+    }
+
+    #[test]
+    fn load_from_usage_paths_clock_and_system_login_defaults_work() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        assert_eq!(policy_path(tmp.path(), "root"), None);
+        assert_eq!(usage_path(tmp.path(), "root"), None);
+        assert_eq!(usage_path(tmp.path(), "kid_1"), Some(tmp.path().join("kid_1.toml")));
+
+        // Invalid usernames safely return defaults.
+        assert!(!AccountRestrictions::load_from(tmp.path(), "root").enabled);
+        assert_eq!(UsageRecord::load_from(tmp.path(), "root"), UsageRecord::default());
+
+        // Valid policy & usage TOML roundtrip on disk.
+        let policy =
+            AccountRestrictions { enabled: true, web_mode: WebRestrictionMode::BlockAll, ..Default::default() };
+        let policy_toml = toml::to_string(&policy).expect("serialize policy");
+        fs::write(tmp.path().join("kid_1.toml"), policy_toml).expect("write policy");
+        let loaded_policy = AccountRestrictions::load_from(tmp.path(), "kid_1");
+        assert!(loaded_policy.enabled);
+        assert_eq!(loaded_policy.web_mode, WebRestrictionMode::BlockAll);
+
+        let usage_dir = tmp.path().join("usage");
+        fs::create_dir_all(&usage_dir).expect("mkdir usage");
+        let rec =
+            UsageRecord { date: "2026-12-27".to_owned(), used_minutes: 20, bonus_minutes: 10, session_minutes: 5 };
+        fs::write(usage_dir.join("kid_1.toml"), toml::to_string(&rec).expect("serialize usage")).expect("write usage");
+        assert_eq!(UsageRecord::load_from(&usage_dir, "kid_1"), rec);
+
+        // Missing system user records fall back to unrestricted / zero usage.
+        assert_eq!(UsageRecord::load_system("nonexistent_neodesk_test_u"), UsageRecord::default());
+        assert_eq!(
+            check_system_login_allowed("nonexistent_neodesk_test_u"),
+            TimeAccessDecision::Allowed { remaining_daily_minutes: None }
+        );
+
+        let (day, hour, date) = current_local_clock();
+        assert!(["mon", "tue", "wed", "thu", "fri", "sat", "sun"].contains(&day.as_str()));
+        assert!(hour < 24);
+        assert_eq!(date.len(), 10);
+        assert_ne!(current_username(), "");
     }
 }
