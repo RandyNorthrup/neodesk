@@ -1259,6 +1259,28 @@ index a26f31c..c29bb3c 100644
      case DWM_CAPTION_BUTTONS:  /* NEUTRON dwm-caption: drawn from User32DrawNonClientButton with its full params */
          return;
      }
+diff --git a/dlls/user32/text.c b/dlls/user32/text.c
+index 46e180c..2651154 100644
+--- a/dlls/user32/text.c
++++ b/dlls/user32/text.c
+@@ -980,6 +980,7 @@ static INT draw_text_ex_w( HDC hdc, LPWSTR str, INT i_count,
+ 
+         old_count = count;
+ 	strPtr = TEXT_NextLineW(hdc, strPtr, &count, line, &len, width, flags, &size, last_line, retstr, tabwidth, &prefix_offset, &ellip);
++	if (flags & DT_HIDEPREFIX) prefix_offset = -1;
+         if (dtp)
+             dtp->uiLengthDrawn += old_count - count;
+ 
+@@ -1014,7 +1015,8 @@ static INT draw_text_ex_w( HDC hdc, LPWSTR str, INT i_count,
+                 else
+                     len_seg = len;
+ 
+-                if (!ExtTextOutW( hdc, xseg, y,
++                if ((flags & (DT_PREFIXONLY | DT_HIDEPREFIX)) != DT_PREFIXONLY &&
++                    !ExtTextOutW( hdc, xseg, y,
+                                  ((flags & DT_NOCLIP) ? 0 : ETO_CLIPPED) |
+                                  ((flags & DT_RTLREADING) ? ETO_RTLREADING : 0),
+                                  rect, str, len_seg, NULL ))
 diff --git a/dlls/user32/user_main.c b/dlls/user32/user_main.c
 index 5e5991e..5447880 100644
 --- a/dlls/user32/user_main.c
