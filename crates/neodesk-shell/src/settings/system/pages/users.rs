@@ -866,7 +866,7 @@ impl UsersPage {
                         .map(|_| Some("Transfer Assistant opened".to_owned()))
                         .map_err(|err| SettingError(format!("could not launch Transfer Assistant: {err}")))
                 }),
-                "Restore user accounts, personal files, browser profiles, app settings, and apps from a Windows drive, Mac drive, Time Machine backup, or encrypted volume.",
+                "Restore accounts, files, browser profiles, and apps from another drive or backup",
                 false,
             )],
         ));

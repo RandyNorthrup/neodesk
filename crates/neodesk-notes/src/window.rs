@@ -1011,19 +1011,19 @@ fn build_editor_pane() -> EditorParts {
 
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     toolbar.add_css_class("notes-toolbar");
-    let make_fmt = |lbl, tip, a11y| {
-        let b = gtk::Button::builder().label(lbl).tooltip_text(tip).build();
-        b.update_property(&[gtk::accessible::Property::Label(a11y)]);
-        b
-    };
-    let checklist_btn = make_fmt("☑", "Toggle Checklist (Ctrl+Shift+L)", "Toggle checklist");
-    let heading_btn = make_fmt("H", "Heading (Ctrl+Shift+H)", "Heading");
-    let bold_btn = make_fmt("B", "Bold (Ctrl+B)", "Bold");
-    let italic_btn = make_fmt("I", "Italic (Ctrl+I)", "Italic");
+    let checklist_btn = gtk::Button::builder().label("☑").tooltip_text("Toggle Checklist (Ctrl+Shift+L)").build();
+    checklist_btn.update_property(&[gtk::accessible::Property::Label("Toggle checklist")]);
+    let heading_btn = gtk::Button::builder().label("H").tooltip_text("Heading (Ctrl+Shift+H)").build();
+    heading_btn.update_property(&[gtk::accessible::Property::Label("Heading")]);
+    let bold_btn = gtk::Button::builder().label("B").tooltip_text("Bold (Ctrl+B)").build();
+    bold_btn.update_property(&[gtk::accessible::Property::Label("Bold")]);
+    let italic_btn = gtk::Button::builder().label("I").tooltip_text("Italic (Ctrl+I)").build();
+    italic_btn.update_property(&[gtk::accessible::Property::Label("Italic")]);
     let spacer = gtk::Box::builder().hexpand(true).build();
     let pin_btn = gtk::Button::builder().icon_name("view-pin-symbolic").tooltip_text("Pin Note (Ctrl+P)").build();
     pin_btn.update_property(&[gtk::accessible::Property::Label("Pin note")]);
-    let export_btn = make_fmt("Copy MD", "Copy as Markdown", "Copy note as Markdown");
+    let export_btn = gtk::Button::builder().label("Copy MD").tooltip_text("Copy as Markdown").build();
+    export_btn.update_property(&[gtk::accessible::Property::Label("Copy note as Markdown")]);
     let trash_btn = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
         .tooltip_text("Move to Recently Deleted")
