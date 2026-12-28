@@ -1,3 +1,4 @@
+import glob
 exec(open('mktheme.py').read())
 E=lambda c: tuple(int(c[i:i+2],16) for i in(0,2,4))+(255,)
 # ---- boxes, no glyph
@@ -198,5 +199,92 @@ W0,H0=2,1; nm=imgof('ListView.ColumnDetail')
 if nm: save(nm,2,1,shp('line',[0,0,1,1],(255,255,255,38))+shp('line',[1,0,2,1],(0,115,242,20))); setvals('ListView.ColumnDetail',dict(SizingMargins='0, 0, 0, 0'))
 save('status_bar',3,4,shp('line',[0,0,3,4],(240,240,240,255))+shp('line',[0,0,3,1],(215,215,215,255))); setvals('Status',dict(ImageFile='blue_status_bar.bmp'))
 for p in(5,6,7): box('Header',p,mask=True)
+# ---- calendar and date picker: classes that the old theme does not have
+def newclass(c,before,vals):
+    CN[c.lower()]=c; i=next(n for n,l in enumerate(L) if l.lower().startswith('"['+before.lower()+']') or l.lower().startswith('"['+before.lower()+'.'))
+    while i>0 and L[i-1].strip().startswith('"\\r\\n;'): i-=1
+    L[i:i]=['"[%s]\\r\\n"'%c]+['"%s = %s\\r\\n"'%kv for kv in vals.items()]+['']
+def last(c): # last section of a class, new sections go behind it
+    x=[l for l in L if re.match(r'"\[%s[.\]]'%re.escape(c),l,re.I)][-1]; return re.match(r'"\[([^\]]+)\]',x)[1]
+def put(c,p,s,vals): setvals(secname(c,p,s),vals,after=last(c))
+def tc(c,p,s): v=D[(c,p,s)]['c'][0].split()[1]; return rgb(v)
+newclass('DatePicker','Edit',dict(BgType='BorderFill',FillType='Solid',FillColor=rgb('ffffff'),BorderColor=rgb('828790'),BorderSize=1))
+put('DatePicker',1,0,dict(TextColor=tc('DatePicker',1,1)))
+for s in(2,3): put('DatePicker',1,s,dict(TextColor=tc('DatePicker',1,s)))
+put('DatePicker',2,0,dict(BgType='None')); box('DatePicker',2)
+put('DatePicker',3,0,dict(BgType='None'))
+# button: the box, and in the middle of it a sheet with days and an arrow
+W,H=5,23; b=''
+for s in(2,3):
+    e,c=[tuple(int(v) for v in stateimg('DatePicker',3,s,True)[13,x]) for x in(0,5)]
+    b+=boxsvg([dict(i=[0,0,0,0],c=e,rad=[2]*4),dict(i=[1]*4,c=c,rad=[1]*4)],W,H,(s-1)*H)
+save('datepicker_button',W,H*4,b)
+def sheet(s,sc,y0): # frame with a turned corner, page that gets darker to the lower right, days, soft shadow, arrow
+    X=lambda v:fnum((v+2)*sc); Y=lambda v:fnum((v+2)*sc+y0); R=lambda x,y,w,h,a,r=0: f'<rect x="{X(x)}" y="{Y(y)}" width="{fnum(w*sc)}" height="{fnum(h*sc)}"'+(f' rx="{fnum(r*sc)}"' if r else '')+f' {a}/>'
+    P=lambda *p:'M'+'L'.join(f'{X(x)} {Y(y)}' for x,y in p)+'Z'
+    o=[f'<g{"" if s<4 else chr(32)+"opacity="+chr(34)+".4"+chr(34)}>',f'<linearGradient id="p{s}" gradientUnits="userSpaceOnUse" x1="{X(2.5)}" y1="{Y(2.5)}" x2="{X(9.5)}" y2="{Y(9.5)}"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#d6dfef"/></linearGradient>']
+    o+=[R(1,3,11,11,'fill="#000" fill-opacity=".06"',2),R(2,4,9,9,'fill="#000" fill-opacity=".13"',2)]
+    o+=[f'<path d="{P((.9,0),(10.1,0),(11,.9),(11,10),(9,12),(.9,12),(0,11.1),(0,.9))}" fill="#776b68"/>',f'<path d="{P((1,1),(10,1),(10,9),(8,9),(8,11),(1,11))}" shape-rendering="crispEdges" fill="url(#p{s})"/>',f'<path d="{P((9,10),(11,10),(9,12))}" fill="#fff" fill-opacity=".25"/>']
+    o+=[f'<path d="{P((2,1),(9,1),(9,2),(2,2))+P((2,3),(9,3),(9,10),(2,10))+"".join(P((x,y),(x,y+1),(x+1,y+1),(x+1,y)) for y in(4,6,8) for x in(3,5,7))}" shape-rendering="crispEdges" fill="#000" fill-opacity=".216"/>']
+    o+=[f'<path d="{P((12.5,4),(20.5,4),(16.5,8))}" shape-rendering="crispEdges" fill="{"#4d6185" if s<4 else "#787869"}"/>','</g>']
+    return ''.join(' '+l+'\n' for l in o)
+____shp=shp
+def shp(kind,p,c,sc=1,ox=0,oy=0,cx=0,cy=0):
+    X=lambda x:fnum((x-cx)*sc+ox); Y=lambda y:fnum((y-cy)*sc+oy); P=lambda p:'M'+'L'.join(f'{X(x)} {Y(y)}' for x,y in p)+'Z'
+    if kind=='crisp': return f' <path d="{P(p)}" shape-rendering="crispEdges" {col(c)}/>\n'
+    if kind=='grad': # triangle with a color change from top to bottom
+        ys=[y for x,y in p]; k='g%d'%round(oy*8); t=lambda v:'stop-color="#%02x%02x%02x"'%v[:3]+('' if v[3]==255 else ' stop-opacity="%s"'%fnum(v[3]/255))
+        return f' <linearGradient id="{k}" gradientUnits="userSpaceOnUse" x1="0" y1="{Y(min(ys))}" x2="0" y2="{Y(max(ys))}"><stop offset="0" {t(c[0])}/><stop offset=".45" {t(c[1])}/><stop offset="1" {t(c[2])}/></linearGradient>\n <path d="{P(p)}" shape-rendering="crispEdges" fill="url(#{k})"/>\n'
+    return ____shp(kind,p,c,sc,ox,oy,cx,cy)
+NEWSIZE['datepicker_calendar']=[(f'{round(23*d/96)}px',round(23*d/96),round(16*d/96)) for d in DPI]
+for nm,w,h in NEWSIZE['datepicker_calendar']: save(f'datepicker_calendar_{nm}',w,h*4,''.join(sheet(s,w/23,(s-1)*h) for s in range(1,5)))
+setvals('DatePicker.ShowCalendarButtonRight',dict(BgType='ImageFile',SizingType='Stretch',ImageLayout='Vertical',ImageCount=4,Transparent='True',SizingMargins='2, 2, 7, 8',ImageFile='blue_datepicker_button.bmp',GlyphType='ImageGlyph',GlyphTransparent='True',ImageSelectType='Dpi',TrueSizeScalingType='Dpi',**{f'ImageFile{i+1}':f'blue_datepicker_calendar_{z[0]}.bmp' for i,z in enumerate(NEWSIZE['datepicker_calendar'])},**{f'MinDpi{i+1}':d for i,d in enumerate(DPI)}))
+newclass('MonthCal','Navigation',dict(Font='Segoe UI, 9'))
+put('MonthCal',1,0,dict(BgType='BorderFill',FillType='Solid',BorderSize=0,FillColor=rgb('ffffff')))
+put('MonthCal',2,0,dict(BgType='BorderFill',BorderOnly='True',BorderSize=1,BorderColor=rgb('979797')))
+put('MonthCal',3,0,dict(BgType='BorderFill',FillType='Solid',BorderSize=0,FillColor=rgb('ffffff')))
+put('MonthCal',4,0,dict(BgType='BorderFill',FillType='Solid',BorderSize=0,FillColor=rgb('f5f5f5')))
+RG=lambda c,q=2,w=1: ('ring',[0,0,7,7,q,w],c)
+F=lambda c,q=1: ('rrb',[1,1,5,5,q],c)
+CELL={1:('selected',[F((0,140,255,51)),RG((0,120,212,255))],3),2:('hot',[('rrb',[0,0,7,7,2],(0,137,255,26))],3),3:('selectedhot',[F((0,140,255,51)),RG((0,0,0,255))],3),4:('selectednotfocused',[('rrb',[1,1,5,5,0],(0,0,0,38)),('ring',[0,0,7,7,.5,1],(0,0,0,107))],3),5:('today',[RG((0,102,204,255))],3),6:('today',None,3)}
+for s,(n,o,m) in CELL.items():
+    if o: save(f'monthcal_cell_{n}',7,7,''.join(shp(k,q,c) for k,q,c in o))
+    put('MonthCal',5,s,dict(BgType='ImageFile',SizingType='Stretch',ImageCount=1,Transparent='True',SizingMargins=f'{m}, {m}, {m}, {m}',ImageFile=f'blue_monthcal_cell_{n}.bmp'))
+for p in(6,7,8,9):
+    put('MonthCal',p,0,dict(TextColor=tc('MonthCal',p,0) if ('MonthCal',p,0) in D else rgb('000000' if p<8 else '646464')))
+    for s in range(1,nstates('MonthCal',p)+1): put('MonthCal',p,s,dict(TextColor=tc('MonthCal',p,s),**(dict(Font='Segoe UI, 9, bold') if '700' in D[('MonthCal',p,s)]['font'] else {})))
+g3=[tuple([v]*3+[255]) for v in(0x3d,0x31,0x04)]; g4=[tuple([v]*3+[102]) for v in(0x3e,0x32,0x05)]; hot=[(0,102,204,255)]*3
+for p,st,P in((10,'monthcal_next',[(7,3.5),(11,7.5),(7,11.5)]),(11,'monthcal_previous',[(9,3.5),(5,7.5),(9,11.5)])):
+    dpisigns('MonthCal',p,st,16,16,4); many('MonthCal',p,st,16,lambda s,P=P:[('grad',P,{1:g3,2:hot,3:g3,4:g4}[s])])
+# ---- fonts, measured on Windows
+_c=''
+for _n,_l in enumerate(L):
+    _m=re.match(r'"\[([^\]]+)\]',_l); _c=_m[1].lower() if _m else _c
+    _m=re.match(r'("\s*(\w*Font) = )Tahoma, (-?\d+)(.*)',_l)
+    if _m and _m[2]!='GlyphFont':
+        q='12' if _c in('button.commandlink','taskdialog.maininstructionpane','tooltip.balloontitle') and _m[2]=='Font' else '9'; L[_n]=f'{_m[1]}Segoe UI, {q}'+(', bold' if 'bold' in _m[4] else '')+'\\r\\n"'
+for s in('ItemsView::ListView.GroupHeader',): setvals(s,{k:'Segoe UI, 9' for k in('Font','Heading1Font','Heading2Font','BodyFont')})
+# ---- pictures without transparent pixels are not marked as transparent (programs then don't draw the parent behind them)
+AB='../ab/'
+_pt=OrderedDict() if 'OrderedDict' in globals() else {}
+for _l in open(AB+'tpr_win.txt',encoding='utf-8'):
+    _f=_l.split(); _pt.setdefault((_f[0],int(_f[1])),[]).append((int(_f[2]),' partial=0 ' in _l,' bgtype=0 ' in _l))
+for (c,p),v in _pt.items():
+    if not any(b for _,_,b in v): continue
+    for s in [0]+[s for s,_,_ in v]:
+        n=secname(c,p,s) if s==0 or any(q==s for _,q,_ in NAMES.get(c.split('::')[-1].lower(),[])) else None
+        b=block(n) if n else None
+        if not b: continue
+        i,j=b; own=[a for q,a,_ in v if s in(0,q)]
+        if all(own):
+            k=[x for x in range(i,j) if re.match(r'"\s*Transparent\s*=',L[x])]
+            if k: setvals(n,{},drop=('transparent',)); log.append(('opaque',n))
+# the corners of spin buttons are filled, on Windows too
+for _n in('up','down','right','left'):
+    _p=glob.glob(OUT+'/blue_spin_background_%s*.svg'%_n)
+    for _f in _p:
+        _s=open(_f).read(); _w,_h=re.search(r'viewBox="0 0 (\d+) (\d+)"',_s).groups()
+        if 'id="base"' not in _s: open(_f,'w',newline='\n').write(_s.replace('xmlns="http://www.w3.org/2000/svg">\n','xmlns="http://www.w3.org/2000/svg">\n <rect id="base" width="%s" height="%s" fill="#f0f0f0"/>\n'%(_w,_h),1))
+    log.append(('spin base',_n,len(_p)))
 json.dump(dict(new=newimg,written=sorted(written),log=[str(x) for x in log]),open('out/report.json','w'))
 open(OUT+'/aero.rc.body','w',newline='\n').write('\n'.join(L)); print(len(written),'pictures, new',newimg); print('\n'.join(map(str,log)))

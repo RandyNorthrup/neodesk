@@ -1,0 +1,101 @@
+--- typing
+ N-12 N-12 N-71: [typed] N-759(0 2026-1-15 14:5:9) => ret 0 date 2026-1-15 14:5:9 text '1/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+2: N-759(0 2026-12-15 14:5:9) [typed] => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+5: [typed] N-759(0 2026-5-15 14:5:9) => ret 0 date 2026-5-15 14:5:9 text '5/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+0: [typed] => ret 0 date 2026-5-15 14:5:9 text '5/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+0: [typed] => ret 0 date 2026-5-15 14:5:9 text '5/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1: [typed] N-759(0 2026-1-15 14:5:9) => ret 0 date 2026-1-15 14:5:9 text '1/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1: N-759(0 2026-11-15 14:5:9) [typed] => ret 0 date 2026-11-15 14:5:9 text '11/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1: [typed] N-759(0 2026-1-15 14:5:9) => ret 0 date 2026-1-15 14:5:9 text '1/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1: N-759(0 2026-11-15 14:5:9) [typed] => ret 0 date 2026-11-15 14:5:9 text '11/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+3: [typed] N-759(0 2026-11-3 14:5:9) => ret 0 date 2026-11-3 14:5:9 text '11/3/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1: [typed] N-759(0 2026-11-1 14:5:9) => ret 0 date 2026-11-1 14:5:9 text '11/1/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+4: N-759(0 2026-11-14 14:5:9) [typed] => ret 0 date 2026-11-14 14:5:9 text '11/14/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+5: [typed] N-759(0 2026-11-5 14:5:9) => ret 0 date 2026-11-5 14:5:9 text '11/5/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+0: [typed] => ret 0 date 2026-11-5 14:5:9 text '11/5/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+0: [typed] => ret 0 date 2026-11-5 14:5:9 text '11/5/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+7: [typed] N-759(0 2026-11-7 14:5:9) => ret 0 date 2026-11-7 14:5:9 text '11/7/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+3: [typed] N-759(0 2026-11-3 14:5:9) => ret 0 date 2026-11-3 14:5:9 text '11/3/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+2: [typed] N-759(0 2026-11-2 14:5:9) => ret 0 date 2026-11-2 14:5:9 text '11/2/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+2: [typed] N-759(0 2002-11-2 14:5:9) => ret 0 date 2002-11-2 14:5:9 text '11/2/2002' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+0: [typed] N-759(0 2020-11-2 14:5:9) => ret 0 date 2020-11-2 14:5:9 text '11/2/2020' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+2: [typed] => ret 0 date 2020-11-2 14:5:9 text '11/2/2020' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+5: N-759(0 2025-11-2 14:5:9) [typed] => ret 0 date 2025-11-2 14:5:9 text '11/2/2025' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+7: [typed] N-759(0 2007-11-2 14:5:9) => ret 0 date 2007-11-2 14:5:9 text '11/2/2007' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ => ret 0 date 2007-11-2 14:5:9 text '11/2/2007' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+85: [typed] N-759(0 1985-11-2 14:5:9) => ret 0 date 1985-11-2 14:5:9 text '11/2/1985' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ => ret 0 date 1985-11-2 14:5:9 text '11/2/1985' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+185: [typed] => ret 0 date 1985-11-2 14:5:9 text '11/2/1985' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ => ret 0 date 1985-11-2 14:5:9 text '11/2/1985' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1700: N-759(0 1700-11-2 14:5:9) [typed] => ret 0 date 1700-11-2 14:5:9 text '11/2/1700' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ => ret 0 date 1700-11-2 14:5:9 text '11/2/1700' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+12345: [typed] N-759(0 2005-11-2 14:5:9) => ret 0 date 2005-11-2 14:5:9 text '11/2/2005' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+x: [typed] => ret 0 date 2005-11-2 14:5:9 text '11/2/2005' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ : [typed] => ret 0 date 2005-11-2 14:5:9 text '11/2/2005' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+-: [typed] => ret 0 date 2005-11-2 14:5:9 text '11/2/2005' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+4: [typed] N-759(0 2005-4-2 14:5:9) => ret 0 date 2005-4-2 14:5:9 text '4/2/2005' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1: [typed] N-759(0 2005-1-2 14:5:9) => ret 0 date 2005-1-2 14:5:9 text '1/2/2005' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+2: N-759(0 2005-12-2 14:5:9) [typed] => ret 0 date 2005-12-2 14:5:9 text '12/2/2005' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8custom yy-MMM-dd HH:mm:ss: => ret 0 date 2026-12-15 14:5:9 text '26-Dec-15 14:05:09' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+ N-73: [typed] N-759(0 2003-12-15 14:5:9) => ret 0 date 2003-12-15 14:5:9 text '2003-Dec-15 14:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1: [typed] N-759(0 2031-12-15 14:5:9) => ret 0 date 2031-12-15 14:5:9 text '2031-Dec-15 14:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+7: [typed] => ret 0 date 2031-12-15 14:5:9 text '2031-Dec-15 14:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+99: N-759(0 3179-12-15 14:5:9) [typed] N-759(0 2009-12-15 14:5:9) => ret 0 date 2009-12-15 14:5:9 text '2009-Dec-15 14:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+-: [typed] => ret 0 date 2009-12-15 14:5:9 text '09-Dec-15 14:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1: [typed] N-759(0 2009-1-15 14:5:9) => ret 0 date 2009-1-15 14:5:9 text '09-Jan-15 14:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+0: N-759(0 2009-10-15 14:5:9) [typed] => ret 0 date 2009-10-15 14:5:9 text '09-Oct-15 14:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+m: [typed] => ret 0 date 2009-10-15 14:5:9 text '09-Oct-15 14:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+a: [typed] => ret 0 date 2009-10-15 14:5:9 text '09-Oct-15 14:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+2: [typed] N-759(0 2009-10-15 2:5:9) => ret 0 date 2009-10-15 2:5:9 text '09-Oct-15 02:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+3: N-759(0 2009-10-15 23:5:9) [typed] => ret 0 date 2009-10-15 23:5:9 text '09-Oct-15 23:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+4: [typed] N-759(0 2009-10-15 4:5:9) => ret 0 date 2009-10-15 4:5:9 text '09-Oct-15 04:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+5: [typed] => ret 0 date 2009-10-15 4:5:9 text '09-Oct-15 04:05:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+9: N-759(0 2009-10-15 4:59:9) [typed] => ret 0 date 2009-10-15 4:59:9 text '09-Oct-15 04:59:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+6: [typed] N-759(0 2009-10-15 4:6:9) => ret 0 date 2009-10-15 4:6:9 text '09-Oct-15 04:06:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+7: [typed] N-759(0 2009-10-15 4:7:9) => ret 0 date 2009-10-15 4:7:9 text '09-Oct-15 04:07:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8 N-712 hour PM: => ret 0 date 2026-12-15 14:5:9 text '2:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+0: [typed] N-759(0 2026-12-15 12:5:9) => ret 0 date 2026-12-15 12:5:9 text '12:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+0: N-759(0 2026-12-15 12:5:9) [typed] => ret 0 date 2026-12-15 12:5:9 text '12:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+1: [typed] N-759(0 2026-12-15 13:5:9) => ret 0 date 2026-12-15 13:5:9 text '1:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+2: N-759(0 2026-12-15 12:5:9) [typed] => ret 0 date 2026-12-15 12:5:9 text '12:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+9: [typed] N-759(0 2026-12-15 21:5:9) => ret 0 date 2026-12-15 21:5:9 text '9:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-759(0 2026-12-15 0:5:9)9: [typed] N-759(0 2026-12-15 9:5:9) => ret 0 date 2026-12-15 9:5:9 text '9:05:09 AM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+12: N-759(0 2026-12-15 12:5:9) [typed] => ret 0 date 2026-12-15 12:5:9 text '12:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+1: [typed] N-759(0 2026-12-15 13:5:9) => ret 0 date 2026-12-15 13:5:9 text '1:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+1: N-759(0 2026-12-15 23:5:9) [typed] => ret 0 date 2026-12-15 23:5:9 text '11:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+20: N-759(0 2026-12-15 20:5:9) [typed] => ret 0 date 2026-12-15 20:5:9 text '8:05:09 PM' check 8000 btn 8000 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8--- weekday
+ N-7up on year: N-759(0 2027-12-15 14:5:9) => ret 0 date 2027-12-15 14:5:9 text 'Wednesday, December 15, 2027' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+click weekday, up: N-759(0 2028-12-15 14:5:9) => ret 0 date 2028-12-15 14:5:9 text 'Friday, December 15, 2028' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8first click on weekday, up: N-7 N-759(0 2026-1-15 14:5:9) => ret 0 date 2026-1-15 14:5:9 text 'Thursday, January 15, 2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8--- limits
+1600: 0 => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+1601: 1 => ret 0 date 1601-1-2 1:2:3 text '1/2/1601' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+1700: 1 => ret 0 date 1700-1-2 1:2:3 text '1/2/1700' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+1752: 1 => ret 0 date 1752-1-2 1:2:3 text '1/2/1752' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+1753: 1 => ret 0 date 1753-1-2 1:2:3 text '1/2/1753' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+9999: 1 => ret 0 date 9999-1-2 1:2:3 text '1/2/9999' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+10000: 0 => ret 0 date 9999-1-2 1:2:3 text '1/2/9999' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+range set, no change sent: => ret 0 date 2027-2-20 1:2:3 text '2/20/2027' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+same day, earlier time: 0 => ret 0 date 2027-2-20 1:2:3 text '2/20/2027' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+last day, later time: 0 => ret 0 date 2027-2-20 1:2:3 text '2/20/2027' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+after: 0 => ret 0 date 2027-2-20 1:2:3 text '2/20/2027' check 8000 btn 0 cal 0 focus dpx capture - active dpx
+ N-75: [typed] => ret 0 date 2027-2-20 1:2:3 text '2/20/2027' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+1: [typed] N-759(0 2027-1-20 1:2:3) => ret 0 date 2027-1-20 1:2:3 text '1/20/2027' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+28: N-759(0 2027-1-28 1:2:3) [typed] => ret 0 date 2027-1-28 1:2:3 text '1/28/2027' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+2030: [typed] => ret 0 date 2027-1-28 1:2:3 text '1/28/2027' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8calendar 1600: 0 2026-12-28
+calendar 1601: 1 1601-1-2
+calendar 1700: 1 1700-1-2
+calendar 1752: 1 1752-1-2
+calendar 1753: 1 1753-1-2
+calendar 9999: 1 9999-1-2
+calendar 10000: 0 9999-1-2
+calendar range 1700: 1
+--- close
+ N-7 N-754 N-16 owner 0esc: N-759(0 2026-12-15 14:5:9) N-753[closeup: cal 0 visible 0] cal 0 window 0
+ N-754 N-16disable while open: N-8 N-753[closeup: cal 0 visible 0] => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 0 cal 0 focus - capture - active dpx
+ N-7hide while open: N-754 N-16 N-8 N-7 N-753[closeup: cal 0 visible 0] => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+move parent while open: N-754 N-16 => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 8 cal 1 focus SysDateTimePick32 capture - active dpx
+setsystemtime while open: N-753[closeup: cal 0 visible 0] N-16 N-16 => ret 0 date 2025-5-5 1:2:3 text '5/5/2025' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+destroy while open: N-8

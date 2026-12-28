@@ -1,0 +1,39 @@
+ N-12 N-12 N-7wheel closed: => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+open: N-754[visible 0] in: cal (3,27,220,179) border 0 parent DropDown (0,24,223,182) cs 24800 N-16 after: cal (3,27,220,179) border 0 parent DropDown (0,24,223,182) cs 24800 => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 8 cal 1 focus SysDateTimePick32 capture - active dpx
+click parent area: => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 8 cal 1 focus SysDateTimePick32 capture - active dpx
+esc: N-759(0 2026-12-15 14:5:9) N-753 => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+open, weeks set in notification: N-754[visible 0] in: cal (3,27,220,179) border 0 parent DropDown (0,24,223,182) cs 24800 N-16 after: cal (3,27,220,179) border 0 parent DropDown (0,24,223,182) cs 24800 => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 8 cal 1 focus SysDateTimePick32 capture - active dpx
+esc: N-759(0 2026-12-15 14:5:9) N-753again: N-754[visible 0] in: cal (3,27,220,179) border 0 parent DropDown (0,24,223,182) cs 24800 N-16 after: cal (3,27,220,179) border 0 parent DropDown (0,24,223,182) cs 24800esc: N-759(0 2026-12-15 14:5:9) N-753
+open, parent resized in notification: N-754[visible 0] in: cal (3,27,220,179) border 0 parent DropDown (0,24,223,182) cs 24800 N-16 after: cal (3,27,397,321) border 0 parent DropDown (0,24,400,324) cs 24800esc:
+setmcstyle notoday: old 52000000 get 10 N-7 N-753 N-16 N-16 after: no calesc:
+closed: monthcal: 0
+ N-8custom, focus, right: N-7up: N-759(0 2026-12-15 14:6:9) => ret 0 date 2026-12-15 14:6:9 text '14:06:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+lose, back, up: N-8 N-12 N-12 N-7 N-12 N-12 N-759(0 2026-12-15 14:7:9) => ret 0 date 2026-12-15 14:7:9 text '14:07:09' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+click seconds:up: N-759(0 2026-12-15 14:7:10) => ret 0 date 2026-12-15 14:7:10 text '14:07:10' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+lose, back, up: N-8 N-12 N-12 N-7 N-12 N-12 N-759(0 2026-12-15 14:7:11) => ret 0 date 2026-12-15 14:7:11 text '14:07:11' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+click empty area:up: N-759(0 2026-12-15 14:7:12) => ret 0 date 2026-12-15 14:7:12 text '14:07:12' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8long, focus, up: N-7 N-759(0 2026-1-15 14:5:9) => ret 0 date 2026-1-15 14:5:9 text 'Thursday, January 15, 2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+right, up: N-759(0 2026-1-16 14:5:9) => ret 0 date 2026-1-16 14:5:9 text 'Friday, January 16, 2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+right, up: N-759(0 2027-1-16 14:5:9) => ret 0 date 2027-1-16 14:5:9 text 'Saturday, January 16, 2027' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+right, up: N-759(0 2027-2-16 14:5:9) => ret 0 date 2027-2-16 14:5:9 text 'Tuesday, February 16, 2027' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+click weekday, up: N-759(0 2027-3-16 14:5:9) => ret 0 date 2027-3-16 14:5:9 text 'Tuesday, March 16, 2027' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8 N-7type 0 3: => ret 0 date 2026-12-15 14:5:9 text '12/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-759(0 2026-3-15 14:5:9) => ret 0 date 2026-3-15 14:5:9 text '3/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+type 9: N-759(0 2026-9-15 14:5:9) => ret 0 date 2026-9-15 14:5:9 text '9/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+slash: => ret 0 date 2026-9-15 14:5:9 text '9/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+up: N-759(0 2026-9-16 14:5:9) => ret 0 date 2026-9-16 14:5:9 text '9/16/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+type 31: N-759(0 2026-9-1 14:5:9) => ret 0 date 2026-9-1 14:5:9 text '9/1/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+type 5 then right: N-759(0 2026-9-15 14:5:9) => ret 0 date 2026-9-15 14:5:9 text '9/15/2026' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+up: N-759(0 2027-9-15 14:5:9) => ret 0 date 2027-9-15 14:5:9 text '9/15/2027' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+end: N-759(0 9999-9-15 14:5:9) => ret 0 date 9999-9-15 14:5:9 text '9/15/9999' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+add: => ret 0 date 9999-9-15 14:5:9 text '9/15/9999' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+subtract: N-759(0 9998-9-15 14:5:9) => ret 0 date 9998-9-15 14:5:9 text '9/15/9998' check 8000 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8 N-7check: right, up: N-759(0 2026-1-15 14:5:9) => ret 0 date 2026-1-15 14:5:9 text '1/15/2026' check 10 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+left, up: => ret 0 date 2026-1-15 14:5:9 text '1/15/2026' check 10 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+space: N-759(1 2026-1-15 14:5:9) => ret 1 date 0-0-0 0:0:0 text '1/15/2026' check 0 btn 1 cal 0 focus SysDateTimePick32 capture - active dpx
+click field while off, up: => ret 1 date 0-0-0 0:0:0 text '1/15/2026' check 0 btn 1 cal 0 focus SysDateTimePick32 capture - active dpx
+click box: N-759(0 2026-1-15 14:5:9)up: => ret 0 date 2026-1-15 14:5:9 text '1/15/2026' check 10 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+char 7 on box: => ret 0 date 2026-1-15 14:5:9 text '1/15/2026' check 10 btn 0 cal 0 focus SysDateTimePick32 capture - active dpx
+ N-8screen 3440 1440
+near bottom: N-7 N-754[visible 0] in: cal (3,-155,220,-3) border 0 parent DropDown (0,-158,223,0) cs 24800 N-16 after: cal (3,-155,220,-3) border 0 parent DropDown (0,-158,223,0) cs 24800esc: N-759(0 2026-12-15 14:5:9) N-753near right: N-754[visible 0] in: cal (-100,27,117,179) border 0 parent DropDown (-103,24,120,182) cs 24800 N-16 after: cal (-100,27,117,179) border 0 parent DropDown (-103,24,120,182) cs 24800esc: N-759(0 2026-12-15 14:5:9) N-753near left: N-754[visible 0] in: cal (53,27,270,179) border 0 parent DropDown (50,24,273,182) cs 24800 N-16 after: cal (53,27,270,179) border 0 parent DropDown (50,24,273,182) cs 24800esc: N-759(0 2026-12-15 14:5:9) N-753
+ N-8

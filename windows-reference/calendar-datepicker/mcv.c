@@ -1,0 +1,25 @@
+#include <windows.h>
+#include <commctrl.h>
+#include <stdio.h>
+/* behavior of calendars and date pickers: mcx.exe <manifest> <mode h|s> */
+typedef struct{DWORD cbSize;RECT rcCheck;DWORD stateCheck;RECT rcButton;DWORD stateButton;HWND e,u,d;}DI;
+static HWND w;static HFONT f;static SYSTEMTIME T={2026,12,0,15,14,5,9,0};static char mode;static int lg;
+static LRESULT CALLBACK P(HWND h,UINT m,WPARAM a,LPARAM b){if(m==WM_NOTIFY&&lg){NMHDR*n=(void*)b;int c=(int)n->code;printf(" N%d",c);if(c==-750){DWORD*q=(DWORD*)(n+1);printf("(old %lu new %lu)",q[0],q[1]);}if(c==-749||c==-746){SYSTEMTIME*s=(SYSTEMTIME*)(n+1);printf("(%d-%d-%d)",s->wYear,s->wMonth,s->wDay);}if(c==-747){NMDAYSTATE*d=(void*)b;printf("(%d from %d-%d-%d)",d->cDayState,d->stStart.wYear,d->stStart.wMonth,d->stStart.wDay);}}return DefWindowProcA(h,m,a,b);}
+static void pump(int ms){DWORD t=GetTickCount();MSG m;do{while(PeekMessageA(&m,0,0,0,1)){TranslateMessage(&m);DispatchMessageA(&m);}Sleep(3);}while(GetTickCount()-t<ms);}
+static HWND mk(const char*c,DWORD s,DWORD x,int a,int b,int d,int e){HWND h=CreateWindowExA(x,c,"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|s,a,b,d,e,w,0,0,0);SendMessageA(h,WM_SETFONT,(WPARAM)f,1);return h;}
+static void clk(HWND h,int x,int y){printf(" click %d,%d:",x,y);lg=1;SendMessageA(h,WM_LBUTTONDOWN,1,MAKELPARAM(x,y));SendMessageA(h,WM_LBUTTONUP,0,MAKELPARAM(x,y));pump(450);lg=0;SYSTEMTIME s={0};SendMessageA(h,MCM_GETCURSEL,0,(LPARAM)&s);SYSTEMTIME r[2]={0};SendMessageA(h,MCM_GETMONTHRANGE,0,(LPARAM)r);printf(" -> view %ld sel %d-%d-%d shows %d-%d-%d..%d-%d-%d\n",(long)SendMessageA(h,MCM_FIRST+22,0,0),s.wYear,s.wMonth,s.wDay,r[0].wYear,r[0].wMonth,r[0].wDay,r[1].wYear,r[1].wMonth,r[1].wDay);}
+static HWND cal(DWORD st,int W,int H){HWND h=mk("SysMonthCal32",st,0,10,10,W,H);RECT r;SendMessageA(h,MCM_GETMINREQRECT,0,(LPARAM)&r);MoveWindow(h,10,10,W>r.right?W:r.right,H>r.bottom?H:r.bottom,1);SendMessageA(h,MCM_SETCURSEL,0,(LPARAM)&T);pump(30);return h;}
+static void hits(HWND h,const char*n){RECT r;GetClientRect(h,&r);MCHITTESTINFO o={0};int run=0;for(int y=1;y<r.bottom;y+=4){char last[200]="";printf("H %s %d:",n,y);for(int x=1;x<r.right;x++){MCHITTESTINFO i={0};i.cbSize=sizeof i;i.pt.x=x;i.pt.y=y;long v=SendMessageA(h,MCM_HITTEST,0,(LPARAM)&i);char q[200];sprintf(q,"%lx[%d-%d-%d r%d c%d o%d %ld,%ld,%ld,%ld]",v,i.st.wYear,i.st.wMonth,i.st.wDay,i.iRow,i.iCol,i.iOffset,i.rc.left,i.rc.top,i.rc.right,i.rc.bottom);if(strcmp(q,last)){printf(" %d=%s",x,q);strcpy(last,q);}}puts("");}}
+static DWORD WINAPI run(void*arg){if(mode=='h')SetThreadDesktop(CreateDesktopA("ndtest",0,0,0,GENERIC_ALL,0));WNDCLASSA q={0};q.lpfnWndProc=P;q.lpszClassName="mcx";q.hbrBackground=(HBRUSH)(COLOR_BTNFACE+1);RegisterClassA(&q);w=CreateWindowExA(0,"mcx","behavior",WS_POPUP|WS_VISIBLE,0,0,900,700,0,0,0,0);f=CreateFontA(-12,0,0,0,400,0,0,0,1,0,0,5,0,"Segoe UI");pump(mode=='h'?100:1000);
+ HWND h;RECT r;
+
+#define SV printf(" sel ");{SYSTEMTIME z[2]={0};SendMessageA(h,MCM_GETSELRANGE,0,(LPARAM)z);SYSTEMTIME r2[2]={0};SendMessageA(h,MCM_GETMONTHRANGE,0,(LPARAM)r2);printf("%d-%d-%d..%d-%d-%d view %ld shows %d-%d-%d",z[0].wYear,z[0].wMonth,z[0].wDay,z[1].wYear,z[1].wMonth,z[1].wDay,(long)SendMessageA(h,MCM_FIRST+22,0,0),r2[0].wYear,r2[0].wMonth,r2[0].wDay);}
+#define K(v,m) {BYTE ks[256]={0};if(m&1)ks[VK_CONTROL]=0x80;if(m&2)ks[VK_SHIFT]=0x80;SetKeyboardState(ks);printf("\n   key %d%s%s:",v,m&1?" ctrl":"",m&2?" shift":"");lg=1;SendMessageA(h,WM_KEYDOWN,v,1);SendMessageA(h,WM_KEYUP,v,0xc0000001);lg=0;memset(ks,0,256);SetKeyboardState(ks);SV}
+#define V(v) {printf("\n   setview %d:",v);lg=1;SendMessageA(h,MCM_FIRST+32,0,v);lg=0;SV}
+#define CL(x,y) {printf("\n   click %d,%d:",x,y);lg=1;SendMessageA(h,WM_LBUTTONDOWN,1,MAKELPARAM(x,y));SendMessageA(h,WM_LBUTTONUP,0,MAKELPARAM(x,y));pump(350);lg=0;SV}
+ int A[][6]={{2026,12,15,2026,12,15},{2026,12,10,2026,12,12},{2027,2,3,2027,2,3},{2026,11,28,2026,12,2}},mx[]={7,3,40,1};
+ for(int a=0;a<4;a++)for(int x=0;x<4;x++){h=cal(MCS_MULTISELECT,0,0);SetFocus(h);SendMessageA(h,MCM_SETMAXSELCOUNT,mx[x],0);SYSTEMTIME q[2]={T,T};q[0].wYear=A[a][0];q[0].wMonth=A[a][1];q[0].wDay=A[a][2];q[1].wYear=A[a][3];q[1].wMonth=A[a][4];q[1].wDay=A[a][5];printf("max %d set %ld",mx[x],(long)SendMessageA(h,MCM_SETSELRANGE,0,(LPARAM)q));SV
+ #define R SendMessageA(h,MCM_FIRST+32,0,0);SendMessageA(h,MCM_SETSELRANGE,0,(LPARAM)q);
+ K(VK_RIGHT,2)K(VK_RIGHT,2)K(VK_LEFT,2)R K(VK_LEFT,2)R K(VK_RIGHT,0)R K(VK_UP,1)K(VK_RIGHT,0)K(VK_UP,1)K(VK_LEFT,0)K(VK_DOWN,1)K(VK_DOWN,1)R V(1)V(2)V(1)V(0)R CL(112,18)CL(60,50)CL(60,100)puts("");DestroyWindow(h);}
+ return 0;}
+int main(int c,char**v){ACTCTXA a={sizeof a};a.lpSource=v[1];HANDLE k=CreateActCtxA(&a);ULONG_PTR u;ActivateActCtx(k,&u);HMODULE cc=LoadLibraryA("comctl32.dll");mode=*v[2];setvbuf(stdout,0,_IONBF,0);INITCOMMONCONTROLSEX ic={sizeof ic,ICC_DATE_CLASSES|ICC_WIN95_CLASSES|ICC_STANDARD_CLASSES};((BOOL(WINAPI*)(void*))GetProcAddress(cc,"InitCommonControlsEx"))(&ic);HANDLE t=CreateThread(0,0,run,0,0,0);WaitForSingleObject(t,55000);return 0;}

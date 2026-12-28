@@ -1,0 +1,247 @@
+# normal
+S|normal|225|160|0|min 225 160 tw 119
+G|normal|0|4|4|221|156
+G|normal|1|205|10|221|26
+G|normal|2|4|10|20|26
+G|normal|3|53|139|172|156
+G|normal|4|4|4|221|139
+G|normal|5|4|4|221|33
+G|normal|6|4|33|221|139
+G|normal|7|4|49|221|64
+G|normal|8|4|49|35|64
+# focus
+S|focus|225|160|144000|min 225 160 tw 119
+# hover10
+S|hover10|225|160|288000|min 225 160 tw 119
+# hoversel
+S|hoversel|225|160|432000|min 225 160 tw 119
+# focus_hoversel
+S|focus_hoversel|225|160|576000|min 225 160 tw 119
+# hoverprev
+S|hoverprev|225|160|720000|min 225 160 tw 119
+# hovernext
+S|hovernext|225|160|864000|min 225 160 tw 119
+# hovertitle
+S|hovertitle|225|160|1008000|min 225 160 tw 119
+# hovertoday
+S|hovertoday|225|160|1152000|min 225 160 tw 119
+# hovertrail
+S|hovertrail|225|160|1296000|min 225 160 tw 119
+# hoverwday
+S|hoverwday|225|160|1440000|min 225 160 tw 119
+# daystate
+S|daystate|225|160|1584000|min 225 160 tw 119
+# shortdays
+S|shortdays|176|160|1728000|min 176 160 tw 119
+# nocircle
+S|nocircle|225|160|1840640|min 225 160 tw 119
+# notoday
+S|notoday|225|143|1984640|min 225 143 tw 119
+# notrail
+S|notrail|225|160|2113340|min 225 160 tw 119
+# weeks
+S|weeks|247|160|2257340|min 247 160 tw 119
+G|weeks|0|4|4|243|156
+G|weeks|1|227|10|243|26
+G|weeks|2|4|10|20|26
+G|weeks|3|64|139|183|156
+G|weeks|4|4|4|243|139
+G|weeks|5|4|4|243|33
+G|weeks|6|4|33|243|139
+G|weeks|7|4|49|243|64
+G|weeks|8|23|49|54|64
+# disabled
+S|disabled|225|160|2415420|min 225 160 tw 119
+# border
+S|border|227|162|2559420|min 227 162 tw 121
+# clientedge
+S|clientedge|229|164|2706516|min 229 164 tw 123
+# multi
+S|multi|225|160|2856740|min 225 160 tw 119
+# multi_focus
+S|multi_focus|225|160|3000740|min 225 160 tw 119
+# big22
+S|big22|480|340|3144740|min 225 160 tw 119
+# big21
+S|big21|520|200|3797540|min 247 160 tw 119
+# wide
+S|wide|300|200|4213540|min 225 160 tw 119
+# small
+S|small|150|120|4453540|min 225 160 tw 119
+# year
+S|year|225|160|4525540|min 225 160 tw 119
+G|year|0|4|4|221|156
+G|year|1|205|10|221|26
+G|year|2|4|10|20|26
+G|year|3|53|139|172|156
+G|year|4|4|4|221|139
+G|year|5|4|4|221|33
+G|year|6|4|33|221|139
+G|year|7|4|33|221|68
+G|year|8|4|33|58|68
+# year_focus
+S|year_focus|225|160|4669540|min 225 160 tw 119
+G|year_focus|0|4|4|221|156
+G|year_focus|1|205|10|221|26
+G|year_focus|2|4|10|20|26
+G|year_focus|3|53|139|172|156
+G|year_focus|4|4|4|221|139
+G|year_focus|5|4|4|221|33
+G|year_focus|6|4|33|221|139
+G|year_focus|7|4|33|221|68
+G|year_focus|8|4|33|58|68
+# year_hover
+S|year_hover|225|160|4813540|min 225 160 tw 119
+G|year_hover|0|4|4|221|156
+G|year_hover|1|205|10|221|26
+G|year_hover|2|4|10|20|26
+G|year_hover|3|53|139|172|156
+G|year_hover|4|4|4|221|139
+G|year_hover|5|4|4|221|33
+G|year_hover|6|4|33|221|139
+G|year_hover|7|4|33|221|68
+G|year_hover|8|4|33|58|68
+# decade
+S|decade|225|160|4957540|min 225 160 tw 119
+G|decade|0|4|4|221|156
+G|decade|1|205|10|221|26
+G|decade|2|4|10|20|26
+G|decade|3|53|139|172|156
+G|decade|4|4|4|221|139
+G|decade|5|4|4|221|33
+G|decade|6|4|33|221|139
+G|decade|7|4|33|221|68
+G|decade|8|4|33|58|68
+# century
+S|century|225|160|5101540|min 225 160 tw 119
+G|century|0|4|4|221|156
+G|century|1|205|10|221|26
+G|century|2|4|10|20|26
+G|century|3|53|139|172|156
+G|century|4|4|4|221|139
+G|century|5|4|4|221|33
+G|century|6|4|33|221|139
+G|century|7|4|33|221|68
+G|century|8|4|33|58|68
+# seltoday
+S|seltoday|225|160|5245540|min 225 160 tw 119
+# seltoday_focus
+S|seltoday_focus|225|160|5389540|min 225 160 tw 119
+# hover_istoday
+S|hover_istoday|225|160|5533540|min 225 160 tw 119
+# colors
+S|colors|225|160|5677540|min 225 160 tw 119
+# nov21
+S|nov21|450|160|5821540|min 225 160 tw 119
+# nov1
+S|nov1|225|160|6109540|min 225 160 tw 119
+# focus_trail
+S|focus_trail|225|160|6253540|min 225 160 tw 119
+# big_dec
+S|big_dec|480|340|6397540|min 225 160 tw 119
+G|big_dec|0|21|26|458|313
+G|big_dec|1|442|32|458|48
+G|big_dec|2|21|32|37|48
+G|big_dec|3|22|296|457|313
+G|big_dec|4|21|26|238|161
+G|big_dec|5|21|26|238|55
+G|big_dec|6|21|55|238|161
+G|big_dec|7|21|55|238|90
+G|big_dec|8|21|55|75|90
+# yr_june
+S|yr_june|225|160|7050340|min 225 160 tw 119
+G|yr_june|0|4|4|221|156
+G|yr_june|1|205|10|221|26
+G|yr_june|2|4|10|20|26
+G|yr_june|3|53|139|172|156
+G|yr_june|4|4|4|221|139
+G|yr_june|5|4|4|221|33
+G|yr_june|6|4|33|221|139
+G|yr_june|7|4|33|221|68
+G|yr_june|8|4|33|58|68
+# dec_2015
+S|dec_2015|225|160|7194340|min 225 160 tw 119
+G|dec_2015|0|4|4|221|156
+G|dec_2015|1|205|10|221|26
+G|dec_2015|2|4|10|20|26
+G|dec_2015|3|53|139|172|156
+G|dec_2015|4|4|4|221|139
+G|dec_2015|5|4|4|221|33
+G|dec_2015|6|4|33|221|139
+G|dec_2015|7|4|33|221|68
+G|dec_2015|8|4|33|58|68
+# cen_1950
+S|cen_1950|225|160|7338340|min 225 160 tw 119
+G|cen_1950|0|4|4|221|156
+G|cen_1950|1|205|10|221|26
+G|cen_1950|2|4|10|20|26
+G|cen_1950|3|53|139|172|156
+G|cen_1950|4|4|4|221|139
+G|cen_1950|5|4|4|221|33
+G|cen_1950|6|4|33|221|139
+G|cen_1950|7|4|33|221|68
+G|cen_1950|8|4|33|58|68
+# weeks_year
+S|weeks_year|247|160|7482340|min 247 160 tw 119
+G|weeks_year|0|4|4|243|156
+G|weeks_year|1|227|10|243|26
+G|weeks_year|2|4|10|20|26
+G|weeks_year|3|64|139|183|156
+G|weeks_year|4|4|4|243|139
+G|weeks_year|5|4|4|243|33
+G|weeks_year|6|4|33|243|139
+G|weeks_year|7|4|33|243|68
+G|weeks_year|8|4|33|63|68
+# big_year
+S|big_year|480|340|7640420|min 225 160 tw 119
+G|big_year|0|21|26|458|313
+G|big_year|1|442|32|458|48
+G|big_year|2|21|32|37|48
+G|big_year|3|22|296|457|313
+G|big_year|4|21|26|238|161
+G|big_year|5|21|26|238|55
+G|big_year|6|21|55|238|161
+G|big_year|7|21|55|238|90
+G|big_year|8|21|55|75|90
+# hidefocus
+S|hidefocus|225|160|8293220|min 225 160 tw 119
+# multi_today
+S|multi_today|225|160|8437220|min 225 160 tw 119
+# multi_today_focus
+S|multi_today_focus|225|160|8581220|min 225 160 tw 119
+# hover_seltoday
+S|hover_seltoday|225|160|8725220|min 225 160 tw 119
+# pressprev
+S|pressprev|225|160|8869220|min 225 160 tw 119
+S|pressprev_up|225|160|9013220|min 225 160 tw 119
+# pressnext
+S|pressnext|225|160|9157220|min 225 160 tw 119
+S|pressnext_up|225|160|9301220|min 225 160 tw 119
+S|d_normal|220|24|9445220
+S|d_focus|220|24|9466340
+S|d_focus2|220|24|9487460
+S|d_focus3|220|24|9508580
+S|d_hover|220|24|9529700
+S|d_hoverbtn|220|24|9550820
+S|d_focus_hoverbtn|220|24|9571940
+S|d_disabled|220|24|9593060
+S|d_long|220|24|9614180
+S|d_long_focus|220|24|9635300
+S|d_time|220|24|9656420
+S|d_time_focus|220|24|9677540
+S|d_check|220|24|9698660
+S|d_check_focus|220|24|9719780
+S|d_none|220|24|9740900
+S|d_none_focus|220|24|9762020
+S|d_check_dis|220|24|9783140
+S|d_updown|220|24|9804260
+S|d_tall|220|40|9825380
+S|d_low|220|18|9860580
+S|d_border|220|24|9876420
+S|d_edge|220|24|9897540
+S|d_right|220|24|9918660
+S|d_focus_hover|220|24|9939780
+S|d_open|220|24|9960900
+S|popup|223|158|9982020
+S|d_open2|220|24|10122956
+S|popup|223|158|10144076

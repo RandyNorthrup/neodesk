@@ -1,0 +1,304 @@
+max 7 set 1 sel 2026-12-15..2026-12-15 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-15) sel 2026-12-15..2026-12-16 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-15) sel 2026-12-15..2026-12-17 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-15) sel 2026-12-15..2026-12-16 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-14) sel 2026-12-14..2026-12-15 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-16) sel 2026-12-16..2026-12-16 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-25) sel 2027-1-25..2027-1-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-25) sel 2027-12-25..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-25..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 2026-12-25..2026-12-31 view 0 shows 2026-12-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-22) N-16 N-750(old 1 new 0) sel 2026-2-22..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 3 set 1 sel 2026-12-15..2026-12-15 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-15) sel 2026-12-15..2026-12-16 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-15) sel 2026-12-15..2026-12-17 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-15) sel 2026-12-15..2026-12-16 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-14) sel 2026-12-14..2026-12-15 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-16) sel 2026-12-16..2026-12-16 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-29) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-29) sel 2027-1-29..2027-1-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-29) sel 2027-12-29..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-29) sel 2026-12-29..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-29..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) N-749(2026-12-29) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) sel 2026-12-29..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 2026-12-29..2026-12-31 view 0 shows 2026-12-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2026-12-29) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-26) N-16 N-750(old 1 new 0) sel 2026-2-26..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 40 set 1 sel 2026-12-15..2026-12-15 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-15) sel 2026-12-15..2026-12-16 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-15) sel 2026-12-15..2026-12-17 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-15) sel 2026-12-15..2026-12-16 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-14) sel 2026-12-14..2026-12-15 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-16) sel 2026-12-16..2026-12-16 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-1) sel 2026-12-1..2026-12-31 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-1) sel 2027-1-1..2027-1-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-11-22) sel 2027-11-22..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-11-22) sel 2026-11-22..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-11-22..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) N-749(2026-11-1) sel 2026-11-1..2026-11-30 view 0 shows 2026-11-1
+   setview 1: N-750(old 0 new 1) N-749(2026-12-1) sel 2026-12-1..2026-12-31 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) N-749(2026-11-22) sel 2026-11-22..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-11-22..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) N-749(2026-11-1) sel 2026-11-1..2026-11-30 view 0 shows 2026-11-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2026-12-1) sel 2026-12-1..2026-12-31 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-1) N-16 N-750(old 1 new 0) sel 2026-2-1..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 1 set 1 sel 2026-12-15..2026-12-15 view 0 shows 2026-12-1
+   key 39 shift: sel 2026-12-15..2026-12-15 view 0 shows 2026-12-1
+   key 39 shift: sel 2026-12-15..2026-12-15 view 0 shows 2026-12-1
+   key 37 shift: sel 2026-12-15..2026-12-15 view 0 shows 2026-12-1
+   key 37 shift: sel 2026-12-15..2026-12-15 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-16) sel 2026-12-16..2026-12-16 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-31) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-31) sel 2027-1-31..2027-1-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-31) sel 2027-12-31..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-31) sel 2026-12-31..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-31..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) N-749(2026-12-31) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) sel 2026-12-31..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 2026-12-31..2026-12-31 view 0 shows 2026-12-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2026-12-31) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-28) N-16 N-750(old 1 new 0) sel 2026-2-28..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 7 set 1 sel 2026-12-10..2026-12-12 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-11) sel 2026-12-11..2026-12-12 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-12) sel 2026-12-12..2026-12-12 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-11) sel 2026-12-11..2026-12-12 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-9) sel 2026-12-9..2026-12-12 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-11) sel 2026-12-11..2026-12-11 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-25) sel 2027-1-25..2027-1-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-25) sel 2027-12-25..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-25..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 2026-12-25..2026-12-31 view 0 shows 2026-12-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-22) N-16 N-750(old 1 new 0) sel 2026-2-22..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 3 set 1 sel 2026-12-10..2026-12-12 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-11) sel 2026-12-11..2026-12-12 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-12) sel 2026-12-12..2026-12-12 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-11) sel 2026-12-11..2026-12-12 view 0 shows 2026-12-1
+   key 37 shift: sel 2026-12-10..2026-12-12 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-11) sel 2026-12-11..2026-12-11 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-29) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-29) sel 2027-1-29..2027-1-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-29) sel 2027-12-29..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-29) sel 2026-12-29..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-29..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) N-749(2026-12-29) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) sel 2026-12-29..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 2026-12-29..2026-12-31 view 0 shows 2026-12-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2026-12-29) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-26) N-16 N-750(old 1 new 0) sel 2026-2-26..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 40 set 1 sel 2026-12-10..2026-12-12 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-11) sel 2026-12-11..2026-12-12 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-12) sel 2026-12-12..2026-12-12 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-11) sel 2026-12-11..2026-12-12 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-9) sel 2026-12-9..2026-12-12 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-11) sel 2026-12-11..2026-12-11 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-1) sel 2026-12-1..2026-12-31 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-1) sel 2027-1-1..2027-1-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-11-22) sel 2027-11-22..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-11-22) sel 2026-11-22..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-11-22..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) N-749(2026-11-1) sel 2026-11-1..2026-11-30 view 0 shows 2026-11-1
+   setview 1: N-750(old 0 new 1) N-749(2026-12-1) sel 2026-12-1..2026-12-31 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) N-749(2026-11-22) sel 2026-11-22..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-11-22..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) N-749(2026-11-1) sel 2026-11-1..2026-11-30 view 0 shows 2026-11-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2026-12-1) sel 2026-12-1..2026-12-31 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-1) N-16 N-750(old 1 new 0) sel 2026-2-1..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 1 set 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 39 shift: sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 39 shift: sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 37 shift: sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 37 shift: sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-29) sel 2026-12-29..2026-12-29 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-31) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-31) sel 2027-1-31..2027-1-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-31) sel 2027-12-31..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-31) sel 2026-12-31..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-31..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) sel 2026-12-31..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 2026-12-31..2026-12-31 view 0 shows 2026-12-1
+   click 112,18: N-16 N-750(old 0 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-28) N-16 N-750(old 1 new 0) sel 2026-2-28..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 7 set 1 sel 2027-2-3..2027-2-3 view 0 shows 2027-2-1
+   key 39 shift: N-749(2027-2-3) sel 2027-2-3..2027-2-4 view 0 shows 2027-2-1
+   key 39 shift: N-749(2027-2-3) sel 2027-2-3..2027-2-5 view 0 shows 2027-2-1
+   key 37 shift: N-749(2027-2-3) sel 2027-2-3..2027-2-4 view 0 shows 2027-2-1
+   key 37 shift: N-749(2027-2-2) sel 2027-2-2..2027-2-3 view 0 shows 2027-2-1
+   key 39: N-749(2027-2-4) sel 2027-2-4..2027-2-4 view 0 shows 2027-2-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2027-2-22) sel 2027-2-22..2027-2-28 view 1 shows 2027-1-1
+   key 39: N-749(2027-3-25) sel 2027-3-25..2027-3-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-25) sel 2027-12-25..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-25..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) N-749(2027-2-22) sel 2027-2-22..2027-2-28 view 1 shows 2027-1-1
+   setview 2: N-750(old 1 new 2) N-749(2027-12-25) sel 2027-12-25..2027-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2027-12-25..2027-12-31 view 1 shows 2027-1-1
+   setview 0: N-750(old 1 new 0) sel 2027-12-25..2027-12-31 view 0 shows 2027-12-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2027-2-22) sel 2027-2-22..2027-2-28 view 1 shows 2027-1-1
+   click 60,50: N-16 N-750(old 1 new 0) sel 2027-2-22..2027-2-28 view 0 shows 2027-2-1
+   click 60,100: N-749(2027-2-22) N-16 N-746(2027-2-22) sel 2027-2-22..2027-2-22 view 0 shows 2027-2-1
+max 3 set 1 sel 2027-2-3..2027-2-3 view 0 shows 2027-2-1
+   key 39 shift: N-749(2027-2-3) sel 2027-2-3..2027-2-4 view 0 shows 2027-2-1
+   key 39 shift: N-749(2027-2-3) sel 2027-2-3..2027-2-5 view 0 shows 2027-2-1
+   key 37 shift: N-749(2027-2-3) sel 2027-2-3..2027-2-4 view 0 shows 2027-2-1
+   key 37 shift: N-749(2027-2-2) sel 2027-2-2..2027-2-3 view 0 shows 2027-2-1
+   key 39: N-749(2027-2-4) sel 2027-2-4..2027-2-4 view 0 shows 2027-2-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2027-2-26) sel 2027-2-26..2027-2-28 view 1 shows 2027-1-1
+   key 39: N-749(2027-3-29) sel 2027-3-29..2027-3-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-29) sel 2027-12-29..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-29) sel 2026-12-29..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-29..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-29..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) N-749(2027-2-26) sel 2027-2-26..2027-2-28 view 1 shows 2027-1-1
+   setview 2: N-750(old 1 new 2) N-749(2027-12-29) sel 2027-12-29..2027-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2027-12-29..2027-12-31 view 1 shows 2027-1-1
+   setview 0: N-750(old 1 new 0) sel 2027-12-29..2027-12-31 view 0 shows 2027-12-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2027-2-26) sel 2027-2-26..2027-2-28 view 1 shows 2027-1-1
+   click 60,50: N-16 N-750(old 1 new 0) sel 2027-2-26..2027-2-28 view 0 shows 2027-2-1
+   click 60,100: N-749(2027-2-22) N-16 N-746(2027-2-22) sel 2027-2-22..2027-2-22 view 0 shows 2027-2-1
+max 40 set 1 sel 2027-2-3..2027-2-3 view 0 shows 2027-2-1
+   key 39 shift: N-749(2027-2-3) sel 2027-2-3..2027-2-4 view 0 shows 2027-2-1
+   key 39 shift: N-749(2027-2-3) sel 2027-2-3..2027-2-5 view 0 shows 2027-2-1
+   key 37 shift: N-749(2027-2-3) sel 2027-2-3..2027-2-4 view 0 shows 2027-2-1
+   key 37 shift: N-749(2027-2-2) sel 2027-2-2..2027-2-3 view 0 shows 2027-2-1
+   key 39: N-749(2027-2-4) sel 2027-2-4..2027-2-4 view 0 shows 2027-2-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2027-2-1) sel 2027-2-1..2027-2-28 view 1 shows 2027-1-1
+   key 39: N-749(2027-3-1) sel 2027-3-1..2027-3-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-11-22) sel 2027-11-22..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-11-22) sel 2026-11-22..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-11-22..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) N-749(2026-11-1) sel 2026-11-1..2026-11-30 view 0 shows 2026-11-1
+   setview 1: N-750(old 0 new 1) N-749(2027-2-1) sel 2027-2-1..2027-2-28 view 1 shows 2027-1-1
+   setview 2: N-750(old 1 new 2) N-749(2027-11-22) sel 2027-11-22..2027-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2027-11-22..2027-12-31 view 1 shows 2027-1-1
+   setview 0: N-750(old 1 new 0) N-749(2027-11-1) sel 2027-11-1..2027-11-30 view 0 shows 2027-11-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2027-2-1) sel 2027-2-1..2027-2-28 view 1 shows 2027-1-1
+   click 60,50: N-16 N-750(old 1 new 0) sel 2027-2-1..2027-2-28 view 0 shows 2027-2-1
+   click 60,100: N-749(2027-2-22) N-16 N-746(2027-2-22) sel 2027-2-22..2027-2-22 view 0 shows 2027-2-1
+max 1 set 1 sel 2027-2-3..2027-2-3 view 0 shows 2027-2-1
+   key 39 shift: sel 2027-2-3..2027-2-3 view 0 shows 2027-2-1
+   key 39 shift: sel 2027-2-3..2027-2-3 view 0 shows 2027-2-1
+   key 37 shift: sel 2027-2-3..2027-2-3 view 0 shows 2027-2-1
+   key 37 shift: sel 2027-2-3..2027-2-3 view 0 shows 2027-2-1
+   key 39: N-749(2027-2-4) sel 2027-2-4..2027-2-4 view 0 shows 2027-2-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2027-2-28) sel 2027-2-28..2027-2-28 view 1 shows 2027-1-1
+   key 39: N-749(2027-3-31) sel 2027-3-31..2027-3-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-31) sel 2027-12-31..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-31) sel 2026-12-31..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-31..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) N-749(2027-2-28) sel 2027-2-28..2027-2-28 view 1 shows 2027-1-1
+   setview 2: N-750(old 1 new 2) N-749(2027-12-31) sel 2027-12-31..2027-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2027-12-31..2027-12-31 view 1 shows 2027-1-1
+   setview 0: N-750(old 1 new 0) sel 2027-12-31..2027-12-31 view 0 shows 2027-12-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2027-2-28) sel 2027-2-28..2027-2-28 view 1 shows 2027-1-1
+   click 60,50: N-16 N-750(old 1 new 0) sel 2027-2-28..2027-2-28 view 0 shows 2027-2-1
+   click 60,100: N-749(2027-2-22) N-16 N-746(2027-2-22) sel 2027-2-22..2027-2-22 view 0 shows 2027-2-1
+max 7 set 1 sel 2026-11-28..2026-12-2 view 0 shows 2026-11-1
+   key 39 shift: N-749(2026-11-29) sel 2026-11-29..2026-12-2 view 0 shows 2026-11-1
+   key 39 shift: N-749(2026-11-30) sel 2026-11-30..2026-12-2 view 0 shows 2026-11-1
+   key 37 shift: N-749(2026-11-29) sel 2026-11-29..2026-12-2 view 0 shows 2026-11-1
+   key 37 shift: N-749(2026-11-27) sel 2026-11-27..2026-12-2 view 0 shows 2026-11-1
+   key 39: N-749(2026-11-29) sel 2026-11-29..2026-11-29 view 0 shows 2026-11-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-11-24) sel 2026-11-24..2026-11-30 view 1 shows 2026-1-1
+   key 39: N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   key 38 ctrl: N-750(old 1 new 2) sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2025-12-25) sel 2025-12-25..2025-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2025-12-25..2025-12-31 view 1 shows 2025-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2025-12-25..2025-12-31 view 0 shows 2025-12-1
+   setview 1: N-750(old 0 new 1) N-749(2026-11-24) sel 2026-11-24..2026-11-30 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-12-25..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 2026-12-25..2026-12-31 view 0 shows 2026-12-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2026-11-24) sel 2026-11-24..2026-11-30 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-22) N-16 N-750(old 1 new 0) sel 2026-2-22..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 3 set 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-28) sel 2026-12-28..2026-12-29 view 0 shows 2026-12-1
+   key 39 shift: N-749(2026-12-28) sel 2026-12-28..2026-12-30 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-28) sel 2026-12-28..2026-12-29 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-12-28) sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-29) sel 2026-12-29..2026-12-29 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-1) sel 2026-12-1..2026-12-3 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-1) sel 2027-1-1..2027-1-3 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) sel 2027-1-1..2027-1-3 view 2 shows 2020-1-1
+   key 37: N-749(2026-1-1) sel 2026-1-1..2026-1-3 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-1-1..2026-1-3 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-1-1..2026-1-3 view 0 shows 2026-1-1
+   setview 1: N-750(old 0 new 1) sel 2026-1-1..2026-1-3 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) sel 2026-1-1..2026-1-3 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-1-1..2026-1-3 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 2026-1-1..2026-1-3 view 0 shows 2026-1-1
+   click 112,18: N-16 N-750(old 0 new 1) sel 2026-1-1..2026-1-3 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-1) N-16 N-750(old 1 new 0) sel 2026-2-1..2026-2-3 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 40 set 1 sel 2026-11-28..2026-12-2 view 0 shows 2026-11-1
+   key 39 shift: N-749(2026-11-29) sel 2026-11-29..2026-12-2 view 0 shows 2026-11-1
+   key 39 shift: N-749(2026-11-30) sel 2026-11-30..2026-12-2 view 0 shows 2026-11-1
+   key 37 shift: N-749(2026-11-29) sel 2026-11-29..2026-12-2 view 0 shows 2026-11-1
+   key 37 shift: N-749(2026-11-27) sel 2026-11-27..2026-12-2 view 0 shows 2026-11-1
+   key 39: N-749(2026-11-29) sel 2026-11-29..2026-11-29 view 0 shows 2026-11-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-11-1) sel 2026-11-1..2026-11-30 view 1 shows 2026-1-1
+   key 39: N-749(2026-12-1) sel 2026-12-1..2026-12-31 view 1 shows 2026-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2026-11-22) sel 2026-11-22..2026-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2025-11-22) sel 2025-11-22..2025-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2025-11-22..2025-12-31 view 1 shows 2025-1-1
+   key 40 ctrl: N-750(old 1 new 0) N-749(2025-11-1) sel 2025-11-1..2025-11-30 view 0 shows 2025-11-1
+   setview 1: N-750(old 0 new 1) N-749(2026-11-1) sel 2026-11-1..2026-11-30 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) N-749(2026-11-22) sel 2026-11-22..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-11-22..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) N-749(2026-11-1) sel 2026-11-1..2026-11-30 view 0 shows 2026-11-1
+   click 112,18: N-16 N-750(old 0 new 1) N-749(2026-11-1) sel 2026-11-1..2026-11-30 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-1) N-16 N-750(old 1 new 0) sel 2026-2-1..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1
+max 1 set 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 39 shift: sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 39 shift: sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 37 shift: sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 37 shift: sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   key 39: N-749(2026-12-29) sel 2026-12-29..2026-12-29 view 0 shows 2026-12-1
+   key 38 ctrl: N-750(old 0 new 1) N-749(2026-12-31) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   key 39: N-749(2027-1-31) sel 2027-1-31..2027-1-31 view 1 shows 2027-1-1
+   key 38 ctrl: N-750(old 1 new 2) N-749(2027-12-31) sel 2027-12-31..2027-12-31 view 2 shows 2020-1-1
+   key 37: N-749(2026-12-31) sel 2026-12-31..2026-12-31 view 2 shows 2020-1-1
+   key 40 ctrl: N-750(old 2 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   key 40 ctrl: N-750(old 1 new 0) sel 2026-12-31..2026-12-31 view 0 shows 2026-12-1
+   setview 1: N-750(old 0 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   setview 2: N-750(old 1 new 2) sel 2026-12-31..2026-12-31 view 2 shows 2020-1-1
+   setview 1: N-750(old 2 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 2026-12-31..2026-12-31 view 0 shows 2026-12-1
+   click 112,18: N-16 N-750(old 0 new 1) sel 2026-12-31..2026-12-31 view 1 shows 2026-1-1
+   click 60,50: N-749(2026-2-28) N-16 N-750(old 1 new 0) sel 2026-2-28..2026-2-28 view 0 shows 2026-2-1
+   click 60,100: N-749(2026-2-16) N-16 N-746(2026-2-16) sel 2026-2-16..2026-2-16 view 0 shows 2026-2-1

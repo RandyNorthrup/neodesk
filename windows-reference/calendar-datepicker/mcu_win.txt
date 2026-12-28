@@ -1,0 +1,280 @@
+max 40 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   selrange 2026-12-30..2027-1-2 = 1 sel 2026-12-30..2027-1-2 view 0 shows 2026-12-1
+   selrange 2027-1-5..2027-1-6 = 1 sel 2027-1-5..2027-1-6 view 0 shows 2027-1-1
+   selrange 2026-12-30..2027-1-2 = 1 sel 2026-12-30..2027-1-2 view 0 shows 2026-12-1
+   selrange 2027-3-5..2027-3-6 = 1 sel 2027-3-5..2027-3-6 view 0 shows 2027-3-1
+   selrange 2026-12-30..2027-1-2 = 1 sel 2026-12-30..2027-1-2 view 0 shows 2026-12-1
+   selrange 2026-8-5..2026-8-6 = 1 sel 2026-8-5..2026-8-6 view 0 shows 2026-8-1
+   selrange 2026-12-30..2027-1-2 = 1 sel 2026-12-30..2027-1-2 view 0 shows 2026-12-1
+   selrange 2027-1-29..2027-2-2 = 1 sel 2027-1-29..2027-2-2 view 0 shows 2027-1-1
+   selrange 2026-10-29..2026-11-2 = 1 sel 2026-10-29..2026-11-2 view 0 shows 2026-10-1
+   selrange 2026-9-1..2026-10-5 = 1 sel 2026-9-1..2026-10-5 view 0 shows 2026-9-1
+max 40 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   selrange 2026-11-28..2026-11-28 = 1 sel 2026-11-28..2026-11-28 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2026-12-5 cell 2026-10-25 cell 2026-12-5
+   key 39 shift: N-749(2026-11-28) sel 2026-11-28..2026-11-29 view 0 shows 2026-11-1
+   key 40 shift: N-749(2026-11-28) sel 2026-11-28..2026-12-6 view 0 shows 2026-12-1
+   key 40 shift: N-749(2026-11-28) sel 2026-11-28..2026-12-13 view 0 shows 2026-12-1
+   key 37 shift: N-749(2026-11-28) sel 2026-11-28..2026-12-12 view 0 shows 2026-12-1
+   key 38 shift: N-749(2026-11-28) sel 2026-11-28..2026-12-5 view 0 shows 2026-12-1
+   key 38 shift: N-749(2026-11-28) sel 2026-11-28..2026-11-28 view 0 shows 2026-11-1
+   key 37: N-749(2026-11-27) sel 2026-11-27..2026-11-27 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2026-12-5 cell 2026-10-25 cell 2026-12-5
+   key 36 ctrl: N-749(2026-10-25) sel 2026-10-25..2026-10-25 view 0 shows 2026-10-1
+   daystate range 2026-9-27..2026-11-7 cell 2026-9-27 cell 2026-11-7
+   key 35 ctrl: N-749(2026-11-7) sel 2026-11-7..2026-11-7 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2026-12-5 cell 2026-10-25 cell 2026-12-5
+   key 35 ctrl: N-749(2026-12-5) sel 2026-12-5..2026-12-5 view 0 shows 2026-12-1
+   daystate range 2026-11-29..2027-1-9 cell 2026-11-29 cell 2027-1-9
+   key 36 ctrl: N-749(2026-11-29) sel 2026-11-29..2026-11-29 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2026-12-5 cell 2026-10-25 cell 2026-12-5
+single
+   cursel 2026-11-28 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2026-12-5 cell 2026-10-25 cell 2026-12-5
+   key 35 ctrl: N-749(2026-12-5) sel 0-0-0..0-0-0 view 0 shows 2026-12-1
+   daystate range 2026-11-29..2027-1-9 cell 2026-11-29 cell 2027-1-9
+   key 35 ctrl: N-749(2027-1-9) sel 0-0-0..0-0-0 view 0 shows 2027-1-1
+   daystate range 2026-12-27..2027-2-6 cell 2026-12-27 cell 2027-2-6
+   key 36 ctrl: N-749(2026-12-27) sel 0-0-0..0-0-0 view 0 shows 2026-12-1
+   daystate range 2026-11-29..2027-1-9 cell 2026-11-29 cell 2027-1-9
+   cursel 2026-2-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-2-1
+   daystate range 2026-1-25..2026-3-7 cell 2026-1-25 cell 2026-3-7
+   key 35 ctrl: N-749(2026-3-7) sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   cursel 2026-2-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-2-1
+   key 36 ctrl: N-749(2026-1-25) sel 0-0-0..0-0-0 view 0 shows 2026-1-1
+   cursel 2026-6-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-6-1
+   setview 1: N-750(old 0 new 1) sel 0-0-0..0-0-0 view 1 shows 2026-1-1
+   button 2: N-749(2025-1-10) N-16 sel 0-0-0..0-0-0 view 1 shows 2025-1-1
+   button 1: N-749(2026-1-10) N-16 sel 0-0-0..0-0-0 view 1 shows 2026-1-1
+   button 1: N-749(2027-1-10) N-16 sel 0-0-0..0-0-0 view 1 shows 2027-1-1
+   setview 0: N-750(old 1 new 0) sel 0-0-0..0-0-0 view 0 shows 2027-1-1
+   cursel 2026-6-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-6-1
+   setview 2: N-750(old 0 new 2) sel 0-0-0..0-0-0 view 2 shows 2020-1-1
+   button 2: N-749(2010-6-10) N-16 sel 0-0-0..0-0-0 view 2 shows 2010-1-1
+   button 1: N-749(2020-6-10) N-16 sel 0-0-0..0-0-0 view 2 shows 2020-1-1
+   button 1: N-749(2030-6-10) N-16 sel 0-0-0..0-0-0 view 2 shows 2030-1-1
+   setview 0: N-750(old 2 new 0) sel 0-0-0..0-0-0 view 0 shows 2030-6-1
+   cursel 2026-6-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-6-1
+   setview 3: N-750(old 0 new 3) sel 0-0-0..0-0-0 view 3 shows 2000-1-1
+   button 2: N-749(1906-6-10) N-16 sel 0-0-0..0-0-0 view 3 shows 1900-1-1
+   button 1: N-749(2006-6-10) N-16 sel 0-0-0..0-0-0 view 3 shows 2000-1-1
+   button 1: N-749(2106-6-10) N-16 sel 0-0-0..0-0-0 view 3 shows 2100-1-1
+   setview 0: N-750(old 3 new 0) sel 0-0-0..0-0-0 view 0 shows 2106-6-1
+max 7 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   button 2: N-749(2026-5-1) N-16 sel 2026-5-1..2026-5-3 view 0 shows 2026-5-1
+   button 1: N-749(2026-6-1) N-16 sel 2026-6-1..2026-6-3 view 0 shows 2026-6-1
+   button 1: N-749(2026-7-1) N-16 sel 2026-7-1..2026-7-3 view 0 shows 2026-7-1
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   setview 1: N-750(old 0 new 1) N-749(2026-6-24) sel 2026-6-24..2026-6-30 view 1 shows 2026-1-1
+   button 2: N-749(2025-1-25) N-16 sel 2025-1-25..2025-1-31 view 1 shows 2025-1-1
+   button 2: N-749(2024-1-25) N-16 sel 2024-1-25..2024-1-31 view 1 shows 2024-1-1
+   button 1: N-749(2025-1-25) N-16 sel 2025-1-25..2025-1-31 view 1 shows 2025-1-1
+   button 1: N-749(2026-1-25) N-16 sel 2026-1-25..2026-1-31 view 1 shows 2026-1-1
+   button 1: N-749(2027-1-25) N-16 sel 2027-1-25..2027-1-31 view 1 shows 2027-1-1
+   setview 0: N-750(old 1 new 0) sel 2027-1-25..2027-1-31 view 0 shows 2027-1-1
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   setview 2: N-750(old 0 new 2) N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   button 2: N-749(2010-12-25) N-16 sel 2010-12-25..2010-12-31 view 2 shows 2010-1-1
+   button 1: N-749(2020-12-25) N-16 sel 2020-12-25..2020-12-31 view 2 shows 2020-1-1
+   button 1: N-749(2030-12-25) N-16 sel 2030-12-25..2030-12-31 view 2 shows 2030-1-1
+   setview 0: N-750(old 2 new 0) sel 2030-12-25..2030-12-31 view 0 shows 2030-12-1
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   setview 3: N-750(old 0 new 3) N-749(2029-12-25) sel 2029-12-25..2029-12-31 view 3 shows 2000-1-1
+   button 2: N-749(1909-12-25) N-16 sel 1909-12-25..1909-12-31 view 3 shows 1900-1-1
+   button 1: N-749(2009-12-25) N-16 sel 2009-12-25..2009-12-31 view 3 shows 2000-1-1
+   button 1: N-749(2109-12-25) N-16 sel 2109-12-25..2109-12-31 view 3 shows 2100-1-1
+   setview 0: N-750(old 3 new 0) sel 2109-12-25..2109-12-31 view 0 shows 2109-12-1
+max 7 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   selrange 2026-6-10..2026-6-10 = 1 sel 2026-6-10..2026-6-10 view 0 shows 2026-6-1
+   key 39 shift: N-749(2026-6-10) sel 2026-6-10..2026-6-11 view 0 shows 2026-6-1
+   setview 1: N-750(old 0 new 1) N-749(2026-6-1) sel 2026-6-1..2026-6-7 view 1 shows 2026-1-1
+   button 2: N-749(2025-12-1) N-16 sel 2025-12-1..2025-12-7 view 1 shows 2025-1-1
+   button 1: N-749(2026-12-1) N-16 sel 2026-12-1..2026-12-7 view 1 shows 2026-1-1
+   button 1: N-749(2027-12-1) N-16 sel 2027-12-1..2027-12-7 view 1 shows 2027-1-1
+   setview 0: N-750(old 1 new 0) sel 2027-12-1..2027-12-7 view 0 shows 2027-12-1
+   setview 2: N-750(old 0 new 2) N-749(2027-1-1) sel 2027-1-1..2027-1-7 view 2 shows 2020-1-1
+   button 2: N-749(2019-1-1) N-16 sel 2019-1-1..2019-1-7 view 2 shows 2010-1-1
+   button 1: N-749(2029-1-1) N-16 sel 2029-1-1..2029-1-7 view 2 shows 2020-1-1
+   button 1: N-749(2039-1-1) N-16 sel 2039-1-1..2039-1-7 view 2 shows 2030-1-1
+   setview 3: N-750(old 2 new 3) N-749(2030-1-1) sel 2030-1-1..2030-1-7 view 3 shows 2000-1-1
+   button 2: N-749(1990-1-1) N-16 sel 1990-1-1..1990-1-7 view 3 shows 1900-1-1
+   button 1: N-749(2090-1-1) N-16 sel 2090-1-1..2090-1-7 view 3 shows 2000-1-1
+daystate N-747(3 from 2026-5-31)
+   cursel 2026-6-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-6-1
+   cursel 2026-6-12 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-6-1 N-747(3 from 2026-6-28)
+   cursel 2026-7-12 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-7-1 N-747(3 from 2026-8-30)
+   cursel 2026-9-12 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-9-1 N-747(3 from 2026-2-22)
+   cursel 2026-3-12 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   key 34: N-747(3 from 2026-3-29) N-749(2026-4-12) sel 0-0-0..0-0-0 view 0 shows 2026-4-1
+   key 33: N-747(3 from 2026-2-22) N-749(2026-3-12) sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   key 38: N-749(2026-3-5) sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   key 38: N-747(3 from 2026-1-25) N-749(2026-2-26) sel 0-0-0..0-0-0 view 0 shows 2026-2-1
+   key 40: N-747(3 from 2026-2-22) N-749(2026-3-5) sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   setview 1: N-750(old 0 new 1) sel 0-0-0..0-0-0 view 1 shows 2026-1-1
+   key 39: N-749(2026-4-5) sel 0-0-0..0-0-0 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) N-747(3 from 2026-3-29) sel 0-0-0..0-0-0 view 0 shows 2026-4-1
+   button 1: N-747(3 from 2026-4-26) N-749(2026-5-1) N-16 sel 0-0-0..0-0-0 view 0 shows 2026-5-1
+   button 2: N-747(3 from 2026-3-29) N-749(2026-4-1) N-16 sel 0-0-0..0-0-0 view 0 shows 2026-4-1
+max 40 style 1 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1 N-747(3 from 2026-5-31)
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   selrange 2026-6-10..2026-8-12 = 0 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   selrange 2026-6-30..2026-7-2 = 1 sel 2026-6-30..2026-7-2 view 0 shows 2026-6-1 N-747(3 from 2026-7-26)
+   selrange 2026-8-30..2026-9-2 = 1 sel 2026-8-30..2026-9-2 view 0 shows 2026-8-1
+   key 34 shift: N-747(3 from 2026-8-30) N-749(2026-9-2) sel 2026-9-2..2026-9-30 view 0 shows 2026-9-1
+   key 33 shift: N-747(3 from 2026-7-26) N-749(2026-8-30) sel 2026-8-30..2026-9-2 view 0 shows 2026-8-1
+   key 33 shift: N-747(3 from 2026-6-28) N-749(2026-7-30) sel 2026-7-30..2026-9-2 view 0 shows 2026-7-1
+max 7 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1 first anchor
+   selrange 2026-6-10..2026-6-10 = 1 sel 2026-6-10..2026-6-10 view 0 shows 2026-6-1
+   key 39 shift: N-749(2026-6-10) sel 2026-6-10..2026-6-11 view 0 shows 2026-6-1
+   button 2: N-749(2026-5-30) N-16 sel 2026-5-30..2026-5-31 view 0 shows 2026-5-1
+   button 1: N-749(2026-6-29) N-16 sel 2026-6-29..2026-6-30 view 0 shows 2026-6-1
+   button 1: N-749(2026-7-30) N-16 sel 2026-7-30..2026-7-31 view 0 shows 2026-7-1
+   key 39 shift: N-749(2026-7-30) sel 2026-7-30..2026-8-1 view 0 shows 2026-8-1
+   button 1: N-749(2026-9-28) N-16 sel 2026-9-28..2026-9-30 view 0 shows 2026-9-1
+max 40 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1
+   selrange 2026-6-20..2026-7-5 = 1 sel 2026-6-20..2026-7-5 view 0 shows 2026-6-1
+   button 2: N-749(2026-5-1) N-16 sel 2026-5-1..2026-5-16 view 0 shows 2026-5-1
+   button 1: N-749(2026-6-1) N-16 sel 2026-6-1..2026-6-16 view 0 shows 2026-6-1
+   button 1: N-749(2026-7-1) N-16 sel 2026-7-1..2026-7-16 view 0 shows 2026-7-1
+   button 1: N-749(2026-8-1) N-16 sel 2026-8-1..2026-8-16 view 0 shows 2026-8-1
+max 40 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1 cals 2
+   selrange 2026-12-30..2027-1-2 = 1 sel 2026-12-30..2027-1-2 view 0 shows 2026-12-1
+   selrange 2027-1-5..2027-1-6 = 1 sel 2027-1-5..2027-1-6 view 0 shows 2026-12-1
+   selrange 2026-12-30..2027-1-2 = 1 sel 2026-12-30..2027-1-2 view 0 shows 2026-12-1
+   selrange 2027-3-5..2027-3-6 = 1 sel 2027-3-5..2027-3-6 view 0 shows 2027-2-1
+   selrange 2026-12-30..2027-1-2 = 1 sel 2026-12-30..2027-1-2 view 0 shows 2026-12-1
+   selrange 2026-8-5..2026-8-6 = 1 sel 2026-8-5..2026-8-6 view 0 shows 2026-8-1
+   selrange 2026-12-30..2027-1-2 = 1 sel 2026-12-30..2027-1-2 view 0 shows 2026-11-1
+   selrange 2027-1-29..2027-2-2 = 1 sel 2027-1-29..2027-2-2 view 0 shows 2026-12-1
+   selrange 2026-10-29..2026-11-2 = 1 sel 2026-10-29..2026-11-2 view 0 shows 2026-10-1
+   selrange 2026-9-1..2026-10-5 = 1 sel 2026-9-1..2026-10-5 view 0 shows 2026-9-1
+max 40 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1 cals 2
+   selrange 2026-11-28..2026-11-28 = 1 sel 2026-11-28..2026-11-28 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2027-1-9 cell 2026-10-25 cell 0-0-0
+   key 39 shift: N-749(2026-11-28) sel 2026-11-28..2026-11-29 view 0 shows 2026-11-1
+   key 40 shift: N-749(2026-11-28) sel 2026-11-28..2026-12-6 view 0 shows 2026-11-1
+   key 40 shift: N-749(2026-11-28) sel 2026-11-28..2026-12-13 view 0 shows 2026-11-1
+   key 37 shift: N-749(2026-11-28) sel 2026-11-28..2026-12-12 view 0 shows 2026-11-1
+   key 38 shift: N-749(2026-11-28) sel 2026-11-28..2026-12-5 view 0 shows 2026-11-1
+   key 38 shift: N-749(2026-11-28) sel 2026-11-28..2026-11-28 view 0 shows 2026-11-1
+   key 37: N-749(2026-11-27) sel 2026-11-27..2026-11-27 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2027-1-9 cell 2026-10-25 cell 0-0-0
+   key 36 ctrl: N-749(2026-10-25) sel 2026-10-25..2026-10-25 view 0 shows 2026-10-1
+   daystate range 2026-9-27..2026-12-5 cell 2026-9-27 cell 0-0-0
+   key 35 ctrl: N-749(2026-12-5) sel 2026-12-5..2026-12-5 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2027-1-9 cell 2026-10-25 cell 0-0-0
+   key 35 ctrl: N-749(2027-1-9) sel 2027-1-9..2027-1-9 view 0 shows 2026-12-1
+   daystate range 2026-11-29..2027-2-6 cell 2026-11-29 cell 0-0-0
+   key 36 ctrl: N-749(2026-11-29) sel 2026-11-29..2026-11-29 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2027-1-9 cell 2026-10-25 cell 0-0-0
+single cals 2
+   cursel 2026-11-28 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-11-1
+   daystate range 2026-10-25..2027-1-9 cell 2026-10-25 cell 0-0-0
+   key 35 ctrl: N-749(2027-1-9) sel 0-0-0..0-0-0 view 0 shows 2026-12-1
+   daystate range 2026-11-29..2027-2-6 cell 2026-11-29 cell 0-0-0
+   key 35 ctrl: N-749(2027-2-6) sel 0-0-0..0-0-0 view 0 shows 2027-1-1
+   daystate range 2026-12-27..2027-3-13 cell 2026-12-27 cell 0-0-0
+   key 36 ctrl: N-749(2026-12-27) sel 0-0-0..0-0-0 view 0 shows 2026-12-1
+   daystate range 2026-11-29..2027-2-6 cell 2026-11-29 cell 0-0-0
+   cursel 2026-2-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-2-1
+   daystate range 2026-1-25..2026-4-4 cell 2026-1-25 cell 0-0-0
+   key 35 ctrl: N-749(2026-4-4) sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   cursel 2026-2-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-2-1
+   key 36 ctrl: N-749(2026-1-25) sel 0-0-0..0-0-0 view 0 shows 2026-1-1
+   cursel 2026-6-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-5-1
+   setview 1: N-750(old 0 new 1) sel 0-0-0..0-0-0 view 1 shows 2025-1-1
+   button 2: N-749(2024-1-10) N-16 sel 0-0-0..0-0-0 view 1 shows 2024-1-1
+   button 1: N-749(2025-1-10) N-16 sel 0-0-0..0-0-0 view 1 shows 2025-1-1
+   button 1: N-749(2026-1-10) N-16 sel 0-0-0..0-0-0 view 1 shows 2026-1-1
+   setview 0: N-750(old 1 new 0) sel 0-0-0..0-0-0 view 0 shows 2026-1-1
+   cursel 2026-6-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-5-1
+   setview 2: N-750(old 0 new 2) sel 0-0-0..0-0-0 view 2 shows 2010-1-1
+   button 2: N-749(2000-6-10) N-16 sel 0-0-0..0-0-0 view 2 shows 2000-1-1
+   button 1: N-749(2010-6-10) N-16 sel 0-0-0..0-0-0 view 2 shows 2010-1-1
+   button 1: N-749(2020-6-10) N-16 sel 0-0-0..0-0-0 view 2 shows 2020-1-1
+   setview 0: N-750(old 2 new 0) sel 0-0-0..0-0-0 view 0 shows 2020-6-1
+   cursel 2026-6-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-5-1
+   setview 3: N-750(old 0 new 3) sel 0-0-0..0-0-0 view 3 shows 1900-1-1
+   button 2: N-749(1806-6-10) N-16 sel 0-0-0..0-0-0 view 3 shows 1800-1-1
+   button 1: N-749(1906-6-10) N-16 sel 0-0-0..0-0-0 view 3 shows 1900-1-1
+   button 1: N-749(2006-6-10) N-16 sel 0-0-0..0-0-0 view 3 shows 2000-1-1
+   setview 0: N-750(old 3 new 0) sel 0-0-0..0-0-0 view 0 shows 2006-6-1
+max 7 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1 cals 2
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   button 2: N-16 sel 2026-6-10..2026-6-12 view 0 shows 2026-5-1
+   button 1: N-16 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   button 1: N-749(2026-7-1) N-16 sel 2026-7-1..2026-7-3 view 0 shows 2026-7-1
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   setview 1: N-750(old 0 new 1) N-749(2026-6-24) sel 2026-6-24..2026-6-30 view 1 shows 2026-1-1
+   button 2: N-16 sel 2026-6-24..2026-6-30 view 1 shows 2025-1-1
+   button 2: N-749(2024-1-25) N-16 sel 2024-1-25..2024-1-31 view 1 shows 2024-1-1
+   button 1: N-749(2025-1-25) N-16 sel 2025-1-25..2025-1-31 view 1 shows 2025-1-1
+   button 1: N-749(2026-1-25) N-16 sel 2026-1-25..2026-1-31 view 1 shows 2026-1-1
+   button 1: N-749(2027-1-25) N-16 sel 2027-1-25..2027-1-31 view 1 shows 2027-1-1
+   setview 0: N-750(old 1 new 0) sel 2027-1-25..2027-1-31 view 0 shows 2027-1-1
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   setview 2: N-750(old 0 new 2) N-749(2026-12-25) sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   button 2: N-16 sel 2026-12-25..2026-12-31 view 2 shows 2010-1-1
+   button 1: N-16 sel 2026-12-25..2026-12-31 view 2 shows 2020-1-1
+   button 1: N-749(2030-12-25) N-16 sel 2030-12-25..2030-12-31 view 2 shows 2030-1-1
+   setview 0: N-750(old 2 new 0) sel 2030-12-25..2030-12-31 view 0 shows 2030-12-1
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   setview 3: N-750(old 0 new 3) N-749(2029-12-25) sel 2029-12-25..2029-12-31 view 3 shows 2000-1-1
+   button 2: N-16 sel 2029-12-25..2029-12-31 view 3 shows 1900-1-1
+   button 1: N-16 sel 2029-12-25..2029-12-31 view 3 shows 2000-1-1
+   button 1: N-749(2109-12-25) N-16 sel 2109-12-25..2109-12-31 view 3 shows 2100-1-1
+   setview 0: N-750(old 3 new 0) sel 2109-12-25..2109-12-31 view 0 shows 2109-12-1
+max 7 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1 cals 2
+   selrange 2026-6-10..2026-6-10 = 1 sel 2026-6-10..2026-6-10 view 0 shows 2026-6-1
+   key 39 shift: N-749(2026-6-10) sel 2026-6-10..2026-6-11 view 0 shows 2026-6-1
+   setview 1: N-750(old 0 new 1) N-749(2026-6-1) sel 2026-6-1..2026-6-7 view 1 shows 2026-1-1
+   button 2: N-16 sel 2026-6-1..2026-6-7 view 1 shows 2025-1-1
+   button 1: N-16 sel 2026-6-1..2026-6-7 view 1 shows 2026-1-1
+   button 1: N-749(2028-12-1) N-16 sel 2028-12-1..2028-12-7 view 1 shows 2027-1-1
+   setview 0: N-750(old 1 new 0) sel 2028-12-1..2028-12-7 view 0 shows 2028-11-1
+   setview 2: N-750(old 0 new 2) N-749(2028-1-1) sel 2028-1-1..2028-1-7 view 2 shows 2010-1-1
+   button 2: N-749(2019-1-1) N-16 sel 2019-1-1..2019-1-7 view 2 shows 2000-1-1
+   button 1: N-16 sel 2019-1-1..2019-1-7 view 2 shows 2010-1-1
+   button 1: N-749(2039-1-1) N-16 sel 2039-1-1..2039-1-7 view 2 shows 2020-1-1
+   setview 3: N-750(old 2 new 3) N-749(2030-1-1) sel 2030-1-1..2030-1-7 view 3 shows 1900-1-1
+   button 2: N-749(1990-1-1) N-16 sel 1990-1-1..1990-1-7 view 3 shows 1800-1-1
+   button 1: N-16 sel 1990-1-1..1990-1-7 view 3 shows 1900-1-1
+daystate cals 2 N-747(4 from 2026-5-31)
+   cursel 2026-6-10 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-6-1
+   cursel 2026-6-12 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-6-1
+   cursel 2026-7-12 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-6-1 N-747(4 from 2026-7-26)
+   cursel 2026-9-12 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-8-1 N-747(4 from 2026-2-22)
+   cursel 2026-3-12 = 1 sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   key 34: N-749(2026-4-12) sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   key 33: N-749(2026-3-12) sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   key 38: N-749(2026-3-5) sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   key 38: N-747(4 from 2026-1-25) N-749(2026-2-26) sel 0-0-0..0-0-0 view 0 shows 2026-2-1
+   key 40: N-749(2026-3-5) sel 0-0-0..0-0-0 view 0 shows 2026-2-1
+   setview 1: N-750(old 0 new 1) sel 0-0-0..0-0-0 view 1 shows 2025-1-1
+   key 39: N-749(2026-4-5) sel 0-0-0..0-0-0 view 1 shows 2025-1-1
+   setview 0: N-750(old 1 new 0) N-747(4 from 2026-2-22) sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+   button 1: N-747(4 from 2026-3-29) N-16 sel 0-0-0..0-0-0 view 0 shows 2026-4-1
+   button 2: N-747(4 from 2026-2-22) N-16 sel 0-0-0..0-0-0 view 0 shows 2026-3-1
+max 40 style 1 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1 cals 2 N-747(4 from 2026-5-31)
+   selrange 2026-6-10..2026-6-12 = 1 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   selrange 2026-6-10..2026-8-12 = 0 sel 2026-6-10..2026-6-12 view 0 shows 2026-6-1
+   selrange 2026-6-30..2026-7-2 = 1 sel 2026-6-30..2026-7-2 view 0 shows 2026-6-1 N-747(4 from 2026-6-28)
+   selrange 2026-8-30..2026-9-2 = 1 sel 2026-8-30..2026-9-2 view 0 shows 2026-7-1
+   key 34 shift: N-747(4 from 2026-7-26) N-749(2026-9-2) sel 2026-9-2..2026-9-30 view 0 shows 2026-8-1
+   key 33 shift: N-749(2026-8-30) sel 2026-8-30..2026-9-2 view 0 shows 2026-8-1
+   key 33 shift: N-747(4 from 2026-6-28) N-749(2026-7-30) sel 2026-7-30..2026-9-2 view 0 shows 2026-7-1
+max 7 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1 first anchor cals 2
+   selrange 2026-6-10..2026-6-10 = 1 sel 2026-6-10..2026-6-10 view 0 shows 2026-6-1
+   key 39 shift: N-749(2026-6-10) sel 2026-6-10..2026-6-11 view 0 shows 2026-6-1
+   button 2: N-16 sel 2026-6-10..2026-6-11 view 0 shows 2026-5-1
+   button 1: N-16 sel 2026-6-10..2026-6-11 view 0 shows 2026-6-1
+   button 1: N-749(2026-8-30) N-16 sel 2026-8-30..2026-8-31 view 0 shows 2026-7-1
+   key 39 shift: N-749(2026-8-30) sel 2026-8-30..2026-9-1 view 0 shows 2026-8-1
+   button 1: N-16 sel 2026-8-30..2026-9-1 view 0 shows 2026-9-1
+max 40 style 0 sel 2026-12-28..2026-12-28 view 0 shows 2026-12-1 cals 2
+   selrange 2026-6-20..2026-7-5 = 1 sel 2026-6-20..2026-7-5 view 0 shows 2026-6-1
+   button 2: N-16 sel 2026-6-20..2026-7-5 view 0 shows 2026-5-1
+   button 1: N-16 sel 2026-6-20..2026-7-5 view 0 shows 2026-6-1
+   button 1: N-749(2026-7-1) N-16 sel 2026-7-1..2026-7-16 view 0 shows 2026-7-1
+   button 1: N-749(2026-8-1) N-16 sel 2026-8-1..2026-8-16 view 0 shows 2026-8-1

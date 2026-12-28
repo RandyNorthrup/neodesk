@@ -1,0 +1,113 @@
+diff --git a/dlls/uxtheme/draw.c b/dlls/uxtheme/draw.c
+index b0fbe65..8a5f130 100644
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -2248,6 +2248,8 @@ BOOL WINAPI IsThemeBackgroundPartiallyTransparent(HTHEME hTheme, int iPartId,
+ 
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+ 
++    /* a part without a background only shows what is behind it */
++    if (bgtype == BT_NONE) return TRUE;
+     if (bgtype != BT_IMAGEFILE) return FALSE;
+ 
+     if (FAILED(UXTHEME_LoadImage(hTheme, iPartId, iStateId, &rect, FALSE, &bmpSrc, &rcSrc,
+diff --git a/dlls/uxtheme/metric.c b/dlls/uxtheme/metric.c
+index 3ef199b..02668d5 100644
+--- a/dlls/uxtheme/metric.c
++++ b/dlls/uxtheme/metric.c
+@@ -108,9 +108,7 @@ HRESULT WINAPI GetThemeSysFont(HTHEME hTheme, int iFontID, LOGFONTW *plf)
+     TRACE("(%p, %d)\n", hTheme, iFontID);
+     if(hTheme) {
+         if((tp = MSSTYLES_FindMetric(TMT_FONT, iFontID))) {
+-            HDC hdc = GetDC(NULL);
+-            hr = MSSTYLES_GetPropertyFont(tp, hdc, plf);
+-            ReleaseDC(NULL, hdc);
++            hr = MSSTYLES_GetPropertyFont(tp, MSSTYLES_GetThemeDPI(hTheme), plf);
+             if(SUCCEEDED(hr))
+                 return S_OK;
+        }
+diff --git a/dlls/uxtheme/msstyles.c b/dlls/uxtheme/msstyles.c
+index ed81369..3628bd7 100644
+--- a/dlls/uxtheme/msstyles.c
++++ b/dlls/uxtheme/msstyles.c
+@@ -1357,7 +1357,7 @@ static BOOL MSSTYLES_GetNextLong(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPC
+     LONG total = 0;
+     BOOL gotNeg = FALSE;
+ 
+-    while(cur < lpStringEnd && (*cur < '0' || *cur > '9' || *cur == '-')) cur++;
++    while(cur < lpStringEnd && (*cur < '0' || *cur > '9') && *cur != '-') cur++;
+     if(cur >= lpStringEnd) {
+         return FALSE;
+     }
+@@ -1397,7 +1397,7 @@ static BOOL MSSTYLES_GetNextToken(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LP
+     start = cur;
+     while(cur < lpStringEnd && *cur != ',') cur++;
+     end = cur;
+-    while(isSpace(*end)) end--;
++    while(end > start && isSpace(end[-1])) end--;
+ 
+     lstrcpynW(lpBuff, start, min(buffSize, end-start+1));
+ 
+@@ -1482,7 +1482,7 @@ static HRESULT MSSTYLES_GetFont (LPCWSTR lpCur, LPCWSTR lpEnd,
+     return S_OK;
+ }
+ 
+-HRESULT MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, HDC hdc, LOGFONTW *pFont)
++HRESULT MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, UINT dpi, LOGFONTW *pFont)
+ {
+     LPCWSTR lpCur = tp->lpValue;
+     LPCWSTR lpEnd = tp->lpValue + tp->dwValueLen;
+@@ -1491,7 +1491,13 @@ HRESULT MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, HDC hdc, LOGFONTW *pFont)
+     ZeroMemory(pFont, sizeof(LOGFONTW));
+     hr = MSSTYLES_GetFont (lpCur, lpEnd, &lpCur, pFont);
+     if (SUCCEEDED (hr))
+-        pFont->lfHeight = -MulDiv(pFont->lfHeight, GetDeviceCaps(hdc, LOGPIXELSY), 72);
++    {
++        /* the size is in points, or in pixels at 96 DPI if it is negative */
++        if (pFont->lfHeight < 0)
++            pFont->lfHeight = MulDiv(pFont->lfHeight, dpi, USER_DEFAULT_SCREEN_DPI);
++        else
++            pFont->lfHeight = -MulDiv(pFont->lfHeight, dpi, 72);
++    }
+ 
+     return hr;
+ }
+diff --git a/dlls/uxtheme/msstyles.h b/dlls/uxtheme/msstyles.h
+index 25380af..5e8d8fd 100644
+--- a/dlls/uxtheme/msstyles.h
++++ b/dlls/uxtheme/msstyles.h
+@@ -108,7 +108,7 @@ HBITMAP MSSTYLES_LoadBitmap(PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha,
+ 
+ HRESULT MSSTYLES_GetPropertyBool(PTHEME_PROPERTY tp, BOOL *pfVal);
+ HRESULT MSSTYLES_GetPropertyColor(PTHEME_PROPERTY tp, COLORREF *pColor);
+-HRESULT MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, HDC hdc, LOGFONTW *pFont);
++HRESULT MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, UINT dpi, LOGFONTW *pFont);
+ HRESULT MSSTYLES_GetPropertyInt(PTHEME_PROPERTY tp, int *piVal);
+ HRESULT MSSTYLES_GetPropertyIntList(PTHEME_PROPERTY tp, INTLIST *pIntList);
+ HRESULT MSSTYLES_GetPropertyPosition(PTHEME_PROPERTY tp, POINT *pPoint);
+diff --git a/dlls/uxtheme/property.c b/dlls/uxtheme/property.c
+index 188f138..402e321 100644
+--- a/dlls/uxtheme/property.c
++++ b/dlls/uxtheme/property.c
+@@ -118,6 +118,7 @@ HRESULT WINAPI GetThemeFont(HTHEME hTheme, HDC hdc, int iPartId,
+                             int iStateId, int iPropId, LOGFONTW *pFont)
+ {
+     PTHEME_PROPERTY tp;
++    UINT dpi;
+ 
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+@@ -125,7 +126,12 @@ HRESULT WINAPI GetThemeFont(HTHEME hTheme, HDC hdc, int iPartId,
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FONT, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+-    return MSSTYLES_GetPropertyFont(tp, hdc, pFont);
++
++    /* the resolution of the theme handle counts, a device context only if it is not for a display */
++    dpi = MSSTYLES_GetThemeDPI(hTheme);
++    if(hdc && GetDeviceCaps(hdc, TECHNOLOGY) != DT_RASDISPLAY)
++        dpi = GetDeviceCaps(hdc, LOGPIXELSY);
++    return MSSTYLES_GetPropertyFont(tp, dpi, pFont);
+ }
+ 
+ /***********************************************************************
