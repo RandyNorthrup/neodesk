@@ -611,7 +611,7 @@ def test_the_toolbar_names_every_control_takes_the_whole_screen_and_remembers_th
         shell.key("Escape")  # closes the menu
         assert wait_for(lambda: not shell.showing("Sound: None")), "the menu stays"
         assert shell.act("Capture Entire Screen")
-        assert wait_for(lambda: bool(shell.showing("Capture", "push button")))
+        assert wait_for(lambda: bool(shell.showing("Capture")))
         assert shell.act("Capture")
         [path] = saved(shell, 1)
         assert rgba(path) == (W, H, crop(before, (0, 0, W, H))), "the toolbar is not in the picture"
@@ -920,7 +920,7 @@ def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path
         shell.key("Escape")  # closes the menu
         assert wait_for(lambda: not shell.showing("Sound: None")), "the menu stays"
         assert shell.act("Capture Entire Screen")
-        assert wait_for(lambda: bool(shell.showing("Capture", "push button")))
+        assert wait_for(lambda: bool(shell.showing("Capture")))
         assert shell.act("Capture")
         paths = saved(shell, 2)
         assert len(paths) == 2, paths

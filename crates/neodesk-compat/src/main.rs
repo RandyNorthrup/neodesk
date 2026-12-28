@@ -477,7 +477,7 @@ fn main() -> ExitCode {
                 }
             }
         }
-        ["--launch-android", pkg] => {
+        ["--launch-android", pkg, rest @ ..] => {
             if policy.web_filter_active() {
                 write_stderr(
                     "neodesk-compat: mobile apps are disabled while website filtering is active on this account.",
@@ -487,6 +487,20 @@ fn main() -> ExitCode {
             if let Err(err) = check_compat_launch(&policy, &format!("neodesk-android-{pkg}"), pkg, "waydroid", pkg) {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
+            }
+            let no_ui = rest.contains(&"--no-ui");
+            let has_display = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
+            if !no_ui && has_display && neodesk_compat::android::needs_startup_progress_ui() {
+                let display_name = neodesk_compat::android::list_installed_android_apps(&dirs)
+                    .into_iter()
+                    .find(|a| a.package_name == *pkg)
+                    .map_or_else(|| (*pkg).to_owned(), |a| a.name);
+                return window::run_android_launch_window(
+                    dirs,
+                    (*pkg).to_owned(),
+                    display_name,
+                    *pkg == neodesk_compat::android::PLAY_STORE_PACKAGE,
+                );
             }
             match neodesk_compat::android::launch_android_app(pkg) {
                 Ok(()) => return ExitCode::SUCCESS,
@@ -568,7 +582,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        ["--play-store" | "play-store"] => {
+        ["--play-store" | "play-store", rest @ ..] => {
             if policy.web_filter_active() {
                 write_stderr(
                     "neodesk-compat: mobile apps are disabled while website filtering is active on this account.",
@@ -584,6 +598,16 @@ fn main() -> ExitCode {
             ) {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
+            }
+            let no_ui = rest.contains(&"--no-ui");
+            let has_display = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
+            if !no_ui && has_display && neodesk_compat::android::needs_startup_progress_ui() {
+                return window::run_android_launch_window(
+                    dirs,
+                    neodesk_compat::android::PLAY_STORE_PACKAGE.to_owned(),
+                    "Google Play Store".to_owned(),
+                    true,
+                );
             }
             match neodesk_compat::android::launch_play_store(&dirs, &|msg| write_stdout(msg)) {
                 Ok(()) => return ExitCode::SUCCESS,

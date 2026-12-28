@@ -1396,3 +1396,246 @@ fn build_firmware_system_card(
     card.append(&gtk::Expander::builder().label("How to Set Up").expanded(false).child(&guide_box).build());
     card
 }
+
+enum AndroidLaunchMsg {
+    Status(String),
+    Done(Result<(), String>),
+}
+
+fn build_android_launch_widgets(
+    app: &gtk::Application,
+    dirs: &XdgDirs,
+    first_time: bool,
+    package_name: &str,
+    display_name: &str,
+    is_play_store: bool,
+) -> (gtk::ApplicationWindow, gtk::ProgressBar, gtk::Label, gtk::Button) {
+    let heading = if first_time {
+        if is_play_store {
+            "Setting up Google Play, first time only".to_owned()
+        } else {
+            format!("Setting up {display_name}, first time only")
+        }
+    } else {
+        format!("Starting {display_name}")
+    };
+    let subtitle = if first_time {
+        "Downloading app runtime (~1.4 GB download, ~3 GB unpacked)".to_owned()
+    } else {
+        "Preparing app environment — your window will open automatically".to_owned()
+    };
+
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(&heading)
+        .default_width(480)
+        .default_height(210)
+        .resizable(false)
+        .build();
+    window.add_css_class("neodesk-compat-win");
+    window.add_css_class(APP_CHROME_CLASS);
+    let header =
+        gtk::HeaderBar::builder().show_title_buttons(true).title_widget(&gtk::Label::new(Some(&heading))).build();
+    window.set_titlebar(Some(&header));
+
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(22)
+        .margin_end(22)
+        .build();
+
+    let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
+    let app_icon_path = dirs.data_home.join("neodesk/compat/icons").join(format!("android-{package_name}.png"));
+    let icon_img = if is_play_store {
+        gtk::Image::builder().icon_name("org.neodesk.GooglePlayStore").pixel_size(40).valign(gtk::Align::Center).build()
+    } else if app_icon_path.is_file() {
+        let img = gtk::Image::from_file(&app_icon_path);
+        img.set_pixel_size(40);
+        img.set_valign(gtk::Align::Center);
+        img
+    } else {
+        gtk::Image::builder().icon_name("application-x-executable").pixel_size(40).valign(gtk::Align::Center).build()
+    };
+    top.append(&icon_img);
+    let text_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).build();
+    text_col.append(
+        &gtk::Label::builder()
+            .label(&heading)
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["compat-title"])
+            .build(),
+    );
+    text_col.append(
+        &gtk::Label::builder()
+            .label(&subtitle)
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+    top.append(&text_col);
+    root.append(&top);
+
+    let progress = gtk::ProgressBar::builder().show_text(first_time).hexpand(true).build();
+    progress.pulse();
+    root.append(&progress);
+
+    let status_lbl = gtk::Label::builder()
+        .label(if first_time { "Starting download…" } else { "Starting app runtime…" })
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .xalign(0.0)
+        .css_classes(["compat-subtitle"])
+        .build();
+    root.append(&status_lbl);
+
+    let action_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).halign(gtk::Align::End).build();
+    let cancel_btn = gtk::Button::with_label("Cancel");
+    action_row.append(&cancel_btn);
+    root.append(&action_row);
+
+    window.set_child(Some(&root));
+    window.present();
+    (window, progress, status_lbl, cancel_btn)
+}
+
+fn update_android_launch_progress(progress: &gtk::ProgressBar, first_time: bool) {
+    if first_time && !crate::android::is_container_initialized() {
+        let bytes = crate::android::measured_runtime_image_bytes();
+        if bytes > 0 {
+            #[allow(clippy::cast_precision_loss)]
+            let frac = (bytes as f64 / crate::android::EXPECTED_RUNTIME_UNPACKED_BYTES as f64).clamp(0.05, 0.92);
+            progress.set_fraction(frac);
+            #[allow(clippy::cast_precision_loss)]
+            let mb = bytes as f64 / (1024.0 * 1024.0);
+            let label =
+                if mb >= 1024.0 { format!("{:.2} GB / ~3.0 GB", mb / 1024.0) } else { format!("{mb:.0} MB / ~3.0 GB") };
+            progress.set_text(Some(&label));
+        } else {
+            progress.set_text(Some("Connecting…"));
+            progress.pulse();
+        }
+    } else {
+        progress.set_show_text(false);
+        progress.pulse();
+    }
+}
+
+/// Immediate, single-instance frosted-glass setup & startup progress window for Google Play Store
+/// and native Android apps (`#125`).
+///
+/// Uses `org.neodesk.AndroidSetup` single-instance activation so a second click while first-time
+/// download or cold boot is in progress brings this window straight to the front instead of
+/// spawning a duplicate launch. Closes automatically the instant the real app window opens.
+#[must_use]
+pub fn run_android_launch_window(
+    dirs: XdgDirs,
+    package_name: String,
+    display_name: String,
+    is_play_store: bool,
+) -> std::process::ExitCode {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::mpsc;
+
+    let app = gtk::Application::builder()
+        .application_id("org.neodesk.AndroidSetup")
+        .flags(gio::ApplicationFlags::FLAGS_NONE)
+        .build();
+    let exit_ok = Rc::new(Cell::new(true));
+    let exit_ok_cb = Rc::clone(&exit_ok);
+
+    app.connect_activate(move |app| {
+        // Single-instance guard (`#125`): a second click brings the running progress window to the front.
+        if let Some(existing) = app.active_window() {
+            existing.present();
+            return;
+        }
+        load_theme_css(&dirs);
+
+        let first_time = !crate::android::is_container_initialized();
+        let (window, progress, status_lbl, cancel_btn) =
+            build_android_launch_widgets(app, &dirs, first_time, &package_name, &display_name, is_play_store);
+
+        let cancel = crate::android::CancelHandle::new();
+        let finished = Rc::new(Cell::new(false));
+        let (c_btn, f_btn, s_btn, b_btn, w_btn) =
+            (cancel.clone(), Rc::clone(&finished), status_lbl.clone(), cancel_btn.clone(), window.clone());
+        cancel_btn.connect_clicked(move |_| {
+            if f_btn.get() {
+                w_btn.close();
+                return;
+            }
+            c_btn.cancel();
+            s_btn.set_label("Canceling…");
+            b_btn.set_sensitive(false);
+        });
+
+        let (c_close, f_close) = (cancel.clone(), Rc::clone(&finished));
+        window.connect_close_request(move |_| {
+            if !f_close.get() {
+                c_close.cancel();
+            }
+            glib::Propagation::Proceed
+        });
+
+        let (tx, rx) = mpsc::channel::<AndroidLaunchMsg>();
+        let (w_dirs, w_pkg, w_name, w_cancel) =
+            (dirs.clone(), package_name.clone(), display_name.clone(), cancel.clone());
+        let _ = std::thread::Builder::new().name("android-setup-worker".to_owned()).spawn(move || {
+            let tx_status = tx.clone();
+            let on_status = move |msg: &str| {
+                let _ = tx_status.send(AndroidLaunchMsg::Status(msg.to_owned()));
+            };
+            let res = if is_play_store {
+                crate::android::launch_play_store_cancellable(&w_dirs, Some(&w_cancel), &on_status)
+            } else {
+                crate::android::launch_android_app_cancellable(&w_pkg, &w_name, false, Some(&w_cancel), &on_status)
+            };
+            let _ = tx.send(AndroidLaunchMsg::Done(res));
+        });
+
+        let exit_poll = Rc::clone(&exit_ok_cb);
+        glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
+            let mut done_res: Option<Result<(), String>> = None;
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    AndroidLaunchMsg::Status(text) => status_lbl.set_label(&text),
+                    AndroidLaunchMsg::Done(res) => done_res = Some(res),
+                }
+            }
+            if let Some(res) = done_res {
+                finished.set(true);
+                match res {
+                    Ok(()) => {
+                        exit_poll.set(true);
+                        window.close();
+                    }
+                    Err(_) if cancel.is_cancelled() => {
+                        exit_poll.set(false);
+                        window.close();
+                    }
+                    Err(err) => {
+                        exit_poll.set(false);
+                        progress.set_visible(false);
+                        status_lbl.set_label(&err);
+                        cancel_btn.set_label("Close");
+                        cancel_btn.set_sensitive(true);
+                    }
+                }
+                return glib::ControlFlow::Break;
+            }
+            update_android_launch_progress(&progress, first_time);
+            glib::ControlFlow::Continue
+        });
+    });
+
+    app.run_with_args::<&str>(&[]);
+    if exit_ok.get() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
+}

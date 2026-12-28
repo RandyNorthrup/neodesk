@@ -109,7 +109,10 @@ impl NotificationDaemon {
             }
         };
 
-        let store = NotificationStore::new(config);
+        let mut store = NotificationStore::new(config);
+        if let Ok(dirs) = neodesk_core::paths::resolve() {
+            store.set_android_system_packages_path(dirs.data_home.join("neodesk/android-system-packages.txt"));
+        }
         let stack = ToastStack::new(display, store.anchor(), callbacks);
 
         let fdo_slot = Rc::clone(&daemon_slot);
@@ -260,14 +263,16 @@ impl NotificationDaemon {
             "Notify" => match notifications::parse_notify_variant(params) {
                 Ok(incoming) => {
                     let outcome = self.inner.store.borrow_mut().notify(incoming, now_unix_s());
-                    self.cancel_timer(outcome.id);
-                    if outcome.show_toast {
-                        self.render();
-                        if outcome.timeout_ms > 0 {
-                            self.arm_timer(outcome.id, outcome.timeout_ms);
+                    if !outcome.dropped {
+                        self.cancel_timer(outcome.id);
+                        if outcome.show_toast {
+                            self.render();
+                            if outcome.timeout_ms > 0 {
+                                self.arm_timer(outcome.id, outcome.timeout_ms);
+                            }
                         }
+                        self.emit_changed();
                     }
-                    self.emit_changed();
                     invocation.return_value(Some(&(outcome.id,).to_variant()));
                 }
                 Err(err) => {

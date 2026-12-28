@@ -7,9 +7,12 @@
 //! atomic split-APK (`.xapk`/`.apkm`/`.apks`) installation, OBB expansion placement, and zero-branding native
 //! `.desktop` launchers so mobile apps install and run as native Wayland windows with zero Waydroid UI plumbing.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gtk::gdk_pixbuf::prelude::PixbufLoaderExt as _;
@@ -22,11 +25,77 @@ use neodesk_core::paths::XdgDirs;
 const WAYDROID: &str = "/usr/bin/waydroid";
 const HELPER: &str = "/usr/lib/neodesk/neodesk-helper";
 const BSDTAR: &str = "/usr/bin/bsdtar";
-const SESSION_BOOT_TIMEOUT: Duration = Duration::from_secs(45);
+const SESSION_BOOT_TIMEOUT: Duration = Duration::from_secs(90);
+const WINDOW_MAP_TIMEOUT: Duration = Duration::from_secs(20);
+const WINDOW_RETRY_LAUNCH_AFTER: Duration = Duration::from_secs(8);
+/// Expected unpacked image size on disk (~3.0 GiB) for real first-time download/unpack progress (`#125`).
+pub const EXPECTED_RUNTIME_UNPACKED_BYTES: u64 = 3 * 1024 * 1024 * 1024;
 /// Google Play Store package identifier inside the `GApps` Android runtime (`H263`).
 pub const PLAY_STORE_PACKAGE: &str = "com.android.vending";
 /// Google Play Protect device registration URL for self-certified Linux/desktop Android instances.
 pub const PLAY_CERTIFY_URL: &str = "https://www.google.com/android/uncertified/";
+
+/// Cooperative cancellation handle shared between the first-run/boot progress window and background
+/// setup/launch worker (`#125`). Cancelling sets the flag and terminates any active helper/runtime child.
+#[derive(Clone, Default)]
+pub struct CancelHandle {
+    cancelled: Arc<AtomicBool>,
+    active_child_pid: Arc<Mutex<Option<u32>>>,
+}
+
+impl CancelHandle {
+    /// Create a fresh active handle.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the user requested cancellation.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Mark canceled and terminate any currently running helper/runtime child process.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Ok(guard) = self.active_child_pid.lock()
+            && let Some(pid) = *guard
+            && let Ok(raw) = i32::try_from(pid)
+        {
+            let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw), nix::sys::signal::Signal::SIGTERM);
+        }
+    }
+
+    fn set_child_pid(&self, pid: Option<u32>) {
+        if let Ok(mut guard) = self.active_child_pid.lock() {
+            *guard = pid;
+        }
+    }
+}
+
+/// Persisted per-user dynamic list of Android system-partition packages (`pm list packages -s`) shared
+/// between app sync and desktop notification filtering (`#126`).
+#[must_use]
+pub fn android_system_packages_path(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join("neodesk/android-system-packages.txt")
+}
+
+/// Measure real bytes written under `/var/lib/waydroid/images` during first-time setup (`#125`).
+#[must_use]
+pub fn measured_runtime_image_bytes() -> u64 {
+    let mut total = 0_u64;
+    if let Ok(entries) = fs::read_dir("/var/lib/waydroid/images") {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata()
+                && meta.is_file()
+            {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
 
 /// Whether the system runtime images (`/var/lib/waydroid/images/system.img`) are initialized.
 #[must_use]
@@ -55,12 +124,33 @@ pub fn is_arm_translator_installed() -> bool {
         || Path::new("/var/lib/waydroid/overlay/system/lib64/libndk_translation.so").is_file()
 }
 
-fn run_helper(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("/usr/bin/pkexec")
+fn run_helper_cancellable(args: &[&str], cancel: Option<&CancelHandle>) -> Result<String, String> {
+    if cancel.is_some_and(CancelHandle::is_cancelled) {
+        return Err("Setup canceled.".to_owned());
+    }
+    let child = Command::new("/usr/bin/pkexec")
         .arg(HELPER)
         .args(args)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|err| format!("Could not launch system helper: {err}"))?;
+    let pid = child.id();
+    if let Some(c) = cancel {
+        c.set_child_pid(Some(pid));
+        if c.is_cancelled() {
+            c.cancel();
+        }
+    }
+    let out = child.wait_with_output();
+    if let Some(c) = cancel {
+        c.set_child_pid(None);
+    }
+    if cancel.is_some_and(CancelHandle::is_cancelled) {
+        return Err("Setup canceled.".to_owned());
+    }
+    let out = out.map_err(|err| format!("Could not launch system helper: {err}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
     if out.status.success() {
@@ -75,6 +165,10 @@ fn run_helper(args: &[&str]) -> Result<String, String> {
         };
         Err(sanitize_runtime_error(&raw))
     }
+}
+
+fn run_helper(args: &[&str]) -> Result<String, String> {
+    run_helper_cancellable(args, None)
 }
 
 /// Remove internal runtime / plumbing names (`Waydroid`, `container`, `LXC`, helper binary paths)
@@ -332,32 +426,131 @@ fn container_service_active() -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Whether Android has finished booting (`sys.boot_completed == 1`) inside a live session (`#125`).
+#[must_use]
+pub fn is_boot_completed() -> bool {
+    if !session_is_running() {
+        return false;
+    }
+    if Path::new(HELPER).is_file() {
+        return run_helper(&["android-boot-status"]).is_ok_and(|out| out.trim() == "1");
+    }
+    Command::new(WAYDROID)
+        .args(["app", "list"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("packageName:"))
+}
+
+/// Whether launching an Android app should show the frosted-glass setup/startup progress window
+/// (first-time download, stopped runtime, or mid-boot session `#125`).
+#[must_use]
+pub fn needs_startup_progress_ui() -> bool {
+    !is_container_initialized() || !is_boot_completed()
+}
+
+/// Read the cached dynamic system-package set (`pm list packages -s`) from disk (`#126`).
+#[must_use]
+pub fn load_system_packages_baseline(dirs: &XdgDirs) -> HashSet<String> {
+    let path = android_system_packages_path(dirs);
+    fs::read_to_string(path)
+        .map(|s| s.lines().map(str::trim).filter(|l| is_valid_package_name(l)).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// Query `pm list packages -s` inside the booted Android runtime and persist the baseline atomically
+/// so both app integration sync and desktop notification filtering suppress all pre-installed
+/// system/GApps packages without relying solely on a hardcoded list (`#126`).
+pub fn refresh_system_packages_baseline(dirs: &XdgDirs) -> HashSet<String> {
+    let existing = load_system_packages_baseline(dirs);
+    if !Path::new(HELPER).is_file() {
+        return existing;
+    }
+    let Ok(out) = run_helper(&["android-system-packages"]) else {
+        return existing;
+    };
+    let pkgs: Vec<String> =
+        out.lines().map(str::trim).filter(|l| is_valid_package_name(l)).map(str::to_owned).collect();
+    if pkgs.is_empty() {
+        return existing;
+    }
+    let dst = android_system_packages_path(dirs);
+    if let Some(parent) = dst.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = dst.with_extension("tmp");
+    let mut body = pkgs.join("\n");
+    body.push('\n');
+    if fs::write(&tmp, body).is_ok() {
+        let _ = fs::rename(&tmp, &dst);
+    }
+    pkgs.into_iter().collect()
+}
+
+fn system_packages_baseline_refreshed() -> &'static AtomicBool {
+    static DONE: OnceLock<AtomicBool> = OnceLock::new();
+    DONE.get_or_init(|| AtomicBool::new(false))
+}
+
+fn load_or_refresh_system_packages_baseline(dirs: &XdgDirs) -> HashSet<String> {
+    let path = android_system_packages_path(dirs);
+    if !system_packages_baseline_refreshed().load(Ordering::Relaxed) || !path.is_file() {
+        let refreshed = refresh_system_packages_baseline(dirs);
+        if !refreshed.is_empty() {
+            system_packages_baseline_refreshed().store(true, Ordering::Relaxed);
+            return refreshed;
+        }
+    }
+    load_system_packages_baseline(dirs)
+}
+
 /// Silently ensure the invisible app runtime, ARM binary translator (when needed), and background Wayland session
-/// are ready to install or launch an app. Never opens a phone home screen.
+/// are ready and **fully booted (`sys.boot_completed = 1`)** before installing or launching an app (`#125`).
+/// Never opens a phone home screen.
 ///
 /// # Errors
-/// Returns a user-facing error if initialization or startup fails.
+/// Returns a user-facing error if initialization, boot wait, or cancellation occurs.
 pub fn ensure_runtime_ready(needs_arm: bool, on_status: &dyn Fn(&str)) -> Result<(), String> {
+    ensure_runtime_ready_cancellable(needs_arm, None, on_status)
+}
+
+/// Cancellable variant of [`ensure_runtime_ready`] used by the frosted-glass setup/startup window (`#125`).
+///
+/// # Errors
+/// Returns a clean user-facing error on failure or user cancellation.
+pub fn ensure_runtime_ready_cancellable(
+    needs_arm: bool,
+    cancel: Option<&CancelHandle>,
+    on_status: &dyn Fn(&str),
+) -> Result<(), String> {
+    let check_cancel = || -> Result<(), String> {
+        if cancel.is_some_and(CancelHandle::is_cancelled) { Err("Setup canceled.".to_owned()) } else { Ok(()) }
+    };
     if !Path::new(WAYDROID).is_file() {
         return Err("Native mobile app runtime is not installed on this system.".to_owned());
     }
+    check_cancel()?;
     if !is_container_initialized() {
-        on_status("Downloading native app runtime (first time only)…");
-        run_helper(&["android-init"])?;
+        on_status("Downloading app runtime (~1.4 GB download, ~3 GB unpacked)…");
+        run_helper_cancellable(&["android-init"], cancel)?;
     }
+    check_cancel()?;
     if needs_arm
         && !is_arm_translator_installed()
         && let Some(arg) = detect_host_arm_translator().helper_arg()
     {
         on_status("Enabling ARM64 hardware compatibility…");
-        run_helper(&["android-install-arm", arg])?;
+        run_helper_cancellable(&["android-install-arm", arg], cancel)?;
     }
+    check_cancel()?;
     if !is_bluetooth_passthrough_installed()
         && Path::new("/usr/lib/neodesk/android.hardware.bluetooth@1.1-service.neodesk").is_file()
     {
         on_status("Enabling native Bluetooth & BLE hardware passthrough…");
-        let _ = run_helper(&["android-enable-bluetooth"]);
+        let _ = run_helper_cancellable(&["android-enable-bluetooth"], cancel);
     }
+    check_cancel()?;
     // Ensure descriptor-bound `/run/neodesk/android-mounts` bind mounts, USB Host, gamepads,
     // physical-keyboard soft-IME suppression (`H271`), and firewalld NAT are wired on new and upgraded hosts.
     let lxc_neodesk = Path::new("/var/lib/waydroid/lxc/waydroid/config_neodesk");
@@ -374,40 +567,62 @@ pub fn ensure_runtime_ready(needs_arm: bool, on_status: &dyn Fn(&str)) -> Result
     {
         sync_android_user_folders(&resolved);
     }
+    check_cancel()?;
     // Ensure the per-user host-safe BLE HCI bridge daemon is active before Android boots.
     let _ = Command::new("/usr/bin/systemctl").args(["--user", "start", "neodesk-ble-bridge.service"]).status();
     if !container_service_active() {
         on_status("Starting background runtime service…");
-        run_helper(&["android-start"])?;
+        run_helper_cancellable(&["android-start"], cancel)?;
     }
+    check_cancel()?;
     if !session_is_running() {
-        on_status("Starting native app runtime…");
-        run_helper(&["android-start"])?;
+        on_status("Starting app runtime…");
+        run_helper_cancellable(&["android-start"], cancel)?;
         start_persistent_session()?;
+    }
 
+    // ALWAYS wait for authoritative `sys.boot_completed = 1` — both on cold start AND when a second
+    // click arrives while an already-started session is still booting (`#125`).
+    if !is_boot_completed() {
+        on_status("Starting app runtime…");
         let deadline = Instant::now() + SESSION_BOOT_TIMEOUT;
-        let mut pm_ready = false;
+        let mut booted = false;
         while Instant::now() < deadline {
-            if session_is_running() {
-                // `waydroid app list` runs unprivileged over session D-Bus and succeeds as soon
-                // as Android user 0 and PackageManager finish booting (no root `waydroid shell`).
-                pm_ready = Command::new(WAYDROID)
-                    .args(["app", "list"])
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::null())
-                    .output()
-                    .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("packageName:"));
-                if pm_ready {
-                    break;
-                }
+            check_cancel()?;
+            if is_boot_completed() {
+                booted = true;
+                break;
             }
-            std::thread::sleep(Duration::from_millis(600));
+            std::thread::sleep(Duration::from_millis(750));
         }
-        if !session_is_running() || !pm_ready {
-            return Err("App runtime session timed out while starting.".to_owned());
+        if !booted {
+            return Err("App runtime timed out while starting. Please try again.".to_owned());
         }
     }
+    check_cancel()?;
+
+    // Confirm PackageManager answers over session D-Bus before launching an activity.
+    let pm_deadline = Instant::now() + Duration::from_secs(10);
+    let mut pm_ready = false;
+    while Instant::now() < pm_deadline {
+        check_cancel()?;
+        pm_ready = Command::new(WAYDROID)
+            .args(["app", "list"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("packageName:"));
+        if pm_ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    if !pm_ready {
+        return Err("App runtime did not finish initializing. Please try again.".to_owned());
+    }
+
     if let Ok(resolved) = neodesk_core::paths::resolve() {
+        let _ = load_or_refresh_system_packages_baseline(&resolved);
         scrub_waydroid_desktop_leaks(&resolved);
     }
     Ok(())
@@ -593,16 +808,24 @@ pub fn install_android_package(
     Ok(info)
 }
 
-/// Launch an already-installed native Android app directly as a standalone Wayland window.
+/// Launch an already-installed native Android app directly as a standalone Wayland window,
+/// waiting for full Android boot (`sys.boot_completed = 1`) and verifying the window maps (`#125`).
 ///
 /// # Errors
-/// Returns an error if the package name is invalid or launch fails.
+/// Returns an error if the package name is invalid, startup fails, or the app window never appears.
 pub fn launch_android_app(package_name: &str) -> Result<(), String> {
-    check_android_web_filter_allowed()?;
-    if !is_valid_package_name(package_name) {
-        return Err(format!("Invalid package identifier '{package_name}'."));
-    }
-    ensure_runtime_ready(false, &|_| {})?;
+    launch_android_app_cancellable(package_name, package_name, false, None, &|_| {})
+}
+
+fn find_mapped_android_window_address(package_name: &str) -> Option<String> {
+    use neodesk_core::compositor::neodesk::NeoDeskComp;
+
+    let comp = NeoDeskComp::from_env()?;
+    let expected = format!("waydroid.{package_name}");
+    comp.wire_windows().ok()?.into_iter().find(|w| w.wm_class.eq_ignore_ascii_case(&expected)).map(|w| w.address)
+}
+
+fn send_waydroid_app_launch(package_name: &str) -> Result<(), String> {
     let out = Command::new(WAYDROID)
         .args(["app", "launch", package_name])
         .output()
@@ -615,7 +838,48 @@ pub fn launch_android_app(package_name: &str) -> Result<(), String> {
             err
         }));
     }
-    fit_android_window_to_tile(package_name);
+    Ok(())
+}
+
+/// Cancellable, status-reporting Android app launch that waits for `sys.boot_completed = 1`,
+/// focuses an already-open window immediately, sends the launch intent, retries once if needed,
+/// and verifies that the window actually appears on screen (`#125`).
+///
+/// # Errors
+/// Returns a clean user-facing error if canceled, startup fails, or the window does not appear.
+pub fn launch_android_app_cancellable(
+    package_name: &str,
+    display_name: &str,
+    needs_arm: bool,
+    cancel: Option<&CancelHandle>,
+    on_status: &dyn Fn(&str),
+) -> Result<(), String> {
+    use neodesk_core::compositor::neodesk::{NeoDeskComp, Request};
+
+    check_android_web_filter_allowed()?;
+    if !is_valid_package_name(package_name) {
+        return Err(format!("Invalid package identifier '{package_name}'."));
+    }
+    if cancel.is_some_and(CancelHandle::is_cancelled) {
+        return Err("Setup canceled.".to_owned());
+    }
+
+    // If the app window is already open, focus it right away.
+    if let Some(comp) = NeoDeskComp::from_env()
+        && let Some(address) = find_mapped_android_window_address(package_name)
+    {
+        let _ = comp.send(&Request::FocusWindow { address });
+        return Ok(());
+    }
+
+    ensure_runtime_ready_cancellable(needs_arm, cancel, on_status)?;
+    if cancel.is_some_and(CancelHandle::is_cancelled) {
+        return Err("Setup canceled.".to_owned());
+    }
+
+    on_status(&format!("Opening {display_name}…"));
+    send_waydroid_app_launch(package_name)?;
+    verify_and_fit_android_window(package_name, display_name, cancel)?;
     if let Ok(resolved) = neodesk_core::paths::resolve() {
         scrub_waydroid_desktop_leaks(&resolved);
     }
@@ -624,18 +888,17 @@ pub fn launch_android_app(package_name: &str) -> Result<(), String> {
 
 /// Process-wide serialization lock preventing concurrent `android-sync-desktop` helper invocations
 /// between the event watcher, periodic sync loop, and direct app launch path (`H272`).
-fn desktop_sync_lock() -> &'static std::sync::Mutex<()> {
-    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+fn desktop_sync_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 /// Authoritative compositor target tile sizes keyed by window address, populated from
 /// `Event::WindowGeometryChanged` so left/top split tiles with oversized Waydroid buffers still
 /// resize cleanly to their exact assigned NeoDesk tile (`H272`).
-fn cached_tile_sizes() -> &'static std::sync::Mutex<std::collections::HashMap<String, (i32, i32)>> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (i32, i32)>>> =
-        std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+fn cached_tile_sizes() -> &'static Mutex<std::collections::HashMap<String, (i32, i32)>> {
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, (i32, i32)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
 /// Snapshot of live mapped `waydroid.*` windows from `neodesk-comp` for desktop sync (`H272`, `H287`).
@@ -683,7 +946,7 @@ fn collect_waydroid_window_sync() -> WaydroidWindowSync {
     };
 
     let tile_cache = cached_tile_sizes().lock().ok().map_or_default(|g| g.clone());
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut entries: Vec<(String, String)> = Vec::new();
     let mut target_dpi: Option<u32> = None;
     for win in windows {
@@ -755,28 +1018,48 @@ pub fn sync_android_desktop_windows() {
     let _ = run_helper(&args);
 }
 
-/// After launching an Android app, wait briefly for its tiled NeoDesk Wayland window to map & settle,
-/// then fit every running Android task cleanly to its tile and enforce physical-keyboard IME policy.
-fn fit_android_window_to_tile(package_name: &str) {
+/// Verify that the launched Android app's Wayland window actually appears on screen (retrying once
+/// after `WINDOW_RETRY_LAUNCH_AFTER` in case the container briefly paused or `ActivityManager` was
+/// still settling), fit it cleanly to its NeoDesk tile, and return an error if no window maps (`#125`).
+fn verify_and_fit_android_window(
+    package_name: &str,
+    display_name: &str,
+    cancel: Option<&CancelHandle>,
+) -> Result<(), String> {
     use neodesk_core::compositor::neodesk::NeoDeskComp;
 
     let Some(comp) = NeoDeskComp::from_env() else {
-        return;
+        return Ok(());
     };
     let expected_class = format!("waydroid.{package_name}");
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(250));
-        let Ok(windows) = comp.wire_windows() else { continue };
-        if !windows.iter().any(|w| w.wm_class == expected_class) {
-            continue;
+    let start = Instant::now();
+    let deadline = start + WINDOW_MAP_TIMEOUT;
+    let mut retried = false;
+    while Instant::now() < deadline {
+        if cancel.is_some_and(CancelHandle::is_cancelled) {
+            return Err("Setup canceled.".to_owned());
         }
-        // First immediate fit + one settle verification after cold Activity launch completes (`H287`).
+        if let Ok(windows) = comp.wire_windows()
+            && windows.iter().any(|w| w.wm_class.eq_ignore_ascii_case(&expected_class))
+        {
+            // Fit immediately, plus a non-blocking settle pass 1 s later so the caller/progress
+            // window can close the instant the Android app window is visible (`H287`, `#125`).
+            std::thread::sleep(Duration::from_millis(250));
+            sync_android_desktop_windows();
+            let _ = std::thread::Builder::new().name("android-post-fit".to_owned()).spawn(|| {
+                std::thread::sleep(Duration::from_millis(1000));
+                sync_android_desktop_windows();
+            });
+            return Ok(());
+        }
+        if !retried && start.elapsed() >= WINDOW_RETRY_LAUNCH_AFTER {
+            retried = true;
+            let _ = run_helper_cancellable(&["android-start"], cancel);
+            let _ = send_waydroid_app_launch(package_name);
+        }
         std::thread::sleep(Duration::from_millis(250));
-        sync_android_desktop_windows();
-        std::thread::sleep(Duration::from_millis(1000));
-        sync_android_desktop_windows();
-        return;
     }
+    Err(format!("{display_name} did not open. Please try again."))
 }
 
 /// Uninstall an Android app cleanly and remove its native `.desktop` launcher and extracted icon.
@@ -912,60 +1195,12 @@ pub fn list_installed_android_packages(dirs: &XdgDirs) -> Vec<(String, String)> 
 /// Built-in Android / `LineageOS` / `GApps` plumbing packages that must never clutter the user's
 /// native NeoDesk Applications launcher (while ALLOWING user-installed Google apps such as `YouTube`,
 /// Gmail, Google Maps, Docs, Drive, Photos, Keep, Calendar, and Translate installed from Play Store!).
+///
+/// Shares the canonical static rules with desktop notification filtering (`#126`) and is further
+/// augmented at runtime by the live `pm list packages -s` system-partition baseline.
 #[must_use]
 pub fn is_system_android_package(pkg: &str) -> bool {
-    const EXACT_SYSTEM: &[&str] = &[
-        "com.android.vending",
-        "com.google.android.gms",
-        "com.google.android.gsf",
-        "com.google.android.gsf.login",
-        "com.google.android.setupwizard",
-        "com.google.android.packageinstaller",
-        "com.google.android.permissioncontroller",
-        "com.google.android.webview",
-        "com.google.android.googlequicksearchbox",
-        "com.google.android.marvin.talkback",
-        "com.google.android.tts",
-        "com.google.android.syncadapters.contacts",
-        "com.google.android.syncadapters.calendar",
-        "com.google.android.partnersetup",
-        "com.google.android.feedback",
-        "com.google.android.backuptransport",
-        "com.google.android.configupdater",
-        "com.google.android.onetimeinitializer",
-        "com.google.android.printservice.recommendation",
-        "com.google.android.inputmethod.latin",
-        "com.google.android.apps.messaging",
-        "org.chromium.webview_shell",
-        "org.microg.gms.droidguard",
-    ];
-    if EXACT_SYSTEM.contains(&pkg) {
-        return true;
-    }
-    // Allow user-installed Google Chrome (uses `com.android.chrome`, unlike AOSP system components).
-    if pkg == "com.android.chrome" {
-        return false;
-    }
-    for prefix in [
-        "com.android.",
-        "org.lineageos.",
-        "android.",
-        "lineageos.",
-        "com.google.android.ext.",
-        "com.google.android.overlay.",
-        "com.google.android.modulemetadata",
-        "com.google.android.networkstack",
-        "com.google.android.captiveportallogin",
-        "com.google.android.cellbroadcast",
-        "com.google.android.documentsui",
-        "com.google.android.providers.",
-        "com.google.android.as",
-    ] {
-        if pkg.starts_with(prefix) {
-            return true;
-        }
-    }
-    false
+    neodesk_services::notifications::is_static_android_system_package(pkg)
 }
 
 /// Parse `waydroid app list` stdout into `(package_name, display_name)` pairs.
@@ -1006,9 +1241,10 @@ pub struct AndroidSyncSummary {
 /// # Errors
 /// Returns an error if querying installed packages fails while the session is running.
 pub fn sync_android_apps_once(dirs: &XdgDirs, notify: bool) -> Result<AndroidSyncSummary, String> {
-    if !session_is_running() {
+    if !is_boot_completed() {
         return Ok(AndroidSyncSummary::default());
     }
+    let system_baseline = load_or_refresh_system_packages_baseline(dirs);
     let out = Command::new(WAYDROID)
         .args(["app", "list"])
         .output()
@@ -1024,13 +1260,12 @@ pub fn sync_android_apps_once(dirs: &XdgDirs, notify: bool) -> Result<AndroidSyn
     }
     let mut live_user_apps: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     for (pkg, name) in listed {
-        if !is_system_android_package(&pkg) {
+        if !system_baseline.contains(&pkg) && !is_system_android_package(&pkg) {
             live_user_apps.entry(pkg).or_insert(name);
         }
     }
 
-    let existing: std::collections::HashSet<String> =
-        list_installed_android_apps(dirs).into_iter().map(|a| a.package_name).collect();
+    let existing: HashSet<String> = list_installed_android_apps(dirs).into_iter().map(|a| a.package_name).collect();
     let apps_dir = dirs.data_home.join("applications");
     let _ = fs::create_dir_all(&apps_dir);
 
@@ -1352,14 +1587,26 @@ pub fn certify_play_device(open_browser: bool, on_status: &dyn Fn(&str)) -> Resu
 
 /// Launch **Google Play Store** (`com.android.vending`) seamlessly as a native NeoDesk OS desktop
 /// window, ensuring `GApps` + ARM64 translation + real `$HOME` I/O + background package sync daemon
-/// are active so any app installed via Play Store appears natively in Applications within seconds (`H263`).
+/// are active so any app installed via Play Store appears natively in Applications within seconds (`H263`, `#125`).
 ///
 /// # Errors
 /// Returns an error if `GApps` runtime initialization or launching Play Store fails.
 pub fn launch_play_store(dirs: &XdgDirs, on_status: &dyn Fn(&str)) -> Result<(), String> {
+    launch_play_store_cancellable(dirs, None, on_status)
+}
+
+/// Cancellable variant of [`launch_play_store`] used by the immediate frosted-glass setup window (`#125`).
+///
+/// # Errors
+/// Returns an error if canceled, runtime initialization fails, or the Play Store window does not open.
+pub fn launch_play_store_cancellable(
+    dirs: &XdgDirs,
+    cancel: Option<&CancelHandle>,
+    on_status: &dyn Fn(&str),
+) -> Result<(), String> {
     check_android_web_filter_allowed()?;
     on_status("Starting Google Play Store…");
-    ensure_runtime_ready(true, on_status)?;
+    launch_android_app_cancellable(PLAY_STORE_PACKAGE, "Google Play Store", true, cancel, on_status)?;
     // Ensure the real-time package integration watcher is running for Play Store installs/uninstalls.
     let _ = Command::new("/usr/bin/systemctl")
         .args(["--user", "start", "neodesk-android-sync.service"])
@@ -1367,7 +1614,6 @@ pub fn launch_play_store(dirs: &XdgDirs, on_status: &dyn Fn(&str)) -> Result<(),
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    launch_android_app(PLAY_STORE_PACKAGE)?;
     let _ = sync_android_apps_once(dirs, false);
     Ok(())
 }
@@ -1428,11 +1674,22 @@ Name: Play Store\npackageName: com.android.vending\ncategories:\nName: YouTube\n
         assert!(is_system_android_package("com.android.settings"));
         assert!(is_system_android_package("com.android.calculator2"));
         assert!(is_system_android_package("com.google.android.gms"));
+        assert!(is_system_android_package("com.google.android.contacts"));
+        assert!(is_system_android_package("com.google.android.apps.restore"));
+        assert!(is_system_android_package("android"));
         assert!(is_system_android_package("org.lineageos.jelly"));
         assert!(!is_system_android_package("com.google.android.calculator"));
         assert!(!is_system_android_package("com.google.android.youtube"));
         assert!(!is_system_android_package("com.android.chrome"));
         assert!(!is_system_android_package("org.videolan.vlc"));
+
+        // Verify persisted dynamic system-packages baseline loads cleanly (`#126`).
+        let sys_path = android_system_packages_path(&dirs);
+        fs::create_dir_all(sys_path.parent().unwrap()).unwrap();
+        fs::write(&sys_path, "com.vendor.preinstalled\ncom.google.android.contacts\n").unwrap();
+        let loaded = load_system_packages_baseline(&dirs);
+        assert!(loaded.contains("com.vendor.preinstalled"));
+        assert!(loaded.contains("com.google.android.contacts"));
 
         // Verify native Wayland scale -> Android logical DPI & GRID_UNIT_PX mapping (`H287`).
         assert_eq!(target_android_dpi_for_scale(1.0), 160);

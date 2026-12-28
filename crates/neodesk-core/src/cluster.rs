@@ -9031,4 +9031,218 @@ Available devices:
         assert!(parse_worker_build_creds_output("client_token=only_client\n", "http://10.240.10.1:10600").is_err());
         assert!(parse_worker_build_creds_output("server_jwt_token=only_jwt\n", "http://10.240.10.1:10600").is_err());
     }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // compactly exercises host helpers, sync_config, bootstrap, build-join, and UDP discovery
+    fn bootstrap_sync_discovery_and_host_helpers_cover_core_paths() {
+        // 1. Host / power / NQN helpers (pure read-only / tempdir, zero external side effects).
+        assert!(max_ram_export_gib_for_host() <= MAX_RAM_EXPORT_GIB);
+        let _ = local_attached_ram_pools();
+        let _ = local_build_pool_status();
+        let _ = is_on_ac_power();
+        assert_eq!(ac_sleep_inhibit_argv()[0], "/usr/bin/systemd-inhibit");
+        assert!(is_valid_nvme_hostnqn("nqn.2014-08.org.nvmexpress:uuid:1234-abcd"));
+        assert!(!is_valid_nvme_hostnqn("bad nqn"));
+        let _ = is_running_as_root();
+        let ps_dir = tempfile::tempdir().unwrap();
+        let bat = ps_dir.path().join("BAT0");
+        fs::create_dir_all(&bat).unwrap();
+        fs::write(bat.join("type"), "Battery\n").unwrap();
+        assert!(!is_on_ac_power_in(ps_dir.path()));
+        let ac = ps_dir.path().join("AC0");
+        fs::create_dir_all(&ac).unwrap();
+        fs::write(ac.join("type"), "Mains\n").unwrap();
+        fs::write(ac.join("online"), "0\n").unwrap();
+        assert!(!is_on_ac_power_in(ps_dir.path()));
+        fs::write(ac.join("online"), "1\n").unwrap();
+        assert!(is_on_ac_power_in(ps_dir.path()));
+
+        // 2. sync_config (secret rotation, revocation pruning) + reload_from_disk.
+        let td = tempfile::tempdir().unwrap();
+        let cfg_path = td.path().join("cluster.toml");
+        let secret1 = try_generate_cluster_secret().unwrap();
+        let secret2 = try_generate_cluster_secret().unwrap();
+        let peer_tok = try_generate_cluster_secret().unwrap();
+        let mut cfg = ClusterConfig {
+            role: ClusterRole::Worker,
+            cluster_name: "Alpha".to_owned(),
+            shared_secret: secret1.clone(),
+            ..ClusterConfig::default()
+        };
+        cfg.save(&cfg_path).unwrap();
+        let state_no_path = ClusterRuntimeState::from_config(&cfg, None, None);
+        assert!(state_no_path.reload_from_disk().is_err());
+
+        let state = ClusterRuntimeState::from_config(&cfg, Some(cfg_path.clone()), None);
+        state.set_disable_external_side_effects(true);
+        state.inner.lock().unwrap().discovered_tb_peers.push(DiscoveredPeer {
+            hostname: "revoked-peer".to_owned(),
+            address: "10.240.5.5".to_owned(),
+            control_port: DEFAULT_CONTROL_PORT,
+            transport: ClusterTransport::Thunderbolt,
+            paired: true,
+            status_label: "Trusted".to_owned(),
+            node_id: Some("0123456789abcdef".to_owned()),
+        });
+        cfg.shared_secret = secret2.clone();
+        cfg.revoked_peers.push("10.240.5.5".to_owned());
+        cfg.trusted_tb_peers.push(TrustedTbPeer {
+            node_id: "fedcba9876543210".to_owned(),
+            ip: "10.240.2.1".to_owned(),
+            control_port: DEFAULT_CONTROL_PORT,
+            hostname: "coord".to_owned(),
+            peer_token: peer_tok.clone(),
+            nvme_hostnqn: None,
+        });
+        cfg.save(&cfg_path).unwrap();
+        state.reload_from_disk().unwrap();
+        assert_eq!(state.inner.lock().unwrap().discovered_tb_peers.len(), 0);
+        assert_eq!(state.inner.lock().unwrap().shared_secret, secret2);
+
+        // 3. apply_worker_bootstrap_result validation, persist, and overwrite/revocation refusals.
+        let w_cfg_path = td.path().join("worker-boot.toml");
+        let mut w_cfg = ClusterConfig {
+            role: ClusterRole::Worker,
+            cluster_name: "Init".to_owned(),
+            shared_secret: secret1.clone(),
+            revoked_peers: vec!["10.240.8.8".to_owned()],
+            ..ClusterConfig::default()
+        };
+        w_cfg.save(&w_cfg_path).unwrap();
+        let w_state = ClusterRuntimeState::from_config(&w_cfg, Some(w_cfg_path.clone()), None);
+        let good_boot = ThunderboltBootstrapResult {
+            hostname: "coord-node".to_owned(),
+            cluster_name: "ProdCluster".to_owned(),
+            peer_token: peer_tok.clone(),
+            coordinator_node_id: "0123456789abcdef".to_owned(),
+            control_port: DEFAULT_CONTROL_PORT,
+            coordinator_nvme_hostnqn: Some("nqn.2014-08.org.nvmexpress:uuid:coord".to_owned()),
+        };
+        assert!(apply_worker_bootstrap_result(&w_state, "192.168.1.1:44710", &good_boot).is_err());
+        let mut bad_id = good_boot.clone();
+        bad_id.coordinator_node_id = "bad".to_owned();
+        assert!(apply_worker_bootstrap_result(&w_state, "10.240.1.1:44710", &bad_id).is_err());
+        assert!(apply_worker_bootstrap_result(&w_state, "10.240.8.8:44710", &good_boot).is_err());
+        // Disk-revoked coordinator refused before mutating memory!
+        w_cfg.revoked_peers.push("10.240.7.7".to_owned());
+        w_cfg.save(&w_cfg_path).unwrap();
+        assert!(apply_worker_bootstrap_result(&w_state, "10.240.7.7:44710", &good_boot).is_err());
+        // Valid first-time bootstrap persists cleanly, then second call refuses overwrite!
+        apply_worker_bootstrap_result(&w_state, "10.240.1.1:44710", &good_boot).unwrap();
+        assert_eq!(w_state.inner.lock().unwrap().cluster_name, "ProdCluster");
+        assert!(apply_worker_bootstrap_result(&w_state, "10.240.1.2:44710", &good_boot).is_err());
+
+        // 4. bootstrap_thunderbolt_worker_with_auth + request_build_pool_join (validation + loopback mock).
+        assert!(
+            bootstrap_thunderbolt_worker_with_auth(
+                "127.0.0.1:44710",
+                DEFAULT_CONTROL_PORT,
+                None,
+                Duration::from_millis(100)
+            )
+            .is_err()
+        );
+        assert!(
+            request_build_pool_join("127.0.0.1:44710", &secret1, "192.168.1.9", Duration::from_millis(100)).is_err()
+        );
+        let mock_tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mock_ep = mock_tcp.local_addr().unwrap().to_string();
+        let tcp_h = std::thread::spawn(move || {
+            let responses = [
+                RpcResponse::BuildPoolCredentials {
+                    scheduler_url: "http://10.240.1.1:10600".to_owned(),
+                    client_token: "cli_tok".to_owned(),
+                    server_jwt_token: "jwt_tok".to_owned(),
+                },
+                RpcResponse::Error { message: "denied".to_owned() },
+                RpcResponse::Available {
+                    hostname: "x".to_owned(),
+                    control_port: 44710,
+                    cluster_name: "x".to_owned(),
+                    paired: false,
+                },
+            ];
+            for resp in responses {
+                let (mut stream, _) = mock_tcp.accept().unwrap();
+                let mut r = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                let _ = r.read_line(&mut line);
+                let _ = writeln!(stream, "{}", serde_json::to_string(&resp).unwrap());
+                let _ = stream.flush();
+            }
+        });
+        let creds = request_build_pool_join(&mock_ep, &secret1, "10.240.1.2", Duration::from_secs(2)).unwrap();
+        assert_eq!(creds.client_token, "cli_tok");
+        assert!(request_build_pool_join(&mock_ep, &secret1, "10.240.1.2", Duration::from_secs(2)).is_err());
+        assert!(request_build_pool_join(&mock_ep, &secret1, "10.240.1.2", Duration::from_secs(2)).is_err());
+        tcp_h.join().unwrap();
+
+        // 5. discover_thunderbolt_peers_on against loopback responder sending invalid/revoked/bad-auth/valid/dup replies.
+        let udp_srv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let udp_target = udp_srv.local_addr().unwrap();
+        let _ = udp_srv.set_read_timeout(Some(Duration::from_secs(2)));
+        let disc_cfg = ClusterConfig {
+            role: ClusterRole::Coordinator,
+            cluster_name: "Disc".to_owned(),
+            shared_secret: secret1.clone(),
+            revoked_peers: vec!["10.240.6.6".to_owned()],
+            ..ClusterConfig::default()
+        };
+        let sec_bg = secret1.clone();
+        let udp_h = std::thread::spawn(move || {
+            let mut b = [0_u8; MAX_BEACON_BYTES];
+            if let Ok((_, src)) = udp_srv.recv_from(&mut b) {
+                let _ = udp_srv.send_to(b"not-json", src);
+                let rev = ThunderboltBeacon::build("reply", "10.240.6.6", 44710, ClusterRole::Worker, "Disc", &sec_bg)
+                    .unwrap();
+                let _ = udp_srv.send_to(&serde_json::to_vec(&rev).unwrap(), src);
+                let bad = ThunderboltBeacon::build(
+                    "reply",
+                    "10.240.6.7",
+                    44710,
+                    ClusterRole::Worker,
+                    "Disc",
+                    "wrong-secret-0123456789abcdef0123456789",
+                )
+                .unwrap();
+                let _ = udp_srv.send_to(&serde_json::to_vec(&bad).unwrap(), src);
+                let good = ThunderboltBeacon::build("reply", "10.240.6.9", 44710, ClusterRole::Worker, "Disc", &sec_bg)
+                    .unwrap();
+                let good_bytes = serde_json::to_vec(&good).unwrap();
+                let _ = udp_srv.send_to(&good_bytes, src);
+                let _ = udp_srv.send_to(&good_bytes, src); // duplicate nonce ignored!
+            }
+        });
+        let found =
+            discover_thunderbolt_peers_on(Ipv4Addr::LOCALHOST, udp_target, &disc_cfg, Duration::from_millis(250))
+                .unwrap();
+        udp_h.join().unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].address, "10.240.6.9");
+
+        // 6. run_thunderbolt_discovery_loop short tick (hits announce, trusted peer unicast, tb-probe, and recv dispatch).
+        let free_udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let disc_port = free_udp.local_addr().unwrap().port();
+        drop(free_udp);
+        let loop_cfg = ClusterConfig {
+            role: ClusterRole::Worker,
+            cluster_name: "Loop".to_owned(),
+            shared_secret: secret1.clone(),
+            ..ClusterConfig::default()
+        };
+        let loop_state = Arc::new(ClusterRuntimeState::from_config(&loop_cfg, None, None));
+        let loop_stop = Arc::new(AtomicBool::new(false));
+        let st_bg = Arc::clone(&loop_state);
+        let stop_bg = Arc::clone(&loop_stop);
+        let loop_h = std::thread::spawn(move || {
+            run_thunderbolt_discovery_loop(Ipv4Addr::LOCALHOST, DEFAULT_CONTROL_PORT, disc_port, &st_bg, &stop_bg);
+        });
+        std::thread::sleep(Duration::from_millis(60));
+        if let Ok(sender) = UdpSocket::bind("127.0.0.1:0") {
+            let _ = sender.send_to(b"{}", SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), disc_port));
+        }
+        std::thread::sleep(Duration::from_millis(80));
+        loop_stop.store(true, Ordering::Relaxed);
+        loop_h.join().unwrap();
+    }
 }

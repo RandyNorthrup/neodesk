@@ -6116,4 +6116,270 @@ Available devices:\n\
         mock_stop.store(true, Ordering::Relaxed);
         mock_h.join().unwrap();
     }
+
+    #[test]
+    fn router_auth_models_health_and_eft_scheduler_edge_paths_work_cleanly() {
+        // Start a real loopback HTTP backend answering /health, /v1/models, and /v1/chat/completions.
+        let backend_srv = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let backend_port = backend_srv.local_addr().unwrap().port();
+        let backend_stop = Arc::new(AtomicBool::new(false));
+        let backend_stop_bg = Arc::clone(&backend_stop);
+        let backend_h = std::thread::spawn(move || {
+            let _ = backend_srv.set_nonblocking(true);
+            while !backend_stop_bg.load(Ordering::Relaxed) {
+                if let Ok((mut s, _)) = backend_srv.accept() {
+                    let _ = s.set_nonblocking(false);
+                    let mut buf = [0_u8; 4096];
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let (status, body) = if req.starts_with("GET /health") {
+                        ("200 OK", r#"{"status":"ok"}"#)
+                    } else if req.starts_with("GET /v1/models") {
+                        ("200 OK", r#"{"object":"list","data":[{"id":"test-model"}]}"#)
+                    } else {
+                        (
+                            "200 OK",
+                            r#"{"id":"cmpl-1","choices":[{"message":{"content":"hi"}}],"usage":{"completion_tokens":4}}"#,
+                        )
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = s.write_all(resp.as_bytes());
+                } else {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        });
+
+        let api_key = "router-secret-token-0123456789abcdef".to_owned();
+        let mut router = ClusterLlmRouter::start(
+            0,
+            LlmStrategy::ReplicatedPool,
+            vec![RouterBackendSpec {
+                name: "local-node".to_owned(),
+                initial_score: 50_000.0,
+                max_parallel: 2,
+                kind: RouterBackendKind::Local { port: backend_port, api_key: "backend-key".to_owned() },
+            }],
+            Some(api_key.clone()),
+        )
+        .unwrap();
+        let port = router.bound_addr().port();
+        assert!(format!("{router:?}").contains("ClusterLlmRouter"));
+        assert_eq!(router.snapshot().len(), 1);
+
+        let send_http = |raw: &str| -> String {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+            let _ = s.write_all(raw.as_bytes());
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+
+        // Unauthenticated requests are rejected with 401; authenticated GET /health, /v1/models, and POST pass.
+        let unauth = send_http("GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(unauth.contains("401"));
+        let wrong = send_http("GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong\r\n\r\n");
+        assert!(wrong.contains("401"));
+        let health =
+            send_http(&format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {api_key}\r\n\r\n"));
+        assert!(health.contains("200"));
+        let models = send_http(&format!(
+            "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {api_key}\r\n\r\n"
+        ));
+        assert!(models.contains("test-model"));
+        let not_found =
+            send_http(&format!("GET /v1/nope HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {api_key}\r\n\r\n"));
+        assert!(not_found.contains("404"));
+        let ok_chat = send_local_http_post(
+            port,
+            "/v1/chat/completions",
+            Some(&api_key),
+            br#"{"messages":[{"role":"user","content":"ping"}]}"#,
+        )
+        .unwrap();
+        assert!(String::from_utf8_lossy(&ok_chat).contains("\"hi\""));
+
+        router.shutdown();
+        backend_stop.store(true, Ordering::Relaxed);
+        backend_h.join().unwrap();
+    }
+
+    #[test]
+    fn router_scheduler_calibration_cooldown_and_guard_work_cleanly() {
+        let sched = RouterScheduler::new(vec![
+            RouterBackendSpec {
+                name: "fast".to_owned(),
+                initial_score: 80_000.0,
+                max_parallel: 1,
+                kind: RouterBackendKind::Local { port: 1, api_key: "k1".to_owned() },
+            },
+            RouterBackendSpec {
+                name: "slow".to_owned(),
+                initial_score: 20_000.0,
+                max_parallel: 1,
+                kind: RouterBackendKind::Local { port: 2, api_key: "k2".to_owned() },
+            },
+        ]);
+        assert!(format!("{sched:?}").contains("RouterScheduler"));
+        assert_eq!(sched.backend_specs().len(), 2);
+        sched.record_calibration(0, 60.0);
+        let (idx0, l0, _) = sched.acquire_best(&[], Duration::from_millis(200)).unwrap();
+        assert_eq!(idx0, 0);
+        sched.release_neutral(idx0, l0);
+        let (idx1, l1, _) = sched.acquire_best(&[0], Duration::from_millis(200)).unwrap();
+        assert_eq!(idx1, 1);
+        sched.release_failure(idx1, l1);
+        let (idx1b, l1b, _) = sched.acquire_best(&[0], Duration::from_millis(200)).unwrap();
+        assert_eq!(idx1b, 1);
+        sched.release_failure(idx1b, l1b);
+        assert!(sched.acquire_best(&[0], Duration::from_millis(50)).is_none());
+        let snap = sched.snapshot();
+        assert_eq!(snap.len(), 2);
+        assert!(!snap[1].healthy);
+        sched.stop_all();
+        assert!(sched.acquire_best(&[], Duration::from_millis(50)).is_none());
+
+        assert!(rpc_llm_cache_check("127.0.0.1:9", "sec", "not-a-sha", Duration::from_millis(50)).is_err());
+        let td = tempfile::tempdir().unwrap();
+        let tmp_kf = td.path().join("router.key");
+        fs::write(&tmp_kf, "secret\n").unwrap();
+        {
+            let _guard =
+                PoolInitGuard { local_child: None, router_key_file: Some(tmp_kf.clone()), remote_sessions: Vec::new() };
+        }
+        assert!(!tmp_kf.exists(), "PoolInitGuard must delete ephemeral router key file on drop");
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // covers cache_put_stream error/eviction paths and real serve_start spawn lifecycle
+    fn worker_cache_stream_guards_and_real_serve_start_spawn_lifecycle() {
+        let td = tempfile::tempdir().unwrap();
+        let cache_dir = td.path().join("cache");
+        let key_dir = td.path().join("keys");
+        let mgr = WorkerLlmManager::with_dirs(cache_dir.clone(), key_dir.clone());
+        let owner: IpAddr = "10.240.1.2".parse().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+
+        let stream_chunk = |bytes: &[u8]| -> BufReader<TcpStream> {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = l.local_addr().unwrap();
+            let data = bytes.to_vec();
+            std::thread::spawn(move || {
+                if let Ok((mut s, _)) = l.accept() {
+                    let _ = s.write_all(&data);
+                }
+            });
+            BufReader::new(TcpStream::connect(addr).unwrap())
+        };
+
+        let valid_sha = "a".repeat(64);
+        // Validation errors: bad sha, bad total_size, bad chunk_len, offset overflow, extends past total_size.
+        let mut r = stream_chunk(b"");
+        assert!(mgr.cache_put_stream(owner, "bad", 16, 0, 4, &valid_sha, &mut r, deadline).is_err());
+        assert!(mgr.cache_put_stream(owner, &valid_sha, 2, 0, 2, &valid_sha, &mut r, deadline).is_err());
+        assert!(mgr.cache_put_stream(owner, &valid_sha, 16, 0, 0, &valid_sha, &mut r, deadline).is_err());
+        assert!(mgr.cache_put_stream(owner, &valid_sha, 16, 14, 4, &valid_sha, &mut r, deadline).is_err());
+        // Non-GGUF magic & short chunk 0 refused before eviction.
+        let mut r_short = stream_chunk(b"GG");
+        assert!(mgr.cache_put_stream(owner, &valid_sha, 16, 0, 2, &valid_sha, &mut r_short, deadline).is_err());
+        let mut r_badmagic = stream_chunk(b"NOPE1234");
+        assert!(mgr.cache_put_stream(owner, &valid_sha, 8, 0, 8, &valid_sha, &mut r_badmagic, deadline).is_err());
+        // Insufficient free disk fails closed.
+        mgr.set_free_disk_override(Some(1024));
+        let mut r_disk = stream_chunk(b"GGUF1234");
+        assert!(mgr.cache_put_stream(owner, &valid_sha, 8, 0, 8, &valid_sha, &mut r_disk, deadline).is_err());
+        mgr.set_free_disk_override(None);
+        // Non-zero chunk_offset without active upload fails.
+        let mut r_no_up = stream_chunk(b"1234");
+        assert!(mgr.cache_put_stream(owner, &valid_sha, 16, 4, 4, &valid_sha, &mut r_no_up, deadline).is_err());
+
+        // Multi-chunk upload: chunk 0 bad SHA rolls back, valid chunk 0 + bad total_size/offset on chunk 1 + valid chunk 1!
+        let part0 = b"GGUF\x03\x00\x00\x00";
+        let part1 = b"weights!";
+        let mut full = Vec::new();
+        full.extend_from_slice(part0);
+        full.extend_from_slice(part1);
+        let full_sha = sha256_hex(&full);
+        let p0_sha = sha256_hex(part0);
+        let p1_sha = sha256_hex(part1);
+        let wrong_sha = "b".repeat(64);
+
+        let mut r_bad_sha0 = stream_chunk(part0);
+        assert!(mgr.cache_put_stream(owner, &full_sha, 16, 0, 8, &wrong_sha, &mut r_bad_sha0, deadline).is_err());
+        let mut r_p0 = stream_chunk(part0);
+        assert!(!mgr.cache_put_stream(owner, &full_sha, 16, 0, 8, &p0_sha, &mut r_p0, deadline).unwrap());
+        let mut r_bad_tot = stream_chunk(part1);
+        assert!(mgr.cache_put_stream(owner, &full_sha, 32, 8, 8, &p1_sha, &mut r_bad_tot, deadline).is_err());
+        let mut r_bad_off = stream_chunk(part1);
+        assert!(mgr.cache_put_stream(owner, &full_sha, 16, 4, 8, &p1_sha, &mut r_bad_off, deadline).is_err());
+        let mut r_bad_sha1 = stream_chunk(part1);
+        assert!(mgr.cache_put_stream(owner, &full_sha, 16, 8, 8, &wrong_sha, &mut r_bad_sha1, deadline).is_err());
+        let mut r_p1 = stream_chunk(part1);
+        assert!(mgr.cache_put_stream(owner, &full_sha, 16, 8, 8, &p1_sha, &mut r_p1, deadline).unwrap());
+
+        // Verified cache hit: size mismatch errors, exact size drains and returns Ok(true)!
+        let mut r_hit_bad = stream_chunk(part0);
+        assert!(mgr.cache_put_stream(owner, &full_sha, 24, 0, 8, &p0_sha, &mut r_hit_bad, deadline).is_err());
+        let mut r_hit_ok = stream_chunk(part0);
+        assert!(mgr.cache_put_stream(owner, &full_sha, 16, 0, 8, &p0_sha, &mut r_hit_ok, deadline).unwrap());
+
+        // Corrupted cached file is detected & removed by cache_check!
+        let bad_file_sha = "c".repeat(64);
+        fs::write(cache_dir.join(format!("{bad_file_sha}.gguf")), b"GGUFcorrupt").unwrap();
+        assert_eq!(mgr.cache_check(&bad_file_sha).unwrap(), (false, 0));
+        assert!(!cache_dir.join(format!("{bad_file_sha}.gguf")).exists());
+
+        // Real serve_start process-spawn path (non-mock): missing binary errors, tiny mock executable succeeds!
+        let draft_bytes = b"GGUF\x03\x00\x00\x00draft123";
+        let draft_sha = sha256_hex(draft_bytes);
+        fs::write(cache_dir.join(format!("{draft_sha}.gguf")), draft_bytes).unwrap();
+        mgr.inner.lock().unwrap().server_bin_override = Some(td.path().join("does-not-exist"));
+        assert!(mgr.serve_start(owner, &full_sha, Some(&draft_sha), 2048, 2, DEFAULT_CONTROL_PORT).is_err());
+
+        let fake_bin = td.path().join("fake-llama-server");
+        let py_script = r#"#!/usr/bin/env python3
+import http.server, sys
+port = int(sys.argv[sys.argv.index("--port") + 1])
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Type","application/json"); self.end_headers()
+        self.wfile.write(b'{"status":"ok"}')
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+"#;
+        fs::write(&fake_bin, py_script).unwrap();
+        fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o700)).unwrap();
+        mgr.inner.lock().unwrap().server_bin_override = Some(fake_bin);
+
+        let ready = mgr.serve_start(owner, &full_sha, Some(&draft_sha), 2048, 2, DEFAULT_CONTROL_PORT).unwrap();
+        assert_ne!(ready.session_id, "");
+        // Second serve_start for the same owner cleanly replaces the running session with a fresh session_id!
+        let replaced = mgr.serve_start(owner, &full_sha, Some(&draft_sha), 2048, 2, DEFAULT_CONTROL_PORT).unwrap();
+        assert_ne!(replaced.session_id, "");
+        assert!(mgr.serve_stop(owner, &replaced.session_id).unwrap());
+
+        // ClusterLlmSession::start_pool rejects PooledVramRpc strategy cleanly.
+        let local_n = make_node("air", "10.240.1.2", 4, "Intel UHD Graphics 617", 5_846, false, None);
+        let dummy_model = td.path().join("m.gguf");
+        fs::write(&dummy_model, &full).unwrap();
+        assert!(
+            ClusterLlmSession::start_pool(
+                &local_n,
+                &[],
+                &dummy_model,
+                None,
+                0,
+                LlmMode::Rpc,
+                LlmSplitMode::Layer,
+                2048,
+                1,
+                true,
+            )
+            .is_err()
+        );
+    }
 }

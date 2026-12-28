@@ -267,6 +267,7 @@ pub(crate) fn android_init(env: &mut Environment<'_>) -> Result<(), HelperError>
                 ("persist.waydroid.uevent", "true"),
                 ("persist.waydroid.cursor_on_subsurface", "true"),
                 ("persist.waydroid.invert_colors", "false"),
+                ("persist.waydroid.suspend", "false"),
             ],
         )?;
         let _ = run_checked(WAYDROID, &["upgrade", "-o"]);
@@ -1063,17 +1064,65 @@ fn provision_aosp13_btservices(apk_dst: &Path, jni_dst: &Path) -> Result<(), Hel
 }
 
 /// Ensure the background container service is active (recovering cleanly if stuck in FROZEN state),
-/// always re-validating verified host folder bind mounts under `/run/neodesk/android-mounts` first (`H-2`).
+/// disables idle container auto-freeze (`persist.waydroid.suspend = false` for `#125`), and always
+/// re-validates verified host folder bind mounts under `/run/neodesk/android-mounts` first (`H-2`).
 pub(crate) fn android_start(env: &mut Environment<'_>) -> Result<(), HelperError> {
     let _ = refresh_staged_android_mounts(env);
+    let cfg = Path::new(WAYDROID_CFG);
+    if cfg.is_file() && !fs::read_to_string(cfg).is_ok_and(|s| s.contains("persist.waydroid.suspend = false")) {
+        let _ = merge_waydroid_properties(cfg, &[("persist.waydroid.suspend", "false")]);
+    }
     let status = run_checked(WAYDROID, &["status"]).unwrap_or_default();
     if status.contains("Container:\tFROZEN") || status.contains("Container: FROZEN") {
-        let _ = run_checked(WAYDROID, &["container", "stop"]);
-        let _ = run_checked(SYSTEMCTL, &["restart", "waydroid-container.service"]);
+        let _ = run_checked(WAYDROID, &["container", "unfreeze"]);
+        let after = run_checked(WAYDROID, &["status"]).unwrap_or_default();
+        if after.contains("Container:\tFROZEN") || after.contains("Container: FROZEN") {
+            let _ = run_checked(WAYDROID, &["container", "stop"]);
+            let _ = run_checked(SYSTEMCTL, &["restart", "waydroid-container.service"]);
+        }
     } else {
         run_checked(SYSTEMCTL, &["start", "waydroid-container.service"])?;
     }
     let _ = writeln!(std::io::stdout(), "Native Android container active.");
+    Ok(())
+}
+
+/// Query Android's authoritative `sys.boot_completed` property inside the running container (`#125`),
+/// unfreezing cleanly if the container was paused by idle suspend. Prints `1` when fully booted,
+/// `0` otherwise.
+pub(crate) fn android_boot_status(_env: &mut Environment<'_>) {
+    let status = run_checked(WAYDROID, &["status"]).unwrap_or_default();
+    if status.contains("Container:\tFROZEN") || status.contains("Container: FROZEN") {
+        let _ = run_checked(WAYDROID, &["container", "unfreeze"]);
+    }
+    let ready =
+        run_checked(WAYDROID, &["shell", "--", "getprop", "sys.boot_completed"]).is_ok_and(|val| val.trim() == "1");
+    let _ = writeln!(std::io::stdout(), "{}", if ready { "1" } else { "0" });
+}
+
+/// Parse `pm list packages -s` output into validated, deduplicated, sorted Android system package IDs (`#126`).
+fn parse_pm_system_packages(raw: &str) -> Vec<String> {
+    let mut pkgs: Vec<String> = raw
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            let pkg = trimmed.strip_prefix("package:").unwrap_or(trimmed).trim();
+            validate_android_pkg_name(pkg).ok().map(|()| pkg.to_owned())
+        })
+        .collect();
+    pkgs.sort();
+    pkgs.dedup();
+    pkgs
+}
+
+/// List every system-partition Android package (`pm list packages -s`) inside the running container so
+/// user-space app sync and notification filtering hide all built-in image/GApps packages automatically (`#126`).
+pub(crate) fn android_system_packages(_env: &mut Environment<'_>) -> Result<(), HelperError> {
+    let out = run_checked(WAYDROID, &["shell", "--", "pm", "list", "packages", "-s"])?;
+    let mut stdout = std::io::stdout();
+    for pkg in parse_pm_system_packages(&out) {
+        let _ = writeln!(stdout, "{pkg}");
+    }
     Ok(())
 }
 
@@ -2218,5 +2267,14 @@ ROOT type=undefined mode=fullscreen override-mode=undefined requested-bounds=[0,
         oversized_specs.insert("com.android.vending".to_owned(), (2536, 1516));
         let clamped = compute_task_resizes(&snap, &oversized_specs);
         assert_eq!(clamped[0], ("170".to_owned(), 1260, 1516));
+
+        // Verify `pm list packages -s` parser strips `package:`, rejects invalid lines, and sorts (`#126`).
+        let sys_pkgs = parse_pm_system_packages(
+            "package:com.google.android.contacts\npackage:com.google.android.apps.restore\npackage:bad;cmd\npackage:com.google.android.contacts\n",
+        );
+        assert_eq!(
+            sys_pkgs,
+            vec!["com.google.android.apps.restore".to_owned(), "com.google.android.contacts".to_owned()]
+        );
     }
 }

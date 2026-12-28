@@ -2086,4 +2086,103 @@ mod tests {
             Some(format!("{}.tar (2).zst", "x".repeat(200)))
         );
     }
+
+    #[test]
+    fn op_error_maps_all_io_and_gio_variants_and_gio_tree_copy_delete_round_trip() {
+        // Exercise every OpError::from_io branch and fatal classification.
+        let io_cases = [
+            (io::Error::from(io::ErrorKind::NotFound), ErrorKind::NotFound, false),
+            (io::Error::from(io::ErrorKind::AlreadyExists), ErrorKind::Exists, false),
+            (io::Error::from(io::ErrorKind::StorageFull), ErrorKind::NoSpace, true),
+            (io::Error::from(io::ErrorKind::QuotaExceeded), ErrorKind::NoSpace, true),
+            (io::Error::from(io::ErrorKind::PermissionDenied), ErrorKind::PermissionDenied, false),
+            (io::Error::from(io::ErrorKind::ReadOnlyFilesystem), ErrorKind::Unavailable, true),
+            (io::Error::from(io::ErrorKind::Unsupported), ErrorKind::NotSupported, false),
+            (io::Error::from(io::ErrorKind::Interrupted), ErrorKind::Cancelled, true),
+            (io::Error::from_raw_os_error(EFBIG), ErrorKind::TooLarge, false),
+            (io::Error::from_raw_os_error(Errno::NODEV.raw_os_error()), ErrorKind::Unavailable, true),
+            (io::Error::other("custom"), ErrorKind::Other, false),
+        ];
+        for (err, expected_kind, fatal) in io_cases {
+            let mapped = OpError::from_io(&err, "doc.txt", "USB");
+            assert_eq!(mapped.kind, expected_kind);
+            assert_eq!(mapped.is_fatal(), fatal);
+            assert_ne!(mapped.to_string(), "");
+        }
+
+        // Exercise every OpError::from_gio branch including DBusError and transport loss.
+        let gio_cases = [
+            (glib::Error::new(gio::IOErrorEnum::NotFound, "nf"), ErrorKind::NotFound, false),
+            (glib::Error::new(gio::IOErrorEnum::Exists, "ex"), ErrorKind::Exists, false),
+            (glib::Error::new(gio::IOErrorEnum::NoSpace, "ns"), ErrorKind::NoSpace, true),
+            (glib::Error::new(gio::IOErrorEnum::PermissionDenied, "pd"), ErrorKind::PermissionDenied, false),
+            (glib::Error::new(gio::IOErrorEnum::ReadOnly, "ro"), ErrorKind::Unavailable, true),
+            (glib::Error::new(gio::IOErrorEnum::NotSupported, "nsup"), ErrorKind::NotSupported, false),
+            (glib::Error::new(gio::IOErrorEnum::Cancelled, "can"), ErrorKind::Cancelled, true),
+            (glib::Error::new(gio::IOErrorEnum::NotMounted, "nm"), ErrorKind::Unavailable, true),
+            (glib::Error::new(gio::IOErrorEnum::TimedOut, "to"), ErrorKind::Unavailable, true),
+            (glib::Error::new(gio::IOErrorEnum::DbusError, "db"), ErrorKind::Unavailable, true),
+            (glib::Error::new(gio::DBusError::Failed, "dbus"), ErrorKind::Unavailable, true),
+            (glib::Error::new(gio::IOErrorEnum::Failed, "other"), ErrorKind::Other, false),
+        ];
+        for (err, expected_kind, fatal) in gio_cases {
+            let mapped = OpError::from_gio(&err, "doc.txt", "Share");
+            assert_eq!(mapped.kind, expected_kind);
+            assert_eq!(mapped.is_fatal(), fatal);
+        }
+
+        // Exercise copy_gio conflict/merge, delete_local on a 0o555 read-only dir (H239), and cancel path.
+        let dir = tempfile::tempdir().unwrap();
+        let src_dir = dir.path().join("gio_src");
+        let sub = src_dir.join("nested");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("hello.txt"), b"gio payload").unwrap();
+        let dst_dir = dir.path().join("gio_dst");
+
+        let cancel = Cancel::new();
+        let mut job = Job {
+            cancel: &cancel,
+            reporter: Reporter {
+                progress: Progress { done_bytes: 0, total_bytes: 11, done_items: 0, total_items: 2, current: None },
+                last: None,
+                callback: &|_| {},
+            },
+            failures: Vec::new(),
+            too_large: Vec::new(),
+            drive_location: None,
+            drive_fallback: "Disk".to_owned(),
+            drive_cache: OnceCell::new(),
+            into: Some(dst_dir.clone()),
+            counting_deletes: true,
+            pool: None,
+            stopped: None,
+            copied: Vec::new(),
+            folders: Vec::new(),
+        };
+        let g_src = gio::File::for_path(&src_dir);
+        let g_dst = gio::File::for_path(&dst_dir);
+        assert!(job.copy_gio(&g_src, &g_dst, false).is_ok());
+        assert_eq!(fs::read(dst_dir.join("nested/hello.txt")).unwrap(), b"gio payload");
+        // Copying again without merge returns Exists error.
+        assert!(matches!(job.copy_gio(&g_src, &g_dst, false), Err(Fault::Item(e)) if e.kind == ErrorKind::Exists));
+        // Copying with merge replaces existing files cleanly.
+        assert!(job.copy_gio(&g_src, &g_dst, true).is_ok());
+        assert!(job.delete_gio(&g_dst).is_ok());
+        assert!(!dst_dir.exists());
+
+        // Owned read-only 0o555 directory is deleted cleanly by delete_local (H239).
+        let ro_dir = dir.path().join("readonly_cache");
+        fs::create_dir_all(&ro_dir).unwrap();
+        fs::write(ro_dir.join("item.bin"), b"ro").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        assert!(job.delete_local(&ro_dir).is_ok());
+        assert!(!ro_dir.exists());
+
+        cancel.cancel();
+        assert!(matches!(job.copy_gio(&g_src, &g_dst, false), Err(Fault::Stop(e)) if e.kind == ErrorKind::Cancelled));
+    }
 }

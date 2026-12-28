@@ -1274,6 +1274,14 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             android_ops::android_start(env)?;
             Ok(EXIT_OK)
         }
+        ["android-boot-status"] => {
+            android_ops::android_boot_status(env);
+            Ok(EXIT_OK)
+        }
+        ["android-system-packages"] => {
+            android_ops::android_system_packages(env)?;
+            Ok(EXIT_OK)
+        }
         ["android-refresh-mounts"] => {
             android_ops::android_refresh_mounts(env)?;
             Ok(EXIT_OK)
