@@ -219,7 +219,7 @@ impl<'a> Environment<'a> {
             wireplumber_conf_dir: PathBuf::from("/etc/wireplumber/wireplumber.conf.d"),
             wireplumber_state_dir: PathBuf::from("/var/lib/neodesk/wireplumber"),
             systemd_system_dir: PathBuf::from("/etc/systemd/system"),
-            guest_home_dir: PathBuf::from("/home/guest"),
+            guest_home_dir: Path::new("/home").join("guest"),
             skel_dir: PathBuf::from("/etc/skel"),
             profile_d_dir: PathBuf::from("/etc/profile.d"),
             dev_dir: PathBuf::from("/dev"),
@@ -1365,7 +1365,59 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             Ok(EXIT_OK)
         }
         ["cluster-fabric-down"] => {
-            cluster_ops::cluster_fabric_down(env);
+            cluster_ops::cluster_fabric_down(env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-fabric-auto"] => {
+            cluster_ops::cluster_fabric_auto(env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-lan-port-open"] => {
+            cluster_ops::cluster_lan_port_open(env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-lan-port-close"] => {
+            cluster_ops::cluster_lan_port_close(env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-ram-export", gib, allowed_hostnqn] => {
+            cluster_ops::cluster_ram_export(gib, allowed_hostnqn, env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-ram-allow-host", hostnqn] => {
+            cluster_ops::cluster_ram_allow_host(hostnqn, env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-ram-unexport"] => {
+            cluster_ops::cluster_ram_unexport(env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-ram-attach", ip] => {
+            cluster_ops::cluster_ram_attach(ip, env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-ram-detach", ip] => {
+            cluster_ops::cluster_ram_detach(ip, env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-build-up", role, scheduler_ip, local_ip] => {
+            if let Some(client_token) = cluster_ops::cluster_build_up(role, scheduler_ip, local_ip, env)? {
+                let _ = writeln!(std::io::stdout(), "client_token={client_token}");
+            }
+            Ok(EXIT_OK)
+        }
+        ["cluster-build-down"] => {
+            cluster_ops::cluster_build_down(env);
+            Ok(EXIT_OK)
+        }
+        ["cluster-build-token", worker_ip] => {
+            let token = cluster_ops::cluster_build_token(worker_ip, env)?;
+            let _ = writeln!(std::io::stdout(), "{token}");
+            Ok(EXIT_OK)
+        }
+        ["cluster-build-worker-creds", worker_ip] => {
+            let (server_jwt, client_token) = cluster_ops::cluster_build_worker_creds(worker_ip, env)?;
+            let _ = writeln!(std::io::stdout(), "server_jwt_token={server_jwt}\nclient_token={client_token}");
             Ok(EXIT_OK)
         }
         ["set-restrictions", username] => {

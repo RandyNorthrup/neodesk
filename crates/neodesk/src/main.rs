@@ -151,7 +151,7 @@ enum Native {
     BarMenuBar(String),
     /// `media` / `drives`: OS-wide drive letters, automount sync, and removable-media `AutoPlay`.
     Drives(Vec<String>),
-    /// `cluster [status|worker|encode|llm ...]`: Thunderbolt daisy-chain unified compute cluster CLI.
+    /// `cluster [status|pair|unpair|ram-pool|build-pool|worker|encode|llm ...]`: unified compute cluster CLI.
     Cluster(Vec<String>),
     /// `devices list [--all | --json]`: inspect bare-metal hardware inventory from the CLI (`H237`).
     DevicesList {
@@ -902,31 +902,595 @@ fn drives_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
     }
 }
 
-#[allow(clippy::too_many_lines)] // dispatches cluster status/worker/encode/llm subcommands
+#[allow(clippy::too_many_lines)] // dispatches cluster status/pair/unpair/ram-pool/build-pool/worker/encode/llm subcommands
 fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
-    use neodesk_core::cluster::{self, ClusterCodec, ClusterConfig, ClusterNodeInfo, ClusterPoolSummary};
+    use neodesk_core::cluster::{
+        self, ClusterCodec, ClusterConfig, ClusterNodeInfo, ClusterPoolSummary, ClusterRole, ClusterRuntimeState,
+        MAX_RAM_EXPORT_GIB, PairingOffer,
+    };
 
-    let cfg = ClusterConfig::load_or_default(&ClusterConfig::path(dirs));
+    const USAGE: &str = "\
+usage: neodesk cluster <subcommand> [args...]
+
+subcommands:
+  toggle | open | close                                 Open or close the Cluster UI window
+  status                                                Show unified pool, nodes, RAM pool & build pool status
+  pair offer                                            Generate a 6-digit LAN pairing code (valid 120 s)
+  pair <IP[:PORT]> <6-DIGIT-CODE>                       Explicitly pair a wired Ethernet / LAN peer
+  pair probe <IP[:PORT]>                                Read-only check if a LAN peer is Available to Pair
+  unpair <IP|NODE_ID|HOSTNAME>                          Immediately revoke a paired LAN or Thunderbolt peer
+  allow <IP|NODE_ID>                                    Remove a peer from the revoked list so it can rejoin
+  ram-pool [status]                                     Show kernel nvme-tcp remote RAM pool status
+  ram-pool export <1..64> [--for-hostnqn <HOSTNQN>]     Export host RAM (<=50% available) strictly to one verified peer NQN
+  ram-pool unexport                                     Tear down local nvmet-tcp RAM export and release RAM
+  ram-pool attach <10.240.x.y>                          Attach peer remote RAM tier as priority-100 swap
+  ram-pool detach <10.240.x.y>                          Swapoff & disconnect peer remote RAM tier
+  build-pool [status]                                   Show sccache-dist compilation pool status
+  build-pool up coordinator [10.240.x.y]                Start sccache-dist scheduler + local build server
+  build-pool up worker <SCHED_IP> [LOCAL_IP]            Join coordinator's sccache-dist compilation pool
+  build-pool down                                       Stop sccache-dist build pool and purge runtime keys
+  worker [--bind IP] [--port P] [--no-rpc] [--role R]   Run authenticated worker/coordinator daemon
+  encode <IN> <OUT> [--codec C] [--peers P1,P2]         Distributed parallel ffmpeg media transcoding
+  llm <MODEL.gguf> [--port PORT]                        Launch pooled llama-server across all RPC workers";
+
+    let run_helper = |args: &[&str], stdin_payload: Option<&str>| -> Result<String, u8> {
+        if !Path::new(theme_apply::HELPER).is_file() {
+            complain("neodesk-helper is not installed");
+            return Err(EXIT_FAILED);
+        }
+        let mut cmd = Command::new(theme_apply::PKEXEC);
+        cmd.arg(theme_apply::HELPER).args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if stdin_payload.is_some() {
+            cmd.stdin(Stdio::piped());
+        } else {
+            cmd.stdin(Stdio::null());
+        }
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                complain(&format!("failed to launch neodesk-helper: {err}"));
+                return Err(EXIT_FAILED);
+            }
+        };
+        if let Some(payload) = stdin_payload
+            && let Some(mut stdin) = child.stdin.take()
+        {
+            let _ = stdin.write_all(payload.as_bytes());
+            let _ = stdin.flush();
+        }
+        match child.wait_with_output() {
+            Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+            Ok(out) => {
+                let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                if !err_msg.is_empty() {
+                    complain(&err_msg);
+                }
+                Err(EXIT_FAILED)
+            }
+            Err(err) => {
+                complain(&format!("neodesk-helper failed: {err}"));
+                Err(EXIT_FAILED)
+            }
+        }
+    };
+
+    let notify_warm_cluster_reload = || {
+        if let Ok(socket) = dirs.socket(ipc::WARM_SOCKET) {
+            let _ = ipc::call(&socket, &Request::new("cluster").with("action", "reload"), Duration::from_secs(2));
+        }
+    };
+
+    let daemon_sock = dirs.runtime_dir.as_deref().map(|d| d.join("neodesk-cluster/daemon.sock"));
+    let cfg_path = ClusterConfig::path(dirs);
     let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    if matches!(words.as_slice(), ["help"]) {
+        say(USAGE);
+        return EXIT_OK;
+    }
+    let cfg = match ClusterConfig::load(&cfg_path) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            complain(&format!("could not load {}: {err}", cfg_path.display()));
+            return EXIT_FAILED;
+        }
+    };
     match words.as_slice() {
         ["status"] => {
-            let local = ClusterNodeInfo::probe_local(cfg.control_port, None);
+            let local_rpc = (cfg.role != ClusterRole::Off && cfg.enable_llm_rpc).then_some(cfg.llm_rpc_port);
+            let local = ClusterNodeInfo::probe_local(cfg.control_port, local_rpc);
             let mut nodes = vec![local];
-            for peer in &cfg.peers {
-                if let Ok(info) = cluster::probe_peer(peer, &cfg.shared_secret, Duration::from_secs(2)) {
+            let mut probed_ips: Vec<String> = Vec::new();
+            for (ep, sec, _transport) in cfg.trusted_pool_endpoints() {
+                if let Ok(info) = cluster::probe_peer(&ep, &sec, Duration::from_secs(2)) {
+                    probed_ips.push(info.address.clone());
                     nodes.push(info);
                 }
             }
+            if cluster::cluster_fabric_ipv4().is_some() {
+                for disc in cluster::discover_thunderbolt_peers(&cfg, Duration::from_millis(250)) {
+                    if !probed_ips.contains(&disc.address) {
+                        let ep = format!("{}:{}", disc.address, disc.control_port);
+                        let tok = cfg.secret_for_endpoint(&ep).unwrap_or(&cfg.shared_secret);
+                        if let Ok(info) = cluster::probe_peer(&ep, tok, Duration::from_secs(1)) {
+                            probed_ips.push(info.address.clone());
+                            nodes.push(info);
+                        }
+                    }
+                }
+            }
             let pool = ClusterPoolSummary::aggregate(&nodes);
-            if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({ "pool": pool, "nodes": nodes })) {
+            let paired_summary: Vec<Value> = cfg
+                .paired_lan_peers
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "address": p.address,
+                        "control_port": p.control_port,
+                        "hostname": p.hostname,
+                        "paired_unix": p.paired_unix,
+                    })
+                })
+                .collect();
+            if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
+                "role": cfg.role,
+                "fabric_ipv4": cluster::cluster_fabric_ipv4(),
+                "pool": pool,
+                "nodes": nodes,
+                "paired_lan_peers": paired_summary,
+                "revoked_peers": cfg.revoked_peers,
+                "attached_ram_pools": cluster::local_attached_ram_pools(),
+                "build_pool": cluster::local_build_pool_status(),
+            })) {
                 say(&json);
             }
             EXIT_OK
         }
+        ["pair", "offer"] => {
+            let offer = match PairingOffer::generate() {
+                Ok(offer) => offer,
+                Err(err) => {
+                    complain(&format!("could not generate pairing offer: {err}"));
+                    return EXIT_FAILED;
+                }
+            };
+            let offer_path = PairingOffer::path(dirs);
+            if let Err(err) = offer.save(&offer_path) {
+                complain(&format!("could not save pairing offer: {err}"));
+                return EXIT_FAILED;
+            }
+            let _ = cluster::notify_daemon_reload(daemon_sock.as_deref());
+            notify_warm_cluster_reload();
+            // H1: Open LAN control port best-effort so Ethernet peers can complete SPEKE PAKE pairing.
+            if Path::new(theme_apply::HELPER).is_file()
+                && let Err(err) = cluster::run_cluster_helper(&["cluster-lan-port-open"])
+            {
+                let _ = writeln!(io::stderr(), "neodesk: note: could not open LAN pairing port automatically ({err})");
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
+                "code": offer.code,
+                "expires_in_secs": offer.remaining_secs(),
+                "expires_unix": offer.expires_unix,
+            })) {
+                say(&json);
+            }
+            EXIT_OK
+        }
+        ["pair", "probe", endpoint] => match cluster::probe_available_peer(endpoint, Duration::from_secs(2)) {
+            Ok(peer) => {
+                if let Ok(json) = serde_json::to_string_pretty(&peer) {
+                    say(&json);
+                }
+                EXIT_OK
+            }
+            Err(err) => {
+                complain(&err);
+                EXIT_FAILED
+            }
+        },
+        ["pair", endpoint, code] => {
+            match cluster::pair_with_lan_peer(endpoint, code, cfg.control_port, Duration::from_secs(5)) {
+                Ok(paired) => {
+                    let summary = serde_json::json!({
+                        "paired": true,
+                        "address": paired.address,
+                        "control_port": paired.control_port,
+                        "hostname": paired.hostname,
+                        "paired_unix": paired.paired_unix,
+                    });
+                    if let Err(err) = ClusterConfig::update(&cfg_path, |c| {
+                        c.add_paired_lan_peer(paired);
+                        Ok(())
+                    }) {
+                        complain(&format!("paired peer approved, but failed saving cluster.toml: {err}"));
+                        return EXIT_FAILED;
+                    }
+                    let _ = cluster::notify_daemon_reload(daemon_sock.as_deref());
+                    notify_warm_cluster_reload();
+                    if Path::new(theme_apply::HELPER).is_file() {
+                        let _ = cluster::run_cluster_helper(&["cluster-lan-port-open"]);
+                    }
+                    if let Ok(json) = serde_json::to_string_pretty(&summary) {
+                        say(&json);
+                    }
+                    EXIT_OK
+                }
+                Err(err) => {
+                    complain(&err);
+                    EXIT_FAILED
+                }
+            }
+        }
+        ["unpair" | "revoke", target] => {
+            let mut outcome_opt = None;
+            let updated_cfg = match ClusterConfig::update(&cfg_path, |c| {
+                let outcome = c.revoke_peer_detailed(target)?;
+                outcome_opt = Some(outcome);
+                Ok(())
+            }) {
+                Ok(updated) => updated,
+                Err(err) => {
+                    if !err.contains("ambiguous hostname") {
+                        let live_evicted = cluster::notify_daemon_revoke(target, daemon_sock.as_deref());
+                        if live_evicted {
+                            complain(&format!("live daemon evicted {target}, but failed updating cluster.toml: {err}"));
+                            return EXIT_FAILED;
+                        }
+                    }
+                    complain(&format!("failed updating cluster.toml: {err}"));
+                    return EXIT_FAILED;
+                }
+            };
+            let live_target = outcome_opt
+                .as_ref()
+                .and_then(|o| o.revoked_ips.first().or_else(|| o.revoked_ids.first()))
+                .map_or(*target, String::as_str);
+            let live_revoked = cluster::notify_daemon_revoke(live_target, daemon_sock.as_deref());
+            notify_warm_cluster_reload();
+            let removed_disk = outcome_opt.as_ref().is_some_and(|o| o.removed);
+            let rotated = outcome_opt.as_ref().is_some_and(|o| o.rotated_secret);
+            let revoked_lan = outcome_opt.as_ref().is_some_and(|o| o.revoked_lan);
+            let revoked_tb = outcome_opt.as_ref().is_some_and(|o| o.revoked_thunderbolt);
+            if !removed_disk && !live_revoked {
+                complain(&format!("no paired or Thunderbolt peer matched {target:?}"));
+                return EXIT_FAILED;
+            }
+            // H1: Close LAN port best-effort when unpairing the last LAN peer with no active offer.
+            if revoked_lan
+                && updated_cfg.paired_lan_peers.is_empty()
+                && PairingOffer::load_valid(&PairingOffer::path(dirs)).is_none()
+                && Path::new(theme_apply::HELPER).is_file()
+            {
+                let _ = cluster::run_cluster_helper(&["cluster-lan-port-close"]);
+            }
+            let mut cleanup_warnings: Vec<String> = Vec::new();
+            // H3: Clean up active Thunderbolt RAM exports/attachments and rotate build-pool keys on TB revocation.
+            // Never silently swallow RAM unexport or detach refusals (e.g. peer still connected on port 4420).
+            if revoked_tb && Path::new(theme_apply::HELPER).is_file() {
+                if let Some(ref outcome) = outcome_opt {
+                    for (attached_ip, _) in cluster::local_attached_ram_pools() {
+                        if outcome.revoked_ips.contains(&attached_ip)
+                            && let Err(err) = cluster::run_cluster_helper(&["cluster-ram-detach", &attached_ip])
+                        {
+                            let msg = format!(
+                                "Peer revoked, but detaching remote RAM from {attached_ip} failed ({err}) — run `neodesk cluster ram-pool detach {attached_ip}` once swap is free."
+                            );
+                            let _ = writeln!(io::stderr(), "neodesk: warning: {msg}");
+                            cleanup_warnings.push(msg);
+                        }
+                    }
+                }
+                if cluster::local_ram_export_gib() > 0 {
+                    match cluster::run_cluster_helper(&["cluster-ram-unexport"]) {
+                        Ok(_) => {
+                            let _ = ClusterConfig::update(&cfg_path, |c| {
+                                c.ram_pool_export_gib = 0;
+                                Ok(())
+                            });
+                        }
+                        Err(err) => {
+                            let msg = format!(
+                                "Peer revoked, but RAM export is still in use on port 4420 — detach the remote peer first ({err})"
+                            );
+                            let _ = writeln!(io::stderr(), "neodesk: warning: {msg}");
+                            cleanup_warnings.push(msg);
+                        }
+                    }
+                }
+                if cluster::local_build_pool_status().is_some() {
+                    match cluster::run_cluster_helper(&["cluster-build-down"]) {
+                        Ok(_) => {
+                            let _ = cluster::restore_user_sccache_config(dirs);
+                            let _ = ClusterConfig::update(&cfg_path, |c| {
+                                c.build_pool_role = None;
+                                Ok(())
+                            });
+                        }
+                        Err(err) => {
+                            let msg = format!(
+                                "Peer revoked, but stopping build pool to rotate sccache-dist keys failed ({err}) — run `neodesk cluster build-pool down` manually."
+                            );
+                            let _ = writeln!(io::stderr(), "neodesk: warning: {msg}");
+                            cleanup_warnings.push(msg);
+                        }
+                    }
+                }
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
+                "revoked": true,
+                "target": target,
+                "live_daemon_evicted": live_revoked,
+                "rotated_secret": rotated,
+                "revoked_ids": outcome_opt.as_ref().map_or(&[][..], |o| o.revoked_ids.as_slice()),
+                "warnings": cleanup_warnings,
+            })) {
+                say(&json);
+            }
+            EXIT_OK
+        }
+        ["allow" | "unrevoke", target] => {
+            let mut removed_disk = false;
+            let updated_cfg = match ClusterConfig::update(&cfg_path, |c| {
+                removed_disk = c.unrevoke_peer(target);
+                Ok(())
+            }) {
+                Ok(updated) => updated,
+                Err(err) => {
+                    complain(&format!("failed updating cluster.toml: {err}"));
+                    return EXIT_FAILED;
+                }
+            };
+            let live_updated = cluster::notify_daemon_unrevoke(target, daemon_sock.as_deref());
+            let _ = cluster::notify_daemon_reload(daemon_sock.as_deref());
+            notify_warm_cluster_reload();
+            if !removed_disk && !live_updated {
+                complain(&format!("no revoked peer matched {target:?}"));
+                return EXIT_FAILED;
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
+                "allowed": true,
+                "target": target,
+                "live_daemon_updated": live_updated,
+                "revoked_peers": updated_cfg.revoked_peers,
+            })) {
+                say(&json);
+            }
+            EXIT_OK
+        }
+        ["ram-pool"] | ["ram-pool", "status"] => {
+            if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
+                "exported_gib": cluster::local_ram_export_gib(),
+                "max_export_gib": cluster::max_ram_export_gib_for_host(),
+                "hostnqn": cluster::local_nvme_hostnqn(),
+                "attached_pools": cluster::local_attached_ram_pools(),
+            })) {
+                say(&json);
+            }
+            EXIT_OK
+        }
+        ["ram-pool", "export", gib_raw, extra @ ..] => {
+            let Ok(gib) = gib_raw.parse::<u32>() else {
+                complain(&format!("invalid GiB amount {gib_raw:?} (expected 1..={MAX_RAM_EXPORT_GIB})"));
+                return EXIT_USAGE;
+            };
+            if !(1..=MAX_RAM_EXPORT_GIB).contains(&gib) {
+                complain(&format!("RAM export must be between 1 and {MAX_RAM_EXPORT_GIB} GiB"));
+                return EXIT_USAGE;
+            }
+            let explicit_nqn = match parse_ram_export_args(extra) {
+                Ok(nqn) => nqn,
+                Err(msg) => {
+                    complain(msg);
+                    return EXIT_USAGE;
+                }
+            };
+            // BLOCKER #2: ALWAYS pass a single verified target `nvme_hostnqn` to `cluster-ram-export`!
+            let allowed_hostnqn = if let Some(nqn) = explicit_nqn {
+                nqn.to_owned()
+            } else {
+                let local = ClusterNodeInfo::probe_local(cfg.control_port, None);
+                let mut nodes = vec![local];
+                let mut probed_ips: Vec<String> = Vec::new();
+                for (ep, sec, _transport) in cfg.trusted_pool_endpoints() {
+                    if let Ok(info) = cluster::probe_peer(&ep, &sec, Duration::from_secs(2)) {
+                        probed_ips.push(info.address.clone());
+                        nodes.push(info);
+                    }
+                }
+                if cluster::cluster_fabric_ipv4().is_some() {
+                    for disc in cluster::discover_thunderbolt_peers(&cfg, Duration::from_millis(250)) {
+                        if !probed_ips.contains(&disc.address) {
+                            let ep = format!("{}:{}", disc.address, disc.control_port);
+                            let tok = cfg.secret_for_endpoint(&ep).unwrap_or(&cfg.shared_secret);
+                            if let Ok(info) = cluster::probe_peer(&ep, tok, Duration::from_secs(1)) {
+                                probed_ips.push(info.address.clone());
+                                nodes.push(info);
+                            }
+                        }
+                    }
+                }
+                match cluster::resolve_ram_export_target_hostnqn(&nodes) {
+                    Ok(nqn) => nqn,
+                    Err(msg) => {
+                        complain(&msg);
+                        return EXIT_FAILED;
+                    }
+                }
+            };
+            match run_helper(&["cluster-ram-export", gib_raw, &allowed_hostnqn], None) {
+                Ok(_) => {
+                    let _ = ClusterConfig::update(&cfg_path, |c| {
+                        c.ram_pool_export_gib = gib;
+                        Ok(())
+                    });
+                    EXIT_OK
+                }
+                Err(code) => code,
+            }
+        }
+        ["ram-pool", "unexport"] => match run_helper(&["cluster-ram-unexport"], None) {
+            Ok(_) => {
+                let _ = ClusterConfig::update(&cfg_path, |c| {
+                    c.ram_pool_export_gib = 0;
+                    Ok(())
+                });
+                EXIT_OK
+            }
+            Err(code) => code,
+        },
+        ["ram-pool", "attach", ip] => {
+            if !cluster::is_valid_cluster_ip(ip) {
+                complain(&format!("refusing non-Thunderbolt IP {ip:?} (must be 10.240.<1..254>.<1..254>)"));
+                return EXIT_USAGE;
+            }
+            match run_helper(&["cluster-ram-attach", ip], None) {
+                Ok(_) => EXIT_OK,
+                Err(code) => code,
+            }
+        }
+        ["ram-pool", "detach", ip] => {
+            if !cluster::is_valid_cluster_ip(ip) {
+                complain(&format!("refusing non-Thunderbolt IP {ip:?} (must be 10.240.<1..254>.<1..254>)"));
+                return EXIT_USAGE;
+            }
+            match run_helper(&["cluster-ram-detach", ip], None) {
+                Ok(_) => EXIT_OK,
+                Err(code) => code,
+            }
+        }
+        ["build-pool"] | ["build-pool", "status"] => {
+            if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
+                "fabric_ipv4": cluster::cluster_fabric_ipv4(),
+                "local": cluster::local_build_pool_status(),
+            })) {
+                say(&json);
+            }
+            EXIT_OK
+        }
+        ["build-pool", "up", "coordinator", extra @ ..] => {
+            let local_ip = match extra {
+                [] => {
+                    let Some(ip) = cluster::cluster_fabric_ipv4() else {
+                        complain(
+                            "nd-cluster0 Thunderbolt fabric is not up (pass explicit 10.240.x.y or enable fabric)",
+                        );
+                        return EXIT_FAILED;
+                    };
+                    ip
+                }
+                [ip] => (*ip).to_owned(),
+                _ => {
+                    complain("usage: neodesk cluster build-pool up coordinator [10.240.x.y]");
+                    return EXIT_USAGE;
+                }
+            };
+            if !cluster::is_valid_cluster_ip(&local_ip) {
+                complain(&format!("invalid cluster IP {local_ip:?} (must be 10.240.<1..254>.<1..254>)"));
+                return EXIT_USAGE;
+            }
+            match run_helper(&["cluster-build-up", "coordinator", &local_ip, &local_ip], None) {
+                Ok(stdout) => {
+                    // M5: Write ~/.config/sccache/config as the unprivileged user with 0600 atomic create + backup.
+                    if let Some(client_tok) = cluster::parse_helper_client_token(&stdout)
+                        && let Err(err) = cluster::install_user_sccache_config(dirs, &local_ip, &client_tok)
+                    {
+                        complain(&format!("build pool started, but could not write user sccache config: {err}"));
+                        return EXIT_FAILED;
+                    }
+                    let _ = ClusterConfig::update(&cfg_path, |c| {
+                        c.build_pool_role = Some("coordinator".to_owned());
+                        Ok(())
+                    });
+                    EXIT_OK
+                }
+                Err(code) => code,
+            }
+        }
+        ["build-pool", "up", "worker", scheduler_ip, extra @ ..] => {
+            let local_ip = match extra {
+                [] => {
+                    let Some(ip) = cluster::cluster_fabric_ipv4() else {
+                        complain("nd-cluster0 Thunderbolt fabric is not up (pass explicit local 10.240.x.y)");
+                        return EXIT_FAILED;
+                    };
+                    ip
+                }
+                [ip] => (*ip).to_owned(),
+                _ => {
+                    complain("usage: neodesk cluster build-pool up worker <SCHEDULER_IP> [LOCAL_IP]");
+                    return EXIT_USAGE;
+                }
+            };
+            if !cluster::is_valid_cluster_ip(scheduler_ip) || !cluster::is_valid_cluster_ip(&local_ip) {
+                complain("scheduler_ip and local_ip must both be strictly inside 10.240.<1..254>.<1..254>");
+                return EXIT_USAGE;
+            }
+            let (stdin_payload, mut client_tok_opt) = if let Ok(path) = std::env::var("NEODESK_SCCACHE_TOKEN_FILE") {
+                match std::fs::read_to_string(&path) {
+                    Ok(raw) if !raw.trim().is_empty() => {
+                        let tok = cluster::parse_helper_client_token(&raw);
+                        (raw, tok)
+                    }
+                    Ok(_) => {
+                        complain("NEODESK_SCCACHE_TOKEN_FILE is empty");
+                        return EXIT_FAILED;
+                    }
+                    Err(err) => {
+                        complain(&format!("could not read NEODESK_SCCACHE_TOKEN_FILE: {err}"));
+                        return EXIT_FAILED;
+                    }
+                }
+            } else {
+                let coord_ep = format!("{scheduler_ip}:{}", cfg.control_port);
+                let join_secret = cfg.secret_for_endpoint(&coord_ep).unwrap_or(&cfg.shared_secret);
+                match cluster::request_build_pool_join(&coord_ep, join_secret, &local_ip, Duration::from_secs(5)) {
+                    Ok(creds) => (
+                        format!("server_jwt_token={}\nclient_token={}\n", creds.server_jwt_token, creds.client_token),
+                        Some(creds.client_token),
+                    ),
+                    Err(err) => {
+                        complain(&format!("could not obtain build pool credentials from {coord_ep}: {err}"));
+                        return EXIT_FAILED;
+                    }
+                }
+            };
+            match run_helper(&["cluster-build-up", "worker", scheduler_ip, &local_ip], Some(&stdin_payload)) {
+                Ok(stdout) => {
+                    if client_tok_opt.is_none() {
+                        client_tok_opt = cluster::parse_helper_client_token(&stdout);
+                    }
+                    if let Some(tok) = client_tok_opt
+                        && let Err(err) = cluster::install_user_sccache_config(dirs, scheduler_ip, &tok)
+                    {
+                        complain(&format!("build worker started, but could not write user sccache config: {err}"));
+                        return EXIT_FAILED;
+                    }
+                    let _ = ClusterConfig::update(&cfg_path, |c| {
+                        c.build_pool_role = Some("worker".to_owned());
+                        Ok(())
+                    });
+                    EXIT_OK
+                }
+                Err(code) => code,
+            }
+        }
+        ["build-pool", "down"] => match run_helper(&["cluster-build-down"], None) {
+            Ok(_) => {
+                if let Err(err) = cluster::restore_user_sccache_config(dirs) {
+                    complain(&format!("build pool stopped, but could not restore user sccache config: {err}"));
+                }
+                let _ = ClusterConfig::update(&cfg_path, |c| {
+                    c.build_pool_role = None;
+                    Ok(())
+                });
+                EXIT_OK
+            }
+            Err(code) => code,
+        },
         ["worker", extra @ ..] => {
             let mut bind = cluster::cluster_fabric_ipv4().unwrap_or_else(|| "127.0.0.1".to_owned());
             let mut port = cfg.control_port;
             let mut rpc_port = cfg.enable_llm_rpc.then_some(cfg.llm_rpc_port);
+            let mut role = if cfg.role == ClusterRole::Off { ClusterRole::Worker } else { cfg.role };
             let mut secret = std::env::var("NEODESK_CLUSTER_SECRET")
                 .ok()
                 .map(|s| s.trim().to_owned())
@@ -945,6 +1509,17 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
                             return EXIT_USAGE;
                         };
                         port = p;
+                        i += 2;
+                    }
+                    "--role" if i + 1 < extra.len() => {
+                        role = match extra[i + 1] {
+                            "coordinator" => ClusterRole::Coordinator,
+                            "worker" => ClusterRole::Worker,
+                            other => {
+                                complain(&format!("invalid --role {other:?} (expected coordinator or worker)"));
+                                return EXIT_USAGE;
+                            }
+                        };
                         i += 2;
                     }
                     "--no-rpc" => {
@@ -979,8 +1554,34 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
                     }
                 }
             }
+            // BLOCKER B5: Never bind unauthenticated ggml-rpc-server to 0.0.0.0 or LAN!
+            if rpc_port.is_some() && !cluster::is_valid_cluster_ip(&bind) && bind != "127.0.0.1" {
+                let fabric_ip = cluster::cluster_fabric_ipv4();
+                if let Some(tb_ip) = cluster::safe_llm_rpc_bind_addr(&bind, fabric_ip.as_deref()) {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "neodesk: warning: refusing to bind unauthenticated ggml-rpc-server to {bind}; binding ggml-rpc-server strictly to nd-cluster0 ({tb_ip})"
+                    );
+                } else {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "neodesk: warning: refusing to bind unauthenticated ggml-rpc-server to {bind} (nd-cluster0 is not active); skipping ggml-rpc-server"
+                    );
+                    rpc_port = None;
+                }
+            }
+            let mut run_cfg = cfg.clone();
+            run_cfg.role = role;
+            run_cfg.shared_secret = secret;
+            run_cfg.control_port = port;
+            let state = std::sync::Arc::new(ClusterRuntimeState::from_config(
+                &run_cfg,
+                Some(cfg_path),
+                Some(PairingOffer::path(dirs)),
+            ));
+            state.set_control_socket_path(cluster::daemon_control_socket_path());
             let stop = std::sync::atomic::AtomicBool::new(false);
-            if let Err(err) = cluster::run_worker_daemon(&bind, port, rpc_port, &secret, &stop) {
+            if let Err(err) = cluster::run_worker_daemon_with_state(&bind, port, rpc_port, &state, &stop) {
                 complain(&err);
                 return EXIT_FAILED;
             }
@@ -988,12 +1589,9 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
         }
         ["encode", input, output, extra @ ..] => {
             let mut codec = ClusterCodec::H264;
-            let mut peers = cfg.peers.clone();
-            let mut secret = std::env::var("NEODESK_CLUSTER_SECRET")
-                .ok()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| cfg.shared_secret.clone());
+            let mut explicit_peers: Option<Vec<String>> = None;
+            let mut secret_override: Option<String> =
+                std::env::var("NEODESK_CLUSTER_SECRET").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
             let mut i = 0;
             while i < extra.len() {
                 match extra[i] {
@@ -1006,12 +1604,13 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
                         i += 2;
                     }
                     "--peers" if i + 1 < extra.len() => {
-                        peers = extra[i + 1].split(',').filter(|s| !s.is_empty()).map(str::to_owned).collect();
+                        explicit_peers =
+                            Some(extra[i + 1].split(',').filter(|s| !s.is_empty()).map(str::to_owned).collect());
                         i += 2;
                     }
                     "--secret-file" if i + 1 < extra.len() => {
                         match std::fs::read_to_string(extra[i + 1]) {
-                            Ok(text) if !text.trim().is_empty() => text.trim().clone_into(&mut secret),
+                            Ok(text) if !text.trim().is_empty() => secret_override = Some(text.trim().to_owned()),
                             Ok(_) => {
                                 complain("secret file is empty");
                                 return EXIT_USAGE;
@@ -1028,7 +1627,7 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
                             io::stderr(),
                             "neodesk: note: prefer NEODESK_CLUSTER_SECRET or --secret-file over --secret to keep secrets out of process arguments"
                         );
-                        extra[i + 1].clone_into(&mut secret);
+                        secret_override = Some(extra[i + 1].to_owned());
                         i += 2;
                     }
                     other => {
@@ -1037,10 +1636,33 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
                     }
                 }
             }
-            if peers.is_empty() {
-                peers.push(format!("127.0.0.1:{}", cfg.control_port));
+            let mut targets: Vec<(String, String)> = if let Some(peers) = explicit_peers {
+                let mut resolved = Vec::with_capacity(peers.len());
+                for ep in peers {
+                    let tok = if let Some(override_tok) = secret_override.as_deref() {
+                        override_tok.to_owned()
+                    } else if let Some(tok) = cfg.secret_for_endpoint(&ep) {
+                        tok.to_owned()
+                    } else {
+                        complain(&format!(
+                            "refusing to send cluster credentials to unpaired or revoked peer {ep:?} — pair with 6-digit code first"
+                        ));
+                        return EXIT_FAILED;
+                    };
+                    resolved.push((ep, tok));
+                }
+                resolved
+            } else {
+                cfg.trusted_pool_endpoints()
+                    .into_iter()
+                    .map(|(ep, sec, _)| (ep, secret_override.clone().unwrap_or(sec)))
+                    .collect()
+            };
+            if targets.is_empty() {
+                let sec = secret_override.unwrap_or_else(|| cfg.shared_secret.clone());
+                targets.push((format!("127.0.0.1:{}", cfg.control_port), sec));
             }
-            match cluster::distributed_encode(Path::new(input), Path::new(output), codec, &peers, &secret) {
+            match cluster::distributed_encode_with_tokens(Path::new(input), Path::new(output), codec, &targets) {
                 Ok(report) => {
                     if let Ok(json) = serde_json::to_string_pretty(&report) {
                         say(&json);
@@ -1064,8 +1686,8 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
             }
             let local = ClusterNodeInfo::probe_local(cfg.control_port, None);
             let mut nodes = vec![local];
-            for peer in &cfg.peers {
-                if let Ok(info) = cluster::probe_peer(peer, &cfg.shared_secret, Duration::from_secs(2)) {
+            for (ep, sec, _transport) in cfg.trusted_pool_endpoints() {
+                if let Ok(info) = cluster::probe_peer(&ep, &sec, Duration::from_secs(2)) {
                     nodes.push(info);
                 }
             }
@@ -1080,9 +1702,30 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
             EXIT_FAILED
         }
         _ => {
-            complain("usage: neodesk cluster [toggle|open|close|status|worker|encode <IN> <OUT>|llm <MODEL.gguf>]");
+            complain(USAGE);
             EXIT_USAGE
         }
+    }
+}
+
+fn parse_ram_export_args<'a>(extra: &[&'a str]) -> Result<Option<&'a str>, &'static str> {
+    match extra {
+        [] => Ok(None),
+        ["--for-hostnqn", nqn] => {
+            if neodesk_core::cluster::is_valid_nvme_hostnqn(nqn) {
+                Ok(Some(*nqn))
+            } else {
+                Err("invalid --for-hostnqn value (expected valid nqn.* host NQN)")
+            }
+        }
+        [nqn] if !nqn.starts_with('-') => {
+            if neodesk_core::cluster::is_valid_nvme_hostnqn(nqn) {
+                Ok(Some(*nqn))
+            } else {
+                Err("invalid allowed_hostnqn value (expected valid nqn.* host NQN)")
+            }
+        }
+        _ => Err("usage: neodesk cluster ram-pool export <1..64> [--for-hostnqn <ALLOWED_HOSTNQN>]"),
     }
 }
 
@@ -1885,5 +2528,91 @@ mod tests {
         assert_eq!(pyrepr::json(&serde_json::json!(51.0)), "51.0");
         assert_eq!(pyrepr::printed(&serde_json::json!("rebuilding")), "rebuilding");
         assert_eq!(pyrepr::json(&serde_json::json!(null)), "None");
+    }
+
+    #[test]
+    fn ram_export_cli_parses_for_hostnqn_and_rejects_invalid_nqns() {
+        let valid = "nqn.2014-08.org.nvmexpress:uuid:coord-1234";
+        assert_eq!(parse_ram_export_args(&[]), Ok(None));
+        assert_eq!(parse_ram_export_args(&["--for-hostnqn", valid]), Ok(Some(valid)));
+        assert_eq!(parse_ram_export_args(&[valid]), Ok(Some(valid)));
+        assert!(parse_ram_export_args(&["--for-hostnqn", "not-an-nqn"]).is_err());
+        assert!(parse_ram_export_args(&["--for-hostnqn", "../bad"]).is_err());
+        assert!(parse_ram_export_args(&["--unknown", valid]).is_err());
+        assert!(parse_ram_export_args(&[valid, "extra"]).is_err());
+    }
+
+    #[test]
+    fn cluster_cli_unpair_refuses_ambiguous_hostname_and_allow_restores_peer() {
+        use neodesk_core::cluster::{ClusterConfig, ClusterRole, TrustedTbPeer, node_id_from_seed};
+
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("neodesk-cli-cluster-test-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("create temp test dir");
+        let _guard = TempDirGuard(root.clone());
+
+        let dirs = XdgDirs {
+            home: root.clone(),
+            config_home: root.join("config"),
+            data_home: root.join("data"),
+            state_home: root.join("state"),
+            cache_home: root.join("cache"),
+            runtime_dir: Some(root.join("run")),
+        };
+        let cfg_path = ClusterConfig::path(&dirs);
+        let nid_b = node_id_from_seed("cli-worker-b");
+        let nid_c = node_id_from_seed("cli-worker-c");
+        let mut cfg = ClusterConfig {
+            role: ClusterRole::Coordinator,
+            shared_secret: "cli-coord-test-000000000".to_owned(),
+            ..ClusterConfig::default()
+        };
+        cfg.add_trusted_tb_peer(TrustedTbPeer {
+            node_id: nid_b.clone(),
+            ip: "10.240.10.2".to_owned(),
+            control_port: 44_710,
+            hostname: "neodesk".to_owned(),
+            peer_token: "b".repeat(64),
+            nvme_hostnqn: None,
+        });
+        cfg.add_trusted_tb_peer(TrustedTbPeer {
+            node_id: nid_c,
+            ip: "10.240.10.3".to_owned(),
+            control_port: 44_710,
+            hostname: "neodesk".to_owned(),
+            peer_token: "c".repeat(64),
+            nvme_hostnqn: None,
+        });
+        cfg.save(&cfg_path).expect("save cluster.toml");
+
+        // Ambiguous shared hostname `"neodesk"` MUST be refused by CLI unpair!
+        assert_eq!(cluster_command(&dirs, &words("unpair neodesk")), EXIT_FAILED);
+        let unchanged = ClusterConfig::load(&cfg_path).expect("reload after ambiguous");
+        assert_eq!(unchanged.revoked_peers, Vec::<String>::new());
+        assert_eq!(unchanged.trusted_tb_peers.len(), 2);
+
+        // Unpairing by IP revokes ONLY worker B (IP + node_id, never hostname) and keeps worker C!
+        assert_eq!(cluster_command(&dirs, &words("unpair 10.240.10.2")), EXIT_OK);
+        let after_revoke = ClusterConfig::load(&cfg_path).expect("reload after revoke");
+        assert!(after_revoke.is_peer_revoked("10.240.10.2"));
+        assert!(after_revoke.is_peer_revoked(&nid_b));
+        assert!(!after_revoke.revoked_peers.contains(&"neodesk".to_owned()));
+        assert!(after_revoke.trusted_tb_peer_for("10.240.10.3").is_some());
+
+        // `neodesk cluster allow 10.240.10.2` cleanly removes BOTH IP and linked node_id!
+        assert_eq!(cluster_command(&dirs, &words("allow 10.240.10.2")), EXIT_OK);
+        let after_allow = ClusterConfig::load(&cfg_path).expect("reload after allow");
+        assert!(!after_allow.is_peer_revoked("10.240.10.2"));
+        assert!(!after_allow.is_peer_revoked(&nid_b));
+        assert_eq!(after_allow.revoked_peers, Vec::<String>::new());
+
+        // Allowing an already-unrevoked peer fails cleanly.
+        assert_eq!(cluster_command(&dirs, &words("allow 10.240.10.2")), EXIT_FAILED);
     }
 }

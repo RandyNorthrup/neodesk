@@ -1,0 +1,12 @@
+# NeoDesk OS — Automatic Thunderbolt / USB4 P2P Cluster Fabric Hotplug (H293)
+# Installed to /usr/lib/udev/rules.d/75-neodesk-thunderbolt-cluster.rules
+#
+# When Cluster mode is enabled (`/etc/neodesk/cluster-enabled` exists) and a Thunderbolt / USB4
+# point-to-point network interface (`thunderbolt*` / `thunderbolt-net`) appears, trigger a
+# per-interface template instance `neodesk-cluster-fabric@%k.service` so simultaneous/rapid
+# multi-cable hotplugs never merge and drop a second cable. Brings up `nd-cluster0` (MTU 65520,
+# STP, 10.240.x.y/16, dedicated `neodesk-cluster` firewalld zone) and enslaves every chained cable.
+# Never runs when Cluster mode is Off.
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="thunderbolt*", TEST=="/etc/neodesk/cluster-enabled", TAG+="systemd", ENV{SYSTEMD_WANTS}+="neodesk-cluster-fabric@%k.service", GOTO="neodesk_tb_cluster_end"
+ACTION=="add", SUBSYSTEM=="net", DRIVERS=="thunderbolt-net", TEST=="/etc/neodesk/cluster-enabled", TAG+="systemd", ENV{SYSTEMD_WANTS}+="neodesk-cluster-fabric@%k.service"
+LABEL="neodesk_tb_cluster_end"

@@ -55,6 +55,7 @@ fn every_packaged_service_unit_is_described() {
             "neodesk-android-sync.service",
             "neodesk-bar.service",
             "neodesk-ble-bridge.service",
+            "neodesk-cluster-fabric@.service",
             "neodesk-davinci-fix.service",
             "neodesk-explorer.service",
             "neodesk-gpu-driver.service",

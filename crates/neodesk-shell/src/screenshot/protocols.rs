@@ -7,6 +7,7 @@
 #![allow(missing_docs, clippy::all, clippy::pedantic, unused_qualifications)] // code generated from the XML
 
 pub mod toplevel_export {
+    const _PROTOCOL_XML_DEP: &str = include_str!("../../protocols/hyprland-toplevel-export-v1.xml");
     use wayland_client;
     use wayland_client::protocol::*;
     use wayland_protocols_wlr::foreign_toplevel::v1::client::*;

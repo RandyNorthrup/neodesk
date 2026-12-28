@@ -278,7 +278,7 @@ configure_multilib_and_32bit() {
 		lib32-vulkan-icd-loader lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk unixodbc xcb-util-cursor \
 		wine-neodesk ttf-carlito ttf-caladea ttf-liberation exfatprogs xfsprogs f2fs-tools udftools cups udisks2 \
 		gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-dnssd \
-		networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan networkmanager-l2tp strongswan networkmanager-vpnc networkmanager-pptp wireguard-tools dnsmasq samba llama-cpp ggml-vulkan vulkan-tools distcc moonlight-qt \
+		networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan networkmanager-l2tp strongswan networkmanager-vpnc networkmanager-pptp wireguard-tools dnsmasq samba llama-cpp ggml-vulkan vulkan-tools distcc sccache nvme-cli moonlight-qt \
 		dkms hwdata pciutils usbutils libgphoto2 gphoto2 dfu-util libmbim libqmi evdi-dkms displaylink \
 		gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly \
 		gst-libav gst-plugin-va gst-plugin-pipewire ffmpeg libva-utils libheif libavif libjxl dav1d x264 x265 libdvdcss \
@@ -430,6 +430,9 @@ configure_services() {
 	done
 	if [ -f /usr/lib/systemd/system/displaylink.service ]; then
 		sudo systemctl enable displaylink.service >/dev/null 2>&1 || true
+	fi
+	if [ -f /usr/lib/systemd/system/neodesk-cluster-fabric@.service ]; then
+		sudo systemctl enable neodesk-cluster-fabric@.service >/dev/null 2>&1 || true
 	fi
 	if command -v firewall-cmd >/dev/null 2>&1; then
 		sudo firewall-cmd --reload >/dev/null 2>&1 || true

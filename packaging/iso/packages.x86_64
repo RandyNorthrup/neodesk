@@ -116,6 +116,8 @@ ggml-vulkan
 ggml-rpc-neodesk
 vulkan-tools
 distcc
+sccache
+nvme-cli
 moonlight-qt
 bluez-obex
 libldac

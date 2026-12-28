@@ -16,7 +16,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt5-wayland' 'qt6-wayland'
-         'wl-clipboard' 'networkmanager' 'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-strongswan' 'networkmanager-l2tp' 'strongswan' 'networkmanager-vpnc' 'networkmanager-pptp' 'dnsmasq' 'samba' 'llama-cpp' 'ggml-vulkan' 'vulkan-tools' 'distcc' 'moonlight-qt' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
+         'wl-clipboard' 'networkmanager' 'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-strongswan' 'networkmanager-l2tp' 'strongswan' 'networkmanager-vpnc' 'networkmanager-pptp' 'dnsmasq' 'samba' 'llama-cpp' 'ggml-vulkan' 'vulkan-tools' 'distcc' 'sccache' 'nvme-cli' 'moonlight-qt' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
          'power-profiles-daemon' 'upower' 'fprintd' 'orca' 'speech-dispatcher' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
          'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly'
          'gst-libav' 'gst-plugin-va' 'gst-plugin-pipewire' 'libva-utils'
@@ -111,6 +111,7 @@ package() {
 	install -Dm644 data/systemd/neodesk-davinci-fix.path "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.path"
 	install -Dm644 data/systemd/neodesk-davinci-fix.service "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.service"
 	install -Dm644 data/systemd/neodesk-gpu-driver.service "$pkgdir/usr/lib/systemd/system/neodesk-gpu-driver.service"
+	install -Dm644 data/systemd/neodesk-cluster-fabric@.service "$pkgdir/usr/lib/systemd/system/neodesk-cluster-fabric@.service"
 	install -Dm644 data/systemd/neodesk-guest-reset.service "$pkgdir/usr/lib/systemd/system/neodesk-guest-reset.service"
 	install -Dm644 data/systemd/neodesk-restrictions.service "$pkgdir/usr/lib/systemd/system/neodesk-restrictions.service"
 	install -Dm644 data/systemd/neodesk-restrictions-time.service "$pkgdir/usr/lib/systemd/system/neodesk-restrictions-time.service"
@@ -283,6 +284,7 @@ package() {
 	install -Dm644 data/os/drirc/99-neodesk-vulkan.conf "$pkgdir/usr/share/drirc.d/99-neodesk-vulkan.conf"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
 	install -Dm644 data/os/udev/71-neodesk-rgb-peripherals.rules "$pkgdir/usr/lib/udev/rules.d/71-neodesk-rgb-peripherals.rules"
+	install -Dm644 data/os/udev/75-neodesk-thunderbolt-cluster.rules "$pkgdir/usr/lib/udev/rules.d/75-neodesk-thunderbolt-cluster.rules"
 	install -Dm644 data/os/firewalld/neodesk-pcvr.xml "$pkgdir/usr/lib/firewalld/services/neodesk-pcvr.xml"
 	install -Dm644 data/os/firewalld/neodesk-shared-isolated.xml \
 		"$pkgdir/usr/lib/firewalld/zones/neodesk-shared-isolated.xml"

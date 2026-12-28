@@ -51,5 +51,9 @@ polkit.addRule(function(action, subject) {
         if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|configure-neodesk-repo (stable|testing)|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand)( --no-greeter)?|disk-cleanup-system|disk-optimize \/dev\/[a-z0-9]+|disk-check \/dev\/[a-z0-9]+|os-autofix (network|bluetooth|printers|packages|services|codecs)|device-rescan|android-init|android-start|android-enable-bluetooth|android-configure-io [A-Za-z0-9._-]+|android-install-arm (libhoudini|libndk)|android-install-splits \/[^\s;]+|android-uninstall [A-Za-z0-9._]+|android-gsf-id|android-export-icon [A-Za-z0-9._]+|android-fit-window [A-Za-z0-9._]+ [0-9]+ [0-9]+|android-sync-desktop( dpi:[0-9]{3})?( [A-Za-z0-9._]+:[0-9]+x[0-9]+){0,16}|snapshot-create [a-z0-9_-]+|snapshot-sync-limine|firewall-enable)$/.test(cmd)) {
             return polkit.Result.YES;
         }
+        if (cmd.indexOf("..") === -1
+            && /^\/usr\/lib\/neodesk\/neodesk-helper (cluster-build-worker-creds 10\.240\.([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])\.([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])|cluster-ram-allow-host [A-Za-z0-9:_][A-Za-z0-9.:_-]{7,222}|cluster-lan-port-open|cluster-lan-port-close)$/.test(cmd)) {
+            return polkit.Result.YES;
+        }
     }
 });

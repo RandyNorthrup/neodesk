@@ -44,6 +44,7 @@ use crate::log;
 #[allow(missing_docs, clippy::all, clippy::pedantic, unused_qualifications, unused_imports)] // generated code
 mod protocol {
     //! Hyprland's lock notifier (hyprwm/hyprland-protocols, BSD-3-Clause, its notice kept in the file).
+    const _PROTOCOL_XML_DEP: &str = include_str!("../../protocols/hyprland-lock-notify-v1.xml");
     use wayland_client;
     use wayland_client::protocol::*;
 
