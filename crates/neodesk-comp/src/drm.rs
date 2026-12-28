@@ -23,8 +23,6 @@ use std::rc::Rc;
 use neodesk_core::compositor::monitors::{EdidInfo, parse_edid};
 use neodesk_core::compositor::neodesk::WireMode;
 use neodesk_core::shortcuts::Modifiers;
-use nix::sys::signal::{SigSet, Signal};
-use nix::sys::signalfd::{SfdFlags, SignalFd};
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
 use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
@@ -2533,19 +2531,15 @@ fn register_drm_sources(
         })
         .map_err(|err| format!("failed registering libinput source: {err}"))?;
 
-    let mut mask = SigSet::empty();
-    mask.add(Signal::SIGINT);
-    mask.add(Signal::SIGTERM);
-    if mask.thread_block().is_ok()
-        && let Ok(sigfd) = SignalFd::with_flags(&mask, SfdFlags::SFD_NONBLOCK | SfdFlags::SFD_CLOEXEC)
-    {
-        let _ = event_loop.handle().insert_source(Generic::new(sigfd, Interest::READ, Mode::Level), |_, sfd, comp| {
-            let _ = sfd.read_signal();
+    let stop = crate::stop_signals::watch().map_err(|err| format!("could not handle stop signals: {err}"))?;
+    event_loop
+        .handle()
+        .insert_source(Generic::new(stop, Interest::READ, Mode::Level), |_, _, comp| {
             comp.should_quit = true;
             comp.loop_signal.stop();
             Ok(PostAction::Remove)
-        });
-    }
+        })
+        .map_err(|err| format!("failed registering stop signals: {err}"))?;
 
     let display_fd = display
         .borrow_mut()
