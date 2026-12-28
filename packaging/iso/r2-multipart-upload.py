@@ -31,7 +31,7 @@ from pathlib import Path
 
 CHUNK_BYTES = 50 * 1024 * 1024  # 50 MiB (safely below 100 MiB Worker body limit)
 WORKER_PREFIX = "neodesk-iso-mp"
-HTTP_FATAL_CODES = frozenset({400, 401, 403, 404})
+HTTP_FATAL_CODES = frozenset({400, 403, 404})
 HTTP_OK_MIN = 200
 HTTP_OK_MAX = 300
 SPEC_PARTS = 4
@@ -199,6 +199,7 @@ def _wrangler_env() -> dict[str, str]:
 def _wait_for_worker_ready(client: WorkerClient) -> None:
     """Poll the authenticated ping endpoint until Worker route and secret finish propagating."""
     last_status = 0
+    consecutive_ok = 0
     for attempt in range(1, READY_POLL_ATTEMPTS + 1):
         conn = http.client.HTTPSConnection(client.host, timeout=15)
         try:
@@ -211,9 +212,15 @@ def _wait_for_worker_ready(client: WorkerClient) -> None:
             resp.read()
             last_status = resp.status
             if HTTP_OK_MIN <= resp.status < HTTP_OK_MAX:
-                return
+                consecutive_ok += 1
+                if consecutive_ok >= 3:  # noqa: PLR2004
+                    return
+                time.sleep(1)
+                continue
+            consecutive_ok = 0
         except http.client.HTTPException, OSError, TimeoutError:
             last_status = 0
+            consecutive_ok = 0
         finally:
             conn.close()
         if attempt < READY_POLL_ATTEMPTS:

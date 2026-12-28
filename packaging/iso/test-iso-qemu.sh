@@ -6,7 +6,7 @@
 # Modes:
 #   uefi         UEFI (OVMF) + standard VGA boot test
 #   bios         Legacy BIOS (SeaBIOS) + standard VGA boot test
-#   vbox-compat  UEFI (OVMF) + non-AVX2 CPU (`qemu64`) + VMSVGA (`-vga vmware`, 3D off) —
+#   vbox-compat  UEFI (OVMF) + non-AVX2 CPU (`qemu64`) + 3D-off VirtIO-GPU (`-vga virtio`) —
 #                directly reproduces and guards against Issues #105 and #106.
 #   both         uefi + bios (default)
 #   all          uefi + bios + vbox-compat
@@ -55,7 +55,11 @@ for tool in qemu-system-x86_64 python3; do
 done
 
 ovmf=""
-for candidate in /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd; do
+for candidate in \
+	/usr/share/edk2/x64/OVMF_CODE.4m.fd \
+	/usr/share/edk2-ovmf/x64/OVMF_CODE.fd \
+	/usr/share/OVMF/OVMF_CODE_4M.fd \
+	/usr/share/OVMF/OVMF_CODE.fd; do
 	if [ -f "$candidate" ]; then
 		ovmf="$candidate"
 		break
@@ -150,13 +154,14 @@ run_boot_test() {
 	fi
 
 	if [ "$fw" = "vbox-compat" ]; then
-		# Non-AVX2 baseline x86-64 CPU + VMware SVGA II (vmwgfx with 3D acceleration OFF).
+		# Non-AVX2 baseline x86-64 CPU + 3D-off KMS GPU (`-vga virtio` without virgl 3D;
+		# QEMU's legacy `-vga vmware` lacks SVGA pitchlock and fails Linux 7.x vmwgfx probe with -ENOSYS).
 		if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
 			cpu_args=(-enable-kvm -cpu qemu64)
 		else
 			cpu_args=(-cpu qemu64)
 		fi
-		vga_args=(-vga vmware)
+		vga_args=(-vga virtio)
 	elif [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
 		cpu_args=(-enable-kvm -cpu host)
 	fi

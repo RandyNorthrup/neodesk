@@ -85,6 +85,27 @@ jobs:
             exit 1
           fi
 
+      - name: Install QEMU & verify OVMF UEFI firmware before building ISO (#117 fail-fast)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 ovmf
+          found=""
+          for f in \
+            /usr/share/edk2/x64/OVMF_CODE.4m.fd \
+            /usr/share/edk2-ovmf/x64/OVMF_CODE.fd \
+            /usr/share/OVMF/OVMF_CODE_4M.fd \
+            /usr/share/OVMF/OVMF_CODE.fd; do
+            if [ -f "$f" ]; then
+              found="$f"
+              break
+            fi
+          done
+          if [ -z "$found" ]; then
+            echo "::error::OVMF UEFI firmware not found after installing ovmf"
+            exit 1
+          fi
+          echo "OVMF firmware verified: $found"
+
       - name: Build version-pinned signed-repo Live ISO inside privileged Arch container
         env:
           ISO_VERSION: ${{ steps.meta.outputs.version }}
@@ -112,12 +133,10 @@ jobs:
             '
           ls -lh "$GITHUB_WORKSPACE/dist/iso/"
 
-      - name: Boot-verify built ISO in QEMU under non-AVX2 CPU + 3D-off VMSVGA (Issues #105 & #106)
+      - name: Boot-verify built ISO in QEMU under non-AVX2 CPU + 3D-off VirtIO-GPU (Issues #105 & #106)
         env:
           ISO_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 ovmf
           chmod +x packaging/iso/test-iso-qemu.sh
           if [ "$ISO_FLAVOR" = "online" ]; then
             iso="dist/iso/neodesk-os-online-${ISO_VERSION}-x86_64.iso"
