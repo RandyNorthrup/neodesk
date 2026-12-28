@@ -17,6 +17,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   - Added unified `render_app_chrome` (`window.neodesk-app`) with a consistent `32 px` compact titlebar, theme-matched AA-contrast controls, and responsive overflow/wrapping so buttons, tabs, and action bars never clip off-screen on narrow split tiles (including `neodesk-view` `⋮` overflow at narrow widths, `neodesk-player` empty-state deck hiding, `neodesk-edit` readable tab pills, `Settings` `.wallpaper-actions` FlowBox & theme-token `.settings-danger`, and byte-exact `.neodesk-glass` preservation).
 
 ### Fixed
+- **On-screen keyboard in front of Settings and other system windows (`#167`):** it opened behind Settings, Task Manager,
+  the launcher and the administrator password prompt, where a click on a key closed the window. It is now in front of
+  them, and its keys go to the field that has the focus.
 - **Windows 11 Metric-Matched OFL Fonts, Multilingual `FontLink\SystemLink` & Exact Win11 Metrics/Colors (`H310`, `H328`, `H336`, `H338`, partial `#144`, `#148`, `#153`, `#155`):**
   - Imported 32 Windows-11-metric-matched OFL `NeoDesk *` TrueType fonts and license notices into `data/os/fonts/neodesk-win/` (packaged under `/usr/share/fonts/neodesk-win/` and staged into every Windows prefix on launch), updated `FontSubstitutes`/`Fonts\Replacements` and `60-neodesk-windows-fonts.conf` to map all 16 standard Windows faces while leaving `Tahoma` unaliased, and added `FontLink\SystemLink` strictly on `Tahoma` covering CJK, Symbols 2, Devanagari, Thai, Hebrew, Sinhala, Tibetan, and Thaana (`#144`, `#155`).
   - Required genuine bold companions (`arialbd.ttf`, `timesbd.ttf`, `courbd.ttf`) in `prefix_has_core_fonts()` and stopped staging (and purged stale regular-only) Wine placeholder stubs so true bold/italic faces render cleanly (`#153`).

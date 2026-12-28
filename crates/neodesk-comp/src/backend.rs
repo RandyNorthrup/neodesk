@@ -691,18 +691,27 @@ pub(crate) fn window_popup_under_on_output(
 /// stack above Settings and other `Layer::Overlay` sheets for rendering, pointer hits, and keyboard focus.
 const POLKIT_LAYER_NAMESPACE: &str = "neodesk-polkit";
 
+/// Layer namespace of the on-screen keyboard. It never takes the keyboard focus, and it has to be usable in every
+/// other overlay, the password prompt included (`#167`).
+const KEYBOARD_LAYER_NAMESPACE: &str = "neodesk-osk";
+
 /// Return all mapped layer surfaces on `target` ordered strictly front-to-back (topmost first).
 ///
 /// On `Layer::Overlay`, `neodesk-polkit` always precedes every other overlay so an authentication
 /// modal opened from Settings (which is itself a full-screen `Layer::Overlay`) is guaranteed to
 /// render on top, receive clicks, and keep exclusive keyboard focus even while Settings repaints.
+/// Only the on-screen keyboard is in front of it, so that it can type the password.
 pub(crate) fn ordered_layers_front_to_back(
     map: &smithay::desktop::LayerMap,
     target: Layer,
 ) -> Vec<&smithay::desktop::LayerSurface> {
     let mut ordered: Vec<&smithay::desktop::LayerSurface> = map.layers_on(target).rev().collect();
     if target == Layer::Overlay {
-        ordered.sort_by_key(|layer| i32::from(layer.namespace() != POLKIT_LAYER_NAMESPACE));
+        ordered.sort_by_key(|layer| match layer.namespace() {
+            KEYBOARD_LAYER_NAMESPACE => 0,
+            POLKIT_LAYER_NAMESPACE => 1,
+            _ => 2,
+        });
     }
     ordered
 }

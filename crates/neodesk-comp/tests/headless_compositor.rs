@@ -4033,6 +4033,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for OverlayFocusClient {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn polkit_overlay_keeps_keyboard_and_pointer_focus_over_settings_overlay() -> TestResult {
     let dir = tempfile::tempdir()?;
     let runtime = dir.path().join("run");
@@ -4083,6 +4084,27 @@ fn polkit_overlay_keeps_keyboard_and_pointer_focus_over_settings_overlay() -> Te
     queue.roundtrip(&mut st)?;
     assert_eq!(st.keyboard_focus, Some(s_surf.id()), "Settings overlay takes initial focus");
 
+    // The on-screen keyboard, opened over Settings: it is in front, and Settings keeps the keyboard focus.
+    let k_surf = comp.create_surface(&qh, ());
+    let k_layer =
+        ls.get_layer_surface(&k_surf, None, zwlr_layer_shell_v1::Layer::Overlay, "neodesk-osk".into(), &qh, ());
+    k_layer.set_anchor(zwlr_layer_surface_v1::Anchor::Bottom);
+    k_layer.set_size(1280, 300);
+    k_layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::None);
+    k_surf.commit();
+    queue.roundtrip(&mut st)?;
+    let (_kf, _kp, k_buf) = make_buf(1280, 300)?;
+    k_surf.attach(Some(&k_buf), 0, 0);
+    k_surf.commit();
+    queue.roundtrip(&mut st)?;
+    s_surf.damage_buffer(0, 0, 1280, 800);
+    s_surf.commit();
+    vptr.motion_absolute(1, 640, 700, 1280, 800);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(st.pointer_focus, Some(k_surf.id()), "the on-screen keyboard is in front of Settings");
+    assert_eq!(st.keyboard_focus, Some(s_surf.id()), "what it types goes to Settings");
+
     // 2. Open Polkit auth modal Layer::Overlay with Exclusive keyboard interactivity on top of Settings.
     let p_surf = comp.create_surface(&qh, ());
     let p_layer =
@@ -4113,6 +4135,17 @@ fn polkit_overlay_keeps_keyboard_and_pointer_focus_over_settings_overlay() -> Te
     queue.roundtrip(&mut st)?;
     assert_eq!(st.pointer_focus, Some(p_surf.id()), "Pointer hit-test must land on topmost Polkit overlay");
     assert_eq!(st.keyboard_focus, Some(p_surf.id()), "Clicking inside Polkit modal must keep keyboard focus on Polkit");
+
+    // The on-screen keyboard is in front of the modal too, and a click on it types the password.
+    vptr.motion_absolute(40, 640, 700, 1280, 800);
+    vptr.frame();
+    vptr.button(50, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    vptr.button(60, 0x110, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(st.pointer_focus, Some(k_surf.id()), "the on-screen keyboard is in front of the password prompt");
+    assert_eq!(st.keyboard_focus, Some(p_surf.id()), "a click on it must not take the focus from the password prompt");
 
     // 5. Closing Polkit modal cleanly restores keyboard focus back to Settings underneath.
     p_layer.destroy();

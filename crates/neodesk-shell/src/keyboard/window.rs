@@ -685,7 +685,8 @@ fn build_osk_window(init_w: i32, init_h: i32) -> gtk::Window {
     if use_layer_shell {
         window.init_layer_shell();
         window.set_namespace(Some("neodesk-osk"));
-        window.set_layer(ShellLayer::Top);
+        // Settings, the launcher and the password prompt are on this layer; the compositor puts the keyboard above them.
+        window.set_layer(ShellLayer::Overlay);
         window.set_keyboard_mode(KeyboardMode::None);
     }
     window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
