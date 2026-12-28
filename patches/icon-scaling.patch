@@ -1,0 +1,664 @@
+diff --git a/dlls/comctl32/commctrl.c b/dlls/comctl32/commctrl.c
+index 241bbc8..eab8a6f 100644
+--- a/dlls/comctl32/commctrl.c
++++ b/dlls/comctl32/commctrl.c
+@@ -1645,11 +1645,213 @@ int WINAPI DrawShadowText(HDC hdc, LPCWSTR text, UINT length, RECT *rect, DWORD
+     return ret;
+ }
+ 
++#pragma pack(push,1)
++struct icon_dir_entry
++{
++    BYTE width, height, colors, reserved;
++    WORD planes, bpp;
++    DWORD size;
++    WORD id;
++};
++
++struct icon_dir
++{
++    WORD reserved, type, count;
++    BYTE entries[1]; /* followed by a WORD (resource) or DWORD (file) for each icon */
++};
++#pragma pack(pop)
++
++/* Only images of the standard sizes are scaled down: find the next one up from the wanted size. FALSE if the icon
++ * doesn't have it, or if it has an image with exactly the wanted size. */
++static BOOL find_larger_icon_size(const struct icon_dir *dir, DWORD size, DWORD entry_size, int cx, int cy, int *ret)
++{
++    static const int sizes[] = { 16, 32, 48, 256 };
++    BOOL found = FALSE;
++    int i, w, h;
++
++    if (size < FIELD_OFFSET(struct icon_dir, entries) || dir->type != 1)
++        return FALSE;
++
++    for (i = 0; i < ARRAY_SIZE(sizes); i++)
++        if (sizes[i] >= max(cx, cy)) break;
++    if (i == ARRAY_SIZE(sizes))
++        return FALSE;
++    *ret = sizes[i];
++
++    for (i = 0; i < dir->count && FIELD_OFFSET(struct icon_dir, entries[(i + 1) * entry_size]) <= size; i++)
++    {
++        const struct icon_dir_entry *entry = (const struct icon_dir_entry *)&dir->entries[i * entry_size];
++
++        w = entry->width ? entry->width : 256;
++        h = entry->height ? entry->height : 256;
++        if (w == cx && h == cy)
++            return FALSE;
++        if (w == *ret && h == *ret)
++            found = TRUE;
++    }
++    return found;
++}
++
++static BOOL get_larger_icon_size(HINSTANCE hinst, const WCHAR *name, int cx, int cy, int *ret_size)
++{
++    const struct icon_dir *dir;
++    HANDLE file, mapping;
++    BOOL ret = FALSE;
++    DWORD size;
++    HRSRC rsrc;
++
++    if (hinst || IS_INTRESOURCE(name))
++    {
++        if (!hinst) hinst = GetModuleHandleW(L"user32.dll");
++        if (!(rsrc = FindResourceW(hinst, name, (const WCHAR *)RT_GROUP_ICON))) return FALSE;
++        if (!(dir = LockResource(LoadResource(hinst, rsrc)))) return FALSE;
++        return find_larger_icon_size(dir, SizeofResource(hinst, rsrc), 14, cx, cy, ret_size);
++    }
++
++    file = CreateFileW(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, 0);
++    if (file == INVALID_HANDLE_VALUE) return FALSE;
++    size = GetFileSize(file, NULL);
++    if ((mapping = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL)))
++    {
++        if ((dir = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0)))
++        {
++            ret = find_larger_icon_size(dir, size, 16, cx, cy, ret_size);
++            UnmapViewOfFile(dir);
++        }
++        CloseHandle(mapping);
++    }
++    CloseHandle(file);
++    return ret;
++}
++
++/* Weights of the source pixels for every target pixel, as in Fant's resampling algorithm. That is what Windows uses to
++ * shrink icons. A target pixel gets the average of the area it covers, and a source pixel that was partly used for the
++ * previous target pixel is blended with the next one. The weights of a target pixel add up to src_size * dst_size. */
++static int *get_fant_weights(int src_size, int dst_size)
++{
++    int in = dst_size, out = src_size, pos = 0, x = 0, seg, next;
++    int *weights;
++
++    if (!(weights = Alloc(src_size * dst_size * sizeof(*weights)))) return NULL;
++    while (x < dst_size)
++    {
++        seg = min(in, out);
++        next = min(pos + 1, src_size - 1);
++        weights[x * src_size + pos] += seg * in;
++        weights[x * src_size + next] += seg * (dst_size - in);
++        if ((in -= seg) == 0)
++        {
++            in = dst_size;
++            pos = next;
++        }
++        if ((out -= seg) == 0)
++        {
++            out = src_size;
++            x++;
++        }
++    }
++    return weights;
++}
++
++/* Shrink an icon, with the colors weighted by their alpha. */
++static HICON scale_down_icon(HICON icon, int width, int height, int cx, int cy)
++{
++    BITMAPINFO info = {{sizeof(info.bmiHeader), width, -height, 1, 32, BI_RGB}};
++    DWORD *src = NULL, *mask = NULL, *dst;
++    int x, y, i, j, count = width * height, *weights_x = NULL, *weights_y = NULL;
++    BOOL has_alpha = FALSE;
++    ULONGLONG total;
++    ICONINFO icon_info;
++    HBITMAP color = 0, dst_mask = 0;
++    BYTE *mask_bits = NULL;
++    HICON ret = 0;
++    HDC hdc;
++
++    if (!GetIconInfo(icon, &icon_info)) return 0;
++    hdc = CreateCompatibleDC(0);
++
++    src = Alloc(count * sizeof(*src));
++    mask = Alloc(count * sizeof(*mask));
++    mask_bits = Alloc((cx + 15) / 16 * 2 * cy);
++    if (!hdc || !src || !mask || !mask_bits || !icon_info.hbmColor) goto done;
++    if (!GetDIBits(hdc, icon_info.hbmColor, 0, height, src, &info, DIB_RGB_COLORS)) goto done;
++    for (i = 0; i < count && !has_alpha; i++) has_alpha = (src[i] >> 24) != 0;
++    if (!has_alpha)
++    {
++        if (!GetDIBits(hdc, icon_info.hbmMask, 0, height, mask, &info, DIB_RGB_COLORS)) goto done;
++        for (i = 0; i < count; i++) src[i] = (mask[i] & 0xffffff) ? 0 : src[i] | 0xff000000;
++    }
++
++    info.bmiHeader.biWidth = cx;
++    info.bmiHeader.biHeight = -cy;
++    if (!(color = CreateDIBSection(0, &info, DIB_RGB_COLORS, (void **)&dst, NULL, 0))) goto done;
++
++    if (!(weights_x = get_fant_weights(width, cx)) || !(weights_y = get_fant_weights(height, cy))) goto done;
++    total = (ULONGLONG)width * cx * height * cy;
++
++    for (y = 0; y < cy; y++)
++    {
++        const int *weight_y = weights_y + y * height;
++
++        for (x = 0; x < cx; x++)
++        {
++            const int *weight_x = weights_x + x * width;
++            ULONGLONG a = 0, r = 0, g = 0, b = 0;
++
++            for (j = y * height / cy; j < height && (j == y * height / cy || weight_y[j]); j++)
++            {
++                for (i = x * width / cx; i < width && (i == x * width / cx || weight_x[i]); i++)
++                {
++                    DWORD pixel = src[j * width + i];
++                    ULONGLONG weight = (ULONGLONG)weight_x[i] * weight_y[j] * (pixel >> 24);
++
++                    a += weight;
++                    r += weight * ((pixel >> 16) & 0xff);
++                    g += weight * ((pixel >> 8) & 0xff);
++                    b += weight * (pixel & 0xff);
++                }
++            }
++
++            if ((i = (a + total / 2) / total))
++                dst[y * cx + x] = i << 24 | (DWORD)((r + a / 2) / a) << 16 | (DWORD)((g + a / 2) / a) << 8 |
++                                  (DWORD)((b + a / 2) / a);
++            else
++            {
++                dst[y * cx + x] = 0;
++                mask_bits[y * ((cx + 15) / 16 * 2) + x / 8] |= 0x80 >> (x % 8);
++            }
++        }
++    }
++
++    if ((dst_mask = CreateBitmap(cx, cy, 1, 1, mask_bits)))
++    {
++        ICONINFO dst_info = {TRUE, 0, 0, dst_mask, color};
++        ret = CreateIconIndirect(&dst_info);
++    }
++
++done:
++    if (dst_mask) DeleteObject(dst_mask);
++    if (color) DeleteObject(color);
++    if (icon_info.hbmColor) DeleteObject(icon_info.hbmColor);
++    DeleteObject(icon_info.hbmMask);
++    DeleteDC(hdc);
++    Free(weights_x);
++    Free(weights_y);
++    Free(mask_bits);
++    Free(mask);
++    Free(src);
++    return ret;
++}
++
+ /***********************************************************************
+  * LoadIconWithScaleDown [COMCTL32.@]
+  */
+ HRESULT WINAPI LoadIconWithScaleDown(HINSTANCE hinst, const WCHAR *name, int cx, int cy, HICON *icon)
+ {
++    HICON large;
++    int size;
++    UINT flags;
++
+     TRACE("(%p, %s, %d, %d, %p)\n", hinst, debugstr_w(name), cx, cy, icon);
+ 
+     *icon = NULL;
+@@ -1657,8 +1859,17 @@ HRESULT WINAPI LoadIconWithScaleDown(HINSTANCE hinst, const WCHAR *name, int cx,
+     if (!name)
+         return E_INVALIDARG;
+ 
+-    *icon = LoadImageW(hinst, name, IMAGE_ICON, cx, cy,
+-                       (hinst || IS_INTRESOURCE(name)) ? 0 : LR_LOADFROMFILE);
++    flags = (hinst || IS_INTRESOURCE(name)) ? 0 : LR_LOADFROMFILE;
++
++    if (cx > 0 && cy > 0 && get_larger_icon_size(hinst, name, cx, cy, &size) &&
++        (large = LoadImageW(hinst, name, IMAGE_ICON, size, size, flags)))
++    {
++        *icon = scale_down_icon(large, size, size, cx, cy);
++        DestroyIcon(large);
++    }
++
++    if (!*icon)
++        *icon = LoadImageW(hinst, name, IMAGE_ICON, cx, cy, flags);
+     if (!*icon)
+         return HRESULT_FROM_WIN32(GetLastError());
+ 
+diff --git a/dlls/comctl32/imagelist.c b/dlls/comctl32/imagelist.c
+index 4ed2d6f..b73d0d6 100644
+--- a/dlls/comctl32/imagelist.c
++++ b/dlls/comctl32/imagelist.c
+@@ -201,8 +201,8 @@ static inline void imagelist_copy_images( HIMAGELIST himl, HDC hdcSrc, HDC hdcDe
+     }
+ }
+ 
+-static void add_dib_bits( HIMAGELIST himl, int pos, int count, int width, int height,
+-                          BITMAPINFO *info, BITMAPINFO *mask_info, DWORD *bits, BYTE *mask_bits )
++static void add_dib_bits( HIMAGELIST himl, int pos, int count, int width, int height, BITMAPINFO *info,
++                          BITMAPINFO *mask_info, DWORD *bits, BYTE *mask_bits, BOOL is_icon )
+ {
+     int i, j, n;
+     POINT pt;
+@@ -224,7 +224,7 @@ static void add_dib_bits( HIMAGELIST himl, int pos, int count, int width, int he
+         {
+             himl->item_flags[pos + n] = ILIF_ALPHA;
+ 
+-            if (mask_info && himl->hbmMask)  /* generate the mask from the alpha channel */
++            if (mask_info && himl->hbmMask && !is_icon)  /* generate the mask from the alpha channel */
+             {
+                 for (i = 0; i < height; i++)
+                     for (j = n * width; j < (n + 1) * width; j++)
+@@ -251,7 +251,7 @@ static void add_dib_bits( HIMAGELIST himl, int pos, int count, int width, int he
+ 
+ /* add images with an alpha channel when the image list is 32 bpp */
+ static BOOL add_with_alpha( HIMAGELIST himl, HDC hdc, int pos, int count,
+-                            int width, int height, HBITMAP hbmImage, HBITMAP hbmMask )
++                            int width, int height, HBITMAP hbmImage, HBITMAP hbmMask, BOOL is_icon )
+ {
+     BOOL ret = FALSE;
+     BITMAP bm;
+@@ -296,7 +296,7 @@ static BOOL add_with_alpha( HIMAGELIST himl, HDC hdc, int pos, int count,
+         if (!GetDIBits( hdc, hbmMask, 0, height, mask_bits, mask_info, DIB_RGB_COLORS )) goto done;
+     }
+ 
+-    add_dib_bits( himl, pos, count, width, height, info, mask_info, bits, mask_bits );
++    add_dib_bits( himl, pos, count, width, height, info, mask_info, bits, mask_bits, is_icon );
+     ret = TRUE;
+ 
+ done:
+@@ -433,7 +433,7 @@ ImageList_Add (HIMAGELIST himl,	HBITMAP hbmImage, HBITMAP hbmMask)
+     SelectObject(hdcBitmap, hbmImage);
+ 
+     if (add_with_alpha( himl, hdcBitmap, himl->cCurImage, nImageCount,
+-                        himl->cx, min( himl->cy, bmp.bmHeight), hbmImage, hbmMask ))
++                        himl->cx, min( himl->cy, bmp.bmHeight), hbmImage, hbmMask, FALSE ))
+         goto done;
+ 
+     if (himl->hbmMask)
+@@ -2278,7 +2278,7 @@ HIMAGELIST WINAPI ImageList_Read(IStream *pstm)
+         for (i = 0; i < ilHead.cCurImage; i += TILE_COUNT)
+         {
+             add_dib_bits( himl, i, min( ilHead.cCurImage - i, TILE_COUNT ),
+-                          himl->cx, himl->cy, image_info, mask_info, ptr, mask_ptr );
++                          himl->cx, himl->cy, image_info, mask_info, ptr, mask_ptr, FALSE );
+             ptr += stride;
+             mask_ptr += stride / 8;
+         }
+@@ -2482,7 +2482,7 @@ ImageList_Replace (HIMAGELIST himl, INT i, HBITMAP hbmImage,
+     /* Replace Image */
+     SelectObject (hdcImage, hbmImage);
+ 
+-    if (add_with_alpha( himl, hdcImage, i, 1, bmp.bmWidth, bmp.bmHeight, hbmImage, hbmMask ))
++    if (add_with_alpha( himl, hdcImage, i, 1, bmp.bmWidth, bmp.bmHeight, hbmImage, hbmMask, FALSE ))
+         goto done;
+ 
+     imagelist_point_from_index(himl, i, &pt);
+@@ -2585,12 +2585,12 @@ ImageList_ReplaceIcon (HIMAGELIST himl, INT nIndex, HICON hIcon)
+             SelectObject( hdcImage, color );
+             SelectObject( hdcMask, ii.hbmMask );
+             BitBlt( hdcImage, 0, 0, bmp.bmWidth, height, hdcMask, 0, height, SRCCOPY );
+-            ret = add_with_alpha( himl, hdcImage, nIndex, 1, bmp.bmWidth, height, color, ii.hbmMask );
++            ret = add_with_alpha( himl, hdcImage, nIndex, 1, bmp.bmWidth, height, color, ii.hbmMask, TRUE );
+             DeleteDC( hdcMask );
+             DeleteObject( color );
+         }
+         else ret = add_with_alpha( himl, hdcImage, nIndex, 1, bmp.bmWidth, bmp.bmHeight,
+-                                   ii.hbmColor, ii.hbmMask );
++                                   ii.hbmColor, ii.hbmMask, TRUE );
+ 
+         DeleteDC( hdcImage );
+         DeleteObject (ii.hbmMask);
+diff --git a/dlls/user32/cursoricon.c b/dlls/user32/cursoricon.c
+index 4be7525..607fc5b 100644
+--- a/dlls/user32/cursoricon.c
++++ b/dlls/user32/cursoricon.c
+@@ -446,8 +446,8 @@ typedef BOOL (*fnGetCIEntry)( LPCVOID dir, DWORD size, int n,
+ static int CURSORICON_FindBestIcon( LPCVOID dir, DWORD size, fnGetCIEntry get_entry,
+                                     int width, int height, int depth, UINT loadflags )
+ {
+-    int i, cx, cy, bits, bestEntry = -1;
+-    UINT iTotalDiff, iXDiff=0, iYDiff=0, iColorDiff;
++    int i, cx, cy, bits, best_cx = 0, best_cy = 0, bestEntry = -1;
++    UINT iTotalDiff, iColorDiff;
+     UINT iTempXDiff, iTempYDiff, iTempColorDiff;
+ 
+     /* Find Best Fit */
+@@ -463,6 +463,8 @@ static int CURSORICON_FindBestIcon( LPCVOID dir, DWORD size, fnGetCIEntry get_en
+     {
+         /* use the size of the first entry */
+         if (!get_entry( dir, size, 0, &width, &height, &bits )) return -1;
++        best_cx = width;
++        best_cy = height;
+         iTotalDiff = 0;
+     }
+ 
+@@ -471,11 +473,13 @@ static int CURSORICON_FindBestIcon( LPCVOID dir, DWORD size, fnGetCIEntry get_en
+         iTempXDiff = abs(width - cx);
+         iTempYDiff = abs(height - cy);
+ 
+-        if(iTotalDiff > (iTempXDiff + iTempYDiff))
++        /* the larger one if two are equally close */
++        if (iTotalDiff > iTempXDiff + iTempYDiff ||
++            (iTotalDiff == iTempXDiff + iTempYDiff && cx + cy > best_cx + best_cy))
+         {
+-            iXDiff = iTempXDiff;
+-            iYDiff = iTempYDiff;
+-            iTotalDiff = iXDiff + iYDiff;
++            best_cx = cx;
++            best_cy = cy;
++            iTotalDiff = iTempXDiff + iTempYDiff;
+         }
+     }
+ 
+@@ -484,7 +488,7 @@ static int CURSORICON_FindBestIcon( LPCVOID dir, DWORD size, fnGetCIEntry get_en
+     {
+         TRACE("entry %d: %d x %d, %d bpp\n", i, cx, cy, bits);
+ 
+-        if(abs(width - cx) == iXDiff && abs(height - cy) == iYDiff)
++        if (cx == best_cx && cy == best_cy)
+         {
+             iTempColorDiff = abs(depth - bits);
+             if(iColorDiff > iTempColorDiff)
+@@ -765,12 +769,155 @@ done:
+     return alpha;
+ }
+ 
++/***********************************************************************
++ * Scaling of icon images, with the same rules as Windows:
++ *  - 32-bpp images are interpolated between the two nearest pixels, each channel (alpha too) on its own.
++ *    The first and last pixels of source and target fall together. At exactly half the size, a target pixel is the
++ *    average of its four source pixels.
++ *  - images with fewer colors, and those that shrink to less than half, take the source pixel under the center of
++ *    the target pixel.
++ *  - a mask pixel is set when all the source pixels it stands for are set.
++ * The stretch modes of GDI don't do that: they combine whole pixel values, alpha included, or drop alpha.
++ *
++ * All bits are bottom-up, like in icon resources.
++ */
++static int get_scaled_icon_pos( int x, int src_size, int size )
++{
++    return (2 * x + 1) * src_size / (2 * size);
++}
++
++static void scale_icon_color( const DWORD *src, int src_width, int src_height,
++                              DWORD *dst, int width, int height, BOOL interpolate )
++{
++    const DWORD *row0, *row1;
++    int x, y, i;
++
++    if (interpolate && src_width == 2 * width && src_height == 2 * height)
++    {
++        for (y = 0; y < height; y++)
++        {
++            for (x = 0; x < width; x++)
++            {
++                const BYTE *c0 = (const BYTE *)(src + 2 * y * src_width + 2 * x), *c1 = c0 + src_width * sizeof(*src);
++                BYTE *c = (BYTE *)(dst + y * width + x);
++
++                for (i = 0; i < 4; i++) c[i] = (c0[i] + c0[i + 4] + c1[i] + c1[i + 4]) / 4;
++            }
++        }
++        return;
++    }
++    if (src_width / 2 > width || src_height / 2 > height) interpolate = FALSE;
++
++    for (y = 0; y < height; y++)
++    {
++        DWORD *out = dst + (height - 1 - y) * width;
++        int den_y = max( height - 1, 1 ), pos_y = y * (src_height - 1);
++        int y0 = pos_y / den_y, dy = pos_y % den_y;
++
++        if (!interpolate)
++        {
++            row0 = src + (src_height - 1 - get_scaled_icon_pos( y, src_height, height )) * src_width;
++            for (x = 0; x < width; x++) out[x] = row0[get_scaled_icon_pos( x, src_width, width )];
++            continue;
++        }
++
++        row0 = src + (src_height - 1 - y0) * src_width;
++        row1 = dy ? row0 - src_width : row0;
++        for (x = 0; x < width; x++)
++        {
++            int den_x = max( width - 1, 1 ), pos_x = x * (src_width - 1);
++            int x0 = pos_x / den_x, dx = pos_x % den_x, x1 = dx ? x0 + 1 : x0;
++            const BYTE *c00 = (const BYTE *)(row0 + x0), *c01 = (const BYTE *)(row0 + x1);
++            const BYTE *c10 = (const BYTE *)(row1 + x0), *c11 = (const BYTE *)(row1 + x1);
++            BYTE *c = (BYTE *)(out + x);
++
++            for (i = 0; i < 4; i++)
++                c[i] = (((ULONGLONG)c00[i] * (den_x - dx) + c01[i] * dx) * (den_y - dy) +
++                        ((ULONGLONG)c10[i] * (den_x - dx) + c11[i] * dx) * dy) / ((ULONGLONG)den_x * den_y);
++        }
++    }
++}
++
++static void scale_icon_mask( const BYTE *src, int src_width, int src_height, BYTE *dst, int width, int height )
++{
++    int src_stride = get_dib_image_size( src_width, 1, 1 ), stride = get_dib_image_size( width, 1, 1 );
++    int x, y, i, j, first_x, last_x, first_y, last_y;
++
++    memset( dst, 0, stride * height );
++    for (y = 0, first_y = 0; y < height; y++, first_y = last_y + 1)
++    {
++        last_y = get_scaled_icon_pos( y, src_height, height );
++        for (x = 0, first_x = 0; x < width; x++, first_x = last_x + 1)
++        {
++            BOOL set = TRUE;
++
++            last_x = get_scaled_icon_pos( x, src_width, width );
++            for (j = min( first_y, last_y ); set && j <= last_y; j++)
++            {
++                const BYTE *row = src + (src_height - 1 - j) * src_stride;
++                for (i = min( first_x, last_x ); set && i <= last_x; i++) set = (row[i / 8] << (i % 8)) & 0x80;
++            }
++            if (set) dst[(height - 1 - y) * stride + x / 8] |= 0x80 >> (x % 8);
++        }
++    }
++}
++
++static void init_icon_dib_info( BITMAPINFO *info, int width, int height, int bpp )
++{
++    memset( info, 0, sizeof(info->bmiHeader) );
++    info->bmiHeader.biSize = sizeof(info->bmiHeader);
++    info->bmiHeader.biWidth = width;
++    info->bmiHeader.biHeight = height;
++    info->bmiHeader.biPlanes = 1;
++    info->bmiHeader.biBitCount = bpp;
++    info->bmiHeader.biCompression = BI_RGB;
++    info->bmiHeader.biSizeImage = get_dib_image_size( width, height, bpp );
++    if (bpp == 1)
++    {
++        info->bmiHeader.biClrUsed = info->bmiHeader.biClrImportant = 2;
++        memset( &info->bmiColors[0], 0, 2 * sizeof(info->bmiColors[0]) );
++        info->bmiColors[1].rgbBlue = info->bmiColors[1].rgbGreen = info->bmiColors[1].rgbRed = 0xff;
++    }
++}
++
++/* replace the color bits of an icon by a scaled 32-bpp copy */
++static DWORD *create_scaled_color_bits( const BITMAPINFO *info, const void *bits, int src_width, int src_height,
++                                        BITMAPINFO *scaled_info, int width, int height, BOOL interpolate )
++{
++    BITMAPINFO src_info;
++    DWORD *ret = NULL;
++    HBITMAP dib;
++    void *src;
++    HDC hdc;
++
++    init_icon_dib_info( &src_info, src_width, src_height, 32 );
++    if (!(hdc = CreateCompatibleDC( 0 ))) return NULL;
++    if ((dib = CreateDIBSection( hdc, &src_info, DIB_RGB_COLORS, &src, NULL, 0 )))
++    {
++        SelectObject( hdc, dib );
++        StretchDIBits( hdc, 0, 0, src_width, src_height, 0, 0, src_width, src_height,
++                       bits, info, DIB_RGB_COLORS, SRCCOPY );
++        GdiFlush();
++        if ((ret = malloc( width * height * sizeof(*ret) )))
++        {
++            scale_icon_color( src, src_width, src_height, ret, width, height, interpolate );
++            init_icon_dib_info( scaled_info, width, height, 32 );
++        }
++    }
++    DeleteDC( hdc );
++    if (dib) DeleteObject( dib );
++    return ret;
++}
++
+ static BOOL create_icon_frame( const BITMAPINFO *bmi, DWORD maxsize, POINT hotspot, BOOL is_icon,
+                                INT width, INT height, UINT flags, struct cursoricon_frame *frame )
+ {
+     DWORD size, color_size, mask_size, compr;
+     const void *color_bits, *mask_bits;
+-    void *alpha_mask_bits = NULL;
++    void *alpha_mask_bits = NULL, *scaled_mask_bits = NULL;
++    DWORD *scaled_bits = NULL;
++    char scaled_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[2] )];
++    BITMAPINFO *scaled_info = (BITMAPINFO *)scaled_buffer;
+     LONG bmi_width, bmi_height;
+     BITMAPINFO *bmi_copy;
+     BOOL do_stretch;
+@@ -875,14 +1022,17 @@ static BOOL create_icon_frame( const BITMAPINFO *bmi, DWORD maxsize, POINT hotsp
+     {
+         if (!(frame->mask = CreateBitmap( width, height, 1, 1, NULL ))) goto done;
+         if (!(frame->color = create_color_bitmap( width, height ))) goto done;
++        if (do_stretch && !(scaled_bits = create_scaled_color_bits( bmi_copy, color_bits, bmi_width, bmi_height,
++                                                                    scaled_info, width, height, bpp == 32 )))
++            goto done;
+         SelectObject( hdc, frame->color );
+-        StretchDIBits( hdc, 0, 0, width, height,
+-                       0, 0, bmi_width, bmi_height,
+-                       color_bits, bmi_copy, DIB_RGB_COLORS, SRCCOPY );
++        StretchDIBits( hdc, 0, 0, width, height, 0, 0, width, height, do_stretch ? scaled_bits : color_bits,
++                       do_stretch ? scaled_info : bmi_copy, DIB_RGB_COLORS, SRCCOPY );
+ 
+         if (bmi_has_alpha( bmi_copy, color_bits ))
+         {
+-            frame->alpha = create_alpha_bitmap( frame->color, bmi_copy, color_bits );
++            frame->alpha = create_alpha_bitmap( frame->color, do_stretch ? scaled_info : bmi_copy,
++                                                do_stretch ? scaled_bits : color_bits );
+             if (!mask_size)  /* generate mask from alpha */
+             {
+                 LONG x, y, dst_stride = ((bmi_width + 31) / 8) & ~3;
+@@ -895,7 +1045,7 @@ static BOOL create_icon_frame( const BITMAPINFO *bmi, DWORD maxsize, POINT hotsp
+ 
+                     for (y = 0; y < bmi_height; y++, src += bmi_width, dst += dst_stride)
+                         for (x = 0; x < bmi_width; x++)
+-                            if (src[x] >> 24 != 0xff) dst[x >> 3] |= masks[x & 7];
++                            if (!(src[x] >> 24)) dst[x >> 3] |= masks[x & 7];
+ 
+                     mask_bits = alpha_mask_bits;
+                     mask_size = bmi_height * dst_stride;
+@@ -926,10 +1076,15 @@ static BOOL create_icon_frame( const BITMAPINFO *bmi, DWORD maxsize, POINT hotsp
+ 
+     if (mask_size)
+     {
++        if (do_stretch)
++        {
++            if (!(scaled_mask_bits = malloc( get_dib_image_size( width, height, 1 )))) goto done;
++            scale_icon_mask( mask_bits, bmi_width, bmi_height, scaled_mask_bits, width, height );
++            init_icon_dib_info( scaled_info, width, height, 1 );
++        }
+         SelectObject( hdc, frame->mask );
+-        StretchDIBits( hdc, 0, 0, width, height,
+-                       0, 0, bmi_width, bmi_height,
+-                       mask_bits, bmi_copy, DIB_RGB_COLORS, SRCCOPY );
++        StretchDIBits( hdc, 0, 0, width, height, 0, 0, width, height, do_stretch ? scaled_mask_bits : mask_bits,
++                       do_stretch ? scaled_info : bmi_copy, DIB_RGB_COLORS, SRCCOPY );
+     }
+ 
+     frame->width   = width;
+@@ -942,6 +1097,8 @@ done:
+     DeleteDC( hdc );
+     free( bmi_copy );
+     free( alpha_mask_bits );
++    free( scaled_bits );
++    free( scaled_mask_bits );
+     return ret;
+ }
+ 
+@@ -2190,20 +2347,31 @@ HANDLE WINAPI LoadImageW( HINSTANCE hinst, LPCWSTR name, UINT type,
+ }
+ 
+ 
+-/* StretchBlt from src to dest; helper for CopyImage(). */
+-static void stretch_bitmap( HBITMAP dst, HBITMAP src, int dst_width, int dst_height, int src_width, int src_height )
++/* scale the color or mask bitmap of an icon; helper for CopyImage(). */
++static void scale_icon_bitmap( HBITMAP dst, HBITMAP src, int dst_width, int dst_height, int src_width, int src_height,
++                               int bpp )
+ {
+-    HDC src_dc = CreateCompatibleDC( 0 ), dst_dc = CreateCompatibleDC( 0 );
+-
+-    SelectObject( src_dc, src );
+-    SelectObject( dst_dc, dst );
+-    StretchBlt( dst_dc, 0, 0, dst_width, dst_height, src_dc, 0, 0, src_width, src_height, SRCCOPY );
++    char src_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[2] )], dst_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[2] )];
++    BITMAPINFO *src_info = (BITMAPINFO *)src_buffer, *dst_info = (BITMAPINFO *)dst_buffer;
++    void *src_bits, *dst_bits;
++    HDC hdc = CreateCompatibleDC( 0 );
+ 
+-    DeleteDC( src_dc );
+-    DeleteDC( dst_dc );
++    init_icon_dib_info( src_info, src_width, src_height, bpp );
++    init_icon_dib_info( dst_info, dst_width, dst_height, bpp );
++    src_bits = malloc( src_info->bmiHeader.biSizeImage );
++    dst_bits = malloc( dst_info->bmiHeader.biSizeImage );
++    if (src_bits && dst_bits && GetDIBits( hdc, src, 0, src_height, src_bits, src_info, DIB_RGB_COLORS ))
++    {
++        if (bpp == 32) scale_icon_color( src_bits, src_width, src_height, dst_bits, dst_width, dst_height, TRUE );
++        else scale_icon_mask( src_bits, src_width, src_height, dst_bits, dst_width, dst_height );
++        init_icon_dib_info( dst_info, dst_width, dst_height, bpp );
++        SetDIBits( hdc, dst, 0, dst_height, dst_bits, dst_info, DIB_RGB_COLORS );
++    }
++    free( src_bits );
++    free( dst_bits );
++    DeleteDC( hdc );
+ }
+ 
+-
+ /******************************************************************************
+  *		CopyImage (USER32.@) Creates new image and copies attributes to it
+  *
+@@ -2460,8 +2628,8 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
+                         if (resource_icon) DestroyIcon( resource_icon );
+                         return 0;
+                     }
+-                    stretch_bitmap( info.hbmColor, icon_info.hbmColor, desiredx, desiredy,
+-                                    width, height );
++                    scale_icon_bitmap( info.hbmColor, icon_info.hbmColor, desiredx, desiredy,
++                                       width, height, 32 );
+ 
+                     if (!(info.hbmMask = CreateBitmap( desiredx, desiredy, 1, 1, NULL )))
+                     {
+@@ -2471,8 +2639,8 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
+                         if (resource_icon) DestroyIcon( resource_icon );
+                         return 0;
+                     }
+-                    stretch_bitmap( info.hbmMask, icon_info.hbmMask, desiredx, desiredy,
+-                                    width, height );
++                    scale_icon_bitmap( info.hbmMask, icon_info.hbmMask, desiredx, desiredy,
++                                       width, height, 1 );
+                 }
+                 else
+                 {
+@@ -2485,8 +2653,8 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
+                         if (resource_icon) DestroyIcon( resource_icon );
+                         return 0;
+                     }
+-                    stretch_bitmap( info.hbmMask, icon_info.hbmMask, desiredx, desiredy * 2,
+-                                    width, height * 2 );
++                    scale_icon_bitmap( info.hbmMask, icon_info.hbmMask, desiredx, desiredy * 2,
++                                       width, height * 2, 1 );
+                 }
+ 
+                 res = CreateIconIndirect( &info );
