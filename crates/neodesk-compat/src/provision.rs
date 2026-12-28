@@ -1064,7 +1064,7 @@ fn file_mtime_token(path: &Path) -> u128 {
 /// so warm launches skip scanning 8 system font directories (~100+ `stat` syscalls) whenever
 /// NeoDesk shims and bridges have not changed (`H146`).
 fn shims_and_fonts_fingerprint(shim_dir: &Path, neutron_unix: &Path) -> String {
-    let mut fp = String::from("v1");
+    let mut fp = String::from("v2");
     for dll in SHIM_DLLS {
         let p = shim_dir.join(dll);
         let len = fs::metadata(&p).map_or(0, |m| m.len());
@@ -1072,7 +1072,29 @@ fn shims_and_fonts_fingerprint(shim_dir: &Path, neutron_unix: &Path) -> String {
         let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|{dll}:{len}:{mt}"));
     }
     let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|n:{}", file_mtime_token(neutron_unix)));
+    let win_font_dir = Path::new("/usr/share/fonts/neodesk-win/NeoDeskUI.ttf");
+    let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|wf:{}", file_mtime_token(win_font_dir)));
     fp
+}
+
+/// Remove Wine's regular-only `arial.ttf`, `times.ttf`, and `cour.ttf` placeholders from an
+/// existing prefix's `C:\windows\Fonts` whenever their genuine bold companion (`*bd.ttf`) is
+/// absent (`#153`), while strictly preserving genuine Microsoft Core Fonts installed with bolds.
+fn purge_regular_only_wine_core_font_stubs(fonts_dst: &Path) {
+    let Ok(entries) = fs::read_dir(fonts_dst) else {
+        return;
+    };
+    let names: Vec<std::ffi::OsString> = entries.flatten().map(|e| e.file_name()).collect();
+    let has_ci = |target: &str| names.iter().any(|n| n.to_str().is_some_and(|s| s.eq_ignore_ascii_case(target)));
+    for (regular, bold) in [("arial.ttf", "arialbd.ttf"), ("times.ttf", "timesbd.ttf"), ("cour.ttf", "courbd.ttf")] {
+        if !has_ci(bold) {
+            for name in &names {
+                if name.to_str().is_some_and(|s| s.eq_ignore_ascii_case(regular)) {
+                    let _ = fs::remove_file(fonts_dst.join(name));
+                }
+            }
+        }
+    }
 }
 
 /// Stage NeoDesk OS universal Windows compatibility shims (`ole32.dll`, `ole32_wine.dll`,
@@ -1113,6 +1135,8 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
     if fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == fingerprint)
         && nvidia_bridges_ready
         && (!shim_dir.join("neodesk_compat_shim.dll").is_file() || sys32.join("neodesk_compat_shim.dll").is_file())
+        && (!Path::new("/usr/share/fonts/neodesk-win/NeoDeskUI.ttf").is_file()
+            || fonts_dst.join("NeoDeskUI.ttf").is_file())
         && (!Path::new("/usr/share/fonts/neodesk-selawik/selawk.ttf").is_file()
             || fonts_dst.join("selawk.ttf").is_file())
     {
@@ -1133,7 +1157,11 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
     stage_gpu_video_bridges_with_root(&wine_root, system_wine_lib);
 
     if fs::create_dir_all(&fonts_dst).is_ok() {
+        // Purge any stale regular-only Wine `arial.ttf`/`times.ttf`/`cour.ttf` copies so metric-
+        // exact NeoDesk Sans/Serif/Mono bold & italic faces apply on upgraded prefixes too (#153).
+        purge_regular_only_wine_core_font_stubs(&fonts_dst);
         for font_dir in [
+            Path::new("/usr/share/fonts/neodesk-win"),
             Path::new("/usr/share/fonts/neodesk-selawik"),
             Path::new("/usr/share/fonts/neodesk-emoji"),
             Path::new("/usr/share/neodesk/explorer/fonts"),
@@ -1151,6 +1179,17 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
                 if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
                     && let Some(name) = path.file_name()
                 {
+                    // Never stage Wine's regular-only `arial.ttf`/`times.ttf`/`cour.ttf` stubs
+                    // (#153): they block true bold/italic substitution and lack bold/italic files.
+                    if font_dir == Path::new("/usr/share/wine/fonts")
+                        && name.to_str().is_some_and(|s| {
+                            s.eq_ignore_ascii_case("arial.ttf")
+                                || s.eq_ignore_ascii_case("times.ttf")
+                                || s.eq_ignore_ascii_case("cour.ttf")
+                        })
+                    {
+                        continue;
+                    }
                     let dst = fonts_dst.join(name);
                     // Never clobber genuine Microsoft Core Fonts (`arial.ttf`, `cour.ttf`,
                     // `times.ttf`, etc.) with Wine's smaller placeholder TTF stubs from
@@ -2694,5 +2733,32 @@ mod tests {
         let manifest = format!("{fake_sha512}  dotnet-runtime-8.0.34-win-x64.zip\n");
         assert_eq!(parse_checksum_for_filename(&manifest, "dotnet-runtime-8.0.34-win-x64.zip"), Some(fake_sha512));
         assert_eq!(parse_checksum_for_filename(&manifest, "other.zip"), None);
+    }
+
+    #[test]
+    fn purges_regular_only_wine_core_font_stubs_while_preserving_genuine_corefonts() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let stub_dir = tmp.path().join("stubs");
+        fs::create_dir_all(&stub_dir).unwrap();
+        for f in ["arial.ttf", "times.ttf", "cour.ttf", "tahoma.ttf", "NeoDeskSans.ttf"] {
+            fs::write(stub_dir.join(f), b"ttf").unwrap();
+        }
+        purge_regular_only_wine_core_font_stubs(&stub_dir);
+        assert!(!stub_dir.join("arial.ttf").exists());
+        assert!(!stub_dir.join("times.ttf").exists());
+        assert!(!stub_dir.join("cour.ttf").exists());
+        assert!(stub_dir.join("tahoma.ttf").exists());
+        assert!(stub_dir.join("NeoDeskSans.ttf").exists());
+
+        // When genuine Microsoft bold companion files exist, regular files are strictly preserved.
+        let genuine_dir = tmp.path().join("genuine");
+        fs::create_dir_all(&genuine_dir).unwrap();
+        for f in ["arial.ttf", "arialbd.ttf", "times.ttf", "timesbd.ttf", "cour.ttf", "courbd.ttf"] {
+            fs::write(genuine_dir.join(f), b"genuine").unwrap();
+        }
+        purge_regular_only_wine_core_font_stubs(&genuine_dir);
+        assert!(genuine_dir.join("arial.ttf").exists());
+        assert!(genuine_dir.join("times.ttf").exists());
+        assert!(genuine_dir.join("cour.ttf").exists());
     }
 }

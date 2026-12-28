@@ -1533,7 +1533,7 @@ fn update_android_launch_progress(progress: &gtk::ProgressBar, first_time: bool)
 /// Uses `org.neodesk.AndroidSetup` single-instance activation so a second click while first-time
 /// download or cold boot is in progress brings this window straight to the front instead of
 /// spawning a duplicate launch. Closes automatically the instant the real app window opens.
-#[must_use]
+#[must_use = "returns the process exit code"]
 pub fn run_android_launch_window(
     dirs: XdgDirs,
     package_name: String,

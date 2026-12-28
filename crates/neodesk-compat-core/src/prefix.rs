@@ -792,9 +792,9 @@ impl Win32Palette {
     }
 }
 
-/// Return `true` when `prefix_path` already contains genuine Microsoft Core Fonts (`arial.ttf`,
-/// `times.ttf`, `cour.ttf`), in which case `FontSubstitutes` should preserve those faces rather
-/// than aliasing them to Liberation.
+/// Return `true` when `prefix_path` already contains genuine Microsoft Core Fonts (regular AND
+/// bold faces: `arial.ttf` + `arialbd.ttf`, `times.ttf` + `timesbd.ttf`, `cour.ttf` + `courbd.ttf`),
+/// distinguishing genuine Microsoft fonts from Wine's regular-only placeholders (`#153`).
 #[must_use]
 pub fn prefix_has_core_fonts(prefix_path: &Path) -> bool {
     let wine_root = if prefix_path.join("pfx").is_dir() { prefix_path.join("pfx") } else { prefix_path.to_path_buf() };
@@ -803,20 +803,66 @@ pub fn prefix_has_core_fonts(prefix_path: &Path) -> bool {
         return false;
     };
     let mut has_arial = false;
+    let mut has_arialbd = false;
     let mut has_times = false;
+    let mut has_timesbd = false;
     let mut has_cour = false;
+    let mut has_courbd = false;
     for entry in entries.flatten() {
         if let Some(name) = entry.file_name().to_str() {
             if name.eq_ignore_ascii_case("arial.ttf") {
                 has_arial = true;
+            } else if name.eq_ignore_ascii_case("arialbd.ttf") {
+                has_arialbd = true;
             } else if name.eq_ignore_ascii_case("times.ttf") {
                 has_times = true;
+            } else if name.eq_ignore_ascii_case("timesbd.ttf") {
+                has_timesbd = true;
             } else if name.eq_ignore_ascii_case("cour.ttf") {
                 has_cour = true;
+            } else if name.eq_ignore_ascii_case("courbd.ttf") {
+                has_courbd = true;
             }
         }
     }
-    has_arial && has_times && has_cour
+    has_arial && has_arialbd && has_times && has_timesbd && has_cour && has_courbd
+}
+
+fn format_reg_hex_bytes(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 3);
+    for (idx, b) in bytes.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// Encode strings as a Windows `.reg` `REG_MULTI_SZ` UTF-16LE `hex(7):...` value.
+fn encode_reg_multi_sz(entries: &[&str]) -> String {
+    let mut bytes = Vec::new();
+    for entry in entries {
+        for unit in entry.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    format!("hex(7):{}", format_reg_hex_bytes(&bytes))
+}
+
+/// Encode a 92-byte Win32 `LOGFONTW` struct as a `.reg` `REG_BINARY` `hex:...` value.
+fn encode_reg_logfontw(face: &str, height_px: i32, font_weight: i32) -> String {
+    let mut bytes = [0_u8; 92];
+    bytes[0..4].copy_from_slice(&height_px.to_le_bytes());
+    bytes[16..20].copy_from_slice(&font_weight.to_le_bytes());
+    bytes[23] = 1; // DEFAULT_CHARSET
+    for (idx, unit) in face.encode_utf16().take(31).enumerate() {
+        let off = 28 + idx * 2;
+        bytes[off..off + 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    format!("hex:{}", format_reg_hex_bytes(&bytes))
 }
 
 /// Generate a pure-text `.reg` file configuring graphics driver (`wayland`/`x11`), disabling
@@ -1002,8 +1048,26 @@ pub fn render_registry_patch_with_options(
     out.push_str("\"DragFullWindows\"=\"1\"\r\n");
     out.push_str("\"HungAppTimeout\"=\"5000\"\r\n");
     out.push_str("\"WaitToKillAppTimeout\"=\"3000\"\r\n\r\n");
+    // Exact Windows 11 non-client WindowMetrics (Segoe UI 9 pt = -12 px at 96 DPI, 22 px caption,
+    // 36 px caption buttons, 19 px menu bar, 17 px scrollbar, 4 px padded border) so both fresh
+    // and upgraded prefixes report Windows 11 system metrics (`#148`).
+    let ui_font_hex = encode_reg_logfontw("Segoe UI", -12, 400);
     out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics]\r\n");
-    out.push_str("\"MinAnimate\"=\"0\"\r\n\r\n");
+    out.push_str("\"MinAnimate\"=\"0\"\r\n");
+    out.push_str("\"BorderWidth\"=\"-15\"\r\n");
+    out.push_str("\"PaddedBorderWidth\"=\"-60\"\r\n");
+    out.push_str("\"ScrollWidth\"=\"-255\"\r\n");
+    out.push_str("\"ScrollHeight\"=\"-255\"\r\n");
+    out.push_str("\"CaptionHeight\"=\"-330\"\r\n");
+    out.push_str("\"CaptionWidth\"=\"-540\"\r\n");
+    out.push_str("\"SmCaptionHeight\"=\"-330\"\r\n");
+    out.push_str("\"SmCaptionWidth\"=\"-330\"\r\n");
+    out.push_str("\"MenuHeight\"=\"-285\"\r\n");
+    out.push_str("\"MenuWidth\"=\"-285\"\r\n");
+    for font_key in ["CaptionFont", "SmCaptionFont", "MenuFont", "StatusFont", "MessageFont", "IconFont"] {
+        let _ = write!(out, "\"{font_key}\"={ui_font_hex}\r\n");
+    }
+    out.push_str("\r\n");
     // Seed Windows 10/11 User Profile language list so wxWidgets apps (VisualBoyAdvance-M,
     // Audacity, FileZilla, KiCad, etc.) never display a missing `International\User Profile` dialog.
     out.push_str("[HKEY_CURRENT_USER\\Control Panel\\International\\User Profile]\r\n");
@@ -1035,20 +1099,60 @@ pub fn render_registry_patch_with_options(
     out.push_str("\"AppInit_DLLs\"=\"neodesk_compat_shim.dll\"\r\n");
     out.push_str("\"LoadAppInit_DLLs\"=dword:00000001\r\n\r\n");
     out.push_str("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts]\r\n");
-    out.push_str("\"Selawik (TrueType)\"=\"selawk.ttf\"\r\n");
-    out.push_str("\"Selawik Bold (TrueType)\"=\"selawkb.ttf\"\r\n");
-    out.push_str("\"Selawik Light (TrueType)\"=\"selawkl.ttf\"\r\n");
-    out.push_str("\"Selawik Semibold (TrueType)\"=\"selawksb.ttf\"\r\n");
-    out.push_str("\"Selawik Semilight (TrueType)\"=\"selawksl.ttf\"\r\n");
-    out.push_str("\"Carlito (TrueType)\"=\"Carlito-Regular.ttf\"\r\n");
-    out.push_str("\"Carlito Bold (TrueType)\"=\"Carlito-Bold.ttf\"\r\n");
-    out.push_str("\"Carlito Italic (TrueType)\"=\"Carlito-Italic.ttf\"\r\n");
-    out.push_str("\"Carlito Bold Italic (TrueType)\"=\"Carlito-BoldItalic.ttf\"\r\n");
-    out.push_str("\"Caladea (TrueType)\"=\"Caladea-Regular.ttf\"\r\n");
-    out.push_str("\"Caladea Bold (TrueType)\"=\"Caladea-Bold.ttf\"\r\n");
-    out.push_str("\"Caladea Italic (TrueType)\"=\"Caladea-Italic.ttf\"\r\n");
-    out.push_str("\"Caladea Bold Italic (TrueType)\"=\"Caladea-BoldItalic.ttf\"\r\n");
-    out.push_str("\"EmojiOne (OpenType)\"=\"EmojiOneColor.otf\"\r\n\r\n");
+    for (title, file) in [
+        ("NeoDesk Black (TrueType)", "NeoDeskBlack.ttf"),
+        ("NeoDesk Book (TrueType)", "NeoDeskBook.ttf"),
+        ("NeoDesk Book Bold (TrueType)", "NeoDeskBookBold.ttf"),
+        ("NeoDesk Book Italic (TrueType)", "NeoDeskBookItalic.ttf"),
+        ("NeoDesk Book Bold Italic (TrueType)", "NeoDeskBookBoldItalic.ttf"),
+        ("NeoDesk Code (TrueType)", "NeoDeskCode.ttf"),
+        ("NeoDesk Code Bold (TrueType)", "NeoDeskCodeBold.ttf"),
+        ("NeoDesk Comic (TrueType)", "NeoDeskComic.ttf"),
+        ("NeoDesk Comic Bold (TrueType)", "NeoDeskComicBold.ttf"),
+        ("NeoDesk Console (TrueType)", "NeoDeskConsole.ttf"),
+        ("NeoDesk Dialog (TrueType)", "NeoDeskDialog.ttf"),
+        ("NeoDesk Mono (TrueType)", "NeoDeskMono.ttf"),
+        ("NeoDesk Mono Bold (TrueType)", "NeoDeskMonoBold.ttf"),
+        ("NeoDesk Mono Italic (TrueType)", "NeoDeskMonoItalic.ttf"),
+        ("NeoDesk Mono Bold Italic (TrueType)", "NeoDeskMonoBoldItalic.ttf"),
+        ("NeoDesk Narrow (TrueType)", "NeoDeskNarrow.ttf"),
+        ("NeoDesk Narrow Bold (TrueType)", "NeoDeskNarrowBold.ttf"),
+        ("NeoDesk Narrow Italic (TrueType)", "NeoDeskNarrowItalic.ttf"),
+        ("NeoDesk Narrow Bold Italic (TrueType)", "NeoDeskNarrowBoldItalic.ttf"),
+        ("NeoDesk Sans (TrueType)", "NeoDeskSans.ttf"),
+        ("NeoDesk Sans Bold (TrueType)", "NeoDeskSansBold.ttf"),
+        ("NeoDesk Sans Italic (TrueType)", "NeoDeskSansItalic.ttf"),
+        ("NeoDesk Sans Bold Italic (TrueType)", "NeoDeskSansBoldItalic.ttf"),
+        ("NeoDesk Serif (TrueType)", "NeoDeskSerif.ttf"),
+        ("NeoDesk Serif Bold (TrueType)", "NeoDeskSerifBold.ttf"),
+        ("NeoDesk Serif Italic (TrueType)", "NeoDeskSerifItalic.ttf"),
+        ("NeoDesk Serif Bold Italic (TrueType)", "NeoDeskSerifBoldItalic.ttf"),
+        ("NeoDesk UI (TrueType)", "NeoDeskUI.ttf"),
+        ("NeoDesk UI Bold (TrueType)", "NeoDeskUIBold.ttf"),
+        ("NeoDesk UI Light (TrueType)", "NeoDeskUILight.ttf"),
+        ("NeoDesk UI Semibold (TrueType)", "NeoDeskUISemibold.ttf"),
+        ("NeoDesk UI Semilight (TrueType)", "NeoDeskUISemilight.ttf"),
+        ("Selawik (TrueType)", "selawk.ttf"),
+        ("Selawik Bold (TrueType)", "selawkb.ttf"),
+        ("Selawik Light (TrueType)", "selawkl.ttf"),
+        ("Selawik Semibold (TrueType)", "selawksb.ttf"),
+        ("Selawik Semilight (TrueType)", "selawksl.ttf"),
+        ("Carlito (TrueType)", "Carlito-Regular.ttf"),
+        ("Carlito Bold (TrueType)", "Carlito-Bold.ttf"),
+        ("Carlito Italic (TrueType)", "Carlito-Italic.ttf"),
+        ("Carlito Bold Italic (TrueType)", "Carlito-BoldItalic.ttf"),
+        ("Caladea (TrueType)", "Caladea-Regular.ttf"),
+        ("Caladea Bold (TrueType)", "Caladea-Bold.ttf"),
+        ("Caladea Italic (TrueType)", "Caladea-Italic.ttf"),
+        ("Caladea Bold Italic (TrueType)", "Caladea-BoldItalic.ttf"),
+        ("EmojiOne (OpenType)", "EmojiOneColor.otf"),
+    ] {
+        let _ = write!(out, "\"{title}\"=\"{file}\"\r\n");
+    }
+    out.push_str("\r\n");
+    // Exact Windows 11 metric-matched OFL NeoDesk * font substitutions (#144, #153, #155).
+    // Leave Tahoma unaliased ("Tahoma"=-) so Wine uses its native metric-exact Tahoma AND
+    // resolves FontLink\SystemLink fallback chains cleanly across all fonts (#144).
     for section in [
         "HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements",
         "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes",
@@ -1056,24 +1160,52 @@ pub fn render_registry_patch_with_options(
         let core_overrides = if preserve_core_fonts {
             "\"Arial\"=-\r\n\"Times New Roman\"=-\r\n\"Courier New\"=-\r\n"
         } else {
-            "\"Arial\"=\"Liberation Sans\"\r\n\"Times New Roman\"=\"Liberation Serif\"\r\n\"Courier New\"=\"Liberation Mono\"\r\n"
+            "\"Arial\"=\"NeoDesk Sans\"\r\n\"Times New Roman\"=\"NeoDesk Serif\"\r\n\"Courier New\"=\"NeoDesk Mono\"\r\n"
         };
         let _ = write!(
             out,
             "[{section}]\r\n\
-             \"Segoe UI\"=\"Selawik\"\r\n\
-             \"Segoe UI Light\"=\"Selawik Light\"\r\n\
-             \"Segoe UI Semilight\"=\"Selawik Semilight\"\r\n\
-             \"Segoe UI Semibold\"=\"Selawik Semibold\"\r\n\
+             \"Segoe UI\"=\"NeoDesk UI\"\r\n\
+             \"Segoe UI Light\"=\"NeoDesk UI Light\"\r\n\
+             \"Segoe UI Semilight\"=\"NeoDesk UI Semilight\"\r\n\
+             \"Segoe UI Semibold\"=\"NeoDesk UI Semibold\"\r\n\
+             \"Microsoft Sans Serif\"=\"NeoDesk Dialog\"\r\n\
+             \"MS Shell Dlg\"=\"NeoDesk Dialog\"\r\n\
+             \"MS Shell Dlg 2\"=\"Tahoma\"\r\n\
+             \"Consolas\"=\"NeoDesk Code\"\r\n\
+             \"Lucida Console\"=\"NeoDesk Console\"\r\n\
+             \"Arial Black\"=\"NeoDesk Black\"\r\n\
+             \"Arial Narrow\"=\"NeoDesk Narrow\"\r\n\
+             \"Georgia\"=\"NeoDesk Book\"\r\n\
+             \"Comic Sans MS\"=\"NeoDesk Comic\"\r\n\
              \"Calibri\"=\"Carlito\"\r\n\
              \"Calibri Light\"=\"Carlito\"\r\n\
              \"Cambria\"=\"Caladea\"\r\n\
              {core_overrides}\
-             \"Tahoma\"=\"Selawik\"\r\n\
-             \"MS Shell Dlg\"=\"Selawik\"\r\n\
-             \"MS Shell Dlg 2\"=\"Selawik\"\r\n\r\n"
+             \"Tahoma\"=-\r\n\r\n"
         );
     }
+    // Multilingual & symbol glyph fallback chain strictly on Tahoma (#144): Wine applies
+    // Tahoma's SystemLink list to every font as its default fallback chain, whereas setting
+    // a SystemLink entry on an uninstalled/aliased face causes incorrect metrics.
+    let tahoma_links = encode_reg_multi_sz(&[
+        "NotoSansCJK-Regular.ttc,Noto Sans CJK JP",
+        "NotoSansCJK-Regular.ttc,Noto Sans CJK SC",
+        "NotoSansCJK-Regular.ttc,Noto Sans CJK KR",
+        "NotoSansSymbols2-Regular.ttf,Noto Sans Symbols 2",
+        "NotoSansDevanagari-Regular.ttf,Noto Sans Devanagari",
+        "NotoSansThai-Regular.ttf,Noto Sans Thai",
+        "NotoSansHebrew-Regular.ttf,Noto Sans Hebrew",
+        "NotoSansSinhala-Regular.ttf,Noto Sans Sinhala",
+        "NotoSerifTibetan-Regular.ttf,Noto Serif Tibetan",
+        "NotoSansThaana-Regular.ttf,Noto Sans Thaana",
+    ]);
+    let _ = write!(
+        out,
+        "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink]\r\n\
+         \"Tahoma\"={tahoma_links}\r\n\
+         \"Microsoft Sans Serif\"=-\r\n\r\n"
+    );
     for hive in ["HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"] {
         let _ = write!(
             out,
@@ -1101,34 +1233,45 @@ pub fn render_registry_patch_with_options(
              \"DllPath\"=\"C:\\\\windows\\\\system32\\\\neodesk_compat_shim.dll\"\r\n\r\n"
         );
     }
-    if let Some(p) = palette {
-        // Keep Win32 client interiors high-contrast light (matching Windows 11 Win32 dialogs) so
-        // CommandLinks, Qt/MFC buttons, and installers that hardcode dark text never become
-        // illegible, while theming window titlebars and selection accents to NeoDesk's active theme.
-        out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Colors]\r\n");
-        out.push_str("\"Window\"=\"255 255 255\"\r\n");
-        out.push_str("\"WindowText\"=\"24 24 28\"\r\n");
-        let _ = write!(out, "\"Hilight\"=\"{}\"\r\n", p.highlight.win32_spec());
-        let _ = write!(out, "\"HilightText\"=\"{}\"\r\n", p.highlight_text.win32_spec());
-        let _ = write!(out, "\"MenuHilight\"=\"{}\"\r\n", p.highlight.win32_spec());
-        let _ = write!(out, "\"HotTrackingColor\"=\"{}\"\r\n", p.highlight.win32_spec());
-        out.push_str("\"ButtonFace\"=\"242 242 246\"\r\n");
-        out.push_str("\"ButtonText\"=\"24 24 28\"\r\n");
-        out.push_str("\"ButtonHilight\"=\"255 255 255\"\r\n");
-        out.push_str("\"ButtonShadow\"=\"192 192 200\"\r\n");
-        out.push_str("\"GrayText\"=\"128 128 134\"\r\n");
-        out.push_str("\"Menu\"=\"248 248 250\"\r\n");
-        out.push_str("\"MenuText\"=\"24 24 28\"\r\n");
-        let _ = write!(out, "\"ActiveTitle\"=\"{}\"\r\n", p.button_face.win32_spec());
-        let _ = write!(out, "\"GradientActiveTitle\"=\"{}\"\r\n", p.highlight.win32_spec());
-        let _ = write!(out, "\"TitleText\"=\"{}\"\r\n", p.window_text.win32_spec());
-        let _ = write!(out, "\"InactiveTitle\"=\"{}\"\r\n", p.window_bg.win32_spec());
-        let _ = write!(out, "\"GradientInactiveTitle\"=\"{}\"\r\n", p.button_face.win32_spec());
-        let _ = write!(out, "\"InactiveTitleText\"=\"{}\"\r\n", p.window_text.win32_spec());
-        let _ = write!(out, "\"ActiveBorder\"=\"{}\"\r\n", p.button_face.win32_spec());
-        let _ = write!(out, "\"InactiveBorder\"=\"{}\"\r\n", p.window_bg.win32_spec());
-        out.push_str("\"AppWorkSpace\"=\"232 232 238\"\r\n");
-    }
+    // Exact Windows 11 Control Panel\Colors (all 31 GetSysColor entries c0..c30 from Windows 11
+    // reference) so disabled toolbar icons, text, window interiors, and separators match Windows 11
+    // pixel-for-pixel, while keeping the active NeoDesk accent color in Hilight/MenuHilight (#148).
+    let (hilight, hilight_text) = match palette {
+        Some(p) => (p.highlight.win32_spec(), p.highlight_text.win32_spec()),
+        None => ("0 120 212".to_owned(), "255 255 255".to_owned()),
+    };
+    out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Colors]\r\n");
+    out.push_str("\"Scrollbar\"=\"200 200 200\"\r\n");
+    out.push_str("\"Background\"=\"0 0 0\"\r\n");
+    out.push_str("\"ActiveTitle\"=\"153 180 209\"\r\n");
+    out.push_str("\"InactiveTitle\"=\"191 205 219\"\r\n");
+    out.push_str("\"Menu\"=\"240 240 240\"\r\n");
+    out.push_str("\"Window\"=\"255 255 255\"\r\n");
+    out.push_str("\"WindowFrame\"=\"100 100 100\"\r\n");
+    out.push_str("\"MenuText\"=\"0 0 0\"\r\n");
+    out.push_str("\"WindowText\"=\"0 0 0\"\r\n");
+    out.push_str("\"TitleText\"=\"0 0 0\"\r\n");
+    out.push_str("\"ActiveBorder\"=\"180 180 180\"\r\n");
+    out.push_str("\"InactiveBorder\"=\"244 247 252\"\r\n");
+    out.push_str("\"AppWorkSpace\"=\"171 171 171\"\r\n");
+    let _ = write!(out, "\"Hilight\"=\"{hilight}\"\r\n");
+    let _ = write!(out, "\"HilightText\"=\"{hilight_text}\"\r\n");
+    out.push_str("\"ButtonFace\"=\"240 240 240\"\r\n");
+    out.push_str("\"ButtonShadow\"=\"160 160 160\"\r\n");
+    out.push_str("\"GrayText\"=\"109 109 109\"\r\n");
+    out.push_str("\"ButtonText\"=\"0 0 0\"\r\n");
+    out.push_str("\"InactiveTitleText\"=\"0 0 0\"\r\n");
+    out.push_str("\"ButtonHilight\"=\"255 255 255\"\r\n");
+    out.push_str("\"ButtonDkShadow\"=\"105 105 105\"\r\n");
+    out.push_str("\"ButtonLight\"=\"227 227 227\"\r\n");
+    out.push_str("\"InfoText\"=\"0 0 0\"\r\n");
+    out.push_str("\"InfoWindow\"=\"255 255 225\"\r\n");
+    out.push_str("\"ButtonAlternateFace\"=\"0 0 0\"\r\n");
+    out.push_str("\"HotTrackingColor\"=\"0 102 204\"\r\n");
+    out.push_str("\"GradientActiveTitle\"=\"185 209 234\"\r\n");
+    out.push_str("\"GradientInactiveTitle\"=\"215 228 242\"\r\n");
+    let _ = write!(out, "\"MenuHilight\"=\"{hilight}\"\r\n");
+    out.push_str("\"MenuBar\"=\"240 240 240\"\r\n");
     out
 }
 
@@ -1573,7 +1716,18 @@ mod tests {
         assert!(reg.contains("\"CurrentBuildNumber\"=\"26100\""));
         assert!(reg.contains("Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion]"));
         assert!(reg.contains("\"EmojiOne (OpenType)\"=\"EmojiOneColor.otf\""));
-        assert!(reg.contains("\"Arial\"=\"Liberation Sans\""));
+        assert!(reg.contains("\"Arial\"=\"NeoDesk Sans\""));
+        assert!(reg.contains("\"Segoe UI\"=\"NeoDesk UI\""));
+        assert!(reg.contains("\"MS Shell Dlg\"=\"NeoDesk Dialog\""));
+        assert!(reg.contains("\"MS Shell Dlg 2\"=\"Tahoma\""));
+        assert!(reg.contains("\"Tahoma\"=-"));
+        assert!(reg.contains("FontLink\\SystemLink]\r\n\"Tahoma\"=hex(7):"));
+        assert!(reg.contains("\"CaptionHeight\"=\"-330\""));
+        assert!(reg.contains("\"CaptionWidth\"=\"-540\""));
+        assert!(reg.contains("\"MenuHeight\"=\"-285\""));
+        assert!(reg.contains("\"ButtonShadow\"=\"160 160 160\""));
+        assert!(reg.contains("\"ButtonDkShadow\"=\"105 105 105\""));
+        assert!(reg.contains("\"MenuBar\"=\"240 240 240\""));
         assert!(reg.contains("\"MenuShowDelay\"=\"0\""));
         assert!(reg.contains("\"MinAnimate\"=\"0\""));
         assert!(reg.contains("\"AllowTelemetry\"=dword:00000000"));
@@ -1815,7 +1969,12 @@ mod tests {
         let fonts = pfx.join("pfx/drive_c/windows/Fonts");
         fs::create_dir_all(&fonts).unwrap();
         assert!(!prefix_has_core_fonts(&pfx));
+        // Regular-only Wine stub TTFs must NOT be misclassified as genuine MS Core Fonts (#153).
         for f in ["arial.ttf", "times.ttf", "cour.ttf"] {
+            fs::write(fonts.join(f), b"ttf").unwrap();
+        }
+        assert!(!prefix_has_core_fonts(&pfx));
+        for f in ["arialbd.ttf", "timesbd.ttf", "courbd.ttf"] {
             fs::write(fonts.join(f), b"ttf").unwrap();
         }
         assert!(prefix_has_core_fonts(&pfx));

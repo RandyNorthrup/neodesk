@@ -2256,13 +2256,16 @@ pub(crate) fn sync_registry_if_needed(
     provision::stage_universal_shims_and_fonts(pfx);
 
     let reg = pfx.join("neodesk.reg");
-    // If genuine Microsoft Core Fonts are present inside this prefix, replace Liberation fallback
-    // aliases in neodesk.reg with deletions while preserving the active theme palette.
+    // If genuine Microsoft Core Fonts (regular + bold) are present inside this prefix, replace
+    // fallback aliases in neodesk.reg with deletions while preserving the active theme palette.
     if prefix_has_core_fonts(pfx)
         && let Ok(existing) = fs::read_to_string(&reg)
-        && existing.contains("\"Arial\"=\"Liberation Sans\"")
+        && (existing.contains("\"Arial\"=\"NeoDesk Sans\"") || existing.contains("\"Arial\"=\"Liberation Sans\""))
     {
         let updated = existing
+            .replace("\"Arial\"=\"NeoDesk Sans\"", "\"Arial\"=-")
+            .replace("\"Times New Roman\"=\"NeoDesk Serif\"", "\"Times New Roman\"=-")
+            .replace("\"Courier New\"=\"NeoDesk Mono\"", "\"Courier New\"=-")
             .replace("\"Arial\"=\"Liberation Sans\"", "\"Arial\"=-")
             .replace("\"Times New Roman\"=\"Liberation Serif\"", "\"Times New Roman\"=-")
             .replace("\"Courier New\"=\"Liberation Mono\"", "\"Courier New\"=-");

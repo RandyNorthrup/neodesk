@@ -455,8 +455,7 @@ pub fn needs_startup_progress_ui() -> bool {
 pub fn load_system_packages_baseline(dirs: &XdgDirs) -> HashSet<String> {
     let path = android_system_packages_path(dirs);
     fs::read_to_string(path)
-        .map(|s| s.lines().map(str::trim).filter(|l| is_valid_package_name(l)).map(str::to_owned).collect())
-        .unwrap_or_default()
+        .map_or_default(|s| s.lines().map(str::trim).filter(|l| is_valid_package_name(l)).map(str::to_owned).collect())
 }
 
 /// Query `pm list packages -s` inside the booted Android runtime and persist the baseline atomically
