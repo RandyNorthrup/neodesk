@@ -44,7 +44,9 @@ const PKEXEC: &str = "/usr/bin/pkexec";
 /// Theme-adaptive styling layered over NeoDesk's shared `.neodesk-glass` stylesheet (zero hard-coded theme colours).
 pub const CSS: &str = "
 .dm-sheet { padding: 18px 20px; }
-.dm-sheet.dm-compact { padding: 12px 12px; }
+.dm-sheet.dm-compact { padding: 10px; }
+.dm-sheet.dm-compact .dm-card { padding: 10px; }
+.dm-sheet.dm-compact .dm-tab-btn { padding: 4px 10px; }
 .dm-title { font-size: 14pt; font-weight: 800; }
 .dm-subtitle { font-size: 9pt; opacity: 0.74; }
 .dm-section { font-size: 8.5pt; font-weight: 700; letter-spacing: 0.8px; opacity: 0.68; }
@@ -98,14 +100,14 @@ pub const CSS: &str = "
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 .dm-pill-ok {
-  background: rgba(84, 198, 126, 0.20);
-  border-color: rgba(124, 232, 162, 0.45);
-  color: #b7f6cb;
+  background: color-mix(in srgb, var(--nd-ok, #76e09e) 20%, transparent);
+  border-color: color-mix(in srgb, var(--nd-ok, #76e09e) 48%, transparent);
+  color: var(--nd-ok, #76e09e);
 }
 .dm-pill-warn {
-  background: rgba(240, 179, 68, 0.22);
-  border-color: rgba(248, 204, 114, 0.50);
-  color: #ffe3a3;
+  background: color-mix(in srgb, var(--nd-warn, #f0c274) 22%, transparent);
+  border-color: color-mix(in srgb, var(--nd-warn, #f0c274) 52%, transparent);
+  color: var(--nd-warn, #f0c274);
 }
 .dm-pill-dim {
   background: rgba(255, 255, 255, 0.06);
@@ -132,10 +134,13 @@ pub const CSS: &str = "
   border: 1px solid rgba(255, 255, 255, 0.10);
 }
 .dm-status-warn {
-  background: rgba(240, 179, 68, 0.14);
-  border-color: rgba(248, 204, 114, 0.36);
+  background: color-mix(in srgb, var(--nd-warn, #f0c274) 14%, transparent);
+  border-color: color-mix(in srgb, var(--nd-warn, #f0c274) 38%, transparent);
 }
-.dm-danger-btn { background: rgba(232, 115, 124, 0.22); border-color: rgba(232, 115, 124, 0.44); }
+.dm-danger-btn {
+  background: color-mix(in srgb, var(--nd-danger, #e8737c) 22%, transparent);
+  border-color: color-mix(in srgb, var(--nd-danger, #e8737c) 45%, transparent);
+}
 .dm-footer { font-size: 8.5pt; opacity: 0.78; }
 ";
 
@@ -205,12 +210,7 @@ impl DeviceManager {
         let css = style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         let surface = Overlay::new("neodesk-devices", "Device Manager", true);
 
-        let sheet = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .width_request(WIDTH_PX)
-            .height_request(HEIGHT_PX)
-            .build();
+        let sheet = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
         sheet.add_css_class("neodesk-glass");
         sheet.add_css_class("neodesk-sheet");
         sheet.add_css_class("dm-sheet");
@@ -220,12 +220,19 @@ impl DeviceManager {
         let hdr_icon = gtk::Image::from_icon_name("computer-symbolic");
         hdr_icon.set_pixel_size(28);
         let title_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-        let title = gtk::Label::builder().label("Device Manager").css_classes(["dm-title"]).xalign(0.0).build();
+        let title = gtk::Label::builder()
+            .label("Device Manager")
+            .css_classes(["dm-title"])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
+            .build();
         let subtitle_label = gtk::Label::builder()
             .label("Scanning system hardware…")
             .css_classes(["dm-subtitle"])
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
             .build();
         title_col.append(&title);
         title_col.append(&subtitle_label);
@@ -270,9 +277,16 @@ impl DeviceManager {
         hidden_box.append(&hidden_lbl);
         hidden_box.append(&hidden_switch);
 
-        let toolbar_actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-        toolbar_actions.append(&scan_btn);
-        toolbar_actions.append(&hidden_box);
+        let toolbar_actions = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .min_children_per_line(1)
+            .max_children_per_line(2)
+            .column_spacing(10)
+            .row_spacing(6)
+            .build();
+        toolbar_actions.insert(&scan_btn, -1);
+        toolbar_actions.insert(&hidden_box, -1);
 
         toolbar.append(&search_entry);
         toolbar.append(&toolbar_actions);
@@ -284,7 +298,6 @@ impl DeviceManager {
         let tree_pane = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(4)
-            .width_request(TREE_WIDTH_PX)
             .vexpand(true)
             .css_classes(["dm-pane"])
             .build();
@@ -292,6 +305,8 @@ impl DeviceManager {
         let tree_scroll = gtk::ScrolledWindow::builder()
             .child(&tree_box)
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(false)
+            .propagate_natural_height(false)
             .vexpand(true)
             .build();
         tree_pane.append(&tree_scroll);
@@ -314,6 +329,8 @@ impl DeviceManager {
         let detail_scroll = gtk::ScrolledWindow::builder()
             .child(&detail_box)
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(false)
+            .propagate_natural_height(false)
             .vexpand(true)
             .build();
         detail_pane.append(&detail_scroll);
@@ -328,6 +345,7 @@ impl DeviceManager {
             .css_classes(["dm-footer"])
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
             .build();
         sheet.append(&footer_label);
 
@@ -684,6 +702,7 @@ impl DeviceManager {
                 .xalign(0.0)
                 .hexpand(true)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
+                .width_chars(1)
                 .build();
             let count = gtk::Label::builder()
                 .label(entries.len().to_string())
@@ -736,6 +755,7 @@ impl DeviceManager {
             .css_classes(["dm-dev-name"])
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
             .build();
         let driver_txt = dev.driver.as_deref().unwrap_or("No driver");
         let sub_txt = if dev.hidden {
@@ -748,6 +768,7 @@ impl DeviceManager {
             .css_classes(["dm-dev-sub"])
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
             .build();
         text_col.append(&name_lbl);
         text_col.append(&sub_lbl);
@@ -787,6 +808,8 @@ impl DeviceManager {
                 .label("Select a device on the left to inspect its properties, driver, hardware IDs, and resources.")
                 .css_classes(["dm-subtitle"])
                 .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .width_chars(1)
                 .margin_top(36)
                 .build();
             self.inner.detail_box.append(&prompt);
@@ -805,6 +828,8 @@ impl DeviceManager {
             .css_classes(["dm-title"])
             .xalign(0.0)
             .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
             .selectable(true)
             .build();
         let sub = gtk::Label::builder()
@@ -812,6 +837,8 @@ impl DeviceManager {
             .css_classes(["dm-subtitle"])
             .xalign(0.0)
             .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
             .build();
         title_col.append(&title);
         title_col.append(&sub);
@@ -836,7 +863,14 @@ impl DeviceManager {
         self.inner.detail_box.append(&hdr_card);
 
         // Windows Properties Tab Switcher (General | Driver | Details | Resources).
-        let tabs_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
+        let tabs_row = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .min_children_per_line(1)
+            .max_children_per_line(4)
+            .column_spacing(6)
+            .row_spacing(6)
+            .build();
         let active_tab = self.inner.active_tab.get();
         for tab in InspectorTab::ALL {
             let btn = gtk::Button::builder().label(tab.label()).css_classes(["dm-tab-btn"]).build();
@@ -850,7 +884,7 @@ impl DeviceManager {
                     Self { inner }.rebuild_detail();
                 }
             });
-            tabs_row.append(&btn);
+            tabs_row.insert(&btn, -1);
         }
         self.inner.detail_box.append(&tabs_row);
 
@@ -896,6 +930,8 @@ impl DeviceManager {
             .css_classes(["dm-prop-val"])
             .xalign(0.0)
             .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
             .selectable(true)
             .build();
         status_card.append(&summary);
@@ -905,21 +941,27 @@ impl DeviceManager {
                 .css_classes(["dm-subtitle"])
                 .xalign(0.0)
                 .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .width_chars(1)
                 .build();
             status_card.append(&guard);
         }
         box_.append(&status_card);
 
-        if let Some(actions) = self.build_general_actions(dev, stacked) {
+        if let Some(actions) = self.build_general_actions(dev) {
             box_.append(&actions);
         }
         box_
     }
 
-    fn build_general_actions(&self, dev: &DeviceEntry, stacked: bool) -> Option<gtk::Box> {
-        let actions = gtk::Box::builder()
-            .orientation(if stacked { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal })
-            .spacing(8)
+    fn build_general_actions(&self, dev: &DeviceEntry) -> Option<gtk::FlowBox> {
+        let actions = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .min_children_per_line(1)
+            .max_children_per_line(3)
+            .column_spacing(8)
+            .row_spacing(6)
             .build();
         let mut has_action = false;
 
@@ -928,7 +970,7 @@ impl DeviceManager {
         {
             has_action = true;
             let enabling = !dev.control.enabled;
-            let btn = gtk::Button::builder().label(if enabling { "Enable device" } else { "Disable device" }).build();
+            let btn = action_button(if enabling { "Enable device" } else { "Disable device" });
             if !enabling {
                 btn.add_css_class("dm-danger-btn");
             }
@@ -944,12 +986,12 @@ impl DeviceManager {
                     );
                 }
             });
-            actions.append(&btn);
+            actions.insert(&btn, -1);
         }
 
         if let Some(module) = dev.control.reloadable_module.clone() {
             has_action = true;
-            let btn = gtk::Button::builder().label(format!("Reload driver ({module})")).build();
+            let btn = action_button(&format!("Reload driver ({module})"));
             let weak = Rc::downgrade(&self.inner);
             btn.connect_clicked(move |_| {
                 if let Some(inner) = weak.upgrade() {
@@ -959,12 +1001,12 @@ impl DeviceManager {
                     );
                 }
             });
-            actions.append(&btn);
+            actions.insert(&btn, -1);
         }
 
         if dev.input_kind.is_some() {
             has_action = true;
-            let btn = gtk::Button::builder().label("Configure in Input Settings").build();
+            let btn = action_button("Configure in Input Settings");
             let open_input = Rc::clone(&self.inner.open_input_settings);
             let weak = Rc::downgrade(&self.inner);
             btn.connect_clicked(move |_| {
@@ -973,7 +1015,7 @@ impl DeviceManager {
                 }
                 open_input();
             });
-            actions.append(&btn);
+            actions.insert(&btn, -1);
         }
 
         has_action.then_some(actions)
@@ -997,9 +1039,16 @@ impl DeviceManager {
         card.append(&prop_row("Sysfs node", &dev.sysfs_path, true, stacked));
         box_.append(&card);
 
-        let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+        let actions = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .min_children_per_line(1)
+            .max_children_per_line(3)
+            .column_spacing(8)
+            .row_spacing(6)
+            .build();
         if let Some(module) = dev.control.reloadable_module.clone() {
-            let reload_btn = gtk::Button::builder().label(format!("Reload driver ({module})")).build();
+            let reload_btn = action_button(&format!("Reload driver ({module})"));
             let weak = Rc::downgrade(&self.inner);
             reload_btn.connect_clicked(move |_| {
                 if let Some(inner) = weak.upgrade() {
@@ -1009,7 +1058,7 @@ impl DeviceManager {
                     );
                 }
             });
-            actions.append(&reload_btn);
+            actions.insert(&reload_btn, -1);
         } else {
             let note = gtk::Label::builder()
                 .label(if dev.control.critical_reason.is_some() {
@@ -1020,6 +1069,8 @@ impl DeviceManager {
                 .css_classes(["dm-subtitle"])
                 .xalign(0.0)
                 .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .width_chars(1)
                 .build();
             box_.append(&note);
         }
@@ -1030,16 +1081,13 @@ impl DeviceManager {
     }
 
     fn build_details_tab(&self, dev: &DeviceEntry) -> gtk::Box {
+        let stacked = self.inner.compact_props.get();
         let box_ = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
 
         // Hardware IDs card with 1-click Copy.
         let ids_card =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["dm-card"]).build();
-        let ids_hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-        let ids_title = section_heading("HARDWARE IDS");
-        ids_title.set_hexpand(true);
-        ids_hdr.append(&ids_title);
-        if !dev.hardware_ids.is_empty() {
+        let copy_ids_btn = (!dev.hardware_ids.is_empty()).then(|| {
             let copy_btn = gtk::Button::builder().label("Copy IDs").build();
             let payload = dev.hardware_ids.join("\n");
             let count = dev.hardware_ids.len();
@@ -1050,8 +1098,9 @@ impl DeviceManager {
                     inner.footer_label.set_label(&format!("Copied {count} Hardware ID(s) to clipboard."));
                 }
             });
-            ids_hdr.append(&copy_btn);
-        }
+            copy_btn
+        });
+        let ids_hdr = card_header("HARDWARE IDS", copy_ids_btn.as_ref(), stacked);
         ids_card.append(&ids_hdr);
         if dev.hardware_ids.is_empty() {
             ids_card.append(
@@ -1059,6 +1108,9 @@ impl DeviceManager {
                     .label("No hardware IDs exposed by sysfs.")
                     .css_classes(["dm-subtitle"])
                     .xalign(0.0)
+                    .wrap(true)
+                    .wrap_mode(gtk::pango::WrapMode::WordChar)
+                    .width_chars(1)
                     .build(),
             );
         } else {
@@ -1069,6 +1121,8 @@ impl DeviceManager {
                         .css_classes(["dm-mono"])
                         .xalign(0.0)
                         .wrap(true)
+                        .wrap_mode(gtk::pango::WrapMode::WordChar)
+                        .width_chars(1)
                         .selectable(true)
                         .build(),
                 );
@@ -1079,10 +1133,6 @@ impl DeviceManager {
         // Full Properties key/value card.
         let props_card =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["dm-card"]).build();
-        let props_hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-        let props_title = section_heading("DEVICE PROPERTIES");
-        props_title.set_hexpand(true);
-        props_hdr.append(&props_title);
         let copy_all_btn = gtk::Button::builder().label("Copy All").build();
         let summary_text = format_device_report(dev);
         let weak = Rc::downgrade(&self.inner);
@@ -1092,9 +1142,8 @@ impl DeviceManager {
                 inner.footer_label.set_label("Copied full device diagnostic report to clipboard.");
             }
         });
-        props_hdr.append(&copy_all_btn);
+        let props_hdr = card_header("DEVICE PROPERTIES", Some(&copy_all_btn), stacked);
         props_card.append(&props_hdr);
-        let stacked = self.inner.compact_props.get();
         props_card.append(&prop_row("Device ID", &dev.id, true, stacked));
         props_card.append(&prop_row("Sysfs Path", &dev.sysfs_path, true, stacked));
         for (k, v) in &dev.details {
@@ -1117,6 +1166,8 @@ impl DeviceManager {
                     .css_classes(["dm-subtitle"])
                     .xalign(0.0)
                     .wrap(true)
+                    .wrap_mode(gtk::pango::WrapMode::WordChar)
+                    .width_chars(1)
                     .build(),
             );
         } else {
@@ -1189,7 +1240,52 @@ fn clear_box(container: &gtk::Box) {
 }
 
 fn section_heading(text: &str) -> gtk::Label {
-    gtk::Label::builder().label(text).css_classes(["dm-section"]).xalign(0.0).build()
+    gtk::Label::builder()
+        .label(text)
+        .css_classes(["dm-section"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .width_chars(1)
+        .build()
+}
+
+fn action_button(text: &str) -> gtk::Button {
+    let max_chars = i32::try_from(text.chars().count()).unwrap_or(24).min(24);
+    let lbl =
+        gtk::Label::builder().label(text).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(max_chars).build();
+    let btn = gtk::Button::builder().child(&lbl).build();
+    btn.set_tooltip_text(Some(text));
+    btn
+}
+
+fn card_header(title: &str, action: Option<&gtk::Button>, stacked: bool) -> gtk::Widget {
+    let heading =
+        gtk::Label::builder().label(title).css_classes(["dm-section"]).xalign(0.0).valign(gtk::Align::Center).build();
+    if stacked {
+        let flow = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .min_children_per_line(1)
+            .max_children_per_line(2)
+            .column_spacing(8)
+            .row_spacing(6)
+            .build();
+        flow.insert(&heading, -1);
+        if let Some(btn) = action {
+            flow.insert(btn, -1);
+        }
+        flow.upcast()
+    } else {
+        heading.set_hexpand(true);
+        heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        heading.set_width_chars(1);
+        let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+        row.append(&heading);
+        if let Some(btn) = action {
+            row.append(btn);
+        }
+        row.upcast()
+    }
 }
 
 fn health_badge(health: &DeviceHealth, compact: bool) -> gtk::Label {
@@ -1217,6 +1313,8 @@ fn prop_row(key: &str, value: &str, monospace: bool, stacked: bool) -> gtk::Box 
         .css_classes(["dm-prop-key"])
         .xalign(0.0)
         .width_request(if stacked { -1 } else { 150 })
+        .wrap(stacked)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
         .valign(gtk::Align::Start)
         .build();
     let v = gtk::Label::builder()
@@ -1226,6 +1324,7 @@ fn prop_row(key: &str, value: &str, monospace: bool, stacked: bool) -> gtk::Box 
         .hexpand(true)
         .wrap(true)
         .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .width_chars(1)
         .selectable(true)
         .build();
     row.append(&k);

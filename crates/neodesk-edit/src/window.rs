@@ -10,6 +10,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use neodesk_core::responsive::WidthTier;
+use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -25,38 +26,17 @@ const MAX_HIGHLIGHT_BYTES: usize = 256 * 1024;
 
 const CSS: &str = r#"
 window.neodesk-edit { background: #120b0d; color: #f0d4cf; }
-window.neodesk-edit headerbar {
-  background: linear-gradient(170deg, #2b1a1e 0%, #160d10 100%);
-  color: #f0d4cf;
-  border-bottom: 1px solid rgba(183, 110, 121, 0.30);
-  box-shadow: none;
-  min-height: 46px;
-}
-window.neodesk-edit headerbar button,
-window.neodesk-edit headerbar togglebutton {
-  background: transparent;
-  color: #e0bfb8;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  box-shadow: none;
-  min-width: 30px;
-  min-height: 30px;
-}
-window.neodesk-edit headerbar button:hover,
-window.neodesk-edit headerbar togglebutton:hover {
-  background: rgba(224, 191, 184, 0.12);
-}
 window.neodesk-edit headerbar button.save-btn {
   background: #b76e79;
   color: #1a0f12;
   font-weight: 700;
-  padding: 0 12px;
+  padding: 0 10px;
 }
 window.neodesk-edit.tier-compact headerbar button.save-btn {
-  padding: 0 8px;
-  min-width: 30px;
+  padding: 0 6px;
+  min-width: 24px;
 }
-window.neodesk-edit headerbar button.save-btn:hover { background: #c98591; }
+window.neodesk-edit headerbar button.save-btn:hover { background: #c98591; color: #1a0f12; }
 window.neodesk-edit notebook header {
   background: #180f12;
   border-bottom: 1px solid rgba(183, 110, 121, 0.22);
@@ -69,6 +49,12 @@ window.neodesk-edit notebook tab:checked {
   color: #f8ebe8;
   border-bottom: 2px solid #b76e79;
 }
+window.neodesk-edit notebook tab button {
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  border-radius: 5px;
+}
 textview.editor-view, textview.editor-view text {
   background: #0f090b;
   color: #f2ded9;
@@ -78,6 +64,9 @@ textview.editor-view, textview.editor-view text {
   background: rgba(28, 16, 20, 0.94);
   border-bottom: 1px solid rgba(183, 110, 121, 0.28);
   padding: 6px 12px;
+}
+window.neodesk-edit.tier-compact .find-bar {
+  padding: 6px 8px;
 }
 .status-bar {
   background: #160d10;
@@ -89,20 +78,30 @@ textview.editor-view, textview.editor-view text {
 }
 "#;
 
-/// Install the recoloured NeoDesk Text Editor stylesheet on `display`.
+/// Install the unified NeoDesk app chrome and recoloured Text Editor stylesheet on `display`.
 pub fn install_style(display: &gdk::Display) {
     let theme_name = paths::resolve()
         .ok()
         .and_then(|dirs| config::load(&dirs.config_file()).ok())
         .map_or_else(|| config::Config::default().appearance.theme, |cfg| cfg.appearance.theme);
-    let styled = theme_model::builtin(&theme_name)
-        .ok()
-        .and_then(|theme| recolour::recolour(CSS, &theme).ok())
-        .unwrap_or_else(|| CSS.to_owned());
+    let theme = theme_model::builtin(&theme_name)
+        .or_else(|_| theme_model::builtin(&config::Config::default().appearance.theme))
+        .ok();
+    let scheme = if theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4) {
+        gtk::InterfaceColorScheme::Light
+    } else {
+        gtk::InterfaceColorScheme::Dark
+    };
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
+    if let Some(theme) = theme.as_ref() {
+        let chrome = gtk::CssProvider::new();
+        chrome.load_from_string(&neodesk_css::render_app_chrome(theme));
+        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    let styled = theme.as_ref().and_then(|t| recolour::recolour(CSS, t).ok()).unwrap_or_else(|| CSS.to_owned());
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&styled);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
 struct TabDoc {
@@ -143,6 +142,7 @@ impl EditorWindow {
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
             .build();
+        window.add_css_class(APP_CHROME_CLASS);
         window.add_css_class("neodesk-edit");
 
         let header = gtk::HeaderBar::new();
@@ -196,7 +196,7 @@ impl EditorWindow {
             gtk::style_context_add_provider_for_display(
                 &display,
                 &font_css,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
             );
         }
 
@@ -496,7 +496,12 @@ impl EditorWindow {
 
         let scroller = gtk::ScrolledWindow::builder().hexpand(true).vexpand(true).child(&view).build();
         let tab_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let tab_label = gtk::Label::new(Some(&tab_title(path, false)));
+        let tab_label = gtk::Label::builder()
+            .label(tab_title(path, false))
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(12)
+            .max_width_chars(24)
+            .build();
         let close_tab = gtk::Button::builder().icon_name("window-close-symbolic").has_frame(false).build();
         close_tab.update_property(&[gtk::accessible::Property::Label("Close Tab")]);
         tab_box.append(&tab_label);

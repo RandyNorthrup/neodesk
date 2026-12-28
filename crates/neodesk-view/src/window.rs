@@ -19,6 +19,7 @@ use gtk::{gdk, gio, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::hyprland::Hyprland;
+use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, launching, paths};
 
@@ -31,26 +32,15 @@ use crate::zoom;
 
 const CSS: &str = r#"
 window.viewer { background: #0d0809; color: #e0bfb8; }
-window.viewer headerbar { background: linear-gradient(170deg, #2b1a1e 0%, #160d10 100%); color: #e0bfb8;
-                          border-bottom: 1px solid rgba(183, 110, 121, 0.30); box-shadow: none; min-height: 46px; }
-window.viewer headerbar:backdrop { background: linear-gradient(170deg, #22151a 0%, #140c0f 100%); }
-.viewer-title { font-weight: bold; color: #f0d4cf; }
-.viewer-subtitle { font-size: 9pt; color: rgba(224, 191, 184, 0.6); }
-window.viewer headerbar button { background: transparent; color: #e0bfb8; border: 1px solid transparent;
-                                 border-radius: 8px; box-shadow: none; min-height: 30px; min-width: 30px; }
-window.viewer headerbar button:hover { background: rgba(224, 191, 184, 0.10); border-color: rgba(224, 191, 184, 0.20); }
-window.viewer headerbar button:active, window.viewer headerbar button:checked { background: rgba(183, 110, 121, 0.45); }
-window.viewer headerbar button:disabled { color: rgba(224, 191, 184, 0.30); }
-window.viewer headerbar button.edit { background: #b76e79; color: #1a0f12; font-weight: bold; padding: 0 12px;
+.viewer-title { font-size: 11px; font-weight: bold; color: #f0d4cf; }
+.viewer-subtitle { font-size: 9.5px; color: rgba(224, 191, 184, 0.65); }
+window.viewer headerbar button.edit { background: #b76e79; color: #1a0f12; font-weight: bold; padding: 0 10px;
                                       border-color: #b76e79; }
-window.viewer headerbar button.edit:hover { background: #c98591; }
+window.viewer headerbar button.edit:hover { background: #c98591; color: #1a0f12; }
 window.viewer headerbar button.edit label { color: #1a0f12; }
-window.viewer headerbar windowcontrols button { min-width: 26px; min-height: 26px; padding: 0; }
 .zoom-label { font-size: 9pt; color: rgba(224, 191, 184, 0.7); min-width: 44px; font-feature-settings: "tnum"; }
 .canvas { background: #0d0809; }
 .message { color: rgba(224, 191, 184, 0.6); font-size: 12pt; }
-scrollbar { background: transparent; }
-scrollbar slider { background: rgba(224, 191, 184, 0.35); border-radius: 4px; min-width: 6px; min-height: 6px; }
 .editor-bar-wrap { background: rgba(26, 15, 18, 0.94); border-bottom: 1px solid rgba(183, 110, 121, 0.28); }
 .editor-bar { padding: 6px 12px; }
 button.editor-tool { background: rgba(255, 255, 255, 0.06); color: #f0d4cf;
@@ -59,7 +49,7 @@ button.editor-tool { background: rgba(255, 255, 255, 0.06); color: #f0d4cf;
 button.editor-tool:hover { background: rgba(224, 191, 184, 0.14); }
 button.editor-tool.active-tool { background: rgba(183, 110, 121, 0.38); border-color: #d4949f; font-weight: bold; }
 button.editor-tool.editor-accent { background: #b76e79; color: #1a0f12; border-color: #b76e79; font-weight: bold; }
-button.editor-tool.editor-accent:hover { background: #c98591; }
+button.editor-tool.editor-accent:hover { background: #c98591; color: #1a0f12; }
 button.editor-tool:disabled { opacity: 0.38; }
 button.editor-swatch { min-width: 22px; min-height: 22px; padding: 0; border-radius: 999px;
                        border: 2px solid rgba(255, 255, 255, 0.25); box-shadow: none; }
@@ -203,20 +193,30 @@ pub struct ViewerWindow {
     menu_reg: RefCell<Option<AppMenuRegistration>>,
 }
 
-/// Install the viewer CSS (recoloured for the active NeoDesk theme) and dark GTK colour scheme on `display`.
+/// Install the unified NeoDesk app chrome, recoloured viewer CSS, and matching GTK colour scheme on `display`.
 pub fn install_style(display: &gdk::Display) {
     let theme_name = paths::resolve()
         .ok()
         .and_then(|dirs| config::load(&dirs.config_file()).ok())
         .map_or_else(|| config::Config::default().appearance.theme, |cfg| cfg.appearance.theme);
-    let styled = theme_model::builtin(&theme_name)
-        .ok()
-        .and_then(|theme| recolour::recolour(CSS, &theme).ok())
-        .unwrap_or_else(|| CSS.to_owned());
+    let theme = theme_model::builtin(&theme_name)
+        .or_else(|_| theme_model::builtin(&config::Config::default().appearance.theme))
+        .ok();
+    let scheme = if theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4) {
+        gtk::InterfaceColorScheme::Light
+    } else {
+        gtk::InterfaceColorScheme::Dark
+    };
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
+    if let Some(theme) = theme.as_ref() {
+        let chrome = gtk::CssProvider::new();
+        chrome.load_from_string(&neodesk_css::render_app_chrome(theme));
+        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    let styled = theme.as_ref().and_then(|t| recolour::recolour(CSS, t).ok()).unwrap_or_else(|| CSS.to_owned());
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&styled);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
 fn pixels_of(orig: &Pixbuf, turned: &Pixbuf) -> DecodedPixels {
@@ -355,9 +355,9 @@ fn build_header() -> HeaderBarWidgets {
         .build();
     markup_toggle.update_property(&[gtk::accessible::Property::Label("Markup & Crop (M)")]);
 
-    let edit = header_button(&editor_icon(), "Open in Editor (E)", Some("Open in Editor"));
+    let edit = header_button(&editor_icon(), "Open in Editor (E)", None);
     edit.add_css_class("edit");
-    edit.update_property(&[gtk::accessible::Property::Label("Edit in GIMP")]);
+    edit.update_property(&[gtk::accessible::Property::Label("Open in Editor")]);
     let reveal = header_button("folder-open-symbolic", "Show in folder (Ctrl+Enter)", None);
     let fullscreen = header_button("view-fullscreen-symbolic", "Full screen (F11)", None);
     let zoom_in = header_button("zoom-in-symbolic", "Zoom in (+)", None);
@@ -395,32 +395,16 @@ fn build_header() -> HeaderBarWidgets {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_overflow_menu_button(
-    rot_left: &gtk::Button,
-    rot_right: &gtk::Button,
-    zoom_in: &gtk::Button,
-    zoom_out: &gtk::Button,
-    fit: &gtk::Button,
-    reveal: &gtk::Button,
-    edit: &gtk::Button,
-) -> gtk::MenuButton {
+fn build_overflow_menu_button(header: &HeaderBarWidgets, hooks: &Rc<EditorHooks>) -> (gtk::MenuButton, gtk::Box) {
     let menu = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(4)
         .css_classes(["viewer-share-menu"])
         .build();
     let popover = gtk::Popover::builder().child(&menu).autohide(true).build();
-    let items: [(&str, &gtk::Button); 7] = [
-        ("Rotate Left (Shift+R)", rot_left),
-        ("Rotate Right (R)", rot_right),
-        ("Zoom In (+)", zoom_in),
-        ("Zoom Out (\u{2212})", zoom_out),
-        ("Fit / Actual Size (F)", fit),
-        ("Show in Folder", reveal),
-        ("Open in Editor (E)", edit),
-    ];
-    for (label, target) in items {
+
+    let extra_narrow = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).visible(false).build();
+    let add_btn_item = |parent: &gtk::Box, label: &str, target: &gtk::Button| {
         let item = gtk::Button::builder().label(label).halign(gtk::Align::Fill).css_classes(["share-item"]).build();
         let target_ref = target.clone();
         let pop_ref = popover.clone();
@@ -428,17 +412,49 @@ fn build_overflow_menu_button(
             pop_ref.popdown();
             target_ref.emit_clicked();
         });
-        menu.append(&item);
+        parent.append(&item);
+    };
+    let add_hook_item = |parent: &gtk::Box, label: &str, action: Box<dyn Fn()>| {
+        let item = gtk::Button::builder().label(label).halign(gtk::Align::Fill).css_classes(["share-item"]).build();
+        let pop_ref = popover.clone();
+        item.connect_clicked(move |_| {
+            pop_ref.popdown();
+            action();
+        });
+        parent.append(&item);
+    };
+    add_btn_item(&extra_narrow, "Previous Image (\u{2190})", &header.prev_button);
+    add_btn_item(&extra_narrow, "Next Image (\u{2192})", &header.next_button);
+    let h = Rc::clone(hooks);
+    add_hook_item(&extra_narrow, "Copy Image (Ctrl+C)", Box::new(move || (h.copy_image)()));
+    let h = Rc::clone(hooks);
+    add_hook_item(&extra_narrow, "Copy File Path", Box::new(move || (h.copy_path)()));
+    let h = Rc::clone(hooks);
+    add_hook_item(&extra_narrow, "Save Copy", Box::new(move || (h.save)(false)));
+    extra_narrow.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    menu.append(&extra_narrow);
+
+    let items: [(&str, &gtk::Button); 7] = [
+        ("Rotate Left (Shift+R)", &header.rot_left),
+        ("Rotate Right (R)", &header.rot_right),
+        ("Zoom In (+)", &header.zoom_in),
+        ("Zoom Out (\u{2212})", &header.zoom_out),
+        ("Fit / Actual Size (F)", &header.fit),
+        ("Show in Folder", &header.reveal),
+        ("Open in Editor (E)", &header.edit),
+    ];
+    for (label, target) in items {
+        add_btn_item(&menu, label, target);
     }
     let btn = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
         .tooltip_text("More Actions")
         .popover(&popover)
         .focusable(false)
-        .visible(false)
+        .visible(true)
         .build();
     btn.update_property(&[gtk::accessible::Property::Label("More Actions")]);
-    btn
+    (btn, extra_narrow)
 }
 
 impl ViewerWindow {
@@ -456,6 +472,7 @@ impl ViewerWindow {
         let (init_w, init_h) = prepare_centered_overlay_geometry();
         let window =
             gtk::ApplicationWindow::builder().application(app).default_width(init_w).default_height(init_h).build();
+        window.add_css_class(APP_CHROME_CLASS);
         window.add_css_class("viewer");
 
         let header = build_header();
@@ -466,15 +483,7 @@ impl ViewerWindow {
         let hooks = Rc::new(build_editor_hooks(&weak_slot));
         let share_btn = editor_ui::build_share_button(&hooks);
         header.bar.pack_end(&share_btn);
-        let more_btn = build_overflow_menu_button(
-            &header.rot_left,
-            &header.rot_right,
-            &header.zoom_in,
-            &header.zoom_out,
-            &header.fit,
-            &header.reveal,
-            &header.edit,
-        );
+        let (more_btn, extra_narrow_box) = build_overflow_menu_button(&header, &hooks);
         header.bar.pack_end(&more_btn);
         let editor_bar = editor_ui::build_editor_bar(&editor_state, &hooks);
 
@@ -536,7 +545,7 @@ impl ViewerWindow {
         this.wire_controllers();
         this.wire_drop_target();
         this.wire_app_menu();
-        this.wire_responsive_header(&more_btn, &header);
+        this.wire_responsive_header(&more_btn, &share_btn, &extra_narrow_box, &header);
         this.init_content(abs.as_deref(), open_markup);
         this.window.present();
         neodesk_core::memory::settle();
@@ -1085,9 +1094,19 @@ impl ViewerWindow {
         true
     }
 
-    fn wire_responsive_header(self: &Rc<Self>, more_btn: &gtk::MenuButton, header: &HeaderBarWidgets) {
+    fn wire_responsive_header(
+        self: &Rc<Self>,
+        more_btn: &gtk::MenuButton,
+        share_btn: &gtk::MenuButton,
+        extra_narrow_box: &gtk::Box,
+        header: &HeaderBarWidgets,
+    ) {
         let win_ref = self.window.clone();
         let more = more_btn.clone();
+        let share = share_btn.clone();
+        let extra_narrow = extra_narrow_box.clone();
+        let prev = self.prev_button.clone();
+        let next = self.next_button.clone();
         let overflowed: Vec<gtk::Widget> = vec![
             header.rot_left.clone().upcast(),
             header.rot_right.clone().upcast(),
@@ -1098,15 +1117,25 @@ impl ViewerWindow {
             header.reveal.clone().upcast(),
             header.edit.clone().upcast(),
         ];
+        // Start with secondary actions folded into the overflow menu so GTK never inflates the
+        // window's minimum width past a half-screen or narrow tile before the first layout pass.
+        for item in &overflowed {
+            item.set_visible(false);
+        }
         let apply = Rc::new(move |w: i32| {
-            let narrow = w < 740;
-            let compact = w < 860;
+            let narrow = w < 920;
+            let ultra_narrow = w < 540;
+            let compact = w < 960;
             if compact {
                 win_ref.add_css_class("compact-header");
             } else {
                 win_ref.remove_css_class("compact-header");
             }
             more.set_visible(narrow);
+            extra_narrow.set_visible(ultra_narrow);
+            prev.set_visible(!ultra_narrow);
+            next.set_visible(!ultra_narrow);
+            share.set_visible(!ultra_narrow);
             for item in &overflowed {
                 item.set_visible(!narrow);
             }
@@ -1409,12 +1438,23 @@ fn build_canvas_stack(
         .spacing(12)
         .halign(gtk::Align::Center)
         .valign(gtk::Align::Center)
+        .margin_start(16)
+        .margin_end(16)
         .build();
     empty.append(&gtk::Image::builder().icon_name("image-x-generic-symbolic").pixel_size(64).build());
-    empty.append(&gtk::Label::builder().label("Open an Image or PDF").css_classes(["viewer-empty-title"]).build());
+    empty.append(
+        &gtk::Label::builder()
+            .label("Open an Image or PDF")
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .css_classes(["viewer-empty-title"])
+            .build(),
+    );
     empty.append(
         &gtk::Label::builder()
             .label("Supports PNG, JPEG, WebP, SVG, AVIF, HEIC, GIF, TIFF, and PDF")
+            .wrap(true)
+            .justify(gtk::Justification::Center)
             .css_classes(["viewer-empty-sub"])
             .build(),
     );

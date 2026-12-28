@@ -21,6 +21,7 @@ use neodesk_core::drive_share::{
     TransportCapabilities,
 };
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 use neodesk_services::qr::{self, QrMatrix};
 
 const HELPER: &str = "/usr/lib/neodesk/neodesk-helper";
@@ -30,75 +31,72 @@ const WINDOW_HEIGHT: i32 = 640;
 
 const CSS: &str = "
 window.neodesk-drive-share {
-  background: linear-gradient(168deg, rgba(56, 33, 39, 0.96) 0%, rgba(20, 12, 14, 0.97) 52%, rgba(13, 8, 9, 0.98) 100%);
-  color: #f3dfd9;
-  border: 1px solid rgba(224, 191, 184, 0.30);
-}
-window.neodesk-drive-share headerbar {
-  background: rgba(24, 14, 17, 0.96);
-  color: #f3dfd9;
-  border-bottom: 1px solid rgba(224, 191, 184, 0.18);
-  box-shadow: none;
+  background: linear-gradient(168deg, var(--neodesk-glass) 0%, var(--neodesk-deep) 52%, var(--neodesk-bg) 100%);
+  color: var(--neodesk-light);
 }
 .ds-card {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(224, 191, 184, 0.22);
+  background: color-mix(in srgb, var(--neodesk-light) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--neodesk-light) 22%, transparent);
   border-radius: 14px;
-  padding: 14px 16px;
+  padding: 12px 14px;
 }
 .ds-card-active {
-  background: rgba(74, 181, 118, 0.11);
-  border: 1px solid rgba(118, 224, 158, 0.42);
+  background: color-mix(in srgb, var(--nd-ok) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--nd-ok) 45%, transparent);
   border-radius: 14px;
-  padding: 14px 16px;
+  padding: 12px 14px;
+}
+window.neodesk-drive-share.ds-compact .ds-card,
+window.neodesk-drive-share.ds-compact .ds-card-active {
+  padding: 10px 12px;
 }
 .ds-title {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 700;
-  color: #fff2ee;
+  color: var(--neodesk-hi);
 }
 .ds-subtitle {
   font-size: 12px;
-  color: rgba(243, 223, 217, 0.74);
+  color: color-mix(in srgb, var(--neodesk-light) 78%, transparent);
 }
 .ds-section {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.6px;
-  color: rgba(243, 223, 217, 0.66);
+  color: color-mix(in srgb, var(--neodesk-light) 68%, transparent);
 }
 .ds-pill-off {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(224, 191, 184, 0.24);
+  background: color-mix(in srgb, var(--neodesk-light) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--neodesk-light) 24%, transparent);
   border-radius: 999px;
   padding: 3px 10px;
   font-size: 11px;
   font-weight: 600;
-  color: rgba(243, 223, 217, 0.85);
+  color: color-mix(in srgb, var(--neodesk-light) 88%, transparent);
 }
 .ds-pill-live {
-  background: rgba(74, 181, 118, 0.24);
-  border: 1px solid rgba(118, 224, 158, 0.52);
+  background: color-mix(in srgb, var(--nd-ok) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--nd-ok) 52%, transparent);
   border-radius: 999px;
   padding: 3px 10px;
   font-size: 11px;
   font-weight: 700;
-  color: #d9ffe8;
+  color: var(--nd-ok);
 }
 .ds-warn-badge {
-  background: rgba(217, 150, 67, 0.22);
-  border: 1px solid rgba(240, 188, 110, 0.45);
+  background: color-mix(in srgb, var(--nd-warn) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--nd-warn) 48%, transparent);
   border-radius: 999px;
   padding: 2px 8px;
   font-size: 10px;
   font-weight: 600;
-  color: #ffe8b8;
+  color: var(--nd-warn);
 }
 .ds-mono {
   font-family: monospace;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--neodesk-hi);
 }
 .ds-qr-frame {
   background: #ffffff;
@@ -106,16 +104,17 @@ window.neodesk-drive-share headerbar {
   padding: 8px;
 }
 button.ds-btn {
-  background: rgba(255, 255, 255, 0.08);
-  color: #f3dfd9;
-  border: 1px solid rgba(224, 191, 184, 0.26);
+  background: color-mix(in srgb, var(--neodesk-light) 8%, transparent);
+  color: var(--neodesk-light);
+  border: 1px solid color-mix(in srgb, var(--neodesk-light) 24%, transparent);
   border-radius: 9px;
-  padding: 5px 12px;
+  padding: 4px 10px;
   box-shadow: none;
 }
 button.ds-btn:hover {
-  background: rgba(183, 110, 121, 0.36);
-  color: #ffffff;
+  background: color-mix(in srgb, var(--neodesk-accent) 34%, transparent);
+  border-color: var(--neodesk-accent);
+  color: var(--neodesk-hi);
 }
 ";
 
@@ -157,6 +156,7 @@ impl DriveShareSurface {
     #[must_use]
     #[allow(clippy::too_many_lines)] // builds the complete Target Drive Share panel and live connection card
     pub fn new(dirs: &XdgDirs, display: &gdk::Display) -> Self {
+        neodesk_services::theming::install_app_chrome(display);
         neodesk_services::theming::install(
             display,
             "shell-drive-share",
@@ -170,6 +170,7 @@ impl DriveShareSurface {
             .default_height(WINDOW_HEIGHT)
             .hide_on_close(true)
             .build();
+        window.add_css_class(APP_CHROME_CLASS);
         window.add_css_class("neodesk-drive-share");
 
         let root = gtk::Box::builder()
@@ -190,11 +191,17 @@ impl DriveShareSurface {
             .label("Thunderbolt & USB-C Target Drive Mode")
             .css_classes(["ds-title"])
             .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
+            .hexpand(true)
             .build();
         let status_pill = gtk::Label::builder()
             .label("OFF — Drives Private")
             .css_classes(["ds-pill-off"])
+            .halign(gtk::Align::Start)
             .valign(gtk::Align::Center)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
         title_row.append(&title);
         title_row.append(&status_pill);
@@ -203,6 +210,8 @@ impl DriveShareSurface {
             .css_classes(["ds-subtitle"])
             .xalign(0.0)
             .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
             .build();
         title_col.append(&title_row);
         title_col.append(&status_detail);
@@ -221,18 +230,22 @@ impl DriveShareSurface {
             .label("Connection Transport")
             .css_classes(["ds-section"])
             .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
             .hexpand(true)
             .build();
-        let transport_model = gtk::StringList::new(&[
-            "Thunderbolt / USB-C + Local Network (Windows, macOS, iOS, iPadOS, Linux)",
-            "Thunderbolt / USB-C Direct Cable Only",
-        ]);
-        let transport_dropdown = gtk::DropDown::new(Some(transport_model), gtk::Expression::NONE);
-        transport_dropdown.set_selected(0);
-        let refresh_btn = gtk::Button::builder().label("Rescan Drives").css_classes(["ds-btn"]).build();
+        let transport_dropdown = build_transport_dropdown();
+        let refresh_btn =
+            gtk::Button::builder().label("Rescan Drives").css_classes(["ds-btn"]).valign(gtk::Align::Center).build();
         transport_row.append(&transport_lbl);
         transport_row.append(&refresh_btn);
-        let transport_hint = gtk::Label::builder().css_classes(["ds-subtitle"]).xalign(0.0).wrap(true).build();
+        let transport_hint = gtk::Label::builder()
+            .css_classes(["ds-subtitle"])
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
+            .build();
         transport_card.append(&transport_row);
         transport_card.append(&transport_dropdown);
         transport_card.append(&transport_hint);
@@ -245,6 +258,9 @@ impl DriveShareSurface {
             .label("DRIVES EXPOSED WITH READ / WRITE ACCESS (ACTIVE SESSION ONLY)")
             .css_classes(["ds-section"])
             .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
             .build();
         let drives_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
         drives_card.append(&drives_hdr);
@@ -252,8 +268,14 @@ impl DriveShareSurface {
         root.append(&drives_card);
 
         // Error banner (hidden unless needed).
-        let error_label =
-            gtk::Label::builder().css_classes(["ds-warn-badge"]).xalign(0.0).wrap(true).visible(false).build();
+        let error_label = gtk::Label::builder()
+            .css_classes(["ds-warn-badge"])
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
+            .visible(false)
+            .build();
         root.append(&error_label);
 
         // Live Connection Details Card (revealed ONLY while sharing is active).
@@ -263,26 +285,53 @@ impl DriveShareSurface {
             .css_classes(["ds-card-active"])
             .build();
         let conn_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).hexpand(true).build();
-        let conn_hdr =
-            gtk::Label::builder().label("CONNECT FROM ANY DEVICE").css_classes(["ds-section"]).xalign(0.0).build();
+        let conn_hdr = gtk::Label::builder()
+            .label("CONNECT FROM ANY DEVICE")
+            .css_classes(["ds-section"])
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
+            .build();
         let uri_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-        let uri_label =
-            gtk::Label::builder().css_classes(["ds-mono"]).xalign(0.0).selectable(true).hexpand(true).build();
-        let copy_uri_btn = gtk::Button::builder().label("Copy").css_classes(["ds-btn"]).build();
+        let uri_label = gtk::Label::builder()
+            .css_classes(["ds-mono"])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
+            .selectable(true)
+            .hexpand(true)
+            .build();
+        let copy_uri_btn =
+            gtk::Button::builder().label("Copy").css_classes(["ds-btn"]).valign(gtk::Align::Center).build();
         uri_row.append(&uri_label);
         uri_row.append(&copy_uri_btn);
 
         let unc_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-        let unc_label =
-            gtk::Label::builder().css_classes(["ds-mono"]).xalign(0.0).selectable(true).hexpand(true).build();
-        let copy_unc_btn = gtk::Button::builder().label("Copy").css_classes(["ds-btn"]).build();
+        let unc_label = gtk::Label::builder()
+            .css_classes(["ds-mono"])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
+            .selectable(true)
+            .hexpand(true)
+            .build();
+        let copy_unc_btn =
+            gtk::Button::builder().label("Copy").css_classes(["ds-btn"]).valign(gtk::Align::Center).build();
         unc_row.append(&unc_label);
         unc_row.append(&copy_unc_btn);
 
         let cred_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-        let cred_label =
-            gtk::Label::builder().css_classes(["ds-mono"]).xalign(0.0).selectable(true).hexpand(true).build();
-        let copy_pin_btn = gtk::Button::builder().label("Copy PIN").css_classes(["ds-btn"]).build();
+        let cred_label = gtk::Label::builder()
+            .css_classes(["ds-mono"])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
+            .selectable(true)
+            .hexpand(true)
+            .build();
+        let copy_pin_btn =
+            gtk::Button::builder().label("Copy PIN").css_classes(["ds-btn"]).valign(gtk::Align::Center).build();
         cred_row.append(&cred_label);
         cred_row.append(&copy_pin_btn);
 
@@ -296,6 +345,8 @@ impl DriveShareSurface {
             .css_classes(["ds-subtitle"])
             .xalign(0.0)
             .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
             .build();
         conn_col.append(&conn_hdr);
         conn_col.append(&uri_row);
@@ -335,6 +386,7 @@ impl DriveShareSurface {
         let qr_frame = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["ds-qr-frame"])
+            .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .build();
         qr_frame.append(&qr_area);
@@ -350,9 +402,15 @@ impl DriveShareSurface {
             .build();
         root.append(&live_revealer);
 
-        let scroller =
-            gtk::ScrolledWindow::builder().child(&root).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
-        window.set_child(Some(&scroller));
+        let scroller = gtk::ScrolledWindow::builder()
+            .child(&root)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(false)
+            .vexpand(true)
+            .build();
+        let overlay = gtk::Overlay::builder().child(&scroller).build();
+        wire_responsive(&overlay, &window, &root, &title_row, &live_card, &qr_frame);
+        window.set_child(Some(&overlay));
 
         let surface = Self(Rc::new(Inner {
             dirs: dirs.clone(),
@@ -520,10 +578,23 @@ impl DriveShareSurface {
             } else {
                 format!("{}  —  {}  ({})", drive.name, cap, drive.path.display())
             };
-            let check = gtk::CheckButton::builder().label(&label).active(drive.default_selected).hexpand(true).build();
+            let check_lbl = gtk::Label::builder()
+                .label(&label)
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .width_chars(1)
+                .hexpand(true)
+                .build();
+            let check =
+                gtk::CheckButton::builder().child(&check_lbl).active(drive.default_selected).hexpand(true).build();
             row.append(&check);
             if drive.is_system_root {
-                let warn = gtk::Label::builder().label("Full OS R/W").css_classes(["ds-warn-badge"]).build();
+                let warn = gtk::Label::builder()
+                    .label("Full OS R/W")
+                    .css_classes(["ds-warn-badge"])
+                    .valign(gtk::Align::Center)
+                    .build();
                 row.append(&warn);
             }
             self.0.drives_box.append(&row);
@@ -652,10 +723,16 @@ impl DriveShareSurface {
         let user = std::env::var("USER").unwrap_or_else(|_| drive_share::DEFAULT_SHARE_USER.to_owned());
         self.0.current_uri.replace(uri.clone());
         self.0.current_unc.replace(unc.clone());
-        self.0.uri_label.set_label(&format!("macOS / iOS / Linux:  {uri}"));
-        self.0.unc_label.set_label(&format!("Windows Explorer:     {unc}"));
+        let uri_text = format!("macOS / iOS / Linux:  {uri}");
+        let unc_text = format!("Windows Explorer:     {unc}");
         let pin_shown = if pin.is_empty() { "(active session)" } else { pin };
-        self.0.cred_label.set_label(&format!("User: {user}    One-Time PIN: {pin_shown}"));
+        let cred_text = format!("User: {user}    One-Time PIN: {pin_shown}");
+        self.0.uri_label.set_label(&uri_text);
+        self.0.uri_label.set_tooltip_text(Some(&uri_text));
+        self.0.unc_label.set_label(&unc_text);
+        self.0.unc_label.set_tooltip_text(Some(&unc_text));
+        self.0.cred_label.set_label(&cred_text);
+        self.0.cred_label.set_tooltip_text(Some(&cred_text));
         self.0.qr_matrix.replace(qr::encode(uri.as_bytes()));
         self.0.qr_area.queue_draw();
         self.0.live_revealer.set_reveal_child(true);
@@ -691,6 +768,115 @@ impl DriveShareSurface {
             glib::ControlFlow::Break
         });
     }
+}
+
+fn make_transport_factory(wrap: bool) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let label = if wrap {
+            gtk::Label::builder()
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .max_width_chars(42)
+                .build()
+        } else {
+            gtk::Label::builder()
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .width_chars(1)
+                .max_width_chars(42)
+                .hexpand(true)
+                .build()
+        };
+        item.set_child(Some(&label));
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        if let (Some(label), Some(option)) =
+            (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>())
+        {
+            label.set_label(&option.string());
+        }
+    });
+    factory
+}
+
+fn build_transport_dropdown() -> gtk::DropDown {
+    let transport_model = gtk::StringList::new(&[
+        "Thunderbolt / USB-C + Local Network (Windows, macOS, iOS, iPadOS, Linux)",
+        "Thunderbolt / USB-C Direct Cable Only",
+    ]);
+    let dropdown = gtk::DropDown::new(Some(transport_model), gtk::Expression::NONE);
+    dropdown.set_hexpand(true);
+    dropdown.set_factory(Some(&make_transport_factory(false)));
+    dropdown.set_list_factory(Some(&make_transport_factory(true)));
+    dropdown.set_selected(0);
+    dropdown
+}
+
+fn wire_responsive(
+    overlay: &gtk::Overlay,
+    window: &gtk::Window,
+    root: &gtk::Box,
+    title_row: &gtk::Box,
+    live_card: &gtk::Box,
+    qr_frame: &gtk::Box,
+) {
+    let sizer = gtk::DrawingArea::builder().can_target(false).accessible_role(gtk::AccessibleRole::None).build();
+    let last_state: Cell<Option<(bool, bool)>> = Cell::new(None);
+    let win_ref = window.clone();
+    let root_ref = root.clone();
+    let title_ref = title_row.clone();
+    let live_ref = live_card.clone();
+    let qr_ref = qr_frame.clone();
+    sizer.connect_resize(move |_, width, _| {
+        if width <= 0 {
+            return;
+        }
+        let state = (width < 640, width < 520);
+        if last_state.replace(Some(state)) == Some(state) {
+            return;
+        }
+        let (narrow, compact) = state;
+        let win = win_ref.clone();
+        let root = root_ref.clone();
+        let title_row = title_ref.clone();
+        let live_card = live_ref.clone();
+        let qr_frame = qr_ref.clone();
+        glib::idle_add_local_once(move || {
+            if narrow {
+                title_row.set_orientation(gtk::Orientation::Vertical);
+                title_row.set_spacing(6);
+                live_card.set_orientation(gtk::Orientation::Vertical);
+                live_card.set_spacing(12);
+                qr_frame.set_halign(gtk::Align::Center);
+            } else {
+                title_row.set_orientation(gtk::Orientation::Horizontal);
+                title_row.set_spacing(10);
+                live_card.set_orientation(gtk::Orientation::Horizontal);
+                live_card.set_spacing(16);
+                qr_frame.set_halign(gtk::Align::End);
+            }
+            if compact {
+                win.add_css_class("ds-compact");
+                root.set_margin_start(10);
+                root.set_margin_end(10);
+                root.set_margin_top(10);
+                root.set_margin_bottom(10);
+                root.set_spacing(10);
+            } else {
+                win.remove_css_class("ds-compact");
+                root.set_margin_start(18);
+                root.set_margin_end(18);
+                root.set_margin_top(16);
+                root.set_margin_bottom(16);
+                root.set_spacing(14);
+            }
+        });
+    });
+    overlay.add_overlay(&sizer);
 }
 
 fn invoke_helper_start(payload_json: &str) -> Result<DriveShareStatus, String> {

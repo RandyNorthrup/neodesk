@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use gtk::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, glib, pango};
 use neodesk_core::helper;
+use neodesk_core::theme::render::neodesk_css::{APP_CHROME_CLASS, render_app_chrome};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{paths, responsive};
 
@@ -30,27 +31,6 @@ const STATUS_POLL: std::time::Duration = std::time::Duration::from_millis(120);
 
 const CSS: &str = r"
 window.setup-app { background: radial-gradient(circle at 20% 15%, #2c1820 0%, #140c0f 75%); color: #f5e0dc; }
-window.setup-app headerbar {
-    background: linear-gradient(170deg, #2b1a1e 0%, #1a1013 100%);
-    color: #f5e0dc;
-    border-bottom: 1px solid rgba(183, 110, 121, 0.26);
-    box-shadow: none;
-    min-height: 44px;
-}
-window.setup-app headerbar button {
-    background: transparent;
-    color: #e0bfb8;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    box-shadow: none;
-}
-window.setup-app headerbar button:hover {
-    background: rgba(224, 191, 184, 0.14);
-}
-window.setup-app entry:focus-within {
-    outline-color: rgba(183, 110, 121, 0.48);
-    border-color: #d4949f;
-}
 .setup-card { background: rgba(28, 16, 20, 0.95); border: 1px solid rgba(183, 110, 121, 0.38);
               border-radius: 18px; padding: 26px 32px; margin: 22px; }
 .setup-step-tag { font-size: 9pt; font-weight: bold; letter-spacing: 0.08em; color: #d4949f; }
@@ -58,23 +38,30 @@ window.setup-app entry:focus-within {
 .setup-sub { font-size: 10.5pt; color: rgba(224, 191, 184, 0.72); margin-bottom: 14px; }
 .setup-row { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(183, 110, 121, 0.22);
              border-radius: 11px; padding: 12px 16px; }
-.setup-theme-btn { background: rgba(255, 255, 255, 0.06); color: #f5e0dc;
+window.setup-app button.setup-theme-btn { background: rgba(255, 255, 255, 0.06); color: #f5e0dc;
                    border: 1px solid rgba(183, 110, 121, 0.26); border-radius: 10px;
                    padding: 10px 14px; box-shadow: none; }
-.setup-theme-btn:hover { background: rgba(224, 191, 184, 0.14); }
-.setup-theme-btn.selected { background: rgba(183, 110, 121, 0.34); border-color: #d4949f; font-weight: bold; }
-.setup-nav-btn { background: rgba(255, 255, 255, 0.08); color: #f5e0dc;
+window.setup-app button.setup-theme-btn:hover { background: rgba(224, 191, 184, 0.14); }
+window.setup-app button.setup-theme-btn.selected { background: rgba(183, 110, 121, 0.34); border-color: #d4949f; font-weight: bold; }
+window.setup-app button.setup-nav-btn { background: rgba(255, 255, 255, 0.08); color: #f5e0dc;
                  border: 1px solid rgba(183, 110, 121, 0.28); border-radius: 10px;
                  padding: 8px 18px; box-shadow: none; }
-.setup-nav-btn:hover { background: rgba(224, 191, 184, 0.16); }
-.setup-primary-btn { background: #b76e79; color: #160c0f; font-weight: bold; border: none;
+window.setup-app button.setup-nav-btn:hover { background: rgba(224, 191, 184, 0.16); }
+window.setup-app button.setup-primary-btn { background: #b76e79; color: #160c0f; font-weight: bold; border: none;
                      border-radius: 10px; padding: 8px 22px; box-shadow: none; }
-.setup-primary-btn:hover { background: #c98591; }
+window.setup-app button.setup-primary-btn:hover { background: #c98591; }
 .setup-shortcut { font-family: monospace; font-size: 9.5pt; color: #f0d4cf;
                   background: rgba(183, 110, 121, 0.22); border-radius: 6px; padding: 3px 8px; }
 .setup-error { color: #f59ba3; font-size: 9.5pt; font-weight: 600; }
-window.setup-app.density-compact .setup-card { padding: 14px 18px; margin: 8px; border-radius: 14px; }
-window.setup-app.density-compact .setup-heading { font-size: 16pt; }
+window.setup-app flowboxchild { padding: 0; background: transparent; border: none; outline: none; }
+window.setup-app flowboxchild:selected { background: transparent; }
+window.setup-app.density-compact .setup-card,
+window.setup-app.tier-compact .setup-card { padding: 14px 16px; margin: 8px; border-radius: 14px; }
+window.setup-app.density-compact .setup-heading,
+window.setup-app.tier-compact .setup-heading { font-size: 16pt; }
+window.setup-app.tier-compact button.setup-nav-btn { padding: 6px 12px; }
+window.setup-app.tier-compact button.setup-primary-btn { padding: 6px 14px; }
+window.setup-app.tier-compact button.setup-theme-btn { padding: 7px 10px; }
 ";
 
 /// Choose the GTK dark/light interface color scheme matching `theme_name` so native GTK 4 controls
@@ -90,9 +77,14 @@ pub fn apply_theme_css(provider: &gtk::CssProvider, theme_name: &str) {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_interface_color_scheme(color_scheme_for_theme(theme_name));
     }
-    let css = theme_model::builtin(theme_name)
-        .and_then(|theme| recolour::recolour(CSS, &theme))
-        .unwrap_or_else(|_| CSS.to_owned());
+    let theme = theme_model::builtin(theme_name).or_else(|_| theme_model::builtin("slate")).ok();
+    let css = if let Some(active) = theme.as_ref() {
+        let chrome = render_app_chrome(active);
+        let app_css = recolour::recolour(CSS, active).unwrap_or_else(|_| CSS.to_owned());
+        format!("{chrome}\n{app_css}")
+    } else {
+        CSS.to_owned()
+    };
     provider.load_from_string(&css);
 }
 
@@ -135,7 +127,7 @@ impl SetupWindow {
             .title("Welcome to NeoDesk")
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
-            .css_classes(["setup-app"])
+            .css_classes([APP_CHROME_CLASS, "setup-app"])
             .build();
 
         let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
@@ -152,17 +144,8 @@ impl SetupWindow {
         stack.set_vhomogeneous(false);
         let error_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["setup-error"]).build();
 
-        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        let back_btn = gtk::Button::builder().label("Back").css_classes(["setup-nav-btn"]).build();
-        let skip_btn =
-            gtk::Button::builder().label("Skip for now").visible(!restore_only).css_classes(["setup-nav-btn"]).build();
-        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
-        let next_btn = gtk::Button::builder().label("Next").css_classes(["setup-primary-btn"]).build();
-        footer.append(&back_btn);
-        footer.append(&skip_btn);
-        footer.append(&spacer);
-        footer.append(&next_btn);
+        let WizardFooter { container: footer, back_btn, skip_btn, spacer, next_btn } =
+            build_wizard_footer(restore_only);
 
         let summary_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).build();
         let progress_bar = gtk::ProgressBar::builder().hexpand(true).visible(false).build();
@@ -183,14 +166,15 @@ impl SetupWindow {
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .propagate_natural_width(false)
             .hexpand(true)
             .vexpand(true)
             .child(&card)
             .build();
         window.set_child(Some(&scroller));
-        wire_setup_responsive(&window, &card);
 
         let (restore_page, restore) = RestoreStepController::build(&window);
+        let next_btn_resp = next_btn.clone();
 
         let state = Rc::new(Self {
             window,
@@ -211,14 +195,16 @@ impl SetupWindow {
             restore,
         });
 
+        let (security_page, security_row) = build_step_security(&state);
         state.stack.add_named(&build_step_appearance(&state), Some("step-0"));
         state.stack.add_named(&build_step_wallpaper(&state), Some("step-1"));
         state.stack.add_named(&build_step_time_display(&state), Some("step-2"));
-        state.stack.add_named(&build_step_security(&state), Some("step-3"));
+        state.stack.add_named(&security_page, Some("step-3"));
         state.stack.add_named(&build_step_components(), Some("step-4"));
         state.stack.add_named(&restore_page, Some("step-5"));
         state.stack.add_named(&build_step_ready(&state), Some("step-6"));
 
+        wire_setup_responsive(&state.window, &card, &footer, &spacer, &next_btn_resp, vec![security_row]);
         wire_wizard_navigation(&state);
         state.sync_step();
         state.window.present();
@@ -369,6 +355,31 @@ impl SetupWindow {
     }
 }
 
+struct WizardFooter {
+    container: gtk::Box,
+    back_btn: gtk::Button,
+    skip_btn: gtk::Button,
+    spacer: gtk::Box,
+    next_btn: gtk::Button,
+}
+
+fn build_wizard_footer(restore_only: bool) -> WizardFooter {
+    let container = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let footer_left = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let back_btn = gtk::Button::builder().label("Back").css_classes(["setup-nav-btn"]).build();
+    let skip_btn =
+        gtk::Button::builder().label("Skip for now").visible(!restore_only).css_classes(["setup-nav-btn"]).build();
+    footer_left.append(&back_btn);
+    footer_left.append(&skip_btn);
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    let next_btn = gtk::Button::builder().label("Next").css_classes(["setup-primary-btn"]).build();
+    container.append(&footer_left);
+    container.append(&spacer);
+    container.append(&next_btn);
+    WizardFooter { container, back_btn, skip_btn, spacer, next_btn }
+}
+
 fn wire_wizard_navigation(state: &Rc<SetupWindow>) {
     let s_close = Rc::clone(state);
     state.window.connect_close_request(move |_| {
@@ -416,9 +427,19 @@ fn wire_wizard_navigation(state: &Rc<SetupWindow>) {
     });
 }
 
-fn wire_setup_responsive(window: &gtk::ApplicationWindow, card: &gtk::Box) {
+fn wire_setup_responsive(
+    window: &gtk::ApplicationWindow,
+    card: &gtk::Box,
+    footer: &gtk::Box,
+    spacer: &gtk::Box,
+    next_btn: &gtk::Button,
+    reflow_rows: Vec<gtk::Box>,
+) {
     let apply_layout = {
         let card_ref = card.clone();
+        let footer_ref = footer.clone();
+        let spacer_ref = spacer.clone();
+        let next_ref = next_btn.clone();
         move |win: &gtk::ApplicationWindow, w: i32, h: i32| {
             if w <= 0 || h <= 0 {
                 return;
@@ -428,6 +449,14 @@ fn wire_setup_responsive(window: &gtk::ApplicationWindow, card: &gtk::Box) {
             let mx = ((w - target_w) / 2).max(gutter);
             card_ref.set_margin_start(mx);
             card_ref.set_margin_end(mx);
+            let narrow = w < 520;
+            footer_ref.set_orientation(if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+            spacer_ref.set_visible(!narrow);
+            next_ref.set_halign(if narrow { gtk::Align::Fill } else { gtk::Align::End });
+            let row_orient = if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
+            for row in &reflow_rows {
+                row.set_orientation(row_orient);
+            }
             for cls in responsive::ALL_LAYOUT_CLASSES {
                 win.remove_css_class(cls);
             }
@@ -464,9 +493,25 @@ fn wire_setup_responsive(window: &gtk::ApplicationWindow, card: &gtk::Box) {
 
 fn step_header(title: &str, subtitle: &str) -> gtk::Box {
     let bx = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    bx.append(&gtk::Label::builder().label(title).halign(gtk::Align::Start).css_classes(["setup-heading"]).build());
     bx.append(
-        &gtk::Label::builder().label(subtitle).halign(gtk::Align::Start).wrap(true).css_classes(["setup-sub"]).build(),
+        &gtk::Label::builder()
+            .label(title)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .css_classes(["setup-heading"])
+            .build(),
+    );
+    bx.append(
+        &gtk::Label::builder()
+            .label(subtitle)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .css_classes(["setup-sub"])
+            .build(),
     );
     bx
 }
@@ -474,7 +519,14 @@ fn step_header(title: &str, subtitle: &str) -> gtk::Box {
 fn toggle_row(title: &str, initial: bool, on_toggle: impl Fn(bool) + 'static) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.add_css_class("setup-row");
-    let lbl = gtk::Label::builder().label(title).halign(gtk::Align::Start).hexpand(true).wrap(true).build();
+    let lbl = gtk::Label::builder()
+        .label(title)
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .hexpand(true)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .build();
     let sw = gtk::Switch::builder().active(initial).valign(gtk::Align::Center).build();
     sw.update_property(&[gtk::accessible::Property::Label(title)]);
     sw.connect_state_set(move |_, active| {
@@ -572,7 +624,7 @@ fn build_step_time_display(state: &Rc<SetupWindow>) -> gtk::Box {
     page
 }
 
-fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
+fn build_step_security(state: &Rc<SetupWindow>) -> (gtk::Box, gtk::Box) {
     let bio_kind = neodesk_services::fprint::probe_device_kind_blocking();
     let subtitle = match bio_kind {
         neodesk_core::biometric::BiometricKind::TouchId => "Configure automatic idle locking and Touch ID unlock.",
@@ -584,10 +636,17 @@ fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
     page.append(&step_header("Security & Lock Screen", subtitle));
 
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     row.add_css_class("setup-row");
     row.append(
-        &gtk::Label::builder().label("Auto-Lock After Inactivity").halign(gtk::Align::Start).hexpand(true).build(),
+        &gtk::Label::builder()
+            .label("Auto-Lock After Inactivity")
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .hexpand(true)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .build(),
     );
     let labels: Vec<&str> = LOCK_TIMEOUT_PRESETS.iter().map(|(_, l)| *l).collect();
     let drop = gtk::DropDown::new(Some(gtk::StringList::new(&labels)), gtk::Expression::NONE);
@@ -610,7 +669,7 @@ fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
     } else {
         state.choices.borrow_mut().fingerprint = false;
     }
-    page
+    (page, row)
 }
 
 fn build_step_components() -> gtk::Box {
@@ -716,8 +775,19 @@ fn build_step_ready(state: &Rc<SetupWindow>) -> gtk::Box {
         ("Print", "Screenshot & Screen Recording"),
     ] {
         let r = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        r.append(&gtk::Label::builder().label(combo).css_classes(["setup-shortcut"]).build());
-        r.append(&gtk::Label::builder().label(desc).halign(gtk::Align::Start).build());
+        r.append(
+            &gtk::Label::builder().label(combo).valign(gtk::Align::Center).css_classes(["setup-shortcut"]).build(),
+        );
+        r.append(
+            &gtk::Label::builder()
+                .label(desc)
+                .halign(gtk::Align::Start)
+                .xalign(0.0)
+                .hexpand(true)
+                .wrap(true)
+                .wrap_mode(pango::WrapMode::WordChar)
+                .build(),
+        );
         keys_box.append(&r);
     }
     page.append(&keys_box);

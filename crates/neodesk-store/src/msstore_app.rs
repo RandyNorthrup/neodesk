@@ -550,9 +550,22 @@ window.msstore-win.tier-compact .ms-detail-card {
 window.msstore-win.tier-compact .ms-lib-row {
     padding: 10px 12px;
 }
+window.msstore-win.tier-compact button.ms-signin-pill {
+    padding: 3px 10px;
+}
+window.msstore-win flowboxchild {
+    padding: 0;
+    background: transparent;
+    border: none;
+    outline: none;
+}
+window.msstore-win flowboxchild:selected {
+    background: transparent;
+}
 ";
 
 pub fn install_style(display: &gdk::Display) {
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(MSSTORE_CSS);
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
@@ -592,6 +605,7 @@ pub struct MsStoreWindow {
     detail_hero: RefCell<Option<gtk::Box>>,
     detail_pills: RefCell<Option<gtk::Box>>,
     detail_spec_rows: RefCell<Vec<(gtk::Box, gtk::Label)>>,
+    lib_rows: RefCell<Vec<gtk::Box>>,
     active_flows: RefCell<Vec<gtk::FlowBox>>,
     tx: mpsc::Sender<MsWorkerEvent>,
 }
@@ -668,6 +682,7 @@ impl MsStoreWindow {
             detail_hero: RefCell::new(None),
             detail_pills: RefCell::new(None),
             detail_spec_rows: RefCell::new(Vec::new()),
+            lib_rows: RefCell::new(Vec::new()),
             active_flows: RefCell::new(Vec::new()),
             tx,
         });
@@ -681,7 +696,6 @@ impl MsStoreWindow {
         store.highlight_rail(NavPage::Home);
         store.render_account_widget();
         store.render_current_page();
-        store.apply_responsive_layout(DEFAULT_WIDTH, DEFAULT_HEIGHT);
         store.refresh_async();
 
         let keep = Rc::clone(&store);
@@ -765,9 +779,9 @@ impl MsStoreWindow {
         // Show "Microsoft Store" brand text only when headerbar has ample room alongside search + account.
         self.brand_lbl.set_visible(w >= 760);
         let search_w = if w < 540 {
-            (w - 230).clamp(110, 210)
+            (w - 290).clamp(96, 170)
         } else if w < 820 {
-            (w - 300).clamp(160, 280)
+            (w - 320).clamp(150, 260)
         } else {
             responsive::centered_clamp_width(w, 220, 420, 220)
         };
@@ -872,6 +886,10 @@ impl MsStoreWindow {
                 row.set_spacing(14);
                 kl.set_width_request(180);
             }
+        }
+        let lib_orient = if w < 520 { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
+        for row in self.lib_rows.borrow().iter() {
+            row.set_orientation(lib_orient);
         }
         let cols = msstore_grid_columns(self.content_viewport_width());
         for flow in self.active_flows.borrow().iter() {
@@ -1187,6 +1205,7 @@ impl MsStoreWindow {
         self.detail_hero.replace(None);
         self.detail_pills.replace(None);
         self.detail_spec_rows.borrow_mut().clear();
+        self.lib_rows.borrow_mut().clear();
         self.active_flows.borrow_mut().clear();
         while let Some(child) = self.content_box.first_child() {
             self.content_box.remove(&child);
@@ -1470,7 +1489,14 @@ impl MsStoreWindow {
 
     fn append_shelf(self: &Rc<Self>, heading: &str, target: NavPage, apps: &[&msstore::FeaturedMsStoreApp]) {
         let hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-        let lbl = gtk::Label::builder().label(heading).halign(gtk::Align::Start).hexpand(true).build();
+        let lbl = gtk::Label::builder()
+            .label(heading)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .hexpand(true)
+            .build();
         lbl.add_css_class("ms-section-title");
         let see_all = gtk::Button::with_label("See all ›");
         see_all.add_css_class("ms-see-all");
@@ -1598,17 +1624,26 @@ impl MsStoreWindow {
         let title = gtk::Label::builder()
             .label(&entry.title)
             .halign(gtk::Align::Start)
+            .xalign(0.0)
             .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
             .build();
         title.add_css_class("ms-app-title");
         let sub = gtk::Label::builder()
             .label(publisher)
             .halign(gtk::Align::Start)
+            .xalign(0.0)
             .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
             .build();
         sub.add_css_class("ms-app-sub");
-        let rate =
-            gtk::Label::builder().label(format!("{rating} ★  ·  {}", entry.version)).halign(gtk::Align::Start).build();
+        let rate = gtk::Label::builder()
+            .label(format!("{rating} ★  ·  {}", entry.version))
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .build();
         rate.add_css_class("ms-app-rating");
         card.append(&title);
         card.append(&sub);
@@ -1782,7 +1817,14 @@ impl MsStoreWindow {
         self.back_btn.set_visible(false);
 
         let hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
-        let h = gtk::Label::builder().label("Library").halign(gtk::Align::Start).hexpand(true).build();
+        let h = gtk::Label::builder()
+            .label("Library")
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .hexpand(true)
+            .build();
         h.add_css_class("ms-hero-title");
         let refresh_btn = gtk::Button::with_label("Get updates");
         refresh_btn.add_css_class("ms-get-btn");
@@ -1801,12 +1843,17 @@ impl MsStoreWindow {
         if items.is_empty() {
             let empty_card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
             empty_card.add_css_class("ms-detail-card");
-            let et =
-                gtk::Label::builder().label("No Microsoft Store apps installed yet").halign(gtk::Align::Start).build();
+            let et = gtk::Label::builder()
+                .label("No Microsoft Store apps installed yet")
+                .halign(gtk::Align::Start)
+                .xalign(0.0)
+                .wrap(true)
+                .build();
             et.add_css_class("ms-app-title");
             let es = gtk::Label::builder()
                 .label("Browse Home, Apps, or use the top search bar to install official Win32 and MSIX Windows apps in one click.")
                 .halign(gtk::Align::Start)
+                .xalign(0.0)
                 .wrap(true)
                 .build();
             es.add_css_class("ms-app-sub");
@@ -1819,57 +1866,79 @@ impl MsStoreWindow {
         let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
         let busy = self.busy_id.borrow().is_some();
         for entry in items {
-            let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).build();
-            row.add_css_class("ms-lib-row");
-            row.append(&showcase::build_oem_icon_widget(&entry.icon, "microsoft-store", 34, "ms-tile"));
-            let col = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .spacing(2)
-                .hexpand(true)
-                .valign(gtk::Align::Center)
-                .build();
-            let t = gtk::Label::builder()
-                .label(&entry.title)
-                .halign(gtk::Align::Start)
-                .ellipsize(pango::EllipsizeMode::End)
-                .width_chars(1)
-                .build();
-            t.add_css_class("ms-app-title");
-            let s = gtk::Label::builder()
-                .label(format!("{} · Installed", entry.package))
-                .halign(gtk::Align::Start)
-                .ellipsize(pango::EllipsizeMode::End)
-                .width_chars(1)
-                .build();
-            s.add_css_class("ms-app-sub");
-            col.append(&t);
-            col.append(&s);
-            row.append(&col);
-
-            let open_btn = gtk::Button::with_label("Open");
-            open_btn.add_css_class("ms-open-sm");
-            let weak_o = Rc::downgrade(self);
-            let e_o = entry.clone();
-            open_btn.connect_clicked(move |_| {
-                if let Some(win) = weak_o.upgrade() {
-                    win.launch_app(&e_o);
-                }
-            });
-            let rm_btn = gtk::Button::with_label("Uninstall");
-            rm_btn.add_css_class("ms-secondary-btn");
-            rm_btn.set_sensitive(!busy);
-            let weak_u = Rc::downgrade(self);
-            let e_u = entry;
-            rm_btn.connect_clicked(move |_| {
-                if let Some(win) = weak_u.upgrade() {
-                    win.run_uninstall(&e_u);
-                }
-            });
-            row.append(&open_btn);
-            row.append(&rm_btn);
+            let row = self.build_library_row(entry, busy);
+            self.lib_rows.borrow_mut().push(row.clone());
             list.append(&row);
         }
         self.content_box.append(&list);
+        self.sync_active_page_layout();
+    }
+
+    fn build_library_row(self: &Rc<Self>, entry: AppEntry, busy: bool) -> gtk::Box {
+        let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+        row.add_css_class("ms-lib-row");
+
+        let info_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).hexpand(true).build();
+        info_row.append(&showcase::build_oem_icon_widget(&entry.icon, "microsoft-store", 34, "ms-tile"));
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        let t = gtk::Label::builder()
+            .label(&entry.title)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .build();
+        t.add_css_class("ms-app-title");
+        let s = gtk::Label::builder()
+            .label(format!("{} · Installed", entry.package))
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .build();
+        s.add_css_class("ms-app-sub");
+        col.append(&t);
+        col.append(&s);
+        info_row.append(&col);
+        row.append(&info_row);
+
+        let actions = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .column_spacing(8)
+            .row_spacing(6)
+            .min_children_per_line(1)
+            .max_children_per_line(2)
+            .valign(gtk::Align::Center)
+            .build();
+        let open_btn = gtk::Button::builder().label("Open").halign(gtk::Align::Start).build();
+        open_btn.add_css_class("ms-open-sm");
+        let weak_o = Rc::downgrade(self);
+        let e_o = entry.clone();
+        open_btn.connect_clicked(move |_| {
+            if let Some(win) = weak_o.upgrade() {
+                win.launch_app(&e_o);
+            }
+        });
+        let rm_btn = gtk::Button::builder().label("Uninstall").halign(gtk::Align::Start).build();
+        rm_btn.add_css_class("ms-secondary-btn");
+        rm_btn.set_sensitive(!busy);
+        let weak_u = Rc::downgrade(self);
+        let e_u = entry;
+        rm_btn.connect_clicked(move |_| {
+            if let Some(win) = weak_u.upgrade() {
+                win.run_uninstall(&e_u);
+            }
+        });
+        actions.insert(&open_btn, -1);
+        actions.insert(&rm_btn, -1);
+        row.append(&actions);
+        row
     }
 
     fn run_install(self: &Rc<Self>, entry: &AppEntry) {
@@ -2011,11 +2080,8 @@ fn build_ms_header() -> MsHeaderParts {
     left_box.append(&brand_lbl);
     header.pack_start(&left_box);
 
-    let search_entry = gtk::SearchEntry::builder()
-        .placeholder_text("Search apps, games, and more")
-        .width_chars(8)
-        .width_request(420)
-        .build();
+    let search_entry =
+        gtk::SearchEntry::builder().placeholder_text("Search apps, games, and more").width_chars(6).build();
     search_entry.add_css_class("ms-search");
     header.set_title_widget(Some(&search_entry));
 

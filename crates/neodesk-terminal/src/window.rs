@@ -68,6 +68,13 @@ window.neodesk-terminal .term-title-label {
   padding: 0 4px;
   min-height: 0;
 }
+window.neodesk-terminal .term-tab-scroll,
+window.neodesk-terminal .term-tab-scroll viewport {
+  background: transparent;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+}
 window.neodesk-terminal .term-tab-strip {
   padding: 0;
   margin: 0;
@@ -150,6 +157,21 @@ window.neodesk-terminal .term-search-bar entry {
   border-radius: 7px;
   padding: 3px 8px;
   min-height: 26px;
+  caret-color: #b76e79;
+  box-shadow: none;
+}
+window.neodesk-terminal entry:focus-within {
+  border-color: #b76e79;
+  outline: 1px solid rgba(183, 110, 121, 0.45);
+  outline-offset: 0;
+}
+window.neodesk-terminal selection {
+  background: rgba(183, 110, 121, 0.42);
+  color: #f8ebe8;
+}
+window.neodesk-terminal *:focus-visible {
+  outline: 2px solid rgba(183, 110, 121, 0.70);
+  outline-offset: 1px;
 }
 window.neodesk-terminal .term-search-bar button {
   background: transparent;
@@ -191,6 +213,12 @@ fn recoloured_css(theme_name: &str) -> String {
         .unwrap_or_else(|| CSS.to_owned())
 }
 
+fn sync_color_scheme(display: &gdk::Display, theme_name: &str) {
+    let is_light = theme_model::builtin(theme_name).is_ok_and(|t| t.bg.luminance() > 0.4);
+    let scheme = if is_light { gtk::InterfaceColorScheme::Light } else { gtk::InterfaceColorScheme::Dark };
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
+}
+
 /// Install the recoloured NeoDesk Terminal stylesheet on `display` and return its [`gtk::CssProvider`] for live
 /// theme updates.
 #[must_use]
@@ -199,7 +227,7 @@ pub fn install_style(display: &gdk::Display) -> gtk::CssProvider {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&recoloured_css(&cfg.appearance.theme));
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    sync_color_scheme(display, &cfg.appearance.theme);
     provider
 }
 
@@ -432,6 +460,7 @@ const TERM_MENU: &[MenuSection] = &[
 pub struct TerminalWindow {
     window: gtk::ApplicationWindow,
     title_label: gtk::Label,
+    tab_scroll: gtk::ScrolledWindow,
     tab_strip: gtk::Box,
     notebook: gtk::Notebook,
     search_revealer: gtk::Revealer,
@@ -448,18 +477,34 @@ pub struct TerminalWindow {
     reload_timer: Cell<Option<glib::SourceId>>,
 }
 
+fn build_tab_scroll(tab_strip: &gtk::Box) -> gtk::ScrolledWindow {
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .propagate_natural_height(true)
+        .min_content_width(0)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .visible(false)
+        .child(tab_strip)
+        .build();
+    scroll.add_css_class("term-tab-scroll");
+    scroll
+}
+
+fn make_win_btn(label: &str, tooltip: &str, a11y: &str) -> gtk::Button {
+    let btn =
+        gtk::Button::builder().label(label).has_frame(false).valign(gtk::Align::Center).tooltip_text(tooltip).build();
+    btn.add_css_class("term-win-btn");
+    btn.update_property(&[gtk::accessible::Property::Label(a11y)]);
+    btn
+}
+
 fn build_powershell_tab_button() -> Option<gtk::Button> {
-    Path::new("/usr/bin/pwsh").is_file().then(|| {
-        let btn = gtk::Button::builder()
-            .label("PS>")
-            .has_frame(false)
-            .valign(gtk::Align::Center)
-            .tooltip_text("New PowerShell Tab (Ctrl+Shift+P)")
-            .build();
-        btn.add_css_class("term-win-btn");
-        btn.update_property(&[gtk::accessible::Property::Label("New PowerShell Tab")]);
-        btn
-    })
+    Path::new("/usr/bin/pwsh")
+        .is_file()
+        .then(|| make_win_btn("PS>", "New PowerShell Tab (Ctrl+Shift+P)", "New PowerShell Tab"))
 }
 
 impl TerminalWindow {
@@ -487,53 +532,29 @@ impl TerminalWindow {
 
         let title_label = gtk::Label::builder()
             .label("› Terminal")
-            .halign(gtk::Align::Start)
+            .halign(gtk::Align::Fill)
+            .xalign(0.0)
             .valign(gtk::Align::Center)
+            .hexpand(true)
             .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
             .single_line_mode(true)
             .build();
         title_label.add_css_class("term-title-label");
 
-        let tab_strip = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let tab_strip =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(2).halign(gtk::Align::Start).build();
         tab_strip.add_css_class("term-tab-strip");
-        tab_strip.set_visible(false);
+        let tab_scroll = build_tab_scroll(&tab_strip);
 
-        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
-
-        let new_tab = gtk::Button::builder()
-            .label("+")
-            .has_frame(false)
-            .valign(gtk::Align::Center)
-            .tooltip_text("New Tab (Ctrl+Shift+T)")
-            .build();
-        new_tab.add_css_class("term-win-btn");
-        new_tab.update_property(&[gtk::accessible::Property::Label("New Terminal Tab")]);
-
+        let new_tab = make_win_btn("+", "New Tab (Ctrl+Shift+T)", "New Terminal Tab");
         let pwsh_tab = build_powershell_tab_button();
-
-        let max_btn = gtk::Button::builder()
-            .label("□")
-            .has_frame(false)
-            .valign(gtk::Align::Center)
-            .tooltip_text("Maximize")
-            .build();
-        max_btn.add_css_class("term-win-btn");
-        max_btn.update_property(&[gtk::accessible::Property::Label("Maximize Window")]);
-
-        let close_win_btn = gtk::Button::builder()
-            .label("×")
-            .has_frame(false)
-            .valign(gtk::Align::Center)
-            .tooltip_text("Close Window")
-            .build();
-        close_win_btn.add_css_class("term-win-btn");
+        let max_btn = make_win_btn("□", "Maximize", "Maximize Window");
+        let close_win_btn = make_win_btn("×", "Close Window", "Close Window");
         close_win_btn.add_css_class("close");
-        close_win_btn.update_property(&[gtk::accessible::Property::Label("Close Window")]);
 
         title_bar.append(&title_label);
-        title_bar.append(&tab_strip);
-        title_bar.append(&spacer);
+        title_bar.append(&tab_scroll);
         if let Some(btn) = &pwsh_tab {
             title_bar.append(btn);
         }
@@ -559,6 +580,7 @@ impl TerminalWindow {
         let this = Rc::new(Self {
             window,
             title_label,
+            tab_scroll,
             tab_strip,
             notebook,
             search_revealer,
@@ -758,6 +780,9 @@ impl TerminalWindow {
         }
         if let Some(provider) = self.css_provider.as_ref() {
             provider.load_from_string(&recoloured_css(&cfg.appearance.theme));
+        }
+        if let Some(display) = gdk::Display::default() {
+            sync_color_scheme(&display, &cfg.appearance.theme);
         }
         let pal = self.visuals.borrow().palette;
         for tab in self.tabs.borrow().iter() {
@@ -1063,7 +1088,7 @@ impl TerminalWindow {
         let tabs = self.tabs.borrow();
         let multi = tabs.len() > 1;
         self.title_label.set_visible(!multi);
-        self.tab_strip.set_visible(multi);
+        self.tab_scroll.set_visible(multi);
         for (i, tab) in tabs.iter().enumerate() {
             if i == active_idx {
                 tab.tab_pill.add_css_class("active-tab");
@@ -1767,7 +1792,7 @@ fn format_paste_payload(text: &str, bracketed: bool) -> Vec<u8> {
 fn build_search_bar() -> (gtk::Revealer, gtk::Entry, gtk::Label, gtk::Button, gtk::Button, gtk::Button) {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     bar.add_css_class("term-search-bar");
-    let entry = gtk::Entry::builder().placeholder_text("Find in scrollback…").hexpand(true).build();
+    let entry = gtk::Entry::builder().placeholder_text("Find in scrollback…").hexpand(true).width_chars(6).build();
     entry.update_property(&[gtk::accessible::Property::Label("Search terminal output")]);
     let count = gtk::Label::new(None);
     count.add_css_class("term-search-count");

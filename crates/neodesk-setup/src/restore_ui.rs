@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use gtk::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gio, glib, pango};
 use neodesk_core::paths;
 
 use crate::migrate::{
@@ -73,17 +73,41 @@ impl RestoreStepController {
         ));
 
         // Top action row: Start Fresh / Scan Drives / Choose Backup Folder.
-        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let skip_btn =
-            gtk::Button::builder().label("Start Fresh (Skip)").css_classes(["setup-theme-btn", "selected"]).build();
-        let scan_btn = gtk::Button::builder().label("Scan Drives").css_classes(["setup-nav-btn"]).build();
-        let folder_btn = gtk::Button::builder().label("Choose Backup Folder…").css_classes(["setup-nav-btn"]).build();
-        actions.append(&skip_btn);
-        actions.append(&scan_btn);
-        actions.append(&folder_btn);
+        let actions = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .column_spacing(8)
+            .row_spacing(8)
+            .min_children_per_line(1)
+            .max_children_per_line(3)
+            .build();
+        let skip_btn = gtk::Button::builder()
+            .label("Start Fresh (Skip)")
+            .halign(gtk::Align::Start)
+            .css_classes(["setup-theme-btn", "selected"])
+            .build();
+        let scan_btn = gtk::Button::builder()
+            .label("Scan Drives")
+            .halign(gtk::Align::Start)
+            .css_classes(["setup-nav-btn"])
+            .build();
+        let folder_btn = gtk::Button::builder()
+            .label("Choose Backup Folder…")
+            .halign(gtk::Align::Start)
+            .css_classes(["setup-nav-btn"])
+            .build();
+        actions.insert(&skip_btn, -1);
+        actions.insert(&scan_btn, -1);
+        actions.insert(&folder_btn, -1);
         page.append(&actions);
 
-        let status_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["setup-sub"]).build();
+        let status_lbl = gtk::Label::builder()
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .css_classes(["setup-sub"])
+            .build();
         page.append(&status_lbl);
 
         let sources_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -216,11 +240,22 @@ impl RestoreStepController {
         for src in found {
             let row_btn = gtk::Button::builder().css_classes(["setup-theme-btn"]).build();
             let inner = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            inner.append(&gtk::Label::builder().label(&src.title).halign(gtk::Align::Start).build());
+            inner.append(
+                &gtk::Label::builder()
+                    .label(&src.title)
+                    .halign(gtk::Align::Start)
+                    .xalign(0.0)
+                    .wrap(true)
+                    .wrap_mode(pango::WrapMode::WordChar)
+                    .build(),
+            );
             inner.append(
                 &gtk::Label::builder()
                     .label(&src.subtitle)
                     .halign(gtk::Align::Start)
+                    .xalign(0.0)
+                    .wrap(true)
+                    .wrap_mode(pango::WrapMode::WordChar)
                     .css_classes(["setup-sub"])
                     .build(),
             );
@@ -322,66 +357,9 @@ impl RestoreStepController {
         } else {
             let current_opt = format!("Restore into my account ({})", self.current_user);
             for (idx, user) in inspected.users.iter().enumerate() {
-                let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
-                row.add_css_class("setup-row");
-
-                let top = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-                let include = gtk::CheckButton::builder().active(idx == 0).build();
-                let info = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                info.set_hexpand(true);
-                info.append(&gtk::Label::builder().label(&user.source_name).halign(gtk::Align::Start).build());
-                info.append(
-                    &gtk::Label::builder()
-                        .label(describe_user_contents(user))
-                        .halign(gtk::Align::Start)
-                        .wrap(true)
-                        .css_classes(["setup-sub"])
-                        .build(),
-                );
-                let mode = gtk::DropDown::new(
-                    Some(gtk::StringList::new(&[&current_opt, "Create new NeoDesk user"])),
-                    gtk::Expression::NONE,
-                );
-                // First user defaults to current account; additional users default to creating their own account.
-                if idx > 0 {
-                    mode.set_selected(1);
-                }
-                top.append(&include);
-                top.append(&info);
-                top.append(&mode);
-                row.append(&top);
-
-                // Inline new-user details (only visible when "Create new NeoDesk user" is selected).
-                let new_user_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                new_user_box.set_visible(idx > 0);
-                let username_entry = gtk::Entry::builder()
-                    .text(&user.suggested_username)
-                    .placeholder_text("New username")
-                    .hexpand(true)
-                    .build();
-                let password_entry = gtk::PasswordEntry::builder()
-                    .placeholder_text("Initial password (optional)")
-                    .show_peek_icon(true)
-                    .hexpand(true)
-                    .build();
-                let admin_check = gtk::CheckButton::builder().label("Admin").active(false).build();
-                new_user_box.append(&username_entry);
-                new_user_box.append(&password_entry);
-                new_user_box.append(&admin_check);
-                row.append(&new_user_box);
-
-                let box_ref = new_user_box.clone();
-                mode.connect_selected_notify(move |dd| box_ref.set_visible(dd.selected() == 1));
-
+                let (row, widgets) = build_user_row(idx, user, &current_opt);
                 self.users_box.append(&row);
-                self.user_rows.borrow_mut().push(UserRowWidgets {
-                    source: user.clone(),
-                    include,
-                    mode,
-                    username_entry,
-                    password_entry,
-                    admin_check,
-                });
+                self.user_rows.borrow_mut().push(widgets);
             }
         }
 
@@ -402,6 +380,75 @@ impl RestoreStepController {
     }
 }
 
+fn build_user_row(idx: usize, user: &DiscoveredUser, current_opt: &str) -> (gtk::Box, UserRowWidgets) {
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    row.add_css_class("setup-row");
+
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let include = gtk::CheckButton::builder().active(idx == 0).valign(gtk::Align::Start).build();
+    let info = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    info.set_hexpand(true);
+    info.append(
+        &gtk::Label::builder()
+            .label(&user.source_name)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .build(),
+    );
+    info.append(
+        &gtk::Label::builder()
+            .label(describe_user_contents(user))
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .css_classes(["setup-sub"])
+            .build(),
+    );
+    top.append(&include);
+    top.append(&info);
+    row.append(&top);
+
+    let mode = gtk::DropDown::new(
+        Some(gtk::StringList::new(&[current_opt, "Create new NeoDesk user"])),
+        gtk::Expression::NONE,
+    );
+    mode.set_hexpand(true);
+    // First user defaults to current account; additional users default to creating their own account.
+    if idx > 0 {
+        mode.set_selected(1);
+    }
+    row.append(&mode);
+
+    // Inline new-user details (only visible when "Create new NeoDesk user" is selected).
+    let new_user_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    new_user_box.set_visible(idx > 0);
+    let username_entry = gtk::Entry::builder()
+        .text(&user.suggested_username)
+        .placeholder_text("New username")
+        .width_chars(8)
+        .hexpand(true)
+        .build();
+    let password_entry = gtk::PasswordEntry::builder()
+        .placeholder_text("Initial password (optional)")
+        .show_peek_icon(true)
+        .hexpand(true)
+        .build();
+    let admin_check = wrapping_check("Admin", false);
+    new_user_box.append(&username_entry);
+    new_user_box.append(&password_entry);
+    new_user_box.append(&admin_check);
+    row.append(&new_user_box);
+
+    let box_ref = new_user_box.clone();
+    mode.connect_selected_notify(move |dd| box_ref.set_visible(dd.selected() == 1));
+
+    let widgets = UserRowWidgets { source: user.clone(), include, mode, username_entry, password_entry, admin_check };
+    (row, widgets)
+}
+
 fn describe_user_contents(u: &DiscoveredUser) -> String {
     let mut parts = Vec::new();
     if !u.folders.is_empty() {
@@ -419,11 +466,40 @@ fn describe_user_contents(u: &DiscoveredUser) -> String {
     if parts.is_empty() { "User profile folder".to_owned() } else { parts.join(" · ") }
 }
 
+fn wrapping_check(text: &str, active: bool) -> gtk::CheckButton {
+    let lbl = gtk::Label::builder()
+        .label(text)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    let cb = gtk::CheckButton::builder().active(active).child(&lbl).build();
+    cb.update_property(&[gtk::accessible::Property::Label(text)]);
+    cb
+}
+
 fn header_box(title: &str, subtitle: &str) -> gtk::Box {
     let bx = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    bx.append(&gtk::Label::builder().label(title).halign(gtk::Align::Start).css_classes(["setup-heading"]).build());
     bx.append(
-        &gtk::Label::builder().label(subtitle).halign(gtk::Align::Start).wrap(true).css_classes(["setup-sub"]).build(),
+        &gtk::Label::builder()
+            .label(title)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .css_classes(["setup-heading"])
+            .build(),
+    );
+    bx.append(
+        &gtk::Label::builder()
+            .label(subtitle)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .css_classes(["setup-sub"])
+            .build(),
     );
     bx
 }
@@ -435,18 +511,28 @@ fn build_unlock_card() -> (gtk::Box, gtk::Label, gtk::PasswordEntry, gtk::Button
     let unlock_title = gtk::Label::builder()
         .label("Encrypted Drive — Enter Key to Unlock")
         .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
         .css_classes(["setup-step-tag"])
         .build();
-    let unlock_hint_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["setup-sub"]).build();
-    let unlock_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let unlock_hint_lbl = gtk::Label::builder()
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .css_classes(["setup-sub"])
+        .build();
     let unlock_entry = gtk::PasswordEntry::builder().hexpand(true).show_peek_icon(true).build();
     unlock_entry.set_placeholder_text(Some("Recovery key or password"));
-    let unlock_btn = gtk::Button::builder().label("Unlock Drive").css_classes(["setup-primary-btn"]).build();
-    unlock_row.append(&unlock_entry);
-    unlock_row.append(&unlock_btn);
+    let unlock_btn = gtk::Button::builder()
+        .label("Unlock Drive")
+        .halign(gtk::Align::Start)
+        .css_classes(["setup-primary-btn"])
+        .build();
     unlock_box.append(&unlock_title);
     unlock_box.append(&unlock_hint_lbl);
-    unlock_box.append(&unlock_row);
+    unlock_box.append(&unlock_entry);
+    unlock_box.append(&unlock_btn);
     (unlock_box, unlock_hint_lbl, unlock_entry, unlock_btn)
 }
 
@@ -456,7 +542,12 @@ fn build_details_card()
 {
     let details_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
     details_box.set_visible(false);
-    let summary_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).build();
+    let summary_lbl = gtk::Label::builder()
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .build();
     let summary_card = gtk::Box::new(gtk::Orientation::Vertical, 4);
     summary_card.add_css_class("setup-row");
     summary_card.append(&summary_lbl);
@@ -478,21 +569,21 @@ fn build_details_card()
         .build();
     let cats_card = gtk::Box::new(gtk::Orientation::Vertical, 6);
     cats_card.add_css_class("setup-row");
-    let cb_user_data = gtk::CheckButton::builder()
-        .label("Personal Files & Media (Desktop, Documents, Downloads, Pictures, Music, Videos, Fonts)")
-        .active(true)
+    let cb_user_data =
+        wrapping_check("Personal Files & Media (Desktop, Documents, Downloads, Pictures, Music, Videos, Fonts)", true);
+    let cb_browsers = wrapping_check("Browsers & Bookmarks (Chrome, Brave, Edge, Firefox, Safari bookmarks)", true);
+    let cb_app_settings = wrapping_check(
+        "App Settings & Developer Config (VS Code, Cursor, SSH keys, Git, OBS, Blender, Game Saves)",
+        true,
+    );
+    let cb_apps = wrapping_check("Install Matched Native Apps & Save Transfer Summary", true);
+    let apps_lbl = gtk::Label::builder()
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .css_classes(["setup-sub"])
         .build();
-    let cb_browsers = gtk::CheckButton::builder()
-        .label("Browsers & Bookmarks (Chrome, Brave, Edge, Firefox, Safari bookmarks)")
-        .active(true)
-        .build();
-    let cb_app_settings = gtk::CheckButton::builder()
-        .label("App Settings & Developer Config (VS Code, Cursor, SSH keys, Git, OBS, Blender, Game Saves)")
-        .active(true)
-        .build();
-    let cb_apps =
-        gtk::CheckButton::builder().label("Install Matched Native Apps & Save Transfer Summary").active(true).build();
-    let apps_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["setup-sub"]).build();
     cats_card.append(&cb_user_data);
     cats_card.append(&cb_browsers);
     cats_card.append(&cb_app_settings);

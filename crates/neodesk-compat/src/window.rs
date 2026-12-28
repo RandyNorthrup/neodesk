@@ -20,6 +20,7 @@ use neodesk_compat_core::rom::{
 };
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
+use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, launching};
 
@@ -35,35 +36,10 @@ const WINDOW_HEIGHT: i32 = 560;
 
 // Authored in the canonical source theme (`rose-gold`) so `neodesk_core::theme::recolour`
 // dynamically adapts every colour to whichever NeoDesk theme the user has active.
-const CSS: &str = concat!(
-    neodesk_services::shared_css!(),
-    "
+const CSS: &str = "
 window.neodesk-compat-win {
   background: linear-gradient(165deg, rgba(44, 26, 31, 0.94), rgba(18, 11, 13, 0.96));
   color: #f3dfd9;
-}
-window.neodesk-compat-win headerbar {
-  background: rgba(28, 17, 20, 0.96);
-  color: #f3dfd9;
-  border-bottom: 1px solid rgba(224, 191, 184, 0.16);
-  box-shadow: none;
-  min-height: 36px;
-}
-window.neodesk-compat-win headerbar .title {
-  color: #f3dfd9;
-  font-weight: 600;
-}
-window.neodesk-compat-win headerbar windowcontrols > button {
-  background: transparent;
-  border: none;
-  border-radius: 8px;
-  color: rgba(243, 223, 217, 0.85);
-  box-shadow: none;
-  padding: 2px 6px;
-}
-window.neodesk-compat-win headerbar windowcontrols > button:hover {
-  background: rgba(224, 191, 184, 0.16);
-  color: #fff2ee;
 }
 .compat-header {
   padding: 18px 22px 10px 22px;
@@ -114,16 +90,20 @@ window.neodesk-compat-win headerbar windowcontrols > button:hover {
   font-size: 11px;
   color: #fff0d1;
 }
-button.compat-primary {
+window.neodesk-compat-win button.compat-primary {
   background: linear-gradient(135deg, #c97d88, #9c5360);
   color: #ffffff;
   border: 1px solid rgba(224, 191, 184, 0.35);
   border-radius: 10px;
-  padding: 8px 18px;
+  padding: 7px 16px;
   font-weight: 700;
   box-shadow: none;
 }
-button.compat-danger {
+window.neodesk-compat-win button.compat-primary:hover {
+  background: linear-gradient(135deg, #d68b96, #ad5e6c);
+  color: #ffffff;
+}
+window.neodesk-compat-win button.compat-danger {
   background: rgba(196, 69, 77, 0.24);
   border: 1px solid rgba(229, 115, 115, 0.45);
   color: #ffd6d6;
@@ -154,17 +134,6 @@ window.neodesk-compat-win stackswitcher > button:checked {
   background: rgba(183, 110, 121, 0.42);
   border-color: rgba(224, 191, 184, 0.48);
   color: #fff2ee;
-}
-window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):not(.titlebutton):not(.hub-nav-btn):not(.minimize):not(.maximize):not(.close) {
-  background: rgba(255, 255, 255, 0.07);
-  color: #f3dfd9;
-  border: 1px solid rgba(224, 191, 184, 0.22);
-  border-radius: 10px;
-  padding: 6px 14px;
-  box-shadow: none;
-}
-window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):not(.titlebutton):not(.hub-nav-btn):not(.minimize):not(.maximize):not(.close):hover {
-  background: rgba(224, 191, 184, 0.16);
 }
 window.neodesk-compat-win menubutton.compat-primary > button {
   background: linear-gradient(135deg, #c97d88, #9c5360);
@@ -202,21 +171,21 @@ window.neodesk-compat-win.tier-compact menubutton.compat-primary > button,
 window.neodesk-compat-win.density-compact menubutton.compat-primary > button {
   padding: 6px 12px;
 }
-window.neodesk-compat-win.tier-compact button:not(.compat-primary):not(.compat-danger):not(.titlebutton):not(.hub-nav-btn):not(.minimize):not(.maximize):not(.close) {
-  padding: 5px 10px;
-}
-"
-);
+";
 
 fn load_theme_css(dirs: &XdgDirs) {
     let combined = format!("{CSS}\n{}", crate::hub::HUB_CSS);
     let theme_name = config::load(&dirs.config_file()).map_or_else(|_| "slate".to_owned(), |c| c.appearance.theme);
-    let themed_css =
-        theme_model::builtin(&theme_name).and_then(|theme| recolour::recolour(&combined, &theme)).unwrap_or(combined);
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(&themed_css);
+    let theme = theme_model::builtin(&theme_name).or_else(|_| theme_model::builtin("slate")).ok();
+    let themed_css = theme.as_ref().and_then(|t| recolour::recolour(&combined, t).ok()).unwrap_or(combined);
     if let Some(display) = gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        if let Some(active) = theme {
+            neodesk_services::theming::use_theme(active);
+        }
+        neodesk_services::theming::install_app_chrome(&display);
+        let provider = gtk::CssProvider::new();
+        provider.load_from_string(&themed_css);
+        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
     }
 }
 
@@ -548,10 +517,9 @@ fn build_preparing_window(
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(heading)
-        .default_width(440)
+        .default_width(400)
         .default_height(132)
-        .resizable(false)
-        .css_classes(["neodesk-compat-win"])
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -719,8 +687,8 @@ fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(heading)
-        .default_width(480)
-        .css_classes(["neodesk-compat-win"])
+        .default_width(460)
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -751,6 +719,7 @@ fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
     wire_card_window_responsive(&window, &root, Vec::new());
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
         .propagate_natural_height(true)
         .child(&root)
         .build();
@@ -763,8 +732,8 @@ fn open_firmware_needed_window(app: &gtk::Application, dirs: XdgDirs, rom_info: 
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(format!("{} Firmware Setup", spec.name))
-        .default_width(540)
-        .css_classes(["neodesk-compat-win"])
+        .default_width(500)
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
 
     let root = gtk::Box::builder()
@@ -844,6 +813,7 @@ fn open_firmware_needed_window(app: &gtk::Application, dirs: XdgDirs, rom_info: 
     wire_card_window_responsive(&window, &root, vec![actions]);
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
         .propagate_natural_height(true)
         .child(&root)
         .build();
@@ -855,8 +825,8 @@ fn open_anticheat_warning_window(app: &gtk::Application, dirs: XdgDirs, info: Fi
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(&info.suggested_name)
-        .default_width(500)
-        .css_classes(["neodesk-compat-win"])
+        .default_width(480)
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -897,6 +867,7 @@ fn open_anticheat_warning_window(app: &gtk::Application, dirs: XdgDirs, info: Fi
     wire_card_window_responsive(&window, &root, Vec::new());
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
         .propagate_natural_height(true)
         .child(&root)
         .build();
@@ -911,8 +882,8 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(&info.suggested_name)
-        .default_width(480)
-        .css_classes(["neodesk-compat-win"])
+        .default_width(460)
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
 
     let root = gtk::Box::builder()
@@ -972,6 +943,7 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
     wire_card_window_responsive(&window, &root, Vec::new());
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
         .propagate_natural_height(true)
         .child(&root)
         .build();
@@ -1057,7 +1029,7 @@ fn open_configure_window(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
         .title("NeoDesk App Installer")
         .default_width(WINDOW_WIDTH)
         .default_height(WINDOW_HEIGHT)
-        .css_classes(["neodesk-compat-win"])
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
 
     let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
@@ -1100,8 +1072,12 @@ fn open_configure_window(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
         }
     });
 
-    let scroll =
-        gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&root).build();
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .vexpand(true)
+        .child(&root)
+        .build();
     window.set_child(Some(&scroll));
     window.present();
 }
@@ -1304,7 +1280,12 @@ pub(crate) fn build_systems_firmware_tab(
         box_.append(&build_firmware_system_card(window, dirs, spec, register_reflow));
     }
 
-    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&box_).vexpand(true).build()
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .child(&box_)
+        .vexpand(true)
+        .build()
 }
 
 fn build_firmware_guide_box(spec: &'static ConsoleSystemSpec) -> gtk::Box {

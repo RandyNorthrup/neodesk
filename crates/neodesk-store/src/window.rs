@@ -13,6 +13,7 @@ use gtk::{gdk, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::helper;
 use neodesk_core::responsive::{self, WidthTier};
+use neodesk_core::theme::render::neodesk_css::{APP_CHROME_CLASS, render_app_chrome};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -77,23 +78,10 @@ fn wake_ui() {
 
 const CSS: &str = r#"
 window.store-app { background: #140c0f; color: #f0d4cf; }
-window.store-app headerbar {
-    background: linear-gradient(170deg, #2b1a1e 0%, #1a1013 100%);
-    color: #f0d4cf;
-    border-bottom: 1px solid rgba(183, 110, 121, 0.28);
-    box-shadow: none;
-    min-height: 48px;
-}
-window.store-app headerbar button {
-    background: transparent; color: #e0bfb8; border: 1px solid transparent; border-radius: 9px;
-    box-shadow: none; min-height: 32px; min-width: 32px; padding: 2px 10px;
-}
-window.store-app headerbar button:hover {
-    background: rgba(224, 191, 184, 0.12); border-color: rgba(224, 191, 184, 0.24);
-}
 window.store-app .store-search {
     background: rgba(255, 255, 255, 0.06); color: #f5e0dc;
-    border: 1px solid rgba(183, 110, 121, 0.30); border-radius: 10px; padding: 4px 10px;
+    border: 1px solid rgba(183, 110, 121, 0.30); border-radius: 8px;
+    min-height: 24px; padding: 0 8px; margin: 2px 0;
 }
 window.store-app .store-search:focus-within {
     border-color: #d4949f; background: rgba(255, 255, 255, 0.09);
@@ -108,12 +96,12 @@ window.store-app .store-search:focus-within {
     font-size: 8.5pt; font-weight: bold; letter-spacing: 0.09em;
     color: rgba(224, 191, 184, 0.52); padding: 10px 10px 4px 10px;
 }
-.store-nav-btn {
+window.store-app button.store-nav-btn {
     background: transparent; color: #e8cbc5; border: 1px solid transparent;
     border-radius: 10px; padding: 8px 10px; margin: 1px 0; box-shadow: none;
 }
-.store-nav-btn:hover { background: rgba(224, 191, 184, 0.09); }
-.store-nav-btn.selected {
+window.store-app button.store-nav-btn:hover { background: rgba(224, 191, 184, 0.09); }
+window.store-app button.store-nav-btn.selected {
     background: rgba(183, 110, 121, 0.30);
     border-color: rgba(183, 110, 121, 0.48);
     color: #fff0ec; font-weight: bold;
@@ -128,11 +116,6 @@ window.store-app .store-search:focus-within {
 }
 
 .store-content { background: #140c0f; padding: 20px 24px 24px 24px; }
-window.store-app.tier-compact .store-content { padding: 12px 14px 16px 14px; }
-window.store-app.tier-compact .store-hero { padding: 14px 16px; margin-bottom: 12px; }
-window.store-app.tier-compact .store-card { padding: 10px 12px; }
-window.store-app.tier-compact button.store-primary-btn,
-window.store-app.tier-compact button.store-secondary-btn { padding: 4px 12px; }
 .store-hero {
     background: linear-gradient(135deg, rgba(183, 110, 121, 0.26) 0%, rgba(43, 26, 30, 0.85) 65%, rgba(26, 16, 19, 0.95) 100%);
     border: 1px solid rgba(224, 191, 184, 0.24);
@@ -228,29 +211,29 @@ progressbar.store-rating-bar progress {
     background: rgba(224, 191, 184, 0.10); color: rgba(224, 191, 184, 0.65);
 }
 
-button.store-primary-btn {
+window.store-app button.store-primary-btn {
     background: #b76e79; color: #1a0f12; font-weight: bold;
     border: 1px solid #b76e79; border-radius: 999px;
     padding: 5px 16px; min-height: 30px; box-shadow: none;
 }
-button.store-primary-btn:hover { background: #c98591; border-color: #c98591; }
-button.store-primary-btn:disabled { opacity: 0.45; }
+window.store-app button.store-primary-btn:hover { background: #c98591; border-color: #c98591; }
+window.store-app button.store-primary-btn:disabled { opacity: 0.45; }
 
-button.store-secondary-btn {
+window.store-app button.store-secondary-btn {
     background: rgba(224, 191, 184, 0.12); color: #f5e0dc; font-weight: 600;
     border: 1px solid rgba(224, 191, 184, 0.24); border-radius: 999px;
     padding: 5px 14px; min-height: 30px; box-shadow: none;
 }
-button.store-secondary-btn:hover { background: rgba(224, 191, 184, 0.20); }
-button.store-secondary-btn:disabled { opacity: 0.45; }
+window.store-app button.store-secondary-btn:hover { background: rgba(224, 191, 184, 0.20); }
+window.store-app button.store-secondary-btn:disabled { opacity: 0.45; }
 
-button.store-danger-btn {
+window.store-app button.store-danger-btn {
     background: rgba(232, 115, 124, 0.16); color: #f7c4c8; font-weight: 600;
     border: 1px solid rgba(232, 115, 124, 0.40); border-radius: 999px;
     padding: 5px 14px; min-height: 30px; box-shadow: none;
 }
-button.store-danger-btn:hover { background: rgba(232, 115, 124, 0.30); }
-button.store-danger-btn:disabled { opacity: 0.45; }
+window.store-app button.store-danger-btn:hover { background: rgba(232, 115, 124, 0.30); }
+window.store-app button.store-danger-btn:disabled { opacity: 0.45; }
 
 .store-detail-card {
     background: rgba(30, 18, 22, 0.85);
@@ -284,12 +267,12 @@ button.store-danger-btn:disabled { opacity: 0.45; }
 .store-empty { color: rgba(224, 191, 184, 0.56); font-size: 11.5pt; padding: 48px 0; }
 flowboxchild { padding: 0; background: transparent; border: none; outline: none; }
 flowboxchild:selected { background: transparent; }
-scrollbar { background: transparent; }
-scrollbar slider { background: rgba(224, 191, 184, 0.30); border-radius: 4px; min-width: 6px; min-height: 6px; }
 window.store-app.tier-compact .store-content { padding: 12px 12px 18px 12px; }
 window.store-app.tier-compact .store-hero { padding: 14px 16px; margin-bottom: 12px; }
 window.store-app.tier-compact .store-hero-title { font-size: 14pt; }
 window.store-app.tier-compact .store-card { padding: 10px 12px; }
+window.store-app.tier-compact button.store-primary-btn,
+window.store-app.tier-compact button.store-secondary-btn { padding: 4px 12px; }
 window.store-app.orient-portrait .store-content { padding: 14px 16px 20px 16px; }
 window.store-app.orient-portrait .store-hero { padding: 16px 18px; margin-bottom: 14px; }
 window.store-app.orient-portrait .store-detail-card { padding: 16px 16px; }
@@ -301,12 +284,24 @@ pub fn install_style(display: &gdk::Display) {
         .ok()
         .and_then(|dirs| config::load(&dirs.config_file()).ok())
         .map_or_else(|| "rose-gold".to_owned(), |c| c.appearance.theme);
-    let css = theme_model::builtin(&theme_name)
-        .and_then(|theme| recolour::recolour(CSS, &theme))
-        .unwrap_or_else(|_| CSS.to_owned());
+    let theme = theme_model::builtin(&theme_name).or_else(|_| theme_model::builtin("rose-gold")).ok();
+    let is_light = theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4);
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(if is_light {
+        gtk::InterfaceColorScheme::Light
+    } else {
+        gtk::InterfaceColorScheme::Dark
+    });
+    let css = if let Some(active) = theme.as_ref() {
+        let chrome = gtk::CssProvider::new();
+        chrome.load_from_string(&render_app_chrome(active));
+        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        recolour::recolour(CSS, active).unwrap_or_else(|_| CSS.to_owned())
+    } else {
+        CSS.to_owned()
+    };
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
 enum WorkerEvent {
@@ -371,6 +366,7 @@ impl StoreWindow {
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
             .build();
+        window.add_css_class(APP_CHROME_CLASS);
         window.add_css_class("store-app");
 
         let (header, back_btn, sidebar_toggle_btn, refresh_btn, search_entry) = build_header();
@@ -625,6 +621,7 @@ impl StoreWindow {
 
         let collapsible = w < 780 || orient == responsive::Orientation::Portrait;
         self.sidebar_toggle_btn.set_visible(collapsible);
+        self.sidebar_scroll.set_width_request(self.active_sidebar_width());
         if collapsible {
             self.sidebar_scroll.set_visible(self.sidebar_toggle_btn.is_active());
         } else {
@@ -643,9 +640,20 @@ impl StoreWindow {
         self.sync_responsive_widgets();
     }
 
+    fn active_sidebar_width(&self) -> i32 {
+        let w = self.window_width.get();
+        if w < 540 {
+            (w - 264).clamp(136, 168)
+        } else if w < 780 {
+            184
+        } else {
+            SIDEBAR_WIDTH
+        }
+    }
+
     fn content_viewport_width(&self) -> i32 {
-        let side = if self.sidebar_scroll.is_visible() { SIDEBAR_WIDTH } else { 0 };
-        (self.window_width.get() - side).max(260)
+        let side = if self.sidebar_scroll.is_visible() { self.active_sidebar_width() } else { 0 };
+        (self.window_width.get() - side).max(200)
     }
 
     fn sync_responsive_widgets(&self) {
@@ -1097,7 +1105,12 @@ impl StoreWindow {
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
-        let title = gtk::Label::builder().label("Microsoft Store").xalign(0.0).build();
+        let title = gtk::Label::builder()
+            .label("Microsoft Store")
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .build();
         title.add_css_class("store-hero-title");
         let signed = self.ms_account.borrow().clone();
         let sub_text = match &signed {
@@ -1164,7 +1177,12 @@ impl StoreWindow {
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
-        let title = gtk::Label::builder().label("Google Play Store").xalign(0.0).build();
+        let title = gtk::Label::builder()
+            .label("Google Play Store")
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .build();
         title.add_css_class("store-hero-title");
         let sub = gtk::Label::builder()
             .label("Sign in with Google to install Android apps & games — every installed app automatically appears natively in Applications")
@@ -1316,6 +1334,8 @@ impl StoreWindow {
                 &gtk::Label::builder()
                     .label(story.eyebrow)
                     .xalign(0.0)
+                    .wrap(true)
+                    .wrap_mode(pango::WrapMode::WordChar)
                     .css_classes(["store-editorial-eyebrow"])
                     .build(),
             );
@@ -1337,10 +1357,17 @@ impl StoreWindow {
                     .css_classes(["store-editorial-sub"])
                     .build(),
             );
-            let icons_row =
-                gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).margin_top(6).build();
+            let icons_row = gtk::FlowBox::builder()
+                .selection_mode(gtk::SelectionMode::None)
+                .homogeneous(false)
+                .column_spacing(10)
+                .row_spacing(8)
+                .min_children_per_line(1)
+                .max_children_per_line(6)
+                .margin_top(6)
+                .build();
             for ic in story.icon_names {
-                icons_row.append(&showcase::build_oem_icon_widget(ic, ic, 34, "store-icon-tile"));
+                icons_row.insert(&showcase::build_oem_icon_widget(ic, ic, 34, "store-icon-tile"), -1);
             }
             card.append(&icons_row);
             if let Some(target) = featured_items.iter().find(|e| e.package == story.target_package) {
@@ -1384,6 +1411,7 @@ impl StoreWindow {
                     .label(prof.developer)
                     .xalign(0.0)
                     .ellipsize(pango::EllipsizeMode::End)
+                    .width_chars(1)
                     .css_classes(["store-dev-line"])
                     .build(),
             );
@@ -1545,13 +1573,26 @@ impl StoreWindow {
             heading_col.append(&sub);
         }
 
-        let pills = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-        pills.append(&pill(&entry.package, None));
-        pills.append(&pill(entry.source.badge(), None));
+        let pills = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .column_spacing(8)
+            .row_spacing(6)
+            .min_children_per_line(1)
+            .max_children_per_line(4)
+            .build();
+        let pkg_pill = pill(&entry.package, None);
+        pkg_pill.set_halign(gtk::Align::Start);
+        pills.insert(&pkg_pill, -1);
+        let src_pill = pill(entry.source.badge(), None);
+        src_pill.set_halign(gtk::Align::Start);
+        pills.insert(&src_pill, -1);
         if entry.installed {
             let (lbl, cls) =
                 if entry.system { ("Protected System Package", "system") } else { ("Installed", "installed") };
-            pills.append(&pill(lbl, Some(cls)));
+            let inst_pill = pill(lbl, Some(cls));
+            inst_pill.set_halign(gtk::Align::Start);
+            pills.insert(&inst_pill, -1);
         }
         heading_col.append(&pills);
         top_card.append(&heading_col);
@@ -1622,6 +1663,7 @@ impl StoreWindow {
                 format!("{} update{} available", updates.len(), if updates.len() == 1 { "" } else { "s" })
             })
             .xalign(0.0)
+            .wrap(true)
             .build();
         title.add_css_class("store-page-title");
         let sub = gtk::Label::builder()
@@ -1663,12 +1705,19 @@ impl StoreWindow {
         for upd in &updates {
             let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
             row.add_css_class("store-update-row");
-            let name = gtk::Label::builder().label(&upd.package).xalign(0.0).hexpand(true).build();
+            let name = gtk::Label::builder()
+                .label(&upd.package)
+                .xalign(0.0)
+                .ellipsize(pango::EllipsizeMode::End)
+                .width_chars(1)
+                .hexpand(true)
+                .build();
             name.add_css_class("store-app-title");
             let ver = gtk::Label::builder()
                 .label(format!("{} \u{2192} {}", upd.old_version, upd.new_version))
                 .xalign(1.0)
                 .ellipsize(pango::EllipsizeMode::End)
+                .max_width_chars(24)
                 .build();
             ver.add_css_class("store-pill");
             row.append(&name);
@@ -1710,8 +1759,11 @@ fn build_header() -> (gtk::HeaderBar, gtk::Button, gtk::ToggleButton, gtk::Butto
 }
 
 fn build_sidebar() -> (gtk::ScrolledWindow, Vec<(Category, gtk::Button)>, gtk::Label, gtk::Label) {
-    let sidebar_scroll =
-        gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).width_request(SIDEBAR_WIDTH).build();
+    let sidebar_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .width_request(SIDEBAR_WIDTH)
+        .build();
     let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 2);
     sidebar.add_css_class("store-sidebar");
 
@@ -1798,7 +1850,15 @@ fn build_detail_about(detail: &PackageDetail, profile: Option<&showcase::Storefr
     let desc_lbl = gtk::Label::builder().label(body_text).xalign(0.0).wrap(true).selectable(true).build();
     desc_card.append(&desc_lbl);
     if !detail.url.is_empty() {
-        let url_btn = gtk::Button::builder().label(&detail.url).halign(gtk::Align::Start).build();
+        let url_lbl = gtk::Label::builder()
+            .label(&detail.url)
+            .ellipsize(pango::EllipsizeMode::End)
+            .max_width_chars(36)
+            .width_chars(1)
+            .xalign(0.0)
+            .build();
+        let url_btn =
+            gtk::Button::builder().child(&url_lbl).tooltip_text(&detail.url).halign(gtk::Align::Start).build();
         url_btn.add_css_class("store-secondary-btn");
         let url = detail.url.clone();
         url_btn.connect_clicked(move |_| {
@@ -1872,7 +1932,13 @@ fn build_detail_extra(detail: &PackageDetail) -> Option<gtk::Box> {
 fn build_nav_button(category: Category, accent_badge: bool) -> (gtk::Button, gtk::Label) {
     let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
     let icon = gtk::Image::from_icon_name(category.icon_name());
-    let label = gtk::Label::builder().label(category.label()).xalign(0.0).hexpand(true).build();
+    let label = gtk::Label::builder()
+        .label(category.label())
+        .xalign(0.0)
+        .ellipsize(pango::EllipsizeMode::End)
+        .width_chars(1)
+        .hexpand(true)
+        .build();
     let badge = gtk::Label::new(None);
     badge.add_css_class("store-nav-badge");
     if accent_badge {

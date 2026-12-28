@@ -34,6 +34,7 @@ use neodesk_compat_core::recipes::{GAME_LAUNCHERS, GameLauncherSpec};
 use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
+use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 
 use crate::runners::{self, AvailableRelease};
 use crate::script_runner;
@@ -378,7 +379,7 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
         .title("NeoDesk Games")
         .default_width(HUB_WIDTH)
         .default_height(HUB_HEIGHT)
-        .css_classes(["neodesk-compat-win"])
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
 
     let outer = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(0).build();
@@ -887,7 +888,12 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
         }
     }
 
-    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list).vexpand(true).build()
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .child(&list)
+        .vexpand(true)
+        .build()
 }
 
 fn build_game_thumb(game: &InstalledGame) -> gtk::Widget {
@@ -1033,7 +1039,12 @@ fn build_windows_apps_pane(ctx: &HubCtx, query: &str) -> gtk::ScrolledWindow {
             apps_box.append(&build_android_app_row(ctx, app));
         }
     }
-    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&apps_box).vexpand(true).build()
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .child(&apps_box)
+        .vexpand(true)
+        .build()
 }
 
 fn build_windows_app_row(ctx: &HubCtx, item: &AppManifest) -> gtk::Box {
@@ -1160,12 +1171,22 @@ fn build_install_scripts_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         .width_chars(8)
         .hexpand(true)
         .build();
-    let search_btns =
-        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
-    let search_btn = gtk::Button::builder().label("Search Catalog").css_classes(["compat-primary"]).build();
-    let local_script_btn = gtk::Button::builder().label("Load .yml / .json Script…").build();
-    search_btns.append(&search_btn);
-    search_btns.append(&local_script_btn);
+    let search_btns = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(false)
+        .column_spacing(8)
+        .row_spacing(6)
+        .min_children_per_line(1)
+        .max_children_per_line(2)
+        .build();
+    let search_btn = gtk::Button::builder()
+        .label("Search Catalog")
+        .halign(gtk::Align::Start)
+        .css_classes(["compat-primary"])
+        .build();
+    let local_script_btn = gtk::Button::builder().label("Load .yml / .json Script…").halign(gtk::Align::Start).build();
+    search_btns.insert(&search_btn, -1);
+    search_btns.insert(&local_script_btn, -1);
     search_row.append(&entry);
     search_row.append(&search_btns);
     root.append(&search_row);
@@ -1292,7 +1313,12 @@ fn build_install_scripts_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
     store_card.append(&open_store_btn);
     root.append(&store_card);
 
-    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&root).vexpand(true).build()
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .child(&root)
+        .vexpand(true)
+        .build()
 }
 
 /// Detect how `spec` is currently installed on this system (`"native"`, `"flatpak"`, `"script"`, or `None`).
@@ -1493,10 +1519,9 @@ fn run_script_with_progress(
     let win = gtk::ApplicationWindow::builder()
         .application(app)
         .title(&heading)
-        .default_width(480)
+        .default_width(400)
         .default_height(150)
-        .resizable(false)
-        .css_classes(["neodesk-compat-win"])
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -1560,10 +1585,9 @@ fn show_script_complete_window(app: &gtk::Application, dirs: &XdgDirs, manifest:
     let win = gtk::ApplicationWindow::builder()
         .application(app)
         .title(format!("{} Installed", manifest.name))
-        .default_width(440)
+        .default_width(400)
         .default_height(160)
-        .resizable(false)
-        .css_classes(["neodesk-compat-win"])
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -1806,7 +1830,12 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         }
     }
 
-    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&root).vexpand(true).build()
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .child(&root)
+        .vexpand(true)
+        .build()
 }
 
 fn build_available_ge_row(ctx: &HubCtx, rel: AvailableRelease, status_lbl: &gtk::Label) -> gtk::Box {
@@ -1872,29 +1901,24 @@ fn open_add_local_game_dialog(ctx: &HubCtx) {
         .application(&ctx.app)
         .transient_for(&ctx.window)
         .title("Add Local Game")
-        .default_width(480)
+        .default_width(440)
         .default_height(260)
-        .css_classes(["neodesk-compat-win"])
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(20)
-        .margin_end(20)
+        .margin_top(16)
+        .margin_bottom(16)
+        .margin_start(16)
+        .margin_end(16)
         .build();
-    root.append(
-        &gtk::Label::builder()
-            .label("Add Local PC or Linux Game")
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-title"])
-            .build(),
-    );
+    root.append(&wrap_label("Add Local PC or Linux Game", Some("compat-title")));
 
-    let name_entry = gtk::Entry::builder().placeholder_text("Game title (e.g. Cyberpunk 2077)").build();
+    let name_entry = gtk::Entry::builder().placeholder_text("Game title (e.g. Cyberpunk 2077)").width_chars(8).build();
     let exe_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
-    let exe_entry = gtk::Entry::builder().placeholder_text("Path to .exe or Linux binary").hexpand(true).build();
+    let exe_entry =
+        gtk::Entry::builder().placeholder_text("Path to .exe or Linux binary").width_chars(8).hexpand(true).build();
     let browse = gtk::Button::with_label("Browse…");
     {
         let w = win.clone();
@@ -1921,8 +1945,8 @@ fn open_add_local_game_dialog(ctx: &HubCtx) {
     exe_row.append(&exe_entry);
     exe_row.append(&browse);
 
-    let linux_check = gtk::CheckButton::with_label("Native Linux executable");
-    let status = gtk::Label::builder().label("").halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build();
+    let linux_check = wrapping_check("Native Linux executable", false);
+    let status = wrap_label("", Some("compat-subtitle"));
 
     let actions =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
@@ -1955,8 +1979,27 @@ fn open_add_local_game_dialog(ctx: &HubCtx) {
     root.append(&linux_check);
     root.append(&status);
     root.append(&actions);
-    win.set_child(Some(&root));
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .vexpand(true)
+        .child(&root)
+        .build();
+    win.set_child(Some(&scroll));
     win.present();
+}
+
+fn wrapping_check(label: &str, active: bool) -> gtk::CheckButton {
+    let lbl = gtk::Label::builder()
+        .label(label)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    let cb = gtk::CheckButton::builder().active(active).child(&lbl).build();
+    cb.update_property(&[gtk::accessible::Property::Label(label)]);
+    cb
 }
 
 #[allow(clippy::too_many_lines)] // full Lutris-equivalent per-game Configure sheet
@@ -1970,22 +2013,20 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
         .application(&ctx.app)
         .transient_for(&ctx.window)
         .title(format!("Configure — {}", manifest.name))
-        .default_width(600)
-        .default_height(620)
-        .css_classes(["neodesk-compat-win"])
+        .default_width(500)
+        .default_height(580)
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
 
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(20)
-        .margin_end(20)
+        .margin_top(16)
+        .margin_bottom(16)
+        .margin_start(16)
+        .margin_end(16)
         .build();
-    content.append(
-        &gtk::Label::builder().label(&manifest.name).halign(gtk::Align::Start).css_classes(["compat-title"]).build(),
-    );
+    content.append(&wrap_label(&manifest.name, Some("compat-title")));
 
     // 1. Game Info
     let info_card =
@@ -1997,10 +2038,13 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
             .css_classes(["compat-section-heading"])
             .build(),
     );
-    let name_entry = gtk::Entry::builder().text(&manifest.name).build();
-    let exe_entry = gtk::Entry::builder().text(&manifest.executable).build();
-    let args_entry =
-        gtk::Entry::builder().text(manifest.args.join(" ")).placeholder_text("Launch arguments (optional)").build();
+    let name_entry = gtk::Entry::builder().text(&manifest.name).width_chars(8).build();
+    let exe_entry = gtk::Entry::builder().text(&manifest.executable).width_chars(8).build();
+    let args_entry = gtk::Entry::builder()
+        .text(manifest.args.join(" "))
+        .placeholder_text("Launch arguments (optional)")
+        .width_chars(8)
+        .build();
     info_card.append(&labeled_row("Name", &name_entry));
     info_card.append(&labeled_row("Executable", &exe_entry));
     info_card.append(&labeled_row("Arguments", &args_entry));
@@ -2036,16 +2080,10 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
     let drv_dd = gtk::DropDown::from_strings(&["Direct Render (Wayland)", "Legacy Display Mode (X11)"]);
     drv_dd.set_selected(u32::from(manifest.driver == GraphicsDriver::X11));
 
-    let dxvk_chk =
-        gtk::CheckButton::builder().label("DirectX 8–11 Hardware Acceleration").active(manifest.enable_dxvk).build();
-    let vkd3d_chk =
-        gtk::CheckButton::builder().label("DirectX 12 Hardware Acceleration").active(manifest.enable_vkd3d).build();
-    let nvapi_chk = gtk::CheckButton::builder()
-        .label("NVIDIA DLSS & Reflex Acceleration")
-        .active(manifest.enable_dxvk_nvapi)
-        .build();
-    let ntsync_chk =
-        gtk::CheckButton::builder().label("Direct Kernel Sync (NTSync)").active(manifest.enable_ntsync).build();
+    let dxvk_chk = wrapping_check("DirectX 8–11 Hardware Acceleration", manifest.enable_dxvk);
+    let vkd3d_chk = wrapping_check("DirectX 12 Hardware Acceleration", manifest.enable_vkd3d);
+    let nvapi_chk = wrapping_check("NVIDIA DLSS & Reflex Acceleration", manifest.enable_dxvk_nvapi);
+    let ntsync_chk = wrapping_check("Direct Kernel Sync (NTSync)", manifest.enable_ntsync);
 
     run_card.append(&labeled_row("Execution Profile", &engine_dd));
     run_card.append(&labeled_row("Engine Version", &proton_dd));
@@ -2066,21 +2104,13 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
             .css_classes(["compat-section-heading"])
             .build(),
     );
-    let gamemode_chk = gtk::CheckButton::builder()
-        .label("NeoDesk Game Mode + scx_lavd scheduler")
-        .active(manifest.enable_gamemode)
-        .build();
-    let hud_chk =
-        gtk::CheckButton::builder().label("MangoHud FPS & Frametime Overlay").active(manifest.show_fps_overlay).build();
-    let gamescope_chk = gtk::CheckButton::builder()
-        .label("Enable Gamescope Microcompositor")
-        .active(manifest.gamescope_enabled)
-        .build();
-    let gs_hdr_chk =
-        gtk::CheckButton::builder().label("Gamescope HDR Passthrough").active(manifest.gamescope_hdr).build();
-    let gs_w = gtk::Entry::builder().text(manifest.gamescope_width.to_string()).width_chars(6).build();
-    let gs_h = gtk::Entry::builder().text(manifest.gamescope_height.to_string()).width_chars(6).build();
-    let gs_fps = gtk::Entry::builder().text(manifest.gamescope_fps_limit.to_string()).width_chars(5).build();
+    let gamemode_chk = wrapping_check("NeoDesk Game Mode + scx_lavd scheduler", manifest.enable_gamemode);
+    let hud_chk = wrapping_check("MangoHud FPS & Frametime Overlay", manifest.show_fps_overlay);
+    let gamescope_chk = wrapping_check("Enable Gamescope Microcompositor", manifest.gamescope_enabled);
+    let gs_hdr_chk = wrapping_check("Gamescope HDR Passthrough", manifest.gamescope_hdr);
+    let gs_w = gtk::Entry::builder().text(manifest.gamescope_width.to_string()).width_chars(5).build();
+    let gs_h = gtk::Entry::builder().text(manifest.gamescope_height.to_string()).width_chars(5).build();
+    let gs_fps = gtk::Entry::builder().text(manifest.gamescope_fps_limit.to_string()).width_chars(4).build();
     let upscaler_choices = ["auto", "fsr", "nis", "integer", "pixel"];
     let gs_up_dd = gtk::DropDown::from_strings(&upscaler_choices);
     if let Some(pos) = upscaler_choices.iter().position(|u| *u == manifest.gamescope_upscaler)
@@ -2088,13 +2118,24 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
     {
         gs_up_dd.set_selected(idx);
     }
-    let gs_dim_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
-    gs_dim_row.append(&gtk::Label::new(Some("W×H (0=native):")));
-    gs_dim_row.append(&gs_w);
-    gs_dim_row.append(&gtk::Label::new(Some("×")));
-    gs_dim_row.append(&gs_h);
-    gs_dim_row.append(&gtk::Label::new(Some("FPS cap:")));
-    gs_dim_row.append(&gs_fps);
+    let gs_dim_row = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(false)
+        .column_spacing(8)
+        .row_spacing(6)
+        .min_children_per_line(1)
+        .max_children_per_line(2)
+        .build();
+    let wh_box = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
+    wh_box.append(&gtk::Label::new(Some("W×H (0=native):")));
+    wh_box.append(&gs_w);
+    wh_box.append(&gtk::Label::new(Some("×")));
+    wh_box.append(&gs_h);
+    let fps_box = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
+    fps_box.append(&gtk::Label::new(Some("FPS cap:")));
+    fps_box.append(&gs_fps);
+    gs_dim_row.insert(&wh_box, -1);
+    gs_dim_row.insert(&fps_box, -1);
 
     perf_card.append(&gamemode_chk);
     perf_card.append(&hud_chk);
@@ -2115,19 +2156,30 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
             .build(),
     );
     let env_text: String = manifest.extra_env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
-    let env_entry = gtk::Entry::builder().text(&env_text).placeholder_text("KEY=VALUE; KEY2=VALUE2").build();
+    let env_entry =
+        gtk::Entry::builder().text(&env_text).placeholder_text("KEY=VALUE; KEY2=VALUE2").width_chars(8).build();
     let dll_text: String =
         manifest.dll_overrides.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
-    let dll_entry = gtk::Entry::builder().text(&dll_text).placeholder_text("d3dcompiler_47=n,b; locationapi=").build();
+    let dll_entry = gtk::Entry::builder()
+        .text(&dll_text)
+        .placeholder_text("d3dcompiler_47=n,b; locationapi=")
+        .width_chars(8)
+        .build();
     env_card.append(&labeled_row("Env Vars", &env_entry));
     env_card.append(&labeled_row("DLL Overrides", &dll_entry));
 
-    let comp_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
+    let comp_row = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(false)
+        .column_spacing(8)
+        .row_spacing(6)
+        .min_children_per_line(1)
+        .max_children_per_line(2)
+        .build();
     let comp_dd =
         gtk::DropDown::from_strings(&["vcrun2022", "d3dcompiler_47", "dotnet48", "corefonts", "dxvk", "vkd3d"]);
-    let comp_btn = gtk::Button::with_label("Install Component");
-    let comp_status =
-        gtk::Label::builder().label("").halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build();
+    let comp_btn = gtk::Button::builder().label("Install Component").halign(gtk::Align::Start).build();
+    let comp_status = wrap_label("", Some("compat-subtitle"));
     {
         let dirs_c = ctx.dirs.clone();
         let id_c = manifest.app_id.clone();
@@ -2162,22 +2214,29 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
             });
         });
     }
-    comp_row.append(&comp_dd);
-    comp_row.append(&comp_btn);
+    comp_row.insert(&comp_dd, -1);
+    comp_row.insert(&comp_btn, -1);
     env_card.append(&comp_row);
     env_card.append(&comp_status);
     content.append(&env_card);
 
     // 5. Maintenance & Save buttons
-    let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-    let open_dir_btn = gtk::Button::with_label("Open Folder");
+    let actions = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(false)
+        .column_spacing(8)
+        .row_spacing(8)
+        .min_children_per_line(1)
+        .max_children_per_line(4)
+        .build();
+    let open_dir_btn = gtk::Button::builder().label("Open Folder").halign(gtk::Align::Start).build();
     let pfx_open = pfx.clone();
     open_dir_btn.connect_clicked(move |_| {
         let argv = vec!["xdg-open".to_owned(), pfx_open.to_string_lossy().into_owned()];
         let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
     });
 
-    let repair_btn = gtk::Button::with_label("Repair");
+    let repair_btn = gtk::Button::builder().label("Repair").halign(gtk::Align::Start).build();
     {
         let d = ctx.dirs.clone();
         let id = manifest.app_id.clone();
@@ -2189,7 +2248,8 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
         });
     }
 
-    let del_btn = gtk::Button::builder().label("Uninstall").css_classes(["compat-danger"]).build();
+    let del_btn =
+        gtk::Button::builder().label("Uninstall").halign(gtk::Align::Start).css_classes(["compat-danger"]).build();
     {
         let c = ctx.clone();
         let id = manifest.app_id.clone();
@@ -2202,8 +2262,8 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
         });
     }
 
-    let spacer = gtk::Box::builder().hexpand(true).build();
-    let save_btn = gtk::Button::builder().label("Save Changes").css_classes(["compat-primary"]).build();
+    let save_btn =
+        gtk::Button::builder().label("Save Changes").halign(gtk::Align::Start).css_classes(["compat-primary"]).build();
     {
         let c = ctx.clone();
         let w = win.clone();
@@ -2258,21 +2318,33 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
         });
     }
 
-    actions.append(&open_dir_btn);
-    actions.append(&repair_btn);
-    actions.append(&del_btn);
-    actions.append(&spacer);
-    actions.append(&save_btn);
+    actions.insert(&open_dir_btn, -1);
+    actions.insert(&repair_btn, -1);
+    actions.insert(&del_btn, -1);
+    actions.insert(&save_btn, -1);
     content.append(&actions);
 
-    let scroll = gtk::ScrolledWindow::builder().child(&content).vexpand(true).build();
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .child(&content)
+        .vexpand(true)
+        .build();
     win.set_child(Some(&scroll));
     win.present();
 }
 
 fn labeled_row(label: &str, widget: &impl IsA<gtk::Widget>) -> gtk::Box {
     let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    row.append(&gtk::Label::builder().label(label).width_chars(15).xalign(0.0).build());
+    row.append(
+        &gtk::Label::builder()
+            .label(label)
+            .width_chars(10)
+            .max_width_chars(14)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .xalign(0.0)
+            .build(),
+    );
     widget.set_hexpand(true);
     row.append(widget);
     row
@@ -2297,10 +2369,9 @@ fn show_info_dialog(app: &gtk::Application, parent: &gtk::ApplicationWindow, tit
         .application(app)
         .transient_for(parent)
         .title(title)
-        .default_width(420)
+        .default_width(400)
         .default_height(140)
-        .resizable(false)
-        .css_classes(["neodesk-compat-win"])
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -2500,7 +2571,12 @@ fn build_vr_headsets_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         &status_lbl,
     ));
 
-    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&vbox).vexpand(true).build()
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .child(&vbox)
+        .vexpand(true)
+        .build()
 }
 
 #[allow(clippy::too_many_lines)] // builds cohesive runtime status card with background install progress

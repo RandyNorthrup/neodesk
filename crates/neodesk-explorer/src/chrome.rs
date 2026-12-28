@@ -708,6 +708,7 @@ impl StatusBar {
         let widget = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         widget.add_css_class("explorer-statusbar");
         let count = gtk::Label::new(None);
+        count.set_ellipsize(gtk::pango::EllipsizeMode::End);
         let selected = gtk::Label::new(None);
         selected.set_ellipsize(gtk::pango::EllipsizeMode::End);
         widget.append(&count);

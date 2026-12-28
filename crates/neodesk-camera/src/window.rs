@@ -8,9 +8,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::paths::{self, XdgDirs};
+use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, launching};
 
@@ -29,25 +30,8 @@ const TOAST_HIDE_DELAY: Duration = Duration::from_millis(2400);
 const FILMSTRIP_LIMIT: usize = 20;
 const TIMER_OPTIONS: [(&str, u32); 4] = [("Off", 0), ("3s", 3), ("5s", 5), ("10s", 10)];
 
-const CSS: &str = r#"
+const CSS: &str = r"
 window.camera-app { background: #140c0f; color: #f5e0dc; }
-window.camera-app headerbar {
-    background: linear-gradient(170deg, #2b1a1e 0%, #1a1013 100%);
-    color: #f5e0dc;
-    border-bottom: 1px solid rgba(183, 110, 121, 0.28);
-    box-shadow: none;
-    min-height: 46px;
-}
-window.camera-app headerbar button, window.camera-app headerbar dropdown button {
-    background: transparent; color: #f0d4cf; border: 1px solid transparent; border-radius: 8px;
-    box-shadow: none; min-height: 30px; padding: 2px 10px;
-}
-window.camera-app headerbar button:hover, window.camera-app headerbar dropdown button:hover {
-    background: rgba(224, 191, 184, 0.12);
-}
-window.camera-app headerbar button:checked {
-    background: rgba(183, 110, 121, 0.36); border-color: rgba(212, 148, 159, 0.55);
-}
 
 .camera-stage {
     background: #0b0608;
@@ -58,11 +42,6 @@ window.camera-app headerbar button:checked {
 .camera-countdown {
     font-size: 72pt; font-weight: bold; color: #fff6f4;
     text-shadow: 0 6px 24px rgba(0, 0, 0, 0.75);
-}
-.camera-rec-pill {
-    background: rgba(196, 36, 52, 0.90); color: #ffffff; font-weight: bold; font-size: 9.5pt;
-    border-radius: 999px; padding: 4px 14px; margin: 14px;
-    font-feature-settings: "tnum";
 }
 .camera-toast {
     background: rgba(24, 14, 18, 0.90); color: #f8ebe8;
@@ -88,11 +67,7 @@ button.shutter-btn {
     min-width: 58px; min-height: 58px; padding: 0; box-shadow: none;
     font-size: 16pt; font-weight: bold;
 }
-button.shutter-btn:hover { background: #e2a8b2; }
-button.shutter-btn.video-mode { background: #dc4c5a; color: #ffffff; }
-button.shutter-btn.recording {
-    background: #c42434; border-radius: 16px; border-color: #ffccd2; color: #ffffff;
-}
+button.shutter-btn:hover { background: #e2a8b2; color: #160c0f; }
 button.filter-pill {
     background: rgba(255, 255, 255, 0.05); color: rgba(240, 212, 207, 0.82);
     border: 1px solid rgba(183, 110, 121, 0.20); border-radius: 999px;
@@ -124,20 +99,46 @@ window.camera-app.density-compact button.shutter-btn { min-width: 46px; min-heig
 window.camera-app.density-compact button.mode-pill { padding: 3px 12px; min-height: 26px; font-size: 9pt; }
 window.camera-app.density-compact .camera-filmstrip { padding: 4px 8px; }
 window.camera-app.density-compact .film-empty { padding: 4px 4px; font-size: 8.5pt; }
+";
+
+/// Intentional recording-indicator red kept outside `recolour()` so video recording remains
+/// unmistakably red across every theme palette.
+const RECORD_RED_CSS: &str = r#"
+.camera-rec-pill {
+    background: rgba(196, 36, 52, 0.90); color: #ffffff; font-weight: bold; font-size: 9.5pt;
+    border-radius: 999px; padding: 4px 14px; margin: 14px;
+    font-feature-settings: "tnum";
+}
+button.shutter-btn.video-mode { background: #dc4c5a; color: #ffffff; }
+button.shutter-btn.video-mode:hover { background: var(--nd-danger, #e8737c); color: #ffffff; }
+button.shutter-btn.recording {
+    background: #c42434; border-radius: 16px; border-color: #ffccd2; color: #ffffff;
+}
 "#;
 
-/// Install active theme-recoloured CSS on `display`.
+/// Install the unified NeoDesk app chrome and active theme-recoloured Camera CSS on `display`.
 pub fn install_style(display: &gdk::Display) {
     let theme_name = paths::resolve()
         .ok()
         .and_then(|dirs| config::load(&dirs.config_file()).ok())
         .map_or_else(|| "slate".to_owned(), |c| c.appearance.theme);
-    let css = theme_model::builtin(&theme_name)
-        .and_then(|theme| recolour::recolour(CSS, &theme))
-        .unwrap_or_else(|_| CSS.to_owned());
+    let theme = theme_model::builtin(&theme_name).or_else(|_| theme_model::builtin("slate")).ok();
+    let scheme = if theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4) {
+        gtk::InterfaceColorScheme::Light
+    } else {
+        gtk::InterfaceColorScheme::Dark
+    };
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
+    if let Some(theme) = theme.as_ref() {
+        let chrome = gtk::CssProvider::new();
+        chrome.load_from_string(&neodesk_css::render_app_chrome(theme));
+        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    let mut css = theme.as_ref().and_then(|t| recolour::recolour(CSS, t).ok()).unwrap_or_else(|| CSS.to_owned());
+    css.push_str(RECORD_RED_CSS);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
 const CAMERA_MENU_PATH: &str = "/org/neodesk/Camera/Menu";
@@ -214,7 +215,7 @@ impl CameraWindow {
             .title("Camera")
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
-            .css_classes(["camera-app"])
+            .css_classes(["camera-app", APP_CHROME_CLASS])
             .build();
 
         let (header, cam_drop, mirror_btn, timer_drop, folder_btn) = build_header(&cameras);
@@ -652,6 +653,8 @@ impl CameraWindow {
         if items.is_empty() {
             let lbl = gtk::Label::builder()
                 .label("Captured selfies and self-videos appear here")
+                .wrap(true)
+                .justify(gtk::Justification::Center)
                 .css_classes(["film-empty"])
                 .build();
             self.filmstrip_box.append(&lbl);
@@ -716,6 +719,30 @@ impl CameraWindow {
     }
 }
 
+fn build_ellipsizing_dropdown_factory(max_width_chars: i32, width_chars: i32) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            let label = gtk::Label::builder()
+                .xalign(0.0)
+                .ellipsize(pango::EllipsizeMode::End)
+                .max_width_chars(max_width_chars)
+                .width_chars(width_chars)
+                .build();
+            item.set_child(Some(&label));
+        }
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let (label, option) =
+            (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>());
+        if let (Some(label), Some(option)) = (label, option) {
+            label.set_label(&option.string());
+        }
+    });
+    factory
+}
+
 fn build_header(
     cameras: &[CameraDevice],
 ) -> (gtk::HeaderBar, gtk::DropDown, gtk::ToggleButton, gtk::DropDown, gtk::Button) {
@@ -723,6 +750,10 @@ fn build_header(
     let names: Vec<&str> =
         if cameras.is_empty() { vec!["Camera"] } else { cameras.iter().map(|c| c.label.as_str()).collect() };
     let cam_drop = gtk::DropDown::new(Some(gtk::StringList::new(&names)), gtk::Expression::NONE);
+    let cam_factory = build_ellipsizing_dropdown_factory(18, 6);
+    let cam_list_factory = build_ellipsizing_dropdown_factory(36, 12);
+    cam_drop.set_factory(Some(&cam_factory));
+    cam_drop.set_list_factory(Some(&cam_list_factory));
     cam_drop.update_property(&[gtk::accessible::Property::Label("Select camera")]);
     header.set_title_widget(Some(&cam_drop));
 
@@ -770,9 +801,18 @@ fn build_stage() -> StageParts {
         .spacing(10)
         .halign(gtk::Align::Center)
         .valign(gtk::Align::Center)
+        .margin_start(16)
+        .margin_end(16)
         .build();
     empty_box.append(&gtk::Image::builder().icon_name("camera-photo-symbolic").pixel_size(56).build());
-    empty_box.append(&gtk::Label::builder().label("No Camera Detected").css_classes(["camera-empty-title"]).build());
+    empty_box.append(
+        &gtk::Label::builder()
+            .label("No Camera Detected")
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .css_classes(["camera-empty-title"])
+            .build(),
+    );
     empty_box.append(
         &gtk::Label::builder()
             .label("Connect a webcam or try the built-in studio preview.")

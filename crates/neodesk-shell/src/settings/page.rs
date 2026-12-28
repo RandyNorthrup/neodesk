@@ -55,6 +55,7 @@ enum Widget {
     },
     Text {
         entry: gtk::Entry,
+        file_picker_wrap: Option<gtk::Box>,
     },
     Items {
         holder: gtk::Box,
@@ -226,15 +227,22 @@ impl Page {
             match widget {
                 Widget::Slider { scale, .. } => scale.set_size_request(width, -1),
                 Widget::Meter { bar, .. } => bar.set_size_request(width, -1),
-                Widget::Text { entry } => {
-                    entry.set_width_chars(if compact { 12 } else { TEXT_WIDTH_CHARS });
-                    entry.set_hexpand(compact);
+                Widget::Text { entry, file_picker_wrap } => {
+                    entry.set_width_chars(entry_width_chars(compact, file_picker_wrap.is_some()));
+                    entry.set_hexpand(compact || file_picker_wrap.is_some());
+                    if let Some(wrap) = file_picker_wrap {
+                        wrap.set_hexpand(compact);
+                    }
                 }
                 Widget::Choice { menu, .. } => {
                     menu.set_hexpand(compact);
                 }
                 Widget::Arrangement { view } => {
                     view.set_compact(compact);
+                }
+                Widget::Gallery { grid, .. } => {
+                    grid.set_min_children_per_line(if compact { 1 } else { 2 });
+                    grid.set_max_children_per_line(if compact { 2 } else { 3 });
                 }
                 _ => {}
             }
@@ -426,7 +434,7 @@ impl Page {
                 scale.set_value(number);
                 updating.set(false);
             }
-            (Widget::Text { entry }, Value::Text(Some(text))) => {
+            (Widget::Text { entry, .. }, Value::Text(Some(text))) => {
                 let editing = entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
                 if !editing && entry.text() != text {
                     entry.set_text(&text);
@@ -718,11 +726,12 @@ impl Page {
         commit_on_blur: bool,
     ) -> (gtk::Widget, Widget) {
         let compact = self.inner.compact.get();
+        let has_picker = file_picker.is_some();
         let entry = gtk::Entry::builder()
             .placeholder_text(placeholder)
             .valign(gtk::Align::Center)
-            .width_chars(if compact { 12 } else { TEXT_WIDTH_CHARS })
-            .hexpand(compact)
+            .width_chars(entry_width_chars(compact, has_picker))
+            .hexpand(compact || has_picker)
             .build();
         if secret {
             entry.set_visibility(false);
@@ -805,9 +814,9 @@ impl Page {
                 });
             });
             wrap.append(&browse);
-            (wrap.upcast(), Widget::Text { entry })
+            (wrap.clone().upcast(), Widget::Text { entry, file_picker_wrap: Some(wrap) })
         } else {
-            (entry.clone().upcast(), Widget::Text { entry })
+            (entry.clone().upcast(), Widget::Text { entry, file_picker_wrap: None })
         }
     }
 
@@ -874,8 +883,17 @@ impl Page {
         hero_frame.add_overlay(&caption);
         pinned_holder.append(&hero_clamp);
 
-        // 2. Native File & Live Package Picker Action Row
-        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        // 2. Native File & Live Package Picker Action Row (wraps cleanly on narrow / 420px sheets)
+        let actions = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(false)
+            .min_children_per_line(1)
+            .max_children_per_line(3)
+            .column_spacing(8)
+            .row_spacing(6)
+            .hexpand(true)
+            .css_classes(["wallpaper-actions"])
+            .build();
         let browse_file = gtk::Button::with_label("Browse Image or Video…");
         browse_file.add_css_class("wallpaper-browse-btn");
         {
@@ -926,17 +944,18 @@ impl Page {
             let page = self.clone();
             reset_theme.connect_clicked(move |_| page.set(id, Input::Text(String::new())));
         }
-        actions.append(&browse_file);
-        actions.append(&browse_folder);
-        actions.append(&reset_theme);
+        actions.insert(&browse_file, -1);
+        actions.insert(&browse_folder, -1);
+        actions.insert(&reset_theme, -1);
         pinned_holder.append(&actions);
 
         // 3. Visual Thumbnail Grid (Built-in 4K + User Static & Live Wallpapers)
+        let compact = self.inner.compact.get();
         let grid = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .homogeneous(true)
-            .min_children_per_line(2)
-            .max_children_per_line(3)
+            .min_children_per_line(if compact { 1 } else { 2 })
+            .max_children_per_line(if compact { 2 } else { 3 })
             .column_spacing(10)
             .row_spacing(10)
             .hexpand(true)
@@ -1039,7 +1058,7 @@ impl Page {
             let thumb_overlay = gtk::Overlay::new();
             thumb_overlay.add_css_class("wallpaper-thumb-wrap");
             thumb_overlay.set_overflow(gtk::Overflow::Hidden);
-            thumb_overlay.set_size_request(160, 100);
+            thumb_overlay.set_size_request(120, 100);
 
             let pic = gtk::Picture::builder()
                 .can_shrink(true)
@@ -1078,12 +1097,14 @@ impl Page {
                 .label(item.title.as_str())
                 .xalign(0.0)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
+                .width_chars(1)
                 .build();
             title_lbl.add_css_class("wallpaper-card-title");
             let sub_lbl = gtk::Label::builder()
                 .label(item.subtitle.as_str())
                 .xalign(0.0)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
+                .width_chars(1)
                 .build();
             sub_lbl.add_css_class("settings-detail");
             meta.append(&title_lbl);
@@ -1154,6 +1175,7 @@ impl Page {
                     .xalign(0.0)
                     .hexpand(true)
                     .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .width_chars(1)
                     .build(),
             );
             let mut buttons: Vec<(&str, String, Vec<String>)> = Vec::new();
@@ -1208,6 +1230,7 @@ impl Page {
                 .label(row.title.as_str())
                 .xalign(0.0)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
+                .width_chars(1)
                 .build(),
         );
         if !row.detail.is_empty() {
@@ -1215,6 +1238,7 @@ impl Page {
                 .label(row.detail.as_str())
                 .xalign(0.0)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
+                .width_chars(1)
                 .build();
             detail.add_css_class("settings-detail");
             text.append(&detail);
@@ -1274,12 +1298,21 @@ impl Page {
 
 type ActionIdOf = super::view::ActionId;
 
+const fn entry_width_chars(compact: bool, has_file_picker: bool) -> i32 {
+    match (compact, has_file_picker) {
+        (true, true) => 8,
+        (true, false) => 12,
+        (false, _) => TEXT_WIDTH_CHARS,
+    }
+}
+
 /// A menu's chosen option as a label that ends in "…" when it does not fit.
 fn shortened_option() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
         if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
-            let label = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            let label =
+                gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(1).build();
             item.set_child(Some(&label));
         }
     });

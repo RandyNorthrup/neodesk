@@ -14,6 +14,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
+use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, launching, paths};
 
@@ -62,34 +63,8 @@ const PLAYER_MENU: &[MenuSection] = &[
 
 const CSS: &str = r#"
 window.neodesk-player { background: #0d0809; color: #f0d4cf; }
-window.neodesk-player headerbar {
-  background: linear-gradient(170deg, #2b1a1e 0%, #160d10 100%);
-  color: #f0d4cf;
-  border-bottom: 1px solid rgba(183, 110, 121, 0.30);
-  box-shadow: none;
-  min-height: 46px;
-}
-.player-title { font-weight: 700; color: #f4ded9; }
-.player-subtitle { font-size: 9pt; color: rgba(224, 191, 184, 0.68); font-feature-settings: "tnum"; }
-window.neodesk-player headerbar button,
-window.neodesk-player headerbar togglebutton {
-  background: transparent;
-  color: #e0bfb8;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  box-shadow: none;
-  min-width: 30px;
-  min-height: 30px;
-}
-window.neodesk-player headerbar button:hover,
-window.neodesk-player headerbar togglebutton:hover {
-  background: rgba(224, 191, 184, 0.12);
-  border-color: rgba(224, 191, 184, 0.20);
-}
-window.neodesk-player headerbar togglebutton:checked {
-  background: rgba(183, 110, 121, 0.42);
-  border-color: #d4949f;
-}
+.player-title { font-size: 11px; font-weight: 700; color: #f4ded9; }
+.player-subtitle { font-size: 9.5px; color: rgba(224, 191, 184, 0.68); font-feature-settings: "tnum"; }
 .player-stage { background: #090506; }
 .player-audio-card {
   background: linear-gradient(155deg, rgba(44, 24, 30, 0.90), rgba(18, 10, 13, 0.94));
@@ -123,6 +98,7 @@ togglebutton.player-transport:hover { background: rgba(224, 191, 184, 0.16); }
 togglebutton.player-transport:checked {
   background: rgba(183, 110, 121, 0.42);
   border-color: #d4949f;
+  color: #f4ded9;
 }
 button.player-transport.arch-shoulder { margin-bottom: 12px; }
 button.player-transport.arch-mid { margin-bottom: 34px; }
@@ -136,38 +112,50 @@ button.player-transport.primary-play {
 .player-deck button.player-transport.primary-play {
   margin-bottom: 46px;
 }
-button.player-transport.primary-play:hover { background: #c98591; }
+button.player-transport.primary-play:hover { background: #c98591; color: #1a0f12; }
 button.player-transport:disabled { opacity: 0.35; }
 .player-time { font-size: 9.5pt; color: rgba(224, 191, 184, 0.78); font-feature-settings: "tnum"; margin-bottom: 6px; }
 .player-mute-wing { margin-bottom: 2px; }
-window.neodesk-player.tier-compact .player-audio-card { padding: 18px 18px; }
-window.neodesk-player.tier-compact .player-deck { padding: 0 8px 8px 8px; }
+window.neodesk-player.tier-compact .player-audio-card { padding: 16px 14px; }
+window.neodesk-player.tier-compact .player-deck { padding: 0 6px 6px 6px; }
+window.neodesk-player.tier-compact .player-time { font-size: 8.5pt; }
 window.neodesk-player.tier-compact button.player-transport,
 window.neodesk-player.tier-compact togglebutton.player-transport {
-  min-width: 30px;
-  min-height: 30px;
-  padding: 0 6px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 4px;
 }
 window.neodesk-player.tier-compact button.player-transport.primary-play {
-  min-width: 38px;
-  min-height: 38px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 4px;
 }
 "#;
 
-/// Install the recoloured NeoDesk Media Player stylesheet on `display`.
+/// Install the unified NeoDesk app chrome and recoloured Media Player stylesheet on `display`.
 pub fn install_style(display: &gdk::Display) {
     let theme_name = paths::resolve()
         .ok()
         .and_then(|dirs| config::load(&dirs.config_file()).ok())
         .map_or_else(|| config::Config::default().appearance.theme, |cfg| cfg.appearance.theme);
-    let styled = theme_model::builtin(&theme_name)
-        .ok()
-        .and_then(|theme| recolour::recolour(CSS, &theme).ok())
-        .unwrap_or_else(|| CSS.to_owned());
+    let theme = theme_model::builtin(&theme_name)
+        .or_else(|_| theme_model::builtin(&config::Config::default().appearance.theme))
+        .ok();
+    let scheme = if theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4) {
+        gtk::InterfaceColorScheme::Light
+    } else {
+        gtk::InterfaceColorScheme::Dark
+    };
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
+    if let Some(theme) = theme.as_ref() {
+        let chrome = gtk::CssProvider::new();
+        chrome.load_from_string(&neodesk_css::render_app_chrome(theme));
+        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    let styled = theme.as_ref().and_then(|t| recolour::recolour(CSS, t).ok()).unwrap_or_else(|| CSS.to_owned());
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&styled);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
 /// One NeoDesk Media Player window.
@@ -176,6 +164,7 @@ pub struct PlayerWindow {
     title: gtk::Label,
     subtitle: gtk::Label,
     stack: gtk::Stack,
+    deck_wrap: gtk::Overlay,
     video: gtk::Video,
     audio_title: gtk::Label,
     audio_meta: gtk::Label,
@@ -203,17 +192,20 @@ impl PlayerWindow {
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
             .build();
+        window.add_css_class(APP_CHROME_CLASS);
         window.add_css_class("neodesk-player");
 
         let header = gtk::HeaderBar::new();
         let title = gtk::Label::builder()
             .label("Media Player")
             .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
             .max_width_chars(38)
             .css_classes(["player-title"])
             .build();
         let subtitle = gtk::Label::builder()
             .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
             .max_width_chars(34)
             .css_classes(["player-subtitle"])
             .build();
@@ -266,6 +258,7 @@ impl PlayerWindow {
             title,
             subtitle,
             stack,
+            deck_wrap: deck.wrap,
             video,
             audio_title,
             audio_meta,
@@ -442,8 +435,8 @@ impl PlayerWindow {
             let pad = if compact { 12 } else { 32 };
             audio_ref.set_margin_start(pad);
             audio_ref.set_margin_end(pad);
-            bar_ref.set_spacing(if compact { 6 } else { 12 });
-            ctrl_ref.set_spacing(if compact { 6 } else { 14 });
+            bar_ref.set_spacing(if compact { 4 } else { 12 });
+            ctrl_ref.set_spacing(if compact { 4 } else { 14 });
         });
         let apply_realize = Rc::clone(&apply);
         self.window.connect_realize(move |win| {
@@ -691,6 +684,7 @@ impl PlayerWindow {
             self.media.borrow().as_ref().is_some_and(MediaStreamExt::is_playing)
         };
         let has_media = self.demo_mode.get() || !self.playlist.borrow().is_empty();
+        self.deck_wrap.set_visible(has_media);
         self.play_btn.set_sensitive(has_media);
         self.play_btn.set_icon_name(if playing {
             "media-playback-pause-symbolic"
@@ -729,6 +723,7 @@ fn build_audio_card() -> (gtk::Box, gtk::Label, gtk::Label) {
     let title = gtk::Label::builder()
         .label("Now Playing")
         .ellipsize(pango::EllipsizeMode::End)
+        .width_chars(1)
         .max_width_chars(34)
         .css_classes(["player-audio-title"])
         .build();

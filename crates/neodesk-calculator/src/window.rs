@@ -10,6 +10,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::responsive::{self, Density};
+use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -23,15 +24,6 @@ const DEFAULT_HEIGHT: i32 = 580;
 
 const CSS: &str = r#"
 window.calc-app { background: #140c0f; color: #f5e0dc; }
-window.calc-app headerbar { background: linear-gradient(170deg, #2b1a1e 0%, #1a1013 100%); color: #f5e0dc;
-                            border-bottom: 1px solid rgba(183, 110, 121, 0.24); box-shadow: none; min-height: 44px; }
-window.calc-app headerbar button, window.calc-app dropdown button {
-    background: transparent; color: #f0d4cf; border: 1px solid transparent; border-radius: 8px;
-    box-shadow: none; min-height: 30px;
-}
-window.calc-app headerbar button:hover, window.calc-app dropdown button:hover {
-    background: rgba(224, 191, 184, 0.12);
-}
 
 .calc-expr { font-size: 11pt; color: rgba(224, 191, 184, 0.62); padding: 10px 16px 0 16px;
              font-feature-settings: "tnum"; }
@@ -63,6 +55,7 @@ window.calc-app headerbar button:hover, window.calc-app dropdown button:hover {
 
 .calc-history { background: rgba(24, 14, 18, 0.96); border-left: 1px solid rgba(183, 110, 121, 0.24);
                 padding: 10px; min-width: 220px; }
+window.calc-app.history-full .calc-history { border-left: none; min-width: 0; }
 .history-item { background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 6px 8px; }
 .history-item:hover { background: rgba(224, 191, 184, 0.10); }
 .history-expr { font-size: 9pt; color: rgba(224, 191, 184, 0.60); }
@@ -123,18 +116,30 @@ const CALC_MENU: &[MenuSection] = &[
     },
 ];
 
-/// Install the active NeoDesk theme-recoloured stylesheet on `display`.
+/// Install the unified NeoDesk app chrome and theme-recoloured Calculator stylesheet on `display`.
 pub fn install_style(display: &gdk::Display) {
     let theme_name = paths::resolve()
         .ok()
         .and_then(|dirs| config::load(&dirs.config_file()).ok())
         .map_or_else(|| "rose-gold".to_owned(), |c| c.appearance.theme);
-    let css = theme_model::builtin(&theme_name)
-        .and_then(|theme| recolour::recolour(CSS, &theme))
-        .unwrap_or_else(|_| CSS.to_owned());
+    let theme = theme_model::builtin(&theme_name)
+        .or_else(|_| theme_model::builtin(&config::Config::default().appearance.theme))
+        .ok();
+    let scheme = if theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4) {
+        gtk::InterfaceColorScheme::Light
+    } else {
+        gtk::InterfaceColorScheme::Dark
+    };
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
+    if let Some(theme) = theme.as_ref() {
+        let chrome = gtk::CssProvider::new();
+        chrome.load_from_string(&neodesk_css::render_app_chrome(theme));
+        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    let css = theme.as_ref().and_then(|t| recolour::recolour(CSS, t).ok()).unwrap_or_else(|| CSS.to_owned());
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
 /// Shared calculation state for Standard and Scientific views.
@@ -154,6 +159,8 @@ struct CalcState {
     mem_clear_btn: gtk::Button,
     mem_recall_btn: gtk::Button,
     history_box: gtk::Box,
+    center_pane: gtk::Box,
+    history_toggle: gtk::ToggleButton,
 }
 
 impl CalcState {
@@ -299,9 +306,18 @@ impl CalcState {
         }
         for (expr, res) in items {
             let item = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            let e_lbl =
-                gtk::Label::builder().label(&expr).halign(gtk::Align::End).css_classes(["history-expr"]).build();
-            let r_lbl = gtk::Label::builder().label(&res).halign(gtk::Align::End).css_classes(["history-res"]).build();
+            let e_lbl = gtk::Label::builder()
+                .label(&expr)
+                .halign(gtk::Align::End)
+                .ellipsize(pango::EllipsizeMode::Start)
+                .css_classes(["history-expr"])
+                .build();
+            let r_lbl = gtk::Label::builder()
+                .label(&res)
+                .halign(gtk::Align::End)
+                .ellipsize(pango::EllipsizeMode::Start)
+                .css_classes(["history-res"])
+                .build();
             item.append(&e_lbl);
             item.append(&r_lbl);
             let btn = gtk::Button::builder().child(&item).css_classes(["history-item"]).build();
@@ -311,6 +327,9 @@ impl CalcState {
                 s.display_text.borrow_mut().clone_from(&res);
                 s.just_evaluated.set(false);
                 s.sync_display();
+                if !s.center_pane.is_visible() {
+                    s.history_toggle.set_active(false);
+                }
             });
             self.history_box.append(&btn);
         }
@@ -328,7 +347,7 @@ impl CalcWindow {
             .title("Calculator")
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
-            .css_classes(["calc-app"])
+            .css_classes(["calc-app", APP_CHROME_CLASS])
             .build();
 
         let modes = gtk::StringList::new(&["Standard", "Scientific", "Programmer", "Date", "Converter"]);
@@ -339,6 +358,7 @@ impl CalcWindow {
             .icon_name("document-open-recent-symbolic")
             .tooltip_text("Toggle Calculation History")
             .build();
+        history_toggle.update_property(&[gtk::accessible::Property::Label("Toggle calculation history")]);
 
         let header = gtk::HeaderBar::new();
         header.set_title_widget(Some(&mode_drop));
@@ -351,6 +371,12 @@ impl CalcWindow {
         let mem_clear_btn = make_mem_btn("MC");
         let mem_recall_btn = make_mem_btn("MR");
         let angle_btn = make_mem_btn("DEG");
+        let center_pane = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .hexpand(true)
+            .vexpand(true)
+            .css_classes(["calc-stage"])
+            .build();
 
         let state = Rc::new(CalcState {
             expression: RefCell::new(String::new()),
@@ -367,37 +393,32 @@ impl CalcWindow {
             mem_clear_btn,
             mem_recall_btn,
             history_box,
+            center_pane: center_pane.clone(),
+            history_toggle: history_toggle.clone(),
         });
         state.sync_display();
         state.refresh_history();
 
-        let stack = gtk::Stack::new();
-        stack.set_hexpand(true);
-        stack.set_vexpand(true);
-        stack.set_hhomogeneous(false);
-        stack.set_vhomogeneous(false);
+        let stack = gtk::Stack::builder().hexpand(true).vexpand(true).hhomogeneous(false).vhomogeneous(false).build();
         stack.add_named(&build_standard_page(&state), Some("standard"));
         stack.add_named(&build_scientific_page(&state), Some("scientific"));
         stack.add_named(&wrap_scrollable(&build_programmer_page()), Some("programmer"));
         stack.add_named(&wrap_scrollable(&build_date_page()), Some("date"));
         stack.add_named(&wrap_scrollable(&build_converter_page()), Some("converter"));
 
-        let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        card.add_css_class("calc-card");
-        card.set_halign(gtk::Align::Fill);
-        card.set_valign(gtk::Align::Fill);
-        card.set_hexpand(true);
-        card.set_vexpand(true);
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .halign(gtk::Align::Fill)
+            .valign(gtk::Align::Fill)
+            .hexpand(true)
+            .vexpand(true)
+            .css_classes(["calc-card"])
+            .build();
         card.append(&stack);
-
-        let center_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        center_pane.add_css_class("calc-stage");
-        center_pane.set_hexpand(true);
-        center_pane.set_vexpand(true);
         center_pane.append(&card);
 
         let last_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
-        let apply_layout = make_layout_updater(&window, &card, &stack, &history_revealer);
+        let apply_layout = make_layout_updater(&window, &center_pane, &card, &stack, &history_revealer);
 
         wire_mode_and_history(
             &mode_drop,
@@ -412,9 +433,7 @@ impl CalcWindow {
         install_keyboard(&window, &stack, &state);
 
         history_revealer.set_visible(false);
-        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        root.set_hexpand(true);
-        root.set_vexpand(true);
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).hexpand(true).vexpand(true).build();
         root.append(&center_pane);
         root.append(&history_revealer);
         window.set_child(Some(&root));
@@ -461,11 +480,13 @@ fn wire_calc_app_menu(
 
 fn make_layout_updater(
     window: &gtk::ApplicationWindow,
+    center_pane: &gtk::Box,
     card: &gtk::Box,
     stack: &gtk::Stack,
     history_revealer: &gtk::Revealer,
 ) -> Rc<dyn Fn(i32, i32)> {
     let win = window.clone();
+    let center = center_pane.clone();
     let card = card.clone();
     let stack = stack.clone();
     let hist_rev = history_revealer.clone();
@@ -473,10 +494,20 @@ fn make_layout_updater(
         if w <= 0 || h <= 0 {
             return;
         }
+        let hist_open = hist_rev.reveals_child();
+        let narrow_hist = hist_open && w < 660;
+        center.set_visible(!narrow_hist);
+        hist_rev.set_hexpand(narrow_hist);
+        if narrow_hist {
+            win.add_css_class("history-full");
+        } else {
+            win.remove_css_class("history-full");
+        }
+
         let wide_mode = matches!(stack.visible_child_name().as_deref(), Some("scientific" | "programmer"));
-        let hist_w = if hist_rev.reveals_child() && w >= 660 { 230 } else { 0 };
+        let hist_w = if hist_open && w >= 660 { 230 } else { 0 };
         let avail_w = (w - hist_w).max(200);
-        let avail_h = (h - 48).max(200);
+        let avail_h = (h - 36).max(200);
         let target_w = responsive::calculator_body_width(avail_w, wide_mode);
         let target_h = responsive::calculator_body_height(avail_h, wide_mode);
         let mx = ((avail_w - target_w) / 2).max(0);
@@ -510,6 +541,7 @@ fn wire_mode_and_history(
     let stack_for_mode = stack.clone();
     let layout_for_mode = Rc::clone(apply_layout);
     let size_for_mode = Rc::clone(last_size);
+    let state_for_mode = Rc::clone(state);
     mode_drop.connect_selected_notify(move |dd| {
         let name = match dd.selected() {
             1 => "scientific",
@@ -519,6 +551,9 @@ fn wire_mode_and_history(
             _ => "standard",
         };
         stack_for_mode.set_visible_child_name(name);
+        if !state_for_mode.center_pane.is_visible() {
+            state_for_mode.history_toggle.set_active(false);
+        }
         let (w, h) = size_for_mode.get();
         layout_for_mode(w, h);
     });
@@ -530,7 +565,11 @@ fn wire_mode_and_history(
         let active = btn.is_active();
         rev.set_visible(active);
         rev.set_reveal_child(active);
-        let (w, h) = size_for_hist.get();
+        let (mut w, mut h) = size_for_hist.get();
+        if w <= 0 || h <= 0 {
+            w = DEFAULT_WIDTH;
+            h = DEFAULT_HEIGHT;
+        }
         layout_for_hist(w, h);
     });
 
@@ -615,6 +654,8 @@ fn make_mem_btn(label: &str) -> gtk::Button {
 fn build_history_drawer() -> (gtk::Revealer, gtk::Box, gtk::Button) {
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
     panel.add_css_class("calc-history");
+    panel.set_hexpand(true);
+    panel.set_vexpand(true);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let hdr = gtk::Label::builder()
         .label("History")
@@ -842,7 +883,12 @@ impl ProgState {
 
 fn build_programmer_page() -> gtk::Box {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    let main_disp = gtk::Label::builder().label("0").halign(gtk::Align::End).css_classes(["calc-display"]).build();
+    let main_disp = gtk::Label::builder()
+        .label("0")
+        .halign(gtk::Align::End)
+        .ellipsize(pango::EllipsizeMode::Start)
+        .css_classes(["calc-display"])
+        .build();
     page.append(&main_disp);
 
     let make_radix_row = |tag: &str| {
@@ -1010,13 +1056,23 @@ fn build_date_page() -> gtk::Box {
             .css_classes(["panel-label"])
             .build(),
     );
-    let from_entry =
-        gtk::Entry::builder().text(&today).placeholder_text("YYYY-MM-DD").css_classes(["panel-entry"]).build();
-    let to_entry =
-        gtk::Entry::builder().text(&today).placeholder_text("YYYY-MM-DD").css_classes(["panel-entry"]).build();
+    let from_entry = gtk::Entry::builder()
+        .text(&today)
+        .placeholder_text("YYYY-MM-DD")
+        .width_chars(6)
+        .css_classes(["panel-entry"])
+        .build();
+    let to_entry = gtk::Entry::builder()
+        .text(&today)
+        .placeholder_text("YYYY-MM-DD")
+        .width_chars(6)
+        .css_classes(["panel-entry"])
+        .build();
     let diff_result = gtk::Label::builder()
         .label("Same Date (0 Days)")
         .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
         .css_classes(["panel-result"])
         .build();
     diff_card.append(&from_entry);
@@ -1054,11 +1110,20 @@ fn build_date_page() -> gtk::Box {
             .css_classes(["panel-label"])
             .build(),
     );
-    let base_entry =
-        gtk::Entry::builder().text(&today).placeholder_text("YYYY-MM-DD").css_classes(["panel-entry"]).build();
-    let delta_entry =
-        gtk::Entry::builder().text("30").placeholder_text("Days (+/-)").css_classes(["panel-entry"]).build();
-    let add_result = gtk::Label::builder().halign(gtk::Align::Start).css_classes(["panel-result"]).build();
+    let base_entry = gtk::Entry::builder()
+        .text(&today)
+        .placeholder_text("YYYY-MM-DD")
+        .width_chars(6)
+        .css_classes(["panel-entry"])
+        .build();
+    let delta_entry = gtk::Entry::builder()
+        .text("30")
+        .placeholder_text("Days (+/-)")
+        .width_chars(6)
+        .css_classes(["panel-entry"])
+        .build();
+    let add_result =
+        gtk::Label::builder().halign(gtk::Align::Start).xalign(0.0).wrap(true).css_classes(["panel-result"]).build();
     add_card.append(&base_entry);
     add_card.append(&delta_entry);
     add_card.append(&add_result);
@@ -1096,10 +1161,13 @@ fn build_converter_page() -> gtk::Box {
     let cat_drop = gtk::DropDown::new(Some(gtk::StringList::new(&cat_names)), gtk::Expression::NONE);
     let from_drop = gtk::DropDown::new(gtk::StringList::new(&[]).into(), gtk::Expression::NONE);
     let to_drop = gtk::DropDown::new(gtk::StringList::new(&[]).into(), gtk::Expression::NONE);
-    let input_entry = gtk::Entry::builder().text("1").css_classes(["panel-entry"]).build();
+    let input_entry = gtk::Entry::builder().text("1").width_chars(6).css_classes(["panel-entry"]).build();
     let output_lbl = gtk::Label::builder()
         .label("1")
         .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(pango::EllipsizeMode::End)
         .selectable(true)
         .css_classes(["panel-result"])
         .build();

@@ -12,6 +12,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::responsive::{self, WidthTier};
+use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -68,19 +69,19 @@ const NOTES_MENU: &[MenuSection] = &[
 
 const CSS: &str = r#"
 window.notes-app { background: #140c0f; color: #f0d4cf; }
-window.notes-app headerbar { background: linear-gradient(170deg, #2b1a1e 0%, #1a1013 100%); color: #f0d4cf;
-                             border-bottom: 1px solid rgba(183, 110, 121, 0.28); box-shadow: none; min-height: 46px; }
-window.notes-app headerbar button, .notes-toolbar button {
+.notes-toolbar button {
     background: transparent; color: #e0bfb8; border: 1px solid transparent; border-radius: 8px;
-    box-shadow: none; min-height: 30px; min-width: 30px; padding: 2px 8px;
+    box-shadow: none; min-height: 28px; min-width: 28px; padding: 2px 8px;
 }
-window.notes-app headerbar button:hover, .notes-toolbar button:hover {
+.notes-toolbar button:hover {
     background: rgba(224, 191, 184, 0.12); border-color: rgba(224, 191, 184, 0.22);
 }
 window.notes-app headerbar button.accent-btn, .notes-toolbar button.accent-btn {
     background: #b76e79; color: #1a0f12; font-weight: bold; border-color: #b76e79;
 }
-window.notes-app headerbar button.accent-btn:hover, .notes-toolbar button.accent-btn:hover { background: #c98591; }
+window.notes-app headerbar button.accent-btn:hover, .notes-toolbar button.accent-btn:hover {
+    background: #c98591; color: #1a0f12;
+}
 window.notes-app button.pinned-active { background: rgba(183, 110, 121, 0.32); color: #f5e0dc; }
 window.notes-app button.danger-btn:hover { background: rgba(232, 115, 124, 0.25); color: #f7c4c8; }
 
@@ -118,25 +119,33 @@ window.notes-app button.danger-btn:hover { background: rgba(232, 115, 124, 0.25)
 .new-folder-box { padding: 6px 4px 2px 4px; }
 .new-folder-entry { background: rgba(255, 255, 255, 0.06); color: #f5e0dc;
                     border: 1px solid rgba(183, 110, 121, 0.30); border-radius: 8px; }
-scrollbar { background: transparent; }
-scrollbar slider { background: rgba(224, 191, 184, 0.30); border-radius: 4px; min-width: 6px; min-height: 6px; }
 window.notes-app.tier-compact .notes-editor { padding: 10px 14px 18px 14px; font-size: 10.5pt; }
 window.notes-app.tier-compact .notes-toolbar { padding: 4px 8px; }
 window.notes-app.tier-ultrawide .notes-editor { padding: 18px 48px 32px 48px; }
 "#;
 
-/// Install the active NeoDesk theme-recoloured stylesheet on `display`.
+/// Install the unified NeoDesk app chrome and theme-recoloured Notes stylesheet on `display`.
 pub fn install_style(display: &gdk::Display) {
     let theme_name = paths::resolve()
         .ok()
         .and_then(|dirs| config::load(&dirs.config_file()).ok())
         .map_or_else(|| "slate".to_owned(), |c| c.appearance.theme);
-    let css = theme_model::builtin(&theme_name)
-        .and_then(|theme| recolour::recolour(CSS, &theme))
-        .unwrap_or_else(|_| CSS.to_owned());
+    let theme = theme_model::builtin(&theme_name).or_else(|_| theme_model::builtin("slate")).ok();
+    let scheme = if theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4) {
+        gtk::InterfaceColorScheme::Light
+    } else {
+        gtk::InterfaceColorScheme::Dark
+    };
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
+    if let Some(theme) = theme.as_ref() {
+        let chrome = gtk::CssProvider::new();
+        chrome.load_from_string(&neodesk_css::render_app_chrome(theme));
+        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    let css = theme.as_ref().and_then(|t| recolour::recolour(CSS, t).ok()).unwrap_or_else(|| CSS.to_owned());
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
 /// Top-level 3-pane NeoDesk Notes window controller.
@@ -155,6 +164,7 @@ pub struct NotesWindow {
     editor_pane: gtk::Box,
     folders_toggle_btn: gtk::ToggleButton,
     compact_back_btn: gtk::Button,
+    new_note_btn: gtk::Button,
     layout_tier: Cell<WidthTier>,
     compact_view: Cell<u8>,
     search_entry: gtk::SearchEntry,
@@ -198,7 +208,7 @@ impl NotesWindow {
             .title("Notes")
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
-            .css_classes(["notes-app"])
+            .css_classes(["notes-app", APP_CHROME_CLASS])
             .build();
 
         let header = gtk::HeaderBar::new();
@@ -214,7 +224,12 @@ impl NotesWindow {
             .visible(false)
             .build();
         compact_back_btn.update_property(&[gtk::accessible::Property::Label("Back")]);
-        let title_label = gtk::Label::builder().label("Notes").css_classes(["note-title"]).build();
+        let title_label = gtk::Label::builder()
+            .label("Notes")
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .css_classes(["note-title"])
+            .build();
         header.set_title_widget(Some(&title_label));
         let new_note_btn = gtk::Button::builder()
             .label("+ New Note")
@@ -255,6 +270,7 @@ impl NotesWindow {
             editor_pane: editor_parts.pane,
             folders_toggle_btn,
             compact_back_btn,
+            new_note_btn: new_note_btn.clone(),
             layout_tier: Cell::new(WidthTier::Wide),
             compact_view: Cell::new(2),
             search_entry,
@@ -425,6 +441,13 @@ impl NotesWindow {
                 self.list_widget.set_width_request(LIST_WIDTH);
                 self.list_widget.set_hexpand(false);
             }
+        }
+        if tier == WidthTier::Compact {
+            if self.new_note_btn.icon_name().as_deref() != Some("list-add-symbolic") {
+                self.new_note_btn.set_icon_name("list-add-symbolic");
+            }
+        } else if self.new_note_btn.label().as_deref() != Some("+ New Note") {
+            self.new_note_btn.set_label("+ New Note");
         }
         self.sync_pane_visibility();
     }
@@ -605,6 +628,8 @@ impl NotesWindow {
         if notes.is_empty() {
             let empty = gtk::Label::builder()
                 .label(if query.trim().is_empty() { "No Notes Here" } else { "No Matching Notes" })
+                .wrap(true)
+                .justify(gtk::Justification::Center)
                 .css_classes(["notes-empty"])
                 .margin_top(36)
                 .build();
@@ -916,8 +941,12 @@ fn build_sidebar() -> (gtk::Box, gtk::Box, gtk::Entry, gtk::Button) {
 
     let new_folder_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     new_folder_box.add_css_class("new-folder-box");
-    let new_folder_entry =
-        gtk::Entry::builder().placeholder_text("New Folder…").hexpand(true).css_classes(["new-folder-entry"]).build();
+    let new_folder_entry = gtk::Entry::builder()
+        .placeholder_text("New Folder…")
+        .hexpand(true)
+        .width_chars(6)
+        .css_classes(["new-folder-entry"])
+        .build();
     new_folder_entry.update_property(&[gtk::accessible::Property::Label("New folder name")]);
     let add_folder_btn = gtk::Button::builder()
         .icon_name("list-add-symbolic")
@@ -954,6 +983,26 @@ fn build_list_pane() -> (gtk::Box, gtk::SearchEntry, gtk::Box) {
     (pane, search_entry, notes_box)
 }
 
+fn build_notes_text_view() -> (gtk::TextBuffer, gtk::TextView, gtk::ScrolledWindow) {
+    let buffer = gtk::TextBuffer::new(None);
+    buffer.create_tag(Some("heading"), &[("weight", &pango::Weight::Bold.into_glib()), ("scale", &1.32_f64)]);
+    buffer.create_tag(Some("checked"), &[("strikethrough", &true), ("foreground", &"#9c8287")]);
+    let text_view = gtk::TextView::builder()
+        .buffer(&buffer)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .vexpand(true)
+        .hexpand(true)
+        .css_classes(["notes-editor"])
+        .build();
+    text_view.update_property(&[gtk::accessible::Property::Label("Note editor")]);
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .child(&text_view)
+        .build();
+    (buffer, text_view, scroll)
+}
+
 fn build_editor_pane() -> EditorParts {
     let pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
     pane.set_hexpand(true);
@@ -961,20 +1010,19 @@ fn build_editor_pane() -> EditorParts {
 
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     toolbar.add_css_class("notes-toolbar");
-    let checklist_btn = gtk::Button::builder().label("☑").tooltip_text("Toggle Checklist (Ctrl+Shift+L)").build();
-    checklist_btn.update_property(&[gtk::accessible::Property::Label("Toggle checklist")]);
-    let heading_btn = gtk::Button::builder().label("H").tooltip_text("Heading (Ctrl+Shift+H)").build();
-    heading_btn.update_property(&[gtk::accessible::Property::Label("Heading")]);
-    let bold_btn = gtk::Button::builder().label("B").tooltip_text("Bold (Ctrl+B)").build();
-    bold_btn.update_property(&[gtk::accessible::Property::Label("Bold")]);
-    let italic_btn = gtk::Button::builder().label("I").tooltip_text("Italic (Ctrl+I)").build();
-    italic_btn.update_property(&[gtk::accessible::Property::Label("Italic")]);
-    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
+    let make_fmt = |lbl, tip, a11y| {
+        let b = gtk::Button::builder().label(lbl).tooltip_text(tip).build();
+        b.update_property(&[gtk::accessible::Property::Label(a11y)]);
+        b
+    };
+    let checklist_btn = make_fmt("☑", "Toggle Checklist (Ctrl+Shift+L)", "Toggle checklist");
+    let heading_btn = make_fmt("H", "Heading (Ctrl+Shift+H)", "Heading");
+    let bold_btn = make_fmt("B", "Bold (Ctrl+B)", "Bold");
+    let italic_btn = make_fmt("I", "Italic (Ctrl+I)", "Italic");
+    let spacer = gtk::Box::builder().hexpand(true).build();
     let pin_btn = gtk::Button::builder().icon_name("view-pin-symbolic").tooltip_text("Pin Note (Ctrl+P)").build();
     pin_btn.update_property(&[gtk::accessible::Property::Label("Pin note")]);
-    let export_btn = gtk::Button::builder().label("Copy MD").tooltip_text("Copy as Markdown").build();
-    export_btn.update_property(&[gtk::accessible::Property::Label("Copy note as Markdown")]);
+    let export_btn = make_fmt("Copy MD", "Copy as Markdown", "Copy note as Markdown");
     let trash_btn = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
         .tooltip_text("Move to Recently Deleted")
@@ -992,25 +1040,8 @@ fn build_editor_pane() -> EditorParts {
         toolbar.append(w);
     }
 
-    let buffer = gtk::TextBuffer::new(None);
-    buffer.create_tag(Some("heading"), &[("weight", &pango::Weight::Bold.into_glib()), ("scale", &1.32_f64)]);
-    buffer.create_tag(Some("checked"), &[("strikethrough", &true), ("foreground", &"#9c8287")]);
-
-    let text_view = gtk::TextView::builder()
-        .buffer(&buffer)
-        .wrap_mode(gtk::WrapMode::WordChar)
-        .vexpand(true)
-        .hexpand(true)
-        .css_classes(["notes-editor"])
-        .build();
-    text_view.update_property(&[gtk::accessible::Property::Label("Note editor")]);
-
+    let (buffer, text_view, scroll) = build_notes_text_view();
     let timestamp = gtk::Label::builder().halign(gtk::Align::Center).css_classes(["notes-timestamp"]).build();
-    let scroll = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
-        .child(&text_view)
-        .build();
 
     let toolbar_scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Automatic)
@@ -1027,6 +1058,10 @@ fn build_editor_pane() -> EditorParts {
 
     let empty = gtk::Label::builder()
         .label("Select a note or press Ctrl+N to create one")
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .margin_start(16)
+        .margin_end(16)
         .css_classes(["notes-empty"])
         .vexpand(true)
         .build();
@@ -1036,8 +1071,14 @@ fn build_editor_pane() -> EditorParts {
     stack.add_named(&editor_body, Some("editor"));
     stack.add_named(&empty, Some("empty"));
 
-    let status =
-        gtk::Label::builder().halign(gtk::Align::Fill).xalign(1.0).hexpand(true).css_classes(["notes-status"]).build();
+    let status = gtk::Label::builder()
+        .halign(gtk::Align::Fill)
+        .xalign(1.0)
+        .hexpand(true)
+        .ellipsize(pango::EllipsizeMode::End)
+        .width_chars(1)
+        .css_classes(["notes-status"])
+        .build();
     pane.append(&stack);
     pane.append(&status);
 

@@ -179,14 +179,21 @@ pub const CSS: &str = "
   background: rgba(255, 255, 255, 0.12);
   border-color: rgba(255, 255, 255, 0.22);
 }
+.settings-compact .settings-dropdown > button {
+  min-width: 0;
+}
 .settings-message {
   padding: 10px 14px;
   border-radius: 12px;
   background: rgba(232, 115, 124, 0.15);
   border: 1px solid rgba(232, 115, 124, 0.30);
 }
-.settings-danger { background: #e8737c; color: #1a0f12; font-weight: 600; }
-.settings-compact { padding: 14px; }
+.settings-danger { background: #e8737c; color: var(--neodesk-bg); font-weight: 600; }
+.settings-compact { padding: 10px; }
+.settings-compact .settings-pinned-zone { padding: 10px; }
+.settings-compact .settings-scroll-body { padding: 10px 10px 14px 10px; }
+.settings-compact .settings-row { padding: 10px 12px; }
+.settings-compact .settings-row-wide { padding: 10px; }
 .settings-arrangement-canvas { border-radius: 14px; }
 .wallpaper-hero {
   border-radius: 14px;
@@ -203,8 +210,12 @@ pub const CSS: &str = "
   font-size: 8pt;
   font-weight: 700;
   letter-spacing: 0.8px;
-  background: rgba(232, 115, 124, 0.88);
-  color: #140b0d;
+  background: var(--neodesk-accent);
+  color: var(--neodesk-bg);
+}
+.wallpaper-actions flowboxchild {
+  padding: 0;
+  margin: 0;
 }
 .wallpaper-browse-btn {
   border-radius: 9px;
@@ -226,18 +237,18 @@ pub const CSS: &str = "
 }
 .wallpaper-card-selected {
   background: rgba(255, 255, 255, 0.11);
-  border: 2px solid rgba(232, 184, 174, 0.92);
+  border: 2px solid var(--neodesk-accent);
 }
 .wallpaper-thumb-wrap {
   border-radius: 8px;
-  background: #0d0809;
+  background: var(--neodesk-bg);
 }
 .wallpaper-card-title { font-size: 9.5pt; font-weight: 600; }
 .wallpaper-selected-check {
   padding: 4px;
   border-radius: 999px;
-  background: rgba(232, 184, 174, 0.95);
-  color: #140b0d;
+  background: var(--neodesk-hi);
+  color: var(--neodesk-bg);
 }
 ";
 
@@ -299,13 +310,37 @@ pub struct Settings {
     inner: Rc<Inner>,
 }
 
+fn compact_dropdown_factory() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            let lbl =
+                gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(1).build();
+            item.set_child(Some(&lbl));
+        }
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        if let (Some(lbl), Some(option)) =
+            (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>())
+        {
+            lbl.set_label(&option.string());
+        }
+    });
+    factory
+}
+
 fn build_compact_bar() -> (gtk::Box, gtk::DropDown, gtk::Button) {
     let compact_bar = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).visible(false).build();
     let page_titles: Vec<&str> = PAGES.iter().map(|p| p.title).collect();
     let compact_dropdown = gtk::DropDown::new(Some(gtk::StringList::new(&page_titles)), gtk::Expression::NONE);
+    compact_dropdown.add_css_class("settings-dropdown");
+    compact_dropdown.set_list_factory(compact_dropdown.factory().as_ref());
+    compact_dropdown.set_factory(Some(&compact_dropdown_factory()));
     compact_dropdown.set_hexpand(true);
     a11y::name(&compact_dropdown, "Settings pages", None);
     let compact_close = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Center).build();
+    compact_close.add_css_class("settings-header-close");
     a11y::name(&compact_close, "Close Settings", None);
     compact_bar.append(&compact_dropdown);
     compact_bar.append(&compact_close);

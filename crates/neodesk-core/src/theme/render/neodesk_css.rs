@@ -8,7 +8,7 @@
 //! `tests/unit/test_theme_contrast.py`).
 
 use crate::pyrepr;
-use crate::theme::model::{Rgb, Theme, WHITE};
+use crate::theme::model::{BLACK, Rgb, Theme, WHITE, contrast};
 
 /// (token, opacity) stops of the glass panel gradient, top to bottom, at the lowest allowed glass opacity.
 /// Kept high-contrast (`0.94–0.96`) alongside compositor Kawase blur so menus, flyouts, and overlays never
@@ -39,6 +39,19 @@ fn rgba(colour: Rgb, alpha: f64) -> String {
     format!("rgba({}, {})", colour.triplet(), pyrepr::format_g(alpha))
 }
 
+/// Pick the candidate foreground achieving the highest minimum WCAG contrast across `backdrops`.
+fn best_contrast_fg(backdrops: &[Rgb], candidates: &[Rgb]) -> Rgb {
+    candidates
+        .iter()
+        .copied()
+        .max_by(|&a, &b| {
+            let min_a = backdrops.iter().map(|&bg| contrast(a, bg)).fold(f64::INFINITY, f64::min);
+            let min_b = backdrops.iter().map(|&bg| contrast(b, bg)).fold(f64::INFINITY, f64::min);
+            min_a.total_cmp(&min_b)
+        })
+        .unwrap_or(WHITE)
+}
+
 /// The gradient stops at glass `opacity`: maps the configured `0.88..=1.0` range smoothly onto
 /// `[GLASS_STOPS..=1.0]` so every panel stays crisp and legible over dense text while still honouring
 /// higher opacity preferences up to 1.0 (completely solid).
@@ -50,6 +63,10 @@ pub fn stops_for(opacity: f64) -> [(&'static str, f64); 3] {
         (name, pyrepr::round_digits(alpha, STOP_DIGITS).min(1.0))
     })
 }
+
+/// CSS class attached to every first-party NeoDesk GTK 4 application window for unified compact
+/// chrome (`32px` `HeaderBar`, compact window controls, theme-matched widgets & scrollbars — `H294`).
+pub const APP_CHROME_CLASS: &str = "neodesk-app";
 
 /// The stylesheet: theme colours as CSS custom properties plus the shared glass classes.
 #[must_use]
@@ -165,6 +182,335 @@ window {{
     )
 }
 
+/// Unified first-party NeoDesk GTK 4 application chrome (`window.neodesk-app`), generated directly
+/// from `theme` tokens so every standalone app and shell tool shares one sleek `32px` compact
+/// titlebar, compact window controls, and theme-matched native controls (zero Adwaita blue bleed).
+#[must_use]
+#[allow(clippy::too_many_lines)] // single cohesive theme stylesheet for first-party apps
+pub fn render_app_chrome(theme: &Theme) -> String {
+    let variables = theme
+        .tokens()
+        .iter()
+        .map(|(name, colour)| format!("  --neodesk-{}: {};", name.replace('_', "-"), colour.hex()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (bg, base, deep, light, hi, accent, accent_text) = (
+        theme.bg.hex(),
+        theme.base.hex(),
+        theme.deep.hex(),
+        theme.light.hex(),
+        theme.hi.hex(),
+        theme.accent.hex(),
+        theme.accent_text.hex(),
+    );
+    let accent_24 = rgba(theme.accent, 0.24);
+    let accent_30 = rgba(theme.accent, 0.30);
+    let accent_36 = rgba(theme.accent, 0.36);
+    let accent_42 = rgba(theme.accent, 0.42);
+    let accent_55 = rgba(theme.accent, 0.55);
+    let accent_70 = rgba(theme.accent, 0.70);
+    let light_08 = rgba(theme.light, 0.08);
+    let light_12 = rgba(theme.light, 0.12);
+    let light_18 = rgba(theme.light, 0.18);
+    let light_20 = rgba(theme.light, 0.20);
+    let light_28 = rgba(theme.light, 0.28);
+    let light_32 = rgba(theme.light, 0.32);
+    let light_44 = rgba(theme.light, 0.44);
+    let light_75 = rgba(theme.light, 0.75);
+    let field = rgba(theme.base, FIELD_ALPHA);
+    let popover = rgba(theme.deep, POPOVER_ALPHA);
+    let checked_text = best_contrast_fg(&[theme.accent], &[theme.bg, theme.hi, BLACK, WHITE]).hex();
+    let flat_surface = theme.accent.over(theme.bg, 0.24);
+    let flat_hover_surface = theme.accent.over(theme.bg, 0.36);
+    let flat_checked_text =
+        best_contrast_fg(&[flat_surface, flat_hover_surface], &[theme.hi, theme.light, theme.bg, WHITE, BLACK]).hex();
+    let destructive_surface = Rgb { r: 232, g: 115, b: 124 }.over(theme.bg, 0.22);
+    let destructive_text = best_contrast_fg(
+        &[destructive_surface],
+        &[Rgb { r: 255, g: 214, b: 214 }, theme.hi, Rgb { r: 120, g: 16, b: 24 }, BLACK, WHITE],
+    )
+    .hex();
+    let name = &theme.name;
+    format!(
+        r"/* NeoDesk Unified First-Party App Chrome — {name} */
+window.{APP_CHROME_CLASS} {{
+{variables}
+  --nd-ok: #76e09e;
+  --nd-warn: #f0c274;
+  --nd-danger: #e8737c;
+  background: {bg};
+  color: {light};
+}}
+
+/* 1. Sleek unified 32px HeaderBar / Titlebar (matches Terminal gold standard) */
+window.{APP_CHROME_CLASS} headerbar {{
+  background: linear-gradient(180deg, {deep} 0%, {bg} 100%);
+  color: {light};
+  border-bottom: 1px solid {accent_24};
+  box-shadow: none;
+  min-height: 32px;
+  padding: 0 6px;
+}}
+window.{APP_CHROME_CLASS} headerbar:backdrop {{
+  background: {bg};
+  color: {light_75};
+}}
+window.{APP_CHROME_CLASS} headerbar .title,
+window.{APP_CHROME_CLASS} headerbar label.title {{
+  font-size: 11.5px;
+  font-weight: 600;
+  color: {hi};
+}}
+window.{APP_CHROME_CLASS} headerbar button,
+window.{APP_CHROME_CLASS} headerbar button.toggle,
+window.{APP_CHROME_CLASS} headerbar menubutton > button,
+window.{APP_CHROME_CLASS} headerbar dropdown > button {{
+  background: transparent;
+  color: {light};
+  border: 1px solid transparent;
+  border-radius: 6px;
+  box-shadow: none;
+  min-height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  margin: 2px 0;
+}}
+window.{APP_CHROME_CLASS} headerbar button:hover,
+window.{APP_CHROME_CLASS} headerbar button.toggle:hover,
+window.{APP_CHROME_CLASS} headerbar menubutton > button:hover,
+window.{APP_CHROME_CLASS} headerbar dropdown > button:hover {{
+  background: {light_12};
+  color: {hi};
+}}
+window.{APP_CHROME_CLASS} headerbar button.toggle:checked,
+window.{APP_CHROME_CLASS} headerbar button:checked {{
+  background: {accent_36};
+  border-color: {accent_55};
+  color: {flat_checked_text};
+}}
+
+/* Compact CSD window buttons matching Terminal's slim controls */
+window.{APP_CHROME_CLASS} headerbar windowcontrols {{
+  border-spacing: 2px;
+  margin: 0;
+  padding: 0;
+}}
+window.{APP_CHROME_CLASS} headerbar windowcontrols > button {{
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  margin: 0 1px;
+  border-radius: 5px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: {light_75};
+}}
+window.{APP_CHROME_CLASS} headerbar windowcontrols > button:hover {{
+  background: {light_18};
+  color: {hi};
+}}
+window.{APP_CHROME_CLASS} headerbar windowcontrols > button.close:hover {{
+  background: rgba(232, 115, 124, 0.36);
+  color: #ffffff;
+}}
+
+/* 2. Theme-matched Buttons */
+window.{APP_CHROME_CLASS} button,
+window.{APP_CHROME_CLASS} button.toggle {{
+  background: {light_08};
+  color: {light};
+  border: 1px solid {light_18};
+  border-radius: 8px;
+  box-shadow: none;
+  text-shadow: none;
+  min-height: 28px;
+  padding: 3px 10px;
+}}
+window.{APP_CHROME_CLASS} button:hover,
+window.{APP_CHROME_CLASS} button.toggle:hover {{
+  background: {accent_24};
+  border-color: {light_32};
+  color: {hi};
+}}
+window.{APP_CHROME_CLASS} button:checked,
+window.{APP_CHROME_CLASS} button.toggle:checked,
+window.{APP_CHROME_CLASS} button.suggested-action {{
+  background: {accent};
+  border-color: {accent};
+  color: {checked_text};
+  font-weight: 700;
+}}
+window.{APP_CHROME_CLASS} button.flat,
+window.{APP_CHROME_CLASS} button.toggle.flat {{
+  background: transparent;
+  border-color: transparent;
+}}
+window.{APP_CHROME_CLASS} button.flat:hover,
+window.{APP_CHROME_CLASS} button.toggle.flat:hover {{
+  background: {light_12};
+}}
+window.{APP_CHROME_CLASS} button.flat:checked,
+window.{APP_CHROME_CLASS} button.toggle.flat:checked {{
+  background: {accent_24};
+  border-color: {accent_55};
+  color: {flat_checked_text};
+  font-weight: 700;
+}}
+window.{APP_CHROME_CLASS} button.flat:checked:hover,
+window.{APP_CHROME_CLASS} button.toggle.flat:checked:hover {{
+  background: {accent_36};
+  border-color: {accent_70};
+  color: {flat_checked_text};
+}}
+window.{APP_CHROME_CLASS} button.destructive-action {{
+  background: rgba(232, 115, 124, 0.22);
+  border-color: rgba(232, 115, 124, 0.45);
+  color: {destructive_text};
+}}
+window.{APP_CHROME_CLASS} button:disabled,
+window.{APP_CHROME_CLASS} button.toggle:disabled {{ opacity: 0.45; }}
+
+/* 3. Switches (theme accent, zero Adwaita blue) */
+window.{APP_CHROME_CLASS} switch {{
+  background: {light_20};
+  border: none;
+  border-radius: 999px;
+  box-shadow: none;
+  min-width: 40px;
+  min-height: 22px;
+}}
+window.{APP_CHROME_CLASS} switch:checked {{
+  background: {accent};
+}}
+window.{APP_CHROME_CLASS} switch > slider {{
+  background: {hi};
+  border: none;
+  border-radius: 999px;
+  min-width: 18px;
+  min-height: 18px;
+  box-shadow: none;
+}}
+
+/* 4. CheckButtons & Radios */
+window.{APP_CHROME_CLASS} checkbutton {{ color: {light}; }}
+window.{APP_CHROME_CLASS} checkbutton > check,
+window.{APP_CHROME_CLASS} checkbutton > radio {{
+  background: {field};
+  border: 1px solid {accent_55};
+  border-radius: 5px;
+  box-shadow: none;
+  background-image: none;
+}}
+window.{APP_CHROME_CLASS} checkbutton:checked > check,
+window.{APP_CHROME_CLASS} checkbutton:checked > radio {{
+  background: {accent};
+  border-color: {accent};
+  color: {bg};
+  background-image: none;
+}}
+
+/* 5. DropDowns & Popovers */
+window.{APP_CHROME_CLASS} dropdown > button {{
+  background: {field};
+  color: {light};
+  border: 1px solid {accent_42};
+  border-radius: 8px;
+  min-height: 28px;
+  padding: 2px 8px;
+  box-shadow: none;
+}}
+window.{APP_CHROME_CLASS} dropdown > button:hover {{ border-color: {light}; color: {hi}; }}
+window.{APP_CHROME_CLASS} popover > contents,
+window.{APP_CHROME_CLASS} popover > arrow {{
+  background: {popover};
+  color: {light};
+  border: 1px solid {accent_42};
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.50);
+}}
+window.{APP_CHROME_CLASS} popover listview,
+window.{APP_CHROME_CLASS} dropdown popover listview {{
+  background: transparent;
+  color: {light};
+}}
+window.{APP_CHROME_CLASS} popover listview > row,
+window.{APP_CHROME_CLASS} popover modelbutton {{
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: {light};
+}}
+window.{APP_CHROME_CLASS} popover listview > row:hover,
+window.{APP_CHROME_CLASS} popover listview > row:selected,
+window.{APP_CHROME_CLASS} popover modelbutton:hover {{
+  background: {accent_30};
+  color: {hi};
+}}
+
+/* 6. Entries, SearchEntries, PasswordEntries, SpinButtons */
+window.{APP_CHROME_CLASS} entry,
+window.{APP_CHROME_CLASS} entry.search,
+window.{APP_CHROME_CLASS} entry.password,
+window.{APP_CHROME_CLASS} spinbutton {{
+  background: {field};
+  color: {hi};
+  border: 1px solid {accent_42};
+  border-radius: 8px;
+  min-height: 28px;
+  caret-color: {accent};
+  box-shadow: none;
+}}
+window.{APP_CHROME_CLASS} entry:focus-within,
+window.{APP_CHROME_CLASS} entry.search:focus-within,
+window.{APP_CHROME_CLASS} entry.password:focus-within,
+window.{APP_CHROME_CLASS} spinbutton:focus-within {{
+  border-color: {accent};
+  outline: 1px solid {accent_42};
+  outline-offset: 0;
+}}
+window.{APP_CHROME_CLASS} entry image,
+window.{APP_CHROME_CLASS} entry.search image,
+window.{APP_CHROME_CLASS} entry.password image {{ color: {accent_text}; }}
+
+/* 7. Scales, ProgressBars, LevelBars, Scrollbars, Selection & Focus Rings */
+window.{APP_CHROME_CLASS} scale trough,
+window.{APP_CHROME_CLASS} progressbar trough,
+window.{APP_CHROME_CLASS} levelbar trough {{
+  background: {light_18};
+  border: none;
+  border-radius: 999px;
+  min-height: 5px;
+}}
+window.{APP_CHROME_CLASS} scale highlight,
+window.{APP_CHROME_CLASS} progressbar progress,
+window.{APP_CHROME_CLASS} levelbar block.filled {{
+  background: {accent};
+  border-color: {accent};
+  border-radius: 999px;
+}}
+window.{APP_CHROME_CLASS} scale slider {{
+  background: {hi};
+  border-color: transparent;
+  box-shadow: none;
+}}
+window.{APP_CHROME_CLASS} scrolledwindow,
+window.{APP_CHROME_CLASS} viewport {{ background: transparent; }}
+window.{APP_CHROME_CLASS} scrollbar {{ background: transparent; }}
+window.{APP_CHROME_CLASS} scrollbar slider {{
+  background: {light_28};
+  border-radius: 999px;
+  min-width: 6px;
+  min-height: 6px;
+}}
+window.{APP_CHROME_CLASS} scrollbar slider:hover {{ background: {light_44}; }}
+window.{APP_CHROME_CLASS} separator {{ background: {light_18}; }}
+window.{APP_CHROME_CLASS} selection {{ background: {accent_42}; color: {hi}; }}
+window.{APP_CHROME_CLASS} *:focus-visible {{ outline: 2px solid {accent_70}; outline-offset: 1px; }}
+window.{APP_CHROME_CLASS} .nd-surface {{ background: {base}; border: 1px solid {light_18}; border-radius: 12px; }}
+"
+    )
+}
+
 /// The stylesheet at the defaults (lowest glass opacity, default blur and radius).
 #[must_use]
 pub fn render_default(theme: &Theme) -> String {
@@ -205,5 +551,84 @@ mod tests {
             assert!(stops.iter().zip(GLASS_STOPS).all(|((_, a), (_, b))| *a >= b && *a <= 1.0));
         }
         assert!((stops_for(1.0)[0].1 - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn app_chrome_renders_compact_headerbar_and_theme_matched_controls() {
+        let slate = model::builtin("slate").expect("slate theme");
+        let css = render_app_chrome(&slate);
+        assert!(css.contains("window.neodesk-app headerbar"), "missing compact headerbar selector");
+        assert!(css.contains("min-height: 32px;"), "headerbar must be compact 32px");
+        assert!(css.contains("windowcontrols > button"), "missing compact window controls");
+        assert!(css.contains("switch:checked"), "missing themed switch rule");
+        assert!(css.contains("dropdown popover listview"), "missing themed dropdown popover rule");
+        assert!(css.contains("button.toggle"), "must use real GTK 4 button.toggle selector");
+        assert!(css.contains("entry.search"), "must use real GTK 4 entry.search selector");
+        assert!(css.contains("entry.password"), "must use real GTK 4 entry.password selector");
+        assert!(css.contains("button.flat:checked"), "must explicitly style flat:checked contrast");
+        assert!(!css.contains("togglebutton"), "togglebutton is not a GTK 4 CSS node name");
+        assert!(!css.contains("searchentry"), "searchentry is not a GTK 4 CSS node name");
+        assert!(!css.contains("passwordentry"), "passwordentry is not a GTK 4 CSS node name");
+        assert!(css.contains(&slate.accent.hex()), "must use active theme accent");
+        assert!(!css.contains("#b76e79"), "slate chrome must not leak Rose Gold hex");
+
+        let glass = render_default(&slate);
+        assert!(glass.contains(".neodesk-glass"), "glass CSS must remain intact for conformance");
+        assert!(!glass.contains("searchentry"), "glass CSS must not contain non-GTK4 searchentry");
+        assert!(!glass.contains("passwordentry"), "glass CSS must not contain non-GTK4 passwordentry");
+    }
+
+    #[test]
+    fn flat_checked_and_checked_buttons_meet_aa_contrast_on_dark_and_light_themes() {
+        let mut themes = model::all_builtin().unwrap_or_default();
+        let orb = themes.first().map_or([WHITE; 4], |t| t.orb);
+        // Add a synthetic light theme to guarantee legibility on both dark and light palettes.
+        themes.push(Theme {
+            key: "daylight".to_owned(),
+            name: "Daylight".to_owned(),
+            accent: Rgb { r: 42, g: 98, b: 168 },
+            accent_text: Rgb { r: 28, g: 76, b: 140 },
+            light: Rgb { r: 28, g: 34, b: 44 },
+            hi: Rgb { r: 10, g: 14, b: 22 },
+            deep: Rgb { r: 234, g: 238, b: 245 },
+            base: Rgb { r: 244, g: 247, b: 252 },
+            bg: Rgb { r: 248, g: 250, b: 253 },
+            glass: Rgb { r: 242, g: 246, b: 252 },
+            orb,
+        });
+        for theme in &themes {
+            let flat_surface = theme.accent.over(theme.bg, 0.24);
+            let flat_hover_surface = theme.accent.over(theme.bg, 0.36);
+            let flat_text =
+                best_contrast_fg(&[flat_surface, flat_hover_surface], &[theme.hi, theme.light, theme.bg, WHITE, BLACK]);
+            assert!(
+                contrast(flat_text, flat_surface) >= AA_TEXT,
+                "{}: flat:checked fg contrast {:.2} < {AA_TEXT}",
+                theme.key,
+                contrast(flat_text, flat_surface)
+            );
+            assert!(
+                contrast(flat_text, flat_hover_surface) >= AA_TEXT,
+                "{}: flat:checked:hover fg contrast {:.2} < {AA_TEXT}",
+                theme.key,
+                contrast(flat_text, flat_hover_surface)
+            );
+
+            let checked_text = best_contrast_fg(&[theme.accent], &[theme.bg, theme.hi, BLACK, WHITE]);
+            assert!(
+                contrast(checked_text, theme.accent) >= AA_TEXT,
+                "{}: button:checked fg contrast {:.2} < {AA_TEXT}",
+                theme.key,
+                contrast(checked_text, theme.accent)
+            );
+
+            let css = render_app_chrome(theme);
+            let flat_rule = format!(
+                "window.{APP_CHROME_CLASS} button.flat:checked,\nwindow.{APP_CHROME_CLASS} button.toggle.flat:checked {{"
+            );
+            let pos = css.find(&flat_rule).expect("flat:checked rule present");
+            let block = &css[pos..css.len().min(pos + 240)];
+            assert!(block.contains(&format!("color: {};", flat_text.hex())), "{}: flat:checked missing fg", theme.key);
+        }
     }
 }

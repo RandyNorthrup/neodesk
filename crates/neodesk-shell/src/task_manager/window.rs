@@ -62,7 +62,11 @@ pub const CSS: &str = "
 .tm-perf-tile { padding: 6px 8px; border-radius: 10px; }
 .tm-perf-list row { border-radius: 10px; padding: 2px; }
 .tm-perf-list row:selected { background: rgba(255, 255, 255, 0.13); }
+.tm-row-btn { padding: 2px 8px; min-height: 24px; min-width: 0; font-size: 8.5pt; }
+.tm-compact-btn { padding: 3px 9px; min-height: 26px; min-width: 0; font-size: 8.5pt; }
 .tm-compact { padding: 12px; }
+.tm-compact .tm-row { padding: 6px 8px; }
+.tm-compact .tm-card { padding: 6px 10px; }
 ";
 
 /// Sidebar tabs in Windows Task Manager order.
@@ -258,6 +262,7 @@ struct Inner {
     sidebar: gtk::ListBox,
     compact_tab_drop: gtk::DropDown,
     suppress_tab_drop: Cell<bool>,
+    compact: Cell<bool>,
     stack: gtk::Stack,
     banner: gtk::Label,
     // Processes tab widgets
@@ -291,6 +296,7 @@ fn wire_responsive_sheet(
     svc_toolbar: &gtk::Box,
     perf_page: &gtk::Box,
     perf_list: &gtk::ListBox,
+    weak: Weak<Inner>,
 ) {
     let sheet_ref = sheet.clone();
     let side_ref = sidebar.clone();
@@ -329,6 +335,14 @@ fn wire_responsive_sheet(
             svc_tb.set_orientation(gtk::Orientation::Horizontal);
             perf_box.set_orientation(gtk::Orientation::Horizontal);
             perf_side.set_width_request(185);
+        }
+        if let Some(inner) = weak.upgrade()
+            && inner.compact.replace(compact) != compact
+        {
+            let weak_rerender = Rc::downgrade(&inner);
+            glib::idle_add_local_once(move || {
+                TaskManager::with(&weak_rerender, TaskManager::rerender_active_tab);
+            });
         }
     });
 }
@@ -392,6 +406,7 @@ fn build_sheet_pages() -> SheetPages {
     let perf_scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .propagate_natural_width(false)
         .propagate_natural_height(false)
         .hexpand(true)
         .vexpand(true)
@@ -471,20 +486,9 @@ impl TaskManager {
         right.append(&pages.stack);
         sheet.append(&right);
         surface.set_child(&sheet);
-        wire_responsive_sheet(
-            &surface,
-            &sheet,
-            &sidebar_box,
-            &compact_tab_drop,
-            &pages.summary_strip,
-            &pages.proc_toolbar,
-            &pages.svc_toolbar,
-            &pages.perf_page,
-            &pages.perf_list,
-        );
 
         let inner = Rc::new(Inner {
-            surface,
+            surface: surface.clone(),
             _css: css,
             user_autostart: dirs.config_home.join("autostart"),
             collector: RefCell::new(Collector::default()),
@@ -500,8 +504,9 @@ impl TaskManager {
             startup_apps: RefCell::new(Vec::new()),
             timer: RefCell::new(None),
             sidebar,
-            compact_tab_drop,
+            compact_tab_drop: compact_tab_drop.clone(),
             suppress_tab_drop: Cell::new(false),
+            compact: Cell::new(false),
             stack: pages.stack,
             banner,
             summary_cpu: pages.summary_cpu,
@@ -517,6 +522,18 @@ impl TaskManager {
             health_list: pages.health_list,
         });
         let tm = Self { inner };
+        wire_responsive_sheet(
+            &surface,
+            &sheet,
+            &sidebar_box,
+            &compact_tab_drop,
+            &pages.summary_strip,
+            &pages.proc_toolbar,
+            &pages.svc_toolbar,
+            &pages.perf_page,
+            &pages.perf_list,
+            tm.weak(),
+        );
         tm.wire(
             &close_btn,
             &pages.proc_search,
@@ -817,6 +834,19 @@ impl TaskManager {
         }
     }
 
+    fn rerender_active_tab(&self) {
+        if !self.is_open() {
+            return;
+        }
+        match self.inner.active_tab.get() {
+            Tab::Processes => self.render_processes(),
+            Tab::Users => self.render_users(),
+            Tab::Details => self.render_details(),
+            Tab::Services => self.render_services(),
+            Tab::Performance | Tab::StartupApps | Tab::Health => {}
+        }
+    }
+
     fn tick(&self) {
         let snap = self.inner.collector.borrow_mut().sample();
         self.inner.snapshot.replace(snap);
@@ -884,7 +914,11 @@ impl TaskManager {
             score >= 60,
         ));
         for warn in posture.warnings() {
-            self.inner.health_list.append(&label(&format!("• {warn}"), &["tm-dim"], 0.0));
+            let warn_lbl = label(&format!("• {warn}"), &["tm-dim"], 0.0);
+            warn_lbl.set_wrap(true);
+            warn_lbl.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            warn_lbl.set_width_chars(1);
+            self.inner.health_list.append(&warn_lbl);
         }
 
         self.inner.health_list.append(&label("DISKS & PARTITIONS", &["tm-section"], 0.0));
@@ -960,26 +994,25 @@ impl TaskManager {
         drop(snap);
 
         clear_box(&self.inner.proc_list);
+        let compact = self.inner.compact.get();
         for proc in rows.into_iter().take(MAX_VISIBLE_ROWS) {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            row.add_css_class("tm-row");
-            let name_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
             let title = label(&proc.name, &[], 0.0);
             title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            title.set_width_chars(1);
             let kind = if proc.is_app { "App" } else { "Background" };
             let sub = label(&format!("{kind} \u{00b7} PID {} \u{00b7} {}", proc.pid, proc.user), &["tm-dim"], 0.0);
-            name_col.append(&title);
-            name_col.append(&sub);
+            sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            sub.set_width_chars(1);
 
             let cpu_lbl = label(&format!("{:5.1}%", proc.cpu_pct), &["tm-mono"], 1.0);
-            cpu_lbl.set_width_request(62);
             let mem_lbl = label(&format_bytes(proc.rss_bytes), &["tm-mono"], 1.0);
-            mem_lbl.set_width_request(78);
 
             let end_btn = gtk::Button::with_label("End task");
             end_btn.add_css_class("flat");
+            end_btn.add_css_class("tm-row-btn");
             let kill_btn = gtk::Button::with_label("Kill");
             kill_btn.add_css_class("flat");
+            kill_btn.add_css_class("tm-row-btn");
             kill_btn.add_css_class("tm-danger");
 
             let pid = proc.pid;
@@ -988,12 +1021,38 @@ impl TaskManager {
             let weak = self.weak();
             kill_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGKILL)));
 
-            row.append(&name_col);
-            row.append(&cpu_lbl);
-            row.append(&mem_lbl);
-            row.append(&end_btn);
-            row.append(&kill_btn);
-            self.inner.proc_list.append(&row);
+            if compact {
+                let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                row.add_css_class("tm-row");
+                title.set_hexpand(true);
+                let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                top.append(&title);
+                top.append(&cpu_lbl);
+                top.append(&mem_lbl);
+                sub.set_hexpand(true);
+                sub.set_valign(gtk::Align::Center);
+                let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                bottom.append(&sub);
+                bottom.append(&end_btn);
+                bottom.append(&kill_btn);
+                row.append(&top);
+                row.append(&bottom);
+                self.inner.proc_list.append(&row);
+            } else {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                row.add_css_class("tm-row");
+                let name_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+                name_col.append(&title);
+                name_col.append(&sub);
+                cpu_lbl.set_width_request(62);
+                mem_lbl.set_width_request(78);
+                row.append(&name_col);
+                row.append(&cpu_lbl);
+                row.append(&mem_lbl);
+                row.append(&end_btn);
+                row.append(&kill_btn);
+                self.inner.proc_list.append(&row);
+            }
         }
     }
 
@@ -1139,10 +1198,14 @@ impl TaskManager {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             row.add_css_class("tm-row");
             let text_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
-            text_col.append(&label(&app.name, &[], 0.0));
+            let name_lbl = label(&app.name, &[], 0.0);
+            name_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            name_lbl.set_width_chars(1);
+            text_col.append(&name_lbl);
             let detail = if app.comment.is_empty() { &app.command } else { &app.comment };
             let sub = label(detail, &["tm-dim"], 0.0);
             sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            sub.set_width_chars(1);
             text_col.append(&sub);
 
             let sw = gtk::Switch::builder().active(app.enabled).valign(gtk::Align::Center).build();
@@ -1168,21 +1231,26 @@ impl TaskManager {
 
     fn render_users(&self) {
         clear_box(&self.inner.users_list);
+        let compact = self.inner.compact.get();
         let snap = self.inner.snapshot.borrow();
         for user in &snap.users {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, if compact { 6 } else { 10 });
             row.add_css_class("tm-row");
             let name_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
-            name_col.append(&label(&user.user, &[], 0.0));
-            name_col.append(&label(
-                &format!("UID {} \u{00b7} {} processes", user.uid, user.processes),
-                &["tm-dim"],
-                0.0,
-            ));
+            let user_lbl = label(&user.user, &[], 0.0);
+            user_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            user_lbl.set_width_chars(1);
+            let sub_lbl = label(&format!("UID {} \u{00b7} {} processes", user.uid, user.processes), &["tm-dim"], 0.0);
+            sub_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            sub_lbl.set_width_chars(1);
+            name_col.append(&user_lbl);
+            name_col.append(&sub_lbl);
             let cpu = label(&format!("{:5.1}% CPU", user.cpu_pct), &["tm-mono"], 1.0);
-            cpu.set_width_request(95);
             let mem = label(&format_bytes(user.rss_bytes), &["tm-mono"], 1.0);
-            mem.set_width_request(90);
+            if !compact {
+                cpu.set_width_request(95);
+                mem.set_width_request(90);
+            }
             row.append(&name_col);
             row.append(&cpu);
             row.append(&mem);
@@ -1197,12 +1265,9 @@ impl TaskManager {
         drop(snap);
 
         clear_box(&self.inner.details_list);
+        let compact = self.inner.compact.get();
         for proc in rows.into_iter().take(MAX_VISIBLE_ROWS) {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            row.add_css_class("tm-row");
             let pid_lbl = label(&proc.pid.to_string(), &["tm-mono"], 1.0);
-            pid_lbl.set_width_request(54);
-            let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
             let top = label(
                 &format!(
                     "{}  [{} \u{00b7} {} \u{00b7} {} thr \u{00b7} nice {}]",
@@ -1212,22 +1277,24 @@ impl TaskManager {
                 0.0,
             );
             top.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            top.set_width_chars(1);
             let cmd = label(&proc.cmdline, &["tm-dim", "tm-mono"], 0.0);
             cmd.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            col.append(&top);
-            col.append(&cmd);
+            cmd.set_width_chars(1);
 
             let rss = label(&format_bytes(proc.rss_bytes), &["tm-mono"], 1.0);
-            rss.set_width_request(76);
 
             let lower_btn = gtk::Button::with_label("Nice+");
             lower_btn.add_css_class("flat");
+            lower_btn.add_css_class("tm-row-btn");
             lower_btn.set_tooltip_text(Some("Lower scheduling priority (higher nice)"));
             let raise_btn = gtk::Button::with_label("Nice-");
             raise_btn.add_css_class("flat");
+            raise_btn.add_css_class("tm-row-btn");
             raise_btn.set_tooltip_text(Some("Raise scheduling priority (lower nice)"));
             let kill_btn = gtk::Button::with_label("End");
             kill_btn.add_css_class("flat");
+            kill_btn.add_css_class("tm-row-btn");
             kill_btn.add_css_class("tm-danger");
 
             let (pid, cur_nice) = (proc.pid, proc.nice);
@@ -1238,13 +1305,40 @@ impl TaskManager {
             let weak = self.weak();
             kill_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGTERM)));
 
-            row.append(&pid_lbl);
-            row.append(&col);
-            row.append(&rss);
-            row.append(&lower_btn);
-            row.append(&raise_btn);
-            row.append(&kill_btn);
-            self.inner.details_list.append(&row);
+            if compact {
+                let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                row.add_css_class("tm-row");
+                top.set_hexpand(true);
+                let top_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                top_row.append(&pid_lbl);
+                top_row.append(&top);
+                top_row.append(&rss);
+                cmd.set_hexpand(true);
+                cmd.set_valign(gtk::Align::Center);
+                let bottom_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                bottom_row.append(&cmd);
+                bottom_row.append(&lower_btn);
+                bottom_row.append(&raise_btn);
+                bottom_row.append(&kill_btn);
+                row.append(&top_row);
+                row.append(&bottom_row);
+                self.inner.details_list.append(&row);
+            } else {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                row.add_css_class("tm-row");
+                pid_lbl.set_width_request(54);
+                rss.set_width_request(76);
+                let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+                col.append(&top);
+                col.append(&cmd);
+                row.append(&pid_lbl);
+                row.append(&col);
+                row.append(&rss);
+                row.append(&lower_btn);
+                row.append(&raise_btn);
+                row.append(&kill_btn);
+                self.inner.details_list.append(&row);
+            }
         }
     }
 
@@ -1282,16 +1376,14 @@ impl TaskManager {
             self.inner.services_list.append(&label("No matching systemd services", &["tm-dim"], 0.0));
             return;
         }
+        let compact = self.inner.compact.get();
         for svc in units.into_iter().take(MAX_VISIBLE_SERVICES) {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            row.add_css_class("tm-row");
-            let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
             let title = label(&svc.unit, &["tm-mono"], 0.0);
             title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            title.set_width_chars(1);
             let desc = label(&svc.description, &["tm-dim"], 0.0);
             desc.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            col.append(&title);
-            col.append(&desc);
+            desc.set_width_chars(1);
 
             let status_css = match svc.active.as_str() {
                 "active" => "tm-status-active",
@@ -1299,14 +1391,17 @@ impl TaskManager {
                 _ => "tm-status-inactive",
             };
             let status = label(&format!("{} ({})", svc.active, svc.sub), &[status_css], 1.0);
-            status.set_width_request(118);
+            status.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
             let start_btn = gtk::Button::with_label("Start");
             start_btn.add_css_class("flat");
+            start_btn.add_css_class("tm-row-btn");
             let stop_btn = gtk::Button::with_label("Stop");
             stop_btn.add_css_class("flat");
+            stop_btn.add_css_class("tm-row-btn");
             let restart_btn = gtk::Button::with_label("Restart");
             restart_btn.add_css_class("flat");
+            restart_btn.add_css_class("tm-row-btn");
 
             for (btn, act) in [
                 (&start_btn, ServiceAction::Start),
@@ -1319,12 +1414,37 @@ impl TaskManager {
                 btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.run_service_action(scope, act, &unit)));
             }
 
-            row.append(&col);
-            row.append(&status);
-            row.append(&start_btn);
-            row.append(&stop_btn);
-            row.append(&restart_btn);
-            self.inner.services_list.append(&row);
+            if compact {
+                let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                row.add_css_class("tm-row");
+                title.set_hexpand(true);
+                let top_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                top_row.append(&title);
+                top_row.append(&status);
+                desc.set_hexpand(true);
+                desc.set_valign(gtk::Align::Center);
+                let bottom_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                bottom_row.append(&desc);
+                bottom_row.append(&start_btn);
+                bottom_row.append(&stop_btn);
+                bottom_row.append(&restart_btn);
+                row.append(&top_row);
+                row.append(&bottom_row);
+                self.inner.services_list.append(&row);
+            } else {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                row.add_css_class("tm-row");
+                let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+                col.append(&title);
+                col.append(&desc);
+                status.set_width_request(118);
+                row.append(&col);
+                row.append(&status);
+                row.append(&start_btn);
+                row.append(&stop_btn);
+                row.append(&restart_btn);
+                self.inner.services_list.append(&row);
+            }
         }
     }
 
@@ -1372,10 +1492,33 @@ fn build_sidebar() -> (gtk::Box, gtk::ListBox) {
     (sidebar_box, sidebar)
 }
 
+fn ellipsizing_dropdown_factory() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            let lbl =
+                gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(1).build();
+            item.set_child(Some(&lbl));
+        }
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        if let (Some(lbl), Some(option)) =
+            (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>())
+        {
+            lbl.set_label(&option.string());
+        }
+    });
+    factory
+}
+
 fn build_top_bar() -> (gtk::Box, gtk::DropDown, gtk::Label, gtk::Button) {
     let top_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let titles: Vec<&str> = Tab::ALL.iter().map(|t| t.title()).collect();
     let compact_tab_drop = gtk::DropDown::new(Some(gtk::StringList::new(&titles)), gtk::Expression::NONE);
+    compact_tab_drop.set_list_factory(compact_tab_drop.factory().as_ref());
+    compact_tab_drop.set_factory(Some(&ellipsizing_dropdown_factory()));
+    compact_tab_drop.set_valign(gtk::Align::Center);
     compact_tab_drop.set_visible(false);
     a11y::name(&compact_tab_drop, "Task Manager views", None);
     let banner = label("", &["tm-banner"], 0.0);
@@ -1385,6 +1528,7 @@ fn build_top_bar() -> (gtk::Box, gtk::DropDown, gtk::Label, gtk::Button) {
     banner.set_visible(false);
     let close_btn = gtk::Button::from_icon_name("window-close-symbolic");
     close_btn.add_css_class("flat");
+    close_btn.set_valign(gtk::Align::Center);
     a11y::name(&close_btn, "Close Task Manager", None);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
@@ -1415,19 +1559,26 @@ fn scrolled_list() -> (gtk::ScrolledWindow, gtk::Box) {
         .hexpand(true)
         .vexpand(true)
         .propagate_natural_width(false)
-        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .hscrollbar_policy(gtk::PolicyType::Never)
         .child(&list)
         .build();
     (scroll, list)
 }
 
 fn add_stat_pairs(container: &gtk::Box, pairs: &[(&str, String)]) {
-    let grid = gtk::Grid::builder().column_spacing(18).row_spacing(8).column_homogeneous(true).build();
+    let grid = gtk::Grid::builder().column_spacing(10).row_spacing(8).column_homogeneous(true).build();
     for (idx, (k, v)) in pairs.iter().enumerate() {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 2);
         card.add_css_class("tm-card");
-        card.append(&label(k, &["tm-dim"], 0.0));
-        card.append(&label(v, &["tm-mono"], 0.0));
+        let key_lbl = label(k, &["tm-dim"], 0.0);
+        key_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        key_lbl.set_width_chars(1);
+        let val_lbl = label(v, &["tm-mono"], 0.0);
+        val_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        val_lbl.set_width_chars(1);
+        val_lbl.set_tooltip_text(Some(v));
+        card.append(&key_lbl);
+        card.append(&val_lbl);
         let col = i32::try_from(idx % 2).unwrap_or(0);
         let row = i32::try_from(idx / 2).unwrap_or(0);
         grid.attach(&card, col, row, 1, 1);
@@ -1473,14 +1624,22 @@ fn build_processes_page() -> (
         gtk::SearchEntry::builder().placeholder_text("Filter Processes by Name, PID, or User…").hexpand(true).build();
     a11y::name(&search, "Filter Processes", None);
     toolbar.append(&search);
-    let sort_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let sort_row = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(false)
+        .min_children_per_line(1)
+        .max_children_per_line(4)
+        .column_spacing(4)
+        .row_spacing(4)
+        .build();
     let mut sort_buttons = Vec::new();
     for (mode, text) in
         [(SortBy::Cpu, "Sort: CPU"), (SortBy::Memory, "Memory"), (SortBy::Name, "Name"), (SortBy::Pid, "PID")]
     {
         let btn = gtk::Button::with_label(text);
         btn.add_css_class("flat");
-        sort_row.append(&btn);
+        btn.add_css_class("tm-compact-btn");
+        sort_row.insert(&btn, -1);
         sort_buttons.push((mode, btn));
     }
     toolbar.append(&sort_row);
@@ -1503,9 +1662,11 @@ fn build_performance_page() -> (gtk::Box, PerfWidgets, gtk::ListBox) {
         let tile = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         tile.add_css_class("tm-perf-tile");
         let area = gtk::DrawingArea::builder().content_width(54).content_height(32).build();
-        let text_col = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        let text_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).hexpand(true).build();
         text_col.append(&label(res.title(), &["tm-section"], 0.0));
         let val = label("0%", &["tm-mono"], 0.0);
+        val.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        val.set_width_chars(1);
         text_col.append(&val);
         tile.append(&area);
         tile.append(&text_col);
@@ -1521,8 +1682,11 @@ fn build_performance_page() -> (gtk::Box, PerfWidgets, gtk::ListBox) {
     let right =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).hexpand(true).vexpand(true).build();
     let detail_title = label("CPU", &["tm-heading"], 0.0);
+    detail_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    detail_title.set_width_chars(1);
     let detail_subtitle = label("", &["tm-dim"], 0.0);
     detail_subtitle.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    detail_subtitle.set_width_chars(1);
     let main_chart = gtk::DrawingArea::builder().hexpand(true).content_height(210).build();
     let core_chart = gtk::DrawingArea::builder().hexpand(true).content_height(56).build();
     let stats_grid = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -1546,8 +1710,11 @@ fn build_startup_page() -> (gtk::Box, gtk::Box, gtk::Button) {
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let heading = label("Startup Apps (XDG Autostart)", &["tm-heading"], 0.0);
     heading.set_hexpand(true);
+    heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    heading.set_width_chars(1);
     let refresh = gtk::Button::with_label("Refresh");
     refresh.add_css_class("flat");
+    refresh.add_css_class("tm-compact-btn");
     top.append(&heading);
     top.append(&refresh);
     page.append(&top);
@@ -1558,7 +1725,10 @@ fn build_startup_page() -> (gtk::Box, gtk::Box, gtk::Button) {
 
 fn build_users_page() -> (gtk::Box, gtk::Box) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    page.append(&label("Users & Resource Totals", &["tm-heading"], 0.0));
+    let heading = label("Users & Resource Totals", &["tm-heading"], 0.0);
+    heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    heading.set_width_chars(1);
+    page.append(&heading);
     let (scroll, list) = scrolled_list();
     page.append(&scroll);
     (page, list)
@@ -1579,16 +1749,26 @@ fn build_details_page() -> (gtk::Box, gtk::Box, gtk::SearchEntry) {
 fn build_services_page() -> (gtk::Box, gtk::Box, gtk::Box, gtk::SearchEntry, gtk::Button, gtk::Button, gtk::Button) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let scope_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let scope_row = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(false)
+        .min_children_per_line(1)
+        .max_children_per_line(3)
+        .column_spacing(4)
+        .row_spacing(4)
+        .build();
     let user_btn = gtk::Button::with_label("User Services");
     user_btn.add_css_class("flat");
+    user_btn.add_css_class("tm-compact-btn");
     let sys_btn = gtk::Button::with_label("System Services");
     sys_btn.add_css_class("flat");
+    sys_btn.add_css_class("tm-compact-btn");
     let refresh = gtk::Button::with_label("Refresh");
     refresh.add_css_class("flat");
-    scope_row.append(&user_btn);
-    scope_row.append(&sys_btn);
-    scope_row.append(&refresh);
+    refresh.add_css_class("tm-compact-btn");
+    scope_row.insert(&user_btn, -1);
+    scope_row.insert(&sys_btn, -1);
+    scope_row.insert(&refresh, -1);
     let search = gtk::SearchEntry::builder().placeholder_text("Filter Systemd Services…").hexpand(true).build();
     a11y::name(&search, "Filter Services", None);
     toolbar.append(&scope_row);
@@ -1604,8 +1784,11 @@ fn build_health_page() -> (gtk::Box, gtk::Box, gtk::Button) {
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let heading = label("Health, Disks & Security", &["tm-heading"], 0.0);
     heading.set_hexpand(true);
+    heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    heading.set_width_chars(1);
     let refresh = gtk::Button::with_label("Refresh");
     refresh.add_css_class("flat");
+    refresh.add_css_class("tm-compact-btn");
     toolbar.append(&heading);
     toolbar.append(&refresh);
     page.append(&toolbar);
@@ -1618,8 +1801,13 @@ fn health_card(title: &str, detail: &str, ok: bool) -> gtk::Box {
     let card = gtk::Box::new(gtk::Orientation::Vertical, 3);
     card.add_css_class("tm-card");
     let head = label(title, &[if ok { "tm-status-active" } else { "tm-status-failed" }], 0.0);
+    head.set_wrap(true);
+    head.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    head.set_width_chars(1);
     let body = label(detail, &["tm-dim"], 0.0);
     body.set_wrap(true);
+    body.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    body.set_width_chars(1);
     card.append(&head);
     card.append(&body);
     card

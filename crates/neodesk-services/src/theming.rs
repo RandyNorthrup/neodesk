@@ -16,6 +16,7 @@ use gtk::gdk;
 use gtk::prelude::*;
 use neodesk_core::theme::model::{self, Theme};
 use neodesk_core::theme::recolour;
+use neodesk_core::theme::render::neodesk_css;
 
 use crate::log;
 
@@ -27,11 +28,40 @@ pub const ABOVE_APPLICATION: u32 = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
 struct Installed {
     theme: Option<Theme>,
     providers: Vec<(gdk::Display, gtk::CssProvider, &'static str, u32)>,
+    chrome_providers: Vec<(gdk::Display, gtk::CssProvider)>,
     keys: Vec<(gdk::Display, &'static str)>,
 }
 
 thread_local! {
-    static STATE: RefCell<Installed> = const { RefCell::new(Installed { theme: None, providers: Vec::new(), keys: Vec::new() }) };
+    static STATE: RefCell<Installed> = const {
+        RefCell::new(Installed { theme: None, providers: Vec::new(), chrome_providers: Vec::new(), keys: Vec::new() })
+    };
+}
+
+fn sync_color_scheme(display: &gdk::Display, theme: Option<&Theme>) {
+    let is_light = theme.is_some_and(|t| t.bg.luminance() > 0.4);
+    let scheme = if is_light { gtk::InterfaceColorScheme::Light } else { gtk::InterfaceColorScheme::Dark };
+    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
+}
+
+/// Install the unified compact first-party NeoDesk app chrome (`window.neodesk-app`) on `display`,
+/// automatically re-rendered whenever [`use_theme`] switches themes (`H294`).
+pub fn install_app_chrome(display: &gdk::Display) {
+    STATE.with_borrow_mut(|state| {
+        if state.chrome_providers.iter().any(|(d, _)| d == display) {
+            return;
+        }
+        if state.theme.is_none() {
+            state.theme = rose_gold();
+        }
+        sync_color_scheme(display, state.theme.as_ref());
+        let provider = gtk::CssProvider::new();
+        if let Some(theme) = state.theme.as_ref() {
+            provider.load_from_string(&neodesk_css::render_app_chrome(theme));
+        }
+        gtk::style_context_add_provider_for_display(display, &provider, APPLICATION);
+        state.chrome_providers.push((display.clone(), provider));
+    });
 }
 
 fn rose_gold() -> Option<Theme> {
@@ -93,6 +123,14 @@ pub fn use_theme(theme: Theme) {
             fresh.load_from_string(&coloured(css, Some(&theme)));
             gtk::style_context_remove_provider_for_display(display, provider);
             gtk::style_context_add_provider_for_display(display, &fresh, *priority);
+            *provider = fresh;
+        }
+        for (display, provider) in &mut state.chrome_providers {
+            sync_color_scheme(display, Some(&theme));
+            let fresh = gtk::CssProvider::new();
+            fresh.load_from_string(&neodesk_css::render_app_chrome(&theme));
+            gtk::style_context_remove_provider_for_display(display, provider);
+            gtk::style_context_add_provider_for_display(display, &fresh, APPLICATION);
             *provider = fresh;
         }
         state.theme = Some(theme);
