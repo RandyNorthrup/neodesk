@@ -1,0 +1,1361 @@
+# class|part|state|natural size|smallest size|content margins|sizing margins|text, fill, border, edge light, edge shadow, edge fill color|font
+Button|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|1|1|13x11|6x6|m0 3 3 3 3|m1 6 6 5 5|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|1|2|13x11|6x6|m0 3 3 3 3|m1 6 6 5 5|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|1|3|13x11|6x6|m0 3 3 3 3|m1 6 6 5 5|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|1|4|13x11|6x6|m0 3 3 3 3|m1 6 6 5 5|c0 838383|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|1|5|13x11|6x6|m0 3 3 3 3|m1 6 6 5 5|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|1|6|13x11|6x6|m0 3 3 3 3|m1 6 6 5 5|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|2|1|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|2|2|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|2|3|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|2|4|13x13|1x1|m0 0 0 0 0|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|2|5|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|2|6|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|2|7|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|2|8|13x13|1x1|m0 0 0 0 0|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|1|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|2|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|3|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|4|13x13|1x1|m0 0 0 0 0|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|5|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|6|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|7|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|8|13x13|1x1|m0 0 0 0 0|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|9|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|10|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|11|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|12|13x13|1x1|m0 0 0 0 0|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|13|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|14|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|15|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|16|13x13|1x1|m0 0 0 0 0|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|17|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|18|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|19|13x13|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|3|20|13x13|1x1|m0 0 0 0 0|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|4|1|5x6|4x5|m0 -|m1 2 2 2 3|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|6|1|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 0078d7|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|2|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 074ae5|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|3|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 062073|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|4|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 7e859c|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|5|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 0078d7|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|6|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 0078d7|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|7|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|8|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|9|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|10|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|11|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|12|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|13|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|14|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|15|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|16|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|17|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|18|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|19|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|6|20|11x49|14x20|m0 7 7 10 10|m1 5 5 24 24|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+Button|7|1|20x20|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|7|2|20x20|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|7|3|20x20|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|7|4|20x20|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|8|1|0x0|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|9|1|0x0|1x1|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|10|1|0x0|4x5|m0 -|m1 2 2 2 3|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|2|3x3|2x2|m0 -|m1 -|c0 ffffff|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|3|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|4|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|5|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|6|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|7|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|8|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|9|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|10|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|11|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|12|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|13|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|14|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|15|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|16|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|17|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|18|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|19|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Button|11|20|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|0|0|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|1|1|7x21|1x1|m0 0 0 0 0|m1 3 3 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|1|2|7x21|1x1|m0 0 0 0 0|m1 3 3 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|1|3|7x21|1x1|m0 0 0 0 0|m1 3 3 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|1|4|7x21|1x1|m0 0 0 0 0|m1 3 3 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|4|1|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|4|2|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|4|3|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|4|4|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|5|1|7x21|6x6|m0 3 3 3 3|m1 3 3 4 4|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|5|2|7x21|6x6|m0 3 3 3 3|m1 3 3 4 4|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|5|3|7x21|6x6|m0 3 3 3 3|m1 3 3 4 4|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|5|4|7x21|6x6|m0 3 3 3 3|m1 3 3 4 4|c0 6d6d6d|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|6|1|5x23|1x1|m0 0 0 1 0|m1 2 2 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|6|2|5x23|1x1|m0 0 0 1 0|m1 2 2 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|6|3|5x23|1x1|m0 0 0 1 0|m1 2 2 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|6|4|5x23|1x1|m0 0 0 1 0|m1 2 2 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|7|1|6x23|1x1|m0 0 0 0 0|m1 3 2 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|7|2|6x23|1x1|m0 0 0 0 0|m1 3 2 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|7|3|6x23|1x1|m0 0 0 0 0|m1 3 2 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|7|4|6x23|1x1|m0 0 0 0 0|m1 3 2 7 8|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|8|1|3x3|2x2|m0 0 0 0 0|m1 -|c0 575757|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|1|3x3|2x2|m0 0 0 0 0|m1 -|c0 000000|c1 ffffe1|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|2|3x3|2x2|m0 0 0 0 0|m1 -|c0 ffffff|c1 0078d4|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|3|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|4|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|5|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|6|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|7|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|8|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|9|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|10|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|11|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|12|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|13|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|14|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|15|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|16|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|17|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|18|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|19|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ComboBox|9|20|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|2|3x3|2x2|m0 -|m1 -|c0 6d6d6d|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|3|3x3|2x2|m0 -|m1 -|c0 ffffff|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|4|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|5|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|6|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|7|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|8|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|9|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|10|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|11|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|12|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|13|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|14|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|15|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|16|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|17|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|18|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|19|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|1|20|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|2|1|5x5|4x4|m0 2 2 2 2|m1 2 2 2 2|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|2|2|5x5|4x4|m0 2 2 2 2|m1 2 2 2 2|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|2|3|5x5|4x4|m0 2 2 2 2|m1 2 2 2 2|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|2|4|5x5|4x4|m0 2 2 2 2|m1 2 2 2 2|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|3|1|5x23|1x1|m0 0 0 0 0|m1 2 2 7 8|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|3|2|5x23|1x1|m0 0 0 0 0|m1 2 2 7 8|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|3|3|5x23|1x1|m0 0 0 0 0|m1 2 2 7 8|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DatePicker|3|4|5x23|1x1|m0 0 0 0 0|m1 2 2 7 8|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|1|1|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|1|4|3x3|2x2|m0 -|m1 -|c0 6d6d6d|c1 b1ceed|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|1|8|3x3|2x2|m0 -|m1 -|c0 575757|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|3|1|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|3|3|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|4|1|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|6|1|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|6|2|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|6|3|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|6|4|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|7|1|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|7|2|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|7|3|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|7|4|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|8|1|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|8|2|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|8|3|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|8|4|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|9|1|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|9|2|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|9|3|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Edit|9|4|5x5|1x1|m0 0 0 0 0|m1 2 2 2 2|c0 -|c1 ffffff|c2 abadb3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|0|0|1x1|1x1|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|1|1|196x1|16x14|m0 8 8 7 7|m1 195 0 0 0|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ExplorerBar|2|1|16x16|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|2|2|16x16|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|2|3|16x16|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|3|1|16x16|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|3|2|16x16|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|3|3|16x16|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|3|4|16x16|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|3|5|16x16|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|3|6|16x16|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|4|1|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|4|2|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|4|3|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|5|1|3x3|16x14|m0 8 8 7 7|m1 1 1 1 1|c0 265cc0|c1 f0f1f5|c2 ffffff|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ExplorerBar|6|1|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|6|2|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|6|3|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|7|1|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|7|2|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|7|3|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|8|1|111x21|16x14|m0 8 8 7 7|m1 10 95 8 1|c0 265cc0|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ExplorerBar|9|1|7x7|16x14|m0 8 8 7 7|m1 3 3 3 3|c0 265cc0|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ExplorerBar|10|1|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|10|2|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|10|3|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|11|1|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|11|2|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|11|3|19x19|24x24|m0 12 12 12 12|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ExplorerBar|12|1|111x21|16x14|m0 8 8 7 7|m1 9 97 7 1|c0 000000|c1 777792|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Header|0|0|3x24|2x23|m0 -|m1 2 0 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|1|1|6x24|1x1|m0 0 0 0 0|m1 2 3 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|1|2|6x24|1x1|m0 0 0 0 0|m1 2 3 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|1|3|6x24|1x1|m0 0 0 0 0|m1 2 3 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|1|5|6x24|1x1|m0 0 0 0 0|m1 2 3 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|1|6|6x24|1x1|m0 0 0 0 0|m1 2 3 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|1|8|6x24|1x1|m0 0 0 0 0|m1 2 3 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|1|9|6x24|1x1|m0 0 0 0 0|m1 2 3 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|1|11|6x24|1x1|m0 0 0 0 0|m1 2 3 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|1|12|6x24|1x1|m0 0 0 0 0|m1 2 3 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|4|1|13x5|1x1|m0 0 0 0 0|m1 2 0 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|4|2|13x5|1x1|m0 0 0 0 0|m1 2 0 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|5|1|3x24|1x1|m0 0 0 0 0|m1 2 0 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|5|2|3x24|1x1|m0 0 0 0 0|m1 2 0 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|5|3|3x24|1x1|m0 0 0 0 0|m1 2 0 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|6|1|3x24|1x1|m0 0 0 0 0|m1 2 0 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|6|2|3x24|1x1|m0 0 0 0 0|m1 2 0 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|6|3|3x24|1x1|m0 0 0 0 0|m1 2 0 9 14|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|7|1|8x21|1x1|m0 0 0 0 0|m1 3 4 9 11|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Header|7|2|8x21|1x1|m0 0 0 0 0|m1 3 4 9 11|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|1|1|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|1|2|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|1|3|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|1|4|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|2|1|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|2|2|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|2|3|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|2|4|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|3|1|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|3|2|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|3|3|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|3|4|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|4|1|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|4|2|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|4|3|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|4|4|3x3|1x1|m0 0 0 0 0|m1 1 1 1 1|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListBox|5|1|1x1|1x1|m0 0 0 0 0|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|6|1|1x1|1x1|m0 10 10 2 3|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|2|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|4|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|6|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|8|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|10|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|11|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|12|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|13|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|14|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|15|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|6|16|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ListView|7|1|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|3|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|4|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|5|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|6|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|7|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|8|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|11|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|12|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|13|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|14|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|15|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|7|16|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|8|1|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|8|2|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|8|3|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|9|1|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|9|2|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|9|3|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ListView|10|1|2x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|1|1|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|1|2|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|1|3|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 000000|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|1|5|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|1|6|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|6|1|1x1|1x1|m0 10 10 2 3|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|2|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|4|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|6|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|8|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|10|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|11|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|12|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|13|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|14|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|15|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|6|16|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Explorer::ListView|7|1|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|3|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|4|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|5|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|6|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|7|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|8|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|11|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|12|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|13|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|14|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|15|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|7|16|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|8|1|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|8|2|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|8|3|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|9|1|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|9|2|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|9|3|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::ListView|10|1|2x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|2|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 000000|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|3|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 000000|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|4|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|5|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|6|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|7|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|8|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|9|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|10|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|11|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|12|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|13|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|14|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|15|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|16|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|17|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|18|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|19|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|1|20|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|6|1|1x1|1x1|m0 10 10 2 3|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|2|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|4|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|6|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|8|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|10|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|11|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|12|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|13|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|14|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|15|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|6|16|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ItemsView::ListView|7|1|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|8|1|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|8|2|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|8|3|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|9|1|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|9|2|15x15|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ItemsView::ListView|10|1|2x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|7|1|3x25|2x24|m0 -|m1 1 1 9 15|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|8|1|9x9|14x6|m0 7 7 3 3|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|8|2|9x9|14x6|m0 7 7 3 3|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|8|3|9x9|14x6|m0 7 7 3 3|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|8|4|9x9|14x6|m0 7 7 3 3|m1 4 4 4 4|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|8|5|9x9|14x6|m0 7 7 3 3|m1 4 4 4 4|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|8|6|9x9|14x6|m0 7 7 3 3|m1 4 4 4 4|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|9|1|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|10|1|3x3|2x2|m0 -|m1 1 1 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|11|1|16x16|6x6|m0 3 3 3 3|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|11|2|16x16|6x6|m0 3 3 3 3|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|11|3|16x16|6x6|m0 3 3 3 3|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|11|4|16x16|6x6|m0 3 3 3 3|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|12|1|7x7|6x1|m0 0 6 0 0|m1 3 3 3 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|13|1|3x1|2x1|m0 -|m1 0 2 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|14|1|7x7|6x4|m0 3 3 2 2|m1 0 0 0 0|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|14|2|7x7|6x4|m0 3 3 2 2|m1 0 0 0 0|c0 000000|c1 f3f3f3|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|14|3|7x7|6x4|m0 3 3 2 2|m1 0 0 0 0|c0 9f9f9f|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|14|4|7x7|6x4|m0 3 3 2 2|m1 0 0 0 0|c0 9f9f9f|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|15|1|1x5|1x4|m0 -|m1 0 0 3 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|16|1|11x10|9x6|m0 2 7 3 3|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|16|2|11x10|9x6|m0 2 7 3 3|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|17|1|11x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|17|2|11x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|18|1|11x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|18|2|11x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|19|1|11x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|19|2|11x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|20|1|11x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|20|2|11x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|21|1|0x0|9x6|m0 2 7 3 3|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|22|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|23|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|24|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|25|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|1|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|2|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|3|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|4|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|5|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|6|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|7|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|8|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|9|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|10|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|11|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|12|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|13|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|14|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|15|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|16|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|17|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|18|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|19|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|26|20|20x20|12x4|m0 6 6 2 2|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|27|1|20x20|6x4|m0 3 3 2 2|m1 8 8 8 8|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|27|2|20x20|6x4|m0 3 3 2 2|m1 8 8 8 8|c0 000000|c1 f3f3f3|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|27|3|20x20|6x4|m0 3 3 2 2|m1 8 8 8 8|c0 9f9f9f|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Menu|27|4|20x20|6x4|m0 3 3 2 2|m1 8 8 8 8|c0 9f9f9f|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+MonthCal|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|1|1|38x5|37x4|m0 -|m1 32 5 2 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|2|1|3x3|2x2|m0 -|m1 1 1 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|3|1|7x7|6x6|m0 -|m1 3 3 3 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|4|1|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|1|7x7|6x6|m0 -|m1 3 3 3 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|2|7x7|6x6|m0 -|m1 3 3 3 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|3|7x7|6x6|m0 -|m1 3 3 3 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|4|7x7|6x6|m0 -|m1 3 3 3 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|5|5x5|4x4|m0 -|m1 2 2 2 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|6|5x5|4x4|m0 -|m1 2 2 2 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|7|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|8|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|9|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|10|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|11|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|12|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|13|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|14|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|15|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|16|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|17|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|18|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|19|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|5|20|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|2|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 700
+MonthCal|6|6|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|8|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|9|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|10|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|11|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|12|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|13|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|14|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|15|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|16|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|17|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|18|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|19|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|6|20|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|2|3x3|2x2|m0 -|m1 -|c0 cccccc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|4|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|6|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|7|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|8|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|9|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|10|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|11|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|12|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|13|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|14|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|15|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|16|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|17|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|18|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|19|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|7|20|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|1|3x3|2x2|m0 -|m1 -|c0 b1c5fc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|2|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 700
+MonthCal|8|4|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|5|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|6|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|8|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|9|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|10|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|11|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|12|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|13|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|14|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|15|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|16|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|17|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|18|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|19|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|8|20|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|1|3x3|2x2|m0 -|m1 -|c0 b1c5fc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|2|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 700
+MonthCal|9|4|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|6|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|7|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|8|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|9|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|10|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|11|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|12|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|13|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|14|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|15|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|16|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|17|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|18|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|19|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|9|20|3x3|2x2|m0 -|m1 -|c0 646464|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|10|1|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|10|2|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|10|4|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|11|1|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|11|2|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+MonthCal|11|4|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Navigation|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|1|1|30x30|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|1|2|30x30|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|1|3|30x30|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|1|4|30x30|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|2|1|30x30|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|2|2|30x30|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|2|3|30x30|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|2|4|30x30|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|3|1|13x27|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|3|2|13x27|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|3|3|13x27|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Navigation|3|4|13x27|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|1|1|19x14|2x2|m0 1 1 1 1|m1 9 9 7 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|2|1|17x19|2x2|m0 1 1 1 1|m1 10 6 9 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|3|1|12x12|1x11|m0 -|m1 0 0 6 5|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|4|1|12x12|11x1|m0 -|m1 6 5 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|5|1|51x14|1x5|m0 0 0 0 5|m1 25 25 7 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|5|2|51x14|1x5|m0 0 0 0 5|m1 25 25 7 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|5|3|51x14|1x5|m0 0 0 0 5|m1 25 25 7 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|5|4|125x14|1x5|m0 0 0 0 5|m1 62 62 7 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|6|1|17x51|5x1|m0 5 0 0 0|m1 10 6 25 25|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|6|2|17x51|5x1|m0 5 0 0 0|m1 10 6 25 25|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|6|3|17x51|5x1|m0 5 0 0 0|m1 10 6 25 25|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|6|4|18x125|5x1|m0 5 0 0 0|m1 10 7 62 62|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|7|1|42x18|41x1|m0 -|m1 21 20 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|8|1|127x18|1x1|m0 -|m1 0 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|9|1|18x127|1x1|m0 -|m1 0 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|10|1|18x127|1x1|m0 -|m1 0 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|11|1|19x14|1x1|m0 0 0 0 0|m1 9 9 7 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|11|2|7x17|1x1|m0 0 0 0 0|m1 3 3 10 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|12|1|13x19|1x1|m0 0 0 0 0|m1 6 6 9 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Progress|12|2|17x7|1x1|m0 0 0 0 0|m1 10 6 3 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Rebar|0|0|3x25|2x24|m0 -|m1 1 1 9 15|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|1|1|5x4|1x1|m0 0 0 0 0|m1 0 0 0 0|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|2|1|4x5|1x1|m0 0 0 0 0|m1 0 0 0 0|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|3|1|1x1|1x1|m0 2 0 0 0|m1 1 1 9 15|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|4|1|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|4|2|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|4|3|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|5|1|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|5|2|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|5|3|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|7|1|3x3|2x2|m0 -|m1 1 1 1 1|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|7|2|3x3|2x2|m0 -|m1 1 1 1 1|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|7|3|3x3|2x2|m0 -|m1 1 1 1 1|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|8|1|3x3|2x2|m0 -|m1 1 1 1 1|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|8|2|3x3|2x2|m0 -|m1 1 1 1 1|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Rebar|8|3|3x3|2x2|m0 -|m1 1 1 1 1|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ScrollBar|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|1|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|2|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|3|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|4|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|6|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|7|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|8|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|9|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|10|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|11|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|12|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|13|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|14|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|15|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|16|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|17|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|18|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|19|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|1|20|17x17|1x1|m0 0 0 0 0|m1 8 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|2|1|20x17|8x2|m0 4 4 1 1|m1 11 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|2|2|20x17|8x2|m0 4 4 1 1|m1 11 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|2|3|20x17|8x2|m0 4 4 1 1|m1 11 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|2|4|20x17|8x2|m0 4 4 1 1|m1 11 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|2|5|20x17|8x2|m0 4 4 1 1|m1 11 8 8 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|3|1|17x11|1x8|m0 0 0 4 4|m1 8 8 5 5|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|3|2|17x11|1x8|m0 0 0 4 4|m1 8 8 5 5|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|3|3|17x11|1x8|m0 0 0 4 4|m1 8 8 5 5|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|3|4|17x11|1x8|m0 0 0 4 4|m1 8 8 5 5|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|3|5|17x11|1x8|m0 0 0 4 4|m1 8 8 5 5|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|4|1|1x8|1x7|m0 -|m1 0 0 4 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|5|1|1x8|1x7|m0 -|m1 0 0 4 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|6|1|14x1|13x1|m0 -|m1 10 3 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|7|1|14x1|13x1|m0 -|m1 10 3 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|8|1|10x9|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|9|1|9x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|10|1|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|10|2|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|10|3|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|10|4|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|10|6|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|10|7|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|10|8|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ScrollBar|11|1|3x3|2x2|m0 -|m1 -|c0 -|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|1|3x3|2x2|m0 -|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|2|3x3|2x2|m0 -|m1 -|c0 0070c0|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|3|3x3|2x2|m0 -|m1 -|c0 808080|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|4|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|5|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|6|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|7|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|8|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|9|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|10|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|11|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|12|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|13|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|14|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|15|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|16|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|17|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|18|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|19|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+SearchEditBox|1|20|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|1|1|8x16|1x1|m0 0 0 0 0|m1 4 3 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|1|2|8x16|1x1|m0 0 0 0 0|m1 4 3 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|1|3|8x16|1x1|m0 0 0 0 0|m1 4 3 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|1|4|8x16|1x1|m0 0 0 0 0|m1 4 3 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|2|1|8x16|1x1|m0 0 0 0 0|m1 4 3 8 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|2|2|8x16|1x1|m0 0 0 0 0|m1 4 3 8 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|2|3|8x16|1x1|m0 0 0 0 0|m1 4 3 8 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|2|4|8x16|1x1|m0 0 0 0 0|m1 4 3 8 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|3|1|7x16|1x1|m0 0 0 0 0|m1 3 3 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|3|2|7x16|1x1|m0 0 0 0 0|m1 3 3 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|3|3|7x16|1x1|m0 0 0 0 0|m1 3 3 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|3|4|7x16|1x1|m0 0 0 0 0|m1 3 3 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|4|1|7x16|1x1|m0 0 0 0 0|m1 4 2 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|4|2|7x16|1x1|m0 0 0 0 0|m1 4 2 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|4|3|7x16|1x1|m0 0 0 0 0|m1 4 2 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Spin|4|4|7x16|1x1|m0 0 0 0 0|m1 4 2 9 3|c0 -|c1 e3e3e3|c2 adb0b3|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|0|0|3x4|2x3|m0 -|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|1|1|2x2|1x1|m0 -|m1 0 1 0 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|2|1|1x1|1x1|m0 -|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|3|1|16x16|1x1|m0 0 0 0 0|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|3|2|16x16|1x1|m0 0 0 0 0|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|3|3|16x16|1x1|m0 0 0 0 0|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|3|4|16x16|1x1|m0 0 0 0 0|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|3|6|16x16|1x1|m0 0 0 0 0|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|3|7|16x16|1x1|m0 0 0 0 0|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Status|3|8|16x16|1x1|m0 0 0 0 0|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|0|0|1x1|1x1|m0 -|m1 -|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|1|1|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|1|2|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|1|3|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|1|4|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|1|5|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|2|1|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|2|2|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|2|3|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|2|4|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|2|5|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|3|1|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|3|2|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|3|3|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|3|4|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|3|5|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|4|1|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|4|2|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|4|3|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|4|4|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|4|5|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|5|1|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|5|2|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|5|3|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|5|4|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|5|5|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|6|1|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|6|2|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|6|3|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|6|4|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|6|5|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|7|1|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|7|2|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|7|3|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|7|4|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|7|5|7x19|1x1|m0 0 0 0 0|m1 2 4 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|8|1|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|8|2|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|8|3|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|8|4|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|8|5|5x19|1x1|m0 0 0 0 0|m1 2 2 13 4|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|9|1|5x4|8x8|m0 4 4 4 4|m1 1 3 1 2|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|10|1|1x1|1x1|m0 -|m1 0 0 0 0|c0 -|c1 4c85c7|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Tab|11|1|1x1|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|1|1|1x1|1x1|m0 10 10 10 10|m1 -|c0 -|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|2|1|3x3|2x2|m0 0 0 0 0|m1 -|c0 003399|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+TaskDialog|3|1|3x3|2x2|m0 0 10 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|4|1|3x3|2x2|m0 0 0 0 0|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TaskDialog|6|1|3x3|2x2|m0 0 0 10 0|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TaskDialog|7|1|3x3|2x2|m0 0 0 10 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|8|1|1x2|1x18|m0 0 0 9 9|m1 0 0 1 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|9|1|1x1|1x1|m0 10 10 0 0|m1 -|c0 -|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|10|1|3x3|2x2|m0 22 0 0 0|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TaskDialog|11|1|3x3|2x2|m0 6 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|12|1|3x3|2x2|m0 0 0 2 0|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TaskDialog|13|1|19x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|2|19x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|3|19x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|4|19x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|5|19x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|6|19x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|7|19x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|8|19x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|9|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|10|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|11|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|12|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|13|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|14|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|15|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|16|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|17|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|18|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|19|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|13|20|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|14|1|3x3|2x2|m0 10 0 0 0|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TaskDialog|15|1|1x1|1x1|m0 10 10 0 0|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TaskDialog|17|1|1x2|1x18|m0 0 0 9 9|m1 0 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|18|1|3x3|2x2|m0 10 10 0 0|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TaskDialog|19|1|3x3|2x2|m0 0 0 10 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|20|1|3x3|2x2|m0 0 5 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TaskDialog|21|1|3x3|2x2|m0 10 10 10 0|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TextStyle|1|1|3x3|2x2|m0 -|m1 -|c0 003399|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+TextStyle|2|1|3x3|2x2|m0 -|m1 -|c0 003399|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|3|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 700
+TextStyle|4|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|5|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|6|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|6|2|3x3|2x2|m0 -|m1 -|c0 3399ff|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|6|3|3x3|2x2|m0 -|m1 -|c0 3399ff|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|6|4|3x3|2x2|m0 -|m1 -|c0 7e859c|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|7|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|8|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|9|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+TextStyle|9|2|3x3|2x2|m0 -|m1 -|c0 7e859c|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Toolbar|0|0|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|1|1|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|1|2|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|1|3|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|1|4|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|1|5|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|1|6|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|1|8|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|2|1|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|2|2|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|2|3|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|2|4|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|2|5|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|2|6|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|2|8|7x18|1x1|m0 0 0 0 0|m1 3 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|3|1|6x18|6x8|m0 4 2 4 4|m1 3 2 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|3|2|6x18|6x8|m0 4 2 4 4|m1 3 2 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|3|3|6x18|6x8|m0 4 2 4 4|m1 3 2 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|3|4|6x18|6x8|m0 4 2 4 4|m1 3 2 13 4|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|3|5|6x18|6x8|m0 4 2 4 4|m1 3 2 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|3|6|6x18|6x8|m0 4 2 4 4|m1 3 2 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|3|8|6x18|6x8|m0 4 2 4 4|m1 3 2 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|4|1|5x18|1x1|m0 0 0 1 0|m1 1 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|4|2|5x18|1x1|m0 0 0 1 0|m1 1 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|4|3|5x18|1x1|m0 0 0 1 0|m1 1 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|4|4|5x18|1x1|m0 0 0 1 0|m1 1 3 13 4|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|4|5|5x18|1x1|m0 0 0 1 0|m1 1 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|4|6|5x18|1x1|m0 0 0 1 0|m1 1 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|4|7|5x18|1x1|m0 0 0 1 0|m1 1 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|4|8|5x18|1x1|m0 0 0 1 0|m1 1 3 13 4|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|5|1|6x5|5x4|m0 -|m1 4 1 2 2|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|5|4|6x5|5x4|m0 -|m1 4 1 2 2|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|6|1|5x6|4x5|m0 -|m1 2 2 4 1|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|6|4|5x6|4x5|m0 -|m1 2 2 4 1|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|7|1|7x6|1x1|m0 0 0 1 0|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|7|4|7x6|1x1|m0 0 0 1 0|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|7|7|7x6|1x1|m0 0 0 1 0|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|8|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|8|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|9|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|9|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|10|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|10|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|11|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|11|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|12|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|12|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|13|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|13|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|14|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|14|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|15|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|15|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|16|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|16|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|17|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|17|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|18|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|18|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|19|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|19|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|20|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|20|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|21|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|21|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|22|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|22|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|23|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|23|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|24|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|24|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|25|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|25|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|26|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|26|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|27|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|27|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|28|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|28|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|29|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|29|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|30|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|30|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|31|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|31|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|32|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|32|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|33|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|33|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|34|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|34|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|35|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|35|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|36|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|36|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|37|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|37|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|38|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|38|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|39|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|39|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|40|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|40|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|41|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|41|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|42|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|42|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|43|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|43|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|44|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|44|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|45|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|45|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|46|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|46|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|47|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|47|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|48|1|1x1|1x1|m0 -|m1 -|c0 000000|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Toolbar|48|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 f0f0f0|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|1|1|9x22|8x2|m0 4 4 1 1|m1 4 4 4 4|c0 575757|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ToolTip|2|1|3x3|2x2|m0 -|m1 -|c0 575757|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 700
+ToolTip|3|1|9x22|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ToolTip|4|1|3x3|2x2|m0 -|m1 -|c0 003399|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+ToolTip|5|1|17x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|5|2|17x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|5|3|17x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|6|1|21x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|6|2|21x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|6|3|21x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|6|4|21x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|6|5|21x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|6|6|21x21|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|7|1|17x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|7|2|17x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ToolTip|7|3|17x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|1|1|3x3|2x2|m0 -|m1 1 1 1 1|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|2|1|3x3|2x2|m0 -|m1 1 1 1 1|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|3|1|6x22|5x18|m0 -|m1 2 3 9 9|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|3|2|6x22|5x18|m0 -|m1 2 3 9 9|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|3|3|6x22|5x18|m0 -|m1 2 3 9 9|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|3|4|6x22|5x18|m0 -|m1 2 3 9 9|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|3|5|6x22|5x18|m0 -|m1 2 3 9 9|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|4|1|11x19|9x14|m0 -|m1 4 5 8 6|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|4|2|11x19|9x14|m0 -|m1 4 5 8 6|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|4|3|11x19|9x14|m0 -|m1 4 5 8 6|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|4|5|11x19|9x14|m0 -|m1 4 5 8 6|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|5|1|11x19|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|5|2|11x19|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|5|3|11x19|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|5|5|11x19|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|6|1|6x22|5x10|m0 -|m1 2 3 5 5|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|6|2|6x22|5x10|m0 -|m1 2 3 5 5|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|6|3|6x22|5x10|m0 -|m1 2 3 5 5|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|6|4|6x22|5x10|m0 -|m1 2 3 5 5|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|6|5|6x22|5x10|m0 -|m1 2 3 5 5|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|7|1|19x11|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|7|2|19x11|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|7|3|19x11|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|7|5|19x11|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|8|1|19x11|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|8|2|19x11|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|8|3|19x11|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|8|5|19x11|1x1|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|9|1|3x3|2x2|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TrackBar|10|1|3x3|2x2|m0 -|m1 -|c0 -|c1 e3e7ec|c2 e3e7ec|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TreeView|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TreeView|2|1|9x9|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+TreeView|2|2|9x9|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|1|1|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|1|2|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 000000|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|1|3|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 000000|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|1|4|1x1|1x1|m0 -|m1 -|c0 6d6d6d|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|1|5|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 000000|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|1|6|7x7|2x2|m0 1 1 1 1|m1 3 3 3 3|c0 000000|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|2|1|16x16|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|2|2|16x16|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|4|1|16x16|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Explorer::TreeView|4|2|16x16|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 828790|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|0|0|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|1|1|66x29|1x1|m0 0 0 0 0|m1 28 35 9 17|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|1|2|66x29|1x1|m0 0 0 0 0|m1 28 35 9 17|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|2|1|5x19|6x13|m0 3 3 12 1|m1 2 2 2 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|2|2|5x19|6x13|m0 3 3 12 1|m1 2 2 2 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|3|1|13x29|6x3|m0 3 3 0 3|m1 6 6 6 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|3|2|13x29|6x3|m0 3 3 0 3|m1 6 6 6 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|5|1|1x29|2x1|m0 1 1 0 1|m1 0 0 6 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|5|2|1x29|2x1|m0 1 1 0 1|m1 0 0 6 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|7|1|8x92|3x91|m0 -|m1 2 1 91 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|7|2|8x92|3x91|m0 -|m1 2 1 91 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|8|1|8x92|3x91|m0 -|m1 1 2 91 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|8|2|8x92|3x91|m0 -|m1 1 2 91 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|9|1|5x3|4x2|m0 -|m1 2 2 0 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|9|2|5x3|4x2|m0 -|m1 2 2 0 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|10|1|3x1|2x1|m0 -|m1 2 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|10|2|3x1|2x1|m0 -|m1 2 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|11|1|3x1|2x1|m0 -|m1 0 2 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|11|2|3x1|2x1|m0 -|m1 0 2 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|12|1|5x3|4x2|m0 -|m1 2 2 0 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|12|2|5x3|4x2|m0 -|m1 2 2 0 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|15|1|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|15|2|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|15|3|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|15|4|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|15|5|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|15|6|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|15|7|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|15|8|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|16|1|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|16|2|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|16|3|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|16|4|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|17|1|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|17|2|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|17|3|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|17|4|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|17|5|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|17|6|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|17|7|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|17|8|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|18|1|28x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|18|2|28x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|18|3|28x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|18|4|28x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|18|5|28x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|18|6|28x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|18|7|28x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|18|8|28x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|19|1|13x13|1x1|m0 0 0 0 0|m1 2 2 5 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|19|2|13x13|1x1|m0 0 0 0 0|m1 2 2 5 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|19|3|13x13|1x1|m0 0 0 0 0|m1 2 2 5 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|19|4|13x13|1x1|m0 0 0 0 0|m1 2 2 5 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|19|5|13x13|1x1|m0 0 0 0 0|m1 2 2 5 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|19|6|13x13|1x1|m0 0 0 0 0|m1 2 2 5 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|19|7|13x13|1x1|m0 0 0 0 0|m1 2 2 5 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|19|8|13x13|1x1|m0 0 0 0 0|m1 2 2 5 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|20|1|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|20|2|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|20|3|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|20|4|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|21|1|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|21|2|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|21|3|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|21|4|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|21|5|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|21|6|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|21|7|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|21|8|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|22|1|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|22|2|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|22|3|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|22|4|6x10|1x1|m0 0 0 0 0|m1 2 3 5 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|23|1|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|23|2|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|23|3|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|23|4|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|23|5|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|23|6|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|23|7|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|23|8|5x17|1x1|m0 0 0 0 0|m1 2 2 7 7|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|29|1|3x3|2x2|m0 -|m1 -|c0 -|c1 ffe9d8|c2 ffe9d8|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|30|1|66x29|36x8|m0 18 18 8 0|m1 28 35 9 17|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|31|1|62x19|28x16|m0 14 14 16 0|m1 24 37 9 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Window|39|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|1|1|0x0|2x1|m0 -|m1 1 1 0 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|2|1|0x0|76x1|m0 -|m1 38 38 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|3|1|0x0|5x6|m0 2 3 2 4|m1 12 12 6 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|4|1|0x0|5x6|m0 2 3 2 4|m1 12 12 6 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|5|1|0x0|4x6|m0 3 1 2 4|m1 12 12 6 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|6|1|0x0|4x6|m0 3 1 2 4|m1 12 12 6 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|7|1|0x0|3x6|m0 1 2 2 4|m1 4 4 6 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|8|1|0x0|3x6|m0 1 2 2 4|m1 4 4 6 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|9|1|0x0|3x6|m0 2 1 2 4|m1 4 4 6 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|10|1|0x0|3x6|m0 2 1 2 4|m1 4 4 6 8|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|11|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|12|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|13|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|14|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|15|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|16|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|17|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|18|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|19|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|20|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|21|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|22|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|23|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|24|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|25|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|26|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|27|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|28|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|29|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|30|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|31|1|0x0|1x1|m0 -|m1 1 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|32|1|0x0|1x26|m0 -|m1 0 0 13 13|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|33|1|0x0|1x2|m0 -|m1 0 1 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|34|1|0x0|1x26|m0 -|m1 0 0 13 13|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|35|1|0x0|2x3|m0 -|m1 1 1 1 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|36|1|0x0|10x10|m0 5 5 5 5|m1 2 2 2 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|37|1|0x0|10x10|m0 5 5 5 5|m1 2 2 2 2|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|38|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|39|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|40|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|41|1|0x0|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|42|1|0x0|1x1|m0 -|m1 1 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|43|1|0x0|1x2|m0 -|m1 0 1 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|44|1|0x0|1x1|m0 1 0 0 0|m1 1 1 2 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|45|1|0x0|34x18|m0 17 17 8 10|m1 23 23 10 10|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|1|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|5|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|6|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|7|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|8|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|9|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|10|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|11|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|12|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|13|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|14|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|15|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|16|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|17|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|18|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|19|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|46|20|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|47|1|0x0|1x1|m0 1 0 0 0|m1 38 38 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+DWMWindow|48|1|0x0|2x1|m0 2 0 0 0|m1 2 2 1 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Communications::Rebar|0|0|3x25|2x24|m0 -|m1 1 1 9 15|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|1|1|5x4|1x1|m0 0 0 0 0|m1 0 0 0 0|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|2|1|4x5|1x1|m0 0 0 0 0|m1 0 0 0 0|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|3|1|1x1|1x1|m0 2 0 0 0|m1 1 1 9 15|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|4|1|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|4|2|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|4|3|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|5|1|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|5|2|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|5|3|19x23|1x1|m0 0 0 0 0|m1 4 4 4 4|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|6|1|3x30|2x29|m0 -|m1 1 1 15 14|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|7|1|3x3|2x2|m0 -|m1 1 1 1 1|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|7|2|3x3|2x2|m0 -|m1 1 1 1 1|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|7|3|3x3|2x2|m0 -|m1 1 1 1 1|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|8|1|3x3|2x2|m0 -|m1 1 1 1 1|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|8|2|3x3|2x2|m0 -|m1 1 1 1 1|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Communications::Rebar|8|3|3x3|2x2|m0 -|m1 1 1 1 1|c0 fafafa|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|0|0|3x3|2x2|m0 0 0 0 0|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|1|1|19x24|1x1|m0 0 0 0 0|m1 -|c0 0033cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|1|2|19x24|1x1|m0 0 0 0 0|m1 -|c0 000066|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|2|1|19x24|1x1|m0 0 0 0 0|m1 -|c0 0033cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|2|2|19x24|1x1|m0 0 0 0 0|m1 -|c0 000066|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|3|1|19x24|1x1|m0 0 0 0 0|m1 -|c0 0033cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|3|2|19x24|1x1|m0 0 0 0 0|m1 -|c0 000066|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|4|1|19x24|1x1|m0 0 0 0 0|m1 -|c0 0033cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|4|2|19x24|1x1|m0 0 0 0 0|m1 -|c0 000066|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|5|1|19x24|1x1|m0 0 0 0 0|m1 -|c0 996600|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|5|2|19x24|1x1|m0 0 0 0 0|m1 -|c0 663300|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|6|1|19x24|1x1|m0 0 0 0 0|m1 -|c0 cc0000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|6|2|19x24|1x1|m0 0 0 0 0|m1 -|c0 660000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|7|1|108x108|12x12|m0 4 8 4 8|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+DragDrop|8|1|7x17|10x2|m0 5 5 1 1|m1 3 3 3 3|c0 ffffff|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 700
+Link|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Link|1|1|3x3|2x2|m0 -|m1 -|c0 4465a2|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+AeroWizard|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+AeroWizard|1|1|1x2|29x1|m0 -1 30 -5 0|m1 0 0 0 1|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+AeroWizard|1|2|1x2|29x1|m0 -1 30 -5 0|m1 0 0 0 1|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+AeroWizard|2|1|1x1|1x1|m0 38 19 19 19|m1 -|c0 003399|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+AeroWizard|3|1|1x1|1x1|m0 0 0 0 0|m1 -|c0 000000|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+AeroWizard|4|1|1x2|20x18|m0 10 10 9 9|m1 0 0 1 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+AeroWizard|5|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ControlPanel|1|1|1x1|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ControlPanel|2|1|1x1|1x1|m0 -|m1 -|c0 -|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ControlPanel|3|1|3x3|2x2|m0 -|m1 -|c0 808080|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|4|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|5|1|3x3|2x2|m0 -|m1 -|c0 003399|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+ControlPanel|6|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|7|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|7|2|3x3|2x2|m0 -|m1 -|c0 3399ff|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|7|3|3x3|2x2|m0 -|m1 -|c0 3399ff|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|7|4|3x3|2x2|m0 -|m1 -|c0 7e859c|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|8|1|3x3|2x2|m0 -|m1 -|c0 151c55|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|8|2|3x3|2x2|m0 -|m1 -|c0 074ae5|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|8|3|3x3|2x2|m0 -|m1 -|c0 074ae5|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|8|4|3x3|2x2|m0 -|m1 -|c0 808080|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|9|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|10|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|10|2|3x3|2x2|m0 -|m1 -|c0 3399ff|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|10|3|3x3|2x2|m0 -|m1 -|c0 3399ff|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|10|4|3x3|2x2|m0 -|m1 -|c0 7e859c|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|11|1|3x3|2x2|m0 -|m1 -|c0 006e12|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+ControlPanel|11|2|3x3|2x2|m0 -|m1 -|c0 00ae1d|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+ControlPanel|12|1|1x2|1x1|m0 -|m1 0 0 1 0|c0 -|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ControlPanel|13|1|1x2|1x1|m0 -|m1 0 0 1 0|c0 -|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ControlPanel|14|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+ControlPanel|15|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -16 400
+ControlPanel|16|1|1x1|1x1|m0 -|m1 -|c0 -|c1 65a296|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ControlPanel|17|1|1x1|1x1|m0 -|m1 -|c0 -|c1 cccccc|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ControlPanel|18|1|1x1|1x1|m0 -|m1 -|c0 -|c1 ffffc6|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ControlPanel|19|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 700
+Flyout|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Flyout|1|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -13 400
+Flyout|2|1|3x3|2x2|m0 -|m1 -|c0 575757|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Flyout|2|2|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Flyout|3|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Flyout|3|3|3x3|2x2|m0 -|m1 -|c0 1370ab|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Flyout|3|4|3x3|2x2|m0 -|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Flyout|4|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -12 400
+Flyout|5|1|1x2|1x1|m0 -|m1 0 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Flyout|6|1|1x1|1x1|m0 6 6 7 7|m1 -|c0 -|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Flyout|7|1|1x6|32x28|m0 16 16 14 14|m1 0 0 5 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+Flyout|8|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font Segoe UI -13 400
+PreviewPane|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|1|1x6|1x5|m0 -|m1 0 0 5 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|2|3x1|2x1|m0 -|m1 2 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|3|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|4|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|5|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|6|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|7|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|8|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|9|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|10|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|11|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|12|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|13|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|14|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|15|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|16|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|17|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|18|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|19|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|1|20|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|2|1|21x26|8x8|m0 -|m1 4 4 4 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|2|2|21x26|8x8|m0 -|m1 4 4 4 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|2|3|21x26|8x8|m0 -|m1 4 4 4 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|2|4|21x26|8x8|m0 -|m1 4 4 4 4|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|3|1|3x1|1x1|m0 -|m1 1 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|4|1|3x1|1x1|m0 -|m1 1 0 0 0|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|5|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|6|1|3x3|2x2|m0 -|m1 -|c0 5a6779|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|1|3x3|2x2|m0 -|m1 -|c0 1e395b|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|3|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|4|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|5|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|6|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|7|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|8|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|9|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|10|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|11|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|12|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|13|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|14|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|15|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|16|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|17|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|18|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|19|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|7|20|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|8|1|3x3|2x2|m0 -|m1 -|c0 666666|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|1|3x3|2x2|m0 -|m1 -|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|3|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|4|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|5|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|6|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|7|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|8|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|9|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|10|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|11|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|12|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|13|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|14|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|15|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|16|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|17|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|18|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|19|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+PreviewPane|9|20|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ReadingPane|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ReadingPane|1|1|3x3|2x2|m0 -|m1 -|c0 -|c1 ffffff|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+ReadingPane|2|1|3x3|2x2|m0 -|m1 -|c0 6d6d6d|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|1|1|1x2|1x1|m0 -|m1 0 0 0 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|1|2|1x2|1x1|m0 -|m1 0 0 0 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|1|3|1x2|1x1|m0 -|m1 0 0 0 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|1|4|1x2|1x1|m0 -|m1 0 0 0 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|1|3x3|2x2|m0 -|m1 -|c0 000000|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|5|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|6|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|7|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|8|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|9|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|10|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|11|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|12|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|13|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|14|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|15|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|16|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|17|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|18|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|19|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+InfoBar|2|20|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+BreadcrumbBar|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+BreadcrumbBar|1|1|6x21|4x4|m0 2 2 2 2|m1 3 2 11 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+BreadcrumbBar|1|2|6x21|4x4|m0 2 2 2 2|m1 3 2 11 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+BreadcrumbBar|1|3|6x21|4x4|m0 2 2 2 2|m1 3 2 11 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+BreadcrumbBar|1|4|6x21|4x4|m0 2 2 2 2|m1 3 2 11 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+BreadcrumbBar|1|5|6x21|4x4|m0 2 2 2 2|m1 3 2 11 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+BreadcrumbBar|1|6|6x21|4x4|m0 2 2 2 2|m1 3 2 11 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+BreadcrumbBar|1|7|6x21|4x4|m0 2 2 2 2|m1 3 2 11 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+BreadcrumbBar|1|8|6x21|4x4|m0 2 2 2 2|m1 3 2 11 9|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|0|0|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|1|1|3x7|2x6|m0 -|m1 1 1 3 3|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|2|1|3x3|2x2|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|1|7x13|6x12|m0 -|m1 3 3 6 6|c0 1e395b|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|2|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|3|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|4|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|5|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|6|7x13|6x12|m0 -|m1 3 3 6 6|c0 cccccc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|7|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|8|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|9|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|10|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|11|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|12|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|13|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|14|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|15|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|16|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|17|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|18|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|19|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|3|20|7x13|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|1|6x13|5x12|m0 -|m1 3 2 6 6|c0 1e395b|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|2|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|3|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|4|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|5|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|6|6x13|5x12|m0 -|m1 3 2 6 6|c0 cccccc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|7|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|8|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|9|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|10|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|11|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|12|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|13|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|14|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|15|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|16|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|17|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|18|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|19|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|4|20|6x13|5x12|m0 -|m1 3 2 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|1|5x13|4x12|m0 -|m1 1 3 6 6|c0 1e395b|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|2|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|3|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|4|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|5|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|6|5x13|4x12|m0 -|m1 1 3 6 6|c0 cccccc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|7|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|8|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|9|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|10|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|11|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|12|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|13|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|14|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|15|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|16|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|17|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|18|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|19|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|5|20|5x13|4x12|m0 -|m1 1 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|6|1|13x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|7|1|16x16|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|8|1|13x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|8|2|13x10|1x1|m0 -|m1 -|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|1|7x26|6x12|m0 -|m1 3 3 6 6|c0 0066cc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|2|7x26|6x12|m0 -|m1 3 3 6 6|c0 3399ff|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|3|7x26|6x12|m0 -|m1 3 3 6 6|c0 3399ff|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|4|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|5|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|6|7x26|6x12|m0 -|m1 3 3 6 6|c0 cccccc|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|7|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|8|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|9|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|10|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|11|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|12|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|13|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|14|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|15|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|16|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|17|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|18|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|19|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|9|20|7x26|6x12|m0 -|m1 3 3 6 6|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
+CommandModule|10|1|830x55|58x1|m0 -|m1 29 29 0 1|c0 -|c1 -|c2 -|c3 b4b4b4|c4 b4b4b4|c5 dcdcdc|font -
