@@ -8,13 +8,14 @@
 //! priority changes safely (refusing PID <= 1 and the warm shell's own PID), and lists/controls systemd user and
 //! system services (routing privileged system unit control exclusively through `neodesk-helper service`).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use neodesk_core::{helper, process};
+use gio::prelude::IconExt;
+use neodesk_core::{desktop_entries, helper, process};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, SysconfVar, sysconf};
 
@@ -127,10 +128,12 @@ pub struct ProcessInfo {
     pub pid: i32,
     /// Parent process ID.
     pub ppid: i32,
-    /// Process short name (`comm`).
+    /// Human-friendly display name (desktop entry name or untruncated executable name).
     pub name: String,
     /// Full command line (plain text).
     pub cmdline: String,
+    /// Optional themed icon name or path from the matching `.desktop` file.
+    pub icon: Option<String>,
     /// Owning user name (or numeric UID if not in `/etc/passwd`).
     pub user: String,
     /// Numeric owning UID.
@@ -149,8 +152,12 @@ pub struct ProcessInfo {
     pub nice: i32,
     /// Cumulative process CPU jiffies (utime + stime) for delta tracking.
     pub raw_jiffies: u64,
-    /// Heuristic: user-session interactive app rather than kernel/system daemon.
+    /// Interactive desktop app (owns a window or matches a user `.desktop` launcher).
     pub is_app: bool,
+    /// Essential system/session process whose End task / Kill buttons must be hidden (`#131`).
+    pub protected: bool,
+    /// Optional background group label (e.g. `"Windows app support"` for Wine helpers).
+    pub group_key: Option<String>,
 }
 
 /// Aggregated resource totals for one logged-in/active user.
@@ -332,6 +339,7 @@ pub struct Collector {
     proc_root: PathBuf,
     sys_root: PathBuf,
     passwd: HashMap<u32, String>,
+    desktop_index: HashMap<String, (String, Option<String>)>,
     cpu_model: String,
     current_uid: u32,
     prev_cpu: Option<CpuRaw>,
@@ -350,6 +358,206 @@ impl Default for Collector {
     }
 }
 
+fn build_desktop_exe_index() -> HashMap<String, (String, Option<String>)> {
+    let mut map = HashMap::new();
+    for app in desktop_entries::user_applications() {
+        let icon = app.icon.as_ref().and_then(IconExt::to_string).map(|s| s.to_string()).filter(|s| !s.is_empty());
+        // Match by .desktop Exec= binary basename (skipping env / wrappers / neodesk-compat).
+        if let Some(exec_key) = extract_desktop_exec_key(&app.executable) {
+            map.entry(exec_key).or_insert_with(|| (app.name.clone(), icon.clone()));
+        }
+        // Match by StartupWMClass / desktop id stem (e.g. `notepad++.exe` or `neodesk-explorer`).
+        let id_stem = app.id.trim_end_matches(".desktop").to_ascii_lowercase();
+        if let Some(last) = id_stem.rsplit('.').next()
+            && !last.is_empty()
+        {
+            map.entry(last.to_owned()).or_insert_with(|| (app.name.clone(), icon.clone()));
+        }
+        if let Some(app_id) = id_stem.strip_prefix("neodesk-win-")
+            && !app_id.is_empty()
+        {
+            map.entry(app_id.to_owned()).or_insert_with(|| (app.name.clone(), icon.clone()));
+        }
+    }
+    // Always ensure first-party NeoDesk interactive apps resolve cleanly by binary basename.
+    for (bin, label, icon) in [
+        ("neodesk-explorer", "File Explorer", "org.neodesk.FileExplorer"),
+        ("neodesk-terminal", "Terminal", "org.neodesk.Terminal"),
+        ("neodesk-store", "App Store", "org.neodesk.AppStore"),
+        ("neodesk-edit", "NeoDesk Edit", "org.neodesk.Edit"),
+        ("neodesk-notes", "Notes", "org.neodesk.Notes"),
+        ("neodesk-view", "Image Viewer", "org.neodesk.View"),
+        ("neodesk-player", "Media Player", "org.neodesk.Player"),
+        ("neodesk-calculator", "Calculator", "org.neodesk.Calculator"),
+        ("neodesk-camera", "Camera", "org.neodesk.Camera"),
+        ("neodesk-compat", "Games & Windows Apps", "org.neodesk.Games"),
+        ("neodesk-setup", "First-Run Setup", "org.neodesk.Setup"),
+    ] {
+        map.entry(bin.to_owned()).or_insert_with(|| (label.to_owned(), Some(icon.to_owned())));
+    }
+    map
+}
+
+fn extract_desktop_exec_key(exec: &str) -> Option<String> {
+    for raw in exec.split_whitespace() {
+        let tok = raw.trim_matches(['"', '\'']);
+        if tok.is_empty() || tok.starts_with('%') || tok.contains('=') {
+            continue;
+        }
+        let base = tok.rsplit(['/', '\\']).next().unwrap_or(tok).to_ascii_lowercase();
+        if matches!(
+            base.as_str(),
+            "env" | "sh" | "bash" | "flatpak" | "gtk-launch" | "neodesk-compat" | "wine" | "wine64"
+        ) {
+            continue;
+        }
+        return Some(base);
+    }
+    None
+}
+
+/// Extract the full, untruncated executable name from `/proc/<pid>/cmdline` (falling back to `comm`).
+#[must_use]
+pub fn extract_full_process_name(comm: &str, cmdline: &str) -> String {
+    let trimmed = cmdline.trim();
+    if trimmed.is_empty() || trimmed.starts_with('[') {
+        return comm.to_owned();
+    }
+    let mut tokens = trimmed.split_whitespace();
+    let Some(first) = tokens.next() else {
+        return comm.to_owned();
+    };
+    let clean_first = first.trim_matches(['"', '\'']);
+    let base_first = clean_first.rsplit(['/', '\\']).next().unwrap_or(clean_first);
+    // If launched through a wine wrapper or interpreter, pick the Windows `.exe` argument when present.
+    if matches!(
+        base_first.to_ascii_lowercase().as_str(),
+        "wine" | "wine64" | "wine-preloader" | "wine64-preloader" | "start.exe"
+    ) {
+        for tok in tokens {
+            let clean = tok.trim_matches(['"', '\'']);
+            if clean.starts_with('-') || clean.starts_with('/') {
+                continue;
+            }
+            let b = clean.rsplit(['/', '\\']).next().unwrap_or(clean);
+            if b.to_ascii_lowercase().ends_with(".exe") {
+                return b.to_owned();
+            }
+        }
+    }
+    if base_first.is_empty() { comm.to_owned() } else { base_first.to_owned() }
+}
+
+fn is_windows_helper_exe(exe_lower: &str) -> bool {
+    matches!(
+        exe_lower,
+        "wineserver"
+            | "winedevice.exe"
+            | "services.exe"
+            | "plugplay.exe"
+            | "rpcss.exe"
+            | "svchost.exe"
+            | "conhost.exe"
+            | "tabtip.exe"
+            | "explorer.exe"
+            | "start.exe"
+            | "winemenubuilder.exe"
+            | "mscorsvw.exe"
+            | "rundll32.exe"
+            | "wineboot.exe"
+            | "winecfg.exe"
+    )
+}
+
+fn is_background_daemon_exe(exe_lower: &str) -> bool {
+    matches!(
+        exe_lower,
+        "systemd"
+            | "(sd-pam)"
+            | "neodesk-comp"
+            | "neodesk-shell"
+            | "neodesk-bar"
+            | "neodesk-indexer"
+            | "neodesk-greeter"
+            | "neodesk-lock"
+            | "neodesk-helper"
+            | "dbus-daemon"
+            | "dbus-broker"
+            | "dbus-broker-launch"
+            | "pipewire"
+            | "pipewire-pulse"
+            | "wireplumber"
+            | "gnome-keyring-daemon"
+            | "ssh-agent"
+            | "gpg-agent"
+            | "dconf-service"
+            | "polkitd"
+            | "greetd"
+            | "cage"
+            | "xwayland"
+            | "bash"
+            | "zsh"
+            | "sh"
+            | "fish"
+            | "sudo"
+            | "su"
+            | "sshd"
+            | "login"
+            | "agetty"
+    ) || exe_lower.starts_with("xdg-desktop-portal")
+        || exe_lower.starts_with("xdg-document-portal")
+        || exe_lower.starts_with("xdg-permission-store")
+        || exe_lower.starts_with("at-spi")
+        || exe_lower.starts_with("gvfs")
+        || exe_lower.starts_with("waydroid")
+        || exe_lower.starts_with("lxc-")
+        || exe_lower.starts_with("polkit-")
+}
+
+/// Whether a process is essential to the OS or active NeoDesk desktop session and must not offer End task / Kill (`#131`).
+#[must_use]
+pub fn is_protected_process(pid: i32, self_pid: i32, exe_lower: &str) -> bool {
+    is_protected_pid(pid, self_pid)
+        || matches!(
+            exe_lower,
+            "systemd"
+                | "(sd-pam)"
+                | "neodesk-comp"
+                | "neodesk-shell"
+                | "neodesk-bar"
+                | "dbus-daemon"
+                | "dbus-broker"
+                | "dbus-broker-launch"
+                | "greetd"
+                | "cage"
+        )
+}
+
+fn live_compositor_window_classes(proc_root: &Path) -> HashSet<String> {
+    if proc_root != Path::new("/proc") {
+        return HashSet::new();
+    }
+    let backend = neodesk_core::compositor::active_backend();
+    let Ok(wins) = backend.windows() else {
+        return HashSet::new();
+    };
+    let mut classes = HashSet::new();
+    for w in wins {
+        for raw in [&w.wm_class, &w.initial_class] {
+            let low = raw.trim().to_ascii_lowercase();
+            if !low.is_empty() {
+                if let Some(last) = low.rsplit('.').next()
+                    && !last.is_empty()
+                {
+                    classes.insert(last.to_owned());
+                }
+                classes.insert(low);
+            }
+        }
+    }
+    classes
+}
+
 impl Collector {
     /// Create a collector reading from custom root directories (useful for tests).
     #[must_use]
@@ -359,10 +567,12 @@ impl Collector {
             .ok()
             .and_then(|s| parse_cpu_model(&s))
             .unwrap_or_else(|| "CPU".to_owned());
+        let desktop_index = if proc_root == Path::new("/proc") { build_desktop_exe_index() } else { HashMap::new() };
         Self {
             proc_root,
             sys_root,
             passwd,
+            desktop_index,
             cpu_model,
             current_uid: nix::unistd::getuid().as_raw(),
             prev_cpu: None,
@@ -449,6 +659,8 @@ impl Collector {
     #[allow(clippy::cast_precision_loss)]
     fn read_processes(&self, cpu_total_delta: u64, num_cores: usize) -> (Vec<ProcessInfo>, HashMap<i32, u64>, u32) {
         let page_bytes = page_size_bytes();
+        let self_pid = i32::try_from(std::process::id()).unwrap_or(0);
+        let window_classes = live_compositor_window_classes(&self.proc_root);
         let mut procs = Vec::new();
         let mut next_jiffies = HashMap::new();
         let mut total_threads = 0_u32;
@@ -477,14 +689,32 @@ impl Collector {
                 0.0
             };
             let user = self.passwd.get(&uid).cloned().unwrap_or_else(|| uid.to_string());
-            let is_app = uid == self.current_uid && parsed.rss_bytes > 0 && !cmdline.starts_with('[');
+            let full_exe = extract_full_process_name(&parsed.name, &cmdline);
+            let exe_lower = full_exe.to_ascii_lowercase();
+            let is_win_helper = is_windows_helper_exe(&exe_lower);
+            let protected = is_protected_process(pid, self_pid, &exe_lower);
+            let desktop_hit = if is_win_helper { None } else { self.desktop_index.get(&exe_lower) };
+            let (display_name, icon) = match desktop_hit {
+                Some((label, ico)) => (label.clone(), ico.clone()),
+                None => (full_exe, None),
+            };
+            let is_user_proc = uid == self.current_uid && parsed.rss_bytes > 0 && !cmdline.starts_with('[');
+            let is_app = is_user_proc
+                && !is_win_helper
+                && !protected
+                && !is_background_daemon_exe(&exe_lower)
+                && (window_classes.contains(&exe_lower)
+                    || desktop_hit.is_some()
+                    || Path::new(&exe_lower).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")));
+            let group_key = is_win_helper.then(|| "Windows app support".to_owned());
             total_threads = total_threads.saturating_add(parsed.threads);
             next_jiffies.insert(pid, parsed.jiffies);
             procs.push(ProcessInfo {
                 pid,
                 ppid: parsed.ppid,
-                name: parsed.name,
+                name: display_name,
                 cmdline,
+                icon,
                 user,
                 uid,
                 state: parsed.state,
@@ -495,6 +725,8 @@ impl Collector {
                 nice: parsed.nice,
                 raw_jiffies: parsed.jiffies,
                 is_app,
+                protected,
+                group_key,
             });
         }
         (procs, next_jiffies, total_threads)
@@ -817,7 +1049,7 @@ pub const fn is_protected_pid(pid: i32, self_pid: i32) -> bool {
     pid <= 1 || pid == self_pid
 }
 
-/// Send `SIGTERM` or `SIGKILL` to `pid`, refusing PID <= 1 and NeoDesk's own warm-shell PID.
+/// Send `SIGTERM` or `SIGKILL` to `pid`, refusing PID <= 1, NeoDesk's own warm-shell PID, and core session processes.
 ///
 /// # Errors
 /// PID is protected or the OS refused the signal (e.g. `EPERM` or `ESRCH`).
@@ -825,6 +1057,12 @@ pub fn signal_process(pid: i32, sig: Signal) -> Result<(), String> {
     let self_pid = i32::try_from(std::process::id()).unwrap_or(0);
     if is_protected_pid(pid, self_pid) {
         return Err(format!("refusing to signal protected PID {pid}"));
+    }
+    let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    let cmd = fs::read(format!("/proc/{pid}/cmdline")).map(|raw| format_cmdline(&raw)).unwrap_or_default();
+    let exe_lower = extract_full_process_name(comm.trim(), &cmd).to_ascii_lowercase();
+    if is_protected_process(pid, self_pid, &exe_lower) {
+        return Err(format!("refusing to end protected desktop process '{exe_lower}' (PID {pid})"));
     }
     kill(Pid::from_raw(pid), sig).map_err(|err| format!("could not signal PID {pid}: {err}"))
 }
@@ -1219,5 +1457,32 @@ mod tests {
         assert_eq!(format_bytes(1536), "2 KiB");
         assert_eq!(format_rate(2.5 * 1024.0 * 1024.0), "2.5 MB/s");
         assert_eq!(format_uptime(90_061), "1d 01:01:01");
+    }
+
+    #[test]
+    fn process_classification_extracts_full_names_groups_helpers_and_protects_session() {
+        assert_eq!(
+            extract_full_process_name("neodesk-explore", "/usr/bin/neodesk-explorer --tab /tmp"),
+            "neodesk-explorer"
+        );
+        assert_eq!(extract_full_process_name("neodesk-termina", "/usr/bin/neodesk-terminal"), "neodesk-terminal");
+        assert_eq!(
+            extract_full_process_name("DisplayLinkMana", "/usr/libexec/DisplayLinkManager"),
+            "DisplayLinkManager"
+        );
+        assert_eq!(
+            extract_full_process_name("notepad++.exe", "wine64 C:\\Program Files\\Notepad++\\notepad++.exe"),
+            "notepad++.exe"
+        );
+        assert!(is_windows_helper_exe("wineserver"));
+        assert!(is_windows_helper_exe("winedevice.exe"));
+        assert!(is_windows_helper_exe("services.exe"));
+        assert!(!is_windows_helper_exe("notepad++.exe"));
+
+        assert!(is_protected_process(1, 500, "systemd"));
+        assert!(is_protected_process(500, 500, "neodesk-shell"));
+        assert!(is_protected_process(200, 500, "neodesk-comp"));
+        assert!(is_protected_process(201, 500, "neodesk-shell"));
+        assert!(!is_protected_process(999, 500, "firefox"));
     }
 }

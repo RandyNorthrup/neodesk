@@ -1,7 +1,7 @@
 appearance — Appearance (preferences-desktop-appearance-symbolic)
 BASIC
  Theme
-  Choice 'Theme' — Recolours the whole desktop: NeoDesk, the bar, apps, borders, lock and login
+  Choice 'Theme' — Recolors the whole desktop: NeoDesk, the bar, apps, borders, lock and login
     · 'rose-gold': Rose Gold
     · 'slate': Slate
     · 'powder-blue': Powder Blue
@@ -43,6 +43,6 @@ ADVANCED
   Slider 'Gap at screen edges' [0..32 step 1 px]
   Toggle 'Game Mode' — Variable refresh and direct scanout for the focused game
  Themed programs
-  Items 'Programs NeoDesk themes' — Remove a program to keep its colours add='Add…' reorderable=False
+  Items 'Programs NeoDesk themes' — Remove a program to keep its colors add='Add…' reorderable=False
   Choice 'Add a program back'
     · '': —

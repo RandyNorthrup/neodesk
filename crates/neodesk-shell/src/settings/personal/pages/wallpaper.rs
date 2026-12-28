@@ -25,7 +25,7 @@ use crate::wallpaper_live;
 
 /// How an image fits the screen.
 pub const FITS: [(&str, &str); 4] =
-    [("fill", "Fill the screen"), ("fit", "Fit inside"), ("centre", "Centre"), ("stretch", "Stretch")];
+    [("fill", "Fill the screen"), ("fit", "Fit inside"), ("centre", "Center"), ("stretch", "Stretch")];
 
 /// Preset slideshow intervals offered in the dropdown (in minutes).
 pub const SLIDESHOW_INTERVALS: [(&str, &str); 7] = [
@@ -73,7 +73,7 @@ pub fn check_wallpaper_source(value: &str, home: &Path) -> Res<PathBuf> {
 /// Not a colour like #0d0809.
 pub fn check_colour(value: &str) -> Res<String> {
     if !COLOUR.is_match(strip(value)).unwrap_or(false) {
-        return Err(SettingError(format!("{value} is not a colour like #0d0809")));
+        return Err(SettingError(format!("{value} is not a color like #0d0809")));
     }
     Ok(strip(value).to_lowercase())
 }
@@ -234,8 +234,8 @@ impl Wallpaper {
         let mut active_is_live = false;
 
         if is_colour_mode {
-            active_title = format!("Solid Colour ({})", cfg.colour);
-            "0% GPU static colour backdrop".clone_into(&mut active_subtitle);
+            active_title = format!("Solid Color ({})", cfg.colour);
+            "0% GPU static color backdrop".clone_into(&mut active_subtitle);
             active_preview = None;
             active_media = None;
         } else if let Some(ref cur_path) = current_expanded
@@ -325,10 +325,10 @@ impl Wallpaper {
                 vec![
                     choice(
                         "Show",
-                        always(|| options(&[("image", "Image or live wallpaper"), ("colour", "Solid colour")])),
+                        always(|| options(&[("image", "Image or live wallpaper"), ("colour", "Solid color")])),
                         get(move || Ok(s1.settings()?.mode)),
                         self.desktop.text_setter("wallpaper", "mode"),
-                        "Switch between wallpaper media and a pure static colour backdrop",
+                        "Switch between wallpaper media and a pure static color backdrop",
                     ),
                     choice(
                         "Fit",
@@ -345,11 +345,11 @@ impl Wallpaper {
                         "Direct file or Wallpaper Engine / Lively folder path",
                     ),
                     text(
-                        "Backdrop colour",
+                        "Backdrop color",
                         get(move || Ok(s4.settings()?.colour)),
                         set(move |value: String| s5.set_colour(&value)),
                         "#0d0809",
-                        "Used in Solid colour mode and behind letterboxed wallpapers",
+                        "Used in Solid color mode and behind letterboxed wallpapers",
                     ),
                 ],
             ),
@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn colours_are_checked_and_lowered() {
         assert_eq!(check_colour(" #0D0809 "), Ok("#0d0809".to_owned()));
-        assert_eq!(check_colour("#0d080"), Err(SettingError::new("#0d080 is not a colour like #0d0809")));
+        assert_eq!(check_colour("#0d080"), Err(SettingError::new("#0d080 is not a color like #0d0809")));
     }
 
     #[test]

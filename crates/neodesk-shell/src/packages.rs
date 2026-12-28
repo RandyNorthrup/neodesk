@@ -31,6 +31,10 @@ pub enum Source {
     Foreign,
     /// A Flatpak.
     Flatpak,
+    /// A Windows application installed via NeoDesk compatibility support.
+    Windows,
+    /// An Android application installed via NeoDesk compatibility support.
+    Android,
     /// A desktop file no package owns.
     Unknown,
 }
@@ -52,7 +56,11 @@ impl PackageInfo {
     /// Whether Uninstall is offered.
     #[must_use]
     pub fn removable(&self) -> bool {
-        !self.system && matches!(self.source, Source::Repository | Source::Foreign | Source::Flatpak)
+        !self.system
+            && matches!(
+                self.source,
+                Source::Repository | Source::Foreign | Source::Flatpak | Source::Windows | Source::Android
+            )
     }
 }
 
@@ -123,13 +131,107 @@ pub fn parse_info(text: &str) -> HashMap<String, HashMap<String, String>> {
     packages
 }
 
+/// `neodesk-compat` binary used to uninstall Windows and Android apps.
+pub const COMPAT: &str = "neodesk-compat";
+
+fn dir_size_bounded(root: &std::path::Path, depth: u8) -> u64 {
+    if depth == 0 {
+        return 0;
+    }
+    let Ok(read) = std::fs::read_dir(root) else { return 0 };
+    let mut total = 0_u64;
+    for entry in read.flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_file() {
+            total = total.saturating_add(meta.len());
+        } else if meta.is_dir() {
+            total = total.saturating_add(dir_size_bounded(&entry.path(), depth - 1));
+        }
+    }
+    total
+}
+
+fn compat_desktop_info(path: &str, basename: &str) -> Option<(Source, String, Option<u64>)> {
+    if let Some(app_id) = basename.strip_prefix("neodesk-win-").and_then(|s| s.strip_suffix(".desktop"))
+        && !app_id.is_empty()
+    {
+        let size = neodesk_core::paths::resolve().ok().and_then(|dirs| {
+            let pfx = dirs.data_home.join("neodesk/compat/windows").join(app_id);
+            pfx.is_dir().then(|| dir_size_bounded(&pfx, 5))
+        });
+        return Some((Source::Windows, app_id.to_owned(), size));
+    }
+    if let Some(pkg) = basename.strip_prefix("neodesk-android-").and_then(|s| s.strip_suffix(".desktop"))
+        && !pkg.is_empty()
+    {
+        return Some((Source::Android, pkg.to_owned(), None));
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut compat_kind: Option<&str> = None;
+    let mut app_id: Option<&str> = None;
+    let mut exec_line: Option<&str> = None;
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(v) = t.strip_prefix("X-NeoDesk-Compat=") {
+            compat_kind = Some(v.trim());
+        } else if let Some(v) = t.strip_prefix("X-NeoDesk-Compat-Platform=") {
+            compat_kind = Some(v.trim());
+        } else if let Some(v) = t.strip_prefix("X-NeoDesk-AppId=") {
+            app_id = Some(v.trim());
+        } else if let Some(v) = t.strip_prefix("Exec=") {
+            exec_line = Some(v.trim());
+        }
+    }
+    if compat_kind.is_some_and(|k| k.eq_ignore_ascii_case("windows")) {
+        let id = app_id
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                exec_line.and_then(|ex| {
+                    let tokens: Vec<&str> = ex.split_whitespace().collect();
+                    tokens
+                        .windows(2)
+                        .find_map(|w| (w[0] == "--launch").then_some(w[1].trim_matches(['"', '\'']).to_owned()))
+                })
+            })
+            .unwrap_or_else(|| basename.strip_suffix(".desktop").unwrap_or(basename).to_owned());
+        let size = neodesk_core::paths::resolve().ok().and_then(|dirs| {
+            let pfx = dirs.data_home.join("neodesk/compat/windows").join(&id);
+            pfx.is_dir().then(|| dir_size_bounded(&pfx, 5))
+        });
+        return Some((Source::Windows, id, size));
+    }
+    if compat_kind.is_some_and(|k| k.eq_ignore_ascii_case("android")) {
+        let pkg = app_id
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| basename.strip_suffix(".desktop").unwrap_or(basename).to_owned(), str::to_owned);
+        return Some((Source::Android, pkg, None));
+    }
+    None
+}
+
 /// [`PackageInfo`] for each desktop file path.
 ///
 /// # Errors
 /// A pacman query could not run (the Python implementation then had no package details at all).
 pub fn catalogue(files: &[String], run: Run<'_>) -> Result<HashMap<String, PackageInfo>, String> {
     let mut owners: HashMap<String, String> = HashMap::new();
-    let native: Vec<&String> = files.iter().filter(|f| !f.contains(FLATPAK_EXPORT)).collect();
+    let mut compat_map: HashMap<String, (Source, String, Option<u64>)> = HashMap::new();
+    let mut native: Vec<&String> = Vec::new();
+    for path in files {
+        if path.contains(FLATPAK_EXPORT) {
+            continue;
+        }
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        if let Some(info) = compat_desktop_info(path, basename) {
+            compat_map.insert(path.clone(), info);
+        } else {
+            native.push(path);
+        }
+    }
     if !native.is_empty() {
         let mut argv = vec![PACMAN.to_owned(), "-Qo".to_owned()];
         argv.extend(native.iter().map(|f| (*f).clone()));
@@ -164,6 +266,8 @@ pub fn catalogue(files: &[String], run: Run<'_>) -> Result<HashMap<String, Packa
                 size_bytes: None,
                 system: mandatory_app,
             }
+        } else if let Some((source, pkg, size_bytes)) = compat_map.remove(path) {
+            PackageInfo { source, package: Some(pkg), size_bytes, system: false }
         } else if let Some(package) = owners.get(path) {
             let fields = info.get(package);
             let size = fields.and_then(|f| f.get("Installed Size")).map_or("", String::as_str);
@@ -191,27 +295,57 @@ impl std::fmt::Display for UninstallError {
     }
 }
 
-/// Remove the app's package: pacman through the polkit helper (asks for the admin password), or flatpak.
+/// Remove the app's package: pacman through the polkit helper, flatpak, or `neodesk-compat` for Windows/Android apps.
 ///
 /// # Errors
-/// It is not removable, the helper refused or failed, or flatpak failed (the message says which).
+/// It is not removable, the helper refused or failed, or the uninstaller failed (the message says which).
 pub fn uninstall(info: &PackageInfo, run: StatusRunner<'_>) -> Result<(), UninstallError> {
     let Some(package) = info.package.as_deref().filter(|_| info.removable()) else {
         return Err(UninstallError("this app is part of the system or not installed by a package manager".to_owned()));
     };
-    if info.source != Source::Flatpak {
-        return helper::ask(&["remove-package", package], &format!("{package} was not removed"), run)
-            .map_err(|HelperError(message)| UninstallError(message));
+    match info.source {
+        Source::Repository | Source::Foreign => {
+            helper::ask(&["remove-package", package], &format!("{package} was not removed"), run)
+                .map_err(|HelperError(message)| UninstallError(message))
+        }
+        Source::Flatpak => {
+            let argv: Vec<String> =
+                [FLATPAK, "uninstall", "--noninteractive", "--", package].iter().map(|s| (*s).to_owned()).collect();
+            let (code, output) =
+                run(&argv).map_err(|reason| UninstallError(format!("{package} was not removed: {reason}")))?;
+            if code != 0 {
+                let said = pyrepr::strip(&output);
+                let why = if said.is_empty() { format!("exit {code}") } else { said.to_owned() };
+                return Err(UninstallError(format!("{package} was not removed: {why}")));
+            }
+            Ok(())
+        }
+        Source::Windows => {
+            let argv = vec![COMPAT.to_owned(), "--uninstall".to_owned(), package.to_owned()];
+            let (code, output) =
+                run(&argv).map_err(|reason| UninstallError(format!("{package} was not removed: {reason}")))?;
+            if code != 0 {
+                let said = pyrepr::strip(&output);
+                let why = if said.is_empty() { format!("exit {code}") } else { said.to_owned() };
+                return Err(UninstallError(format!("{package} was not removed: {why}")));
+            }
+            Ok(())
+        }
+        Source::Android => {
+            let argv = vec![COMPAT.to_owned(), "--uninstall-android".to_owned(), package.to_owned()];
+            let (code, output) =
+                run(&argv).map_err(|reason| UninstallError(format!("{package} was not removed: {reason}")))?;
+            if code != 0 {
+                let said = pyrepr::strip(&output);
+                let why = if said.is_empty() { format!("exit {code}") } else { said.to_owned() };
+                return Err(UninstallError(format!("{package} was not removed: {why}")));
+            }
+            Ok(())
+        }
+        Source::Unknown => {
+            Err(UninstallError("this app is part of the system or not installed by a package manager".to_owned()))
+        }
     }
-    let argv: Vec<String> =
-        [FLATPAK, "uninstall", "--noninteractive", "--", package].iter().map(|s| (*s).to_owned()).collect();
-    let (code, output) = run(&argv).map_err(|reason| UninstallError(format!("{package} was not removed: {reason}")))?;
-    if code != 0 {
-        let said = pyrepr::strip(&output);
-        let why = if said.is_empty() { format!("exit {code}") } else { said.to_owned() };
-        return Err(UninstallError(format!("{package} was not removed: {why}")));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -272,6 +406,39 @@ mod tests {
         assert_eq!(
             uninstall(&flatpak, &|_| Ok((1, " no \n".to_owned()))).unwrap_err().0,
             "org.App was not removed: no"
+        );
+    }
+
+    #[test]
+    fn windows_and_android_apps_are_detected_and_removable() {
+        let files = vec![
+            "/home/u/.local/share/applications/neodesk-win-notepadpp.desktop".to_owned(),
+            "/home/u/.local/share/applications/neodesk-android-com.spotify.music.desktop".to_owned(),
+        ];
+        let found = catalogue(&files, &|_| panic!("pacman should not be queried for compat desktop files")).unwrap();
+        let win = &found[&files[0]];
+        assert_eq!(win.source, Source::Windows);
+        assert_eq!(win.package.as_deref(), Some("notepadpp"));
+        assert!(win.removable());
+
+        let android = &found[&files[1]];
+        assert_eq!(android.source, Source::Android);
+        assert_eq!(android.package.as_deref(), Some("com.spotify.music"));
+        assert!(android.removable());
+
+        let calls = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+        let runner = |argv: &[String]| {
+            calls.borrow_mut().push(argv.to_vec());
+            Ok((0, String::new()))
+        };
+        assert_eq!(uninstall(win, &runner), Ok(()));
+        assert_eq!(uninstall(android, &runner), Ok(()));
+        assert_eq!(
+            calls.borrow().as_slice(),
+            &[
+                vec!["neodesk-compat".to_owned(), "--uninstall".to_owned(), "notepadpp".to_owned()],
+                vec!["neodesk-compat".to_owned(), "--uninstall-android".to_owned(), "com.spotify.music".to_owned()],
+            ]
         );
     }
 }

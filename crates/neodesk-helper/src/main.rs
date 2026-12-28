@@ -1315,6 +1315,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             security_ops::firewall_enable(env)?;
             Ok(EXIT_OK)
         }
+        ["firewall-toggle", mode] => {
+            security_ops::firewall_toggle(mode, env)?;
+            Ok(EXIT_OK)
+        }
         ["firewall-default-zone", zone] => {
             security_ops::firewall_default_zone(zone, env)?;
             Ok(EXIT_OK)

@@ -4,10 +4,10 @@ BASIC
   Toggle 'Do not disturb' — Notifications are kept in the history but not shown
   Choice 'Position'
     · 'top-right': Top right
-    · 'top-center': Top centre
+    · 'top-center': Top center
     · 'top-left': Top left
     · 'bottom-right': Bottom right
-    · 'bottom-center': Bottom centre
+    · 'bottom-center': Bottom center
     · 'bottom-left': Bottom left
 ADVANCED
  Apps

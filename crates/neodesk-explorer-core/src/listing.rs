@@ -46,7 +46,7 @@ impl std::fmt::Display for ListError {
             Self::NotAFolder(what) => write!(f, "{what} is not a folder."),
             Self::RecycleBin => f.write_str(trash::MSG_UNAVAILABLE),
             Self::Unavailable(why) => write!(f, "This location is unavailable: {why}"),
-            Self::Cancelled => f.write_str("Cancelled"),
+            Self::Cancelled => f.write_str("Canceled"),
         }
     }
 }

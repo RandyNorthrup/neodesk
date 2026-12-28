@@ -426,7 +426,7 @@ fn wait_for_callback(listener: &TcpListener, expected_state: &str, timeout: Dura
     let result = parse_callback_request(&head, expected_state);
     let (status, message) = match &result {
         Ok(_) => ("200 OK", "NeoDesk sign-in succeeded. You can close this browser tab."),
-        Err(_) => ("400 Bad Request", "NeoDesk sign-in failed or was cancelled. You can close this tab."),
+        Err(_) => ("400 Bad Request", "NeoDesk sign-in failed or was canceled. You can close this tab."),
     };
     let html = format!(
         "<!doctype html><html><body style=\"font-family:sans-serif;background:#161217;color:#f0d4cf;padding:40px;text-align:center\"><h2>{message}</h2></body></html>"

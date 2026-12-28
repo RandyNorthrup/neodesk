@@ -265,7 +265,7 @@ fn build_color_swatches(state: &Rc<RefCell<EditorState>>) -> gtk::Box {
             .valign(gtk::Align::Center)
             .css_classes(["editor-swatch", cls.as_str()])
             .build();
-        b.update_property(&[gtk::accessible::Property::Label(&format!("Colour {name}"))]);
+        b.update_property(&[gtk::accessible::Property::Label(&format!("Color {name}"))]);
         if idx == 0 {
             b.add_css_class("active-swatch");
         }

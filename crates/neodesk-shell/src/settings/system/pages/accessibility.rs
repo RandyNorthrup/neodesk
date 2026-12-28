@@ -77,7 +77,7 @@ impl AccessibilityPage {
                                 "Reduced motion",
                                 get(move || motion_read.reduced_motion()),
                                 set(move |on: bool| motion_write.set_reduced_motion(on)),
-                                "Minimise desktop transitions and animations",
+                                "Minimize desktop transitions and animations",
                             ),
                         ],
                     ),

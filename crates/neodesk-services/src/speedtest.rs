@@ -133,7 +133,7 @@ pub fn format_summary(result: &SpeedResult) -> String {
 }
 
 fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) { Err("Speed test cancelled".to_owned()) } else { Ok(()) }
+    if cancel.load(Ordering::Relaxed) { Err("Speed test canceled".to_owned()) } else { Ok(()) }
 }
 
 fn send_request(

@@ -279,7 +279,7 @@ pub fn is_mandatory_app_id(app_id: &str) -> bool {
 pub fn pkexec_reason(code: i32) -> Option<&'static str> {
     match code {
         126 => Some("the administrator password was not given"),
-        127 => Some("authorisation failed"),
+        127 => Some("authorization failed"),
         _ => None,
     }
 }
@@ -471,7 +471,7 @@ mod tests {
     fn helper_error_pkexec_reasons_and_status_runners() {
         assert_eq!(HelperError("denied".to_owned()).to_string(), "denied");
         assert_eq!(pkexec_reason(126), Some("the administrator password was not given"));
-        assert_eq!(pkexec_reason(127), Some("authorisation failed"));
+        assert_eq!(pkexec_reason(127), Some("authorization failed"));
         assert_eq!(pkexec_reason(1), None);
 
         let err = ask_output(&["op"], "failed op", &|_| Err("spawn failed".to_owned())).unwrap_err();

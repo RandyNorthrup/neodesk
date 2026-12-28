@@ -811,7 +811,7 @@ impl UsersPage {
                     "Accounts on this device",
                     get(move || p_list.user_rows()),
                     "No local accounts found",
-                    "Human accounts with interactive login shells",
+                    "People who can sign in",
                 )],
             ),
         ];

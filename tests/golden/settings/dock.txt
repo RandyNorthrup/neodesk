@@ -7,7 +7,7 @@ BASIC
   Items 'Pinned apps, left to right' add='Add…' reorderable=True
   Choice 'Pin an app'
  Magnification
-  Toggle 'Magnify on hover' — The tile under the pointer grows while the dock is open, its neighbours a little less
+  Toggle 'Magnify on hover' — The tile under the pointer grows while the dock is open, its neighbors a little less
   Slider 'Size' — How much the tile under the pointer grows [1..2 step 0.1x]
  Waking the orb
   Choice 'Wake key' — Tapping Super alone opens the dock; Super used in a shortcut does not

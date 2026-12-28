@@ -3,9 +3,16 @@
 
 //! CUPS printers & print-queue backend for `Settings → Printers & scanners`.
 
-use std::process::Command;
+use std::cell::RefCell;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use wait_timeout::ChildExt as _;
 
 use crate::settings::controls::{Res, SettingError};
+
+const DISCOVER_CACHE_TTL: Duration = Duration::from_secs(15);
+const DISCOVER_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A configured CUPS printer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,14 +47,99 @@ pub fn is_valid_printer_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-/// Validate a CUPS device URI (`ipp://`, `ipps://`, `socket://`, `usb://`, `lpd://`).
+/// A printer discovered automatically on the local network or USB (`lpinfo -v`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredPrinter {
+    /// Clean suggested CUPS queue name (valid per [`is_valid_printer_name`]).
+    pub queue_name: String,
+    /// Human-friendly printer label.
+    pub label: String,
+    /// Device URI (`ipp://`, `ipps://`, `dnssd://`, `socket://`, `usb://`).
+    pub uri: String,
+}
+
+/// Validate a CUPS device URI (`ipp://`, `ipps://`, `dnssd://`, `socket://`, `usb://`, `lpd://`).
 #[must_use]
 pub fn is_valid_printer_uri(uri: &str) -> bool {
     let trimmed = uri.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return false;
     }
-    ["ipp://", "ipps://", "socket://", "usb://", "lpd://"].iter().any(|p| trimmed.starts_with(p))
+    ["ipp://", "ipps://", "dnssd://", "socket://", "usb://", "lpd://"].iter().any(|p| trimmed.starts_with(p))
+}
+
+fn sanitize_queue_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_us = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+            if out.is_empty() && ch == '-' {
+                continue;
+            }
+            out.push(ch);
+            prev_us = false;
+        } else if !prev_us && !out.is_empty() {
+            out.push('_');
+            prev_us = true;
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('_').to_owned();
+    if trimmed.is_empty() { "Network_Printer".to_owned() } else { trimmed }
+}
+
+fn decode_uri_label(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+            && (val.is_ascii_graphic() || val == b' ')
+        {
+            out.push(char::from(val));
+            i += 3;
+            continue;
+        }
+        out.push(char::from(bytes[i]));
+        i += 1;
+    }
+    out
+}
+
+/// Parse `lpinfo -v` output into concrete network/USB [`DiscoveredPrinter`]s (ignoring bare scheme stubs).
+#[must_use]
+pub fn parse_discovered_printers(output: &str) -> Vec<DiscoveredPrinter> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in output.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(class), Some(uri)) = (parts.next(), parts.next()) else { continue };
+        if !matches!(class, "network" | "direct") || !is_valid_printer_uri(uri) {
+            continue;
+        }
+        // Skip generic backend stubs like `network ipp` (already excluded by `://`) or bare `ipp://`
+        let after_scheme = uri.split_once("://").map_or("", |(_, r)| r);
+        if after_scheme.is_empty() || !seen.insert(uri.to_owned()) {
+            continue;
+        }
+        let raw_label = if uri.starts_with("dnssd://") {
+            decode_uri_label(after_scheme.split("._").next().unwrap_or(after_scheme))
+        } else if uri.starts_with("usb://") {
+            decode_uri_label(after_scheme.split('?').next().unwrap_or(after_scheme)).replace('/', " ")
+        } else {
+            after_scheme.split('/').next().unwrap_or(after_scheme).to_owned()
+        };
+        let label = raw_label.trim().to_owned();
+        let display = if label.is_empty() { uri.to_owned() } else { label };
+        let queue_name = sanitize_queue_name(&display);
+        out.push(DiscoveredPrinter { queue_name, label: display, uri: uri.to_owned() });
+    }
+    out
 }
 
 /// Parse `lpstat -p -d` output into a list of [`Printer`]s.
@@ -140,6 +232,13 @@ pub trait PrintersBackend {
     /// # Errors
     /// Invalid name/URI or `lpadmin` failed.
     fn add_printer(&self, name: &str, uri: &str) -> Res<String>;
+    /// Printers discovered on the local network or USB (`lpinfo -v`).
+    ///
+    /// # Errors
+    /// Discovery tool unavailable.
+    fn discovered_printers(&self) -> Res<Vec<DiscoveredPrinter>> {
+        Ok(Vec::new())
+    }
     /// Remove a configured printer.
     ///
     /// # Errors
@@ -149,7 +248,9 @@ pub trait PrintersBackend {
 
 /// Live CUPS CLI backend.
 #[derive(Default)]
-pub struct CupsBackend;
+pub struct CupsBackend {
+    discovery_cache: RefCell<Option<(Instant, Vec<DiscoveredPrinter>)>>,
+}
 
 fn run_cmd(program: &str, args: &[&str]) -> Res<String> {
     let out = Command::new(program)
@@ -213,7 +314,7 @@ impl PrintersBackend for CupsBackend {
             return Err(SettingError::new("invalid job id"));
         }
         run_cmd("cancel", &[id])?;
-        Ok(format!("Cancelled print job {id}"))
+        Ok(format!("Canceled print job {id}"))
     }
 
     fn add_printer(&self, name: &str, uri: &str) -> Res<String> {
@@ -225,6 +326,37 @@ impl PrintersBackend for CupsBackend {
         }
         run_cmd("lpadmin", &["-p", name, "-E", "-v", uri.trim(), "-m", "everywhere"])?;
         Ok(format!("Added printer {name}"))
+    }
+
+    fn discovered_printers(&self) -> Res<Vec<DiscoveredPrinter>> {
+        if let Some((when, cached)) = self.discovery_cache.borrow().as_ref()
+            && when.elapsed() < DISCOVER_CACHE_TTL
+        {
+            return Ok(cached.clone());
+        }
+        let mut child = Command::new("lpinfo")
+            .args(["--timeout", "2", "-v"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| SettingError(format!("CUPS tool `lpinfo` is not installed: {err}")))?;
+        let found = match child.wait_timeout(DISCOVER_TIMEOUT) {
+            Ok(Some(status)) if status.success() => {
+                let mut buf = String::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = std::io::Read::read_to_string(&mut out, &mut buf);
+                }
+                parse_discovered_printers(&buf)
+            }
+            Ok(Some(_)) => Vec::new(),
+            Ok(None) | Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Vec::new()
+            }
+        };
+        self.discovery_cache.replace(Some((Instant::now(), found.clone())));
+        Ok(found)
     }
 
     fn remove_printer(&self, name: &str) -> Res<String> {

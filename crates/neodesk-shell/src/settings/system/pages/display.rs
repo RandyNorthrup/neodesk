@@ -479,10 +479,10 @@ impl DisplayPage {
                             let page = p(self);
                             set(move |on: bool| page.night(|n| n.enabled = on))
                         },
-                        "Shift display colours warmer in the evening to reduce eye strain",
+                        "Shift display colors warmer in the evening to reduce eye strain",
                     ),
                     slider(
-                        "Colour temperature",
+                        "Color temperature",
                         KELVIN_RANGE.0,
                         KELVIN_RANGE.1,
                         KELVIN_STEP,
@@ -524,14 +524,14 @@ impl DisplayPage {
                     always(move || time_options(&s1.sunset.read().start, &[16, 17, 18, 19, 20, 21, 22, 23])),
                     always(move || s2.sunset.read().start),
                     set(move |value: String| s3.night(|n| value.clone_into(&mut n.start))),
-                    "When warm evening colours turn on",
+                    "When warm evening colors turn on",
                 ),
                 choice(
                     "Ends at",
                     always(move || time_options(&s4.sunset.read().end, &[4, 5, 6, 7, 8, 9, 10, 11])),
                     always(move || s5.sunset.read().end),
                     set(move |value: String| s6.night(|n| value.clone_into(&mut n.end))),
-                    "When normal daytime colours return",
+                    "When normal daytime colors return",
                 ),
             ],
         )]

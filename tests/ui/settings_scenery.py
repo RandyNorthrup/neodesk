@@ -128,6 +128,7 @@ def programs(monitors_file: Path = MONITORS) -> dict[str, str]:
         "hyprctl": _tool("hyprctl", hyprctl),
         "nmcli": _tool("nmcli"),
         "lpstat": _tool("lpstat", "exit 0\n"),
+        "lpinfo": _tool("lpinfo", "exit 0\n"),
         "checkupdates": _tool("checkupdates", "exit 2\n"),
         "pacman": _tool("pacman", "exit 1\n"),
         "flatpak": _tool("flatpak", "exit 1\n"),

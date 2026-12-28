@@ -897,7 +897,7 @@ fn invoke_helper_start(payload_json: &str) -> Result<DriveShareStatus, String> {
     if !out.status.success() {
         let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if err_msg.is_empty() {
-            "Target Drive Share was cancelled or failed to start.".to_owned()
+            "Target Drive Share was canceled or failed to start.".to_owned()
         } else {
             err_msg
         });

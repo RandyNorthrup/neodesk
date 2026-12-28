@@ -894,7 +894,7 @@ fn the_pairing_agent_answers_every_call() {
         }
         assert_eq!(
             notes.borrow().last().map(String::as_str),
-            Some("Pairing cancelled: the code is the 6 digits shown on the device")
+            Some("Pairing canceled: the code is the 6 digits shown on the device")
         );
         assert_eq!(reply("RequestPinCode", passkey.clone(), typed("pin", "0000")).1, "('0000',)");
         let service =

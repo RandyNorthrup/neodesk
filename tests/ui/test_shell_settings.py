@@ -226,8 +226,8 @@ def changes(run: Session) -> None:
         open_page(shell, page, switch)
         toggle(shell, switch)
     close(shell)  # opened afresh, the keyboard starts on the sidebar's selected row
-    open_page(shell, "wallpaper", "Backdrop colour")
-    type_into(shell, "Backdrop colour", "#102030")
+    open_page(shell, "wallpaper", "Backdrop color")
+    type_into(shell, "Backdrop color", "#102030")
     open_page(shell, "about", "Device name")  # the keyboard goes to About's row, the sidebar's last
     type_into(shell, "Device name", "Study Laptop", forward=True)
 
@@ -370,10 +370,10 @@ def test_opening_switching_and_closing(implementation: str, tmp_path: Path) -> N
 def test_a_refused_value_is_explained_and_not_saved(implementation: str, tmp_path: Path) -> None:
     with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
         shell = run.shell
-        open_page(shell, "wallpaper", "Backdrop colour")
+        open_page(shell, "wallpaper", "Backdrop color")
         before = (run.home / WRITTEN[0]).read_text(encoding="utf-8")
-        type_into(shell, "Backdrop colour", "teal")
-        assert wait_for(lambda: node(shell, "teal is not a colour like #0d0809", ("label",)) is not None)
+        type_into(shell, "Backdrop color", "teal")
+        assert wait_for(lambda: node(shell, "teal is not a color like #0d0809", ("label",)) is not None)
         assert (run.home / WRITTEN[0]).read_text(encoding="utf-8") == before, "nothing was saved"
 
 
@@ -449,8 +449,8 @@ def test_the_keyboard_follows_to_the_page_shown(implementation: str, tmp_path: P
     """The keyboard stayed in a page that went away, and typing changed a field no one could see (fixed in both)."""
     with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
         shell = run.shell
-        open_page(shell, "wallpaper", "Backdrop colour")
-        tab_to(shell, "Backdrop colour", TEXT_ROLES)
+        open_page(shell, "wallpaper", "Backdrop color")
+        tab_to(shell, "Backdrop color", TEXT_ROLES)
         open_page(shell, "about", "Device name")
 
         def focused() -> list[tuple[object, object]]:

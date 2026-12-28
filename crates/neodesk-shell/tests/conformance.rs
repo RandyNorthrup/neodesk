@@ -386,6 +386,8 @@ fn package_details_are_read_as_before() {
             Source::Repository => "repository",
             Source::Foreign => "foreign",
             Source::Flatpak => "flatpak",
+            Source::Windows => "windows",
+            Source::Android => "android",
             Source::Unknown => "unknown",
         };
         assert_eq!(json!([source, got.package, got.size_bytes, got.system, got.removable()]), *want, "{path}");

@@ -105,7 +105,7 @@ impl NightLightConfig {
     /// Temperature is outside `1500..=6500` K or either time is not valid `"HH:MM"`.
     pub fn validate(&self) -> Result<(), String> {
         if !(MIN_KELVIN..=MAX_KELVIN).contains(&self.temperature) {
-            return Err(format!("colour temperature is {MIN_KELVIN} to {MAX_KELVIN} K"));
+            return Err(format!("color temperature is {MIN_KELVIN} to {MAX_KELVIN} K"));
         }
         parse_hhmm(&self.start)?;
         parse_hhmm(&self.end)?;

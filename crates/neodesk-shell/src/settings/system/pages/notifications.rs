@@ -16,10 +16,10 @@ use crate::settings::system::backends::notifications::Notifications;
 /// Where notifications can appear.
 pub const POSITION_LABELS: [(&str, &str); 6] = [
     ("top-right", "Top right"),
-    ("top-center", "Top centre"),
+    ("top-center", "Top center"),
     ("top-left", "Top left"),
     ("bottom-right", "Bottom right"),
-    ("bottom-center", "Bottom centre"),
+    ("bottom-center", "Bottom center"),
     ("bottom-left", "Bottom left"),
 ];
 /// How long notifications stay, in seconds (0: until dismissed).

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Randy Northrup
 
-"""Outside-in Wayland UI tests for the native Screen Colour Picker (`neodesk colour-picker`)."""
+"""Outside-in Wayland UI tests for the native Screen Color Picker (`neodesk colour-picker`)."""
 
 import os
 from pathlib import Path
@@ -25,7 +25,7 @@ def test_colour_picker_captures_screen_picks_swatch_and_persists_history(tmp_pat
         assert wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
 
         assert shell.request("colour-picker", action="open", format="hex") == {"open": True}
-        assert wait_for(lambda: bool(shell.showing("Screen Colour Picker", "frame")))
+        assert wait_for(lambda: bool(shell.showing("Screen Color Picker", "frame")))
 
         # Pick the center pixel via IPC and verify a valid #RRGGBB hex string was recorded & persisted.
         picked = shell.request("colour-picker", action="pick")
@@ -35,7 +35,7 @@ def test_colour_picker_captures_screen_picks_swatch_and_persists_history(tmp_pat
         assert len(colour) == 7
         assert colour.startswith("#")
         assert picked["open"] is False
-        assert wait_for(lambda: not shell.showing("Screen Colour Picker", "frame"))
+        assert wait_for(lambda: not shell.showing("Screen Color Picker", "frame"))
 
         hist = shell.request("colour-picker", action="history")
         assert isinstance(hist, dict)
@@ -50,6 +50,6 @@ def test_colour_picker_captures_screen_picks_swatch_and_persists_history(tmp_pat
 
         # Re-open and cancel cleanly with Escape.
         assert shell.request("colour-picker", action="open", format="rgb") == {"open": True}
-        assert wait_for(lambda: bool(shell.showing("Screen Colour Picker", "frame")))
+        assert wait_for(lambda: bool(shell.showing("Screen Color Picker", "frame")))
         shell.key("Escape")
-        assert wait_for(lambda: not shell.showing("Screen Colour Picker", "frame"))
+        assert wait_for(lambda: not shell.showing("Screen Color Picker", "frame"))

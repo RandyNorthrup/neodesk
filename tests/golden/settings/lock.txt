@@ -18,7 +18,7 @@ BASIC
     · 'pin4': 4-digit PIN
     · 'pin6': 6-digit PIN
     · 'alphanumeric': Alphanumeric (with letters)
-  Text 'Set or change PIN' — Stored as a salted PBKDF2-HMAC-SHA256 hash; asks for the administrator password placeholder='Enter new PIN'
+  Text 'Set or change PIN' — Stored securely; asks for the administrator password placeholder='Enter new PIN'
   Action 'Remove PIN' — Asks for the administrator password destructive=True
  Fingerprints
   Rows 'Saved fingerprints' empty='No fingerprints saved'

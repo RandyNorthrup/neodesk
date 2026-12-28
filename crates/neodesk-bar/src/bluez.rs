@@ -41,7 +41,7 @@ const UNBLOCK_SETTLE: Duration = Duration::from_millis(500);
 pub const AGENT_PATH: &str = "/org/neodesk/bar/agent";
 const HINTS: [(&str, &str); 6] = [
     ("AuthenticationFailed", "Pairing was refused. Put the device in pairing mode and try again."),
-    ("AuthenticationCanceled", "Pairing was cancelled."),
+    ("AuthenticationCanceled", "Pairing was canceled."),
     ("ConnectionAttemptFailed", "The device did not answer. Is it on and in range?"),
     ("br-connection-profile-unavailable", "No audio or input profile is available for it."),
     ("Timeout", "The device did not answer in time."),
@@ -595,7 +595,7 @@ impl Agent {
         let _ = self.events.unbounded_send(AgentEvent::AskSecret { prompt, kind, answer });
         match answered.await {
             Ok(Some(secret)) => Ok(secret),
-            _ => Err(AgentError::Rejected("Pairing cancelled".to_owned())),
+            _ => Err(AgentError::Rejected("Pairing canceled".to_owned())),
         }
     }
 

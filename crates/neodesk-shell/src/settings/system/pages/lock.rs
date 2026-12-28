@@ -494,7 +494,7 @@ impl LockPage {
                         always(String::new),
                         set(move |value: String| pin_set.set_pin(&value)),
                         "Enter new PIN",
-                        "Stored as a salted PBKDF2-HMAC-SHA256 hash; asks for the administrator password",
+                        "Stored securely; asks for the administrator password",
                     ),
                     action(
                         "Remove PIN",

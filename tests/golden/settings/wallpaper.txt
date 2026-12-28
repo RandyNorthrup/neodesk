@@ -3,16 +3,16 @@ BASIC
  Wallpaper & Live Gallery
   Gallery 'Choose wallpaper' — Select any 4K built-in wallpaper, static photo, looping video (MP4/WebM/MKV/GIF), or Wallpaper Engine / Lively package
  Display
-  Choice 'Show' — Switch between wallpaper media and a pure static colour backdrop
+  Choice 'Show' — Switch between wallpaper media and a pure static color backdrop
     · 'image': Image or live wallpaper
-    · 'colour': Solid colour
+    · 'colour': Solid color
   Choice 'Fit' — How static images and live videos scale to your display
     · 'fill': Fill the screen
     · 'fit': Fit inside
-    · 'centre': Centre
+    · 'centre': Center
     · 'stretch': Stretch
   Text 'Custom path' — Direct file or Wallpaper Engine / Lively folder path placeholder='~/Pictures/Wallpapers/loop.mp4 (empty: match active theme)'
-  Text 'Backdrop colour' — Used in Solid colour mode and behind letterboxed wallpapers placeholder='#0d0809'
+  Text 'Backdrop color' — Used in Solid color mode and behind letterboxed wallpapers placeholder='#0d0809'
  Live wallpaper playback
   Toggle 'Play live wallpaper' — Pause or resume animated video, GIF, Wallpaper Engine, and Lively wallpapers
   Toggle 'Mute live wallpaper audio' — Keep desktop videos silent by default

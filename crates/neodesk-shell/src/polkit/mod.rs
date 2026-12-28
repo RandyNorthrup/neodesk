@@ -159,7 +159,7 @@ impl PolkitAgent {
                 }),
                 on_cancel: Rc::new(move || {
                     if let Some(agent) = upgrade_slot(&s_cancel) {
-                        agent.cancel_active("Authentication cancelled by user");
+                        agent.cancel_active("Authentication canceled by user");
                     }
                 }),
                 on_select_identity: Rc::new(move |index| {
@@ -428,14 +428,14 @@ impl PolkitAgent {
     fn cancel_cookie(&self, cookie: &str) {
         let is_active = self.inner.active.borrow().as_ref().is_some_and(|a| a.pending.request.cookie == cookie);
         if is_active {
-            self.cancel_active("Authentication cancelled by authority");
+            self.cancel_active("Authentication canceled by authority");
             return;
         }
         let mut queue = self.inner.queue.borrow_mut();
         let mut kept = VecDeque::with_capacity(queue.len());
         while let Some(item) = queue.pop_front() {
             if item.request.cookie == cookie {
-                item.invocation.return_dbus_error(ERROR_CANCELLED, "Authentication cancelled by authority");
+                item.invocation.return_dbus_error(ERROR_CANCELLED, "Authentication canceled by authority");
             } else {
                 kept.push_back(item);
             }

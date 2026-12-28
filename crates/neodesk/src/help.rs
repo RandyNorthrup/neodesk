@@ -29,7 +29,7 @@ commands:
   emoji           open or close Emoji & Symbol Picker
   shortcuts       open or close Keyboard Shortcuts & Help overlay (Super+H)
   game-mode       toggle or inspect NeoDesk Game Mode (Super+G)
-  colour-picker   open Screen Colour Picker (hex, rgb, hsl, history)
+  color-picker    open Screen Color Picker (hex, rgb, hsl, history; alias: colour-picker)
   clipboard       open or manage Clipboard History
   keyboard        toggle the Wayland On-Screen Keyboard
   notifications   inspect or control native desktop notifications
@@ -110,8 +110,8 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "game-mode" => {
             "usage: neodesk game-mode [-h] [toggle|on|off|status]\n\nToggle, enable, disable, or inspect NeoDesk Game Mode (VRR, direct scanout, low latency; Super+G)."
         }
-        "colour-picker" => {
-            "usage: neodesk colour-picker [-h] [hex|rgb|hsl|history]\n\nPick a pixel colour from the screen with live magnified loupe."
+        "colour-picker" | "color-picker" => {
+            "usage: neodesk color-picker [-h] [hex|rgb|hsl|history]\n\nPick a pixel color from the screen with live magnified loupe (alias: colour-picker)."
         }
         "clipboard" => {
             "usage: neodesk clipboard [-h] [toggle|open|close|clear|clear-all|list|copy TEXT...]\n\nOpen or manage Wayland Clipboard History."

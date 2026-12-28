@@ -895,7 +895,8 @@ fn light_connector(
     let empty_elements: DrmOutputRenderElements<DrmRenderer<'_>, DrmElement<'_>> = DrmOutputRenderElements::new();
     let phys_mm = info.size().map_or((0, 0), |(w, h)| (i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0)));
     let edid = read_connector_edid(gpu.output_manager.device(), conn_handle);
-    let description = edid.as_ref().map_or_else(|| "DRM/KMS Display".to_owned(), EdidInfo::description);
+    let description =
+        edid.as_ref().map_or_else(|| format!("Display {}", state.outputs.len() + 1), EdidInfo::description);
     let edid_id = edid.as_ref().map_or_else(String::new, EdidInfo::id_string);
     let available_modes = wire_modes_of(modes);
     let saved = state.monitor_store.find(name, &edid_id).cloned();

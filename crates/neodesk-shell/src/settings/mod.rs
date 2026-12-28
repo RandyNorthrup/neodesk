@@ -71,7 +71,7 @@ const fn info(
 }
 
 /// Every page, organized intuitively by category in sidebar order.
-pub const PAGES: [PageInfo; 24] = [
+pub const PAGES: [PageInfo; 25] = [
     info(
         "appearance",
         "Appearance",
@@ -184,6 +184,7 @@ pub const PAGES: [PageInfo; 24] = [
         "System",
         "disk cleanup trim defrag optimize smart scan repair fsck troubleshoot diagnose fix self heal",
     ),
+    info("onedrive", "OneDrive", "folder-remote-symbolic", "System", "onedrive cloud sync backup microsoft 365 files"),
     info("updates", "System updates", "software-update-available-symbolic", "System", "pacman upgrade security"),
     info("about", "About", "help-about-symbolic", "System", "version hardware cpu gpu os neodesk"),
 ];

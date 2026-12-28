@@ -248,9 +248,11 @@ fn parse(args: &[String]) -> Option<Native> {
         }
         ["game-mode"] => Native::GameMode("toggle".to_owned()),
         ["game-mode", action @ ("toggle" | "on" | "off" | "status")] => Native::GameMode((*action).to_owned()),
-        ["colour-picker"] => Native::Surface(Request::new("colour-picker").with("action", "toggle")),
-        ["colour-picker", "history"] => Native::Surface(Request::new("colour-picker").with("action", "history")),
-        ["colour-picker", fmt] if COLOUR_FORMATS.contains(fmt) => {
+        ["colour-picker" | "color-picker"] => Native::Surface(Request::new("colour-picker").with("action", "toggle")),
+        ["colour-picker" | "color-picker", "history"] => {
+            Native::Surface(Request::new("colour-picker").with("action", "history"))
+        }
+        ["colour-picker" | "color-picker", fmt] if COLOUR_FORMATS.contains(fmt) => {
             Native::Surface(Request::new("colour-picker").with("action", "toggle").with("format", *fmt))
         }
 

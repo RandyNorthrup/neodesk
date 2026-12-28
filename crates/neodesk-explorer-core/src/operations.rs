@@ -94,7 +94,7 @@ const MSG_ACCESS_DENIED: &str = "You don't have permission to access this folder
 const MSG_CREATE_DENIED: &str = "We weren't able to create this item";
 const MSG_DELETE_DENIED: &str = "We weren't able to delete this item";
 const MSG_PARTLY_MOVED: &str = "some of its items could not be copied, so it was copied and left where it was";
-const MSG_CANCELLED: &str = "The operation was cancelled";
+const MSG_CANCELLED: &str = "The operation was canceled";
 /// The emulated Hidden attribute (decision Q12) could not go with an item: Windows has no such message (its attribute
 /// cannot be parted from the file).
 const MSG_HIDDEN_NOT_KEPT: &str = "its Hidden attribute could not be kept";

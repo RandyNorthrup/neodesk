@@ -673,7 +673,7 @@ impl Surface for SddmSurface {
         let adopted_from = ctx.recorded(self.name(), "adopted_from").map_or_else(|| theme.key.clone(), pyvalue::to_str);
         let result = ctx.run(&[PKEXEC, HELPER, "sddm-theme", &adopted_from, &theme.key], HELPER_TIMEOUT_S)?;
         if result.code != 0 {
-            let why = if result.out.is_empty() { "authorisation refused" } else { &result.out };
+            let why = if result.out.is_empty() { "authorization refused" } else { &result.out };
             return Err(SurfaceError(format!("login screen not themed (helper exit {}): {why}", result.code)));
         }
         // Lock & login shows which theme it has.

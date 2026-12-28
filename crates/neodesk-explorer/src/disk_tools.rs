@@ -169,7 +169,7 @@ fn spawn_helper_worker(
             Ok(s) => {
                 let msg = stderr_text.trim();
                 if msg.is_empty() {
-                    Err(format!("Operation cancelled or failed (exit {}).", s.code().unwrap_or(1)))
+                    Err(format!("Operation canceled or failed (exit {}).", s.code().unwrap_or(1)))
                 } else {
                     Err(msg.strip_prefix("neodesk-helper: ").unwrap_or(msg).to_owned())
                 }

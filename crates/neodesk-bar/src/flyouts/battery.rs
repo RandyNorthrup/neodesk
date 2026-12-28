@@ -291,7 +291,7 @@ pub fn toggle_night_light_at(path: &Path) -> Result<bool, String> {
 #[must_use]
 pub fn night_light_section(path: Option<&Path>) -> Section {
     let cfg = path.and_then(|p| NightLightConfig::read_file(p).ok()).unwrap_or_default();
-    let detail = if cfg.enabled { format!("Warm {} K", cfg.temperature) } else { "Standard Colour".to_owned() };
+    let detail = if cfg.enabled { format!("Warm {} K", cfg.temperature) } else { "Standard color".to_owned() };
     let status = if cfg.enabled { "On" } else { "Off" };
     let action: Option<Action> = path.map(|p| {
         let p = p.to_path_buf();

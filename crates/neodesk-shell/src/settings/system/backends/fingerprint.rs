@@ -45,7 +45,7 @@ pub const DONE_OK: &str = "enroll-completed";
 pub const RETRY: [(&str, &str); 4] = [
     ("enroll-retry-scan", "Touch the sensor again"),
     ("enroll-swipe-too-short", "Swipe a little more slowly"),
-    ("enroll-finger-not-centered", "Centre your finger on the sensor"),
+    ("enroll-finger-not-centered", "Center your finger on the sensor"),
     ("enroll-remove-and-retry", "Lift your finger and touch again"),
 ];
 const AGAIN: &str = "Touch the sensor again";

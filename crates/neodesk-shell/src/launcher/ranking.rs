@@ -408,8 +408,8 @@ const QUICK_ACTIONS: &[QuickAction] = &[
     },
     QuickAction {
         id: "colour-picker",
-        title: "Screen Colour Picker",
-        detail: "Pick any pixel colour from the screen (HEX / RGB / HSL)",
+        title: "Screen Color Picker",
+        detail: "Pick any pixel color from the screen (HEX / RGB / HSL)",
         icon: "color-select-symbolic",
         keywords: &["color", "colour", "picker", "eyedropper", "hex", "rgb", "pipette"],
     },
@@ -559,7 +559,7 @@ fn match_windows(query: &str, windows: &[CompositorWindow], apps: &[App]) -> Vec
             .unwrap_or_else(|| themed("focus-windows-symbolic"));
         let title = if win.title.trim().is_empty() { &win.wm_class } else { &win.title };
         let detail = if compositor::is_minimised(win) {
-            format!("Minimised · {}", win.wm_class)
+            format!("Minimized · {}", win.wm_class)
         } else if !win.workspace.is_empty() {
             format!("Workspace {} · {}", win.workspace, win.wm_class)
         } else {

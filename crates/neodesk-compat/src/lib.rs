@@ -818,7 +818,7 @@ pub fn manifest_for_exe_in_prefix(
 
 const WINESERVER_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 const WINESERVER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
-const WINESERVER_KEEPALIVE_SECS: &str = "20";
+const WINESERVER_KEEPALIVE_SECS: &str = "3";
 const MIN_BASE_PREFIX_FREE_BYTES: u64 = 3 * 1024 * 1024 * 1024;
 
 /// Shared pre-initialized golden Wine base prefix (`$XDG_DATA_HOME/neodesk/compat/.base-prefix`)

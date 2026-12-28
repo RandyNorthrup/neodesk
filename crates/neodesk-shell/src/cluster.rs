@@ -2318,7 +2318,7 @@ fn run_pkexec_helper(args: &[&str], stdin_payload: Option<&str>) -> Result<Strin
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        Err(if err.is_empty() { "privileged action was cancelled or failed".to_owned() } else { err })
+        Err(if err.is_empty() { "privileged action was canceled or failed".to_owned() } else { err })
     }
 }
 
@@ -2341,7 +2341,7 @@ fn pairing_offer_disappeared_status(
     if newly_paired {
         (true, "Pairing code accepted — refreshing linked devices.")
     } else {
-        (false, "Pairing code expired or cancelled — generate a new code whenever you want to pair a device.")
+        (false, "Pairing code expired or canceled — generate a new code whenever you want to pair a device.")
     }
 }
 
@@ -2540,7 +2540,7 @@ mod tests {
         // Burnt or cancelled offer (no new peer joined) -> NEVER falsely says "accepted"!
         let (accepted_burn, msg_burn) = pairing_offer_disappeared_status(&baseline, std::slice::from_ref(&existing));
         assert!(!accepted_burn);
-        assert!(msg_burn.contains("expired or cancelled"), "got: {msg_burn}");
+        assert!(msg_burn.contains("expired or canceled"), "got: {msg_burn}");
 
         // Genuine new peer joined -> reports accepted!
         let new_peer = PairedLanPeer {

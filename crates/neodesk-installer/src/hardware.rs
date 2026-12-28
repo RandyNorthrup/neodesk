@@ -125,7 +125,7 @@ pub fn media_codec_summary(vendors: &[GpuVendor]) -> String {
     }
     let accel = if hw.is_empty() { "Universal Mesa VA-API".to_owned() } else { hw.join(" + ") };
     format!(
-        "Pre-installed automatically: H.264, HEVC/H.265, AV1, AAC, FLAC, MP3, HEIF/AVIF/JPEG XL, DVD playback, Wine GStreamer, and {accel}."
+        "Pre-installed automatically: H.264, HEVC/H.265, AV1, AAC, FLAC, MP3, HEIF/AVIF/JPEG XL, DVD playback, Windows media playback, and {accel}."
     )
 }
 
@@ -175,7 +175,7 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
         ],
         apps: &[
             AppOption { package: "steam", label: "Steam" },
-            AppOption { package: "umu-launcher", label: "Unified Proton Engine (umu)" },
+            AppOption { package: "umu-launcher", label: "Windows Game Compatibility Engine" },
             AppOption { package: "innoextract", label: "GOG / Inno Installer Extractor" },
             AppOption { package: "prismlauncher", label: "Prism Launcher (Minecraft)" },
             AppOption { package: "gamescope", label: "Gamescope Microcompositor" },
@@ -679,6 +679,30 @@ mod tests {
                 "bundle {} apps and packages must stay in sync",
                 bundle.id
             );
+        }
+    }
+
+    #[test]
+    fn installer_copy_contains_no_compat_layer_jargon() {
+        const FORBIDDEN: &[&str] = &["wine", "proton", "waydroid", "winetricks", "dxvk", "vkd3d", "umu"];
+        let codec = media_codec_summary(&[GpuVendor::Intel, GpuVendor::Amd, GpuVendor::Nvidia]).to_ascii_lowercase();
+        for term in FORBIDDEN {
+            assert!(!codec.contains(term), "media_codec_summary contains forbidden term '{term}': {codec}");
+        }
+        for bundle in CURATED_BUNDLES {
+            let hay = format!("{} {}", bundle.title, bundle.summary).to_ascii_lowercase().replace("proton vpn", "");
+            for term in FORBIDDEN {
+                assert!(!hay.contains(term), "bundle '{}' contains forbidden term '{term}'", bundle.id);
+            }
+            for app in bundle.apps {
+                if app.package == "proton-vpn-gtk-app" {
+                    continue;
+                }
+                let lbl = app.label.to_ascii_lowercase();
+                for term in FORBIDDEN {
+                    assert!(!lbl.contains(term), "app '{}' label '{}' contains '{term}'", app.package, app.label);
+                }
+            }
         }
     }
 }

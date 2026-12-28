@@ -660,14 +660,21 @@ impl MaintenancePage {
                 action(
                     "Verify & Install All Codecs",
                     get(move || b_codecs_fix.autofix_one("codecs").map(Some)),
-                    "Ensures H.264, HEVC, AV1, AAC, FLAC, MP3, HEIF/AVIF/JXL, DVD playback, VA-API GPU decode, and Wine GStreamer are installed",
+                    "Ensures H.264, HEVC, AV1, AAC, FLAC, MP3, HEIF/AVIF/JXL, DVD playback, VA-API GPU decode, and Windows media playback are installed",
                     false,
                 ),
             ],
         )
     }
 
-    /// Build the [`PageSpec`] for Settings.
+    /// Build the dedicated **`OneDrive`** [`PageSpec`] for Settings (`#140`).
+    #[must_use]
+    pub fn onedrive_spec(self: &Rc<Self>) -> PageSpec {
+        let page = Rc::clone(self);
+        PageSpec::basic_only("onedrive", "OneDrive", "folder-remote-symbolic", move || vec![page.onedrive_section()])
+    }
+
+    /// Build the [`PageSpec`] for Settings (Storage first, `OneDrive` on its own page).
     #[must_use]
     pub fn spec(self: &Rc<Self>) -> PageSpec {
         let page = Rc::clone(self);
@@ -683,22 +690,6 @@ impl MaintenancePage {
             let p_rep_rows = Rc::clone(&page);
 
             vec![
-                page.onedrive_section(),
-                page.backup_section(),
-                page.codecs_section(),
-                Section::new(
-                    "Automatic OS troubleshooter",
-                    vec![
-                        info("System health", get(move || Ok(p_health.health_summary()))),
-                        action(
-                            "Scan & Fix Automatically",
-                            get(move || b_fix.autofix_all().map(Some)),
-                            "Automatically detects and repairs Audio, Network, Bluetooth, Codecs, Printers, Packages, Services, and Portals",
-                            false,
-                        ),
-                        rows("Subsystem checks", get(move || Ok(p_diag.diagnostic_rows())), "No checks available", ""),
-                    ],
-                ),
                 Section::new(
                     "Disk cleanup",
                     vec![
@@ -743,6 +734,21 @@ impl MaintenancePage {
                         "Checks & repairs ext2/3/4, Btrfs, XFS, F2FS, FAT32, exFAT, NTFS, JFS, and schedules safe boot repair for active C:",
                     )],
                 ),
+                page.backup_section(),
+                Section::new(
+                    "Automatic OS troubleshooter",
+                    vec![
+                        info("System health", get(move || Ok(p_health.health_summary()))),
+                        action(
+                            "Scan & Fix Automatically",
+                            get(move || b_fix.autofix_all().map(Some)),
+                            "Automatically detects and repairs Audio, Network, Bluetooth, Codecs, Printers, Packages, Services, and Portals",
+                            false,
+                        ),
+                        rows("Subsystem checks", get(move || Ok(p_diag.diagnostic_rows())), "No checks available", ""),
+                    ],
+                ),
+                page.codecs_section(),
             ]
         })
     }

@@ -1976,7 +1976,10 @@ DRILLS = [
         "explorer-open-adds-a-tab",
         "WIN-03: a folder opened from elsewhere is a new tab of the window",
         "crates/neodesk-explorer/src/app.rs",
-        "        if let Some(window) = existing.filter(|_| !places.is_empty() || !images.is_empty()) {",
+        (
+            "        if let Some(window) = existing.filter("
+            "|_| !places.is_empty() || !images.is_empty() || !archives.is_empty()) {"
+        ),
         "        if let Some(window) = existing.filter(|_| false) {",
         _pytest("tests/ui/test_explorer_commands.py", "-k", "opened_from_elsewhere and tab"),
         r"FAILED .*test_a_folder_opened_from_elsewhere_is_a_new_tab",

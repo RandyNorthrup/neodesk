@@ -1569,28 +1569,23 @@ impl WorkerLlmManager {
     /// Evict oldest unused `.gguf` files so total committed + in-flight cache stays within
     /// `MAX_TOTAL_CACHE_BYTES`; fails closed if protected models prevent fitting within quota.
     fn evict_cache_for_new_bytes(&self, dir: &Path, incoming_bytes: u64) -> Result<(), String> {
-        let protected: Vec<String> = self
-            .inner
-            .lock()
-            .ok()
-            .map(|g| match &g.session_slot {
-                WorkerSessionSlot::Running(s) => {
-                    let mut v = vec![format!("{}.gguf", s.model_sha256)];
-                    if let Some(ref d) = s.draft_sha256 {
-                        v.push(format!("{d}.gguf"));
-                    }
-                    v
+        let protected: Vec<String> = self.inner.lock().ok().map_or_else(Vec::new, |g| match &g.session_slot {
+            WorkerSessionSlot::Running(s) => {
+                let mut v = vec![format!("{}.gguf", s.model_sha256)];
+                if let Some(ref d) = s.draft_sha256 {
+                    v.push(format!("{d}.gguf"));
                 }
-                WorkerSessionSlot::Starting { model_sha256, draft_sha256, .. } => {
-                    let mut v = vec![format!("{model_sha256}.gguf")];
-                    if let Some(d) = draft_sha256 {
-                        v.push(format!("{d}.gguf"));
-                    }
-                    v
+                v
+            }
+            WorkerSessionSlot::Starting { model_sha256, draft_sha256, .. } => {
+                let mut v = vec![format!("{model_sha256}.gguf")];
+                if let Some(d) = draft_sha256 {
+                    v.push(format!("{d}.gguf"));
                 }
-                WorkerSessionSlot::Idle => Vec::new(),
-            })
-            .unwrap_or_default();
+                v
+            }
+            WorkerSessionSlot::Idle => Vec::new(),
+        });
 
         let entries = fs::read_dir(dir).map_err(|err| format!("read cache dir {}: {err}", dir.display()))?;
         let mut files: Vec<(PathBuf, u64, i64, String)> = Vec::new();
@@ -3689,7 +3684,7 @@ fn probe_remote_backend_speed(endpoint: &str, secret: &str, session_id: &str, bo
     tps.or_else(|| {
         let elapsed = started.elapsed().as_secs_f64();
         #[allow(clippy::cast_precision_loss)]
-        (tokens >= 4 && elapsed >= 0.02).then(|| tokens as f64 / elapsed)
+        (tokens >= 4 && elapsed >= 0.02).then_some(tokens as f64 / elapsed)
     })
 }
 
@@ -3711,7 +3706,7 @@ fn calibrate_router_backends(scheduler: &Arc<RouterScheduler>) {
                         tps.or_else(|| {
                             let elapsed = started.elapsed().as_secs_f64();
                             #[allow(clippy::cast_precision_loss)]
-                            (tokens >= 4 && elapsed >= 0.02).then(|| tokens as f64 / elapsed)
+                            (tokens >= 4 && elapsed >= 0.02).then_some(tokens as f64 / elapsed)
                         })
                     })
                 }
@@ -4445,13 +4440,11 @@ fn handle_router_client(
         match dispatch_res {
             Ok((tokens, reported_tok_s)) => {
                 let elapsed = started.elapsed().as_secs_f64();
-                let observed = reported_tok_s.or_else(|| {
-                    if tokens >= 4 && elapsed >= 0.05 {
-                        #[allow(clippy::cast_precision_loss)]
-                        Some(tokens as f64 / elapsed)
-                    } else {
-                        None
-                    }
+                let observed = reported_tok_s.or(if tokens >= 4 && elapsed >= 0.05 {
+                    #[allow(clippy::cast_precision_loss)]
+                    Some(tokens as f64 / elapsed)
+                } else {
+                    None
                 });
                 scheduler.release_success(idx, lease_id, tokens, observed);
                 return Ok(());

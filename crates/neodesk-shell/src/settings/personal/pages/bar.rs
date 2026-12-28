@@ -9,12 +9,12 @@ use neodesk_core::config::{BarConfig, Value as ConfigValue};
 use neodesk_services::tray_prefs;
 
 use crate::settings::context::Desktop;
-use crate::settings::controls::build::{choice, items, slider, text, toggle};
+use crate::settings::controls::build::{choice, file_text, items, slider, text, toggle};
 use crate::settings::controls::{PageSpec, Res, Section, SettingError, always, get, options, set};
 
 /// Preview wallpaper fit choices.
 pub const FIT_LABELS: [(&str, &str); 4] =
-    [("fill", "Fill"), ("fit", "Fit"), ("center", "Centre"), ("stretch", "Stretch")];
+    [("fill", "Fill"), ("fit", "Fit"), ("center", "Center"), ("stretch", "Stretch")];
 
 const PREVIEW_MIN_PX: f64 = 80.0;
 const PREVIEW_MAX_PX: f64 = 1280.0;
@@ -52,7 +52,7 @@ impl BarPage {
     pub fn set_preview_background(&self, text: &str) -> Res<()> {
         let trimmed = neodesk_core::pyrepr::strip(text);
         if !valid_hex_colour(trimmed) {
-            return Err(SettingError::new("enter a hex colour like #0d0809 or #00000000"));
+            return Err(SettingError::new("enter a hex color like #0d0809 or #00000000"));
         }
         self.desktop.set_config("bar", "preview_background", &ConfigValue::Str(trimmed.to_owned()))
     }
@@ -81,7 +81,7 @@ impl BarPage {
                     "Show NeoDesk's bar",
                     get(move || Ok(p1.bar()?.enabled)),
                     set(move |v| p2.desktop.set_config("bar", "enabled", &ConfigValue::Bool(v))),
-                    "Replaces Waybar when enabled",
+                    "Show the top bar across the top of the screen",
                 )],
             },
             Section {
@@ -123,7 +123,7 @@ impl BarPage {
                         " px",
                         "Width of workspace hover thumbnails",
                     ),
-                    text(
+                    file_text(
                         "Preview wallpaper",
                         get(move || Ok(p5.bar()?.preview_wallpaper)),
                         set(move |v: String| {
@@ -135,6 +135,8 @@ impl BarPage {
                         }),
                         "Empty for none",
                         "Image drawn behind windows in thumbnails",
+                        "Choose Preview Wallpaper",
+                        &["*.png", "*.jpg", "*.jpeg", "*.webp", "*.svg"],
                     ),
                     choice(
                         "Preview wallpaper fit",
@@ -146,11 +148,11 @@ impl BarPage {
                         "",
                     ),
                     text(
-                        "Preview background colour",
+                        "Preview background color",
                         get(move || Ok(p9.bar()?.preview_background)),
                         set(move |v: String| p10.set_preview_background(&v)),
                         "#00000000",
-                        "Hex colour behind thumbnails (#rrggbb or #rrggbbaa)",
+                        "Hex color behind thumbnails (#rrggbb or #rrggbbaa)",
                     ),
                 ],
             },
@@ -221,10 +223,10 @@ mod tests {
         change(&control(&spec, "Preview wallpaper fit"), "center").unwrap();
         assert_eq!(page.bar().unwrap().preview_wallpaper_fit, "center");
 
-        change(&control(&spec, "Preview background colour"), "#1a1012ff").unwrap();
+        change(&control(&spec, "Preview background color"), "#1a1012ff").unwrap();
         assert_eq!(page.bar().unwrap().preview_background, "#1a1012ff");
 
-        assert!(change(&control(&spec, "Preview background colour"), "red").is_err());
+        assert!(change(&control(&spec, "Preview background color"), "red").is_err());
 
         change(&control(&spec, "Clock click"), "kitty").unwrap();
         assert_eq!(page.bar().unwrap().clock_click, "kitty");

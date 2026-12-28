@@ -271,7 +271,7 @@ pub fn default_groups() -> Vec<ShiftMenuGroup> {
                 item("Screenshot Region", &["neodesk", "screenshot", "selection"], "Super+Shift+Alt+4"),
                 item("Screenshot Full Screen", &["neodesk", "screenshot", "screen"], "Super+Shift+Alt+3"),
                 item("Record Screen & Audio", &["neodesk", "screenshot", "toolbar"], "Print"),
-                item("Screen Colour Picker", &["neodesk", "colour-picker"], "Super+Shift+C"),
+                item("Screen Color Picker", &["neodesk", "color-picker"], "Super+Shift+C"),
             ],
         },
         ShiftMenuGroup {

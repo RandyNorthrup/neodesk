@@ -89,11 +89,8 @@ pub struct FlatpakAppPerm {
     pub has_overrides: bool,
 }
 
-const WEIGHT_FIREWALL: u8 = 35;
-const WEIGHT_SECURE_BOOT: u8 = 20;
-const WEIGHT_LOCKDOWN: u8 = 15;
-const WEIGHT_LUKS: u8 = 25;
-const WEIGHT_SSHD_OFF: u8 = 5;
+const WEIGHT_FIREWALL: u8 = 85;
+const WEIGHT_SSHD_OFF: u8 = 15;
 
 /// Host firewall state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,21 +149,15 @@ pub struct SecurityPosture {
 }
 
 impl SecurityPosture {
-    /// Compute a 0..=100 enterprise posture score from the individual controls.
+    /// Compute a 0..=100 runtime security posture score from active host protections.
+    ///
+    /// Optional install-time or hardware-dependent choices (LUKS disk encryption, UEFI Secure Boot,
+    /// and kernel lockdown) are shown as informational status without penalizing a healthy fresh install.
     #[must_use]
     pub const fn score(&self) -> u8 {
         let mut pts = 0_u8;
         if matches!(self.firewall, FirewallState::Active { .. }) {
             pts += WEIGHT_FIREWALL;
-        }
-        if matches!(self.secure_boot, SecureBootState::Enabled) {
-            pts += WEIGHT_SECURE_BOOT;
-        }
-        if matches!(self.lockdown, LockdownMode::Integrity | LockdownMode::Confidentiality) {
-            pts += WEIGHT_LOCKDOWN;
-        }
-        if self.luks_encrypted {
-            pts += WEIGHT_LUKS;
         }
         if !self.sshd_active {
             pts += WEIGHT_SSHD_OFF;
@@ -174,7 +165,7 @@ impl SecurityPosture {
         pts
     }
 
-    /// Human-readable remediation hints for controls that are inactive or exposed.
+    /// Human-readable remediation hints for runtime protections that are inactive or exposed.
     #[must_use]
     pub fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -186,15 +177,6 @@ impl SecurityPosture {
             FirewallState::Unknown => {
                 out.push("Host firewall status could not be confirmed".to_owned());
             }
-        }
-        if self.secure_boot == SecureBootState::Disabled {
-            out.push("UEFI Secure Boot is disabled".to_owned());
-        }
-        if self.lockdown == LockdownMode::None {
-            out.push("Kernel lockdown is disabled".to_owned());
-        }
-        if !self.luks_encrypted {
-            out.push("No LUKS encrypted disk volume detected".to_owned());
         }
         if self.sshd_active {
             out.push("SSH server (sshd.service) is active".to_owned());
@@ -586,6 +568,16 @@ mod tests {
         assert_eq!(hardened.score(), 100);
         assert_eq!(hardened.warnings(), Vec::<String>::new());
 
+        let fresh_default = SecurityPosture {
+            firewall: FirewallState::Active { backend: "firewalld".to_owned() },
+            secure_boot: SecureBootState::Disabled,
+            lockdown: LockdownMode::None,
+            luks_encrypted: false,
+            sshd_active: false,
+        };
+        assert_eq!(fresh_default.score(), 100);
+        assert_eq!(fresh_default.warnings(), Vec::<String>::new());
+
         let exposed = SecurityPosture {
             firewall: FirewallState::Inactive { backend: "ufw".to_owned() },
             secure_boot: SecureBootState::Disabled,
@@ -594,7 +586,7 @@ mod tests {
             sshd_active: true,
         };
         assert_eq!(exposed.score(), 0);
-        assert_eq!(exposed.warnings().len(), 5);
+        assert_eq!(exposed.warnings().len(), 2);
     }
 
     #[test]

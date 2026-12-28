@@ -17,7 +17,7 @@ use crate::screenshot::pixels::{Pixels, Screen};
 use crate::ui::layer;
 
 const NAMESPACE: &str = "neodesk-colour-picker";
-const TITLE: &str = "Screen Colour Picker";
+const TITLE: &str = "Screen Color Picker";
 /// Odd grid size of magnified pixels shown inside the circular loupe (`11x11`).
 const LOUPE_CELLS: i32 = 11;
 /// Size of each zoomed pixel cell inside the loupe in logical pixels.

@@ -39,16 +39,19 @@ pub const FILTERS: [(&str, &str); 4] = [
 ];
 /// Bytes in a megabyte as sizes are shown.
 pub const MB: f64 = 1_000_000.0;
-/// Sources in the order "Where it came from" lists them: repositories, then AUR, Flatpak, the rest.
-pub const SOURCE_ORDER: [Source; 4] = [Source::Repository, Source::Foreign, Source::Flatpak, Source::Unknown];
+/// Sources in the order "Where it came from" lists them.
+pub const SOURCE_ORDER: [Source; 6] =
+    [Source::Repository, Source::Foreign, Source::Flatpak, Source::Windows, Source::Android, Source::Unknown];
 
 /// Where an app came from, as people read it.
 #[must_use]
 pub fn source_label(source: Source) -> &'static str {
     match source {
-        Source::Repository => "Arch repositories",
-        Source::Foreign => "AUR or local package",
+        Source::Repository => "App Store",
+        Source::Foreign => "Third-party package",
         Source::Flatpak => "Flatpak",
+        Source::Windows => "Windows app",
+        Source::Android => "Android app",
         Source::Unknown => "Not from a package",
     }
 }

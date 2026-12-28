@@ -371,7 +371,7 @@ section! {
             "Folders the file index covers (~ is your home folder)";
         excluded_folders: Vec<String> = Vec::new(), Kind::List(None),
             "Folders the file index leaves out, with everything inside";
-        web_suggestions: bool = true, Kind::Bool, "Live search suggestions; what you type is sent to Google";
+        web_suggestions: bool = false, Kind::Bool, "Live search suggestions; what you type is sent to Google";
         browser_history: bool = true, Kind::Bool,
             "Show websites from Chromium-family browsers' history and bookmarks";
         browsers: Vec<String> = list(BROWSERS), Kind::List(Some(BROWSERS)),

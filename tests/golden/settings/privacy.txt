@@ -2,8 +2,7 @@ privacy — Security & privacy (security-high-symbolic)
 BASIC
  System security
   Info 'Security posture'
-  Info 'Firewall'
-  Action 'Enable firewall' — Turns on NeoDesk's host firewall (firewalld) to block unsolicited incoming network traffic destructive=False
+  Toggle 'Firewall' — Blocks unsolicited incoming network traffic (firewalld)
   Choice 'Default firewall zone' — Applied automatically to newly connected networks; per-network profiles live in Network settings
     · 'public': Public (block incoming)
     · 'home': Private / Home (local sharing)

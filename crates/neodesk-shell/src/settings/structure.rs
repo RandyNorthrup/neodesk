@@ -134,3 +134,41 @@ pub fn desktop() -> (Rc<Desktop>, tempfile::TempDir) {
     let (effects, _received) = futures_channel::mpsc::unbounded();
     (Desktop::new(dirs, Outbox::new(effects)), home)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_visible_text_contains_no_compat_layer_or_distro_jargon() {
+        const FORBIDDEN: &[&str] = &[
+            "wine",
+            "proton",
+            "waydroid",
+            "winetricks",
+            "dxvk",
+            "vkd3d",
+            "waybar",
+            "arch repositories",
+            "aur or local",
+            "drm/kms",
+        ];
+        for page in crate::settings::PAGES {
+            let title = page.title.to_ascii_lowercase();
+            for term in FORBIDDEN {
+                assert!(!title.contains(term), "Settings page '{}' title contains forbidden term '{term}'", page.id);
+            }
+        }
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/settings");
+        for entry in std::fs::read_dir(&dir).expect("read golden settings dir").flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("txt") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read golden").to_ascii_lowercase();
+            for term in FORBIDDEN {
+                assert!(!text.contains(term), "Settings golden '{}' contains forbidden term '{term}'", path.display());
+            }
+        }
+    }
+}

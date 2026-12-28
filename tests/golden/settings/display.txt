@@ -25,12 +25,12 @@ BASIC
   Toggle 'Variable refresh rate (VRR)' — Adaptive sync for tear-free games and video on VRR-capable displays
   Slider 'Brightness' [1..100 step 1 %]
  Night light
-  Toggle 'Night light' — Shift display colours warmer in the evening to reduce eye strain
-  Slider 'Colour temperature' — Lower values are warmer amber; higher values are neutral white [1500..6500 step 100 K]
+  Toggle 'Night light' — Shift display colors warmer in the evening to reduce eye strain
+  Slider 'Color temperature' — Lower values are warmer amber; higher values are neutral white [1500..6500 step 100 K]
 ADVANCED
  Night light schedule
   Toggle 'Follow schedule' — Only warm the display between Starts at and Ends at (off warms immediately whenever Night light is on)
-  Choice 'Starts at' — When warm evening colours turn on
+  Choice 'Starts at' — When warm evening colors turn on
     · '16:00': 4:00 PM
     · '16:30': 4:30 PM
     · '17:00': 5:00 PM
@@ -47,7 +47,7 @@ ADVANCED
     · '22:30': 10:30 PM
     · '23:00': 11:00 PM
     · '23:30': 11:30 PM
-  Choice 'Ends at' — When normal daytime colours return
+  Choice 'Ends at' — When normal daytime colors return
     · '04:00': 4:00 AM
     · '04:30': 4:30 AM
     · '05:00': 5:00 AM

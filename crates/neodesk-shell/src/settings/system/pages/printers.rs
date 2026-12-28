@@ -72,18 +72,36 @@ impl PrintersPage {
             .collect())
     }
 
+    /// Discovered network/USB printers with 1-click Add action.
+    #[must_use]
+    pub fn discovered_rows(self: &Rc<Self>) -> Vec<Row> {
+        let Ok(found) = self.backend.discovered_printers() else { return Vec::new() };
+        found
+            .into_iter()
+            .map(|d| {
+                let (b, name, uri) = (Rc::clone(&self.backend), d.queue_name, d.uri.clone());
+                Row::new(
+                    &d.label,
+                    &d.uri,
+                    vec![RowAction::new("Add", move || b.add_printer(&name, &uri))],
+                    "printer-network-symbolic",
+                )
+            })
+            .collect()
+    }
+
     /// Network printer addition row (`name uri`).
     #[must_use]
     pub fn add_rows(self: &Rc<Self>) -> Vec<Row> {
         let b = Rc::clone(&self.backend);
         vec![Row::new(
-            "Add network printer",
-            "Enter name and IPP/socket URI separated by a space (e.g. Office ipp://192.168.1.50/ipp/print)",
+            "Add printer by address",
+            "Enter a printer name and address separated by a space (e.g. Office ipp://192.168.1.50/ipp/print)",
             vec![RowAction::with_text("Add…", "Office ipp://192.168.1.50/ipp/print", move |input| {
                 let mut parts = input.split_whitespace();
                 let (Some(name), Some(uri), None) = (parts.next(), parts.next(), parts.next()) else {
                     return Err(crate::settings::controls::SettingError::new(
-                        "enter a printer name followed by its URI",
+                        "enter a printer name followed by its address",
                     ));
                 };
                 b.add_printer(name, uri)
@@ -95,9 +113,9 @@ impl PrintersPage {
     /// Build the [`PageSpec`] for Settings.
     #[must_use]
     pub fn spec(self: &Rc<Self>) -> PageSpec {
-        let (p1, p2, p3) = (Rc::clone(self), Rc::clone(self), Rc::clone(self));
+        let (p1, p2, p3, p4) = (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
         PageSpec::basic_only("printers", "Printers & scanners", "printer-symbolic", move || {
-            let (p1, p2, p3) = (Rc::clone(&p1), Rc::clone(&p2), Rc::clone(&p3));
+            let (p1, p2, p3, p4) = (Rc::clone(&p1), Rc::clone(&p2), Rc::clone(&p3), Rc::clone(&p4));
             vec![
                 Section::new(
                     "Printers",
@@ -106,9 +124,20 @@ impl PrintersPage {
                             "Configured printers",
                             get(move || p1.printer_rows()),
                             "No printers configured",
-                            "Manage CUPS printers, default destination, and test pages",
+                            "Manage printers, default destination, and test pages",
                         ),
-                        rows("Add printer", get(move || Ok(p3.add_rows())), "", "Driverless IPP Everywhere setup"),
+                        rows(
+                            "Available on your network",
+                            get(move || Ok(p4.discovered_rows())),
+                            "No printers found on your network",
+                            "Network and USB printers detected automatically",
+                        ),
+                        rows(
+                            "Add printer manually",
+                            get(move || Ok(p3.add_rows())),
+                            "",
+                            "Add a printer by address if it does not appear above",
+                        ),
                     ],
                 ),
                 Section::new(
@@ -159,7 +188,7 @@ mod tests {
         }
         fn cancel_job(&self, id: &str) -> Res<String> {
             self.jobs.borrow_mut().retain(|j| j.id != id);
-            Ok(format!("cancelled {id}"))
+            Ok(format!("canceled {id}"))
         }
         fn add_printer(&self, name: &str, uri: &str) -> Res<String> {
             self.added.borrow_mut().push((name.to_owned(), uri.to_owned()));

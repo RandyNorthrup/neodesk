@@ -72,7 +72,7 @@ pub const BADGE_INSET_FRACTION: f64 = 0.08;
 /// What a screen reader says of an app with a window open (its tile's description).
 pub const OPEN_DESCRIPTION: &str = "Open";
 /// What a screen reader says of an app whose windows are all minimised.
-pub const MINIMISED_DESCRIPTION: &str = "Minimised";
+pub const MINIMISED_DESCRIPTION: &str = "Minimized";
 /// Hyprland's events after which the open apps are read again (each matched as a prefix, so the v2 forms count).
 pub const WINDOW_EVENTS: [&str; 3] = ["openwindow", "closewindow", "movewindow"];
 const ORB_EASE_S: f64 = 0.12; // the orb covers ~95 % of a change in size or brightness in three of these

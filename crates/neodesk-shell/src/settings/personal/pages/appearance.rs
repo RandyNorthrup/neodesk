@@ -401,7 +401,7 @@ impl Appearance {
                         }),
                         page(|p| Ok(p.appearance()?.theme)),
                         setter(Self::set_theme),
-                        "Recolours the whole desktop: NeoDesk, the bar, apps, borders, lock and login",
+                        "Recolors the whole desktop: NeoDesk, the bar, apps, borders, lock and login",
                     ),
                     choice(
                         "Icons",
@@ -599,7 +599,7 @@ impl Appearance {
                         set(move |values: Vec<String>| set_themed.set_themed(values)),
                         Some(Rc::new(|s: &str| Ok(surface_label(s)))),
                         false,
-                        "Remove a program to keep its colours",
+                        "Remove a program to keep its colors",
                     ),
                     choice(
                         "Add a program back",

@@ -335,7 +335,7 @@ impl DockPage {
                         "Magnify on hover",
                         self.reader(|d| d.magnify),
                         self.desktop.bool_setter("dock", "magnify"),
-                        "The tile under the pointer grows while the dock is open, its neighbours a little less",
+                        "The tile under the pointer grows while the dock is open, its neighbors a little less",
                     ),
                     self.number(
                         "Size",

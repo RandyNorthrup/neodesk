@@ -81,10 +81,10 @@ MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     # status vary across releases and runner kernels.
     "updates": [(600, 185, 540, 28), (600, 315, 540, 56)],
     "updates-1": [(600, 222, 540, 56)],
-    "privacy": [(600, 182, 540, 34), (600, 472, 540, 80)],
+    "privacy": [(600, 182, 540, 34), (600, 428, 540, 92)],
     "privacy-1": [(600, 352, 540, 80)],
-    "privacy-advanced": [(600, 182, 540, 34), (600, 472, 540, 80)],
-    "privacy-advanced-1": [(600, 138, 540, 74)],
+    "privacy-advanced": [(600, 182, 540, 34), (600, 428, 540, 92)],
+    "privacy-advanced-1": [(600, 132, 540, 56)],
 }
 
 

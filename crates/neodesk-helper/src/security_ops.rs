@@ -20,6 +20,7 @@ const NM_DNS_DROPIN_NAME: &str = "20-neodesk-dns.conf";
 const FIREWALL_ZONES: &[&str] = &["public", "home"];
 const DNS_MODES: &[&str] = &["auto", "cloudflare", "quad9", "adguard"];
 const SSHD_MODES: &[&str] = &["on", "off"];
+const FIREWALL_MODES: &[&str] = &["on", "off"];
 
 fn dns_dropin_body(mode: &str) -> Option<&'static str> {
     match mode {
@@ -50,11 +51,21 @@ fn dns_dropin_body(mode: &str) -> Option<&'static str> {
 
 /// Enable and start `firewalld.service` so incoming unsolicited connections are blocked by default.
 pub(crate) fn firewall_enable(env: &mut Environment<'_>) -> Result<(), HelperError> {
-    let code = (env.run)(&[SYSTEMCTL, "enable", "--now", "firewalld.service"]);
-    if code != 0 {
-        return Err(HelperError::Failed(format!("systemctl enable --now firewalld.service exited with status {code}")));
+    firewall_toggle("on", env)
+}
+
+/// Enable or disable the host firewall (`firewalld.service`).
+pub(crate) fn firewall_toggle(mode: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    if !FIREWALL_MODES.contains(&mode) {
+        return Err(HelperError::Refused(format!("firewall-toggle mode must be 'on' or 'off', got {mode:?}")));
     }
-    let _ = writeln!(std::io::stdout(), "Host firewall (firewalld) enabled and active.");
+    let verb = if mode == "on" { "enable" } else { "disable" };
+    let code = (env.run)(&[SYSTEMCTL, verb, "--now", "firewalld.service"]);
+    if code != 0 {
+        return Err(HelperError::Failed(format!("systemctl {verb} --now firewalld.service exited with status {code}")));
+    }
+    let state = if mode == "on" { "enabled and active" } else { "disabled" };
+    let _ = writeln!(std::io::stdout(), "Host firewall (firewalld) {state}.");
     Ok(())
 }
 
@@ -163,6 +174,8 @@ mod tests {
 
         // Firewall enable + default zone + sshd toggle.
         assert_eq!(crate::run_with(&["firewall-enable".into()], &mut env), crate::EXIT_OK);
+        assert_eq!(crate::run_with(&["firewall-toggle".into(), "off".into()], &mut env), crate::EXIT_OK);
+        assert_eq!(crate::run_with(&["firewall-toggle".into(), "bad".into()], &mut env), crate::EXIT_REFUSED);
         assert_eq!(crate::run_with(&["firewall-default-zone".into(), "public".into()], &mut env), crate::EXIT_OK);
         assert_eq!(crate::run_with(&["sshd-toggle".into(), "off".into()], &mut env), crate::EXIT_OK);
         assert!(calls.borrow().iter().any(|c| c == &[FIREWALL_CMD, "--set-default-zone=public"]));

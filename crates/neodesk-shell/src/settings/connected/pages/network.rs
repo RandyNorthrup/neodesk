@@ -264,7 +264,7 @@ impl NetworkPage {
     fn cancel_vpn_draft(&self) -> String {
         *self.vpn_draft.borrow_mut() = VpnSetupSpec::default();
         self.wg_public_key.borrow_mut().clear();
-        "VPN setup cancelled".to_owned()
+        "VPN setup canceled".to_owned()
     }
 
     /// Dynamic controls tailored to the selected VPN protocol in `Add a VPN connection`.
@@ -1045,7 +1045,7 @@ impl NetworkPage {
 
     fn cancel_share_draft(&self) -> String {
         *self.share_draft.borrow_mut() = ShareSpec::default();
-        "Internet sharing setup cancelled".to_owned()
+        "Internet sharing setup canceled".to_owned()
     }
 
     /// Saved Hotspot profiles (`Guest`, `Private`, custom) plus `+ Create new profile…`.
@@ -1445,42 +1445,43 @@ impl NetworkPage {
         let (vpn_import, vpn_kind_get, vpn_kind_set, vpn_form) = (p(), p(), p(), p());
         let (share_active, share_opts, share_get, share_set, share_form) = (p(), p(), p(), p(), p());
         let (hp_opts, hp_get, hp_set, hp_form) = (p(), p(), p(), p());
-        vec![
-            Section::new(
-                "Current connection",
-                vec![
-                    info("Active network", get(move || active_net.active_network_text())),
-                    info("IP & DNS", get(move || active_addr.active_addressing_text())),
-                    choice(
-                        "Network profile",
-                        get(|| Ok(options(&ACTIVE_PROFILE_LABELS))),
-                        get(move || prof_get.active_profile_zone()),
-                        set(move |v: String| prof_set.set_active_profile_zone(&v)),
-                        "Controls firewalld zone: Public blocks inbound LAN traffic; Private allows home sharing & printers",
-                    ),
-                    info("Wi-Fi password", get(move || pw_info.active_wifi_password_text())),
-                    action(
-                        "Show Wi-Fi password",
-                        get(move || pw_toggle.toggle_active_wifi_password().map(Some)),
-                        "Shows or hides the current Wi-Fi network's passphrase above (use the bar Wi-Fi menu for a scannable QR code)",
-                        false,
-                    ),
-                    action(
-                        "Copy Wi-Fi password",
-                        get(move || pw_copy.copy_active_wifi_password().map(Some)),
-                        "Copies the current Wi-Fi network's passphrase to the clipboard",
-                        false,
-                    ),
-                    info("Internet speed", get(move || Ok(speed_info.speed_status.borrow().clone()))),
-                    action(
-                        "Run Internet speed test",
-                        get(move || speed_run.run_speed_test().map(Some)),
-                        "Measures download, upload, ping and jitter over your active connection",
-                        false,
-                    ),
-                ],
+        let has_wifi = self.service().is_ok_and(|s| !s.wifi_adapters().is_empty() || !s.networks().is_empty());
+        let mut current_controls = vec![
+            info("Active network", get(move || active_net.active_network_text())),
+            info("IP & DNS", get(move || active_addr.active_addressing_text())),
+            choice(
+                "Network profile",
+                get(|| Ok(options(&ACTIVE_PROFILE_LABELS))),
+                get(move || prof_get.active_profile_zone()),
+                set(move |v: String| prof_set.set_active_profile_zone(&v)),
+                "Controls firewalld zone: Public blocks inbound LAN traffic; Private allows home sharing & printers",
             ),
-            Section::new(
+        ];
+        if has_wifi {
+            current_controls.push(info("Wi-Fi password", get(move || pw_info.active_wifi_password_text())));
+            current_controls.push(action(
+                "Show Wi-Fi password",
+                get(move || pw_toggle.toggle_active_wifi_password().map(Some)),
+                "Shows or hides the current Wi-Fi network's passphrase above (use the bar Wi-Fi menu for a scannable QR code)",
+                false,
+            ));
+            current_controls.push(action(
+                "Copy Wi-Fi password",
+                get(move || pw_copy.copy_active_wifi_password().map(Some)),
+                "Copies the current Wi-Fi network's passphrase to the clipboard",
+                false,
+            ));
+        }
+        current_controls.push(info("Internet speed", get(move || Ok(speed_info.speed_status.borrow().clone()))));
+        current_controls.push(action(
+            "Run Internet speed test",
+            get(move || speed_run.run_speed_test().map(Some)),
+            "Measures download, upload, ping and jitter over your active connection",
+            false,
+        ));
+        let mut sections = vec![Section::new("Current connection", current_controls)];
+        if has_wifi {
+            sections.push(Section::new(
                 "Wi-Fi",
                 vec![
                     toggle(
@@ -1498,7 +1499,9 @@ impl NetworkPage {
                     ),
                     rows("Networks", get(move || networks.network_rows()), "No networks in range", ""),
                 ],
-            ),
+            ));
+        }
+        sections.extend([
             Section::new(
                 "Wired",
                 vec![rows("Wired connections", get(move || wired.wired_rows()), "No wired adapter", "")],
@@ -1583,7 +1586,8 @@ impl NetworkPage {
                     false,
                 )],
             ),
-        ]
+        ]);
+        sections
     }
 
     /// Advanced settings.
@@ -1877,7 +1881,7 @@ mod tests {
         }
         let controls = page.vpn_setup_controls();
         let cancel_row = &rows_of(&find(&controls, "Finish setup"))[0];
-        assert_eq!(run(&action_of(cancel_row, "Cancel"), ""), "VPN setup cancelled");
+        assert_eq!(run(&action_of(cancel_row, "Cancel"), ""), "VPN setup canceled");
         assert!(page.vpn_setup_controls().is_empty());
     }
 
@@ -1935,7 +1939,7 @@ mod tests {
         }
         let controls = page.share_setup_controls();
         let cancel_row = &rows_of(&find(&controls, "Apply sharing"))[0];
-        assert_eq!(run(&action_of(cancel_row, "Cancel"), ""), "Internet sharing setup cancelled");
+        assert_eq!(run(&action_of(cancel_row, "Cancel"), ""), "Internet sharing setup canceled");
         assert!(page.share_setup_controls().is_empty());
     }
 

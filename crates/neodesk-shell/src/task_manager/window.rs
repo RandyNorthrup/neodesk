@@ -990,23 +990,108 @@ impl TaskManager {
         ));
 
         let query = self.inner.proc_filter.borrow().clone();
-        let rows = filter_and_sort_processes(&snap.processes, &query, self.inner.sort_by.get());
+        let all_rows = filter_and_sort_processes(&snap.processes, &query, self.inner.sort_by.get());
         drop(snap);
+
+        // Collapse Wine/Windows helper daemons into a single "Windows app support" background row (#131).
+        let mut app_rows = Vec::new();
+        let mut bg_rows = Vec::new();
+        let mut helper_count = 0_usize;
+        let mut helper_cpu = 0.0_f64;
+        let mut helper_rss = 0_u64;
+        let mut helper_user = String::new();
+        for p in all_rows {
+            if p.group_key.as_deref() == Some("Windows app support") {
+                helper_count += 1;
+                helper_cpu += p.cpu_pct;
+                helper_rss = helper_rss.saturating_add(p.rss_bytes);
+                if helper_user.is_empty() {
+                    helper_user = p.user;
+                }
+            } else if p.is_app {
+                app_rows.push(p);
+            } else {
+                bg_rows.push(p);
+            }
+        }
+        if helper_count > 0 {
+            bg_rows.insert(
+                0,
+                ProcessInfo {
+                    pid: 0,
+                    ppid: 0,
+                    name: format!("Windows app support ({helper_count})"),
+                    cmdline: String::new(),
+                    icon: Some("applications-system-symbolic".to_owned()),
+                    user: helper_user,
+                    uid: 0,
+                    state: 'S',
+                    cpu_pct: helper_cpu,
+                    rss_bytes: helper_rss,
+                    vsize_bytes: 0,
+                    threads: 0,
+                    nice: 0,
+                    raw_jiffies: 0,
+                    is_app: false,
+                    protected: true,
+                    group_key: Some("Windows app support".to_owned()),
+                },
+            );
+        }
 
         clear_box(&self.inner.proc_list);
         let compact = self.inner.compact.get();
-        for proc in rows.into_iter().take(MAX_VISIBLE_ROWS) {
-            let title = label(&proc.name, &[], 0.0);
-            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            title.set_width_chars(1);
-            let kind = if proc.is_app { "App" } else { "Background" };
-            let sub = label(&format!("{kind} \u{00b7} PID {} \u{00b7} {}", proc.pid, proc.user), &["tm-dim"], 0.0);
-            sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            sub.set_width_chars(1);
+        let mut rendered = 0_usize;
 
-            let cpu_lbl = label(&format!("{:5.1}%", proc.cpu_pct), &["tm-mono"], 1.0);
-            let mem_lbl = label(&format_bytes(proc.rss_bytes), &["tm-mono"], 1.0);
+        if !app_rows.is_empty() {
+            self.inner.proc_list.append(&label(&format!("APPS ({})", app_rows.len()), &["tm-section"], 0.0));
+            for proc in app_rows {
+                if rendered >= MAX_VISIBLE_ROWS {
+                    break;
+                }
+                self.append_process_row(&proc, compact);
+                rendered += 1;
+            }
+        }
+        if !bg_rows.is_empty() && rendered < MAX_VISIBLE_ROWS {
+            self.inner.proc_list.append(&label(
+                &format!("BACKGROUND PROCESSES ({})", bg_rows.len()),
+                &["tm-section"],
+                0.0,
+            ));
+            for proc in bg_rows {
+                if rendered >= MAX_VISIBLE_ROWS {
+                    break;
+                }
+                self.append_process_row(&proc, compact);
+                rendered += 1;
+            }
+        }
+    }
 
+    fn append_process_row(&self, proc: &ProcessInfo, compact: bool) {
+        let title = label(&proc.name, &[], 0.0);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title.set_width_chars(1);
+        let kind = if proc.is_app { "App" } else { "Background" };
+        let sub_text = if proc.pid > 0 {
+            format!("{kind} \u{00b7} PID {} \u{00b7} {}", proc.pid, proc.user)
+        } else {
+            format!("{kind} \u{00b7} {}", proc.user)
+        };
+        let sub = label(&sub_text, &["tm-dim"], 0.0);
+        sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        sub.set_width_chars(1);
+
+        let cpu_lbl = label(&format!("{:5.1}%", proc.cpu_pct), &["tm-mono"], 1.0);
+        let mem_lbl = label(&format_bytes(proc.rss_bytes), &["tm-mono"], 1.0);
+
+        let action_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        if proc.protected {
+            let badge = label("Protected", &["tm-dim"], 1.0);
+            badge.set_valign(gtk::Align::Center);
+            action_box.append(&badge);
+        } else {
             let end_btn = gtk::Button::with_label("End task");
             end_btn.add_css_class("flat");
             end_btn.add_css_class("tm-row-btn");
@@ -1020,39 +1105,50 @@ impl TaskManager {
             end_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGTERM)));
             let weak = self.weak();
             kill_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGKILL)));
+            action_box.append(&end_btn);
+            action_box.append(&kill_btn);
+        }
 
-            if compact {
-                let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
-                row.add_css_class("tm-row");
-                title.set_hexpand(true);
-                let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-                top.append(&title);
-                top.append(&cpu_lbl);
-                top.append(&mem_lbl);
-                sub.set_hexpand(true);
-                sub.set_valign(gtk::Align::Center);
-                let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-                bottom.append(&sub);
-                bottom.append(&end_btn);
-                bottom.append(&kill_btn);
-                row.append(&top);
-                row.append(&bottom);
-                self.inner.proc_list.append(&row);
-            } else {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                row.add_css_class("tm-row");
-                let name_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
-                name_col.append(&title);
-                name_col.append(&sub);
-                cpu_lbl.set_width_request(62);
-                mem_lbl.set_width_request(78);
-                row.append(&name_col);
-                row.append(&cpu_lbl);
-                row.append(&mem_lbl);
-                row.append(&end_btn);
-                row.append(&kill_btn);
-                self.inner.proc_list.append(&row);
+        if compact {
+            let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            row.add_css_class("tm-row");
+            title.set_hexpand(true);
+            let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            if let Some(ref ico) = proc.icon {
+                let img = gtk::Image::from_icon_name(ico);
+                img.set_pixel_size(16);
+                top.append(&img);
             }
+            top.append(&title);
+            top.append(&cpu_lbl);
+            top.append(&mem_lbl);
+            sub.set_hexpand(true);
+            sub.set_valign(gtk::Align::Center);
+            let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            bottom.append(&sub);
+            bottom.append(&action_box);
+            row.append(&top);
+            row.append(&bottom);
+            self.inner.proc_list.append(&row);
+        } else {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            row.add_css_class("tm-row");
+            if let Some(ref ico) = proc.icon {
+                let img = gtk::Image::from_icon_name(ico);
+                img.set_pixel_size(18);
+                img.set_valign(gtk::Align::Center);
+                row.append(&img);
+            }
+            let name_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+            name_col.append(&title);
+            name_col.append(&sub);
+            cpu_lbl.set_width_request(62);
+            mem_lbl.set_width_request(78);
+            row.append(&name_col);
+            row.append(&cpu_lbl);
+            row.append(&mem_lbl);
+            row.append(&action_box);
+            self.inner.proc_list.append(&row);
         }
     }
 
@@ -1292,18 +1388,26 @@ impl TaskManager {
             raise_btn.add_css_class("flat");
             raise_btn.add_css_class("tm-row-btn");
             raise_btn.set_tooltip_text(Some("Raise scheduling priority (lower nice)"));
-            let kill_btn = gtk::Button::with_label("End");
-            kill_btn.add_css_class("flat");
-            kill_btn.add_css_class("tm-row-btn");
-            kill_btn.add_css_class("tm-danger");
 
             let (pid, cur_nice) = (proc.pid, proc.nice);
             let weak = self.weak();
             lower_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.adjust_nice(pid, cur_nice + 5)));
             let weak = self.weak();
             raise_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.adjust_nice(pid, cur_nice - 5)));
-            let weak = self.weak();
-            kill_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGTERM)));
+
+            let end_widget: gtk::Widget = if proc.protected {
+                let badge = label("Protected", &["tm-dim"], 1.0);
+                badge.set_valign(gtk::Align::Center);
+                badge.upcast()
+            } else {
+                let kill_btn = gtk::Button::with_label("End");
+                kill_btn.add_css_class("flat");
+                kill_btn.add_css_class("tm-row-btn");
+                kill_btn.add_css_class("tm-danger");
+                let weak = self.weak();
+                kill_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGTERM)));
+                kill_btn.upcast()
+            };
 
             if compact {
                 let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -1319,7 +1423,7 @@ impl TaskManager {
                 bottom_row.append(&cmd);
                 bottom_row.append(&lower_btn);
                 bottom_row.append(&raise_btn);
-                bottom_row.append(&kill_btn);
+                bottom_row.append(&end_widget);
                 row.append(&top_row);
                 row.append(&bottom_row);
                 self.inner.details_list.append(&row);
@@ -1336,7 +1440,7 @@ impl TaskManager {
                 row.append(&rss);
                 row.append(&lower_btn);
                 row.append(&raise_btn);
-                row.append(&kill_btn);
+                row.append(&end_widget);
                 self.inner.details_list.append(&row);
             }
         }
@@ -1865,6 +1969,7 @@ mod tests {
             ppid: 1,
             name: name.to_owned(),
             cmdline: format!("/usr/bin/{name}"),
+            icon: None,
             user: "alex".to_owned(),
             uid: 1000,
             state: 'S',
@@ -1875,6 +1980,8 @@ mod tests {
             nice: 0,
             raw_jiffies: 0,
             is_app: true,
+            protected: false,
+            group_key: None,
         }
     }
 

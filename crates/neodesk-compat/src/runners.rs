@@ -157,8 +157,9 @@ pub fn list_installed_runners(dirs: &XdgDirs) -> Vec<InstalledRunner> {
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .and_then(|s| s.strip_prefix("wine-").map(str::to_owned))
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Wine 11 (System)".to_owned());
+            .map_or_else(|| "Windows App Engine (Built-In)".to_owned(), |v| format!("Windows App Engine {v}"));
         out.push(InstalledRunner {
             name: ver,
             kind: RunnerKind::SystemWine,
@@ -171,7 +172,13 @@ pub fn list_installed_runners(dirs: &XdgDirs) -> Vec<InstalledRunner> {
     if let Some(umu) = provision::find_umu_binary(dirs) {
         let path = PathBuf::from(&umu);
         let removable = path.starts_with(runners_dir(dirs));
-        out.push(InstalledRunner { name: "umu-run".to_owned(), kind: RunnerKind::Umu, path, size_bytes: 0, removable });
+        out.push(InstalledRunner {
+            name: "Game Launch Engine".to_owned(),
+            kind: RunnerKind::Umu,
+            path,
+            size_bytes: 0,
+            removable,
+        });
     }
 
     for (root, prefix, kind) in
@@ -339,7 +346,7 @@ pub fn install_ge_proton_release(
 /// # Errors
 /// Returns an error if the upstream release cannot be downloaded or extracted.
 pub fn install_latest_dxvk(dirs: &XdgDirs, progress: &mut dyn FnMut(&str)) -> Result<PathBuf, String> {
-    progress("Downloading latest DXVK (DirectX 8–11 → Vulkan)…");
+    progress("Downloading latest DirectX 8–11 Vulkan graphics layer…");
     provision::ensure_dxvk_cached(dirs)
 }
 
@@ -348,7 +355,7 @@ pub fn install_latest_dxvk(dirs: &XdgDirs, progress: &mut dyn FnMut(&str)) -> Re
 /// # Errors
 /// Returns an error if the upstream release cannot be downloaded or extracted.
 pub fn install_latest_vkd3d(dirs: &XdgDirs, progress: &mut dyn FnMut(&str)) -> Result<PathBuf, String> {
-    progress("Downloading latest VKD3D-Proton (DirectX 12 → Vulkan)…");
+    progress("Downloading latest DirectX 12 Vulkan graphics layer…");
     provision::ensure_vkd3d_cached(dirs)
 }
 
@@ -444,5 +451,23 @@ mod tests {
         assert!(remove_managed_runner(&dirs, &outside).is_err());
         remove_managed_runner(&dirs, &managed).expect("remove managed");
         assert!(!managed.exists());
+    }
+
+    #[test]
+    fn runner_ui_labels_contain_no_compat_layer_jargon() {
+        const FORBIDDEN: &[&str] = &["wine", "proton", "waydroid", "winetricks", "dxvk", "vkd3d", "umu"];
+        for kind in [
+            RunnerKind::GeProton,
+            RunnerKind::SteamProton,
+            RunnerKind::SystemWine,
+            RunnerKind::Dxvk,
+            RunnerKind::Vkd3d,
+            RunnerKind::Umu,
+        ] {
+            let lbl = kind.label().to_ascii_lowercase();
+            for term in FORBIDDEN {
+                assert!(!lbl.contains(term), "RunnerKind::{kind:?} label '{}' contains '{term}'", kind.label());
+            }
+        }
     }
 }

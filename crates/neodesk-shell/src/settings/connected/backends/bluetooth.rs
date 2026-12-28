@@ -651,7 +651,7 @@ fn answer(
                     Ok(value) => invocation.return_value(value.as_ref()),
                     Err(err) => {
                         invocation.return_dbus_error(REJECTED, &err);
-                        on_done(&format!("Pairing cancelled: {err}"));
+                        on_done(&format!("Pairing canceled: {err}"));
                     }
                 }
             }),

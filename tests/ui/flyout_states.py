@@ -292,7 +292,7 @@ BATTERY = MenuState(
         Part(
             "DISPLAY",
             None,
-            (_choice("Night light", "Standard colour", "off"),),
+            (_choice("Night light", "Standard color", "off"),),
         ),
     ),
     item=(1180, 100),

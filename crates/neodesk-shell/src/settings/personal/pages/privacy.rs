@@ -37,11 +37,11 @@ pub trait SecurityBackend {
     fn default_firewall_zone(&self) -> String;
     /// Active system-wide encrypted DNS-over-TLS provider.
     fn dns_mode(&self) -> PrivateDnsMode;
-    /// Enable and start `firewalld.service`.
+    /// Enable or disable `firewalld.service`.
     ///
     /// # Errors
     /// Polkit approval cancelled or helper failed.
-    fn enable_firewall(&self) -> Res<String>;
+    fn set_firewall_enabled(&self, enabled: bool) -> Res<()>;
     /// Change default `firewalld` zone (`"public"` or `"home"`).
     ///
     /// # Errors
@@ -121,9 +121,11 @@ impl SecurityBackend for RealSecurityBackend {
         security::current_dns_mode()
     }
 
-    fn enable_firewall(&self) -> Res<String> {
+    fn set_firewall_enabled(&self, enabled: bool) -> Res<()> {
         self.invalidate();
-        run_helper_ok(&["firewall-enable"], "Host firewall enabled")
+        let mode = if enabled { "on" } else { "off" };
+        run_helper_ok(&["firewall-toggle", mode], "Host firewall updated")?;
+        Ok(())
     }
 
     fn set_firewall_zone(&self, zone: &str) -> Res<()> {
@@ -200,8 +202,8 @@ impl Privacy {
         let zone = self.security.default_firewall_zone();
         match self.security.posture().firewall {
             FirewallState::Active { backend } => format!("Active ({backend} · default zone: {zone})"),
-            FirewallState::Inactive { backend } => format!("Inactive ({backend}) — click Enable firewall below"),
-            FirewallState::Unknown => "Not active — click Enable firewall below".to_owned(),
+            FirewallState::Inactive { backend } => format!("Inactive ({backend})"),
+            FirewallState::Unknown => "Not active".to_owned(),
         }
     }
 
@@ -244,7 +246,7 @@ impl Privacy {
                 let net_s = if app.has_network { "Network: Allowed" } else { "Network: Blocked" };
                 let dev_s = if app.has_devices { "Devices: Allowed" } else { "Devices: Restricted" };
                 let detail = if app.has_overrides {
-                    format!("{} · {home_s} · {net_s} · {dev_s} (customised)", app.app_id)
+                    format!("{} · {home_s} · {net_s} · {dev_s} (customized)", app.app_id)
                 } else {
                     format!("{} · {home_s} · {net_s} · {dev_s}", app.app_id)
                 };
@@ -389,8 +391,8 @@ impl Privacy {
     #[must_use]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
         let p_score = Rc::clone(self);
-        let p_fw = Rc::clone(self);
-        let s_fw_en = Rc::clone(&self.security);
+        let s_fw_get = Rc::clone(&self.security);
+        let s_fw_set = Rc::clone(&self.security);
         let s_zone_get = Rc::clone(&self.security);
         let s_zone_set = Rc::clone(&self.security);
         let s_dns_get = Rc::clone(&self.security);
@@ -405,12 +407,11 @@ impl Privacy {
                 "System security",
                 vec![
                     info("Security posture", get(move || Ok(p_score.security_score_text()))),
-                    info("Firewall", get(move || Ok(p_fw.firewall_status_text()))),
-                    action(
-                        "Enable firewall",
-                        get(move || s_fw_en.enable_firewall().map(Some)),
-                        "Turns on NeoDesk's host firewall (firewalld) to block unsolicited incoming network traffic",
-                        false,
+                    toggle(
+                        "Firewall",
+                        get(move || Ok(matches!(s_fw_get.posture().firewall, FirewallState::Active { .. }))),
+                        set(move |on: bool| s_fw_set.set_firewall_enabled(on)),
+                        "Blocks unsolicited incoming network traffic (firewalld)",
                     ),
                     choice(
                         "Default firewall zone",
@@ -586,6 +587,7 @@ mod tests {
     use crate::settings::structure;
 
     struct FakeSecurity {
+        firewall_on: RefCell<bool>,
         dns: RefCell<PrivateDnsMode>,
         zone: RefCell<String>,
         sshd: RefCell<bool>,
@@ -594,6 +596,7 @@ mod tests {
     impl Default for FakeSecurity {
         fn default() -> Self {
             Self {
+                firewall_on: RefCell::new(true),
                 dns: RefCell::new(PrivateDnsMode::Auto),
                 zone: RefCell::new("public".to_owned()),
                 sshd: RefCell::new(false),
@@ -604,7 +607,11 @@ mod tests {
     impl SecurityBackend for FakeSecurity {
         fn posture(&self) -> SecurityPosture {
             SecurityPosture {
-                firewall: FirewallState::Active { backend: "firewalld".to_owned() },
+                firewall: if *self.firewall_on.borrow() {
+                    FirewallState::Active { backend: "firewalld".to_owned() }
+                } else {
+                    FirewallState::Inactive { backend: "firewalld".to_owned() }
+                },
                 secure_boot: SecureBootState::Enabled,
                 lockdown: LockdownMode::Integrity,
                 luks_encrypted: true,
@@ -617,8 +624,9 @@ mod tests {
         fn dns_mode(&self) -> PrivateDnsMode {
             *self.dns.borrow()
         }
-        fn enable_firewall(&self) -> Res<String> {
-            Ok("Firewall active".to_owned())
+        fn set_firewall_enabled(&self, enabled: bool) -> Res<()> {
+            *self.firewall_on.borrow_mut() = enabled;
+            Ok(())
         }
         fn set_firewall_zone(&self, zone: &str) -> Res<()> {
             *self.zone.borrow_mut() = zone.to_owned();

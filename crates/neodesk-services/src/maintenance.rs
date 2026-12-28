@@ -937,7 +937,7 @@ pub fn evaluate_codecs(
     } else {
         format!("HW VA-API ({})", hw_vaapi_drivers.join(", "))
     };
-    let wine_text = if winegstreamer_ok { " · Wine GStreamer active" } else { "" };
+    let wine_text = if winegstreamer_ok { " · Windows media playback active" } else { "" };
     let summary = if complete {
         format!("Ready: H.264, HEVC, AV1, AAC, FLAC, MP3, HEIF/AVIF/JXL, DVD · {hw_text}{wine_text}")
     } else {
@@ -1117,7 +1117,7 @@ fn run_helper(args: &[&str]) -> Result<String, String> {
         } else if !stdout.is_empty() {
             stdout
         } else {
-            format!("Action failed or was cancelled (exit {}).", out.status.code().unwrap_or(1))
+            format!("Action failed or was canceled (exit {}).", out.status.code().unwrap_or(1))
         };
         Err(msg)
     }
@@ -1205,7 +1205,7 @@ mod tests {
         assert_eq!(full.missing_packages, [] as [&str; 0]);
         assert_eq!(full.hw_vaapi_drivers, vec!["AMD RadeonSI", "Intel iHD"]);
         assert!(full.summary.contains("HW VA-API (AMD RadeonSI, Intel iHD)"));
-        assert!(full.summary.contains("Wine GStreamer active"));
+        assert!(full.summary.contains("Windows media playback active"));
 
         let partial = evaluate_codecs(
             true,
