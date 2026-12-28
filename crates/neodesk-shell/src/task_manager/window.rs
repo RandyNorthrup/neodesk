@@ -271,6 +271,7 @@ struct Inner {
     summary_disk: gtk::Label,
     summary_net: gtk::Label,
     proc_list: gtk::Box,
+    proc_search: gtk::SearchEntry,
     // Performance tab widgets
     perf: PerfWidgets,
     // Startup apps widgets
@@ -279,8 +280,10 @@ struct Inner {
     users_list: gtk::Box,
     // Details tab widgets
     details_list: gtk::Box,
+    details_search: gtk::SearchEntry,
     // Services tab widgets
     services_list: gtk::Box,
+    svc_search: gtk::SearchEntry,
     // Health & Security tab widgets
     health_list: gtk::Box,
 }
@@ -514,11 +517,14 @@ impl TaskManager {
             summary_disk: pages.summary_disk,
             summary_net: pages.summary_net,
             proc_list: pages.proc_list,
+            proc_search: pages.proc_search.clone(),
             perf: pages.perf,
             startup_list: pages.startup_list,
             users_list: pages.users_list,
             details_list: pages.details_list,
+            details_search: pages.details_search.clone(),
             services_list: pages.services_list,
+            svc_search: pages.svc_search.clone(),
             health_list: pages.health_list,
         });
         let tm = Self { inner };
@@ -583,6 +589,10 @@ impl TaskManager {
     ) {
         let weak = self.weak();
         self.inner.surface.set_on_closed(move || Self::with(&weak, Self::stopped));
+
+        self.inner.surface.bind_search(proc_search);
+        self.inner.surface.bind_search(details_search);
+        self.inner.surface.bind_search(svc_search);
 
         let weak = self.weak();
         close_btn.connect_clicked(move |_| Self::with(&weak, Self::close));
@@ -775,6 +785,14 @@ impl TaskManager {
 
     fn stopped(&self) {
         self.stop_timer();
+        for search in [&self.inner.proc_search, &self.inner.details_search, &self.inner.svc_search] {
+            if !search.text().is_empty() {
+                search.set_text("");
+            }
+        }
+        self.inner.proc_filter.borrow_mut().clear();
+        self.inner.details_filter.borrow_mut().clear();
+        self.inner.service_filter.borrow_mut().clear();
         // Release heavy process/service/detail/health row widget trees on close so resident RSS returns to baseline.
         clear_box(&self.inner.proc_list);
         clear_box(&self.inner.details_list);
@@ -993,54 +1011,13 @@ impl TaskManager {
         let all_rows = filter_and_sort_processes(&snap.processes, &query, self.inner.sort_by.get());
         drop(snap);
 
-        // Collapse Wine/Windows helper daemons into a single "Windows app support" background row (#131).
-        let mut app_rows = Vec::new();
-        let mut bg_rows = Vec::new();
-        let mut helper_count = 0_usize;
-        let mut helper_cpu = 0.0_f64;
-        let mut helper_rss = 0_u64;
-        let mut helper_user = String::new();
-        for p in all_rows {
-            if p.group_key.as_deref() == Some("Windows app support") {
-                helper_count += 1;
-                helper_cpu += p.cpu_pct;
-                helper_rss = helper_rss.saturating_add(p.rss_bytes);
-                if helper_user.is_empty() {
-                    helper_user = p.user;
-                }
-            } else if p.is_app {
-                app_rows.push(p);
-            } else {
-                bg_rows.push(p);
-            }
-        }
-        if helper_count > 0 {
-            bg_rows.insert(
-                0,
-                ProcessInfo {
-                    pid: 0,
-                    ppid: 0,
-                    name: format!("Windows app support ({helper_count})"),
-                    cmdline: String::new(),
-                    icon: Some("applications-system-symbolic".to_owned()),
-                    user: helper_user,
-                    uid: 0,
-                    state: 'S',
-                    cpu_pct: helper_cpu,
-                    rss_bytes: helper_rss,
-                    vsize_bytes: 0,
-                    threads: 0,
-                    nice: 0,
-                    raw_jiffies: 0,
-                    is_app: false,
-                    protected: true,
-                    group_key: Some("Windows app support".to_owned()),
-                },
-            );
-        }
+        let (app_rows, bg_rows) = partition_and_collapse_processes(all_rows);
 
         clear_box(&self.inner.proc_list);
         let compact = self.inner.compact.get();
+        // Keep the action column identical width across Protected and actionable rows so CPU &
+        // Memory columns align cleanly on every row (#168).
+        let action_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         let mut rendered = 0_usize;
 
         if !app_rows.is_empty() {
@@ -1049,7 +1026,7 @@ impl TaskManager {
                 if rendered >= MAX_VISIBLE_ROWS {
                     break;
                 }
-                self.append_process_row(&proc, compact);
+                self.append_process_row(&proc, compact, &action_group);
                 rendered += 1;
             }
         }
@@ -1063,13 +1040,18 @@ impl TaskManager {
                 if rendered >= MAX_VISIBLE_ROWS {
                     break;
                 }
-                self.append_process_row(&proc, compact);
+                self.append_process_row(&proc, compact, &action_group);
                 rendered += 1;
             }
         }
+        if rendered == 0 && !query.trim().is_empty() {
+            let empty = label(&format!("No results for \u{201c}{}\u{201d}", query.trim()), &["tm-dim"], 0.5);
+            empty.set_margin_top(24);
+            self.inner.proc_list.append(&empty);
+        }
     }
 
-    fn append_process_row(&self, proc: &ProcessInfo, compact: bool) {
+    fn append_process_row(&self, proc: &ProcessInfo, compact: bool, action_group: &gtk::SizeGroup) {
         let title = label(&proc.name, &[], 0.0);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         title.set_width_chars(1);
@@ -1087,8 +1069,13 @@ impl TaskManager {
         let mem_lbl = label(&format_bytes(proc.rss_bytes), &["tm-mono"], 1.0);
 
         let action_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        // Prevent child hexpand from propagating to action_box so SizeGroup enforces exact button-column width (#168).
+        action_box.set_hexpand(false);
+        action_box.set_halign(gtk::Align::End);
         if proc.protected {
             let badge = label("Protected", &["tm-dim"], 1.0);
+            badge.set_hexpand(true);
+            badge.set_halign(gtk::Align::End);
             badge.set_valign(gtk::Align::Center);
             action_box.append(&badge);
         } else {
@@ -1108,17 +1095,23 @@ impl TaskManager {
             action_box.append(&end_btn);
             action_box.append(&kill_btn);
         }
+        action_group.add_widget(&action_box);
+
+        let icon_px = if compact { 16 } else { 18 };
+        let icon_img =
+            proc.icon.as_deref().and_then(|spec| crate::ui::image_from_icon(spec, icon_px)).unwrap_or_else(|| {
+                let fallback = gtk::Image::from_icon_name("application-x-executable");
+                fallback.set_pixel_size(icon_px);
+                fallback
+            });
+        icon_img.set_valign(gtk::Align::Center);
 
         if compact {
             let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
             row.add_css_class("tm-row");
             title.set_hexpand(true);
             let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            if let Some(ref ico) = proc.icon {
-                let img = gtk::Image::from_icon_name(ico);
-                img.set_pixel_size(16);
-                top.append(&img);
-            }
+            top.append(&icon_img);
             top.append(&title);
             top.append(&cpu_lbl);
             top.append(&mem_lbl);
@@ -1133,12 +1126,7 @@ impl TaskManager {
         } else {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             row.add_css_class("tm-row");
-            if let Some(ref ico) = proc.icon {
-                let img = gtk::Image::from_icon_name(ico);
-                img.set_pixel_size(18);
-                img.set_valign(gtk::Align::Center);
-                row.append(&img);
-            }
+            row.append(&icon_img);
             let name_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
             name_col.append(&title);
             name_col.append(&sub);
@@ -1357,11 +1345,21 @@ impl TaskManager {
     fn render_details(&self) {
         let snap = self.inner.snapshot.borrow();
         let query = self.inner.details_filter.borrow().clone();
-        let rows = filter_and_sort_processes(&snap.processes, &query, SortBy::Pid);
+        let rows: Vec<ProcessInfo> = filter_and_sort_processes(&snap.processes, &query, SortBy::Pid)
+            .into_iter()
+            .filter(|proc| proc.group_key.as_deref() != Some("System"))
+            .collect();
         drop(snap);
 
         clear_box(&self.inner.details_list);
+        if rows.is_empty() && !query.trim().is_empty() {
+            let empty = label(&format!("No results for \u{201c}{}\u{201d}", query.trim()), &["tm-dim"], 0.5);
+            empty.set_margin_top(24);
+            self.inner.details_list.append(&empty);
+            return;
+        }
         let compact = self.inner.compact.get();
+        let action_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         for proc in rows.into_iter().take(MAX_VISIBLE_ROWS) {
             let pid_lbl = label(&proc.pid.to_string(), &["tm-mono"], 1.0);
             let top = label(
@@ -1380,34 +1378,45 @@ impl TaskManager {
 
             let rss = label(&format_bytes(proc.rss_bytes), &["tm-mono"], 1.0);
 
-            let lower_btn = gtk::Button::with_label("Nice+");
-            lower_btn.add_css_class("flat");
-            lower_btn.add_css_class("tm-row-btn");
-            lower_btn.set_tooltip_text(Some("Lower scheduling priority (higher nice)"));
-            let raise_btn = gtk::Button::with_label("Nice-");
-            raise_btn.add_css_class("flat");
-            raise_btn.add_css_class("tm-row-btn");
-            raise_btn.set_tooltip_text(Some("Raise scheduling priority (lower nice)"));
-
             let (pid, cur_nice) = (proc.pid, proc.nice);
-            let weak = self.weak();
-            lower_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.adjust_nice(pid, cur_nice + 5)));
-            let weak = self.weak();
-            raise_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.adjust_nice(pid, cur_nice - 5)));
-
-            let end_widget: gtk::Widget = if proc.protected {
+            let actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            actions.set_hexpand(false);
+            actions.set_halign(gtk::Align::End);
+            actions.set_valign(gtk::Align::Center);
+            if proc.protected {
                 let badge = label("Protected", &["tm-dim"], 1.0);
+                badge.set_hexpand(true);
+                badge.set_halign(gtk::Align::End);
                 badge.set_valign(gtk::Align::Center);
-                badge.upcast()
+                actions.append(&badge);
             } else {
+                let lower_btn = gtk::Button::with_label("Nice+");
+                lower_btn.add_css_class("flat");
+                lower_btn.add_css_class("tm-row-btn");
+                lower_btn.set_tooltip_text(Some("Lower scheduling priority (higher nice)"));
+                let raise_btn = gtk::Button::with_label("Nice-");
+                raise_btn.add_css_class("flat");
+                raise_btn.add_css_class("tm-row-btn");
+                raise_btn.set_tooltip_text(Some("Raise scheduling priority (lower nice)"));
+                let weak = self.weak();
+                lower_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.adjust_nice(pid, cur_nice + 5)));
+                let weak = self.weak();
+                raise_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.adjust_nice(pid, cur_nice - 5)));
+
                 let kill_btn = gtk::Button::with_label("End");
                 kill_btn.add_css_class("flat");
                 kill_btn.add_css_class("tm-row-btn");
                 kill_btn.add_css_class("tm-danger");
                 let weak = self.weak();
                 kill_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGTERM)));
-                kill_btn.upcast()
-            };
+
+                actions.append(&lower_btn);
+                actions.append(&raise_btn);
+                actions.append(&kill_btn);
+            }
+            if !compact {
+                action_group.add_widget(&actions);
+            }
 
             if compact {
                 let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -1421,9 +1430,7 @@ impl TaskManager {
                 cmd.set_valign(gtk::Align::Center);
                 let bottom_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
                 bottom_row.append(&cmd);
-                bottom_row.append(&lower_btn);
-                bottom_row.append(&raise_btn);
-                bottom_row.append(&end_widget);
+                bottom_row.append(&actions);
                 row.append(&top_row);
                 row.append(&bottom_row);
                 self.inner.details_list.append(&row);
@@ -1438,9 +1445,7 @@ impl TaskManager {
                 row.append(&pid_lbl);
                 row.append(&col);
                 row.append(&rss);
-                row.append(&lower_btn);
-                row.append(&raise_btn);
-                row.append(&end_widget);
+                row.append(&actions);
                 self.inner.details_list.append(&row);
             }
         }
@@ -1467,7 +1472,9 @@ impl TaskManager {
 
     fn render_services(&self) {
         clear_box(&self.inner.services_list);
-        let q = self.inner.service_filter.borrow().trim().to_lowercase();
+        let raw_query = self.inner.service_filter.borrow().clone();
+        let trimmed_query = raw_query.trim();
+        let q = trimmed_query.to_lowercase();
         let units: Vec<ServiceUnit> = self
             .inner
             .services
@@ -1477,7 +1484,14 @@ impl TaskManager {
             .cloned()
             .collect();
         if units.is_empty() {
-            self.inner.services_list.append(&label("No matching systemd services", &["tm-dim"], 0.0));
+            let msg = if trimmed_query.is_empty() {
+                "No matching services".to_owned()
+            } else {
+                format!("No results for \u{201c}{trimmed_query}\u{201d}")
+            };
+            let empty = label(&msg, &["tm-dim"], 0.5);
+            empty.set_margin_top(24);
+            self.inner.services_list.append(&empty);
             return;
         }
         let compact = self.inner.compact.get();
@@ -1959,6 +1973,91 @@ fn detail_series(history: &History, res: PerfResource) -> (Vec<f64>, Option<Vec<
     }
 }
 
+/// Partition processes into Apps and Background Processes, collapsing Windows helper daemons into
+/// one `"Windows app support"` row (`#131`) and kernel threads (`PF_KTHREAD`) into one `"System"`
+/// row (`#168`).
+fn partition_and_collapse_processes(all_rows: Vec<ProcessInfo>) -> (Vec<ProcessInfo>, Vec<ProcessInfo>) {
+    let mut app_rows = Vec::new();
+    let mut bg_rows = Vec::new();
+    let mut helper_count = 0_usize;
+    let mut helper_cpu = 0.0_f64;
+    let mut helper_rss = 0_u64;
+    let mut helper_user = String::new();
+    let mut sys_count = 0_usize;
+    let mut sys_cpu = 0.0_f64;
+    let mut sys_rss = 0_u64;
+    let mut sys_threads = 0_u32;
+
+    for p in all_rows {
+        if p.group_key.as_deref() == Some("System") {
+            sys_count += 1;
+            sys_cpu += p.cpu_pct;
+            sys_rss = sys_rss.saturating_add(p.rss_bytes);
+            sys_threads = sys_threads.saturating_add(p.threads);
+        } else if p.group_key.as_deref() == Some("Windows app support") {
+            helper_count += 1;
+            helper_cpu += p.cpu_pct;
+            helper_rss = helper_rss.saturating_add(p.rss_bytes);
+            if helper_user.is_empty() {
+                helper_user = p.user;
+            }
+        } else if p.is_app {
+            app_rows.push(p);
+        } else {
+            bg_rows.push(p);
+        }
+    }
+
+    if helper_count > 0 {
+        bg_rows.insert(
+            0,
+            ProcessInfo {
+                pid: 0,
+                ppid: 0,
+                name: format!("Windows app support ({helper_count})"),
+                cmdline: String::new(),
+                icon: Some("applications-system-symbolic".to_owned()),
+                user: helper_user,
+                uid: 0,
+                state: 'S',
+                cpu_pct: helper_cpu,
+                rss_bytes: helper_rss,
+                vsize_bytes: 0,
+                threads: 0,
+                nice: 0,
+                raw_jiffies: 0,
+                is_app: false,
+                protected: true,
+                group_key: Some("Windows app support".to_owned()),
+            },
+        );
+    }
+
+    if sys_count > 0 {
+        bg_rows.push(ProcessInfo {
+            pid: 0,
+            ppid: 0,
+            name: "System".to_owned(),
+            cmdline: String::new(),
+            icon: Some("computer-symbolic".to_owned()),
+            user: format!("root \u{00b7} {sys_count} kernel threads"),
+            uid: 0,
+            state: 'S',
+            cpu_pct: sys_cpu,
+            rss_bytes: sys_rss,
+            vsize_bytes: 0,
+            threads: sys_threads,
+            nice: 0,
+            raw_jiffies: 0,
+            is_app: false,
+            protected: true,
+            group_key: Some("System".to_owned()),
+        });
+    }
+
+    (app_rows, bg_rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2016,5 +2115,26 @@ mod tests {
         assert_eq!(Tab::parse("security"), Some(Tab::Health));
         assert_eq!(Tab::parse("disks"), Some(Tab::Health));
         assert_eq!(Tab::parse("unknown"), None);
+    }
+
+    #[test]
+    fn kernel_threads_collapse_into_single_protected_system_row() {
+        let mut k1 = proc_fixture(10, "kworker/0:1", 0.1, 0);
+        k1.is_app = false;
+        k1.protected = true;
+        k1.group_key = Some("System".to_owned());
+        let mut k2 = proc_fixture(11, "ksoftirqd/0", 0.2, 0);
+        k2.is_app = false;
+        k2.protected = true;
+        k2.group_key = Some("System".to_owned());
+        let app = proc_fixture(500, "Notepad++", 1.5, 40_000);
+
+        let (apps, bg) = partition_and_collapse_processes(vec![k1, app, k2]);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].name, "Notepad++");
+        assert_eq!(bg.len(), 1);
+        assert_eq!(bg[0].name, "System");
+        assert!(bg[0].protected);
+        assert!(bg[0].user.contains("2 kernel threads"));
     }
 }

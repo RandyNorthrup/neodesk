@@ -65,6 +65,42 @@ pub fn follow_text_scale(display: &gdk::Display) {
     });
 }
 
+/// Extract the primary font family from a GTK/Pango font specification like `"Selawik 10"` or `"Noto Serif Regular 11"`.
+#[must_use]
+pub fn font_family_from_spec(spec: &str) -> Option<String> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let desc = gtk::pango::FontDescription::from_string(trimmed);
+    let family = desc.family()?.trim().to_owned();
+    if family.is_empty() { None } else { Some(family) }
+}
+
+/// CSS overriding Fluent's `--ContentControlThemeFontFamily` so File Explorer immediately follows the desktop's
+/// `gtk-font-name` setting (chosen in Settings → Appearance) while preserving Selawik/Segoe/sans-serif fallbacks.
+#[must_use]
+pub fn font_family_css(font_spec: Option<&str>) -> String {
+    let Some(family) = font_spec.and_then(font_family_from_spec) else {
+        return String::new();
+    };
+    let escaped = family.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        ".fluent-dark, .fluent-light {{\n  --ContentControlThemeFontFamily: \"{escaped}\", \"Selawik\", \"Segoe UI Variable Text\", \"Segoe UI\", sans-serif;\n}}\n"
+    )
+}
+
+/// Keep File Explorer's `--ContentControlThemeFontFamily` synchronized with `gtk-font-name` at startup and on live changes (`#163`).
+pub fn follow_font_family(display: &gdk::Display) {
+    let provider = gtk::CssProvider::new();
+    let settings = gtk::Settings::for_display(display);
+    provider.load_from_string(&font_family_css(settings.gtk_font_name().as_deref()));
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_USER + TEXT_SCALE);
+    settings.connect_gtk_font_name_notify(move |settings| {
+        provider.load_from_string(&font_family_css(settings.gtk_font_name().as_deref()));
+    });
+}
+
 /// The text scale's priority over the user's own: above the generated sheet (1) and the structure (2).
 const TEXT_SCALE: u32 = 3;
 
@@ -97,6 +133,7 @@ pub fn install(display: &gdk::Display, accent: &str) -> gtk::CssProvider {
     accent_provider.load_from_string(&accent_css(accent));
     gtk::style_context_add_provider_for_display(display, &accent_provider, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
     follow_text_scale(display);
+    follow_font_family(display);
     accent_provider
 }
 
@@ -174,5 +211,17 @@ mod tests {
             .any(|(at, _)| without_comments[at + 1..].chars().take_while(char::is_ascii_hexdigit).count() >= 3);
         assert!(!hex_colour, "a hex colour typed into explorer.css");
         assert!(!without_comments.contains("rgb"), "an rgb() colour typed into explorer.css");
+    }
+
+    #[test]
+    fn font_family_css_follows_gtk_font_name_and_escapes_quotes() {
+        assert_eq!(font_family_from_spec("Selawik 10").as_deref(), Some("Selawik"));
+        assert_eq!(font_family_from_spec("Noto Serif Bold 11").as_deref(), Some("Noto Serif"));
+        assert_eq!(font_family_from_spec("   "), None);
+        let css = font_family_css(Some("Noto Serif 10"));
+        assert!(css.contains("--ContentControlThemeFontFamily: \"Noto Serif\", \"Selawik\""), "{css}");
+        let quoted = font_family_css(Some("My \"Custom\" Font 10"));
+        assert!(quoted.contains("My \\\"Custom\\\" Font"), "{quoted}");
+        assert_eq!(font_family_css(None), "");
     }
 }

@@ -405,6 +405,7 @@ impl HelpOverlay {
             gtk::SearchEntry::builder().placeholder_text("Search shortcuts…").valign(gtk::Align::Center).build();
         search.add_css_class("help-search");
         a11y::name(&search, "Search keyboard shortcuts", None);
+        surface.bind_search(&search);
         header.append(&search);
 
         let close = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Center).build();
@@ -487,6 +488,14 @@ impl HelpOverlay {
                 Self { inner }.render_columns(&entry.text());
             }
         });
+        let weak = Rc::downgrade(&this.inner);
+        this.inner.surface.set_on_closed(move || {
+            if let Some(inner) = weak.upgrade()
+                && !inner.search.text().is_empty()
+            {
+                inner.search.set_text("");
+            }
+        });
 
         this
     }
@@ -535,6 +544,12 @@ impl HelpOverlay {
         let all = self.inner.entries.borrow();
         let filtered = filter_entries(&all, query);
         if filtered.is_empty() {
+            let trimmed = query.trim();
+            if trimmed.is_empty() {
+                self.inner.empty_label.set_label("No matching shortcuts found.");
+            } else {
+                self.inner.empty_label.set_label(&format!("No results for \u{201c}{trimmed}\u{201d}"));
+            }
             self.inner.empty_label.set_visible(true);
             return;
         }

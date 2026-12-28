@@ -267,13 +267,13 @@ pub fn largest(icon: &gio::Icon) -> gio::Icon {
     }
     let Some(display) = gtk::gdk::Display::default() else { return icon.clone() };
     let theme = gtk::IconTheme::for_display(&display);
-    // Prefer NeoDesk's own per-type MIME icons (e.g. `neodesk-rom-nes` installed in `hicolor`) over
-    // generic third-party fallbacks in the active file icon theme (`Win11`/`Papirus`) that would
-    // otherwise shadow them because GTK scans all fallback names in the active theme before `hicolor`.
+    // Prefer the first explicit icon name whenever it resolves in the active theme or inherited hicolor/pixmaps,
+    // so per-type MIME icons (`neodesk-rom-*`) and `.desktop` app icons (e.g. `steam` in `hicolor`) are never
+    // shadowed by generic fallbacks (`application-x-desktop`, `text-x-generic`) inside the active icon theme.
     let drawing = if let Some(primary) = icon
         .downcast_ref::<gio::ThemedIcon>()
         .and_then(|themed| themed.names().into_iter().next())
-        .filter(|name| name.starts_with("neodesk-") && theme.has_icon(name.as_str()))
+        .filter(|name| theme.has_icon(name.as_str()))
     {
         theme.lookup_icon(
             primary.as_str(),

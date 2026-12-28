@@ -272,6 +272,7 @@ const HARDWARE_ADAPTIVE_PAGES: &[&str] = &["keyboard", "power", "lock", "display
 
 struct Inner {
     surface: Overlay,
+    search: gtk::SearchEntry,
     list: gtk::ListBox,
     header_icon: gtk::Image,
     header_title: gtk::Label,
@@ -433,12 +434,26 @@ impl Settings {
         let search = gtk::SearchEntry::builder().placeholder_text("Search settings…").build();
         search.add_css_class("settings-search");
         a11y::name(&search, "Search settings", None);
+        surface.bind_search(&search);
         sidebar_header.append(&search);
         sidebar.append(&sidebar_header);
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         list.add_css_class("settings-sidebar");
         list.add_css_class("settings-sidebar-list");
         a11y::name(&list, "Settings pages", None);
+        let empty_search = gtk::Label::builder()
+            .label("No matching settings")
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(24)
+            .margin_bottom(24)
+            .build();
+        empty_search.add_css_class("dim-label");
+        list.set_placeholder(Some(&empty_search));
         for info in PAGES {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             let icon = gtk::Image::from_icon_name(info.icon);
@@ -482,8 +497,16 @@ impl Settings {
             });
             let list_for_search = list.clone();
             let query_ref = Rc::clone(&search_filter);
+            let empty_for_search = empty_search.clone();
             search.connect_search_changed(move |entry| {
-                *query_ref.borrow_mut() = entry.text().trim().to_ascii_lowercase();
+                let raw = entry.text();
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    empty_for_search.set_label("No matching settings");
+                } else {
+                    empty_for_search.set_label(&format!("No results for \u{201c}{trimmed}\u{201d}"));
+                }
+                *query_ref.borrow_mut() = trimmed.to_ascii_lowercase();
                 list_for_search.invalidate_filter();
                 list_for_search.invalidate_headers();
             });
@@ -564,6 +587,7 @@ impl Settings {
         let settings = Self {
             inner: Rc::new(Inner {
                 surface: surface.clone(),
+                search: search.clone(),
                 list,
                 header_icon,
                 header_title,
@@ -880,6 +904,9 @@ impl Settings {
     }
 
     fn closed(&self) {
+        if !self.inner.search.text().is_empty() {
+            self.inner.search.set_text("");
+        }
         let current = self.current();
         self.inner.last_page.replace(current.clone());
         self.inner.pending.replace(None);

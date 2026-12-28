@@ -49,7 +49,7 @@ const DROPPED_ENV: [&str; 1] = ["LD_PRELOAD"];
 pub const RIGHT_ITEMS: [&str; 5] = ["bluetooth", "network", "volume", "battery", "notifications"];
 const CSS: &str = "
 window.neodesk-bar { background: linear-gradient(90deg, #b76e79, #e0bfb8, #b76e79); color: #2b1a1e; }
-window.neodesk-bar label { font-family: \"DejaVu Sans\"; font-size: 12px; }
+window.neodesk-bar label { font-size: 12px; }
 window.neodesk-bar .workspaces button {
   padding: 0 8px; color: #5c3a40; background: transparent; border: none; box-shadow: none; outline: none;
   text-shadow: none; min-height: 0;

@@ -140,10 +140,14 @@ fn parent_of(path: &str) -> String {
     Path::new(path).parent().map_or_default(|p| p.display().to_string())
 }
 
-/// The theme icon of `item`: a user's own folder's (Documents, Downloads …) for one, as in Windows, else its type's;
-/// the theme's largest drawing of it, as Windows scales its large icons to every size.
+/// The theme icon of `item`: a `.desktop` launcher's explicit file icon when set, a user's own folder's (Documents,
+/// Downloads …) for one, as in Windows, else its type's; the theme's largest drawing of it, as Windows scales its
+/// large icons to every size.
 #[must_use]
 pub fn icon_for(item: &Item) -> gio::Icon {
+    if let Some(path) = item.icon_path.as_deref().filter(|p| p.is_file()) {
+        return gio::FileIcon::new(&gio::File::for_path(path)).upcast();
+    }
     // the user's own folders have their own icons in the list too, as Windows' shell gives Files them
     let special = item.is_dir.then(|| crate::icons::special_folder_icon(item.target_uri.as_ref().unwrap_or(&item.uri)));
     let mut names: Vec<&str> = special.flatten().into_iter().collect();
@@ -154,7 +158,13 @@ pub fn icon_for(item: &Item) -> gio::Icon {
         names.push("input-gaming");
     }
     names.extend(item.icon_names.iter().map(String::as_str));
-    names.push(if item.is_dir { "folder" } else { "text-x-generic" });
+    names.push(if item.is_dir {
+        "folder"
+    } else if item.is_desktop_shortcut {
+        "application-x-executable"
+    } else {
+        "text-x-generic"
+    });
     crate::icons::largest(&gio::ThemedIcon::from_names(&names).upcast())
 }
 
@@ -358,7 +368,7 @@ const GRID_ARROW: (i32, i32) = (16, 14);
 /// file, Windows' `.lnk`: OPS-08, Q15).
 #[must_use]
 pub fn is_shortcut(item: &Item) -> bool {
-    item.is_symlink || gio::content_type_is_a(&item.content_type, "application/x-desktop")
+    item.is_symlink || item.is_desktop_shortcut
 }
 
 /// `picture` with the shortcut arrow over it (`(size, inset)`), shown for a shortcut only.
@@ -446,9 +456,14 @@ fn rename_in_place<H: RowHost>(label: &gtk::Label, list_item: &gtk::ListItem, ho
         return;
     }
     let entry = made.unwrap_or_else(|| rename_entry(label, list_item, host));
-    entry.set_text(&item.edit_name);
-    let stem = item.edit_name.len() - item.extension().len() - usize::from(!item.extension().is_empty());
-    let stem = i32::try_from(item.edit_name[..stem].chars().count()).unwrap_or(-1);
+    let (initial, stem) = if item.is_desktop_shortcut {
+        (item.name.as_str(), -1)
+    } else {
+        let stem_bytes = item.edit_name.len() - item.extension().len() - usize::from(!item.extension().is_empty());
+        let stem_chars = i32::try_from(item.edit_name[..stem_bytes].chars().count()).unwrap_or(-1);
+        (item.edit_name.as_str(), stem_chars)
+    };
+    entry.set_text(initial);
     let (host, uri) = (host.clone(), item.uri.clone());
     glib::idle_add_local_once(move || {
         // once its row is laid out, unless the renaming has ended (the user has gone somewhere else)

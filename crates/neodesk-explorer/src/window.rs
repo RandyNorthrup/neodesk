@@ -1501,9 +1501,24 @@ impl Window {
             );
             return;
         }
+        let weak = self.me.borrow().clone();
+        if item.is_desktop_shortcut {
+            let (item, name) = (Rc::clone(item), name.to_owned());
+            match operations::rename_desktop_shortcut(&Location::from_uri(&item.uri), &name) {
+                Ok((renamed, record)) => {
+                    if let Some(record) = record {
+                        jobs::record(&self.services, record);
+                    }
+                    if let Some(tab) = self.tab() {
+                        tab.renamed(&item.uri, renamed.uri());
+                    }
+                }
+                Err(err) => dialogs::tell(self.window.upcast_ref(), strings::RENAME_FAILED, &err.message),
+            }
+            return;
+        }
         let old_extension = item.extension().to_owned();
         let new_extension = name.rfind('.').filter(|at| *at > 0).map_or("", |at| &name[at + 1..]).to_owned();
-        let weak = self.me.borrow().clone();
         let is_dir = item.is_dir;
         let (item, name) = (Rc::clone(item), name.to_owned());
         let go = move || {

@@ -340,9 +340,10 @@ pub fn for_items(parent: &gtk::Window, services: &Rc<Services>, items: &[Rc<Item
     let single = items.len() == 1;
     // CombinedItemsIcon: multi-item overview uses the bundled Fluent Copy (two-page) icon.
     let icon = if single { crate::views::icon_for(first) } else { gio::ThemedIcon::new(&icons::name("Copy")).upcast() };
-    let mut top = overview(&icon, single.then_some(first.edit_name.as_str()));
+    let initial_name = if first.is_desktop_shortcut { &first.name } else { &first.edit_name };
+    let mut top = overview(&icon, single.then_some(initial_name.as_str()));
     if let Some(entry) = &top.name {
-        restore_when_blank(entry, &first.edit_name);
+        restore_when_blank(entry, initial_name);
     }
     top.row(strings::ITEM_TYPE, &type_of(items));
     let count = top.count.clone();
@@ -382,7 +383,10 @@ pub fn for_items(parent: &gtk::Window, services: &Rc<Services>, items: &[Rc<Item
     let counts = !single || first.is_dir;
     count_sizes(window, items, sizes, counts.then_some((count, selected_folders)));
     let (parent_weak, shared) = (parent.downgrade(), Rc::downgrade(services));
-    let renamed = top.name.clone().map(|entry| (entry, Location::from_uri(&first.uri), first.edit_name.clone()));
+    let renamed = top
+        .name
+        .clone()
+        .map(|entry| (entry, Location::from_uri(&first.uri), initial_name.clone(), first.is_desktop_shortcut));
     let save = move || {
         let (Some(parent), Some(services)) = (parent_weak.upgrade(), shared.upgrade()) else { return };
         let mut failed = Vec::new();
@@ -408,14 +412,30 @@ pub fn for_items(parent: &gtk::Window, services: &Rc<Services>, items: &[Rc<Item
         if !failed.is_empty() {
             crate::dialogs::tell(&parent, strings::PROPERTIES, &failed.join("\n"));
         }
-        let Some((entry, location, original)) = &renamed else { return };
-        match properties::rename(location, original, &entry.text()) {
-            Ok(Some((_, record))) => crate::jobs::record(&services, record),
-            Ok(None) => {}
-            Err(RenameError::Invalid) => {
-                crate::dialogs::tell(&parent, strings::CANNOT_BE_DONE, strings::NAME_NOT_ALLOWED);
+        let Some((entry, location, original, is_desktop_shortcut)) = &renamed else { return };
+        if *is_desktop_shortcut {
+            match properties::rename_desktop_shortcut(location, original, &entry.text()) {
+                Ok(Some((_, Some(record)))) => crate::jobs::record(&services, record),
+                Ok(Some((renamed_loc, None))) => {
+                    if let Some(folder) = renamed_loc.parent() {
+                        crate::jobs::touched(&services, &Touched::in_folder(&folder));
+                    }
+                }
+                Ok(None) => {}
+                Err(RenameError::Invalid) => {
+                    crate::dialogs::tell(&parent, strings::CANNOT_BE_DONE, strings::NAME_NOT_ALLOWED);
+                }
+                Err(RenameError::Failed(err)) => crate::dialogs::tell(&parent, strings::RENAME_FAILED, &err.message),
             }
-            Err(RenameError::Failed(err)) => crate::dialogs::tell(&parent, strings::RENAME_FAILED, &err.message),
+        } else {
+            match properties::rename(location, original, &entry.text()) {
+                Ok(Some((_, record))) => crate::jobs::record(&services, record),
+                Ok(None) => {}
+                Err(RenameError::Invalid) => {
+                    crate::dialogs::tell(&parent, strings::CANNOT_BE_DONE, strings::NAME_NOT_ALLOWED);
+                }
+                Err(RenameError::Failed(err)) => crate::dialogs::tell(&parent, strings::RENAME_FAILED, &err.message),
+            }
         }
     };
     Page { widget: scroller.upcast(), save: Box::new(save) }

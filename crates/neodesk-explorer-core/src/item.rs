@@ -11,7 +11,7 @@
 //! GLib already reports both kinds as hidden (a name starting with a dot, and a name listed in the folder's `.hidden`
 //! file), so [`Item::is_dot`] and [`Item::is_hidden`] keep them apart: hidden means "has the emulated attribute".
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gio::prelude::*;
 
@@ -57,6 +57,8 @@ pub struct Item {
     pub is_dir: bool,
     /// A symbolic link (shown with the shortcut arrow, VIEW-25).
     pub is_symlink: bool,
+    /// A `.desktop` application/link launcher (Windows' `.lnk` counterpart, shown as a shortcut without `.desktop`).
+    pub is_desktop_shortcut: bool,
     /// A name starting with a dot ("Show dot files").
     pub is_dot: bool,
     /// The emulated Hidden attribute: listed in the folder's `.hidden` ("Show hidden items").
@@ -77,6 +79,8 @@ pub struct Item {
     pub location: String,
     /// Icon names from the icon theme, best first.
     pub icon_names: Vec<String>,
+    /// Explicit filesystem icon path (for `.desktop` launchers specifying `Icon=/path/to/icon`).
+    pub icon_path: Option<PathBuf>,
     /// Where a shortcut, mount or Recycle Bin item really is (`standard::target-uri`).
     pub target_uri: Option<String>,
     /// Recycle Bin facts (only for `trash:///` items).
@@ -106,13 +110,32 @@ impl Item {
         let gio_hidden = info.boolean("standard::is-hidden");
         let is_symlink = info.boolean("standard::is-symlink");
         let is_dot = raw_name.starts_with('.');
+        let path = file.path();
+        let is_desktop_shortcut = is_desktop_entry(is_dir, &content_type, &raw_name);
+        let mut icon_names = icon_names(info.icon().as_ref());
+        let mut icon_path = None;
+        let name = if is_desktop_shortcut {
+            if let Some(meta) = path.as_deref().and_then(desktop_shortcut_metadata) {
+                if meta.icon_path.is_some() {
+                    icon_path = meta.icon_path;
+                } else if !meta.icon_names.is_empty() {
+                    icon_names = meta.icon_names;
+                }
+                if meta.name.is_empty() { strip_desktop_suffix(&display).to_owned() } else { meta.name }
+            } else {
+                strip_desktop_suffix(&display).to_owned()
+            }
+        } else {
+            display
+        };
         Self {
-            name: display,
+            name,
             edit_name: edit,
             uri: file.uri().to_string(),
-            path: file.path(),
+            path,
             is_dir,
             is_symlink,
+            is_desktop_shortcut,
             is_dot,
             is_hidden: gio_hidden && !is_dot,
             size: info.attribute_uint64("standard::size"),
@@ -122,7 +145,8 @@ impl Item {
             type_name: type_name(is_dir, is_symlink, &content_type, &raw_name),
             location: file.parse_name().to_string(),
             content_type,
-            icon_names: icon_names(info.icon().as_ref()),
+            icon_names,
+            icon_path,
             target_uri: attribute_string(info, "standard::target-uri"),
             trash,
         }
@@ -232,16 +256,92 @@ impl<T: crate::sorting::Sortable> crate::sorting::Sortable for std::rc::Rc<T> {
     }
 }
 
-/// The Type column's text, as Files' `Win32StorageEnumerator` makes it: "Folder" for folders, "Shortcut" for links;
-/// for a file with a dot in its name the type's own name (Windows' registry there, the content type's description
-/// in Windows' capitals here: "Plain Text Document"), or else the extension and "File" ("xyz File"); without a dot,
-/// "File".
+/// Whether an item is a `.desktop` launcher entry (Linux's counterpart to Windows `.lnk` shortcuts).
+#[must_use]
+pub fn is_desktop_entry(is_dir: bool, content_type: &str, name: &str) -> bool {
+    !is_dir
+        && (gio::content_type_is_a(content_type, "application/x-desktop")
+            || name.to_ascii_lowercase().ends_with(".desktop"))
+}
+
+/// Strip a trailing `.desktop` extension (case-insensitive) when falling back to the filename.
+#[must_use]
+pub fn strip_desktop_suffix(name: &str) -> &str {
+    const SUFFIX_LEN: usize = ".desktop".len();
+    if name.len() > SUFFIX_LEN && name[name.len() - SUFFIX_LEN..].eq_ignore_ascii_case(".desktop") {
+        &name[..name.len() - SUFFIX_LEN]
+    } else {
+        name
+    }
+}
+
+struct DesktopShortcutMeta {
+    name: String,
+    icon_names: Vec<String>,
+    icon_path: Option<PathBuf>,
+}
+
+fn parse_icon_spec(raw: &str) -> (Vec<String>, Option<PathBuf>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (Vec::new(), None);
+    }
+    if let Some(rest) = trimmed.strip_prefix("file://") {
+        return (Vec::new(), Some(PathBuf::from(rest)));
+    }
+    if trimmed.starts_with('/') {
+        return (Vec::new(), Some(PathBuf::from(trimmed)));
+    }
+    (vec![trimmed.to_owned()], None)
+}
+
+fn desktop_shortcut_metadata(path: &Path) -> Option<DesktopShortcutMeta> {
+    if let Some(app) = gio_unix::DesktopAppInfo::from_filename(path) {
+        // GLib returns a synthetic "Unnamed" placeholder when `Name=` is missing; fall back to
+        // the filename without `.desktop` instead whenever no `Name` key is present.
+        let name = if app.has_key("Name") { app.name().trim().to_owned() } else { String::new() };
+        let (mut names, mut icon_path) = match app.icon() {
+            Some(icon) => {
+                if let Some(file_icon) = icon.downcast_ref::<gio::FileIcon>() {
+                    (Vec::new(), file_icon.file().path())
+                } else {
+                    (icon_names(Some(&icon)), None)
+                }
+            }
+            None => (Vec::new(), None),
+        };
+        if names.is_empty()
+            && icon_path.is_none()
+            && let Some(raw) = app.string("Icon")
+        {
+            let (parsed_names, parsed_path) = parse_icon_spec(&raw);
+            names = parsed_names;
+            icon_path = parsed_path;
+        }
+        return Some(DesktopShortcutMeta { name, icon_names: names, icon_path });
+    }
+    // Fallback for Type=Link or launchers without Exec= where DesktopAppInfo::from_filename returns None.
+    let kf = glib::KeyFile::new();
+    kf.load_from_file(path, glib::KeyFileFlags::NONE).ok()?;
+    let name = kf
+        .locale_string("Desktop Entry", "Name", None)
+        .or_else(|_| kf.string("Desktop Entry", "Name"))
+        .map_or_else(|_| String::new(), |s| s.trim().to_owned());
+    let (names, icon_path) =
+        kf.string("Desktop Entry", "Icon").map_or_else(|_| (Vec::new(), None), |raw| parse_icon_spec(&raw));
+    Some(DesktopShortcutMeta { name, icon_names: names, icon_path })
+}
+
+/// The Type column's text, as Files' `Win32StorageEnumerator` makes it: "Folder" for folders, "Shortcut" for links
+/// and `.desktop` launchers; for a file with a dot in its name the type's own name (Windows' registry there, the
+/// content type's description in Windows' capitals here: "Plain Text Document"), or else the extension and "File"
+/// ("xyz File"); without a dot, "File".
 #[must_use]
 pub fn type_name(is_dir: bool, is_symlink: bool, content_type: &str, name: &str) -> String {
     if is_dir {
         return FOLDER_TYPE.to_owned();
     }
-    if is_symlink {
+    if is_symlink || is_desktop_entry(is_dir, content_type, name) {
         return SHORTCUT_TYPE.to_owned();
     }
     let Some(dot) = name.rfind('.') else { return FILE_TYPE.to_owned() };
@@ -286,7 +386,7 @@ pub fn icon_names(icon: Option<&gio::Icon>) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn listed(dir: &std::path::Path, name: &str) -> Item {
+    fn listed(dir: &Path, name: &str) -> Item {
         let file = gio::File::for_path(dir).child(name);
         let info = file
             .query_info(LIST_ATTRIBUTES, gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS, gio::Cancellable::NONE)
@@ -385,5 +485,46 @@ mod tests {
         assert!(item.date_deleted().is_some());
         assert_eq!(item.first_tag(), None);
         assert_ne!(item.icon_names.len(), 0);
+    }
+
+    #[test]
+    fn desktop_shortcuts_show_localized_name_icon_and_shortcut_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let icon_file = dir.path().join("custom.png");
+        std::fs::write(&icon_file, b"png").unwrap();
+
+        std::fs::write(
+            dir.path().join("steam.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Steam\nExec=/usr/bin/steam\nIcon=steam\n",
+        )
+        .unwrap();
+        let steam = listed(dir.path(), "steam.desktop");
+        assert!(steam.is_desktop_shortcut);
+        assert_eq!(steam.name, "Steam");
+        assert_eq!(steam.edit_name, "steam.desktop");
+        assert_eq!(steam.type_name, "Shortcut");
+        assert_eq!(steam.icon_names.first().map(String::as_str), Some("steam"));
+        assert_eq!(steam.icon_path, None);
+
+        std::fs::write(
+            dir.path().join("custom-app.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Custom App\nExec=/bin/true\nIcon={}\n",
+                icon_file.display()
+            ),
+        )
+        .unwrap();
+        let custom = listed(dir.path(), "custom-app.desktop");
+        assert!(custom.is_desktop_shortcut);
+        assert_eq!(custom.name, "Custom App");
+        assert_eq!(custom.type_name, "Shortcut");
+        assert_eq!(custom.icon_path.as_deref(), Some(icon_file.as_path()));
+
+        std::fs::write(dir.path().join("unnamed.desktop"), "[Desktop Entry]\nType=Application\nExec=/bin/true\n")
+            .unwrap();
+        let unnamed = listed(dir.path(), "unnamed.desktop");
+        assert!(unnamed.is_desktop_shortcut);
+        assert_eq!(unnamed.name, "unnamed");
+        assert_eq!(unnamed.type_name, "Shortcut");
     }
 }

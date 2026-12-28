@@ -198,7 +198,8 @@ impl RowHost for Tab {
         if by_key {
             self.focus_view();
         }
-        if let Some(name) = name.filter(|n| *n != item.edit_name && !n.trim().is_empty()) {
+        let current = if item.is_desktop_shortcut { &item.name } else { &item.edit_name };
+        if let Some(name) = name.filter(|n| n != current && !n.trim().is_empty()) {
             self.emit(Event::Rename(Rc::clone(item), name));
         }
     }

@@ -52,7 +52,6 @@ pub const CSS: &str = "
   background: rgba(224, 191, 184, 0.08);
   border: 1px solid rgba(224, 191, 184, 0.16);
   color: #f0d4cf;
-  font-family: \"DejaVu Sans\";
   font-size: 11px;
   font-feature-settings: \"tnum\";
   box-shadow: none;
@@ -121,7 +120,6 @@ pub const CSS: &str = "
   border-radius: 6px;
   background: transparent;
   color: #f0d4cf;
-  font-family: \"DejaVu Sans\";
   font-size: 11px;
   box-shadow: none;
   outline: none;

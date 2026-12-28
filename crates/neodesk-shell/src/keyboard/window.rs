@@ -153,7 +153,6 @@ const CSS: &str = "
   opacity: 0.88;
 }
 .neodesk-osk-status {
-  font-family: 'Adwaita Sans', 'Noto Color Emoji', 'Apple Color Emoji', 'Twemoji', emoji, sans-serif;
   font-size: 11px;
   color: var(--neodesk-accent-text);
   opacity: 0.85;

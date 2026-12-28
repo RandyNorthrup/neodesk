@@ -72,13 +72,16 @@ window.calc-app.history-full .calc-history { border-left: none; min-width: 0; }
              border-radius: 16px; padding: 6px 4px; }
 window.calc-app.density-compact .calc-stage { padding: 0; }
 window.calc-app.density-compact .calc-card { border-radius: 10px; padding: 2px; }
-window.calc-app.density-compact .calc-display { font-size: 18pt; padding: 0 8px 2px 8px; }
-window.calc-app.density-compact .calc-expr { font-size: 8.5pt; padding: 2px 8px 0 8px; }
-window.calc-app.density-compact .calc-grid { padding: 2px 6px 6px 6px; }
-window.calc-app.density-compact .calc-key { min-height: 26px; font-size: 10pt; border-radius: 6px; padding: 2px 4px; }
-window.calc-app.density-compact .calc-key.eq-key { font-size: 11.5pt; }
+window.calc-app.density-compact .calc-display { font-size: 16pt; padding: 0 8px 2px 8px; }
+window.calc-app.density-compact .calc-expr { font-size: 8.5pt; padding: 1px 8px 0 8px; }
+window.calc-app.density-compact .calc-grid { padding: 2px 6px 4px 6px; }
+window.calc-app.density-compact .calc-key { min-height: 22px; font-size: 10pt; border-radius: 6px; padding: 1px 4px; }
+window.calc-app.density-compact .calc-key.eq-key { font-size: 11pt; }
 window.calc-app.density-compact .calc-mem-bar { padding: 0 6px 2px 6px; }
-window.calc-app.density-compact .calc-mem-btn { min-height: 20px; font-size: 8pt; padding: 1px 4px; }
+window.calc-app.density-compact .calc-mem-btn { min-height: 18px; font-size: 8pt; padding: 1px 4px; }
+window.calc-app.density-compact .prog-row { padding: 1px 8px; margin: 0 6px; min-height: 18px; }
+window.calc-app.density-compact .prog-tag { font-size: 8pt; min-width: 32px; }
+window.calc-app.density-compact .prog-val { font-size: 9pt; }
 window.calc-app.density-spacious .calc-display { font-size: 36pt; }
 window.calc-app.density-spacious .calc-key { min-height: 52px; font-size: 14pt; }
 "#;
@@ -436,7 +439,11 @@ impl CalcWindow {
         let root = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).hexpand(true).vexpand(true).build();
         root.append(&center_pane);
         root.append(&history_revealer);
-        window.set_child(Some(&root));
+
+        // Decouple the window's minimum size from the active density CSS so GTK always accepts
+        // smaller tiled allocations and transitions smoothly into compact density (`#171`).
+        let stage_bin = wrap_responsive_bin(&root);
+        window.set_child(Some(&stage_bin));
 
         wire_surface_resize(&window, &apply_layout, &last_size);
         wire_calc_app_menu(&window, &mode_drop, &history_toggle, &state);
@@ -508,16 +515,16 @@ fn make_layout_updater(
         let hist_w = if hist_open && w >= 660 { 230 } else { 0 };
         let avail_w = (w - hist_w).max(200);
         let avail_h = (h - 36).max(200);
+        let density = calculator_density(avail_w, avail_h, wide_mode);
         let target_w = responsive::calculator_body_width(avail_w, wide_mode);
         let target_h = responsive::calculator_body_height(avail_h, wide_mode);
         let mx = ((avail_w - target_w) / 2).max(0);
-        let my = ((avail_h - target_h) / 2).max(0);
+        let my = if density == Density::Compact { 0 } else { ((avail_h - target_h) / 2).max(0) };
         card.set_margin_start(mx);
         card.set_margin_end(mx);
         card.set_margin_top(my);
         card.set_margin_bottom(my);
 
-        let density = Density::for_size(avail_w, avail_h);
         for cls in responsive::ALL_LAYOUT_CLASSES {
             win.remove_css_class(cls);
         }
@@ -525,6 +532,85 @@ fn make_layout_updater(
         win.add_css_class(responsive::WidthTier::for_width(w).css_class());
         win.add_css_class(responsive::Orientation::for_size(w, h).css_class());
     })
+}
+
+/// Constant compact minimum dimensions for the responsive outer bin so the window can always shrink
+/// into compact tiled slots regardless of whether `density-regular` or `density-spacious` is active (`#171`).
+const COMPACT_MIN_W: i32 = 260;
+const COMPACT_MIN_H: i32 = 260;
+
+/// Select Calculator's spacing density from the available body size and active mode so Standard
+/// (6 key rows), Scientific (7 rows), and Programmer (4 radix rows + 6 key rows) never overflow
+/// tiled quarter-screen windows (`#171`).
+#[must_use]
+const fn calculator_density(avail_w: i32, avail_h: i32, wide_mode: bool) -> Density {
+    if avail_h < 540 || (wide_mode && avail_h < 660) {
+        return Density::Compact;
+    }
+    Density::for_size(avail_w, avail_h)
+}
+
+mod bin_layout_imp {
+    use gtk::glib;
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+
+    use super::{COMPACT_MIN_H, COMPACT_MIN_W, DEFAULT_HEIGHT, DEFAULT_WIDTH};
+
+    #[derive(Default)]
+    pub struct ResponsiveBinLayout;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for ResponsiveBinLayout {
+        const NAME: &'static str = "NeodeskCalcResponsiveBinLayout";
+        type Type = super::ResponsiveBinLayout;
+        type ParentType = gtk::LayoutManager;
+    }
+
+    impl ObjectImpl for ResponsiveBinLayout {}
+
+    impl LayoutManagerImpl for ResponsiveBinLayout {
+        fn request_mode(&self, _widget: &gtk::Widget) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::ConstantSize
+        }
+
+        fn measure(&self, widget: &gtk::Widget, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            if let Some(child) = widget.first_child() {
+                let _ = child.measure(orientation, for_size);
+            }
+            match orientation {
+                gtk::Orientation::Vertical => (COMPACT_MIN_H, DEFAULT_HEIGHT, -1, -1),
+                _ => (COMPACT_MIN_W, DEFAULT_WIDTH, -1, -1),
+            }
+        }
+
+        fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = widget.first_child() {
+                child.allocate(width, height, baseline, None);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// Layout manager that always reports the compact minimum size so GTK never blocks shrinking
+    /// into smaller tiled allocations when `density-regular` or `density-spacious` is active (`#171`).
+    pub struct ResponsiveBinLayout(ObjectSubclass<bin_layout_imp::ResponsiveBinLayout>) @extends gtk::LayoutManager;
+}
+
+impl Default for ResponsiveBinLayout {
+    fn default() -> Self {
+        glib::Object::new()
+    }
+}
+
+/// Wrap `child` in a container whose [`ResponsiveBinLayout`] always reports the compact minimum size
+/// while allocating the full real window space to `child` (preventing the GTK circular min-height lock).
+fn wrap_responsive_bin(child: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let bin = gtk::Box::builder().hexpand(true).vexpand(true).build();
+    bin.set_layout_manager(Some(ResponsiveBinLayout::default()));
+    bin.append(child);
+    bin
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1280,4 +1366,23 @@ fn install_keyboard(window: &gtk::ApplicationWindow, stack: &gtk::Stack, state: 
         glib::Propagation::Stop
     });
     window.add_controller(keys);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calculator_density_drops_to_compact_for_quarter_tiled_windows() {
+        // Quarter-tile on 1920x1080 (~950x510 -> avail ~950x474): all modes must switch to Compact.
+        assert_eq!(calculator_density(950, 474, false), Density::Compact);
+        assert_eq!(calculator_density(950, 474, true), Density::Compact);
+        // Three-window split (~950x520 -> avail ~950x484): Standard and wide modes stay Compact.
+        assert_eq!(calculator_density(950, 520, false), Density::Compact);
+        assert_eq!(calculator_density(950, 620, true), Density::Compact);
+        // Large standalone / half-screen windows use Regular or Spacious cleanly.
+        assert_eq!(calculator_density(800, 600, false), Density::Regular);
+        assert_eq!(calculator_density(1200, 800, false), Density::Spacious);
+        assert_eq!(calculator_density(1200, 800, true), Density::Spacious);
+    }
 }

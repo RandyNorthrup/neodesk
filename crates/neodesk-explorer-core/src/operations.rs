@@ -29,7 +29,7 @@ use std::cell::OnceCell;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1710,6 +1710,60 @@ pub fn rename(location: &Location, new_name: &str) -> Result<(Location, Record),
         return Err(error);
     }
     Ok((to.clone(), Record::Rename { from: location.clone(), to }))
+}
+
+/// Rename a `.desktop` app/link shortcut by updating its `[Desktop Entry]` `Name=` value in place (and any active
+/// locale's `Name[lang]=` key), preserving its `.desktop` extension, `Exec=`, `Icon=`, and executable permissions so
+/// the launcher still works afterward (`#169`). If the file is a symlink to a read-only system `.desktop` entry, it is
+/// atomically materialized into a writable local copy with the new `Name=`. Falls back to a regular filename rename
+/// keeping the `.desktop` suffix when the file has no `[Desktop Entry]` group.
+///
+/// # Errors
+/// The new name is blank/invalid, the item is gone, or the filesystem refused the write.
+pub fn rename_desktop_shortcut(
+    location: &Location,
+    new_display_name: &str,
+) -> Result<(Location, Option<Record>), OpError> {
+    let trimmed = new_display_name.trim();
+    if trimmed.is_empty() || trimmed.contains(['\0', '\r', '\n']) {
+        return Err(OpError::new(ErrorKind::InvalidName, "The specified shortcut name is invalid."));
+    }
+    let Some(path) = location.path() else {
+        let target = ensure_desktop_suffix(trimmed);
+        return rename(location, &target).map(|(loc, rec)| (loc, Some(rec)));
+    };
+    let what = location.name();
+    let kf = glib::KeyFile::new();
+    let flags = glib::KeyFileFlags::KEEP_COMMENTS | glib::KeyFileFlags::KEEP_TRANSLATIONS;
+    if kf.load_from_file(&path, flags).is_ok() && kf.has_group("Desktop Entry") {
+        kf.set_string("Desktop Entry", "Name", trimmed);
+        for lang in glib::language_names() {
+            let lang_str = lang.as_str();
+            let loc_key = format!("Name[{lang_str}]");
+            if kf.has_key("Desktop Entry", &loc_key).unwrap_or(false) {
+                kf.set_locale_string("Desktop Entry", "Name", lang_str, trimmed);
+            }
+        }
+        let data = kf.to_data();
+        let mode = fs::metadata(&path).map_or(0o755, |m| m.permissions().mode() | 0o600);
+        let parent =
+            path.parent().ok_or_else(|| OpError::new(ErrorKind::InvalidRequest, "Shortcut has no parent folder"))?;
+        let base = path.file_name().map_or_else(|| "shortcut.desktop".to_owned(), |n| n.to_string_lossy().into_owned());
+        let tmp = parent.join(format!(".{base}.neodesk-rename-{}", std::process::id()));
+        fs::write(&tmp, data.as_bytes()).map_err(|err| OpError::from_io(&err, &what, &what))?;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode));
+        if let Err(err) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(OpError::from_io(&err, &what, &what));
+        }
+        return Ok((location.clone(), None));
+    }
+    let target = ensure_desktop_suffix(trimmed);
+    rename(location, &target).map(|(loc, rec)| (loc, Some(rec)))
+}
+
+fn ensure_desktop_suffix(name: &str) -> String {
+    if name.to_ascii_lowercase().ends_with(".desktop") { name.to_owned() } else { format!("{name}.desktop") }
 }
 
 /// Rename `location` to `name`, or to Windows' free form of it ("name (2)") when taken (undo and redo of a rename

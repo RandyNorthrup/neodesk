@@ -92,10 +92,14 @@ pub fn thumbnails() -> bool {
     now().thumbnails
 }
 
-/// An item's name as shown (`ListedItem.Name`): a file's without its extension when extensions are not shown,
-/// unless that leaves nothing (".bashrc" stays as it is).
+/// An item's name as shown (`ListedItem.Name`): a `.desktop` shortcut always shows its launcher name without
+/// `.desktop` (matching Windows' `lnkfile` `NeverShowExt`); other files lose their extension when extensions are not
+/// shown, unless that leaves nothing (".bashrc" stays as it is).
 #[must_use]
 pub fn name(item: &Item) -> String {
+    if item.is_desktop_shortcut {
+        return item.name.clone();
+    }
     name_of(&item.name, item.is_dir, now().extensions)
 }
 

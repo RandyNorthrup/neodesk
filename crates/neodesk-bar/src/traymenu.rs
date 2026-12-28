@@ -62,7 +62,7 @@ const RADIO_MARK: &str = "M 7 2.99995 c -2.20743 0 -4.00005 1.79261 -4.00005 4.0
 const MIXED_MARK: &str = "M 4.00006 5 l 5.99999 0 c 1.108 0 2 0.892 2 2 0 1.108 -0.892 2 -2 2 l -5.99999 0 c -1.108 0 -2 -0.892 -2 -2 0 -1.108 0.892 -2 2 -2 z";
 const CSS: &str = "
 popover.neodesk-tray-menu { background: none; border: none; box-shadow: none; padding: 0; margin: 0;
-  font-family: \"DejaVu Sans\"; font-size: 12px; color: #e0bfb8; }
+  font-size: 12px; color: #e0bfb8; }
 popover.neodesk-tray-menu > contents { background-color: #1a1013; color: #e0bfb8; border: none; border-radius: 5px;
   padding: 4px 0; margin: 0; min-width: 0; min-height: 0;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.65); }

@@ -460,6 +460,16 @@ impl DeviceManager {
         scan_btn: &gtk::Button,
         hidden_switch: &gtk::Switch,
     ) {
+        self.inner.surface.bind_search(search_entry);
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.surface.set_on_closed(move || {
+            if let Some(inner) = weak.upgrade()
+                && !inner.search_entry.text().is_empty()
+            {
+                inner.search_entry.set_text("");
+            }
+        });
+
         let weak = Rc::downgrade(&self.inner);
         close_btn.connect_clicked(move |_| {
             if let Some(inner) = weak.upgrade() {
@@ -668,11 +678,12 @@ impl DeviceManager {
         let matched = inv.filtered(self.inner.show_hidden.get(), &query);
 
         if matched.is_empty() {
-            let empty = gtk::Label::builder()
-                .label(if filtering { "No devices match this filter." } else { "No hardware devices found." })
-                .css_classes(["dm-subtitle"])
-                .margin_top(24)
-                .build();
+            let empty_text = if filtering {
+                format!("No results for \u{201c}{}\u{201d}", query.trim())
+            } else {
+                "No hardware devices found.".to_owned()
+            };
+            let empty = gtk::Label::builder().label(&empty_text).css_classes(["dm-subtitle"]).margin_top(24).build();
             self.inner.tree_box.append(&empty);
             return;
         }

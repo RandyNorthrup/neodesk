@@ -6,7 +6,6 @@
 //! Anchored on the overlay layer according to `[notifications] position` (`top-right` by default, below the bar),
 //! taking no keyboard focus and hiding completely when no toast is active.
 
-use std::path::Path;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -371,41 +370,9 @@ fn build_icon(note: &Notification) -> Option<gtk::Image> {
     for candidate in
         [note.image_path.as_deref(), Some(note.app_icon.as_str()), note.desktop_entry.as_deref()].into_iter().flatten()
     {
-        let trimmed = candidate.trim();
-        if trimmed.is_empty() {
-            continue;
+        if let Some(image) = crate::ui::image_from_icon(candidate, ICON_SIZE_PX) {
+            return Some(image);
         }
-        let path_str = trimmed.strip_prefix("file://").unwrap_or(trimmed);
-        if path_str.starts_with('/') {
-            let path = Path::new(path_str);
-            if path.is_file() {
-                let image = gtk::Image::from_file(path);
-                image.set_pixel_size(ICON_SIZE_PX);
-                return Some(image);
-            }
-            continue;
-        }
-        if !trimmed.ends_with("-symbolic")
-            && let Some(display) = gtk::gdk::Display::default()
-        {
-            let theme = gtk::IconTheme::for_display(&display);
-            if theme.has_icon(trimmed) {
-                let paintable = theme.lookup_icon(
-                    trimmed,
-                    &[],
-                    64,
-                    1,
-                    gtk::TextDirection::None,
-                    gtk::IconLookupFlags::FORCE_REGULAR,
-                );
-                let image = gtk::Image::from_paintable(Some(&paintable));
-                image.set_pixel_size(ICON_SIZE_PX);
-                return Some(image);
-            }
-        }
-        let image = gtk::Image::from_icon_name(trimmed);
-        image.set_pixel_size(ICON_SIZE_PX);
-        return Some(image);
     }
     None
 }

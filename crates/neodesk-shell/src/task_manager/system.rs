@@ -548,7 +548,37 @@ fn is_background_daemon_exe(exe_lower: &str) -> bool {
         || exe_lower.starts_with("polkit-")
 }
 
-/// Whether a process is essential to the OS or active NeoDesk desktop session and must not offer End task / Kill (`#131`).
+/// Linux kernel thread flag (`PF_KTHREAD` in field 9 of `/proc/<pid>/stat`, `#168`).
+const PF_KTHREAD: u64 = 0x0020_0000;
+
+/// Friendly display name and icon for NeoDesk's own system & desktop components (`#168`).
+#[must_use]
+pub fn friendly_neodesk_process(exe_lower: &str) -> Option<(&'static str, &'static str)> {
+    match exe_lower {
+        "neodesk-comp" => Some(("NeoDesk Window Manager", "computer-symbolic")),
+        "neodesk-shell" => Some(("NeoDesk Desktop", "computer-symbolic")),
+        "neodesk-bar" => Some(("NeoDesk Top Bar", "view-grid-symbolic")),
+        "neodesk-explorer" => Some(("NeoDesk File Explorer", "system-file-manager")),
+        "neodesk-indexer" => Some(("NeoDesk Search Indexer", "system-search-symbolic")),
+        "neodesk-greeter" => Some(("NeoDesk Sign-In Screen", "system-lock-screen-symbolic")),
+        "neodesk-lock" => Some(("NeoDesk Lock Screen", "system-lock-screen-symbolic")),
+        "neodesk-helper" => Some(("NeoDesk System Helper", "applications-system-symbolic")),
+        "neodesk-compat" => Some(("NeoDesk App Support", "applications-system-symbolic")),
+        "neodesk-store" => Some(("NeoDesk App Store", "system-software-install")),
+        "neodesk-terminal" => Some(("NeoDesk Terminal", "utilities-terminal")),
+        "neodesk-notes" => Some(("NeoDesk Notes", "accessories-text-editor")),
+        "neodesk-edit" => Some(("NeoDesk Text Editor", "accessories-text-editor")),
+        "neodesk-view" => Some(("NeoDesk Image Viewer", "image-x-generic")),
+        "neodesk-player" => Some(("NeoDesk Media Player", "multimedia-player")),
+        "neodesk-camera" => Some(("NeoDesk Camera", "camera-photo")),
+        "neodesk-calculator" => Some(("NeoDesk Calculator", "accessories-calculator")),
+        "neodesk-setup" => Some(("NeoDesk Setup", "preferences-system-symbolic")),
+        "neodesk-installer" => Some(("NeoDesk Installer", "system-software-install")),
+        _ => None,
+    }
+}
+
+/// Whether a process is essential to the OS or active NeoDesk desktop session and must not offer End task / Kill (`#131`, `#168`).
 #[must_use]
 pub fn is_protected_process(pid: i32, self_pid: i32, exe_lower: &str) -> bool {
     is_protected_pid(pid, self_pid)
@@ -816,21 +846,34 @@ impl Collector {
             let exe_lower = full_exe.to_ascii_lowercase();
             let is_win_helper = is_windows_helper_exe(&exe_lower);
             let is_compat_bg = is_compat_background_invocation(&exe_lower, &raw_cmdline);
-            let protected = is_protected_process(pid, self_pid, &exe_lower);
+            // Only processes owned by the current user (and not kernel threads or essential session
+            // daemons) may offer End task / Kill buttons (#131, #168).
+            let protected =
+                is_protected_process(pid, self_pid, &exe_lower) || uid != self.current_uid || parsed.is_kthread;
             let win_class_key = comp_wins.class_by_pid.get(&pid).map(String::as_str);
-            let desktop_hit = if is_win_helper || is_compat_bg {
+            let desktop_hit = if is_win_helper || is_compat_bg || parsed.is_kthread {
                 None
             } else {
                 self.desktop_index.get(&exe_lower).or_else(|| win_class_key.and_then(|cls| self.desktop_index.get(cls)))
             };
             let (display_name, icon) = match desktop_hit {
                 Some((label, ico)) => (label.clone(), ico.clone()),
-                None => (full_exe, None),
+                None => match friendly_neodesk_process(&exe_lower) {
+                    Some((friendly, ico)) => (friendly.to_owned(), Some(ico.to_owned())),
+                    None => (full_exe, None),
+                },
             };
-            let is_user_proc = uid == self.current_uid && parsed.rss_bytes > 0 && !cmdline.starts_with('[');
+            let is_user_proc =
+                uid == self.current_uid && !parsed.is_kthread && parsed.rss_bytes > 0 && !cmdline.starts_with('[');
             let is_app =
                 !is_compat_bg && classify_is_app(is_user_proc, is_win_helper, protected, &exe_lower, pid, &comp_wins);
-            let group_key = is_win_helper.then(|| "Windows app support".to_owned());
+            let group_key = if parsed.is_kthread {
+                Some("System".to_owned())
+            } else if is_win_helper {
+                Some("Windows app support".to_owned())
+            } else {
+                None
+            };
             total_threads = total_threads.saturating_add(parsed.threads);
             next_jiffies.insert(pid, parsed.jiffies);
             procs.push(ProcessInfo {
@@ -1015,6 +1058,8 @@ pub struct PidStat {
     pub vsize_bytes: u64,
     /// Resident set size in bytes.
     pub rss_bytes: u64,
+    /// True when kernel `PF_KTHREAD` (`0x0020_0000`) is set in `/proc/<pid>/stat` field 9 (`#168`).
+    pub is_kthread: bool,
 }
 
 /// Parse `/proc/<pid>/stat` safely even when `comm` contains spaces or parentheses.
@@ -1027,13 +1072,14 @@ pub fn parse_proc_pid_stat(text: &str, page_bytes: u64) -> Option<PidStat> {
     }
     let name = text[open + 1..close].to_owned();
     let fields: Vec<&str> = text[close + 1..].split_whitespace().collect();
-    // fields[0] = state (field 3), [1] = ppid (4), [11] = utime (14), [12] = stime (15),
-    // [16] = nice (19), [17] = num_threads (20), [20] = vsize (23), [21] = rss (24)
+    // fields[0] = state (field 3), [1] = ppid (4), [6] = flags (9), [11] = utime (14),
+    // [12] = stime (15), [16] = nice (19), [17] = num_threads (20), [20] = vsize (23), [21] = rss (24)
     if fields.len() < 22 {
         return None;
     }
     let state = fields[0].chars().next().unwrap_or('?');
     let ppid = fields[1].parse::<i32>().ok()?;
+    let flags = fields[6].parse::<u64>().unwrap_or(0);
     let utime = fields[11].parse::<u64>().ok()?;
     let stime = fields[12].parse::<u64>().ok()?;
     let nice = fields[16].parse::<i32>().unwrap_or(0);
@@ -1049,6 +1095,7 @@ pub fn parse_proc_pid_stat(text: &str, page_bytes: u64) -> Option<PidStat> {
         threads,
         vsize_bytes,
         rss_bytes: rss_pages.saturating_mul(page_bytes),
+        is_kthread: (flags & PF_KTHREAD) != 0,
     })
 }
 
@@ -1518,6 +1565,14 @@ mod tests {
         assert_eq!(stat.name, "Web Content (1)");
         assert_eq!((stat.state, stat.ppid, stat.jiffies, stat.nice, stat.threads), ('S', 100, 50, -5, 8));
         assert_eq!(stat.rss_bytes, 256 * 4096);
+        assert!(!stat.is_kthread);
+
+        // Kernel thread detection via PF_KTHREAD (0x00200000 = 2097152) in field 9 (#168).
+        let kstat =
+            parse_proc_pid_stat("2 (kthreadd) S 0 0 0 0 -1 2129984 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0 0", 4096).unwrap();
+        assert!(kstat.is_kthread);
+        assert_eq!(friendly_neodesk_process("neodesk-comp").map(|(n, _)| n), Some("NeoDesk Window Manager"));
+        assert_eq!(friendly_neodesk_process("neodesk-shell").map(|(n, _)| n), Some("NeoDesk Desktop"));
     }
 
     #[test]

@@ -166,6 +166,23 @@ pub fn rename(location: &Location, original: &str, typed: &str) -> Result<Option
     operations::rename(location, name).map(Some).map_err(RenameError::Failed)
 }
 
+/// Rename a `.desktop` shortcut at `location` from its shown name `original` to `typed`: updates `Name=` in place
+/// while preserving `.desktop` and permissions, or keeps the `.desktop` suffix when falling back to a filename rename.
+///
+/// # Errors
+/// The name is invalid or the rename failed.
+pub fn rename_desktop_shortcut(
+    location: &Location,
+    original: &str,
+    typed: &str,
+) -> Result<Option<(Location, Option<Record>)>, RenameError> {
+    let Some(name) = new_name(original, typed) else { return Ok(None) };
+    if name.contains(['\0', '\r', '\n']) {
+        return Err(RenameError::Invalid);
+    }
+    operations::rename_desktop_shortcut(location, name).map(Some).map_err(RenameError::Failed)
+}
+
 /// How much of a drive is used, in percent (`DrivePercentageValue`: 0 for a drive that says no capacity).
 #[must_use]
 pub fn used_percent(used: u64, capacity: u64) -> f64 {
@@ -280,5 +297,29 @@ mod tests {
         assert_eq!(percent_text(used_percent(8, 8)), "100%");
         assert_eq!(percent_text(used_percent(1, 3)), "33%");
         assert_eq!(used_percent(1, 0), 0.0, "no capacity: 0, as Files says");
+    }
+
+    #[test]
+    fn desktop_shortcut_rename_updates_name_and_keeps_working_launcher() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = dir.path().join("steam.desktop");
+        std::fs::write(&desktop, "[Desktop Entry]\nType=Application\nName=Steam\nExec=/usr/bin/steam %U\nIcon=steam\n")
+            .unwrap();
+        std::fs::set_permissions(&desktop, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let loc = Location::from_path(&desktop);
+
+        let result = rename_desktop_shortcut(&loc, "Steam", "My Steam").unwrap().unwrap();
+        assert_eq!(result.0.path(), Some(desktop.clone()), "keeps .desktop path intact");
+        let item = crate::listing::item_at(&gio::File::for_path(&desktop)).unwrap();
+        assert_eq!(item.name, "My Steam");
+        assert_eq!(item.type_name, "Shortcut");
+        assert_eq!(item.icon_names.first().map(String::as_str), Some("steam"));
+        let mode = std::fs::metadata(&desktop).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode & 0o100, 0o100, "preserves executable bit");
+        let app = gio_unix::DesktopAppInfo::from_filename(&desktop).expect("still valid launcher");
+        assert_eq!(app.name(), "My Steam");
+        assert_eq!(app.commandline().unwrap().to_string_lossy(), "/usr/bin/steam %U");
     }
 }

@@ -83,7 +83,6 @@ window.neodesk-menubar-tray {
   border-radius: 5px;
   background: transparent;
   color: #f3dfd9;
-  font-family: \"DejaVu Sans\";
   font-size: 12px;
   box-shadow: none;
 }

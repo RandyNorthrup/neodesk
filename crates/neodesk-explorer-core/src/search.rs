@@ -444,7 +444,8 @@ impl Search {
                     pending.push_back(child.clone());
                 }
                 let size_bytes = info.attribute_uint64("standard::size");
-                if !parsed.matches_item(&name_str, is_dir, size_bytes) {
+                let is_desktop = !is_dir && name_str.to_ascii_lowercase().ends_with(".desktop");
+                if !is_desktop && !parsed.matches_item(&name_str, is_dir, size_bytes) {
                     continue;
                 }
                 let Some(path) = child.path() else { continue };
@@ -625,5 +626,27 @@ mod tests {
         };
         assert!(indexed(&big_path, &rules));
         assert!(!indexed(&dir.path().join("excluded/a.txt"), &rules));
+    }
+
+    #[test]
+    fn search_matches_desktop_shortcuts_by_shown_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("launcher-01.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Steam\nExec=/usr/bin/steam\nIcon=steam\n",
+        )
+        .unwrap();
+        let search = Search {
+            root: dir.path().to_path_buf(),
+            query: "Steam".to_owned(),
+            index: None,
+            show_hidden: false,
+            show_dot_files: false,
+        };
+        let mut found_names = Vec::new();
+        let count = search.run(&gio::Cancellable::new(), |items, _| {
+            found_names.extend(items.into_iter().map(|i| i.name));
+        });
+        assert_eq!((count, found_names), (1, vec!["Steam".to_owned()]));
     }
 }

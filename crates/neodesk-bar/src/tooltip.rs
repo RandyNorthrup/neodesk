@@ -62,7 +62,7 @@ window.neodesk-bar-tooltip { background: transparent; }
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35);
   backdrop-filter: blur(22px);
 }
-.bar-tooltip > label { font-family: \"DejaVu Sans\"; font-size: 12px; color: #e0bfb8; padding: 4px; }
+.bar-tooltip > label { font-size: 12px; color: #e0bfb8; padding: 4px; }
 ";
 
 /// What to show now (None: nothing, as a false query-tooltip).

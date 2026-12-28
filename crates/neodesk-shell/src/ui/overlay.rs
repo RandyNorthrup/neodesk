@@ -158,6 +158,19 @@ impl Overlay {
         self.inner.close_on_focus_loss.set(close);
     }
 
+    /// Wire standard Escape (`stop-search`) handling onto an overlay's [`gtk::SearchEntry`] (`#172`):
+    /// pressing Esc clears non-empty text first, and closes the overlay when the field is already empty.
+    pub fn bind_search(&self, entry: &gtk::SearchEntry) {
+        let overlay = self.clone();
+        entry.connect_stop_search(move |search| {
+            if search.text().is_empty() {
+                overlay.close();
+            } else {
+                search.set_text("");
+            }
+        });
+    }
+
     /// Enable or disable the 140 ms ease-out open transition (`animations = "full"`).
     pub fn set_animated(&self, animated: bool) {
         self.inner.animated.set(animated);
