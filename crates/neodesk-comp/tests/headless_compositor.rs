@@ -3250,6 +3250,84 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for PointerCoordClient {
     }
 }
 
+/// A window that does not take the size of its new tile (its minimum is larger) is put in its place after a while. It
+/// must not come out above its own dialog.
+#[test]
+fn a_dialog_stays_above_its_window_when_that_keeps_its_size() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let wayland_name = "wayland-neodesk-stacking";
+    let (mut guard, control_sock, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        wayland_name,
+        "1",
+        &["--output", "1280x800@1"],
+    )?;
+    let client = NeoDeskComp::new(&control_sock);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<PointerCoordClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut app = PointerCoordClient::default();
+    queue.roundtrip(&mut app)?;
+    queue.roundtrip(&mut app)?;
+    let compositor = app.compositor.clone().ok_or("missing wl_compositor")?;
+    let shm = app.shm.clone().ok_or("missing wl_shm")?;
+    let wm = app.xdg_wm_base.clone().ok_or("missing xdg_wm_base")?;
+    let vptr = app.vptr_mgr.as_ref().ok_or("missing virtual pointer")?.create_virtual_pointer(None, &qh, ());
+
+    let open = |title: &str, parent: Option<&xdg_toplevel::XdgToplevel>| {
+        let surface = compositor.create_surface(&qh, ());
+        let xdg_surface = wm.get_xdg_surface(&surface, &qh, ());
+        let toplevel = xdg_surface.get_toplevel(&qh, ());
+        toplevel.set_app_id(format!("org.neodesk.{title}"));
+        toplevel.set_title(title.to_owned());
+        toplevel.set_parent(parent);
+        surface.commit();
+        (surface, xdg_surface, toplevel)
+    };
+    let paint = |surface: &wl_surface::WlSurface, w: i32, h: i32| -> Result<tempfile::NamedTempFile, Box<dyn Error>> {
+        let file = tempfile::NamedTempFile::new()?;
+        file.as_file().set_len(u64::try_from(w * h * 4)?)?;
+        let pool = shm.create_pool(std::os::fd::AsFd::as_fd(file.as_file()), w * h * 4, &qh, ());
+        surface.attach(Some(&pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ())), 0, 0);
+        surface.damage_buffer(0, 0, w, h);
+        surface.commit();
+        Ok(file)
+    };
+
+    let (window, _window_xdg, window_top) = open("Window", None);
+    queue.roundtrip(&mut app)?;
+    let _window_picture = paint(&window, 1268, 788)?;
+    let (dialog, _dialog_xdg, _dialog_top) = open("Dialog", Some(&window_top));
+    queue.roundtrip(&mut app)?;
+    let _dialog_picture = paint(&dialog, 300, 200)?;
+    queue.roundtrip(&mut app)?;
+
+    // Another window opens, so the first one gets half the space, but it keeps its size.
+    let (other, _other_xdg, _other_top) = open("Other", None);
+    queue.roundtrip(&mut app)?;
+    let _other_picture = paint(&other, 631, 788)?;
+    queue.roundtrip(&mut app)?;
+    thread::sleep(Duration::from_millis(1200));
+    let (window_x, _, window_w, _) = frame_of(&client, "Window")?;
+
+    // a place where both are
+    let (x, y, w, h) = frame_of(&client, "Dialog")?;
+    let (left, right) = (x.max(window_x), (x + w).min(window_x + window_w));
+    assert!(left < right, "the dialog at {x} (width {w}) is not over its window at {window_x}");
+    vptr.motion_absolute(10, u32::try_from(i32::midpoint(left, right))?, u32::try_from(y + h / 2)?, 1280, 800);
+    vptr.frame();
+    queue.roundtrip(&mut app)?;
+    assert_eq!(app.last_pointer_surface, Some(dialog.id()), "the dialog is above its window");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn csd_pointer_and_popup_coordinates_are_pixel_exact_at_hidpi() -> TestResult {

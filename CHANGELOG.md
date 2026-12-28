@@ -23,6 +23,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 - **Mouse, Keyboard & Gamepads in Android Apps (fixes `#179`, refs `#125`, `crates/neodesk-core/src/devices.rs`, `crates/neodesk-helper/src/android_ops.rs`, `crates/neodesk-compat/src/android.rs`):**
   - With a gamepad connected at first setup, Android apps got no mouse and no keyboard, also after it was unplugged, and their windows closed and reopened by themselves. The gamepad was listed in Android's container config, so `/dev/input` was created as root before Android could set up its own mouse and keyboard there. Existing installations are corrected the next time an Android app starts Android.
   - Gamepads are now added to the running Android with the right owner. They work in Android apps, also when they are connected or replaced later. Only `event*` devices of real game controllers are passed on, no longer the `js*` device that a virtual machine's mouse has.
+- **A window no longer covers its own dialog or the window in use (`#170`):** a window that did not take the size of its
+  new tile came out on top one second after a layout change. Windows now keep their order: tiles by their last use,
+  dialogs and floating windows above them.
 - **Ctrl+C in Terminal & Fast Restart With Programs Open (fixes `#177`, `crates/neodesk-comp/src/{stop_signals,drm}.rs`, `crates/neodesk-terminal/src/pty.rs`):**
   - `neodesk-comp` no longer blocks `SIGINT` and `SIGTERM`: programs opened with a keyboard shortcut inherited that, so Ctrl+C did nothing in such a Terminal, and a restart waited 90 seconds for it. The compositor now handles both signals and wakes its event loop.
   - Terminal starts its shell with every signal unblocked and at its default, and keeps its own side of the terminal device out of the shell, so programs are told when their Terminal is gone.

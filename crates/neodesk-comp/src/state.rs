@@ -4194,7 +4194,6 @@ impl NeoDeskComp {
         };
         let mut pending_updates: Vec<(String, Option<PendingTileLocation>)> = Vec::new();
         let mut tile_rects: Vec<(String, Option<Rectangle<i32, Logical>>)> = Vec::new();
-        let mut floating_children: Vec<(u64, Window)> = Vec::new();
         let mut transition_updates: Vec<(String, Option<WindowTransition>)> = Vec::new();
         let mut geometry_events: Vec<(String, String, i32, i32)> = Vec::new();
         let mut waydroid_tiled: Vec<(String, i32, i32, bool)> = Vec::new();
@@ -4344,7 +4343,6 @@ impl NeoDeskComp {
                 }
                 pending_updates.push((managed.address.clone(), None));
                 tile_rects.push((managed.address.clone(), None));
-                floating_children.push((managed.focus_rank, managed.window.clone()));
                 continue;
             }
             let is_pending_initial = managed.mapping == SurfaceMappingState::PendingInitialBuffer;
@@ -4547,15 +4545,7 @@ impl NeoDeskComp {
             toplevel.send_configure();
         }
         self.transition_generation = next_gen;
-        floating_children.sort_by_key(|(rank, _)| *rank);
-        for (_, child_win) in floating_children {
-            self.space.raise_element(&child_win, false);
-            if let Some(x11) = child_win.x11_surface()
-                && let Some(xwm) = &mut self.xwm
-            {
-                let _ = xwm.raise_window(x11);
-            }
-        }
+        self.restack_windows();
         for (addr, pending) in pending_updates {
             if let Some(m) = self.windows.iter_mut().find(|w| w.address == addr) {
                 m.pending_tile_loc = pending;
@@ -4618,6 +4608,25 @@ impl NeoDeskComp {
         }
     }
 
+    /// Put the windows in their order: tiles by their last focus, and floating windows and dialogs above them.
+    ///
+    /// `Space::map_element` puts a window on top of all others, also when it only moves it. So a window that is moved
+    /// late after a layout change would cover its own dialog or the window in use. Call this after every such move.
+    fn restack_windows(&mut self) {
+        let mut order: Vec<(bool, u64, Window)> =
+            self.windows.iter().map(|m| (self.window_is_floating_child(m), m.focus_rank, m.window.clone())).collect();
+        order.sort_by_key(|(floating, rank, _)| (*floating, *rank));
+        for (floating, _, window) in order {
+            self.space.raise_element(&window, false);
+            if floating
+                && let Some(x11) = window.x11_surface()
+                && let Some(xwm) = &mut self.xwm
+            {
+                let _ = xwm.raise_window(x11);
+            }
+        }
+    }
+
     /// Apply a deferred synchronized tile relocation on the exact commit where the client attaches its resized buffer.
     pub fn apply_pending_tile_location(&mut self, root: &WlSurface) {
         let Some(idx) = self.windows.iter().position(|m| {
@@ -4641,6 +4650,7 @@ impl NeoDeskComp {
             let workspace = self.windows[idx].workspace.clone();
             if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
                 self.space.map_element(window, pending.location, false);
+                self.restack_windows();
                 self.needs_redraw = true;
             }
         }
@@ -4719,6 +4729,7 @@ impl NeoDeskComp {
             let workspace = self.windows[idx].workspace.clone();
             if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
                 self.space.map_element(window, pending.location, false);
+                self.restack_windows();
                 self.needs_redraw = true;
             }
         }
