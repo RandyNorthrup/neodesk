@@ -1,0 +1,264 @@
+diff --git a/dlls/user32/cursoricon.c b/dlls/user32/cursoricon.c
+index 607fc5b..83f5e6b 100644
+--- a/dlls/user32/cursoricon.c
++++ b/dlls/user32/cursoricon.c
+@@ -1611,6 +1611,34 @@ static HICON CURSORICON_Load(HINSTANCE hInstance, LPCWSTR name,
+ }
+ 
+ 
++/* find a shared icon that was loaded from a resource before and has exactly the wanted size */
++static HICON find_shared_icon( HINSTANCE module, LPCWSTR name, INT width, INT height, INT depth, BOOL cursor, UINT flags )
++{
++    const CURSORICONDIRENTRY *entry;
++    UNICODE_STRING module_str, res_str;
++    WCHAR module_buf[MAX_PATH];
++    const CURSORICONDIR *dir;
++    HRSRC rsrc;
++    HICON icon;
++    LONG cx, cy;
++
++    if (!(rsrc = FindResourceW( module, name, (LPWSTR)(cursor ? RT_GROUP_CURSOR : RT_GROUP_ICON) ))) return 0;
++    if (!(dir = LockResource( LoadResource( module, rsrc )))) return 0;
++    if (cursor) entry = CURSORICON_FindBestCursorRes( dir, SizeofResource( module, rsrc ), width, height, depth, flags );
++    else entry = CURSORICON_FindBestIconRes( dir, SizeofResource( module, rsrc ), width, height, depth, flags );
++    if (!entry) return 0;
++
++    res_str.Length = 0;
++    res_str.Buffer = MAKEINTRESOURCEW( entry->wResId );
++    if (!(rsrc = FindResourceW( module, res_str.Buffer, (LPWSTR)(cursor ? RT_CURSOR : RT_ICON) ))) return 0;
++    module_str.Buffer = module_buf;
++    module_str.MaximumLength = sizeof(module_buf);
++    if (LdrGetDllFullName( module, &module_str )) return 0;
++    if (!(icon = NtUserFindExistingCursorIcon( &module_str, &res_str, rsrc ))) return 0;
++    if (!NtUserGetIconSize( icon, 0, &cx, &cy ) || cx != width || cy / 2 != height) return 0;
++    return icon;
++}
++
+ static HBITMAP create_masked_bitmap( int width, int height, const void *and, const void *xor )
+ {
+     HBITMAP and_bitmap, xor_bitmap, bitmap;
+@@ -2581,19 +2609,7 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
+             icon_info.cbSize = sizeof(icon_info);
+             if (!GetIconInfoExW( hnd, &icon_info )) return 0;
+ 
+-            if (icon_info.szModName[0] && (flags & LR_COPYFROMRESOURCE) &&
+-                (module = GetModuleHandleW( icon_info.szModName )))
+-            {
+-                const WCHAR *res = icon_info.szResName[0] ? icon_info.szResName
+-                    : MAKEINTRESOURCEW( icon_info.wResID );
+-                resource_icon = CURSORICON_Load( module, res, desiredx, desiredy, depth,
+-                                                 !icon_info.fIcon, flags );
+-                DeleteObject( icon_info.hbmColor );
+-                DeleteObject( icon_info.hbmMask );
+-                NtUserGetIconSize( resource_icon, 0, &width, &height );
+-                if (!GetIconInfoExW( resource_icon, &icon_info )) return 0;
+-            }
+-            else NtUserGetIconSize( hnd, 0, &width, &height );
++            NtUserGetIconSize( hnd, 0, &width, &height );
+             height /= 2;
+ 
+             if (flags & LR_DEFAULTSIZE)
+@@ -2607,6 +2623,28 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
+                 if (!desiredy) desiredy = height;
+             }
+ 
++            if (icon_info.szModName[0] && (flags & LR_COPYFROMRESOURCE) &&
++                (module = GetModuleHandleW( icon_info.szModName )))
++            {
++                const WCHAR *res = icon_info.szResName[0] ? icon_info.szResName
++                    : MAKEINTRESOURCEW( icon_info.wResID );
++                /* a shared icon is loaded again in the wanted size; any other icon is scaled,
++                 * unless a shared icon of that size exists already */
++                if (NtUserIsSharedCursorIcon( hnd ))
++                    resource_icon = CURSORICON_Load( module, res, desiredx, desiredy, depth, !icon_info.fIcon, flags );
++                else
++                    resource_icon = find_shared_icon( module, res, desiredx, desiredy, depth, !icon_info.fIcon, flags );
++
++                if (resource_icon)
++                {
++                    DeleteObject( icon_info.hbmColor );
++                    DeleteObject( icon_info.hbmMask );
++                    NtUserGetIconSize( resource_icon, 0, &width, &height );
++                    height /= 2;
++                    if (!GetIconInfoExW( resource_icon, &icon_info )) return 0;
++                }
++            }
++
+             info.fIcon    = icon_info.fIcon;
+             info.xHotspot = icon_info.xHotspot;
+             info.yHotspot = icon_info.yHotspot;
+diff --git a/dlls/win32u/class.c b/dlls/win32u/class.c
+index 708e0f0..ce1a0f1 100644
+--- a/dlls/win32u/class.c
++++ b/dlls/win32u/class.c
+@@ -976,6 +976,7 @@ static ULONG_PTR set_class_long_size( HWND hwnd, INT offset, LONG_PTR newval, UI
+         struct object_lock lock = OBJECT_LOCK_INIT;
+         HICON icon = 0, icon_small = 0;
+         const class_shm_t *class_shm;
++        HICON icon_internal;
+         NTSTATUS status;
+ 
+         while ((status = get_shared_class( class, &lock, &class_shm )) == STATUS_PENDING)
+@@ -984,8 +985,17 @@ static ULONG_PTR set_class_long_size( HWND hwnd, INT offset, LONG_PTR newval, UI
+             icon = wine_server_get_ptr( class_shm->info.icon );
+         }
+ 
+-        NtUserDestroyCursor( class->icon_internal, 0 );
+-        class->icon_internal = icon_small ? 0 : create_small_icon( icon );
++        /* this calls user32, the class must not be locked */
++        release_class_ptr( class );
++        icon_internal = icon_small ? 0 : create_small_icon( icon );
++        if (!(class = get_class_ptr( hwnd, TRUE )))
++        {
++            NtUserDestroyCursor( icon_internal, 0 );
++            return retval;
++        }
++        icon = class->icon_internal;
++        class->icon_internal = icon_internal;
++        NtUserDestroyCursor( icon, 0 );
+     }
+ 
+     release_class_ptr( class );
+@@ -1059,7 +1069,7 @@ static ULONG_PTR get_class_long_size( HWND hwnd, INT offset, UINT size, BOOL ans
+     }
+ 
+     if (offset == GCLP_WNDPROC) return (ULONG_PTR)get_winproc( (WNDPROC)ret, ansi );
+-    if (offset == GCLP_HICONSM && !ret && (class = get_class_ptr( hwnd, FALSE )))
++    if (offset == GCLP_HICONSM && !ret && (class = get_class_ptr( hwnd, FALSE )) && class != OBJ_OTHER_PROCESS)
+     {
+         ret = (UINT_PTR)class->icon_internal;
+         release_class_ptr( class );
+diff --git a/dlls/win32u/cursoricon.c b/dlls/win32u/cursoricon.c
+index b7bb811..dc4d270 100644
+--- a/dlls/win32u/cursoricon.c
++++ b/dlls/win32u/cursoricon.c
+@@ -682,6 +682,17 @@ failed:
+     return result;
+ }
+ 
++BOOL is_shared_icon( HICON handle )
++{
++    struct cursoricon_object *obj = get_user_handle_ptr( handle, NTUSER_OBJ_ICON );
++    BOOL ret;
++
++    if (!obj || obj == OBJ_OTHER_PROCESS) return FALSE;
++    ret = obj->is_shared;
++    release_user_handle_ptr( obj );
++    return ret;
++}
++
+ ULONG_PTR get_icon_param( HICON handle )
+ {
+     ULONG_PTR ret = 0;
+@@ -713,36 +724,10 @@ ULONG_PTR set_icon_param( HICON handle, const struct free_icon_params *params )
+ 
+ HICON create_small_icon( HICON handle )
+ {
+-    struct cursoricon_frame frame = {0};
+-    struct cursoricon_desc desc = {0};
+-    struct cursoricon_object *obj;
+-    HICON icon;
+-    SIZE size;
+-
+     if (!handle) return 0;
+-
+-    desc.frames = &frame;
+-    frame.width = size.cx = get_system_metrics( SM_CXSMICON );
+-    frame.height = size.cy = get_system_metrics( SM_CYSMICON );
+-    frame.hotspot.x = frame.width / 2;
+-    frame.hotspot.y = frame.height / 2;
+-
+-    if (!(obj = get_user_handle_ptr( handle, NTUSER_OBJ_ICON )) || obj == OBJ_OTHER_PROCESS) return 0;
+-    frame.color = copy_bitmap( obj->frame.color, &size );
+-    frame.alpha = copy_bitmap( obj->frame.alpha, &size );
+-    frame.mask = copy_bitmap( obj->frame.mask, &size );
+-    release_user_handle_ptr( obj );
+-
+-    if (!(icon = alloc_cursoricon_handle( TRUE )) || !NtUserSetCursorIconData( icon, NULL, NULL, &desc ))
+-    {
+-        NtGdiDeleteObjectApp( frame.color );
+-        NtGdiDeleteObjectApp( frame.alpha );
+-        NtGdiDeleteObjectApp( frame.mask );
+-        NtUserDestroyCursor( icon, 0 );
+-        return 0;
+-    }
+-
+-    return icon;
++    /* a shared icon is loaded again, so that the small image from its file is used */
++    return CopyImage( handle, IMAGE_ICON, get_system_metrics( SM_CXSMICON ), get_system_metrics( SM_CYSMICON ),
++                      LR_COPYFROMRESOURCE );
+ }
+ 
+ /******************************************************************************
+diff --git a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
+index d85e9dc..429e539 100644
+--- a/dlls/win32u/defwnd.c
++++ b/dlls/win32u/defwnd.c
+@@ -525,7 +525,7 @@ static HICON set_window_icon( HWND hwnd, WPARAM type, HICON icon )
+         {
+             win->hIconSmall2 = CopyImage( win->hIcon, IMAGE_ICON,
+                                           get_system_metrics( SM_CXSMICON ),
+-                                          get_system_metrics( SM_CYSMICON ), 0 );
++                                          get_system_metrics( SM_CYSMICON ), LR_COPYFROMRESOURCE );
+         }
+         else if (icon && win->hIconSmall2)
+         {
+@@ -546,7 +546,7 @@ static HICON set_window_icon( HWND hwnd, WPARAM type, HICON icon )
+         {
+             win->hIconSmall2 = CopyImage( icon, IMAGE_ICON,
+                                           get_system_metrics( SM_CXSMICON ),
+-                                          get_system_metrics( SM_CYSMICON ), 0 );
++                                          get_system_metrics( SM_CYSMICON ), LR_COPYFROMRESOURCE );
+         }
+         win->hIcon = icon;
+         break;
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index 3812f3c..819f3cd 100644
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -8460,6 +8460,9 @@ ULONG_PTR WINAPI NtUserCallOneParam( ULONG_PTR arg, ULONG code )
+     case NtUserCallOneParam_GetIconParam:
+         return get_icon_param( UlongToHandle(arg) );
+ 
++    case NtUserCallOneParam_IsSharedCursorIcon:
++        return is_shared_icon( UlongToHandle(arg) );
++
+     case NtUserCallOneParam_GetMenuItemCount:
+         return get_menu_item_count( UlongToHandle(arg) );
+ 
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index 986a0a2..1ad0f12 100644
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -40,6 +40,7 @@ extern void release_clipboard_owner( HWND hwnd );
+ extern BOOL process_wine_setcursor( HWND hwnd, HWND window, HCURSOR handle );
+ extern HICON alloc_cursoricon_handle( BOOL is_icon );
+ extern ULONG_PTR get_icon_param( HICON handle );
++extern BOOL is_shared_icon( HICON handle );
+ extern ULONG_PTR set_icon_param( HICON handle, const struct free_icon_params *params );
+ extern HICON create_small_icon( HICON handle );
+ 
+diff --git a/include/ntuser.h b/include/ntuser.h
+index 068923f..84032f0 100644
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -1172,6 +1172,7 @@ enum
+     NtUserCallOneParam_SetThreadDpiAwarenessContext,
+     NtUserCallOneParam_D3DKMTOpenAdapterFromGdiDisplayName,
+     NtUserCallOneParam_GetAsyncKeyboardState,
++    NtUserCallOneParam_IsSharedCursorIcon,
+     /* temporary exports */
+     NtUserGetDeskPattern,
+ };
+@@ -1203,6 +1204,11 @@ static inline UINT_PTR NtUserGetIconParam( HICON icon )
+     return NtUserCallOneParam( HandleToUlong(icon), NtUserCallOneParam_GetIconParam );
+ }
+ 
++static inline BOOL NtUserIsSharedCursorIcon( HICON icon )
++{
++    return NtUserCallOneParam( HandleToUlong(icon), NtUserCallOneParam_IsSharedCursorIcon );
++}
++
+ static inline UINT_PTR NtUserGetMenuItemCount( HMENU menu )
+ {
+     return NtUserCallOneParam( HandleToUlong(menu), NtUserCallOneParam_GetMenuItemCount );
