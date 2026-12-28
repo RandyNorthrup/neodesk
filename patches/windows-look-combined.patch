@@ -399,6 +399,20 @@ index c94b259..e5e8563 100644
              break;
          }
      }
+diff --git a/dlls/user32/cursoricon.c b/dlls/user32/cursoricon.c
+index c9a5ef8..4be7525 100644
+--- a/dlls/user32/cursoricon.c
++++ b/dlls/user32/cursoricon.c
+@@ -1962,7 +1962,8 @@ static void DIB_FixColorsToLoadflags(BITMAPINFO * bmi, UINT loadflags, BYTE pix)
+         ptr->rgbGreen = GetGValue(c_W);
+         ptr->rgbRed = GetRValue(c_W);
+     }
+-    if (loadflags & LR_LOADMAP3DCOLORS)
++    /* the grays are left alone when the background color was replaced */
++    else if (loadflags & LR_LOADMAP3DCOLORS)
+         for (i=0; i<colors; i++) {
+             ptr = (RGBQUAD*)((char*)bmi->bmiColors+i*incr);
+             c_C = RGB(ptr->rgbRed, ptr->rgbGreen, ptr->rgbBlue);
 diff --git a/dlls/user32/nonclient.c b/dlls/user32/nonclient.c
 index a26f31c..c29bb3c 100644
 --- a/dlls/user32/nonclient.c

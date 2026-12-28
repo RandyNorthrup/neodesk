@@ -1,0 +1,23 @@
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index c247ad4..3d1549d 100644
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -4063,7 +4063,17 @@ static BOOL wayland_surface_reconfigure_xdg(struct wayland_surface *surface,
+                                                   window->state))
+     {
+         surface->current = surface->requested;
+-        memset(&surface->requested, 0, sizeof(surface->requested));
++        /* The initial configure is acknowledged here so that the first frame can be shown, but a tile
++         * is a size the window has to take: keep it for wayland_configure_window(), without a second ack. */
++        if ((surface->requested.state & WAYLAND_SURFACE_CONFIG_STATE_TILED) &&
++            !(surface->requested.state & (WAYLAND_SURFACE_CONFIG_STATE_MAXIMIZED |
++                                          WAYLAND_SURFACE_CONFIG_STATE_FULLSCREEN)) &&
++            (surface->requested.width != width || surface->requested.height != height))
++        {
++            surface->requested.processed = FALSE;
++            surface->requested.neutron_noack = TRUE;
++        }
++        else memset(&surface->requested, 0, sizeof(surface->requested));
+         /* Decoration changes must go through the message loop. */
+         surface->requested.decor = surface->current.decor;
+         surface->current.decor = 0;

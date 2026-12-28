@@ -1,0 +1,89 @@
+diff --git a/dlls/ntdll/unix/security.c b/dlls/ntdll/unix/security.c
+index f18f967..dd8cc35 100644
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -610,16 +610,24 @@ NTSTATUS WINAPI NtQueryInformationToken( HANDLE token, TOKEN_INFORMATION_CLASS c
+ 
+     case TokenIntegrityLevel:
+         {
+-            /* report always "S-1-16-12288" (high mandatory level) for now */
+-            static const SID high_level = {SID_REVISION, 1, {SECURITY_MANDATORY_LABEL_AUTHORITY},
+-                                                            {SECURITY_MANDATORY_HIGH_RID}};
+-
++            /* medium for the filtered token of a normal process, high for an elevated one */
++            SID level = {SID_REVISION, 1, {SECURITY_MANDATORY_LABEL_AUTHORITY}, {SECURITY_MANDATORY_HIGH_RID}};
+             TOKEN_MANDATORY_LABEL *tml = info;
+             PSID psid = tml + 1;
+ 
++            SERVER_START_REQ( get_token_info )
++            {
++                req->handle = wine_server_obj_handle( token );
++                status = wine_server_call( req );
++                if (!status && reply->elevation_type == TokenElevationTypeLimited)
++                    level.SubAuthority[0] = SECURITY_MANDATORY_MEDIUM_RID;
++            }
++            SERVER_END_REQ;
++            if (status) break;
++
+             tml->Label.Sid = psid;
+             tml->Label.Attributes = SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED;
+-            memcpy( psid, &high_level, sizeof(SID) );
++            memcpy( psid, &level, sizeof(SID) );
+         }
+         break;
+ 
+diff --git a/dlls/shell32/shellord.c b/dlls/shell32/shellord.c
+index c94b259..e5e8563 100644
+--- a/dlls/shell32/shellord.c
++++ b/dlls/shell32/shellord.c
+@@ -1311,7 +1311,8 @@ BOOL WINAPI IsUserAnAdmin(VOID)
+     {
+         if (EqualSid(lpSid, lpGroups->Groups[i].Sid))
+         {
+-            bResult = TRUE;
++            /* in the token of a normal process the group is there for deny only */
++            bResult = !!(lpGroups->Groups[i].Attributes & SE_GROUP_ENABLED);
+             break;
+         }
+     }
+diff --git a/server/token.c b/server/token.c
+index 8863867..0abdf6b 100644
+--- a/server/token.c
++++ b/server/token.c
+@@ -80,6 +80,7 @@ static const struct sid local_sid = { SID_REVISION, 1, SECURITY_LOCAL_SID_AUTHOR
+ static const struct sid interactive_sid = { SID_REVISION, 1, SECURITY_NT_AUTHORITY, { SECURITY_INTERACTIVE_RID } };
+ static const struct sid anonymous_logon_sid = { SID_REVISION, 1, SECURITY_NT_AUTHORITY, { SECURITY_ANONYMOUS_LOGON_RID } };
+ static const struct sid authenticated_user_sid = { SID_REVISION, 1, SECURITY_NT_AUTHORITY, { SECURITY_AUTHENTICATED_USER_RID } };
++static const struct sid medium_label_sid = { SID_REVISION, 1, SECURITY_MANDATORY_LABEL_AUTHORITY, { SECURITY_MANDATORY_MEDIUM_RID } };
+ static const struct sid high_label_sid = { SID_REVISION, 1, SECURITY_MANDATORY_LABEL_AUTHORITY, { SECURITY_MANDATORY_HIGH_RID } };
+ 
+ static struct luid prev_luid_value = { 1000, 0 };
+@@ -774,6 +775,9 @@ struct token *token_create_admin( unsigned primary, int impersonation_level, int
+     };
+     /* note: we don't include non-builtin groups here for the user -
+      * telling us these is the job of a client-side program */
++    /* TokenElevationTypeLimited is the filtered token of a normal process: Administrators is there for
++     * deny only and the integrity level is medium. The full token is given by elevate_token() / "runas". */
++    const BOOL limited = elevation == TokenElevationTypeLimited;
+     const struct sid_attrs admin_groups[] =
+     {
+         { &world_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY },
+@@ -781,7 +785,8 @@ struct token *token_create_admin( unsigned primary, int impersonation_level, int
+         { &interactive_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY },
+         { &authenticated_user_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY },
+         { &domain_users_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY|SE_GROUP_OWNER },
+-        { &alias_admins_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY|SE_GROUP_OWNER },
++        { &alias_admins_sid, limited ? SE_GROUP_USE_FOR_DENY_ONLY
++                                     : SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY|SE_GROUP_OWNER },
+         { &alias_users_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY },
+         { &logon_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY|SE_GROUP_LOGON_ID },
+     };
+@@ -795,7 +800,7 @@ struct token *token_create_admin( unsigned primary, int impersonation_level, int
+     /* Assign a high security label to the token. The default would be medium
+      * but Wine provides admin access to all applications right now so high
+      * makes more sense for the time being. */
+-    if (!token_assign_label( token, &high_label_sid ))
++    if (!token_assign_label( token, limited ? &medium_label_sid : &high_label_sid ))
+     {
+         release_object( token );
+         return NULL;
