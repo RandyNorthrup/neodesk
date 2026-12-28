@@ -225,7 +225,9 @@ mod imp {
     pub struct MicaArea {
         /// The wallpaper's file, and when it was last changed.
         pub wallpaper: RefCell<Option<(PathBuf, Option<SystemTime>)>>,
-        /// The blurred wallpaper last asked for.
+        /// The blurred wallpaper this window shows: its own, so it stays when `BLURRED` lets it go.
+        pub(super) shown: RefCell<Option<(Blur, gdk::Texture)>>,
+        /// The blurred wallpaper being made for this window, or whose picture could not be read.
         pub(super) asked: RefCell<Option<Blur>>,
         /// The monitor's size and its origin on the compositor's layout.
         pub monitor: Cell<(f32, f32)>,
@@ -266,12 +268,19 @@ mod imp {
         /// The blurred wallpaper, once a window has made it.
         pub(super) fn blurred(&self) -> Option<gdk::Texture> {
             let wanted = self.wanted()?;
-            BLURRED.with_borrow(|all| all.get(&wanted).cloned())
+            if let Some((made, picture)) = self.shown.borrow().as_ref()
+                && *made == wanted
+            {
+                return Some(picture.clone());
+            }
+            let picture = BLURRED.with_borrow(|all| all.get(&wanted).cloned())?;
+            self.shown.replace(Some((wanted, picture.clone())));
+            Some(picture)
         }
 
-        /// Blur `texture` as `wanted` says and keep it for all windows; false while this window cannot draw yet.
-        pub(super) fn blur(&self, texture: &gdk::Texture, wanted: Blur) -> bool {
-            let Some(renderer) = self.obj().native().and_then(|native| native.renderer()) else { return false };
+        /// Blur `texture` as `wanted` says and keep it for all windows; nothing while this window cannot draw yet.
+        pub(super) fn blur(&self, texture: &gdk::Texture, wanted: Blur) {
+            let Some(renderer) = self.obj().native().and_then(|native| native.renderer()) else { return };
             let (width, height) = wanted.monitor;
             #[allow(clippy::cast_precision_loss)] // picture sizes are far below 2^24
             let picture = (texture.width() as f32, texture.height() as f32);
@@ -286,7 +295,7 @@ mod imp {
             snapshot.append_scaled_texture(texture, gsk::ScalingFilter::Trilinear, &graphene::Rect::new(x, y, w, h));
             snapshot.restore();
             snapshot.pop();
-            let Some(node) = snapshot.to_node() else { return false };
+            let Some(node) = snapshot.to_node() else { return };
             let (small_width, small_height) = super::small(wanted.monitor);
             let area = graphene::Rect::new(0.0, 0.0, small_width, small_height);
             let made = renderer.render_texture(&node, Some(&area));
@@ -297,7 +306,6 @@ mod imp {
             let format = gdk::MemoryFormat::R8g8b8a8Premultiplied;
             let kept = gdk::MemoryTexture::new(made.width(), made.height(), format, &bytes, stride);
             BLURRED.with_borrow_mut(|all| all.keep(wanted, kept.upcast()));
-            true
         }
     }
 
@@ -500,9 +508,9 @@ impl Mica {
         let weak = self.widget.downgrade();
         glib::spawn_future_local(async move {
             if let (Ok(Some(texture)), Some(widget)) = (receiver.await, weak.upgrade()) {
-                if !widget.imp().blur(&texture, wanted) {
-                    widget.imp().asked.replace(None);
-                }
+                let imp = widget.imp();
+                imp.blur(&texture, wanted);
+                imp.asked.replace(None); // made, or asked for again once the window can draw
                 widget.queue_draw();
             }
         });
