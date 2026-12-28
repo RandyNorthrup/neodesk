@@ -200,7 +200,7 @@ impl ColourPicker {
                 .hexpand(true)
                 .vexpand(true)
                 .build();
-            area.update_property(&[gtk::accessible::Property::Label("Screen colour canvas")]);
+            area.update_property(&[gtk::accessible::Property::Label("Screen color canvas")]);
             window.set_child(Some(&area));
 
             let init_cursor = (screen.width * 0.5, screen.height * 0.5);

@@ -769,7 +769,13 @@ fn check_storage() -> DiagCheck {
 }
 
 fn check_packages() -> DiagCheck {
-    let lock = Path::new("/var/lib/pacman/db.lck");
+    check_package_lock(Path::new("/var/lib/pacman/db.lck"), || {
+        Command::new("/usr/bin/pgrep").args(["-x", "pacman"]).status().is_ok_and(|s| s.success())
+    })
+}
+
+/// The state of the package database, from its `lock` file and whether an update is running.
+fn check_package_lock(lock: &Path, update_running: impl FnOnce() -> bool) -> DiagCheck {
     if !lock.exists() {
         return DiagCheck {
             id: "packages",
@@ -779,8 +785,7 @@ fn check_packages() -> DiagCheck {
             can_autofix: false,
         };
     }
-    let pacman_running = Command::new("/usr/bin/pgrep").args(["-x", "pacman"]).status().is_ok_and(|s| s.success());
-    if pacman_running {
+    if update_running() {
         DiagCheck {
             id: "packages",
             title: "Software Updates & Package Database",
@@ -793,8 +798,7 @@ fn check_packages() -> DiagCheck {
             id: "packages",
             title: "Software Updates & Package Database",
             severity: DiagSeverity::Error,
-            summary: "Stale package manager lock (/var/lib/pacman/db.lck) detected — click Fix to clear safely."
-                .to_owned(),
+            summary: "An interrupted update left the package database locked — click Fix to unlock it.".to_owned(),
             can_autofix: true,
         }
     }
@@ -1126,6 +1130,21 @@ fn run_helper(args: &[&str]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_leftover_package_lock_is_explained_without_file_paths_or_tool_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("db.lck");
+        assert_eq!(check_package_lock(&lock, || false).severity, DiagSeverity::Ok, "no lock");
+        fs::write(&lock, "").unwrap();
+        assert_eq!(check_package_lock(&lock, || true).severity, DiagSeverity::Ok, "an update is running");
+        let stale = check_package_lock(&lock, || false);
+        assert_eq!(stale.severity, DiagSeverity::Error);
+        assert!(stale.can_autofix);
+        for term in ["pacman", "db.lck", "/var/"] {
+            assert!(!stale.summary.contains(term), "{term} in: {}", stale.summary);
+        }
+    }
 
     #[test]
     fn intelligently_selects_trim_for_ssds_and_defrag_only_for_hdds() {

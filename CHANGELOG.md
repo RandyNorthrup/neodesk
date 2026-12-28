@@ -20,6 +20,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 - **On-screen keyboard in front of Settings and other system windows (`#167`):** it opened behind Settings, Task Manager,
   the launcher and the administrator password prompt, where a click on a key closed the window. It is now in front of
   them, and its keys go to the field that has the focus.
+- **Plain wording for four messages (follow-up to `#132` and `#135`):** Settings > Keyboard no longer mentions
+  `hyprland.lua`, the system check explains a leftover package lock without a file path, OneDrive no longer says
+  "rclone is not installed", and screen readers hear "Screen color canvas" in the color picker.
 - **Windows 11 Metric-Matched OFL Fonts, Multilingual `FontLink\SystemLink` & Exact Win11 Metrics/Colors (`H310`, `H328`, `H336`, `H338`, partial `#144`, `#148`, `#153`, `#155`):**
   - Imported 32 Windows-11-metric-matched OFL `NeoDesk *` TrueType fonts and license notices into `data/os/fonts/neodesk-win/` (packaged under `/usr/share/fonts/neodesk-win/` and staged into every Windows prefix on launch), updated `FontSubstitutes`/`Fonts\Replacements` and `60-neodesk-windows-fonts.conf` to map all 16 standard Windows faces while leaving `Tahoma` unaliased, and added `FontLink\SystemLink` strictly on `Tahoma` covering CJK, Symbols 2, Devanagari, Thai, Hebrew, Sinhala, Tibetan, and Thaana (`#144`, `#155`).
   - Required genuine bold companions (`arialbd.ttf`, `timesbd.ttf`, `courbd.ttf`) in `prefix_has_core_fonts()` and stopped staging (and purged stale regular-only) Wine placeholder stubs so true bold/italic faces render cleanly (`#153`).

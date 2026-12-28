@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 
 /// Default `rclone` remote section name for NeoDesk's native `OneDrive` integration.
 pub const DEFAULT_REMOTE_NAME: &str = "neodesk-onedrive";
+/// What a user reads when the sync tool is missing.
+const SERVICE_UNAVAILABLE: &str = "OneDrive sync service is unavailable — check System Updates to repair it.";
 
 /// User configuration for native Microsoft `OneDrive` backup & sync (`$XDG_CONFIG_HOME/neodesk/onedrive.toml`).
 #[allow(clippy::struct_excessive_bools)]
@@ -390,7 +392,7 @@ pub fn query_cloud_quota(dirs: &XdgDirs, remote_name: &str) -> CloudQuota {
 /// Returns a user-facing error if `rclone` is unavailable or sign-in was cancelled/failed.
 pub fn connect_interactive(dirs: &XdgDirs) -> Result<OneDriveStatus, String> {
     if !rclone_available() {
-        return Err("OneDrive sync service is unavailable — check System Updates to repair it.".to_owned());
+        return Err(SERVICE_UNAVAILABLE.to_owned());
     }
     let mut cfg = load_config(dirs);
     let rclone_cfg = rclone_config_path(dirs);
@@ -590,7 +592,7 @@ pub fn sync_now(dirs: &XdgDirs) -> Result<OneDriveStatus, String> {
         return Err("OneDrive is not connected yet".to_owned());
     }
     if !rclone_available() {
-        return Err("rclone is not installed".to_owned());
+        return Err(SERVICE_UNAVAILABLE.to_owned());
     }
 
     fs::create_dir_all(&local_root).map_err(|e| format!("create OneDrive folder: {e}"))?;

@@ -656,7 +656,7 @@ impl KeyboardPage {
                     "Shortcuts",
                     always(move || shortcuts.shortcut_rows()),
                     "No shortcuts",
-                    "Shortcuts in hyprland.lua stay there: changing one overrides it, and Reset gives it back",
+                    "Changing a shortcut replaces the original one, and Reset gives it back",
                 ),
                 rows(
                     "Changed shortcuts",

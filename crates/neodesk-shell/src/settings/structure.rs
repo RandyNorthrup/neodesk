@@ -152,6 +152,7 @@ mod tests {
             "arch repositories",
             "aur or local",
             "drm/kms",
+            "hyprland.lua",
         ];
         for page in crate::settings::PAGES {
             let title = page.title.to_ascii_lowercase();

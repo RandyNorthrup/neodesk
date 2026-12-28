@@ -56,7 +56,7 @@ ADVANCED
     · 'adaptive': Adaptive
     · 'flat': Flat (none)
  Keyboard shortcuts
-  Rows 'Shortcuts' — Shortcuts in hyprland.lua stay there: changing one overrides it, and Reset gives it back empty='No shortcuts'
+  Rows 'Shortcuts' — Changing a shortcut replaces the original one, and Reset gives it back empty='No shortcuts'
     · SUPER + E | notify-send "hi there" | input-keyboard-symbolic | Command [notify-send "hi there"], Keys [New keys, e.g. SUPER + B], Remove (danger)
     · SUPER + G | Lua | input-keyboard-symbolic | Remove (danger)
     · SUPER + R | papers | input-keyboard-symbolic | Command [papers], Keys [New keys, e.g. SUPER + B], Remove (danger)
