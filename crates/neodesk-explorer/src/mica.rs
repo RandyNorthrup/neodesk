@@ -5,7 +5,7 @@
 //! (`AppSystemBackdrop.GetSystemBackdropController`):
 //!
 //! - Mica and Mica Alt: NeoDesk's wallpaper as the desktop shows it on the window's monitor (its picture for that
-//!   output and its fit), blurred once per wallpaper and monitor on the GPU, cropped at the window's place on that
+//!   output and its fit), blurred once per wallpaper and monitor for all windows, cropped at the window's place on that
 //!   monitor, with the luminosity blend and the tint on top. Hyprland sends no event when a window moves, so the
 //!   place is asked for, and only while the window may be moving: when it is mapped, resized or activated, and for a
 //!   short while after a press on its title bar. At rest nothing is polled.
@@ -25,7 +25,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -35,6 +35,11 @@ use crate::services::{Palette, Services};
 
 /// The blur's radius, in logical pixels (the spike's).
 const RADIUS: f32 = 60.0;
+/// The blur is made on a copy this many times smaller and drawn enlarged: `RADIUS` leaves no detail finer than that,
+/// and without a GPU the full size takes the processor seconds.
+const SHRINK: f32 = 8.0;
+/// How many blurred wallpapers are kept (one per monitor size, picture and fit; about 130 KB each at 1920x1080).
+const KEPT: usize = 8;
 const POLL: Duration = Duration::from_millis(16);
 /// How long after a press on the title bar the place is followed (a drag ends well within it, or presses again).
 const FOLLOW_FOR: Duration = Duration::from_secs(3);
@@ -173,15 +178,55 @@ pub fn crop_origin(window_at: (f32, f32), monitor_at: (f32, f32)) -> (f32, f32) 
     (window_at.0 - monitor_at.0, window_at.1 - monitor_at.1)
 }
 
+/// What a blurred wallpaper is made from.
+#[derive(Debug, Clone, PartialEq)]
+struct Blur {
+    /// The picture's file, and when it was last changed.
+    file: (PathBuf, Option<SystemTime>),
+    /// The monitor's size.
+    monitor: (f32, f32),
+    fit: Fit,
+    /// The wallpaper's colour, around a fitted picture.
+    around: Option<gdk::RGBA>,
+}
+
+/// The blurred wallpapers of all windows, the newest last: a window only makes one that no window has made before.
+struct Blurred<T>(Vec<(Blur, T)>);
+
+impl<T> Blurred<T> {
+    fn get(&self, wanted: &Blur) -> Option<&T> {
+        self.0.iter().find(|(made, _)| made == wanted).map(|(_, picture)| picture)
+    }
+
+    fn keep(&mut self, made: Blur, picture: T) {
+        self.0.retain(|(other, _)| *other != made);
+        if self.0.len() >= KEPT {
+            self.0.remove(0);
+        }
+        self.0.push((made, picture));
+    }
+}
+
+/// The size of the small copy that is blurred for `monitor`.
+fn small(monitor: (f32, f32)) -> (f32, f32) {
+    ((monitor.0 / SHRINK).ceil(), (monitor.1 / SHRINK).ceil())
+}
+
 mod imp {
-    use super::{Cell, Fit, Material, RefCell, gdk, graphene, gsk};
+    use super::{Blur, Blurred, Cell, Fit, Material, PathBuf, RefCell, SystemTime, gdk, graphene, gsk};
     use gtk::prelude::*;
     use gtk::subclass::prelude::*;
 
+    thread_local! {
+        static BLURRED: RefCell<Blurred<gdk::Texture>> = const { RefCell::new(Blurred(Vec::new())) };
+    }
+
     #[derive(Default)]
     pub struct MicaArea {
-        pub wallpaper: RefCell<Option<gdk::Texture>>,
-        pub baked: RefCell<Option<(gdk::Texture, (f32, f32))>>,
+        /// The wallpaper's file, and when it was last changed.
+        pub wallpaper: RefCell<Option<(PathBuf, Option<SystemTime>)>>,
+        /// The blurred wallpaper last asked for.
+        pub(super) asked: RefCell<Option<Blur>>,
         /// The monitor's size and its origin on the compositor's layout.
         pub monitor: Cell<(f32, f32)>,
         pub monitor_at: Cell<(f32, f32)>,
@@ -206,29 +251,53 @@ mod imp {
     impl ObjectImpl for MicaArea {}
 
     impl MicaArea {
-        fn baked(&self, texture: &gdk::Texture) -> Option<gdk::Texture> {
+        /// What this window's blurred wallpaper is made from: none before its monitor is known, without a picture, or
+        /// with a backdrop that does not show it.
+        pub(super) fn wanted(&self) -> Option<Blur> {
             let monitor = self.monitor.get();
-            if let Some((baked, size)) = self.baked.borrow().as_ref()
-                && *size == monitor
-            {
-                return Some(baked.clone());
+            let shown = self.material.get().is_some_and(|material| !material.plain && !material.acrylic);
+            if !shown || monitor.0 < 1.0 || monitor.1 < 1.0 {
+                return None;
             }
-            let renderer = self.obj().native()?.renderer()?;
-            let (width, height) = monitor;
+            let file = self.wallpaper.borrow().clone()?;
+            Some(Blur { file, monitor, fit: self.fit.get().unwrap_or(Fit::Fill), around: self.around.get() })
+        }
+
+        /// The blurred wallpaper, once a window has made it.
+        pub(super) fn blurred(&self) -> Option<gdk::Texture> {
+            let wanted = self.wanted()?;
+            BLURRED.with_borrow(|all| all.get(&wanted).cloned())
+        }
+
+        /// Blur `texture` as `wanted` says and keep it for all windows; false while this window cannot draw yet.
+        pub(super) fn blur(&self, texture: &gdk::Texture, wanted: Blur) -> bool {
+            let Some(renderer) = self.obj().native().and_then(|native| native.renderer()) else { return false };
+            let (width, height) = wanted.monitor;
             #[allow(clippy::cast_precision_loss)] // picture sizes are far below 2^24
             let picture = (texture.width() as f32, texture.height() as f32);
-            let (x, y, w, h) = super::placed(picture, monitor, self.fit.get().unwrap_or(Fit::Fill));
+            let (x, y, w, h) = super::placed(picture, wanted.monitor, wanted.fit);
             let snapshot = gtk::Snapshot::new();
-            snapshot.push_blur(f64::from(super::RADIUS));
-            if let Some(around) = self.around.get() {
+            snapshot.push_blur(f64::from(super::RADIUS / super::SHRINK));
+            snapshot.save();
+            snapshot.scale(super::SHRINK.recip(), super::SHRINK.recip());
+            if let Some(around) = wanted.around {
                 snapshot.append_color(&around, &graphene::Rect::new(0.0, 0.0, width, height));
             }
-            snapshot.append_texture(texture, &graphene::Rect::new(x, y, w, h));
+            snapshot.append_scaled_texture(texture, gsk::ScalingFilter::Trilinear, &graphene::Rect::new(x, y, w, h));
+            snapshot.restore();
             snapshot.pop();
-            let node = snapshot.to_node()?;
-            let baked = renderer.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, width, height)));
-            self.baked.replace(Some((baked.clone(), monitor)));
-            Some(baked)
+            let Some(node) = snapshot.to_node() else { return false };
+            let (small_width, small_height) = super::small(wanted.monitor);
+            let area = graphene::Rect::new(0.0, 0.0, small_width, small_height);
+            let made = renderer.render_texture(&node, Some(&area));
+            // kept in memory of its own: the window, and its renderer, may close before the others
+            let mut downloader = gdk::TextureDownloader::new(&made);
+            downloader.set_format(gdk::MemoryFormat::R8g8b8a8Premultiplied);
+            let (bytes, stride) = downloader.download_bytes();
+            let format = gdk::MemoryFormat::R8g8b8a8Premultiplied;
+            let kept = gdk::MemoryTexture::new(made.width(), made.height(), format, &bytes, stride);
+            BLURRED.with_borrow_mut(|all| all.keep(wanted, kept.upcast()));
+            true
         }
     }
 
@@ -251,18 +320,18 @@ mod imp {
                 snapshot.append_color(&tint(material.tint_opacity), &bounds);
                 return;
             }
-            let wallpaper = self.wallpaper.borrow().clone();
-            let Some(baked) = wallpaper.and_then(|t| self.baked(&t)) else {
-                snapshot.append_color(&solid, &bounds); // no picture: the solid fallback
+            let Some(blurred) = self.blurred() else {
+                snapshot.append_color(&solid, &bounds); // no picture, or not made yet: the solid fallback
                 return;
             };
-            let (width, height) = self.monitor.get();
+            let (width, height) = super::small(self.monitor.get());
+            let whole = graphene::Rect::new(0.0, 0.0, width * super::SHRINK, height * super::SHRINK);
             let (left, top) = super::crop_origin(self.position.get(), self.monitor_at.get());
             snapshot.push_clip(&bounds);
             snapshot.push_blend(gsk::BlendMode::Luminosity);
             snapshot.save();
             snapshot.translate(&graphene::Point::new(-left, -top));
-            snapshot.append_texture(&baked, &graphene::Rect::new(0.0, 0.0, width, height));
+            snapshot.append_texture(&blurred, &whole);
             snapshot.restore();
             snapshot.pop();
             snapshot.append_color(&tint(material.luminosity_opacity), &bounds);
@@ -374,6 +443,7 @@ impl Mica {
         let shown = material(backdrop, palette);
         if self.widget.imp().material.replace(Some(shown)) != Some(shown) {
             self.widget.queue_draw();
+            self.blur_wallpaper();
         }
         if backdrop.is_acrylic() {
             self.widget.add_css_class(ACRYLIC_CLASS);
@@ -403,21 +473,36 @@ impl Mica {
         imp.fit.set(Some(Fit::named(&config.wallpaper.fit)));
         imp.around.set(gdk::RGBA::parse(&config.wallpaper.colour).ok());
         drop(config);
-        let Some(path) = wallpaper_path(&self.services, self.output.borrow().as_deref()) else {
-            imp.wallpaper.replace(None);
-            imp.baked.replace(None);
-            self.widget.queue_draw();
+        let path = wallpaper_path(&self.services, self.output.borrow().as_deref());
+        imp.wallpaper.replace(path.map(|path| {
+            let changed = std::fs::metadata(&path).and_then(|file| file.modified()).ok();
+            (path, changed)
+        }));
+        imp.asked.replace(None);
+        self.widget.queue_draw();
+        self.blur_wallpaper();
+    }
+
+    /// Have the wallpaper blurred for this window's monitor, unless a window has already done it. The picture is read
+    /// off the main thread.
+    fn blur_wallpaper(&self) {
+        let imp = self.widget.imp();
+        let Some(wanted) = imp.wanted() else { return };
+        if self.widget.native().is_none() || imp.blurred().is_some() || imp.asked.borrow().as_ref() == Some(&wanted) {
             return;
-        };
+        }
+        imp.asked.replace(Some(wanted.clone()));
         let (sender, receiver) = futures_channel::oneshot::channel::<Option<gdk::Texture>>();
+        let path = wanted.file.0.clone();
         std::thread::spawn(move || {
             let _ = sender.send(gdk::Texture::from_filename(&path).ok()); // the window went
         });
         let weak = self.widget.downgrade();
         glib::spawn_future_local(async move {
-            if let (Ok(texture), Some(widget)) = (receiver.await, weak.upgrade()) {
-                widget.imp().wallpaper.replace(texture);
-                widget.imp().baked.replace(None);
+            if let (Ok(Some(texture)), Some(widget)) = (receiver.await, weak.upgrade()) {
+                if !widget.imp().blur(&texture, wanted) {
+                    widget.imp().asked.replace(None);
+                }
                 widget.queue_draw();
             }
         });
@@ -468,7 +553,9 @@ impl Mica {
             self.widget.queue_draw();
         }
         let connector = monitor.connector().map(|c| c.to_string());
-        if *self.output.borrow() != connector {
+        if *self.output.borrow() == connector {
+            self.blur_wallpaper(); // another size
+        } else {
             self.output.replace(connector);
             self.load_wallpaper(); // another monitor may show another picture
         }
@@ -519,6 +606,35 @@ mod tests {
         assert!(!material(Backdrop::Mica, Palette::Dark).acrylic);
         assert_eq!(Backdrop::named("thin-acrylic"), Backdrop::ThinAcrylic);
         assert_eq!(Backdrop::named("anything"), Backdrop::MicaAlt, "the default");
+    }
+
+    /// #160: every window blurred the wallpaper again.
+    #[test]
+    fn a_second_window_takes_the_wallpaper_the_first_one_blurred() {
+        let changed = SystemTime::UNIX_EPOCH;
+        let wallpaper =
+            |monitor, fit| Blur { file: (PathBuf::from("/wallpaper.png"), Some(changed)), monitor, fit, around: None };
+        let first = wallpaper((1920.0, 1080.0), Fit::Fill);
+        let mut all = Blurred(Vec::new());
+        assert_eq!(all.get(&first), None, "nothing is made yet");
+        all.keep(first.clone(), 1);
+        assert_eq!(all.get(&wallpaper((1920.0, 1080.0), Fit::Fill)), Some(&1), "the same wallpaper is not made again");
+        assert_eq!(all.get(&wallpaper((2560.0, 1440.0), Fit::Fill)), None, "another monitor size is");
+        assert_eq!(all.get(&wallpaper((1920.0, 1080.0), Fit::Centre)), None, "another fit is");
+        let edited = Blur { file: (first.file.0.clone(), Some(changed + Duration::from_secs(1))), ..first.clone() };
+        assert_eq!(all.get(&edited), None, "a picture changed on disk is");
+        for (height, picture) in (0_u16..).zip(2..=KEPT) {
+            all.keep(wallpaper((1000.0, f32::from(height) + 1.0), Fit::Fill), picture);
+        }
+        assert_eq!((all.0.len(), all.get(&first)), (KEPT, Some(&1)));
+        all.keep(edited.clone(), 0);
+        assert_eq!((all.0.len(), all.get(&edited), all.get(&first)), (KEPT, Some(&0), None), "the oldest goes first");
+    }
+
+    #[test]
+    fn the_small_copy_covers_the_monitor() {
+        assert_eq!(small((1920.0, 1080.0)), (240.0, 135.0));
+        assert_eq!(small((1366.0, 768.0)), (171.0, 96.0), "rounded up, so no edge is left out");
     }
 
     #[test]
