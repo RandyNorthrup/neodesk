@@ -1617,14 +1617,16 @@ impl ClusterSurface {
         };
         self.0.stat_gpu_mem.set_label(&vram_str);
 
-        if pool.llm_rpc_endpoints.is_empty() {
+        if pool.node_count <= 1 && pool.llm_rpc_endpoints.is_empty() {
             self.0
                 .llm_label
-                .set_label("Unified LLM (llama-server --rpc): enable Worker or Coordinator mode to pool GPU VRAM.");
+                .set_label("Unified LLM Pool: enable Worker or Coordinator mode to combine GPUs (`neodesk cluster llm <model.gguf>`).");
         } else {
-            self.0
-                .llm_label
-                .set_label(&format!("Unified LLM: llama-server --rpc {}", pool.llm_rpc_endpoints.join(",")));
+            let fastest = pool.strongest_gpu_node.as_deref().unwrap_or("Local GPU");
+            self.0.llm_label.set_label(&format!(
+                "Unified LLM Pool: {} node(s) · {} VRAM · Fastest: {fastest} (`neodesk cluster llm <model.gguf>`)",
+                pool.node_count, vram_str
+            ));
         }
         self.0.gpu_label.set_label(&format!(
             "Strongest GPU Offload Node: {}",
@@ -2128,8 +2130,10 @@ fn build_workloads_card() -> WorkloadWidgets {
     let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["cl-card"]).build();
     card.append(&wrap_label("POOLED WORKLOADS", "cl-section"));
 
-    let llm_label =
-        wrap_label("Unified LLM (llama-server --rpc): enable Worker or Coordinator mode to pool GPU VRAM.", "cl-mono");
+    let llm_label = wrap_label(
+        "Unified LLM Pool: enable Worker or Coordinator mode to combine GPUs (`neodesk cluster llm <model.gguf>`).",
+        "cl-mono",
+    );
     llm_label.set_selectable(true);
     let gpu_label = wrap_label("Strongest GPU Offload Node: probing…", "cl-subtitle");
 

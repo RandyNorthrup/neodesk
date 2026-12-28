@@ -29,9 +29,10 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -107,6 +108,7 @@ const MAX_BEACON_BYTES: usize = 4096;
 const MIN_SECRET_LEN: usize = 16;
 const MAX_SEEN_BEACON_NONCES: usize = 1024;
 const MAX_SEEN_RPC_NONCES: usize = 2048;
+const MAX_SEEN_LLM_BULK_NONCES: usize = 16_384;
 const NONCE_CACHE_TTL_SECS: u64 = AUTH_MAX_SKEW_SECS * 2 + 5;
 const PAIR_CHALLENGE_TTL_SECS: u64 = 60;
 const MAX_PENDING_PAIR_CHALLENGES: usize = 64;
@@ -117,9 +119,9 @@ const SECRET_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstu
 const _: () = assert!(SECRET_ALPHABET.len() == 64);
 
 #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
-const O_NOFOLLOW_FLAG: i32 = 0o100_000;
+pub(crate) const O_NOFOLLOW_FLAG: i32 = 0o100_000;
 #[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
-const O_NOFOLLOW_FLAG: i32 = 0o400_000;
+pub(crate) const O_NOFOLLOW_FLAG: i32 = 0o400_000;
 
 /// Operating role for this machine in a NeoDesk Compute Cluster.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -639,8 +641,11 @@ impl ClusterConfig {
     {
         let _lock = acquire_config_lock(path, true)?;
         let mut cfg = Self::load_unlocked(path)?;
+        let before = cfg.clone();
         mutate(&mut cfg)?;
-        cfg.save_unlocked(path)?;
+        if !path.is_file() || cfg != before {
+            cfg.save_unlocked(path)?;
+        }
         Ok(cfg)
     }
 
@@ -839,6 +844,7 @@ impl ClusterConfig {
                 new_records.push(RevokedPeerRecord { ip: Some(host.to_owned()), node_id: None });
             } else if is_valid_node_id(trimmed) {
                 touched_tb = true;
+                touched_legacy_tb = true;
                 push_unique(&mut recorded_ids, trimmed);
                 new_records.push(RevokedPeerRecord { ip: None, node_id: Some(trimmed.to_owned()) });
             }
@@ -1083,7 +1089,7 @@ fn acquire_config_lock(path: &Path, exclusive: bool) -> Result<fs::File, String>
 
 /// Atomically write `bytes` to `path` via a unique `0600` temp file opened with
 /// `O_CREAT | O_EXCL | O_NOFOLLOW` + `sync_all` + `rename` (zero world-readable window, symlink-safe).
-fn write_file_0600_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_file_0600_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
     let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("cluster");
@@ -1909,6 +1915,8 @@ impl ClusterPoolSummary {
             http_port.to_string(),
             "-ngl".to_owned(),
             "999".to_owned(),
+            "-fa".to_owned(),
+            "on".to_owned(),
         ];
         if !self.llm_rpc_endpoints.is_empty() {
             argv.push("--rpc".to_owned());
@@ -2047,6 +2055,7 @@ impl RpcAuth {
         if token.len() < MIN_SECRET_LEN
             || self.auth_nonce.len() < 16
             || self.auth_nonce.len() > 128
+            || !self.auth_nonce.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
             || now_unix.abs_diff(self.auth_ts) > AUTH_MAX_SKEW_SECS
         {
             return false;
@@ -2601,6 +2610,71 @@ pub enum RpcRequest {
         /// Lowercase hex SHA-256 digest of the raw binary chunk payload (cryptographically bound into `auth_mac`).
         payload_sha256: String,
     },
+    /// Check whether a SHA-256-verified GGUF model is already cached on this worker (`H300`).
+    LlmCacheCheck {
+        /// Per-request replay-protected HMAC-SHA256 authentication envelope.
+        #[serde(flatten)]
+        auth: RpcAuth,
+        /// Exact 64-char lowercase hex SHA-256 of the GGUF model.
+        model_sha256: String,
+    },
+    /// Stream one SHA-256-verified chunk of a GGUF model into the worker's content-addressed cache
+    /// (immediately followed by `chunk_len` raw bytes on the TCP stream, `H300`).
+    LlmCachePut {
+        /// Per-request replay-protected HMAC-SHA256 authentication envelope.
+        #[serde(flatten)]
+        auth: RpcAuth,
+        /// Exact 64-char lowercase hex SHA-256 of the complete GGUF model.
+        model_sha256: String,
+        /// Declared total GGUF file size in bytes.
+        total_size: u64,
+        /// Byte offset of this sequential chunk.
+        chunk_offset: u64,
+        /// Exact length of the following raw bytes on the stream.
+        chunk_len: usize,
+        /// Exact 64-char lowercase hex SHA-256 of this chunk's raw bytes.
+        chunk_sha256: String,
+    },
+    /// Launch a loopback-only authenticated `llama-server` serving cached `model_sha256` (`H300`).
+    LlmServeStart {
+        /// Per-request replay-protected HMAC-SHA256 authentication envelope.
+        #[serde(flatten)]
+        auth: RpcAuth,
+        /// Exact 64-char lowercase hex SHA-256 of the primary cached GGUF model.
+        model_sha256: String,
+        /// Optional 64-char lowercase hex SHA-256 of a cached speculative draft GGUF model.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draft_sha256: Option<String>,
+        /// Context window length (clamped to `512..=32768`).
+        ctx_size: u32,
+        /// Continuous-batching slot count.
+        parallel: u16,
+    },
+    /// Stop and reap an active worker `llama-server` session belonging to the requesting peer (`H300`).
+    LlmServeStop {
+        /// Per-request replay-protected HMAC-SHA256 authentication envelope.
+        #[serde(flatten)]
+        auth: RpcAuth,
+        /// Session identifier returned by `LlmServeReady`.
+        session_id: String,
+    },
+    /// Proxy one allow-listed `OpenAI` inference request (`POST /v1/chat/completions`, etc.) to the
+    /// worker's loopback `llama-server` (followed by `body_len` raw JSON bytes, `H300`).
+    LlmInfer {
+        /// Per-request replay-protected HMAC-SHA256 authentication envelope.
+        #[serde(flatten)]
+        auth: RpcAuth,
+        /// Active session identifier returned by `LlmServeReady`.
+        session_id: String,
+        /// HTTP method (`GET` or `POST`).
+        method: String,
+        /// Allow-listed `OpenAI` path (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`, `/health`).
+        path: String,
+        /// Exact byte length of the following JSON body.
+        body_len: usize,
+        /// Exact 64-char lowercase hex SHA-256 of the following JSON body.
+        body_sha256: String,
+    },
 }
 
 /// Authenticated RPC response header sent as a single newline-delimited JSON line over TCP.
@@ -2678,6 +2752,46 @@ pub enum RpcResponse {
         elapsed_ms: u64,
         /// Exact length of the following encoded binary output.
         payload_len: usize,
+    },
+    /// Worker model cache lookup result (`H300`).
+    LlmCacheStatus {
+        /// Whether the verified GGUF file is already present on disk.
+        cached: bool,
+        /// File size in bytes when cached (`0` otherwise).
+        size_bytes: u64,
+    },
+    /// Acknowledgment for one authenticated `LlmCachePut` chunk (`H300`).
+    LlmCacheAck {
+        /// Whether the complete GGUF file passed full SHA-256 verification and was committed.
+        complete: bool,
+    },
+    /// Ready notification after the worker launched its loopback `llama-server` (`H300`).
+    LlmServeReady {
+        /// Fresh 128-bit session identifier bound to the requesting peer IP.
+        session_id: String,
+        /// Estimated LLM compute score for initial router scheduling.
+        estimated_score: f64,
+        /// Clamped parallel slot capacity configured on this worker.
+        max_parallel: u16,
+    },
+    /// Confirmation that a worker LLM session was stopped (`H300`).
+    LlmServeStopped {
+        /// Whether an active session was terminated.
+        stopped: bool,
+    },
+    /// Response header for `LlmInfer`: if `is_stream == true`, followed by `(u32 len, 64B hex MAC, frame)`
+    /// frames terminated by `0u32 + EOF MAC`; otherwise followed by exact `body_len` bytes (`H300`).
+    LlmInferHead {
+        /// Upstream HTTP status code (`100..=599`).
+        status_code: u16,
+        /// Strictly allow-listed `Content-Type` header.
+        content_type: String,
+        /// Whether the response body is streamed as authenticated length-prefixed SSE frames.
+        is_stream: bool,
+        /// Exact byte length of the following response body when `is_stream == false`.
+        body_len: usize,
+        /// HMAC-SHA256 authentication tag bound to the request nonce and full response metadata/body hash.
+        response_mac: String,
     },
     /// Authentication or operational error.
     Error {
@@ -3014,6 +3128,7 @@ struct PendingPairChallenge {
 /// Live shared runtime state for an active NeoDesk Cluster worker/coordinator daemon.
 pub struct ClusterRuntimeState {
     inner: Mutex<RuntimeInner>,
+    llm_manager: Arc<crate::cluster_llm::WorkerLlmManager>,
 }
 
 impl std::fmt::Debug for ClusterRuntimeState {
@@ -3039,6 +3154,7 @@ struct RuntimeInner {
     last_tb_probe_sent: Option<Instant>,
     seen_beacon_nonces: SeenNonceCache,
     seen_rpc_nonces: SeenNonceCache,
+    seen_llm_bulk_nonces: SeenNonceCache,
     pending_pair_challenges: HashMap<String, PendingPairChallenge>,
     pairing_failures_by_ip: HashMap<IpAddr, VecDeque<Instant>>,
     pairing_wrong_guess_delay: Duration,
@@ -3094,6 +3210,7 @@ impl ClusterRuntimeState {
                 last_tb_probe_sent: None,
                 seen_beacon_nonces: SeenNonceCache::default(),
                 seen_rpc_nonces: SeenNonceCache::default(),
+                seen_llm_bulk_nonces: SeenNonceCache::default(),
                 pending_pair_challenges: HashMap::new(),
                 pairing_failures_by_ip: HashMap::new(),
                 pairing_wrong_guess_delay: Duration::from_millis(PAIRING_WRONG_GUESS_DELAY_MS),
@@ -3102,15 +3219,34 @@ impl ClusterRuntimeState {
                 fabric_bridge_up_override: None,
                 disable_external_side_effects: false,
             }),
+            llm_manager: Arc::new(crate::cluster_llm::WorkerLlmManager::new()),
+        }
+    }
+
+    /// Access the worker's managed GGUF model cache and loopback `llama-server` lifecycle controller.
+    #[must_use]
+    pub const fn llm_manager(&self) -> &Arc<crate::cluster_llm::WorkerLlmManager> {
+        &self.llm_manager
+    }
+
+    /// Enable or disable host-level external side effects (sleep inhibition, LAN port open, UDP discovery) for tests.
+    pub fn set_disable_external_side_effects(&self, disable: bool) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.disable_external_side_effects = disable;
         }
     }
 
     /// Immediately synchronize live daemon memory from `cfg` without restarting the listener.
     pub fn sync_config(&self, cfg: &ClusterConfig) {
+        let mut secret_rotated = false;
+        let mut allowed_tb_ips: Vec<IpAddr> = Vec::new();
         if let Ok(mut guard) = self.inner.lock() {
             guard.role = cfg.role;
             guard.cluster_name.clone_from(&cfg.cluster_name);
             if cfg.shared_secret.len() >= MIN_SECRET_LEN {
+                if guard.shared_secret != cfg.shared_secret {
+                    secret_rotated = true;
+                }
                 guard.shared_secret.clone_from(&cfg.shared_secret);
             }
             guard.trusted_tb_peers.clone_from(&cfg.trusted_tb_peers);
@@ -3122,6 +3258,25 @@ impl ClusterRuntimeState {
                 .discovered_tb_peers
                 .retain(|p| !is_identity_revoked(&revoked, &p.address, p.node_id.as_deref().unwrap_or("")));
             sync_pairing_offer_from_disk(&mut guard, unix_now_secs());
+            if secret_rotated {
+                allowed_tb_ips = guard
+                    .trusted_tb_peers
+                    .iter()
+                    .filter_map(|p| p.ip.parse::<IpAddr>().ok().map(canonical_ip))
+                    .collect();
+                if !guard.enforce_lan_pairing_on_loopback {
+                    allowed_tb_ips.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+                    allowed_tb_ips.push(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST));
+                }
+            }
+        }
+        for rev in &cfg.revoked_peers {
+            if let Ok(ip) = strip_endpoint_port(rev).parse::<IpAddr>() {
+                self.llm_manager.revoke_owner(canonical_ip(ip));
+            }
+        }
+        if secret_rotated {
+            self.llm_manager.revoke_unlisted_owners(&allowed_tb_ips);
         }
     }
 
@@ -3360,6 +3515,7 @@ impl ClusterRuntimeState {
                 }
             } else if is_valid_node_id(trimmed) {
                 touched_tb = true;
+                touched_legacy_tb = true;
                 push_unique(&mut recorded_ids, trimmed);
                 new_records.push(RevokedPeerRecord { ip: None, node_id: Some(trimmed.to_owned()) });
             }
@@ -3381,18 +3537,34 @@ impl ClusterRuntimeState {
             || guard.paired_lan_peers.len() < before_lan
             || guard.discovered_tb_peers.len() < before_disc_tb
             || newly_revoked;
+        let mut secret_was_rotated = false;
         if removed
             && touched_legacy_tb
             && let Ok(rotated) = try_generate_cluster_secret()
         {
             guard.shared_secret = rotated;
+            secret_was_rotated = true;
         }
         let cfg_path = guard.config_path.clone();
         let rotated_secret = guard.shared_secret.clone();
         let extra_ids = recorded_ids.clone();
         let persist_target = matched_ips.first().map_or(trimmed, String::as_str).to_owned();
         let disable_side_effects = guard.disable_external_side_effects;
+        let allowed_tb_ips: Vec<IpAddr> =
+            guard.trusted_tb_peers.iter().filter_map(|p| p.ip.parse::<IpAddr>().ok().map(canonical_ip)).collect();
         drop(guard);
+
+        // Immediately terminate any active worker LLM session belonging to the revoked IP(s).
+        for ip_s in &matched_ips {
+            if let Ok(ip) = ip_s.parse::<IpAddr>() {
+                self.llm_manager.revoke_owner(canonical_ip(ip));
+            }
+        }
+        // M3 + Low #1: Whenever a legacy Thunderbolt peer is revoked (rotating `shared_secret`),
+        // terminate any active LLM session not owned by a currently trusted per-peer Thunderbolt node.
+        if removed && (secret_was_rotated || (touched_legacy_tb && matched_ips.is_empty())) {
+            self.llm_manager.revoke_unlisted_owners(&allowed_tb_ips);
+        }
 
         if removed && let Some(path) = cfg_path {
             ClusterConfig::update(&path, |cfg| {
@@ -3407,7 +3579,7 @@ impl ClusterRuntimeState {
                         cfg.revoked_peer_records.push(rec.clone());
                     }
                 }
-                if touched_legacy_tb && rotated_secret.len() >= MIN_SECRET_LEN {
+                if secret_was_rotated && rotated_secret.len() >= MIN_SECRET_LEN {
                     cfg.shared_secret = rotated_secret;
                 }
                 Ok(())
@@ -3582,7 +3754,7 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: u64) -> Result<Strin
 /// `rem = deadline.saturating_duration_since(Instant::now())` and calls `set_read_timeout(Some(rem))`,
 /// defeating Slowloris drip-feed attacks (e.g. 1 byte every 2 seconds) while preserving any buffered
 /// trailing payload bytes in `reader`.
-fn read_bounded_line_with_deadline(
+pub(crate) fn read_bounded_line_with_deadline(
     reader: &mut BufReader<TcpStream>,
     max_bytes: u64,
     timeout: Duration,
@@ -4170,8 +4342,12 @@ fn spawn_llm_rpc_server(requested_bind: &str, fabric_ipv4: Option<&str>, port: u
     let bin = ["/usr/bin/ggml-rpc-server", "/usr/bin/rpc-server", "/usr/bin/llama-rpc-server"]
         .into_iter()
         .find(|p| Path::new(p).is_file())?;
+    let gpu_devs = crate::cluster_llm::detect_llama_gpu_devices();
+    let (_, cpu_cores) = read_cpu_info();
+    let args = crate::cluster_llm::build_ggml_rpc_server_args(&safe_bind, port, &gpu_devs, cpu_cores);
     Command::new(bin)
-        .args(["-H", &safe_bind, "-p", &port.to_string()])
+        .args(&args)
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -4258,7 +4434,7 @@ pub fn run_worker_daemon_with_notify(
     let fabric_ipv4 = if disable_side_effects { None } else { cluster_fabric_ipv4() };
     // BLOCKER B5: strictly spawn ggml-rpc-server ONLY on verified nd-cluster0 10.240.x.y (or 127.0.0.1 test mode).
     let mut rpc_child = llm_rpc_port.and_then(|port| spawn_llm_rpc_server(bind_addr, fabric_ipv4.as_deref(), port));
-    let active_rpc_port = rpc_child.as_ref().and(llm_rpc_port);
+    let live_rpc_port = Arc::new(AtomicU16::new(if rpc_child.is_some() { llm_rpc_port.unwrap_or(0) } else { 0 }));
 
     // Start authenticated Thunderbolt UDP discovery strictly on nd-cluster0 (`10.240.0.0/16:44711`).
     // Never bind UDP :44711 to 0.0.0.0 or LAN even when TCP control listens on 0.0.0.0!
@@ -4304,13 +4480,23 @@ pub fn run_worker_daemon_with_notify(
     let conn_tracker = Arc::new(Mutex::new(ConnTracker { total: 0, per_ip: HashMap::new() }));
 
     while !stop.load(Ordering::Relaxed) {
-        if !is_loopback_bind && last_ac_check.elapsed() >= Duration::from_secs(5) {
+        if last_ac_check.elapsed() >= Duration::from_secs(5) {
             last_ac_check = Instant::now();
-            let on_ac = is_on_ac_power();
-            if on_ac && sleep_inhibitor.is_none() {
-                sleep_inhibitor = AcSleepInhibitor::acquire();
-            } else if !on_ac && sleep_inhibitor.is_some() {
-                sleep_inhibitor = None;
+            let _ = state.llm_manager.reap_if_idle();
+            // M9: monitor ggml-rpc-server liveness so Ping never advertises a dead RPC port.
+            if let Some(child) = rpc_child.as_mut()
+                && child.try_wait().ok().flatten().is_some()
+            {
+                rpc_child = None;
+                live_rpc_port.store(0, Ordering::Release);
+            }
+            if !is_loopback_bind {
+                let on_ac = is_on_ac_power();
+                if on_ac && sleep_inhibitor.is_none() {
+                    sleep_inhibitor = AcSleepInhibitor::acquire();
+                } else if !on_ac && sleep_inhibitor.is_some() {
+                    sleep_inhibitor = None;
+                }
             }
         }
         if let Some(ref ulistener) = unix_listener {
@@ -4332,19 +4518,28 @@ pub fn run_worker_daemon_with_notify(
                     }
                 };
                 let st = Arc::clone(state);
+                let rpc_port_now = match live_rpc_port.load(Ordering::Acquire) {
+                    0 => None,
+                    p => Some(p),
+                };
                 std::thread::spawn(move || {
                     let _guard = conn_guard;
-                    let _ = handle_worker_conn(stream, peer_ip, &st, bound_port, active_rpc_port);
+                    let _ = handle_worker_conn(stream, peer_ip, &st, bound_port, rpc_port_now);
                 });
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(25));
             }
-            Err(_) => break,
+            Err(err)
+                if matches!(err.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::ConnectionAborted) => {}
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
     }
 
     drop(sleep_inhibitor);
+    state.llm_manager.shutdown_all();
     drop(unix_listener);
     if let Some(ref sock_path) = control_sock_path {
         let _ = fs::remove_file(sock_path);
@@ -4354,8 +4549,7 @@ pub fn run_worker_daemon_with_notify(
         let _ = handle.join();
     }
     if let Some(child) = rpc_child.as_mut() {
-        let _ = child.kill();
-        let _ = child.wait();
+        crate::cluster_llm::kill_and_reap_child(child);
     }
     Ok(())
 }
@@ -4699,10 +4893,16 @@ fn register_discovered_tb_peer(guard: &mut RuntimeInner, beacon: &ThunderboltBea
         status_label: "Trusted Thunderbolt".to_owned(),
         node_id: is_valid_node_id(&beacon.node_id).then(|| beacon.node_id.clone()),
     };
-    if let Some(existing) = guard.discovered_tb_peers.iter_mut().find(|p| p.address == peer.address) {
+    let is_new_peer = if let Some(existing) = guard.discovered_tb_peers.iter_mut().find(|p| p.address == peer.address) {
+        let changed = existing.control_port != peer.control_port;
         *existing = peer;
+        changed
     } else {
         guard.discovered_tb_peers.push(peer);
+        true
+    };
+    if !is_new_peer {
+        return;
     }
     let endpoint = format!("{}:{}", beacon.fabric_ip, beacon.control_port);
     if let Some(cfg_path) = &guard.config_path {
@@ -4724,9 +4924,20 @@ fn verify_state_rpc_auth(
     canonical_body: &str,
     auth: &RpcAuth,
 ) -> RpcAuthDecision {
-    verify_state_rpc_auth_at(state, peer_ip, rpc_name, canonical_body, auth, unix_now_secs())
+    verify_state_rpc_auth_with_token_at(state, peer_ip, rpc_name, canonical_body, auth, unix_now_secs()).0
 }
 
+fn verify_state_rpc_auth_with_token(
+    state: &ClusterRuntimeState,
+    peer_ip: IpAddr,
+    rpc_name: &str,
+    canonical_body: &str,
+    auth: &RpcAuth,
+) -> (RpcAuthDecision, Option<String>) {
+    verify_state_rpc_auth_with_token_at(state, peer_ip, rpc_name, canonical_body, auth, unix_now_secs())
+}
+
+#[cfg(test)]
 fn verify_state_rpc_auth_at(
     state: &ClusterRuntimeState,
     peer_ip: IpAddr,
@@ -4735,21 +4946,32 @@ fn verify_state_rpc_auth_at(
     auth: &RpcAuth,
     now_unix: u64,
 ) -> RpcAuthDecision {
+    verify_state_rpc_auth_with_token_at(state, peer_ip, rpc_name, canonical_body, auth, now_unix).0
+}
+
+fn verify_state_rpc_auth_with_token_at(
+    state: &ClusterRuntimeState,
+    peer_ip: IpAddr,
+    rpc_name: &str,
+    canonical_body: &str,
+    auth: &RpcAuth,
+    now_unix: u64,
+) -> (RpcAuthDecision, Option<String>) {
     let Ok(mut guard) = state.inner.lock() else {
-        return RpcAuthDecision::Unauthorized;
+        return (RpcAuthDecision::Unauthorized, None);
     };
     let peer_ip = canonical_ip(peer_ip);
     let ip_str = peer_ip.to_string();
 
     if guard.revoked_peers.iter().any(|r| r == &ip_str) {
-        return RpcAuthDecision::Revoked;
+        return (RpcAuthDecision::Revoked, None);
     }
 
     let is_tb_or_local = is_tb_fabric_ip(peer_ip) || (!guard.enforce_lan_pairing_on_loopback && peer_ip.is_loopback());
     let (token, ok_decision) = if is_tb_or_local {
         if let Some(tb_peer) = guard.trusted_tb_peers.iter().find(|p| p.ip == ip_str) {
             if is_identity_revoked(&guard.revoked_peers, &tb_peer.ip, &tb_peer.node_id) {
-                return RpcAuthDecision::Revoked;
+                return (RpcAuthDecision::Revoked, None);
             }
             (tb_peer.peer_token.clone(), RpcAuthDecision::TrustedFabric)
         } else {
@@ -4757,22 +4979,34 @@ fn verify_state_rpc_auth_at(
         }
     } else {
         let Some(peer) = guard.paired_lan_peers.iter().find(|p| p.address == ip_str) else {
-            return RpcAuthDecision::UnpairedLan;
+            return (RpcAuthDecision::UnpairedLan, None);
         };
         if is_identity_revoked(&guard.revoked_peers, &peer.address, "") {
-            return RpcAuthDecision::Revoked;
+            return (RpcAuthDecision::Revoked, None);
         }
         (peer.peer_token.clone(), RpcAuthDecision::PairedLan)
     };
 
     if !auth.verify_at(&token, rpc_name, canonical_body, now_unix) {
-        return RpcAuthDecision::Unauthorized;
+        return (RpcAuthDecision::Unauthorized, None);
     }
     let nonce_key = format!("{ip_str}|{rpc_name}|{}", auth.auth_nonce);
-    if !guard.seen_rpc_nonces.check_and_insert(&nonce_key, now_unix, NONCE_CACHE_TTL_SECS, MAX_SEEN_RPC_NONCES) {
-        return RpcAuthDecision::Replay;
+    // H4: Partition high-volume LLM chunk/infer nonces from control RPC nonces so a 32 GiB upload
+    // can NEVER evict non-expired control/admin/pairing nonces!
+    let inserted = if matches!(rpc_name, "llm-cache-put" | "llm-infer") {
+        guard.seen_llm_bulk_nonces.check_and_insert(
+            &nonce_key,
+            now_unix,
+            NONCE_CACHE_TTL_SECS,
+            MAX_SEEN_LLM_BULK_NONCES,
+        )
+    } else {
+        guard.seen_rpc_nonces.check_and_insert(&nonce_key, now_unix, NONCE_CACHE_TTL_SECS, MAX_SEEN_RPC_NONCES)
+    };
+    if !inserted {
+        return (RpcAuthDecision::Replay, None);
     }
-    ok_decision
+    (ok_decision, Some(token))
 }
 
 fn auth_rejection_message(decision: RpcAuthDecision) -> &'static str {
@@ -5450,6 +5684,172 @@ fn handle_worker_conn(
             writer.write_all(&encoded).map_err(|e| e.to_string())?;
             writer.flush().map_err(|e| e.to_string())
         }
+        RpcRequest::LlmCacheCheck { auth, model_sha256 } => {
+            let decision = verify_state_rpc_auth(state, peer_ip, "llm-cache-check", &model_sha256, &auth);
+            if decision != RpcAuthDecision::TrustedFabric {
+                let msg = if decision == RpcAuthDecision::PairedLan {
+                    "cluster LLM pooling is restricted to direct physical Thunderbolt fabric (10.240.x.y)"
+                } else {
+                    auth_rejection_message(decision)
+                };
+                return send_error(&mut writer, msg);
+            }
+            match state.llm_manager.cache_check(&model_sha256) {
+                Ok((cached, size_bytes)) => {
+                    write_rpc_response(&mut writer, &RpcResponse::LlmCacheStatus { cached, size_bytes })
+                }
+                Err(msg) => send_error(&mut writer, &msg),
+            }
+        }
+        RpcRequest::LlmCachePut { auth, model_sha256, total_size, chunk_offset, chunk_len, chunk_sha256 } => {
+            let canonical = crate::cluster_llm::llm_cache_put_canonical_body(
+                &model_sha256,
+                total_size,
+                chunk_offset,
+                chunk_len,
+                &chunk_sha256,
+            );
+            let decision = verify_state_rpc_auth(state, peer_ip, "llm-cache-put", &canonical, &auth);
+            if decision != RpcAuthDecision::TrustedFabric {
+                let msg = if decision == RpcAuthDecision::PairedLan {
+                    "cluster LLM model replication is restricted to direct physical Thunderbolt fabric (10.240.x.y)"
+                } else {
+                    auth_rejection_message(decision)
+                };
+                return send_error(&mut writer, msg);
+            }
+            if chunk_len == 0 || chunk_len > crate::cluster_llm::MAX_MODEL_CHUNK_BYTES {
+                return send_error(&mut writer, "invalid model chunk size");
+            }
+            if !crate::cluster_llm::is_valid_sha256_hex(&model_sha256)
+                || !crate::cluster_llm::is_valid_sha256_hex(&chunk_sha256)
+            {
+                return send_error(&mut writer, "invalid model or chunk SHA-256 digest");
+            }
+            // B3 + M6: Enforce strict 60 s total wall-clock deadline AND stream 64 KiB slices directly to disk!
+            let _ = writer.set_write_timeout(Some(Duration::from_secs(30)));
+            let deadline = Instant::now() + Duration::from_secs(60);
+            match state.llm_manager.cache_put_stream(
+                peer_ip,
+                &model_sha256,
+                total_size,
+                chunk_offset,
+                chunk_len,
+                &chunk_sha256,
+                &mut reader,
+                deadline,
+            ) {
+                Ok(complete) => write_rpc_response(&mut writer, &RpcResponse::LlmCacheAck { complete }),
+                Err(msg) => send_error(&mut writer, &msg),
+            }
+        }
+        RpcRequest::LlmServeStart { auth, model_sha256, draft_sha256, ctx_size, parallel } => {
+            let canonical = crate::cluster_llm::llm_serve_start_canonical_body(
+                &model_sha256,
+                draft_sha256.as_deref(),
+                ctx_size,
+                parallel,
+            );
+            let decision = verify_state_rpc_auth(state, peer_ip, "llm-serve-start", &canonical, &auth);
+            if decision != RpcAuthDecision::TrustedFabric {
+                let msg = if decision == RpcAuthDecision::PairedLan {
+                    "cluster LLM serving is restricted to direct physical Thunderbolt fabric (10.240.x.y)"
+                } else {
+                    auth_rejection_message(decision)
+                };
+                return send_error(&mut writer, msg);
+            }
+            let _ = writer.set_write_timeout(Some(Duration::from_secs(90)));
+            match state.llm_manager.serve_start(
+                peer_ip,
+                &model_sha256,
+                draft_sha256.as_deref(),
+                ctx_size,
+                parallel,
+                control_port,
+            ) {
+                Ok(ready) => write_rpc_response(
+                    &mut writer,
+                    &RpcResponse::LlmServeReady {
+                        session_id: ready.session_id,
+                        estimated_score: ready.estimated_score,
+                        max_parallel: ready.max_parallel,
+                    },
+                ),
+                Err(msg) => send_error(&mut writer, &msg),
+            }
+        }
+        RpcRequest::LlmServeStop { auth, session_id } => {
+            let decision = verify_state_rpc_auth(state, peer_ip, "llm-serve-stop", &session_id, &auth);
+            if decision != RpcAuthDecision::TrustedFabric {
+                let msg = if decision == RpcAuthDecision::PairedLan {
+                    "cluster LLM serving is restricted to direct physical Thunderbolt fabric (10.240.x.y)"
+                } else {
+                    auth_rejection_message(decision)
+                };
+                return send_error(&mut writer, msg);
+            }
+            match state.llm_manager.serve_stop(peer_ip, &session_id) {
+                Ok(stopped) => write_rpc_response(&mut writer, &RpcResponse::LlmServeStopped { stopped }),
+                Err(msg) => send_error(&mut writer, &msg),
+            }
+        }
+        RpcRequest::LlmInfer { auth, session_id, method, path, body_len, body_sha256 } => {
+            let canonical =
+                crate::cluster_llm::llm_infer_canonical_body(&session_id, &method, &path, body_len, &body_sha256);
+            let (decision, peer_token_opt) =
+                verify_state_rpc_auth_with_token(state, peer_ip, "llm-infer", &canonical, &auth);
+            if decision != RpcAuthDecision::TrustedFabric {
+                let msg = if decision == RpcAuthDecision::PairedLan {
+                    "cluster LLM inference is restricted to direct physical Thunderbolt fabric (10.240.x.y)"
+                } else {
+                    auth_rejection_message(decision)
+                };
+                return send_error(&mut writer, msg);
+            }
+            let Some(peer_token) = peer_token_opt else {
+                return send_error(&mut writer, "missing peer authentication token");
+            };
+            if !crate::cluster_llm::is_allowed_llm_route(&method, &path) {
+                return send_error(&mut writer, "disallowed LLM inference route");
+            }
+            if body_len > crate::cluster_llm::MAX_LLM_REQUEST_BYTES {
+                return send_error(&mut writer, "LLM inference request body too large");
+            }
+            if !crate::cluster_llm::is_valid_sha256_hex(&body_sha256) {
+                return send_error(&mut writer, "invalid LLM inference body_sha256");
+            }
+            // B3: Enforce strict 20 s total wall-clock deadline when reading inference body!
+            let _ = writer.set_write_timeout(Some(Duration::from_secs(180)));
+            let body_deadline = Instant::now() + Duration::from_secs(20);
+            let mut body = vec![0_u8; body_len];
+            if body_len > 0
+                && let Err(err) = crate::cluster_llm::read_exact_with_deadline(&mut reader, &mut body, body_deadline)
+            {
+                return send_error(&mut writer, &format!("read infer body: {err}"));
+            }
+            let actual_sha = sha256_hex(&body);
+            if !constant_time_eq(&actual_sha, &body_sha256) {
+                return send_error(&mut writer, "LLM inference body SHA-256 mismatch");
+            }
+            if let Err(err) = state.llm_manager.proxy_infer(
+                peer_ip,
+                &session_id,
+                &auth.auth_nonce,
+                &peer_token,
+                &method,
+                &path,
+                &body,
+                &mut writer,
+            ) {
+                // H5: NEVER write a JSON error into an already-started binary framed SSE stream!
+                if !err.head_sent {
+                    let _ = send_error(&mut writer, &err.message);
+                }
+                return Err(err.message);
+            }
+            Ok(())
+        }
     }
 }
 
@@ -5775,7 +6175,7 @@ fn probe_media_duration(input: &Path) -> Result<f64, String> {
     text.trim().parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0).ok_or_else(|| "invalid duration".to_owned())
 }
 
-fn resolve_socket_addr(endpoint: &str) -> Result<SocketAddr, String> {
+pub(crate) fn resolve_socket_addr(endpoint: &str) -> Result<SocketAddr, String> {
     let with_port =
         if endpoint.contains(':') { endpoint.to_owned() } else { format!("{endpoint}:{DEFAULT_CONTROL_PORT}") };
     with_port
@@ -5785,31 +6185,87 @@ fn resolve_socket_addr(endpoint: &str) -> Result<SocketAddr, String> {
         .ok_or_else(|| format!("no address resolved for {with_port}"))
 }
 
-// Pure-Rust FIPS 180-4 SHA-256 and RFC 2104 HMAC-SHA256 for authenticated Thunderbolt UDP beacons.
-fn sha256(data: &[u8]) -> [u8; 32] {
-    #[rustfmt::skip]
-    const K: [u32; 64] = [
-        0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4, 0xab1c_5ed5,
-        0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174,
-        0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
-        0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967,
-        0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85,
-        0xa2bf_e8a1, 0xa81a_664b, 0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
-        0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
-        0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
-    ];
-    let mut state: [u32; 8] =
-        [0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19];
-    let bit_len = u64::try_from(data.len()).unwrap_or(u64::MAX).wrapping_mul(8);
-    let mut padded = Vec::with_capacity(data.len() + 72);
-    padded.extend_from_slice(data);
-    padded.push(0x80);
-    while (padded.len() % 64) != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
+// Pure-Rust streaming FIPS 180-4 SHA-256 and RFC 2104 HMAC-SHA256 for authenticated cluster RPCs and GGUF caching.
+#[rustfmt::skip]
+const SHA256_K: [u32; 64] = [
+    0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4, 0xab1c_5ed5,
+    0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174,
+    0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
+    0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967,
+    0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85,
+    0xa2bf_e8a1, 0xa81a_664b, 0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
+    0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
+    0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
+];
 
-    for block in padded.as_chunks::<64>().0 {
+pub(crate) struct Sha256Hasher {
+    state: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl Sha256Hasher {
+    pub(crate) const fn new() -> Self {
+        Self {
+            state: [
+                0x6a09_e667,
+                0xbb67_ae85,
+                0x3c6e_f372,
+                0xa54f_f53a,
+                0x510e_527f,
+                0x9b05_688c,
+                0x1f83_d9ab,
+                0x5be0_cd19,
+            ],
+            buf: [0_u8; 64],
+            buf_len: 0,
+            total_len: 0,
+        }
+    }
+
+    pub(crate) fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(u64::try_from(data.len()).unwrap_or(u64::MAX));
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                Self::compress(&mut self.state, &block);
+                self.buf_len = 0;
+            }
+        }
+        let (chunks, rem) = data.as_chunks::<64>();
+        for block in chunks {
+            Self::compress(&mut self.state, block);
+        }
+        if !rem.is_empty() {
+            self.buf[..rem.len()].copy_from_slice(rem);
+            self.buf_len = rem.len();
+        }
+    }
+
+    pub(crate) fn finalize(mut self) -> [u8; 32] {
+        let bit_len = self.total_len.wrapping_mul(8);
+        let mut pad = [0_u8; 72];
+        pad[0] = 0x80;
+        let pad_len = if self.buf_len < 56 { 56 - self.buf_len } else { 120 - self.buf_len };
+        self.update(&pad[..pad_len]);
+        self.update(&bit_len.to_be_bytes());
+        let mut out = [0_u8; 32];
+        for (idx, word) in self.state.into_iter().enumerate() {
+            out[idx * 4..idx * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+
+    pub(crate) fn finalize_hex(self) -> String {
+        hex_encode(&self.finalize())
+    }
+
+    fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
         let mut sched = [0_u32; 64];
         for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
             sched[i] = u32::from_be_bytes(*chunk);
@@ -5819,8 +6275,8 @@ fn sha256(data: &[u8]) -> [u8; 32] {
             let s1 = sched[i - 2].rotate_right(17) ^ sched[i - 2].rotate_right(19) ^ (sched[i - 2] >> 10);
             sched[i] = sched[i - 16].wrapping_add(s0).wrapping_add(sched[i - 7]).wrapping_add(s1);
         }
-        let mut work = state;
-        for (&k_val, &w_val) in K.iter().zip(&sched) {
+        let mut work = *state;
+        for (&k_val, &w_val) in SHA256_K.iter().zip(&sched) {
             let s1 = work[4].rotate_right(6) ^ work[4].rotate_right(11) ^ work[4].rotate_right(25);
             let ch = (work[4] & work[5]) ^ ((!work[4]) & work[6]);
             let t1 = work[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(k_val).wrapping_add(w_val);
@@ -5841,12 +6297,12 @@ fn sha256(data: &[u8]) -> [u8; 32] {
             *dst = dst.wrapping_add(val);
         }
     }
+}
 
-    let mut out = [0_u8; 32];
-    for (idx, word) in state.into_iter().enumerate() {
-        out[idx * 4..idx * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
+fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut h = Sha256Hasher::new();
+    h.update(data);
+    h.finalize()
 }
 
 fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
@@ -5870,6 +6326,10 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     }
     outer_buf[64..].copy_from_slice(&inner_hash);
     sha256(&outer_buf)
+}
+
+pub(crate) fn hex_hmac_sha256_pub(key: &[u8], msg: &[u8]) -> String {
+    hex_hmac_sha256(key, msg)
 }
 
 fn hex_hmac_sha256(key: &[u8], msg: &[u8]) -> String {

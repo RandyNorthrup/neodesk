@@ -129,7 +129,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
             "usage: neodesk drive-share [-h] [toggle|open|close|stop|status]\n\nOpen Thunderbolt & USB-C Target Drive Share mode to expose selected drives with Read/Write access strictly while enabled (Windows, macOS, iOS, iPadOS, Linux)."
         }
         "cluster" => {
-            "usage: neodesk cluster [-h] [toggle|open|close|status|worker|encode <IN> <OUT> [--codec ... --peers ...]|llm <MODEL.gguf>]\n\nUnify chained Thunderbolt / USB4 devices into a pooled compute cluster for local LLMs, distributed video/audio encoding, and GPU offload."
+            "usage: neodesk cluster [-h] [toggle|open|close|status|worker|encode <IN> <OUT> [--codec ... --peers ...]|llm <MODEL.gguf> [--mode auto|pool|rpc|speculative --draft <D>]|llm-bench <MODEL.gguf>]\n\nUnify chained Thunderbolt / USB4 and paired Ethernet devices into a pooled compute cluster for accelerated local LLMs, distributed builds, kernel remote RAM, media encoding, and GPU offload."
         }
         "media" => {
             "usage: neodesk media [-h] [list|eject TARGET]\n\nList mounted removable drives or safely unmount and power off TARGET."

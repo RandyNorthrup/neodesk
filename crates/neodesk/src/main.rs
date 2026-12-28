@@ -931,7 +931,8 @@ subcommands:
   build-pool down                                       Stop sccache-dist build pool and purge runtime keys
   worker [--bind IP] [--port P] [--no-rpc] [--role R]   Run authenticated worker/coordinator daemon
   encode <IN> <OUT> [--codec C] [--peers P1,P2]         Distributed parallel ffmpeg media transcoding
-  llm <MODEL.gguf> [--port PORT]                        Launch pooled llama-server across all RPC workers";
+  llm <MODEL.gguf> [--port P] [--mode M] [--draft D]    Smart unified LLM pool (always >= fastest single node)
+  llm-bench <MODEL.gguf> [--draft D] [--tokens N]       Benchmark solo vs strongest node vs unified cluster pool";
 
     let run_helper = |args: &[&str], stdin_payload: Option<&str>| -> Result<String, u8> {
         if !Path::new(theme_apply::HELPER).is_file() {
@@ -1010,7 +1011,7 @@ subcommands:
                 for disc in cluster::discover_thunderbolt_peers(&cfg, Duration::from_millis(250)) {
                     if !probed_ips.contains(&disc.address) {
                         let ep = format!("{}:{}", disc.address, disc.control_port);
-                        let tok = cfg.secret_for_endpoint(&ep).unwrap_or(&cfg.shared_secret);
+                        let Some(tok) = cfg.secret_for_endpoint(&ep) else { continue };
                         if let Ok(info) = cluster::probe_peer(&ep, tok, Duration::from_secs(1)) {
                             probed_ips.push(info.address.clone());
                             nodes.push(info);
@@ -1300,7 +1301,7 @@ subcommands:
                     for disc in cluster::discover_thunderbolt_peers(&cfg, Duration::from_millis(250)) {
                         if !probed_ips.contains(&disc.address) {
                             let ep = format!("{}:{}", disc.address, disc.control_port);
-                            let tok = cfg.secret_for_endpoint(&ep).unwrap_or(&cfg.shared_secret);
+                            let Some(tok) = cfg.secret_for_endpoint(&ep) else { continue };
                             if let Ok(info) = cluster::probe_peer(&ep, tok, Duration::from_secs(1)) {
                                 probed_ips.push(info.address.clone());
                                 nodes.push(info);
@@ -1441,7 +1442,10 @@ subcommands:
                 }
             } else {
                 let coord_ep = format!("{scheduler_ip}:{}", cfg.control_port);
-                let join_secret = cfg.secret_for_endpoint(&coord_ep).unwrap_or(&cfg.shared_secret);
+                let Some(join_secret) = cfg.secret_for_endpoint(&coord_ep) else {
+                    complain(&format!("refusing to join build pool: coordinator {coord_ep} is revoked or untrusted"));
+                    return EXIT_FAILED;
+                };
                 match cluster::request_build_pool_join(&coord_ep, join_secret, &local_ip, Duration::from_secs(5)) {
                     Ok(creds) => (
                         format!("server_jwt_token={}\nclient_token={}\n", creds.server_jwt_token, creds.client_token),
@@ -1580,8 +1584,54 @@ subcommands:
                 Some(PairingOffer::path(dirs)),
             ));
             state.set_control_socket_path(cluster::daemon_control_socket_path());
-            let stop = std::sync::atomic::AtomicBool::new(false);
-            if let Err(err) = cluster::run_worker_daemon_with_state(&bind, port, rpc_port, &state, &stop) {
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let daemon_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_bg = std::sync::Arc::clone(&stop);
+            let done_bg = std::sync::Arc::clone(&daemon_done);
+            let state_bg = std::sync::Arc::clone(&state);
+            let bind_bg = bind.clone();
+            let main_loop = gio::glib::MainLoop::new(None, false);
+            let ml_done = main_loop.clone();
+            let daemon_res: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>> =
+                std::sync::Arc::new(std::sync::Mutex::new(None));
+            let res_bg = std::sync::Arc::clone(&daemon_res);
+            let handle = std::thread::spawn(move || {
+                let res = cluster::run_worker_daemon_with_state(&bind_bg, port, rpc_port, &state_bg, &stop_bg);
+                if let Ok(mut g) = res_bg.lock() {
+                    *g = Some(res);
+                }
+                done_bg.store(true, std::sync::atomic::Ordering::Release);
+                ml_done.quit();
+            });
+            // NEW-M1: Check early daemon failure on loop entry so an immediate bind error can never
+            // call `quit()` before `run()` starts and leave the CLI hanging.
+            let done_check = std::sync::Arc::clone(&daemon_done);
+            let ml_check = main_loop.clone();
+            let _early_check = gio::glib::idle_add_local_once(move || {
+                if done_check.load(std::sync::atomic::Ordering::Acquire) {
+                    ml_check.quit();
+                }
+            });
+            let stop_int = std::sync::Arc::clone(&stop);
+            let ml_int = main_loop.clone();
+            let _sig_int = glib_unix::unix_signal_add_local(2, move || {
+                stop_int.store(true, std::sync::atomic::Ordering::Relaxed);
+                ml_int.quit();
+                gio::glib::ControlFlow::Break
+            });
+            let stop_term = std::sync::Arc::clone(&stop);
+            let ml_term = main_loop.clone();
+            let _sig_term = glib_unix::unix_signal_add_local(15, move || {
+                stop_term.store(true, std::sync::atomic::Ordering::Relaxed);
+                ml_term.quit();
+                gio::glib::ControlFlow::Break
+            });
+            main_loop.run();
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = handle.join();
+            if let Ok(mut g) = daemon_res.lock()
+                && let Some(Err(err)) = g.take()
+            {
                 complain(&err);
                 return EXIT_FAILED;
             }
@@ -1676,30 +1726,267 @@ subcommands:
             }
         }
         ["llm", model, extra @ ..] => {
-            let mut http_port: u16 = 8080;
-            if let ["--port", p] = extra {
-                let Ok(parsed) = p.parse::<u16>() else {
-                    complain("invalid --port");
+            use neodesk_core::cluster_llm::{
+                ClusterLlmSession, DEFAULT_LLM_CTX_SIZE, DEFAULT_LLM_PARALLEL, LlmExecutionPlan, LlmStrategy,
+                build_pooled_rpc_argv, create_ephemeral_api_key_file, detect_llama_gpu_devices, kill_and_reap_child,
+            };
+
+            let opts = match parse_cluster_llm_args(extra) {
+                Ok(o) => o,
+                Err(msg) => {
+                    complain(&msg);
                     return EXIT_USAGE;
-                };
-                http_port = parsed;
-            }
-            let local = ClusterNodeInfo::probe_local(cfg.control_port, None);
-            let mut nodes = vec![local];
-            for (ep, sec, _transport) in cfg.trusted_pool_endpoints() {
-                if let Ok(info) = cluster::probe_peer(&ep, &sec, Duration::from_secs(2)) {
-                    nodes.push(info);
                 }
-            }
-            let pool = ClusterPoolSummary::aggregate(&nodes);
-            let argv = pool.build_llama_server_argv(Path::new(model), http_port);
-            if !Path::new(&argv[0]).is_file() {
-                complain("llama-server is not installed (install `llama-cpp`)");
+            };
+            let model_path = Path::new(model);
+            let Ok(model_meta) = std::fs::symlink_metadata(model_path) else {
+                complain(&format!("cannot read model file {}", model_path.display()));
+                return EXIT_FAILED;
+            };
+            if model_meta.file_type().is_symlink() || !model_meta.is_file() {
+                complain(&format!("model path must be a regular non-symlink file: {}", model_path.display()));
                 return EXIT_FAILED;
             }
-            let err = Command::new(&argv[0]).args(&argv[1..]).exec();
-            complain(&format!("failed to exec llama-server: {err}"));
-            EXIT_FAILED
+            if let Some(ref draft) = opts.draft_path {
+                let Ok(d_meta) = std::fs::symlink_metadata(draft) else {
+                    complain(&format!("cannot read draft model file {}", draft.display()));
+                    return EXIT_FAILED;
+                };
+                if d_meta.file_type().is_symlink() || !d_meta.is_file() {
+                    complain(&format!("draft path must be a regular non-symlink file: {}", draft.display()));
+                    return EXIT_FAILED;
+                }
+            }
+            let model_mib = model_meta.len().div_ceil(1024 * 1024);
+            let draft_mib =
+                opts.draft_path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len().div_ceil(1024 * 1024));
+
+            let local_rpc = (cfg.role != ClusterRole::Off && cfg.enable_llm_rpc).then_some(cfg.llm_rpc_port);
+            let local = ClusterNodeInfo::probe_local(cfg.control_port, local_rpc);
+            let peers_with_secrets = probe_trusted_cluster_peers(&cfg);
+            let peers_only: Vec<ClusterNodeInfo> = peers_with_secrets.iter().map(|(n, _)| n.clone()).collect();
+            let ctx_size = opts.ctx_size.unwrap_or(DEFAULT_LLM_CTX_SIZE);
+            let parallel = opts.parallel.unwrap_or(DEFAULT_LLM_PARALLEL);
+
+            let plan = LlmExecutionPlan::select(
+                &local,
+                &peers_only,
+                model_path,
+                model_mib,
+                opts.draft_path.as_deref(),
+                draft_mib,
+                opts.http_port,
+                opts.mode,
+                opts.split_mode,
+                ctx_size,
+                parallel,
+            );
+            say(&format!("NeoDesk Unified LLM: {}", plan.summary));
+
+            match plan.strategy {
+                LlmStrategy::PooledVramRpc | LlmStrategy::SpeculativeOffload => {
+                    let key_file_opt = if opts.no_auth {
+                        None
+                    } else {
+                        match create_ephemeral_api_key_file("rpc") {
+                            Ok(kf) => Some(kf),
+                            Err(err) => {
+                                complain(&format!("failed to create 0600 API key file: {err}"));
+                                return EXIT_FAILED;
+                            }
+                        }
+                    };
+                    let local_devs = detect_llama_gpu_devices();
+                    let argv = build_pooled_rpc_argv(
+                        &local,
+                        &peers_only,
+                        model_path,
+                        opts.draft_path.as_deref(),
+                        opts.http_port,
+                        opts.split_mode,
+                        ctx_size,
+                        parallel,
+                        plan.strategy == LlmStrategy::SpeculativeOffload,
+                        local_devs.first().map(String::as_str),
+                        key_file_opt.as_deref(),
+                    );
+                    if !Path::new(&argv[0]).is_file() {
+                        if let Some(ref kf) = key_file_opt {
+                            let _ = std::fs::remove_file(kf);
+                        }
+                        complain("llama-server is not installed (install `llama-cpp`)");
+                        return EXIT_FAILED;
+                    }
+                    if let Some(ref kf) = key_file_opt {
+                        say(&format!("Bearer API key file (0600): {}", kf.display()));
+                    }
+                    let child = match Command::new(&argv[0]).args(&argv[1..]).process_group(0).spawn() {
+                        Ok(c) => c,
+                        Err(err) => {
+                            if let Some(ref kf) = key_file_opt {
+                                let _ = std::fs::remove_file(kf);
+                            }
+                            complain(&format!("failed to spawn llama-server: {err}"));
+                            return EXIT_FAILED;
+                        }
+                    };
+                    let main_loop = gio::glib::MainLoop::new(None, false);
+                    let ml_int = main_loop.clone();
+                    let _sig_int = glib_unix::unix_signal_add_local(2, move || {
+                        ml_int.quit();
+                        gio::glib::ControlFlow::Break
+                    });
+                    let ml_term = main_loop.clone();
+                    let _sig_term = glib_unix::unix_signal_add_local(15, move || {
+                        ml_term.quit();
+                        gio::glib::ControlFlow::Break
+                    });
+                    let child_box = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
+                    let cb_poll = std::sync::Arc::clone(&child_box);
+                    let ml_poll = main_loop.clone();
+                    let _poll = gio::glib::timeout_add_local(Duration::from_millis(200), move || {
+                        if let Ok(mut g) = cb_poll.lock()
+                            && let Some(ref mut ch) = *g
+                            && ch.try_wait().ok().flatten().is_some()
+                        {
+                            *g = None;
+                            ml_poll.quit();
+                            return gio::glib::ControlFlow::Break;
+                        }
+                        gio::glib::ControlFlow::Continue
+                    });
+                    main_loop.run();
+                    if let Ok(mut g) = child_box.lock()
+                        && let Some(mut ch) = g.take()
+                    {
+                        kill_and_reap_child(&mut ch);
+                    }
+                    if let Some(ref kf) = key_file_opt {
+                        let _ = std::fs::remove_file(kf);
+                    }
+                    EXIT_OK
+                }
+                LlmStrategy::ReplicatedPool | LlmStrategy::SpeculativePool => {
+                    match ClusterLlmSession::start_pool(
+                        &local,
+                        &peers_with_secrets,
+                        model_path,
+                        opts.draft_path.as_deref(),
+                        opts.http_port,
+                        opts.mode,
+                        opts.split_mode,
+                        ctx_size,
+                        parallel,
+                        !opts.no_auth,
+                    ) {
+                        Ok(mut session) => {
+                            let addr = session.bound_addr();
+                            let active: Vec<String> = session
+                                .snapshot()
+                                .into_iter()
+                                .map(|b| {
+                                    format!(
+                                        "{} ({}, slots={})",
+                                        b.name,
+                                        if b.is_local { "local" } else { "remote" },
+                                        b.max_parallel
+                                    )
+                                })
+                                .collect();
+                            say(&format!(
+                                "OpenAI API ready on http://{addr}/v1 — active pool: [{}] (Ctrl-C to stop)",
+                                active.join(", ")
+                            ));
+                            if let Some(kf) = session.api_key_file() {
+                                say(&format!("Bearer API key file (0600): {}", kf.display()));
+                            }
+                            let main_loop = gio::glib::MainLoop::new(None, false);
+                            let ml_int = main_loop.clone();
+                            let _sig_int = glib_unix::unix_signal_add_local(2, move || {
+                                ml_int.quit();
+                                gio::glib::ControlFlow::Break
+                            });
+                            let ml_term = main_loop.clone();
+                            let _sig_term = glib_unix::unix_signal_add_local(15, move || {
+                                ml_term.quit();
+                                gio::glib::ControlFlow::Break
+                            });
+                            main_loop.run();
+                            session.shutdown();
+                            EXIT_OK
+                        }
+                        Err(err) => {
+                            complain(&format!("failed to start unified cluster LLM pool: {err}"));
+                            EXIT_FAILED
+                        }
+                    }
+                }
+            }
+        }
+        ["llm-bench", model, extra @ ..] => {
+            use neodesk_core::cluster_llm::{
+                DEFAULT_LLM_CTX_SIZE, DEFAULT_LLM_PARALLEL, LlmBenchConfig, run_cluster_llm_benchmark,
+            };
+
+            let opts = match parse_cluster_llm_bench_args(extra) {
+                Ok(o) => o,
+                Err(msg) => {
+                    complain(&msg);
+                    return EXIT_USAGE;
+                }
+            };
+            let local_rpc = (cfg.role != ClusterRole::Off && cfg.enable_llm_rpc).then_some(cfg.llm_rpc_port);
+            let local = ClusterNodeInfo::probe_local(cfg.control_port, local_rpc);
+            let peers_with_secrets = probe_trusted_cluster_peers(&cfg);
+            let bench_cfg = LlmBenchConfig {
+                model_path: PathBuf::from(model),
+                draft_path: opts.draft_path,
+                max_tokens: opts.max_tokens,
+                concurrency: opts.concurrency,
+                ctx_size: opts.ctx_size.unwrap_or(DEFAULT_LLM_CTX_SIZE),
+                parallel: opts.parallel.unwrap_or(DEFAULT_LLM_PARALLEL),
+            };
+            match run_cluster_llm_benchmark(&local, &peers_with_secrets, &bench_cfg) {
+                Ok(report) => {
+                    if opts.json {
+                        if let Ok(text) = serde_json::to_string_pretty(&report) {
+                            say(&text);
+                        }
+                    } else {
+                        say(&format!(
+                            "NeoDesk Cluster LLM Benchmark — {} ({} MiB){}",
+                            report.model_name,
+                            report.model_mib,
+                            report.draft_name.as_deref().map_or_else(String::new, |d| format!(" + draft {d}"))
+                        ));
+                        say(&format!("  Strategy:                         {}", report.strategy.label()));
+                        say(&format!(
+                            "  Local alone (1 / {} concurrent):  {:.2} / {:.2} tok/s",
+                            bench_cfg.concurrency, report.local_single_tok_s, report.local_concurrent_tok_s
+                        ));
+                        say(&format!(
+                            "  Strongest node ({}) solo (1 / {}): {:.2} / {:.2} tok/s",
+                            report.strongest_node,
+                            bench_cfg.concurrency,
+                            report.strongest_single_tok_s,
+                            report.strongest_concurrent_tok_s
+                        ));
+                        say(&format!(
+                            "  Unified Cluster (1 / {} conc):    {:.2} / {:.2} tok/s  ({:.2}x vs local, {:.2}x vs strongest concurrent)",
+                            bench_cfg.concurrency,
+                            report.cluster_single_tok_s,
+                            report.cluster_concurrent_tok_s,
+                            report.single_speedup_vs_local,
+                            report.concurrent_speedup_vs_strongest
+                        ));
+                    }
+                    EXIT_OK
+                }
+                Err(err) => {
+                    complain(&format!("cluster llm-bench failed: {err}"));
+                    EXIT_FAILED
+                }
+            }
         }
         _ => {
             complain(USAGE);
@@ -1727,6 +2014,152 @@ fn parse_ram_export_args<'a>(extra: &[&'a str]) -> Result<Option<&'a str>, &'sta
         }
         _ => Err("usage: neodesk cluster ram-pool export <1..64> [--for-hostnqn <ALLOWED_HOSTNQN>]"),
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ClusterLlmCliOpts {
+    http_port: u16,
+    mode: neodesk_core::cluster_llm::LlmMode,
+    split_mode: neodesk_core::cluster_llm::LlmSplitMode,
+    draft_path: Option<PathBuf>,
+    ctx_size: Option<u32>,
+    parallel: Option<u16>,
+    no_auth: bool,
+}
+
+fn parse_cluster_llm_args(extra: &[&str]) -> Result<ClusterLlmCliOpts, String> {
+    use neodesk_core::cluster_llm::{LlmMode, LlmSplitMode};
+
+    let mut opts = ClusterLlmCliOpts {
+        http_port: 8080,
+        mode: LlmMode::Auto,
+        split_mode: LlmSplitMode::Layer,
+        draft_path: None,
+        ctx_size: None,
+        parallel: None,
+        no_auth: false,
+    };
+    let mut i = 0;
+    while i < extra.len() {
+        match extra[i] {
+            "--port" if i + 1 < extra.len() => {
+                opts.http_port = extra[i + 1].parse::<u16>().map_err(|_| "invalid --port".to_owned())?;
+                i += 2;
+            }
+            "--mode" if i + 1 < extra.len() => {
+                opts.mode = LlmMode::parse(extra[i + 1])
+                    .ok_or_else(|| "invalid --mode (expected auto, pool, rpc, or speculative)".to_owned())?;
+                i += 2;
+            }
+            "--split-mode" if i + 1 < extra.len() => {
+                opts.split_mode = LlmSplitMode::parse(extra[i + 1])
+                    .ok_or_else(|| "invalid --split-mode (expected layer, row, or tensor)".to_owned())?;
+                i += 2;
+            }
+            "--draft" if i + 1 < extra.len() => {
+                opts.draft_path = Some(PathBuf::from(extra[i + 1]));
+                i += 2;
+            }
+            "--ctx" | "--ctx-size" if i + 1 < extra.len() => {
+                opts.ctx_size = Some(extra[i + 1].parse::<u32>().map_err(|_| "invalid --ctx".to_owned())?);
+                i += 2;
+            }
+            "--parallel" if i + 1 < extra.len() => {
+                opts.parallel = Some(extra[i + 1].parse::<u16>().map_err(|_| "invalid --parallel".to_owned())?);
+                i += 2;
+            }
+            "--no-auth" => {
+                opts.no_auth = true;
+                i += 1;
+            }
+            other => return Err(format!("unknown llm option {other:?}")),
+        }
+    }
+    Ok(opts)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ClusterLlmBenchCliOpts {
+    draft_path: Option<PathBuf>,
+    max_tokens: u32,
+    concurrency: usize,
+    ctx_size: Option<u32>,
+    parallel: Option<u16>,
+    json: bool,
+}
+
+fn parse_cluster_llm_bench_args(extra: &[&str]) -> Result<ClusterLlmBenchCliOpts, String> {
+    let mut opts = ClusterLlmBenchCliOpts {
+        draft_path: None,
+        max_tokens: 96,
+        concurrency: 8,
+        ctx_size: None,
+        parallel: None,
+        json: false,
+    };
+    let mut i = 0;
+    while i < extra.len() {
+        match extra[i] {
+            "--draft" if i + 1 < extra.len() => {
+                opts.draft_path = Some(PathBuf::from(extra[i + 1]));
+                i += 2;
+            }
+            "--tokens" if i + 1 < extra.len() => {
+                opts.max_tokens =
+                    extra[i + 1].parse::<u32>().map_err(|_| "invalid --tokens".to_owned())?.clamp(8, 1024);
+                i += 2;
+            }
+            "--concurrency" if i + 1 < extra.len() => {
+                opts.concurrency =
+                    extra[i + 1].parse::<usize>().map_err(|_| "invalid --concurrency".to_owned())?.clamp(2, 16);
+                i += 2;
+            }
+            "--ctx" | "--ctx-size" if i + 1 < extra.len() => {
+                opts.ctx_size = Some(extra[i + 1].parse::<u32>().map_err(|_| "invalid --ctx".to_owned())?);
+                i += 2;
+            }
+            "--parallel" if i + 1 < extra.len() => {
+                opts.parallel = Some(extra[i + 1].parse::<u16>().map_err(|_| "invalid --parallel".to_owned())?);
+                i += 2;
+            }
+            "--json" => {
+                opts.json = true;
+                i += 1;
+            }
+            other => return Err(format!("unknown llm-bench option {other:?}")),
+        }
+    }
+    Ok(opts)
+}
+
+fn probe_trusted_cluster_peers(
+    cfg: &neodesk_core::cluster::ClusterConfig,
+) -> Vec<(neodesk_core::cluster::ClusterNodeInfo, String)> {
+    use neodesk_core::cluster;
+
+    let mut probed = Vec::new();
+    let mut seen_ips: Vec<String> = Vec::new();
+    for (ep, sec, _transport) in cfg.trusted_pool_endpoints() {
+        if let Ok(info) = cluster::probe_peer(&ep, &sec, Duration::from_secs(2))
+            && !seen_ips.contains(&info.address)
+        {
+            seen_ips.push(info.address.clone());
+            probed.push((info, sec));
+        }
+    }
+    if cluster::cluster_fabric_ipv4().is_some() {
+        for disc in cluster::discover_thunderbolt_peers(cfg, Duration::from_millis(250)) {
+            if !seen_ips.contains(&disc.address) {
+                let ep = format!("{}:{}", disc.address, disc.control_port);
+                let Some(tok) = cfg.secret_for_endpoint(&ep).map(str::to_owned) else { continue };
+                if let Ok(info) = cluster::probe_peer(&ep, &tok, Duration::from_secs(1)) {
+                    seen_ips.push(info.address.clone());
+                    probed.push((info, tok));
+                }
+            }
+        }
+    }
+    probed
 }
 
 fn bar_menubar_command(action: &str) -> u8 {
@@ -2614,5 +3047,70 @@ mod tests {
 
         // Allowing an already-unrevoked peer fails cleanly.
         assert_eq!(cluster_command(&dirs, &words("allow 10.240.10.2")), EXIT_FAILED);
+    }
+
+    #[test]
+    fn cluster_llm_and_bench_cli_arg_parsers_validate_flags() {
+        use neodesk_core::cluster_llm::{LlmMode, LlmSplitMode};
+
+        let def = parse_cluster_llm_args(&[]).unwrap();
+        assert_eq!(def.http_port, 8080);
+        assert_eq!(def.mode, LlmMode::Auto);
+        assert_eq!(def.split_mode, LlmSplitMode::Layer);
+        assert!(def.draft_path.is_none());
+
+        let parsed = parse_cluster_llm_args(&[
+            "--port",
+            "8091",
+            "--mode",
+            "speculative",
+            "--split-mode",
+            "row",
+            "--draft",
+            "/tmp/draft.gguf",
+            "--ctx",
+            "8192",
+            "--parallel",
+            "4",
+        ])
+        .unwrap();
+        assert_eq!(parsed.http_port, 8091);
+        assert_eq!(parsed.mode, LlmMode::Speculative);
+        assert_eq!(parsed.split_mode, LlmSplitMode::Row);
+        assert_eq!(parsed.draft_path.as_deref(), Some(Path::new("/tmp/draft.gguf")));
+        assert_eq!(parsed.ctx_size, Some(8192));
+        assert_eq!(parsed.parallel, Some(4));
+
+        assert!(parse_cluster_llm_args(&["--mode", "invalid"]).is_err());
+        assert!(parse_cluster_llm_args(&["--split-mode", "invalid"]).is_err());
+        assert!(parse_cluster_llm_args(&["--port", "nope"]).is_err());
+        assert!(parse_cluster_llm_args(&["--unknown"]).is_err());
+
+        let b_def = parse_cluster_llm_bench_args(&[]).unwrap();
+        assert_eq!(b_def.max_tokens, 96);
+        assert_eq!(b_def.concurrency, 8);
+        assert!(!b_def.json);
+
+        let b_parsed = parse_cluster_llm_bench_args(&[
+            "--draft",
+            "/tmp/d.gguf",
+            "--tokens",
+            "128",
+            "--concurrency",
+            "6",
+            "--ctx",
+            "2048",
+            "--parallel",
+            "2",
+            "--json",
+        ])
+        .unwrap();
+        assert_eq!(b_parsed.draft_path.as_deref(), Some(Path::new("/tmp/d.gguf")));
+        assert_eq!(b_parsed.max_tokens, 128);
+        assert_eq!(b_parsed.concurrency, 6);
+        assert_eq!(b_parsed.ctx_size, Some(2048));
+        assert_eq!(b_parsed.parallel, Some(2));
+        assert!(b_parsed.json);
+        assert!(parse_cluster_llm_bench_args(&["--bogus"]).is_err());
     }
 }

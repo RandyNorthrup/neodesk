@@ -20,7 +20,7 @@ rusqlite = { version = "0.44", default-features = false }
 inotify = { version = "0.11", default-features = false }
 nix = { version = "0.32", default-features = false, features = ["poll", "signal"] }
 # File Explorer's copies & helper bind-mounts: copy_file_range, renameat2, flistxattr, openat(O_NOFOLLOW), mount_bind.
-rustix = { version = "1", features = ["fs", "mount"] }
+rustix = { version = "1", features = ["fs", "mount", "process"] }
 indexmap = { version = "2", features = ["serde"] }
 gio = "0.22"
 glib = "0.22"

@@ -28,6 +28,7 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::os::fd::RawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -420,7 +421,8 @@ impl Thumbnailing {
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(errors);
+            .stderr(errors)
+            .process_group(0);
         let mut child = match filter.spawn(&mut bwrap) {
             Ok(child) => child,
             Err(err) => {
@@ -437,7 +439,14 @@ impl Thumbnailing {
             }
             let late = started.elapsed() > timeout;
             if late || !wanted() {
-                // bubblewrap takes everything in the sandbox with it (--die-with-parent)
+                // Kill the whole bubblewrap process group first to cover the brief startup window
+                // before bubblewrap finishes calling `prctl(PR_SET_PDEATHSIG)` (`--die-with-parent`),
+                // then reap the direct child cleanly.
+                if let Ok(raw_pid) = i32::try_from(child.id())
+                    && let Some(pgid) = rustix::process::Pid::from_raw(raw_pid)
+                {
+                    let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
+                }
                 let _ = child.kill(); // it may have ended just now
                 let _ = child.wait();
                 if !late {
@@ -950,7 +959,7 @@ mod tests {
         let wanted_yes: Wanted = Box::new(|| true);
         let runner = Thumbnailing::with(Setup {
             cache_home: root.path().join("cache"),
-            thumbnailers: vec![thumbnailer(&["/usr/bin/sh", "-c", "sleep 5", "waiter", "%i", "%o"])],
+            thumbnailers: vec![thumbnailer(&["/usr/bin/sh", "-c", "sleep 0.5", "waiter", "%i", "%o"])],
             sandbox: Some(bubblewrap()),
             root: root_folders(),
         });
@@ -1006,7 +1015,7 @@ mod tests {
         // Exceeding timeout kills the hanging child and reports stopped-after.
         let run_timeout = root.path().join("run-timeout");
         std::fs::create_dir(&run_timeout).expect("dir");
-        let hanger = thumbnailer(&["/usr/bin/sh", "-c", "sleep 5", "hang", "%i", "%o"]);
+        let hanger = thumbnailer(&["/usr/bin/sh", "-c", "sleep 0.5", "hang", "%i", "%o"]);
         assert!(matches!(
             runner.run_with_timeout(&sandbox, &hanger, &request, &run_timeout, &wanted_yes, Duration::from_millis(120)),
             Ran::Failed(why, _) if why.starts_with("stopped after ")
@@ -1042,7 +1051,7 @@ mod tests {
 
         // Single-worker pool exercises wait, pre-run drop, Thumbnail, None, and mid-run Dropped.
         let copying = thumbnailer(&["/usr/bin/cp", "%i", "%o"]);
-        let mut slow = thumbnailer(&["/usr/bin/sh", "-c", "sleep 5", "slow", "%i", "%o"]);
+        let mut slow = thumbnailer(&["/usr/bin/sh", "-c", "sleep 0.5", "slow", "%i", "%o"]);
         slow.mime_types = vec!["image/x-neodesk-slow".to_owned()];
         let pool = Arc::new(Thumbnailing::with(Setup {
             cache_home: cache.clone(),

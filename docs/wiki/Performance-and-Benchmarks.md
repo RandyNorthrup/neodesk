@@ -119,6 +119,18 @@ Measured directly across a **real physical Thunderbolt 4 cable** connecting two 
 - **Cluster control-plane latency:** Caching `llama-server --list-devices` GPU detection via `OnceLock` cut live TB4 cluster status probe RTT **`14.2×`** (`275.3 ms → 19.4 ms`).
 - **Live OpenAI API (`neodesk cluster llm`):** Verified `/health` (`{"status":"ok"}`) and `/v1/chat/completions` over `17.2 GiB` pooled VRAM (`12.20 pp / 3.40 tg tok/s` on Qwen2.5-7B).
 
+#### Unified Multi-Node LLM Pool (`neodesk cluster llm-bench`, Queue-Aware Heterogeneous EFT Router)
+
+For models that fit inside at least one linked GPU, `neodesk cluster llm` automatically runs native GPU-direct `llama-server` backends on every capable Thunderbolt peer behind a Thunderbolt-only, HMAC-authenticated OpenAI-compatible router (`ClusterLlmRouter`) with parallel startup calibration and queue-aware heterogeneous Earliest-Finish-Time scheduling — eliminating both serial RPC slowdowns and slow-node stragglers:
+
+| Workload (`neodesk cluster llm-bench`) | MacBook Air T2 Alone (UHD 617) | ThinkPad L14 Gen 2 Alone (Iris Xe) | **2-Node TB4 Unified Cluster Pool** | Speedup vs Strongest Node | Speedup vs Local |
+|---|---:|---:|---:|---:|---:|
+| **Qwen2.5-0.5B Q4_K_M** (`469 MiB`, `1` stream) | `15.41 tok/s` | `41.75 tok/s` | **`41.58 tok/s`** | **`1.00×` (matches strongest)** | **`2.70×`** |
+| **Qwen2.5-0.5B Q4_K_M** (`c=4` burst) | `21.46 tok/s` | `67.51 tok/s` | **`69.50 tok/s`** *(zero straggler slowdown)* | **`1.03×`** | **`3.24×`** |
+| **Qwen2.5-0.5B Q4_K_M** (`c=8` pool) | `21.84 tok/s` | `68.09 tok/s` | **`93.13 tok/s`** | **`1.37×`** | **`4.26×`** |
+| **Qwen2.5-3B Q4_K_M** (`2.0 GiB`, `c=6` pool) | `3.13 tok/s` | `8.29 tok/s` | **`11.26 tok/s`** | **`1.36×`** | **`3.60×`** |
+| **Qwen2.5-3B + 0.5B Speculative** (`c=6` pool) | `3.78 tok/s` | `8.08 tok/s` | **`12.58 tok/s`** | **`1.56×`** | **`3.33×`** |
+
 ### 5. Real Hardware Thunderbolt Internet Sharing & Wi-Fi 6 Hotspot Profiles
 
 | Feature & Profile | Real Hardware Setup | External HTTPS | Measured Download | Host Firewall Isolation (`:22`) |

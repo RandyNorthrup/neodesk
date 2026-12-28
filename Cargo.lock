@@ -1623,6 +1623,7 @@ name = "neodesk"
 version = "0.2.11"
 dependencies = [
  "gio",
+ "glib-unix",
  "neodesk-compat-core",
  "neodesk-core",
  "serde_json",

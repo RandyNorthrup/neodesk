@@ -7,6 +7,7 @@
 pub mod appmenu;
 pub mod biometric;
 pub mod cluster;
+pub mod cluster_llm;
 pub mod compositor;
 pub mod config;
 pub mod config_watch;
