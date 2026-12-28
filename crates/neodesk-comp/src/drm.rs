@@ -370,6 +370,15 @@ fn capture_window_snapshot<'a>(
     Some(texture)
 }
 
+/// Whether a window should receive compositor rounded corners, border ring, and focus glow (`H299`).
+///
+/// Non-fullscreen tiled/floating desktop windows always keep their visible theme border even when
+/// Game Mode is enabled; fullscreen games bypass decorations via `fullscreen == true` and take
+/// direct primary-plane scanout with VRR.
+const fn should_draw_window_decorations(fullscreen: bool, undecorated_popup: bool, has_address: bool) -> bool {
+    !fullscreen && !undecorated_popup && has_address
+}
+
 /// Everything needed to draw one window as it looked under Hyprland: rounded content, border, glow.
 struct WindowLook<'s> {
     shaders: &'s Shaders,
@@ -657,8 +666,11 @@ fn build_output_elements<'a>(
         let transition = managed.filter(|m| !m.fullscreen).and_then(|m| m.transition);
         let address = managed.map_or_else(String::new, |m| m.address.clone());
         let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);
+        // Always draw rounded corners and the crisp theme border ring on non-fullscreen tiled windows
+        // even when Game Mode is active (`H299`); fullscreen games already bypass decorations via
+        // `!fullscreen` and take direct primary-plane scanout with VRR.
         let look = shaders
-            .filter(|_| !fullscreen && !undecorated_popup && !state.game_mode.enabled && !address.is_empty())
+            .filter(|_| should_draw_window_decorations(fullscreen, undecorated_popup, !address.is_empty()))
             .map(|shaders| WindowLook {
                 shaders,
                 focused,
@@ -3089,5 +3101,13 @@ mod tests {
         assert_eq!(cmds[0], vec!["--user", "--no-block", "start", "neodesk-session.target"]);
         assert_eq!(cmds[1], vec!["--user", "--no-block", "start", "neodesk-warm.service"]);
         assert_eq!(cmds[2], vec!["--user", "--no-block", "start", "neodesk-bar.service"]);
+    }
+
+    #[test]
+    fn non_fullscreen_windows_always_keep_visible_decorations_and_borders() {
+        assert!(should_draw_window_decorations(false, false, true));
+        assert!(!should_draw_window_decorations(true, false, true));
+        assert!(!should_draw_window_decorations(false, true, true));
+        assert!(!should_draw_window_decorations(false, false, false));
     }
 }

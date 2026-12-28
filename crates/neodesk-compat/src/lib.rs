@@ -1871,9 +1871,9 @@ pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: 
     let _ = provision::stage_universal_vcredist(dirs, &pfx, true);
     provision::apply_runtime_components(dirs, &pfx, &verbs, &env, &mut |_| {});
     inject_runtime_env_paths(&pfx, &manifest.executable, &mut env);
-    if manifest.is_game {
-        set_compositor_game_mode(true);
-    }
+    // Detached CLI launches (`launch_installed_app_with_args`) return immediately without waiting for
+    // child exit, so they must not strand compositor Game Mode enabled after the app closes (`H299`).
+    // Tracked sessions (`spawn_windows_child_with_progress` / `barmenu.rs`) enable and restore Game Mode cleanly.
     let mut argv = Vec::new();
     if manifest.show_fps_overlay && binary_in_path("mangohud") {
         argv.push("mangohud".to_owned());
