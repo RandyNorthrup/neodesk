@@ -1,0 +1,1877 @@
+diff --git a/dlls/aero.msstyles/aero.rc b/dlls/aero.msstyles/aero.rc
+index 0f07404..2467678 100644
+--- a/dlls/aero.msstyles/aero.rc
++++ b/dlls/aero.msstyles/aero.rc
+@@ -129,15 +129,18 @@ BLUE_INI TEXTFILE
+ "MenuBar = 255 255 255\r\n"
+ 
+ "\r\n; Nonclient metrics\r\n"
+-"CaptionFont = Tahoma, 10, bold\r\n"
+-"CaptionBarHeight = 25\r\n"
+-"SmallCaptionFont = Tahoma, 8, bold\r\n"
+-"SMCaptionBarHeight = 17\r\n"
+-"SMCaptionBarWidth = 17\r\n"
+-"MenuFont = Tahoma, 8\r\n"
+-"StatusFont = Tahoma, 8\r\n"
+-"MsgBoxFont = Tahoma, 8\r\n"
+-"IconTitleFont = Tahoma, 8\r\n"
++"CaptionFont = Segoe UI, 9\r\n"
++"CaptionBarHeight = 22\r\n"
++"CaptionBarWidth = 36\r\n"
++"SmallCaptionFont = Segoe UI, 9\r\n"
++"SMCaptionBarHeight = 22\r\n"
++"SMCaptionBarWidth = 22\r\n"
++"MenuBarHeight = 19\r\n"
++"MenuBarWidth = 19\r\n"
++"MenuFont = Segoe UI, 9\r\n"
++"StatusFont = Segoe UI, 9\r\n"
++"MsgBoxFont = Segoe UI, 9\r\n"
++"IconTitleFont = Segoe UI, 9\r\n"
+ 
+ "\r\n; Flat menus\r\n"
+ "FlatMenus = true\r\n"
+diff --git a/dlls/aero.msstyles/blue_rebar_background.bmp b/dlls/aero.msstyles/blue_rebar_background.bmp
+index 18a85f93f1915e3482438217a59fd1860aee8b88..31312e1043f7240a5b7e98bc659708de48c13c23 100644
+GIT binary patch
+delta 23
+YcmdnSyp4H67v~)q*f?LDapF220G-VZ1poj5
+
+delta 13
+VcmdnSyp4H6*TzL6j1$*M001WO1xx?{
+
+diff --git a/dlls/comctl32/rebar.c b/dlls/comctl32/rebar.c
+index 1d57e38..bb82581 100644
+--- a/dlls/comctl32/rebar.c
++++ b/dlls/comctl32/rebar.c
+@@ -202,6 +202,9 @@ typedef struct
+ #define SEP_WIDTH_SIZE  2
+ #define SEP_WIDTH       ((infoPtr->dwStyle & RBS_BANDBORDERS) ? SEP_WIDTH_SIZE : 0)
+ 
++/* With visual styles there is a margin of 2 pixels before each band of a row, in addition to the separator. */
++#define BAND_MARGIN     REBAR_BandMargin(infoPtr)
++
+ /* Blank (background color) space between Gripper (if present)     */
+ /* and next item (image, text, or window). Always present          */
+ #define REBAR_ALWAYS_SPACE  4
+@@ -734,6 +737,37 @@ REBAR_Refresh (const REBAR_INFO *infoPtr, HDC hdc)
+     }
+ }
+ 
++/* Returns the next visible band (the first visible band in [i+1; infoPtr->uNumBands) )
++ * or infoPtr->uNumBands if none */
++static int next_visible(const REBAR_INFO *infoPtr, int i)
++{
++    unsigned int n;
++    for (n = i + 1; n < infoPtr->uNumBands; n++)
++        if (!HIDDENBAND(REBAR_GetBand(infoPtr, n)))
++            break;
++    return n;
++}
++
++static int REBAR_BandMargin(const REBAR_INFO *infoPtr)
++{
++#if __WINE_COMCTL32_VERSION == 6
++    if (GetWindowTheme(infoPtr->hwndSelf)) return 2;
++#endif
++    return 0;
++}
++
++/* Space after the child window. In version 6 the child of the last band in a row reaches the end of the band. */
++static int REBAR_PostChild(const REBAR_INFO *infoPtr, int i)
++{
++#if __WINE_COMCTL32_VERSION == 6
++    int next = next_visible(infoPtr, i);
++
++    if (next >= infoPtr->uNumBands || REBAR_GetBand(infoPtr, next)->iRow != REBAR_GetBand(infoPtr, i)->iRow) return 0;
++#endif
++    return REBAR_POST_CHILD;
++}
++
++
+ 
+ static void
+ REBAR_CalcHorzBand (const REBAR_INFO *infoPtr, UINT rstart, UINT rend)
+@@ -807,7 +841,7 @@ REBAR_CalcHorzBand (const REBAR_INFO *infoPtr, UINT rstart, UINT rend)
+       if (lpBand->hwndChild) {
+ 
+           lpBand->rcChild.left  = lpBand->rcBand.left + lpBand->cxHeader;
+-          lpBand->rcChild.right = lpBand->rcBand.right - REBAR_POST_CHILD;
++          lpBand->rcChild.right = lpBand->rcBand.right - REBAR_PostChild(infoPtr, i);
+ 
+           if (lpBand->cyChild > 0) {
+ 
+@@ -947,7 +981,7 @@ REBAR_CalcVertBand (const REBAR_INFO *infoPtr, UINT rstart, UINT rend)
+             xoff = (cxBand - lpBand->cyChild) / 2;
+ 	    SetRect (&lpBand->rcChild,
+ 		     rcBand.left + xoff,                   rcBand.top + lpBand->cxHeader,
+-                     rcBand.left + xoff + lpBand->cyChild, rcBand.bottom - REBAR_POST_CHILD);
++                     rcBand.left + xoff + lpBand->cyChild, rcBand.bottom - REBAR_PostChild(infoPtr, i));
+ 	}
+ 	else {
+ 	    SetRect (&lpBand->rcChild,
+@@ -1129,17 +1163,6 @@ REBAR_MoveChildWindows (const REBAR_INFO *infoPtr, UINT start, UINT endplus)
+ 	UpdateWindow (infoPtr->hwndSelf);
+ }
+ 
+-/* Returns the next visible band (the first visible band in [i+1; infoPtr->uNumBands) )
+- * or infoPtr->uNumBands if none */
+-static int next_visible(const REBAR_INFO *infoPtr, int i)
+-{
+-    unsigned int n;
+-    for (n = i + 1; n < infoPtr->uNumBands; n++)
+-        if (!HIDDENBAND(REBAR_GetBand(infoPtr, n)))
+-            break;
+-    return n;
+-}
+-
+ /* Returns the previous visible band (the last visible band in [0; i) )
+  * or -1 if none */
+ static int prev_visible(const REBAR_INFO *infoPtr, int i)
+@@ -1185,7 +1208,7 @@ static int get_row_end_for_band(const REBAR_INFO *infoPtr, INT iBand)
+  * iBeginBand must be visible */
+ static void REBAR_SetRowRectsX(const REBAR_INFO *infoPtr, INT iBeginBand, INT iEndBand)
+ {
+-    int xPos = 0, i;
++    int xPos = BAND_MARGIN, i;
+     for (i = iBeginBand; i < iEndBand; i = next_visible(infoPtr, i))
+     {
+         REBAR_BAND *lpBand = REBAR_GetBand(infoPtr, i);
+@@ -1195,7 +1218,7 @@ static void REBAR_SetRowRectsX(const REBAR_INFO *infoPtr, INT iBeginBand, INT iE
+             lpBand->rcBand.left = xPos;
+             lpBand->rcBand.right = xPos + lpBand->cxEffective;
+         }
+-        xPos += lpBand->cxEffective + SEP_WIDTH;
++        xPos += lpBand->cxEffective + SEP_WIDTH + BAND_MARGIN;
+     }
+ }
+ 
+@@ -1276,7 +1299,7 @@ static int REBAR_MoveBandToRowOffset(REBAR_INFO *infoPtr, INT iBand, INT iFirstB
+     INT iLastBand, INT xOff, BOOL reorder)
+ {
+     REBAR_BAND *insertBand = REBAR_GetBand(infoPtr, iBand);
+-    int xPos = 0, i;
++    int xPos = BAND_MARGIN, i;
+     const BOOL setBreak = REBAR_GetBand(infoPtr, iFirstBand)->fStyle & RBBS_BREAK;
+ 
+     /* Find the band's new position */
+@@ -1287,7 +1310,7 @@ static int REBAR_MoveBandToRowOffset(REBAR_INFO *infoPtr, INT iBand, INT iFirstB
+         {
+             if(xPos > xOff)
+                 break;
+-            xPos += REBAR_GetBand(infoPtr, i)->cxEffective + SEP_WIDTH;
++            xPos += REBAR_GetBand(infoPtr, i)->cxEffective + SEP_WIDTH + BAND_MARGIN;
+         }
+     }
+     else
+@@ -1298,7 +1321,7 @@ static int REBAR_MoveBandToRowOffset(REBAR_INFO *infoPtr, INT iBand, INT iFirstB
+             const REBAR_BAND *band = REBAR_GetBand(infoPtr, i);
+             if(xPos + band->cxMinBand / 2 > xOff)
+                 break;
+-            xPos += band->cxEffective + SEP_WIDTH;
++            xPos += band->cxEffective + SEP_WIDTH + BAND_MARGIN;
+         }
+     }
+ 
+@@ -1364,7 +1387,7 @@ static void REBAR_LayoutRow(const REBAR_INFO *infoPtr, int iBeginBand, int iEndB
+ {
+     REBAR_BAND *lpBand;
+     int i, extra;
+-    int width = 0;
++    int width = BAND_MARGIN;
+ 
+     TRACE("Adjusting row [%d;%d). Width: %d\n", iBeginBand, iEndBand, cx);
+     for (i = iBeginBand; i < iEndBand; i++)
+@@ -1375,7 +1398,7 @@ static void REBAR_LayoutRow(const REBAR_INFO *infoPtr, int iBeginBand, int iEndB
+     {
+         lpBand = REBAR_GetBand(infoPtr, i);
+         if (i > iBeginBand)
+-            width += SEP_WIDTH;
++            width += SEP_WIDTH + BAND_MARGIN;
+         lpBand->cxEffective = max(lpBand->cxMinBand, lpBand->cx);
+         width += lpBand->cxEffective;
+     }
+@@ -1431,7 +1454,7 @@ REBAR_Layout(REBAR_INFO *infoPtr)
+     }
+ 
+     yPos = 0;
+-    xMin = 0;
++    xMin = BAND_MARGIN;
+     rowstart = first_visible(infoPtr);
+     /* divide rows */
+     for (i = rowstart; i < infoPtr->uNumBands; i = next_visible(infoPtr, i))
+@@ -1442,10 +1465,10 @@ REBAR_Layout(REBAR_INFO *infoPtr)
+             TRACE("%s break on band %d\n", (lpBand->fStyle & RBBS_BREAK ? "Hard" : "Soft"), i - 1);
+             REBAR_LayoutRow(infoPtr, rowstart, i, adjcx, &row, &yPos);
+             rowstart = i;
+-            xMin = 0;
++            xMin = BAND_MARGIN;
+         }
+-        else
+-            xMin += SEP_WIDTH;
++        else if (i > rowstart)
++            xMin += SEP_WIDTH + BAND_MARGIN;
+ 
+         xMin += lpBand->cxMinBand;
+     }
+@@ -1913,6 +1936,14 @@ static LRESULT REBAR_EraseBkGnd (const REBAR_INFO *infoPtr, HDC hdc)
+ 
+     GetClientRect (infoPtr->hwndSelf, &cr);
+ 
++#if __WINE_COMCTL32_VERSION == 6
++    {
++        /* the margins between the bands */
++        HTHEME theme = GetWindowTheme (infoPtr->hwndSelf);
++        if (theme) DrawThemeBackground (theme, hdc, 0, 0, &cr, NULL);
++    }
++#endif
++
+     oldrow = -1;
+     for(i=0; i<infoPtr->uNumBands; i++) {
+         RECT rcBand;
+diff --git a/dlls/comctl32/tab.c b/dlls/comctl32/tab.c
+index 352c4bf..70c9f65 100644
+--- a/dlls/comctl32/tab.c
++++ b/dlls/comctl32/tab.c
+@@ -1951,6 +1951,14 @@ TAB_DrawItemInterior(const TAB_INFO *infoPtr, HDC hdc, INT iItem, RECT *drawRect
+   DeleteObject( htextPen );
+ }
+ 
++#if __WINE_COMCTL32_VERSION == 6
++/* A tab control whose tabs are drawn by the application keeps the classic edges on Windows. */
++static HTHEME TAB_GetTheme(const TAB_INFO *infoPtr)
++{
++    return (infoPtr->dwStyle & TCS_OWNERDRAWFIXED) ? NULL : GetWindowTheme(infoPtr->hwnd);
++}
++#endif
++
+ static void TAB_DrawItemThemeBackground(const TAB_INFO *infoPtr, HDC hdc, INT iItem,
+                                         const RECT *selectedRect, RECT *contentRect)
+ {
+@@ -1968,7 +1976,7 @@ static void TAB_DrawItemThemeBackground(const TAB_INFO *infoPtr, HDC hdc, INT iI
+         TABP_TOPTABITEMRIGHTEDGE,
+         TABP_TOPTABITEMBOTHEDGE,
+     };
+-    HTHEME theme = GetWindowTheme(infoPtr->hwnd);
++    HTHEME theme = TAB_GetTheme(infoPtr);
+     int partIndex = 0, stateId = TIS_NORMAL;
+     RECT rect;
+ 
+@@ -2098,7 +2106,7 @@ static void TAB_DrawItem(const TAB_INFO *infoPtr, HDC  hdc, INT  iItem)
+        * Windows draws even side or bottom tabs themed, with wacky results.
+        * However, since in Wine apps may get themed that did not opt in via
+        * a manifest avoid theming when we know the result will be wrong */
+-      if (COMCTL32_IsThemed(infoPtr->hwnd) && ((infoPtr->dwStyle & (TCS_VERTICAL | TCS_BOTTOM)) == 0))
++      if (COMCTL32_IsThemed(infoPtr->hwnd) && ((infoPtr->dwStyle & (TCS_VERTICAL | TCS_BOTTOM | TCS_OWNERDRAWFIXED)) == 0))
+       {
+           TAB_DrawItemThemeBackground(infoPtr, hdc, iItem, &selectedRect, &r);
+       }
+@@ -2308,7 +2316,7 @@ static void TAB_DrawItem(const TAB_INFO *infoPtr, HDC  hdc, INT  iItem)
+ static void TAB_DrawBorderBackground(const TAB_INFO *infoPtr, HDC hdc, RECT *rect)
+ {
+ #if __WINE_COMCTL32_VERSION == 6
+-  HTHEME theme = GetWindowTheme(infoPtr->hwnd);
++  HTHEME theme = TAB_GetTheme(infoPtr);
+ 
+   if (theme)
+   {
+diff --git a/dlls/comctl32/toolbar.c b/dlls/comctl32/toolbar.c
+index cd68c25..83e684a 100644
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -200,7 +200,8 @@ typedef enum
+ #define SEPARATOR_WIDTH    8
+ #define TOP_BORDER         2
+ #define BOTTOM_BORDER      2
+-#define DDARROW_WIDTH      11
++#define DDARROW_WIDTH      15  /* arrow with a button of its own */
++#define WHOLE_DDARROW_WIDTH 9  /* arrow on the button (BTNS_WHOLEDROPDOWN) */
+ #define ARROW_HEIGHT       3
+ #define INSERTMARK_WIDTH   2
+ 
+@@ -252,7 +253,11 @@ static LRESULT TOOLBAR_SetButtonInfo(TOOLBAR_INFO *infoPtr, INT Id,
+ 
+ static inline int default_top_margin(const TOOLBAR_INFO *infoPtr)
+ {
++#if __WINE_COMCTL32_VERSION == 6
++    return 0;
++#else
+     return (infoPtr->dwStyle & TBSTYLE_FLAT ? 0 : TOP_BORDER);
++#endif
+ }
+ 
+ static inline BOOL TOOLBAR_HasDropDownArrows(DWORD exStyle)
+@@ -266,6 +271,11 @@ static inline BOOL button_has_ddarrow(const TOOLBAR_INFO *infoPtr, const TBUTTON
+         (btnPtr->fsStyle & BTNS_WHOLEDROPDOWN);
+ }
+ 
++static inline int button_ddarrow_width(const TBUTTON_INFO *btnPtr)
++{
++    return (btnPtr->fsStyle & BTNS_WHOLEDROPDOWN) ? WHOLE_DDARROW_WIDTH : DDARROW_WIDTH;
++}
++
+ static BOOL TOOLBAR_IsThemed(const TOOLBAR_INFO *infoPtr)
+ {
+ #if __WINE_COMCTL32_VERSION == 6
+@@ -1015,9 +1025,9 @@ TOOLBAR_DrawButton (const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *btnPtr, HDC hdc,
+         int right;
+ 
+         if (dwStyle & TBSTYLE_FLAT)
+-            right = max(rc.left, rc.right - DDARROW_WIDTH);
++            right = max(rc.left, rc.right - button_ddarrow_width( btnPtr ));
+         else
+-            right = max(rc.left, rc.right - DDARROW_WIDTH - 2);
++            right = max(rc.left, rc.right - button_ddarrow_width( btnPtr ) - 2);
+ 
+         if (drawSepDropDownArrow)
+            rc.right = right;
+@@ -1418,7 +1428,7 @@ TOOLBAR_WrapToolbar(TOOLBAR_INFO *infoPtr)
+ 	    cx = infoPtr->nButtonWidth;
+ 
+         if (!btnPtr[i].cx && button_has_ddarrow( infoPtr, btnPtr + i ))
+-            cx += DDARROW_WIDTH;
++            cx += button_ddarrow_width( btnPtr + i );
+ 
+ 	/* Two or more adjacent separators form a separator group.   */
+ 	/* The first separator in a group should be wrapped to the   */
+@@ -1801,7 +1811,7 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
+             /* if size has been set manually then don't add on extra space
+              * for the drop down arrow */
+             if (!btnPtr->cx && button_has_ddarrow( infoPtr, btnPtr ))
+-              cx += DDARROW_WIDTH;
++              cx += button_ddarrow_width( btnPtr );
+ 	}
+ 	if (btnPtr->fsState & TBSTATE_WRAP)
+ 		    bWrap = TRUE;
+@@ -5647,7 +5657,7 @@ TOOLBAR_LButtonDown (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
+             infoPtr->nOldHit = nHit;
+ 
+             arrowRect = btnPtr->rect;
+-            arrowRect.left = max(btnPtr->rect.left, btnPtr->rect.right - DDARROW_WIDTH);
++            arrowRect.left = max(btnPtr->rect.left, btnPtr->rect.right - button_ddarrow_width( btnPtr ));
+ 
+             /* for EX_DRAWDDARROWS style,  click must be in the drop-down arrow rect */
+             if ((btnPtr->fsState & TBSTATE_ENABLED) &&
+diff --git a/dlls/ntdll/unix/security.c b/dlls/ntdll/unix/security.c
+index f18f967..dd8cc35 100644
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -610,16 +610,24 @@ NTSTATUS WINAPI NtQueryInformationToken( HANDLE token, TOKEN_INFORMATION_CLASS c
+ 
+     case TokenIntegrityLevel:
+         {
+-            /* report always "S-1-16-12288" (high mandatory level) for now */
+-            static const SID high_level = {SID_REVISION, 1, {SECURITY_MANDATORY_LABEL_AUTHORITY},
+-                                                            {SECURITY_MANDATORY_HIGH_RID}};
+-
++            /* medium for the filtered token of a normal process, high for an elevated one */
++            SID level = {SID_REVISION, 1, {SECURITY_MANDATORY_LABEL_AUTHORITY}, {SECURITY_MANDATORY_HIGH_RID}};
+             TOKEN_MANDATORY_LABEL *tml = info;
+             PSID psid = tml + 1;
+ 
++            SERVER_START_REQ( get_token_info )
++            {
++                req->handle = wine_server_obj_handle( token );
++                status = wine_server_call( req );
++                if (!status && reply->elevation_type == TokenElevationTypeLimited)
++                    level.SubAuthority[0] = SECURITY_MANDATORY_MEDIUM_RID;
++            }
++            SERVER_END_REQ;
++            if (status) break;
++
+             tml->Label.Sid = psid;
+             tml->Label.Attributes = SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED;
+-            memcpy( psid, &high_level, sizeof(SID) );
++            memcpy( psid, &level, sizeof(SID) );
+         }
+         break;
+ 
+diff --git a/dlls/shell32/shellord.c b/dlls/shell32/shellord.c
+index c94b259..e5e8563 100644
+--- a/dlls/shell32/shellord.c
++++ b/dlls/shell32/shellord.c
+@@ -1311,7 +1311,8 @@ BOOL WINAPI IsUserAnAdmin(VOID)
+     {
+         if (EqualSid(lpSid, lpGroups->Groups[i].Sid))
+         {
+-            bResult = TRUE;
++            /* in the token of a normal process the group is there for deny only */
++            bResult = !!(lpGroups->Groups[i].Attributes & SE_GROUP_ENABLED);
+             break;
+         }
+     }
+diff --git a/dlls/user32/nonclient.c b/dlls/user32/nonclient.c
+index a26f31c..c29bb3c 100644
+--- a/dlls/user32/nonclient.c
++++ b/dlls/user32/nonclient.c
+@@ -210,114 +210,70 @@ static BOOL neutron_draw_caption_icon( HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
+     return TRUE;
+ }
+ 
+-/* NEUTRON neutron-caption-palette: hover/pressed shades and the glyph colour come from the
+- * CAPTION palette, not the button palette.
+- *
+- * They used to be COLOR_BTNHIGHLIGHT / COLOR_BTNSHADOW / COLOR_BTNTEXT, which forced anyone
+- * theming the title bar to darken the whole classic button palette as well -- and real Windows
+- * never darkens those, not even in dark mode (COLOR_3DFACE stays 0xF0F0F0). Apps are entitled to
+- * treat COLOR_BTNFACE as a light surface and pair it with their own dark text: Lightroom's About
+- * box does exactly that, and its labels came out black-on-near-black. Deriving the shades from
+- * COLOR_ACTIVECAPTION keeps the buttons matched to whatever the title bar is, and frees the
+- * button palette to stay at its Windows values. */
+-static COLORREF caption_shade( COLORREF c, int amount )
++static COLORREF dwm_blend( COLORREF c, COLORREF over, int alpha )
+ {
+-    int r = GetRValue( c ), g = GetGValue( c ), b = GetBValue( c );
+-    int lum = (r * 299 + g * 587 + b * 114) / 1000;
+-    int d = lum < 128 ? amount : -amount;   /* always move AWAY from the caption colour */
+-
+-    r += d; g += d; b += d;
+-    if (r < 0) r = 0; else if (r > 255) r = 255;
+-    if (g < 0) g = 0; else if (g > 255) g = 255;
+-    if (b < 0) b = 0; else if (b > 255) b = 255;
+-    return RGB( r, g, b );
++    return RGB( GetRValue( c ) + (GetRValue( over ) - GetRValue( c )) * alpha / 255,
++                GetGValue( c ) + (GetGValue( over ) - GetGValue( c )) * alpha / 255,
++                GetBValue( c ) + (GetBValue( over ) - GetBValue( c )) * alpha / 255 );
+ }
+ 
+ /* Neutron: flat caption button (the main window's _ [] X). Relocated from win32u's
+  * draw_frame_caption so custom-icon rendering (which needs user-mode imaging) can
+- * hook here later. No classic 3D bevel: a released, non-hot button is filled with
+- * the active-caption color so it blends into the title bar (only the Marlett glyph
+- * shows); the close button uses a Windows-style red highlight on hover/press with a
+- * forced-white glyph; minimize/maximize get a subtle lighter shade on hover; pressed
+- * non-close buttons darken. Must stay visually identical to the old win32u renderer. */
+-static void user_draw_caption_button( HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
+-                                      RECT rect, BOOL down, BOOL grayed, BOOL hot )
++ * hook here later. The button is as Windows 11 draws it: no box, only the sign, on the background of the title bar;
++ * the background shows 6 % of the text color under the pointer and 4 % when pressed, the Close button is red
++ * (#C42B1C) with a white sign. The signs are those of Segoe MDL2 Assets, from the "Neutron Icons" font. */
++void user_draw_caption_button( const struct draw_non_client_button_params *p )
+ {
+-static const WCHAR marlettW[] = {'M','a','r','l','e','t','t',0};
+-    BOOL is_close = (type == CAPTION_CLOSE_BUTTON);
+-    int w = rect.right - rect.left, h = rect.bottom - rect.top;
+-    int small_diam = w < h ? w : h;
+-    RECT sq = rect;
+-    COLORREF bg, text_color, prev_color;
++    const BOOL is_close = p->type == CAPTION_CLOSE_BUTTON, down = p->down && !p->grayed, hot = p->hot && !p->grayed;
++    COLORREF bg = p->dwm_bg, fg = p->dwm_fg, prev_color;
++    LOGFONTW lf = { 0 };
+     HBRUSH brush;
+     HFONT font, prev_font;
+-    LOGFONTW lf = { 0 };
+-    WCHAR str[2] = { 0, 0 };
+-    SIZE size;
+     UINT prev_align;
+-    INT prev_bk, xc, yc;
++    INT prev_bk;
++    WCHAR glyph;
+ 
+-    switch (type)
++    switch (p->type)
+     {
+-    case CAPTION_CLOSE_BUTTON:   str[0] = 0x72; break;
+-    case CAPTION_MIN_BUTTON:     str[0] = 0x30; break;
+-    case CAPTION_MAX_BUTTON:     str[0] = 0x31; break;
+-    case CAPTION_RESTORE_BUTTON: str[0] = 0x32; break;
++    case CAPTION_CLOSE_BUTTON:   glyph = 0xe8bb; break;
++    case CAPTION_MIN_BUTTON:     glyph = 0xe921; break;
++    case CAPTION_MAX_BUTTON:     glyph = 0xe922; break;
++    case CAPTION_RESTORE_BUTTON: glyph = 0xe923; break;
+     default: return;
+     }
+ 
+-    /* flat background */
+-    if (is_close && (hot || down))
+-        bg = down ? RGB( 176, 30, 32 ) : RGB( 232, 17, 35 );
+-    else if (down)
+-        bg = caption_shade( GetSysColor( COLOR_ACTIVECAPTION ), 34 );
+-    else if (hot)
+-        bg = caption_shade( GetSysColor( COLOR_ACTIVECAPTION ), 18 );
+-    else
+-        bg = GetSysColor( COLOR_ACTIVECAPTION );
++    if (is_close && (down || hot))
++    {
++        bg = down ? dwm_blend( bg, RGB( 0xc4, 0x2b, 0x1c ), 230 ) : RGB( 0xc4, 0x2b, 0x1c );
++        fg = RGB( 0xff, 0xff, 0xff );
++    }
++    else if (down) bg = dwm_blend( bg, fg, 10 );
++    else if (hot) bg = dwm_blend( bg, fg, 15 );
++    else if (p->grayed) fg = dwm_blend( bg, fg, 93 );
++
+     brush = CreateSolidBrush( bg );
+-    FillRect( hdc, &rect, brush );
++    FillRect( p->hdc, &p->rect, brush );
+     DeleteObject( brush );
+ 
+-    /* a custom icon (if configured for this prefix) replaces the Marlett glyph; the
+-     * themed background — including the close-button red on hover/press — is kept. */
+-    if (neutron_draw_caption_icon( hdc, type, &rect, down, hot ))
+-        return;
+-
+-    /* center the glyph in a square box (mirrors win32u make_square_rect) */
+-    if (w > h)      { sq.left += (w - h) / 2; sq.right  = sq.left + small_diam; }
+-    else if (h > w) { sq.top  += (h - w) / 2; sq.bottom = sq.top  + small_diam; }
+-    xc = (sq.left + sq.right) / 2;
+-    yc = (sq.top + sq.bottom) / 2;
+-
+-    if (grayed)                       text_color = GetSysColor( COLOR_INACTIVECAPTIONTEXT );
+-    else if (is_close && (hot || down)) text_color = RGB( 255, 255, 255 );
+-    else                              text_color = GetSysColor( COLOR_CAPTIONTEXT );
++    /* a custom icon (if configured for this prefix) replaces the sign; the background is kept. */
++    if (neutron_draw_caption_icon( p->hdc, p->type, &p->rect, down, hot )) return;
+ 
+-    lf.lfHeight = -(small_diam - 2);
++    lf.lfHeight = -(int)p->dwm_glyph;
+     lf.lfWeight = FW_NORMAL;
+-    lf.lfCharSet = SYMBOL_CHARSET;
+-    lf.lfPitchAndFamily = FIXED_PITCH | FF_DONTCARE;
+-    lstrcpyW( lf.lfFaceName, marlettW );
++    lf.lfCharSet = DEFAULT_CHARSET;
++    lf.lfQuality = ANTIALIASED_QUALITY;
++    lstrcpyW( lf.lfFaceName, L"Neutron Icons" );
+     font = CreateFontIndirectW( &lf );
+-    prev_align = SetTextAlign( hdc, TA_TOP | TA_LEFT );
+-    prev_bk = SetBkMode( hdc, TRANSPARENT );
+-    prev_color = GetTextColor( hdc );
+-    prev_font = SelectObject( hdc, font );
+-    GetTextExtentPoint32W( hdc, str, 1, &size );
+-
+-    if (grayed)   /* classic inactive drop-shadow */
+-    {
+-        SetTextColor( hdc, caption_shade( GetSysColor( COLOR_ACTIVECAPTION ), 24 ) );
+-        ExtTextOutW( hdc, xc - size.cx / 2 + 1, yc - size.cy / 2 + 1, 0, NULL, str, 1, NULL );
+-    }
+-    SetTextColor( hdc, text_color );
+-    ExtTextOutW( hdc, xc - size.cx / 2, yc - size.cy / 2, 0, NULL, str, 1, NULL );
+-
+-    SelectObject( hdc, prev_font );
+-    SetTextColor( hdc, prev_color );
+-    SetTextAlign( hdc, prev_align );
+-    SetBkMode( hdc, prev_bk );
++    prev_font = SelectObject( p->hdc, font );
++    prev_align = SetTextAlign( p->hdc, TA_TOP | TA_LEFT | TA_NOUPDATECP );
++    prev_bk = SetBkMode( p->hdc, TRANSPARENT );
++    prev_color = SetTextColor( p->hdc, fg );
++    ExtTextOutW( p->hdc, (p->rect.left + p->rect.right - (int)p->dwm_glyph) / 2,
++                 (p->rect.top + p->rect.bottom - (int)p->dwm_glyph - 1) / 2, 0, NULL, &glyph, 1, NULL );
++    SetTextColor( p->hdc, prev_color );
++    SetBkMode( p->hdc, prev_bk );
++    SetTextAlign( p->hdc, prev_align );
++    SelectObject( p->hdc, prev_font );
+     DeleteObject( font );
+ }
+ 
+@@ -327,13 +283,6 @@ static const WCHAR marlettW[] = {'M','a','r','l','e','t','t',0};
+  * hover/press = 0xC42B1C with a white glyph; press drawn as hover (not measured). Glyphs = Segoe MDL2 caption glyphs
+  * (minimize U+E921, maximize U+E922, restore U+E923, close U+E8BB) from "Neutron Icons", em = params->dwm_glyph,
+  * centred in the button's visible rows. */
+-static COLORREF dwm_blend( COLORREF c, COLORREF over, int alpha )
+-{
+-    return RGB( GetRValue( c ) + (GetRValue( over ) - GetRValue( c )) * alpha / 255,
+-                GetGValue( c ) + (GetGValue( over ) - GetGValue( c )) * alpha / 255,
+-                GetBValue( c ) + (GetBValue( over ) - GetBValue( c )) * alpha / 255 );
+-}
+-
+ static void dwm_draw_buttons( HDC hdc, const struct draw_non_client_button_params *p )
+ {
+     static const UINT ht[3] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
+@@ -436,8 +385,6 @@ void WINAPI USER_NonClientButtonDraw( HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_
+     case CAPTION_MIN_BUTTON:
+     case CAPTION_MAX_BUTTON:
+     case CAPTION_RESTORE_BUTTON:
+-        user_draw_caption_button( hdc, type, rect, down, grayed, hot );
+-        return;
+     case DWM_CAPTION_BUTTONS:  /* NEUTRON dwm-caption: drawn from User32DrawNonClientButton with its full params */
+         return;
+     }
+diff --git a/dlls/user32/user_main.c b/dlls/user32/user_main.c
+index 5e5991e..5447880 100644
+--- a/dlls/user32/user_main.c
++++ b/dlls/user32/user_main.c
+@@ -42,6 +42,7 @@ static NTSTATUS WINAPI User32CopyImage( void *args, ULONG size )
+     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
+ }
+ 
++extern void user_draw_caption_button( const struct draw_non_client_button_params *params );
+ extern void user_draw_dwm_caption( const struct draw_non_client_button_params *params );
+ 
+ static NTSTATUS WINAPI User32DrawNonClientButton( void *args, ULONG size )
+@@ -52,6 +53,16 @@ static NTSTATUS WINAPI User32DrawNonClientButton( void *args, ULONG size )
+         if (size >= sizeof(*params)) user_draw_dwm_caption( params );
+         return STATUS_SUCCESS;
+     }
++    switch (params->type)
++    {
++    case CAPTION_CLOSE_BUTTON:
++    case CAPTION_MIN_BUTTON:
++    case CAPTION_MAX_BUTTON:
++    case CAPTION_RESTORE_BUTTON:
++        user_draw_caption_button( params );  /* needs the colors of the title bar */
++        return STATUS_SUCCESS;
++    default: break;
++    }
+     user_api->pNonClientButtonDraw( params->hwnd, params->hdc, params->type, params->rect,
+                                     params->down, params->grayed, params->hot );
+     return STATUS_SUCCESS;
+diff --git a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
+index 8131153..d85e9dc 100644
+--- a/dlls/win32u/defwnd.c
++++ b/dlls/win32u/defwnd.c
+@@ -71,6 +71,14 @@ static BOOL has_thick_frame( UINT style, UINT ex_style )
+     return (style & WS_THICKFRAME) && (style & (WS_DLGFRAME|WS_BORDER)) != WS_DLGFRAME;
+ }
+ 
++/* Programs marked for Windows Vista or later (subsystem version 6) get the sizing frame around every window with a title
++ * bar, a dialog included; older ones get the 3 pixel dialog frame around a window that cannot be resized. */
++static BOOL has_padded_caption( UINT style )
++{
++    return (style & WS_CAPTION) == WS_CAPTION && !(style & WS_THICKFRAME) &&
++           NtCurrentTeb()->Peb->ImageSubSystemMajorVersion >= 6;
++}
++
+ static BOOL has_thin_frame( UINT style )
+ {
+     return (style & WS_BORDER) || !(style & (WS_CHILD | WS_POPUP));
+@@ -284,7 +292,7 @@ BOOL adjust_window_rect( RECT *rect, DWORD style, BOOL menu, DWORD ex_style, UIN
+     else if ((ex_style & WS_EX_DLGMODALFRAME) || (style & (WS_THICKFRAME|WS_DLGFRAME)))
+         adjust = 2; /* outer */
+ 
+-    if (style & WS_THICKFRAME)
++    if ((style & WS_THICKFRAME) || has_padded_caption( style ))
+         adjust += ncm.iBorderWidth + ncm.iPaddedBorderWidth; /* The resize border */
+ 
+     if ((style & (WS_BORDER|WS_DLGFRAME)) || (ex_style & WS_EX_DLGMODALFRAME))
+@@ -1172,6 +1180,18 @@ static LRESULT handle_sys_command( HWND hwnd, WPARAM wparam, LPARAM lparam )
+     return 0;
+ }
+ 
++/* Width of the sizing border of a WS_THICKFRAME window: the frame plus the padded border, the same as
++ * adjust_window_rect() reserves around the client area. */
++static int get_sizing_frame_cx(void)
++{
++    return get_system_metrics( SM_CXFRAME ) + get_system_metrics( SM_CXPADDEDBORDER );
++}
++
++static int get_sizing_frame_cy(void)
++{
++    return get_system_metrics( SM_CYFRAME ) + get_system_metrics( SM_CXPADDEDBORDER );
++}
++
+ /* Get the 'inside' rectangle of a window, i.e. the whole window rectangle
+  * but without the borders (if any). */
+ static void get_inside_rect( HWND hwnd, enum coords_relative relative, RECT *rect,
+@@ -1180,9 +1200,9 @@ static void get_inside_rect( HWND hwnd, enum coords_relative relative, RECT *rec
+     get_window_rect_rel( hwnd, relative, rect, get_thread_dpi() );
+ 
+     /* Remove frame from rectangle */
+-    if (has_thick_frame( style, ex_style ))
++    if (has_thick_frame( style, ex_style ) || has_padded_caption( style ))
+     {
+-        InflateRect( rect, -get_system_metrics( SM_CXFRAME ), -get_system_metrics( SM_CYFRAME ));
++        InflateRect( rect, -get_sizing_frame_cx(), -get_sizing_frame_cy() );
+     }
+     else if (has_dialog_frame( style, ex_style ))
+     {
+@@ -1204,6 +1224,110 @@ static void get_inside_rect( HWND hwnd, enum coords_relative relative, RECT *rec
+     }
+ }
+ 
++static HICON get_nc_icon_for_window( HWND hwnd )
++{
++    HICON icon = 0;
++    WND *win = get_win_ptr( hwnd );
++
++    if (win && win != WND_OTHER_PROCESS && win != WND_DESKTOP)
++    {
++        icon = win->hIconSmall;
++        if (!icon) icon = win->hIcon;
++        release_win_ptr( win );
++    }
++    if (!icon) icon = (HICON) get_class_long_ptr( hwnd, GCLP_HICONSM, FALSE );
++    if (!icon) icon = (HICON) get_class_long_ptr( hwnd, GCLP_HICON, FALSE );
++
++    /* If there is no icon specified and this is not a modal dialog, get the default one. */
++    if (!icon && !(get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_DLGMODALFRAME))
++        icon = LoadImageW( 0, (LPCWSTR)IDI_WINLOGO, IMAGE_ICON, get_system_metrics( SM_CXSMICON ),
++                           get_system_metrics( SM_CYSMICON ), LR_DEFAULTCOLOR | LR_SHARED );
++    return icon;
++}
++
++/* The title bar of a window: where it is painted, where it is clicked and what WM_GETTITLEBARINFOEX reports.
++ *
++ * Windows 10 and 11 hide the frame of a top level window and paint the title bar from the first row of the window down
++ * to the client area; icon, text and buttons are centered in that height and the buttons reach its right edge.
++ * Measured on Windows 11 at 96 dpi for nine window styles: title bar 31 pixels, icon 8 pixels from its left edge, text 6
++ * pixels after the icon, buttons 47, 46 and 47 pixels wide and 30 high from row 1 (34 wide if Close is alone), signs 10
++ * pixels. A maximized window has its frame outside the work area, so its title bar starts below the frame. */
++struct nc_caption
++{
++    RECT  bar;           /* in window coordinates, like the rest */
++    RECT  button[3];     /* minimize, maximize, close; empty if the window does not have it */
++    POINT icon;
++    int   text_left;
++    int   text_right;
++    int   glyph;         /* size of the sign on a button */
++};
++
++static const UINT nc_caption_ht[3] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
++
++static BOOL get_nc_caption( HWND hwnd, DWORD style, DWORD ex_style, struct nc_caption *caption )
++{
++    const BOOL tool = !!(ex_style & WS_EX_TOOLWINDOW), min_max = !!(style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
++    const BOOL top_level = !(style & (WS_CHILD | WS_MINIMIZE));
++    UINT dpi = nc_scope_get_dpi() ? nc_scope_get_dpi() : get_system_dpi();
++    int i, top, bottom, right, width[3], icon_cx = get_system_metrics( SM_CXSMICON );
++    RECT frame = {0}, rect;
++
++    memset( caption, 0, sizeof(*caption) );
++    if ((style & WS_CAPTION) != WS_CAPTION) return FALSE;
++
++    adjust_window_rect( &frame, style, FALSE, ex_style & ~WS_EX_CLIENTEDGE, dpi );
++    get_window_rect_rel( hwnd, COORDS_WINDOW, &rect, get_thread_dpi() );
++    caption->bar.left   = -frame.left;
++    caption->bar.right  = rect.right - frame.right;
++    caption->bar.bottom = -frame.top;
++    top = caption->bar.bottom - get_system_metrics( tool ? SM_CYSMCAPTION : SM_CYCAPTION );
++    if (!top_level || (style & WS_MAXIMIZE)) caption->bar.top = top;
++
++    caption->glyph = muldiv( 10, dpi, 96 );
++    if (style & WS_SYSMENU)
++    {
++        if (tool)
++        {
++            /* a small Close button only */
++            width[0] = width[1] = 0;
++            width[2] = caption->bar.bottom - top - 2;
++            top--;
++            bottom = top + width[2];
++            caption->glyph = muldiv( 8, dpi, 96 );
++        }
++        else if (top_level)
++        {
++            width[0] = min_max ? muldiv( 47, dpi, 96 ) : 0;
++            width[1] = min_max ? muldiv( 46, dpi, 96 ) : 0;
++            width[2] = muldiv( min_max ? 47 : 34, dpi, 96 );
++            top = caption->bar.top;
++            bottom = caption->bar.bottom;
++            if (style & WS_MAXIMIZE) bottom--;
++            else top++;
++        }
++        else
++        {
++            width[0] = width[1] = min_max ? get_system_metrics( SM_CXSIZE ) : 0;
++            width[2] = get_system_metrics( SM_CXSIZE );
++            bottom = caption->bar.bottom - 1;
++        }
++        for (i = 2, right = caption->bar.right; i >= 0; i--)
++        {
++            if (!width[i]) continue;
++            SetRect( &caption->button[i], max( right - width[i], caption->bar.left ), top, right, bottom );
++            right = caption->button[i].left;
++        }
++        caption->text_right = right;
++    }
++    else caption->text_right = caption->bar.right;
++
++    caption->icon.x = caption->bar.left + (top_level ? muldiv( 8, dpi, 96 ) : 2);
++    caption->icon.y = (caption->bar.top + caption->bar.bottom - get_system_metrics( SM_CYSMICON )) / 2;
++    caption->text_left = caption->icon.x;
++    if ((style & WS_SYSMENU) && !tool && get_nc_icon_for_window( hwnd )) caption->text_left += icon_cx + muldiv( 6, dpi, 96 );
++    return TRUE;
++}
++
+ void get_sys_popup_pos( HWND hwnd, RECT *rect )
+ {
+     if (is_iconic(hwnd)) get_window_rect( hwnd, rect, get_thread_dpi() );
+@@ -1211,10 +1335,23 @@ void get_sys_popup_pos( HWND hwnd, RECT *rect )
+     {
+         DWORD style = get_window_long( hwnd, GWL_STYLE );
+         DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
++        struct nc_caption caption;
+ 
+-        get_inside_rect( hwnd, COORDS_CLIENT, rect, style, ex_style );
+-        rect->right = rect->left + get_system_metrics( SM_CYCAPTION ) - 1;
+-        rect->bottom = rect->top + get_system_metrics( SM_CYCAPTION ) - 1;
++        if (get_nc_caption( hwnd, style, ex_style, &caption ))
++        {
++            RECT window;
++
++            SetRect( rect, caption.bar.left, caption.bar.top,
++                     caption.icon.x + get_system_metrics( SM_CXSMICON ), caption.bar.bottom );
++            get_window_rect_rel( hwnd, COORDS_CLIENT, &window, get_thread_dpi() );
++            OffsetRect( rect, window.left, window.top );
++        }
++        else
++        {
++            get_inside_rect( hwnd, COORDS_CLIENT, rect, style, ex_style );
++            rect->right = rect->left + get_system_metrics( SM_CYCAPTION ) - 1;
++            rect->bottom = rect->top + get_system_metrics( SM_CYCAPTION ) - 1;
++        }
+         map_window_points( hwnd, 0, (POINT *)rect, 2, get_thread_dpi() );
+     }
+ }
+@@ -1224,10 +1361,10 @@ static void draw_nc_frame( HDC  hdc, RECT  *rect, BOOL  active, DWORD style, DWO
+ {
+     INT width, height;
+ 
+-    if (style & WS_THICKFRAME)
++    if ((style & WS_THICKFRAME) || has_padded_caption( style ))
+     {
+-        width  = get_system_metrics( SM_CXFRAME ) - get_system_metrics( SM_CXDLGFRAME );
+-        height = get_system_metrics( SM_CYFRAME ) - get_system_metrics( SM_CYDLGFRAME );
++        width  = get_sizing_frame_cx() - get_system_metrics( SM_CXDLGFRAME );
++        height = get_sizing_frame_cy() - get_system_metrics( SM_CYDLGFRAME );
+ 
+         NtGdiSelectBrush( hdc, get_sys_color_brush( active ? COLOR_ACTIVEBORDER :
+                                                     COLOR_INACTIVEBORDER ));
+@@ -1275,36 +1412,13 @@ static void draw_nc_frame( HDC  hdc, RECT  *rect, BOOL  active, DWORD style, DWO
+     }
+ }
+ 
+-static HICON get_nc_icon_for_window( HWND hwnd )
+-{
+-    HICON icon = 0;
+-    WND *win = get_win_ptr( hwnd );
+-
+-    if (win && win != WND_OTHER_PROCESS && win != WND_DESKTOP)
+-    {
+-        icon = win->hIconSmall;
+-        if (!icon) icon = win->hIcon;
+-        release_win_ptr( win );
+-    }
+-    if (!icon) icon = (HICON) get_class_long_ptr( hwnd, GCLP_HICONSM, FALSE );
+-    if (!icon) icon = (HICON) get_class_long_ptr( hwnd, GCLP_HICON, FALSE );
+-
+-    /* If there is no icon specified and this is not a modal dialog, get the default one. */
+-    if (!icon && !(get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_DLGMODALFRAME))
+-        icon = LoadImageW( 0, (LPCWSTR)IDI_WINLOGO, IMAGE_ICON, get_system_metrics( SM_CXSMICON ),
+-                           get_system_metrics( SM_CYSMICON ), LR_DEFAULTCOLOR | LR_SHARED );
+-    return icon;
+-}
+-
+ /* Draws the bar part (ie the big rectangle) of the caption */
+-static void draw_caption_bar( HDC hdc, const RECT *rect, DWORD style, BOOL active, BOOL gradient )
++static void draw_caption_bar( HDC hdc, const RECT *rect, DWORD style, BOOL active, BOOL gradient, int buttons_size )
+ {
+     if (gradient)
+     {
+         TRIVERTEX vertices[4];
+         DWORD left, right;
+-        int buttons_size = get_system_metrics( SM_CYCAPTION ) - 1;
+-
+         static GRADIENT_RECT mesh[] = {{0, 1}, {1, 2}, {2, 3}};
+ 
+         left  = get_sys_color( active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION );
+@@ -1318,9 +1432,6 @@ static void draw_caption_bar( HDC hdc, const RECT *rect, DWORD style, BOOL activ
+         vertices[2].Blue  = vertices[3].Blue  = GetBValue( right ) << 8;
+         vertices[2].Alpha = vertices[3].Alpha = 0xff00;
+ 
+-        if ((style & WS_SYSMENU) && ((style & WS_MAXIMIZEBOX) || (style & WS_MINIMIZEBOX)))
+-            buttons_size += 2 * (get_system_metrics( SM_CXSIZE ) + 1);
+-
+         /* area behind icon; solid filled with left color */
+         vertices[0].x = rect->left;
+         vertices[0].y = rect->top;
+@@ -1354,15 +1465,11 @@ BOOL draw_nc_sys_button( HWND hwnd, HDC hdc, BOOL down )
+ 
+     if (icon)
+     {
+-        RECT rect;
+-        POINT pt;
+-        DWORD style = get_window_long( hwnd, GWL_STYLE );
+-        DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
++        struct nc_caption caption;
+ 
+-        get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
+-        pt.x = rect.left + 2;
+-        pt.y = rect.top + (get_system_metrics( SM_CYCAPTION ) - get_system_metrics( SM_CYSMICON )) / 2;
+-        NtUserDrawIconEx( hdc, pt.x, pt.y, icon,
++        if (!get_nc_caption( hwnd, get_window_long( hwnd, GWL_STYLE ), get_window_long( hwnd, GWL_EXSTYLE ), &caption ))
++            return FALSE;
++        NtUserDrawIconEx( hdc, caption.icon.x, caption.icon.y, icon,
+                           get_system_metrics( SM_CXSMICON ),
+                           get_system_metrics( SM_CYSMICON ), 0, 0, DI_NORMAL );
+     }
+@@ -1370,6 +1477,9 @@ BOOL draw_nc_sys_button( HWND hwnd, HDC hdc, BOOL down )
+     return icon != 0;
+ }
+ 
++static HWND nc_hot_button_hwnd;
++static UINT nc_hot_button_ht;
++
+ /* Create a square rectangle and return its width */
+ static int make_square_rect( RECT *src, RECT *dst )
+ {
+@@ -1397,21 +1507,40 @@ static int make_square_rect( RECT *src, RECT *dst )
+ /* Neutron: hand a single caption button to the user-mode NC-button drawer (the same
+  * KeUserModeCallback the MDI menu buttons use). The flat rendering — and, later,
+  * custom-icon blitting which needs user-mode imaging — lives in user32
+- * (user_draw_caption_button). win32u just packs (type, down, grayed, hot). */
+-static void draw_caption_button( HWND hwnd, HDC hdc, RECT *r, enum NONCLIENT_BUTTON_TYPE type,
+-                                 BOOL down, BOOL grayed, BOOL hot )
++ * (user_draw_caption_button). win32u just packs (type, down, grayed, hot) and the colors of the title bar. */
++static void draw_caption_button( HWND hwnd, HDC hdc, int button, enum NONCLIENT_BUTTON_TYPE type,
++                                 BOOL down, BOOL grayed )
+ {
+     struct draw_non_client_button_params params;
++    struct nc_caption caption;
++    BOOL active = FALSE, gradient = FALSE;
+     void *ret_ptr;
+     ULONG ret_len;
++    WND *win;
+ 
++    if (!get_nc_caption( hwnd, get_window_long( hwnd, GWL_STYLE ), get_window_long( hwnd, GWL_EXSTYLE ), &caption )) return;
++    if (IsRectEmpty( &caption.button[button] )) return;
++
++    if ((win = get_win_ptr( hwnd )) && win != WND_OTHER_PROCESS && win != WND_DESKTOP)
++    {
++        active = !!(win->flags & WIN_NCACTIVATED);
++        release_win_ptr( win );
++    }
++    NtUserSystemParametersInfo( SPI_GETGRADIENTCAPTIONS, 0, &gradient, 0 );
++
++    memset( &params, 0, sizeof(params) );
+     params.hwnd = hwnd;
+     params.hdc = hdc;
+     params.type = type;
+-    params.rect = *r;
++    params.rect = caption.button[button];
+     params.down = down;
+     params.grayed = grayed;
+-    params.hot = hot;
++    params.hot = hwnd == nc_hot_button_hwnd && nc_hot_button_ht == nc_caption_ht[button];
++    params.dwm_glyph = caption.glyph;
++    /* what draw_caption_bar() paints behind the buttons */
++    if (gradient) params.dwm_bg = get_sys_color( active ? COLOR_GRADIENTACTIVECAPTION : COLOR_GRADIENTINACTIVECAPTION );
++    else params.dwm_bg = get_sys_color( active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION );
++    params.dwm_fg = get_sys_color( active ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT );
+     KeUserModeCallback( NtUserDrawNonClientButton, &params, sizeof(params), &ret_ptr, &ret_len );
+ }
+ 
+@@ -1505,88 +1634,22 @@ BOOL draw_frame_menu( HDC dc, RECT *r, UINT flags )
+ /* Neutron: the caption button (HTCLOSE / HTMAXBUTTON / HTMINBUTTON) the pointer is
+  * currently hovering, for the flat hover highlight. Only one NC button across all
+  * windows can be hovered at a time, so a single global pair is sufficient. */
+-static HWND nc_hot_button_hwnd;
+-static UINT nc_hot_button_ht;
+ 
+ static void draw_close_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
+ {
+-    RECT rect;
+-    DWORD style = get_window_long( hwnd, GWL_STYLE );
+-    DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
+-    BOOL hot = hwnd == nc_hot_button_hwnd && nc_hot_button_ht == HTCLOSE;
+-
+-    get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
+-
+-    /* A tool window has a smaller Close button */
+-    if (ex_style & WS_EX_TOOLWINDOW)
+-    {
+-        /* Windows does not use SM_CXSMSIZE and SM_CYSMSIZE
+-         * it uses 11x11 for  the close button in tool window */
+-        int bmp_height = muldiv( 11, get_dpi_for_window( hwnd ), 96 );
+-        int bmp_width = bmp_height;
+-        int caption_height = get_system_metrics( SM_CYSMCAPTION );
+-
+-        rect.top = rect.top + (caption_height - 1 - bmp_height) / 2;
+-        rect.left = rect.right - (caption_height + 1 + bmp_width) / 2;
+-        rect.bottom = rect.top + bmp_height;
+-        rect.right = rect.left + bmp_width;
+-    }
+-    else
+-    {
+-        rect.left = rect.right - get_system_metrics( SM_CXSIZE );
+-        rect.bottom = rect.top + get_system_metrics( SM_CYSIZE ) - 2;
+-        rect.top += 2;
+-        rect.right -= 2;
+-    }
+-
+-    draw_caption_button( hwnd, hdc, &rect, CAPTION_CLOSE_BUTTON, down, grayed, hot );
++    draw_caption_button( hwnd, hdc, 2, CAPTION_CLOSE_BUTTON, down, grayed );
+ }
+ 
+ static void draw_max_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
+ {
+-    RECT rect;
+-    enum NONCLIENT_BUTTON_TYPE type;
+-    DWORD style = get_window_long( hwnd, GWL_STYLE );
+-    DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
+-    BOOL hot = hwnd == nc_hot_button_hwnd && nc_hot_button_ht == HTMAXBUTTON;
+-
+-    /* never draw maximize box when window has WS_EX_TOOLWINDOW style */
+-    if (ex_style & WS_EX_TOOLWINDOW) return;
+-
+-    type = (style & WS_MAXIMIZE) ? CAPTION_RESTORE_BUTTON : CAPTION_MAX_BUTTON;
+-
+-    get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
+-    if (style & WS_SYSMENU) rect.right -= get_system_metrics( SM_CXSIZE );
+-    rect.left = rect.right - get_system_metrics( SM_CXSIZE );
+-    rect.bottom = rect.top + get_system_metrics( SM_CYSIZE ) - 2;
+-    rect.top += 2;
+-    rect.right -= 2;
+-    draw_caption_button( hwnd, hdc, &rect, type, down, grayed, hot );
++    BOOL zoomed = !!(get_window_long( hwnd, GWL_STYLE ) & WS_MAXIMIZE);
++    draw_caption_button( hwnd, hdc, 1, zoomed ? CAPTION_RESTORE_BUTTON : CAPTION_MAX_BUTTON, down, grayed );
+ }
+ 
+ static void draw_min_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
+ {
+-    RECT rect;
+-    enum NONCLIENT_BUTTON_TYPE type;
+-    DWORD style = get_window_long( hwnd, GWL_STYLE );
+-    DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
+-    BOOL hot = hwnd == nc_hot_button_hwnd && nc_hot_button_ht == HTMINBUTTON;
+-
+-    /* never draw minimize box when window has WS_EX_TOOLWINDOW style */
+-    if (ex_style & WS_EX_TOOLWINDOW) return;
+-
+-    type = (style & WS_MINIMIZE) ? CAPTION_RESTORE_BUTTON : CAPTION_MIN_BUTTON;
+-
+-    get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
+-    if (style & WS_SYSMENU)
+-        rect.right -= get_system_metrics( SM_CXSIZE );
+-    if (style & (WS_MAXIMIZEBOX|WS_MINIMIZEBOX))
+-        rect.right -= get_system_metrics( SM_CXSIZE ) - 2;
+-    rect.left = rect.right - get_system_metrics( SM_CXSIZE );
+-    rect.bottom = rect.top + get_system_metrics( SM_CYSIZE ) - 2;
+-    rect.top += 2;
+-    rect.right -= 2;
+-    draw_caption_button( hwnd, hdc, &rect, type, down, grayed, hot );
++    BOOL iconic = !!(get_window_long( hwnd, GWL_STYLE ) & WS_MINIMIZE);
++    draw_caption_button( hwnd, hdc, 0, iconic ? CAPTION_RESTORE_BUTTON : CAPTION_MIN_BUTTON, down, grayed );
+ }
+ 
+ /* Neutron: repaint a single caption button in its current hover/normal state without
+@@ -1637,41 +1700,36 @@ static void set_nc_hot_button( HWND hwnd, UINT ht )
+     if (ht) redraw_nc_button( hwnd, ht );
+ }
+ 
+-static void draw_nc_caption( HDC hdc, RECT *rect, HWND hwnd, DWORD  style,
++static void draw_nc_caption( HDC hdc, const struct nc_caption *caption, HWND hwnd, DWORD  style,
+                              DWORD  ex_style, BOOL active )
+ {
+-    RECT  r = *rect;
++    RECT  r = caption->bar;
+     WCHAR buffer[256];
+     HPEN prev_pen;
+     HMENU sys_menu;
+     BOOL gradient = FALSE;
+-    /* NEUTRON neutron-frame-border-palette: the line under the caption is caption chrome, so it
+-     * takes the caption colour and disappears into the title bar instead of drawing a light
+-     * hairline across it. */
+-    UINT pen_color = active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION;
+     int len;
+ 
++    /* Only a static edge has a line under the caption. Otherwise the title bar covers that row too: a line in
++     * COLOR_ACTIVECAPTION shows under a gradient title bar. */
+     if ((ex_style & (WS_EX_STATICEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE)
+-        pen_color = COLOR_WINDOWFRAME;
+-    prev_pen = NtGdiSelectPen( hdc, get_sys_color_pen( pen_color ));
+-    NtGdiMoveTo( hdc, r.left, r.bottom - 1, NULL );
+-    NtGdiLineTo( hdc, r.right, r.bottom - 1 );
+-    NtGdiSelectPen( hdc, prev_pen );
+-    r.bottom--;
+-
+-    NtUserSystemParametersInfo( SPI_GETGRADIENTCAPTIONS, 0, &gradient, 0 );
+-    draw_caption_bar( hdc, &r, style, active, gradient );
+-
+-    if ((style & WS_SYSMENU) && !(ex_style & WS_EX_TOOLWINDOW))
+     {
+-        if (draw_nc_sys_button( hwnd, hdc, FALSE ))
+-            r.left += get_system_metrics( SM_CXSMICON ) + 2;
++        prev_pen = NtGdiSelectPen( hdc, get_sys_color_pen( COLOR_WINDOWFRAME ));
++        NtGdiMoveTo( hdc, r.left, r.bottom - 1, NULL );
++        NtGdiLineTo( hdc, r.right, r.bottom - 1 );
++        NtGdiSelectPen( hdc, prev_pen );
++        r.bottom--;
+     }
+ 
++    NtUserSystemParametersInfo( SPI_GETGRADIENTCAPTIONS, 0, &gradient, 0 );
++    draw_caption_bar( hdc, &r, style, active, gradient, caption->bar.right - caption->text_right );
++
+     if (style & WS_SYSMENU)
+     {
+         UINT state;
+ 
++        if (!(ex_style & WS_EX_TOOLWINDOW)) draw_nc_sys_button( hwnd, hdc, FALSE );
++
+         /* Go get the sysmenu */
+         sys_menu = NtUserGetSystemMenu( hwnd, FALSE );
+         state = get_menu_state( sys_menu, SC_CLOSE, MF_BYCOMMAND );
+@@ -1679,17 +1737,11 @@ static void draw_nc_caption( HDC hdc, RECT *rect, HWND hwnd, DWORD  style,
+         /* Draw a grayed close button if disabled or if SC_CLOSE is not there */
+         draw_close_button( hwnd, hdc, FALSE,
+                            (state & (MF_DISABLED | MF_GRAYED)) || (state == 0xFFFFFFFF) );
+-        r.right -= get_system_metrics( SM_CYCAPTION ) - 1;
+-
+-        if ((style & WS_MAXIMIZEBOX) || (style & WS_MINIMIZEBOX))
+-        {
+-            draw_max_button( hwnd, hdc, FALSE, !(style & WS_MAXIMIZEBOX) );
+-            r.right -= get_system_metrics( SM_CXSIZE ) + 1;
+-
+-            draw_min_button( hwnd, hdc, FALSE, !(style & WS_MINIMIZEBOX) );
+-            r.right -= get_system_metrics( SM_CXSIZE ) + 1;
+-        }
++        draw_max_button( hwnd, hdc, FALSE, !(style & WS_MAXIMIZEBOX) );
++        draw_min_button( hwnd, hdc, FALSE, !(style & WS_MINIMIZEBOX) );
+     }
++    r.left  = caption->text_left;
++    r.right = max( caption->text_right - 4, r.left );
+ 
+     len = get_window_text( hwnd, buffer, ARRAY_SIZE( buffer ));
+     win_set_flags( hwnd, 0, WIN_CAPTION_STALE );  /* NEUTRON: drawn with the current text */
+@@ -1709,9 +1761,8 @@ static void draw_nc_caption( HDC hdc, RECT *rect, HWND hwnd, DWORD  style,
+         else
+             NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( COLOR_INACTIVECAPTIONTEXT ), NULL );
+         NtGdiGetAndSetDCDword( hdc, NtGdiSetBkMode, TRANSPARENT, NULL );
+-        r.left += 2;
+         DrawTextW( hdc, buffer, -1, &r,
+-                     DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_LEFT );
++                     DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_LEFT | DT_END_ELLIPSIS );
+         NtGdiDeleteObjectApp( NtGdiSelectFont( hdc, hOldFont ));
+     }
+ }
+@@ -1731,25 +1782,26 @@ static BOOL neutron_caption_buffered(void)
+     return on;
+ }
+ 
+-static void draw_nc_caption_buffered( HDC hdc, RECT *rect, HWND hwnd, DWORD style, DWORD ex_style, BOOL active )
++static void draw_nc_caption_buffered( HDC hdc, const struct nc_caption *caption, HWND hwnd, DWORD style, DWORD ex_style, BOOL active )
+ {
++    const RECT *rect = &caption->bar;
+     HBITMAP bitmap, old_bitmap;
+     HDC mem;
+ 
+     if (!neutron_caption_buffered() || (ex_style & WS_EX_LAYOUTRTL) || rect->right <= 0 || rect->bottom <= 0 ||
+         !(mem = NtGdiCreateCompatibleDC( hdc )))
+     {
+-        draw_nc_caption( hdc, rect, hwnd, style, ex_style, active );
++        draw_nc_caption( hdc, caption, hwnd, style, ex_style, active );
+         return;
+     }
+     if (!(bitmap = NtGdiCreateCompatibleBitmap( hdc, rect->right, rect->bottom )))
+     {
+         NtGdiDeleteObjectApp( mem );
+-        draw_nc_caption( hdc, rect, hwnd, style, ex_style, active );
++        draw_nc_caption( hdc, caption, hwnd, style, ex_style, active );
+         return;
+     }
+     old_bitmap = NtGdiSelectBitmap( mem, bitmap );
+-    draw_nc_caption( mem, rect, hwnd, style, ex_style, active );
++    draw_nc_caption( mem, caption, hwnd, style, ex_style, active );
+     NtGdiBitBlt( hdc, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top,
+                  mem, rect->left, rect->top, SRCCOPY, 0, 0 );
+     NtGdiSelectBitmap( mem, old_bitmap );
+@@ -1782,7 +1834,11 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
+     else
+     {
+         DWORD style = get_window_long( hwnd, GWL_STYLE );
+-        draw_caption_bar( hdc, &rc, style, flags & DC_ACTIVE, flags & DC_GRADIENT );
++        int buttons_size = get_system_metrics( SM_CYCAPTION ) - 1;
++
++        if ((style & WS_SYSMENU) && (style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)))
++            buttons_size += 2 * (get_system_metrics( SM_CXSIZE ) + 1);
++        draw_caption_bar( hdc, &rc, style, flags & DC_ACTIVE, flags & DC_GRADIENT, buttons_size );
+     }
+ 
+     /* drawing icon */
+@@ -1852,6 +1908,7 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
+ static void nc_paint( HWND hwnd, HRGN clip )
+ {
+     HDC hdc;
++    struct nc_caption caption;
+     RECT rfuzz, rect, clip_rect;
+     BOOL active;
+     WND *win;
+@@ -1902,28 +1959,24 @@ static void nc_paint( HWND hwnd, HRGN clip )
+         /* NEUTRON neutron-frame-border-palette: a flat border, not a raised 3D bevel. The bevel
+          * highlight is COLOR_BTNHIGHLIGHT -- pure white at Windows' values -- so on a dark CSD
+          * frame it draws exactly the white outline this decoration work exists to remove. */
+-        fill_rect( hdc, &rect, get_sys_color_brush( active ? COLOR_ACTIVEBORDER
+-                                                           : COLOR_INACTIVEBORDER ));
+-        InflateRect( &rect, -1, -1 );
++        /* Only the outer edge, as wide as the EDGE_RAISED bevel it replaces and as adjust_window_rect() reserves. */
++        const int cx = get_system_metrics( SM_CXEDGE ), cy = get_system_metrics( SM_CYEDGE );
++
++        NtGdiSelectBrush( hdc, get_sys_color_brush( active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER ));
++        NtGdiPatBlt( hdc, rect.left, rect.top, rect.right - rect.left, cy, PATCOPY );
++        NtGdiPatBlt( hdc, rect.left, rect.top, cx, rect.bottom - rect.top, PATCOPY );
++        NtGdiPatBlt( hdc, rect.left, rect.bottom - cy, rect.right - rect.left, cy, PATCOPY );
++        NtGdiPatBlt( hdc, rect.right - cx, rect.top, cx, rect.bottom - rect.top, PATCOPY );
++        InflateRect( &rect, -cx, -cy );
+     }
+ 
+     draw_nc_frame( hdc, &rect, active, style, ex_style );
+ 
+-    if ((style & WS_CAPTION) == WS_CAPTION)
++    if (get_nc_caption( hwnd, style, ex_style, &caption ))
+     {
+-        RECT r = rect;
+-        if (ex_style & WS_EX_TOOLWINDOW)
+-        {
+-            r.bottom = rect.top + get_system_metrics( SM_CYSMCAPTION );
+-            rect.top += get_system_metrics( SM_CYSMCAPTION );
+-        }
+-        else {
+-            r.bottom = rect.top + get_system_metrics( SM_CYCAPTION );
+-            rect.top += get_system_metrics( SM_CYCAPTION );
+-        }
+-
+-        if (intersect_rect( &rfuzz, &r, &clip_rect ))
+-            draw_nc_caption_buffered( hdc, &r, hwnd, style, ex_style, active );
++        rect.top = caption.bar.bottom;
++        if (intersect_rect( &rfuzz, &caption.bar, &clip_rect ))
++            draw_nc_caption_buffered( hdc, &caption, hwnd, style, ex_style, active );
+     }
+ 
+     if (has_menu( hwnd, style ))
+@@ -1968,7 +2021,7 @@ static void nc_paint( HWND hwnd, HRGN clip )
+  * non-client area, and our flat border (neutron-frame-border-palette) starts that by filling all of it with the border
+  * colour, caption band included, so a flush from another thread in between showed a blank title bar: Premiere Pro
+  * retitles its window with unchanged text on every in/out point, and the title bar flashed blank on ~25% of them.
+- * The rectangle is the one nc_paint draws the caption in (same frame insets). */
++ * Both take the rectangle from get_nc_caption(). */
+ static BOOL neutron_caption_clip(void)
+ {
+     static int on = -1;
+@@ -1979,7 +2032,8 @@ static BOOL neutron_caption_clip(void)
+ static void paint_caption( HWND hwnd )
+ {
+     DWORD style = get_window_long( hwnd, GWL_STYLE ), ex_style = get_window_long( hwnd, GWL_EXSTYLE );
+-    RECT rect, r, client;
++    struct nc_caption caption;
++    RECT client;
+     BOOL active;
+     WND *win;
+     HRGN rgn;
+@@ -1990,15 +2044,7 @@ static void paint_caption( HWND hwnd )
+     active = win->flags & WIN_NCACTIVATED;
+     release_win_ptr( win );
+ 
+-    get_window_rect_rel( hwnd, COORDS_WINDOW, &rect, get_thread_dpi() );
+-    if (has_static_outer_frame( ex_style ) || has_big_frame( style, ex_style )) InflateRect( &rect, -1, -1 );
+-    if (style & WS_THICKFRAME)
+-        InflateRect( &rect, -(get_system_metrics( SM_CXFRAME ) - get_system_metrics( SM_CXDLGFRAME )),
+-                     -(get_system_metrics( SM_CYFRAME ) - get_system_metrics( SM_CYDLGFRAME )) );
+-    InflateRect( &rect, -(get_system_metrics( SM_CXDLGFRAME ) - get_system_metrics( SM_CXEDGE )),
+-                 -(get_system_metrics( SM_CYDLGFRAME ) - get_system_metrics( SM_CYEDGE )) );  /* WS_CAPTION has WS_BORDER */
+-    r = rect;
+-    r.bottom = rect.top + get_system_metrics( (ex_style & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION );
++    if (!get_nc_caption( hwnd, style, ex_style, &caption )) return;
+ 
+     /* NEUTRON caption-clip: the caption is non-client paint, so leave the client area out, as nc_paint does. An app
+      * that keeps WS_CAPTION but moves its client area over the caption band (WM_NCCALCSIZE) draws its own title bar
+@@ -2015,7 +2061,7 @@ static void paint_caption( HWND hwnd )
+         }
+     }
+     else if (!(hdc = NtUserGetDCEx( hwnd, 0, DCX_USESTYLE | DCX_WINDOW ))) return;
+-    draw_nc_caption_buffered( hdc, &r, hwnd, style, ex_style, active );
++    draw_nc_caption_buffered( hdc, &caption, hwnd, style, ex_style, active );
+     NtUserReleaseDC( hwnd, hdc );
+ 
+     if (NtUserGetAncestor( hwnd, GA_PARENT ) == get_desktop_window())
+@@ -2045,7 +2091,11 @@ static LRESULT handle_nc_activate( HWND hwnd, WPARAM wparam, LPARAM lparam )
+      * attempt to minimize redrawings lead to a not restored caption.
+      */
+     if (wparam) win_set_flags( hwnd, WIN_NCACTIVATED, 0 );
+-    else win_set_flags( hwnd, 0, WIN_NCACTIVATED );
++    else
++    {
++        win_set_flags( hwnd, 0, WIN_NCACTIVATED );
++        set_menu_cues( hwnd, FALSE );  /* Alt+Tab: this window does not see the release of Alt */
++    }
+ 
+     /* NEUTRON ncbutton-appframe: trace only (Windows draws the caption into an app-painted frame even for lparam -1,
+      * his probe round 30; Wine keeps skipping it, see the patch notes) */
+@@ -2135,7 +2185,10 @@ static void handle_nc_calc_size( HWND hwnd, WPARAM wparam, RECT *win_rect )
+ LRESULT handle_nc_hit_test( HWND hwnd, POINT pt )
+ {
+     struct window_rects rects;
++    struct nc_caption caption;
+     DWORD style, ex_style;
++    POINT pos;
++    int i;
+ 
+     TRACE( "hwnd %p pt %d,%d\n", hwnd, pt.x, pt.y );
+ 
+@@ -2147,10 +2200,17 @@ LRESULT handle_nc_hit_test( HWND hwnd, POINT pt )
+ 
+     if (PtInRect( &rects.client, pt )) return HTCLIENT;
+ 
++    /* Check the buttons first: they cover a part of the top border */
++    pos.x = (ex_style & WS_EX_LAYOUTRTL) ? rects.window.right - 1 - pt.x : pt.x - rects.window.left;
++    pos.y = pt.y - rects.window.top;
++    if (get_nc_caption( hwnd, style, ex_style, &caption ))
++        for (i = 0; i < ARRAY_SIZE(caption.button); i++)
++            if (PtInRect( &caption.button[i], pos )) return nc_caption_ht[i];
++
+     /* Check borders */
+     if (has_thick_frame( style, ex_style ))
+     {
+-        InflateRect( &rects.window, -get_system_metrics( SM_CXFRAME ), -get_system_metrics( SM_CYFRAME ));
++        InflateRect( &rects.window, -get_sizing_frame_cx(), -get_sizing_frame_cy() );
+         if (!PtInRect( &rects.window, pt ))
+         {
+             /* Check top sizing border */
+@@ -2183,9 +2243,11 @@ LRESULT handle_nc_hit_test( HWND hwnd, POINT pt )
+             }
+         }
+     }
+-    else  /* No thick frame */
++    else if (pos.y >= caption.bar.bottom)  /* No thick frame; a title bar covers it */
+     {
+-        if (has_dialog_frame( style, ex_style ))
++        if (has_padded_caption( style ))
++            InflateRect( &rects.window, -get_sizing_frame_cx(), -get_sizing_frame_cy() );
++        else if (has_dialog_frame( style, ex_style ))
+             InflateRect( &rects.window, -get_system_metrics( SM_CXDLGFRAME ),
+                          -get_system_metrics( SM_CYDLGFRAME ));
+         else if (has_thin_frame( style ))
+@@ -2195,73 +2257,10 @@ LRESULT handle_nc_hit_test( HWND hwnd, POINT pt )
+     }
+ 
+     /* Check caption */
+-    if ((style & WS_CAPTION) == WS_CAPTION)
++    if (pos.y < caption.bar.bottom)
+     {
+-        if (ex_style & WS_EX_TOOLWINDOW)
+-            rects.window.top += get_system_metrics( SM_CYSMCAPTION ) - 1;
+-        else
+-            rects.window.top += get_system_metrics( SM_CYCAPTION ) - 1;
+-        if (!PtInRect( &rects.window, pt ))
+-        {
+-            BOOL min_or_max_box = (style & WS_SYSMENU) && (style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
+-            if (ex_style & WS_EX_LAYOUTRTL)
+-            {
+-                /* Check system menu */
+-                if ((style & WS_SYSMENU) && !(ex_style & WS_EX_TOOLWINDOW) &&
+-                    get_nc_icon_for_window( hwnd ))
+-                {
+-                    rects.window.right -= get_system_metrics( SM_CYCAPTION ) - 1;
+-                    if (pt.x > rects.window.right) return HTSYSMENU;
+-                }
+-
+-                /* Check close button */
+-                if (style & WS_SYSMENU)
+-                {
+-                    rects.window.left += get_system_metrics( SM_CYCAPTION );
+-                    if (pt.x < rects.window.left) return HTCLOSE;
+-                }
+-
+-                if (min_or_max_box && !(ex_style & WS_EX_TOOLWINDOW))
+-                {
+-                    /* Check maximize box */
+-                    rects.window.left += get_system_metrics( SM_CXSIZE );
+-                    if (pt.x < rects.window.left) return HTMAXBUTTON;
+-
+-                    /* Check minimize box */
+-                    rects.window.left += get_system_metrics( SM_CXSIZE );
+-                    if (pt.x < rects.window.left) return HTMINBUTTON;
+-                }
+-            }
+-            else
+-            {
+-                /* Check system menu */
+-                if ((style & WS_SYSMENU) && !(ex_style & WS_EX_TOOLWINDOW) &&
+-                    get_nc_icon_for_window( hwnd ))
+-                {
+-                    rects.window.left += get_system_metrics( SM_CYCAPTION ) - 1;
+-                    if (pt.x < rects.window.left) return HTSYSMENU;
+-                }
+-
+-                /* Check close button */
+-                if (style & WS_SYSMENU)
+-                {
+-                    rects.window.right -= get_system_metrics( SM_CYCAPTION );
+-                    if (pt.x > rects.window.right) return HTCLOSE;
+-                }
+-
+-                if (min_or_max_box && !(ex_style & WS_EX_TOOLWINDOW))
+-                {
+-                    /* Check maximize box */
+-                    rects.window.right -= get_system_metrics( SM_CXSIZE );
+-                    if (pt.x > rects.window.right) return HTMAXBUTTON;
+-
+-                    /* Check minimize box */
+-                    rects.window.right -= get_system_metrics( SM_CXSIZE );
+-                    if (pt.x > rects.window.right) return HTMINBUTTON;
+-                }
+-            }
+-            return HTCAPTION;
+-        }
++        if (caption.text_left > caption.icon.x && pos.x >= caption.bar.left && pos.x < caption.text_left) return HTSYSMENU;
++        return HTCAPTION;
+     }
+ 
+     /* Check menu bar */
+@@ -2395,6 +2394,7 @@ static BOOL get_dwm_caption_layout( HWND hwnd, struct dwm_caption_layout *l )
+     width = rects.window.right - rects.window.left;
+     l->zoomed = !!(style & WS_MAXIMIZE);
+     right = width;
++    if (!l->zoomed && rects.window.right - rects.client.right >= adj.right) right -= adj.right;  /* hidden frame */
+     left = 0;
+     l->visible.left = 0;
+     l->visible.right = width;
+@@ -3125,6 +3125,7 @@ static LRESULT handle_nc_mouse_leave( HWND hwnd )
+ }
+ 
+ 
++static LRESULT handle_get_title_bar_info_ex( HWND hwnd, TITLEBARINFOEX *info );
+ static LRESULT default_window_proc_body( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL ansi );
+ 
+ /* NEUTRON nc-window-dpi: DefWindowProc handles hwnd's non-client area at hwnd's own dpi (PMv2). */
+@@ -3210,6 +3211,10 @@ static LRESULT default_window_proc_body( HWND hwnd, UINT msg, WPARAM wparam, LPA
+         result = handle_nc_mouse_leave( hwnd );
+         break;
+ 
++    case WM_GETTITLEBARINFOEX:
++        result = handle_get_title_bar_info_ex( hwnd, (TITLEBARINFOEX *)lparam );
++        break;
++
+     case WM_RBUTTONUP:
+         {
+             POINT pt;
+@@ -3526,7 +3531,10 @@ static LRESULT default_window_proc_body( HWND hwnd, UINT msg, WPARAM wparam, LPA
+             if (!(HIWORD( lparam ) & KEYDATA_PREVSTATE) || !neutron_alt_repeat())
+             {
+                 if ((wparam == VK_MENU || wparam == VK_LMENU || wparam == VK_RMENU) && !menu_sys_key)
++                {
+                     menu_sys_key = 1;
++                    set_menu_cues( hwnd, TRUE );
++                }
+                 else
+                     menu_sys_key = 0;
+             }
+@@ -3556,6 +3564,7 @@ static LRESULT default_window_proc_body( HWND hwnd, UINT msg, WPARAM wparam, LPA
+         if (((wparam == VK_MENU || wparam == VK_LMENU || wparam == VK_RMENU) && menu_sys_key) ||
+             (wparam == VK_F10 && f10_key))
+             send_message( NtUserGetAncestor( hwnd, GA_ROOT ), WM_SYSCOMMAND, SC_KEYMENU, 0 );
++        if (wparam == VK_MENU || wparam == VK_LMENU || wparam == VK_RMENU) set_menu_cues( hwnd, FALSE );
+         menu_sys_key = f10_key = 0;
+         break;
+ 
+@@ -3846,6 +3855,42 @@ LRESULT desktop_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
+  */
+ static BOOL get_title_bar_info( HWND hwnd, TITLEBARINFO *info );
+ 
++static void nc_caption_rect_to_screen( RECT *rect, const RECT *window, DWORD ex_style )
++{
++    if (ex_style & WS_EX_LAYOUTRTL) SetRect( rect, window->right - rect->right, window->top + rect->top,
++                                             window->right - rect->left, window->top + rect->bottom );
++    else OffsetRect( rect, window->left, window->top );
++}
++
++/* WM_GETTITLEBARINFOEX: NtUserGetTitleBarInfo() and the buttons */
++static LRESULT handle_get_title_bar_info_ex( HWND hwnd, TITLEBARINFOEX *info )
++{
++    TITLEBARINFO basic = { .cbSize = sizeof(basic) };
++    DWORD style = get_window_long( hwnd, GWL_STYLE ), ex_style = get_window_long( hwnd, GWL_EXSTYLE );
++    struct nc_caption caption;
++    RECT window;
++    int i;
++
++    if (!info || info->cbSize != sizeof(*info) || !get_title_bar_info( hwnd, &basic )) return 0;
++    info->rcTitleBar = basic.rcTitleBar;
++    memcpy( info->rgstate, basic.rgstate, sizeof(info->rgstate) );
++    memset( info->rgrect, 0, sizeof(info->rgrect) );
++    info->rgrect[0] = basic.rcTitleBar;
++    if (get_nc_caption( hwnd, style, ex_style, &caption ))
++    {
++        static const int index[3] = { 2, 3, 5 };
++
++        get_window_rect( hwnd, &window, get_thread_dpi() );
++        for (i = 0; i < ARRAY_SIZE(index); i++)
++        {
++            if (IsRectEmpty( &caption.button[i] )) continue;
++            info->rgrect[index[i]] = caption.button[i];
++            nc_caption_rect_to_screen( &info->rgrect[index[i]], &window, ex_style );
++        }
++    }
++    return 1;
++}
++
+ /* NEUTRON nc-window-dpi: report the title bar at the size it is drawn (the window's dpi for PMv2) */
+ BOOL WINAPI NtUserGetTitleBarInfo( HWND hwnd, TITLEBARINFO *info )
+ {
+@@ -3857,7 +3902,9 @@ BOOL WINAPI NtUserGetTitleBarInfo( HWND hwnd, TITLEBARINFO *info )
+ 
+ static BOOL get_title_bar_info( HWND hwnd, TITLEBARINFO *info )
+ {
++    struct nc_caption caption;
+     DWORD style, ex_style;
++    RECT window;
+ 
+     TRACE( "(%p %p)\n", hwnd, info );
+ 
+@@ -3876,15 +3923,19 @@ static BOOL get_title_bar_info( HWND hwnd, TITLEBARINFO *info )
+ 
+     style = get_window_long( hwnd, GWL_STYLE );
+     ex_style = get_window_long( hwnd, GWL_EXSTYLE );
+-    get_inside_rect( hwnd, COORDS_SCREEN, &info->rcTitleBar, style, ex_style );
+-
+-    info->rcTitleBar.bottom = info->rcTitleBar.top;
+-    if (ex_style & WS_EX_TOOLWINDOW)
+-        info->rcTitleBar.bottom += get_system_metrics( SM_CYSMCAPTION );
++    if (get_nc_caption( hwnd, style, ex_style, &caption ))
++    {
++        /* as Windows: from the dialog frame down, without the icon */
++        info->rcTitleBar = caption.bar;
++        info->rcTitleBar.top = max( caption.bar.top, get_system_metrics( SM_CYDLGFRAME ));
++        if (caption.text_left > caption.icon.x) info->rcTitleBar.left += get_system_metrics( SM_CXSMICON );
++        get_window_rect( hwnd, &window, get_thread_dpi() );
++        nc_caption_rect_to_screen( &info->rcTitleBar, &window, ex_style );
++    }
+     else
+     {
+-        info->rcTitleBar.bottom += get_system_metrics( SM_CYCAPTION );
+-        info->rcTitleBar.left += get_system_metrics( SM_CXSIZE );
++        get_inside_rect( hwnd, COORDS_SCREEN, &info->rcTitleBar, style, ex_style );
++        info->rcTitleBar.bottom = info->rcTitleBar.top;
+     }
+ 
+     memset( info->rgstate, 0, sizeof(info->rgstate) );
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+index b603f80..0b34b3f 100644
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -161,6 +161,16 @@ static HMENU top_popup_hmenu;
+ /* Flag set by NtUserEndMenu() to force an exit from menu tracking */
+ static BOOL exit_menu = FALSE;
+ 
++/* Menus show the underlined letters only while they are used with the keyboard: from the press of Alt, or while a menu
++ * opened by a key is open. SPI_GETKEYBOARDCUES ("Underline access keys when available") shows them always. */
++static BOOL menu_cues;
++
++static BOOL menu_cues_visible(void)
++{
++    BOOL always = FALSE;
++    return menu_cues || (NtUserSystemParametersInfo( SPI_GETKEYBOARDCUES, 0, &always, 0 ) && always);
++}
++
+ static SIZE menucharsize;
+ static UINT od_item_height; /* default owner drawn item height */
+ 
+@@ -2264,9 +2274,7 @@ static void calc_menu_bar_size( HDC hdc, RECT *rect, struct menu *menu, HWND own
+     if (!rect || !menu || !menu->nItems) return;
+ 
+     TRACE( "rect %p %s\n", rect, wine_dbgstr_rect( rect ));
+-    /* Start with a 1 pixel top border.
+-       This corresponds to the difference between SM_CYMENU and SM_CYMENUSIZE. */
+-    SetRect( &menu->items_rect, 0, 0, rect->right - rect->left, 1 );
++    SetRect( &menu->items_rect, 0, 0, rect->right - rect->left, 0 );
+     start = 0;
+     help_pos = ~0u;
+     menu->textOffset = 0;
+@@ -2300,8 +2308,10 @@ static void calc_menu_bar_size( HDC hdc, RECT *rect, struct menu *menu, HWND own
+ 
+     OffsetRect( &menu->items_rect, rect->left, rect->top );
+     menu->Width = menu->items_rect.right - menu->items_rect.left;
+-    menu->Height = menu->items_rect.bottom - menu->items_rect.top;
+-    rect->bottom = menu->items_rect.bottom;
++    /* The bar ends with a border of 1 pixel below the items.
++       This corresponds to the difference between SM_CYMENU and SM_CYMENUSIZE. */
++    menu->Height = menu->items_rect.bottom - menu->items_rect.top + 1;
++    rect->bottom = menu->items_rect.bottom + 1;
+ 
+     /* Flush right all items between the MF_RIGHTJUSTIFY and */
+     /* the last item (if several lines, only move the last line) */
+@@ -2755,7 +2765,16 @@ static void draw_menu_item( HWND hwnd, struct menu *menu, HWND owner, HDC hdc,
+         }
+     }
+     else
++    {
+         fill_rect( hdc, &rect, get_sys_color_brush(bkgnd) );
++        if (menu_bar && rect.bottom == menu->items_rect.bottom)
++        {
++            /* the first row of the separator, see NtUserDrawMenuBarTemp */
++            RECT line = rect;
++            line.top = line.bottom - 1;
++            fill_rect( hdc, &line, get_sys_color_brush( COLOR_3DFACE ));
++        }
++    }
+ 
+     NtGdiGetAndSetDCDword( hdc, NtGdiSetBkMode, TRANSPARENT, NULL );
+ 
+@@ -2899,6 +2918,7 @@ static void draw_menu_item( HWND hwnd, struct menu *menu, HWND owner, HDC hdc,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE :
+             DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+ 
++        if (!menu_cues_visible()) format |= DT_HIDEPREFIX;
+         if (!(menu->dwStyle & MNS_CHECKORBMP))
+             rect.left += menu->textOffset;
+ 
+@@ -2982,6 +3002,7 @@ DWORD WINAPI NtUserDrawMenuBarTemp( HWND hwnd, HDC hdc, RECT *rect, HMENU handle
+     BOOL flat_menu = FALSE;
+     HFONT prev_font = 0;
+     struct menu *menu;
++    RECT r;
+     UINT i, retvalue;
+ 
+     NtUserSystemParametersInfo( SPI_GETFLATMENU, 0, &flat_menu, 0 );
+@@ -3002,13 +3023,11 @@ DWORD WINAPI NtUserDrawMenuBarTemp( HWND hwnd, HDC hdc, RECT *rect, HMENU handle
+ 
+     fill_rect( hdc, rect, get_sys_color_brush( flat_menu ? COLOR_MENUBAR : COLOR_MENU ));
+ 
+-    /* NEUTRON neutron-frame-border-palette: the rule under the menu bar takes the menu bar's own
+-     * colour, not COLOR_3DFACE. It was only ever invisible because the prefix theme darkened the
+-     * whole classic palette; with the button family back at Windows' values it drew a white line
+-     * across the top of every menued window. */
+-    NtGdiSelectPen( hdc, get_sys_color_pen( flat_menu ? COLOR_MENUBAR : COLOR_MENU ));
+-    NtGdiMoveTo( hdc, rect->left, rect->bottom, NULL );
+-    NtGdiLineTo( hdc, rect->right, rect->bottom );
++    /* The separator is two rows, as on Windows 11: the last row of the items and the border below them. The row after
++     * that belongs to the client area. */
++    r = *rect;
++    r.top = max( r.top, r.bottom - 2 );
++    fill_rect( hdc, &r, get_sys_color_brush( COLOR_3DFACE ));
+ 
+     if (menu->nItems)
+     {
+@@ -3026,6 +3045,24 @@ DWORD WINAPI NtUserDrawMenuBarTemp( HWND hwnd, HDC hdc, RECT *rect, HMENU handle
+     return retvalue;
+ }
+ 
++void set_menu_cues( HWND hwnd, BOOL show )
++{
++    struct menu *menu;
++    RECT rect;
++    HDC hdc;
++
++    if (menu_cues == show) return;
++    menu_cues = show;
++
++    hwnd = NtUserGetAncestor( hwnd, GA_ROOT );
++    if (!(get_window_long( hwnd, GWL_STYLE ) & WS_VISIBLE) || is_win_menu_disallowed( hwnd )) return;
++    if (!(menu = unsafe_menu_ptr( get_menu( hwnd ))) || !menu->Height) return;
++    if (!(hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_WINDOW ))) return;
++    SetRect( &rect, menu->items_rect.left, menu->items_rect.top, menu->items_rect.right, menu->items_rect.top + menu->Height );
++    NtUserDrawMenuBarTemp( hwnd, hdc, &rect, menu->handle, 0 );
++    NtUserReleaseDC( hwnd, hdc );
++}
++
+ static UINT get_scroll_arrow_height( const struct menu *menu )
+ {
+     return menu_char_size().cy + 4;
+@@ -4733,6 +4770,7 @@ static BOOL exit_tracking( HWND hwnd, BOOL is_popup )
+     TRACE( "hwnd=%p\n", hwnd );
+ 
+     send_message( hwnd, WM_EXITMENULOOP, is_popup, 0 );
++    set_menu_cues( hwnd, FALSE );
+     NtUserShowCaret( 0 );
+     top_popup = 0;
+     top_popup_hmenu = NULL;
+@@ -4806,6 +4844,7 @@ void track_keyboard_menu_bar( HWND hwnd, UINT wparam, WCHAR ch )
+ 
+     if (!is_menu( menu )) return;
+ 
++    set_menu_cues( hwnd, TRUE );
+     init_tracking( hwnd, menu, FALSE, flags );
+ 
+     /* fetch the window menu again, it may have changed */
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index a957cc7..986a0a2 100644
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -153,6 +153,7 @@ extern BOOL is_menu( HMENU handle );
+ extern HWND is_menu_active(void);
+ extern LRESULT popup_menu_window_proc( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, BOOL ansi );
+ extern BOOL set_window_menu( HWND hwnd, HMENU handle );
++extern void set_menu_cues( HWND hwnd, BOOL show );
+ extern void track_keyboard_menu_bar( HWND hwnd, UINT wparam, WCHAR ch );
+ extern void track_mouse_menu_bar( HWND hwnd, INT ht, int x, int y );
+ 
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index cb41911..da865ff 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2886,6 +2886,23 @@ static BOOL neutron_x11_max_clip(void)
+     return on;
+ }
+ 
++/* On Windows 10 and 11 the sizing border of a window is there (window rect, hit test) but not visible at the left,
++ * right and bottom, and the title bar covers it at the top. The desktop draws the thin line around the window. */
++static BOOL hide_sizing_border( UINT style, UINT ex_style, const struct window_rects *rects, UINT dpi, RECT *border )
++{
++    memset( border, 0, sizeof(*border) );
++    if ((style & WS_CAPTION) != WS_CAPTION) return FALSE;
++    if ((style & (WS_MINIMIZE | WS_CHILD)) || (ex_style & WS_EX_LAYERED)) return FALSE;
++    if (!NtUserAdjustWindowRect( border, style & (WS_CAPTION | WS_THICKFRAME), FALSE, ex_style & ~WS_EX_CLIENTEDGE, dpi )) return FALSE;
++    /* the title bar covers the top border, except of a maximized window, which has its whole frame outside the work area */
++    border->top = (style & WS_MAXIMIZE) ? -border->bottom : 0;
++    /* a window that uses that space for its client area draws its own frame */
++    return !(rects->client.left - rects->window.left < -border->left ||
++             rects->client.top - rects->window.top < -border->top ||
++             rects->window.right - rects->client.right < border->right ||
++             rects->window.bottom - rects->client.bottom < border->bottom);
++}
++
+ static RECT get_visible_rect( HWND hwnd, BOOL shaped, UINT style, UINT ex_style, const struct window_rects *rects )
+ {
+     UINT dpi = get_dpi_for_window( hwnd ), style_mask, ex_style_mask;
+@@ -2893,7 +2910,17 @@ static RECT get_visible_rect( HWND hwnd, BOOL shaped, UINT style, UINT ex_style,
+ 
+     if (get_present_rect( hwnd, &rect, get_thread_dpi() )) return rect;
+     if (IsRectEmpty( &rects->window ) || EqualRect( &rects->window, &rects->client ) || shaped || !decorated_mode) return rects->window;
+-    if (!user_driver->pGetWindowStyleMasks( hwnd, style, ex_style, &style_mask, &ex_style_mask )) return rects->window;
++    if (!user_driver->pGetWindowStyleMasks( hwnd, style, ex_style, &style_mask, &ex_style_mask ))
++    {
++        if (!hide_sizing_border( style, ex_style, rects, dpi, &rect )) return rects->window;
++        visible_rect = rects->window;
++        visible_rect.left   -= rect.left;
++        visible_rect.top    -= rect.top;
++        visible_rect.right  -= rect.right;
++        visible_rect.bottom -= rect.bottom;
++        if (visible_rect.top >= visible_rect.bottom || visible_rect.left >= visible_rect.right) return rects->window;
++        return visible_rect;
++    }
+     if (!NtUserAdjustWindowRect( &rect, style & style_mask, FALSE, ex_style & ex_style_mask, dpi )) return rects->window;
+     if (neutron_decor_client_frame() && !IsRectEmpty( &rects->client ) &&
+         (rects->client.left - rects->window.left < -rect.left || rects->client.top - rects->window.top < -rect.top ||
+@@ -8636,6 +8663,26 @@ static BOOL set_raw_window_pos( HWND hwnd, RECT rect, UINT flags, BOOL internal
+ 
+     rect = map_window_rect_raw_to_virt( rect, get_thread_dpi() );
+ 
++    if (flags & WINE_SWP_VISIBLE_RECT)
++    {
++        struct window_rects rects;
++        RECT visible, dummy;
++        HRGN shape = 0;
++
++        flags &= ~WINE_SWP_VISIBLE_RECT;
++        get_window_region( hwnd, FALSE, &shape, &dummy );
++        if (get_window_rects( hwnd, COORDS_PARENT, &rects, get_thread_dpi() ))
++        {
++            visible = get_visible_rect( hwnd, !!shape, get_window_long( hwnd, GWL_STYLE ),
++                                        get_window_long( hwnd, GWL_EXSTYLE ), &rects );
++            rect.left   -= visible.left - rects.window.left;
++            rect.top    -= visible.top - rects.window.top;
++            rect.right  += rects.window.right - visible.right;
++            rect.bottom += rects.window.bottom - visible.bottom;
++        }
++        if (shape) NtGdiDeleteObjectApp( shape );
++    }
++
+     if (internal)
+     {
+         NtUserSetInternalWindowPos( hwnd, SW_SHOW, &rect, NULL );
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index c247ad4..3d1549d 100644
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -4063,7 +4063,17 @@ static BOOL wayland_surface_reconfigure_xdg(struct wayland_surface *surface,
+                                                   window->state))
+     {
+         surface->current = surface->requested;
+-        memset(&surface->requested, 0, sizeof(surface->requested));
++        /* The initial configure is acknowledged here so that the first frame can be shown, but a tile
++         * is a size the window has to take: keep it for wayland_configure_window(), without a second ack. */
++        if ((surface->requested.state & WAYLAND_SURFACE_CONFIG_STATE_TILED) &&
++            !(surface->requested.state & (WAYLAND_SURFACE_CONFIG_STATE_MAXIMIZED |
++                                          WAYLAND_SURFACE_CONFIG_STATE_FULLSCREEN)) &&
++            (surface->requested.width != width || surface->requested.height != height))
++        {
++            surface->requested.processed = FALSE;
++            surface->requested.neutron_noack = TRUE;
++        }
++        else memset(&surface->requested, 0, sizeof(surface->requested));
+         /* Decoration changes must go through the message loop. */
+         surface->requested.decor = surface->current.decor;
+         surface->current.decor = 0;
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index d08181e..4dd4225 100644
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -1867,7 +1867,8 @@ static BOOL neutron_dialog_fixed(HWND hwnd)
+ {
+     DWORD style = NtUserGetWindowLongW(hwnd, GWL_STYLE), exstyle = NtUserGetWindowLongW(hwnd, GWL_EXSTYLE);
+     return neutron_fixed_size_hint_on() && !(style & (WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CHILD)) &&
+-           (NtUserGetWindowRelative(hwnd, GW_OWNER) || (exstyle & WS_EX_DLGMODALFRAME));
++           (NtUserGetWindowRelative(hwnd, GW_OWNER) || (exstyle & WS_EX_DLGMODALFRAME) ||
++            (style & WS_CAPTION) == WS_CAPTION);
+ }
+ 
+ /* NEUTRON dialog-proto keep-focus (wmfix 12-08). Windows: disabling a dialog's owner after the dialog is shown (a custom
+@@ -4517,6 +4518,11 @@ static void wayland_configure_window(HWND hwnd)
+         else if (!sc_send) flags |= SWP_NOSENDCHANGING;
+     }
+ 
++    /* A tile or a maximized window has that size on screen; win32u adds the hidden sizing border around it. */
++    if ((state & (WAYLAND_SURFACE_CONFIG_STATE_TILED | WAYLAND_SURFACE_CONFIG_STATE_MAXIMIZED)) &&
++        !(state & WAYLAND_SURFACE_CONFIG_STATE_FULLSCREEN) && !(flags & SWP_NOSIZE))
++        flags |= WINE_SWP_VISIBLE_RECT;
++
+     ERR("neutron-cfg: configure_window hwnd=%p SetRawWindowPos rect=(%ld,%ld,%ld,%ld) flags=%#x %s%s\n",
+         hwnd, (long)rect.left, (long)rect.top, (long)rect.right, (long)rect.bottom, flags,
+         (flags & SWP_NOSIZE) ? "NOSIZE" : "RESIZE", maxkeep ? " (maxkeep)" : "");
+diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
+index b7edfe6..d60a623 100644
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -365,6 +365,7 @@ struct gdi_device_manager
+ #define WINE_DM_UNSUPPORTED 0x80000000
+ #define WINE_SWP_FULLSCREEN 0x80000000
+ #define WINE_SWP_RESIZABLE  0x40000000
++#define WINE_SWP_VISIBLE_RECT 0x10000000 /* NtUserSetRawWindowPos: the rect is that of the visible part of the window */
+ 
+ struct vulkan_driver_funcs;
+ struct opengl_driver_funcs;
+diff --git a/include/winuser.h b/include/winuser.h
+index 1ff011b..74cda87 100644
+--- a/include/winuser.h
++++ b/include/winuser.h
+@@ -3196,6 +3196,13 @@ typedef struct tagTITLEBARINFO {
+     DWORD rgstate[CCHILDREN_TITLEBAR+1];
+ } TITLEBARINFO, *PTITLEBARINFO, *LPTITLEBARINFO;
+ 
++typedef struct tagTITLEBARINFOEX {
++    DWORD cbSize;
++    RECT  rcTitleBar;
++    DWORD rgstate[CCHILDREN_TITLEBAR+1];
++    RECT  rgrect[CCHILDREN_TITLEBAR+1];
++} TITLEBARINFOEX, *PTITLEBARINFOEX, *LPTITLEBARINFOEX;
++
+ /* used by GetLastInputInfo */
+ typedef struct tagLASTINPUTINFO {
+     UINT cbSize;
+diff --git a/server/token.c b/server/token.c
+index 8863867..0abdf6b 100644
+--- a/server/token.c
++++ b/server/token.c
+@@ -80,6 +80,7 @@ static const struct sid local_sid = { SID_REVISION, 1, SECURITY_LOCAL_SID_AUTHOR
+ static const struct sid interactive_sid = { SID_REVISION, 1, SECURITY_NT_AUTHORITY, { SECURITY_INTERACTIVE_RID } };
+ static const struct sid anonymous_logon_sid = { SID_REVISION, 1, SECURITY_NT_AUTHORITY, { SECURITY_ANONYMOUS_LOGON_RID } };
+ static const struct sid authenticated_user_sid = { SID_REVISION, 1, SECURITY_NT_AUTHORITY, { SECURITY_AUTHENTICATED_USER_RID } };
++static const struct sid medium_label_sid = { SID_REVISION, 1, SECURITY_MANDATORY_LABEL_AUTHORITY, { SECURITY_MANDATORY_MEDIUM_RID } };
+ static const struct sid high_label_sid = { SID_REVISION, 1, SECURITY_MANDATORY_LABEL_AUTHORITY, { SECURITY_MANDATORY_HIGH_RID } };
+ 
+ static struct luid prev_luid_value = { 1000, 0 };
+@@ -774,6 +775,9 @@ struct token *token_create_admin( unsigned primary, int impersonation_level, int
+     };
+     /* note: we don't include non-builtin groups here for the user -
+      * telling us these is the job of a client-side program */
++    /* TokenElevationTypeLimited is the filtered token of a normal process: Administrators is there for
++     * deny only and the integrity level is medium. The full token is given by elevate_token() / "runas". */
++    const BOOL limited = elevation == TokenElevationTypeLimited;
+     const struct sid_attrs admin_groups[] =
+     {
+         { &world_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY },
+@@ -781,7 +785,8 @@ struct token *token_create_admin( unsigned primary, int impersonation_level, int
+         { &interactive_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY },
+         { &authenticated_user_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY },
+         { &domain_users_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY|SE_GROUP_OWNER },
+-        { &alias_admins_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY|SE_GROUP_OWNER },
++        { &alias_admins_sid, limited ? SE_GROUP_USE_FOR_DENY_ONLY
++                                     : SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY|SE_GROUP_OWNER },
+         { &alias_users_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY },
+         { &logon_sid, SE_GROUP_ENABLED|SE_GROUP_ENABLED_BY_DEFAULT|SE_GROUP_MANDATORY|SE_GROUP_LOGON_ID },
+     };
+@@ -795,7 +800,7 @@ struct token *token_create_admin( unsigned primary, int impersonation_level, int
+     /* Assign a high security label to the token. The default would be medium
+      * but Wine provides admin access to all applications right now so high
+      * makes more sense for the time being. */
+-    if (!token_assign_label( token, &high_label_sid ))
++    if (!token_assign_label( token, limited ? &medium_label_sid : &high_label_sid ))
+     {
+         release_object( token );
+         return NULL;
