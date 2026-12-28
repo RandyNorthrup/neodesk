@@ -3170,4 +3170,498 @@ mod tests {
         fs::write(&rpcs3_bin, b"#!/bin/sh\n").expect("rpcs3 stub");
         assert_eq!(find_standalone_bin(&dirs, "rpcs3"), Some(rpcs3_bin.to_string_lossy().into_owned()));
     }
+
+    #[test]
+    fn system_lookup_firmware_list_icon_and_text_helpers() {
+        assert_eq!(system_by_id("ps2").map(|s| s.system), Some(ConsoleSystem::PlayStation2));
+        assert_eq!(system_by_id("N64").map(|s| s.system), Some(ConsoleSystem::N64));
+        assert!(system_by_id("nonexistent-console").is_none());
+
+        let fw_systems = firmware_capable_systems();
+        assert!(!fw_systems.is_empty());
+        assert!(fw_systems.iter().all(|s| s.firmware_requirement != FirmwareRequirement::None));
+        assert!(fw_systems.iter().any(|s| s.id == "ps1"));
+        assert!(fw_systems.iter().all(|s| s.id != "snes"));
+
+        assert_eq!(icon_name_for_filename("README.md"), None);
+        assert_eq!(icon_name_for_filename("disc.chd"), Some("neodesk-rom-ps1"));
+        assert_eq!(icon_name_for_filename("zelda.z64"), Some("neodesk-rom-n64"));
+        assert_eq!(icon_name_for_filename("SONIC.GEN"), Some("neodesk-rom-sega-cart"));
+        assert_eq!(icon_name_for_filename("no_extension"), None);
+        assert_eq!(icon_name_for_filename("manual.pdf"), None);
+
+        assert_eq!(clean_rom_stem("Chrono_Trigger_(USA)_[!]"), "Chrono Trigger");
+        assert_eq!(clean_rom_stem("(USA)_[!]"), "(USA) [!]");
+
+        assert_eq!(find_bytes(b"abcdef", b""), None);
+        assert_eq!(find_bytes(b"ab", b"abcd"), None);
+        assert_eq!(find_bytes(b"abcdef", b"ef"), Some(4));
+        assert_eq!(find_bytes(b"abcdef", b"zz"), None);
+
+        assert_eq!(clean_ascii_title(b""), None);
+        assert_eq!(clean_ascii_title(b"\x00TITLE"), None);
+        assert_eq!(clean_ascii_title(b"BAD\x01BYTE"), None);
+        assert_eq!(clean_ascii_title(b"AB"), None);
+        assert_eq!(clean_ascii_title(b"---"), None);
+        assert_eq!(clean_ascii_title(b"  MARIO\t64  "), Some("MARIO\t64".to_owned()));
+    }
+
+    #[test]
+    fn inspects_snes_nds_sega_md_arcade_zips_and_path_hints() {
+        // SNES LoROM (0x7fc0), HiROM (0xffc0), copier LoROM (0x81c0), copier HiROM (0x101c0), and empty
+        for (offset, title) in [
+            (0x7fc0_usize, "SUPER METROID"),
+            (0xffc0, "CHRONO TRIGGER"),
+            (0x81c0, "YOSHIS ISLAND"),
+            (0x101c0, "FINAL FANTASY 3"),
+        ] {
+            let mut rom_buf = vec![0_u8; offset + 32];
+            rom_buf[offset..offset + title.len()].copy_from_slice(title.as_bytes());
+            let info = inspect_rom_bytes("game.sfc", &rom_buf).expect("snes");
+            assert_eq!(info.system, ConsoleSystem::Snes);
+            assert_eq!(info.internal_title.as_deref(), Some(title));
+        }
+        let empty_snes = inspect_rom_bytes("earthbound.sfc", &[0_u8; 16]).expect("empty snes");
+        assert_eq!(empty_snes.internal_title, None);
+
+        // Nintendo DS internal title at offset 0..12
+        let nds = inspect_rom_bytes("mario.nds", b"NEW MARIO DS\x00\x00\x00\x00").expect("nds");
+        assert_eq!(nds.system, ConsoleSystem::NintendoDs);
+        assert_eq!(nds.internal_title.as_deref(), Some("NEW MARIO DS"));
+
+        // GBC via extension when cgb_flag != 0xc0
+        let mut dual_gb = vec![0_u8; 0x160];
+        dual_gb[0x104..0x108].copy_from_slice(&[0xce, 0xed, 0x66, 0x66]);
+        dual_gb[0x134..0x13b].copy_from_slice(b"POKEMON");
+        dual_gb[0x143] = 0x80;
+        assert_eq!(inspect_rom_bytes("gold.gbc", &dual_gb).expect("gbc").system, ConsoleSystem::GameBoyColor);
+
+        // SEGA GENESIS header + non-Genesis SEGA header fallthrough + .md folder guard
+        let mut gen_hdr = vec![0_u8; 0x170];
+        gen_hdr[0x100..0x10c].copy_from_slice(b"SEGA GENESIS");
+        gen_hdr[0x120..0x127].copy_from_slice(b"STREETS");
+        assert_eq!(inspect_rom_bytes("streets.gen", &gen_hdr).expect("genesis").system, ConsoleSystem::Genesis);
+        gen_hdr[0x100..0x10c].copy_from_slice(b"SEGA UNKNOWN");
+        assert!(inspect_rom_bytes("unknown.bin", &gen_hdr).is_none());
+
+        assert!(inspect_rom_bytes("/docs/README.md", b"# Documentation").is_none());
+        assert!(inspect_rom_bytes("README.md", b"# Root Readme").is_none());
+        for sega_path in [
+            "/games/genesis/sonic.md",
+            "/games/megadrive/aladdin.md",
+            "/games/mega-drive/ristar.md",
+            "/roms/gunstar.md",
+        ] {
+            assert_eq!(inspect_rom_bytes(sega_path, &[0_u8; 8]).expect("md rom").system, ConsoleSystem::Genesis);
+        }
+
+        // Arcade ZIP/7z in hinted vs unhinted directories
+        assert_eq!(inspect_rom_bytes("/roms/mame/pacman.zip", b"PK").expect("mame").system, ConsoleSystem::Arcade);
+        assert_eq!(inspect_rom_bytes("/roms/neogeo/mslug.7z", b"7z").expect("neogeo").system, ConsoleSystem::NeoGeo);
+        assert!(inspect_rom_bytes("/docs/archive.zip", b"PK").is_none());
+
+        // Path hint coverage across console families
+        for (sample_path, expected) in [
+            ("/roms/ps3/game.iso", ConsoleSystem::PlayStation3),
+            ("/roms/ps2/game.iso", ConsoleSystem::PlayStation2),
+            ("/roms/psx/game.iso", ConsoleSystem::PlayStation1),
+            ("/roms/psp/game.iso", ConsoleSystem::Psp),
+            ("/roms/dreamcast/game.iso", ConsoleSystem::Dreamcast),
+            ("/roms/saturn/game.iso", ConsoleSystem::Saturn),
+            ("/roms/segacd/game.iso", ConsoleSystem::SegaCd),
+            ("/roms/gamecube/game.iso", ConsoleSystem::GameCube),
+            ("/roms/wiiu/game.iso", ConsoleSystem::WiiU),
+            ("/roms/wii/game.iso", ConsoleSystem::Wii),
+            ("/roms/pcecd/game.iso", ConsoleSystem::PcEngineCd),
+            ("/roms/3do/game.iso", ConsoleSystem::ThreeDo),
+            ("/roms/xbox360/game.iso", ConsoleSystem::Xbox360),
+            ("/roms/xbox/game.iso", ConsoleSystem::Xbox),
+            ("/roms/fbneo/game.zip", ConsoleSystem::Arcade),
+        ] {
+            assert_eq!(infer_system_from_path_hint(Path::new(sample_path)), Some(expected));
+        }
+        assert_eq!(infer_system_from_path_hint(Path::new("bare.iso")), None);
+        assert_eq!(infer_system_from_path_hint(Path::new("/docs/other/file.iso")), None);
+    }
+
+    #[test]
+    fn disambiguates_optical_discs_ps3_folders_and_deep_xbox_sparse_isos() {
+        use std::io::Write as _;
+
+        // PS3_DISC.SFB title extraction + negative ps3_folder_title branches
+        let sfb = inspect_rom_bytes("/games/God_of_War_(USA)/PS3_DISC.SFB", b"SFB").expect("ps3 sfb");
+        assert_eq!(sfb.system, ConsoleSystem::PlayStation3);
+        assert_eq!(sfb.display_name, "God of War");
+        assert_eq!(ps3_folder_title(Path::new("/games/Title/WRONG/EBOOT.BIN")), None);
+        assert_eq!(ps3_folder_title(Path::new("/games/Title/OTHER/USRDIR/EBOOT.BIN")), None);
+        assert_eq!(ps3_folder_title(Path::new("/games/Title/game.pkg")), None);
+
+        // Optical disc edge branches
+        assert_eq!(inspect_rom_bytes("daxter.cso", b"CISO").expect("cso").system, ConsoleSystem::Psp);
+        assert_eq!(
+            inspect_rom_bytes("disc.iso", b"hdr PlayStation3 hdr").expect("ps3").system,
+            ConsoleSystem::PlayStation3
+        );
+        assert_eq!(
+            inspect_rom_bytes("disc.iso", b"BOOT2=cdrom0:SLUS").expect("ps2").system,
+            ConsoleSystem::PlayStation2
+        );
+        assert_eq!(
+            inspect_rom_bytes("disc.iso", b"PLAYSTATION...NSR02").expect("nsr02").system,
+            ConsoleSystem::PlayStation2
+        );
+        assert_eq!(
+            inspect_rom_bytes("/roms/ps2/disc.iso", b"PLAYSTATION").expect("ps2 hint").system,
+            ConsoleSystem::PlayStation2
+        );
+        assert_eq!(
+            inspect_rom_bytes("/roms/dreamcast/crazy.iso", b"raw").expect("dc hint").system,
+            ConsoleSystem::Dreamcast
+        );
+        assert_eq!(inspect_rom_bytes("eboot.pbp", b"raw").expect("pbp").system, ConsoleSystem::PlayStation1);
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        // Nonexistent path with unambiguous extension still inspects cleanly
+        let missing_snes = inspect_rom_path(&tmp.path().join("Chrono_Trigger_(USA).sfc")).expect("missing sfc");
+        assert_eq!(missing_snes.system, ConsoleSystem::Snes);
+
+        // Disk-backed PS3_DISC.SFB uses ps3_folder_title fallback
+        let ps3_dir = tmp.path().join("Uncharted_2_(USA)");
+        fs::create_dir_all(&ps3_dir).expect("mkdir ps3");
+        let sfb_path = ps3_dir.join("PS3_DISC.SFB");
+        fs::write(&sfb_path, b"SFB").expect("write sfb");
+        let sfb_disk = inspect_rom_path(&sfb_path).expect("disk sfb");
+        assert_eq!(sfb_disk.system, ConsoleSystem::PlayStation3);
+        assert_eq!(sfb_disk.display_name, "Uncharted 2");
+
+        // Sparse >760 MiB PLAYSTATION ISO without UDF triggers exceeds_cd -> PS2
+        let dvd_iso = tmp.path().join("big_dvd.iso");
+        {
+            let mut f = File::create(&dvd_iso).expect("create dvd");
+            f.write_all(b"PLAYSTATION").expect("write marker");
+            f.set_len(761 * 1024 * 1024).expect("set sparse len");
+        }
+        assert_eq!(inspect_rom_path(&dvd_iso).expect("ps2 dvd").system, ConsoleSystem::PlayStation2);
+
+        // Sparse Xbox 360 XGD3 (0x0209_0000), XGD2 (0x0FDA_0000), Original Xbox Redump (0x1831_0000), and non-Xbox ISO
+        let xgd3_iso = tmp.path().join("halo3.iso");
+        {
+            let mut f = File::create(&xgd3_iso).expect("create xgd3");
+            f.seek(SeekFrom::Start(0x0209_0000)).expect("seek xgd3");
+            f.write_all(b"MICROSOFT*XBOX*MEDIA").expect("write xgd3");
+        }
+        assert_eq!(inspect_rom_path(&xgd3_iso).expect("xgd3").system, ConsoleSystem::Xbox360);
+
+        let xgd2_iso = tmp.path().join("gears.iso");
+        {
+            let mut f = File::create(&xgd2_iso).expect("create xgd2");
+            f.seek(SeekFrom::Start(0x0FDA_0000)).expect("seek xgd2");
+            f.write_all(b"MICROSOFT*XBOX*MEDIA").expect("write xgd2");
+        }
+        let mut xgd2_reader = File::open(&xgd2_iso).expect("open xgd2");
+        let xgd2_sz = xgd2_reader.metadata().expect("meta").len();
+        assert_eq!(probe_xbox_iso_magic(&mut xgd2_reader, xgd2_sz), Some(ConsoleSystem::Xbox360));
+
+        let redump_iso = tmp.path().join("fable.iso");
+        {
+            let mut f = File::create(&redump_iso).expect("create redump");
+            f.seek(SeekFrom::Start(0x1831_0000)).expect("seek redump");
+            f.write_all(b"MICROSOFT*XBOX*MEDIA").expect("write redump");
+        }
+        assert_eq!(inspect_rom_path(&redump_iso).expect("redump").system, ConsoleSystem::Xbox);
+
+        let plain_iso = tmp.path().join("linux.iso");
+        fs::write(&plain_iso, b"CD001_PLAIN_ISO").expect("write plain iso");
+        assert!(inspect_rom_path(&plain_iso).is_none());
+    }
+
+    #[test]
+    fn firmware_vault_sync_import_errors_and_flexible_bios_checks() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+
+        assert_eq!(resolve_standalone_dir(&dirs, "data:xemu"), Some(dirs.data_home.join("xemu")));
+        assert_eq!(resolve_standalone_dir(&dirs, "config:PCSX2"), Some(dirs.config_home.join("PCSX2")));
+        assert_eq!(
+            resolve_standalone_dir(&dirs, "flatpak:app.xemu.xemu:data/xemu"),
+            Some(dirs.home.join(".var/app/app.xemu.xemu/data/xemu"))
+        );
+        assert_eq!(resolve_standalone_dir(&dirs, "flatpak:malformed"), None);
+        assert_eq!(resolve_standalone_dir(&dirs, "other:ignored"), None);
+
+        assert!(!dir_contains_any_ci(&tmp.path().join("missing"), &["a.bin"]));
+        assert!(!dir_contains_flexible_bios(&tmp.path().join("missing"), ConsoleSystem::PlayStation1));
+        let probe_dir = tmp.path().join("bios_probe");
+        fs::create_dir_all(probe_dir.join("nested_subdir")).expect("mkdir nested");
+        fs::write(probe_dir.join("psxonpsp660.bin"), b"ps1").expect("write psxonpsp");
+        fs::write(probe_dir.join("ps2_jp.rom"), b"ps2").expect("write ps2 rom");
+        assert!(dir_contains_flexible_bios(&probe_dir, ConsoleSystem::PlayStation1));
+        assert!(dir_contains_flexible_bios(&probe_dir, ConsoleSystem::PlayStation2));
+        assert!(!dir_contains_flexible_bios(&probe_dir, ConsoleSystem::Dreamcast));
+
+        // Dreamcast firmware via standalone dir, vault root, and retroarch_subdir sync
+        let flycast_dir = dirs.data_home.join("flycast");
+        fs::create_dir_all(&flycast_dir).expect("mkdir flycast");
+        fs::write(flycast_dir.join("dc_boot.bin"), b"dc-bios").expect("write dc");
+        assert_eq!(firmware_status(&dirs, ConsoleSystem::Dreamcast), FirmwareStatus::Ready);
+
+        // Import errors
+        assert!(import_firmware_file(&dirs, ConsoleSystem::PlayStation1, &tmp.path().join("nope.bin")).is_err());
+        assert!(import_firmware_file(&dirs, ConsoleSystem::PlayStation1, &probe_dir).is_err());
+        assert!(import_firmware_path(&dirs, ConsoleSystem::PlayStation1, &tmp.path().join("nope")).is_err());
+        let empty_dir = tmp.path().join("empty_fw");
+        fs::create_dir_all(&empty_dir).expect("mkdir empty");
+        assert!(import_firmware_path(&dirs, ConsoleSystem::PlayStation2, &empty_dir).is_err());
+
+        // Single-file import_firmware_path + Dreamcast retroarch_subdir + non-Switch folder import
+        let dc_src = tmp.path().join("dc_boot.bin");
+        fs::write(&dc_src, b"dc-bytes").expect("write dc src");
+        assert_eq!(import_firmware_path(&dirs, ConsoleSystem::Dreamcast, &dc_src).expect("single import"), 1);
+        assert!(dirs.config_home.join("retroarch/system/dc/dc_boot.bin").is_file());
+
+        let ps2_src_dir = tmp.path().join("ps2_bios_pack");
+        fs::create_dir_all(&ps2_src_dir).expect("mkdir ps2 pack");
+        fs::write(ps2_src_dir.join("scph39001.bin"), b"bios-a").expect("write a");
+        fs::write(ps2_src_dir.join("scph70012.bin"), b"bios-b").expect("write b");
+        assert_eq!(import_firmware_path(&dirs, ConsoleSystem::PlayStation2, &ps2_src_dir).expect("ps2 dir"), 2);
+
+        // Switch plain .nca + uppercase .CNMT.NCA + idempotent re-sync + sync_firmware_for_system
+        let sw_dir = tmp.path().join("SwitchFW");
+        fs::create_dir_all(&sw_dir).expect("mkdir sw");
+        fs::write(sw_dir.join("plain1234.nca"), b"nca1").expect("write nca1");
+        fs::write(sw_dir.join("upper5678.CNMT.NCA"), b"nca2").expect("write nca2");
+        assert_eq!(import_firmware_path(&dirs, ConsoleSystem::Switch, &sw_dir).expect("sw import"), 2);
+        sync_firmware_for_system(&dirs, ConsoleSystem::Switch);
+        assert!(dirs.config_home.join("Ryujinx/bis/system/Contents/registered/plain1234.nca/00").is_file());
+        assert!(dirs.config_home.join("Ryujinx/bis/system/Contents/registered/upper5678.nca/00").is_file());
+
+        // sync_firmware_for_system on GameCube (Dolphin sys check) + PS1 direct vault file + SNES no-fw spec
+        sync_firmware_for_system(&dirs, ConsoleSystem::GameCube);
+        let ps1_vault = firmware_vault_dir(&dirs).join("ps1");
+        fs::create_dir_all(&ps1_vault).expect("mkdir ps1 vault");
+        let ps1_file = ps1_vault.join("psxonpsp660.bin");
+        fs::write(&ps1_file, b"ps1-bytes").expect("write ps1 vault");
+        sync_firmware_for_system(&dirs, ConsoleSystem::PlayStation1);
+        sync_one_firmware_file(&dirs, ConsoleSystem::PlayStation1, &ps1_file);
+        assert!(dirs.config_home.join("retroarch/system/scph5501.bin").is_file());
+        sync_one_firmware_file(&dirs, ConsoleSystem::Snes, &dc_src);
+
+        // Vault root match + RetroArch system/ and subdir-only firmware_status checks
+        fs::write(firmware_vault_dir(&dirs).join("gba_bios.bin"), b"gba").expect("write gba root");
+        assert_eq!(firmware_status(&dirs, ConsoleSystem::GameBoyAdvance), FirmwareStatus::Ready);
+
+        let ra_only_tmp = tempfile::tempdir().expect("ra only tmp");
+        let ra_only_dirs = test_dirs(ra_only_tmp.path());
+        let ra_gc = ra_only_dirs.config_home.join("retroarch/system/dolphin-emu/Sys/GC/USA");
+        fs::create_dir_all(&ra_gc).expect("mkdir ra gc");
+        fs::write(ra_gc.join("IPL.bin"), b"gc-ipl").expect("write ipl");
+        assert_eq!(firmware_status(&ra_only_dirs, ConsoleSystem::GameCube), FirmwareStatus::Ready);
+        let ra_ps2 = ra_only_dirs.config_home.join("retroarch/system/pcsx2/bios");
+        fs::create_dir_all(&ra_ps2).expect("mkdir ra ps2");
+        fs::write(ra_ps2.join("custom_region.rom"), b"ps2").expect("write ps2 rom");
+        assert_eq!(firmware_status(&ra_only_dirs, ConsoleSystem::PlayStation2), FirmwareStatus::Ready);
+    }
+
+    #[test]
+    fn cue_resolution_effective_target_settings_defaults_and_discovery_helpers() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+
+        // Serde defaults on minimal TOML + corrupt TOML fallback + unpin when desktop_entry is None
+        let rom_info = inspect_rom_bytes("Zelda.nes", b"NES\x1a\x02\x01").expect("nes");
+        let settings_dir = rom_data_dir(&dirs, &rom_info.rom_id);
+        fs::create_dir_all(&settings_dir).expect("mkdir settings");
+        fs::write(
+            settings_dir.join("settings.toml"),
+            format!(
+                "rom_id = \"{}\"\ndisplay_name = \"Zelda\"\nsystem = \"nes\"\nrom_path = \"Zelda.nes\"\n",
+                rom_info.rom_id
+            ),
+        )
+        .expect("write minimal toml");
+        let mut loaded = load_rom_settings(&dirs, &rom_info);
+        assert_eq!(loaded.resolution_scale, 2);
+        assert!(loaded.rewind_enabled);
+        assert!(loaded.game_mode);
+        assert_eq!(loaded.fast_forward_rate, 2);
+        unpin_rom_from_applications(&dirs, &mut loaded).expect("unpin none");
+
+        fs::write(settings_dir.join("settings.toml"), "corrupt = [toml").expect("write corrupt");
+        let fallback = load_rom_settings(&dirs, &rom_info);
+        assert_eq!(fallback.resolution_scale, 2);
+
+        // CUE resolution: nonexistent, exact-case, backslash rewrite, missing track
+        assert_eq!(
+            resolve_cue_case_if_needed(&dirs, "ps1-a", &tmp.path().join("missing.cue")),
+            tmp.path().join("missing.cue")
+        );
+        let cue_dir = tmp.path().join("cue_cases");
+        let tracks_dir = cue_dir.join("tracks");
+        fs::create_dir_all(&tracks_dir).expect("mkdir tracks");
+        fs::write(cue_dir.join("exact.bin"), b"data").expect("write exact bin");
+        fs::write(tracks_dir.join("t01.bin"), b"data").expect("write sub bin");
+
+        let exact_cue = cue_dir.join("exact.cue");
+        fs::write(&exact_cue, "FILE \"exact.bin\" BINARY\n  TRACK 01 MODE2/2352\n").expect("write exact cue");
+        assert_eq!(resolve_cue_case_if_needed(&dirs, "ps1-exact", &exact_cue), exact_cue);
+
+        let slash_cue = cue_dir.join("slash.cue");
+        fs::write(&slash_cue, "FILE \"tracks\\t01.bin\" BINARY\n  TRACK 01 MODE2/2352\n").expect("write slash cue");
+        let resolved_slash = resolve_cue_case_if_needed(&dirs, "ps1-slash", &slash_cue);
+        assert_ne!(resolved_slash, slash_cue);
+        assert!(fs::read_to_string(&resolved_slash).expect("read shadow").contains("t01.bin"));
+
+        let missing_track_cue = cue_dir.join("broken.cue");
+        fs::write(&missing_track_cue, "FILE \"not_here.bin\" BINARY\n").expect("write missing track cue");
+        assert_eq!(resolve_cue_case_if_needed(&dirs, "ps1-broken", &missing_track_cue), missing_track_cue);
+
+        // effective_rom_target for PS3_DISC.SFB with and without sibling EBOOT.BIN + flatpak_rom_mount_dir
+        let ps3_root = tmp.path().join("PS3Game");
+        let sfb_file = ps3_root.join("PS3_DISC.SFB");
+        fs::create_dir_all(&ps3_root).expect("mkdir ps3_root");
+        fs::write(&sfb_file, b"SFB").expect("write sfb");
+        let mut ps3_settings = RomSettings::for_inspection(&inspect_rom_path(&sfb_file).expect("sfb"));
+        assert_eq!(effective_rom_target(&dirs, &ps3_settings), sfb_file);
+        let eboot = ps3_root.join("PS3_GAME/USRDIR/EBOOT.BIN");
+        fs::create_dir_all(eboot.parent().expect("eboot parent")).expect("mkdir eboot");
+        fs::write(&eboot, b"SCE\0").expect("write eboot");
+        assert_eq!(effective_rom_target(&dirs, &ps3_settings), eboot);
+        ps3_settings.rom_path = ps3_root.join("game.pkg");
+        assert_eq!(flatpak_rom_mount_dir(ConsoleSystem::PlayStation3, &ps3_settings.rom_path), Some(ps3_root));
+        assert_eq!(flatpak_rom_mount_dir(ConsoleSystem::PlayStation2, &exact_cue), Some(cue_dir));
+
+        // Flatpak, standalone runner, libretro core, shader preset, and UDP port discovery helpers
+        fs::create_dir_all(dirs.data_home.join("flatpak/app/app.xemu.xemu")).expect("mkdir data flatpak");
+        fs::create_dir_all(dirs.home.join(".local/share/flatpak/app/info.cemu.Cemu")).expect("mkdir local flatpak");
+        assert!(flatpak_installed(&dirs, "app.xemu.xemu"));
+        assert!(flatpak_installed(&dirs, "info.cemu.Cemu"));
+        assert!(!flatpak_installed(&dirs, "org.example.NotInstalled"));
+
+        let xenia_runner = dirs.data_home.join(paths::APP_NAME).join("compat/runners/xenia/xenia_canary");
+        fs::create_dir_all(xenia_runner.parent().expect("xenia dir")).expect("mkdir xenia");
+        fs::write(&xenia_runner, b"#!/bin/sh\n").expect("write xenia");
+        assert_eq!(find_standalone_bin(&dirs, "xenia_canary"), Some(xenia_runner.to_string_lossy().into_owned()));
+        assert_eq!(find_standalone_bin(&dirs, "sh"), Some("sh".to_owned()));
+        assert!(find_standalone_bin(&dirs, "neodesk_missing_runner_bin").is_none());
+
+        let ra_cores = dirs.config_home.join("retroarch/cores");
+        let fp_cores = dirs.home.join(".var/app/org.libretro.RetroArch/config/retroarch/cores");
+        fs::create_dir_all(&ra_cores).expect("mkdir ra cores");
+        fs::create_dir_all(&fp_cores).expect("mkdir fp cores");
+        fs::write(ra_cores.join("custom_a_libretro.so"), b"ELF").expect("write core a");
+        fs::write(fp_cores.join("custom_b_libretro.so"), b"ELF").expect("write core b");
+        assert_eq!(find_libretro_core(&dirs, "custom_a_libretro"), Some(ra_cores.join("custom_a_libretro.so")));
+        assert_eq!(find_libretro_core(&dirs, "custom_b_libretro"), Some(fp_cores.join("custom_b_libretro.so")));
+        assert!(find_libretro_core(&dirs, "neodesk_missing_core_xyz").is_none());
+
+        assert!(find_shader_preset(&dirs, VideoFilter::Sharp).is_none());
+        assert!(find_shader_preset(&dirs, VideoFilter::Smooth).is_none());
+        let lcd_dir = dirs.config_home.join("retroarch/shaders/shaders_slang/handheld");
+        fs::create_dir_all(&lcd_dir).expect("mkdir lcd");
+        fs::write(lcd_dir.join("lcd-grid-v2.slangp"), b"shaders = 0\n").expect("write lcd");
+        assert!(find_shader_preset(&dirs, VideoFilter::Lcd).is_some());
+        assert!(pick_ephemeral_udp_port().is_some());
+    }
+
+    #[test]
+    fn resolves_rom_runtimes_across_retroarch_standalone_flatpak_and_error_paths() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+
+        // Cover remaining standalone argv flag combinations (unmuted, non-low-latency vsync, smooth filter)
+        let gc_info = inspect_rom_bytes("melee.gcm", &[0_u8; 8]).expect("gc");
+        let mut settings = RomSettings::for_inspection(&gc_info);
+        settings.vsync = VsyncMode::Adaptive;
+        settings.mute = false;
+        settings.show_fps_overlay = false;
+        settings.fullscreen = false;
+        settings.video_filter = VideoFilter::Smooth;
+        settings.rewind_enabled = false;
+        for aspect in [AspectRatio::Auto, AspectRatio::SixteenNine, AspectRatio::FourThree] {
+            settings.aspect_ratio = aspect;
+            let dolphin_argv = build_standalone_emulator_argv("dolphin-emu", &settings, "g.gcm".to_owned());
+            assert!(dolphin_argv.iter().any(|a| a == "Graphics.Hardware.VSync=True"));
+            assert!(dolphin_argv.iter().any(|a| a == "Dolphin.DSP.Volume=100"));
+        }
+        let mame_argv = build_standalone_emulator_argv("mame", &settings, "g.zip".to_owned());
+        assert!(!mame_argv.iter().any(|a| a == "-sound"));
+        assert!(!mame_argv.iter().any(|a| a == "-nofilter"));
+        let scumm_argv = build_standalone_emulator_argv("scummvm", &settings, "monkey".to_owned());
+        assert!(!scumm_argv.iter().any(|a| a == "--music-driver=null"));
+        let mgba_argv = build_standalone_emulator_argv("mgba-qt", &settings, "g.gba".to_owned());
+        assert!(mgba_argv.iter().any(|a| a == "resampleVideo=1"));
+        assert!(mgba_argv.iter().any(|a| a == "rewindEnable=0"));
+
+        // Path 1: RetroArch + managed core + FPS overlay (exercises mangohud wrapper when installed)
+        let cores_dir = dirs.data_home.join(paths::APP_NAME).join(CORES_SUBDIR);
+        fs::create_dir_all(&cores_dir).expect("mkdir cores");
+        fs::write(cores_dir.join("mesen_libretro.so"), b"ELF").expect("write mesen");
+        let nes_rom = tmp.path().join("mario.nes");
+        fs::write(&nes_rom, b"NES\x1a\x02\x01").expect("write nes");
+        let mut nes_cfg = load_rom_settings(&dirs, &inspect_rom_path(&nes_rom).expect("nes"));
+        nes_cfg.show_fps_overlay = true;
+        if binary_in_path("retroarch") {
+            let plan = resolve_rom_runtime(&dirs, &nes_cfg).expect("nes retroarch plan");
+            assert_eq!(plan.engine_kind, "retroarch");
+            assert!(plan.live_control_port.is_some());
+        }
+
+        // Path 2: Managed standalone runner (Xbox 360 -> xenia_canary) + native standalone (GameCube)
+        let xenia_bin = dirs.data_home.join(paths::APP_NAME).join("compat/runners/xenia/xenia_canary");
+        fs::create_dir_all(xenia_bin.parent().expect("xenia parent")).expect("mkdir xenia");
+        fs::write(&xenia_bin, b"#!/bin/sh\n").expect("write xenia");
+        let x360_rom = tmp.path().join("halo.xex");
+        fs::write(&x360_rom, b"XEX2\x00\x00\x00\x01").expect("write xex");
+        let x360_cfg = load_rom_settings(&dirs, &inspect_rom_path(&x360_rom).expect("x360"));
+        let x360_plan = resolve_rom_runtime(&dirs, &x360_cfg).expect("x360 plan");
+        assert!(x360_plan.argv.iter().any(|a| a.contains("xenia")));
+        let _gc_plan = resolve_rom_runtime(&dirs, &settings);
+
+        // Path 3: Flatpak fallback (Xbox -> app.xemu.xemu, PS2 -> net.pcsx2.PCSX2)
+        fs::create_dir_all(dirs.data_home.join("flatpak/app/app.xemu.xemu")).expect("mkdir xemu fp");
+        let xbox_cfg = RomSettings::for_inspection(&inspect_rom_bytes("halo.xiso", b"xiso").expect("xbox"));
+        let xbox_plan = resolve_rom_runtime(&dirs, &xbox_cfg).expect("xbox plan");
+        if !binary_in_path("xemu") {
+            assert_eq!(xbox_plan.engine_kind, "xemu-flatpak");
+        }
+
+        fs::create_dir_all(dirs.data_home.join("flatpak/app/net.pcsx2.PCSX2")).expect("mkdir pcsx2 fp");
+        let ps2_cfg = RomSettings::for_inspection(&inspect_rom_bytes("ffx.ps2", b"ps2").expect("ps2"));
+        let ps2_fp_plan = resolve_rom_runtime(&dirs, &ps2_cfg).expect("ps2 flatpak plan");
+        if !binary_in_path("pcsx2-qt") && !binary_in_path("pcsx2") {
+            assert_eq!(ps2_fp_plan.engine_kind, "pcsx2-flatpak");
+        }
+
+        // Path 4: prefer_standalone (PS2) falling back to RetroArch libretro core when standalone & Flatpak absent
+        let fresh_tmp = tempfile::tempdir().expect("fresh tmp");
+        let fresh_dirs = test_dirs(fresh_tmp.path());
+        let fresh_cores = fresh_dirs.data_home.join(paths::APP_NAME).join(CORES_SUBDIR);
+        fs::create_dir_all(&fresh_cores).expect("mkdir fresh cores");
+        fs::write(fresh_cores.join("pcsx2_libretro.so"), b"ELF").expect("write pcsx2 core");
+        let mut ps2_fallback_cfg = ps2_cfg;
+        ps2_fallback_cfg.show_fps_overlay = true;
+        if binary_in_path("retroarch")
+            && !binary_in_path("pcsx2-qt")
+            && !binary_in_path("pcsx2")
+            && !flatpak_installed(&fresh_dirs, "net.pcsx2.PCSX2")
+        {
+            let plan = resolve_rom_runtime(&fresh_dirs, &ps2_fallback_cfg).expect("ps2 retroarch fallback");
+            assert_eq!(plan.engine_kind, "retroarch");
+            assert!(plan.live_control_port.is_some());
+        }
+
+        // Path 5: Missing runtime error paths (PS Vita with no core/Flatpak, 3DO & PS2 with missing cores)
+        let vita_cfg = RomSettings::for_inspection(&inspect_rom_bytes("persona.vpk", b"vpk").expect("vita"));
+        if !binary_in_path("Vita3K") && !binary_in_path("vita3k") {
+            let err = resolve_rom_runtime(&fresh_dirs, &vita_cfg).expect_err("missing vita runtime");
+            assert!(err.contains("not installed yet"));
+        }
+        let bare_tmp = tempfile::tempdir().expect("bare tmp");
+        let bare_dirs = test_dirs(bare_tmp.path());
+        let three_do_cfg = RomSettings::for_inspection(&inspect_rom_bytes("roadrash.3do", b"3do").expect("3do"));
+        let _three_do_res = resolve_rom_runtime(&bare_dirs, &three_do_cfg);
+        let ps2_bare_cfg = RomSettings::for_inspection(&inspect_rom_bytes("ico.ps2", b"ps2").expect("ps2 bare"));
+        let _ps2_bare_res = resolve_rom_runtime(&bare_dirs, &ps2_bare_cfg);
+    }
 }

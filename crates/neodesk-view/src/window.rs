@@ -355,9 +355,9 @@ fn build_header() -> HeaderBarWidgets {
         .build();
     markup_toggle.update_property(&[gtk::accessible::Property::Label("Markup & Crop (M)")]);
 
-    let edit = header_button(&editor_icon(), "Open in Editor (E)", None);
+    let edit = header_button(&editor_icon(), "Edit in GIMP", None);
     edit.add_css_class("edit");
-    edit.update_property(&[gtk::accessible::Property::Label("Open in Editor")]);
+    edit.update_property(&[gtk::accessible::Property::Label("Edit in GIMP")]);
     let reveal = header_button("folder-open-symbolic", "Show in folder (Ctrl+Enter)", None);
     let fullscreen = header_button("view-fullscreen-symbolic", "Full screen (F11)", None);
     let zoom_in = header_button("zoom-in-symbolic", "Zoom in (+)", None);

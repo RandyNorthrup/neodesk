@@ -133,6 +133,23 @@ pub fn statvfs_usage(path: &Path) -> Option<Usage> {
     Some(Usage { total, free, nearly_full: used > NEARLY_FULL })
 }
 
+fn usage_from_info(info: &gio::FileInfo) -> Option<Usage> {
+    let total = info.attribute_uint64("filesystem::size");
+    if total == 0 {
+        return None;
+    }
+    let free = if info.has_attribute("filesystem::free") {
+        info.attribute_uint64("filesystem::free").min(total)
+    } else if info.has_attribute("filesystem::used") {
+        total.saturating_sub(info.attribute_uint64("filesystem::used"))
+    } else {
+        0
+    };
+    #[allow(clippy::cast_precision_loss)] // a ratio
+    let used = total.saturating_sub(free) as f64 / total as f64;
+    Some(Usage { total, free, nearly_full: used > NEARLY_FULL })
+}
+
 /// How full the filesystem holding `root` is (None when it does not say).
 ///
 /// Queries GIO first (handling network shares `smb://`, `sftp://`, `mtp://`, `afc://` as well as local mounts),
@@ -140,20 +157,10 @@ pub fn statvfs_usage(path: &Path) -> Option<Usage> {
 /// `statvfs(2)` for any local mount whose GIO backend omits capacity attributes.
 #[must_use]
 pub fn usage(root: &gio::File) -> Option<Usage> {
-    if let Ok(info) = root.query_filesystem_info(FILESYSTEM_ATTRIBUTES, gio::Cancellable::NONE) {
-        let total = info.attribute_uint64("filesystem::size");
-        if total > 0 {
-            let free = if info.has_attribute("filesystem::free") {
-                info.attribute_uint64("filesystem::free").min(total)
-            } else if info.has_attribute("filesystem::used") {
-                total.saturating_sub(info.attribute_uint64("filesystem::used"))
-            } else {
-                0
-            };
-            #[allow(clippy::cast_precision_loss)] // a ratio
-            let used = total.saturating_sub(free) as f64 / total as f64;
-            return Some(Usage { total, free, nearly_full: used > NEARLY_FULL });
-        }
+    if let Ok(info) = root.query_filesystem_info(FILESYSTEM_ATTRIBUTES, gio::Cancellable::NONE)
+        && let Some(found) = usage_from_info(&info)
+    {
+        return Some(found);
     }
     root.path().as_deref().and_then(statvfs_usage)
 }
@@ -168,6 +175,12 @@ pub fn drive_usage(drive: &DriveInfo) -> Option<Usage> {
         .or_else(|| drive.mount_point.as_deref().and_then(statvfs_usage))
 }
 
+fn size_bytes_at(sys_block: &Path, device: (u64, u64)) -> Option<u64> {
+    let text = std::fs::read_to_string(sys_block.join(format!("{}:{}", device.0, device.1)).join("size")).ok()?;
+    let sectors: u64 = text.trim().parse().ok()?;
+    (sectors > 0).then(|| sectors.saturating_mul(512))
+}
+
 /// Read the raw size in bytes of block device `device` (`/dev/nvme0n1p2`) from sysfs (`size` sectors × 512).
 #[must_use]
 pub fn block_device_size_bytes(device: &Path) -> Option<u64> {
@@ -175,10 +188,15 @@ pub fn block_device_size_bytes(device: &Path) -> Option<u64> {
     if meta.rdev() == 0 {
         return None;
     }
-    let (maj, min) = split(meta.rdev());
-    let text = std::fs::read_to_string(format!("{SYS_BLOCK}/{maj}:{min}/size")).ok()?;
-    let sectors: u64 = text.trim().parse().ok()?;
-    (sectors > 0).then(|| sectors.saturating_mul(512))
+    size_bytes_at(Path::new(SYS_BLOCK), split(meta.rdev()))
+}
+
+fn parse_udev_fstype(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("E:ID_FS_TYPE="))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 /// Read the udev-probed filesystem type (`ID_FS_TYPE`) for block device `device` without spawning `blkid`.
@@ -190,11 +208,7 @@ pub fn block_device_fstype(device: &Path) -> Option<String> {
     }
     let (maj, min) = split(meta.rdev());
     let text = std::fs::read_to_string(format!("/run/udev/data/b{maj}:{min}")).ok()?;
-    text.lines()
-        .find_map(|line| line.strip_prefix("E:ID_FS_TYPE="))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    parse_udev_fstype(&text)
 }
 
 /// One line of the mount table: device numbers, mount point, and filesystem type.
@@ -371,6 +385,17 @@ impl BlockTree {
     }
 }
 
+fn swap_devices(swaps: &str) -> Vec<(u64, u64)> {
+    let mut found = Vec::new();
+    for name in swaps.lines().skip(1).filter_map(|line| line.split_whitespace().next()) {
+        // a swap partition is the device itself; a swap file is on its filesystem's device
+        if let Ok(meta) = std::fs::metadata(unescape(name)) {
+            found.push(if meta.rdev() == 0 { split(meta.dev()) } else { split(meta.rdev()) });
+        }
+    }
+    found
+}
+
 /// The devices the running system is on: those of the system's places, of the mount holding `home`, and of swap.
 fn system_devices(table: &[Mounted], home: &Path) -> Vec<(u64, u64)> {
     let home_mount = table.iter().filter(|m| home.starts_with(&m.point)).max_by_key(|m| m.point.components().count());
@@ -381,12 +406,7 @@ fn system_devices(table: &[Mounted], home: &Path) -> Vec<(u64, u64)> {
         .map(|m| m.device)
         .collect();
     let swaps = std::fs::read_to_string(SWAPS).unwrap_or_default();
-    for name in swaps.lines().skip(1).filter_map(|line| line.split_whitespace().next()) {
-        // a swap partition is the device itself; a swap file is on its filesystem's device
-        if let Ok(meta) = std::fs::metadata(unescape(name)) {
-            found.push(if meta.rdev() == 0 { split(meta.dev()) } else { split(meta.rdev()) });
-        }
-    }
+    found.extend(swap_devices(&swaps));
     found
 }
 
@@ -472,7 +492,7 @@ impl LetterBook {
     }
 }
 
-fn kind_of(drive: Option<&gio::Drive>, root: Option<&gio::File>) -> DriveKind {
+fn classify_kind(removable: bool, root: Option<&gio::File>) -> DriveKind {
     if let Some(root) = root {
         let scheme = root.uri_scheme().map_or_default(|s| s.to_string());
         match scheme.as_str() {
@@ -481,11 +501,11 @@ fn kind_of(drive: Option<&gio::Drive>, root: Option<&gio::File>) -> DriveKind {
             _ => {}
         }
     }
-    if drive.is_some_and(|d| d.is_removable() || d.is_media_removable()) {
-        DriveKind::Removable
-    } else {
-        DriveKind::Fixed
-    }
+    if removable { DriveKind::Removable } else { DriveKind::Fixed }
+}
+
+fn kind_of(drive: Option<&gio::Drive>, root: Option<&gio::File>) -> DriveKind {
+    classify_kind(drive.is_some_and(|d| d.is_removable() || d.is_media_removable()), root)
 }
 
 /// The system drive's id: its filesystem's UUID or, for a root that has none (an overlay as in a container, NFS, ZFS,
@@ -495,10 +515,121 @@ fn system_id(uuid: Option<&str>, root_uri: &str) -> Option<DriveId> {
     uuid.and_then(DriveId::filesystem).or_else(|| DriveId::location(root_uri))
 }
 
+struct MountSnapshot {
+    shadowed: bool,
+    root: gio::File,
+    name: String,
+    volume_uuid: Option<String>,
+    volume_device: Option<PathBuf>,
+    kind_hint: DriveKind,
+    can_eject: bool,
+    icon_names: Vec<String>,
+}
+
+fn drive_from_mount(
+    snap: MountSnapshot,
+    uuid_at: &BTreeMap<PathBuf, String>,
+    table: &[Mounted],
+    tree: &BlockTree,
+    seen_roots: &mut Vec<PathBuf>,
+) -> Option<DriveInfo> {
+    if snap.shadowed {
+        return None;
+    }
+    let path = snap.root.path();
+    if path.as_ref().is_some_and(|p| seen_roots.contains(p)) {
+        return None;
+    }
+    let id = path
+        .as_ref()
+        .and_then(|p| uuid_at.get(p))
+        .and_then(|u| DriveId::filesystem(u))
+        .or_else(|| snap.volume_uuid.as_deref().and_then(DriveId::filesystem))
+        .or_else(|| DriveId::location(&snap.root.uri()));
+    if let Some(p) = &path {
+        seen_roots.push(p.clone());
+    }
+    let device = snap
+        .volume_device
+        .or_else(|| path.as_deref().and_then(|p| device_at(table, p)).and_then(|d| tree.device_path(d)));
+    let fstype = path
+        .as_deref()
+        .and_then(|p| table.iter().rev().find(|m| m.point == p).map(|m| m.fstype.clone()))
+        .filter(|s| !s.is_empty())
+        .or_else(|| device.as_deref().and_then(block_device_fstype))
+        .or_else(|| snap.root.uri_scheme().map(|s| s.to_string()).filter(|s| s != "file"));
+    let block_size_bytes = device.as_deref().and_then(block_device_size_bytes);
+    let is_loop = device.as_deref().is_some_and(neodesk_core::drives::is_loop_device);
+    let mut icon_names = snap.icon_names;
+    if is_loop && (icon_names.is_empty() || icon_names.iter().all(|n| n.contains("harddisk"))) {
+        icon_names.insert(0, "media-optical".to_owned());
+    }
+    let root_uri = snap.root.uri().to_string();
+    Some(DriveInfo {
+        id,
+        letter: None,
+        label: snap.name,
+        kind: if is_loop { DriveKind::Removable } else { snap.kind_hint },
+        root: Some(root_uri),
+        mount_point: path,
+        can_eject: is_loop || snap.can_eject,
+        icon_names,
+        device,
+        fstype,
+        block_size_bytes,
+    })
+}
+
+fn integrate_mapped_network_and_assign(
+    found: &mut Vec<DriveInfo>,
+    mapped_network: &[neodesk_core::drives::MappedNetworkDrive],
+    book: &mut LetterBook,
+) {
+    for mapped in mapped_network {
+        if let Some(existing) = found
+            .iter_mut()
+            .find(|d| d.root.as_deref().is_some_and(|u| neodesk_core::drives::smb_uris_match(u, &mapped.uri)))
+        {
+            existing.label.clone_from(&mapped.label);
+            existing.kind = DriveKind::Network;
+            existing.can_eject = true;
+            if let Some(ref id) = existing.id {
+                book.letters.pin_letter(mapped.letter, id.clone());
+            }
+        } else if let Some(id) = DriveId::location(&mapped.uri) {
+            book.letters.pin_letter(mapped.letter, id.clone());
+            found.push(DriveInfo {
+                id: Some(id),
+                letter: Some(mapped.letter),
+                label: mapped.label.clone(),
+                root: None,
+                mount_point: None,
+                kind: DriveKind::Network,
+                can_eject: true,
+                icon_names: vec!["folder-remote".to_owned(), "network-server".to_owned()],
+                device: None,
+                fstype: Some("smb".to_owned()),
+                block_size_bytes: None,
+            });
+        }
+    }
+    let present: Vec<Drive> =
+        found.iter().enumerate().filter_map(|(i, d)| d.id.clone().map(|id| Drive { id, system: i == 0 })).collect();
+    let letters = book.letters.assign(&present);
+    let mut given = present.iter().zip(letters);
+    for drive in found.iter_mut() {
+        if drive.id.is_some() {
+            drive.letter = given.next().and_then(|(_, letter)| letter);
+        }
+    }
+    if found.len() > 1 {
+        found[1..].sort_by_key(|d| (d.letter.is_none(), d.letter));
+    }
+}
+
 /// Every drive present now, in Files' order (C: first, then by letter), each given its letter (the book is
 /// updated; save it after).
 #[must_use]
-#[allow(clippy::too_many_lines)] // enumerates root, GIO mounts, and unmounted volumes with fstype/block-size metadata
 pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<DriveInfo> {
     let uuid_at = mount_uuids();
     let table = mounted();
@@ -531,55 +662,22 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
     });
     let mut seen_roots: Vec<PathBuf> = vec![PathBuf::from("/")];
     for mount in monitor.mounts() {
-        if mount.is_shadowed() {
-            continue;
-        }
-        let root = mount.root();
-        let path = root.path();
-        if path.as_ref().is_some_and(|p| seen_roots.contains(p)) {
-            continue;
-        }
-        let id = path
-            .as_ref()
-            .and_then(|p| uuid_at.get(p))
-            .and_then(|u| DriveId::filesystem(u))
-            .or_else(|| mount.volume().and_then(|v| v.identifier("uuid")).and_then(|u| DriveId::filesystem(&u)))
-            .or_else(|| DriveId::location(&root.uri()));
+        let mount_root = mount.root();
         let drive = mount.drive();
-        if let Some(p) = &path {
-            seen_roots.push(p.clone());
+        let volume = mount.volume();
+        let snap = MountSnapshot {
+            shadowed: mount.is_shadowed(),
+            name: mount.name().to_string(),
+            volume_uuid: volume.as_ref().and_then(|v| v.identifier("uuid")).map(|u| u.to_string()),
+            volume_device: volume.as_ref().and_then(|v| v.identifier(UNIX_DEVICE)).map(|d| PathBuf::from(d.as_str())),
+            kind_hint: kind_of(drive.as_ref(), Some(&mount_root)),
+            can_eject: mount.can_eject() || mount.can_unmount(),
+            icon_names: crate::item::icon_names(Some(&mount.icon())),
+            root: mount_root,
+        };
+        if let Some(info) = drive_from_mount(snap, &uuid_at, &table, &tree, &mut seen_roots) {
+            found.push(info);
         }
-        let device = mount
-            .volume()
-            .and_then(|v| v.identifier(UNIX_DEVICE))
-            .map(|d| PathBuf::from(d.as_str()))
-            .or_else(|| path.as_deref().and_then(|p| device_at(&table, p)).and_then(|d| tree.device_path(d)));
-        let fstype = path
-            .as_deref()
-            .and_then(|p| table.iter().rev().find(|m| m.point == p).map(|m| m.fstype.clone()))
-            .filter(|s| !s.is_empty())
-            .or_else(|| device.as_deref().and_then(block_device_fstype))
-            .or_else(|| root.uri_scheme().map(|s| s.to_string()).filter(|s| s != "file"));
-        let block_size_bytes = device.as_deref().and_then(block_device_size_bytes);
-        let is_loop = device.as_deref().is_some_and(neodesk_core::drives::is_loop_device);
-        let mut icon_names = crate::item::icon_names(Some(&mount.icon()));
-        if is_loop && (icon_names.is_empty() || icon_names.iter().all(|n| n.contains("harddisk"))) {
-            icon_names.insert(0, "media-optical".to_owned());
-        }
-        let root_uri = root.uri().to_string();
-        found.push(DriveInfo {
-            id,
-            letter: None,
-            label: mount.name().to_string(),
-            kind: if is_loop { DriveKind::Removable } else { kind_of(drive.as_ref(), Some(&root)) },
-            root: Some(root_uri),
-            mount_point: path,
-            can_eject: is_loop || mount.can_eject() || mount.can_unmount(),
-            icon_names,
-            device,
-            fstype,
-            block_size_bytes,
-        });
     }
     // Unmounted local block volumes are never exposed as "click to mount" cards (`H210`): NeoDesk's resident
     // `DriveManager` (and Explorer's volume watcher) automounts every mountable non-hidden disk as soon as it is
@@ -590,44 +688,7 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
     // - Pin their chosen drive letter (`M:`-`Z:`) and friendly label on live GVFS mounts.
     // - Include currently unmounted mapped drives so clicking them reconnects seamlessly just like Windows 11.
     let mapped_network = paths::resolve().map_or_default(|d| neodesk_core::drives::load_network_drives(&d));
-    for mapped in &mapped_network {
-        if let Some(existing) = found
-            .iter_mut()
-            .find(|d| d.root.as_deref().is_some_and(|u| neodesk_core::drives::smb_uris_match(u, &mapped.uri)))
-        {
-            existing.label.clone_from(&mapped.label);
-            existing.kind = DriveKind::Network;
-            existing.can_eject = true;
-            if let Some(ref id) = existing.id {
-                book.letters.pin_letter(mapped.letter, id.clone());
-            }
-        } else if let Some(id) = DriveId::location(&mapped.uri) {
-            book.letters.pin_letter(mapped.letter, id.clone());
-            found.push(DriveInfo {
-                id: Some(id),
-                letter: Some(mapped.letter),
-                label: mapped.label.clone(),
-                root: None,
-                mount_point: None,
-                kind: DriveKind::Network,
-                can_eject: true,
-                icon_names: vec!["folder-remote".to_owned(), "network-server".to_owned()],
-                device: None,
-                fstype: Some("smb".to_owned()),
-                block_size_bytes: None,
-            });
-        }
-    }
-    let present: Vec<Drive> =
-        found.iter().enumerate().filter_map(|(i, d)| d.id.clone().map(|id| Drive { id, system: i == 0 })).collect();
-    let letters = book.letters.assign(&present);
-    let mut given = present.iter().zip(letters);
-    for drive in &mut found {
-        if drive.id.is_some() {
-            drive.letter = given.next().and_then(|(_, letter)| letter);
-        }
-    }
-    found[1..].sort_by_key(|d| (d.letter.is_none(), d.letter));
+    integrate_mapped_network_and_assign(&mut found, &mapped_network, book);
     if let Ok(dirs) = paths::resolve() {
         let links: Vec<(char, PathBuf)> =
             found.iter().filter_map(|d| Some((d.letter?, d.mount_point.clone()?))).collect();
@@ -658,25 +719,28 @@ pub struct TargetDisk {
     pub removable: bool,
 }
 
-/// Resolve the whole-disk device for a partition (e.g. `/dev/sda1` → `/dev/sda`, `/dev/nvme0n1p2` → `/dev/nvme0n1`).
-#[must_use]
-pub fn whole_disk_of(device: &Path) -> Option<PathBuf> {
-    let meta = std::fs::metadata(device).ok()?;
-    let tree = BlockTree::system();
-    let node = tree.node(split(meta.rdev()))?;
+fn whole_disk_in(tree: &BlockTree, device: (u64, u64)) -> Option<PathBuf> {
+    let node = tree.node(device)?;
     let whole_node = if node.join(PARTITION).is_file() { node.parent()?.to_path_buf() } else { node };
     let uevent = std::fs::read_to_string(whole_node.join(UEVENT)).ok()?;
     let devname = uevent.lines().find_map(|l| l.strip_prefix(DEVNAME))?;
     Some(Path::new(DEV).join(devname))
 }
 
-/// Enumerate all attached, writable, non-system whole disks suitable for flashing an image or cloning a drive.
-///
-/// The running OS system disk (hosting `/`, `/boot`, `/home`, or swap) is strictly excluded.
+/// Resolve the whole-disk device for a partition (e.g. `/dev/sda1` → `/dev/sda`, `/dev/nvme0n1p2` → `/dev/nvme0n1`).
 #[must_use]
-pub fn list_target_disks(home: &Path) -> Vec<TargetDisk> {
+pub fn whole_disk_of(device: &Path) -> Option<PathBuf> {
+    let meta = std::fs::metadata(device).ok()?;
+    whole_disk_in(&BlockTree::system(), split(meta.rdev()))
+}
+
+fn list_target_disks_from(
+    sys_block: &Path,
+    dev_dir: &Path,
+    is_system_disk: impl Fn(&Path) -> io::Result<bool>,
+) -> Vec<TargetDisk> {
     let mut targets = Vec::new();
-    let Ok(entries) = std::fs::read_dir("/sys/block") else {
+    let Ok(entries) = std::fs::read_dir(sys_block) else {
         return targets;
     };
     for entry in entries.flatten() {
@@ -700,12 +764,12 @@ pub fn list_target_disks(home: &Path) -> Vec<TargetDisk> {
         if size_bytes == 0 {
             continue;
         }
-        let dev_path = Path::new(DEV).join(name_str);
+        let dev_path = dev_dir.join(name_str);
         if !dev_path.exists() {
             continue;
         }
         // Skip unattached loop slots (size == 0 already filtered, also skip read-only image loops).
-        if matches!(on_system_disk(&dev_path, home), Ok(true) | Err(_)) {
+        if matches!(is_system_disk(&dev_path), Ok(true) | Err(_)) {
             continue;
         }
         let removable = std::fs::read_to_string(sys_dir.join("removable")).is_ok_and(|s| s.trim() == "1");
@@ -728,6 +792,14 @@ pub fn list_target_disks(home: &Path) -> Vec<TargetDisk> {
     }
     targets.sort_by(|a, b| b.removable.cmp(&a.removable).then_with(|| a.device.cmp(&b.device)));
     targets
+}
+
+/// Enumerate all attached, writable, non-system whole disks suitable for flashing an image or cloning a drive.
+///
+/// The running OS system disk (hosting `/`, `/boot`, `/home`, or swap) is strictly excluded.
+#[must_use]
+pub fn list_target_disks(home: &Path) -> Vec<TargetDisk> {
+    list_target_disks_from(Path::new("/sys/block"), Path::new(DEV), |dev| on_system_disk(dev, home))
 }
 
 #[cfg(test)]
@@ -893,5 +965,474 @@ mod tests {
         // Safe non-destructive sysfs inspection of whole_disk_of and list_target_disks.
         assert_eq!(whole_disk_of(Path::new("/nonexistent-block-dev")), None);
         let _disks = list_target_disks(Path::new("/nonexistent-home"));
+    }
+
+    fn sample_drive(letter: Option<char>, label: &str, root: Option<&str>, mount_point: Option<&str>) -> DriveInfo {
+        DriveInfo {
+            id: None,
+            letter,
+            label: label.to_owned(),
+            root: root.map(str::to_owned),
+            mount_point: mount_point.map(PathBuf::from),
+            kind: DriveKind::Fixed,
+            can_eject: false,
+            icon_names: Vec::new(),
+            device: None,
+            fstype: None,
+            block_size_bytes: None,
+        }
+    }
+
+    #[test]
+    fn usage_and_statvfs_cover_info_attributes_and_fallbacks() {
+        assert_eq!(statvfs_usage(Path::new("/nonexistent-neodesk-fs-path")), None);
+        assert_eq!(statvfs_usage(Path::new("/proc")), None);
+
+        let empty = gio::FileInfo::new();
+        assert_eq!(usage_from_info(&empty), None);
+
+        let with_free = gio::FileInfo::new();
+        with_free.set_attribute_uint64("filesystem::size", 1000);
+        with_free.set_attribute_uint64("filesystem::free", 400);
+        assert_eq!(usage_from_info(&with_free), Some(Usage { total: 1000, free: 400, nearly_full: false }));
+
+        let clamped = gio::FileInfo::new();
+        clamped.set_attribute_uint64("filesystem::size", 1000);
+        clamped.set_attribute_uint64("filesystem::free", 5000);
+        assert_eq!(usage_from_info(&clamped), Some(Usage { total: 1000, free: 1000, nearly_full: false }));
+
+        let with_used = gio::FileInfo::new();
+        with_used.set_attribute_uint64("filesystem::size", 1000);
+        with_used.set_attribute_uint64("filesystem::used", 950);
+        assert_eq!(usage_from_info(&with_used), Some(Usage { total: 1000, free: 50, nearly_full: true }));
+
+        let only_size = gio::FileInfo::new();
+        only_size.set_attribute_uint64("filesystem::size", 1000);
+        assert_eq!(usage_from_info(&only_size), Some(Usage { total: 1000, free: 0, nearly_full: true }));
+
+        assert_eq!(usage(&gio::File::for_path("/proc")), None);
+        assert_eq!(usage(&gio::File::for_path("/nonexistent-neodesk-fs-path")), None);
+        assert_eq!(usage(&gio::File::for_uri("smb://unreachable-neodesk-host/share")), None);
+    }
+
+    #[test]
+    fn drive_usage_prefers_uri_then_falls_back_to_mount_point() {
+        let uri_only = sample_drive(Some('C'), LOCAL_DISK, Some("file:///"), None);
+        assert!(drive_usage(&uri_only).is_some_and(|u| u.total > 0 && u.free <= u.total));
+
+        let mount_only = sample_drive(Some('C'), LOCAL_DISK, None, Some("/"));
+        assert!(drive_usage(&mount_only).is_some_and(|u| u.total > 0 && u.free <= u.total));
+
+        let fallback = sample_drive(Some('Z'), "NAS", Some("smb://unreachable-neodesk-host/share"), Some("/"));
+        assert!(drive_usage(&fallback).is_some_and(|u| u.total > 0));
+
+        let offline = sample_drive(Some('Z'), "NAS", None, None);
+        assert_eq!(drive_usage(&offline), None);
+    }
+
+    #[test]
+    fn block_device_metadata_and_udev_parsers_handle_valid_and_missing_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry_ok = dir.path().join("8:1");
+        let entry_zero = dir.path().join("8:2");
+        let entry_bad = dir.path().join("8:3");
+        std::fs::create_dir_all(&entry_ok).unwrap();
+        std::fs::create_dir_all(&entry_zero).unwrap();
+        std::fs::create_dir_all(&entry_bad).unwrap();
+        std::fs::write(entry_ok.join("size"), "2048\n").unwrap();
+        std::fs::write(entry_zero.join("size"), "0\n").unwrap();
+        std::fs::write(entry_bad.join("size"), "not-a-number\n").unwrap();
+
+        assert_eq!(size_bytes_at(dir.path(), (8, 1)), Some(2048 * 512));
+        assert_eq!(size_bytes_at(dir.path(), (8, 2)), None);
+        assert_eq!(size_bytes_at(dir.path(), (8, 3)), None);
+        assert_eq!(size_bytes_at(dir.path(), (8, 99)), None);
+
+        assert_eq!(parse_udev_fstype("S:disk/by-label/DATA\nE:ID_FS_TYPE=ntfs3\n"), Some("ntfs3".to_owned()));
+        assert_eq!(parse_udev_fstype("E:ID_FS_TYPE=   \n"), None);
+        assert_eq!(parse_udev_fstype("E:ID_MODEL=Drive\n"), None);
+
+        assert_eq!(block_device_size_bytes(Path::new("/nonexistent-block-dev")), None);
+        assert_eq!(block_device_size_bytes(Path::new("/")), None);
+        assert_eq!(block_device_size_bytes(Path::new("/dev/null")), None);
+        assert_eq!(block_device_fstype(Path::new("/nonexistent-block-dev")), None);
+        assert_eq!(block_device_fstype(Path::new("/")), None);
+        assert_eq!(block_device_fstype(Path::new("/dev/null")), None);
+        assert_eq!(block_device(Path::new("/nonexistent-neodesk-mount")), None);
+        assert!(!holds_system(Path::new("/nonexistent-neodesk-mount"), Path::new("/nowhere")));
+
+        if let Some(root_dev) = block_device(Path::new("/")) {
+            assert!(block_device_size_bytes(&root_dev).is_some_and(|sz| sz > 0));
+            let _ = block_device_fstype(&root_dev);
+            if let Some(disk) = whole_disk_of(&root_dev) {
+                assert_eq!(whole_disk_of(&disk), Some(disk));
+            }
+            assert!(on_system_disk(&root_dev, Path::new("/")).unwrap());
+        }
+        assert!(!on_system_disk(Path::new("/dev/null"), Path::new("/")).unwrap());
+    }
+
+    #[test]
+    fn whole_disk_and_block_tree_handle_diamonds_and_missing_uevent() {
+        let (dir, tree) = tree();
+        assert_eq!(whole_disk_in(&tree, (8, 1)), Some(PathBuf::from("/dev/sda")));
+        assert_eq!(whole_disk_in(&tree, (8, 0)), Some(PathBuf::from("/dev/sda")));
+        assert_eq!(whole_disk_in(&tree, (0, 99)), None);
+
+        // Diamond slave graph: md0 depends on both sda1 and sda2, which share parent disk sda.
+        let devices = dir.path().join("devices");
+        let block = dir.path().join("block");
+        let raid = devices.join("virtual/md0");
+        std::fs::create_dir_all(raid.join(SLAVES)).unwrap();
+        std::fs::write(raid.join(UEVENT), "MAJOR=9\nDEVNAME=md0\n").unwrap();
+        std::os::unix::fs::symlink(devices.join("sda/sda1"), raid.join(SLAVES).join("sda1")).unwrap();
+        std::os::unix::fs::symlink(devices.join("sda/sda2"), raid.join(SLAVES).join("sda2")).unwrap();
+        std::os::unix::fs::symlink(&raid, block.join("9:0")).unwrap();
+        assert!(tree.holds_any((8, 0), &[(9, 0)]));
+        assert!(tree.shares_disk_with_any((8, 1), &[(9, 0)]));
+
+        // Node whose uevent omits DEVNAME returns None from device_path and whole_disk_in.
+        let bare = devices.join("virtual/bare0");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::write(bare.join(UEVENT), "MAJOR=7\n").unwrap();
+        std::os::unix::fs::symlink(&bare, block.join("7:99")).unwrap();
+        assert_eq!(tree.device_path((7, 99)), None);
+        assert_eq!(whole_disk_in(&tree, (7, 99)), None);
+    }
+
+    #[test]
+    fn swap_devices_mount_escapes_and_system_devices_handle_files_and_custom_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let swap_file = dir.path().join("swap file");
+        std::fs::write(&swap_file, b"swap").unwrap();
+        let escaped_swap = swap_file.to_string_lossy().replace(' ', "\\040");
+        let swaps_text = format!(
+            "Filename\tType\tSize\tUsed\tPriority\n\
+             {escaped_swap}\tfile\t1024\t0\t-2\n\
+             /dev/null\tpartition\t1024\t0\t-1\n\
+             /nonexistent-neodesk-swap\tfile\t1024\t0\t-3\n"
+        );
+        let found_swaps = swap_devices(&swaps_text);
+        let file_dev = split(std::fs::metadata(&swap_file).unwrap().dev());
+        let null_rdev = split(std::fs::metadata("/dev/null").unwrap().rdev());
+        assert!(found_swaps.contains(&file_dev));
+        assert!(found_swaps.contains(&null_rdev));
+
+        let table = mount_table(
+            "36 25 8:2 / / rw - ext4 /dev/sda2 rw\n\
+             40 36 259:5 / /mnt/users\\011tab\\012nl\\134slash rw - btrfs /dev/nvme0n1p5 rw\n\
+             41 36 8:17 / /mnt/users rw - xfs /dev/sdb1 rw\n\
+             short line - ext4\n\
+             1 2 bad:dev / /bad rw - ext4 /dev/bad rw\n",
+        );
+        assert_eq!(table.len(), 3);
+        assert_eq!(table[1].point, PathBuf::from("/mnt/users\ttab\nnl\\slash"));
+        assert_eq!(table[1].device, (259, 5));
+        assert_eq!(split((259_u64 << 8) | 5), (259, 5));
+        assert_eq!(unescape_udev("trailing\\x"), "trailing\\x");
+        assert_eq!(unescape_udev("bad\\xffutf8"), "bad\u{fffd}utf8");
+
+        let sys = system_devices(&table, Path::new("/mnt/users/alice"));
+        assert!(sys.contains(&(8, 2)));
+        assert!(sys.contains(&(8, 17)));
+    }
+
+    #[test]
+    fn letter_book_open_empty_and_non_missing_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let xdg = XdgDirs {
+            home: dir.path().to_path_buf(),
+            config_home: dir.path().join("config"),
+            cache_home: dir.path().join("cache"),
+            state_home: dir.path().join("state"),
+            data_home: dir.path().join("data"),
+            runtime_dir: None,
+        };
+        let mut opened = LetterBook::open(&xdg).unwrap();
+        assert!(opened.problem.is_none());
+        opened.save().unwrap();
+        assert!(LetterBook::open(&xdg).unwrap().problem.is_none());
+
+        let mut empty = LetterBook::empty(dir.path().join("empty-letters"));
+        assert_eq!(empty.letters, Letters::default());
+        empty.save().unwrap();
+
+        assert!(LetterBook::at(dir.path().to_path_buf()).is_err(), "reading a directory fails");
+    }
+
+    #[test]
+    fn classify_kind_covers_all_schemes_and_removable_flag() {
+        for uri in [
+            "smb://nas/a",
+            "sftp://nas/a",
+            "ftp://nas/a",
+            "ftps://nas/a",
+            "dav://nas/a",
+            "davs://nas/a",
+            "afp://nas/a",
+            "nfs://nas/a",
+            "network://nas/a",
+        ] {
+            assert_eq!(classify_kind(true, Some(&gio::File::for_uri(uri))), DriveKind::Network);
+        }
+        for uri in ["mtp://phone/", "gphoto2://cam/", "afc://pad/"] {
+            assert_eq!(classify_kind(false, Some(&gio::File::for_uri(uri))), DriveKind::Device);
+        }
+        assert_eq!(classify_kind(true, Some(&gio::File::for_path("/"))), DriveKind::Removable);
+        assert_eq!(classify_kind(false, Some(&gio::File::for_path("/"))), DriveKind::Fixed);
+        assert_eq!(classify_kind(true, None), DriveKind::Removable);
+        assert_eq!(kind_of(None, None), DriveKind::Fixed);
+    }
+
+    #[test]
+    fn drive_from_mount_handles_shadowed_duplicates_uuid_loop_and_network() {
+        let (_dir, tree) = tree();
+        let table = mount_table("90 36 8:17 / /mnt/usb rw - exfat /dev/sdb1 rw\n");
+        let mut uuid_at = BTreeMap::new();
+        uuid_at.insert(PathBuf::from("/mnt/usb"), "USB-UUID-1".to_owned());
+        let mut seen = vec![PathBuf::from("/")];
+
+        let shadowed = MountSnapshot {
+            shadowed: true,
+            root: gio::File::for_path("/mnt/usb"),
+            name: "Hidden".to_owned(),
+            volume_uuid: None,
+            volume_device: None,
+            kind_hint: DriveKind::Removable,
+            can_eject: true,
+            icon_names: Vec::new(),
+        };
+        assert_eq!(drive_from_mount(shadowed, &uuid_at, &table, &tree, &mut seen), None);
+
+        let dup_root = MountSnapshot {
+            shadowed: false,
+            root: gio::File::for_path("/"),
+            name: "RootDup".to_owned(),
+            volume_uuid: None,
+            volume_device: None,
+            kind_hint: DriveKind::Fixed,
+            can_eject: false,
+            icon_names: Vec::new(),
+        };
+        assert_eq!(drive_from_mount(dup_root, &uuid_at, &table, &tree, &mut seen), None);
+
+        let usb = MountSnapshot {
+            shadowed: false,
+            root: gio::File::for_path("/mnt/usb"),
+            name: "USB Stick".to_owned(),
+            volume_uuid: None,
+            volume_device: None,
+            kind_hint: DriveKind::Removable,
+            can_eject: true,
+            icon_names: vec!["drive-removable-media".to_owned()],
+        };
+        let usb_info = drive_from_mount(usb, &uuid_at, &table, &tree, &mut seen).unwrap();
+        assert_eq!(usb_info.id, DriveId::filesystem("USB-UUID-1"));
+        assert_eq!(usb_info.device, Some(PathBuf::from("/dev/sdb1")));
+        assert_eq!(usb_info.fstype.as_deref(), Some("exfat"));
+        assert_eq!(usb_info.kind, DriveKind::Removable);
+        assert!(seen.contains(&PathBuf::from("/mnt/usb")));
+
+        let loop_mount = MountSnapshot {
+            shadowed: false,
+            root: gio::File::for_path("/mnt/iso"),
+            name: "Arch ISO".to_owned(),
+            volume_uuid: Some("ISO-UUID-2".to_owned()),
+            volume_device: Some(PathBuf::from("/dev/loop3")),
+            kind_hint: DriveKind::Fixed,
+            can_eject: false,
+            icon_names: vec!["drive-harddisk".to_owned()],
+        };
+        let loop_info = drive_from_mount(loop_mount, &uuid_at, &table, &tree, &mut seen).unwrap();
+        assert_eq!(loop_info.id, DriveId::filesystem("ISO-UUID-2"));
+        assert_eq!(loop_info.kind, DriveKind::Removable);
+        assert!(loop_info.can_eject);
+        assert_eq!(loop_info.icon_names.first().map(String::as_str), Some("media-optical"));
+
+        let optical_loop = MountSnapshot {
+            shadowed: false,
+            root: gio::File::for_path("/mnt/iso2"),
+            name: "DVD ISO".to_owned(),
+            volume_uuid: None,
+            volume_device: Some(PathBuf::from("/dev/loop4")),
+            kind_hint: DriveKind::Fixed,
+            can_eject: false,
+            icon_names: vec!["drive-optical".to_owned()],
+        };
+        let optical_info = drive_from_mount(optical_loop, &uuid_at, &table, &tree, &mut seen).unwrap();
+        assert_eq!(optical_info.icon_names, vec!["drive-optical".to_owned()]);
+
+        let smb = MountSnapshot {
+            shadowed: false,
+            root: gio::File::for_uri("smb://fileserver/media"),
+            name: "Media".to_owned(),
+            volume_uuid: None,
+            volume_device: None,
+            kind_hint: DriveKind::Network,
+            can_eject: true,
+            icon_names: vec!["folder-remote".to_owned()],
+        };
+        let smb_info = drive_from_mount(smb, &uuid_at, &table, &tree, &mut seen).unwrap();
+        assert_eq!(smb_info.id, DriveId::location("smb://fileserver/media"));
+        assert_eq!(smb_info.fstype.as_deref(), Some("smb"));
+        assert_eq!(smb_info.kind, DriveKind::Network);
+    }
+
+    #[test]
+    fn integrate_mapped_network_and_assign_pins_live_and_offline_shares_and_sorts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = LetterBook::empty(dir.path().join("letters"));
+        let mut found = vec![
+            DriveInfo {
+                id: DriveId::filesystem("ROOT-UUID"),
+                ..sample_drive(None, LOCAL_DISK, Some("file:///"), Some("/"))
+            },
+            DriveInfo {
+                id: DriveId::location("smb://nas/photos/"),
+                ..sample_drive(None, "raw-mount", Some("smb://nas/photos/"), None)
+            },
+            DriveInfo {
+                id: DriveId::filesystem("USB-UUID"),
+                ..sample_drive(None, "USB", Some("file:///mnt/usb"), Some("/mnt/usb"))
+            },
+            sample_drive(None, "NoId", None, None),
+        ];
+        let mapped = vec![
+            neodesk_core::drives::MappedNetworkDrive {
+                letter: 'Z',
+                uri: "smb://NAS/photos".to_owned(),
+                host: "NAS".to_owned(),
+                share: "photos".to_owned(),
+                label: "Photos on NAS".to_owned(),
+                username: None,
+                domain: None,
+                auto_mount: true,
+            },
+            neodesk_core::drives::MappedNetworkDrive {
+                letter: 'M',
+                uri: "smb://nas/backups".to_owned(),
+                host: "nas".to_owned(),
+                share: "backups".to_owned(),
+                label: "Backups on NAS".to_owned(),
+                username: None,
+                domain: None,
+                auto_mount: true,
+            },
+        ];
+
+        integrate_mapped_network_and_assign(&mut found, &mapped, &mut book);
+
+        assert_eq!(found.len(), 5);
+        assert_eq!(found[0].letter, Some('C'));
+        assert_eq!(found[1].letter, Some('D'));
+        assert_eq!(found[1].label, "USB");
+        assert_eq!(found[2].letter, Some('M'));
+        assert_eq!(found[2].label, "Backups on NAS");
+        assert_eq!(found[2].root, None);
+        assert_eq!(found[2].fstype.as_deref(), Some("smb"));
+        assert_eq!(found[3].letter, Some('Z'));
+        assert_eq!(found[3].label, "Photos on NAS");
+        assert_eq!(found[3].kind, DriveKind::Network);
+        assert!(found[3].can_eject);
+        assert_eq!(found[4].letter, None);
+        assert_eq!(found[4].label, "NoId");
+    }
+
+    #[test]
+    fn drive_of_picks_longest_matching_mount_point() {
+        let drives = vec![
+            sample_drive(Some('C'), LOCAL_DISK, Some("file:///"), Some("/")),
+            sample_drive(Some('D'), "Data", Some("file:///mnt/data"), Some("/mnt/data")),
+            sample_drive(Some('E'), "Sub", Some("file:///mnt/data/sub"), Some("/mnt/data/sub")),
+            sample_drive(Some('Z'), "Offline", None, None),
+        ];
+        assert_eq!(drive_of(&drives, Path::new("/mnt/data/sub/a.txt")).map(|d| d.label.as_str()), Some("Sub"));
+        assert_eq!(drive_of(&drives, Path::new("/mnt/data/b.txt")).map(|d| d.label.as_str()), Some("Data"));
+        assert_eq!(drive_of(&drives, Path::new("/etc/hosts")).map(|d| d.label.as_str()), Some(LOCAL_DISK));
+        assert_eq!(drive_of(&[], Path::new("/")), None);
+    }
+
+    #[test]
+    fn list_target_disks_from_filters_labels_and_sorts_sysfs_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let sys_block = dir.path().join("sys-block");
+        let dev_dir = dir.path().join("dev");
+        std::fs::create_dir_all(&sys_block).unwrap();
+        std::fs::create_dir_all(&dev_dir).unwrap();
+
+        let make_block =
+            |name: &str, ro: &str, size: &str, rem: &str, make_dev: bool, vendor: Option<&str>, model: Option<&str>| {
+                let entry = sys_block.join(name);
+                std::fs::create_dir_all(&entry).unwrap();
+                std::fs::write(entry.join("ro"), format!("{ro}\n")).unwrap();
+                std::fs::write(entry.join("size"), format!("{size}\n")).unwrap();
+                std::fs::write(entry.join("removable"), format!("{rem}\n")).unwrap();
+                if vendor.is_some() || model.is_some() {
+                    std::fs::create_dir_all(entry.join("device")).unwrap();
+                    if let Some(v) = vendor {
+                        std::fs::write(entry.join("device/vendor"), v).unwrap();
+                    }
+                    if let Some(m) = model {
+                        std::fs::write(entry.join("device/model"), m).unwrap();
+                    }
+                }
+                if make_dev {
+                    std::fs::write(dev_dir.join(name), b"").unwrap();
+                }
+            };
+
+        make_block("ram0", "0", "1000", "0", true, None, None);
+        make_block("zram0", "0", "1000", "0", true, None, None);
+        make_block("dm-0", "0", "1000", "0", true, None, None);
+        make_block("sr0", "0", "1000", "1", true, None, None);
+        make_block("sdd", "1", "1000", "1", true, None, None);
+        make_block("sde", "0", "0", "1", true, None, None);
+        make_block("sdf", "0", "1000", "1", false, None, None);
+        make_block("sda", "0", "1000", "0", true, None, None);
+        make_block("sdg", "0", "1000", "0", true, None, None);
+        make_block("sdb", "0", "2048", "1", true, Some("SanDisk \n"), Some("Ultra\n"));
+        make_block("sdc", "0", "4096", "1", true, None, None);
+        make_block("loop2", "0", "1024", "0", true, None, None);
+        make_block("nvme1n1", "0", "8192", "0", true, None, None);
+
+        let disks = list_target_disks_from(&sys_block, &dev_dir, |dev| {
+            let name = dev.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            match name {
+                "sda" => Ok(true),
+                "sdg" => Err(io::Error::other("probe error")),
+                _ => Ok(false),
+            }
+        });
+
+        assert_eq!(
+            disks,
+            vec![
+                TargetDisk {
+                    device: dev_dir.join("sdb"),
+                    model: "SanDisk Ultra".to_owned(),
+                    size_bytes: 2048 * 512,
+                    removable: true,
+                },
+                TargetDisk {
+                    device: dev_dir.join("sdc"),
+                    model: "Removable Disk (sdc)".to_owned(),
+                    size_bytes: 4096 * 512,
+                    removable: true,
+                },
+                TargetDisk {
+                    device: dev_dir.join("loop2"),
+                    model: "Virtual Disk (loop2)".to_owned(),
+                    size_bytes: 1024 * 512,
+                    removable: false,
+                },
+                TargetDisk {
+                    device: dev_dir.join("nvme1n1"),
+                    model: "Disk (nvme1n1)".to_owned(),
+                    size_bytes: 8192 * 512,
+                    removable: false,
+                },
+            ]
+        );
+        assert_eq!(list_target_disks_from(&dir.path().join("missing-sys"), &dev_dir, |_| Ok(false)), Vec::new());
     }
 }

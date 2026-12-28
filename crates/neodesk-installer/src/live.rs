@@ -175,6 +175,8 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "llama-cpp",
     "ggml-vulkan",
     "distcc",
+    "sccache",
+    "nvme-cli",
     "moonlight-qt",
     "bluez-obex",
     "libldac",

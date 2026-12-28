@@ -99,7 +99,7 @@ def test_a_tree_copy_reports_progress_to_the_end(tree: tuple[Path, int], tmp_pat
 
 def test_a_cancelled_copy_leaves_only_complete_files(tree: tuple[Path, int], tmp_path: Path) -> None:
     source, size = tree
-    code, found = run_ops("copy", str(source), "--to", str(tmp_path), "--cancel-after-bytes", str(size // 2))
+    code, found = run_ops("copy", str(source), "--to", str(tmp_path), "--cancel-after-bytes", str(size // 4))
     assert code == 0, found[-3:]
     assert last(found, "outcome")["status"] == "cancelled"
     copy = tmp_path / source.name

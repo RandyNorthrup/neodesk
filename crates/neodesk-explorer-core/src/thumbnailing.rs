@@ -105,10 +105,14 @@ pub enum RootFolder {
 /// The root's [`ROOT_FOLDERS`] as they are on this system (those that exist).
 #[must_use]
 pub fn root_folders() -> Vec<(String, RootFolder)> {
+    root_folders_in(Path::new("/"))
+}
+
+fn root_folders_in(root: &Path) -> Vec<(String, RootFolder)> {
     ROOT_FOLDERS
         .iter()
         .filter_map(|name| {
-            let path = Path::new("/").join(name);
+            let path = root.join(name);
             match std::fs::read_link(&path) {
                 Ok(target) => Some(((*name).to_owned(), RootFolder::Link(target))),
                 Err(_) if path.is_dir() => Some(((*name).to_owned(), RootFolder::Folder)),
@@ -251,6 +255,27 @@ pub struct Thumbnailing {
 /// Names temporary files apart.
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
+fn log_thumbnailer_error(path: &Path, err: &thumbnailers::FileError) {
+    glib::g_message!(LOG_DOMAIN, "{}: {err}", path.display());
+}
+
+fn build_sandbox<E: std::fmt::Display>(
+    program: Option<PathBuf>,
+    build_filter: impl FnOnce() -> Result<Vec<u8>, E>,
+) -> Option<Sandbox> {
+    let Some(program) = program else {
+        glib::g_warning!(LOG_DOMAIN, "{BWRAP} is missing: no thumbnails are made (thumbnailers run only sandboxed)");
+        return None;
+    };
+    match build_filter() {
+        Ok(filter) => Some(Sandbox { program, filter }),
+        Err(err) => {
+            glib::g_warning!(LOG_DOMAIN, "no seccomp filter for the thumbnailers ({err}): no thumbnails are made");
+            None
+        }
+    }
+}
+
 impl Thumbnailing {
     /// The one set of workers, started at first use.
     pub fn shared() -> &'static Self {
@@ -267,29 +292,9 @@ impl Thumbnailing {
     fn new() -> Self {
         let folders = thumbnailers::folders(&glib::user_data_dir(), &glib::system_data_dirs());
         let installed = |program: &str| glib::find_program_in_path(program).is_some();
-        let thumbnailers = thumbnailers::load(&folders, installed, |path, err| {
-            glib::g_message!(LOG_DOMAIN, "{}: {err}", path.display());
-        });
+        let thumbnailers = thumbnailers::load(&folders, installed, log_thumbnailer_error);
         let missing = std::env::var_os(MISSING_SANDBOX_VARIABLE);
-        let sandbox = match sandbox_program(missing.as_deref(), Path::exists) {
-            None => {
-                glib::g_warning!(
-                    LOG_DOMAIN,
-                    "{BWRAP} is missing: no thumbnails are made (thumbnailers run only sandboxed)"
-                );
-                None
-            }
-            Some(program) => match seccomp::thumbnailer_filter() {
-                Ok(filter) => Some(Sandbox { program, filter }),
-                Err(err) => {
-                    glib::g_warning!(
-                        LOG_DOMAIN,
-                        "no seccomp filter for the thumbnailers ({err}): no thumbnails are made"
-                    );
-                    None
-                }
-            },
-        };
+        let sandbox = build_sandbox(sandbox_program(missing.as_deref(), Path::exists), seccomp::thumbnailer_filter);
         Self::with(Setup { cache_home: glib::user_cache_dir(), thumbnailers, sandbox, root: root_folders() })
     }
 
@@ -375,6 +380,18 @@ impl Thumbnailing {
 
     /// Run `thumbnailer` sandboxed on `request`'s file, in the private folder `run`.
     fn run(&self, sandbox: &Sandbox, thumbnailer: &Thumbnailer, request: &Request, run: &Path, wanted: &Wanted) -> Ran {
+        self.run_with_timeout(sandbox, thumbnailer, request, run, wanted, TIMEOUT)
+    }
+
+    fn run_with_timeout(
+        &self,
+        sandbox: &Sandbox,
+        thumbnailer: &Thumbnailer,
+        request: &Request,
+        run: &Path,
+        wanted: &Wanted,
+        timeout: Duration,
+    ) -> Ran {
         let output_folder = run.join(OUTPUT_FOLDER);
         if let Err(err) = std::fs::DirBuilder::new().mode(PRIVATE_FOLDER).create(&output_folder) {
             return Ran::Failed(format!("no output folder: {err}"), String::new());
@@ -418,7 +435,7 @@ impl Thumbnailing {
                 Ok(None) => {}
                 Err(err) => break Err(err),
             }
-            let late = started.elapsed() > TIMEOUT;
+            let late = started.elapsed() > timeout;
             if late || !wanted() {
                 // bubblewrap takes everything in the sandbox with it (--die-with-parent)
                 let _ = child.kill(); // it may have ended just now
@@ -426,7 +443,7 @@ impl Thumbnailing {
                 if !late {
                     return Ran::Dropped;
                 }
-                return Ran::Failed(format!("stopped after {} s", TIMEOUT.as_secs()), said(&errors_path));
+                return Ran::Failed(format!("stopped after {} s", timeout.as_secs()), said(&errors_path));
             }
             std::thread::sleep(POLL);
         };
@@ -779,5 +796,333 @@ mod tests {
         assert_eq!(mode(&path), PRIVATE_FILE);
         assert_eq!(mode(&root.path().join("thumbnails/large")), PRIVATE_FOLDER);
         assert_eq!(std::fs::read_dir(path.parent().expect("folder")).expect("listed").count(), 1, "no temporary left");
+    }
+
+    #[test]
+    fn root_folders_in_distinguishes_symlinks_directories_and_missing_entries() {
+        let root = tempfile::tempdir().expect("tempdir");
+        std::os::unix::fs::symlink("usr/bin", root.path().join("bin")).expect("symlink");
+        std::fs::create_dir(root.path().join("lib")).expect("dir");
+        std::fs::write(root.path().join("lib64"), b"regular").expect("file");
+
+        assert_eq!(
+            root_folders_in(root.path()),
+            vec![
+                ("bin".to_owned(), RootFolder::Link(PathBuf::from("usr/bin"))),
+                ("lib".to_owned(), RootFolder::Folder)
+            ]
+        );
+    }
+
+    #[test]
+    fn build_sandbox_handles_missing_program_filter_error_and_success() {
+        assert!(build_sandbox::<&str>(None, || Ok(Vec::new())).is_none());
+        assert!(build_sandbox(Some(PathBuf::from(BWRAP)), || Err("seccomp unavailable")).is_none());
+        let built = build_sandbox::<&str>(Some(PathBuf::from(BWRAP)), || Ok(vec![1, 2, 3])).expect("sandbox");
+        assert_eq!(built.program, PathBuf::from(BWRAP));
+        assert_eq!(built.filter, vec![1, 2, 3]);
+        log_thumbnailer_error(Path::new("/test/bad.thumbnailer"), &thumbnailers::FileError::NoMimeType);
+    }
+
+    #[test]
+    fn read_output_said_write_private_and_lock_cover_error_and_edge_paths() {
+        let root = tempfile::tempdir().expect("tempdir");
+
+        assert_eq!(read_output(&root.path().join("absent.png")), Err("no thumbnail written".to_owned()));
+
+        let real = root.path().join("real.png");
+        std::fs::write(&real, b"hello").expect("write");
+        assert_eq!(read_output(&real), Ok(b"hello".to_vec()));
+
+        let link = root.path().join("link.png");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+        assert_eq!(read_output(&link), Err("the thumbnail is not a regular file".to_owned()));
+
+        let subdir = root.path().join("folder");
+        std::fs::create_dir(&subdir).expect("dir");
+        assert_eq!(read_output(&subdir), Err("the thumbnail is not a regular file".to_owned()));
+
+        let huge = root.path().join("huge.png");
+        std::fs::File::create(&huge).expect("create").set_len(MOST_OUTPUT_BYTES + 1).expect("sparse len");
+        assert!(read_output(&huge).unwrap_err().starts_with("a thumbnail of "));
+
+        assert_eq!(said(&root.path().join("no-errors")), "");
+        let err_log = root.path().join("errors.log");
+        let long_msg = format!("  {}  \n", "x".repeat(usize::try_from(MOST_LOGGED_BYTES).unwrap() + 128));
+        std::fs::write(&err_log, &long_msg).expect("write log");
+        let captured = said(&err_log);
+        assert!(captured.len() <= usize::try_from(MOST_LOGGED_BYTES).unwrap());
+        assert_ne!(captured, "");
+
+        assert!(write_private(Path::new("/"), b"x").is_err());
+        let conflict_dir = root.path().join("conflict");
+        std::fs::create_dir(&conflict_dir).expect("dir");
+        assert!(write_private(&conflict_dir, b"data").is_err());
+        let leftovers: Vec<_> = std::fs::read_dir(root.path())
+            .expect("list")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".conflict."))
+            .collect();
+        assert!(leftovers.is_empty(), "temporary file cleaned up on rename error");
+
+        let poisoned = Arc::new(Mutex::new(42_u32));
+        let poisoned_ref = Arc::clone(&poisoned);
+        let _ = std::thread::spawn(move || {
+            let mut guard = poisoned_ref.lock().expect("lock");
+            *guard = 99;
+            panic!("intentional poison");
+        })
+        .join();
+        assert_eq!(*lock(&poisoned), 99);
+    }
+
+    fn png_request(dir: &Path, filename: &str) -> (PathBuf, Request, i64) {
+        let picture = dir.join(filename);
+        let png = thumbnails::failure_png("file:///seed", 0).expect("1x1 png");
+        std::fs::write(&picture, &png).expect("write png");
+        let uri = glib::filename_to_uri(&picture, None).expect("uri").to_string();
+        let mtime = std::fs::metadata(&picture).expect("meta").mtime();
+        let request =
+            Request { path: picture.clone(), uri, content_type: "image/png".to_owned(), bucket: Bucket::Normal };
+        (picture, request, mtime)
+    }
+
+    #[test]
+    fn make_handles_missing_files_directories_cache_hits_unmatched_mime_and_invalid_png() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let cache = root.path().join("cache");
+        let (_picture, request, mtime) = png_request(root.path(), "sample.png");
+
+        let no_match = Thumbnailing::with(Setup {
+            cache_home: cache.clone(),
+            thumbnailers: Vec::new(),
+            sandbox: Some(bubblewrap()),
+            root: root_folders(),
+        });
+
+        let missing_req = Request { path: root.path().join("absent.png"), ..request.clone() };
+        assert_eq!(outcome(&no_match, &missing_req), None);
+
+        let dir_req = Request { path: root.path().to_path_buf(), ..request.clone() };
+        assert_eq!(outcome(&no_match, &dir_req), None);
+
+        // No thumbnailer registered for image/png.
+        assert_eq!(outcome(&no_match, &request), None);
+
+        // Pre-existing valid cached thumbnail short-circuits before thumbnailer lookup.
+        let cached_path = thumbnails::cache_path(&cache, Bucket::Normal, &request.uri);
+        let valid_png = thumbnails::failure_png(&request.uri, mtime).expect("valid png");
+        write_private(&cached_path, &valid_png).expect("write cache");
+        assert_eq!(outcome(&no_match, &request), Some(cached_path.clone()));
+        std::fs::remove_file(&cached_path).expect("remove cache");
+
+        // Thumbnailer writes invalid PNG bytes -> thumbnail_png fails -> records failure PNG.
+        let bad_png = Thumbnailing::with(Setup {
+            cache_home: cache.clone(),
+            thumbnailers: vec![thumbnailer(&["/usr/bin/sh", "-c", "printf bad > \"$2\"", "bad", "%i", "%o"])],
+            sandbox: Some(bubblewrap()),
+            root: root_folders(),
+        });
+        assert_eq!(outcome(&bad_png, &request), None);
+        let fail_record = thumbnails::fail_path(&cache, &request.uri);
+        assert!(thumbnails::is_valid(&std::fs::read(&fail_record).expect("fail record"), &request.uri, mtime));
+
+        // Failure recording error path when cache_home is a regular file rather than a directory.
+        let blocked_cache = root.path().join("not-a-dir");
+        std::fs::write(&blocked_cache, b"blocker").expect("blocker");
+        let unwritable = Thumbnailing::with(Setup {
+            cache_home: blocked_cache,
+            thumbnailers: Vec::new(),
+            sandbox: None,
+            root: root_folders(),
+        });
+        assert!(matches!(
+            unwritable.failed(&request, &thumbnailer(&["/usr/bin/true", "%i", "%o"]), mtime, "boom", "stderr"),
+            Outcome::None
+        ));
+    }
+
+    #[test]
+    fn run_handles_setup_errors_spawn_failure_no_output_drop_and_timeout() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (_picture, request, _mtime) = png_request(root.path(), "run-test.png");
+        let sandbox = bubblewrap();
+        let wanted_yes: Wanted = Box::new(|| true);
+        let runner = Thumbnailing::with(Setup {
+            cache_home: root.path().join("cache"),
+            thumbnailers: vec![thumbnailer(&["/usr/bin/sh", "-c", "sleep 5", "waiter", "%i", "%o"])],
+            sandbox: Some(bubblewrap()),
+            root: root_folders(),
+        });
+
+        // Output folder already exists.
+        let run_existing_out = root.path().join("run-out");
+        std::fs::create_dir_all(run_existing_out.join(OUTPUT_FOLDER)).expect("dir");
+        assert!(matches!(
+            runner.run(&sandbox, &thumbnailer(&["/usr/bin/cp", "%i", "%o"]), &request, &run_existing_out, &wanted_yes),
+            Ran::Failed(why, _) if why.starts_with("no output folder:")
+        ));
+
+        // Exec missing %o causes expand failure.
+        let run_bad_exec = root.path().join("run-exec");
+        std::fs::create_dir(&run_bad_exec).expect("dir");
+        assert!(matches!(
+            runner.run(&sandbox, &thumbnailer(&["/usr/bin/true"]), &request, &run_bad_exec, &wanted_yes),
+            Ran::Failed(_, _)
+        ));
+
+        // Pre-existing errors file causes create_new failure.
+        let run_existing_err = root.path().join("run-err");
+        std::fs::create_dir(&run_existing_err).expect("dir");
+        std::fs::write(run_existing_err.join(ERRORS_FILE), b"").expect("file");
+        assert!(matches!(
+            runner.run(&sandbox, &thumbnailer(&["/usr/bin/cp", "%i", "%o"]), &request, &run_existing_err, &wanted_yes),
+            Ran::Failed(why, _) if why.starts_with("no error file:")
+        ));
+
+        // Nonexistent sandbox binary fails to spawn.
+        let run_no_bwrap = root.path().join("run-bwrap");
+        std::fs::create_dir(&run_no_bwrap).expect("dir");
+        let missing_sandbox =
+            Sandbox { program: PathBuf::from("/nonexistent-neodesk-bwrap"), filter: sandbox.filter.clone() };
+        assert!(matches!(
+            runner.run(&missing_sandbox, &thumbnailer(&["/usr/bin/cp", "%i", "%o"]), &request, &run_no_bwrap, &wanted_yes),
+            Ran::Failed(why, _) if why.contains("did not start:")
+        ));
+
+        // Thumbnailer exits 0 without writing output.
+        let run_no_out = root.path().join("run-no-out");
+        std::fs::create_dir(&run_no_out).expect("dir");
+        let noop = thumbnailer(&["/usr/bin/sh", "-c", "echo silent >&2; exit 0", "noop", "%i", "%o"]);
+        assert!(matches!(
+            runner.run(&sandbox, &noop, &request, &run_no_out, &wanted_yes),
+            Ran::Failed(why, err) if why == "no thumbnail written" && err.contains("silent")
+        ));
+
+        // Dropping while running stops the sandboxed child and returns Ran::Dropped / Outcome::Dropped.
+        let wanted_no: Wanted = Box::new(|| false);
+        assert!(matches!(runner.make(&request, &wanted_no), Outcome::Dropped));
+
+        // Exceeding timeout kills the hanging child and reports stopped-after.
+        let run_timeout = root.path().join("run-timeout");
+        std::fs::create_dir(&run_timeout).expect("dir");
+        let hanger = thumbnailer(&["/usr/bin/sh", "-c", "sleep 5", "hang", "%i", "%o"]);
+        assert!(matches!(
+            runner.run_with_timeout(&sandbox, &hanger, &request, &run_timeout, &wanted_yes, Duration::from_millis(120)),
+            Ran::Failed(why, _) if why.starts_with("stopped after ")
+        ));
+    }
+
+    #[test]
+    fn submit_and_worker_loop_handle_sandboxless_dropped_success_and_failure_jobs() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        use std::sync::mpsc;
+
+        let root = tempfile::tempdir().expect("tempdir");
+        let cache = root.path().join("cache");
+        let (_ok_pic, ok_req, _mtime) = png_request(root.path(), "ok.png");
+        let (_drop_pic, drop_req, _) = png_request(root.path(), "drop.png");
+
+        // Without a sandbox, submit completes immediately with None.
+        let unsandboxed = Thumbnailing::with(Setup {
+            cache_home: cache.clone(),
+            thumbnailers: Vec::new(),
+            sandbox: None,
+            root: root_folders(),
+        });
+        let (tx, rx) = mpsc::channel();
+        unsandboxed.submit(
+            ok_req.clone(),
+            Box::new(|| true),
+            Box::new(move |res| {
+                let _ = tx.send(res);
+            }),
+        );
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("done"), None);
+
+        // Single-worker pool exercises wait, pre-run drop, Thumbnail, None, and mid-run Dropped.
+        let copying = thumbnailer(&["/usr/bin/cp", "%i", "%o"]);
+        let mut slow = thumbnailer(&["/usr/bin/sh", "-c", "sleep 5", "slow", "%i", "%o"]);
+        slow.mime_types = vec!["image/x-neodesk-slow".to_owned()];
+        let pool = Arc::new(Thumbnailing::with(Setup {
+            cache_home: cache.clone(),
+            thumbnailers: vec![copying, slow],
+            sandbox: Some(bubblewrap()),
+            root: root_folders(),
+        }));
+        let worker = Arc::clone(&pool);
+        std::thread::spawn(move || worker.work());
+
+        // Job 1: already unwanted before make() runs.
+        let skipped_called = Arc::new(AtomicBool::new(false));
+        let skipped_flag = Arc::clone(&skipped_called);
+        pool.submit(
+            ok_req.clone(),
+            Box::new(|| false),
+            Box::new(move |_| {
+                skipped_flag.store(true, Ordering::SeqCst);
+            }),
+        );
+
+        // Job 2: succeeds and produces a cached thumbnail.
+        let (ok_tx, ok_rx) = mpsc::channel();
+        pool.submit(
+            ok_req.clone(),
+            Box::new(|| true),
+            Box::new(move |res| {
+                let _ = ok_tx.send(res);
+            }),
+        );
+        let made = ok_rx.recv_timeout(Duration::from_secs(10)).expect("ok done").expect("thumbnail");
+        assert_eq!(made, thumbnails::cache_path(&cache, Bucket::Normal, &ok_req.uri));
+
+        // Job 3: nonexistent file returns None.
+        let missing_req = Request { path: root.path().join("missing.png"), ..ok_req.clone() };
+        let (miss_tx, miss_rx) = mpsc::channel();
+        pool.submit(
+            missing_req.clone(),
+            Box::new(|| true),
+            Box::new(move |res| {
+                let _ = miss_tx.send(res);
+            }),
+        );
+        assert_eq!(miss_rx.recv_timeout(Duration::from_secs(10)).expect("miss done"), None);
+
+        // Job 4: wanted at dispatch (1st call), then dropped mid-run (2nd call) -> Outcome::Dropped.
+        let slow_req = Request { content_type: "image/x-neodesk-slow".to_owned(), ..drop_req };
+        let drop_done_called = Arc::new(AtomicBool::new(false));
+        let drop_done_flag = Arc::clone(&drop_done_called);
+        let checks = AtomicUsize::new(0);
+        pool.submit(
+            slow_req,
+            Box::new(move || checks.fetch_add(1, Ordering::SeqCst) == 0),
+            Box::new(move |_| {
+                drop_done_flag.store(true, Ordering::SeqCst);
+            }),
+        );
+
+        // Job 5 (sentinel): guarantees Jobs 1-4 finished and all children were reaped before TempDir drops.
+        let (sync_tx, sync_rx) = mpsc::channel();
+        pool.submit(
+            missing_req.clone(),
+            Box::new(|| true),
+            Box::new(move |res| {
+                let _ = sync_tx.send(res);
+            }),
+        );
+        assert_eq!(sync_rx.recv_timeout(Duration::from_secs(10)).expect("sentinel done"), None);
+        assert!(!skipped_called.load(Ordering::SeqCst));
+        assert!(!drop_done_called.load(Ordering::SeqCst));
+
+        // Shared singleton boots once and cleanly handles a harmless nonexistent request.
+        let (shared_tx, shared_rx) = mpsc::channel();
+        Thumbnailing::shared().submit(
+            missing_req,
+            Box::new(|| true),
+            Box::new(move |res| {
+                let _ = shared_tx.send(res);
+            }),
+        );
+        assert_eq!(shared_rx.recv_timeout(Duration::from_secs(10)).expect("shared done"), None);
     }
 }

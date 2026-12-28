@@ -992,4 +992,271 @@ mod tests {
         let uninstalled = "\"AppState\"\n{\n  \"appid\" \"570\"\n  \"name\" \"Dota 2\"\n  \"StateFlags\" \"2\"\n}\n";
         assert!(parse_steam_acf(uninstalled, &steamapps).is_none());
     }
+
+    #[test]
+    fn steam_acf_escapes_cover_fallbacks_and_directory_edge_cases() {
+        assert!(binary_in_path("sh"));
+        assert!(!binary_in_path("neodesk_nonexistent_bin_probe"));
+
+        let td = tempfile::tempdir().expect("tempdir");
+        let steamapps = td.path().join("steamapps");
+        let nested_cover = td.path().join("appcache/librarycache/420");
+        fs::create_dir_all(&steamapps).expect("mkdir steamapps");
+        fs::create_dir_all(&nested_cover).expect("mkdir cover");
+        fs::write(nested_cover.join("header.jpg"), b"jpg").expect("write cover");
+
+        let escaped_acf = "\"AppState\"\n{\n  \"appid\" \"420\"\n  \"name\" \"Half-Life \\\"2\\\" \\\\ Ep\"\n}\n";
+        let parsed = parse_steam_acf(escaped_acf, &steamapps).expect("escaped acf");
+        assert_eq!(parsed.name, "Half-Life \"2\" \\ Ep");
+        assert_eq!(parsed.size_bytes, 0);
+        assert_eq!(parsed.cover_path, Some(nested_cover.join("header.jpg")));
+
+        assert!(parse_steam_acf("\"appid\" \"\"\n\"name\" \"EmptyId\"\n", &steamapps).is_none());
+        assert!(parse_steam_acf("\"appid\" \"1\"\n\"name\" \"   \"\n", &steamapps).is_none());
+        assert!(parse_steam_acf("\"name\" \"NoId\"\n", &steamapps).is_none());
+        assert!(parse_steam_acf("\"appid\" \"1\"\n", &steamapps).is_none());
+        assert!(find_steam_cover_art(Path::new("/"), "420").is_none());
+        assert!(find_steam_cover_art(&steamapps, "99999").is_none());
+
+        assert_eq!(scan_steamapps_dir(&td.path().join("missing")), Vec::new());
+        fs::write(steamapps.join("notes.txt"), "ignore").expect("write txt");
+        fs::write(steamapps.join("appmanifest_5.bak"), "ignore").expect("write bak");
+        fs::create_dir_all(steamapps.join("appmanifest_6.acf")).expect("mkdir fake acf");
+        fs::write(steamapps.join("appmanifest_7.acf"), "\"appid\" \"7\"\n\"name\" \"Pending\"\n\"StateFlags\" \"2\"\n")
+            .expect("write pending");
+        fs::write(steamapps.join("appmanifest_420.acf"), escaped_acf).expect("write valid");
+        let found = scan_steamapps_dir(&steamapps);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "420");
+    }
+
+    #[test]
+    fn steam_library_folders_escapes_dedup_and_missing_vdf() {
+        let vdf = "\"libraryfolders\"\n{\n  \"0\"\n  {\n    \"path\" \"/mnt/games\\\\disk1\"\n  }\n  \"1\"\n  {\n    \"path\" \"/mnt/games\\\\disk1\"\n  }\n  \"2\"\n  {\n    \"path\" \"   \"\n  }\n}\n";
+        let libs = parse_steam_library_folders(vdf);
+        assert_eq!(libs, vec![PathBuf::from("/mnt/games\\disk1/steamapps")]);
+
+        let td = tempfile::tempdir().expect("tempdir");
+        let primary = td.path().join("primary/steamapps");
+        let mirror = td.path().join("mirror/steamapps");
+        fs::create_dir_all(&primary).expect("mkdir primary");
+        fs::create_dir_all(&mirror).expect("mkdir mirror");
+        let acf_primary = "\"appid\" \"10\"\n\"name\" \"Alpha\"\n\"StateFlags\" \"4\"\n";
+        let acf_mirror = "\"appid\" \"10\"\n\"name\" \"Alpha Duplicate\"\n\"StateFlags\" \"4\"\n";
+        fs::write(primary.join("appmanifest_10.acf"), acf_primary).expect("write primary");
+        fs::write(mirror.join("appmanifest_10.acf"), acf_mirror).expect("write mirror");
+
+        // Without libraryfolders.vdf only primary is scanned.
+        let single = scan_all_steam_libraries(&primary);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].name, "Alpha");
+
+        // With libraryfolders.vdf pointing to mirror, duplicate AppID stays deduplicated.
+        let vdf_text = format!("\"0\" {{\n  \"path\" \"{}\"\n}}\n", td.path().join("mirror").display());
+        fs::write(primary.join("libraryfolders.vdf"), vdf_text).expect("write vdf");
+        let deduped = scan_all_steam_libraries(&primary);
+        assert_eq!(deduped.len(), 1);
+        assert_eq!(deduped[0].name, "Alpha");
+    }
+
+    #[test]
+    fn heroic_json_edge_cases_and_fallback_titles() {
+        assert_eq!(parse_heroic_installed_json("42"), Vec::new());
+        assert_eq!(parse_heroic_installed_json("null"), Vec::new());
+
+        let epic_partial = r#"{
+            "NoTitle": {"install_path": "/games/ignored"},
+            "HasTitle": {"title": "Control"}
+        }"#;
+        let epic = parse_heroic_installed_json(epic_partial);
+        assert_eq!(epic.len(), 1);
+        assert_eq!(epic[0].name, "Control");
+        assert_eq!(epic[0].size_bytes, 0);
+
+        let gog_edge = r#"{
+            "installed": [
+                {"title": "MissingId"},
+                {"appName": "   ", "title": "BlankId"},
+                {"appName": "id-only", "title": "  ", "install_path": ""},
+                {"appName": "dir-name", "title": "", "install_path": "/games/Witcher3"}
+            ]
+        }"#;
+        let gog = parse_heroic_installed_json(gog_edge);
+        assert_eq!(gog.len(), 2);
+        assert_eq!(gog[0].name, "id-only");
+        assert_eq!(gog[1].name, "Witcher3");
+
+        let nile_edge = r#"[{}, {"id": "   "}, {"id": "amzn-ok", "title": "Mini Motorways", "path": "/games/mm"}]"#;
+        let nile = parse_heroic_installed_json(nile_edge);
+        assert_eq!(nile.len(), 1);
+        assert_eq!(nile[0].name, "Mini Motorways");
+    }
+
+    #[test]
+    fn lutris_scan_handles_exe_paths_stem_fallbacks_and_invalid_entries() {
+        let td = tempfile::tempdir().expect("tempdir");
+        assert_eq!(scan_lutris_games_dir(&td.path().join("missing")), Vec::new());
+
+        let dir = td.path().join("lutris");
+        fs::create_dir_all(dir.join("broken.yml")).expect("mkdir broken");
+        fs::write(dir.join("readme.txt"), "skip").expect("write txt");
+        fs::write(dir.join("-.yml"), "game:\n  exe: none.exe\n").expect("write empty slug");
+        fs::write(dir.join("quake.yaml"), "game:\n  working_dir: /games/quake\n  exe: bin/quake.exe\n")
+            .expect("write yaml");
+        fs::write(dir.join("doom-eternal-999.yml"), "game:\n  prefix: /games/pfx\n  exe: /opt/doom/doom.exe\n")
+            .expect("write abs exe");
+        fs::write(dir.join("celeste-1.yml"), "game:\n  exe: celeste.exe\n").expect("write rel exe");
+
+        let games = scan_lutris_games_dir(&dir);
+        assert_eq!(games.len(), 3);
+        assert_eq!(games[0].id, "celeste");
+        assert_eq!(games[0].install_dir, PathBuf::from("celeste.exe"));
+        assert_eq!(games[1].id, "doom-eternal");
+        assert_eq!(games[1].name, "doom eternal");
+        assert_eq!(games[1].install_dir, PathBuf::from("/opt/doom/doom.exe"));
+        assert_eq!(games[2].id, "quake");
+        assert_eq!(games[2].name, "quake");
+        assert_eq!(games[2].install_dir, PathBuf::from("/games/quake/bin/quake.exe"));
+    }
+
+    #[test]
+    fn bottles_scan_handles_multiple_programs_section_flush_and_flatpak() {
+        let td = tempfile::tempdir().expect("tempdir");
+        assert_eq!(scan_bottles_dir(&td.path().join("missing"), false), Vec::new());
+
+        let root = td.path().join("bottles");
+        let empty_bottle = root.join("Empty");
+        let arcade_bottle = root.join("Arcade");
+        fs::create_dir_all(&empty_bottle).expect("mkdir empty");
+        fs::create_dir_all(&arcade_bottle).expect("mkdir arcade");
+        fs::write(root.join("stray.txt"), "skip").expect("write stray");
+        fs::write(
+            arcade_bottle.join("bottle.yml"),
+            "Name: Arcade\nExternal_Programs:\n  p1:\n    name: Celeste\n    path: /games/celeste.exe\n  p2:\n    name: Hades\n    path: /games/hades.exe\nParameters:\n  dxvk: true\n",
+        )
+        .expect("write bottle.yml");
+
+        let native = scan_bottles_dir(&root, false);
+        assert_eq!(native.len(), 2);
+        assert_eq!(native[0].name, "Celeste");
+        assert_eq!(native[0].launch_argv, vec!["bottles-cli", "run", "-b", "Arcade", "-p", "Celeste"]);
+        assert_eq!(native[1].name, "Hades");
+
+        let flatpak = scan_bottles_dir(&root, true);
+        assert_eq!(flatpak.len(), 2);
+        assert_eq!(
+            flatpak[0].launch_argv,
+            vec![
+                "flatpak",
+                "run",
+                "--command=bottles-cli",
+                "com.usebottles.bottles",
+                "run",
+                "-b",
+                "Arcade",
+                "-p",
+                "Celeste",
+            ]
+        );
+    }
+
+    #[test]
+    fn game_scan_folders_roundtrip_and_rom_directory_scanning() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let cfg_home = td.path().join("config");
+        assert_eq!(load_game_scan_folders(&cfg_home), Vec::<PathBuf>::new());
+
+        fs::create_dir_all(cfg_home.join("neodesk")).expect("mkdir neodesk");
+        fs::write(cfg_home.join("neodesk/game-folders.toml"), "not = [valid").expect("write corrupt");
+        assert_eq!(load_game_scan_folders(&cfg_home), Vec::<PathBuf>::new());
+
+        let wanted = vec![td.path().join("roms"), td.path().join("extra")];
+        save_game_scan_folders(&cfg_home, &wanted).expect("save folders");
+        assert_eq!(load_game_scan_folders(&cfg_home), wanted);
+
+        assert_eq!(scan_rom_directory(&td.path().join("missing"), 2, 10), Vec::new());
+        let rom_root = td.path().join("collection");
+        let nested = rom_root.join("handheld");
+        let deep = nested.join("too_deep");
+        fs::create_dir_all(&deep).expect("mkdir deep");
+        fs::write(rom_root.join("Super_Mario.nes"), b"NES\x1a\x02\x01").expect("write nes");
+        fs::write(rom_root.join("README.md"), b"# Notes").expect("write md");
+        fs::write(rom_root.join("notes.txt"), b"plain text").expect("write txt");
+        fs::write(nested.join("Metroid.gba"), [0_u8; 8]).expect("write gba");
+        fs::write(nested.join("Chrono.sfc"), [0_u8; 8]).expect("write sfc");
+        fs::write(deep.join("Hidden.nes"), b"NES\x1a\x02\x01").expect("write deep nes");
+
+        let depth_one = scan_rom_directory(&rom_root, 1, 10);
+        assert_eq!(depth_one.len(), 3);
+        assert!(depth_one.iter().all(|g| g.store == GameStore::Rom));
+        assert!(depth_one.iter().all(|g| !g.name.contains("Hidden")));
+
+        let capped = scan_rom_directory(&rom_root, 2, 2);
+        assert_eq!(capped.len(), 2);
+        assert_eq!(scan_rom_directory(&rom_root, 2, 0), Vec::new());
+        let mut guard_out = Vec::new();
+        scan_rom_dir_recursive(&rom_root, 3, 2, 10, &mut guard_out);
+        assert_eq!(guard_out, Vec::new());
+    }
+
+    #[test]
+    fn prism_instances_edge_cases_and_game_window_classes() {
+        let td = tempfile::tempdir().expect("tempdir");
+        assert_eq!(scan_prism_instances_dir(&td.path().join("missing"), false), Vec::new());
+
+        let prism = td.path().join("PrismLauncher");
+        let instances = prism.join("instances");
+        let minimal = instances.join("MinimalPack");
+        let no_icon = instances.join("NoIconPack");
+        fs::create_dir_all(&minimal).expect("mkdir minimal");
+        fs::create_dir_all(&no_icon).expect("mkdir no_icon");
+        fs::create_dir_all(instances.join(".hidden")).expect("mkdir hidden");
+        fs::create_dir_all(instances.join("NoCfgDir")).expect("mkdir nocfg");
+        fs::write(instances.join("stray.txt"), "skip").expect("write stray");
+        fs::write(minimal.join("local_badge.svg"), "<svg/>").expect("write svg");
+        fs::write(
+            minimal.join("instance.cfg"),
+            "# comment\n\n[General]\nmalformed_line\nname=\niconKey=local_badge\ntotalTimePlayed=bad\nother=1\n",
+        )
+        .expect("write minimal cfg");
+        fs::write(no_icon.join("instance.cfg"), "name=No Icon\niconKey=missing_icon\n").expect("write no_icon cfg");
+
+        let found = scan_prism_instances_dir(&prism, false);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].name, "MinimalPack");
+        assert_eq!(found[0].playtime_secs, 0);
+        assert_eq!(found[0].cover_path, Some(minimal.join("local_badge.svg")));
+        assert_eq!(found[1].name, "No Icon");
+        assert!(found[1].cover_path.is_none());
+
+        for class_name in [
+            "umu-default",
+            "dolphin-emu",
+            "cemu",
+            "duckstation-qt",
+            "ppsspp",
+            "mgba-qt",
+            "melonds",
+            "flycast",
+            "azahar",
+            "ryujinx",
+            "ares",
+            "mednafen",
+            "mame",
+            "xemu",
+            "xenia",
+            "scummvm",
+            "starcitizen",
+            "battle.net",
+            "eadesktop",
+            "upc",
+            "hoyoplay",
+            "org.libretro.RetroArch",
+            "org.DolphinEmu.dolphin-emu",
+            "net.pcsx2.PCSX2",
+            "net.rpcs3.RPCS3",
+        ] {
+            assert!(is_game_window_class(class_name), "expected game class: {class_name}");
+        }
+    }
 }

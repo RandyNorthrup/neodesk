@@ -174,6 +174,7 @@ DROP_INS = (
     "/etc/systemd/timesyncd.conf.d",
     "/etc/systemd/resolved.conf.d",
     "/etc/firewalld",
+    "/etc/neodesk",
     "/usr/share/backgrounds/neodesk",
 )
 LOCALE = "en_US.UTF-8"  # the owner's: a 12-hour clock

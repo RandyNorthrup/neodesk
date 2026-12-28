@@ -236,7 +236,7 @@ impl NotesWindow {
             .tooltip_text("Create New Note (Ctrl+N)")
             .css_classes(["accent-btn"])
             .build();
-        new_note_btn.update_property(&[gtk::accessible::Property::Label("Create new note")]);
+        new_note_btn.update_property(&[gtk::accessible::Property::Label("+ New Note")]);
         header.pack_start(&compact_back_btn);
         header.pack_start(&folders_toggle_btn);
         header.pack_start(&new_note_btn);
@@ -442,9 +442,10 @@ impl NotesWindow {
                 self.list_widget.set_hexpand(false);
             }
         }
-        if tier == WidthTier::Compact {
+        if w < 360 {
             if self.new_note_btn.icon_name().as_deref() != Some("list-add-symbolic") {
                 self.new_note_btn.set_icon_name("list-add-symbolic");
+                self.new_note_btn.update_property(&[gtk::accessible::Property::Label("+ New Note")]);
             }
         } else if self.new_note_btn.label().as_deref() != Some("+ New Note") {
             self.new_note_btn.set_label("+ New Note");
