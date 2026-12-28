@@ -1,5 +1,6 @@
 [Unit]
 Description=NeoDesk Headless Virtual PipeWire Audio Sink Fallback
+ConditionUser=!@system
 After=pipewire-pulse.service wireplumber.service
 Wants=pipewire-pulse.service
 

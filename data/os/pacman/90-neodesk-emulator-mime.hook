@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = ppsspp
+Target = ppsspp-qt
+Target = ppsspp-assets
+Target = prismlauncher
+Target = neodesk
+
+[Action]
+Description = Keeping ZIP and Office document types out of emulator desktop entries...
+When = PostTransaction
+Exec = /usr/lib/neodesk/neodesk-clean-emulator-mimes

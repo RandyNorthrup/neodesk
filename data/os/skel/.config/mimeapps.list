@@ -19,3 +19,25 @@ audio/mpeg=org.neodesk.MediaPlayer.desktop
 audio/flac=org.neodesk.MediaPlayer.desktop
 audio/ogg=org.neodesk.MediaPlayer.desktop
 text/plain=org.neodesk.TextEditor.desktop
+text/calendar=org.neodesk.Calendar.desktop
+application/zip=org.neodesk.FileExplorer.desktop
+application/x-7z-compressed=org.neodesk.FileExplorer.desktop
+application/x-tar=org.neodesk.FileExplorer.desktop
+application/gzip=org.neodesk.FileExplorer.desktop
+application/x-compressed-tar=org.neodesk.FileExplorer.desktop
+application/x-xz-compressed-tar=org.neodesk.FileExplorer.desktop
+application/x-bzip2-compressed-tar=org.neodesk.FileExplorer.desktop
+application/x-zstd-compressed-tar=org.neodesk.FileExplorer.desktop
+application/vnd.rar=org.neodesk.FileExplorer.desktop
+application/x-rar=org.neodesk.FileExplorer.desktop
+
+[Removed Associations]
+application/zip=PPSSPPSDL.desktop;org.ppsspp.PPSSPP.desktop;
+application/vnd.openxmlformats-officedocument.wordprocessingml.document=PPSSPPSDL.desktop;org.ppsspp.PPSSPP.desktop;
+application/vnd.openxmlformats-officedocument.spreadsheetml.sheet=PPSSPPSDL.desktop;org.ppsspp.PPSSPP.desktop;
+application/vnd.openxmlformats-officedocument.presentationml.presentation=PPSSPPSDL.desktop;org.ppsspp.PPSSPP.desktop;
+application/vnd.oasis.opendocument.text=PPSSPPSDL.desktop;org.ppsspp.PPSSPP.desktop;
+application/vnd.oasis.opendocument.spreadsheet=PPSSPPSDL.desktop;org.ppsspp.PPSSPP.desktop;
+application/vnd.oasis.opendocument.presentation=PPSSPPSDL.desktop;org.ppsspp.PPSSPP.desktop;
+application/epub+zip=PPSSPPSDL.desktop;org.ppsspp.PPSSPP.desktop;
+text/calendar=org.neodesk.TextEditor.desktop;

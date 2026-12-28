@@ -41,8 +41,8 @@ const REPLAY_PTY_DRAIN_BYTES: usize = 2 * 1024 * 1024;
 /// Quiet interval after the last replay chunk before releasing the frozen snapshot atomically (`H254`).
 /// Wide enough (`120 ms`) to survive brief Node.js/V8 GC or 2-core CPU scheduling gaps mid-500 KiB replay.
 const REPLAY_QUIESCE_MS: u64 = 120;
-/// Hard ceiling for holding a post-`SIGWINCH` transient-collapse snapshot while waiting for full redraw (`H254`).
-const REPLAY_TRANSIENT_CAP_MS: u64 = 450;
+/// Hard ceiling for holding a post-`SIGWINCH` transient-collapse snapshot while waiting for full redraw (`H254`, `#119`).
+const REPLAY_TRANSIENT_CAP_MS: u64 = 10_000;
 /// Hard ceiling for holding a full `CSI 2 J` history replay snapshot so continuous streams never stall (`H254`).
 const REPLAY_FULL_CAP_MS: u64 = 1200;
 /// Minimum interval between immediate `SIGWINCH` dispatches; faster steps (border drags) coalesce cleanly (`H254`).
@@ -1707,12 +1707,21 @@ impl TerminalWindow {
         let app_cursor = tab.screen.borrow().app_cursor_keys;
         if let Some(bytes) = encode_key(key, mods, app_cursor) {
             let mut needs_redraw = tab.selection.take().is_some();
-            {
+            let had_freeze = {
                 let mut scr = tab.screen.borrow_mut();
+                let froze = scr.replay_freeze_active();
+                if froze {
+                    scr.finish_replay_freeze();
+                }
                 if scr.scroll_offset != 0 {
                     scr.scroll_offset = 0;
                     needs_redraw = true;
                 }
+                froze
+            };
+            if had_freeze {
+                cancel_replay_freeze_timers(&tab);
+                needs_redraw = true;
             }
             if let Some(pty) = tab.pty.borrow().as_ref() {
                 pty.write_bytes(&bytes);
@@ -1760,7 +1769,14 @@ impl TerminalWindow {
             let Some(this) = w.upgrade() else { return };
             let Some(tab) = this.current_tab() else { return };
             let bracketed = tab.screen.borrow().bracketed_paste;
-            tab.screen.borrow_mut().scroll_offset = 0;
+            {
+                let mut scr = tab.screen.borrow_mut();
+                if scr.replay_freeze_active() {
+                    scr.finish_replay_freeze();
+                }
+                scr.scroll_offset = 0;
+            }
+            cancel_replay_freeze_timers(&tab);
             tab.selection.set(None);
             if let Some(pty) = tab.pty.borrow().as_ref() {
                 let payload = format_paste_payload(&text, bracketed);
@@ -2227,12 +2243,25 @@ struct RunStyle {
     dim: bool,
 }
 
+/// Disable Cairo integer metric hinting & Pango glyph-position rounding so drawn cell advances
+/// match measured fractional cell widths bit-for-bit across every font size (`#145`).
+fn configure_terminal_pango_layout(layout: &pango::Layout) {
+    let pctx = layout.context();
+    if let Ok(mut opts) = cairo::FontOptions::new() {
+        opts.set_hint_metrics(cairo::HintMetrics::Off);
+        pangocairo::functions::context_set_font_options(&pctx, Some(&opts));
+    }
+    pctx.set_round_glyph_positions(false);
+    layout.context_changed();
+}
+
 fn sync_tab_metrics(area: &gtk::DrawingArea, tab: &TermTab, font_pt: i32) {
     if tab.cell_font_pt.get() == font_pt {
         return;
     }
     let desc = pango::FontDescription::from_string(&format!("monospace {font_pt}"));
     let layout = area.create_pango_layout(Some("MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"));
+    configure_terminal_pango_layout(&layout);
     layout.set_font_description(Some(&desc));
     let (pango_w, pango_h) = layout.size();
     let scale = f64::from(pango::SCALE);
@@ -2822,7 +2851,11 @@ fn draw_terminal(
                 paint_backdrop(&f_cr, w, h, visuals);
             }
 
-            let layout = layout_opt.get_or_insert_with(|| pangocairo::functions::create_layout(&f_cr));
+            let layout = layout_opt.get_or_insert_with(|| {
+                let l = pangocairo::functions::create_layout(&f_cr);
+                configure_terminal_pango_layout(&l);
+                l
+            });
             let mut ctx = RowPaintCtx {
                 cr: &f_cr,
                 layout,

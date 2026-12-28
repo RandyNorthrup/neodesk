@@ -1,5 +1,6 @@
 [Unit]
 Description=Check for Microsoft Office / Microsoft 365 Updates Automatically
+ConditionUser=!@system
 
 [Timer]
 OnBootSec=10min

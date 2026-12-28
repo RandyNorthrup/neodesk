@@ -115,6 +115,9 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "ttf-carlito",
     "ttf-caladea",
     "ttf-liberation",
+    "noto-fonts",
+    "noto-fonts-cjk",
+    "ttf-cascadia-code",
     "exfatprogs",
     "xfsprogs",
     "f2fs-tools",
@@ -1963,7 +1966,7 @@ fn initialize_target_machine_and_services(root: &Path) -> Result<(), String> {
 /// is included strictly when `enable_guest` is true, `M1`).
 #[must_use]
 pub fn mandatory_target_services(enable_guest: bool) -> Vec<&'static str> {
-    let mut units = vec!["greetd.service", "NetworkManager.service", "firewalld.service"];
+    let mut units = vec!["greetd.service", "NetworkManager.service", "firewalld.service", "systemd-timesyncd.service"];
     if enable_guest {
         units.push(GUEST_RESET_SERVICE);
     }
@@ -2739,6 +2742,7 @@ mod tests {
         assert!(!standard.contains(&"video"), "standard user must omit video (H7)");
 
         assert_eq!(GUEST_GROUPS, "seat", "guest must only be in seat (H7)");
+        assert!(mandatory_target_services(false).contains(&"systemd-timesyncd.service"));
         assert!(!mandatory_target_services(false).contains(&GUEST_RESET_SERVICE));
         assert!(mandatory_target_services(true).contains(&GUEST_RESET_SERVICE));
 

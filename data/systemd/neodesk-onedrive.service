@@ -1,5 +1,6 @@
 [Unit]
 Description=NeoDesk Microsoft OneDrive Cloud Backup & Sync
+ConditionUser=!@system
 After=network-online.target graphical-session.target
 Wants=network-online.target
 

@@ -11,7 +11,7 @@ license=('MIT')
 # daemon so a fresh Arch install gets a complete turn-key NeoDesk system out of the box.
 depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
-         'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'polkit' 'noto-fonts-emoji' 'ttf-dejavu'
+         'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'polkit' 'noto-fonts' 'noto-fonts-cjk' 'noto-fonts-emoji' 'ttf-dejavu' 'ttf-cascadia-code'
          'libdrm' 'libinput' 'mesa' 'ocl-icd' 'opencl-mesa' 'unixodbc' 'xcb-util-cursor' 'seatd' 'libxkbcommon' 'systemd-libs'
          'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
@@ -176,6 +176,7 @@ package() {
 	install -Dm644 data/applications/org.neodesk.DeviceManager.desktop "$pkgdir/usr/share/applications/org.neodesk.DeviceManager.desktop"
 	install -Dm644 data/applications/org.neodesk.DriveShare.desktop "$pkgdir/usr/share/applications/org.neodesk.DriveShare.desktop"
 	install -Dm644 data/applications/org.neodesk.Cluster.desktop "$pkgdir/usr/share/applications/org.neodesk.Cluster.desktop"
+	install -Dm644 data/applications/org.neodesk.Calendar.desktop "$pkgdir/usr/share/applications/org.neodesk.Calendar.desktop"
 	# The native image & PDF viewer (`neodesk view`).
 	install -Dm755 target/release/neodesk-view "$pkgdir/usr/bin/neodesk-view"
 	install -Dm644 data/applications/org.neodesk.ImageViewer.desktop \
@@ -271,6 +272,9 @@ package() {
 	install -Dm755 data/os/bin/neodesk-cpu-epp "$pkgdir/usr/lib/neodesk/neodesk-cpu-epp"
 	install -Dm755 data/os/bin/neodesk-davinci-compat "$pkgdir/usr/lib/neodesk/neodesk-davinci-compat"
 	install -Dm755 data/os/bin/neodesk-sync-wine-mono "$pkgdir/usr/lib/neodesk/neodesk-sync-wine-mono"
+	install -Dm755 data/os/bin/neodesk-clean-emulator-mimes "$pkgdir/usr/lib/neodesk/neodesk-clean-emulator-mimes"
+	install -Dm644 data/os/pacman/90-neodesk-emulator-mime.hook \
+		"$pkgdir/usr/share/libalpm/hooks/90-neodesk-emulator-mime.hook"
 	install -Dm755 data/os/bin/neodesk-headless-audio "$pkgdir/usr/lib/neodesk/neodesk-headless-audio"
 	install -Dm755 data/os/bin/neodesk-rustdesk-defaults "$pkgdir/usr/lib/neodesk/neodesk-rustdesk-defaults"
 	install -Dm644 data/os/systemd/rustdesk-neodesk.conf \

@@ -126,12 +126,11 @@ const SYSTEM_UTILITY_IDS: &[&str] = &[
     "dosbox",
     "org.scummvm.scummvm",
     "scummvm",
-    "dosbox",
     "desmume",
     "desmume-glade",
+    "org.desmume.desmume",
     "xenia",
     "xenia_canary",
-    "io.mgba.mgba",
     "org.ppsspp.ppsspp",
     "org.dolphin_emu.dolphin-emu",
     "org.libretro.retroarch",
@@ -163,6 +162,8 @@ const SYSTEM_UTILITY_IDS: &[&str] = &[
     // First-run onboarding & low-level system / hardware / dev / toolkit utilities.
     "org.neodesk.setup",
     "neodesk-setup",
+    "distccmon-gnome",
+    "distccmon",
     "cmake-gui",
     "lstopo",
     "qv4l2",
@@ -626,5 +627,11 @@ mod tests {
         assert_eq!(app.executable, "true");
         assert_eq!(app.group(), "Development");
         assert_eq!(app.keywords, vec!["sample", "probe"]);
+        let mut desmume = app.clone();
+        desmume.id = "org.desmume.DeSmuME.desktop".to_owned();
+        assert!(is_system_utility(&desmume));
+        let mut distcc = app;
+        distcc.id = "distccmon-gnome.desktop".to_owned();
+        assert!(is_system_utility(&distcc));
     }
 }

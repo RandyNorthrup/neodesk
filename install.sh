@@ -276,7 +276,7 @@ configure_multilib_and_32bit() {
 		"${header_pkgs[@]}" \
 		neodesk-keyring \
 		lib32-vulkan-icd-loader lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk unixodbc xcb-util-cursor \
-		wine-neodesk ttf-carlito ttf-caladea ttf-liberation exfatprogs xfsprogs f2fs-tools udftools cups udisks2 \
+		wine-neodesk ttf-carlito ttf-caladea ttf-liberation noto-fonts noto-fonts-cjk ttf-cascadia-code exfatprogs xfsprogs f2fs-tools udftools cups udisks2 \
 		gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-dnssd \
 		networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan networkmanager-l2tp strongswan networkmanager-vpnc networkmanager-pptp wireguard-tools dnsmasq samba llama-cpp ggml-vulkan vulkan-tools distcc sccache nvme-cli moonlight-qt \
 		dkms hwdata pciutils usbutils libgphoto2 gphoto2 dfu-util libmbim libqmi evdi-dkms displaylink \
@@ -410,7 +410,11 @@ configure_services() {
 	fi
 	sudo systemctl enable --now \
 		NetworkManager.service \
-		firewalld.service
+		firewalld.service \
+		systemd-timesyncd.service
+	if [ -x /usr/lib/neodesk/neodesk-clean-emulator-mimes ]; then
+		sudo /usr/lib/neodesk/neodesk-clean-emulator-mimes >/dev/null 2>&1 || true
+	fi
 	for opt_unit in \
 		bluetooth.service \
 		avahi-daemon.socket \

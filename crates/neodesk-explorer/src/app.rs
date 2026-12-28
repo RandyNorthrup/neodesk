@@ -240,15 +240,21 @@ impl Explorer {
         }
         let mut places = Vec::new();
         let mut images = Vec::new();
+        let mut archives = Vec::new();
         let mut missing = Vec::new();
         for target in targets {
             let file = file_of(target);
             if let Some(path) = file.path()
                 && path.is_file()
-                && neodesk_core::drives::is_mountable_disk_image(&path)
             {
-                images.push(path);
-                continue;
+                if neodesk_core::drives::is_mountable_disk_image(&path) {
+                    images.push(path);
+                    continue;
+                }
+                if crate::archive::is_archive(&path) {
+                    archives.push(path);
+                    continue;
+                }
             }
             match target_of(&file) {
                 Target::Folder(place) => places.push((place, Vec::new())),
@@ -258,12 +264,15 @@ impl Explorer {
         }
         // OpenTabInExistingInstance (WIN-03): each is a new tab of the last window, brought forward
         let existing = self.services.open_in_existing().then(|| self.windows.borrow().last().cloned()).flatten();
-        if let Some(window) = existing.filter(|_| !places.is_empty() || !images.is_empty()) {
+        if let Some(window) = existing.filter(|_| !places.is_empty() || !images.is_empty() || !archives.is_empty()) {
             for (place, select) in places {
                 window.show_place(place, select);
             }
             for img in images {
                 window.mount_and_open_image(img);
+            }
+            for arch in archives {
+                window.open_archive_path(arch);
             }
             window.restore();
             return self.tell_missing(&missing, Some(&window));
@@ -276,7 +285,7 @@ impl Explorer {
                 tab.navigate_selecting(place, select);
             }
             Some(window)
-        } else if !images.is_empty() {
+        } else if !images.is_empty() || !archives.is_empty() {
             Some(self.open_window(Vec::new(), started))
         } else {
             None
@@ -287,6 +296,9 @@ impl Explorer {
             }
             for img in images {
                 window.mount_and_open_image(img);
+            }
+            for arch in archives {
+                window.open_archive_path(arch);
             }
         }
         self.tell_missing(&missing, window.as_ref())

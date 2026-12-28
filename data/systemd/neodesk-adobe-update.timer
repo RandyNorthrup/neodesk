@@ -1,5 +1,6 @@
 [Unit]
 Description=Periodic Adobe Creative Cloud Background Update Check
+ConditionUser=!@system
 
 [Timer]
 OnBootSec=15min

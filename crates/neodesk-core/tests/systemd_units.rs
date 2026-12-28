@@ -97,6 +97,34 @@ fn user_units_define_exact_commands_and_session_lifetimes() {
             assert_eq!(get(&unit, "Unit", "After"), wanted_by, "{name} starts after session");
         }
     }
+
+    // Every per-user NeoDesk unit & timer must guard against starting under system users such as `greeter` (#134).
+    let system_units = [
+        "scx_lavd.service",
+        "neodesk-cluster-fabric@.service",
+        "neodesk-davinci-fix.service",
+        "neodesk-gpu-driver.service",
+        "neodesk-guest-reset.service",
+        "neodesk-restrictions.service",
+        "neodesk-restrictions-time.service",
+        "neodesk-restrictions-time.timer",
+    ];
+    for entry in fs::read_dir(units_dir()).expect("read data/systemd") {
+        let path = entry.expect("entry").path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        if !matches!(path.extension().and_then(|e| e.to_str()), Some("service" | "timer")) {
+            continue;
+        }
+        if system_units.contains(&name) {
+            continue;
+        }
+        let unit = parse_unit(&path);
+        assert_eq!(
+            get(&unit, "Unit", "ConditionUser"),
+            "!@system",
+            "{name} must include ConditionUser=!@system so greetd/greeter never starts user services (#134)"
+        );
+    }
 }
 
 #[test]

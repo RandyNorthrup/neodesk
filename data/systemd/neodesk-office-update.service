@@ -1,5 +1,6 @@
 [Unit]
 Description=NeoDesk Automatic Microsoft Office / Microsoft 365 Background Updater
+ConditionUser=!@system
 After=network-online.target
 Wants=network-online.target
 

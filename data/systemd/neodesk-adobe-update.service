@@ -1,5 +1,6 @@
 [Unit]
 Description=NeoDesk Automatic Adobe Creative Cloud Background Updater
+ConditionUser=!@system
 After=network-online.target graphical-session.target
 Wants=network-online.target
 

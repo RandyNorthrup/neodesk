@@ -16,9 +16,13 @@ use std::time::{Duration, Instant};
 
 /// Maximum lines retained in the scrollback ring buffer.
 pub const MAX_SCROLLBACK: usize = 10_000;
-/// Window after sending `SIGWINCH` during which a sudden primary-screen collapse to a handful of
-/// lines (e.g. Ink/Node TUIs debouncing resize redraws) is treated as a transient broken frame (`H254`).
+/// Window after the first output byte following `SIGWINCH` during which a sudden primary-screen
+/// collapse to a handful of lines (e.g. Ink/Node TUIs debouncing resize redraws) is treated as a
+/// transient broken frame (`H254`, `#119`).
 const SIGWINCH_TRANSIENT_WINDOW: Duration = Duration::from_millis(500);
+/// Outer ceiling after `SIGWINCH` to still arm transient-collapse protection when a CPU-starved
+/// process takes seconds to emit its first post-resize byte (`#119`).
+const SIGWINCH_OUTER_WINDOW: Duration = Duration::from_secs(10);
 /// Window after a resize during which a TUI-emitted `CSI 3 J` preserves the user's scrolled-up offset (`H254`).
 const RESIZE_SCROLL_PRESERVE_WINDOW: Duration = Duration::from_secs(2);
 
@@ -418,8 +422,14 @@ fn resize_snapshot_grid(snap: &mut SyncSnapshot, new_cols: usize, new_rows: usiz
             snap.cursor_row = snap.cursor_row.saturating_sub(1);
         }
     }
+    let bottom_aligned = count_non_blank_rows(&snap.grid) > 0 && snap.cursor_row + 2 >= snap.grid.len();
     while snap.grid.len() < new_rows {
-        snap.grid.push(Row::blank(new_cols, None));
+        if bottom_aligned {
+            snap.grid.insert(0, Row::blank(new_cols, None));
+            snap.cursor_row += 1;
+        } else {
+            snap.grid.push(Row::blank(new_cols, None));
+        }
     }
     snap.cursor_row = snap.cursor_row.min(new_rows.saturating_sub(1));
     snap.cursor_col = snap.cursor_col.min(new_cols.saturating_sub(1));
@@ -437,6 +447,7 @@ pub struct Screen {
     replay_snapshot: Option<SyncSnapshot>,
     replay_freeze_kind: Option<ReplayFreezeKind>,
     sigwinch_sent_at: Option<Instant>,
+    sigwinch_first_output_at: Option<Instant>,
     sigwinch_pre_non_blank: usize,
     sigwinch_pre_bottom_row: usize,
     sigwinch_baseline: Option<SyncSnapshot>,
@@ -500,6 +511,7 @@ impl Screen {
             replay_snapshot: None,
             replay_freeze_kind: None,
             sigwinch_sent_at: None,
+            sigwinch_first_output_at: None,
             sigwinch_pre_non_blank: 0,
             sigwinch_pre_bottom_row: 0,
             sigwinch_baseline: None,
@@ -665,6 +677,7 @@ impl Screen {
         }
         let now = Instant::now();
         self.sigwinch_sent_at = Some(now);
+        self.sigwinch_first_output_at = None;
         if self.scroll_offset > 0 {
             self.resize_saved_scroll = Some((self.scroll_offset, now));
         }
@@ -698,8 +711,17 @@ impl Screen {
         let Some(sent_at) = self.sigwinch_sent_at else {
             return false;
         };
-        if sent_at.elapsed() > SIGWINCH_TRANSIENT_WINDOW {
+        if sent_at.elapsed() > SIGWINCH_OUTER_WINDOW {
             self.sigwinch_sent_at = None;
+            self.sigwinch_first_output_at = None;
+            self.sigwinch_baseline = None;
+            return false;
+        }
+        if let Some(first_out) = self.sigwinch_first_output_at
+            && first_out.elapsed() > SIGWINCH_TRANSIENT_WINDOW
+        {
+            self.sigwinch_sent_at = None;
+            self.sigwinch_first_output_at = None;
             self.sigwinch_baseline = None;
             return false;
         }
@@ -722,6 +744,7 @@ impl Screen {
         self.replay_snapshot = None;
         self.replay_freeze_kind = None;
         self.sigwinch_sent_at = None;
+        self.sigwinch_first_output_at = None;
         self.sigwinch_baseline = None;
         self.pending_scroll_restore = None;
     }
@@ -1247,6 +1270,9 @@ impl Screen {
 
     /// Feed raw PTY bytes into the terminal state machine.
     pub fn feed(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() && self.sigwinch_sent_at.is_some() && self.sigwinch_first_output_at.is_none() {
+            self.sigwinch_first_output_at = Some(Instant::now());
+        }
         for &b in bytes {
             self.feed_byte(b);
         }
@@ -2617,5 +2643,31 @@ mod tests {
         assert!(!s.replay_transient_recovered(), "must not prematurely treat bash history as recovered");
         let bot: String = s.render_row(27).iter().map(|c| c.ch).collect();
         assert!(bot.contains("? for shortcuts"), "frozen baseline keeps bottom footer anchored: {bot:?}");
+    }
+
+    #[test]
+    fn delayed_post_sigwinch_collapse_and_taller_snapshot_resize_anchor_bottom() {
+        let mut s = Screen::new(80, 12);
+        for i in 0..20 {
+            s.feed(format!("history {i:02}\r\n").as_bytes());
+        }
+        s.feed(b"> type here\r\nSTATUS LINE");
+
+        s.resize(80, 10);
+        s.note_sigwinch_sent();
+        // Simulate a CPU-starved TUI that takes 2.5 s (well past 500 ms!) to emit its first erase chunk.
+        s.sigwinch_sent_at = Some(Instant::now().checked_sub(Duration::from_millis(2500)).unwrap());
+        s.feed(b"\r\x1b[10A\x1b[JSTATUS LINE");
+        assert!(
+            s.check_post_sigwinch_collapse(),
+            "first post-SIGWINCH output at 2.5 s must still trigger transient collapse protection (#119)"
+        );
+        assert_eq!(s.replay_freeze_kind(), Some(ReplayFreezeKind::SigwinchTransient));
+        assert!(!s.replay_transient_recovered());
+
+        // Growing taller mid-freeze must keep bottom-aligned content anchored at the bottom row.
+        s.resize(80, 14);
+        let bottom: String = s.render_row(13).iter().map(|c| c.ch).collect();
+        assert!(bottom.contains("STATUS LINE"), "bottom row must stay anchored when growing taller: {bottom:?}");
     }
 }

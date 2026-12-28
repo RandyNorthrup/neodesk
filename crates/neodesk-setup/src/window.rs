@@ -271,11 +271,16 @@ impl SetupWindow {
     }
 
     fn finish(self: &Rc<Self>) {
+        if self.transfer_running.get() {
+            return;
+        }
         let Ok(dirs) = paths::resolve() else {
             self.error_lbl.set_label("Could not resolve XDG configuration directories");
             return;
         };
-        if !self.restore_only {
+        let apply_system_theme = if self.restore_only {
+            None
+        } else {
             let choices = self.choices.borrow().clone();
             if let Err(err) = apply_choices(&dirs, &choices) {
                 self.error_lbl.set_label(&err);
@@ -284,38 +289,59 @@ impl SetupWindow {
             if let Some(comp) = neodesk_core::compositor::neodesk::NeoDeskComp::from_env() {
                 let _ = comp.reload_config();
             }
-            let clock_fmt = if choices.clock_24h { "24h" } else { "12h" };
-            let _ = std::process::Command::new("gsettings")
-                .args(["set", "org.gnome.desktop.interface", "clock-format", clock_fmt])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
-            if std::path::Path::new(helper::HELPER).is_file() {
-                let _ = std::process::Command::new(helper::PKEXEC)
-                    .args([helper::HELPER, "plymouth-theme", &choices.theme])
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn();
-            }
-        }
-        let Some(plan) = self.restore.build_plan() else {
+            Some((choices.theme, if choices.clock_24h { "24h" } else { "12h" }))
+        };
+
+        let plan = self.restore.build_plan();
+        if plan.is_none() && apply_system_theme.is_none() {
             self.restore.cleanup_untransferred();
             self.window.close();
             return;
-        };
+        }
 
         self.transfer_running.set(true);
         self.back_btn.set_sensitive(false);
         self.next_btn.set_sensitive(false);
+        self.skip_btn.set_sensitive(false);
         self.progress_bar.set_visible(true);
         self.progress_bar.set_fraction(0.05);
         self.progress_lbl.set_visible(true);
-        self.progress_lbl.set_label("Starting transfer…");
+        self.progress_lbl.set_label(if plan.is_some() {
+            "Applying theme and starting transfer…"
+        } else {
+            "Applying desktop and boot splash theme…"
+        });
+
+        let Some(plan) = plan else {
+            // Keep `neodesk-setup` alive while `pkexec neodesk-helper plymouth-theme` authorizes
+            // with polkitd and writes Plymouth/greeter settings; closing early aborts polkitd (`#133`).
+            let (tx, rx) = mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                if let Some((theme, clock_fmt)) = apply_system_theme {
+                    apply_system_theme_and_clock(&theme, clock_fmt);
+                }
+                let _ = tx.send(());
+            });
+            let s = Rc::clone(self);
+            glib::timeout_add_local(STATUS_POLL, move || {
+                if rx.try_recv().is_ok() {
+                    s.transfer_running.set(false);
+                    s.progress_bar.set_fraction(1.0);
+                    s.restore.cleanup_untransferred();
+                    s.window.close();
+                    return glib::ControlFlow::Break;
+                }
+                s.progress_bar.pulse();
+                glib::ControlFlow::Continue
+            });
+            return;
+        };
 
         let (tx, rx) = mpsc::channel::<TransferMsg>();
         std::thread::spawn(move || {
+            if let Some((theme, clock_fmt)) = apply_system_theme {
+                apply_system_theme_and_clock(&theme, clock_fmt);
+            }
             let outcome = migrate::execute_migration(&plan, &dirs, true, |tick| {
                 let _ = tx.send(TransferMsg::Tick(tick));
             });
@@ -361,6 +387,25 @@ struct WizardFooter {
     skip_btn: gtk::Button,
     spacer: gtk::Box,
     next_btn: gtk::Button,
+}
+
+/// Apply `clock-format` and run `pkexec neodesk-helper plymouth-theme <theme>` synchronously while
+/// the caller stays alive so `polkitd` can verify the subject PID (`#133`).
+fn apply_system_theme_and_clock(theme: &str, clock_fmt: &str) {
+    let _ = std::process::Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.interface", "clock-format", clock_fmt])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if std::path::Path::new(helper::HELPER).is_file() {
+        let _ = std::process::Command::new(helper::PKEXEC)
+            .args([helper::HELPER, "plymouth-theme", theme])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }
 
 fn build_wizard_footer(restore_only: bool) -> WizardFooter {

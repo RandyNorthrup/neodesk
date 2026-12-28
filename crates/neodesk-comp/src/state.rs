@@ -157,8 +157,8 @@ pub enum SurfaceMappingState {
 }
 
 /// Maximum time to hold an already-mapped window at its prior location awaiting a synchronized resized commit
-/// (e.g. when the top slide-down menu or OSK adjusts exclusive zone) before applying the new location anyway.
-const PENDING_TILE_SYNC_TIMEOUT: Duration = Duration::from_millis(120);
+/// before falling back for dead/unresponsive clients (`#120`).
+const PENDING_TILE_SYNC_TIMEOUT: Duration = Duration::from_millis(1000);
 
 /// Pending atomic location update awaiting the client's matching `xdg_surface.ack_configure` + buffer commit.
 #[derive(Debug, Clone, Copy)]
@@ -4585,17 +4585,8 @@ impl NeoDeskComp {
         let Some(pending) = self.windows[idx].pending_tile_loc else {
             return;
         };
-        let acked = with_states(root, |states| {
-            states.data_map.get::<XdgToplevelSurfaceData>().and_then(|d| d.lock().ok()).and_then(|d| d.current_serial)
-        })
-        .is_some_and(|s| s >= pending.serial);
         let size_matches = self.windows[idx].window.geometry().size == pending.size;
-        if size_matches
-            || (acked
-                && self.windows[idx].window.geometry().size != pending.size
-                && pending.queued_at.elapsed() >= Duration::from_millis(80))
-            || pending.queued_at.elapsed() >= PENDING_TILE_SYNC_TIMEOUT
-        {
+        if size_matches || pending.queued_at.elapsed() >= PENDING_TILE_SYNC_TIMEOUT {
             let window = self.windows[idx].window.clone();
             self.windows[idx].pending_tile_loc = None;
             if pending.tile_rect.is_some() {

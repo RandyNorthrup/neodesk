@@ -826,7 +826,20 @@ impl Window {
             _ => return, // no longer a program: nothing is run
         };
         if let Err(err) = result {
-            dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string());
+            let detail = err.to_string();
+            dialogs::confirm(
+                self.window.upcast_ref(),
+                strings::OPEN,
+                &format!(
+                    "{detail}\n\nNo installed app is configured to open this file type. Would you like to find one in the App Store?"
+                ),
+                "Open App Store",
+                move |open_store| {
+                    if open_store {
+                        let _ = launching::spawn_here(&["neodesk-store".to_owned()]);
+                    }
+                },
+            );
         }
     }
 
@@ -1330,6 +1343,35 @@ impl Window {
                 self.mount_and_open_image(path);
                 return;
             }
+            if path.is_file() && archive::is_archive(&path) {
+                self.open_archive_path(path);
+                return;
+            }
+            // If a ZIP-subclassed document (.docx, .odt, .epub) falls back to File Explorer because
+            // no office suite or e-book reader is installed yet, offer the App Store instead of looping (#123).
+            if path.is_file() {
+                let (ctype, _) = gio::content_type_guess(Some(&path), None);
+                if gio::AppInfo::default_for_type(&ctype, false)
+                    .and_then(|app| app.id())
+                    .is_some_and(|id| id == "org.neodesk.FileExplorer.desktop")
+                {
+                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("file");
+                    dialogs::confirm(
+                        self.window.upcast_ref(),
+                        strings::OPEN,
+                        &format!(
+                            "No installed app is configured to open .{ext} files yet. Would you like to find an app in the App Store?"
+                        ),
+                        "Open App Store",
+                        move |open_store| {
+                            if open_store {
+                                let _ = launching::spawn_here(&["neodesk-store".to_owned()]);
+                            }
+                        },
+                    );
+                    return;
+                }
+            }
         }
         let result = match (file.path(), program_kind(&file)) {
             (Some(path), Some(Program::Launcher)) => {
@@ -1360,7 +1402,20 @@ impl Window {
             _ => launching::open_target(uri, &mut launching::spawn_here),
         };
         if let Err(err) = result {
-            dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string());
+            let detail = err.to_string();
+            dialogs::confirm(
+                self.window.upcast_ref(),
+                strings::OPEN,
+                &format!(
+                    "{detail}\n\nNo installed app is configured to open this file type. Would you like to find one in the App Store?"
+                ),
+                "Open App Store",
+                move |open_store| {
+                    if open_store {
+                        let _ = launching::spawn_here(&["neodesk-store".to_owned()]);
+                    }
+                },
+            );
         }
     }
 
@@ -2737,22 +2792,28 @@ impl Window {
         let selected = tab.selected();
         let Some(first) = selected.first() else { return };
         let Some(archive_path) = Location::from_uri(&first.uri).path() else { return };
+        self.extract_archive_path(archive_path);
+    }
+
+    fn extract_archive_path(&self, archive_path: std::path::PathBuf) {
         let Some(dest_dir) = archive_path.parent().map(std::path::Path::to_path_buf) else { return };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(archive::extract_archive(&archive_path, &dest_dir));
         });
         let weak = self.me.borrow().clone();
-        let target_tab = Rc::downgrade(&tab);
+        let target_tab = self.active_tab().map(|t| Rc::downgrade(&t));
         glib::timeout_add_local(ARCHIVE_POLL, move || {
             let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
             if let Some(window) = weak.upgrade() {
                 match result {
                     Ok(extracted_dir) => {
-                        if let Some(tab) = target_tab.upgrade() {
-                            let uri = gio::File::for_path(&extracted_dir).uri().to_string();
+                        let uri = gio::File::for_path(&extracted_dir).uri().to_string();
+                        if let Some(tab) = target_tab.as_ref().and_then(Weak::upgrade) {
                             tab.refresh();
                             tab.select_made(&uri);
+                        } else if let Some(tab) = window.tab() {
+                            tab.navigate(Place::Folder(uri));
                         }
                         window.services.refresh_drives();
                         window.refresh_home_drives();
@@ -2764,16 +2825,15 @@ impl Window {
         });
     }
 
-    fn inspect_archive_selection(&self) {
+    /// Inspect an archive file natively inside File Explorer with a 1-click Extract Here action (`#123`).
+    pub fn open_archive_path(&self, archive_path: std::path::PathBuf) {
         const MAX_PREVIEW_LINES: usize = 25;
-        let Some(tab) = self.active_tab() else { return };
-        let selected = tab.selected();
-        let Some(first) = selected.first() else { return };
-        let Some(archive_path) = Location::from_uri(&first.uri).path() else { return };
-        let title = format!("Archive contents — {}", first.name);
+        let display_name = archive_path.file_name().and_then(|n| n.to_str()).unwrap_or("Archive").to_owned();
+        let title = format!("Archive contents — {display_name}");
+        let path_for_thread = archive_path.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(archive::list_entries(&archive_path));
+            let _ = tx.send(archive::list_entries(&path_for_thread));
         });
         let weak = self.me.borrow().clone();
         glib::timeout_add_local(ARCHIVE_POLL, move || {
@@ -2800,13 +2860,33 @@ impl Window {
                         if entries.len() > MAX_PREVIEW_LINES {
                             lines.push(format!("… and {} more", entries.len() - MAX_PREVIEW_LINES));
                         }
-                        dialogs::tell(window.window.upcast_ref(), &title, &lines.join("\n"));
+                        let weak_extract = weak.clone();
+                        let extract_path = archive_path.clone();
+                        dialogs::confirm(
+                            window.window.upcast_ref(),
+                            &title,
+                            &lines.join("\n"),
+                            "Extract Here",
+                            move |do_extract| {
+                                if do_extract && let Some(win) = weak_extract.upgrade() {
+                                    win.extract_archive_path(extract_path.clone());
+                                }
+                            },
+                        );
                     }
                     Err(err) => dialogs::tell(window.window.upcast_ref(), "Inspect archive", &err),
                 }
             }
             glib::ControlFlow::Break
         });
+    }
+
+    fn inspect_archive_selection(&self) {
+        let Some(tab) = self.active_tab() else { return };
+        let selected = tab.selected();
+        let Some(first) = selected.first() else { return };
+        let Some(archive_path) = Location::from_uri(&first.uri).path() else { return };
+        self.open_archive_path(archive_path);
     }
 
     fn set_split_open(&self, open: bool, place: Option<Place>) {

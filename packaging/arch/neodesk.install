@@ -1,5 +1,11 @@
 post_install() {
 	if [ -d /run/systemd/system ]; then
+		# Clean legacy default.target.wants symlinks before enabling under graphical-session.target (#134).
+		systemctl --global disable \
+			neodesk-usbmux-bridge.service \
+			neodesk-ble-bridge.service \
+			neodesk-android-sync.service \
+			neodesk-vr-bridge.service >/dev/null 2>&1 || true
 		systemctl --global enable \
 			neodesk-warm.service \
 			neodesk-bar.service \
@@ -21,6 +27,7 @@ post_install() {
 		systemctl enable \
 			NetworkManager.service \
 			firewalld.service \
+			systemd-timesyncd.service \
 			bluetooth.service \
 			avahi-daemon.socket \
 			cups.socket \
@@ -36,7 +43,7 @@ post_install() {
 			neodesk-restrictions.service \
 			neodesk-restrictions-time.timer \
 			seatd.service >/dev/null 2>&1 || true
-		systemctl start neodesk-davinci-fix.path neodesk-restrictions-time.timer >/dev/null 2>&1 || true
+		systemctl start systemd-timesyncd.service neodesk-davinci-fix.path neodesk-restrictions-time.timer >/dev/null 2>&1 || true
 		if [ -f /usr/lib/systemd/system/nvidia-suspend.service ]; then
 			systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service >/dev/null 2>&1 || true
 		fi
@@ -61,6 +68,9 @@ post_install() {
 		fi
 		if [ -x /usr/lib/neodesk/neodesk-davinci-compat ]; then
 			/usr/lib/neodesk/neodesk-davinci-compat >/dev/null 2>&1 || true
+		fi
+		if [ -x /usr/lib/neodesk/neodesk-clean-emulator-mimes ]; then
+			/usr/lib/neodesk/neodesk-clean-emulator-mimes >/dev/null 2>&1 || true
 		fi
 		# Never block graphical boot waiting 6-10s for Wi-Fi DHCP; NetworkManager connects asynchronously.
 		systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true

@@ -1,6 +1,8 @@
 [Unit]
 Description=NeoDesk Native Mobile App Integration Sync (auto-registers Google Play Store apps)
-After=default.target
+ConditionUser=!@system
+PartOf=graphical-session.target
+After=graphical-session.target
 
 [Service]
 Type=simple
@@ -12,4 +14,4 @@ Restart=on-failure
 RestartSec=5
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

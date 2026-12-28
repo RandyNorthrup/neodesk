@@ -1,5 +1,6 @@
 [Unit]
 Description=Periodically check for NeoDesk OS, security, and app updates
+ConditionUser=!@system
 
 [Timer]
 OnBootSec=5min

@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Strip generic application/zip from standalone console emulator desktop entries so ZIP archives
+# and ZIP-based documents (.docx, .odt, .epub) never fall back to an emulator (#123).
+set -eu
+
+changed=0
+for desktop in \
+	/usr/share/applications/PPSSPPSDL.desktop \
+	/usr/share/applications/org.ppsspp.PPSSPP.desktop \
+	/usr/share/applications/org.prismlauncher.PrismLauncher.desktop; do
+	if [ -f "$desktop" ] && grep -q 'application/zip' "$desktop"; then
+		sed -i -E 's|application/zip;?||g' "$desktop"
+		changed=1
+	fi
+done
+
+if [ "$changed" -eq 1 ] && command -v update-desktop-database >/dev/null 2>&1; then
+	update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi

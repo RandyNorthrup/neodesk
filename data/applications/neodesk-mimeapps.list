@@ -1,5 +1,5 @@
 [Default Applications]
-# NeoDesk OS Native File Explorer & 1-Click Disk Image Mounting
+# NeoDesk OS Native File Explorer, Archive Handling & 1-Click Disk Image Mounting
 inode/directory=org.neodesk.FileExplorer.desktop
 application/x-cd-image=org.neodesk.FileExplorer.desktop
 application/x-raw-disk-image=org.neodesk.FileExplorer.desktop
@@ -8,6 +8,19 @@ application/vnd.efi.img=org.neodesk.FileExplorer.desktop
 application/x-apple-diskimage=org.neodesk.FileExplorer.desktop
 application/x-iso9660-image=org.neodesk.FileExplorer.desktop
 application/x-udf-image=org.neodesk.FileExplorer.desktop
+application/zip=org.neodesk.FileExplorer.desktop
+application/x-7z-compressed=org.neodesk.FileExplorer.desktop
+application/x-tar=org.neodesk.FileExplorer.desktop
+application/gzip=org.neodesk.FileExplorer.desktop
+application/x-compressed-tar=org.neodesk.FileExplorer.desktop
+application/x-xz-compressed-tar=org.neodesk.FileExplorer.desktop
+application/x-bzip2-compressed-tar=org.neodesk.FileExplorer.desktop
+application/x-zstd-compressed-tar=org.neodesk.FileExplorer.desktop
+application/vnd.rar=org.neodesk.FileExplorer.desktop
+application/x-rar=org.neodesk.FileExplorer.desktop
+
+# Native Calendar
+text/calendar=org.neodesk.Calendar.desktop
 
 # Native Windows Executables, Installers, ClickOnce & Android Packages
 application/x-ms-dos-executable=org.neodesk.Compat.desktop

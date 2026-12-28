@@ -126,6 +126,9 @@ rsync
 ttf-carlito
 ttf-caladea
 ttf-liberation
+noto-fonts
+noto-fonts-cjk
+ttf-cascadia-code
 parted
 cryptsetup
 squashfs-tools
