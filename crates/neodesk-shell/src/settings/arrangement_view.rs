@@ -247,7 +247,7 @@ fn draw(state: &State, cr: &gtk::cairo::Context, width: f64, height: f64, fg: gt
     }
 
     if state.screens.is_empty() {
-        cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
+        cr.select_font_face("Adwaita Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
         cr.set_font_size(12.0);
         cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), 0.55);
         let msg = "No active displays detected";
@@ -347,7 +347,7 @@ fn draw(state: &State, cr: &gtk::cairo::Context, width: f64, height: f64, fg: gt
     }
 
     // 4. Helper hint at bottom of canvas.
-    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
+    cr.select_font_face("Adwaita Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
     cr.set_font_size(10.0);
     let hint = if state.dragging.is_some() && state.max_drag_px >= CLICK_THRESHOLD_PX {
         let d = state.dragging.as_ref();
@@ -435,7 +435,7 @@ fn draw_monitor(
     }
     let _ = cr.fill();
 
-    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+    cr.select_font_face("Adwaita Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
     cr.set_font_size((badge_r * 1.1).clamp(9.5, 13.0));
     let num_str = number.to_string();
     if let Ok(ext) = cr.text_extents(&num_str) {
@@ -450,7 +450,7 @@ fn draw_monitor(
 
     // Display name (friendly description or connector).
     let title = if screen.description.is_empty() { screen.name.as_str() } else { screen.description.as_str() };
-    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+    cr.select_font_face("Adwaita Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
     cr.set_font_size((h * 0.105).clamp(9.5, 12.0));
     cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), 0.95);
     let title_y = badge_center_y + badge_r + 14.0;
@@ -475,7 +475,7 @@ fn draw_monitor(
         };
         format!("{pw}×{ph} · {hz_str} · {}%", screen.scale_percent)
     };
-    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
+    cr.select_font_face("Adwaita Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
     cr.set_font_size((h * 0.082).clamp(8.5, 10.0));
     cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), 0.68);
     let sub_y = title_y + 13.0;

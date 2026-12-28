@@ -133,6 +133,9 @@ fn apply_pending_desync_subsurface_positions(parent: &WlSurface) -> bool {
     moved
 }
 
+/// Tracks whether a `wlr-layer-shell` surface has already presented an initial buffer.
+struct LayerSurfaceMapped(std::sync::atomic::AtomicBool);
+
 impl CompositorHandler for NeoDeskComp {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
@@ -250,6 +253,7 @@ impl CompositorHandler for NeoDeskComp {
         let mut layers_changed = false;
         let mut touched_layer = false;
         let mut release_layer_focus = false;
+        let mut newly_mapped_on_demand: Option<WlSurface> = None;
         let focused_id = self
             .seat
             .get_keyboard()
@@ -289,6 +293,31 @@ impl CompositorHandler for NeoDeskComp {
                 let has_buffer =
                     smithay::backend::renderer::utils::with_renderer_surface_state(&root, |s| s.buffer().is_some())
                         .unwrap_or(false);
+                let was_mapped = with_states(&root, |states| {
+                    let inserted = states
+                        .data_map
+                        .insert_if_missing_threadsafe(|| LayerSurfaceMapped(std::sync::atomic::AtomicBool::new(false)));
+                    if inserted {
+                        false
+                    } else {
+                        states
+                            .data_map
+                            .get::<LayerSurfaceMapped>()
+                            .is_some_and(|b| b.0.load(std::sync::atomic::Ordering::Relaxed))
+                    }
+                });
+                with_states(&root, |states| {
+                    if let Some(flag) = states.data_map.get::<LayerSurfaceMapped>() {
+                        flag.0.store(has_buffer, std::sync::atomic::Ordering::Relaxed);
+                    }
+                });
+                if !was_mapped
+                    && has_buffer
+                    && layer.layer() == Layer::Overlay
+                    && interactivity == KeyboardInteractivity::OnDemand
+                {
+                    newly_mapped_on_demand = Some(root.clone());
+                }
                 if (interactivity == KeyboardInteractivity::None || !has_buffer)
                     && focused_id.as_ref().is_some_and(|id| *id == root.id())
                 {
@@ -305,6 +334,16 @@ impl CompositorHandler for NeoDeskComp {
             if let Some(layer_surface) = crate::backend::topmost_exclusive_layer(self) {
                 let already_focused = focused_id.as_ref().is_some_and(|id| *id == layer_surface.id());
                 if !already_focused && let Some(keyboard) = self.seat.get_keyboard() {
+                    keyboard.set_focus(
+                        self,
+                        Some(KeyboardFocusTarget::Wayland(layer_surface)),
+                        SERIAL_COUNTER.next_serial(),
+                    );
+                }
+            } else if let Some(layer_surface) = newly_mapped_on_demand {
+                // Give newly opened OnDemand Overlay popups (such as Notifications and bar flyouts opened via
+                // mouse click) immediate keyboard focus so Escape closes them without needing a click inside.
+                if let Some(keyboard) = self.seat.get_keyboard() {
                     keyboard.set_focus(
                         self,
                         Some(KeyboardFocusTarget::Wayland(layer_surface)),

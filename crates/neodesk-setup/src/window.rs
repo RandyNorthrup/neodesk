@@ -247,8 +247,7 @@ impl SetupWindow {
         let wp = c
             .wallpaper
             .as_ref()
-            .and_then(|p| p.file_name())
-            .map_or_else(|| "Theme-matched Arc Burst Eclipse".to_owned(), |n| n.to_string_lossy().into_owned());
+            .map_or_else(|| "Theme-matched Arc Burst Eclipse".to_owned(), |p| format_wallpaper_label(p));
         let lock_txt =
             if c.lock_timeout_s == 0 { "Never".to_owned() } else { format!("{} min", c.lock_timeout_s / 60) };
         let total = helper::MANDATORY_SYSTEM_PACKAGES.len();
@@ -629,6 +628,33 @@ fn build_step_appearance(state: &Rc<SetupWindow>) -> gtk::Box {
     page
 }
 
+/// Format a wallpaper file path into a clean display name (e.g. `neodesk-forest-green.png` → `"Forest Green"`).
+#[must_use]
+pub fn format_wallpaper_label(path: &std::path::Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .or_else(|| path.file_name().and_then(|s| s.to_str()))
+        .unwrap_or("Wallpaper");
+    let stripped = stem.strip_prefix("neodesk-").or_else(|| stem.strip_prefix("neodesk_")).unwrap_or(stem);
+    let words: Vec<String> = stripped
+        .split(['-', '_'])
+        .filter(|w| !w.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut out = first.to_uppercase().to_string();
+                    out.push_str(chars.as_str());
+                    out
+                }
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() { stem.to_owned() } else { words.join(" ") }
+}
+
 fn build_step_wallpaper(state: &Rc<SetupWindow>) -> gtk::Box {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
     page.append(&step_header("Pick a Wallpaper", "Applied to both your NeoDesk desktop and the native lock screen."));
@@ -637,8 +663,7 @@ fn build_step_wallpaper(state: &Rc<SetupWindow>) -> gtk::Box {
     let wallpapers = discover_wallpapers(&home);
     let mut names = vec!["Keep Current Wallpaper".to_owned()];
     for wp in &wallpapers {
-        let label = wp.file_name().map_or_else(|| wp.display().to_string(), |n| n.to_string_lossy().into_owned());
-        names.push(label);
+        names.push(format_wallpaper_label(wp));
     }
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let drop = gtk::DropDown::new(Some(gtk::StringList::new(&refs)), gtk::Expression::NONE);
@@ -837,4 +862,19 @@ fn build_step_ready(state: &Rc<SetupWindow>) -> gtk::Box {
     }
     page.append(&keys_box);
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_wallpaper_label_strips_prefix_and_extension() {
+        assert_eq!(
+            format_wallpaper_label(std::path::Path::new("/usr/share/backgrounds/neodesk/neodesk-forest-green.png")),
+            "Forest Green"
+        );
+        assert_eq!(format_wallpaper_label(std::path::Path::new("neodesk-rose-gold.png")), "Rose Gold");
+        assert_eq!(format_wallpaper_label(std::path::Path::new("mountain_sunset-4k.jpg")), "Mountain Sunset 4k");
+    }
 }

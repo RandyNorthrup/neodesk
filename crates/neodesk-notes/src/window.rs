@@ -199,6 +199,7 @@ impl NotesWindow {
         state.ensure_welcome_note_if_empty();
         state.refresh_all();
         state.window.present();
+        state.text_view.grab_focus();
         neodesk_core::memory::settle();
     }
 
@@ -408,6 +409,9 @@ impl NotesWindow {
                 if w > 0 && h > 0 {
                     state.apply_responsive_layout(w, h);
                 }
+                if state.selected_note.get().is_some() {
+                    state.text_view.grab_focus();
+                }
             });
         });
     }
@@ -514,7 +518,7 @@ impl NotesWindow {
                            ☐ Press Ctrl+N to create a new note\n\
                            ☐ Press Ctrl+Shift+L (or click ☑) to toggle a checklist item\n\
                            ☐ Use folders and search on the left to stay organized\n\
-                           ☑ Stored privately on disk (0600 SQLite)";
+                           ☑ Only you can read your notes";
             if let Ok(note) = self.store.borrow().create_note(None, welcome) {
                 self.selected_note.set(Some(note.id));
             }

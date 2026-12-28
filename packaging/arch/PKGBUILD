@@ -153,6 +153,8 @@ package() {
 		data/icons/hicolor/scalable/apps/org.neodesk.*.svg \
 		data/icons/hicolor/scalable/apps/neodesk-onedrive.svg \
 		data/icons/hicolor/scalable/apps/neodesk-icloud.svg
+	install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/devices" \
+		data/icons/hicolor/scalable/devices/input-keyboard-symbolic.svg
 	# Native xdg-desktop-portal FileChooser/Settings/Inhibit/Screenshot backend + neodesk routing.
 	install -Dm644 data/portals/neodesk.portal \
 		"$pkgdir/usr/share/xdg-desktop-portal/portals/neodesk.portal"

@@ -85,7 +85,7 @@ pub fn build_share_button(hooks: &Rc<EditorHooks>) -> gtk::MenuButton {
     add_item("folder-open-symbolic", "Show in File Explorer", Box::new(move || (h.reveal)()));
 
     let share = gtk::MenuButton::builder()
-        .icon_name("emblem-shared-symbolic")
+        .icon_name("document-send-symbolic")
         .tooltip_text("Share Image")
         .popover(&pop)
         .focusable(false)

@@ -82,6 +82,24 @@ pub fn is_image_name(name: &str) -> bool {
     gio::content_type_get_mime_type(&content_type).is_some_and(|mime| mime.starts_with(IMAGE_MIME_PREFIX))
 }
 
+/// All visible images inside directory `dir`, in natural name order.
+#[must_use]
+pub fn images_in_dir(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut images: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|entry| entry.is_file() && entry.file_name().and_then(|n| n.to_str()).is_some_and(is_image_name))
+        .collect();
+    images.sort_by_cached_key(|p| {
+        let name = p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        natural_key(&name)
+    });
+    images
+}
+
 /// All visible images beside `path` (absolute), always including `path` itself, in natural name order.
 ///
 /// If the parent directory cannot be read, returns `[path]` so the requested image is still shown.
@@ -158,6 +176,7 @@ mod tests {
         );
         let hidden = dir.path().join(".secret.png");
         assert!(folder_images(&hidden).contains(&hidden));
+        assert_eq!(images_in_dir(dir.path()).len(), 4);
     }
 
     #[test]

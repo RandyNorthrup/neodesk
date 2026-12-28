@@ -75,6 +75,7 @@ window.neodesk-lock *, window.neodesk-lock *:focus, window.neodesk-lock *:focus-
     box-shadow: 0 0 0 2px rgba(@ACCENT_RGB@, 0.24), 0 0 14px rgba(@ACCENT_RGB@, 0.30),
                 0 0 30px rgba(@ACCENT_RGB@, 0.16), 0 14px 36px rgba(0, 0, 0, 0.52);
 }
+.lock-user { font-size: 14px; font-weight: 600; color: @LIGHT@; margin-bottom: 2px; }
 entry.lock-input {
     min-width: 244px; min-height: 36px; padding: 0 12px; border-radius: @RADIUS@px;
     background-color: @SURFACE@; background-image: none; color: @HI@; caret-color: @LIGHT@;
@@ -127,6 +128,25 @@ pub fn build_css(theme: &Theme, radius: i64, solid_bg: Option<&str>) -> String {
         .replace("@RADIUS@", &radius.to_string())
         .replace("@CAPSLOCK@", CAPSLOCK_COLOR)
         .replace("@FAIL@", FAIL_COLOR)
+}
+
+/// Resolve the signed-in user's full display name from `/etc/passwd` GECOS, falling back to `username`.
+#[must_use]
+pub fn resolve_display_name(username: &str) -> String {
+    if let Ok(passwd) = std::fs::read_to_string("/etc/passwd") {
+        for line in passwd.lines() {
+            let mut fields = line.split(':');
+            if fields.next() == Some(username)
+                && let Some(gecos) = fields.nth(3)
+            {
+                let full = gecos.split(',').next().unwrap_or("").trim();
+                if !full.is_empty() {
+                    return full.to_owned();
+                }
+            }
+        }
+    }
+    username.to_owned()
 }
 
 fn format_clock() -> (String, String) {
@@ -321,6 +341,14 @@ impl LockController {
         card.add_css_class("lock-card");
         card.set_halign(gtk::Align::Center);
         card.set_width_request(272);
+
+        let user_label = gtk::Label::new(Some(&resolve_display_name(&self.username)));
+        user_label.add_css_class("lock-user");
+        user_label.set_can_focus(false);
+        user_label.set_halign(gtk::Align::Center);
+        user_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        user_label.set_max_width_chars(28);
+        card.append(&user_label);
 
         let entry = gtk::Entry::new();
         entry.add_css_class("lock-input");
@@ -708,4 +736,14 @@ pub fn run(username: &str, resolved: &ResolvedLock, auth: Authenticator) -> i32 
         fprint.release_blocking();
     }
     controller.exit_code.get()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_display_name_falls_back_to_username_when_unknown() {
+        assert_eq!(resolve_display_name("__neodesk_nonexistent_user__"), "__neodesk_nonexistent_user__");
+    }
 }

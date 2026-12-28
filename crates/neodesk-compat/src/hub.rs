@@ -258,11 +258,7 @@ struct HubLayoutState {
     window: glib::WeakRef<gtk::ApplicationWindow>,
     outer: gtk::Box,
     side_scroll: gtk::ScrolledWindow,
-    sidebar: gtk::Box,
-    sidebar_title: gtk::Label,
-    nav_headings: Vec<gtk::Label>,
-    sidebar_spacer: gtk::Box,
-    support_btn: gtk::MenuButton,
+    stacked_nav: gtk::FlowBox,
     header: gtk::Box,
     bar_row: gtk::Box,
     bar_actions: gtk::Box,
@@ -291,36 +287,13 @@ impl HubLayoutState {
         if stacked {
             win.add_css_class("hub-stacked");
             self.outer.set_orientation(gtk::Orientation::Vertical);
-            self.side_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
-            self.side_scroll.set_propagate_natural_width(false);
-            self.side_scroll.set_propagate_natural_height(true);
-            self.side_scroll.set_vexpand(false);
-            self.side_scroll.set_hexpand(true);
-            self.sidebar.set_orientation(gtk::Orientation::Horizontal);
-            self.sidebar.set_spacing(6);
-            self.sidebar.set_width_request(-1);
-            self.sidebar_title.set_visible(false);
-            self.sidebar_spacer.set_visible(false);
-            self.support_btn.set_margin_top(0);
-            self.support_btn.set_valign(gtk::Align::Center);
+            self.side_scroll.set_visible(false);
+            self.stacked_nav.set_visible(true);
         } else {
             win.remove_css_class("hub-stacked");
             self.outer.set_orientation(gtk::Orientation::Horizontal);
-            self.side_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            self.side_scroll.set_propagate_natural_width(true);
-            self.side_scroll.set_propagate_natural_height(false);
-            self.side_scroll.set_vexpand(true);
-            self.side_scroll.set_hexpand(false);
-            self.sidebar.set_orientation(gtk::Orientation::Vertical);
-            self.sidebar.set_spacing(3);
-            self.sidebar.set_width_request(HUB_SIDEBAR_WIDTH);
-            self.sidebar_title.set_visible(true);
-            self.sidebar_spacer.set_visible(true);
-            self.support_btn.set_margin_top(8);
-            self.support_btn.set_valign(gtk::Align::Fill);
-        }
-        for heading in &self.nav_headings {
-            heading.set_visible(!stacked);
+            self.side_scroll.set_visible(true);
+            self.stacked_nav.set_visible(false);
         }
 
         if compact_bar {
@@ -459,12 +432,23 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
         ),
     ];
 
-    let mut nav_headings = Vec::new();
+    let stacked_nav = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(false)
+        .column_spacing(6)
+        .row_spacing(6)
+        .min_children_per_line(1)
+        .max_children_per_line(14)
+        .hexpand(true)
+        .vexpand(false)
+        .visible(false)
+        .css_classes(["hub-sidebar"])
+        .build();
+
     for (heading, items) in nav_groups {
         let heading_lbl =
             gtk::Label::builder().label(*heading).halign(gtk::Align::Start).css_classes(["hub-nav-heading"]).build();
         sidebar.append(&heading_lbl);
-        nav_headings.push(heading_lbl);
         for &(sec, label) in *items {
             let btn = gtk::Button::builder().css_classes(["hub-nav-btn"]).build();
             btn.set_child(Some(&gtk::Label::builder().label(label).halign(gtk::Align::Start).build()));
@@ -472,6 +456,12 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
             btn.connect_clicked(move |_| c.select(sec));
             sidebar.append(&btn);
             ctx.nav_buttons.borrow_mut().push((sec, btn));
+
+            let pill = gtk::Button::builder().label(label).css_classes(["hub-nav-btn"]).build();
+            let c2 = ctx.clone();
+            pill.connect_clicked(move |_| c2.select(sec));
+            stacked_nav.insert(&pill, -1);
+            ctx.nav_buttons.borrow_mut().push((sec, pill));
         }
     }
 
@@ -548,17 +538,14 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
         .vexpand(true)
         .build();
     outer.append(&side_scroll);
+    outer.append(&stacked_nav);
     outer.append(&main_col);
 
     let layout = HubLayoutState {
         window: window.downgrade(),
         outer: outer.clone(),
         side_scroll,
-        sidebar,
-        sidebar_title,
-        nav_headings,
-        sidebar_spacer,
-        support_btn,
+        stacked_nav,
         header,
         bar_row,
         bar_actions,
@@ -858,14 +845,9 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
             }
         };
         empty.append(&wrap_label(msg, Some("compat-subtitle")));
-        let cta_row = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .homogeneous(false)
-            .column_spacing(8)
-            .row_spacing(8)
-            .min_children_per_line(1)
-            .max_children_per_line(2)
-            .build();
+        let cta_row =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::Start).build();
+        ctx.register_reflow_row(&cta_row);
         let install_cta = gtk::Button::builder()
             .label("Browse Community Game Scripts")
             .halign(gtk::Align::Start)
@@ -878,8 +860,8 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
             let argv = vec!["neodesk-store".to_owned(), "--category".to_owned(), "gaming".to_owned()];
             let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
         });
-        cta_row.insert(&install_cta, -1);
-        cta_row.insert(&store_cta, -1);
+        cta_row.append(&install_cta);
+        cta_row.append(&store_cta);
         empty.append(&cta_row);
         list.append(&empty);
     } else {

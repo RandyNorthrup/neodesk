@@ -183,21 +183,41 @@ pub fn stats(body: &str) -> (usize, usize) {
     (body.split_whitespace().count(), body.chars().count())
 }
 
-/// Format a UNIX timestamp into a concise local display string (`Today HH:MM`, `Yesterday`, or `YYYY-MM-DD`).
+/// Read the desktop 12-hour vs 24-hour clock preference (`org.gnome.desktop.interface` `clock-format`).
 #[must_use]
-pub fn format_timestamp(epoch_secs: i64) -> String {
-    let now = unix_now();
+pub fn desktop_uses_24h() -> bool {
+    let Some(source) = gio::SettingsSchemaSource::default() else {
+        return false;
+    };
+    if source.lookup("org.gnome.desktop.interface", true).is_none() {
+        return false;
+    }
+    let settings = gio::Settings::new("org.gnome.desktop.interface");
+    gio::prelude::SettingsExt::string(&settings, "clock-format") == "24h"
+}
+
+/// Format a UNIX timestamp with explicit `now` and `clock_24h` mode (`%-I:%M %p` vs `%H:%M`).
+#[must_use]
+pub fn format_timestamp_with(epoch_secs: i64, now: i64, clock_24h: bool) -> String {
     let age = now.saturating_sub(epoch_secs);
     let Ok(dt) = glib::DateTime::from_unix_local(epoch_secs) else {
         return String::new();
     };
     if age < SECONDS_PER_DAY {
-        dt.format("%H:%M").map_or_else(|_| String::new(), |s| s.to_string())
+        let fmt = if clock_24h { "%H:%M" } else { "%-I:%M %p" };
+        dt.format(fmt).map_or_else(|_| String::new(), |s| s.to_string())
     } else if age < SECONDS_PER_DAY * 7 {
-        dt.format("%a %H:%M").map_or_else(|_| String::new(), |s| s.to_string())
+        let fmt = if clock_24h { "%a %H:%M" } else { "%a %-I:%M %p" };
+        dt.format(fmt).map_or_else(|_| String::new(), |s| s.to_string())
     } else {
         dt.format("%b %e, %Y").map_or_else(|_| String::new(), |s| s.to_string())
     }
+}
+
+/// Format a UNIX timestamp into a concise local display string respecting desktop 12h/24h clock format.
+#[must_use]
+pub fn format_timestamp(epoch_secs: i64) -> String {
+    format_timestamp_with(epoch_secs, unix_now(), desktop_uses_24h())
 }
 
 /// Current UNIX timestamp in seconds.
@@ -565,5 +585,14 @@ mod tests {
         assert_eq!(derive_title("   \n\n"), "New Note");
         assert_eq!(derive_title("## Meeting Notes\nDetails"), "Meeting Notes");
         assert_eq!(derive_title("☐ First task"), "First task");
+    }
+
+    #[test]
+    fn format_timestamp_respects_12h_and_24h_preferences() {
+        let now = 1_766_900_000_i64;
+        let t12 = format_timestamp_with(now - 60, now, false);
+        let t24 = format_timestamp_with(now - 60, now, true);
+        assert!(t12.ends_with("AM") || t12.ends_with("PM"), "expected 12h AM/PM, got {t12}");
+        assert!(!t24.contains("AM") && !t24.contains("PM") && t24.contains(':'), "expected 24h, got {t24}");
     }
 }

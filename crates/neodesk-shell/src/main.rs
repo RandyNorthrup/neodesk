@@ -808,11 +808,18 @@ fn accounts_cli(args: &[String]) -> ExitCode {
                 }
             }
         }
+        "open-ics" => {
+            let Some(path) = args.get(1) else {
+                write_line(true, "usage: neodesk accounts open-ics <file.ics>");
+                return ExitCode::from(2);
+            };
+            neodesk_shell::ics_viewer::run_open_ics_window(path)
+        }
         other => {
             write_line(
                 true,
                 &format!(
-                    "neodesk accounts: unknown action '{other}' (try list, sign-in, sync, add-event, delete-event, reminders, add-reminder, complete-reminder, snooze-reminder, dismiss-reminder, delete-reminder, check-reminders, remove, configure-google)"
+                    "neodesk accounts: unknown action '{other}' (try list, sign-in, sync, open-ics, add-event, delete-event, reminders, add-reminder, complete-reminder, snooze-reminder, dismiss-reminder, delete-reminder, check-reminders, remove, configure-google)"
                 ),
             );
             ExitCode::from(2)

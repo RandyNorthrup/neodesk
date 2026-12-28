@@ -3,7 +3,7 @@
 # MacOS" ones, follows the branch, and leaves Win11/preferences/22 pointing into the build folder.
 pkgname=win11-icon-theme-neodesk
 pkgver=2025.11.14
-pkgrel=1
+pkgrel=2
 _commit=a5b460a407da143b32f19a503d7fcebb3edf2371
 pkgdesc="Windows 11-style icon theme (Win11 and Win11-dark)"
 arch=('any')
@@ -24,5 +24,20 @@ package() {
 	rm -f "$pkgdir"/usr/share/icons/Win11{,-dark}/icon-theme.cache
 	ln -sfn 32 "$pkgdir/usr/share/icons/Win11/preferences/22"
 	find "$pkgdir/usr/share/icons" -xtype l -delete
+	# Replace Win11's command-key (⌘) glyph for input-keyboard-symbolic with a real keyboard outline (#139).
+	local _kb_svg='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="currentColor" d="M2 3C0.895 3 0 3.895 0 5v6c0 1.105 0.895 2 2 2h12c1.105 0 2-0.895 2-2V5c0-1.105-0.895-2-2-2H2zm0 1.2h12c0.442 0 0.8 0.358 0.8 0.8v6c0 0.442-0.358 0.8-0.8 0.8H2c-0.442 0-0.8-0.358-0.8-0.8V5c0-0.442 0.358-0.8 0.8-0.8zM2.5 5.5v1.3h1.3V5.5H2.5zm2.4 0v1.3h1.3V5.5H4.9zm2.4 0v1.3h1.3V5.5H7.3zm2.4 0v1.3h1.3V5.5H9.7zm2.4 0v1.3h1.4V5.5h-1.4zM2.5 7.7V9h1.3V7.7H2.5zm2.4 0V9h1.3V7.7H4.9zm2.4 0V9h1.3V7.7H7.3zm2.4 0V9h1.3V7.7H9.7zm2.4 0V9h1.4V7.7h-1.4zM2.5 9.9v1.2h2V9.9h-2zm2.8 0v1.2h5.4V9.9H5.3zm6.2 0v1.2h2V9.9h-2z"/></svg>'
+	local _f
+	for _f in \
+		"$pkgdir"/usr/share/icons/Win11/devices/symbolic/input-keyboard-symbolic.svg \
+		"$pkgdir"/usr/share/icons/Win11/apps/22/input-keyboard-symbolic.svg \
+		"$pkgdir"/usr/share/icons/Win11/status/22/input-keyboard-symbolic.svg \
+		"$pkgdir"/usr/share/icons/Win11/status/24/input-keyboard-symbolic.svg \
+		"$pkgdir"/usr/share/icons/Win11-dark/devices/symbolic/input-keyboard-symbolic.svg \
+		"$pkgdir"/usr/share/icons/Win11-dark/apps/22/input-keyboard-symbolic.svg; do
+		if [ -e "$_f" ] || [ -L "$_f" ]; then
+			rm -f "$_f"
+			printf '%s\n' "$_kb_svg" > "$_f"
+		fi
+	done
 	install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
 }

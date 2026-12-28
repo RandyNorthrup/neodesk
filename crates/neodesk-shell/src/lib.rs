@@ -16,6 +16,7 @@ pub mod drive_share;
 pub mod drives;
 pub mod emoji;
 pub mod help_overlay;
+pub mod ics_viewer;
 pub mod idle;
 pub mod keyboard;
 pub mod latency;

@@ -97,6 +97,7 @@ struct Inner {
     window: gtk::Window,
     search: gtk::SearchEntry,
     count_label: gtk::Label,
+    content_stack: gtk::Stack,
     list: gtk::ListBox,
     empty_label: gtk::Label,
     entries: RefCell<Vec<ClipEntry>>,
@@ -135,7 +136,7 @@ impl ClipboardOverlay {
         let panel = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(0)
-            .css_classes(["neodesk-glass", "neodesk-clipboard-panel"])
+            .css_classes(["neodesk-glass", "neodesk-sheet", "neodesk-clipboard-panel"])
             .width_request(PANEL_WIDTH)
             .height_request(PANEL_HEIGHT)
             .build();
@@ -159,12 +160,13 @@ impl ClipboardOverlay {
         list.update_property(&[gtk::accessible::Property::Label("Clipboard entries")]);
 
         let empty_label = gtk::Label::builder()
-            .label("Clipboard History Is Empty")
+            .label("Nothing copied yet")
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
+            .hexpand(true)
+            .vexpand(true)
             .css_classes(["neodesk-clipboard-empty"])
             .build();
-        list.set_placeholder(Some(&empty_label));
 
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -172,7 +174,12 @@ impl ClipboardOverlay {
             .vexpand(true)
             .child(&list)
             .build();
-        panel.append(&scroll);
+
+        let content_stack = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+        content_stack.add_named(&scroll, Some("list"));
+        content_stack.add_named(&empty_label, Some("empty"));
+        content_stack.set_visible_child_name("empty");
+        panel.append(&content_stack);
 
         window.set_child(Some(&panel));
 
@@ -183,6 +190,7 @@ impl ClipboardOverlay {
                 window,
                 search,
                 count_label,
+                content_stack,
                 list,
                 empty_label,
                 entries: RefCell::new(Vec::new()),
@@ -342,7 +350,7 @@ impl ClipboardOverlay {
         let now = now_millis();
         self.inner.count_label.set_label(&format_count(entries.len()));
         self.inner.empty_label.set_label(if query.trim().is_empty() {
-            "Clipboard history is empty"
+            "Nothing copied yet"
         } else {
             "No matching clipboard items"
         });
@@ -353,6 +361,7 @@ impl ClipboardOverlay {
         if let Some(first) = self.inner.list.row_at_index(0) {
             self.inner.list.select_row(Some(&first));
         }
+        self.inner.content_stack.set_visible_child_name(if entries.is_empty() { "empty" } else { "list" });
         self.inner.entries.replace(entries);
     }
 

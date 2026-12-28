@@ -154,6 +154,7 @@ pub struct NotificationsFlyout {
     /// The underlying frosted-glass flyout menu.
     pub menu: Menu,
     listener: Cell<Option<u64>>,
+    ticker: Cell<Option<glib::SourceId>>,
 }
 
 impl NotificationsFlyout {
@@ -164,13 +165,21 @@ impl NotificationsFlyout {
         let mut spec =
             MenuSpec::new(TITLE, PLACEHOLDER, &COLUMNS, build_sections(&initial, now_unix_s(), &notifications));
         spec.settings_page = Some("notifications");
-        let flyout = Rc::new(Self { notifications, menu: Menu::new(NAME, anchor, spec), listener: Cell::new(None) });
+        let flyout = Rc::new(Self {
+            notifications,
+            menu: Menu::new(NAME, anchor, spec),
+            listener: Cell::new(None),
+            ticker: Cell::new(None),
+        });
         let weak = Rc::downgrade(&flyout);
         flyout.menu.flyout().on_close(Rc::new(move |action| {
-            if let Some(f) = weak.upgrade()
-                && let Some(key) = f.listener.take()
-            {
-                f.notifications.listeners.remove(key);
+            if let Some(f) = weak.upgrade() {
+                if let Some(key) = f.listener.take() {
+                    f.notifications.listeners.remove(key);
+                }
+                if let Some(source) = f.ticker.take() {
+                    source.remove();
+                }
             }
             if let Some(action) = action {
                 action();
@@ -189,6 +198,19 @@ impl NotificationsFlyout {
             }
         }));
         self.listener.set(Some(key));
+        if let Some(old) = self.ticker.take() {
+            old.remove();
+        }
+        let weak_tick = Rc::downgrade(self);
+        let source = glib::timeout_add_seconds_local(30, move || {
+            if let Some(f) = weak_tick.upgrade() {
+                f.refresh();
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+        self.ticker.set(Some(source));
         self.menu.open();
     }
 

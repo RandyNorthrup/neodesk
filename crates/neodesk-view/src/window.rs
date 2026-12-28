@@ -342,11 +342,18 @@ fn build_header() -> HeaderBarWidgets {
     let next_button = header_button("go-next-symbolic", "Next image (\u{2192})", None);
     let rot_left = header_button("object-rotate-left-symbolic", "Rotate left (Shift+R)", None);
     let rot_right = header_button("object-rotate-right-symbolic", "Rotate right (R)", None);
+    let zoom_out = header_button("zoom-out-symbolic", "Zoom out (\u{2212})", None);
+    let zoom_label = gtk::Label::new(None);
+    zoom_label.add_css_class("zoom-label");
+    let zoom_in = header_button("zoom-in-symbolic", "Zoom in (+)", None);
     bar.pack_start(&open_button);
     bar.pack_start(&prev_button);
     bar.pack_start(&next_button);
     bar.pack_start(&rot_left);
     bar.pack_start(&rot_right);
+    bar.pack_start(&zoom_out);
+    bar.pack_start(&zoom_label);
+    bar.pack_start(&zoom_in);
 
     let markup_toggle = gtk::ToggleButton::builder()
         .icon_name("document-edit-symbolic")
@@ -360,19 +367,12 @@ fn build_header() -> HeaderBarWidgets {
     edit.update_property(&[gtk::accessible::Property::Label("Edit in GIMP")]);
     let reveal = header_button("folder-open-symbolic", "Show in folder (Ctrl+Enter)", None);
     let fullscreen = header_button("view-fullscreen-symbolic", "Full screen (F11)", None);
-    let zoom_in = header_button("zoom-in-symbolic", "Zoom in (+)", None);
-    let zoom_label = gtk::Label::new(None);
-    zoom_label.add_css_class("zoom-label");
-    let zoom_out = header_button("zoom-out-symbolic", "Zoom out (\u{2212})", None);
     let fit = header_button("zoom-fit-best-symbolic", "Fit / actual size (F)", None);
 
+    bar.pack_end(&fullscreen);
     bar.pack_end(&edit);
     bar.pack_end(&markup_toggle);
     bar.pack_end(&reveal);
-    bar.pack_end(&fullscreen);
-    bar.pack_end(&zoom_in);
-    bar.pack_end(&zoom_label);
-    bar.pack_end(&zoom_out);
     bar.pack_end(&fit);
 
     HeaderBarWidgets {
@@ -796,6 +796,34 @@ impl ViewerWindow {
     }
 
     fn open_path(&self, path: &Path) {
+        if path.is_dir() {
+            self.pdf_pages.set(0);
+            self.pdf_page.set(1);
+            let images = folder::images_in_dir(path);
+            if let Some(first) = images.first().cloned() {
+                self.path.replace(first);
+                self.images.replace(images);
+                self.index.set(0);
+                self.load_current();
+            } else {
+                let name = path
+                    .file_name()
+                    .map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+                self.path.replace(path.to_path_buf());
+                self.images.replace(Vec::new());
+                self.index.set(0);
+                self.has_image.set(false);
+                self.current_pixbuf.replace(None);
+                self.title.set_text(&name);
+                self.subtitle.set_text("0 images");
+                self.window.set_title(Some(&name));
+                self.prev_button.set_sensitive(false);
+                self.next_button.set_sensitive(false);
+                self.message.set_text("This folder contains no supported images");
+                self.stack.set_visible_child_name(MESSAGE_PAGE);
+            }
+            return;
+        }
         if pdf::is_pdf(path) {
             let total = pdf::page_count(path).unwrap_or(1);
             self.path.replace(path.to_path_buf());
@@ -1123,9 +1151,9 @@ impl ViewerWindow {
             item.set_visible(false);
         }
         let apply = Rc::new(move |w: i32| {
-            let narrow = w < 920;
+            let narrow = w < 1020;
             let ultra_narrow = w < 540;
-            let compact = w < 960;
+            let compact = w < 1060;
             if compact {
                 win_ref.add_css_class("compact-header");
             } else {

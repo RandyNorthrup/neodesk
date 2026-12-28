@@ -1059,7 +1059,7 @@ pub fn signal_process(pid: i32, sig: Signal) -> Result<(), String> {
         return Err(format!("refusing to signal protected PID {pid}"));
     }
     let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-    let cmd = fs::read(format!("/proc/{pid}/cmdline")).map(|raw| format_cmdline(&raw)).unwrap_or_default();
+    let cmd = fs::read(format!("/proc/{pid}/cmdline")).map_or_else(|_| String::new(), |raw| format_cmdline(&raw));
     let exe_lower = extract_full_process_name(comm.trim(), &cmd).to_ascii_lowercase();
     if is_protected_process(pid, self_pid, &exe_lower) {
         return Err(format!("refusing to end protected desktop process '{exe_lower}' (PID {pid})"));

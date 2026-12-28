@@ -207,6 +207,7 @@ impl PlayerWindow {
             .ellipsize(pango::EllipsizeMode::End)
             .width_chars(1)
             .max_width_chars(34)
+            .visible(false)
             .css_classes(["player-subtitle"])
             .build();
         let title_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
@@ -215,7 +216,7 @@ impl PlayerWindow {
         header.set_title_widget(Some(&title_box));
 
         let open_btn =
-            gtk::Button::builder().icon_name("document-open-symbolic").tooltip_text("Open Media File (Ctrl+O)").build();
+            gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("Open Media File (Ctrl+O)").build();
         open_btn.update_property(&[gtk::accessible::Property::Label("Open Media File")]);
         header.pack_start(&open_btn);
 
@@ -513,6 +514,7 @@ impl PlayerWindow {
         self.demo_playing.set(false);
         self.title.set_text("NeoDesk Studio Preview");
         self.subtitle.set_text("Demo  \u{00b7}  Ready");
+        self.subtitle.set_visible(true);
         self.audio_title.set_text("NeoDesk Media Player");
         self.audio_meta.set_text("Video & Audio  \u{00b7}  Hardware-Accelerated GTK 4 Playback");
         self.time_label.set_text("0:00 / 0:30");
@@ -553,6 +555,7 @@ impl PlayerWindow {
         let kind = playlist::classify(&path).unwrap_or(MediaKind::Video);
         let kind_label = if kind == MediaKind::Audio { "Audio" } else { "Video" };
         self.subtitle.set_text(&format!("{} of {total}  \u{00b7}  {kind_label}", idx + 1));
+        self.subtitle.set_visible(true);
 
         let file = gio::File::for_path(&path);
         let mf = gtk::MediaFile::for_file(&file);
@@ -604,6 +607,7 @@ impl PlayerWindow {
             let next = !self.demo_playing.get();
             self.demo_playing.set(next);
             self.subtitle.set_text(if next { "Demo  \u{00b7}  Playing" } else { "Demo  \u{00b7}  Paused" });
+            self.subtitle.set_visible(true);
             self.sync_buttons();
             return;
         }
