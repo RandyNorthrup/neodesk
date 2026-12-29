@@ -1962,6 +1962,7 @@ dependencies = [
  "libsecret",
  "neodesk-compat-core",
  "neodesk-core",
+ "neodesk-explorer-core",
  "neodesk-indexer",
  "neodesk-pam",
  "neodesk-services",

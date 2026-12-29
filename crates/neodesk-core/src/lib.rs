@@ -21,6 +21,7 @@ pub mod i18n;
 pub mod ipc;
 pub mod launching;
 pub mod lock_config;
+pub mod media;
 pub mod memory;
 pub mod menubar;
 pub mod migrate;

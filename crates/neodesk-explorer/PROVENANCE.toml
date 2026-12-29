@@ -779,6 +779,10 @@ path = "src/Files.App/Data/Enums/SortDirection.cs"
 licence = "MPL-2.0"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/photo_import.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/pins.rs"
 licence = "MIT"
 

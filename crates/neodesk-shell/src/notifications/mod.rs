@@ -189,6 +189,12 @@ impl NotificationDaemon {
         self.inner.store.borrow().snapshot()
     }
 
+    /// Whether a notice with this replacement tag is on screen.
+    #[must_use]
+    pub fn shows(&self, tag: &str) -> bool {
+        self.inner.store.borrow().active().iter().any(|note| note.synchronous_tag.as_deref() == Some(tag))
+    }
+
     /// Post an internal NeoDesk OS interactive toast (e.g. removable-media `AutoPlay`) directly without a D-Bus hop.
     pub fn post_local(&self, incoming: IncomingNotification, on_action: Option<LocalActionCallback>) {
         let outcome = self.inner.store.borrow_mut().notify(incoming, now_unix_s());
