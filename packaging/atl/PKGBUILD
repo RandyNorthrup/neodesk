@@ -1,0 +1,263 @@
+# shellcheck shell=bash
+# Maintainer: Randy Northrup
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# Native Arch Linux package for Android Translation Layer (ATL) on NeoDesk OS (`#182`).
+# Bundles pinned upstream `bionic_translation`, `libopensles-standalone`, `art_standalone`
+# (with statically linked PIC wolfSSL `--enable-jni` so zero conflict with Arch `wolfssl`),
+# and `android_translation_layer` with NeoDesk OS Android framework patches (`patches/`).
+# Zero AUR dependencies — builds exclusively from official Arch `[extra]` packages.
+
+pkgname=android-translation-layer-neodesk
+pkgver=2026.12.28
+pkgrel=1
+pkgdesc="Direct-on-Linux Android runtime (bionic, ART, OpenSL ES, GTK 4 / Wayland translation layer) for NeoDesk OS"
+arch=('x86_64')
+url="https://gitlab.com/android_translation_layer/android_translation_layer"
+license=('GPL-3.0-or-later' 'Apache-2.0' 'BSD-2-Clause' 'GPL-2.0-or-later')
+
+depends=(
+	'alsa-lib'
+	'cairo'
+	'ffmpeg'
+	'fontconfig'
+	'freetype2'
+	'gdk-pixbuf2'
+	'glib2'
+	'glibc'
+	'graphene'
+	'gst-plugins-bad-libs'
+	'gst-plugins-base-libs'
+	'gst-plugins-good'
+	'gstreamer'
+	'gtk4'
+	'gtk4-layer-shell'
+	'harfbuzz'
+	'icu'
+	'java-runtime-headless>=17'
+	'libdrm'
+	'libelf'
+	'libepoxy'
+	'libglvnd'
+	'libgudev'
+	'libportal'
+	'libsecret'
+	'libsndfile'
+	'libsoup3'
+	'libspeechd'
+	'libstdc++'
+	'libunwind'
+	'libx11'
+	'lz4'
+	'mesa'
+	'openxr'
+	'pango'
+	'sdl2-compat'
+	'sqlite'
+	'vulkan-icd-loader'
+	'wayland'
+	'webkitgtk-6.0'
+	'zlib'
+)
+
+makedepends=(
+	'autoconf'
+	'automake'
+	'base-devel'
+	'clang'
+	'cmake'
+	'git'
+	'gperf'
+	'java-environment>=17'
+	'libtool'
+	'maven'
+	'meson'
+	'ninja'
+	'perl'
+	'pkgconf'
+	'python'
+	'wayland-protocols'
+)
+
+provides=('android-translation-layer' 'art-standalone' 'bionic-translation' 'libopensles-standalone')
+conflicts=('android-translation-layer' 'android-translation-layer-git' 'art-standalone' 'art-standalone-git' 'bionic-translation' 'bionic-translation-git')
+options=('!lto' '!strip' '!debug')
+
+_wolfssl_ver=5.9.6
+_bionic_commit='764bd6c823fb1270dd1f19f4d23570fc7e4c7e43'
+_opensles_commit='c6982620c7dadeb90220b23c575b25eeffda765f'
+_art_commit='381138f574985b593eaaa64ad5660cfc4040d4b4'
+_atl_commit='2db81583224fa23503ef38ada9dcc25340a5652a'
+
+source=(
+	"wolfssl-${_wolfssl_ver}-stable.tar.gz::https://github.com/wolfSSL/wolfssl/archive/refs/tags/v${_wolfssl_ver}-stable.tar.gz"
+	"bionic_translation::git+https://gitlab.com/android_translation_layer/bionic_translation.git#commit=${_bionic_commit}"
+	"libopensles-standalone::git+https://gitlab.com/android_translation_layer/libopensles-standalone.git#commit=${_opensles_commit}"
+	"art_standalone::git+https://gitlab.com/android_translation_layer/art_standalone.git#commit=${_art_commit}"
+	"android_translation_layer::git+https://gitlab.com/android_translation_layer/android_translation_layer.git#commit=${_atl_commit}"
+	"tree.h"
+	"patches/01-neodesk-first-stops.patch"
+)
+
+sha256sums=(
+	'e22c032dd03c637f27907b56284d5f17cd3d811ec149fe25cefc6909179a56a2'
+	'SKIP'
+	'SKIP'
+	'SKIP'
+	'SKIP'
+	'e0ea17940260f9c1fdd2d35f74eec141d21f09844eaea91131993cb950901a16'
+	'46981a414489c84b7729c92e6941af5704f2a1b52ae30ecab429dc2554051c17'
+)
+
+prepare() {
+	# Verify pinned git commits explicitly (`C-1` provenance).
+	test "$(git -C "$srcdir/bionic_translation" rev-parse HEAD)" = "$_bionic_commit"
+	test "$(git -C "$srcdir/libopensles-standalone" rev-parse HEAD)" = "$_opensles_commit"
+	test "$(git -C "$srcdir/art_standalone" rev-parse HEAD)" = "$_art_commit"
+	test "$(git -C "$srcdir/android_translation_layer" rev-parse HEAD)" = "$_atl_commit"
+
+	# Stage BSD sys/tree.h for bionic_translation build only.
+	install -Dm644 "$srcdir/tree.h" "$srcdir/_bsd_inc/sys/tree.h"
+
+	# Apply pinned NeoDesk OS framework/runtime patches cleanly in sorted order.
+	shopt -s nullglob
+	for p in "$srcdir"/[0-9][0-9]-*.patch; do
+		echo "==> Applying ATL patch: $(basename "$p")"
+		patch -d "$srcdir/android_translation_layer" -Np1 -i "$p"
+	done
+	shopt -u nullglob
+}
+
+build() {
+	local stage="$srcdir/_stage"
+	local wolf_prefix="$srcdir/_wolfssl"
+	local jobs="${ATL_BUILD_JOBS:-$(nproc)}"
+	mkdir -p "$stage/usr/bin" "$stage/usr/lib/art" "$stage/usr/lib/pkgconfig" "$stage/usr/include"
+
+	# 1. Build private static PIC wolfSSL with --enable-jni so libwolfssljni.so embeds it
+	#    statically with zero runtime dependency on (or conflict with) Arch's /usr/lib/libwolfssl.so.
+	echo "==> [1/5] Building private static PIC wolfSSL ${_wolfssl_ver} (--enable-jni)..."
+	cd "$srcdir/wolfssl-${_wolfssl_ver}-stable" || exit 1
+	if [ ! -x ./configure ]; then
+		./autogen.sh
+	fi
+	./configure \
+		--prefix="$wolf_prefix" \
+		--disable-shared \
+		--enable-static \
+		--with-pic \
+		--enable-reproducible-build \
+		--disable-opensslall \
+		--disable-opensslextra \
+		--enable-aescbc-length-checks \
+		--enable-curve25519 \
+		--enable-ed25519 \
+		--enable-ed25519-stream \
+		--disable-oldtls \
+		--enable-base64encode \
+		--enable-tlsx \
+		--enable-scrypt \
+		--disable-examples \
+		--enable-keygen \
+		--enable-wolfssh \
+		--enable-jni
+	make -j"$jobs"
+	make install
+
+	# 2. Build bionic_translation (Android Bionic linker + libc/libpthread/libstdc++ shims).
+	echo "==> [2/5] Building bionic_translation..."
+	cd "$srcdir/bionic_translation" || exit 1
+	rm -rf build
+	CFLAGS="${CFLAGS:-} -I$srcdir/_bsd_inc" \
+	CXXFLAGS="${CXXFLAGS:-} -I$srcdir/_bsd_inc" \
+	meson setup build \
+		--prefix=/usr \
+		--libdir=lib \
+		--buildtype=release
+	ninja -C build -j"$jobs"
+	DESTDIR="$stage" ninja -C build install
+
+	# 3. Build libopensles-standalone (Android OpenSL ES -> SDL2/libsndfile audio backend).
+	echo "==> [3/5] Building libopensles-standalone..."
+	cd "$srcdir/libopensles-standalone" || exit 1
+	rm -rf build
+	meson setup build \
+		--prefix=/usr \
+		--libdir=lib \
+		--buildtype=release
+	ninja -C build -j"$jobs"
+	DESTDIR="$stage" ninja -C build install
+
+	# 4. Build art_standalone (Android ART runtime, dex2oat, dalvikvm, core jars, libandroidfw).
+	#    Link libwolfssljni.so statically against our private libwolfssl.a via -L$wolf_prefix/lib.
+	echo "==> [4/5] Building art_standalone..."
+	cd "$srcdir/art_standalone" || exit 1
+	export LD_LIBRARY_PATH="$stage/usr/lib:$stage/usr/lib/art${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+	export LIBRARY_PATH="$stage/usr/lib:$stage/usr/lib/art:$wolf_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+	export CPATH="$wolf_prefix/include:$stage/usr/include${CPATH:+:$CPATH}"
+	# Ensure libwolfssljni picks up static libwolfssl.a (not system /usr/lib/libwolfssl.so).
+	sed -i "s|^LOCAL_LDLIBS := .*wolfssl.*\$|LOCAL_LDLIBS := ${wolf_prefix}/lib/libwolfssl.a|" \
+		external/wolfssljni/Android.mk
+	(
+		# Do not override art_standalone's Makefile HOST_GLOBAL_CFLAGS or leak makepkg.conf
+		# hardening flags into AOSP headers; CPATH/LIBRARY_PATH supply staged headers & libs.
+		unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+		make -j"$jobs" \
+			____PREFIX=/usr \
+			____LIBDIR=lib \
+			____INCLUDEDIR=include
+		make install \
+			____PREFIX="$stage/usr" \
+			____LIBDIR=lib \
+			____INCLUDEDIR=include
+	)
+	# Verify libwolfssljni.so has zero dynamic reference to system libwolfssl.so.
+	if readelf -d "$stage/usr/lib/java/dex/art/natives/libwolfssljni.so" | grep -q 'libwolfssl\.so'; then
+		echo "ERROR: libwolfssljni.so dynamically linked against system libwolfssl.so!" >&2
+		exit 1
+	fi
+	# Write a temporary build-time art-standalone.pc pointing into $stage so ATL meson finds headers/libs/jars.
+	sed -e "s|^prefix=.*|prefix=$stage/usr|" \
+		"$srcdir/art_standalone/art-standalone.pc" \
+		>"$stage/usr/lib/pkgconfig/art-standalone.pc"
+
+	# 5. Build android_translation_layer (GTK 4 / Wayland Android framework & executable).
+	echo "==> [5/5] Building android_translation_layer..."
+	cd "$srcdir/android_translation_layer" || exit 1
+	rm -rf build
+	PATH="$stage/usr/bin:$PATH" \
+	PKG_CONFIG_PATH="$stage/usr/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
+	LDFLAGS="${LDFLAGS:-} -L$stage/usr/lib -L$stage/usr/lib/art" \
+	meson setup build \
+		--prefix=/usr \
+		--libdir=lib \
+		--buildtype=release \
+		-Ddownload_tool_deps=true
+	PATH="$stage/usr/bin:$PATH" ninja -C build -j"$jobs"
+	DESTDIR="$stage" ninja -C build install
+
+	# Restore installed art-standalone.pc prefix to /usr for the final package.
+	sed -e 's|^prefix=.*|prefix=/usr|' \
+		"$srcdir/art_standalone/art-standalone.pc" \
+		>"$stage/usr/lib/pkgconfig/art-standalone.pc"
+}
+
+package() {
+	local stage="$srcdir/_stage"
+	cp -a "$stage/usr" "$pkgdir/"
+
+	# Never ship private wolfssl headers/configs/static libs (prevents any conflict with Arch wolfssl).
+	rm -rf \
+		"$pkgdir/usr/include/wolfssl" \
+		"$pkgdir/usr/bin/wolfssl-config" \
+		"$pkgdir/usr/lib/art/libwolfssl."* \
+		"$pkgdir/usr/share/doc/wolfssl"
+
+	# Install licenses for all bundled upstream components.
+	install -Dm644 "$srcdir/android_translation_layer/LICENSE.txt" \
+		"$pkgdir/usr/share/licenses/$pkgname/LICENSE-ATL-GPL3.txt"
+	install -Dm644 "$srcdir/wolfssl-${_wolfssl_ver}-stable/COPYING" \
+		"$pkgdir/usr/share/licenses/$pkgname/LICENSE-wolfSSL-GPL2.txt"
+	install -Dm644 "$srcdir/tree.h" \
+		"$pkgdir/usr/share/licenses/$pkgname/LICENSE-tree.h-BSD2.txt"
+}
