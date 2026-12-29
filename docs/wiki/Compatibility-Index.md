@@ -1,18 +1,31 @@
 # NeoDesk OS Compatibility Index & Issue Reporting
 
-NeoDesk OS maintains an **interactive, searchable 5-GPU Hardware Fleet Universal Compatibility Index for ALL apps, platforms, and hardware** — covering bare-metal verified **Windows applications** (`.exe`, `.msi`, ClickOnce, `winget`, `choco`, `Scoop` Extras / Games / Main / NirSoft / Nonportable / Java), **Android apps** (signed F-Droid `.apk`s via Waydroid, `.xapk`, `.apkm`, `.apks` with ARM translation & GApps), **macOS & Apple ecosystem integration** (APFS/FileVault/Time Machine restore, iCloud Drive, HFS+ volumes, iTunes + USB iPhone, Target Drive Mode for Finder/iOS/iPadOS), **Native Linux apps** (Arch official Wayland GUI & Flathub GTK4/Qt6/Vulkan Flatpaks), **USB / Thunderbolt / Audio / VR hardware**, and **43 Console & Handheld systems**.
+NeoDesk OS maintains an **interactive, searchable 4-GPU Hardware Fleet Compatibility Index** — covering **Windows applications** (`.exe`, `.msi`, ClickOnce, `winget`, `choco`, `Scoop`), **Android apps** (tested on Waydroid; scheduled to expire when Waydroid is replaced by direct-on-Linux Android Translation Layer in [#182](https://github.com/RandyNorthrup/neodesk/issues/182)), **Apple ecosystem utilities & restore** (APFS/FileVault/Time Machine restore, iCloud Drive, HFS+ volumes, Windows iTunes + USB iPhone, Target Drive Mode — native macOS app translation is not yet implemented), **Native Linux apps** (Arch official Wayland GUI & Flathub Flatpaks), **USB / Thunderbolt / Audio / VR hardware**, and **43 Console & Handheld systems**.
 
-Every entry reports **strict, zero-extrapolation per-device evidence** backed by real execution artifacts on each physical machine across our 5-GPU NeoDesk OS hardware fleet (never extrapolated across GPUs — untested device cells stay explicitly `Pending`):
-- **Intel UHD 617** — Apple MacBook Air T2 (`Core i5-8210Y`, `2560×1600@2×` Retina, physical iPhone / Samsung S20 Ultra / Elgato Stream Deck MK.2 / Razer Stream Controller / Razer DeathAdder V2 / Logitech Unifying `046d:c52b` / Jabra Link 380 / Logitech C920): flagship stress & functional entries + **`4,857` bare-metal fleet passes (`2,565` GUI)** (including **`525` bare-metal GPU-verified Android 13 GUI apps** + 10/10 Android Hardware I/O matrix + Google Play Store + Microsoft Store Win32/MSIX)
-- **Intel Iris Xe** — Lenovo ThinkPad L14 Gen 2 (`Core i5-1135G7`, `1920×1080`, physical Meta Quest 2 USB 3.20 / Akai MPK mini 3): flagship stress & functional entries + **`17,109` bare-metal fleet passes (`8,900` GUI)** across `winget`, `Scoop` (11 buckets), `choco`, Arch official Wayland, Flathub Flatpaks, AppImages, and signed F-Droid Android APKs
-- **NVIDIA GeForce GTX 1650 4 GB & GTX 1080 Ti 11 GB** — Acer Aspire TC-865 (`Core i5-8400`, `16 GiB RAM`, proprietary NVIDIA bare-metal Wayland/Vulkan): **`3,750` bare-metal fleet passes (`1,999` GUI)** on GTX 1650 + GTX 1080 Ti (`nvidia-580xx`) verification *(with `20,041` saved replayable recipes)*
-- **NVIDIA L40S 48 GB** — AMD EPYC 9124 (`15 vCPU`, `86 GiB RAM`, `46,068 MiB` CUDA / Vulkan): `48` flagship entries verified (`18` stress + `30` verified; **90** total curated flagship entries across the fleet)
-- **Combined Verified Index:** **`20,507` unique bare-metal verified fleet apps** (**`10,759` modern GUI** verified via GPU Wayland pixel/layout audit + `9,748` CLI; **`4,323` multi-GPU verified** across `>= 2` GPUs; **`25,716` verified hardware GPU runs** across 18 real sources: `winget` `7,356`, `Scoop` `6,246`, `Arch` `4,038`, `Flathub` `1,311`, `choco` `601`, `F-Droid` `433`, `AppImage` `426`, `IzzyOnDroid` `96` (`529` total Android apps), plus **`20,041` saved replayable recipes** and flagship stress/functional certifications in [`docs/compat-index/data.json`](https://github.com/RandyNorthrup/neodesk/blob/main/docs/compat-index/data.json)).
+Every entry reports **per-device evidence** backed by recorded test artifacts on each tested GPU (never extrapolated across untested GPUs — automated fleet entries run on 3 bare-metal desktop/laptop GPUs, and flagship entries add the NVIDIA L40S 48 GB):
+- **Intel UHD 617** — Apple MacBook Air T2 (`Core i5-8210Y`, `2560×1600@2×` Retina)
+- **Intel Iris Xe** — Lenovo ThinkPad L14 Gen 2 (`Core i5-1135G7`, `1920×1080`)
+- **NVIDIA GeForce GTX 1650 4 GB** — Acer Aspire TC-865 (`Core i5-8400`, `16 GiB RAM`, proprietary NVIDIA driver)
+- **NVIDIA L40S 48 GB** — AMD EPYC 9124 (`15 vCPU`, `86 GiB RAM`, `46,068 MiB` CUDA / Vulkan)
+
+<!-- written by benchmarks/claims.py -->
+| Checked on | Linux apps open | Android apps open (Waydroid) | Commands answer | Flagship apps tried by hand |
+|---|---:|---:|---:|---:|
+| Intel UHD 617 | 415 | 518 | 1,392 | 80 |
+| Intel Iris Xe | 1,585 | 51 | 5,645 | 69 |
+| NVIDIA GTX 1650 | 183 | 0 | 1,322 | 4 |
+| NVIDIA L40S 48 GB | 0 | 0 | 0 | 48 |
+| **All, each entry once** | 1,919 | 522 | 6,373 | 90 |
+
+The 8,814 automated entries come from: arch-native 2,790, winget 2,041, scoop 1,698, flathub 1,305, fdroid 431, appimage 417, izzyondroid 91, choco 41.
+
+Windows apps with a window are being tested again with a stricter window check and will be added here.
+<!-- end -->
 
 - **Launch Interactive Compatibility Index:** [randynorthrup.github.io/neodesk](https://randynorthrup.github.io/neodesk/) *(source in [`docs/compat-index/`](https://github.com/RandyNorthrup/neodesk/tree/main/docs/compat-index))*
 - **Request an App / Report a Problem / Submit Hardware Info:** [Community Submissions & Diagnostics Hub](https://randynorthrup.github.io/neodesk/#submit) · [App Request Form](https://github.com/RandyNorthrup/neodesk/issues/new?template=compat-app-request.yml) · [Hardware Report Form](https://github.com/RandyNorthrup/neodesk/issues/new?template=hardware-report.yml) · [Compatibility Issue Form](https://github.com/RandyNorthrup/neodesk/issues/new?template=compat-report.yml) · `neodesk diag --markdown --copy` / `neodesk diag --bundle`
 - **Full Bare-Metal Visual Showcase:** [Certified Apps Showcase](Certified-Apps-Showcase)
-- **500-App `winget` & `choco` Ledger:** [Certified 500 Apps](Certified-500-Apps)
+- **Windows packages installed with `winget` & `choco`:** [the list](Certified-500-Apps)
 
 ---
 
@@ -22,17 +35,16 @@ NeoDesk OS never claims `"Perfect"` unless every button, shortcut, and feature h
 
 | Tier / Badge | Meaning |
 |---|---|
-| **High Confidence · Working** | Installed and passed real functional or production-workload stress testing (e.g., 8K 16-bit Photoshop PSD, 4K60 32-bpc After Effects render, 12K-path Illustrator, 50-page InDesign, FreeCAD STL/STEP, LTspice sim, HandBrake MP4, physical USB/HID hardware passthrough, or 3-node cluster encode). Edge cases may still exist until verified by broader community usage. |
-| **Launch & UI Verified** | Installed on real bare-metal hardware, launched cleanly with zero crash/error dialogs, and verified via GPU Wayland pixel/layout audit (client-interior contrast, edge density, non-blank canvas, plus multi-sheet visual QA) or PE CLI execution — not an exhaustive click-through of every feature. |
+| **High Confidence · Working** | Installed and passed real functional or production-workload stress testing (e.g., 8K 16-bit Photoshop PSD, 4K60 32-bpc After Effects render, 12K-path Illustrator, 50-page InDesign, FreeCAD STL/STEP, LTspice sim, HandBrake MP4, physical USB/HID hardware passthrough, or 2-node cluster encode). Edge cases may still exist until verified by broader community usage. |
+| **Opens (Automated Check)** | Automated bare-metal harness confirmed a GUI window `>= 60×40` opened and painted non-blank pixels at `1.2 s`, or a CLI binary exited `0` with clean non-error version/help output. Proves the program starts and opens — **not** that every feature works. |
 | **Stress Proven (`★`)** | Passed a multi-minute real production workload stress test on that specific hardware device. |
-| **Verified (`✓`)** | Verified bare-metal on that specific hardware device (never extrapolated from another GPU). |
-| **Hardware N/A** | Hardware- or kernel-specific feature inapplicable on a headless cloud VM (e.g., physical USB headset/phone ports or stock cloud kernel without `binder_linux`). |
-| **Playable / Partial** | Runs reliably for day-to-day use with minor non-blocking UI or optional-feature limitations. |
-| **Needs Workaround** | Runs after applying documented configuration or driver toggles (tracked for automatic NeoDesk recipe integration). |
+| **Checked (`✓`)** | Passed the automated check on that specific hardware device (never extrapolated from another GPU). |
+| **Playable / Partial** | Runs for day-to-day use with documented non-blocking UI or optional-feature limitations. |
+| **Needs Workaround** | Runs after applying documented configuration or driver toggles. |
 | **Known Issue** | Reproducible bug or crash currently under investigation — click **Report Issue** to attach logs or hardware details. |
 
 ---
 
 ## How to Submit a New Report or Problem
 
-Click **`+ Request App / Game`**, **`Report Issue`**, **`Hardware Report`**, or **`Dump Diagnostics`** on the [Compatibility Index](https://randynorthrup.github.io/neodesk/#submit) (or click **Report Issue** on any entry row) to generate a privacy-sanitized `neodesk diag` report and open the pre-filled GitHub form for any **Windows**, **Android**, **macOS / Apple**, **Native Linux**, **Hardware**, or **Console** title or device.
+Click **`+ Request App / Game`**, **`Report Issue`**, **`Hardware Report`**, or **`Dump Diagnostics`** on the [Compatibility Index](https://randynorthrup.github.io/neodesk/#submit) (or click **Report Issue** on any entry row) to generate a privacy-sanitized `neodesk diag` report and open the pre-filled GitHub form for any **Windows**, **Android**, **Apple Ecosystem**, **Native Linux**, **Hardware**, or **Console** title or device.

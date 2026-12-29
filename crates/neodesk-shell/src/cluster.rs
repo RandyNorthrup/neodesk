@@ -2068,7 +2068,7 @@ fn build_pairing_card(cfg: &ClusterConfig) -> PairingWidgets {
         .row_spacing(8)
         .build();
     let pair_ip_entry =
-        gtk::Entry::builder().placeholder_text("IP (e.g. 10.10.11.248)").width_chars(10).hexpand(true).build();
+        gtk::Entry::builder().placeholder_text("IP (e.g. 192.0.2.20)").width_chars(10).hexpand(true).build();
     let pair_code_entry = gtk::Entry::builder().placeholder_text("6-digit code").width_chars(6).max_length(6).build();
     let pair_btn = gtk::Button::builder().label("Pair Device").css_classes(["suggested-action"]).build();
     pair_flow.insert(&pair_ip_entry, -1);

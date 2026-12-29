@@ -17,10 +17,11 @@
           <p class="eyebrow">NEODESK OS &bull; UNIVERSAL APP, PLATFORM &amp; HARDWARE COMPATIBILITY INDEX</p>
           <h1>NeoDesk Compatibility Index</h1>
           <p class="subtitle">
-            Honest, evidence-scoped bare-metal test results across <strong>Windows</strong>, <strong>Android</strong>, <strong>macOS &amp; Apple ecosystem</strong>,
+            Evidence-scoped bare-metal test records across <strong>Windows</strong>, <strong>Android</strong> (currently tested on Waydroid; retiring in favor of direct-on-Linux ATL in #182),
+            <strong>Apple ecosystem utilities &amp; restore</strong> (native macOS app translation not yet shipped),
             <strong>Native Linux</strong>, <strong>USB / Thunderbolt / Audio / VR Hardware</strong>, and <strong>43 Console Systems</strong>
-            on <strong>NeoDesk OS</strong>. We never claim "perfect" without exhaustive community verification across every menu and shortcut &mdash;
-            each badge reflects exactly what was observed on real hardware.
+            on <strong>NeoDesk OS</strong>. Automated entries show that a GUI window opened or a CLI exited 0 cleanly &mdash;
+            not that every menu or feature works.
           </p>
         </div>
         <div class="hero-actions">
@@ -72,7 +73,7 @@
         <select id="status-filter" aria-label="Filter by verification confidence">
           <option value="all">All Verification Tiers</option>
           <option value="high_confidence">High Confidence · Working (Stress/Functional)</option>
-          <option value="launch_verified">Launch &amp; UI Verified (Automated GPU/CLI)</option>
+          <option value="launch_verified">Opens / Responds (Automated Check)</option>
           <option value="playable">Playable / Partial</option>
           <option value="workaround">Needs Workaround</option>
           <option value="issue">Known Issue</option>
@@ -85,10 +86,10 @@
         </select>
       </div>
       <div class="view-tabs" id="view-tabs" role="tablist" aria-label="Catalog view">
-        <button type="button" class="view-tab active" data-view="all">All Verified Apps</button>
+        <button type="button" class="view-tab active" data-view="all">All Tested Entries</button>
         <button type="button" class="view-tab" data-view="featured">Flagship Stress Showcase</button>
-        <button type="button" class="view-tab" data-view="gui">Modern GUI Apps</button>
-        <button type="button" class="view-tab" data-view="cli">CLI &amp; Dev Tools</button>
+        <button type="button" class="view-tab" data-view="gui">GUI Apps (Opens)</button>
+        <button type="button" class="view-tab" data-view="cli">CLI &amp; Dev Tools (Exit 0)</button>
       </div>
       <div class="chip-row" id="category-chips" role="tablist" aria-label="Categories"></div>
       <div class="results-meta">
