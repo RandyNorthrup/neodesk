@@ -12,6 +12,7 @@ Usage: windows-answers.py [WINE]            on Linux: builds the programs and ru
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,15 @@ import tempfile
 import time
 from pathlib import Path
 
-LIBRARIES = {"drop-target": ["-lole32", "-luuid"], "access-lists": ["-ladvapi32"], "crash": []}
+LIBRARIES = {
+    "drop-target": ["-lole32", "-luuid"],
+    "access-lists": ["-ladvapi32"],
+    "crash": [],
+    "text": ["-lgdi32", "-lusp10"],
+    "added-fonts": ["-lgdi32"],
+}
+PROBES = Path(__file__).parent
+LANGUAGES = re.findall(r'^    \{"([^"]+)", L"', (PROBES / "text.c").read_text(encoding="utf-8"), re.MULTILINE)
 # Read from Windows 11 with this script.
 EXPECTED = {
     "drop-target": """owner registers: 00000000
@@ -64,7 +73,17 @@ event
   no list: protected=1
 """,
     "crash": "before the crash, desktop window: 1\n",
+    "text": "".join(f"{name}, label: 0 missing, text field: 0 missing\n" for name in LANGUAGES)
+    + "texts in a metafile: 1\nevery character alone: done\n",
+    "added-fonts": """before: 0
+added from memory 1: 1
+removed 1: 0
+removed again: 0
+added from a file 1: 1
+removed 1: 0
+""",
 }
+PREFIX_SOURCE = PROBES.parents[2] / "crates/neodesk-compat-core/src/prefix.rs"
 ARCHITECTURES = ("x86_64", "i686")
 SECONDS = 20
 
@@ -76,7 +95,7 @@ def build(folder: Path) -> None:
         if compiler is None:
             sys.exit(f"windows-answers.py needs {architecture}-w64-mingw32-gcc")
         for name, libraries in LIBRARIES.items():
-            source = Path(__file__).with_name(f"{name}.c")
+            source = PROBES / f"{name}.c"
             program = folder / f"{name}-{architecture}.exe"
             command = [compiler, "-Wall", "-Wextra", "-Werror", str(source), *libraries, "-o", str(program)]
             subprocess.run(command, check=True)  # noqa: S603
@@ -109,8 +128,17 @@ def answers(before: list[str], folder: Path) -> dict[str, str]:
     return printed
 
 
+def linked_fonts() -> list[str]:
+    """Return the fonts that NeoDesk gives to Windows apps for characters that the font of a text does not have."""
+    source = PREFIX_SOURCE.read_text(encoding="utf-8")
+    found = re.search(r"const LINKED_FONTS: \[&str; \d+\] = \[(.*?)\];", source, re.DOTALL)
+    if found is None:
+        sys.exit(f"no LINKED_FONTS in {PREFIX_SOURCE}")
+    return re.findall(r'"([^"]+)"', found[1])
+
+
 def with_wine(wine: str, folder: Path) -> dict[str, str]:
-    """Run the programs with Wine in a new prefix, with the settings of NeoDesk for crashes."""
+    """Run the programs with Wine in a new prefix, with the settings of NeoDesk for crashes and fonts."""
     build(folder)
     os.environ |= {"WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all"}
     commands = [["wineboot", "--init"]]
@@ -119,6 +147,8 @@ def with_wine(wine: str, folder: Path) -> dict[str, str]:
         commands += [
             ["reg", "add", key, "/v", value, "/d", data, "/f"] for value, data in (("Auto", "0"), ("Debugger", ""))
         ]
+    key = r"HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink"
+    commands.append(["reg", "add", key, "/v", "Tahoma", "/t", "REG_MULTI_SZ", "/d", r"\0".join(linked_fonts()), "/f"])
     try:
         for command in commands:
             subprocess.run(  # noqa: S603
