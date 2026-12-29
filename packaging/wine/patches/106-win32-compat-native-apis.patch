@@ -1,77 +1,19 @@
 From: Randy Northrup <randy.northrup@gmail.com>
 Date: Tue, 29 Dec 2026 09:00:00 -0800
-Subject: [PATCH] user32, kernel32, oleacc, gdi32: Implement universal Win32 APIs natively in Wine (#198).
+Subject: [PATCH] user32, kernel32, oleacc: Implement universal Win32 APIs natively in Wine (#198).
 
-Move clean, cross-architecture Win32 API fixes out of the 64-bit-only IAT
-shim directly into Wine so 64-bit, 32-bit, and console programs receive them
-from the first instruction without runtime import-table rewriting:
+Move clean, fully implemented, cross-architecture Win32 APIs out of the
+64-bit-only IAT shim directly into Wine so 64-bit, 32-bit, and console
+programs receive them from the first instruction without runtime
+import-table rewriting:
 
-- user32: EnableNonClientDpiScaling (validates HWND, succeeds cleanly for Qt6)
-- user32: CalculatePopupWindowPosition and InheritWindowMonitor
+- user32: CalculatePopupWindowPosition (clamping to rcWork when TPM_WORKAREA
+  is set or anchor lies inside rcWork, plus exclude-rect avoidance)
 - kernel32: GetDllDirectoryA/W clears LastError to ERROR_SUCCESS when returning 0
-- kernel32: SetFileShortNameA/W (returns FALSE with ERROR_PRIVILEGE_NOT_HELD)
+- kernel32: SetFileShortNameA/W (validates handle/name, returns FALSE with
+  ERROR_PRIVILEGE_NOT_HELD for unprivileged callers)
 - oleacc: CreateStdAccessibleProxyA/W (forwards to CreateStdAccessibleObject)
-- gdi32: D3DKMT{Set,Get}ProcessSchedulingPriorityClass and
-  D3DKMTSetProcessSchedulingPriorityBand (process-local priority state)
 
---- a/dlls/gdi32/gdi32.spec
-+++ b/dlls/gdi32/gdi32.spec
-@@ -121,6 +121,7 @@
- @ stdcall D3DKMTEnumAdapters(ptr) win32u.NtGdiDdDDIEnumAdapters
- @ stdcall D3DKMTEnumAdapters2(ptr) win32u.NtGdiDdDDIEnumAdapters2
- @ stdcall D3DKMTEscape(ptr) win32u.NtGdiDdDDIEscape
-+@ stdcall D3DKMTGetProcessSchedulingPriorityClass(long ptr)
- @ stdcall D3DKMTOpenAdapterFromDeviceName(ptr) win32u.NtGdiDdDDIOpenAdapterFromDeviceName
- @ stdcall D3DKMTOpenAdapterFromGdiDisplayName(ptr)
- @ stdcall D3DKMTOpenAdapterFromHdc(ptr) win32u.NtGdiDdDDIOpenAdapterFromHdc
-@@ -143,6 +144,8 @@
- @ stdcall D3DKMTQueryVideoMemoryInfo(ptr) win32u.NtGdiDdDDIQueryVideoMemoryInfo
- @ stdcall D3DKMTReleaseKeyedMutex(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex
- @ stdcall D3DKMTReleaseKeyedMutex2(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex2
-+@ stdcall D3DKMTSetProcessSchedulingPriorityBand(long long)
-+@ stdcall D3DKMTSetProcessSchedulingPriorityClass(long long)
- @ stdcall D3DKMTSetQueuedLimit(ptr) win32u.NtGdiDdDDISetQueuedLimit
- @ stdcall D3DKMTSetVidPnSourceOwner(ptr) win32u.NtGdiDdDDISetVidPnSourceOwner
- @ stdcall D3DKMTShareObjects(long ptr ptr long ptr) win32u.NtGdiDdDDIShareObjects
---- a/dlls/gdi32/objects.c
-+++ b/dlls/gdi32/objects.c
-@@ -1141,3 +1141,36 @@
-     FIXME( "stub\n" );
-     return TRUE;
- }
-+
-+static LONG d3dkmt_sched_priority = 2; /* D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL */
-+
-+/***********************************************************************
-+ *           D3DKMTSetProcessSchedulingPriorityClass    (GDI32.@)
-+ */
-+NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityClass( HANDLE process, LONG priority )
-+{
-+    if (!process) return STATUS_INVALID_HANDLE;
-+    if (priority < 0 || priority > 5) return STATUS_INVALID_PARAMETER;
-+    InterlockedExchange( &d3dkmt_sched_priority, priority );
-+    return STATUS_SUCCESS;
-+}
-+
-+/***********************************************************************
-+ *           D3DKMTGetProcessSchedulingPriorityClass    (GDI32.@)
-+ */
-+NTSTATUS WINAPI D3DKMTGetProcessSchedulingPriorityClass( HANDLE process, LONG *priority )
-+{
-+    if (!process) return STATUS_INVALID_HANDLE;
-+    if (!priority) return STATUS_INVALID_PARAMETER;
-+    *priority = InterlockedCompareExchange( &d3dkmt_sched_priority, 0, 0 );
-+    return STATUS_SUCCESS;
-+}
-+
-+/***********************************************************************
-+ *           D3DKMTSetProcessSchedulingPriorityBand    (GDI32.@)
-+ */
-+NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityBand( HANDLE process, UINT band )
-+{
-+    if (!process) return STATUS_INVALID_HANDLE;
-+    return STATUS_SUCCESS;
-+}
 --- a/dlls/kernel32/file.c
 +++ b/dlls/kernel32/file.c
 @@ -532,3 +532,41 @@
@@ -189,26 +131,6 @@ from the first instruction without runtime import-table rewriting:
  @ stdcall -private DllGetClassObject(ptr ptr ptr)
  @ stdcall -private DllRegisterServer()
  @ stdcall -private DllUnregisterServer()
---- a/dlls/user32/sysparams.c
-+++ b/dlls/user32/sysparams.c
-@@ -784,9 +784,14 @@
-  */
- BOOL WINAPI EnableNonClientDpiScaling( HWND hwnd )
- {
--    FIXME("(%p): stub\n", hwnd);
--    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
--    return FALSE;
-+    TRACE("(%p)\n", hwnd);
-+    if (!hwnd || !IsWindow( hwnd ))
-+    {
-+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
-+        return FALSE;
-+    }
-+    SetLastError( ERROR_SUCCESS );
-+    return TRUE;
- }
- 
- /***********************************************************************
 --- a/dlls/user32/user32.spec
 +++ b/dlls/user32/user32.spec
 @@ -244,7 +244,7 @@
@@ -220,29 +142,20 @@ from the first instruction without runtime import-table rewriting:
  @ stdcall CallMsgFilter(ptr long) NtUserCallMsgFilter
  @ stdcall CallMsgFilterA(ptr long) NtUserCallMsgFilter
  @ stdcall CallMsgFilterW(ptr long) NtUserCallMsgFilter
-@@ -742,7 +742,7 @@
- @ stdcall InSendMessage()
- @ stdcall InSendMessageEx(ptr)
- @ stdcall InflateRect(ptr long long)
--# @ stub InheritWindowMonitor
-+@ stdcall InheritWindowMonitor(long long)
- # @ stub InitDManipHook
- # @ stub InitializeGenericHidInjection
- # @ stub InitializeInputDeviceInjection
 --- a/dlls/user32/win.c
 +++ b/dlls/user32/win.c
-@@ -2377,3 +2377,77 @@
+@@ -2377,3 +2377,64 @@
      }
      return NtUserInvalidateRgn( hwnd, hrgn, erase );
  }
 +
-+/**********************************************************************
-+ *              CalculatePopupWindowPosition   (USER32.@)
-+ */
 +#ifndef TPM_WORKAREA
 +#define TPM_WORKAREA 0x10000
 +#endif
 +
++/**********************************************************************
++ *              CalculatePopupWindowPosition   (USER32.@)
++ */
 +BOOL WINAPI CalculatePopupWindowPosition( const POINT *anchor, const SIZE *size, UINT flags,
 +                                          RECT *exclude, RECT *pos )
 +{
@@ -260,7 +173,7 @@ from the first instruction without runtime import-table rewriting:
 +    mi.cbSize = sizeof(mi);
 +    mon = MonitorFromPoint( *anchor, MONITOR_DEFAULTTONEAREST );
 +    if (mon && GetMonitorInfoW( mon, &mi ))
-+        bounds = (flags & TPM_WORKAREA) ? mi.rcWork : mi.rcMonitor;
++        bounds = ((flags & TPM_WORKAREA) || PtInRect( &mi.rcWork, *anchor )) ? mi.rcWork : mi.rcMonitor;
 +
 +    if (flags & TPM_RIGHTALIGN) x = anchor->x - size->cx;
 +    else if (flags & TPM_CENTERALIGN) x = anchor->x - size->cx / 2;
@@ -294,18 +207,5 @@ from the first instruction without runtime import-table rewriting:
 +    pos->top = y;
 +    pos->right = x + size->cx;
 +    pos->bottom = y + size->cy;
-+    return TRUE;
-+}
-+
-+/**********************************************************************
-+ *              InheritWindowMonitor   (USER32.@)
-+ */
-+BOOL WINAPI InheritWindowMonitor( HWND hwnd, HWND inherit )
-+{
-+    if (!hwnd || !IsWindow( hwnd ) || (inherit && !IsWindow( inherit )))
-+    {
-+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
-+        return FALSE;
-+    }
 +    return TRUE;
 +}

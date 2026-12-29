@@ -2450,9 +2450,7 @@ static int ieq(const char *a, const char *b) { return lstrcmpiA(a, b) == 0; }
 static BOOL handled_natively_by_wine(const char *dll, const char *fn)
 {
     if (!g_native_wine_apis) return FALSE;
-    return (ieq(dll, "user32.dll") && strcmp(fn, "EnableNonClientDpiScaling") == 0) ||
-           (ieq(dll, "gdi32.dll") && strncmp(fn, "D3DKMT", 6) == 0) ||
-           (ieq(dll, "oleacc.dll") && strncmp(fn, "CreateStdAccessibleProxy", 24) == 0) ||
+    return (ieq(dll, "oleacc.dll") && strncmp(fn, "CreateStdAccessibleProxy", 24) == 0) ||
            (ieq(dll, "kernel32.dll") &&
             (strcmp(fn, "SetFileShortNameW") == 0 || strcmp(fn, "SetFileShortNameA") == 0 ||
              strcmp(fn, "FindPackagesByPackageFamily") == 0 || strcmp(fn, "SetThreadpoolTimerEx") == 0 ||
