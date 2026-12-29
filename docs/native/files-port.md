@@ -67,7 +67,9 @@ The plan is final. Every decision, one line each:
 - **Q9 Pins:** pinned folders in GTK bookmarks; pinned files (Favorites) in
   `$XDG_DATA_HOME/neodesk/explorer/favorites`.
 - **Q10 Tags:** tag ids in the `user.neodesk.tags` extended attribute, indexed by `neodesk-indexer`.
-- **Q11 Archives:** libarchive; split parts, dictionary size, word size and 7z passwords dropped.
+- **Q11 Archives:** libarchive to compress and for tar files, 7-Zip to extract ZIP, 7z and RAR (libarchive has no
+  Deflate64, which Windows uses for large ZIPs); split parts, dictionary size, word size and making 7z files
+  with a password dropped. A password to open an archive goes through 7-Zip's input, never its command line.
 - **Q12 Hidden items:** Hidden attribute emulated with `.hidden` (real attribute on Windows drives); both settings
   kept; "Show dot files" off by default.
 - **Q13 Drive letters:** yes; C: is the system drive; letters remembered per drive; `C:\…` accepted.
@@ -453,7 +455,7 @@ The plan is final. Every decision, one line each:
 |---|---|---|---|---|---|
 | ARC-01 | Compress to .zip / .7z | Optional | `Actions/Content/Archives/Compress/` | libarchive (installed) | Adapted |
 | ARC-02 | Create-archive dialog: name, format (zip, 7z, tar, gzip), level, split size, dictionary, word size, threads, password | Optional | `CreateArchiveDialog.xaml`, `StorageArchiveService.cs` | libarchive for name, formats, level, zip passwords; the rest need 7-Zip's engine (→ Q11) | Adapted |
-| ARC-03 | Extract dialog (destination, password, encoding, open when done), Extract here, Extract here (smart), Extract to "name/" | Optional | `Actions/Content/Archives/Decompress/`, `DecompressArchiveDialog.xaml` | libarchive | Direct |
+| ARC-03 | Extract dialog (destination, password, encoding, open when done), Extract here, Extract here (smart), Extract to "name/" | Optional | `Actions/Content/Archives/Decompress/`, `DecompressArchiveDialog.xaml` | 7-Zip for ZIP, 7z and RAR; libarchive for tar files; old names decoded by `neodesk-explorer-core::zip` | Direct |
 | ARC-04 | Open zip files like folders (as Explorer does) | Optional | `ZipStorageFolder.cs` | libarchive, as a virtual folder | Adapted |
 | ARC-05 | Skipped-items dialog | Optional | `CompressSkippedItemsDialog.xaml` | Same | Direct |
 | ARC-06 | Recent extraction places | Optional | `PreviousArchiveExtractionLocations` | Same | Direct |

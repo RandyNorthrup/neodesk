@@ -1,0 +1,105 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 06:20:00 -0800
+Subject: [PATCH] ntdll: Find files with other letter case on FAT and on drives with coarse times.
+
+Linux 7.3 marks FAT as a file system that ignores case, so a name that it did
+not find was not looked for in the directory. But with UTF-8 names it
+ignores the case of ASCII letters only.
+
+The directory cache of 29-ntdll-fast-dircache.patch takes a directory as
+unchanged when its times are. This is wrong where these are whole seconds
+(ext4 with small inodes), steps of two seconds (FAT), or no times at all
+(the root directory of FAT), and nobody promises it for network and FUSE
+file systems. A file that was made shortly after a look at the directory
+was then not found until something else changed there.
+
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 47b47c6..b0f0b64 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1314,16 +1314,22 @@ static BOOLEAN get_dir_case_sensitivity_stat( int root_fd, const char *dir )
+     if ((fd = openat( root_fd, dir, O_RDONLY | O_NONBLOCK )) == -1)
+         return TRUE;
+ 
+-    if (ioctl( fd, EXT2_IOC_GETFLAGS, &flags ) != -1 && (flags & EXT4_CASEFOLD_FL))
++    if (fstatfs( fd, &stfs ) == -1) stfs.f_type = 0;
++
++    if (stfs.f_type == 0x4d44 /* MSDOS_SUPER_MAGIC */)
+     {
+-        sens = FALSE;
++        /* Linux says that FAT ignores case, but with UTF-8 names it does so only for ASCII letters. */
++        sens = TRUE;
+     }
+-    else if (fstatfs( fd, &stfs ) == 0 &&                          /* CIOPFS is case insensitive.  Instead of */
+-             stfs.f_type == 0x65735546 /* FUSE_SUPER_MAGIC */ &&   /* parsing mtab to discover if the FUSE FS */
+-             fstatat( fd, ".ciopfs", &st, AT_NO_AUTOMOUNT ) == 0)  /* is CIOPFS, look for .ciopfs in the dir. */
++    else if (ioctl( fd, EXT2_IOC_GETFLAGS, &flags ) != -1 && (flags & EXT4_CASEFOLD_FL))
+     {
+         sens = FALSE;
+     }
++    else if (stfs.f_type == 0x65735546 /* FUSE_SUPER_MAGIC */ &&   /* CIOPFS is case insensitive.  Instead of */
++             fstatat( fd, ".ciopfs", &st, AT_NO_AUTOMOUNT ) == 0)  /* parsing mtab to discover if the FUSE FS */
++    {                                                              /* is CIOPFS, look for .ciopfs in the dir. */
++        sens = FALSE;
++    }
+ 
+     close( fd );
+     return sens;
+@@ -3128,6 +3134,7 @@ NTSTATUS WINAPI NtQueryDirectoryFile( HANDLE handle, HANDLE event, PIO_APC_ROUTI
+ #define DIRCACHE_SLOTS_STRIPE  4
+ #define DIRCACHE_MAX_ENTRIES   32768
+ #define DIRCACHE_QUIET_NS      20000000LL /* 20 ms grace before trusting negative hits */
++#define DIRCACHE_QUIET_SEC_NS  2000000000LL /* the same where the times are whole seconds */
+ 
+ struct dircache_bucket
+ {
+@@ -3204,11 +3211,39 @@ static inline BOOLEAN timespec_eq( const struct timespec *a, const struct timesp
+     return a->tv_sec == b->tv_sec && a->tv_nsec == b->tv_nsec;
+ }
+ 
++/* Whether the times of a directory change with every file that is made in it.  They do not on FAT (steps of two
++ * seconds, and the root directory has no time at all), and nobody promises it for network and FUSE file systems. */
++static BOOLEAN dircache_times_tell( int root_fd, const char *dir )
++{
++    struct statfs stfs;
++    int fd, ret;
++
++    if ((fd = openat( root_fd, dir, O_RDONLY | O_NONBLOCK )) == -1) return FALSE;
++    ret = fstatfs( fd, &stfs );
++    close( fd );
++    if (ret == -1) return FALSE;
++    switch ((unsigned int)stfs.f_type)
++    {
++    case 0x9123683e: /* btrfs */
++    case 0x0000ef53: /* ext2, ext3, ext4 */
++    case 0x58465342: /* xfs */
++    case 0xf2f52010: /* f2fs */
++    case 0xca451a4e: /* bcachefs */
++    case 0x2fc12fc1: /* zfs */
++    case 0x01021994: /* tmpfs */
++    case 0x794c7630: /* overlayfs */
++    case 0x7366746e: /* ntfs3 */
++        return TRUE;
++    }
++    return FALSE;
++}
++
+ static inline BOOLEAN dircache_dir_is_quiet( const struct timespec *mtim, const struct timespec *cached_at )
+ {
++    int64_t quiet_ns = mtim->tv_nsec ? DIRCACHE_QUIET_NS : DIRCACHE_QUIET_SEC_NS;
+     int64_t diff_ns = ((int64_t)cached_at->tv_sec - (int64_t)mtim->tv_sec) * 1000000000LL
+                     + ((int64_t)cached_at->tv_nsec - (int64_t)mtim->tv_nsec);
+-    return diff_ns >= DIRCACHE_QUIET_NS || diff_ns <= -DIRCACHE_QUIET_NS;
++    return diff_ns >= quiet_ns || diff_ns <= -quiet_ns;
+ }
+ 
+ static void dircache_slot_free( struct dircache_slot *slot )
+@@ -3489,7 +3524,7 @@ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const W
+                 goto not_found;
+             }
+         }
+-        else
++        else if (dircache_times_tell( root_fd, unix_name ))
+         {
+             case_sens = get_dir_case_sensitivity( root_fd, unix_name );
+             if (!case_sens && !is_name_8_dot_3)

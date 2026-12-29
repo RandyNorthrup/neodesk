@@ -35,6 +35,8 @@ depends=(
 	'gettext'
 	'glib2'
 	'glibc'
+	'harfbuzz'
+	'plangothic-fonts-neodesk'
 	'libpcap'
 	'libunwind'
 	'libx11'
@@ -270,7 +272,20 @@ PY
 		85-win32u-printwindow-and-uistate.patch \
 		86-uniscribe-fallback-and-rtl.patch \
 		87-comctl32-statusbar-toolbar-and-dialog-cues.patch \
-		88-win11-menus-msgbox-groupbox.patch; do
+		88-win11-menus-msgbox-groupbox.patch \
+		89-ntdll-unix-pipes.patch \
+		90-kernelbase-crash-without-debugger.patch \
+		91-ole32-drop-targets-of-other-processes.patch \
+		92-advapi32-protected-access-lists.patch \
+		93-gdi32-uniscribe-linked-fonts.patch \
+		94-win32u-added-fonts.patch \
+		95-ntdll-given-standard-handles.patch \
+		96-gdi32-uniscribe-harfbuzz.patch \
+		97-edit-cursor-stops.patch \
+		98-delete-and-move-links.patch \
+		99-rename-case.patch \
+		100-device-names.patch \
+		101-find-letter-case.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
@@ -452,7 +467,8 @@ package() {
 		"$pkgdir/usr/share/wine/fonts/times.ttf" \
 		"$pkgdir/usr/share/wine/fonts/cour.ttf"
 
-	# Install NeoDesk's 32 Windows-11-metric-matched OFL fonts + licenses (#155).
+	# Install NeoDesk's 32 Windows-11-metric-matched OFL fonts + licenses (#155), and the emoji for text (#194),
+	# which only Wine gets: in Linux apps it would replace other symbols.
 	local win_fonts_src=""
 	if [ -d "${startdir}/neodesk-win" ]; then
 		win_fonts_src="${startdir}/neodesk-win"
@@ -462,8 +478,8 @@ package() {
 		echo "ERROR: NeoDesk Windows fonts directory not found under ${startdir}" >&2
 		return 1
 	fi
-	install -Dm644 -t "$pkgdir/usr/share/wine/fonts" "$win_fonts_src/"*.ttf
-	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/fonts" "$win_fonts_src/licenses/"*.txt
+	install -Dm644 -t "$pkgdir/usr/share/wine/fonts" "$win_fonts_src/"*.ttf "$win_fonts_src/wine/"*.ttf
+	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/fonts" "$win_fonts_src/licenses/"*.txt "$win_fonts_src/wine/"*.txt
 
 	# Install open-source scalable OpenType-SVG color emoji font (CC-BY 4.0) so creative apps
 	# requiring vector emoji outlines (e.g. Adobe CoolType script 0x21) work out of the box.

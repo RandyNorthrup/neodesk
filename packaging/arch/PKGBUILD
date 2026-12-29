@@ -42,6 +42,7 @@ backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check'
 # Only non-official AUR packages or optional third-party editors remain here.
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
             'powershell-neodesk: Microsoft PowerShell 7 shell & scripting engine (packaging/powershell)'
+            'plangothic-fonts-neodesk: Plangothic P1 & P2 fallback fonts covering Unicode CJK Extensions B-I behind Noto (packaging/plangothic)'
             'ggml-rpc-neodesk: GGML distributed RPC backend & ggml-rpc-server for Thunderbolt Cluster LLMs (packaging/ggml-rpc)'
             'umu-launcher: GE-Proton unified launcher for Windows games (multilib)'
             'evdi-dkms: DisplayLink USB-C/USB3 dock DRM kernel module'

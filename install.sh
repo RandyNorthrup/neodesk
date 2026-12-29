@@ -176,6 +176,30 @@ install_powershell() {
 	fi
 }
 
+install_plangothic_fonts() {
+	if [ -f /usr/share/fonts/plangothic/PlangothicP1-Regular.ttf ] &&
+		[ -f /usr/share/fonts/plangothic/PlangothicP2-Regular.ttf ] &&
+		[ -e /etc/fonts/conf.d/90-plangothic-fallback.conf ]; then
+		return 0
+	fi
+	echo "==> Installing Plangothic P1 & P2 CJK Extensions B-I fallback fonts (plangothic-fonts-neodesk)..."
+	if sudo pacman -S --noconfirm --needed plangothic-fonts-neodesk >/dev/null 2>&1; then
+		return 0
+	fi
+	local pg_work="$WORK/plangothic"
+	mkdir -p "$pg_work"
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/plangothic/PKGBUILD" ]; then
+		cp "$SCRIPT_DIR/packaging/plangothic/PKGBUILD" \
+			"$SCRIPT_DIR/packaging/plangothic/90-plangothic-fallback.conf" "$pg_work/"
+	else
+		curl -fsSL -o "$pg_work/PKGBUILD" "${RAW_BASE}/packaging/plangothic/PKGBUILD"
+		curl -fsSL -o "$pg_work/90-plangothic-fallback.conf" \
+			"${RAW_BASE}/packaging/plangothic/90-plangothic-fallback.conf"
+	fi
+	(cd "$pg_work" && makepkg --syncdeps --noconfirm)
+	sudo pacman -U --noconfirm "$pg_work"/plangothic-fonts-neodesk-*.pkg.tar.zst
+}
+
 install_ggml_rpc() {
 	if [ -f /usr/lib/ggml/libggml-rpc.so ] && [ -x /usr/bin/ggml-rpc-server ]; then
 		return 0
@@ -534,6 +558,7 @@ fi
 configure_multilib_and_32bit
 install_win11_icons
 install_powershell
+install_plangothic_fonts
 install_ggml_rpc
 install_atl
 configure_services

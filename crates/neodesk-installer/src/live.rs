@@ -109,6 +109,7 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "libretro-scummvm",
     "wine-neodesk",
     "powershell-neodesk",
+    "plangothic-fonts-neodesk",
     "wine-mono",
     "wine-gecko",
     "winetricks",

@@ -1395,11 +1395,11 @@ DRILLS = [
         "a renamed item stays selected",
         "crates/neodesk-explorer/src/window.rs",
         (
-            "                    if let Some(tab) = window.tab() {\n"
+            "                    if let Some(tab) = tab_weak.upgrade() {\n"
             "                        tab.renamed(&item.uri, renamed.uri());"
         ),
         (
-            "                    if let Some(tab) = window.tab() {\n"
+            "                    if let Some(tab) = tab_weak.upgrade() {\n"
             "                        tab.select_uris(&[renamed.uri().to_owned()]);"
         ),
         _pytest("tests/ui/test_explorer.py", "-k", "renaming_in_place"),

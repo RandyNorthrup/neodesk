@@ -1,0 +1,37 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 06:00:00 -0800
+Subject: [PATCH] ntdll: Fix names of drives by their device.
+
+nt_to_unix_file_name() started behind the end of the name when it was
+only "\Device\", for example while a program goes up from folder to
+folder with a shorter length and the same buffer. It then found a drive
+in what follows in memory and copied a negative size, which destroyed the
+heap. kernel32:volume crashed because of this.
+
+nt_to_dos_device() compared only the start of the device name, so
+\Device\HarddiskVolume1 could be taken for \Device\HarddiskVolume10.
+
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 4721a50..47b47c6 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -4475,7 +4475,7 @@ static NTSTATUS nt_to_dos_device( WCHAR *name, size_t length, WCHAR *device_ret
+     while (!NtQueryDirectoryObject( handle, info, sizeof(data), TRUE, FALSE, &ctx, NULL ))
+     {
+         if (read_nt_symlink( handle, &info->ObjectName, symlinkW, MAX_DIR_ENTRY_LEN )) continue;
+-        if (wcsnicmp( symlinkW, name, length )) continue;
++        if (wcsnicmp( symlinkW, name, length ) || symlinkW[length]) continue;
+         if (info->ObjectName.Length != 2 * sizeof(WCHAR) || info->ObjectName.Buffer[1] != ':') continue;
+ 
+         *device_ret = info->ObjectName.Buffer[0];
+@@ -4514,8 +4514,9 @@ NTSTATUS nt_to_unix_file_name( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nt_name,
+     if (nameW->Length >= sizeof(deviceW) - sizeof(WCHAR)
+         && !wcsnicmp( nameW->Buffer, deviceW, ARRAY_SIZE(deviceW) - 1 ))
+     {
+-        offset = sizeof(deviceW) / sizeof(WCHAR);
++        offset = ARRAY_SIZE(deviceW) - 1;
+         while (offset * sizeof(WCHAR) < nameW->Length && nameW->Buffer[ offset ] != '\\') offset++;
++        if (offset >= MAX_DIR_ENTRY_LEN) return STATUS_BAD_DEVICE_TYPE;
+         if ((status = nt_to_dos_device( nameW->Buffer, offset, buffer ))) return status;
+         prefix = buffer;
+     }
