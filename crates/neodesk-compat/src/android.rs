@@ -27,8 +27,10 @@ const PKEXEC_BIN: &str = "/usr/bin/pkexec";
 const NEODESK_HELPER_BIN: &str = "/usr/lib/neodesk/neodesk-helper";
 const ATL_PACKAGE_NAME: &str = "android-translation-layer-neodesk";
 
-const SANDBOX_HOME: &str = "/home/android";
-const SANDBOX_DATA_HOME: &str = "/home/android/.local/share";
+const SANDBOX_HOME: &str = "/run/neodesk-android";
+const SANDBOX_DATA_HOME: &str = "/run/neodesk-android/.local/share";
+const SANDBOX_CONFIG_HOME: &str = "/run/neodesk-android/.config";
+const SANDBOX_CACHE_HOME: &str = "/run/neodesk-android/.cache";
 const SANDBOX_APP_DIR: &str = "/run/neodesk-app";
 
 /// Read-only host `/etc` entries required for TLS, DNS, fonts, locales, and GPU/GTK drivers
@@ -505,7 +507,7 @@ fn build_atl_sandbox_command(
 
     // Isolated per-app home, ART dalvik-cache, and persistent app data directory (never exposes
     // host `$HOME` or sibling Android apps).
-    cmd.args(["--tmpfs", SANDBOX_HOME, "--dir", "/home/android/.config", "--dir", &sandbox_art_cache, "--bind"])
+    cmd.args(["--tmpfs", SANDBOX_HOME, "--dir", SANDBOX_CONFIG_HOME, "--dir", &sandbox_art_cache, "--bind"])
         .arg(&host_art_cache)
         .arg(&sandbox_art_cache)
         .args(["--dir", &sandbox_data_root, "--bind"])
@@ -574,10 +576,10 @@ fn build_atl_sandbox_command(
         SANDBOX_DATA_HOME,
         "--setenv",
         "XDG_CONFIG_HOME",
-        "/home/android/.config",
+        SANDBOX_CONFIG_HOME,
         "--setenv",
         "XDG_CACHE_HOME",
-        "/home/android/.cache",
+        SANDBOX_CACHE_HOME,
         "--setenv",
         "XDG_RUNTIME_DIR",
         &sandbox_runtime,
