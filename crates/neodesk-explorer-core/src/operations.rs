@@ -26,13 +26,14 @@
 //! item where it went (and each folder's contents theirs), and [`rename`] takes it to the new name.
 
 use std::cell::OnceCell;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gio::prelude::*;
@@ -54,6 +55,8 @@ const MANY_ITEMS: u64 = 64;
 pub const NEW_FOLDER: &str = "New folder";
 /// How many names a new item tries ("New folder", "New folder (2)" … "New folder (1024)").
 const UNIQUE_ATTEMPTS: u32 = 1024;
+/// Next sequence number for temporary names used during two-step case-only renames.
+static RENAME_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Windows' unique names start counting at 2 (`CreationCollisionOption.GenerateUniqueName`).
 const FIRST_UNIQUE: u32 = 2;
 /// `errno` values that mean the device itself has gone or failed: a stick pulled out or a disk error (`EIO`, `ENXIO`,
@@ -1676,6 +1679,114 @@ pub fn check_name(name: &str, folder: Option<&Path>) -> Result<(), OpError> {
     Ok(())
 }
 
+/// Whether the filenames of `a` and `b` match when lowercased (Unicode case-folding).
+fn differ_only_in_case(a: &Path, b: &Path) -> bool {
+    let lower = |path: &Path| path.file_name().and_then(OsStr::to_str).map(str::to_lowercase);
+    lower(a).is_some_and(|la| lower(b) == Some(la))
+}
+
+/// Whether `src` and `dst` in the same parent folder refer to the exact same directory entry via
+/// case-insensitive lookup (e.g. `a.txt` and `A.TXT` on FAT32/exFAT/casefold ext4, or non-ASCII
+/// FAT UTF-8 renames like `Äpfel.txt` → `äpfel.txt` where `lstat` returns `NotFound` yet `rename`
+/// fails with `EEXIST` due to the entry's own short 8.3 name), rather than two distinct directory
+/// entries (including two hard links in the same folder on a case-sensitive filesystem).
+fn is_same_local_entry(src: &Path, dst: &Path) -> bool {
+    let (Some(src_parent), Some(dst_parent), Some(dst_name)) = (src.parent(), dst.parent(), dst.file_name()) else {
+        return false;
+    };
+    if src_parent != dst_parent || src.file_name() == Some(dst_name) {
+        return false;
+    }
+    let Ok(s) = fs::symlink_metadata(src) else {
+        return false;
+    };
+    match fs::symlink_metadata(dst) {
+        Ok(d) if s.dev() == d.dev() && s.ino() == d.ino() => {}
+        // With UTF-8 names Linux vfat ignores case for ASCII only (`äpfel.txt` is not found via
+        // `lstat` when `Äpfel.txt` exists), yet refuses the rename with `EEXIST` because the
+        // entry's own 8.3 short name collides. If a different file owns that short name, step 2 of
+        // the two-step rename fails with `Exists` and rolls back cleanly.
+        Err(err) if err.kind() == io::ErrorKind::NotFound && differ_only_in_case(src, dst) => {}
+        _ => return false,
+    }
+    // If `dst_name` literally exists in `src_parent`, it is a separate directory entry (for
+    // example, a second hard link on a case-sensitive filesystem) and must not be replaced.
+    match fs::read_dir(src_parent) {
+        Ok(entries) => {
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    return false;
+                };
+                if entry.file_name() == dst_name {
+                    return false;
+                }
+            }
+            true
+        }
+        // Parent is searchable (+x) but not readable (+r): fall back to refusing multi-link
+        // non-directories so hard links cannot be conflated.
+        Err(_) => s.is_dir() || s.nlink() == 1,
+    }
+}
+
+fn is_same_entry_for_rename(src: &Location, dst: &Location) -> bool {
+    let (Some(src_path), Some(dst_path)) = (src.path(), dst.path()) else {
+        return false;
+    };
+    is_same_local_entry(&src_path, &dst_path)
+}
+
+fn pick_temp_rename_name(parent: &Path) -> Option<String> {
+    let pid = std::process::id();
+    for _ in 0..UNIQUE_ATTEMPTS {
+        let seq = RENAME_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = format!(".nd-ren-{pid}-{seq}");
+        if let Err(err) = fs::symlink_metadata(parent.join(&candidate))
+            && err.kind() == io::ErrorKind::NotFound
+        {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Rename `file` to `new_name`, falling back to a two-step rename through a temporary name when
+/// the filesystem is case-insensitive and `new_name` resolves to the exact same directory entry
+/// (e.g. `a.txt` → `A.TXT` on FAT32/exFAT, where `g_local_file_set_display_name` sees the target
+/// path as existing and fails with `G_IO_ERROR_EXISTS`).
+fn set_display_name_case_aware(file: &gio::File, new_name: &str) -> Result<gio::File, glib::Error> {
+    match file.set_display_name(new_name, gio::Cancellable::NONE) {
+        Ok(renamed) => Ok(renamed),
+        Err(err) if err.matches(gio::IOErrorEnum::Exists) => {
+            let Some(src_path) = file.path() else {
+                return Err(err);
+            };
+            let Some(parent) = src_path.parent() else {
+                return Err(err);
+            };
+            let dst_path = parent.join(new_name);
+            if !is_same_local_entry(&src_path, &dst_path) {
+                return Err(err);
+            }
+            let Some(temp_name) = pick_temp_rename_name(parent) else {
+                return Err(err);
+            };
+            let mid_file = file.set_display_name(&temp_name, gio::Cancellable::NONE)?;
+            match mid_file.set_display_name(new_name, gio::Cancellable::NONE) {
+                Ok(renamed) => Ok(renamed),
+                Err(step2_err) => {
+                    let mid_path = mid_file.path().unwrap_or_else(|| parent.join(&temp_name));
+                    if fs::symlink_metadata(&src_path).is_err() {
+                        let _ = fs::rename(&mid_path, &src_path);
+                    }
+                    Err(step2_err)
+                }
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
+
 /// Rename `location` to `new_name` in its folder (F2). A taken name is refused, as Files refuses it.
 ///
 /// # Errors
@@ -1690,7 +1801,7 @@ pub fn rename(location: &Location, new_name: &str) -> Result<(Location, Record),
         }
         _ => None, // not local, or gone: the rename says so
     };
-    let renamed = location.file().set_display_name(new_name, gio::Cancellable::NONE).map_err(|err| {
+    let renamed = set_display_name_case_aware(&location.file(), new_name).map_err(|err| {
         if err.matches(gio::IOErrorEnum::NotFound) {
             OpError { gio: Some(gio::IOErrorEnum::NotFound), ..OpError::new(ErrorKind::NotFound, MSG_RENAME_GONE) }
         } else {
@@ -1704,7 +1815,7 @@ pub fn rename(location: &Location, new_name: &str) -> Result<(Location, Record),
         // The name and its attribute stay together: the item takes its old name back.
         let mut error = hidden_not_kept(&what, &err);
         let old = from.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
-        if let Err(back) = renamed.set_display_name(&old, gio::Cancellable::NONE) {
+        if let Err(back) = set_display_name_case_aware(&renamed, &old) {
             error.message = format!("{}; it keeps the name {new_name} ({back})", error.message);
         }
         return Err(error);
@@ -1774,7 +1885,10 @@ fn ensure_desktop_suffix(name: &str) -> String {
 pub fn rename_unique(location: &Location, name: &str) -> Result<(Location, Record), OpError> {
     let folder = location.parent().ok_or_else(|| OpError::new(ErrorKind::InvalidRequest, "no folder"))?;
     let is_dir = location.path().is_some_and(|p| p.is_dir());
-    let taken = |candidate: &str| folder.child(candidate).file().query_exists(gio::Cancellable::NONE);
+    let taken = |candidate: &str| {
+        let target = folder.child(candidate);
+        target.file().query_exists(gio::Cancellable::NONE) && !is_same_entry_for_rename(location, &target)
+    };
     let free = windows_unique_name(name, is_dir, |candidate| candidate == location.name() || !taken(candidate))
         .ok_or_else(|| OpError::new(ErrorKind::Exists, MSG_EXISTS))?;
     if free == location.name() {
@@ -2238,5 +2352,127 @@ mod tests {
 
         cancel.cancel();
         assert!(matches!(job.copy_gio(&g_src, &g_dst, false), Err(Fault::Stop(e)) if e.kind == ErrorKind::Cancelled));
+    }
+
+    #[test]
+    fn case_only_rename_guards_refuse_hard_links_and_distinct_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.txt");
+        let a_upper = dir.path().join("A.TXT");
+        let b = dir.path().join("b.txt");
+        fs::write(&a, b"alpha").unwrap();
+        fs::write(&b, b"beta").unwrap();
+
+        // Identical path and distinct files are never treated as a case-folded alias.
+        assert!(!is_same_local_entry(&a, &a));
+        assert!(!is_same_local_entry(&a, &b));
+
+        // Two hard links in the same folder share (dev, ino) but are separate directory entries:
+        // renaming `a.txt` to `A.TXT` MUST fail with `Exists`, and `rename_unique` MUST pick a
+        // suffixed name rather than clobbering the sibling link.
+        fs::hard_link(&a, &a_upper).unwrap();
+        assert!(!is_same_local_entry(&a, &a_upper));
+        let a_loc = Location::from_path(&a);
+        assert_eq!(rename(&a_loc, "A.TXT").unwrap_err().kind, ErrorKind::Exists);
+        assert!(a.exists() && a_upper.exists());
+
+        let (unique, _) = rename_unique(&a_loc, "A.TXT").unwrap();
+        assert_eq!(unique.name(), "A (2).TXT");
+        assert!(a_upper.exists(), "sibling hard link must stay intact");
+
+        // Temporary name selection skips collisions and returns a FAT/exFAT-safe name.
+        let temp1 = pick_temp_rename_name(dir.path()).expect("temp name 1");
+        assert!(temp1.starts_with(".nd-ren-"));
+        assert!(!names::contains_restricted_characters(&temp1, false));
+        fs::write(dir.path().join(&temp1), b"").unwrap();
+        let temp2 = pick_temp_rename_name(dir.path()).expect("temp name 2");
+        assert_ne!(temp1, temp2);
+    }
+
+    #[test]
+    fn case_only_rename_round_trips_on_case_insensitive_mount() {
+        // When `NEODESK_CASE_INSENSITIVE_TEST_DIR` points to a real FAT32/exFAT/casefold mount
+        // (e.g., loopback verification on bare metal), exercise file rename, folder rename,
+        // hidden-attribute preservation, collision refusal, and Undo/Redo `rename_unique`.
+        let Ok(root) = std::env::var("NEODESK_CASE_INSENSITIVE_TEST_DIR") else {
+            return;
+        };
+        let work = PathBuf::from(root).join(format!("nd-ci-rename-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work).unwrap();
+
+        let file = work.join("a.txt");
+        let other = work.join("b.txt");
+        fs::write(&file, b"hello-case").unwrap();
+        fs::write(&other, b"other-file").unwrap();
+
+        // File case-only rename `a.txt` -> `A.TXT` succeeds and updates directory entry case.
+        let (renamed, _rec) = rename(&Location::from_path(&file), "A.TXT").expect("file case-only rename");
+        assert_eq!(renamed.name(), "A.TXT");
+        let listing = || -> Vec<String> {
+            let mut names: Vec<String> =
+                fs::read_dir(&work).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+        assert!(listing().contains(&"A.TXT".to_owned()), "listing={:?}", listing());
+        assert!(!listing().contains(&"a.txt".to_owned()), "listing={:?}", listing());
+        assert_eq!(fs::read(work.join("A.TXT")).unwrap(), b"hello-case");
+
+        // Renaming onto a distinct existing file (differing only in case from `b.txt`) still fails.
+        assert_eq!(rename(&renamed, "B.TXT").unwrap_err().kind, ErrorKind::Exists);
+
+        // Undo (`rename_unique`) restores exact `a.txt` (not `a (2).txt`) and Redo restores `A.TXT`.
+        let (undone, _) = rename_unique(&renamed, "a.txt").expect("undo case-only rename");
+        assert_eq!(undone.name(), "a.txt");
+        assert!(listing().contains(&"a.txt".to_owned()), "listing={:?}", listing());
+        let (redone, _) = rename_unique(&undone, "A.TXT").expect("redo case-only rename");
+        assert_eq!(redone.name(), "A.TXT");
+        assert!(listing().contains(&"A.TXT".to_owned()), "listing={:?}", listing());
+
+        // `rename_unique` onto a distinct existing file still suffixes to `B (2).TXT`.
+        let (suffixed, _) = rename_unique(&redone, "B.TXT").expect("rename_unique onto distinct B.TXT");
+        assert_eq!(suffixed.name(), "B (2).TXT");
+
+        // Hidden attribute survives a case-only rename.
+        let secret = work.join("secret.txt");
+        fs::write(&secret, b"top-secret").unwrap();
+        hidden::set_hidden(&secret, true).expect("set hidden");
+        assert!(hidden::is_hidden(&secret).unwrap());
+        let (secret_upper, _) = rename(&Location::from_path(&secret), "SECRET.TXT").expect("hidden case-only rename");
+        assert_eq!(secret_upper.name(), "SECRET.TXT");
+        assert!(listing().contains(&"SECRET.TXT".to_owned()), "listing={:?}", listing());
+        assert!(hidden::is_hidden(&work.join("SECRET.TXT")).unwrap(), "Hidden attribute preserved");
+
+        // Folder case-only rename preserves children.
+        let folder = work.join("sub");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("inside.txt"), b"nested").unwrap();
+        let (folder_upper, _) = rename(&Location::from_path(&folder), "SUB").expect("folder case-only rename");
+        assert_eq!(folder_upper.name(), "SUB");
+        assert!(listing().contains(&"SUB".to_owned()), "listing={:?}", listing());
+        assert_eq!(fs::read(work.join("SUB").join("inside.txt")).unwrap(), b"nested");
+
+        // Non-ASCII case-only rename, Undo, and Redo on both FAT UTF-8 (short-name collision) and exFAT.
+        for (lower_name, upper_name) in [("äpfel.txt", "Äpfel.txt"), ("öl und käse lang.txt", "Öl und Käse lang.txt")]
+        {
+            let lower_path = work.join(lower_name);
+            fs::write(&lower_path, b"umlaut").unwrap();
+            let (up, _) = rename(&Location::from_path(&lower_path), upper_name).expect("non-ASCII rename up");
+            assert_eq!(up.name(), upper_name);
+            assert!(listing().contains(&upper_name.to_owned()), "listing={:?}", listing());
+            let (back, _) = rename_unique(&up, lower_name).expect("non-ASCII undo");
+            assert_eq!(back.name(), lower_name);
+            assert!(listing().contains(&lower_name.to_owned()), "listing={:?}", listing());
+            let (again, _) = rename_unique(&back, upper_name).expect("non-ASCII redo");
+            assert_eq!(again.name(), upper_name);
+            assert!(listing().contains(&upper_name.to_owned()), "listing={:?}", listing());
+            // Direct F2 rename starting from upper-case non-ASCII name -> lower-case.
+            let (direct_down, _) = rename(&again, lower_name).expect("non-ASCII direct rename down");
+            assert_eq!(direct_down.name(), lower_name);
+            assert!(listing().contains(&lower_name.to_owned()), "listing={:?}", listing());
+        }
+
+        let _ = fs::remove_dir_all(&work);
     }
 }
