@@ -132,6 +132,7 @@ const CORE_OS_PACKAGES: &[&str] = &[
     "ttf-dejavu",
     "noto-fonts",
     "noto-fonts-cjk",
+    "plangothic-fonts-neodesk",
     "noto-fonts-emoji",
     "ttf-cascadia-code",
     "mesa",

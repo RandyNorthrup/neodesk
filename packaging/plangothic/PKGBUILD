@@ -1,0 +1,33 @@
+# Maintainer: Randy Northrup <randy@neodesk.org>
+# SPDX-License-Identifier: MIT
+
+pkgname=plangothic-fonts-neodesk
+pkgver=2.9.5795
+pkgrel=2
+pkgdesc="Plangothic P1 & P2 fallback fonts covering Unicode CJK Extensions B-I behind Noto (#200)"
+arch=("any")
+url="https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project"
+license=("OFL-1.1")
+depends=("fontconfig")
+options=("!strip" "!debug")
+source=(
+	"PlangothicP1-Regular.ttf::https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project/releases/download/V${pkgver}/PlangothicP1-Regular.ttf"
+	"PlangothicP2-Regular.ttf::https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project/releases/download/V${pkgver}/PlangothicP2-Regular.ttf"
+	"LICENSE-OFL.txt::https://raw.githubusercontent.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project/V${pkgver}/LICENSE-OFL.txt"
+	"90-plangothic-fallback.conf"
+)
+sha256sums=(
+	"550b5d0775b15405946b18f4843df439a51e69508d7e6778d94c1f7a53dc5ad6"
+	"681933370adfe0fc7253f77735275a82fea09fe4f8adba907bdeb46c110daf8f"
+	"e564f06d018e7b95bc3594c96a17f1d41865af4038c375e7aa974dd69df38602"
+	"7a6e3a6b292fc420fd48db3d7f89e16ba18fee98c8c12397cc20747db5d0c5f9"
+)
+
+package() {
+	install -Dm644 "$srcdir/PlangothicP1-Regular.ttf" "$pkgdir/usr/share/fonts/plangothic/PlangothicP1-Regular.ttf"
+	install -Dm644 "$srcdir/PlangothicP2-Regular.ttf" "$pkgdir/usr/share/fonts/plangothic/PlangothicP2-Regular.ttf"
+	install -Dm644 "$srcdir/90-plangothic-fallback.conf" "$pkgdir/usr/share/fontconfig/conf.avail/90-plangothic-fallback.conf"
+	install -dm755 "$pkgdir/etc/fonts/conf.d"
+	ln -s /usr/share/fontconfig/conf.avail/90-plangothic-fallback.conf "$pkgdir/etc/fonts/conf.d/90-plangothic-fallback.conf"
+	install -Dm644 "$srcdir/LICENSE-OFL.txt" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-OFL.txt"
+}
