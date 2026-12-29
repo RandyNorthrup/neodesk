@@ -1489,4 +1489,278 @@ mod tests {
             assert!(!desktop.contains(forbidden), "unexpected installer mime {forbidden} in {desktop}");
         }
     }
+
+    #[test]
+    fn covers_package_kind_arch_incompatibility_and_manifest_io() {
+        assert_eq!(MacPackageKind::from_path(Path::new("Demo.APP")), Some(MacPackageKind::AppBundle));
+        assert_eq!(MacPackageKind::from_path(Path::new("Demo.dmg")), Some(MacPackageKind::Dmg));
+        assert_eq!(MacPackageKind::from_path(Path::new("Demo.PKG")), Some(MacPackageKind::Pkg));
+        assert_eq!(MacPackageKind::from_path(Path::new("Demo.zip")), Some(MacPackageKind::Zip));
+        assert_eq!(MacPackageKind::from_path(Path::new("Demo.exe")), None);
+        assert_eq!(MacPackageKind::from_path(Path::new("noext")), None);
+
+        assert_eq!(MacArch::X86_64.as_str(), "x86_64");
+        assert_eq!(MacArch::Arm64.as_str(), "arm64");
+        assert_eq!(MacArch::I386.as_str(), "i386");
+        assert_eq!(MacArch::Arm.as_str(), "arm");
+        assert_eq!(MacArch::PowerPc.as_str(), "ppc");
+        assert_eq!(MacArch::PowerPc64.as_str(), "ppc64");
+
+        // Thin big-endian, thin little-endian, FAT32 little-endian, and short buffer edge cases.
+        assert!(inspect_macho_bytes(&[0, 1, 2]).archs.is_empty());
+        let mut big_endian_hdr = Vec::new();
+        big_endian_hdr.extend_from_slice(&MH_MAGIC_64.to_be_bytes());
+        big_endian_hdr.extend_from_slice(&CPU_TYPE_POWERPC64.to_be_bytes());
+        assert_eq!(inspect_macho_bytes(&big_endian_hdr).archs, BTreeSet::from([MacArch::PowerPc64]));
+
+        let mut little_endian_hdr = Vec::new();
+        little_endian_hdr.extend_from_slice(&MH_CIGAM.to_be_bytes());
+        little_endian_hdr.extend_from_slice(&CPU_TYPE_I386.to_le_bytes());
+        assert_eq!(inspect_macho_bytes(&little_endian_hdr).archs, BTreeSet::from([MacArch::I386]));
+
+        let mut fat_le = Vec::new();
+        fat_le.extend_from_slice(&FAT_CIGAM.to_be_bytes());
+        fat_le.extend_from_slice(&2u32.to_le_bytes());
+        fat_le.extend_from_slice(&CPU_TYPE_ARM.to_le_bytes());
+        fat_le.extend_from_slice(&[0u8; 16]);
+        fat_le.extend_from_slice(&CPU_TYPE_POWERPC.to_le_bytes());
+        fat_le.extend_from_slice(&[0u8; 16]);
+        let fat_le_info = inspect_macho_bytes(&fat_le);
+        assert!(fat_le_info.is_universal);
+        assert!(fat_le_info.archs.contains(&MacArch::Arm));
+        assert!(fat_le_info.archs.contains(&MacArch::PowerPc));
+        assert!(!fat_le_info.is_runnable_on("x86_64"));
+        assert!(!fat_le_info.is_runnable_on("riscv64"));
+        assert!(MachOInfo::default().is_runnable_on("x86_64"));
+
+        let mut arm_only = MacAppInfo {
+            bundle_path: PathBuf::from("/tmp/ArmOnly.app"),
+            bundle_id: "com.example.armonly".to_owned(),
+            app_name: "ArmOnly".to_owned(),
+            executable: "ArmOnly".to_owned(),
+            version: None,
+            build_version: None,
+            icon_name: None,
+            apple_category: None,
+            document_extensions: BTreeSet::new(),
+            mime_types: BTreeSet::new(),
+            url_schemes: BTreeSet::new(),
+            macho: MachOInfo { archs: BTreeSet::from([MacArch::Arm64]), is_universal: false },
+        };
+        let reason_arm = arm_only.incompatibility_reason("x86_64").expect("arm64 incompatible on x86_64");
+        assert!(reason_arm.contains("Apple Silicon"));
+        assert!(arm_only.incompatibility_reason("aarch64").is_none());
+        arm_only.macho.archs = BTreeSet::from([MacArch::PowerPc]);
+        let reason_ppc = arm_only.incompatibility_reason("x86_64").expect("ppc incompatible");
+        assert!(reason_ppc.contains("ppc"));
+
+        // Manifest TOML round-trip + error paths.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let rec = InstalledMacApp {
+            bundle_id: "org.example.demo".to_owned(),
+            app_name: "Demo".to_owned(),
+            bundle_dir_name: "Demo.app".to_owned(),
+            executable: "Demo".to_owned(),
+            version: Some("2.0".to_owned()),
+            icon_path: Some(tmp.path().join("demo.png")),
+            desktop_entry: tmp.path().join("neodesk-macos-demo.desktop"),
+            installed_epoch: 1_700_000_000,
+        };
+        let rec_path = tmp.path().join("demo.toml");
+        rec.save_to_file(&rec_path).expect("save manifest");
+        assert_eq!(InstalledMacApp::load_from_file(&rec_path).expect("load manifest"), rec);
+        assert!(InstalledMacApp::load_from_file(&tmp.path().join("missing.toml")).is_err());
+    }
+
+    #[test]
+    fn covers_categories_mime_map_and_bundle_icon_fallbacks() {
+        assert_eq!(freedesktop_categories(None), "Utility;");
+        assert_eq!(freedesktop_categories(Some("public.app-category.developer-tools")), "Development;");
+        assert_eq!(freedesktop_categories(Some("public.app-category.games")), "Game;");
+        assert_eq!(freedesktop_categories(Some("public.app-category.photography")), "Graphics;");
+        assert_eq!(freedesktop_categories(Some("public.app-category.music")), "AudioVideo;");
+        assert_eq!(freedesktop_categories(Some("public.app-category.news")), "Network;");
+        assert_eq!(freedesktop_categories(Some("public.app-category.finance")), "Office;");
+        assert_eq!(freedesktop_categories(Some("public.app-category.education")), "Education;");
+        assert_eq!(freedesktop_categories(Some("public.app-category.weather")), "Utility;");
+        assert_eq!(app_slug("!!!"), "app");
+        assert_eq!(app_slug("My Cool App!"), "my-cool-app");
+        assert_eq!(shell_single_quote("a'b c"), "'a'\\''b c'");
+
+        for (ext, want) in [
+            ("txt", "text/plain"),
+            ("md", "text/markdown"),
+            ("html", "text/html"),
+            ("json", "application/json"),
+            ("xml", "application/xml"),
+            ("pdf", "application/pdf"),
+            ("png", "image/png"),
+            ("jpg", "image/jpeg"),
+            ("gif", "image/gif"),
+            ("webp", "image/webp"),
+            ("svg", "image/svg+xml"),
+            ("mp3", "audio/mpeg"),
+            ("wav", "audio/wav"),
+            ("flac", "audio/flac"),
+            ("ogg", "audio/ogg"),
+            ("m4a", "audio/mp4"),
+            ("mp4", "video/mp4"),
+            ("mkv", "video/x-matroska"),
+            ("mov", "video/quicktime"),
+            ("webm", "video/webm"),
+            ("avi", "video/x-msvideo"),
+            ("zip", "application/zip"),
+            ("tar", "application/x-tar"),
+            ("gz", "application/gzip"),
+            ("7z", "application/x-7z-compressed"),
+            ("rar", "application/vnd.rar"),
+            ("torrent", "application/x-bittorrent"),
+            ("kdbx", "application/x-keepass2"),
+        ] {
+            assert_eq!(extension_to_mime(ext), Some(want));
+        }
+        assert_eq!(extension_to_mime("unknownext"), None);
+
+        // Fallback single-executable discovery + direct PNG icon & `.icns` directory scan.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bundle = tmp.path().join("Fallback.app");
+        fs::create_dir_all(bundle.join("Contents/MacOS")).expect("mkdir macos");
+        fs::create_dir_all(bundle.join("Contents/Resources")).expect("mkdir res");
+        let mut solo_bin = Vec::new();
+        solo_bin.extend_from_slice(&MH_CIGAM.to_be_bytes());
+        solo_bin.extend_from_slice(&CPU_TYPE_I386.to_le_bytes());
+        fs::write(bundle.join("Contents/MacOS/SoloBin"), &solo_bin).expect("write bin");
+        fs::write(
+            bundle.join("Contents/Info.plist"),
+            r#"<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><!-- comment --><dict><key>CFBundleName</key><string>Solo &amp; &lt;Demo&gt; &quot;&#x41;&#66;&apos;&unk;&</string><key>CFBundleIconName</key><string>AppIcon</string></dict></plist>"#,
+        )
+        .expect("write plist");
+        let mut raw_png = PNG_MAGIC.to_vec();
+        raw_png.extend_from_slice(b"direct-png");
+        fs::write(bundle.join("Contents/Resources/AppIcon.png"), &raw_png).expect("write png");
+        let info = inspect_app_bundle(&bundle).expect("inspect fallback bundle");
+        assert_eq!(info.executable, "SoloBin");
+        assert!(info.app_name.contains("Solo & <Demo> \"AB'&unk;&"));
+        assert_eq!(extract_bundle_icon_png(&bundle, info.icon_name.as_deref()), Some(raw_png));
+
+        // Remove named PNG and verify fallback scan picks up `.icns`.
+        fs::remove_file(bundle.join("Contents/Resources/AppIcon.png")).expect("rm png");
+        let mut icns_png = PNG_MAGIC.to_vec();
+        icns_png.extend_from_slice(b"icns-fallback");
+        let mut icns = ICNS_MAGIC.to_vec();
+        let total_len = u32::try_from(16 + icns_png.len()).expect("u32");
+        icns.extend_from_slice(&total_len.to_be_bytes());
+        icns.extend_from_slice(b"ic08");
+        icns.extend_from_slice(&u32::try_from(8 + icns_png.len()).expect("u32").to_be_bytes());
+        icns.extend_from_slice(&icns_png);
+        fs::write(bundle.join("Contents/Resources/Fallback.icns"), &icns).expect("write icns");
+        assert_eq!(extract_bundle_icon_png(&bundle, None), Some(icns_png));
+        assert!(extract_icns_png(b"not-icns").is_none());
+    }
+
+    #[test]
+    fn covers_xml_and_bplist_value_variants_and_error_paths() {
+        let xml = "\u{feff}<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>\
+            <key>b_t</key><true/>\
+            <key>b_f</key><false/>\
+            <key>empty_s</key><string/>\
+            <key>cdata</key><string><![CDATA[a<b&c]]><!-- mid -->!</string>\
+            <key>date</key><date>2026-12-29T00:00:00Z</date>\
+            <key>int</key><integer>42</integer>\
+            <key>int0</key><integer/>\
+            <key>real</key><real>3.25</real>\
+            <key>real0</key><real/>\
+            <key>data</key><data>YWJj</data>\
+            <key>data0</key><data/>\
+            <key>arr</key><array><string>x</string></array>\
+            <key>arr0</key><array/>\
+            <key>dict0</key><dict/>\
+            </dict></plist>";
+        let v = parse_plist(xml.as_bytes()).expect("parse full xml");
+        let d = v.as_dict().expect("dict");
+        assert_eq!(d.get("b_t"), Some(&PlistValue::Bool(true)));
+        assert_eq!(d.get("b_f"), Some(&PlistValue::Bool(false)));
+        assert_eq!(d.get("empty_s"), Some(&PlistValue::String(String::new())));
+        assert_eq!(d.get("cdata"), Some(&PlistValue::String("a<b&c!".to_owned())));
+        assert_eq!(d.get("int"), Some(&PlistValue::Integer(42)));
+        assert_eq!(d.get("real"), Some(&PlistValue::Real(3.25)));
+        assert_eq!(d.get("data"), Some(&PlistValue::Data(b"YWJj".to_vec())));
+        assert_eq!(d.get("arr").and_then(PlistValue::as_array).map(<[_]>::len), Some(1));
+        assert_eq!(d.get("arr0").and_then(PlistValue::as_array).map(<[_]>::len), Some(0));
+        assert_eq!(d.get("dict0").and_then(PlistValue::as_dict).map(BTreeMap::len), Some(0));
+
+        assert!(parse_plist(b"").is_err());
+        assert!(parse_plist(&[0xff, 0xfe]).is_err());
+        assert!(parse_plist(b"   ").is_err());
+        assert!(parse_plist(b"<plist><unknown/></plist>").is_err());
+        assert!(parse_plist(b"<plist><dict><string>no-key</string></dict></plist>").is_err());
+        assert!(parse_plist(b"<plist><string>unclosed").is_err());
+        assert!(parse_plist(b"<plist><string>x</wrong></plist>").is_err());
+        assert!(parse_plist(b"<plist><array><string>x</string>").is_err());
+        assert!(parse_plist(b"<plist><dict><key>k</key><true/>").is_err());
+        assert!(parse_plist(b"<plist></dict></plist>").is_err());
+        assert!(parse_plist(b"<plist><string><![CDATA[unterm").is_err());
+        assert!(parse_plist(b"<plist><string>a<!-- unterm").is_err());
+        assert!(parse_plist(b"<plist><unterminated").is_err());
+
+        let push_off = |offs: &mut Vec<u8>, buf: &[u8]| offs.push(u8::try_from(buf.len()).expect("offset fits u8"));
+        let mut bp = BPLIST_MAGIC.to_vec();
+        let mut offs = Vec::new();
+        push_off(&mut offs, &bp);
+        bp.push(0xaa);
+        bp.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        push_off(&mut offs, &bp);
+        bp.push(0x08);
+        push_off(&mut offs, &bp);
+        bp.push(0x00);
+        push_off(&mut offs, &bp);
+        bp.extend_from_slice(&[0x10, 7]);
+        push_off(&mut offs, &bp);
+        bp.push(0x13);
+        bp.extend_from_slice(&(-5i64).to_be_bytes());
+        push_off(&mut offs, &bp);
+        bp.push(0x22);
+        bp.extend_from_slice(&1.5f32.to_be_bytes());
+        push_off(&mut offs, &bp);
+        bp.push(0x23);
+        bp.extend_from_slice(&2.25f64.to_be_bytes());
+        push_off(&mut offs, &bp);
+        bp.push(0x33);
+        bp.extend_from_slice(&100.0f64.to_be_bytes());
+        push_off(&mut offs, &bp);
+        bp.extend_from_slice(&[0x43, 1, 2, 3]);
+        push_off(&mut offs, &bp);
+        bp.extend_from_slice(&[0x5f, 0x10, 16]);
+        bp.extend_from_slice(b"0123456789abcdef");
+        push_off(&mut offs, &bp);
+        bp.extend_from_slice(&[0x62, 0x00, b'H', 0x00, b'i']);
+
+        let table_off = bp.len() as u64;
+        bp.extend_from_slice(&offs);
+        bp.extend_from_slice(&[0u8; 6]);
+        bp.push(1);
+        bp.push(1);
+        bp.extend_from_slice(&(offs.len() as u64).to_be_bytes());
+        bp.extend_from_slice(&0u64.to_be_bytes());
+        bp.extend_from_slice(&table_off.to_be_bytes());
+
+        let parsed = parse_plist(&bp).expect("parse extended bplist00");
+        let items = parsed.as_array().expect("bplist array");
+        assert_eq!(items.len(), 10);
+        assert_eq!(items[0], PlistValue::Bool(false));
+        assert_eq!(items[1], PlistValue::String(String::new()));
+        assert_eq!(items[2], PlistValue::Integer(7));
+        assert_eq!(items[3], PlistValue::Integer(-5));
+        assert_eq!(items[4], PlistValue::Real(1.5));
+        assert_eq!(items[5], PlistValue::Real(2.25));
+        assert_eq!(items[6], PlistValue::Real(100.0));
+        assert_eq!(items[7], PlistValue::Data(vec![1, 2, 3]));
+        assert_eq!(items[8], PlistValue::String("0123456789abcdef".to_owned()));
+        assert_eq!(items[9], PlistValue::String("Hi".to_owned()));
+
+        assert!(parse_plist(b"bplist00short").is_err());
+        let mut bad_trailer = vec![0u8; 40];
+        bad_trailer[..8].copy_from_slice(BPLIST_MAGIC);
+        assert!(parse_plist(&bad_trailer).is_err());
+    }
 }
