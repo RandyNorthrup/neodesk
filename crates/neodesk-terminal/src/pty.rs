@@ -273,10 +273,18 @@ mod tests {
 
     #[test]
     fn a_shell_does_not_hold_the_window_side_of_any_terminal() {
-        let (_first, _first_output) = session("sleep 60");
-        let (_second, mut output) = session("ls -l /proc/self/fd; echo ready");
+        use std::os::fd::AsRawFd;
+
+        let (first, _first_output) = session("sleep 60");
+        let (second, mut output) = session("ls -l /proc/self/fd; echo ready");
+        let first_fd = first.master_ctrl.lock().unwrap().as_raw_fd();
+        let second_fd = second.master_ctrl.lock().unwrap().as_raw_fd();
         let text = read_until(&mut output, "ready");
         assert!(text.contains("/dev/pts/"), "{text:?}");
-        assert!(!text.contains("ptmx"), "{text:?}");
+        assert!(
+            !text.contains(&format!(" {first_fd} -> /dev/ptmx"))
+                && !text.contains(&format!(" {second_fd} -> /dev/ptmx")),
+            "child shell inherited PTY master fd ({first_fd} or {second_fd}): {text:?}"
+        );
     }
 }

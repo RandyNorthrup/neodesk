@@ -1274,6 +1274,10 @@ impl Page {
         a11y::name(&button, &format!("{} {}", action.label, row.title), None);
         if action.destructive {
             button.add_css_class("settings-danger");
+            if matches!(action.label.as_str(), "Uninstall" | "Really uninstall") {
+                // Keep Uninstall / Really uninstall identical width so Modify never shifts left on click (#124).
+                button.set_width_request(124);
+            }
         }
         let number = action.id;
         let Some(hint) = &action.text_hint else {
