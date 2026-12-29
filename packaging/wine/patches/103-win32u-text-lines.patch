@@ -1,5 +1,5 @@
 From: Randy Northrup <randy.northrup@gmail.com>
-Date: Tue, 29 Dec 2026 08:40:00 -0800
+Date: Tue, 29 Dec 2026 09:25:00 -0800
 Subject: [PATCH] win32u: Draw the lines and the background of text at the right place.
 
 The underline and the strikeout line ran out of the clip rectangle (#246).
@@ -11,18 +11,142 @@ it isn't for text.
 In a mirrored device context the clip and background boxes were one pixel
 off, unlike all other shapes.
 
+Text was misplaced in drawings with an own scale (#260). With the Y axis
+upward, as in MM_LOENGLISH, it was two letter heights too high, because
+it was moved by its height before that was in pixels. Sizes of lines
+were divided by the scale instead of multiplied with it. The length of
+turned text followed the scale of each axis and not that along the text,
+so that letters covered each other when the scales differ. Thin turned
+lines lost their height when their corners were cut to whole pixels, and
+lines in a turned world were missing. The box of ETO_OPAQUE and
+ETO_CLIPPED stayed upright in a turned world.
+
+Describe how text lies on the device with two vectors, and use sizes in
+pixels from the font directly. Lines begin at the position that the font
+tells, as in Windows, instead of being centered on it. The width of a
+letter in a turned world was up to 10% too small, because its parts along
+both axes were rounded up before the length was taken.
+
 diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
-index bf19c0c..b8c00b7 100644
+index bf19c0c..f63d0ab 100644
 --- a/dlls/win32u/font.c
 +++ b/dlls/win32u/font.c
-@@ -5979,6 +5979,64 @@ static inline int get_line_width( DC *dc, int metric_size )
-     return width;
+@@ -245,20 +245,47 @@ static inline INT INTERNAL_YDSTOWS(DC *dc, INT height)
+     return GDI_ROUND( (float)height / scale_y );
  }
  
+-static inline INT INTERNAL_XWSTODS(DC *dc, INT width)
++/* How text lies on the device: the way it goes and the way from its baseline down, for one pixel of the font,
++ * and how many of these pixels a logical unit is in each of the two. */
++struct text_direction
+ {
+-    float scale_x;
+-
+-    scale_x = hypotf(dc->xformWorld2Vport.eM11, dc->xformWorld2Vport.eM12);
+-    return GDI_ROUND( (float)width / scale_x );
+-}
++    double along_x, along_y;
++    double down_x, down_y;
++    double scale_along, scale_down;
++};
+ 
+-static inline INT INTERNAL_YWSTODS(DC *dc, INT height)
++static void get_text_direction( DC *dc, int escapement, struct text_direction *dir )
+ {
+-    float scale_y;
++    const XFORM *xform = &dc->xformWorld2Vport;
++    double sin_esc = 0, cos_esc = 1;
+ 
+-    scale_y = hypotf(dc->xformWorld2Vport.eM21, dc->xformWorld2Vport.eM22);
+-    return GDI_ROUND( (float)height / scale_y );
++    if (escapement)
++    {
++        sin_esc = sin( escapement * M_PI / 1800 );
++        cos_esc = cos( escapement * M_PI / 1800 );
++    }
++
++    if (dc->attr->graphics_mode == GM_COMPATIBLE)
++    {
++        /* text is upright and turned on the device, only distances follow the scale of the axes */
++        double scale_x = fabs( xform->eM11 ), scale_y = fabs( xform->eM22 );
++
++        dir->along_x = cos_esc;
++        dir->along_y = -sin_esc;
++        dir->down_x  = sin_esc;
++        dir->down_y  = cos_esc;
++        dir->scale_along = 1 / hypot( cos_esc / scale_x, sin_esc / scale_y );
++        dir->scale_down  = 1 / hypot( sin_esc / scale_x, cos_esc / scale_y );
++    }
++    else
++    {
++        dir->scale_along = hypot( xform->eM11, xform->eM12 );
++        dir->scale_down  = hypot( xform->eM21, xform->eM22 );
++        dir->along_x = (cos_esc * xform->eM11 - sin_esc * xform->eM21) / dir->scale_along;
++        dir->along_y = (cos_esc * xform->eM12 - sin_esc * xform->eM22) / dir->scale_along;
++        dir->down_x  = (sin_esc * xform->eM11 + cos_esc * xform->eM21) / dir->scale_down;
++        dir->down_y  = (sin_esc * xform->eM12 + cos_esc * xform->eM22) / dir->scale_down;
++    }
+ }
+ 
+ static INT FONT_GetObjectW( HGDIOBJ handle, INT count, LPVOID buffer );
+@@ -5453,6 +5480,8 @@ BOOL WINAPI NtGdiGetTextExtentExW( HDC hdc, const WCHAR *str, INT count, INT max
+     int i;
+     BOOL ret;
+     INT buffer[256], *pos = dxs;
++    struct text_direction dir;
++    LOGFONTW lf;
+ 
+     if (count < 0) return FALSE;
+ 
+@@ -5476,11 +5505,18 @@ BOOL WINAPI NtGdiGetTextExtentExW( HDC hdc, const WCHAR *str, INT count, INT max
+         ret = get_char_positions( dc, str, count, pos, size );
+     if (ret)
+     {
++        /* The angle only matters when the axes have different scales. */
++        lf.lfEscapement = 0;
++        if (dc->attr->graphics_mode == GM_COMPATIBLE &&
++            fabsf( dc->xformWorld2Vport.eM11 ) != fabsf( dc->xformWorld2Vport.eM22 ))
++            NtGdiExtGetObjectW( dc->hFont, sizeof(lf), &lf );
++        get_text_direction( dc, lf.lfEscapement, &dir );
++
+         if (dxs || nfit)
+         {
+             for (i = 0; i < count; i++)
+             {
+-                unsigned int dx = abs( INTERNAL_XDSTOWS( dc, pos[i] )) +
++                unsigned int dx = abs( GDI_ROUND( pos[i] / dir.scale_along )) +
+                     (i + 1) * dc->attr->char_extra;
+                 if (nfit && dx > (unsigned int)max_ext) break;
+ 		if (dxs) dxs[i] = dx;
+@@ -5488,8 +5524,8 @@ BOOL WINAPI NtGdiGetTextExtentExW( HDC hdc, const WCHAR *str, INT count, INT max
+             if (nfit) *nfit = i;
+         }
+ 
+-        size->cx = abs( INTERNAL_XDSTOWS( dc, size->cx )) + count * dc->attr->char_extra;
+-        size->cy = abs( INTERNAL_YDSTOWS( dc, size->cy ));
++        size->cx = abs( GDI_ROUND( size->cx / dir.scale_along )) + count * dc->attr->char_extra;
++        size->cy = abs( GDI_ROUND( size->cy / dir.scale_down ));
+     }
+ 
+     if (pos != buffer && pos != dxs) free( pos );
+@@ -5966,17 +6002,82 @@ BOOL nulldrv_ExtTextOut( PHYSDEV dev, INT x, INT y, UINT flags, const RECT *rect
+     return TRUE;
+ }
+ 
+-/***********************************************************************
+- *           get_line_width
+- *
+- * Scale the underline / strikeout line width.
+- */
+-static inline int get_line_width( DC *dc, int metric_size )
 +/* Cut off the part of a convex polygon that is on the other side of a line. sign is 1 to keep the larger
 + * coordinates and -1 to keep the smaller ones. There is at most one point more afterwards. */
 +static ULONG cut_polygon( const POINT *pts, ULONG count, POINT *out, BOOL vertical, int limit, int sign )
-+{
+ {
+-    int width = abs( INTERNAL_XWSTODS( dc, metric_size ));
+-    if (width == 0) width = 1;
+-    if (metric_size < 0) width = -width;
+-    return width;
 +    ULONG i, n = 0;
 +
 +    for (i = 0; i < count; i++)
@@ -38,26 +162,55 @@ index bf19c0c..b8c00b7 100644
 +    return n;
 +}
 +
-+/* Fill a box that is as long as the text and turned with it, inside of the clip rectangle. All in device units;
-+ * top and bottom are the distances to the baseline, upwards. */
-+static void fill_text_box( DC *dc, int x, int y, const POINT *width, int top, int bottom, double sin_esc,
-+                           double cos_esc, const RECT *clip, COLORREF color )
++/* Fill a polygon given in device coordinates. */
++static void fill_device_polygon( DC *dc, const POINT *pts, ULONG count, COLORREF color )
 +{
++    static const XFORM identity = { 1, 0, 0, 1, 0, 0 };
++    const XFORM world2vport = dc->xformWorld2Vport, vport2world = dc->xformVport2World;
++    const BOOL valid = dc->vport2WorldValid;
 +    const WORD rop_mode = dc->attr->rop_mode;
 +    HDC hdc = dc->hSelf;
-+    POINT pts[8], cut[8];
-+    ULONG count = 4;
 +    HBRUSH brush;
 +    HPEN pen;
 +
-+    pts[0].x = x - top * sin_esc;
-+    pts[0].y = y - top * cos_esc;
-+    pts[1].x = x + width->x - top * sin_esc;
-+    pts[1].y = y + width->y - top * cos_esc;
-+    pts[2].x = pts[1].x + (top - bottom) * sin_esc;
-+    pts[2].y = pts[1].y + (top - bottom) * cos_esc;
-+    pts[3].x = pts[0].x + (top - bottom) * sin_esc;
-+    pts[3].y = pts[0].y + (top - bottom) * cos_esc;
++    pen = NtGdiSelectPen( hdc, GetStockObject( NULL_PEN ));
++    brush = NtGdiSelectBrush( hdc, NtGdiCreateSolidBrush( color, NULL ));
++    dc->attr->rop_mode = R2_COPYPEN; /* the drawing mode is not for text */
++    /* logical coordinates are too coarse for this when a logical unit is larger than a pixel */
++    dc->xformWorld2Vport = dc->xformVport2World = identity;
++    dc->vport2WorldValid = TRUE;
++    NtGdiPolyPolyDraw( hdc, pts, &count, 1, NtGdiPolyPolygon );
++    dc->xformWorld2Vport = world2vport;
++    dc->xformVport2World = vport2world;
++    dc->vport2WorldValid = valid;
++    dc->attr->rop_mode = rop_mode;
++    NtGdiSelectPen( hdc, pen );
++    NtGdiDeleteObjectApp( NtGdiSelectBrush( hdc, brush ));
++}
++
++/* Fill the box along a text that starts at x, y. from and to are the distances of its long sides from the
++ * baseline, downward. */
++static void fill_text_box( DC *dc, int x, int y, const struct text_direction *dir, double length, int from, int to,
++                           const RECT *clip, COLORREF color )
++{
++    POINT pts[8], cut[8], thick;
++    ULONG count = 4;
++
++    thick.x = GDI_ROUND( (to - from) * dir->down_x );
++    thick.y = GDI_ROUND( (to - from) * dir->down_y );
++    if (!thick.x && !thick.y) /* a thin line in a flattened drawing */
++    {
++        if (fabs( dir->along_x ) > fabs( dir->along_y )) thick.y = 1;
++        else thick.x = 1;
++    }
++    pts[0].x = x + GDI_ROUND( from * dir->down_x );
++    pts[0].y = y + GDI_ROUND( from * dir->down_y );
++    pts[1].x = x + GDI_ROUND( from * dir->down_x + length * dir->along_x );
++    pts[1].y = y + GDI_ROUND( from * dir->down_y + length * dir->along_y );
++    pts[2].x = pts[1].x + thick.x;
++    pts[2].y = pts[1].y + thick.y;
++    pts[3].x = pts[0].x + thick.x;
++    pts[3].y = pts[0].y + thick.y;
 +    if (clip)
 +    {
 +        count = cut_polygon( pts, count, cut, FALSE, clip->left, 1 );
@@ -65,72 +218,384 @@ index bf19c0c..b8c00b7 100644
 +        count = cut_polygon( pts, count, cut, TRUE, clip->top, 1 );
 +        count = cut_polygon( cut, count, pts, TRUE, clip->bottom, -1 );
 +    }
-+    if (count < 3) return;
-+
-+    dp_to_lp( dc, pts, count );
-+    pen = NtGdiSelectPen( hdc, GetStockObject( NULL_PEN ));
-+    brush = NtGdiSelectBrush( hdc, NtGdiCreateSolidBrush( color, NULL ));
-+    dc->attr->rop_mode = R2_COPYPEN; /* the drawing mode is not for text */
-+    NtGdiPolyPolyDraw( hdc, pts, &count, 1, NtGdiPolyPolygon );
-+    dc->attr->rop_mode = rop_mode;
-+    NtGdiSelectPen( hdc, pen );
-+    NtGdiDeleteObjectApp( NtGdiSelectBrush( hdc, brush ));
-+}
-+
++    if (count >= 3) fill_device_polygon( dc, pts, count, color );
+ }
+ 
  /***********************************************************************
-  *           NtGdiExtTextOutW    (win32u.@)
-  *
-@@ -6092,6 +6150,11 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
-         rc = *lprect;
-         lp_to_dp(dc, (POINT*)&rc, 2);
-         order_rect( &rc );
-+        if (layout & LAYOUT_RTL) /* the side that doesn't belong to the box is on the left there */
-+        {
-+            rc.left++;
-+            rc.right++;
-+        }
-         if (flags & ETO_OPAQUE)
-             physdev->funcs->pExtTextOut( physdev, 0, 0, ETO_OPAQUE, &rc, NULL, 0, NULL );
+@@ -6018,15 +6119,17 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
+     POINT pt;
+     TEXTMETRICW tm;
+     LOGFONTW lf;
+-    double cosEsc, sinEsc;
++    struct text_direction dir;
++    double length = 0, shift = 0;       /* along the text and across it, in pixels of the font */
++    int highest = 0, lowest = 0;        /* how far letters are moved up and down */
+     INT char_extra;
+     SIZE sz;
+     RECT rc;
++    HRGN old_clip = 0, box_clip = 0;
+     POINT *deltas = NULL, width = {0, 0};
+     DC * dc = get_dc_ptr( hdc );
+-    PHYSDEV physdev;
++    PHYSDEV physdev, dev;
+     INT breakRem;
+-    INT text_top, text_bottom;
+     static int quietfixme = 0;
+ 
+     if (!dc) return FALSE;
+@@ -6064,7 +6167,8 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
+         y = pt.y;
      }
-@@ -6271,7 +6334,13 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
+ 
+-    NtGdiGetTextMetricsW( hdc, &tm, 0 );
++    dev = GET_DC_PHYSDEV( dc, pGetTextMetrics );
++    dev->funcs->pGetTextMetrics( dev, &tm ); /* in pixels */
+     NtGdiExtGetObjectW( dc->hFont, sizeof(lf), &lf );
+ 
+     if(!(tm.tmPitchAndFamily & TMPF_VECTOR)) /* Non-scalable fonts shouldn't be rotated */
+@@ -6076,24 +6180,46 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
+         lf.lfEscapement = -lf.lfEscapement;
+     }
+ 
+-    if(lf.lfEscapement != 0)
+-    {
+-        cosEsc = cos(lf.lfEscapement * M_PI / 1800);
+-        sinEsc = sin(lf.lfEscapement * M_PI / 1800);
+-    }
+-    else
+-    {
+-        cosEsc = 1;
+-        sinEsc = 0;
+-    }
++    get_text_direction( dc, lf.lfEscapement, &dir );
+ 
+     if (lprect && (flags & (ETO_OPAQUE | ETO_CLIPPED)))
+     {
++        const XFORM *xform = &dc->xformWorld2Vport;
++
+         rc = *lprect;
+-        lp_to_dp(dc, (POINT*)&rc, 2);
+-        order_rect( &rc );
+-        if (flags & ETO_OPAQUE)
+-            physdev->funcs->pExtTextOut( physdev, 0, 0, ETO_OPAQUE, &rc, NULL, 0, NULL );
++        if ((xform->eM12 || xform->eM21) && (xform->eM11 || xform->eM22)) /* the box is turned */
++        {
++            INT points = 4;
++            POINT box[4];
++
++            box[0].x = box[3].x = rc.left;
++            box[1].x = box[2].x = rc.right;
++            box[0].y = box[1].y = rc.top;
++            box[2].y = box[3].y = rc.bottom;
++            lp_to_dp( dc, box, 4 );
++            if (flags & ETO_OPAQUE) fill_device_polygon( dc, box, 4, dc->attr->background_color );
++            if (flags & ETO_CLIPPED)
++            {
++                old_clip = dc->hClipRgn;
++                box_clip = create_polypolygon_region( box, &points, 1, ALTERNATE, NULL );
++                if (old_clip) NtGdiCombineRgn( box_clip, box_clip, old_clip, RGN_AND );
++                dc->hClipRgn = box_clip;
++                update_dc_clipping( dc );
++            }
++            flags &= ~(ETO_OPAQUE | ETO_CLIPPED);
++        }
++        else
++        {
++            lp_to_dp(dc, (POINT*)&rc, 2);
++            order_rect( &rc );
++            if (layout & LAYOUT_RTL) /* the side that doesn't belong to the box is on the left there */
++            {
++                rc.left++;
++                rc.right++;
++            }
++            if (flags & ETO_OPAQUE)
++                physdev->funcs->pExtTextOut( physdev, 0, 0, ETO_OPAQUE, &rc, NULL, 0, NULL );
++        }
+     }
+     else flags &= ~ETO_CLIPPED;
+ 
+@@ -6107,138 +6233,89 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
+     if (char_extra && lpDx && NtGdiGetDeviceCaps( hdc, TECHNOLOGY ) == DT_RASPRINTER)
+         char_extra = 0; /* Printer drivers don't add char_extra if lpDx is supplied */
+ 
+-    if(char_extra || dc->breakExtra || breakRem || lpDx || lf.lfEscapement != 0)
++    if (lpDx)
+     {
+         UINT i;
+-        POINT total = {0, 0}, desired[2];
+ 
+         deltas = malloc( count * sizeof(*deltas) );
+-        if (lpDx)
+-        {
+-            if (flags & ETO_PDY)
+-            {
+-                for (i = 0; i < count; i++)
+-                {
+-                    deltas[i].x = lpDx[i * 2] + char_extra;
+-                    deltas[i].y = -lpDx[i * 2 + 1];
+-                }
+-            }
+-            else
+-            {
+-                for (i = 0; i < count; i++)
+-                {
+-                    deltas[i].x = lpDx[i] + char_extra;
+-                    deltas[i].y = 0;
+-                }
+-            }
+-        }
+-        else
+-        {
+-            INT *dx = malloc( count * sizeof(*dx) );
+-
+-            NtGdiGetTextExtentExW( hdc, str, count, -1, NULL, dx, &sz, !!(flags & ETO_GLYPH_INDEX) );
+-
+-            deltas[0].x = dx[0];
+-            deltas[0].y = 0;
+-            for (i = 1; i < count; i++)
+-            {
+-                deltas[i].x = dx[i] - dx[i - 1];
+-                deltas[i].y = 0;
+-            }
+-            free( dx );
+-        }
+-
+-        for(i = 0; i < count; i++)
++        for (i = 0; i < count; i++)
+         {
+-            total.x += deltas[i].x;
+-            total.y += deltas[i].y;
+-
+-            desired[0].x = desired[0].y = 0;
+-
+-            desired[1].x =  cosEsc * total.x + sinEsc * total.y;
+-            desired[1].y = -sinEsc * total.x + cosEsc * total.y;
++            POINT desired;
+ 
+-            lp_to_dp(dc, desired, 2);
+-            desired[1].x -= desired[0].x;
+-            desired[1].y -= desired[0].y;
+-
+-            if (dc->attr->graphics_mode == GM_COMPATIBLE)
++            highest = min( highest, GDI_ROUND( shift ));
++            lowest  = max( lowest, GDI_ROUND( shift ));
++            if (flags & ETO_PDY)
+             {
+-                if (dc->vport2WorldValid && dc->xformWorld2Vport.eM11 < 0)
+-                    desired[1].x = -desired[1].x;
+-                if (dc->vport2WorldValid && dc->xformWorld2Vport.eM22 < 0)
+-                    desired[1].y = -desired[1].y;
++                length += (lpDx[i * 2] + char_extra) * dir.scale_along;
++                shift  -= lpDx[i * 2 + 1] * dir.scale_down;
+             }
++            else length += (lpDx[i] + char_extra) * dir.scale_along;
+ 
+-            deltas[i].x = desired[1].x - width.x;
+-            deltas[i].y = desired[1].y - width.y;
+-
+-            width = desired[1];
++            desired.x = GDI_ROUND( length * dir.along_x + shift * dir.down_x );
++            desired.y = GDI_ROUND( length * dir.along_y + shift * dir.down_y );
++            deltas[i].x = desired.x - width.x;
++            deltas[i].y = desired.y - width.y;
++            width = desired;
+         }
+         flags |= ETO_PDY;
+     }
+     else
+     {
+-        POINT desired[2];
++        INT *pos = malloc( count * sizeof(*pos) );
+ 
+-        NtGdiGetTextExtentExW( hdc, str, count, 0, NULL, NULL, &sz, !!(flags & ETO_GLYPH_INDEX) );
+-        desired[0].x = desired[0].y = 0;
+-        desired[1].x = sz.cx;
+-        desired[1].y = 0;
+-        lp_to_dp(dc, desired, 2);
+-        desired[1].x -= desired[0].x;
+-        desired[1].y -= desired[0].y;
++        if (flags & ETO_GLYPH_INDEX) get_char_positions_indices( dc, str, count, pos, &sz );
++        else get_char_positions( dc, str, count, pos, &sz );
+ 
+-        if (dc->attr->graphics_mode == GM_COMPATIBLE)
++        if (char_extra || dc->breakExtra || breakRem || lf.lfEscapement != 0 || dir.along_y)
+         {
+-            if (dc->vport2WorldValid && dc->xformWorld2Vport.eM11 < 0)
+-                desired[1].x = -desired[1].x;
+-            if (dc->vport2WorldValid && dc->xformWorld2Vport.eM22 < 0)
+-                desired[1].y = -desired[1].y;
++            UINT i;
++
++            deltas = malloc( count * sizeof(*deltas) );
++            for (i = 0; i < count; i++)
++            {
++                POINT desired;
++
++                length = pos[i] + (i + 1) * char_extra * dir.scale_along;
++                desired.x = GDI_ROUND( length * dir.along_x );
++                desired.y = GDI_ROUND( length * dir.along_y );
++                deltas[i].x = desired.x - width.x;
++                deltas[i].y = desired.y - width.y;
++                width = desired;
++            }
++            flags |= ETO_PDY;
+         }
+-        width = desired[1];
++        else
++        {
++            length = sz.cx;
++            width.x = GDI_ROUND( length * dir.along_x );
++            width.y = GDI_ROUND( length * dir.along_y );
++        }
++        free( pos );
+     }
+ 
+-    /* Vertical alignment first: x, y and the text metrics are all still in
+-     * logical units here. */
++    /* The size of the text is in device units, so the reference point has to be there too before it is moved. */
++    pt.x = x;
++    pt.y = y;
++    lp_to_dp(dc, &pt, 1);
++    x = pt.x;
++    y = pt.y;
++
+     switch( align & (TA_TOP | TA_BOTTOM | TA_BASELINE) )
+     {
+     case TA_TOP:
+-        y += tm.tmAscent * cosEsc;
+-        x += tm.tmAscent * sinEsc;
++        x += GDI_ROUND( tm.tmAscent * dir.down_x );
++        y += GDI_ROUND( tm.tmAscent * dir.down_y );
+         break;
+ 
+     case TA_BOTTOM:
+-        y -= tm.tmDescent * cosEsc;
+-        x -= tm.tmDescent * sinEsc;
++        x -= GDI_ROUND( tm.tmDescent * dir.down_x );
++        y -= GDI_ROUND( tm.tmDescent * dir.down_y );
+         break;
+ 
+     case TA_BASELINE:
+         break;
+     }
+ 
+-    /* The extent vector 'width' is already in device units, so move the
+-     * reference point (and the opaque box's vertical extent) to device space
+-     * BEFORE applying the horizontal alignment.  Subtracting a device width
+-     * from a logical x and mapping the result afterwards scales the alignment
+-     * offset a second time under any non-identity DC transform: a TA_RIGHT
+-     * string on a DC scaled by s lands s times its own width too far left.
+-     * (Introduced by wine-staging's win32u-NtGdiExtTextOutW-rotation, which
+-     * moved the logical->device conversion to the last step.) */
+-    {
+-        POINT box[2];
+-        box[0].x = x; box[0].y = y - tm.tmAscent;
+-        box[1].x = x; box[1].y = y + tm.tmDescent;
+-        lp_to_dp(dc, box, 2);
+-        text_top = box[0].y;
+-        text_bottom = box[1].y;
+-    }
+-    pt.x = x;
+-    pt.y = y;
+-    lp_to_dp(dc, &pt, 1);
+-    x = pt.x;
+-    y = pt.y;
+-
+     switch( align & (TA_LEFT | TA_RIGHT | TA_CENTER) )
+     {
+     case TA_LEFT:
+@@ -6271,19 +6348,26 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
  
      if (dc->attr->background_mode != TRANSPARENT)
      {
 -        if(!((flags & ETO_CLIPPED) && (flags & ETO_OPAQUE)))
-+        if (lf.lfEscapement)
++        int top = highest - tm.tmAscent, bottom = lowest + tm.tmDescent;
++        RECT text_box;
++
++        text_box.left   = x + GDI_ROUND( top * dir.down_x );
++        text_box.top    = y + GDI_ROUND( top * dir.down_y );
++        text_box.right  = x + GDI_ROUND( bottom * dir.down_x + length * dir.along_x );
++        text_box.bottom = y + GDI_ROUND( bottom * dir.down_y + length * dir.along_y );
++        order_rect( &text_box );
++
++        if (fabs( dir.along_x * dir.along_y ) > 0.00001 || fabs( dir.down_x * dir.down_y ) > 0.00001)
 +        {
-+            fill_text_box( dc, x, y, &width, abs( INTERNAL_YWSTODS( dc, tm.tmAscent )),
-+                           -abs( INTERNAL_YWSTODS( dc, tm.tmDescent )), sinEsc, cosEsc,
-+                           (flags & ETO_CLIPPED) ? &rc : NULL, dc->attr->background_color );
++            fill_text_box( dc, x, y, &dir, length, top, bottom, (flags & ETO_CLIPPED) ? &rc : NULL,
++                           dc->attr->background_color );
 +        }
 +        else if(!((flags & ETO_CLIPPED) && (flags & ETO_OPAQUE)))
          {
              if(!(flags & ETO_OPAQUE) || !lprect ||
-                x < rc.left || x + width.x >= rc.right ||
-@@ -6299,15 +6368,11 @@ done:
+-               x < rc.left || x + width.x >= rc.right ||
+-               text_top < rc.top || text_bottom >= rc.bottom)
++               text_box.left < rc.left || text_box.right >= rc.right ||
++               text_box.top < rc.top || text_box.bottom >= rc.bottom)
+             {
+-                RECT text_box;
+-                text_box.left = x;
+-                text_box.right = x + width.x;
+-                text_box.top = text_top;
+-                text_box.bottom = text_bottom;
+-                order_rect( &text_box );
+-
+                 if (flags & ETO_CLIPPED) intersect_rect( &text_box, &text_box, &rc );
+                 if (!IsRectEmpty( &text_box ))
+                     physdev->funcs->pExtTextOut( physdev, 0, 0, ETO_OPAQUE, &text_box, NULL, 0, NULL );
+@@ -6297,78 +6381,42 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
+ done:
+     free( deltas );
  
-     if (ret && (lf.lfUnderline || lf.lfStrikeOut))
+-    if (ret && (lf.lfUnderline || lf.lfStrikeOut))
++    if (ret && count && (lf.lfUnderline || lf.lfStrikeOut))
      {
-+        const RECT *clip = (flags & ETO_CLIPPED) ? &rc : NULL;
-         int underlinePos, strikeoutPos;
-         int underlineWidth, strikeoutWidth;
-         UINT size = NtGdiGetOutlineTextMetricsInternalW( hdc, 0, NULL, 0 );
-         OUTLINETEXTMETRICW* otm = NULL;
+-        int underlinePos, strikeoutPos;
+-        int underlineWidth, strikeoutWidth;
+-        UINT size = NtGdiGetOutlineTextMetricsInternalW( hdc, 0, NULL, 0 );
+-        OUTLINETEXTMETRICW* otm = NULL;
 -        POINT pts[5];
 -        HPEN hpen = NtGdiSelectPen( hdc, GetStockObject(NULL_PEN) );
 -        HBRUSH hbrush = NtGdiCreateSolidBrush( dc->attr->text_color, NULL );
 -
 -        hbrush = NtGdiSelectBrush(hdc, hbrush);
++        /* Without an outline: Windows goes by the height too. */
++        int underline_pos = tm.tmDescent / 2, underline_size = tm.tmHeight / 12;
++        int strikeout_pos = -tm.tmAscent / 3, strikeout_size = underline_size;
++        const RECT *clip = (flags & ETO_CLIPPED) ? &rc : NULL;
++        OUTLINETEXTMETRICW *otm;
++        UINT size;
  
-         if(!size)
+-        if(!size)
++        dev = GET_DC_PHYSDEV( dc, pGetOutlineTextMetrics );
++        if ((size = dev->funcs->pGetOutlineTextMetrics( dev, 0, NULL )) && (otm = malloc( size )))
          {
-@@ -6329,44 +6394,16 @@ done:
+-            underlinePos = 0;
+-            underlineWidth = tm.tmAscent / 20 + 1;
+-            strikeoutPos = tm.tmAscent / 2;
+-            strikeoutWidth = underlineWidth;
+-        }
+-        else
+-        {
+-            otm = malloc( size );
+-            NtGdiGetOutlineTextMetricsInternalW( hdc, size, otm, 0 );
+-            underlinePos = abs( INTERNAL_YWSTODS( dc, otm->otmsUnderscorePosition ));
+-            if (otm->otmsUnderscorePosition < 0) underlinePos = -underlinePos;
+-            underlineWidth = get_line_width( dc, otm->otmsUnderscoreSize );
+-            strikeoutPos = abs( INTERNAL_YWSTODS( dc, otm->otmsStrikeoutPosition ));
+-            if (otm->otmsStrikeoutPosition < 0) strikeoutPos = -strikeoutPos;
+-            strikeoutWidth = get_line_width( dc, otm->otmsStrikeoutSize );
++            if (dev->funcs->pGetOutlineTextMetrics( dev, size, otm )) /* in pixels */
++            {
++                underline_pos  = -otm->otmsUnderscorePosition;
++                underline_size = otm->otmsUnderscoreSize;
++                strikeout_pos  = -otm->otmsStrikeoutPosition;
++                strikeout_size = otm->otmsStrikeoutSize;
++            }
              free( otm );
          }
  
 -
          if (lf.lfUnderline)
-         {
+-        {
 -            const ULONG cnt = 5;
 -            pts[0].x = x - (underlinePos + underlineWidth / 2) * sinEsc;
 -            pts[0].y = y - (underlinePos + underlineWidth / 2) * cosEsc;
@@ -144,12 +609,12 @@ index bf19c0c..b8c00b7 100644
 -            pts[4].y = pts[0].y;
 -            dp_to_lp(dc, pts, 5);
 -            NtGdiPolyPolyDraw( hdc, pts, &cnt, 1, NtGdiPolyPolygon );
-+            int top = underlinePos + underlineWidth / 2;
-+            fill_text_box( dc, x, y, &width, top, top - underlineWidth, sinEsc, cosEsc, clip, dc->attr->text_color );
-         }
+-        }
 -
++            fill_text_box( dc, x, y, &dir, length, underline_pos, underline_pos + max( underline_size, 1 ),
++                           clip, dc->attr->text_color );
          if (lf.lfStrikeOut)
-         {
+-        {
 -            const ULONG cnt = 5;
 -            pts[0].x = x - (strikeoutPos + strikeoutWidth / 2) * sinEsc;
 -            pts[0].y = y - (strikeoutPos + strikeoutWidth / 2) * cosEsc;
@@ -163,13 +628,72 @@ index bf19c0c..b8c00b7 100644
 -            pts[4].y = pts[0].y;
 -            dp_to_lp(dc, pts, 5);
 -            NtGdiPolyPolyDraw( hdc, pts, &cnt, 1, NtGdiPolyPolygon );
-+            int top = strikeoutPos + strikeoutWidth / 2;
-+            fill_text_box( dc, x, y, &width, top, top - strikeoutWidth, sinEsc, cosEsc, clip, dc->attr->text_color );
-         }
+-        }
 -
 -        NtGdiSelectPen(hdc, hpen);
 -        hbrush = NtGdiSelectBrush(hdc, hbrush);
 -        NtGdiDeleteObjectApp( hbrush );
++            fill_text_box( dc, x, y, &dir, length, strikeout_pos, strikeout_pos + max( strikeout_size, 1 ),
++                           clip, dc->attr->text_color );
      }
  
++    if (box_clip)
++    {
++        dc->hClipRgn = old_clip;
++        update_dc_clipping( dc );
++        NtGdiDeleteObjectApp( box_clip );
++    }
      release_dc_ptr( dc );
+ 
+     return ret;
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+index 7c5e911..b5c0ca4 100644
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -2469,8 +2469,7 @@ static inline BYTE get_max_level( UINT format )
+     return 255;
+ }
+ 
+-static FT_Vector get_advance_metric( struct gdi_font *font, FT_Pos base_advance,
+-                                     const FT_Matrix *transMat )
++static FT_Vector get_exact_advance( struct gdi_font *font, FT_Pos base_advance, const FT_Matrix *transMat )
+ {
+     FT_Vector adv;
+     FT_Fixed em_scale = 0;
+@@ -2519,8 +2518,21 @@ static FT_Vector get_advance_metric( struct gdi_font *font, FT_Pos base_advance,
+         }
+     }
+ 
+-    adv.x = (adv.x + 63) & -64;
+-    adv.y = -((adv.y + 63) & -64);
++    return adv;
++}
++
++static FT_Vector get_advance_metric( struct gdi_font *font, FT_Pos base_advance,
++                                     const FT_Matrix *transMat )
++{
++    FT_Vector adv = get_exact_advance( font, base_advance, transMat );
++
++    /* the way to the next letter of a turned text can go in any direction, so there is no side to round to */
++    if (adv.y || adv.x < 0)
++    {
++        adv.x = (adv.x + 32) & -64;
++        adv.y = -((adv.y + 32) & -64);
++    }
++    else adv.x = (adv.x + 63) & -64;
+     return adv;
+ }
+ 
+@@ -2618,8 +2630,10 @@ static void compute_metrics( struct gdi_font *font, FT_BBox bbox, const FT_Glyph
+         gm->gmCellIncX = adv.x >> 6;
+         gm->gmCellIncY = adv.y >> 6;
+ 
+-        adv = get_advance_metric( font, base_advance, &matrices[matrix_unrotated] );
+-        adv.x = pFT_Vector_Length( &adv );
++        /* Round the width and not its parts along the axes of the device. The turned vector can be 1/64 too long. */
++        adv = get_exact_advance( font, base_advance, &matrices[matrix_unrotated] );
++        if (adv.y || adv.x < 0) adv.x = (pFT_Vector_Length( &adv ) + 62) & -64;
++        else adv.x = (adv.x + 63) & -64;
+         adv.y = 0;
+ 
+         vec.x = lsb;

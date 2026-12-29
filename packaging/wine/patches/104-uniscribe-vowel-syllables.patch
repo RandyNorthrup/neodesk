@@ -1,5 +1,5 @@
 From: Randy Northrup <randy.northrup@gmail.com>
-Date: Tue, 29 Dec 2026 08:40:00 -0800
+Date: Tue, 29 Dec 2026 09:25:00 -0800
 Subject: [PATCH] gdi32/uniscribe: Don't search forever for a consonant before a vowel.
 
 In a syllable of a vowel letter, a virama, and a consonant that is written
