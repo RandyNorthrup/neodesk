@@ -404,7 +404,6 @@ fn print_usage() {
 }
 
 /// Top-level CLI entrypoint for `/usr/bin/fdroid` (`neodesk-compat --fdroid`).
-#[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     let Some((cmd, rest)) = args.split_first() else {
