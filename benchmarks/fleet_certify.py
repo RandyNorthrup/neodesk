@@ -50,6 +50,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from benchmarks import claims, window_proof  # noqa: E402
 from benchmarks.claims import is_error_text  # noqa: E402
 
 FLEET_CATALOG = REPO_ROOT / "docs" / "compat-index" / "fleet-catalog.json"
@@ -78,17 +79,6 @@ CRASH_MARKERS = (
     "illegal instruction",
     "floating point exception",
     "aborted (core dumped)",
-)
-DIALOG_BAD_TITLES = (
-    "program error",
-    "wine debugger",
-    "exception raised",
-    "fatal error",
-    "application error",
-    "runtime error",
-    "microsoft visual c++ runtime library",
-    "entry point not found",
-    "system error",
 )
 SKIP_ARCH_BIN_PREFIXES = (
     "lib32-",
@@ -870,43 +860,39 @@ def verify_gui_process(
         comp.stop()
         comp.ensure_running()
     before_ids = {_win_key(w) for w in comp.windows()}
-    proc = subprocess.Popen(
-        cmd,
-        env=env,
-        cwd=str(cwd) if cwd else None,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        start_new_session=True,
-    )
-    mapped_win: dict[str, Any] | None = None
+
+    def new_windows() -> list[dict[str, Any]]:
+        return [w for w in comp.windows() if _win_key(w) not in before_ids]
+
+    is_wine = cmd[0] == WINE_BIN
+    log_path = shot_path.with_suffix(".log")
+    # No pipes: a Windows program built with Electron ends with "open EBADF" when its output goes into one.
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(
+            cmd,
+            env={**env, "WINEDEBUG": window_proof.WINE_LOG} if is_wine else env,
+            cwd=str(cwd) if cwd else None,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+            start_new_session=True,
+        )
+    foreign = window_proof.programs_of_wine(Path(env["WINEPREFIX"])) if is_wine else set()
     zero_exit_grace_end: float | None = None
     try:
         deadline = time.monotonic() + timeout_secs
         while time.monotonic() < deadline:
             rc_now = proc.poll()
-            wins = comp.windows()
-            new_wins = [w for w in wins if _win_key(w) not in before_ids]
-            for w in new_wins:
-                title = (w.get("title") or "").lower()
-                if any(bad in title for bad in DIALOG_BAD_TITLES):
-                    return False, "error_dialog", f"Error dialog mapped: {w.get('title')}"
-                ww = int(w.get("width", 0))
-                wh = int(w.get("height", 0))
-                if ww >= 60 and wh >= 40:
-                    mapped_win = w
-            if mapped_win is not None:
-                time.sleep(1.2)
-                # Re-check for error dialogs that popped right after map
-                for w in comp.windows():
-                    title = (w.get("title") or "").lower()
-                    if any(bad in title for bad in DIALOG_BAD_TITLES):
-                        return False, "error_dialog", f"Error dialog mapped: {w.get('title')}"
+            if window_proof.judge(new_windows(), foreign, [])[1] != "no_window_of_its_own":
+                windows = window_proof.settled(new_windows)
+                shown = window_proof.messages(log_path.read_text(encoding="utf-8", errors="replace"))
+                window, code = window_proof.judge(windows, foreign, shown)
+                names = [window_proof.without_names(str(w.get("title", ""))) for w in windows]
+                if window is None:
+                    return False, code, f"{code}: windows {names}, messages {shown}"
                 if not comp.capture(shot_path):
                     return False, "grim_capture_failed", "grim capture failed"
-                wx = int(mapped_win.get("x", 0))
-                wy = int(mapped_win.get("y", 0))
-                ww = int(mapped_win.get("width", 0))
-                wh = int(mapped_win.get("height", 0))
+                wx, wy, ww, wh = (int(window.get(key, 0)) for key in ("x", "y", "width", "height"))
                 std, edge, defect = analyze_png_region(shot_path, wx, wy, ww, wh)
                 if defect:
                     return (
@@ -914,10 +900,12 @@ def verify_gui_process(
                         f"ui_defect:{defect}",
                         f"Window {ww}x{wh} failed pixel check ({defect}, std={std:.2f})",
                     )
+                title = window_proof.without_names(str(window.get("title", "")))
                 return (
                     True,
                     "pass",
-                    f"Bare-metal GPU painted GUI ({ww}x{wh}, std={std:.2f}, edge={edge:.2f}, 0 Wine dialogs).",
+                    f"Opened its window ({ww}x{wh}, std={std:.2f}, edge={edge:.2f}), "
+                    f"program {str(window.get('wm_class', ''))!r}, title {title!r}.",
                 )
             if rc_now is not None:
                 if rc_now != 0:
@@ -930,7 +918,7 @@ def verify_gui_process(
             time.sleep(0.25)
         if proc.poll() is not None and proc.returncode != 0:
             return False, "crash_before_window", f"Exited early rc={proc.returncode}"
-        return False, "no_window_mapped", "No >=60x40 Wayland window mapped within timeout"
+        return False, "no_window_mapped", "No window of its own within the time limit"
     finally:
         kill_proc_tree(proc)
         # Also kill any detached child window PIDs mapped on this headless compositor
@@ -2121,7 +2109,14 @@ def append_jsonl(path: Path, record: dict[str, Any]) -> None:
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+def _needs_no_new_run(record: dict[str, Any]) -> bool:
+    """Return whether a stored result still stands: a failure does, and so does a pass with a proof."""
+    kind = {"kind": record.get("kind", "gui"), "platform": record.get("platform", "Windows")}
+    return "passed" not in record or not record["passed"] or claims.is_proof(kind, str(record.get("proof") or ""))
+
+
 def load_jsonl_ids(path: Path) -> set[str]:
+    """Return the identifiers in a file with recipes or results, without passes that have no proof."""
     ids: set[str] = set()
     if not path.is_file():
         return ids
@@ -2131,7 +2126,9 @@ def load_jsonl_ids(path: Path) -> set[str]:
             if not ln:
                 continue
             try:
-                ids.add(json.loads(ln)["id"])
+                record = json.loads(ln)
+                if _needs_no_new_run(record):
+                    ids.add(record["id"])
             except Exception:
                 pass
     return ids
@@ -2184,7 +2181,8 @@ def merge_results() -> dict[str, Any]:
                     rec = json.loads(ln)
                 except Exception:
                     continue
-                if not rec.get("passed"):
+                kind = {"kind": rec.get("kind", "gui"), "platform": rec.get("platform", "Windows")}
+                if not rec.get("passed") or not claims.is_proof(kind, rec["proof"]):
                     continue
                 rid = rec["id"]
                 dev = rec["device"]
@@ -2211,21 +2209,11 @@ def merge_results() -> dict[str, Any]:
                 if rec.get("kind") == "gui":
                     entry["kind"] = "gui"
 
-    entries = sorted(by_id.values(), key=lambda x: (x["name"].lower(), x["id"]))
-    gui_count = sum(1 for e in entries if e.get("kind") != "cli")
-    cli_count = len(entries) - gui_count
-    multi_gpu = sum(1 for e in entries if len(e.get("devices", {})) >= 2)
-    total_runs = sum(len(e.get("devices", {})) for e in entries)
-    summary = {
-        "updated": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "unique_verified_apps": len(entries),
-        "unique_verified_gui": gui_count,
-        "unique_verified_cli": cli_count,
-        "multi_gpu_verified": multi_gpu,
-        "total_hardware_verifications": total_runs,
-    }
+    entries = sorted(claims.only_with_proof(list(by_id.values())), key=lambda x: (x["name"].lower(), x["id"]))
+    text = claims.catalog_text(dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), entries)
+    summary: dict[str, Any] = json.loads(text)["summary"]
     tmp = FLEET_CATALOG.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"summary": summary, "entries": entries}, ensure_ascii=False, separators=(",", ":")))
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, FLEET_CATALOG)
     print(json.dumps(summary, indent=2))
     return summary
@@ -2318,7 +2306,8 @@ def run_batch(args: argparse.Namespace) -> None:
                 try:
                     rec = json.loads(ln)
                     if rec.get("passed"):
-                        already_device.add(rec["id"])
+                        if _needs_no_new_run(rec):
+                            already_device.add(rec["id"])
                     else:
                         pf = str(rec.get("proof") or "")
                         if not any(pf.startswith(p) for p in retry_prefixes):
