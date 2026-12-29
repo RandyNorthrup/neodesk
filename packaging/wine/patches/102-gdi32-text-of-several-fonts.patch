@@ -116,10 +116,10 @@ index 614b1f0..020136c 100644
      UINT ch = chars[index], prev, before;
      int pos = index;
 diff --git a/dlls/gdi32/uniscribe/opentype.c b/dlls/gdi32/uniscribe/opentype.c
-index 17dd3cf..b28e873 100644
+index 17dd3cf..c58e8ab 100644
 --- a/dlls/gdi32/uniscribe/opentype.c
 +++ b/dlls/gdi32/uniscribe/opentype.c
-@@ -720,6 +720,125 @@ DWORD OpenType_CMAP_GetGlyphIndex(HDC hdc, ScriptCache *psc, DWORD utf32c, WORD
+@@ -720,6 +720,126 @@ DWORD OpenType_CMAP_GetGlyphIndex(HDC hdc, ScriptCache *psc, DWORD utf32c, WORD
      return 0;
  }
  
@@ -181,8 +181,9 @@ index 17dd3cf..b28e873 100644
 +    {
 +        UINT first = GET_BE_DWORD(table->groups[i].startCharCode), last = GET_BE_DWORD(table->groups[i].endCharCode);
 +
++        if (first > last || last > 0x10ffff) continue;
 +        if (!table->groups[i].startGlyphID) first++; /* glyph 0 is the box of the font */
-+        if (first <= last && last <= 0x10ffff && !add_char_range(list, first, last)) return;
++        if (first <= last && !add_char_range(list, first, last)) return;
 +    }
 +}
 +
@@ -368,7 +369,7 @@ index bc3c6bd..048caab 100644
                                   SCRIPT_ANALYSIS *psa, int cMaxTags,
                                   OPENTYPE_TAG *pScriptTags, int *pcTags)
 diff --git a/dlls/gdi32/uniscribe/usp10.c b/dlls/gdi32/uniscribe/usp10.c
-index 591c8da..ca09bea 100644
+index 591c8da..339b6cf 100644
 --- a/dlls/gdi32/uniscribe/usp10.c
 +++ b/dlls/gdi32/uniscribe/usp10.c
 @@ -1972,10 +1972,12 @@ static inline int getGivenTabWidth(ScriptCache *psc, SCRIPT_TABDEF *pTabdef, int
@@ -1067,7 +1068,7 @@ index 591c8da..ca09bea 100644
  
              /* FIXME: When we properly shape Hangul remove this check */
              if ((dwFlags & SSA_LINK) && !analysis->glyphs[i].fallback && analysis->pItem[i].a.eScript == Script_Hangul)
-@@ -2563,191 +2832,136 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
+@@ -2563,191 +2832,137 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
  error:
      free(iString);
      free(BidiLevel);
@@ -1248,9 +1249,10 @@ index 591c8da..ca09bea 100644
 -                ScriptStringCPtoX(ssa, i, FALSE, &off_x);
 -            break;
 -        }
-+        /* the background and the lines come with a character that is not visible, as wide as the text */
-+        ExtTextOutW(hdc, floor(base_x + start * cos_a + 0.5), floor(base_y - start * sin_a * down + 0.5), clip, rect,
-+                    L"\x00a0", 1, &line);
++        /* the background and the lines come with a character that is not visible, as wide as the text;
++         * ETO_IGNORELANGUAGE because in a mirrored device context it would come here again and again */
++        ExtTextOutW(hdc, floor(base_x + start * cos_a + 0.5), floor(base_y - start * sin_a * down + 0.5),
++                    clip | ETO_IGNORELANGUAGE, rect, L"\x00a0", 1, &line);
      }
 +    SetBkMode(hdc, TRANSPARENT);
  
@@ -1357,7 +1359,7 @@ index 591c8da..ca09bea 100644
  }
  
  /***********************************************************************
-@@ -2781,34 +2995,68 @@ HRESULT WINAPI ScriptStringOut(SCRIPT_STRING_ANALYSIS ssa,
+@@ -2781,34 +2996,68 @@ HRESULT WINAPI ScriptStringOut(SCRIPT_STRING_ANALYSIS ssa,
                                 BOOL fDisabled)
  {
      StringAnalysis *analysis;
@@ -1440,7 +1442,7 @@ index 591c8da..ca09bea 100644
      return S_OK;
  }
  
-@@ -2841,6 +3089,7 @@ static void free_shaped_text(struct shaped_text *text)
+@@ -2841,6 +3090,7 @@ static void free_shaped_text(struct shaped_text *text)
  /* the caller owns the result until release_shaped_text() */
  static struct shaped_text *get_shaped_text(HDC hdc, const WCHAR *str, int count, BOOL rtl)
  {
@@ -1448,7 +1450,7 @@ index 591c8da..ca09bea 100644
      SCRIPT_CONTROL control = { 0 };
      SCRIPT_STATE state = { 0 };
      struct shaped_text *text;
-@@ -2869,9 +3118,9 @@ static struct shaped_text *get_shaped_text(HDC hdc, const WCHAR *str, int count,
+@@ -2869,9 +3119,9 @@ static struct shaped_text *get_shaped_text(HDC hdc, const WCHAR *str, int count,
      text->rtl = rtl;
      text->count = count;
      memcpy(text->str, str, count * sizeof(WCHAR));
@@ -1461,7 +1463,7 @@ index 591c8da..ca09bea 100644
      free(text);
      return NULL;
  }
-@@ -2910,7 +3159,6 @@ void fonts_changed(void)
+@@ -2910,7 +3160,6 @@ void fonts_changed(void)
      fonts_generation++;
      list_move_tail(&texts, &shaped_texts);
      shaped_texts_count = 0;
@@ -1469,7 +1471,7 @@ index 591c8da..ca09bea 100644
      LIST_FOR_EACH_ENTRY_SAFE(font, next_font, &fallback_fonts, struct fallback_font, entry)
      {
          list_remove(&font->entry);
-@@ -2918,6 +3166,7 @@ void fonts_changed(void)
+@@ -2918,6 +3167,7 @@ void fonts_changed(void)
          if (!font->ref) list_add_tail(&fonts, &font->entry);
      }
      fallback_fonts_unused = 0;
@@ -1477,7 +1479,7 @@ index 591c8da..ca09bea 100644
      LeaveCriticalSection(&cs_fallback);
  
      LIST_FOR_EACH_ENTRY_SAFE(text, next_text, &texts, struct shaped_text, entry) free_shaped_text(text);
-@@ -2957,14 +3206,6 @@ static void apply_text_widths(StringAnalysis *analysis, const INT *dx, UINT flag
+@@ -2957,14 +3207,6 @@ static void apply_text_widths(StringAnalysis *analysis, const INT *dx, UINT flag
      analysis->flags &= ~SCRIPT_STRING_ANALYSIS_FLAGS_SIZE;
  }
  
@@ -1492,7 +1494,7 @@ index 591c8da..ca09bea 100644
  /* Can the text only be shown right with ScriptShape() and ScriptPlace()? */
  BOOL text_needs_shaping(const WCHAR *str, INT count)
  {
-@@ -2988,95 +3229,11 @@ BOOL text_needs_shaping(const WCHAR *str, INT count)
+@@ -2988,95 +3230,11 @@ BOOL text_needs_shaping(const WCHAR *str, INT count)
  BOOL text_out_with_fallback(HDC hdc, INT x, INT y, UINT flags, const RECT *rect, const WCHAR *str, INT count,
                              const INT *dx, BOOL rtl)
  {
@@ -1590,7 +1592,7 @@ index 591c8da..ca09bea 100644
      release_shaped_text(text, !dx);
      return TRUE;
  }
-@@ -3350,27 +3507,13 @@ static inline int get_char_part(int advance, int clust_size, int index)
+@@ -3350,27 +3508,13 @@ static inline int get_char_part(int advance, int clust_size, int index)
      return advance / clust_size + (index >= clust_size - rest);
  }
  
@@ -1622,7 +1624,7 @@ index 591c8da..ca09bea 100644
              break;
          advance += piAdvance[glyph];
      }
-@@ -4393,7 +4536,7 @@ HRESULT WINAPI ScriptStringGetLogicalWidths(SCRIPT_STRING_ANALYSIS ssa, int *piD
+@@ -4393,7 +4537,7 @@ HRESULT WINAPI ScriptStringGetLogicalWidths(SCRIPT_STRING_ANALYSIS ssa, int *piD
              int glyph = analysis->glyphs[i].pwLogClust[j];
              int clust_size = get_cluster_size(analysis->glyphs[i].pwLogClust,
                                                cChar, j, 1, NULL, NULL);
@@ -1631,7 +1633,7 @@ index 591c8da..ca09bea 100644
  
              for (k = 0; k < clust_size; k++)
              {
-@@ -4453,13 +4596,11 @@ const SIZE * WINAPI ScriptString_pSize(SCRIPT_STRING_ANALYSIS ssa)
+@@ -4453,13 +4597,11 @@ const SIZE * WINAPI ScriptString_pSize(SCRIPT_STRING_ANALYSIS ssa)
  
      if (!(analysis->flags & SCRIPT_STRING_ANALYSIS_FLAGS_SIZE))
      {
@@ -1646,7 +1648,7 @@ index 591c8da..ca09bea 100644
              for (j = 0; j < analysis->glyphs[i].numGlyphs; j++)
                  analysis->sz.cx += analysis->glyphs[i].piAdvance[j];
          }
-@@ -4528,19 +4669,30 @@ const int * WINAPI ScriptString_pcOutChars(SCRIPT_STRING_ANALYSIS ssa)
+@@ -4528,19 +4670,30 @@ const int * WINAPI ScriptString_pcOutChars(SCRIPT_STRING_ANALYSIS ssa)
   */
  HRESULT WINAPI ScriptStringGetOrder(SCRIPT_STRING_ANALYSIS ssa, UINT *order)
  {
@@ -1683,7 +1685,7 @@ index 591c8da..ca09bea 100644
  
      return S_OK;
  }
-@@ -4580,7 +4732,7 @@ HRESULT WINAPI ScriptGetLogicalWidths(const SCRIPT_ANALYSIS *sa, int nbchars, in
+@@ -4580,7 +4733,7 @@ HRESULT WINAPI ScriptGetLogicalWidths(const SCRIPT_ANALYSIS *sa, int nbchars, in
      for (i = 0; i < nbchars; i++)
      {
          int clust_size = get_cluster_size(log_clust, nbchars, i, 1, NULL, NULL);

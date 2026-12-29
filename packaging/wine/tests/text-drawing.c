@@ -235,6 +235,22 @@ static BOOL is_same_mirrored(const WCHAR *text, BOOL right_to_left, BOOL field)
     return TRUE;
 }
 
+/* The background, the underline, and the clip box of mirrored output. */
+static BOOL is_box_mirrored(const WCHAR *text)
+{
+    static const RECT clip = {LEFT + 10, TOP + 10, LEFT + 30, TOP + 25};
+    RECT box;
+
+    clear();
+    SetBkMode(dc, OPAQUE);
+    SetLayout(dc, LAYOUT_RTL);
+    ExtTextOutW(dc, LEFT, TOP, ETO_CLIPPED, &clip, text, wcslen(text), NULL);
+    SetLayout(dc, 0);
+    SetBkMode(dc, TRANSPARENT);
+    box = find_box(WHITE);
+    return near_to(&box, WIDTH - clip.right, clip.top, WIDTH - clip.left, clip.bottom, 0);
+}
+
 static BOOL is_same_in_a_metafile(const WCHAR *text)
 {
     HDC metafile = CreateEnhMetaFileW(dc, NULL, NULL, NULL);
@@ -292,6 +308,9 @@ int main(void)
                answer(is_same_mirrored(text, TRUE, FALSE)), answer(is_same_mirrored(text, FALSE, TRUE)),
                answer(is_same_mirrored(text, TRUE, TRUE)));
         select_font(0, TRUE);
+        printf(" with lines %s %s %s %s, box %s,", answer(is_same_mirrored(text, FALSE, FALSE)),
+               answer(is_same_mirrored(text, TRUE, FALSE)), answer(is_same_mirrored(text, FALSE, TRUE)),
+               answer(is_same_mirrored(text, TRUE, TRUE)), answer(is_box_mirrored(text)));
         printf(" cut off %s, drawing modes %s", answer(is_cut_off(text)), answer(is_same_in_drawing_modes(text)));
         select_font(300, TRUE);
         printf(" %s, turned", answer(is_same_in_drawing_modes(text)));

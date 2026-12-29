@@ -205,8 +205,9 @@ a short name: 15 of 15 found, 15 changed
         f"{name}: underline one line one line, strikeout one line one line\n" for name in names_in("mixed-text.c")
     ),
     "text-drawing": "".join(
-        f"{name}: letters right, selection right, metafile right, mirrored right right right right, cut off right, "
-        "drawing modes right right, turned right right right right right right\n"
+        f"{name}: letters right, selection right, metafile right, mirrored right right right right, "
+        "with lines right right right right, box right, cut off right, drawing modes right right, "
+        "turned right right right right right right\n"
         for name in names_in("text-drawing.c")
     )
     + """order: 0 1 2 6 5 4 3 7 8 9
