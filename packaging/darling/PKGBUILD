@@ -1,0 +1,316 @@
+# shellcheck shell=bash
+# Maintainer: Randy Northrup
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+#
+# Direct-on-Linux macOS application runtime for NeoDesk OS (`#185`).
+# Combines:
+#   1. Pinned upstream Darling Mach-O runtime rootfs (`20261228-589edfaa27`, SHA-256 verified)
+#   2. Arch-native Linux host components (`core_native`: `darling`, `darlingserver`, `mldr`,
+#      `libdarling-{pwclient,svg,heif,sane}.so`) built directly from pinned commit `589edfaa27`
+#      and its 7 pinned submodules (`C-1` provenance)
+#   3. Private FFmpeg 8.1.4 shared libraries (`libavcodec.so.62`, `libavformat.so.62`,
+#      `libavutil.so.60`, `libswresample.so.6`, `libswscale.so.9`) in `/usr/lib/darling/ffmpeg8/`
+#      resolved via `mldr`'s `DT_RUNPATH` so Arch's system FFmpeg 9 (`libavcodec.so.63`) is never
+#      touched or conflicted.
+#
+# Split into three sub-250 MiB packages (`darling-neodesk`, `darling-neodesk-frameworks`,
+# `darling-neodesk-webkit`) so every `.pkg.tar.zst` stays well under Cloudflare R2's 300 MiB cap
+# while `pacman -S darling-neodesk` atomically installs the full runtime.
+
+pkgbase=darling-neodesk
+pkgname=('darling-neodesk' 'darling-neodesk-frameworks' 'darling-neodesk-webkit')
+pkgver=0.1.20261228
+pkgrel=1
+arch=('x86_64')
+url='https://www.darlinghq.org'
+license=('GPL-3.0-or-later' 'LGPL-2.1-or-later')
+
+_darling_date='20261228'
+_darling_short='589edfaa27'
+_darling_commit='589edfaa27445445949b383bb52ce27e45c2b208'
+_ffmpeg8_ver='8.1.4'
+
+# Pinned submodule commits for Arch-native `core_native` build (`C-1` provenance).
+_sub_architecture='054cbc6639ab7dc9bbf5fe2b8783b1ee3c785de4'
+_sub_bootstrap_cmds='8a7a7a7d5eed5ef304e0ac2b8ce8766456b3f162'
+_sub_cctools='f5a265efb2b05d1fc14d0ad07f5de957febd3b02'
+_sub_cctools_port='9bbb7dce1e9c3f0aac70e641ed99ff8c0c2470f8'
+_sub_darlingserver='c3b48cec858eab15723074cd11912f7358f00ad3'
+_sub_libpthread='e45aaebbadb4401db5206ec8b37ea68c09c56708'
+_sub_xnu='c335e24bee73f54025c7d0dfb2a3611f28cf51e7'
+
+makedepends=(
+	'base-devel'
+	'bison'
+	'cairo'
+	'clang'
+	'cmake'
+	'dbus'
+	'file'
+	'flex'
+	'fontconfig'
+	'freetype2'
+	'gdk-pixbuf2'
+	'giflib'
+	'git'
+	'glib2'
+	'libbsd'
+	'libcap'
+	'libheif'
+	'libjpeg-turbo'
+	'libpipewire'
+	'libpng'
+	'librsvg'
+	'libtiff'
+	'libx11'
+	'libxcursor'
+	'libxext'
+	'libxi'
+	'libxml2'
+	'libxrandr'
+	'linux-api-headers'
+	'llvm'
+	'nasm'
+	'openssl'
+	'pkgconf'
+	'python'
+	'sane'
+	'xorgproto'
+)
+
+# Mach-O files must remain untouched (`!strip`), and empty dirs/libs/manpages are part of the guest rootfs.
+options=('!strip' '!debug' '!zipman' '!purge' 'staticlibs' 'libtool' 'emptydirs')
+PKGEXT='.pkg.tar.zst'
+
+source=(
+	"darling-${_darling_date}-${_darling_short}-macho.tar.xz::https://objectstorage.eu-frankfurt-1.oraclecloud.com/n/frkl6trjljgg/b/darlinghq/o/nightly/${_darling_date}/darling-${_darling_date}-${_darling_short}-macho.tar.xz"
+	"ffmpeg-${_ffmpeg8_ver}.tar.xz::https://ffmpeg.org/releases/ffmpeg-${_ffmpeg8_ver}.tar.xz"
+	"darling::git+https://github.com/darlinghq/darling.git#commit=${_darling_commit}"
+	"darling-architecture::git+https://github.com/darlinghq/darling-architecture.git#commit=${_sub_architecture}"
+	"darling-bootstrap_cmds::git+https://github.com/darlinghq/darling-bootstrap_cmds.git#commit=${_sub_bootstrap_cmds}"
+	"darling-cctools::git+https://github.com/darlinghq/darling-cctools.git#commit=${_sub_cctools}"
+	"cctools-port::git+https://github.com/darlinghq/cctools-port.git#commit=${_sub_cctools_port}"
+	"darlingserver::git+https://github.com/darlinghq/darlingserver.git#commit=${_sub_darlingserver}"
+	"darling-libpthread::git+https://github.com/darlinghq/darling-libpthread.git#commit=${_sub_libpthread}"
+	"darling-xnu::git+https://github.com/darlinghq/darling-xnu.git#commit=${_sub_xnu}"
+)
+
+noextract=("darling-${_darling_date}-${_darling_short}-macho.tar.xz")
+
+sha256sums=(
+	'bcc38d2aa6ea1c2f76552cb3b077b7f66cee1505cf68075a0030f7feef3a6b24'
+	'8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac'
+	'SKIP'
+	'SKIP'
+	'SKIP'
+	'SKIP'
+	'SKIP'
+	'SKIP'
+	'SKIP'
+	'SKIP'
+)
+
+prepare() {
+	# Verify pinned git commits explicitly (`C-1` provenance).
+	test "$(git -C "$srcdir/darling" rev-parse HEAD)" = "$_darling_commit"
+	test "$(git -C "$srcdir/darling-architecture" rev-parse HEAD)" = "$_sub_architecture"
+	test "$(git -C "$srcdir/darling-bootstrap_cmds" rev-parse HEAD)" = "$_sub_bootstrap_cmds"
+	test "$(git -C "$srcdir/darling-cctools" rev-parse HEAD)" = "$_sub_cctools"
+	test "$(git -C "$srcdir/cctools-port" rev-parse HEAD)" = "$_sub_cctools_port"
+	test "$(git -C "$srcdir/darlingserver" rev-parse HEAD)" = "$_sub_darlingserver"
+	test "$(git -C "$srcdir/darling-libpthread" rev-parse HEAD)" = "$_sub_libpthread"
+	test "$(git -C "$srcdir/darling-xnu" rev-parse HEAD)" = "$_sub_xnu"
+
+	cd "$srcdir/darling" || exit 1
+	git submodule init \
+		src/external/architecture \
+		src/external/bootstrap_cmds \
+		src/external/cctools \
+		src/external/cctools-port \
+		src/external/darlingserver \
+		src/external/libpthread \
+		src/external/xnu
+	git config submodule.src/external/architecture.url "$srcdir/darling-architecture"
+	git config submodule.src/external/bootstrap_cmds.url "$srcdir/darling-bootstrap_cmds"
+	git config submodule.src/external/cctools.url "$srcdir/darling-cctools"
+	git config submodule.src/external/cctools-port.url "$srcdir/cctools-port"
+	git config submodule.src/external/darlingserver.url "$srcdir/darlingserver"
+	git config submodule.src/external/libpthread.url "$srcdir/darling-libpthread"
+	git config submodule.src/external/xnu.url "$srcdir/darling-xnu"
+	git -c protocol.file.allow=always submodule update -- \
+		src/external/architecture \
+		src/external/bootstrap_cmds \
+		src/external/cctools \
+		src/external/cctools-port \
+		src/external/darlingserver \
+		src/external/libpthread \
+		src/external/xnu
+}
+
+build() {
+	local jobs="${DARLING_BUILD_JOBS:-$(nproc)}"
+	export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+
+	# 1. Build Arch-native Linux host components (`core_native`) with RUNPATH pointing to our
+	#    private FFmpeg 8 shared libraries so `dlopen("libavcodec.so.62")` resolves cleanly
+	#    without conflicting with Arch's system FFmpeg 9.
+	echo "==> [1/2] Building Arch-native macOS runtime host components (core_native)..."
+	env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS cmake \
+		-S "$srcdir/darling" \
+		-B "$srcdir/native-build" \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+		-DDEBIAN_PACKAGING=ON \
+		-DCMAKE_INSTALL_MESSAGE=NEVER \
+		-DCOMPONENTS=stock,jsc,cli_extra,cli_dev_gui_stubs \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DDARLING_BUILD_MACHO=OFF \
+		-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+		-DCMAKE_INSTALL_RPATH=/usr/lib/darling/ffmpeg8
+
+	cmake --build "$srcdir/native-build" -j "$jobs" --target \
+		darling darling-binfmt darpath_host darlingserver darling-coredump mldr \
+		darling-pwclient-elf darling-svg-elf darling-heif-elf darling-sane-elf \
+		x86_64-apple-darwin20-ld
+
+	rm -rf "$srcdir/core_native"
+	DESTDIR="$srcdir/core_native" cmake -DCOMPONENT=core_native -P "$srcdir/native-build/cmake_install.cmake"
+
+	# 2. Build private FFmpeg 8.1.4 shared libraries (only the 5 libraries loaded by Darling:
+	#    avcodec, avformat, avutil, swresample, swscale) with $ORIGIN RUNPATH.
+	echo "==> [2/2] Building private FFmpeg ${_ffmpeg8_ver} shared libraries..."
+	cd "$srcdir/ffmpeg-${_ffmpeg8_ver}" || exit 1
+	env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS ./configure \
+		--prefix=/usr/lib/darling/ffmpeg8 \
+		--libdir=/usr/lib/darling/ffmpeg8 \
+		--enable-shared \
+		--disable-static \
+		--disable-programs \
+		--disable-doc \
+		--disable-debug \
+		--disable-avdevice \
+		--disable-avfilter \
+		--enable-pic \
+		--enable-gpl \
+		--enable-version3 \
+		--extra-ldflags="-Wl,-rpath,/usr/lib/darling/ffmpeg8"
+	make -j "$jobs"
+	rm -rf "$srcdir/ffmpeg8-stage"
+	make DESTDIR="$srcdir/ffmpeg8-stage" install-libs
+
+	# 3. Extract the pinned Mach-O rootfs once into a staging directory shared by split packages.
+	if [ ! -d "$srcdir/macho-stage/opt/darling/libexec/darling" ]; then
+		echo "==> Unpacking pinned Mach-O rootfs..."
+		rm -rf "$srcdir/macho-stage"
+		mkdir -p "$srcdir/macho-stage"
+		tar -xf "$srcdir/darling-${_darling_date}-${_darling_short}-macho.tar.xz" -C "$srcdir/macho-stage"
+	fi
+}
+
+package_darling-neodesk() {
+	pkgdesc='Direct-on-Linux macOS application runtime (host layer, core rootfs, PipeWire/Vulkan/FFmpeg8) for NeoDesk OS'
+	install=darling.install
+	depends=(
+		"darling-neodesk-frameworks=$pkgver-$pkgrel"
+		"darling-neodesk-webkit=$pkgver-$pkgrel"
+		'cairo'
+		'dbus'
+		'fontconfig'
+		'freetype2'
+		'fuse2'
+		'gdk-pixbuf2'
+		'giflib'
+		'glib2'
+		'glibc'
+		'glu'
+		'libbsd'
+		'libcap'
+		'libglvnd'
+		'libheif'
+		'libjpeg-turbo'
+		'libpipewire'
+		'libpng'
+		'libpulse'
+		'librsvg'
+		'libtiff'
+		'libx11'
+		'libxcursor'
+		'libxext'
+		'libxi'
+		'libxkbcommon'
+		'libxkbfile'
+		'libxml2'
+		'libxrandr'
+		'llvm21-libs'
+		'mesa'
+		'openssl'
+		'python'
+		'sane'
+		'vulkan-driver'
+		'vulkan-icd-loader'
+		'wayland'
+		'xdg-user-dirs'
+	)
+	optdepends=(
+		'ocl-icd: OpenCL acceleration for macOS apps'
+	)
+	provides=('darling')
+	conflicts=('darling' 'darling-bin' 'darling-git')
+
+	local macho_root="$srcdir/macho-stage/opt/darling/libexec/darling"
+	install -dm755 "$pkgdir/usr/libexec/darling"
+
+	# Copy everything from the Mach-O rootfs EXCEPT `/System` (packaged in `-frameworks` and `-webkit`).
+	local entry
+	for entry in "$macho_root"/*; do
+		[ "$(basename "$entry")" = "System" ] && continue
+		cp -a "$entry" "$pkgdir/usr/libexec/darling/"
+	done
+
+	# Overlay Arch-native `core_native` binaries and host helper libraries.
+	cp -a "$srcdir/core_native/usr/." "$pkgdir/usr/"
+
+	# NeoDesk Rule R8: remove upstream Darling `.desktop` & MIME descriptors so users never see
+	# translation-layer branding; NeoDesk's own `neodesk-macos.xml` + `neodesk-compat` handle routing.
+	rm -rf "$pkgdir/usr/share/applications" "$pkgdir/usr/share/mime"
+
+	# Setuid bit on `/usr/bin/darling` (required for container mount/PID namespaces).
+	chmod 4755 "$pkgdir/usr/bin/darling"
+	for program in bin/darlingserver libexec/darling/bin/mldr libexec/darling/usr/libexec/darling/mldr; do
+		[ -x "$pkgdir/usr/$program" ] || { echo "missing executable /usr/$program" >&2; return 1; }
+	done
+
+	# Install private FFmpeg 8 shared libraries (`.so.*` only, no dev headers/pkgconfig).
+	install -dm755 "$pkgdir/usr/lib/darling/ffmpeg8"
+	cp -a "$srcdir"/ffmpeg8-stage/usr/lib/darling/ffmpeg8/lib*.so* "$pkgdir/usr/lib/darling/ffmpeg8/"
+
+	# Upgrade/remove helper and licenses.
+	install -Dm755 "$srcdir/darling/tools/shutdown-user.sh" "$pkgdir/usr/lib/darling/shutdown-user.sh"
+	install -Dm644 -t "$pkgdir/usr/share/licenses/darling-neodesk" \
+		"$srcdir/darling/debian/copyright" \
+		"$srcdir/darling/THIRD-PARTY-NOTICES.md"
+}
+
+package_darling-neodesk-frameworks() {
+	pkgdesc='Direct-on-Linux macOS system frameworks (AppKit, Foundation, Metal, SwiftUI, CoreServices) for NeoDesk OS'
+	depends=()
+
+	local macho_sys="$srcdir/macho-stage/opt/darling/libexec/darling/System"
+	install -dm755 "$pkgdir/usr/libexec/darling/System"
+	cp -a "$macho_sys/." "$pkgdir/usr/libexec/darling/System/"
+	# WebKit & JavaScriptCore live in `darling-neodesk-webkit` to keep each package well under 250 MiB.
+	rm -rf \
+		"$pkgdir/usr/libexec/darling/System/Library/Frameworks/WebKit.framework" \
+		"$pkgdir/usr/libexec/darling/System/Library/Frameworks/JavaScriptCore.framework"
+}
+
+package_darling-neodesk-webkit() {
+	pkgdesc='Direct-on-Linux macOS WebKit and JavaScriptCore frameworks for NeoDesk OS'
+	depends=()
+
+	local macho_fw="$srcdir/macho-stage/opt/darling/libexec/darling/System/Library/Frameworks"
+	install -dm755 "$pkgdir/usr/libexec/darling/System/Library/Frameworks"
+	cp -a "$macho_fw/WebKit.framework" "$pkgdir/usr/libexec/darling/System/Library/Frameworks/"
+	cp -a "$macho_fw/JavaScriptCore.framework" "$pkgdir/usr/libexec/darling/System/Library/Frameworks/"
+}

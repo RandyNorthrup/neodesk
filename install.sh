@@ -219,6 +219,26 @@ install_ggml_rpc() {
 	sudo pacman -U --noconfirm "$rpc_work"/ggml-rpc-neodesk-*.pkg.tar.zst
 }
 
+install_darling_runtime() {
+	if pacman -Q darling-neodesk >/dev/null 2>&1; then
+		return 0
+	fi
+	echo "==> Installing NeoDesk direct-on-Linux macOS application runtime (darling-neodesk)..."
+	if sudo pacman -S --noconfirm --needed --ask 4 darling-neodesk >/dev/null 2>&1; then
+		return 0
+	fi
+	local darling_work="$WORK/darling-neodesk"
+	mkdir -p "$darling_work"
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/darling/PKGBUILD" ]; then
+		cp "$SCRIPT_DIR/packaging/darling/PKGBUILD" "$SCRIPT_DIR/packaging/darling/darling.install" "$darling_work/"
+	else
+		curl -fsSL -o "$darling_work/PKGBUILD" "${RAW_BASE}/packaging/darling/PKGBUILD"
+		curl -fsSL -o "$darling_work/darling.install" "${RAW_BASE}/packaging/darling/darling.install"
+	fi
+	(cd "$darling_work" && makepkg --syncdeps --noconfirm)
+	sudo pacman -U --noconfirm --ask 4 "$darling_work"/darling-neodesk-*.pkg.tar.zst
+}
+
 enable_multilib_repo() {
 	if ! grep -Eq '^[[:space:]]*\[multilib\]' /etc/pacman.conf; then
 		echo "==> Enabling Arch [multilib] repository for 32-bit Windows & Vulkan support..."
@@ -536,6 +556,7 @@ install_win11_icons
 install_powershell
 install_plangothic_fonts
 install_ggml_rpc
+install_darling_runtime
 configure_services
 
 echo "==> Verifying installation..."

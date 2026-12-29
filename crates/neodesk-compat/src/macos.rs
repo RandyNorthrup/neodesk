@@ -191,7 +191,7 @@ fn extract_with_bsdtar(archive: &Path, dest: &Path) -> Result<(), String> {
     let status = Command::new("/usr/bin/bsdtar")
         .args(["-xf"])
         .arg(archive)
-        .args(["--no-same-owner", "--no-same-permissions", "-C"])
+        .args(["--no-same-owner", "-C"])
         .arg(dest)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -201,6 +201,17 @@ fn extract_with_bsdtar(archive: &Path, dest: &Path) -> Result<(), String> {
         return Err(format!("Failed to unpack {} cleanly.", archive.display()));
     }
     Ok(())
+}
+
+/// Ensure the bundle's main executable has user execute permission after archive/DMG extraction
+/// and strip any unexpected setuid/setgid bits from copied Mach-O binaries.
+fn normalize_bundle_executable_mode(bundle_dir: &Path, executable: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let exec_path = bundle_dir.join("Contents/MacOS").join(executable);
+    if let Ok(meta) = fs::metadata(&exec_path) {
+        let mode = (meta.permissions().mode() & !0o6000) | 0o700;
+        let _ = fs::set_permissions(&exec_path, fs::Permissions::from_mode(mode));
+    }
 }
 
 fn extract_dmg(dmg: &Path, dest: &Path) -> Result<(), String> {
@@ -371,6 +382,7 @@ fn install_inspected_bundle(
     let _ = fs::remove_dir_all(&backup_bundle);
 
     copy_bundle_preserving_links(src_bundle, &stage_bundle)?;
+    normalize_bundle_executable_mode(&stage_bundle, &info.executable);
 
     let had_existing = dest_bundle.exists();
     if had_existing {
@@ -626,6 +638,13 @@ mod tests {
         assert!(rec_v1.desktop_entry.is_file());
         assert!(rec_v1.icon_path.as_ref().is_some_and(|p| p.is_file()));
         assert!(host_bundle_path(&dirs, &rec_v1).join("Contents/Info.plist").is_file());
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let exec_mode =
+                fs::metadata(host_bundle_path(&dirs, &rec_v1).join("Contents/MacOS/DemoEditor")).expect("stat").permissions().mode();
+            assert_ne!(exec_mode & 0o100, 0, "installed macOS executable must be executable");
+            assert_eq!(exec_mode & 0o6000, 0, "installed macOS executable must not have suid/sgid");
+        }
 
         // Verify zero translation-layer jargon in desktop launcher.
         let desktop_text = fs::read_to_string(&rec_v1.desktop_entry).expect("read desktop");

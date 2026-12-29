@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# Cleanly shut down running macOS runtime server instances before upgrading or removing files.
+
+_shutdown_macos_runtime() {
+	if [ -x /usr/lib/darling/shutdown-user.sh ]; then
+		bash /usr/lib/darling/shutdown-user.sh /usr >/dev/null 2>&1 || true
+	fi
+}
+
+pre_upgrade() {
+	_shutdown_macos_runtime
+}
+
+post_upgrade() {
+	_shutdown_macos_runtime
+}
+
+pre_remove() {
+	_shutdown_macos_runtime
+}
