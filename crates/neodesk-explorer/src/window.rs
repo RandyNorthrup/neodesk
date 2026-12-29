@@ -119,7 +119,7 @@ struct SecondaryPane {
     container: gtk::Box,
     tab: Rc<Tab>,
     path_label: gtk::Label,
-    _home: HomePage,
+    home: HomePage,
 }
 
 /// What a window asks the resident process for.
@@ -332,13 +332,18 @@ impl Window {
             for open in window.tabs.borrow().iter() {
                 open.tab.touched(touched);
             }
+            if let Some(pane) = window.secondary.borrow().as_ref() {
+                pane.tab.touched(touched);
+            }
             window.refresh_home_drives();
             glib::ControlFlow::Continue
         });
         let weak = self.me.borrow().clone();
         glib::timeout_add_seconds_local(DRIVE_USAGE_POLL_S, move || {
             let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
-            if window.window.is_visible() && window.tab().is_some_and(|t| t.place() == Place::Home) {
+            let home_visible = window.left_tab().is_some_and(|t| t.place() == Place::Home)
+                || window.secondary.borrow().as_ref().is_some_and(|p| p.tab.place() == Place::Home);
+            if window.window.is_visible() && home_visible {
                 window.refresh_home_drives();
             }
             glib::ControlFlow::Continue
@@ -624,9 +629,19 @@ impl Window {
 
     // ── Tabs ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// The open tab.
+    /// The active pane's tab (the right split pane when it is active, otherwise the selected left tab).
     #[must_use]
     pub fn tab(&self) -> Option<Rc<Tab>> {
+        if self.secondary_active.get()
+            && let Some(pane) = self.secondary.borrow().as_ref()
+        {
+            return Some(Rc::clone(&pane.tab));
+        }
+        self.left_tab()
+    }
+
+    /// The selected tab of the left pane (what the tab strip owns).
+    fn left_tab(&self) -> Option<Rc<Tab>> {
         self.tabs.borrow().get(self.current.get()).map(|o| Rc::clone(&o.tab))
     }
 
@@ -703,11 +718,14 @@ impl Window {
         }
         self.pages.set_visible_child(&open.tab.page);
         self.titlebar.show_tab(open.button.widget.upcast_ref());
+        let tab = Rc::clone(&open.tab);
         drop(tabs);
-        self.moved();
-        if let Some(tab) = self.tab() {
-            tab.focus_view();
+        self.secondary_active.set(false);
+        if let Some(pane) = self.secondary.borrow().as_ref() {
+            pane.container.remove_css_class("explorer-pane-active");
         }
+        self.moved();
+        tab.focus_view();
     }
 
     fn close_tab_of(&self, tab: &Rc<Tab>) {
@@ -728,10 +746,10 @@ impl Window {
     // ── What tabs report ───────────────────────────────────────────────────────────────────────────────────────
 
     fn tab_event(&self, tab: &Rc<Tab>, event: tab::Event) {
-        let is_current = self.tab().is_some_and(|t| Rc::ptr_eq(&t, tab));
+        let is_active = self.tab().is_some_and(|t| Rc::ptr_eq(&t, tab));
         match event {
             tab::Event::Home => {
-                if let Some(index) = self.index_of(tab).filter(|_| is_current) {
+                if let Some(index) = self.index_of(tab).filter(|_| is_active) {
                     let tabs = self.tabs.borrow();
                     tabs[index].home.refresh_drive_usage();
                     tabs[index].home.take_keys();
@@ -746,37 +764,46 @@ impl Window {
                         tabs[index].home.refresh_drive_usage();
                     }
                 }
-                if is_current {
+                self.keep_session();
+                if is_active {
                     self.moved();
                 }
             }
             tab::Event::Selection => {
-                if is_current {
+                if is_active {
                     self.selection_changed();
                 }
             }
-            tab::Event::Activated(item) => self.open_items(&[item]),
+            tab::Event::Activated(item) => self.open_items_in(tab, &[item]),
             tab::Event::NewTab(place) => self.add_tab(place, false),
-            tab::Event::Menu(item, widget, x, y) => self.item_menu(item.as_deref(), &widget, x, y),
-            tab::Event::Rename(item, name) => self.rename(&item, &name),
-            tab::Event::Resize(larger) => self.resize_layout(larger),
-            tab::Event::Drop(dropped) => self.dropped(&dropped),
-            tab::Event::MountSmb(uri) => {
-                if let Some((host, Some(share))) = neodesk_core::drives::parse_smb_target(&uri) {
-                    let tab_weak = Rc::downgrade(tab);
-                    crate::network::connect_smb_and_open(
-                        self.window.upcast_ref(),
-                        &self.services,
-                        &host,
-                        &share,
-                        move |mounted_uri| {
-                            if let Some(tab) = tab_weak.upgrade() {
-                                tab.navigate(Place::Folder(mounted_uri));
-                            }
-                        },
-                    );
-                }
+            tab::Event::Menu(item, widget, x, y) => {
+                self.set_secondary_active(false);
+                self.item_menu(item.as_deref(), &widget, x, y);
             }
+            tab::Event::Rename(item, name) => self.rename(tab, &item, &name),
+            tab::Event::Resize(larger) => {
+                self.set_secondary_active(false);
+                self.resize_layout(larger);
+            }
+            tab::Event::Drop(dropped) => self.dropped(&dropped),
+            tab::Event::MountSmb(uri) => self.mount_smb_in(tab, &uri),
+        }
+    }
+
+    fn mount_smb_in(&self, tab: &Rc<Tab>, uri: &str) {
+        if let Some((host, Some(share))) = neodesk_core::drives::parse_smb_target(uri) {
+            let tab_weak = Rc::downgrade(tab);
+            crate::network::connect_smb_and_open(
+                self.window.upcast_ref(),
+                &self.services,
+                &host,
+                &share,
+                move |mounted_uri| {
+                    if let Some(tab) = tab_weak.upgrade() {
+                        tab.navigate(Place::Folder(mounted_uri));
+                    }
+                },
+            );
         }
     }
 
@@ -1239,6 +1266,9 @@ impl Window {
         for open in self.tabs.borrow().iter() {
             open.home.refresh_drive_usage();
         }
+        if let Some(pane) = self.secondary.borrow().as_ref() {
+            pane.home.refresh_drive_usage();
+        }
     }
 
     fn shared_changed(&self, change: Change) {
@@ -1249,6 +1279,9 @@ impl Window {
                     for open in self.tabs.borrow().iter() {
                         open.home.rebuild(&self.services, &me);
                     }
+                    if let Some(pane) = self.secondary.borrow().as_ref() {
+                        pane.home.rebuild(&self.services, &me);
+                    }
                 }
                 if let Some(tab) = self.tab() {
                     self.show_breadcrumbs(&tab.place());
@@ -1258,6 +1291,9 @@ impl Window {
             Change::View => {
                 for open in self.tabs.borrow().iter() {
                     open.tab.view_settings_changed();
+                }
+                if let Some(pane) = self.secondary.borrow().as_ref() {
+                    pane.tab.view_settings_changed();
                 }
             }
             Change::Theme => {
@@ -1271,17 +1307,26 @@ impl Window {
                     for open in self.tabs.borrow().iter() {
                         open.home.rebuild(&self.services, &me);
                     }
+                    if let Some(pane) = self.secondary.borrow().as_ref() {
+                        pane.home.rebuild(&self.services, &me);
+                    }
                 }
                 // the items' and tabs' drawings are the other palette's theme's files (`icons::largest`): made again
                 for open in self.tabs.borrow().iter() {
                     open.button.icon.set_from_gicon(&icons::largest(&self.place_icon(&open.tab.place())));
                     open.tab.resized();
                 }
+                if let Some(pane) = self.secondary.borrow().as_ref() {
+                    pane.tab.resized();
+                }
             }
             Change::History => self.selection_changed(),
             Change::Size => {
                 for open in self.tabs.borrow().iter() {
                     open.tab.resized();
+                }
+                if let Some(pane) = self.secondary.borrow().as_ref() {
+                    pane.tab.resized();
                 }
                 self.sync_sort_state();
             }
@@ -1296,6 +1341,10 @@ impl Window {
     /// Open items as Enter does (OPS-18): folders in this tab, files with their default app.
     fn open_items(&self, items: &[Rc<Item>]) {
         let Some(tab) = self.tab() else { return };
+        self.open_items_in(&tab, items);
+    }
+
+    fn open_items_in(&self, tab: &Rc<Tab>, items: &[Rc<Item>]) {
         let folders: Vec<&Rc<Item>> = items.iter().filter(|i| i.is_dir).collect();
         if let [folder] = folders.as_slice()
             && items.len() == 1
@@ -1491,7 +1540,7 @@ impl Window {
         );
     }
 
-    fn rename(&self, item: &Rc<Item>, name: &str) {
+    fn rename(&self, tab: &Rc<Tab>, item: &Rc<Item>, name: &str) {
         let policy = AccountRestrictions::load_current_user();
         if policy.enabled && policy.files.read_only_files {
             dialogs::tell(
@@ -1509,9 +1558,7 @@ impl Window {
                     if let Some(record) = record {
                         jobs::record(&self.services, record);
                     }
-                    if let Some(tab) = self.tab() {
-                        tab.renamed(&item.uri, renamed.uri());
-                    }
+                    tab.renamed(&item.uri, renamed.uri());
                 }
                 Err(err) => dialogs::tell(self.window.upcast_ref(), strings::RENAME_FAILED, &err.message),
             }
@@ -1520,13 +1567,13 @@ impl Window {
         let old_extension = item.extension().to_owned();
         let new_extension = name.rfind('.').filter(|at| *at > 0).map_or("", |at| &name[at + 1..]).to_owned();
         let is_dir = item.is_dir;
-        let (item, name) = (Rc::clone(item), name.to_owned());
+        let (item, name, tab_weak) = (Rc::clone(item), name.to_owned(), Rc::downgrade(tab));
         let go = move || {
             let Some(window) = weak.upgrade() else { return };
             match operations::rename(&Location::from_uri(&item.uri), &name) {
                 Ok((renamed, record)) => {
                     jobs::record(&window.services, record);
-                    if let Some(tab) = window.tab() {
+                    if let Some(tab) = tab_weak.upgrade() {
                         tab.renamed(&item.uri, renamed.uri());
                     }
                 }
@@ -1624,6 +1671,7 @@ impl Window {
         let folder = parent.path();
         let valid = move |name: &str| operations::check_name(name, folder.as_deref()).is_ok();
         let weak = self.me.borrow().clone();
+        let tab_weak = Rc::downgrade(&tab);
         dialogs::name_item(self.window.upcast_ref(), &word, valid, move |name| {
             let Some(window) = weak.upgrade() else { return };
             let made = match &kind {
@@ -1634,7 +1682,7 @@ impl Window {
             match made {
                 Ok((made, record)) => {
                     jobs::record(&window.services, record);
-                    if let Some(tab) = window.tab() {
+                    if let Some(tab) = tab_weak.upgrade() {
                         tab.select_made(made.uri());
                     }
                 }
@@ -2029,7 +2077,7 @@ impl Window {
         });
         self.add_action("new-tab", |w| w.add_tab(Place::Home, true));
         self.add_action("close-tab", |w| {
-            if let Some(tab) = w.tab() {
+            if let Some(tab) = w.left_tab() {
                 w.close_tab_of(&tab);
             }
         });
@@ -2188,7 +2236,7 @@ impl Window {
         self.add_toggle("toggle-split", false, |w, on| w.set_split_open(on, None));
         self.add_action("open-in-split", |w| {
             let folder = w
-                .active_tab()
+                .tab()
                 .and_then(|t| t.selected().into_iter().find(|i| i.is_dir))
                 .map(|i| Place::Folder(i.target_uri.as_ref().unwrap_or(&i.uri).clone()));
             w.set_split_open(true, folder);
@@ -2366,7 +2414,12 @@ impl Window {
                     sidebar::Host::entry_menu(&**w, &entry, &focus, 0.0, below);
                     return;
                 }
-                let card = w.tabs.borrow().get(w.current.get()).and_then(|open| open.home.entry_of(&focus));
+                let card = w
+                    .tabs
+                    .borrow()
+                    .get(w.current.get())
+                    .and_then(|open| open.home.entry_of(&focus))
+                    .or_else(|| w.secondary.borrow().as_ref().and_then(|pane| pane.home.entry_of(&focus)));
                 if let Some(entry) = card {
                     sidebar::Host::card_menu(&**w, &entry, &focus, 0.0, below);
                     return;
@@ -2704,21 +2757,12 @@ impl Window {
     /// Show `place` with the items at `select` selected, in a new tab (`FileManager1`'s `ShowItems`, AC-FILES-1-7).
     pub fn show_place(&self, place: Place, select: Vec<String>) {
         self.add_tab(Place::Home, true);
-        if let Some(tab) = self.tab() {
+        if let Some(tab) = self.left_tab() {
             tab.navigate_selecting(place, select);
         }
     }
 
     // ── Quick Look, Archives & Dual-Pane Split View ──────────────────────────────────────────────────────────
-
-    fn active_tab(&self) -> Option<Rc<Tab>> {
-        if self.secondary_active.get()
-            && let Some(pane) = self.secondary.borrow().as_ref()
-        {
-            return Some(Rc::clone(&pane.tab));
-        }
-        self.tab()
-    }
 
     fn install_quicklook(&self, overlay: &gtk::Overlay) {
         let weak_open = self.me.borrow().clone();
@@ -2731,7 +2775,7 @@ impl Window {
         let weak_step = self.me.borrow().clone();
         let on_step = Rc::new(move |delta: i32| {
             let Some(window) = weak_step.upgrade() else { return };
-            let Some(tab) = window.active_tab() else { return };
+            let Some(tab) = window.tab() else { return };
             if let Some(item) = tab.step_selection(delta)
                 && let Some(path) = Location::from_uri(&item.uri).path()
                 && let Some(ql) = window.quicklook.borrow().as_ref()
@@ -2745,7 +2789,7 @@ impl Window {
     }
 
     fn try_open_quicklook(&self) -> bool {
-        let Some(tab) = self.active_tab() else { return false };
+        let Some(tab) = self.tab() else { return false };
         let selected = tab.selected();
         let Some(first) = selected.first() else { return false };
         let Some(path) = Location::from_uri(&first.uri).path() else { return false };
@@ -2767,7 +2811,7 @@ impl Window {
     }
 
     fn compress_selection(&self, format: ArchiveFormat) {
-        let Some(tab) = self.active_tab() else { return };
+        let Some(tab) = self.tab() else { return };
         let selected = tab.selected();
         let sources: Vec<std::path::PathBuf> =
             selected.iter().filter_map(|i| Location::from_uri(&i.uri).path()).collect();
@@ -2802,7 +2846,7 @@ impl Window {
     }
 
     fn extract_selection(&self) {
-        let Some(tab) = self.active_tab() else { return };
+        let Some(tab) = self.tab() else { return };
         let selected = tab.selected();
         let Some(first) = selected.first() else { return };
         let Some(archive_path) = Location::from_uri(&first.uri).path() else { return };
@@ -2839,7 +2883,7 @@ impl Window {
             let _ = tx.send(archive::extract_archive(&archive, &dest_dir, password.as_deref()));
         });
         let weak = self.me.borrow().clone();
-        let target_tab = self.active_tab().map(|t| Rc::downgrade(&t));
+        let target_tab = self.tab().map(|t| Rc::downgrade(&t));
         glib::timeout_add_local(ARCHIVE_POLL, move || {
             let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
             if let Some(window) = weak.upgrade() {
@@ -2848,7 +2892,7 @@ impl Window {
                         let uri = gio::File::for_path(&extracted_dir).uri().to_string();
                         if let Some(tab) = target_tab.as_ref().and_then(Weak::upgrade) {
                             tab.select_made(&uri);
-                        } else if let Some(tab) = window.tab() {
+                        } else if let Some(tab) = window.left_tab() {
                             tab.navigate(Place::Folder(uri));
                         }
                         window.services.refresh_drives();
@@ -2934,7 +2978,7 @@ impl Window {
     }
 
     fn inspect_archive_selection(&self) {
-        let Some(tab) = self.active_tab() else { return };
+        let Some(tab) = self.tab() else { return };
         let selected = tab.selected();
         let Some(first) = selected.first() else { return };
         let Some(archive_path) = Location::from_uri(&first.uri).path() else { return };
@@ -2945,23 +2989,28 @@ impl Window {
         if !open {
             self.split.set_end_child(None::<&gtk::Widget>);
             self.secondary.replace(None);
-            self.secondary_active.set(false);
-            if let Some(tab) = self.tab() {
+            let was_secondary = self.secondary_active.replace(false);
+            if was_secondary {
+                self.moved();
+            }
+            if let Some(tab) = self.left_tab() {
                 tab.focus_view();
             }
             return;
         }
-        let target = place.unwrap_or_else(|| self.tab().map_or(Place::Home, |t| t.place()));
-        if let Some(existing) = self.secondary.borrow().as_ref() {
-            existing.tab.navigate(target);
+        let target = place.unwrap_or_else(|| self.left_tab().map_or(Place::Home, |t| t.place()));
+        if let Some(existing_tab) = self.secondary.borrow().as_ref().map(|pane| Rc::clone(&pane.tab)) {
+            existing_tab.navigate(target);
             self.set_secondary_active(true);
-            existing.tab.focus_view();
+            existing_tab.focus_view();
             return;
         }
         let Some(me) = self.me() else { return };
         let home = HomePage::new();
         home.rebuild(&self.services, &me);
         let tab = Tab::new(&self.services, home.widget.upcast_ref());
+        let net_host: Rc<dyn crate::network::NetworkHostUi> = Rc::<Self>::clone(&me);
+        tab.set_network_host(net_host);
 
         let (container, path_label) = build_split_pane(&me, &tab);
         wire_split_events(&me, &tab);
@@ -2969,9 +3018,14 @@ impl Window {
         self.split.set_end_child(Some(&container));
         let half = (self.split.width() / 2).max(320);
         self.split.set_position(half);
+        self.secondary.replace(Some(SecondaryPane {
+            container,
+            tab: Rc::clone(&tab),
+            path_label: path_label.clone(),
+            home,
+        }));
         tab.navigate(target);
         path_label.set_label(&tab.title());
-        self.secondary.replace(Some(SecondaryPane { container, tab: Rc::clone(&tab), path_label, _home: home }));
         self.set_secondary_active(true);
         tab.focus_view();
     }
@@ -2986,16 +3040,28 @@ impl Window {
             }
         });
         self.pages.add_controller(pri_click);
+        let pri_focus = gtk::EventControllerFocus::new();
+        let weak_win = self.me.borrow().clone();
+        pri_focus.connect_enter(move |_| {
+            if let Some(window) = weak_win.upgrade() {
+                window.set_secondary_active(false);
+            }
+        });
+        self.pages.add_controller(pri_focus);
     }
 
     fn set_secondary_active(&self, active: bool) {
-        self.secondary_active.set(active);
+        let active = active && self.secondary.borrow().is_some();
+        let changed = self.secondary_active.replace(active) != active;
         if let Some(pane) = self.secondary.borrow().as_ref() {
             if active {
                 pane.container.add_css_class("explorer-pane-active");
             } else {
                 pane.container.remove_css_class("explorer-pane-active");
             }
+        }
+        if changed {
+            self.moved();
         }
     }
 }
@@ -3107,6 +3173,7 @@ fn build_split_pane(me: &Rc<Window>, tab: &Rc<Tab>) -> (gtk::Box, gtk::Label) {
     path_label.add_css_class("explorer-split-path");
     let close_btn = gtk::Button::from_icon_name("window-close-symbolic");
     close_btn.add_css_class("explorer-split-btn");
+    close_btn.set_focus_on_click(false);
     close_btn.set_tooltip_text(Some("Close split pane"));
     close_btn.update_property(&[gtk::accessible::Property::Label("Close split pane")]);
 
@@ -3117,15 +3184,17 @@ fn build_split_pane(me: &Rc<Window>, tab: &Rc<Tab>) -> (gtk::Box, gtk::Label) {
     container.append(&header);
     container.append(&tab.page);
 
-    let weak_tab = Rc::downgrade(tab);
+    let (weak_win, weak_tab) = (Rc::downgrade(me), Rc::downgrade(tab));
     back_btn.connect_clicked(move |_| {
-        if let Some(tab) = weak_tab.upgrade() {
+        if let (Some(window), Some(tab)) = (weak_win.upgrade(), weak_tab.upgrade()) {
+            window.set_secondary_active(true);
             tab.go_back(1);
         }
     });
-    let weak_tab = Rc::downgrade(tab);
+    let (weak_win, weak_tab) = (Rc::downgrade(me), Rc::downgrade(tab));
     up_btn.connect_clicked(move |_| {
-        if let Some(tab) = weak_tab.upgrade() {
+        if let (Some(window), Some(tab)) = (weak_win.upgrade(), weak_tab.upgrade()) {
+            window.set_secondary_active(true);
             tab.go_up();
         }
     });
@@ -3141,12 +3210,28 @@ fn build_split_pane(me: &Rc<Window>, tab: &Rc<Tab>) -> (gtk::Box, gtk::Label) {
 
     let sec_click = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
     let weak_win = Rc::downgrade(me);
-    sec_click.connect_pressed(move |_, _, _, _| {
+    let close_widget: gtk::Widget = close_btn.upcast();
+    sec_click.connect_pressed(move |gesture, _, x, y| {
+        if gesture
+            .widget()
+            .and_then(|w| w.pick(x, y, gtk::PickFlags::DEFAULT))
+            .is_some_and(|hit| hit == close_widget || hit.is_ancestor(&close_widget))
+        {
+            return;
+        }
         if let Some(window) = weak_win.upgrade() {
             window.set_secondary_active(true);
         }
     });
     container.add_controller(sec_click);
+    let sec_focus = gtk::EventControllerFocus::new();
+    let weak_win = Rc::downgrade(me);
+    sec_focus.connect_enter(move |_| {
+        if let Some(window) = weak_win.upgrade() {
+            window.set_secondary_active(true);
+        }
+    });
+    container.add_controller(sec_focus);
     (container, path_label)
 }
 
@@ -3154,25 +3239,43 @@ fn wire_split_events(me: &Rc<Window>, tab: &Rc<Tab>) {
     let weak_win = Rc::downgrade(me);
     tab.on_event(move |tab, event| {
         let Some(window) = weak_win.upgrade() else { return };
+        let is_active = window.tab().is_some_and(|t| Rc::ptr_eq(&t, tab));
         match event {
+            tab::Event::Home => {
+                if is_active && let Some(pane) = window.secondary.borrow().as_ref() {
+                    pane.home.refresh_drive_usage();
+                    pane.home.take_keys();
+                }
+            }
             tab::Event::Moved => {
                 if let Some(pane) = window.secondary.borrow().as_ref() {
                     pane.path_label.set_label(&tab.title());
+                    if tab.place() == Place::Home {
+                        pane.home.refresh_drive_usage();
+                    }
+                }
+                if is_active {
+                    window.moved();
                 }
             }
-            tab::Event::Activated(item) => {
-                if item.is_dir {
-                    tab.navigate(Place::Folder(item.target_uri.as_ref().unwrap_or(&item.uri).clone()));
-                } else {
-                    window.open_file(&item.uri);
+            tab::Event::Selection => {
+                if is_active {
+                    window.selection_changed();
                 }
             }
-            tab::Event::Drop(drop) => window.dropped(&drop),
+            tab::Event::Activated(item) => window.open_items_in(tab, &[item]),
+            tab::Event::NewTab(place) => window.add_tab(place, false),
             tab::Event::Menu(item, widget, x, y) => {
                 window.set_secondary_active(true);
                 window.item_menu(item.as_deref(), &widget, x, y);
             }
-            _ => {}
+            tab::Event::Rename(item, name) => window.rename(tab, &item, &name),
+            tab::Event::Resize(larger) => {
+                window.set_secondary_active(true);
+                window.resize_layout(larger);
+            }
+            tab::Event::Drop(drop) => window.dropped(&drop),
+            tab::Event::MountSmb(uri) => window.mount_smb_in(tab, &uri),
         }
     });
 }
@@ -3842,7 +3945,7 @@ impl Window {
                     window.services.refresh_drives();
                     window.services.notify(Change::Drives);
                     let place = Place::path(&mount_point);
-                    if let Some(tab) = window.active_tab() {
+                    if let Some(tab) = window.tab() {
                         tab.navigate(place);
                     } else {
                         window.add_tab(place, true);
@@ -3859,7 +3962,7 @@ impl Window {
     }
 
     fn mount_selected_image(&self) {
-        let Some(tab) = self.active_tab() else { return };
+        let Some(tab) = self.tab() else { return };
         let Some(path) = tab
             .selected()
             .into_iter()
@@ -3872,7 +3975,7 @@ impl Window {
     }
 
     fn write_selected_image(&self) {
-        let Some(tab) = self.active_tab() else { return };
+        let Some(tab) = self.tab() else { return };
         let Some(path) = tab
             .selected()
             .into_iter()
@@ -4167,6 +4270,10 @@ impl Window {
             for open in self.tabs.borrow().iter() {
                 open.tab.options_changed();
                 open.home.rebuild(&self.services, &me);
+            }
+            if let Some(pane) = self.secondary.borrow().as_ref() {
+                pane.tab.options_changed();
+                pane.home.rebuild(&self.services, &me);
             }
         }
         self.mica.options_changed();
