@@ -3841,18 +3841,18 @@ mod tests {
     fn h1_m2_proxy_ssrf_ip_vetting_and_per_uid_connection_cap() {
         let fib_sample = "\
             Local:\n\
-              +-- 10.10.11.170/31 1 0 0\n\
-                 |-- 10.10.11.170\n\
+              +-- 192.0.2.10/31 1 0 0\n\
+                 |-- 192.0.2.10\n\
                     /32 host LOCAL\n\
-                 |-- 10.10.11.255\n\
+                 |-- 192.0.2.255\n\
                     /32 link BROADCAST\n";
         let if6_sample = "\
             00000000000000000000000000000001 01 80 10 80 lo\n\
             20010db8000000000000000000000042 02 40 00 80 wlan0\n";
         let mut local_ips = parse_local_ipv4_from_fib_trie(fib_sample);
         local_ips.extend(parse_local_ipv6_from_if_inet6(if6_sample));
-        assert!(local_ips.contains(&IpAddr::V4(Ipv4Addr::new(10, 10, 11, 170))));
-        assert!(!local_ips.contains(&IpAddr::V4(Ipv4Addr::new(10, 10, 11, 255))));
+        assert!(local_ips.contains(&IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))));
+        assert!(!local_ips.contains(&IpAddr::V4(Ipv4Addr::new(192, 0, 2, 255))));
         assert!(local_ips.contains(&"2001:db8::42".parse::<IpAddr>().expect("v6")));
 
         for forbidden in [
@@ -3871,8 +3871,8 @@ mod tests {
             "::ffff:127.0.0.2",
             "::ffff:0.0.0.0",
             "::ffff:169.254.169.254",
-            "::ffff:10.10.11.170",
-            "10.10.11.170",
+            "::ffff:192.0.2.10",
+            "192.0.2.10",
             "2001:db8::42",
         ] {
             let ip: IpAddr = forbidden.parse().expect("parse ip");
