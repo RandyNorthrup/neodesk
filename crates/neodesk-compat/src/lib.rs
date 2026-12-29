@@ -14,6 +14,7 @@ pub mod barmenu;
 pub mod ble_bridge;
 pub mod browser_compat;
 pub mod clickonce;
+mod font_names;
 pub mod hub;
 pub mod msstore;
 pub mod office_c2r;
@@ -41,9 +42,9 @@ use neodesk_compat_core::pe::{self, BinaryKind, InstallerFramework};
 use neodesk_compat_core::prefix::{
     AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_gamescope_args, build_launch_env,
     discover_installed_shortcuts, encode_reg_file_utf16le, ensure_cloud_app_home_folders, ensure_isolated_library_link,
-    kernel_has_ntsync, load_manifest, prefix_dir, prefix_has_core_fonts, read_registry_patch, render_desktop_entry,
-    render_registry_patch_for_prefix, render_registry_patch_with_dpi, repair_environment, resolve_effective_dpi,
-    sanitize_app_id, save_manifest, sync_user_folder_links, uninstall_app, write_registry_patch,
+    kernel_has_ntsync, load_manifest, prefix_dir, render_desktop_entry, render_registry_patch_with_dpi,
+    repair_environment, resolve_effective_dpi, sanitize_app_id, save_manifest, sync_user_folder_links, uninstall_app,
+    write_registry_patch,
 };
 use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
@@ -925,7 +926,7 @@ fn ensure_base_prefix_template<S: std::hash::BuildHasher>(
     // into `.base-prefix` ONCE so cloned prefixes whose `neodesk.reg` matches skip the 4.5 s
     // `regedit /s` + `wineserver -w` pass completely (`H146`).
     let palette = neodesk_core::paths::resolve().ok().and_then(|d| active_palette(&d));
-    let base_reg = render_registry_patch_for_prefix(&tmp_base, GraphicsDriver::Wayland, palette, primary_monitor_dpi());
+    let base_reg = render_registry_patch_with_dpi(GraphicsDriver::Wayland, palette, primary_monitor_dpi());
     let base_reg_path = tmp_base.join("neodesk.reg");
     if write_registry_patch(&base_reg_path, &base_reg).is_ok() {
         let mut reg_env = headless_wine_env(env);
@@ -2079,7 +2080,7 @@ fn sync_office_reg_dpi(pfx: &Path, effective_dpi: u32) -> bool {
 pub fn save_windows_settings(dirs: &XdgDirs, manifest: &AppManifest) -> Result<(), String> {
     let pfx = prefix_dir(dirs, &manifest.app_id);
     let effective_dpi = resolve_effective_dpi(manifest.dpi, primary_monitor_dpi());
-    let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, active_palette(dirs), effective_dpi);
+    let reg = render_registry_patch_with_dpi(manifest.driver, active_palette(dirs), effective_dpi);
     write_registry_patch(&pfx.join("neodesk.reg"), &reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
     let _ = sync_office_reg_dpi(&pfx, effective_dpi);
     let _ = fs::remove_file(pfx.join(".reg-applied"));
@@ -2107,7 +2108,7 @@ pub fn extract_exe_thumbnail(exe_path: &Path, out_path: &Path, max_size: Option<
 fn refresh_neodesk_reg_if_changed(dirs: &XdgDirs, pfx: &Path, manifest: &AppManifest) {
     let effective_dpi = resolve_effective_dpi(manifest.dpi, primary_monitor_dpi());
     let reg_path = pfx.join("neodesk.reg");
-    let desired = render_registry_patch_for_prefix(pfx, manifest.driver, active_palette(dirs), effective_dpi);
+    let desired = render_registry_patch_with_dpi(manifest.driver, active_palette(dirs), effective_dpi);
     let desired_bytes = encode_reg_file_utf16le(&desired);
     let neodesk_changed = fs::read(&reg_path).ok().as_deref() != Some(desired_bytes.as_slice());
     let office_changed = sync_office_reg_dpi(pfx, effective_dpi);
@@ -2147,12 +2148,11 @@ const PRESERVED_CORE_FONTS: [&str; 22] = [
 ];
 
 fn snapshot_genuine_core_fonts(pfx: &Path) -> Vec<(String, Vec<u8>)> {
-    const MIN_GENUINE_FONT_BYTES: u64 = 180_000;
     let fonts_dir = pfx.join("pfx/drive_c/windows/Fonts");
     let mut saved = Vec::new();
     for name in PRESERVED_CORE_FONTS {
         let path = fonts_dir.join(name);
-        if fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() >= MIN_GENUINE_FONT_BYTES)
+        if !provision::is_stand_in_font(&path)
             && let Ok(bytes) = fs::read(&path)
         {
             saved.push((name.to_owned(), bytes));
@@ -2257,22 +2257,6 @@ pub(crate) fn sync_registry_if_needed(
     provision::stage_universal_shims_and_fonts(pfx);
 
     let reg = pfx.join("neodesk.reg");
-    // If genuine Microsoft Core Fonts (regular + bold) are present inside this prefix, replace
-    // fallback aliases in neodesk.reg with deletions while preserving the active theme palette.
-    if prefix_has_core_fonts(pfx)
-        && let Ok(existing) = read_registry_patch(&reg)
-        && (existing.contains("\"Arial\"=\"NeoDesk Sans\"") || existing.contains("\"Arial\"=\"Liberation Sans\""))
-    {
-        let updated = existing
-            .replace("\"Arial\"=\"NeoDesk Sans\"", "\"Arial\"=-")
-            .replace("\"Times New Roman\"=\"NeoDesk Serif\"", "\"Times New Roman\"=-")
-            .replace("\"Courier New\"=\"NeoDesk Mono\"", "\"Courier New\"=-")
-            .replace("\"Arial\"=\"Liberation Sans\"", "\"Arial\"=-")
-            .replace("\"Times New Roman\"=\"Liberation Serif\"", "\"Times New Roman\"=-")
-            .replace("\"Courier New\"=\"Liberation Mono\"", "\"Courier New\"=-");
-        let _ = write_registry_patch(&reg, &updated);
-        let _ = fs::remove_file(pfx.join(".reg-applied"));
-    }
     let stamp = pfx.join(".reg-applied");
     let Ok(reg_meta) = fs::metadata(&reg) else {
         return;
@@ -3276,16 +3260,19 @@ WINE REGISTRY Version 2
         let cache = pfx.join("pfx/drive_c/users/alex/AppData/Local/Temp/Adobe/After Effects/27.0/Typesupport");
         fs::create_dir_all(&fonts).expect("fonts");
         fs::create_dir_all(&cache).expect("cache");
-        let genuine_arial = vec![b'A'; 275_572];
+        let genuine_arial = provision::tests::fake_font(*b"MONO", 275_000);
         fs::write(fonts.join("arial.ttf"), &genuine_arial).expect("write genuine");
         fs::write(cache.join("AdobeFnt_OSFonts.lst"), b"WineArial").expect("write stale cache");
+
+        // NeoDesk's stand-ins are large files too, but a new version of them has to come through.
+        fs::write(fonts.join("georgia.ttf"), provision::tests::fake_font(*b"NEOD", 275_000)).expect("write stand-in");
 
         let saved = snapshot_genuine_core_fonts(&pfx);
         assert_eq!(saved.len(), 1);
         // Simulate `wineboot -u` clobbering arial.ttf with a 134 KB Wine stub.
-        fs::write(fonts.join("arial.ttf"), vec![b'W'; 134_188]).expect("write stub");
+        fs::write(fonts.join("arial.ttf"), provision::tests::fake_font(*b"1ASC", 134_000)).expect("write stub");
         restore_genuine_core_fonts(&pfx, &saved);
-        assert_eq!(fs::read(fonts.join("arial.ttf")).expect("read restored").len(), 275_572);
+        assert_eq!(fs::read(fonts.join("arial.ttf")).expect("read restored"), genuine_arial);
         assert!(!cache.join("AdobeFnt_OSFonts.lst").exists(), "stale CoolType font cache must be purged");
     }
 

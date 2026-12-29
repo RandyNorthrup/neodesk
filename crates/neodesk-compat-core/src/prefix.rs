@@ -792,42 +792,6 @@ impl Win32Palette {
     }
 }
 
-/// Return `true` when `prefix_path` already contains genuine Microsoft Core Fonts (regular AND
-/// bold faces: `arial.ttf` + `arialbd.ttf`, `times.ttf` + `timesbd.ttf`, `cour.ttf` + `courbd.ttf`),
-/// distinguishing genuine Microsoft fonts from Wine's regular-only placeholders (`#153`).
-#[must_use]
-pub fn prefix_has_core_fonts(prefix_path: &Path) -> bool {
-    let wine_root = if prefix_path.join("pfx").is_dir() { prefix_path.join("pfx") } else { prefix_path.to_path_buf() };
-    let fonts = wine_root.join("drive_c/windows/Fonts");
-    let Ok(entries) = fs::read_dir(&fonts) else {
-        return false;
-    };
-    let mut has_arial = false;
-    let mut has_arialbd = false;
-    let mut has_times = false;
-    let mut has_timesbd = false;
-    let mut has_cour = false;
-    let mut has_courbd = false;
-    for entry in entries.flatten() {
-        if let Some(name) = entry.file_name().to_str() {
-            if name.eq_ignore_ascii_case("arial.ttf") {
-                has_arial = true;
-            } else if name.eq_ignore_ascii_case("arialbd.ttf") {
-                has_arialbd = true;
-            } else if name.eq_ignore_ascii_case("times.ttf") {
-                has_times = true;
-            } else if name.eq_ignore_ascii_case("timesbd.ttf") {
-                has_timesbd = true;
-            } else if name.eq_ignore_ascii_case("cour.ttf") {
-                has_cour = true;
-            } else if name.eq_ignore_ascii_case("courbd.ttf") {
-                has_courbd = true;
-            }
-        }
-    }
-    has_arial && has_arialbd && has_times && has_timesbd && has_cour && has_courbd
-}
-
 fn format_reg_hex_bytes(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 3);
     for (idx, b) in bytes.iter().enumerate() {
@@ -840,10 +804,10 @@ fn format_reg_hex_bytes(bytes: &[u8]) -> String {
 }
 
 /// Encode strings as a Windows `.reg` `REG_MULTI_SZ` UTF-16LE `hex(7):...` value.
-fn encode_reg_multi_sz(entries: &[&str]) -> String {
+fn encode_reg_multi_sz(entries: &[impl AsRef<str>]) -> String {
     let mut bytes = Vec::new();
     for entry in entries {
-        for unit in entry.encode_utf16() {
+        for unit in entry.as_ref().encode_utf16() {
             bytes.extend_from_slice(&unit.to_le_bytes());
         }
         bytes.extend_from_slice(&0_u16.to_le_bytes());
@@ -866,14 +830,13 @@ fn encode_reg_logfontw(face: &str, height_px: i32, font_weight: i32) -> String {
 }
 
 /// Fonts that Windows apps take characters from which the font of the text does not have, in this order
-/// (`FontLink\SystemLink`, `file,family`). The first 73 come with `noto-fonts` and `noto-fonts-cjk`; `NeoDesk Emoji`
-/// follows them because some emoji are plain symbols in Noto (#194); `Plangothic P1` and `Plangothic P2`
+/// (`FontLink\SystemLink`, `file,family`). [`linked_fonts`] adds the fonts for Han characters after `Noto Sans`, which is
+/// first because it knows where accents go on Latin, Greek, and Cyrillic letters (#255). All but the last three come with
+/// `noto-fonts`; `NeoDesk Emoji` follows them because some emoji are plain symbols in Noto (#194); `Plangothic P1` and `Plangothic P2`
 /// (`plangothic-fonts-neodesk`) sit strictly last for CJK Unified Ideographs Extensions B–I (`U+20000`–`U+3FFFF`) so
 /// they never shadow BMP CJK in Noto or emoji in `NeoDesk Emoji` (#200).
-const LINKED_FONTS: [&str; 76] = [
-    "NotoSansCJK-Regular.ttc,Noto Sans CJK JP",
-    "NotoSansCJK-Regular.ttc,Noto Sans CJK SC",
-    "NotoSansCJK-Regular.ttc,Noto Sans CJK KR",
+const LINKED_FONTS: [&str; 73] = [
+    "NotoSans-Regular.ttf,Noto Sans",
     "NotoSansSymbols2-Regular.ttf,Noto Sans Symbols 2",
     "NotoSansDevanagari-Regular.ttf,Noto Sans Devanagari",
     "NotoSansThai-Regular.ttf,Noto Sans Thai",
@@ -881,7 +844,6 @@ const LINKED_FONTS: [&str; 76] = [
     "NotoSansSinhala-Regular.ttf,Noto Sans Sinhala",
     "NotoSerifTibetan-Regular.ttf,Noto Serif Tibetan",
     "NotoSansThaana-Regular.ttf,Noto Sans Thaana",
-    "NotoSans-Regular.ttf,Noto Sans",
     "NotoSansMath-Regular.ttf,Noto Sans Math",
     "NotoSansYi-Regular.ttf,Noto Sans Yi",
     "NotoSansEgyptianHieroglyphs-Regular.ttf,Noto Sans EgyptHiero",
@@ -949,17 +911,209 @@ const LINKED_FONTS: [&str; 76] = [
     "PlangothicP2-Regular.ttf,Plangothic P2",
 ];
 
+/// Which form of the Han characters a language uses, as in the names of the Noto CJK fonts. Windows goes by the language
+/// of the system too, and uses the Japanese forms where the language has none of its own.
+fn han_form(language: &str) -> &'static str {
+    let language = language.replace('-', "_").to_ascii_lowercase();
+    match language.split(['.', '@']).next().unwrap_or_default() {
+        "zh_tw" => "TC",
+        "zh_hk" | "zh_mo" => "HK",
+        l if l == "zh" || l.starts_with("zh_") => "SC",
+        l if l == "ko" || l.starts_with("ko_") => "KR",
+        _ => "JP",
+    }
+}
+
+/// The complete list of linked fonts, with the Han characters as `language` writes them.
+fn linked_fonts(language: &str) -> Vec<String> {
+    let own = han_form(language);
+    let han = std::iter::once(own).chain(["JP", "SC", "KR"].into_iter().filter(|form| *form != own));
+    let mut fonts: Vec<String> = LINKED_FONTS.iter().map(ToString::to_string).collect();
+    fonts.splice(1..1, han.map(|form| format!("NotoSansCJK-Regular.ttc,Noto Sans CJK {form}")));
+    fonts
+}
+
+/// The language of the user's system, as programs started from here get it.
+fn system_language() -> String {
+    ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .unwrap_or_default()
+}
+
+/// Fonts for one country's writing take Han characters in the forms of that country, whatever the language of the system:
+/// name on Windows, form, and whether the characters have serifs.
+const HAN_FONTS: [(&str, &str, bool); 19] = [
+    ("Microsoft YaHei", "SC", false),
+    ("Microsoft YaHei Light", "SC", false),
+    ("Microsoft YaHei UI", "SC", false),
+    ("SimSun", "SC", true),
+    ("NSimSun", "SC", true),
+    ("SimSun-ExtB", "SC", true),
+    ("Microsoft JhengHei", "TC", false),
+    ("Microsoft JhengHei UI", "TC", false),
+    ("MingLiU-ExtB", "TC", true),
+    ("Malgun Gothic", "KR", false),
+    ("Malgun Gothic Semilight", "KR", false),
+    ("Yu Gothic", "JP", false),
+    ("Yu Gothic Light", "JP", false),
+    ("Yu Gothic Medium", "JP", false),
+    ("Yu Gothic UI", "JP", false),
+    ("MS Gothic", "JP", false),
+    ("MS PGothic", "JP", false),
+    ("MS UI Gothic", "JP", false),
+    ("MS Mincho", "JP", true),
+];
+
+/// A font of the package `app-fonts-neodesk`, which stands in for a font of Windows.
+pub struct AppFont {
+    /// The file in [`APP_FONTS_DIR`].
+    pub file: &'static str,
+    /// The name of the family.
+    pub family: &'static str,
+    /// `Regular`, `Bold`, `Italic`, or `Bold Italic`.
+    pub style: &'static str,
+    /// The font that Windows apps ask for.
+    pub stands_for: &'static str,
+    /// Its name in the registry's list of fonts on Windows; empty if it is not the first font of its file there.
+    pub listed_as: &'static str,
+    /// Its file in `C:\Windows\Fonts` on Windows; empty if it is not the first font of that file.
+    pub windows_file: &'static str,
+    /// Its full name on Windows, with the style.
+    pub full_name: &'static str,
+    /// Its `PostScript` name on Windows.
+    pub post_script_name: &'static str,
+    /// The typographic family on Windows, `Segoe UI` for `Segoe UI Light`; empty if the font has none.
+    pub typographic_family: &'static str,
+    /// The style in that family, `Light` for `Segoe UI Light`; empty if the font has none.
+    pub typographic_style: &'static str,
+}
+
+impl AppFont {
+    /// The name of the file in an app's `C:\Windows\Fonts`: programs open fonts there by their Windows file name (#263).
+    #[must_use]
+    pub fn file_for_apps(&self) -> &'static str {
+        if self.windows_file.is_empty() { self.file } else { self.windows_file }
+    }
+}
+
+/// Where the package `app-fonts-neodesk` has its fonts.
+pub const APP_FONTS_DIR: &str = "/usr/share/fonts/app-fonts-neodesk";
+
+/// The list of the fonts in that package (`packaging/app-fonts/table.py` writes it).
+pub const APP_FONTS: &str = include_str!("../../../packaging/app-fonts/fonts.txt");
+
+/// All fonts that stand in for a font of Windows.
+pub fn app_fonts() -> impl Iterator<Item = AppFont> {
+    APP_FONTS.lines().filter_map(|line| {
+        let mut part = line.split('|');
+        Some(AppFont {
+            file: part.next()?,
+            family: part.next()?,
+            style: part.next()?,
+            stands_for: part.next()?,
+            listed_as: part.next()?,
+            windows_file: part.next()?,
+            full_name: part.next()?,
+            post_script_name: part.next()?,
+            typographic_family: part.next()?,
+            typographic_style: part.next()?,
+        })
+    })
+}
+
+/// Names that NeoDesk up to 0.2.12 gave to other fonts, in `FontSubstitutes` and in Wine's `Replacements`. Windows has none of
+/// them there, an app that brings its own font of that name got the stand-in instead (#261), and the fonts have these names
+/// themselves now.
+const FORMER_SUBSTITUTES: [&str; 17] = [
+    "Segoe UI",
+    "Segoe UI Light",
+    "Segoe UI Semilight",
+    "Segoe UI Semibold",
+    "Microsoft Sans Serif",
+    "Consolas",
+    "Lucida Console",
+    "Arial Black",
+    "Arial Narrow",
+    "Georgia",
+    "Comic Sans MS",
+    "Calibri",
+    "Calibri Light",
+    "Cambria",
+    "Arial",
+    "Times New Roman",
+    "Courier New",
+];
+
+/// Fonts that NeoDesk up to 0.2.12 listed in the registry under its own names. Apps find them under the names of Windows now.
+fn former_font_titles() -> impl Iterator<Item = String> {
+    app_fonts().filter(|font| font.family.starts_with("NeoDesk ")).map(|font| {
+        if font.style == "Regular" { font.family.into() } else { format!("{} {}", font.family, font.style) }
+    })
+}
+
+/// The registry entries that give Windows apps their fonts: the list of files, and where characters come from that a font
+/// doesn't have. The files have the names of Windows (`provision::name_app_fonts`), so no name leads to another font. A font
+/// that is really there comes before its stand-in: Wine knows the stand-ins by the maker's mark in the file.
+fn render_fonts(out: &mut String, language: &str) {
+    out.push_str("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts]\r\n");
+    for title in former_font_titles() {
+        let _ = write!(out, "\"{title} (TrueType)\"=-\r\n");
+    }
+    for font in app_fonts() {
+        let title = if font.listed_as.is_empty() { font.full_name } else { font.listed_as };
+        let _ = write!(out, "\"{title} (TrueType)\"=\"{}\"\r\n", font.file_for_apps());
+    }
+    for (title, file) in [
+        ("NeoDesk Emoji (TrueType)", "NeoDeskEmoji.ttf"),
+        ("Selawik (TrueType)", "selawk.ttf"),
+        ("Selawik Bold (TrueType)", "selawkb.ttf"),
+        ("Selawik Light (TrueType)", "selawkl.ttf"),
+        ("Selawik Semibold (TrueType)", "selawksb.ttf"),
+        ("Selawik Semilight (TrueType)", "selawksl.ttf"),
+        ("Carlito (TrueType)", "Carlito-Regular.ttf"),
+        ("Carlito Bold (TrueType)", "Carlito-Bold.ttf"),
+        ("Carlito Italic (TrueType)", "Carlito-Italic.ttf"),
+        ("Carlito Bold Italic (TrueType)", "Carlito-BoldItalic.ttf"),
+        ("Caladea (TrueType)", "Caladea-Regular.ttf"),
+        ("Caladea Bold (TrueType)", "Caladea-Bold.ttf"),
+        ("Caladea Italic (TrueType)", "Caladea-Italic.ttf"),
+        ("Caladea Bold Italic (TrueType)", "Caladea-BoldItalic.ttf"),
+        ("EmojiOne (OpenType)", "EmojiOneColor.otf"),
+    ] {
+        let _ = write!(out, "\"{title}\"=\"{file}\"\r\n");
+    }
+    out.push_str("\r\n[HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements]\r\n");
+    out.push_str("\"MS Shell Dlg\"=-\r\n\"MS Shell Dlg 2\"=-\r\n\"Tahoma\"=-\r\n");
+    for name in FORMER_SUBSTITUTES {
+        let _ = write!(out, "\"{name}\"=-\r\n");
+    }
+    out.push_str("\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes]\r\n");
+    out.push_str("\"MS Shell Dlg\"=\"Microsoft Sans Serif\"\r\n\"MS Shell Dlg 2\"=\"Tahoma\"\r\n\"Tahoma\"=-\r\n");
+    for name in FORMER_SUBSTITUTES {
+        let _ = write!(out, "\"{name}\"=-\r\n");
+    }
+    // Wine takes what a font doesn't have from its own list first, then from the list of Tahoma (#144).
+    out.push_str("\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink]\r\n");
+    let _ = write!(out, "\"Tahoma\"={}\r\n", encode_reg_multi_sz(&linked_fonts(language)));
+    out.push_str("\"Microsoft Sans Serif\"=-\r\n");
+    for font in app_fonts() {
+        if let Some((_, form, serif)) = HAN_FONTS.iter().find(|(name, ..)| *name == font.stands_for) {
+            let kind = if *serif { "Serif" } else { "Sans" };
+            let link = format!("Noto{kind}CJK-Regular.ttc,Noto {kind} CJK {form}");
+            let _ = write!(out, "\"{}\"={}\r\n", font.full_name, encode_reg_multi_sz(&[link]));
+        }
+    }
+    out.push_str("\r\n");
+}
+
 /// Generate a pure-text `.reg` file configuring graphics driver (`wayland`/`x11`), disabling
 /// `winemenubuilder`, silencing crash popups, enabling `ClearType` font smoothing, setting DPI,
 /// and syncing NeoDesk's active theme palette.
 #[must_use]
 #[allow(clippy::too_many_lines)] // full universal OS-wide Windows registry configuration (DPI, fonts, shims, HID, palette)
-pub fn render_registry_patch_with_options(
-    driver: GraphicsDriver,
-    palette: Option<Win32Palette>,
-    dpi: u32,
-    preserve_core_fonts: bool,
-) -> String {
+pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Win32Palette>, dpi: u32) -> String {
     let drv = match driver {
         // Prefer native Wayland (`winewayland.drv`), with automatic X11 (`XWayland`) fallback
         // for per-process X11 apps (such as Creative Cloud Desktop's CEF 116 shell) that share a
@@ -1182,104 +1336,7 @@ pub fn render_registry_patch_with_options(
     out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows]\r\n");
     out.push_str("\"AppInit_DLLs\"=\"neodesk_compat_shim.dll\"\r\n");
     out.push_str("\"LoadAppInit_DLLs\"=dword:00000001\r\n\r\n");
-    out.push_str("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts]\r\n");
-    for (title, file) in [
-        ("NeoDesk Black (TrueType)", "NeoDeskBlack.ttf"),
-        ("NeoDesk Book (TrueType)", "NeoDeskBook.ttf"),
-        ("NeoDesk Book Bold (TrueType)", "NeoDeskBookBold.ttf"),
-        ("NeoDesk Book Italic (TrueType)", "NeoDeskBookItalic.ttf"),
-        ("NeoDesk Book Bold Italic (TrueType)", "NeoDeskBookBoldItalic.ttf"),
-        ("NeoDesk Code (TrueType)", "NeoDeskCode.ttf"),
-        ("NeoDesk Code Bold (TrueType)", "NeoDeskCodeBold.ttf"),
-        ("NeoDesk Comic (TrueType)", "NeoDeskComic.ttf"),
-        ("NeoDesk Comic Bold (TrueType)", "NeoDeskComicBold.ttf"),
-        ("NeoDesk Console (TrueType)", "NeoDeskConsole.ttf"),
-        ("NeoDesk Dialog (TrueType)", "NeoDeskDialog.ttf"),
-        ("NeoDesk Mono (TrueType)", "NeoDeskMono.ttf"),
-        ("NeoDesk Mono Bold (TrueType)", "NeoDeskMonoBold.ttf"),
-        ("NeoDesk Mono Italic (TrueType)", "NeoDeskMonoItalic.ttf"),
-        ("NeoDesk Mono Bold Italic (TrueType)", "NeoDeskMonoBoldItalic.ttf"),
-        ("NeoDesk Narrow (TrueType)", "NeoDeskNarrow.ttf"),
-        ("NeoDesk Narrow Bold (TrueType)", "NeoDeskNarrowBold.ttf"),
-        ("NeoDesk Narrow Italic (TrueType)", "NeoDeskNarrowItalic.ttf"),
-        ("NeoDesk Narrow Bold Italic (TrueType)", "NeoDeskNarrowBoldItalic.ttf"),
-        ("NeoDesk Sans (TrueType)", "NeoDeskSans.ttf"),
-        ("NeoDesk Sans Bold (TrueType)", "NeoDeskSansBold.ttf"),
-        ("NeoDesk Sans Italic (TrueType)", "NeoDeskSansItalic.ttf"),
-        ("NeoDesk Sans Bold Italic (TrueType)", "NeoDeskSansBoldItalic.ttf"),
-        ("NeoDesk Serif (TrueType)", "NeoDeskSerif.ttf"),
-        ("NeoDesk Serif Bold (TrueType)", "NeoDeskSerifBold.ttf"),
-        ("NeoDesk Serif Italic (TrueType)", "NeoDeskSerifItalic.ttf"),
-        ("NeoDesk Serif Bold Italic (TrueType)", "NeoDeskSerifBoldItalic.ttf"),
-        ("NeoDesk Emoji (TrueType)", "NeoDeskEmoji.ttf"),
-        ("NeoDesk UI (TrueType)", "NeoDeskUI.ttf"),
-        ("NeoDesk UI Bold (TrueType)", "NeoDeskUIBold.ttf"),
-        ("NeoDesk UI Light (TrueType)", "NeoDeskUILight.ttf"),
-        ("NeoDesk UI Semibold (TrueType)", "NeoDeskUISemibold.ttf"),
-        ("NeoDesk UI Semilight (TrueType)", "NeoDeskUISemilight.ttf"),
-        ("Selawik (TrueType)", "selawk.ttf"),
-        ("Selawik Bold (TrueType)", "selawkb.ttf"),
-        ("Selawik Light (TrueType)", "selawkl.ttf"),
-        ("Selawik Semibold (TrueType)", "selawksb.ttf"),
-        ("Selawik Semilight (TrueType)", "selawksl.ttf"),
-        ("Carlito (TrueType)", "Carlito-Regular.ttf"),
-        ("Carlito Bold (TrueType)", "Carlito-Bold.ttf"),
-        ("Carlito Italic (TrueType)", "Carlito-Italic.ttf"),
-        ("Carlito Bold Italic (TrueType)", "Carlito-BoldItalic.ttf"),
-        ("Caladea (TrueType)", "Caladea-Regular.ttf"),
-        ("Caladea Bold (TrueType)", "Caladea-Bold.ttf"),
-        ("Caladea Italic (TrueType)", "Caladea-Italic.ttf"),
-        ("Caladea Bold Italic (TrueType)", "Caladea-BoldItalic.ttf"),
-        ("EmojiOne (OpenType)", "EmojiOneColor.otf"),
-    ] {
-        let _ = write!(out, "\"{title}\"=\"{file}\"\r\n");
-    }
-    out.push_str("\r\n");
-    // Exact Windows 11 metric-matched OFL NeoDesk * font substitutions (#144, #153, #155).
-    // Leave Tahoma unaliased ("Tahoma"=-) so Wine uses its native metric-exact Tahoma AND
-    // resolves FontLink\SystemLink fallback chains cleanly across all fonts (#144).
-    for section in [
-        "HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements",
-        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes",
-    ] {
-        let core_overrides = if preserve_core_fonts {
-            "\"Arial\"=-\r\n\"Times New Roman\"=-\r\n\"Courier New\"=-\r\n"
-        } else {
-            "\"Arial\"=\"NeoDesk Sans\"\r\n\"Times New Roman\"=\"NeoDesk Serif\"\r\n\"Courier New\"=\"NeoDesk Mono\"\r\n"
-        };
-        let _ = write!(
-            out,
-            "[{section}]\r\n\
-             \"Segoe UI\"=\"NeoDesk UI\"\r\n\
-             \"Segoe UI Light\"=\"NeoDesk UI Light\"\r\n\
-             \"Segoe UI Semilight\"=\"NeoDesk UI Semilight\"\r\n\
-             \"Segoe UI Semibold\"=\"NeoDesk UI Semibold\"\r\n\
-             \"Microsoft Sans Serif\"=\"NeoDesk Dialog\"\r\n\
-             \"MS Shell Dlg\"=\"NeoDesk Dialog\"\r\n\
-             \"MS Shell Dlg 2\"=\"Tahoma\"\r\n\
-             \"Consolas\"=\"NeoDesk Code\"\r\n\
-             \"Lucida Console\"=\"NeoDesk Console\"\r\n\
-             \"Arial Black\"=\"NeoDesk Black\"\r\n\
-             \"Arial Narrow\"=\"NeoDesk Narrow\"\r\n\
-             \"Georgia\"=\"NeoDesk Book\"\r\n\
-             \"Comic Sans MS\"=\"NeoDesk Comic\"\r\n\
-             \"Calibri\"=\"Carlito\"\r\n\
-             \"Calibri Light\"=\"Carlito\"\r\n\
-             \"Cambria\"=\"Caladea\"\r\n\
-             {core_overrides}\
-             \"Tahoma\"=-\r\n\r\n"
-        );
-    }
-    // Multilingual & symbol glyph fallback chain strictly on Tahoma (#144): Wine applies
-    // Tahoma's SystemLink list to every font as its default fallback chain, whereas setting
-    // a SystemLink entry on an uninstalled/aliased face causes incorrect metrics.
-    let tahoma_links = encode_reg_multi_sz(&LINKED_FONTS);
-    let _ = write!(
-        out,
-        "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink]\r\n\
-         \"Tahoma\"={tahoma_links}\r\n\
-         \"Microsoft Sans Serif\"=-\r\n\r\n"
-    );
+    render_fonts(&mut out, &system_language());
     for hive in ["HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"] {
         let _ = write!(
             out,
@@ -1388,24 +1445,6 @@ pub fn read_registry_patch(path: &Path) -> std::io::Result<String> {
         return String::from_utf16(&units).map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err));
     }
     String::from_utf8(raw).map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
-}
-
-/// Generate a pure-text `.reg` file at `dpi` with metric-compatible Liberation core-font fallbacks.
-#[must_use]
-pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Win32Palette>, dpi: u32) -> String {
-    render_registry_patch_with_options(driver, palette, dpi, false)
-}
-
-/// Generate a pure-text `.reg` file tailored to `prefix_path`, preserving genuine Microsoft Core
-/// Fonts when present in `C:\windows\Fonts`.
-#[must_use]
-pub fn render_registry_patch_for_prefix(
-    prefix_path: &Path,
-    driver: GraphicsDriver,
-    palette: Option<Win32Palette>,
-    dpi: u32,
-) -> String {
-    render_registry_patch_with_options(driver, palette, dpi, prefix_has_core_fonts(prefix_path))
 }
 
 /// Generate a pure-text `.reg` file at default 96 DPI (preserving existing API compatibility).
@@ -1667,7 +1706,7 @@ pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -
             } else {
                 manifest.dpi
             };
-            let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, Some(palette), dpi);
+            let reg = render_registry_patch_with_dpi(manifest.driver, Some(palette), dpi);
             if write_registry_patch(&pfx.join("neodesk.reg"), &reg).is_ok() {
                 updated += 1;
             }
@@ -1831,13 +1870,12 @@ mod tests {
         assert!(reg.contains("\"CurrentBuildNumber\"=\"26100\""));
         assert!(reg.contains("Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion]"));
         assert!(reg.contains("\"EmojiOne (OpenType)\"=\"EmojiOneColor.otf\""));
-        assert!(reg.contains("\"Arial\"=\"NeoDesk Sans\""));
-        assert!(reg.contains("\"Segoe UI\"=\"NeoDesk UI\""));
-        assert!(reg.contains("\"MS Shell Dlg\"=\"NeoDesk Dialog\""));
+        assert!(reg.contains("\"Arial\"=-") && !reg.contains("NeoDesk Sans\"\r\n"));
+        assert!(reg.contains("\"Segoe UI (TrueType)\"=\"segoeui.ttf\""));
+        assert!(reg.contains("\"MS Shell Dlg\"=\"Microsoft Sans Serif\""));
         assert!(reg.contains("\"MS Shell Dlg 2\"=\"Tahoma\""));
         assert!(reg.contains("\"Tahoma\"=-"));
         assert!(reg.contains("FontLink\\SystemLink]\r\n\"Tahoma\"=hex(7):"));
-        assert!(reg.contains(&format!("\"Tahoma\"={}\r\n", encode_reg_multi_sz(&LINKED_FONTS))));
         assert!(reg.contains("\"NeoDesk Emoji (TrueType)\"=\"NeoDeskEmoji.ttf\""));
         assert!(reg.contains("\"CaptionHeight\"=\"-330\""));
         assert!(reg.contains("\"CaptionWidth\"=\"-540\""));
@@ -1878,11 +1916,6 @@ mod tests {
         dxvk_manifest.runtime_verbs.push("dxvk".to_owned());
         let wl_env = build_launch_env(&dxvk_manifest, &pfx, true);
         assert_eq!(wl_env.get("DXVK_CONFIG").map(String::as_str), Some("dxgi.enableDummyCompositionSwapchain = True"));
-
-        let core_reg = render_registry_patch_with_options(GraphicsDriver::Wayland, None, 192, true);
-        assert!(core_reg.contains("\"Arial\"=-"));
-        assert!(core_reg.contains("\"Times New Roman\"=-"));
-        assert!(core_reg.contains("\"Courier New\"=-"));
 
         let entry = render_desktop_entry(&manifest);
         assert!(entry.contains("Exec=neodesk compat launch demo"));
@@ -2085,46 +2118,98 @@ mod tests {
     #[test]
     fn linked_fonts_have_a_file_and_a_name_that_gdi_can_use() {
         let mut seen = std::collections::HashSet::new();
-        for entry in LINKED_FONTS {
+        let fonts = linked_fonts("en_US.UTF-8");
+        for entry in &fonts {
             let (file, family) = entry.split_once(',').expect("file,family");
             assert!(matches!(file.rsplit_once('.'), Some((_, "ttf" | "ttc"))), "{entry}");
             assert!(!family.is_empty() && !family.contains(',') && family.trim() == family, "{entry}");
             assert!(seen.insert(entry), "{entry} is listed twice");
         }
-        let emoji = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/os/fonts/neodesk-win/wine/NeoDeskEmoji.ttf");
-        assert!(emoji.is_file());
-        let noto_cjk =
-            LINKED_FONTS.iter().position(|e| e.starts_with("NotoSansCJK-Regular.ttc,")).expect("Noto Sans CJK entry");
-        let emoji_pos =
-            LINKED_FONTS.iter().position(|e| *e == "NeoDeskEmoji.ttf,NeoDesk Emoji").expect("NeoDesk Emoji entry");
-        let p1 = LINKED_FONTS
-            .iter()
-            .position(|e| *e == "PlangothicP1-Regular.ttf,Plangothic P1")
-            .expect("Plangothic P1 entry");
-        let p2 = LINKED_FONTS
-            .iter()
-            .position(|e| *e == "PlangothicP2-Regular.ttf,Plangothic P2")
-            .expect("Plangothic P2 entry");
-        assert!(noto_cjk < emoji_pos && emoji_pos < p1 && p1 < p2);
+        assert_eq!(fonts[0], "NotoSans-Regular.ttf,Noto Sans", "accents (#255)");
+        let last = [
+            "NeoDeskEmoji.ttf,NeoDesk Emoji",
+            "PlangothicP1-Regular.ttf,Plangothic P1",
+            "PlangothicP2-Regular.ttf,Plangothic P2",
+        ];
+        assert_eq!(fonts[fonts.len() - 3..], last);
+        for (language, forms) in [
+            ("en_US.UTF-8", ["JP", "SC", "KR"].as_slice()),
+            ("ja_JP.UTF-8", &["JP", "SC", "KR"]),
+            ("zh_CN.UTF-8", &["SC", "JP", "KR"]),
+            ("zh-Hans", &["SC", "JP", "KR"]),
+            ("zh_TW.UTF-8", &["TC", "JP", "SC", "KR"]),
+            ("zh_HK", &["HK", "JP", "SC", "KR"]),
+            ("ko_KR.UTF-8@x", &["KR", "JP", "SC"]),
+            ("kok_IN", &["JP", "SC", "KR"]),
+            ("", &["JP", "SC", "KR"]),
+        ] {
+            let fonts = linked_fonts(language);
+            for (n, form) in forms.iter().enumerate() {
+                assert_eq!(fonts[n + 1], format!("NotoSansCJK-Regular.ttc,Noto Sans CJK {form}"), "{language}");
+            }
+            assert_eq!(fonts.len(), LINKED_FONTS.len() + forms.len(), "{language}");
+        }
     }
 
     #[test]
-    fn builds_full_launch_env_gamescope_args_core_fonts_and_start_menu_lnk_discovery() {
+    fn windows_apps_get_a_font_for_every_windows_name() {
+        let mut out = String::new();
+        render_fonts(&mut out, "en_US.UTF-8");
+        let section = |name: &str| {
+            let start = out.find(&format!("{name}]\r\n")).expect(name) + name.len() + 3;
+            let end = out[start..].find("\r\n\r\n").map_or(out.len(), |end| start + end);
+            &out[start..end]
+        };
+        let (files, replaced) = (section("CurrentVersion\\Fonts"), section("Fonts\\Replacements"));
+        let substitutes = section("CurrentVersion\\FontSubstitutes");
+        let links = section("FontLink\\SystemLink");
+
+        assert!(replaced.lines().all(|line| line.ends_with("=-")), "every font has its own name (#264)");
+        assert!(FORMER_SUBSTITUTES.iter().all(|name| replaced.contains(&format!("\"{name}\"=-"))));
+        assert_eq!(app_fonts().count(), APP_FONTS.lines().count());
+
+        let mut seen = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        for font in app_fonts() {
+            assert!(Path::new(font.file).extension().is_some_and(|e| e == "ttf"), "{}", font.file);
+            assert!(["Regular", "Bold", "Italic", "Bold Italic"].contains(&font.style), "{}", font.file);
+            assert_eq!(font.listed_as.is_empty(), font.windows_file.is_empty(), "{}", font.file);
+            assert!(seen.insert(font.file_for_apps().to_lowercase()), "{} is there twice", font.file_for_apps());
+            assert!(files.contains(&format!("(TrueType)\"=\"{}\"", font.file_for_apps())), "{}", font.file);
+            assert!(names.insert(("full", font.full_name)), "{}", font.full_name);
+            assert!(names.insert(("PostScript", font.post_script_name)), "{}", font.post_script_name);
+            assert!(font.full_name.starts_with(font.stands_for), "{}", font.full_name);
+            assert!(font.post_script_name.is_ascii() && !font.post_script_name.is_empty(), "{}", font.full_name);
+            assert_eq!(font.typographic_family.is_empty(), font.typographic_style.is_empty(), "{}", font.full_name);
+            assert!(!substitutes.contains(&format!("\"{}\"=\"", font.stands_for)), "{} (#261)", font.stands_for);
+        }
+        assert!(app_fonts().count() > 200);
+        for line in
+            ["\"Arial Bold (TrueType)\"=\"arialbd.ttf\"", "\"Cambria & Cambria Math (TrueType)\"=\"cambria.ttc\""]
+        {
+            assert!(files.contains(line), "{line}");
+        }
+        assert!(files.contains("\"Cambria Math (TrueType)\"=\"NeoDeskPaperMath.ttf\""));
+        assert!(files.contains("\"NeoDesk Sans Bold (TrueType)\"=-"), "the list of older versions goes");
+        assert!(substitutes.contains("\"Segoe UI\"=-") && substitutes.contains("\"MS Shell Dlg 2\"=\"Tahoma\""));
+
+        let link = |font: &str| format!("\"{font}\"=");
+        for (name, form, _) in HAN_FONTS {
+            let font = app_fonts().find(|font| font.stands_for == name).expect(name);
+            assert!(links.contains(&link(font.full_name)), "{name}: {form}");
+        }
+        let china = encode_reg_multi_sz(&["NotoSansCJK-Regular.ttc,Noto Sans CJK SC"]);
+        assert!(links.contains(&format!("\"Microsoft YaHei Bold\"={china}")));
+        let song = encode_reg_multi_sz(&["NotoSerifCJK-Regular.ttc,Noto Serif CJK SC"]);
+        assert!(links.contains(&format!("{}{song}", link("SimSun"))));
+    }
+
+    #[test]
+    fn builds_full_launch_env_gamescope_args_and_start_menu_lnk_discovery() {
         let td = tempfile::tempdir().expect("tempdir");
         let pfx = td.path().join("pfx_test");
         let fonts = pfx.join("pfx/drive_c/windows/Fonts");
         fs::create_dir_all(&fonts).unwrap();
-        assert!(!prefix_has_core_fonts(&pfx));
-        // Regular-only Wine stub TTFs must NOT be misclassified as genuine MS Core Fonts (#153).
-        for f in ["arial.ttf", "times.ttf", "cour.ttf"] {
-            fs::write(fonts.join(f), b"ttf").unwrap();
-        }
-        assert!(!prefix_has_core_fonts(&pfx));
-        for f in ["arialbd.ttf", "timesbd.ttf", "courbd.ttf"] {
-            fs::write(fonts.join(f), b"ttf").unwrap();
-        }
-        assert!(prefix_has_core_fonts(&pfx));
-
         // Cover every branch of build_launch_env & build_gamescope_args
         let mut m = sample_manifest("synth", "Synth", "/tmp/synth.exe", WindowsEngine::GeProton);
         m.is_game = true;
