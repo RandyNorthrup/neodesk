@@ -231,20 +231,16 @@ mod tests {
             ..LIGHT
         };
         let font = with_names(FONT, &semilight).expect("renamed");
-        for (id, new) in [
-            (16, "Segoe UI Variable"),
-            (17, "Text Semilight"),
-            (21, "Segoe UI Variable Text"),
-            (22, "Semilight"),
-        ] {
+        for (id, new) in
+            [(16, "Segoe UI Variable"), (17, "Text Semilight"), (21, "Segoe UI Variable Text"), (22, "Semilight")]
+        {
             assert_eq!(name(&font, id), [new], "{id}");
         }
     }
 
     #[test]
     fn a_font_without_typographic_names_loses_the_old_ones() {
-        let plain =
-            FontNames { typographic_family: "", typographic_style: "", ..LIGHT };
+        let plain = FontNames { typographic_family: "", typographic_style: "", ..LIGHT };
         let named = FontNames { listed_family: "Segoe UI", listed_style: "Light Italic", ..LIGHT };
         let font = with_names(&with_names(FONT, &named).unwrap(), &plain).expect("renamed");
         for id in [16, 17, 21, 22] {
