@@ -28,7 +28,7 @@ use neodesk_compat_core::office_c2r::{
 use neodesk_compat_core::pe;
 use neodesk_compat_core::prefix::{
     AppManifest, GraphicsDriver, WindowsEngine, ensure_isolated_library_link, prefix_dir,
-    render_registry_patch_with_dpi, save_manifest, sync_user_folder_links,
+    render_registry_patch_with_dpi, save_manifest, sync_user_folder_links, write_registry_patch,
 };
 use neodesk_core::paths::XdgDirs;
 
@@ -765,7 +765,7 @@ pub fn install_office_c2r_with_progress(
     };
 
     let neodesk_reg = render_registry_patch_with_dpi(manifest.driver, active_palette(dirs), dpi);
-    fs::write(pfx.join("neodesk.reg"), neodesk_reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    write_registry_patch(&pfx.join("neodesk.reg"), &neodesk_reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
     let _ = fs::write(pfx.join(OFFICE_DPI_AUTO_STAMP), b"1\n");
     save_manifest(&pfx, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
 

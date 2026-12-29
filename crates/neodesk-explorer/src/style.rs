@@ -6,6 +6,7 @@
 //! (`style/explorer.css`, which only places those values), and the accent (Q3: the NeoDesk theme's accent, with
 //! Fluent's lighter and darker accent shades derived from it).
 
+use gio::prelude::SettingsExt;
 use gtk::gdk;
 use neodesk_core::theme::model::Rgb;
 
@@ -90,11 +91,33 @@ pub fn font_family_css(font_spec: Option<&str>) -> String {
     )
 }
 
+fn has_explicit_desktop_font_config() -> bool {
+    if let Some(schema) =
+        gio::SettingsSchemaSource::default().and_then(|s| s.lookup("org.gnome.desktop.interface", true))
+        && schema.has_key("font-name")
+        && gio::Settings::new("org.gnome.desktop.interface").user_value("font-name").is_some()
+    {
+        return true;
+    }
+    let cfg_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")));
+    cfg_home.is_some_and(|dir| {
+        std::fs::read_to_string(dir.join("gtk-4.0/settings.ini"))
+            .is_ok_and(|s| s.lines().any(|l| l.trim_start().starts_with("gtk-font-name")))
+    })
+}
+
 /// Keep File Explorer's `--ContentControlThemeFontFamily` synchronized with `gtk-font-name` at startup and on live changes (`#163`).
+///
+/// Leaves Fluent's bundled `"Selawik"` default untouched when neither the user's `GSettings` nor
+/// `gtk-4.0/settings.ini` explicitly configured a desktop font (`THEME-10`, Q5).
 pub fn follow_font_family(display: &gdk::Display) {
     let provider = gtk::CssProvider::new();
     let settings = gtk::Settings::for_display(display);
-    provider.load_from_string(&font_family_css(settings.gtk_font_name().as_deref()));
+    if has_explicit_desktop_font_config() {
+        provider.load_from_string(&font_family_css(settings.gtk_font_name().as_deref()));
+    }
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_USER + TEXT_SCALE);
     settings.connect_gtk_font_name_notify(move |settings| {
         provider.load_from_string(&font_family_css(settings.gtk_font_name().as_deref()));

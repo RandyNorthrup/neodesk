@@ -21,7 +21,7 @@ use neodesk_compat_core::ops::inspect_file;
 use neodesk_compat_core::pe::{self, Subsystem};
 use neodesk_compat_core::prefix::{
     AppManifest, Win32Palette, ensure_isolated_library_link, prefix_dir, render_desktop_entry,
-    render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links,
+    render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links, write_registry_patch,
 };
 use neodesk_compat_core::recipes;
 use neodesk_core::paths::XdgDirs;
@@ -1110,7 +1110,7 @@ fn import_windows_app_into_compat(
         .or_else(|| theme_model::builtin("rose-gold").ok())
         .map(|t| Win32Palette::from_theme(&t));
     let reg = render_registry_patch_with_dpi(plan.driver, palette, 96);
-    fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    write_registry_patch(&pfx_root.join("neodesk.reg"), &reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
 
     let icon_path = inspection.icon.as_ref().filter(|ic| ic.is_png).and_then(|ic| {
         let icon_dir = dirs.data_home.join("icons").join("hicolor").join("256x256").join("apps");

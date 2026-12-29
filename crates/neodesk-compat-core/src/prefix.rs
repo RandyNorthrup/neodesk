@@ -401,7 +401,7 @@ pub fn repair_environment(prefix_path: &Path) -> std::io::Result<PathBuf> {
     }
     ensure_isolated_library_link(prefix_path)?;
     let reg = render_registry_patch_with_dpi(manifest.driver, None, manifest.dpi);
-    fs::write(prefix_path.join("neodesk.reg"), reg)?;
+    write_registry_patch(&prefix_path.join("neodesk.reg"), &reg)?;
     Ok(lib)
 }
 
@@ -1275,6 +1275,47 @@ pub fn render_registry_patch_with_options(
     out
 }
 
+/// Encode a Windows Registry Editor Version 5.00 `.reg` document as UTF-16LE with BOM (`0xFF, 0xFE`).
+///
+/// Wine's `regedit` only parses `hex(7):` (`REG_MULTI_SZ`) and `hex(2):` (`REG_EXPAND_SZ`) byte
+/// payloads as UTF-16LE when the `.reg` file begins with a UTF-16LE BOM; without the BOM, `regedit`
+/// treats each `0x00` byte as an ANSI NUL terminator and truncates `FontLink\SystemLink\Tahoma` and
+/// `PagingFiles` into single-character strings (`#144`, `#154`).
+#[must_use]
+pub fn encode_reg_file_utf16le(content: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + content.len().saturating_mul(2));
+    out.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in content.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
+}
+
+/// Write a Windows Registry Editor Version 5.00 `.reg` file encoded as UTF-16LE with BOM.
+///
+/// # Errors
+/// Returns an `io::Error` if writing `path` fails.
+pub fn write_registry_patch(path: &Path, content: &str) -> std::io::Result<()> {
+    fs::write(path, encode_reg_file_utf16le(content))
+}
+
+/// Read a `.reg` file written either in UTF-16LE with BOM (`0xFF, 0xFE`) or legacy UTF-8/ASCII.
+///
+/// # Errors
+/// Returns an `io::Error` if reading `path` fails or the file is invalid UTF-16LE/UTF-8.
+pub fn read_registry_patch(path: &Path) -> std::io::Result<String> {
+    let raw = fs::read(path)?;
+    if let Some(rest) = raw.strip_prefix(&[0xFF, 0xFE]) {
+        let (chunks, remainder) = rest.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "truncated UTF-16LE .reg file"));
+        }
+        let units: Vec<u16> = chunks.iter().copied().map(u16::from_le_bytes).collect();
+        return String::from_utf16(&units).map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err));
+    }
+    String::from_utf8(raw).map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
+}
+
 /// Generate a pure-text `.reg` file at `dpi` with metric-compatible Liberation core-font fallbacks.
 #[must_use]
 pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Win32Palette>, dpi: u32) -> String {
@@ -1521,7 +1562,7 @@ pub fn load_manifest(prefix_path: &Path) -> std::io::Result<AppManifest> {
 }
 
 fn parse_existing_reg_dpi(reg_path: &Path) -> Option<u32> {
-    let text = fs::read_to_string(reg_path).ok()?;
+    let text = read_registry_patch(reg_path).ok()?;
     for line in text.lines() {
         if let Some(hex) = line.trim().strip_prefix("\"LogPixels\"=dword:")
             && let Ok(val) = u32::from_str_radix(hex.trim(), 16)
@@ -1553,7 +1594,7 @@ pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -
                 manifest.dpi
             };
             let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, Some(palette), dpi);
-            if fs::write(pfx.join("neodesk.reg"), reg).is_ok() {
+            if write_registry_patch(&pfx.join("neodesk.reg"), &reg).is_ok() {
                 updated += 1;
             }
         }
@@ -1829,9 +1870,12 @@ mod tests {
 
         let forest = theme_model::builtin("forest-green").expect("forest-green");
         assert_eq!(sync_installed_app_palettes(&dirs, &forest), 1);
-        let reg = fs::read_to_string(pfx.join("neodesk.reg")).expect("read reg");
+        let raw = fs::read(pfx.join("neodesk.reg")).expect("read raw reg");
+        assert!(raw.starts_with(&[0xFF, 0xFE]), "neodesk.reg must start with UTF-16LE BOM for regedit hex(7)");
+        let reg = read_registry_patch(&pfx.join("neodesk.reg")).expect("read reg");
         let expected_hi = format!("\"Hilight\"=\"{} {} {}\"", forest.accent.r, forest.accent.g, forest.accent.b);
         assert!(reg.contains(&expected_hi), "missing active theme accent in reg:\n{reg}");
+        assert_eq!(parse_existing_reg_dpi(&pfx.join("neodesk.reg")), Some(96));
     }
 
     #[test]
@@ -2120,5 +2164,26 @@ mod tests {
         custom.extra_env.insert("VKD3D_CONFIG".to_owned(), "descriptor_heap".to_owned());
         let env_custom = build_launch_env_with_profile(&custom, pfx, true, true, true, &nvidia_only);
         assert_eq!(env_custom.get("VKD3D_CONFIG").map(String::as_str), Some("descriptor_heap"));
+    }
+
+    #[test]
+    fn write_and_read_registry_patch_handles_utf16le_bom_and_legacy_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let reg_path = dir.path().join("neodesk.reg");
+        let content = "Windows Registry Editor Version 5.00\r\n\r\n\"LogPixels\"=dword:00000090\r\n";
+        write_registry_patch(&reg_path, content).unwrap();
+        let raw = fs::read(&reg_path).unwrap();
+        assert!(raw.starts_with(&[0xFF, 0xFE]), "UTF-16LE BOM required for wine regedit hex(7) parsing");
+        assert_eq!(read_registry_patch(&reg_path).unwrap(), content);
+
+        // Legacy UTF-8 `.reg` files without BOM still read cleanly.
+        let legacy_path = dir.path().join("legacy.reg");
+        fs::write(&legacy_path, content.as_bytes()).unwrap();
+        assert_eq!(read_registry_patch(&legacy_path).unwrap(), content);
+
+        // Odd-byte truncated UTF-16LE file returns InvalidData instead of panicking.
+        let bad_path = dir.path().join("bad.reg");
+        fs::write(&bad_path, [0xFF, 0xFE, 0x57]).unwrap();
+        assert!(read_registry_patch(&bad_path).is_err());
     }
 }

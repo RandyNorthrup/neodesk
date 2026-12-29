@@ -25,6 +25,7 @@ use neodesk_compat_core::pkgmgr::{
 use neodesk_compat_core::prefix::{
     AppManifest, GraphicsDriver, WindowsEngine, discover_installed_shortcuts, ensure_isolated_library_link, prefix_dir,
     render_desktop_entry, render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links,
+    write_registry_patch,
 };
 use neodesk_core::paths::{self, XdgDirs};
 use rusqlite::{Connection, OpenFlags};
@@ -667,7 +668,7 @@ pub(crate) fn prepare_isolated_pkg_prefix(
     sync_user_folder_links(&pfx, &dirs.home);
     let dpi = primary_monitor_dpi();
     let reg = render_registry_patch_with_dpi(GraphicsDriver::Wayland, active_palette(dirs), dpi);
-    fs::write(pfx.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    write_registry_patch(&pfx.join("neodesk.reg"), &reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
 
     let manifest = AppManifest {
         app_id: app_id.to_owned(),

@@ -21,6 +21,7 @@ use neodesk_compat_core::pe;
 use neodesk_compat_core::prefix::{
     AppManifest, GraphicsDriver, WindowsEngine, discover_installed_shortcuts, ensure_isolated_library_link, prefix_dir,
     render_desktop_entry, render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links,
+    write_registry_patch,
 };
 use neodesk_core::paths::{self, XdgDirs};
 
@@ -232,7 +233,7 @@ pub fn execute_install_script<S: std::hash::BuildHasher>(
         let effective_dpi =
             neodesk_compat_core::prefix::resolve_effective_dpi(manifest.dpi, crate::primary_monitor_dpi());
         let reg = render_registry_patch_with_dpi(manifest.driver, crate::active_palette(dirs), effective_dpi);
-        fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+        write_registry_patch(&pfx_root.join("neodesk.reg"), &reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
     }
 
     let mut runtime_env = if is_native_linux { HashMap::new() } else { crate::build_windows_env(&manifest, &pfx_root) };

@@ -305,7 +305,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let desktop = dir.path().join("steam.desktop");
-        std::fs::write(&desktop, "[Desktop Entry]\nType=Application\nName=Steam\nExec=/usr/bin/steam %U\nIcon=steam\n")
+        std::fs::write(&desktop, "[Desktop Entry]\nType=Application\nName=Steam\nExec=/usr/bin/true %U\nIcon=steam\n")
             .unwrap();
         std::fs::set_permissions(&desktop, std::fs::Permissions::from_mode(0o755)).unwrap();
         let loc = Location::from_path(&desktop);
@@ -320,6 +320,6 @@ mod tests {
         assert_eq!(mode & 0o100, 0o100, "preserves executable bit");
         let app = gio_unix::DesktopAppInfo::from_filename(&desktop).expect("still valid launcher");
         assert_eq!(app.name(), "My Steam");
-        assert_eq!(app.commandline().unwrap().to_string_lossy(), "/usr/bin/steam %U");
+        assert_eq!(app.commandline().unwrap().to_string_lossy(), "/usr/bin/true %U");
     }
 }

@@ -460,10 +460,10 @@ impl Settings {
             icon.set_pixel_size(16);
             row.append(&icon);
             row.append(&gtk::Label::builder().label(info.title).xalign(0.0).build());
-            list.append(&row);
-            if let Some(list_row) = list.last_child().and_downcast::<gtk::ListBoxRow>() {
-                a11y::name(&list_row, info.title, None);
-            }
+            let list_row = gtk::ListBoxRow::new();
+            list_row.set_child(Some(&row));
+            a11y::name(&list_row, info.title, None);
+            list.append(&list_row);
         }
         list.set_header_func(|row, before| {
             let idx = usize::try_from(row.index()).ok();

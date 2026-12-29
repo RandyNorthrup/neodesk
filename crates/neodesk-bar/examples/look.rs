@@ -73,7 +73,16 @@ fn first_monitor(display: &gdk::Display) -> gdk::Monitor {
     display.monitors().item(0).and_downcast::<gdk::Monitor>().unwrap_or_else(|| fail("no monitor"))
 }
 
+fn pin_reviewed_bar_font() {
+    // Production `neodesk-bar` inherits the user's active GTK font (`#163`); pin `DejaVu Sans`
+    // in this test-only golden fixture so pixel diffs stay deterministic across CI and desktops.
+    if let Some(settings) = gtk4::Settings::default() {
+        settings.set_gtk_font_name(Some("DejaVu Sans 10"));
+    }
+}
+
 fn show_bar(shot: PathBuf) -> u8 {
+    pin_reviewed_bar_font();
     let display = gdk::Display::default().unwrap_or_else(|| fail("no display"));
     window::install_css(&display);
     let monitor = first_monitor(&display);
@@ -166,6 +175,7 @@ fn sheet(rows: &[Vec<u8>], path: &Path) {
 
 /// Every status icon state in every built-in theme: `<folder>/<theme>.png`, a row per state.
 fn show_icons(folder: PathBuf) -> u8 {
+    pin_reviewed_bar_font();
     let display = gdk::Display::default().unwrap_or_else(|| fail("no display"));
     window::install_css(&display);
     let monitor = first_monitor(&display);

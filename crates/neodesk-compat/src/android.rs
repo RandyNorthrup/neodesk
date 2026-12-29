@@ -26,8 +26,9 @@ const WAYDROID: &str = "/usr/bin/waydroid";
 const HELPER: &str = "/usr/lib/neodesk/neodesk-helper";
 const BSDTAR: &str = "/usr/bin/bsdtar";
 const SESSION_BOOT_TIMEOUT: Duration = Duration::from_secs(90);
-const WINDOW_MAP_TIMEOUT: Duration = Duration::from_secs(20);
-const WINDOW_RETRY_LAUNCH_AFTER: Duration = Duration::from_secs(8);
+const WINDOW_MAP_TIMEOUT: Duration = Duration::from_secs(35);
+const WINDOW_RETRY_LAUNCH_AFTER: Duration = Duration::from_secs(12);
+const WINDOW_STABLE_DURATION: Duration = Duration::from_secs(2);
 /// Expected unpacked image size on disk (~3.0 GiB) for real first-time download/unpack progress (`#125`).
 pub const EXPECTED_RUNTIME_UNPACKED_BYTES: u64 = 3 * 1024 * 1024 * 1024;
 /// Google Play Store package identifier inside the `GApps` Android runtime (`H263`).
@@ -1017,9 +1018,56 @@ pub fn sync_android_desktop_windows() {
     let _ = run_helper(&args);
 }
 
-/// Verify that the launched Android app's Wayland window actually appears on screen (retrying once
-/// after `WINDOW_RETRY_LAUNCH_AFTER` in case the container briefly paused or `ActivityManager` was
-/// still settling), fit it cleanly to its NeoDesk tile, and return an error if no window maps (`#125`).
+fn has_any_android_window(windows: &[neodesk_core::compositor::neodesk::WireWindow], expected_class: &str) -> bool {
+    windows.iter().any(|w| w.wm_class.eq_ignore_ascii_case(expected_class))
+}
+
+fn has_visible_android_window(windows: &[neodesk_core::compositor::neodesk::WireWindow], expected_class: &str) -> bool {
+    windows.iter().any(|w| w.wm_class.eq_ignore_ascii_case(expected_class) && w.width > 0 && w.height > 0)
+}
+
+#[derive(Debug, Default)]
+struct WindowStabilityTracker {
+    visible_since: Option<Instant>,
+    saw_any_window: bool,
+}
+
+impl WindowStabilityTracker {
+    /// Update stability state from the current compositor window list.
+    ///
+    /// Returns `(became_visible_now, is_stably_visible)`:
+    /// - Rejects `0×0` unmapped surfaces that have not yet committed a picture (`#125`).
+    /// - Resets the stability timer if the window closes or drops back to `0×0` while
+    ///   transitioning between activities (e.g. Google Play's first-run splash-to-sign-in handoff).
+    fn update(
+        &mut self,
+        windows: &[neodesk_core::compositor::neodesk::WireWindow],
+        expected_class: &str,
+        now: Instant,
+        stable_for: Duration,
+    ) -> (bool, bool) {
+        if has_any_android_window(windows, expected_class) {
+            self.saw_any_window = true;
+        }
+        if has_visible_android_window(windows, expected_class) {
+            match self.visible_since {
+                None => {
+                    self.visible_since = Some(now);
+                    (true, stable_for.is_zero())
+                }
+                Some(since) => (false, now.saturating_duration_since(since) >= stable_for),
+            }
+        } else {
+            self.visible_since = None;
+            (false, false)
+        }
+    }
+}
+
+/// Verify that the launched Android app's Wayland window actually renders a non-zero picture that
+/// stays visible (never treating a `0×0` unmapped surface or a transient splash that immediately
+/// vanishes as success — `#125`), fit it cleanly to its NeoDesk tile, and return an error if no
+/// stable window maps before `WINDOW_MAP_TIMEOUT`.
 fn verify_and_fit_android_window(
     package_name: &str,
     display_name: &str,
@@ -1033,25 +1081,30 @@ fn verify_and_fit_android_window(
     let expected_class = format!("waydroid.{package_name}");
     let start = Instant::now();
     let deadline = start + WINDOW_MAP_TIMEOUT;
+    let mut tracker = WindowStabilityTracker::default();
     let mut retried = false;
     while Instant::now() < deadline {
         if cancel.is_some_and(CancelHandle::is_cancelled) {
             return Err("Setup canceled.".to_owned());
         }
-        if let Ok(windows) = comp.wire_windows()
-            && windows.iter().any(|w| w.wm_class.eq_ignore_ascii_case(&expected_class))
-        {
-            // Fit immediately, plus a non-blocking settle pass 1 s later so the caller/progress
-            // window can close the instant the Android app window is visible (`H287`, `#125`).
-            std::thread::sleep(Duration::from_millis(250));
-            sync_android_desktop_windows();
-            let _ = std::thread::Builder::new().name("android-post-fit".to_owned()).spawn(|| {
-                std::thread::sleep(Duration::from_millis(1000));
+        if let Ok(windows) = comp.wire_windows() {
+            let (became_visible, stable) =
+                tracker.update(&windows, &expected_class, Instant::now(), WINDOW_STABLE_DURATION);
+            if became_visible {
                 sync_android_desktop_windows();
-            });
-            return Ok(());
+            }
+            if stable {
+                // Fit once more now that the surface stayed non-zero, plus a non-blocking settle
+                // pass 1 s later so any final resize commits cleanly (`H287`, `#125`).
+                sync_android_desktop_windows();
+                let _ = std::thread::Builder::new().name("android-post-fit".to_owned()).spawn(|| {
+                    std::thread::sleep(Duration::from_millis(1000));
+                    sync_android_desktop_windows();
+                });
+                return Ok(());
+            }
         }
-        if !retried && start.elapsed() >= WINDOW_RETRY_LAUNCH_AFTER {
+        if !retried && !tracker.saw_any_window && start.elapsed() >= WINDOW_RETRY_LAUNCH_AFTER {
             retried = true;
             let _ = run_helper_cancellable(&["android-start"], cancel);
             let _ = send_waydroid_app_launch(package_name);
@@ -1699,5 +1752,48 @@ Name: Play Store\npackageName: com.android.vending\ncategories:\nName: YouTube\n
         assert_eq!(target_android_dpi_for_scale(3.0), 480);
         assert_eq!(grid_unit_px_for_scale(1.0), 8);
         assert_eq!(grid_unit_px_for_scale(2.0), 16);
+    }
+
+    #[test]
+    fn android_window_stability_rejects_zero_sized_and_transient_surfaces() {
+        use neodesk_core::compositor::neodesk::WireWindow;
+
+        let make_win = |class: &str, width: i32, height: i32| WireWindow {
+            address: "0x1".to_owned(),
+            stable_id: "win-1".to_owned(),
+            wm_class: class.to_owned(),
+            initial_class: class.to_owned(),
+            title: "Play Store".to_owned(),
+            workspace: "1".to_owned(),
+            pid: Some(1234),
+            monitor: "eDP-1".to_owned(),
+            x: 0,
+            y: 0,
+            width,
+            height,
+            floating: false,
+            fullscreen: false,
+        };
+
+        let class = "waydroid.com.android.vending";
+        let stable_for = Duration::from_secs(2);
+        let t0 = Instant::now();
+        let mut tracker = WindowStabilityTracker::default();
+
+        // 0x0 unmapped surface must NEVER count as visible, though it records saw_any_window.
+        let zero = [make_win(class, 0, 0)];
+        assert_eq!(tracker.update(&zero, class, t0, stable_for), (false, false));
+        assert!(tracker.saw_any_window);
+        assert_eq!(tracker.update(&zero, class, t0 + Duration::from_secs(5), stable_for), (false, false));
+
+        // First real picture triggers became_visible but is not stable yet.
+        let shown = [make_win(class, 960, 1000)];
+        assert_eq!(tracker.update(&shown, class, t0 + Duration::from_secs(6), stable_for), (true, false));
+        // If it collapses back to 0x0 during activity handoff, the stability timer must reset.
+        assert_eq!(tracker.update(&zero, class, t0 + Duration::from_secs(7), stable_for), (false, false));
+        assert_eq!(tracker.update(&shown, class, t0 + Duration::from_secs(8), stable_for), (true, false));
+        assert_eq!(tracker.update(&shown, class, t0 + Duration::from_secs(9), stable_for), (false, false));
+        // Once it stays non-zero for >= 2 s, stability succeeds.
+        assert_eq!(tracker.update(&shown, class, t0 + Duration::from_secs(10), stable_for), (false, true));
     }
 }

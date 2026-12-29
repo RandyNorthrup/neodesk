@@ -553,7 +553,7 @@ def test_a_program_runs_and_a_launcher_starts_its_app(tmp_path: Path) -> None:
         explorer.key("Return")
         assert explorer.wait(ran.exists), f"it ran: {explorer.shell.launches()}"
         assert ran.read_text(encoding="utf-8").strip() == str(documents), "in its folder"
-        select(explorer, "app")
+        select(explorer, "App")
         explorer.key("Return")
         assert explorer.wait(started.exists), f"its app started: {explorer.shell.launches()}"
 
@@ -576,7 +576,7 @@ def test_text_and_an_unmarked_launcher_open_and_do_not_run(tmp_path: Path) -> No
     with running(tmp_path, prepare=files, run_launched=True) as explorer:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
-        for name in ("script", "app"):
+        for name in ("script", "App"):
             select(explorer, name)
             explorer.key("Return")
         assert explorer.wait(lambda: opened("script.txt") and opened("app.desktop")), [

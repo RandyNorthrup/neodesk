@@ -40,10 +40,10 @@ pub use neodesk_compat_core::ops::{
 use neodesk_compat_core::pe::{self, BinaryKind, InstallerFramework};
 use neodesk_compat_core::prefix::{
     AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_gamescope_args, build_launch_env,
-    discover_installed_shortcuts, ensure_cloud_app_home_folders, ensure_isolated_library_link, kernel_has_ntsync,
-    load_manifest, prefix_dir, prefix_has_core_fonts, render_desktop_entry, render_registry_patch_for_prefix,
-    render_registry_patch_with_dpi, repair_environment, resolve_effective_dpi, sanitize_app_id, save_manifest,
-    sync_user_folder_links, uninstall_app,
+    discover_installed_shortcuts, encode_reg_file_utf16le, ensure_cloud_app_home_folders, ensure_isolated_library_link,
+    kernel_has_ntsync, load_manifest, prefix_dir, prefix_has_core_fonts, read_registry_patch, render_desktop_entry,
+    render_registry_patch_for_prefix, render_registry_patch_with_dpi, repair_environment, resolve_effective_dpi,
+    sanitize_app_id, save_manifest, sync_user_folder_links, uninstall_app, write_registry_patch,
 };
 use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
@@ -166,7 +166,7 @@ pub fn install_windows_app(
 
     let dpi = primary_monitor_dpi();
     let reg = render_registry_patch_with_dpi(driver, active_palette(dirs), dpi);
-    fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    write_registry_patch(&pfx_root.join("neodesk.reg"), &reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
 
     let icon_path = match &inspection.icon {
         Some(icon) => Some(write_extracted_icon(dirs, &app_id, icon)?),
@@ -242,7 +242,7 @@ pub fn prepare_portable_app(dirs: &XdgDirs, inspection: &FileInspection) -> Resu
         .unwrap_or_else(|| pe::synthesize_runtime_plan(None, inspection.recipe, &inspection.suggested_name));
     let dpi = primary_monitor_dpi();
     let reg = render_registry_patch_with_dpi(plan.driver, active_palette(dirs), dpi);
-    fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    write_registry_patch(&pfx_root.join("neodesk.reg"), &reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
 
     let icon_path = match &inspection.icon {
         Some(icon) => write_extracted_icon(dirs, &app_id, icon).ok(),
@@ -927,7 +927,7 @@ fn ensure_base_prefix_template<S: std::hash::BuildHasher>(
     let palette = neodesk_core::paths::resolve().ok().and_then(|d| active_palette(&d));
     let base_reg = render_registry_patch_for_prefix(&tmp_base, GraphicsDriver::Wayland, palette, primary_monitor_dpi());
     let base_reg_path = tmp_base.join("neodesk.reg");
-    if fs::write(&base_reg_path, &base_reg).is_ok() {
+    if write_registry_patch(&base_reg_path, &base_reg).is_ok() {
         let mut reg_env = headless_wine_env(env);
         reg_env.insert("WINEPREFIX".to_owned(), tmp_wine_pfx.to_string_lossy().into_owned());
         let ok = Command::new("wine")
@@ -2080,7 +2080,7 @@ pub fn save_windows_settings(dirs: &XdgDirs, manifest: &AppManifest) -> Result<(
     let pfx = prefix_dir(dirs, &manifest.app_id);
     let effective_dpi = resolve_effective_dpi(manifest.dpi, primary_monitor_dpi());
     let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, active_palette(dirs), effective_dpi);
-    fs::write(pfx.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    write_registry_patch(&pfx.join("neodesk.reg"), &reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
     let _ = sync_office_reg_dpi(&pfx, effective_dpi);
     let _ = fs::remove_file(pfx.join(".reg-applied"));
     let _ = fs::remove_file(pfx.join("pfx/.neutron-maximized-inset"));
@@ -2108,12 +2108,13 @@ fn refresh_neodesk_reg_if_changed(dirs: &XdgDirs, pfx: &Path, manifest: &AppMani
     let effective_dpi = resolve_effective_dpi(manifest.dpi, primary_monitor_dpi());
     let reg_path = pfx.join("neodesk.reg");
     let desired = render_registry_patch_for_prefix(pfx, manifest.driver, active_palette(dirs), effective_dpi);
-    let neodesk_changed = fs::read_to_string(&reg_path).ok().as_deref() != Some(desired.as_str());
+    let desired_bytes = encode_reg_file_utf16le(&desired);
+    let neodesk_changed = fs::read(&reg_path).ok().as_deref() != Some(desired_bytes.as_slice());
     let office_changed = sync_office_reg_dpi(pfx, effective_dpi);
     if !neodesk_changed && !office_changed {
         return;
     }
-    if !neodesk_changed || fs::write(&reg_path, desired).is_ok() {
+    if !neodesk_changed || fs::write(&reg_path, desired_bytes).is_ok() {
         let _ = fs::remove_file(pfx.join(".reg-applied"));
         let _ = fs::remove_file(pfx.join("pfx/.neutron-maximized-inset"));
         let _ = fs::remove_file(pfx.join("pfx/.neutron-popup-area"));
@@ -2259,7 +2260,7 @@ pub(crate) fn sync_registry_if_needed(
     // If genuine Microsoft Core Fonts (regular + bold) are present inside this prefix, replace
     // fallback aliases in neodesk.reg with deletions while preserving the active theme palette.
     if prefix_has_core_fonts(pfx)
-        && let Ok(existing) = fs::read_to_string(&reg)
+        && let Ok(existing) = read_registry_patch(&reg)
         && (existing.contains("\"Arial\"=\"NeoDesk Sans\"") || existing.contains("\"Arial\"=\"Liberation Sans\""))
     {
         let updated = existing
@@ -2269,7 +2270,7 @@ pub(crate) fn sync_registry_if_needed(
             .replace("\"Arial\"=\"Liberation Sans\"", "\"Arial\"=-")
             .replace("\"Times New Roman\"=\"Liberation Serif\"", "\"Times New Roman\"=-")
             .replace("\"Courier New\"=\"Liberation Mono\"", "\"Courier New\"=-");
-        let _ = fs::write(&reg, updated);
+        let _ = write_registry_patch(&reg, &updated);
         let _ = fs::remove_file(pfx.join(".reg-applied"));
     }
     let stamp = pfx.join(".reg-applied");
@@ -2786,7 +2787,7 @@ pub fn add_local_game(
         ensure_isolated_library_link(&pfx_root).map_err(|err| format!("create isolated library: {err}"))?;
         sync_user_folder_links(&pfx_root, &dirs.home);
         let reg = render_registry_patch_with_dpi(GraphicsDriver::Wayland, active_palette(dirs), primary_monitor_dpi());
-        fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+        write_registry_patch(&pfx_root.join("neodesk.reg"), &reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
     }
     let icon_path = if !is_native_linux
         && let Ok(pe_info) = pe::inspect_path(executable)
