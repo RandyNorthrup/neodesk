@@ -178,20 +178,10 @@ impl ItemModel {
         }
     }
 
-    /// Add a chunk of a listing (the whole is sorted again: keys are computed once per item, so it is cheap).
+    /// Add a chunk of a listing (the whole is sorted again: keys are computed once per item, so it is cheap). An item
+    /// shown before its listing arrived (just made here) stays the one it is.
     pub fn extend(&self, chunk: Vec<Rc<Item>>) {
-        if chunk.is_empty() {
-            return;
-        }
-        if self.imp().filter.borrow().is_some() {
-            let mut all = self.imp().unfiltered.borrow().clone();
-            all.extend(chunk);
-            self.set(all);
-            return;
-        }
-        let mut all = self.imp().items.borrow().clone();
-        all.extend(chunk);
-        self.set(all);
+        self.apply(chunk, &[]);
     }
 
     /// Sort again with `settings`.
@@ -375,6 +365,31 @@ mod tests {
         // nothing new: nothing announced
         model.apply(vec![listed(folder.path(), "d")], &["file:///not/listed".to_owned()]);
         assert!(changes.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_item_shown_before_its_listing_arrives_is_listed_once() {
+        let folder = tempfile::tempdir().expect("scratch folder");
+        let model = ItemModel::default();
+        // extracting an archive lists the folder again and shows what it made at once
+        model.upsert(listed(folder.path(), "made"));
+        let made = model.get(0).expect("made");
+        model.extend(vec![listed(folder.path(), "a"), listed(folder.path(), "made"), listed(folder.path(), "z")]);
+        assert_eq!(names(&model), ["a", "made", "z"]);
+        assert!(Rc::ptr_eq(&made, &model.get(1).expect("made")), "the unchanged item is the same one");
+
+        // changed since: what the listing read counts
+        std::fs::write(folder.path().join("made"), "a longer text").expect("written again");
+        model.extend(vec![listed(folder.path(), "made")]);
+        assert_eq!(names(&model), ["a", "made", "z"]);
+        assert_eq!(model.get(1).expect("made").size, 13);
+
+        // the same with a filter
+        model.set_filter(Some(Rc::new(|item: &Item| item.name != "z")));
+        model.extend(vec![listed(folder.path(), "a"), listed(folder.path(), "b")]);
+        assert_eq!(names(&model), ["a", "b", "made"]);
+        model.set_filter(None);
+        assert_eq!(names(&model), ["a", "b", "made", "z"]);
     }
 
     #[test]

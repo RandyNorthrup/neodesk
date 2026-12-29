@@ -1123,8 +1123,12 @@ impl Tab {
         }
     }
 
-    /// Select the item made at `uri` (shown at once: the monitor may not have told yet).
+    /// Select the item made at `uri` (shown at once: the monitor may not have told yet), unless another place is
+    /// shown by now: unpacking an archive takes a while.
     pub fn select_made(&self, uri: &str) {
+        if !self.place().lists(uri) {
+            return;
+        }
         if self.model.position_of(uri).is_none() {
             self.upsert(&gio::File::for_uri(uri));
         }

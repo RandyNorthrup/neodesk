@@ -33,7 +33,7 @@ use neodesk_explorer_core::size;
 use neodesk_explorer_core::sorting::SortSettings;
 use neodesk_explorer_core::suggestions;
 
-use crate::archive::{self, ArchiveFormat};
+use crate::archive::{self, ArchiveError, ArchiveFormat};
 use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
 use crate::dialogs;
 use crate::display;
@@ -2787,7 +2787,6 @@ impl Window {
                     Ok(created) => {
                         if let Some(tab) = target_tab.upgrade() {
                             let uri = gio::File::for_path(&created).uri().to_string();
-                            tab.refresh();
                             tab.select_made(&uri);
                         }
                         window.services.refresh_drives();
@@ -2807,14 +2806,37 @@ impl Window {
         let selected = tab.selected();
         let Some(first) = selected.first() else { return };
         let Some(archive_path) = Location::from_uri(&first.uri).path() else { return };
-        self.extract_archive_path(archive_path);
+        self.extract_archive_path(archive_path, None);
     }
 
-    fn extract_archive_path(&self, archive_path: std::path::PathBuf) {
+    /// Tell the user why nothing came of `archive_path`, or ask for its password and go on with `then`.
+    fn archive_failed(
+        &self,
+        title: &str,
+        archive_path: &std::path::Path,
+        error: &ArchiveError,
+        then: impl Fn(&Window, String) + 'static,
+    ) {
+        let question = match error {
+            ArchiveError::PasswordNeeded => strings::ARCHIVE_PASSWORD,
+            ArchiveError::WrongPassword => strings::ARCHIVE_PASSWORD_WRONG,
+            ArchiveError::Failed(why) => return dialogs::tell(self.window.upcast_ref(), title, why),
+        };
+        let name = archive_path.file_name().unwrap_or_default().to_string_lossy();
+        let weak = self.me.borrow().clone();
+        dialogs::password(self.window.upcast_ref(), &strings::with_texts(question, &[&name]), move |password| {
+            if let Some(window) = weak.upgrade() {
+                then(&window, password);
+            }
+        });
+    }
+
+    fn extract_archive_path(&self, archive_path: std::path::PathBuf, password: Option<String>) {
         let Some(dest_dir) = archive_path.parent().map(std::path::Path::to_path_buf) else { return };
         let (tx, rx) = std::sync::mpsc::channel();
+        let archive = archive_path.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(archive::extract_archive(&archive_path, &dest_dir));
+            let _ = tx.send(archive::extract_archive(&archive, &dest_dir, password.as_deref()));
         });
         let weak = self.me.borrow().clone();
         let target_tab = self.active_tab().map(|t| Rc::downgrade(&t));
@@ -2825,7 +2847,6 @@ impl Window {
                     Ok(extracted_dir) => {
                         let uri = gio::File::for_path(&extracted_dir).uri().to_string();
                         if let Some(tab) = target_tab.as_ref().and_then(Weak::upgrade) {
-                            tab.refresh();
                             tab.select_made(&uri);
                         } else if let Some(tab) = window.tab() {
                             tab.navigate(Place::Folder(uri));
@@ -2833,7 +2854,12 @@ impl Window {
                         window.services.refresh_drives();
                         window.refresh_home_drives();
                     }
-                    Err(err) => dialogs::tell(window.window.upcast_ref(), "Extract archive", &err),
+                    Err(err) => {
+                        let again = archive_path.clone();
+                        window.archive_failed("Extract archive", &archive_path, &err, move |window, password| {
+                            window.extract_archive_path(again.clone(), Some(password));
+                        });
+                    }
                 }
             }
             glib::ControlFlow::Break
@@ -2842,13 +2868,18 @@ impl Window {
 
     /// Inspect an archive file natively inside File Explorer with a 1-click Extract Here action (`#123`).
     pub fn open_archive_path(&self, archive_path: std::path::PathBuf) {
+        self.show_archive(archive_path, None);
+    }
+
+    fn show_archive(&self, archive_path: std::path::PathBuf, password: Option<String>) {
         const MAX_PREVIEW_LINES: usize = 25;
         let display_name = archive_path.file_name().and_then(|n| n.to_str()).unwrap_or("Archive").to_owned();
         let title = format!("Archive contents — {display_name}");
         let path_for_thread = archive_path.clone();
+        let for_thread = password.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(archive::list_entries(&path_for_thread));
+            let _ = tx.send(archive::list_entries(&path_for_thread, for_thread.as_deref()));
         });
         let weak = self.me.borrow().clone();
         glib::timeout_add_local(ARCHIVE_POLL, move || {
@@ -2877,6 +2908,7 @@ impl Window {
                         }
                         let weak_extract = weak.clone();
                         let extract_path = archive_path.clone();
+                        let password = password.clone();
                         dialogs::confirm(
                             window.window.upcast_ref(),
                             &title,
@@ -2884,12 +2916,17 @@ impl Window {
                             "Extract Here",
                             move |do_extract| {
                                 if do_extract && let Some(win) = weak_extract.upgrade() {
-                                    win.extract_archive_path(extract_path.clone());
+                                    win.extract_archive_path(extract_path.clone(), password.clone());
                                 }
                             },
                         );
                     }
-                    Err(err) => dialogs::tell(window.window.upcast_ref(), "Inspect archive", &err),
+                    Err(err) => {
+                        let again = archive_path.clone();
+                        window.archive_failed("Inspect archive", &archive_path, &err, move |window, password| {
+                            window.show_archive(again.clone(), Some(password));
+                        });
+                    }
                 }
             }
             glib::ControlFlow::Break
@@ -3042,7 +3079,7 @@ fn append_item_superpower_sections(menu: &gio::Menu, item: &Item, selected_items
         compress.append(Some("Compress to ZIP"), Some("win.compress-zip"));
         compress.append(Some("Compress to TAR.ZST"), Some("win.compress-tar-zst"));
         let compress_section = gio::Menu::new();
-        compress_section.append_item(&submenu("Compress", &icons::layered("Actions.Extracting"), &compress));
+        compress_section.append_item(&submenu("Compress", &icons::layered("Zip"), &compress));
         menu.append_section(None, &compress_section);
     }
 }
