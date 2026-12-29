@@ -1,0 +1,131 @@
+diff --git a/include/wine/neutronui.h b/include/wine/neutronui.h
+index 5d81c85..c845b44 100644
+--- a/include/wine/neutronui.h
++++ b/include/wine/neutronui.h
+@@ -29,68 +29,77 @@
+ #include "winuser.h"
+ #include "commctrl.h"   /* CLR_NONE */
+ 
+-/* dialog frame */
+-#define NEUTRON_DLG_GROUND      RGB(0x23, 0x23, 0x23)   /* dialog client background        */
+-#define NEUTRON_NAV_RULE        RGB(0x31, 0x31, 0x31)   /* 1px rule under the nav band     */
+-#define NEUTRON_NAV_HOT         RGB(0x33, 0x33, 0x33)   /* nav button hover/pressed fill   */
+-#define NEUTRON_NAV_PRESSED     RGB(0x3b, 0x3b, 0x3b)
+-#define NEUTRON_CRUMB_DIM       RGB(0x9a, 0xa0, 0xa6)   /* breadcrumb ancestors + separators */
+-#define NEUTRON_CRUMB_CURRENT   RGB(0xdc, 0xdc, 0xdc)   /* breadcrumb current folder       */
+-#define NEUTRON_NAV_GLYPH       RGB(0xb9, 0xbe, 0xc4)   /* nav arrows (mockup .tbtn color)  */
+-#define NEUTRON_NAV_BTN_W       34                      /* logical px: the mockup's 2.6em x  */
+-#define NEUTRON_NAV_BTN_H       26                      /*   2em button at its 13px em      */
+-#define NEUTRON_NAV_CELL        24                      /* the glyph design box (comctl32's */
+-                                                        /*   standard 24px strip), dpi-scaled */
+-#define NEUTRON_LABEL_TEXT      RGB(0xb4, 0xb4, 0xb4)   /* "File name:" style labels       */
++/* Blend `base` toward `tint` by `alpha255` (0..255) so borders/hover/dim tones stay crisp
++ * on both light and dark Windows system palettes (#149). */
++static inline COLORREF neutron_blend(COLORREF base, COLORREF tint, int alpha255)
++{
++    int inv = 255 - alpha255;
++    return RGB((GetRValue(base) * inv + GetRValue(tint) * alpha255) / 255,
++               (GetGValue(base) * inv + GetGValue(tint) * alpha255) / 255,
++               (GetBValue(base) * inv + GetBValue(tint) * alpha255) / 255);
++}
++
++/* dialog frame (derived dynamically from GetSysColor so Open/Save dialogs follow active theme) */
++#define NEUTRON_DLG_GROUND      GetSysColor(COLOR_BTNFACE)
++#define NEUTRON_NAV_RULE        neutron_blend(GetSysColor(COLOR_BTNFACE), GetSysColor(COLOR_BTNSHADOW), 96)
++#define NEUTRON_NAV_HOT         neutron_blend(GetSysColor(COLOR_BTNFACE), GetSysColor(COLOR_HIGHLIGHT), 36)
++#define NEUTRON_NAV_PRESSED     neutron_blend(GetSysColor(COLOR_BTNFACE), GetSysColor(COLOR_HIGHLIGHT), 64)
++#define NEUTRON_CRUMB_DIM       GetSysColor(COLOR_GRAYTEXT)
++#define NEUTRON_CRUMB_CURRENT   GetSysColor(COLOR_WINDOWTEXT)
++#define NEUTRON_NAV_GLYPH       GetSysColor(COLOR_BTNTEXT)
++#define NEUTRON_NAV_BTN_W       34
++#define NEUTRON_NAV_BTN_H       26
++#define NEUTRON_NAV_CELL        24
++#define NEUTRON_LABEL_TEXT      GetSysColor(COLOR_WINDOWTEXT)
+ 
+ /* panels (tree and list) */
+-#define NEUTRON_PANEL_FILL      RGB(0x1e, 0x1e, 0x1e)
+-#define NEUTRON_PANEL_BORDER    RGB(0x30, 0x30, 0x30)
+-#define NEUTRON_PANEL_RADIUS    4                       /* logical px                       */
+-#define NEUTRON_SECTION_TEXT    RGB(0x7b, 0x7b, 0x7b)   /* "PLACES" style section labels   */
++#define NEUTRON_PANEL_FILL      GetSysColor(COLOR_WINDOW)
++#define NEUTRON_PANEL_BORDER    neutron_blend(GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_BTNSHADOW), 110)
++#define NEUTRON_PANEL_RADIUS    4
++#define NEUTRON_SECTION_TEXT    GetSysColor(COLOR_GRAYTEXT)
+ 
+ /* tree rows */
+-#define NEUTRON_TREE_TEXT       RGB(0xcf, 0xcf, 0xcf)
+-#define NEUTRON_TREE_SELECTED   RGB(0x2f, 0x2f, 0x2f)
+-#define NEUTRON_TREE_SELTEXT    RGB(0xff, 0xff, 0xff)
+-#define NEUTRON_TREE_HOVER      RGB(0x27, 0x27, 0x27)
+-#define NEUTRON_CHEVRON         RGB(0x8a, 0x8a, 0x8a)
+-#define NEUTRON_CHEVRON_OPEN    RGB(0xc8, 0xc8, 0xc8)
++#define NEUTRON_TREE_TEXT       GetSysColor(COLOR_WINDOWTEXT)
++#define NEUTRON_TREE_SELECTED   neutron_blend(GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_HIGHLIGHT), 56)
++#define NEUTRON_TREE_SELTEXT    GetSysColor(COLOR_WINDOWTEXT)
++#define NEUTRON_TREE_HOVER      neutron_blend(GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_HIGHLIGHT), 28)
++#define NEUTRON_CHEVRON         GetSysColor(COLOR_GRAYTEXT)
++#define NEUTRON_CHEVRON_OPEN    GetSysColor(COLOR_WINDOWTEXT)
+ 
+ /* column header */
+-#define NEUTRON_HEADER_TEXT     RGB(0x7f, 0x7f, 0x7f)
+-#define NEUTRON_HEADER_HOT      RGB(0xa8, 0xa8, 0xa8)
+-#define NEUTRON_HEADER_RULE     RGB(0x2c, 0x2c, 0x2c)
++#define NEUTRON_HEADER_TEXT     GetSysColor(COLOR_GRAYTEXT)
++#define NEUTRON_HEADER_HOT      GetSysColor(COLOR_WINDOWTEXT)
++#define NEUTRON_HEADER_RULE     neutron_blend(GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_BTNSHADOW), 96)
+ 
+ /* list rows */
+-#define NEUTRON_LIST_TEXT       RGB(0xdc, 0xdc, 0xdc)
+-#define NEUTRON_LIST_DIM        RGB(0xa3, 0xa3, 0xa3)   /* Size / Type / Modified columns  */
+-#define NEUTRON_LIST_SELECTED   RGB(0x30, 0x96, 0xfa)
+-#define NEUTRON_LIST_SELTEXT    RGB(0xff, 0xff, 0xff)
+-#define NEUTRON_LIST_SELDIM     RGB(0xd8, 0xe9, 0xfd)
+-#define NEUTRON_LIST_HOVER      RGB(0x29, 0x29, 0x29)
+-#define NEUTRON_ROW_RADIUS      3                       /* logical px                       */
+-#define NEUTRON_ROW_INSET       4                       /* logical px, from the panel edge  */
++#define NEUTRON_LIST_TEXT       GetSysColor(COLOR_WINDOWTEXT)
++#define NEUTRON_LIST_DIM        GetSysColor(COLOR_GRAYTEXT)
++#define NEUTRON_LIST_SELECTED   GetSysColor(COLOR_HIGHLIGHT)
++#define NEUTRON_LIST_SELTEXT    GetSysColor(COLOR_HIGHLIGHTTEXT)
++#define NEUTRON_LIST_SELDIM     neutron_blend(GetSysColor(COLOR_HIGHLIGHTTEXT), GetSysColor(COLOR_HIGHLIGHT), 52)
++#define NEUTRON_LIST_HOVER      neutron_blend(GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_HIGHLIGHT), 28)
++#define NEUTRON_ROW_RADIUS      3
++#define NEUTRON_ROW_INSET       4
+ 
+ /* fields (filename edit, filter combo) */
+-#define NEUTRON_FIELD_FILL      RGB(0x17, 0x17, 0x17)
+-#define NEUTRON_FIELD_BORDER    RGB(0x3a, 0x3a, 0x3a)
+-#define NEUTRON_FIELD_FOCUS     RGB(0x5a, 0x5a, 0x5a)
+-#define NEUTRON_FIELD_TEXT      RGB(0xe6, 0xe6, 0xe6)
+-#define NEUTRON_FIELD_DIMTEXT   RGB(0xcf, 0xcf, 0xcf)
+-#define NEUTRON_FIELD_GLYPH     RGB(0xb9, 0xbe, 0xc4)
++#define NEUTRON_FIELD_FILL      GetSysColor(COLOR_WINDOW)
++#define NEUTRON_FIELD_BORDER    GetSysColor(COLOR_BTNSHADOW)
++#define NEUTRON_FIELD_FOCUS     GetSysColor(COLOR_HIGHLIGHT)
++#define NEUTRON_FIELD_TEXT      GetSysColor(COLOR_WINDOWTEXT)
++#define NEUTRON_FIELD_DIMTEXT   GetSysColor(COLOR_GRAYTEXT)
++#define NEUTRON_FIELD_GLYPH     GetSysColor(COLOR_WINDOWTEXT)
+ #define NEUTRON_FIELD_RADIUS    4
+ 
+ /* buttons */
+-#define NEUTRON_BTN_FILL        RGB(0x32, 0x32, 0x32)
+-#define NEUTRON_BTN_HOT         RGB(0x3a, 0x3a, 0x3a)
+-#define NEUTRON_BTN_PRESSED     RGB(0x2a, 0x2a, 0x2a)
+-#define NEUTRON_BTN_BORDER      RGB(0x3f, 0x3f, 0x3f)
+-#define NEUTRON_BTN_TEXT        RGB(0xe4, 0xe4, 0xe4)
+-#define NEUTRON_ACCENT          RGB(0x30, 0x96, 0xfa)
+-#define NEUTRON_ACCENT_HOT      RGB(0x4a, 0xa4, 0xfb)
+-#define NEUTRON_ACCENT_PRESSED  RGB(0x25, 0x82, 0xe0)
+-#define NEUTRON_ACCENT_TEXT     RGB(0xff, 0xff, 0xff)
++#define NEUTRON_BTN_FILL        GetSysColor(COLOR_BTNFACE)
++#define NEUTRON_BTN_HOT         neutron_blend(GetSysColor(COLOR_BTNFACE), GetSysColor(COLOR_HIGHLIGHT), 36)
++#define NEUTRON_BTN_PRESSED     neutron_blend(GetSysColor(COLOR_BTNFACE), GetSysColor(COLOR_HIGHLIGHT), 64)
++#define NEUTRON_BTN_BORDER      GetSysColor(COLOR_BTNSHADOW)
++#define NEUTRON_BTN_TEXT        GetSysColor(COLOR_BTNTEXT)
++#define NEUTRON_ACCENT          GetSysColor(COLOR_HIGHLIGHT)
++#define NEUTRON_ACCENT_HOT      neutron_blend(GetSysColor(COLOR_HIGHLIGHT), RGB(255, 255, 255), 32)
++#define NEUTRON_ACCENT_PRESSED  neutron_blend(GetSysColor(COLOR_HIGHLIGHT), RGB(0, 0, 0), 32)
++#define NEUTRON_ACCENT_TEXT     GetSysColor(COLOR_HIGHLIGHTTEXT)
+ #define NEUTRON_BTN_RADIUS      4
+ 
+ /* scale a 96-dpi logical size to the given dpi */

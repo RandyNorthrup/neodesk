@@ -21,7 +21,7 @@ pkgname=wine-neodesk
 _neutron_ver=11.10-272
 _wineasio_ver=1.3.0
 pkgver=11.10.272
-pkgrel=3
+pkgrel=4
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -253,6 +253,33 @@ PY
 		fi
 	done
 
+	# 6b. Apply binary-capable Windows 11 look, theme, icon scaling, stretch, token, tile-size,
+	#     DatePicker/MonthCal, and uxtheme font patches via `git apply` with GIT_CEILING_DIRECTORIES
+	#     (plain `patch` skips the 380 binary BMPs; plain `git apply` inside a repo silently no-ops).
+	if [ -f "$patch_dir/83-windows-look-combined.patch" ]; then
+		msg2 "Applying NeoDesk patch 83-windows-look-combined.patch (git apply)"
+		GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" git apply -p1 "$patch_dir/83-windows-look-combined.patch"
+	else
+		error "Missing required NeoDesk Wine patch: $patch_dir/83-windows-look-combined.patch"
+		return 1
+	fi
+
+	# 6c. Apply post-combined NeoDesk Windows 11 compatibility patches (#148-#151, #154, #165).
+	for p in \
+		84-neutronui-system-colors.patch \
+		85-win32u-printwindow-and-uistate.patch \
+		86-uniscribe-fallback-and-rtl.patch \
+		87-comctl32-statusbar-toolbar-and-dialog-cues.patch \
+		88-win11-menus-msgbox-groupbox.patch; do
+		if [ -f "$patch_dir/$p" ]; then
+			msg2 "Applying NeoDesk patch $p"
+			patch --batch -Np1 -i "$patch_dir/$p"
+		else
+			error "Missing required NeoDesk Wine patch: $patch_dir/$p"
+			return 1
+		fi
+	done
+
 	# 7. Apply NeoDesk + curated upstream DXVK, dxvk-dxgi, and VKD3D-Proton patches.
 	if [ -d "$srcdir/src/external/dxvk-dxgi" ]; then
 		for p in \
@@ -418,6 +445,25 @@ package() {
 		install -dm755 "$pkgdir/usr/share/neutron"
 		cp -a "$srcdir/externals/share/neutron/." "$pkgdir/usr/share/neutron/"
 	fi
+
+	# Remove Wine's regular-only arial.ttf, times.ttf, and cour.ttf stubs (#153) — they lack
+	# bold/italic faces and override our metric-exact NeoDesk Sans/Serif/Mono font family.
+	rm -f "$pkgdir/usr/share/wine/fonts/arial.ttf" \
+		"$pkgdir/usr/share/wine/fonts/times.ttf" \
+		"$pkgdir/usr/share/wine/fonts/cour.ttf"
+
+	# Install NeoDesk's 32 Windows-11-metric-matched OFL fonts + licenses (#155).
+	local win_fonts_src=""
+	if [ -d "${startdir}/neodesk-win" ]; then
+		win_fonts_src="${startdir}/neodesk-win"
+	elif [ -d "${startdir}/../../data/os/fonts/neodesk-win" ]; then
+		win_fonts_src="${startdir}/../../data/os/fonts/neodesk-win"
+	else
+		echo "ERROR: NeoDesk Windows fonts directory not found under ${startdir}" >&2
+		return 1
+	fi
+	install -Dm644 -t "$pkgdir/usr/share/wine/fonts" "$win_fonts_src/"*.ttf
+	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/fonts" "$win_fonts_src/licenses/"*.txt
 
 	# Install open-source scalable OpenType-SVG color emoji font (CC-BY 4.0) so creative apps
 	# requiring vector emoji outlines (e.g. Adobe CoolType script 0x21) work out of the box.

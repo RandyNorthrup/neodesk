@@ -1,0 +1,91 @@
+diff --git a/dlls/gdi32/text.c b/dlls/gdi32/text.c
+index 0b58abe..a27ddb0 100644
+--- a/dlls/gdi32/text.c
++++ b/dlls/gdi32/text.c
+@@ -957,6 +957,8 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
+                          const WCHAR *str, UINT count, const INT *dx )
+ {
+     WORD *glyphs = NULL;
++    WCHAR stack_reord[256];
++    WCHAR *reordered = NULL;
+     DC_ATTR *dc_attr;
+     BOOL ret;
+ 
+@@ -971,12 +973,19 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
+     {
+         UINT bidi_flags;
+         int glyphs_count;
++        BOOL did_reorder;
+ 
+         bidi_flags = (dc_attr->text_align & TA_RTLREADING) || (flags & ETO_RTLREADING)
+             ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR;
+ 
+-        if (BIDI_Reorder( hdc, str, count, GCP_REORDER, bidi_flags, NULL, 0, NULL,
+-                      &glyphs, &glyphs_count, NULL ))
++        reordered = (count <= ARRAY_SIZE(stack_reord))
++            ? stack_reord
++            : HeapAlloc( GetProcessHeap(), 0, count * sizeof(WCHAR) );
++
++        did_reorder = BIDI_Reorder( hdc, str, count, GCP_REORDER, bidi_flags,
++                                    reordered, reordered ? count : 0, NULL,
++                                    &glyphs, &glyphs_count, NULL );
++        if (did_reorder)
+         {
+             dx = NULL;
+         }
+@@ -988,10 +997,17 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
+             count = glyphs_count;
+             str = glyphs;
+         }
++        else if (did_reorder && reordered)
++        {
++            /* Shaping fell back to linked fonts (e.g. Hebrew/Thai in FontLink): keep
++             * the visually reordered string so RTL scripts read right-to-left (#154). */
++            str = reordered;
++        }
+     }
+ 
+     ret = NtGdiExtTextOutW( hdc, x, y, flags, rect, str, count, dx, 0 );
+ 
++    if (reordered && reordered != stack_reord) HeapFree( GetProcessHeap(), 0, reordered );
+     HeapFree( GetProcessHeap(), 0, glyphs );
+     return ret;
+ }
+diff --git a/dlls/gdi32/uniscribe/usp10.c b/dlls/gdi32/uniscribe/usp10.c
+index 2880a5f..22a730a 100644
+--- a/dlls/gdi32/uniscribe/usp10.c
++++ b/dlls/gdi32/uniscribe/usp10.c
+@@ -3186,6 +3186,33 @@ HRESULT WINAPI ScriptShapeOpenType( HDC hdc, SCRIPT_CACHE *psc,
+         }
+         *pcGlyphs = g;
+ 
++        /* If the script has no required OpenType features table (e.g. Hebrew, Thai, Thaana,
++         * Sinhala, Tibetan, Mongolian), check whether the selected font actually contains any
++         * glyph for the run; if all non-whitespace characters resolved to glyph 0, return
++         * USP_E_SCRIPT_NOT_IN_FONT so GDI falls back to FontLink\SystemLink (#154). */
++        if (scriptInformation[psa->eScript].props.fComplex)
++        {
++            BOOL has_non_space = FALSE, has_any_glyph = FALSE;
++            int k;
++            for (k = 0; k < cChars; k++)
++            {
++                if (pwcChars[k] > 0x20)
++                {
++                    has_non_space = TRUE;
++                    if (pwLogClust[k] < g && pwOutGlyphs[pwLogClust[k]] != 0)
++                    {
++                        has_any_glyph = TRUE;
++                        break;
++                    }
++                }
++            }
++            if (has_non_space && !has_any_glyph)
++            {
++                free(rChars);
++                return USP_E_SCRIPT_NOT_IN_FONT;
++            }
++        }
++
+         hr = SHAPE_ContextualShaping(hdc, (ScriptCache *)*psc, psa, rChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, pwLogClust);
+         if (FAILED(hr))
+         {

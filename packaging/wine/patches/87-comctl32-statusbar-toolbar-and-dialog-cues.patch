@@ -1,0 +1,285 @@
+diff --git a/dlls/comctl32/status.c b/dlls/comctl32/status.c
+index f27453a..6740961 100644
+--- a/dlls/comctl32/status.c
++++ b/dlls/comctl32/status.c
+@@ -61,6 +61,7 @@ typedef struct
+     WORD              numParts;
+     UINT              height;
+     UINT              minHeight;        /* at least MIN_PANE_HEIGHT, can be increased by SB_SETMINHEIGHT */
++    UINT              userMinHeight;    /* raw height requested via SB_SETMINHEIGHT */
+     BOOL              simple;
+     HWND              hwndToolTip;
+     HFONT             hFont;
+@@ -102,6 +103,19 @@ STATUSBAR_ComputeHeight(STATUS_INFO *infoPtr)
+     TEXTMETRICW tm;
+     int margin;
+ 
++#if __WINE_COMCTL32_VERSION == 6
++    if (GetWindowTheme(infoPtr->Self))
++    {
++        HDC hdc = GetDC(infoPtr->Self);
++        int dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
++        UINT themed_min = (UINT)MulDiv(21, dpi ? dpi : 96, 96);
++        if (hdc) ReleaseDC(infoPtr->Self, hdc);
++        height = max(themed_min, infoPtr->userMinHeight) + infoPtr->verticalBorder;
++        TRACE("    themed final height=%d (dpi=%d, min=%d)\n", height, dpi, infoPtr->minHeight);
++        return height;
++    }
++#endif
++
+     COMCTL32_GetFontMetrics(infoPtr->hFont ? infoPtr->hFont : infoPtr->hDefaultFont, &tm);
+     margin = (tm.tmInternalLeading ? tm.tmInternalLeading : 2);
+     height = max(tm.tmHeight + margin + 2*GetSystemMetrics(SM_CYBORDER), infoPtr->minHeight) + infoPtr->verticalBorder;
+@@ -595,6 +609,7 @@ STATUSBAR_SetMinHeight (STATUS_INFO *infoPtr, INT height)
+ {
+     DWORD ysize = GetSystemMetrics(SM_CYSIZE);
+     if (ysize & 1) ysize--;
++    infoPtr->userMinHeight = height > 0 ? (UINT)height : 0;
+     infoPtr->minHeight = max(height, ysize);
+     infoPtr->height = STATUSBAR_ComputeHeight(infoPtr);
+     /* like native, don't resize the control */
+diff --git a/dlls/comctl32/toolbar.c b/dlls/comctl32/toolbar.c
+index 83e684a..ba29ddf 100644
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -588,25 +588,48 @@ TOOLBAR_DrawFlatHorizontalSeparator (const RECT *lpRect, HDC hdc,
+ 
+ 
+ static void
+-TOOLBAR_DrawArrow (HDC hdc, INT left, INT top, COLORREF clr)
++TOOLBAR_DrawArrowEx (HDC hdc, INT left, INT top, COLORREF clr, BOOL themed)
+ {
+     INT x, y;
+     HPEN hPen, hOldPen;
+ 
+     if (!(hPen = CreatePen( PS_SOLID, 1, clr))) return;
+     hOldPen = SelectObject ( hdc, hPen );
+-    x = left + 2;
+-    y = top;
+-    MoveToEx (hdc, x, y, NULL);
+-    LineTo (hdc, x+5, y++); x++;
+-    MoveToEx (hdc, x, y, NULL);
+-    LineTo (hdc, x+3, y++); x++;
+-    MoveToEx (hdc, x, y, NULL);
+-    LineTo (hdc, x+1, y);
++    if (themed)
++    {
++        /* Windows 11 themed whole-dropdown arrow: 7x4 centered triangle */
++        x = left;
++        y = top;
++        MoveToEx (hdc, x, y, NULL);
++        LineTo (hdc, x+7, y++); x++;
++        MoveToEx (hdc, x, y, NULL);
++        LineTo (hdc, x+5, y++); x++;
++        MoveToEx (hdc, x, y, NULL);
++        LineTo (hdc, x+3, y++); x++;
++        MoveToEx (hdc, x, y, NULL);
++        LineTo (hdc, x+1, y);
++    }
++    else
++    {
++        x = left + 2;
++        y = top;
++        MoveToEx (hdc, x, y, NULL);
++        LineTo (hdc, x+5, y++); x++;
++        MoveToEx (hdc, x, y, NULL);
++        LineTo (hdc, x+3, y++); x++;
++        MoveToEx (hdc, x, y, NULL);
++        LineTo (hdc, x+1, y);
++    }
+     SelectObject( hdc, hOldPen );
+     DeleteObject( hPen );
+ }
+ 
++static void
++TOOLBAR_DrawArrow (HDC hdc, INT left, INT top, COLORREF clr)
++{
++    TOOLBAR_DrawArrowEx(hdc, left, top, clr, FALSE);
++}
++
+ /*
+  * Draw the text string for this button.
+  * note: infoPtr->himlDis *SHOULD* be non-zero when infoPtr->himlDef
+@@ -817,10 +840,13 @@ TOOLBAR_DrawImage(const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *btnPtr, INT left, I
+     TRACE("drawing index=%d, himl=%p, left=%d, top=%d, offset=%d\n",
+       index, himl, left, top, offset);
+ 
+-    if (draw_masked)
+-        TOOLBAR_DrawMasked (himl, index, tbcd->nmcd.hdc, left + offset, top + offset, draw_flags);
+-    else
+-        ImageList_Draw (himl, index, tbcd->nmcd.hdc, left + offset, top + offset, draw_flags);
++    {
++        INT offset_y = (infoPtr->dwStyle & TBSTYLE_LIST) ? offset : 0;
++        if (draw_masked)
++            TOOLBAR_DrawMasked (himl, index, tbcd->nmcd.hdc, left + offset, top + offset_y, draw_flags);
++        else
++            ImageList_Draw (himl, index, tbcd->nmcd.hdc, left + offset, top + offset_y, draw_flags);
++    }
+ }
+ 
+ /* draws a blank frame for a toolbar button */
+@@ -1052,6 +1078,17 @@ TOOLBAR_DrawButton (const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *btnPtr, HDC hdc,
+         else
+             rcBitmap.left += GetSystemMetrics(SM_CXEDGE) + infoPtr->iListGap / 2;
+     }
++#if __WINE_COMCTL32_VERSION == 6
++    else if (isThemed && drawSepDropDownArrow)
++    {
++        MARGINS margins = { 4, 2, 4, 4 };
++        if (infoPtr->hTheme)
++            GetThemeMargins(infoPtr->hTheme, hdc, TP_SPLITBUTTON, TS_NORMAL, TMT_CONTENTMARGINS, NULL, &margins);
++        rcBitmap.left += margins.cxLeftWidth;
++    }
++#endif
++    else if (hasDropDownArrow && !drawSepDropDownArrow)
++        rcBitmap.left += ((rcArrow.left - rc.left) - infoPtr->nBitmapWidth) / 2;
+     else
+         rcBitmap.left += ((rc.right - rc.left) - infoPtr->nBitmapWidth) / 2;
+ 
+@@ -1162,18 +1199,22 @@ TOOLBAR_DrawButton (const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *btnPtr, HDC hdc,
+ 
+     if (hasDropDownArrow && !drawSepDropDownArrow)
+     {
++        INT arrow_h = isThemed ? 4 : ARROW_HEIGHT;
++        INT arrow_x = isThemed ? (rcArrow.left - 2) : rcArrow.left;
++        INT arrow_y = rcArrow.top + (rcArrow.bottom - rcArrow.top - arrow_h) / 2;
+         if (tbcd.nmcd.uItemState & (CDIS_DISABLED | CDIS_INDETERMINATE))
+         {
+-            TOOLBAR_DrawArrow(hdc, rcArrow.left+1, rcArrow.top+1 + (rcArrow.bottom - rcArrow.top - ARROW_HEIGHT) / 2, comctl32_color.clrBtnHighlight);
+-            TOOLBAR_DrawArrow(hdc, rcArrow.left, rcArrow.top + (rcArrow.bottom - rcArrow.top - ARROW_HEIGHT) / 2, comctl32_color.clr3dShadow);
++            if (!isThemed)
++                TOOLBAR_DrawArrowEx(hdc, arrow_x + 1, arrow_y + 1, comctl32_color.clrBtnHighlight, FALSE);
++            TOOLBAR_DrawArrowEx(hdc, arrow_x, arrow_y, comctl32_color.clr3dShadow, isThemed);
+         }
+-        else if (tbcd.nmcd.uItemState & (CDIS_SELECTED | CDIS_CHECKED))
++        else if (!isThemed && (tbcd.nmcd.uItemState & (CDIS_SELECTED | CDIS_CHECKED)))
+         {
+             offset = (dwItemCDFlag & TBCDRF_NOOFFSET) ? 0 : 1;
+-            TOOLBAR_DrawArrow(hdc, rcArrow.left + offset, rcArrow.top + offset + (rcArrow.bottom - rcArrow.top - ARROW_HEIGHT) / 2, comctl32_color.clrBtnText);
++            TOOLBAR_DrawArrowEx(hdc, arrow_x + offset, arrow_y + offset, comctl32_color.clrBtnText, FALSE);
+         }
+         else
+-            TOOLBAR_DrawArrow(hdc, rcArrow.left, rcArrow.top + (rcArrow.bottom - rcArrow.top - ARROW_HEIGHT) / 2, comctl32_color.clrBtnText);
++            TOOLBAR_DrawArrowEx(hdc, arrow_x, arrow_y, comctl32_color.clrBtnText, isThemed);
+     }
+ 
+     if (dwItemCustDraw & CDRF_NOTIFYPOSTPAINT)
+diff --git a/dlls/comctl32_v6/button.c b/dlls/comctl32_v6/button.c
+index ade2a9e..9d9e522 100644
+--- a/dlls/comctl32_v6/button.c
++++ b/dlls/comctl32_v6/button.c
+@@ -1789,6 +1789,8 @@ static void BUTTON_DrawLabel(const BUTTON_INFO *infoPtr, HDC hdc, UINT dtFlags,
+ 
+    /* DST_COMPLEX -- is 0 */
+    if (!(text = get_button_text(infoPtr))) return;
++   if (SendMessageW(infoPtr->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL)
++       dtFlags |= DT_HIDEPREFIX;
+    DrawStateW(hdc, hbr, BUTTON_DrawTextCallback, (LPARAM)text, dtFlags, textRect->left, textRect->top,
+               textRect->right - textRect->left, textRect->bottom - textRect->top, flags);
+    Free(text);
+@@ -1822,6 +1824,8 @@ static void BUTTON_DrawThemedLabel(const BUTTON_INFO *info, HDC hdc, UINT text_f
+    if (!(text = get_button_text(info)))
+        return;
+ 
++   if (SendMessageW(info->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL)
++       text_flags |= DT_HIDEPREFIX;
+    DrawThemeText(theme, hdc, part, state, text, lstrlenW(text), text_flags, 0, text_rect);
+    Free(text);
+ }
+@@ -1933,7 +1937,8 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
+     }
+     if ((cdrf & CDRF_SKIPPOSTPAINT) || dtFlags == (UINT)-1L) goto cleanup;
+ 
+-    if (action == ODA_FOCUS || (state & BST_FOCUS))
++    if ((action == ODA_FOCUS || (state & BST_FOCUS)) &&
++        !(SendMessageW(infoPtr->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+     {
+         InflateRect( &rc, -2, -2 );
+         DrawFocusRect( hDC, &rc );
+@@ -2106,7 +2111,8 @@ static void CB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
+     if ((cdrf & CDRF_SKIPPOSTPAINT) || dtFlags == (UINT)-1L) goto cleanup;
+ 
+     /* ... and focus */
+-    if (action == ODA_FOCUS || (state & BST_FOCUS))
++    if ((action == ODA_FOCUS || (state & BST_FOCUS)) &&
++        !(SendMessageW(infoPtr->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+     {
+         labelRect.left--;
+         labelRect.right++;
+@@ -2783,7 +2789,7 @@ static void PB_ThemedPaint(HTHEME theme, const BUTTON_INFO *infoPtr, HDC hDC, in
+     }
+     if (cdrf & CDRF_SKIPPOSTPAINT) return;
+ 
+-    if (focused) DrawFocusRect(hDC, &focusRect);
++    if (focused && !(SendMessageW(infoPtr->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) DrawFocusRect(hDC, &focusRect);
+ }
+ 
+ static void CB_ThemedPaint(HTHEME theme, const BUTTON_INFO *infoPtr, HDC hDC, int state, UINT dtFlags, BOOL focused)
+@@ -2890,7 +2896,7 @@ static void CB_ThemedPaint(HTHEME theme, const BUTTON_INFO *infoPtr, HDC hDC, in
+     }
+     if ((cdrf & CDRF_SKIPPOSTPAINT) || dtFlags == (UINT)-1L) goto cleanup;
+ 
+-    if (focused)
++    if (focused && !(SendMessageW(infoPtr->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+     {
+         label_rect.left--;
+         label_rect.right++;
+diff --git a/dlls/comctl32_v6/static.c b/dlls/comctl32_v6/static.c
+index f27fcf0..d0258a5 100644
+--- a/dlls/comctl32_v6/static.c
++++ b/dlls/comctl32_v6/static.c
+@@ -776,6 +776,8 @@ static void STATIC_PaintTextfn( HWND hwnd, HDC hdc, HBRUSH hbrush, DWORD style )
+     }
+     else
+     {
++        if (SendMessageW( hwnd, WM_QUERYUISTATE, 0, 0 ) & UISF_HIDEACCEL)
++            format |= DT_HIDEPREFIX;
+         DrawTextW( hdc, text, -1, &rc, format );
+     }
+ 
+diff --git a/dlls/user32/button.c b/dlls/user32/button.c
+index 2c4bf10..ca33551 100644
+--- a/dlls/user32/button.c
++++ b/dlls/user32/button.c
+@@ -697,6 +697,8 @@ static void BUTTON_DrawLabel(HWND hwnd, HDC hdc, UINT dtFlags, const RECT *rc)
+          lpOutputProc = BUTTON_DrawTextCallback;
+          if (!(text = get_button_text( hwnd ))) return;
+          lp = (LPARAM)text;
++         if (SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL)
++             dtFlags |= DT_HIDEPREFIX;
+          wp = dtFlags;
+          break;
+ 
+diff --git a/dlls/user32/dialog.c b/dlls/user32/dialog.c
+index 5ebcc4a..3ebcacd 100644
+--- a/dlls/user32/dialog.c
++++ b/dlls/user32/dialog.c
+@@ -761,6 +761,7 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
+         {
+             HWND focus = GetNextDlgTabItem( hwnd, 0, FALSE );
+             if (!focus) focus = GetNextDlgGroupItem( hwnd, 0, FALSE );
++            SendMessageW( hwnd, WM_CHANGEUISTATE, MAKEWPARAM( UIS_INITIALIZE, 0 ), 0 );
+             if (SendMessageW( hwnd, WM_INITDIALOG, (WPARAM)focus, param ) && IsWindow( hwnd ) &&
+                 ((~template.style & DS_CONTROL) || (template.style & WS_VISIBLE)))
+             {
+@@ -1257,6 +1258,7 @@ BOOL WINAPI IsDialogMessageW( HWND hwndDlg, LPMSG msg )
+         switch(msg->wParam)
+         {
+         case VK_TAB:
++            SendMessageW( hwndDlg, WM_CHANGEUISTATE, MAKEWPARAM( UIS_CLEAR, UISF_HIDEFOCUS ), 0 );
+             if (!(dlgCode & DLGC_WANTTAB))
+             {
+                 BOOL fIsDialog = !WIN_IsCurrentProcess( hwndDlg ) ||
+diff --git a/dlls/user32/static.c b/dlls/user32/static.c
+index aeb8ecf..bd74f02 100644
+--- a/dlls/user32/static.c
++++ b/dlls/user32/static.c
+@@ -688,6 +688,8 @@ static void STATIC_PaintTextfn( HWND hwnd, HDC hdc, HBRUSH hbrush, DWORD style )
+     }
+     else
+     {
++        if (SendMessageW( hwnd, WM_QUERYUISTATE, 0, 0 ) & UISF_HIDEACCEL)
++            format |= DT_HIDEPREFIX;
+         DrawTextW( hdc, text, -1, &rc, format );
+     }
+ 

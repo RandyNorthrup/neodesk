@@ -1,0 +1,370 @@
+diff --git a/dlls/aero.msstyles/aero.rc b/dlls/aero.msstyles/aero.rc
+index 13d9cdb..41e215f 100644
+--- a/dlls/aero.msstyles/aero.rc
++++ b/dlls/aero.msstyles/aero.rc
+@@ -285,6 +285,9 @@ BLUE_INI TEXTFILE
+ "ImageFile = blue_groupbox.bmp\r\n"
+ "TextColor = 0 0 0\r\n"
+ 
++"[Button.Groupbox(Disabled)]\r\n"
++"TextColor = 109 109 109\r\n"
++
+ 
+ "[Button.Commandlink]\r\n"
+ "BgType = ImageFile\r\n"
+diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
+index e518e13..d537578 100644
+--- a/dlls/user32/msgbox.c
++++ b/dlls/user32/msgbox.c
+@@ -257,64 +257,67 @@ static void MSGBOX_OnInit(HWND hwnd, LPMSGBOXPARAMSW lpmb)
+ 	    }
+ 	}
+     }
+-    bw = max(bw, bh * 2);
+-    /* Button white space */
+-    bh = bh * 2;
+-    bw = bw * 2;
+-    bspace = bw/3; /* Space between buttons */
++    /* Windows 11 MessageBox proportions: crisp 23px+ buttons, 75px min width, 8px gap,
++     * generous white content region above a #F0F0F0 right-aligned button bar (#150). */
++    bh = max(bh + 10, 23);
++    bw = max(bw + 28, 75);
++    bspace = 8;
+ 
+     /* Get the text size */
+     GetClientRect(GetDlgItem(hwnd, MSGBOX_IDTEXT), &rect);
+     rect.top = rect.left = rect.bottom = 0;
+     DrawTextW(hdc, lpszText, -1, &rect,
+               DT_LEFT | DT_EXPANDTABS | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+-    /* Min text width corresponds to space for the buttons */
+-    tleft = ileft;
+-    if (iwidth) tleft += ileft + iwidth;
+-    twidth = max((bw + bspace) * buttons + bspace - tleft, rect.right);
+-    theight = rect.bottom;
+-
+-    SelectObject(hdc, hPrevFont);
+-    NtUserReleaseDC( hwnd, hdc );
+-
+-    tiheight = 16 + max(iheight, theight);
+-    wwidth  = tleft + twidth + ileft + borwidth;
+-    wheight = 8 + tiheight + bh + borheight;
+-
+-    /* Message boxes are always desktop centered, so query desktop size and center window */
+-    monitor = MonitorFromWindow(lpmb->hwndOwner ? lpmb->hwndOwner : GetActiveWindow(), MONITOR_DEFAULTTOPRIMARY);
+-    mon_info.cbSize = sizeof(mon_info);
+-    GetMonitorInfoW(monitor, &mon_info);
+-    wleft = (mon_info.rcWork.left + mon_info.rcWork.right - wwidth) / 2;
+-    wtop = (mon_info.rcWork.top + mon_info.rcWork.bottom - wheight) / 2;
+-
+-    /* Resize and center the window */
+-    NtUserSetWindowPos( hwnd, 0, wleft, wtop, wwidth, wheight,
+-                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
+-
+-    /* Position the icon */
+-    NtUserSetWindowPos( GetDlgItem(hwnd, MSGBOX_IDICON), 0, ileft, (tiheight - iheight) / 2, 0, 0,
+-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
+-
+-    /* Position the text */
+-    NtUserSetWindowPos( GetDlgItem(hwnd, MSGBOX_IDTEXT), 0, tleft, (tiheight - theight) / 2, twidth, theight,
+-                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
+-
+-    /* Position the buttons */
+-    bpos = (wwidth - (bw + bspace) * buttons + bspace) / 2;
+-    for (buttons = i = 0; i < ARRAY_SIZE(buttonOrder); i++) {
+-
+-	/* Convert the button order to ID* value to order for the buttons */
+-	hItem = GetDlgItem(hwnd, buttonOrder[i]);
+-	if (GetWindowLongW(hItem, GWL_STYLE) & WS_VISIBLE) {
+-	    if (buttons++ == ((lpmb->dwStyle & MB_DEFMASK) >> 8)) {
+-		NtUserSetFocus(hItem);
+-		SendMessageW( hItem, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE );
+-	    }
+-	    NtUserSetWindowPos( hItem, 0, bpos, tiheight, bw, bh,
+-                                SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW );
+-	    bpos += bw + bspace;
+-	}
++    ileft = 24;
++    tleft = iwidth ? (ileft + iwidth + 12) : ileft;
++    {
++        int btns_total = buttons ? (bw * buttons + bspace * (buttons - 1)) : 0;
++        int client_w = max(tleft + rect.right + 24, btns_total + 48);
++        int bar_pad = 11;
++        twidth = max(rect.right, client_w - tleft - 24);
++        theight = rect.bottom;
++
++        SelectObject(hdc, hPrevFont);
++        NtUserReleaseDC( hwnd, hdc );
++
++        tiheight = max(iheight, theight) + 48;
++        wwidth  = client_w + borwidth;
++        wheight = tiheight + bh + bar_pad * 2 + borheight;
++        SetPropW( hwnd, L"WINE_MSGBOX_BAR_Y", (HANDLE)(INT_PTR)tiheight );
++
++        /* Message boxes are always desktop centered, so query desktop size and center window */
++        monitor = MonitorFromWindow(lpmb->hwndOwner ? lpmb->hwndOwner : GetActiveWindow(), MONITOR_DEFAULTTOPRIMARY);
++        mon_info.cbSize = sizeof(mon_info);
++        GetMonitorInfoW(monitor, &mon_info);
++        wleft = (mon_info.rcWork.left + mon_info.rcWork.right - wwidth) / 2;
++        wtop = (mon_info.rcWork.top + mon_info.rcWork.bottom - wheight) / 2;
++
++        /* Resize and center the window */
++        NtUserSetWindowPos( hwnd, 0, wleft, wtop, wwidth, wheight,
++                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++
++        /* Position the icon */
++        NtUserSetWindowPos( GetDlgItem(hwnd, MSGBOX_IDICON), 0, ileft, (tiheight - iheight) / 2, 0, 0,
++                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++
++        /* Position the text */
++        NtUserSetWindowPos( GetDlgItem(hwnd, MSGBOX_IDTEXT), 0, tleft, (tiheight - theight) / 2, twidth, theight,
++                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++
++        /* Right-align buttons inside the #F0F0F0 bottom bar */
++        bpos = client_w - 12 - btns_total;
++        for (buttons = i = 0; i < ARRAY_SIZE(buttonOrder); i++) {
++            hItem = GetDlgItem(hwnd, buttonOrder[i]);
++            if (GetWindowLongW(hItem, GWL_STYLE) & WS_VISIBLE) {
++                if (buttons++ == ((lpmb->dwStyle & MB_DEFMASK) >> 8)) {
++                    NtUserSetFocus(hItem);
++                    SendMessageW( hItem, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE );
++                }
++                NtUserSetWindowPos( hItem, 0, bpos, tiheight + bar_pad, bw, bh,
++                                    SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW );
++                bpos += bw + bspace;
++            }
++        }
+     }
+ 
+     HeapFree( GetProcessHeap(), 0, buffer );
+@@ -430,7 +433,31 @@ static INT_PTR CALLBACK MSGBOX_DlgProc( HWND hwnd, UINT message,
+         MSGBOX_CopyToClipbaord(hwnd);
+         break;
+    }
++   case WM_ERASEBKGND:
++   {
++       HDC hdc = (HDC)wParam;
++       RECT rc, top_rc, bot_rc;
++       int bar_y = (int)(INT_PTR)GetPropW( hwnd, L"WINE_MSGBOX_BAR_Y" );
++       GetClientRect( hwnd, &rc );
++       if (bar_y > 0 && bar_y < rc.bottom)
++       {
++           top_rc = rc; top_rc.bottom = bar_y;
++           bot_rc = rc; bot_rc.top = bar_y;
++           FillRect( hdc, &top_rc, GetSysColorBrush( COLOR_WINDOW ) );
++           FillRect( hdc, &bot_rc, GetSysColorBrush( COLOR_BTNFACE ) );
++           return TRUE;
++       }
++       break;
++   }
++   case WM_CTLCOLORSTATIC:
++   {
++       HDC hdc = (HDC)wParam;
++       SetBkMode( hdc, TRANSPARENT );
++       SetTextColor( hdc, GetSysColor( COLOR_WINDOWTEXT ) );
++       return (INT_PTR)GetSysColorBrush( COLOR_WINDOW );
++   }
+    case WM_DESTROY:
++       RemovePropW( hwnd, L"WINE_MSGBOX_BAR_Y" );
+        NtUserUnhookWindowsHookEx(msghook_handle);
+        break;
+ 
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+index 0b34b3f..f3a5587 100644
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -2471,26 +2471,45 @@ static void neutron_readable_owner_drawn_menu_item( HDC hdc, const RECT *rect, B
+  * brush where the glyph is and keeps the destination elsewhere. */
+ static void draw_popup_arrow( HDC hdc, RECT rect, UINT arrow_width, UINT arrow_height )
+ {
+-    HDC mem_hdc = NtGdiCreateCompatibleDC( hdc );
+-    HBITMAP prev_bitmap;
+-    DWORD color, old_text, old_bk;
+-    HBRUSH brush, old_brush;
++    BOOL flat_menu = FALSE;
++    DWORD color;
+ 
++    NtUserSystemParametersInfo( SPI_GETFLATMENU, 0, &flat_menu, 0 );
+     NtGdiGetDCDword( hdc, NtGdiGetTextColor, &color );
+-    brush = NtGdiCreateSolidBrush( color, NULL );
+-    old_brush = NtGdiSelectBrush( hdc, brush );
+-    NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, RGB( 0, 0, 0 ), &old_text );
+-    NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, RGB( 255, 255, 255 ), &old_bk );
+-    prev_bitmap = NtGdiSelectBitmap( mem_hdc, get_arrow_bitmap() );
+-    NtGdiBitBlt( hdc, rect.right - arrow_width - 1,
+-                 (rect.top + rect.bottom - arrow_height) / 2,
+-                 arrow_width, arrow_height, mem_hdc, 0, 0, 0x00b8074a /* PSDPxax */, 0, 0 );
+-    NtGdiSelectBitmap( mem_hdc, prev_bitmap );
+-    NtGdiDeleteObjectApp( mem_hdc );
+-    NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, old_text, NULL );
+-    NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, old_bk, NULL );
+-    NtGdiSelectBrush( hdc, old_brush );
+-    NtGdiDeleteObjectApp( brush );
++    if (flat_menu)
++    {
++        /* Crisp Windows 11 thin chevron `>` */
++        int cy = (rect.top + rect.bottom) / 2;
++        int cx = rect.right - 9;
++        HPEN pen = NtGdiCreatePen( PS_SOLID, 1, color, NULL );
++        HPEN old_pen = NtGdiSelectPen( hdc, pen );
++        NtGdiMoveTo( hdc, cx - 2, cy - 4, NULL );
++        NtGdiLineTo( hdc, cx + 2, cy );
++        NtGdiLineTo( hdc, cx - 3, cy + 5 );
++        NtGdiSelectPen( hdc, old_pen );
++        NtGdiDeleteObjectApp( pen );
++        return;
++    }
++    {
++        HDC mem_hdc = NtGdiCreateCompatibleDC( hdc );
++        HBITMAP prev_bitmap;
++        DWORD old_text, old_bk;
++        HBRUSH brush = NtGdiCreateSolidBrush( color, NULL ), old_brush;
++
++        old_brush = NtGdiSelectBrush( hdc, brush );
++        NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, RGB( 0, 0, 0 ), &old_text );
++        NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, RGB( 255, 255, 255 ), &old_bk );
++        prev_bitmap = NtGdiSelectBitmap( mem_hdc, get_arrow_bitmap() );
++        NtGdiBitBlt( hdc, rect.right - arrow_width - 1,
++                     (rect.top + rect.bottom - arrow_height) / 2,
++                     arrow_width, arrow_height, mem_hdc, 0, 0, 0x00b8074a /* PSDPxax */, 0, 0 );
++        NtGdiSelectBitmap( mem_hdc, prev_bitmap );
++        NtGdiDeleteObjectApp( mem_hdc );
++        NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, old_text, NULL );
++        NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, old_bk, NULL );
++        NtGdiSelectBrush( hdc, old_brush );
++        NtGdiDeleteObjectApp( brush );
++    }
+ }
+ 
+ static void draw_bitmap_item( HWND hwnd, HDC hdc, struct menu_item *item, const RECT *rect,
+@@ -2666,10 +2685,23 @@ static void draw_menu_item( HWND hwnd, struct menu *menu, HWND owner, HDC hdc,
+     NtUserSystemParametersInfo( SPI_GETFLATMENU, 0, &flat_menu, 0 );
+     bkgnd = (menu_bar && flat_menu) ? COLOR_MENUBAR : COLOR_MENU;
+ 
+-    /* Setup colors */
++    /* Setup colors: Windows 11 flat menus use soft hover fill with dark text (#150) */
+     if (item->fState & MF_HILITE)
+     {
+-        if (menu_bar && !flat_menu)
++        if (flat_menu)
++        {
++            COLORREF base = get_sys_color( bkgnd );
++            COLORREF acc = get_sys_color( COLOR_MENUHILIGHT );
++            COLORREF hover_bg = RGB( (GetRValue(base) * 185 + GetRValue(acc) * 70) / 255,
++                                     (GetGValue(base) * 185 + GetGValue(acc) * 70) / 255,
++                                     (GetBValue(base) * 185 + GetBValue(acc) * 70) / 255 );
++            if (item->fState & MF_GRAYED)
++                NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( COLOR_GRAYTEXT ), NULL );
++            else
++                NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color( COLOR_MENUTEXT ), NULL );
++            NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, hover_bg, NULL );
++        }
++        else if (menu_bar)
+         {
+             NtGdiGetAndSetDCDword( hdc, NtGdiSetTextColor, get_sys_color(COLOR_MENUTEXT), NULL );
+             NtGdiGetAndSetDCDword( hdc, NtGdiSetBkColor, get_sys_color(COLOR_MENU), NULL );
+@@ -2751,10 +2783,17 @@ static void draw_menu_item( HWND hwnd, struct menu *menu, HWND owner, HDC hdc,
+     {
+         if (flat_menu)
+         {
+-            InflateRect (&rect, -1, -1);
+-            fill_rect( hdc, &rect, get_sys_color_brush( COLOR_MENUHILIGHT ));
+-            InflateRect (&rect, 1, 1);
+-            fill_rect( hdc, &rect, get_sys_color_brush( COLOR_HIGHLIGHT ));
++            COLORREF base = get_sys_color( bkgnd );
++            COLORREF acc = get_sys_color( COLOR_MENUHILIGHT );
++            COLORREF hover_bg = RGB( (GetRValue(base) * 185 + GetRValue(acc) * 70) / 255,
++                                     (GetGValue(base) * 185 + GetGValue(acc) * 70) / 255,
++                                     (GetBValue(base) * 185 + GetBValue(acc) * 70) / 255 );
++            HBRUSH hb = NtGdiCreateSolidBrush( hover_bg, NULL );
++            if (hb)
++            {
++                fill_rect( hdc, &rect, hb );
++                NtGdiDeleteObjectApp( hb );
++            }
+         }
+         else
+         {
+@@ -2804,14 +2843,16 @@ static void draw_menu_item( HWND hwnd, struct menu *menu, HWND owner, HDC hdc,
+         HPEN oldPen;
+         RECT rc = rect;
+ 
+-        InflateRect( &rc, -1, 0 );
++        InflateRect( &rc, flat_menu ? -8 : -1, 0 );
+         rc.top = ( rc.top + rc.bottom) / 2;
+         if (flat_menu)
+         {
+-            oldPen = NtGdiSelectPen( hdc, get_sys_color_pen( COLOR_BTNSHADOW ));
++            HPEN sep_pen = NtGdiCreatePen( PS_SOLID, 1, RGB( 215, 215, 215 ), NULL );
++            oldPen = NtGdiSelectPen( hdc, sep_pen ? sep_pen : get_sys_color_pen( COLOR_BTNSHADOW ));
+             NtGdiMoveTo( hdc, rc.left, rc.top, NULL );
+             NtGdiLineTo( hdc, rc.right, rc.top );
+             NtGdiSelectPen( hdc, oldPen );
++            if (sep_pen) NtGdiDeleteObjectApp( sep_pen );
+         }
+         else
+             draw_rect_edge( hdc, &rc, EDGE_ETCHED, BF_TOP, 1 );
+@@ -2869,19 +2910,38 @@ static void draw_menu_item( HWND hwnd, struct menu *menu, HWND owner, HDC hdc,
+             }
+             else if (item->fState & MF_CHECKED) /* standard bitmaps */
+             {
+-                RECT r;
+-                HBITMAP bm = NtGdiCreateBitmap( check_bitmap_width,
+-                        check_bitmap_height, 1, 1, NULL );
+-                HDC mem_hdc = NtGdiCreateCompatibleDC( hdc );
+-
+-                NtGdiSelectBitmap( mem_hdc, bm );
+-                SetRect( &r, 0, 0, check_bitmap_width, check_bitmap_height);
+-                draw_frame_menu( mem_hdc, &r,
+-                                 (item->fType & MFT_RADIOCHECK) ? DFCS_MENUBULLET : DFCS_MENUCHECK );
+-                NtGdiBitBlt( hdc, rect.left, (y - r.bottom) / 2, r.right, r.bottom,
+-                             mem_hdc, 0, 0, SRCCOPY, 0, 0 );
+-                NtGdiDeleteObjectApp( mem_hdc );
+-                NtGdiDeleteObjectApp( bm );
++                if (flat_menu && !(item->fType & MFT_RADIOCHECK))
++                {
++                    /* Crisp Windows 11 thin vector checkmark */
++                    DWORD clr;
++                    int cy = y / 2;
++                    int cx = rect.left + 8;
++                    HPEN pen, old_pen;
++                    NtGdiGetDCDword( hdc, NtGdiGetTextColor, &clr );
++                    pen = NtGdiCreatePen( PS_SOLID, 1, clr, NULL );
++                    old_pen = NtGdiSelectPen( hdc, pen );
++                    NtGdiMoveTo( hdc, cx - 3, cy, NULL );
++                    NtGdiLineTo( hdc, cx, cy + 3 );
++                    NtGdiLineTo( hdc, cx + 6, cy - 3 );
++                    NtGdiSelectPen( hdc, old_pen );
++                    NtGdiDeleteObjectApp( pen );
++                }
++                else
++                {
++                    RECT r;
++                    HBITMAP bm = NtGdiCreateBitmap( check_bitmap_width,
++                            check_bitmap_height, 1, 1, NULL );
++                    HDC mem_hdc = NtGdiCreateCompatibleDC( hdc );
++
++                    NtGdiSelectBitmap( mem_hdc, bm );
++                    SetRect( &r, 0, 0, check_bitmap_width, check_bitmap_height);
++                    draw_frame_menu( mem_hdc, &r,
++                                     (item->fType & MFT_RADIOCHECK) ? DFCS_MENUBULLET : DFCS_MENUCHECK );
++                    NtGdiBitBlt( hdc, rect.left, (y - r.bottom) / 2, r.right, r.bottom,
++                                 mem_hdc, 0, 0, SRCCOPY, 0, 0 );
++                    NtGdiDeleteObjectApp( mem_hdc );
++                    NtGdiDeleteObjectApp( bm );
++                }
+                 checked = TRUE;
+             }
+         }
+@@ -3159,7 +3219,11 @@ static void draw_popup_menu( HWND hwnd, HDC hdc, HMENU hmenu )
+ 
+             NtUserSystemParametersInfo( SPI_GETFLATMENU, 0, &flat_menu, 0 );
+             if (flat_menu)
+-                frame_rect( hdc, &rect, get_sys_color_brush( COLOR_BTNSHADOW ));
++            {
++                HBRUSH br = NtGdiCreateSolidBrush( RGB( 204, 204, 204 ), NULL );
++                frame_rect( hdc, &rect, br ? br : get_sys_color_brush( COLOR_BTNSHADOW ) );
++                if (br) NtGdiDeleteObjectApp( br );
++            }
+             else
+                 draw_rect_edge( hdc, &rect, EDGE_RAISED, BF_RECT, 1 );
+ 

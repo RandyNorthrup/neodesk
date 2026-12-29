@@ -1,0 +1,379 @@
+diff --git a/dlls/comctl32/commctrl.c b/dlls/comctl32/commctrl.c
+index eab8a6f..09b31b2 100644
+--- a/dlls/comctl32/commctrl.c
++++ b/dlls/comctl32/commctrl.c
+@@ -3435,6 +3435,7 @@ BOOL COMCTL32_IsThemed(HWND hwnd)
+ HRGN set_control_clipping( HDC hdc, const RECT *rect )
+ {
+     RECT rc = *rect;
++    POINT org;
+     HRGN hrgn = CreateRectRgn( 0, 0, 0, 0 );
+ 
+     if (GetClipRgn( hdc, hrgn ) != 1)
+@@ -3442,6 +3443,8 @@ HRGN set_control_clipping( HDC hdc, const RECT *rect )
+         DeleteObject( hrgn );
+         hrgn = 0;
+     }
++    if (!(GetLayout( hdc ) & LAYOUT_RTL) && GetViewportOrgEx( hdc, &org ))
++        OffsetRect( &rc, org.x, org.y );
+     DPtoLP( hdc, (POINT *)&rc, 2 );
+     if (GetLayout( hdc ) & LAYOUT_RTL)  /* compensate for the shifting done by IntersectClipRect */
+     {
+diff --git a/dlls/user32/uitools.c b/dlls/user32/uitools.c
+index 5606ff1..f4effe4 100644
+--- a/dlls/user32/uitools.c
++++ b/dlls/user32/uitools.c
+@@ -123,6 +123,7 @@ static const signed char LTRBInnerFlat[] = {
+ HRGN set_control_clipping( HDC hdc, const RECT *rect )
+ {
+     RECT rc = *rect;
++    POINT org;
+     HRGN hrgn = CreateRectRgn( 0, 0, 0, 0 );
+ 
+     if (GetClipRgn( hdc, hrgn ) != 1)
+@@ -130,6 +131,8 @@ HRGN set_control_clipping( HDC hdc, const RECT *rect )
+         DeleteObject( hrgn );
+         hrgn = 0;
+     }
++    if (!(GetLayout( hdc ) & LAYOUT_RTL) && GetViewportOrgEx( hdc, &org ))
++        OffsetRect( &rc, org.x, org.y );
+     DPtoLP( hdc, (POINT *)&rc, 2 );
+     if (GetLayout( hdc ) & LAYOUT_RTL)  /* compensate for the shifting done by IntersectClipRect */
+     {
+diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+index 3145448..7d7781b 100644
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -4098,6 +4098,7 @@ INT WINAPI NtUserScrollWindowEx( HWND hwnd, INT dx, INT dy, const RECT *rect,
+ BOOL WINAPI NtUserPrintWindow( HWND hwnd, HDC hdc, UINT flags )
+ {
+     UINT prf_flags = PRF_CHILDREN | PRF_ERASEBKGND | PRF_OWNED | PRF_CLIENT;
++    if (!is_window( hwnd )) return FALSE;
+     if (!(flags & PW_CLIENTONLY)) prf_flags |= PRF_NONCLIENT;
+     send_message( hwnd, WM_PRINT, (WPARAM)hdc, prf_flags );
+     return TRUE;
+diff --git a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
+index 429e539..d2f0a6b 100644
+--- a/dlls/win32u/defwnd.c
++++ b/dlls/win32u/defwnd.c
+@@ -1905,50 +1905,14 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
+ }
+ 
+ /* Paint the non-client area for windows */
+-static void nc_paint( HWND hwnd, HRGN clip )
++static void nc_paint_to_dc( HWND hwnd, HDC hdc, DWORD style, DWORD ex_style, BOOL active, const RECT *clip_in )
+ {
+-    HDC hdc;
+     struct nc_caption caption;
+     RECT rfuzz, rect, clip_rect;
+-    BOOL active;
+-    WND *win;
+-    DWORD style, ex_style;
+-    WORD flags;
+-    HRGN hrgn;
+-    RECT rectClient;
+-
+-    if (!(win = get_win_ptr( hwnd )) || win == WND_OTHER_PROCESS) return;
+-    style = win->dwStyle;
+-    ex_style = win->dwExStyle;
+-    flags = win->flags;
+-    release_win_ptr( win );
+-
+-    active = flags & WIN_NCACTIVATED;
+-
+-    TRACE( "%p %d\n", hwnd, active );
+-
+-    get_client_rect_rel( hwnd, COORDS_SCREEN, &rectClient, get_thread_dpi() );
+-    hrgn = NtGdiCreateRectRgn( rectClient.left, rectClient.top,
+-                               rectClient.right, rectClient.bottom );
+-
+-    if (clip > (HRGN)1)
+-    {
+-        NtGdiCombineRgn( hrgn, clip, hrgn, RGN_DIFF );
+-        hdc = NtUserGetDCEx( hwnd, hrgn, DCX_USESTYLE | DCX_WINDOW | DCX_INTERSECTRGN );
+-    }
+-    else
+-    {
+-        hdc = NtUserGetDCEx( hwnd, hrgn, DCX_USESTYLE | DCX_WINDOW | DCX_EXCLUDERGN );
+-    }
+-
+-    if (!hdc)
+-    {
+-        NtGdiDeleteObjectApp( hrgn );
+-        return;
+-    }
+ 
+     get_window_rect_rel( hwnd, COORDS_WINDOW, &rect, get_thread_dpi() );
+-    NtGdiGetAppClipBox( hdc, &clip_rect );
++    if (clip_in) clip_rect = *clip_in;
++    else NtGdiGetAppClipBox( hdc, &clip_rect );
+ 
+     NtGdiSelectPen( hdc, get_sys_color_pen( COLOR_WINDOWFRAME ));
+ 
+@@ -2013,6 +1977,49 @@ static void nc_paint( HWND hwnd, HRGN clip )
+         fill_rect( hdc, &r, get_sys_color_brush( COLOR_BTNFACE ) );
+     }
+ 
++}
++
++static void nc_paint( HWND hwnd, HRGN clip )
++{
++    HDC hdc;
++    BOOL active;
++    WND *win;
++    DWORD style, ex_style;
++    WORD flags;
++    HRGN hrgn;
++    RECT rectClient;
++
++    if (!(win = get_win_ptr( hwnd )) || win == WND_OTHER_PROCESS) return;
++    style = win->dwStyle;
++    ex_style = win->dwExStyle;
++    flags = win->flags;
++    release_win_ptr( win );
++
++    active = flags & WIN_NCACTIVATED;
++
++    TRACE( "%p %d\n", hwnd, active );
++
++    get_client_rect_rel( hwnd, COORDS_SCREEN, &rectClient, get_thread_dpi() );
++    hrgn = NtGdiCreateRectRgn( rectClient.left, rectClient.top,
++                               rectClient.right, rectClient.bottom );
++
++    if (clip > (HRGN)1)
++    {
++        NtGdiCombineRgn( hrgn, clip, hrgn, RGN_DIFF );
++        hdc = NtUserGetDCEx( hwnd, hrgn, DCX_USESTYLE | DCX_WINDOW | DCX_INTERSECTRGN );
++    }
++    else
++    {
++        hdc = NtUserGetDCEx( hwnd, hrgn, DCX_USESTYLE | DCX_WINDOW | DCX_EXCLUDERGN );
++    }
++
++    if (!hdc)
++    {
++        NtGdiDeleteObjectApp( hrgn );
++        return;
++    }
++
++    nc_paint_to_dc( hwnd, hdc, style, ex_style, active, NULL );
+     NtUserReleaseDC( hwnd, hdc );
+ }
+ 
+@@ -3129,6 +3136,35 @@ static LRESULT handle_get_title_bar_info_ex( HWND hwnd, TITLEBARINFOEX *info );
+ static LRESULT default_window_proc_body( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL ansi );
+ 
+ /* NEUTRON nc-window-dpi: DefWindowProc handles hwnd's non-client area at hwnd's own dpi (PMv2). */
++static const WCHAR wine_uistate_propW[] = { 'W','I','N','E','_','U','I','S','T','A','T','E',0 };
++
++static WORD get_window_uistate( HWND hwnd )
++{
++    ULONG_PTR val = HandleToUlong( NtUserGetProp( hwnd, wine_uistate_propW ) );
++    if (val & 0x80000000u) return (WORD)(val & 0xffffu);
++    {
++        BOOL cues = FALSE;
++        NtUserSystemParametersInfo( SPI_GETKEYBOARDCUES, 0, &cues, 0 );
++        return cues ? 0 : (UISF_HIDEACCEL | UISF_HIDEFOCUS);
++    }
++}
++
++static void set_window_uistate( HWND hwnd, WORD state )
++{
++    NtUserSetProp( hwnd, wine_uistate_propW, ULongToHandle( (DWORD)state | 0x80000000u ) );
++}
++
++static void broadcast_uistate( HWND hwnd, WPARAM wparam, LPARAM lparam )
++{
++    HWND *list, *child;
++    if ((list = list_window_children( hwnd )))
++    {
++        for (child = list; *child; child++)
++            send_message( *child, WM_UPDATEUISTATE, wparam, lparam );
++        free( list );
++    }
++}
++
+ LRESULT default_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL ansi )
+ {
+     UINT prev = nc_dpi_scope_enter( hwnd );
+@@ -3534,6 +3570,7 @@ static LRESULT default_window_proc_body( HWND hwnd, UINT msg, WPARAM wparam, LPA
+                 {
+                     menu_sys_key = 1;
+                     set_menu_cues( hwnd, TRUE );
++                    send_message( hwnd, WM_CHANGEUISTATE, MAKEWPARAM( UIS_CLEAR, UISF_HIDEACCEL ), 0 );
+                 }
+                 else
+                     menu_sys_key = 0;
+@@ -3622,41 +3659,89 @@ static LRESULT default_window_proc_body( HWND hwnd, UINT msg, WPARAM wparam, LPA
+         }
+ 
+     case WM_PRINT:
+-        if ((lparam & PRF_CHECKVISIBLE) && !is_window_visible ( hwnd )) break;
+-        result = 1;
++        {
++            HDC hdc = (HDC)wparam;
++            RECT win_rect, client_rect;
++            UINT dpi;
++            int win_w, win_h, client_w, client_h, dx, dy;
++            int saved;
++
++            if ((lparam & PRF_CHECKVISIBLE) && !is_window_visible( hwnd )) break;
++            result = 1;
+ 
+-        if (lparam & (PRF_OWNED | PRF_NONCLIENT))
+-            WARN( "WM_PRINT message with unsupported lparam %lx\n", lparam );
++            dpi = NtUserGetDpiForWindow( hwnd );
++            get_window_rect( hwnd, &win_rect, dpi );
++            get_client_rect_rel( hwnd, COORDS_SCREEN, &client_rect, dpi );
++            win_w = win_rect.right - win_rect.left;
++            win_h = win_rect.bottom - win_rect.top;
++            client_w = client_rect.right - client_rect.left;
++            client_h = client_rect.bottom - client_rect.top;
++            dx = client_rect.left - win_rect.left;
++            dy = client_rect.top - win_rect.top;
+ 
+-        if (lparam & PRF_ERASEBKGND) send_message( hwnd, WM_ERASEBKGND, wparam, 0 );
+-        if (lparam & PRF_CLIENT)
+-        {
+-            send_message( hwnd, WM_PRINTCLIENT, wparam, lparam );
++            saved = NtGdiSaveDC( hdc );
++
++            if (lparam & PRF_NONCLIENT)
++            {
++                WND *win = get_win_ptr( hwnd );
++                if (win && win != WND_OTHER_PROCESS)
++                {
++                    DWORD style = win->dwStyle;
++                    DWORD ex_style = win->dwExStyle;
++                    BOOL active = (win->flags & WIN_NCACTIVATED) != 0;
++                    RECT nc_clip = { 0, 0, win_w, win_h };
++                    int nc_saved = NtGdiSaveDC( hdc );
++                    release_win_ptr( win );
++
++                    NtGdiIntersectClipRect( hdc, 0, 0, win_w, win_h );
++                    if (client_w > 0 && client_h > 0)
++                        NtGdiExcludeClipRect( hdc, dx, dy, dx + client_w, dy + client_h );
++                    nc_paint_to_dc( hwnd, hdc, style, ex_style, active, &nc_clip );
++                    NtGdiRestoreDC( hdc, nc_saved );
++                }
+ 
+-            if (lparam & PRF_CHILDREN)
++                offset_viewport_org( hdc, dx, dy, NULL );
++            }
++
++            NtGdiIntersectClipRect( hdc, 0, 0, client_w, client_h );
++
++            if (lparam & PRF_ERASEBKGND) send_message( hwnd, WM_ERASEBKGND, wparam, 0 );
++            if (lparam & PRF_CLIENT)
+             {
+-                HWND *list, *child;
+-                POINT org;
+-                RECT rect;
+-                UINT dpi;
++                send_message( hwnd, WM_PRINTCLIENT, wparam, lparam );
+ 
+-                if ((list = list_window_children( hwnd )))
++                if (lparam & PRF_CHILDREN)
+                 {
+-                    for (child = list; *child; child++)
++                    HWND *list;
++                    if ((list = list_window_children( hwnd )))
+                     {
+-                        if (!(get_window_long( *child, GWL_STYLE ) & WS_VISIBLE))
+-                            continue;
+-
+-                        dpi = NtUserGetDpiForWindow( *child );
+-                        NtUserGetClientRect( *child, &rect, dpi );
+-                        NtUserMapWindowPoints( *child, hwnd, (POINT *)&rect, 2, dpi );
+-                        offset_viewport_org( (HDC)wparam, rect.left, rect.top, &org );
+-                        send_message( *child, WM_PRINT, wparam, PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN );
+-                        set_viewport_org( (HDC)wparam, org.x, org.y, NULL );
++                        int count = 0, idx;
++                        while (list[count]) count++;
++                        /* Paint children bottom-to-top so front siblings cover back siblings. */
++                        for (idx = count - 1; idx >= 0; idx--)
++                        {
++                            HWND child = list[idx];
++                            RECT crect;
++                            UINT cdpi;
++                            int csaved;
++
++                            if (!(get_window_long( child, GWL_STYLE ) & WS_VISIBLE))
++                                continue;
++
++                            cdpi = NtUserGetDpiForWindow( child );
++                            get_window_rect( child, &crect, cdpi );
++                            NtUserMapWindowPoints( 0, hwnd, (POINT *)&crect, 2, cdpi );
++                            csaved = NtGdiSaveDC( hdc );
++                            offset_viewport_org( hdc, crect.left, crect.top, NULL );
++                            NtGdiIntersectClipRect( hdc, 0, 0, crect.right - crect.left, crect.bottom - crect.top );
++                            send_message( child, WM_PRINT, wparam, PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN );
++                            NtGdiRestoreDC( hdc, csaved );
++                        }
++                        free( list );
+                     }
+-                    free( list );
+                 }
+             }
++            NtGdiRestoreDC( hdc, saved );
+         }
+         break;
+ 
+@@ -3683,6 +3768,57 @@ static LRESULT default_window_proc_body( HWND hwnd, UINT msg, WPARAM wparam, LPA
+         result = (get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_ACCEPTFILES) != 0;
+         break;
+ 
++    case WM_QUERYUISTATE:
++        result = get_window_uistate( hwnd );
++        break;
++
++    case WM_UPDATEUISTATE:
++        {
++            WORD action = LOWORD( wparam );
++            WORD flags = HIWORD( wparam ) & (UISF_HIDEFOCUS | UISF_HIDEACCEL | UISF_ACTIVE);
++            WORD cur = get_window_uistate( hwnd );
++            WORD next = cur;
++
++            if (action == UIS_SET) next |= flags;
++            else if (action == UIS_CLEAR) next &= ~flags;
++            else if (action == UIS_INITIALIZE)
++            {
++                BOOL cues = FALSE;
++                NtUserSystemParametersInfo( SPI_GETKEYBOARDCUES, 0, &cues, 0 );
++                next = cues ? 0 : (UISF_HIDEACCEL | UISF_HIDEFOCUS);
++            }
++            set_window_uistate( hwnd, next );
++            if (next != cur) NtUserRedrawWindow( hwnd, NULL, 0, RDW_INVALIDATE );
++            broadcast_uistate( hwnd, wparam, lparam );
++        }
++        break;
++
++    case WM_CHANGEUISTATE:
++        {
++            HWND root = NtUserGetAncestor( hwnd, GA_ROOT );
++            WORD action = LOWORD( wparam );
++            WORD flags = HIWORD( wparam ) & (UISF_HIDEFOCUS | UISF_HIDEACCEL | UISF_ACTIVE);
++            WORD cur, next;
++
++            if (!root) root = hwnd;
++            cur = get_window_uistate( root );
++            if (action == UIS_INITIALIZE)
++            {
++                BOOL cues = FALSE;
++                NtUserSystemParametersInfo( SPI_GETKEYBOARDCUES, 0, &cues, 0 );
++                next = cues ? 0 : (UISF_HIDEACCEL | UISF_HIDEFOCUS);
++                send_message( root, WM_UPDATEUISTATE,
++                              MAKEWPARAM( next ? UIS_SET : UIS_CLEAR, UISF_HIDEACCEL | UISF_HIDEFOCUS ), 0 );
++            }
++            else if (action == UIS_SET || action == UIS_CLEAR)
++            {
++                next = (action == UIS_SET) ? (cur | flags) : (cur & ~flags);
++                if (next != cur)
++                    send_message( root, WM_UPDATEUISTATE, MAKEWPARAM( action, flags ), 0 );
++            }
++        }
++        break;
++
+     case WM_QUERYDRAGICON:
+         {
+             UINT len;

@@ -94,6 +94,7 @@ if [ "${NEODESK_BUILD_WINE:-0}" = "1" ]; then
 	cp "$root/packaging/wine/PKGBUILD" "$root/packaging/wine/ATTRIBUTION.md" "$work/wine-neodesk/"
 	cp -R "$root/packaging/wine/patches" "$work/wine-neodesk/"
 	cp -R "$root/packaging/compat/windows-shims" "$work/wine-neodesk/"
+	cp -R "$root/data/os/fonts/neodesk-win" "$work/wine-neodesk/"
 	(
 		cd "$work/wine-neodesk"
 		CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm
