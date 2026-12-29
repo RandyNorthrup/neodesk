@@ -224,9 +224,33 @@ impl XwmHandler for NeoDeskComp {
         geometry: Rectangle<i32, Logical>,
         _above: Option<u32>,
     ) {
-        let found = self.space.elements().find(|w| w.x11_surface().is_some_and(|x| x == &surface)).cloned();
-        if let Some(win) = found {
-            self.space.map_element(win, geometry.loc, false);
+        let managed_meta = self
+            .windows
+            .iter()
+            .find(|m| m.window.x11_surface().is_some_and(|x| x == &surface))
+            .map(|m| (m.window.clone(), m.workspace.clone(), m.fullscreen));
+        if let Some((win, workspace, fullscreen)) = managed_meta {
+            let loc = if fullscreen || surface.is_override_redirect() {
+                geometry.loc
+            } else {
+                let area = self.workspace_area(&workspace);
+                let max_x = (area.loc.x + area.size.w - geometry.size.w).max(area.loc.x);
+                let max_y = (area.loc.y + area.size.h - geometry.size.h).max(area.loc.y);
+                let clamped = smithay::utils::Point::from((
+                    geometry.loc.x.clamp(area.loc.x, max_x),
+                    geometry.loc.y.clamp(area.loc.y, max_y),
+                ));
+                if clamped != geometry.loc {
+                    let _ = surface.configure(Rectangle::new(clamped, geometry.size));
+                }
+                clamped
+            };
+            self.space.map_element(win, loc, false);
+        } else {
+            let found = self.space.elements().find(|w| w.x11_surface().is_some_and(|x| x == &surface)).cloned();
+            if let Some(win) = found {
+                self.space.map_element(win, geometry.loc, false);
+            }
         }
         self.needs_redraw = true;
     }
@@ -329,6 +353,9 @@ impl XwmHandler for NeoDeskComp {
             if let Some(window) = win {
                 self.sync_child_parent_relationship(&window);
             }
+        }
+        if matches!(property, smithay::xwayland::xwm::WmWindowProperty::NormalHints) {
+            self.relayout_workspace();
         }
         if matches!(property, smithay::xwayland::xwm::WmWindowProperty::Hints)
             && surface.hints().is_some_and(|h| h.urgent)
