@@ -33,24 +33,32 @@ pub enum PkgSource {
     Winget,
     /// Chocolatey Community Repository (`choco`).
     Choco,
+    /// Scoop Windows CLI & GUI package buckets (`scoop`).
+    Scoop,
+    /// F-Droid & `IzzyOnDroid` signed Android repositories (`fdroid`).
+    Fdroid,
 }
 
 impl PkgSource {
-    /// Canonical lowercase identifier (`"winget"` or `"choco"`).
+    /// Canonical lowercase identifier (`"winget"`, `"choco"`, `"scoop"`, or `"fdroid"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Winget => "winget",
             Self::Choco => "choco",
+            Self::Scoop => "scoop",
+            Self::Fdroid => "fdroid",
         }
     }
 
-    /// Short isolated-prefix slug prefix (`"wg"` or `"ch"`) preventing collisions across sources.
+    /// Short isolated-prefix slug prefix preventing collisions across sources.
     #[must_use]
     pub const fn prefix_tag(self) -> &'static str {
         match self {
             Self::Winget => "wg",
             Self::Choco => "ch",
+            Self::Scoop => "sc",
+            Self::Fdroid => "fd",
         }
     }
 }

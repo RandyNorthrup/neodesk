@@ -195,6 +195,25 @@ install_ggml_rpc() {
 	sudo pacman -U --noconfirm "$rpc_work"/ggml-rpc-neodesk-*.pkg.tar.zst
 }
 
+install_paru() {
+	if [ -x /usr/bin/paru ]; then
+		return 0
+	fi
+	echo "==> Installing AUR helper (paru + base-devel)..."
+	if sudo pacman -S --noconfirm --needed base-devel paru >/dev/null 2>&1; then
+		return 0
+	fi
+	local paru_work="$WORK/paru"
+	mkdir -p "$paru_work"
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/paru/PKGBUILD" ]; then
+		cp "$SCRIPT_DIR/packaging/paru/PKGBUILD" "$paru_work/PKGBUILD"
+	else
+		curl -fsSL -o "$paru_work/PKGBUILD" "${RAW_BASE}/packaging/paru/PKGBUILD"
+	fi
+	(cd "$paru_work" && makepkg --syncdeps --noconfirm)
+	sudo pacman -U --noconfirm "$paru_work"/paru-*.pkg.tar.zst
+}
+
 enable_multilib_repo() {
 	if ! grep -Eq '^[[:space:]]*\[multilib\]' /etc/pacman.conf; then
 		echo "==> Enabling Arch [multilib] repository for 32-bit Windows & Vulkan support..."
@@ -511,6 +530,7 @@ configure_multilib_and_32bit
 install_win11_icons
 install_powershell
 install_ggml_rpc
+install_paru
 configure_services
 
 echo "==> Verifying installation..."

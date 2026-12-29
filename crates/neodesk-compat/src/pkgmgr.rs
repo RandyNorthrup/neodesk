@@ -416,7 +416,7 @@ pub(crate) fn compute_sha256_hex(path: &Path) -> Result<String, String> {
     text.split_whitespace().next().map(str::to_ascii_lowercase).ok_or_else(|| "empty sha256sum output".to_owned())
 }
 
-fn extract_archive_into(archive: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn extract_archive_into(archive: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|err| format!("create extract dir {}: {err}", dest.display()))?;
     let is_7z = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z") || e.eq_ignore_ascii_case("exe"));
 
@@ -691,7 +691,7 @@ pub(crate) fn prepare_isolated_pkg_prefix(
     Ok((pfx, manifest, env))
 }
 
-fn snapshot_prefix_exes(pfx: &Path) -> BTreeMap<PathBuf, u64> {
+pub(crate) fn snapshot_prefix_exes(pfx: &Path) -> BTreeMap<PathBuf, u64> {
     let mut found = BTreeMap::new();
     let drive_c = pfx.join("pfx/drive_c");
     let mut roots = vec![
@@ -779,13 +779,13 @@ fn is_ignored_by_choco(exe: &Path) -> bool {
 }
 
 #[derive(Debug, Clone)]
-struct DiscoveredCandidate {
-    path: PathBuf,
-    from_shortcut: bool,
-    from_explicit: bool,
+pub(crate) struct DiscoveredCandidate {
+    pub(crate) path: PathBuf,
+    pub(crate) from_shortcut: bool,
+    pub(crate) from_explicit: bool,
 }
 
-fn pick_primary_executable(
+pub(crate) fn pick_primary_executable(
     candidates: &[DiscoveredCandidate],
     pkg_id: &str,
     pkg_name: &str,
@@ -972,7 +972,7 @@ impl Drop for EphemeralHeadlessDisplay {
     }
 }
 
-fn try_extract_inno_setup(installer_path: &Path, target_dir: &Path) -> bool {
+pub(crate) fn try_extract_inno_setup(installer_path: &Path, target_dir: &Path) -> bool {
     if !Path::new("/usr/bin/innoextract").is_file() {
         return false;
     }
@@ -1134,7 +1134,7 @@ pub(crate) fn remove_cli_shims(dirs: &XdgDirs, commands: &[String]) {
     }
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|err| format!("create {}: {err}", dst.display()))?;
     let entries = fs::read_dir(src).map_err(|err| format!("read {}: {err}", src.display()))?;
     for entry in entries.flatten() {
@@ -1153,7 +1153,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finalize_pkg_registration(
+pub(crate) fn finalize_pkg_registration(
     dirs: &XdgDirs,
     source: PkgSource,
     pkg_id: &str,
@@ -2288,7 +2288,7 @@ pub fn uninstall_managed_package(dirs: &XdgDirs, source: PkgSource, query: &str)
     Ok(target)
 }
 
-fn truncate_col(s: &str, max: usize) -> String {
+pub(crate) fn truncate_col(s: &str, max: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
     if chars.len() <= max {
         s.to_owned()

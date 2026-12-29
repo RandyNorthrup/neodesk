@@ -1,0 +1,49 @@
+# shellcheck shell=bash
+# Maintainer: Randy Northrup
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# Audited in-repo PKGBUILD for `paru` (AUR helper packaged in [neodesk], #186).
+# Uses pinned official upstream release tarball with SHA-256 verification (`C-1`).
+
+pkgname=paru
+pkgver=2.2.1
+pkgrel=1
+pkgdesc="Feature packed AUR helper packaged for NeoDesk OS"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Morganamilo/paru"
+license=('GPL-3.0-or-later')
+depends=('git' 'pacman' 'base-devel')
+optdepends=('bat: colored pkgbuild printing' 'devtools: build in chroot and downloading in pkgbuilds')
+makedepends=('cargo')
+backup=('etc/paru.conf')
+options=('!debug')
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/Morganamilo/paru/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('caa4a3ff8702e65a3c8124bfb153e7ea6c29f9a888e7a6381db1b341e78b819b')
+
+prepare() {
+	cd "${pkgname}-${pkgver}" || exit 1
+	export RUSTUP_TOOLCHAIN=stable
+	cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+	cd "${pkgname}-${pkgver}" || exit 1
+	export RUSTUP_TOOLCHAIN=stable
+	export CARGO_TARGET_DIR=target
+	cargo build --frozen --release --features generate --target-dir target
+	./scripts/mkmo locale/
+}
+
+package() {
+	cd "${pkgname}-${pkgver}" || exit 1
+	install -Dm755 target/release/paru "${pkgdir}/usr/bin/paru"
+	install -Dm644 paru.conf "${pkgdir}/etc/paru.conf"
+	install -Dm644 man/paru.8 "${pkgdir}/usr/share/man/man8/paru.8"
+	install -Dm644 man/paru.conf.5 "${pkgdir}/usr/share/man/man5/paru.conf.5"
+	install -Dm644 completions/bash "${pkgdir}/usr/share/bash-completion/completions/paru.bash"
+	install -Dm644 completions/fish "${pkgdir}/usr/share/fish/vendor_completions.d/paru.fish"
+	install -Dm644 completions/zsh "${pkgdir}/usr/share/zsh/site-functions/_paru"
+	install -dm755 "${pkgdir}/usr/share/"
+	cp -r locale "${pkgdir}/usr/share/"
+	install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

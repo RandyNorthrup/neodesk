@@ -109,6 +109,8 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "libretro-scummvm",
     "wine-neodesk",
     "powershell-neodesk",
+    "base-devel",
+    "paru",
     "wine-mono",
     "wine-gecko",
     "winetricks",
@@ -1321,7 +1323,11 @@ pub struct ExtraUser {
 /// device access without permitting background keylogging or raw audio capture, `H7`).
 #[must_use]
 pub const fn user_groups(is_admin: bool) -> &'static str {
-    if is_admin { "wheel,video,input,audio,seat,storage,network,lp,uucp" } else { "seat,network,lp" }
+    if is_admin {
+        "wheel,video,input,audio,seat,storage,network,lp,uucp,linuxbrew"
+    } else {
+        "seat,network,lp,linuxbrew"
+    }
 }
 
 /// Remove any legacy `/etc/tmpfiles.d/neodesk-guest.conf` (which skipped dotfiles via `R! /home/guest/*`, `M1`).
@@ -2731,11 +2737,13 @@ mod tests {
         assert!(admin.contains(&"network"));
         assert!(admin.contains(&"lp"));
         assert!(admin.contains(&"uucp"));
+        assert!(admin.contains(&"linuxbrew"));
 
         let standard: Vec<&str> = user_groups(false).split(',').collect();
         assert!(standard.contains(&"seat"));
         assert!(standard.contains(&"network"));
         assert!(standard.contains(&"lp"));
+        assert!(standard.contains(&"linuxbrew"));
         assert!(!standard.contains(&"wheel"), "standard user must never get wheel");
         assert!(!standard.contains(&"input"), "standard user must omit input (H7)");
         assert!(!standard.contains(&"audio"), "standard user must omit audio (H7)");

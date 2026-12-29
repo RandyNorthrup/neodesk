@@ -4,11 +4,11 @@
 # Installed to /etc/profile.d/neodesk-drives.sh and sourced automatically by NeoDesk Terminal.
 # Enables `D:`, `cd D:\Projects`, `ls E:/Photos`, `cat D:\notes.txt`, `cp C:\... E:\...`, and `drives`.
 
-# Expose Windows CLI tools installed via `winget` / `choco` directly on PATH.
+# Expose Windows CLI tools installed via `winget` / `choco` / `scoop` directly on PATH.
 __neodesk_compat_bin="${XDG_DATA_HOME:-$HOME/.local/share}/neodesk/compat/bin"
 case ":${PATH}:" in
   *":${__neodesk_compat_bin}:"*) ;;
-  *) [ -d "${__neodesk_compat_bin}" ] && export PATH="${PATH}:${__neodesk_compat_bin}" ;;
+  *) export PATH="${PATH}:${__neodesk_compat_bin}" ;;
 esac
 unset __neodesk_compat_bin
 

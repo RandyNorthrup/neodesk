@@ -1,5 +1,6 @@
 # NeoDesk OS complete live & offline install package manifest.
 base
+base-devel
 linux-zen
 linux-zen-headers
 linux-lts
@@ -189,5 +190,6 @@ neodesk
 neodesk-keyring
 win11-icon-theme-neodesk
 powershell-neodesk
+paru
 orca
 speech-dispatcher

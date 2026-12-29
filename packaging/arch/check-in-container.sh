@@ -75,8 +75,13 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	test -x /usr/bin/neodesk-compat
 	test -L /usr/bin/winget
 	test -L /usr/bin/choco
+	test -L /usr/bin/scoop
+	test -L /usr/bin/fdroid
+	test -x /usr/lib/neodesk/bin/brew
 	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp /usr/bin/winget --version | grep -q "neodesk"
 	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp /usr/bin/choco --version | grep -q "neodesk"
+	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp /usr/bin/scoop --version | grep -q "neodesk"
+	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp /usr/bin/fdroid --version | grep -q "neodesk"
 	test -x /usr/lib/neodesk/neodesk-helper
 	test -f /usr/share/polkit-1/actions/org.neodesk.helper.policy
 	neodesk setup --check-components

@@ -198,6 +198,31 @@ post_install() {
 	if [ -f /etc/pam.d/sudo ] && ! grep -q 'pam_neodesk_pin.so' /etc/pam.d/sudo; then
 		sed -i '/^auth[[:space:]]\+include[[:space:]]\+system-auth/a -auth\t\toptional\tpam_neodesk_pin.so keyring_save' /etc/pam.d/sudo || true
 	fi
+	# Ensure multi-user Homebrew prefix (`/home/linuxbrew/.linuxbrew`) group, ACL, and git safe.directory (`#186`).
+	if command -v systemd-sysusers >/dev/null 2>&1; then
+		systemd-sysusers /usr/lib/sysusers.d/neodesk-brew.conf >/dev/null 2>&1 || true
+	fi
+	if command -v systemd-tmpfiles >/dev/null 2>&1; then
+		systemd-tmpfiles --create /usr/lib/tmpfiles.d/neodesk-brew.conf >/dev/null 2>&1 || true
+	fi
+	if getent group linuxbrew >/dev/null 2>&1; then
+		while IFS=: read -r _u _p _uid _g _gecos _home _sh; do
+			case "$_u" in
+			guest | nobody | "") continue ;;
+			esac
+			if [ "${_uid:-0}" -ge 1000 ] && [ "${_uid:-0}" -lt 65000 ] && [ -d "${_home:-}" ]; then
+				[ -f "/etc/neodesk/restrictions/${_u}.toml" ] && continue
+				usermod -aG linuxbrew "$_u" >/dev/null 2>&1 || true
+			fi
+		done </etc/passwd
+	fi
+	if command -v git >/dev/null 2>&1; then
+		for _brew_safe in /home/linuxbrew/.linuxbrew/Homebrew '/home/linuxbrew/.linuxbrew/Homebrew/Library/Taps/*'; do
+			if [ ! -f /etc/gitconfig ] || ! grep -Fq "$_brew_safe" /etc/gitconfig; then
+				git config --system --add safe.directory "$_brew_safe" >/dev/null 2>&1 || true
+			fi
+		done
+	fi
 }
 
 post_upgrade() {

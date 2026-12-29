@@ -42,6 +42,7 @@ backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check'
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
             'powershell-neodesk: Microsoft PowerShell 7 shell & scripting engine (packaging/powershell)'
             'ggml-rpc-neodesk: GGML distributed RPC backend & ggml-rpc-server for Thunderbolt Cluster LLMs (packaging/ggml-rpc)'
+            'paru: AUR helper for installing Arch User Repository packages from the terminal (packaging/paru)'
             'umu-launcher: GE-Proton unified launcher for Windows games (multilib)'
             'evdi-dkms: DisplayLink USB-C/USB3 dock DRM kernel module'
             'displaylink: DisplayLink USB-C/USB3 multi-monitor display driver'
@@ -104,6 +105,7 @@ package() {
 	install -Dm644 data/greetd/greetd-silent.conf "$pkgdir/usr/lib/systemd/system/greetd.service.d/10-neodesk-silent.conf"
 	install -Dm644 data/greetd/plymouth-quit-wait-neodesk.conf "$pkgdir/usr/lib/systemd/system/plymouth-quit-wait.service.d/10-neodesk-greetd.conf"
 	install -Dm644 data/os/sysusers/neodesk-greeter.conf "$pkgdir/usr/lib/sysusers.d/neodesk-greeter.conf"
+	install -Dm644 data/os/sysusers/neodesk-brew.conf "$pkgdir/usr/lib/sysusers.d/neodesk-brew.conf"
 	# Built-in 4K per-theme NeoDesk Arc Burst Eclipse wallpapers (auto-switch with theme unless a custom wallpaper is set).
 	install -Dm644 -t "$pkgdir/usr/share/backgrounds/neodesk" data/wallpapers/neodesk-*.png
 	install -Dm644 -t "$pkgdir/usr/share/neodesk/wallpapers" data/wallpapers/neodesk-*.png data/wallpapers/neodesk-*.svg
@@ -237,6 +239,8 @@ package() {
 	install -Dm755 target/release/neodesk-compat "$pkgdir/usr/bin/neodesk-compat"
 	ln -sf neodesk-compat "$pkgdir/usr/bin/winget"
 	ln -sf neodesk-compat "$pkgdir/usr/bin/choco"
+	ln -sf neodesk-compat "$pkgdir/usr/bin/scoop"
+	ln -sf neodesk-compat "$pkgdir/usr/bin/fdroid"
 	install -Dm755 target/android.hardware.bluetooth@1.1-service.neodesk \
 		"$pkgdir/usr/lib/neodesk/android.hardware.bluetooth@1.1-service.neodesk"
 	install -Dm644 data/applications/org.neodesk.Compat.desktop \
@@ -286,7 +290,10 @@ package() {
 	install -Dm644 data/os/systemd/waydroid-container-neodesk.conf \
 		"$pkgdir/usr/lib/systemd/system/waydroid-container.service.d/10-neodesk.conf"
 	install -Dm644 data/os/tmpfiles/99-neodesk-perf.conf "$pkgdir/usr/lib/tmpfiles.d/99-neodesk-perf.conf"
+	install -Dm644 data/os/tmpfiles/neodesk-brew.conf "$pkgdir/usr/lib/tmpfiles.d/neodesk-brew.conf"
 	install -Dm644 data/os/environment.d/90-neodesk-perf.conf "$pkgdir/usr/lib/environment.d/90-neodesk-perf.conf"
+	install -Dm644 data/os/environment.d/91-neodesk-brew.conf "$pkgdir/usr/lib/environment.d/91-neodesk-brew.conf"
+	install -Dm755 data/os/bin/brew "$pkgdir/usr/lib/neodesk/bin/brew"
 	install -Dm644 data/os/drirc/99-neodesk-vulkan.conf "$pkgdir/usr/share/drirc.d/99-neodesk-vulkan.conf"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
 	install -Dm644 data/os/udev/71-neodesk-rgb-peripherals.rules "$pkgdir/usr/lib/udev/rules.d/71-neodesk-rgb-peripherals.rules"
@@ -313,8 +320,10 @@ package() {
 	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-win/licenses" data/os/fonts/neodesk-win/licenses/*.txt
 	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/fonts" data/os/fonts/neodesk-win/licenses/*.txt
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"
+	install -Dm644 data/os/profile.d/neodesk-brew.sh "$pkgdir/etc/profile.d/neodesk-brew.sh"
 	install -Dm644 data/os/profile/neodesk-restrictions.sh "$pkgdir/etc/profile.d/neodesk-restrictions.sh"
 	install -Dm644 data/os/fish/neodesk-drives.fish "$pkgdir/etc/fish/conf.d/neodesk-drives.fish"
+	install -Dm644 data/os/fish/neodesk-brew.fish "$pkgdir/etc/fish/conf.d/neodesk-brew.fish"
 	install -Dm644 data/os/powershell/neodesk-profile.ps1 "$pkgdir/usr/share/neodesk/os/neodesk-profile.ps1"
 	install -Dm644 data/os/powershell/neodesk-choco-helpers.psm1 "$pkgdir/usr/share/neodesk/os/neodesk-choco-helpers.psm1"
 	install -Dm644 data/os/udisks2/mount_options.conf "$pkgdir/etc/udisks2/mount_options.conf"
