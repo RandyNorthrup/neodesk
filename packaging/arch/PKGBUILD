@@ -33,14 +33,14 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libretro-beetle-psx-hw' 'libretro-beetle-pce-fast' 'libretro-melonds'
          'libretro-flycast' 'libretro-ppsspp' 'libretro-dolphin' 'libretro-kronos'
          'libretro-mame' 'libretro-scummvm')
-depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks' 'lib32-ocl-icd' 'lib32-opencl-mesa')
+depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks' 'lib32-ocl-icd' 'lib32-opencl-mesa'
+                'android-translation-layer-neodesk')
 install=neodesk.install
 backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check'
         'etc/udisks2/mount_options.conf'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
 # Only non-official AUR packages or optional third-party editors remain here.
-optdepends=('android-translation-layer-neodesk: Direct-on-Linux Android application runtime (packaging/atl)'
-            'win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
+optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
             'powershell-neodesk: Microsoft PowerShell 7 shell & scripting engine (packaging/powershell)'
             'ggml-rpc-neodesk: GGML distributed RPC backend & ggml-rpc-server for Thunderbolt Cluster LLMs (packaging/ggml-rpc)'
             'umu-launcher: GE-Proton unified launcher for Windows games (multilib)'
@@ -49,7 +49,6 @@ optdepends=('android-translation-layer-neodesk: Direct-on-Linux Android applicat
             'apfs-fuse-git: optional macOS APFS & FileVault 2 migration read-only mount (AUR)'
             'libfvde: optional legacy macOS CoreStorage FileVault migration support (AUR)'
             'gimp: Edit in GIMP in the image viewer')
-conflicts=('waydroid')
 makedepends=('rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).

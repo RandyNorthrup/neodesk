@@ -10,7 +10,7 @@
 
 pkgname=android-translation-layer-neodesk
 pkgver=2026.12.28
-pkgrel=3
+pkgrel=4
 pkgdesc="Direct-on-Linux Android runtime (bionic, ART, OpenSL ES, GTK 4 / Wayland translation layer) for NeoDesk OS"
 arch=('x86_64')
 url="https://gitlab.com/android_translation_layer/android_translation_layer"
@@ -47,6 +47,7 @@ depends=(
 	'libspeechd'
 	'libstdc++'
 	'libunwind'
+	'libwebp'
 	'libx11'
 	'lz4'
 	'mesa'
@@ -100,6 +101,8 @@ source=(
 	"01-neodesk-first-stops.patch"
 	"02-neodesk-wave2.patch"
 	"03-neodesk-review-fixes.patch"
+	"04-neodesk-wave3-qa.patch"
+	"art-01-no-addr2line.patch"
 )
 
 sha256sums=(
@@ -112,6 +115,8 @@ sha256sums=(
 	'46981a414489c84b7729c92e6941af5704f2a1b52ae30ecab429dc2554051c17'
 	'f7584e700e3a70c7f72d1f3f0c53a36dfe8c42576413eda9e0223b04fa8e8141'
 	'c24d314d2011c1176465d5e8db308438857cdd4e013e68a118044e9f27815f90'
+	'7f580754dc057e66c195f25f95141adfe46655a77a32545cfeb4c517c11a070b'
+	'9b34519e691932919e0f4071a712e24ec08ae9cf4b121047b4eb63a232a4f902'
 )
 
 prepare() {
@@ -129,6 +134,10 @@ prepare() {
 	for p in "$srcdir"/[0-9][0-9]-*.patch; do
 		echo "==> Applying ATL patch: $(basename "$p")"
 		patch -d "$srcdir/android_translation_layer" -Np1 -i "$p"
+	done
+	for p in "$srcdir"/art-[0-9][0-9]-*.patch; do
+		echo "==> Applying ART patch: $(basename "$p")"
+		patch -d "$srcdir/art_standalone" -Np1 -i "$p"
 	done
 	shopt -u nullglob
 }

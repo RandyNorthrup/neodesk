@@ -33,6 +33,7 @@ const TYPE_INT_HEX: u8 = 0x11;
 // Standard Android framework attribute resource IDs (`android.R.attr`).
 const ATTR_LABEL: u32 = 0x0101_0001;
 const ATTR_ICON: u32 = 0x0101_0002;
+const ATTR_NAME: u32 = 0x0101_0003;
 const ATTR_MIN_SDK: u32 = 0x0101_020c;
 const ATTR_VERSION_CODE: u32 = 0x0101_021b;
 const ATTR_VERSION_NAME: u32 = 0x0101_021c;
@@ -137,6 +138,9 @@ pub struct AndroidPackageInfo {
     pub obb_files: Vec<String>,
     /// Best PNG/WebP icon entry inside this archive (if directly available).
     pub icon_entry: Option<String>,
+    /// Declared `<uses-permission android:name="..."/>` permissions from `AndroidManifest.xml`.
+    #[serde(default)]
+    pub uses_permissions: Vec<String>,
 }
 
 /// Parsed fields from an Android Binary XML (`AndroidManifest.xml`) file.
@@ -154,6 +158,8 @@ pub struct AxmlManifest {
     pub target_sdk: Option<u32>,
     /// `application/@android:label` when stored inline as a string (not an `@string/...` resource reference).
     pub label: Option<String>,
+    /// Declared `<uses-permission>` / `<uses-permission-sdk-23>` permission names.
+    pub uses_permissions: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -401,6 +407,15 @@ pub fn parse_axml(bytes: &[u8]) -> AxmlManifest {
                             }
                             let _ = ATTR_ICON; // icon resolved directly from highest-res mipmap/drawable PNGs
                         }
+                        "uses-permission" | "uses-permission-sdk-23" => {
+                            if (attr_res_id == ATTR_NAME || attr_name == "name")
+                                && let Some(perm) = str_val()
+                                && !perm.trim().is_empty()
+                                && !manifest.uses_permissions.iter().any(|p| p == &perm)
+                            {
+                                manifest.uses_permissions.push(perm);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -573,6 +588,7 @@ fn humanize_app_name(package_name: &str, path: &Path) -> String {
 ///
 /// # Errors
 /// Returns an error if the file is not a valid Android package archive.
+#[allow(clippy::too_many_lines)] // parses APK AXML manifest, XAPK/APKM bundle JSON, ABIs, splits, OBBs, and icons
 pub fn inspect_package(path: &Path) -> Result<AndroidPackageInfo, String> {
     let kind = AndroidPackageKind::from_path(path)
         .ok_or_else(|| format!("{} is not a supported .apk/.xapk/.apkm/.apks package", path.display()))?;
@@ -595,6 +611,7 @@ pub fn inspect_package(path: &Path) -> Result<AndroidPackageInfo, String> {
     let mut version_code = None;
     let mut min_sdk = None;
     let mut target_sdk = None;
+    let mut uses_permissions = Vec::new();
     let icon_entry = pick_best_icon_entry(&entries);
 
     // 1. Standard APK: parse AndroidManifest.xml directly via pure-Rust AXML parser.
@@ -608,6 +625,7 @@ pub fn inspect_package(path: &Path) -> Result<AndroidPackageInfo, String> {
         version_code = axml.version_code;
         min_sdk = axml.min_sdk;
         target_sdk = axml.target_sdk;
+        uses_permissions = axml.uses_permissions;
     }
 
     // 2. XAPK (`manifest.json`) or APKM (`info.json`): parse bundle JSON metadata cleanly.
@@ -683,7 +701,23 @@ pub fn inspect_package(path: &Path) -> Result<AndroidPackageInfo, String> {
         split_apks,
         obb_files,
         icon_entry,
+        uses_permissions,
     })
+}
+
+/// Read declared `<uses-permission>` entries directly from an installed `.apk` manifest.
+#[must_use]
+pub fn inspect_apk_permissions(apk_path: &Path) -> Vec<String> {
+    let Ok(entries) = list_zip_entries(apk_path) else {
+        return Vec::new();
+    };
+    let Some(manifest_entry) = entries.iter().find(|e| e.name == "AndroidManifest.xml") else {
+        return Vec::new();
+    };
+    let Some(raw) = read_zip_entry_bytes(apk_path, manifest_entry, 4 * 1024 * 1024) else {
+        return Vec::new();
+    };
+    parse_axml(&raw).uses_permissions
 }
 
 /// Extract the highest-resolution app icon from an `.apk`/`.xapk`/`.apkm`/`.apks` into `out_path`.

@@ -29,15 +29,9 @@ _cleanup_legacy_waydroid() {
 	rm -f /etc/firewalld/zones/neodesk-android.xml /etc/firewalld/zones/neodesk-android.xml.old \
 		/etc/firewalld/policies/neodesk-android-egress.xml /etc/firewalld/policies/neodesk-android-egress.xml.old \
 		>/dev/null 2>&1 || true
-	if [ -f /var/lib/waydroid/lxc/waydroid/config ]; then
-		sed -i '\|/var/lib/waydroid/lxc/waydroid/config_neodesk|d' \
-			/var/lib/waydroid/lxc/waydroid/config >/dev/null 2>&1 || true
-	fi
-	rm -f /var/lib/waydroid/lxc/waydroid/config_neodesk \
-		/var/lib/waydroid/overlay/vendor/bin/hw/android.hardware.bluetooth@1.1-service.neodesk \
-		/var/lib/waydroid/overlay/vendor/bin/neodesk-mount-shared-folders.sh \
-		/var/lib/waydroid/overlay/vendor/etc/permissions/android.hardware.usb.host.xml \
-		>/dev/null 2>&1 || true
+	# Reclaim legacy LineageOS system/vendor images (~3.2 GB) once waydroid-container is stopped;
+	# per-user APKs under ~/.local/share/waydroid/data/app are migrated on first launch before cleanup.
+	rm -rf /var/lib/waydroid >/dev/null 2>&1 || true
 	for _wd_home in /home/*; do
 		[ -d "$_wd_home" ] || continue
 		rm -f "$_wd_home/.local/share/applications/Waydroid.desktop" \
@@ -250,6 +244,9 @@ post_install() {
 
 post_upgrade() {
 	post_install
+	if compgen -G '/var/lib/pacman/local/waydroid-*' >/dev/null 2>&1; then
+		echo "NeoDesk now runs Android apps directly; remove the unused legacy 'waydroid' package with: sudo pacman -Rns waydroid"
+	fi
 }
 
 pre_remove() {

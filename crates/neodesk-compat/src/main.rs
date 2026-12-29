@@ -490,7 +490,7 @@ fn main() -> ExitCode {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
             }
-            match neodesk_compat::android::launch_android_app(&dirs, pkg) {
+            match neodesk_compat::android::launch_android_app_supervised(&dirs, pkg) {
                 Ok(()) => return ExitCode::SUCCESS,
                 Err(err) => {
                     write_stderr(&format!("neodesk-compat: {err}"));
@@ -499,6 +499,7 @@ fn main() -> ExitCode {
             }
         }
         ["--list-android" | "list-android"] => {
+            let _ = neodesk_compat::android::migrate_legacy_waydroid_apps(&dirs);
             let apps = neodesk_compat::android::list_installed_android_apps(&dirs);
             if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::android::installed_android_to_json(&apps)) {
                 write_stdout(&json);

@@ -948,10 +948,17 @@ fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), HelperError
 /// single Polkit-authenticated transaction.
 fn system_upgrade(env: &mut Environment<'_>) -> i32 {
     let code = (env.run)(&[PACMAN, "-Syu", "--noconfirm"]);
-    if code == 0 && !env.is_test_mock() && Path::new(FWUPDMGR).is_file() {
-        // Best-effort LVFS firmware update; fwupdmgr returns 2 when nothing is pending, so never
-        // fail the OS update transaction over firmware availability.
-        let _ = (env.run)(&[FWUPDMGR, "update", "-y", "--no-reboot-check"]);
+    if code == 0 && !env.is_test_mock() {
+        // Clean up the legacy `waydroid` package once upgrading to direct-on-Linux ATL leaves it
+        // installed solely as an unrequired orphan dependency (`#182`).
+        if Command::new(PACMAN).args(["-Qdtq", "waydroid"]).status().is_ok_and(|s| s.success()) {
+            let _ = (env.run)(&[PACMAN, "-Rns", "--noconfirm", "waydroid"]);
+        }
+        if Path::new(FWUPDMGR).is_file() {
+            // Best-effort LVFS firmware update; fwupdmgr returns 2 when nothing is pending, so never
+            // fail the OS update transaction over firmware availability.
+            let _ = (env.run)(&[FWUPDMGR, "update", "-y", "--no-reboot-check"]);
+        }
     }
     code
 }
