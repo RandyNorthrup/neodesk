@@ -1,0 +1,90 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Mon, 28 Dec 2026 18:50:00 -0800
+Subject: [PATCH] ntdll: Answer pipe questions for pipes and sockets that Wine
+ did not make.
+
+GetFileType() reports a Unix pipe or socket as FILE_TYPE_PIPE, but
+SetNamedPipeHandleState(), GetNamedPipeInfo() and
+GetNamedPipeHandleState() only knew pipes of the wineserver. They failed
+with ERROR_INVALID_HANDLE and ERROR_INVALID_FUNCTION.
+
+Node.js asks for the type of its standard output, gets "pipe", sets its
+mode, and reports the failure as EBADF. Every Electron program ended
+with "A JavaScript error occurred in the main process" when its standard
+output or standard error was a pipe or a socket, which is what a systemd
+service gets for the journal.
+
+Answer for them as Windows does for an anonymous pipe: byte mode,
+blocking, one instance. A file and the null device now fail with the
+same errors as on Windows.
+
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 84ea9de..daf2a14 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -5459,6 +5459,15 @@ NTSTATUS WINAPI NtQueryAttributesFile( const OBJECT_ATTRIBUTES *attr, FILE_BASIC
+ }
+ 
+ 
++/* Check for a pipe or socket that was not made by Wine, such as the standard output in "wine app.exe | cat".
++ * It is a pipe for GetFileType(), so it has to answer like one: in byte mode, and waiting for data. */
++static unsigned int get_unix_pipe_status( int fd, struct stat *st )
++{
++    if (fstat( fd, st ) == -1) return errno_to_status( errno );
++    return S_ISFIFO( st->st_mode ) || S_ISSOCK( st->st_mode ) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
++}
++
++
+ /******************************************************************************
+  *              NtQueryInformationFile   (NTDLL.@)
+  */
+@@ -5574,6 +5583,32 @@ NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+ 
+     switch (class)
+     {
++    case FilePipeInformation:
++        if (!(status = get_unix_pipe_status( fd, &st )))
++        {
++            FILE_PIPE_INFORMATION *info = ptr;
++
++            info->ReadMode       = FILE_PIPE_BYTE_STREAM_MODE;
++            info->CompletionMode = FILE_PIPE_QUEUE_OPERATION;
++        }
++        break;
++    case FilePipeLocalInformation:
++        if (!(status = get_unix_pipe_status( fd, &st )))
++        {
++            FILE_PIPE_LOCAL_INFORMATION *info = ptr;
++
++            memset( info, 0, sizeof(*info) );
++            info->NamedPipeType          = FILE_PIPE_TYPE_BYTE;
++            info->NamedPipeConfiguration = S_ISSOCK( st.st_mode ) ? FILE_PIPE_FULL_DUPLEX : FILE_PIPE_INBOUND;
++            info->MaximumInstances       = 1;
++            info->CurrentInstances       = 1;
++            info->InboundQuota           = 65536;
++            info->OutboundQuota          = 65536;
++            info->WriteQuotaAvailable    = 65536;
++            info->NamedPipeState         = FILE_PIPE_CONNECTED_STATE;
++            info->NamedPipeEnd           = FILE_PIPE_CLIENT_END;
++        }
++        break;
+     case FileBasicInformation:
+         if (fd_get_file_info( handle, fd, options, &st, &attr, NULL ) == -1)
+             status = errno_to_status( errno );
+@@ -5811,6 +5846,16 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+                 status = wine_server_call( req );
+             }
+             SERVER_END_REQ;
++
++            if (status == STATUS_OBJECT_TYPE_MISMATCH && !server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL ))
++            {
++                struct stat pipe_st;
++
++                status = get_unix_pipe_status( fd, &pipe_st );
++                if (status == STATUS_INVALID_PARAMETER && S_ISCHR( pipe_st.st_mode )) status = STATUS_INVALID_DEVICE_REQUEST;
++                if (!status && (info->CompletionMode || info->ReadMode)) status = STATUS_INVALID_PARAMETER;
++                if (needs_close) close( fd );
++            }
+         }
+         else status = STATUS_INVALID_PARAMETER_3;
+         break;
