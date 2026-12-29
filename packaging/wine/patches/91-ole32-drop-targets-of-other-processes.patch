@@ -1,0 +1,163 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Mon, 28 Dec 2026 19:45:00 -0800
+Subject: [PATCH] ole32: Handle drop targets of windows that belong to another thread or
+ process.
+
+RevokeDragDrop() called Release() on the interface pointer it found in the
+window, also when another process had stored it there. That pointer means
+nothing in the calling process, so it crashed or returned a random error.
+RegisterDragDrop() refused windows of other processes.
+
+Apps made with Tauri do both for the windows of WebView2, to receive
+dropped files themselves.
+
+Remember the thread that registered a window. Only this thread uses the
+pointer, and the marshalled interface is read from the process of this
+thread instead of the process of the window. As on Windows 11,
+registering works for windows of other processes, and revoking from
+another thread frees the window and returns RPC_E_WRONG_THREAD.
+
+diff --git a/dlls/ole32/ole2.c b/dlls/ole32/ole2.c
+index 7541674..d1924dd 100644
+--- a/dlls/ole32/ole2.c
++++ b/dlls/ole32/ole2.c
+@@ -125,6 +125,9 @@ static const WCHAR prop_oledroptarget[] = L"OleDropTargetInterface";
+ /* property to store Marshalled IDropTarget pointer */
+ static const WCHAR prop_marshalleddroptarget[] = L"WineMarshalledDropTarget";
+ 
++/* property to store the thread that called RegisterDragDrop, which can belong to another process than the window */
++static const WCHAR prop_droptargetthread[] = L"WineDropTargetThread";
++
+ /******************************************************************************
+  * These are the prototypes of miscellaneous utility methods
+  */
+@@ -281,6 +284,34 @@ static inline HANDLE get_droptarget_handle(HWND hwnd)
+     return GetPropW(hwnd, prop_marshalleddroptarget);
+ }
+ 
++/*************************************************************
++ *           get_droptarget_thread
++ *
++ * Retrieve the thread that called RegisterDragDrop. Only this thread can use the
++ * interface pointer that is stored in the window.
++ */
++static inline DWORD get_droptarget_thread(HWND hwnd)
++{
++    return HandleToULong(GetPropW(hwnd, prop_droptargetthread));
++}
++
++/*************************************************************
++ *           open_droptarget_process
++ *
++ * Open the process that called RegisterDragDrop.
++ */
++static HANDLE open_droptarget_process(HWND hwnd)
++{
++    HANDLE process = 0, thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, get_droptarget_thread(hwnd));
++
++    if(thread)
++    {
++        process = OpenProcess(PROCESS_DUP_HANDLE, FALSE, GetProcessIdOfThread(thread));
++        CloseHandle(thread);
++    }
++    return process;
++}
++
+ /*************************************************************
+  *           is_droptarget
+  *
+@@ -305,11 +336,8 @@ static HANDLE get_droptarget_local_handle(HWND hwnd)
+ 
+     if(handle)
+     {
+-        DWORD pid;
+-        HANDLE process;
++        HANDLE process = open_droptarget_process(hwnd);
+ 
+-        GetWindowThreadProcessId(hwnd, &pid);
+-        process = OpenProcess(PROCESS_DUP_HANDLE, FALSE, pid);
+         if(process)
+         {
+             DuplicateHandle(process, handle, GetCurrentProcess(), &local_handle, 0, FALSE, DUPLICATE_SAME_ACCESS);
+@@ -427,6 +455,9 @@ static ULONG WINAPI DropTargetWrapper_Release(IDropTarget* iface)
+ static inline HRESULT get_target_from_wrapper( IDropTarget *wrapper, IDropTarget **target )
+ {
+     DropTargetWrapper* This = impl_from_IDropTarget( wrapper );
++
++    /* another thread may have registered its own target for the window since then */
++    if (get_droptarget_thread( This->hwnd ) != GetCurrentThreadId()) return DRAGDROP_E_NOTREGISTERED;
+     *target = GetPropW( This->hwnd, prop_oledroptarget );
+     if (!*target) return DRAGDROP_E_NOTREGISTERED;
+     IDropTarget_AddRef( *target );
+@@ -548,7 +579,6 @@ static IDropTarget* get_droptarget_pointer(HWND hwnd)
+  */
+ HRESULT WINAPI RegisterDragDrop(HWND hwnd, LPDROPTARGET pDropTarget)
+ {
+-  DWORD pid = 0;
+   HRESULT hr;
+   IStream *stream;
+   HANDLE map;
+@@ -577,14 +607,6 @@ HRESULT WINAPI RegisterDragDrop(HWND hwnd, LPDROPTARGET pDropTarget)
+     return CO_E_NOTINITIALIZED;
+   }
+ 
+-  /* block register for other processes windows */
+-  GetWindowThreadProcessId(hwnd, &pid);
+-  if (pid != GetCurrentProcessId())
+-  {
+-    FIXME("register for another process windows is disabled\n");
+-    return DRAGDROP_E_INVALIDHWND;
+-  }
+-
+   /* check if the window is already registered */
+   if (is_droptarget(hwnd))
+     return DRAGDROP_E_ALREADYREGISTERED;
+@@ -616,6 +638,7 @@ HRESULT WINAPI RegisterDragDrop(HWND hwnd, LPDROPTARGET pDropTarget)
+     {
+       IDropTarget_AddRef(pDropTarget);
+       SetPropW(hwnd, prop_oledroptarget, pDropTarget);
++      SetPropW(hwnd, prop_droptargetthread, ULongToHandle(GetCurrentThreadId()));
+       SetPropW(hwnd, prop_marshalleddroptarget, map);
+     }
+     else
+@@ -636,10 +659,11 @@ HRESULT WINAPI RegisterDragDrop(HWND hwnd, LPDROPTARGET pDropTarget)
+  */
+ HRESULT WINAPI RevokeDragDrop(HWND hwnd)
+ {
+-  HANDLE map;
++  HANDLE map, process;
+   IStream *stream;
+   IDropTarget *drop_target;
+   HRESULT hr;
++  BOOL own;
+ 
+   TRACE("(%p)\n", hwnd);
+ 
+@@ -653,11 +677,26 @@ HRESULT WINAPI RevokeDragDrop(HWND hwnd)
+   if (!(map = get_droptarget_handle(hwnd)))
+     return DRAGDROP_E_NOTREGISTERED;
+ 
++  own = get_droptarget_thread(hwnd) == GetCurrentThreadId();
++  process = own ? 0 : open_droptarget_process(hwnd);
++
+   drop_target = GetPropW(hwnd, prop_oledroptarget);
+-  if(drop_target) IDropTarget_Release(drop_target);
++  if(drop_target && own) IDropTarget_Release(drop_target);
+ 
+   RemovePropW(hwnd, prop_oledroptarget);
+   RemovePropW(hwnd, prop_marshalleddroptarget);
++  RemovePropW(hwnd, prop_droptargetthread);
++
++  if(!own)
++  {
++    /* The window is no longer a drop target, but the interface cannot be released from here. */
++    if(process)
++    {
++      DuplicateHandle(process, map, 0, NULL, 0, FALSE, DUPLICATE_CLOSE_SOURCE);
++      CloseHandle(process);
++    }
++    return RPC_E_WRONG_THREAD;
++  }
+ 
+   hr = create_stream_from_map(map, &stream);
+   if(SUCCEEDED(hr))

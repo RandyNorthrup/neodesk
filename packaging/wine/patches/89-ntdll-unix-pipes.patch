@@ -9,10 +9,10 @@ GetNamedPipeHandleState() only knew pipes of the wineserver. They failed
 with ERROR_INVALID_HANDLE and ERROR_INVALID_FUNCTION.
 
 Node.js asks for the type of its standard output, gets "pipe", sets its
-mode, and reports the failure as EBADF. Every Electron program ended
-with "A JavaScript error occurred in the main process" when its standard
-output or standard error was a pipe or a socket, which is what a systemd
-service gets for the journal.
+mode, and reports the failure as EBADF. Some Electron programs, such as
+ZNinja, ended with "A JavaScript error occurred in the main process" when
+their standard output or standard error was a pipe or a socket, which is
+what a systemd service gets for the journal.
 
 Answer for them as Windows does for an anonymous pipe: byte mode, one
 instance, the read end is the server. The size, the unread bytes, the

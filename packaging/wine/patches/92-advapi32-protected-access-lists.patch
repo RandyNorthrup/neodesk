@@ -1,0 +1,134 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Mon, 28 Dec 2026 19:45:00 -0800
+Subject: [PATCH] advapi32: Keep access lists protected when the caller asks for it.
+
+SetSecurityInfo() ignored PROTECTED_DACL_SECURITY_INFORMATION and
+UNPROTECTED_DACL_SECURITY_INFORMATION, which were not in the headers
+either. A list that should be the only one for a file got the entries of
+the folder again, and lost the mark that it is protected. Clash Verge
+checks its lock file for this mark and refused to start.
+
+Follow what Windows 11 does. An object without a list is always
+protected, PROTECTED wins over UNPROTECTED, and without either of them
+files and registry keys stay as they are, while kernel objects are no
+longer protected.
+
+diff --git a/dlls/advapi32/security.c b/dlls/advapi32/security.c
+index a8be179..05ccf22 100644
+--- a/dlls/advapi32/security.c
++++ b/dlls/advapi32/security.c
+@@ -3056,6 +3056,43 @@ static NTSTATUS combine_dacls(ACL *parent, ACL *child, ACL **result)
+     return STATUS_SUCCESS;
+ }
+ 
++/* Find out whether the entries of the parent object are kept out of the new DACL. */
++static DWORD get_dacl_protection(HANDLE handle, SE_OBJECT_TYPE type, SECURITY_INFORMATION info, ACL *dacl,
++                                 SECURITY_DESCRIPTOR_CONTROL *control)
++{
++    PSECURITY_DESCRIPTOR sd = NULL;
++    DWORD rev, err = ERROR_SUCCESS;
++    HKEY key;
++
++    *control = SE_DACL_PROTECTED;
++    if (!dacl)
++        return ERROR_SUCCESS;
++
++    /* files and registry keys stay as they are unless the caller asks for a change */
++    *control = 0;
++    if (type == SE_FILE_OBJECT)
++        err = GetSecurityInfo(handle, type, DACL_SECURITY_INFORMATION, NULL, NULL, NULL, NULL, &sd);
++    else if (type == SE_REGISTRY_KEY && !(err = RegOpenKeyExW(handle, NULL, 0, READ_CONTROL, &key)))
++    {
++        err = GetSecurityInfo(key, type, DACL_SECURITY_INFORMATION, NULL, NULL, NULL, NULL, &sd);
++        RegCloseKey(key);
++    }
++    if (err)
++        return err;
++    if (sd)
++    {
++        GetSecurityDescriptorControl(sd, control, &rev);
++        LocalFree(sd);
++    }
++
++    if (info & PROTECTED_DACL_SECURITY_INFORMATION)
++        *control = SE_DACL_PROTECTED;
++    else if (info & UNPROTECTED_DACL_SECURITY_INFORMATION)
++        *control = 0;
++    *control &= SE_DACL_PROTECTED;
++    return ERROR_SUCCESS;
++}
++
+ /******************************************************************************
+  * SetSecurityInfo [ADVAPI32.@]
+  */
+@@ -3079,36 +3116,19 @@ DWORD WINAPI SetSecurityInfo(HANDLE handle, SE_OBJECT_TYPE ObjectType,
+         SetSecurityDescriptorGroup(&sd, psidGroup, FALSE);
+     if (SecurityInfo & DACL_SECURITY_INFORMATION)
+     {
+-        if (ObjectType == SE_FILE_OBJECT && pDacl)
+-        {
+-            SECURITY_DESCRIPTOR_CONTROL control;
+-            PSECURITY_DESCRIPTOR psd;
+-            OBJECT_NAME_INFORMATION *name_info;
+-            DWORD size, rev;
+-
+-            status = NtQuerySecurityObject(handle, SecurityInfo, NULL, 0, &size);
+-            if (status != STATUS_BUFFER_TOO_SMALL)
+-                return RtlNtStatusToDosError(status);
+-
+-            psd = malloc(size);
+-            if (!psd)
+-                return ERROR_NOT_ENOUGH_MEMORY;
++        SECURITY_DESCRIPTOR_CONTROL control;
++        DWORD err = get_dacl_protection(handle, ObjectType, SecurityInfo, pDacl, &control);
+ 
+-            status = NtQuerySecurityObject(handle, SecurityInfo, psd, size, &size);
+-            if (status)
+-            {
+-                free(psd);
+-                return RtlNtStatusToDosError(status);
+-            }
++        if (err)
++            return err;
+ 
+-            status = RtlGetControlSecurityDescriptor(psd, &control, &rev);
+-            free(psd);
+-            if (status)
+-                return RtlNtStatusToDosError(status);
+-            /* TODO: copy some control flags to new sd */
++        if (ObjectType == SE_FILE_OBJECT)
++        {
++            OBJECT_NAME_INFORMATION *name_info;
++            DWORD size;
+ 
+             /* inherit parent directory DACL */
+-            if (!(control & SE_DACL_PROTECTED))
++            if (!control)
+             {
+                 status = NtQueryObject(handle, ObjectNameInformation, NULL, 0, &size);
+                 if (status != STATUS_INFO_LENGTH_MISMATCH)
+@@ -3170,6 +3190,9 @@ DWORD WINAPI SetSecurityInfo(HANDLE handle, SE_OBJECT_TYPE ObjectType,
+             }
+         }
+ 
++        if (ObjectType == SE_FILE_OBJECT || ObjectType == SE_REGISTRY_KEY)
++            control |= SE_DACL_AUTO_INHERITED;
++        SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED, control);
+         SetSecurityDescriptorDacl(&sd, TRUE, dacl, FALSE);
+     }
+     if (SecurityInfo & (neutron_label_security_info_enabled() ?
+diff --git a/include/winnt.h b/include/winnt.h
+index a98a624..cf8b8b7 100644
+--- a/include/winnt.h
++++ b/include/winnt.h
+@@ -6073,6 +6073,10 @@ typedef struct _TAPE_GET_MEDIA_PARAMETERS {
+ #define DACL_SECURITY_INFORMATION       0x00000004
+ #define SACL_SECURITY_INFORMATION       0x00000008
+ #define LABEL_SECURITY_INFORMATION      0x00000010
++#define PROTECTED_DACL_SECURITY_INFORMATION   0x80000000
++#define PROTECTED_SACL_SECURITY_INFORMATION   0x40000000
++#define UNPROTECTED_DACL_SECURITY_INFORMATION 0x20000000
++#define UNPROTECTED_SACL_SECURITY_INFORMATION 0x10000000
+ 
+ #define REG_OPTION_RESERVED             0x00000000
+ #define REG_OPTION_NON_VOLATILE         0x00000000
