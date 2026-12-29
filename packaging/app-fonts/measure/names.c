@@ -39,6 +39,7 @@ int main(int argc, char **argv)
     while (fgets(line, sizeof(line), list))
     {
         LOGFONTW wanted = {0};
+        WCHAR name[256];
         IDWriteLocalizedStrings *names;
         IDWriteFontFamily *family;
         IDWriteFont *font;
@@ -49,7 +50,8 @@ int main(int argc, char **argv)
         line[strcspn(line, "\r\n")] = 0;
         if (!(weight = strchr(line, '|')) || !(italic = strchr(weight + 1, '|'))) continue;
         *weight++ = *italic++ = 0;
-        MultiByteToWideChar(CP_UTF8, 0, line, -1, wanted.lfFaceName, LF_FACESIZE);
+        MultiByteToWideChar(CP_UTF8, 0, line, -1, name, ARRAYSIZE(name));
+        lstrcpynW(wanted.lfFaceName, name, LF_FACESIZE);
         wanted.lfWeight = atoi(weight);
         wanted.lfItalic = atoi(italic);
         wanted.lfHeight = -20;

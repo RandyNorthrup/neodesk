@@ -944,22 +944,32 @@ fn system_language() -> String {
 
 /// Fonts for one country's writing take Han characters in the forms of that country, whatever the language of the system:
 /// name on Windows, form, and whether the characters have serifs.
-const HAN_FONTS: [(&str, &str, bool); 19] = [
+const HAN_FONTS: [(&str, &str, bool); 29] = [
     ("Microsoft YaHei", "SC", false),
     ("Microsoft YaHei Light", "SC", false),
     ("Microsoft YaHei UI", "SC", false),
+    ("Microsoft YaHei UI Light", "SC", false),
     ("SimSun", "SC", true),
     ("NSimSun", "SC", true),
     ("SimSun-ExtB", "SC", true),
+    ("SimSun-ExtG", "SC", true),
     ("Microsoft JhengHei", "TC", false),
+    ("Microsoft JhengHei Light", "TC", false),
     ("Microsoft JhengHei UI", "TC", false),
+    ("Microsoft JhengHei UI Light", "TC", false),
     ("MingLiU-ExtB", "TC", true),
+    ("PMingLiU-ExtB", "TC", true),
+    ("MingLiU_HKSCS-ExtB", "HK", true),
+    ("MingLiU_MSCS-ExtB", "HK", true),
     ("Malgun Gothic", "KR", false),
     ("Malgun Gothic Semilight", "KR", false),
     ("Yu Gothic", "JP", false),
     ("Yu Gothic Light", "JP", false),
     ("Yu Gothic Medium", "JP", false),
     ("Yu Gothic UI", "JP", false),
+    ("Yu Gothic UI Light", "JP", false),
+    ("Yu Gothic UI Semilight", "JP", false),
+    ("Yu Gothic UI Semibold", "JP", false),
     ("MS Gothic", "JP", false),
     ("MS PGothic", "JP", false),
     ("MS UI Gothic", "JP", false),
@@ -2178,12 +2188,18 @@ mod tests {
             assert!(files.contains(&format!("(TrueType)\"=\"{}\"", font.file_for_apps())), "{}", font.file);
             assert!(names.insert(("full", font.full_name)), "{}", font.full_name);
             assert!(names.insert(("PostScript", font.post_script_name)), "{}", font.post_script_name);
-            assert!(font.full_name.starts_with(font.stands_for), "{}", font.full_name);
+            // "Bahnschrift Bold Condensed" is the bold style of "Bahnschrift Condensed"
+            let words = || font.stands_for.split(' ');
+            assert!(words().all(|word| font.full_name.split(' ').any(|part| part == word)), "{}", font.full_name);
             assert!(font.post_script_name.is_ascii() && !font.post_script_name.is_empty(), "{}", font.full_name);
             assert_eq!(font.typographic_family.is_empty(), font.typographic_style.is_empty(), "{}", font.full_name);
             assert!(!substitutes.contains(&format!("\"{}\"=\"", font.stands_for)), "{} (#261)", font.stands_for);
         }
-        assert!(app_fonts().count() > 200);
+        assert_eq!(app_fonts().count(), 272);
+        // GDI cuts the name that a program asks for after 31 characters: two fonts must not become the same
+        let cut: std::collections::HashSet<_> =
+            app_fonts().map(|font| (font.stands_for.chars().take(31).collect::<String>(), font.style)).collect();
+        assert_eq!(cut.len(), 272);
         for line in
             ["\"Arial Bold (TrueType)\"=\"arialbd.ttf\"", "\"Cambria & Cambria Math (TrueType)\"=\"cambria.ttc\""]
         {

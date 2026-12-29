@@ -74,6 +74,12 @@ add("NeoDesk Frank", "Franklin Gothic Medium", 400, 0, "LibreFranklin.ttf", noto
 add("NeoDesk Frank", "Franklin Gothic Medium", 400, 1, "LibreFranklin-Italic.ttf", noto_sans(1))
 add("NeoDesk Road", "Bahnschrift", 400, 0, "Barlow-Regular.ttf", "SofiaSans.ttf", noto_sans())
 add("NeoDesk Road", "Bahnschrift", 700, 0, "Barlow-Bold.ttf", "SofiaSans.ttf", noto_sans())
+# Bahnschrift has five weights in three widths, each with a name of its own.
+for part, file, sofia, width in (("", "Barlow", "SofiaSans", 5), (" SemiCondensed", "BarlowSemiCondensed", "SofiaSansSemiCondensed", 4),
+                                 (" Condensed", "BarlowCondensed", "SofiaSansCondensed", 3)):
+    for name, w, style in ((" Light", 300, "Light"), (" SemiLight", 350, "Light"), ("", 400, "Regular"), ("", 700, "Bold"), (" SemiBold", 600, "SemiBold")):
+        if part or name:
+            add(f"NeoDesk Road{name}{part}", f"Bahnschrift{name}{part}", w, 0, f"{file}-{style}.ttf", f"{sofia}.ttf", noto_sans(), width_class=width)
 add("NeoDesk Print", "Segoe Print", 400, 0, ("ShantellSans.ttf", {"wght": 400}), noto_sans())
 add("NeoDesk Print", "Segoe Print", 700, 0, ("ShantellSans.ttf", {"wght": 700}), noto_sans())
 add("NeoDesk Script", "Segoe Script", 400, 0, "BadScript-Regular.ttf", noto_sans())
@@ -100,6 +106,14 @@ for w, i in ((400, 0), (700, 0), (400, 1), (700, 1)):
     lit = (("Literata-Italic.ttf" if i else "Literata.ttf"), {"wght": w})
     for part in ("Small", "Subheading", "Heading", "Display", "Banner"):
         add(f"NeoDesk Reader {part}", f"Sitka {part}", w, i, lit, noto_serif(i))
+for i in (0, 1):
+    for name, w in (("ExtraLight", 200), ("Light", 300), ("SemiLight", 350), ("SemiBold", 600)):
+        casc = (("CascadiaMono-Italic.ttf" if i else "CascadiaMono.ttf"), {"keep": True, "wght": w})
+        add(f"NeoDesk Term {name}", f"Cascadia Mono {name}", w, i, casc, "NotoSansMono.ttf", "DejaVuSansMono.ttf")
+        add(f"NeoDesk Term Code {name}", f"Cascadia Code {name}", w, i, casc, "NotoSansMono.ttf", "DejaVuSansMono.ttf")
+    for part in ("Small", "Text", "Subheading", "Heading", "Display", "Banner"):
+        mine = "" if part == "Text" else f" {part}"
+        add(f"NeoDesk Reader{mine} Semibold", f"Sitka {part} Semibold", 600, i, (("Literata-Italic.ttf" if i else "Literata.ttf"), {"wght": 600}), noto_serif(i))
 for w, i in ((300, 0), (600, 0), (300, 1), (600, 1)):
     b = int(w == 600)
     add("NeoDesk Bookman", "Bookman Old Style", w, i, f"texgyrebonum-{GYRE[(b, i)]}.otf", dejavu("Serif", b, i), bold=bool(b))
@@ -119,6 +133,9 @@ add("NeoDesk UI Emoji", "Segoe UI Emoji", 400, 0, keep("selawk.ttf"), open_sans(
 for w, file in ((400, "selawk"), (700, "selawkb")):
     for part in ("Text", "Display", "Small"):
         add(f"NeoDesk UI Variable {part}", f"Segoe UI Variable {part}", w, 0, file + ".ttf", open_sans(), noto_sans(), *OTHER)
+for name, w, file in (("Light", 300, "selawkl"), ("Semilight", 350, "selawksl"), ("Semibold", 600, "selawksb")):
+    for part in ("Text", "Display", "Small"):
+        add(f"NeoDesk UI Variable {part} {name}", f"Segoe UI Variable {part} {name}", w, 0, file + ".ttf", open_sans(), noto_sans(), *OTHER)
 
 # Fonts for other scripts and for East Asia: their Latin letters, widths, and line heights. The script itself comes from the linked Noto fonts.
 for fam, win, bold in (("NeoDesk Korean", "Malgun Gothic", 1), ("NeoDesk Taiwan", "Microsoft JhengHei", 1), ("NeoDesk Taiwan UI", "Microsoft JhengHei UI", 1),
@@ -130,15 +147,23 @@ for fam, win, bold in (("NeoDesk Korean", "Malgun Gothic", 1), ("NeoDesk Taiwan"
     if bold:
         add(fam, win, 700, 0, "selawkb.ttf", open_sans(), noto_sans(), SY)
 add("NeoDesk Korean Light", "Malgun Gothic Semilight", 300, 0, "selawksl.ttf", open_sans(), noto_sans(), SY)
-add("NeoDesk China Light", "Microsoft YaHei Light", 290, 0, "selawkl.ttf", open_sans(), noto_sans(), SY)
+for fam, win, w, file in (("NeoDesk China Light", "Microsoft YaHei Light", 290, "selawkl"), ("NeoDesk China UI Light", "Microsoft YaHei UI Light", 290, "selawkl"),
+                          ("NeoDesk Taiwan Light", "Microsoft JhengHei Light", 290, "selawkl"), ("NeoDesk Taiwan UI Light", "Microsoft JhengHei UI Light", 290, "selawkl"),
+                          ("NeoDesk Japan UI Light", "Yu Gothic UI Light", 300, "selawkl"), ("NeoDesk Japan UI Semilight", "Yu Gothic UI Semilight", 350, "selawksl"),
+                          ("NeoDesk Japan UI Semibold", "Yu Gothic UI Semibold", 600, "selawksb"), ("NeoDesk Thai UI Semilight", "Leelawadee UI Semilight", 350, "selawksl"),
+                          ("NeoDesk India UI Semilight", "Nirmala UI Semilight", 350, "selawksl"), ("NeoDesk India Semilight", "Nirmala Text Semilight", 350, "selawksl")):
+    add(fam, win, w, 0, file + ".ttf", open_sans(), noto_sans(), SY)
 add("NeoDesk Japan", "Yu Gothic", 400, 0, noto_sans(), SY)
 add("NeoDesk Japan", "Yu Gothic", 700, 0, noto_sans(), SY)
 add("NeoDesk Japan Medium", "Yu Gothic Medium", 500, 0, noto_sans(), SY)
 add("NeoDesk Japan Light", "Yu Gothic Light", 300, 0, noto_sans(), SY)
 for fam, win in (("NeoDesk Gothic", "MS Gothic"), ("NeoDesk PGothic", "MS PGothic"), ("NeoDesk UI Gothic", "MS UI Gothic")):
     add(fam, win, 400, 0, "Inconsolata.ttf" if win == "MS Gothic" else noto_sans(), noto_sans(), SY)
-for fam, win in (("NeoDesk Mincho", "MS Mincho"), ("NeoDesk Song", "SimSun"), ("NeoDesk New Song", "NSimSun"), ("NeoDesk Song Ext", "SimSun-ExtB"), ("NeoDesk Ming Ext", "MingLiU-ExtB")):
+for fam, win in (("NeoDesk Mincho", "MS Mincho"), ("NeoDesk Song", "SimSun"), ("NeoDesk New Song", "NSimSun"), ("NeoDesk Song Ext", "SimSun-ExtB"),
+                 ("NeoDesk Song Ext Two", "SimSun-ExtG"), ("NeoDesk Ming Ext", "MingLiU-ExtB"), ("NeoDesk Ming Ext HK", "MingLiU_HKSCS-ExtB"),
+                 ("NeoDesk Ming Ext Macao", "MingLiU_MSCS-ExtB")):
     add(fam, win, 400, 0, "Inconsolata.ttf", ("NotoSansMono.ttf", {}), noto_serif(), SY)
+add("NeoDesk PMing Ext", "PMingLiU-ExtB", 400, 0, noto_serif(), SY)
 add("NeoDesk Mongolian", "Mongolian Baiti", 400, 0, noto_serif(), SY)
 add("NeoDesk Yi", "Microsoft Yi Baiti", 400, 0, noto_sans(), SY)
 add("NeoDesk Himalaya", "Microsoft Himalaya", 400, 0, noto_serif(), SY)

@@ -29,6 +29,7 @@ NeoDeskChinaBold.ttf|Microsoft YaHei Bold|MicrosoftYaHei-Bold||
 NeoDeskChinaLight.ttf|Microsoft YaHei Light|MicrosoftYaHeiLight|Microsoft YaHei|Light
 NeoDeskChinaUI.ttf|Microsoft YaHei UI|MicrosoftYaHeiUI||
 NeoDeskChinaUIBold.ttf|Microsoft YaHei UI Bold|MicrosoftYaHeiUI-Bold||
+NeoDeskChinaUILight.ttf|Microsoft YaHei UI Light|MicrosoftYaHeiUILight|Microsoft YaHei UI|Light
 NeoDeskCode.ttf|Consolas|Consolas||
 NeoDeskCodeBold.ttf|Consolas Bold|Consolas-Bold||
 NeoDeskCodeItalic.ttf|Consolas Italic|Consolas-Italic||
@@ -72,8 +73,10 @@ NeoDeskHumaneBoldItalic.ttf|Trebuchet MS Bold Italic|Trebuchet-BoldItalic||
 NeoDeskIcons.ttf|Segoe MDL2 Assets|SegoeMDL2Assets||
 NeoDeskIndia.ttf|Nirmala Text|NirmalaText||
 NeoDeskIndiaBold.ttf|Nirmala Text Bold|NirmalaText-Bold||
+NeoDeskIndiaSemilight.ttf|Nirmala Text Semilight|NirmalaText-Semilight|Nirmala Text|Semilight
 NeoDeskIndiaUI.ttf|Nirmala UI|NirmalaUI||
 NeoDeskIndiaUIBold.ttf|Nirmala UI Bold|NirmalaUI-Bold||
+NeoDeskIndiaUISemilight.ttf|Nirmala UI Semilight|NirmalaUI-Semilight|Nirmala UI|Semilight
 NeoDeskInk.ttf|Ink Free|InkFree||
 NeoDeskJapan.ttf|Yu Gothic Regular|YuGothic-Regular|Yu Gothic|Regular
 NeoDeskJapanBold.ttf|Yu Gothic Bold|YuGothic-Bold|Yu Gothic|Bold
@@ -81,6 +84,9 @@ NeoDeskJapanLight.ttf|Yu Gothic Light|YuGothic-Light|Yu Gothic|Light
 NeoDeskJapanMedium.ttf|Yu Gothic Medium|YuGothic-Medium|Yu Gothic|Medium
 NeoDeskJapanUI.ttf|Yu Gothic UI Regular|YuGothicUI-Regular|Yu Gothic UI|Regular
 NeoDeskJapanUIBold.ttf|Yu Gothic UI Bold|YuGothicUI-Bold|Yu Gothic UI|Bold
+NeoDeskJapanUILight.ttf|Yu Gothic UI Light|YuGothicUI-Light|Yu Gothic UI|Light
+NeoDeskJapanUISemibold.ttf|Yu Gothic UI Semibold|YuGothicUI-Semibold|Yu Gothic UI|Semibold
+NeoDeskJapanUISemilight.ttf|Yu Gothic UI Semilight|YuGothicUI-Semilight|Yu Gothic UI|Semilight
 NeoDeskJava.ttf|Javanese Text|JavaneseText||
 NeoDeskKorean.ttf|Malgun Gothic|MalgunGothic||
 NeoDeskKoreanBold.ttf|Malgun Gothic Bold|MalgunGothicBold||
@@ -89,6 +95,8 @@ NeoDeskLucid.ttf|Lucida Sans Unicode|LucidaSansUnicode||
 NeoDeskMarker.ttf|MV Boli|MVBoli||
 NeoDeskMincho.ttf|MS Mincho|MS-Mincho||
 NeoDeskMingExt.ttf|MingLiU-ExtB|MingLiU-ExtB||
+NeoDeskMingExtHK.ttf|MingLiU_HKSCS-ExtB|Ming-Lt-HKSCS-ExtB||
+NeoDeskMingExtMacao.ttf|MingLiU_MSCS-ExtB|Ming-Lt-MSCS-ExtB||
 NeoDeskMongolian.ttf|Mongolian Baiti|MongolianBaiti||
 NeoDeskMono.ttf|Courier New|CourierNewPSMT||
 NeoDeskMonoBold.ttf|Courier New Bold|CourierNewPS-BoldMT||
@@ -106,6 +114,7 @@ NeoDeskOfficeBoldItalic.ttf|Calibri Bold Italic|Calibri-BoldItalic||
 NeoDeskOfficeLight.ttf|Calibri Light|Calibri-Light|Calibri|Light
 NeoDeskOfficeLightItalic.ttf|Calibri Light Italic|Calibri-LightItalic|Calibri|Light Italic
 NeoDeskPGothic.ttf|MS PGothic|MS-PGothic||
+NeoDeskPMingExt.ttf|PMingLiU-ExtB|PMingLiU-ExtB||
 NeoDeskPalace.ttf|Palatino Linotype|PalatinoLinotype-Roman||
 NeoDeskPalaceBold.ttf|Palatino Linotype Bold|PalatinoLinotype-Bold||
 NeoDeskPalaceItalic.ttf|Palatino Linotype Italic|PalatinoLinotype-Italic||
@@ -128,24 +137,49 @@ NeoDeskReaderBanner.ttf|Sitka Banner|Sitka-Banner|Sitka|Banner
 NeoDeskReaderBannerBold.ttf|Sitka Banner Bold|Sitka-Banner-Bold|Sitka|Banner Bold
 NeoDeskReaderBannerItalic.ttf|Sitka Banner Italic|Sitka-Banner-Italic|Sitka|Banner Italic
 NeoDeskReaderBannerBoldItalic.ttf|Sitka Banner Bold Italic|Sitka-Banner-Bold-Italic|Sitka|Banner Bold Italic
+NeoDeskReaderBannerSemibold.ttf|Sitka Banner Semibold|Sitka-Banner-Semibold|Sitka|Banner Semibold
+NeoDeskReaderBannerSemiboldItalic.ttf|Sitka Banner Semibold Italic|Sitka-Banner-Semibold-Italic|Sitka|Banner Semibold Italic
 NeoDeskReaderDisplay.ttf|Sitka Display|Sitka-Display|Sitka|Display
 NeoDeskReaderDisplayBold.ttf|Sitka Display Bold|Sitka-Display-Bold|Sitka|Display Bold
 NeoDeskReaderDisplayItalic.ttf|Sitka Display Italic|Sitka-Display-Italic|Sitka|Display Italic
 NeoDeskReaderDisplayBoldItalic.ttf|Sitka Display Bold Italic|Sitka-Display-Bold-Italic|Sitka|Display Bold Italic
+NeoDeskReaderDisplaySemibold.ttf|Sitka Display Semibold|Sitka-Display-Semibold|Sitka|Display Semibold
+NeoDeskReaderDisplaySemiboldItalic.ttf|Sitka Display Semibold Italic|Sitka-Display-Semibold-Italic|Sitka|Display Semibold Italic
 NeoDeskReaderHeading.ttf|Sitka Heading|Sitka-Heading|Sitka|Heading
 NeoDeskReaderHeadingBold.ttf|Sitka Heading Bold|Sitka-Heading-Bold|Sitka|Heading Bold
 NeoDeskReaderHeadingItalic.ttf|Sitka Heading Italic|Sitka-Heading-Italic|Sitka|Heading Italic
 NeoDeskReaderHeadingBoldItalic.ttf|Sitka Heading Bold Italic|Sitka-Heading-Bold-Italic|Sitka|Heading Bold Italic
+NeoDeskReaderHeadingSemibold.ttf|Sitka Heading Semibold|Sitka-Heading-Semibold|Sitka|Heading Semibold
+NeoDeskReaderHeadingSemiboldItalic.ttf|Sitka Heading Semibold Italic|Sitka-Heading-Semibold-Italic|Sitka|Heading Semibold Italic
+NeoDeskReaderSemibold.ttf|Sitka Text Semibold|Sitka-Text-Semibold|Sitka|Text Semibold
+NeoDeskReaderSemiboldItalic.ttf|Sitka Text Semibold Italic|Sitka-Text-Semibold-Italic|Sitka|Text Semibold Italic
 NeoDeskReaderSmall.ttf|Sitka Small|Sitka-Small|Sitka|Small
 NeoDeskReaderSmallBold.ttf|Sitka Small Bold|Sitka-Small-Bold|Sitka|Small Bold
 NeoDeskReaderSmallItalic.ttf|Sitka Small Italic|Sitka-Small-Italic|Sitka|Small Italic
 NeoDeskReaderSmallBoldItalic.ttf|Sitka Small Bold Italic|Sitka-Small-Bold-Italic|Sitka|Small Bold Italic
+NeoDeskReaderSmallSemibold.ttf|Sitka Small Semibold|Sitka-Small-Semibold|Sitka|Small Semibold
+NeoDeskReaderSmallSemiboldItalic.ttf|Sitka Small Semibold Italic|Sitka-Small-Semibold-Italic|Sitka|Small Semibold Italic
 NeoDeskReaderSubheading.ttf|Sitka Subheading|Sitka-Subheading|Sitka|Subheading
 NeoDeskReaderSubheadingBold.ttf|Sitka Subheading Bold|Sitka-Subheading-Bold|Sitka|Subheading Bold
 NeoDeskReaderSubheadingItalic.ttf|Sitka Subheading Italic|Sitka-Subheading-Italic|Sitka|Subheading Italic
 NeoDeskReaderSubheadingBoldItalic.ttf|Sitka Subheading Bold Italic|Sitka-Subheading-Bold-Italic|Sitka|Subheading Bold Italic
+NeoDeskReaderSubheadingSemibold.ttf|Sitka Subheading Semibold|Sitka-Subheading-Semibold|Sitka|Subheading Semibold
+NeoDeskReaderSubheadingSemiboldItalic.ttf|Sitka Subheading Semibold Italic|Sitka-Subheading-Semibold-Italic|Sitka|Subheading Semibold Italic
 NeoDeskRoad.ttf|Bahnschrift|Bahnschrift|Bahnschrift|Regular
 NeoDeskRoadBold.ttf|Bahnschrift Bold|Bahnschrift-Bold|Bahnschrift|Bold
+NeoDeskRoadCondensed.ttf|Bahnschrift Condensed|Bahnschrift-Condensed|Bahnschrift|Condensed
+NeoDeskRoadCondensedBold.ttf|Bahnschrift Bold Condensed|Bahnschrift-Bold-Condensed|Bahnschrift|Bold Condensed
+NeoDeskRoadLight.ttf|Bahnschrift Light|Bahnschrift-Light|Bahnschrift|Light
+NeoDeskRoadLightCondensed.ttf|Bahnschrift Light Condensed|Bahnschrift-Light-Condensed|Bahnschrift|Light Condensed
+NeoDeskRoadLightSemiCondensed.ttf|Bahnschrift Light SemiCondensed|Bahnschrift-Light-SemiCondensed|Bahnschrift|Light SemiCondensed
+NeoDeskRoadSemiBold.ttf|Bahnschrift SemiBold|Bahnschrift-SemiBold|Bahnschrift|SemiBold
+NeoDeskRoadSemiBoldCondensed.ttf|Bahnschrift SemiBold Condensed|Bahnschrift-SemiBold-Condensed|Bahnschrift|SemiBold Condensed
+NeoDeskRoadSemiBoldSemiCondensed.ttf|Bahnschrift SemiBold SemiCondensed|Bahnschrift-SemiBold-SemiCondensed|Bahnschrift|SemiBold SemiCondensed
+NeoDeskRoadSemiCondensed.ttf|Bahnschrift SemiCondensed|Bahnschrift-SemiCondensed|Bahnschrift|SemiCondensed
+NeoDeskRoadSemiCondensedBold.ttf|Bahnschrift Bold SemiCondensed|Bahnschrift-Bold-SemiCondensed|Bahnschrift|Bold SemiCondensed
+NeoDeskRoadSemiLight.ttf|Bahnschrift SemiLight|Bahnschrift-SemiLight|Bahnschrift|SemiLight
+NeoDeskRoadSemiLightCondensed.ttf|Bahnschrift SemiLight Condensed|Bahnschrift-SemiLight-Condensed|Bahnschrift|SemiLight Condensed
+NeoDeskRoadSemiLightSemiCondensed.ttf|Bahnschrift SemiLight SemiCondensed|Bahnschrift-SemiLight-SemiCondensed|Bahnschrift|SemiLight SemiCondensed
 NeoDeskSans.ttf|Arial|ArialMT||
 NeoDeskSansBold.ttf|Arial Bold|Arial-BoldMT||
 NeoDeskSansItalic.ttf|Arial Italic|Arial-ItalicMT||
@@ -158,6 +192,7 @@ NeoDeskSerifItalic.ttf|Times New Roman Italic|TimesNewRomanPS-ItalicMT||
 NeoDeskSerifBoldItalic.ttf|Times New Roman Bold Italic|TimesNewRomanPS-BoldItalicMT||
 NeoDeskSong.ttf|SimSun|SimSun||
 NeoDeskSongExt.ttf|SimSun-ExtB|SimSun-ExtB||
+NeoDeskSongExtTwo.ttf|SimSun-ExtG|SimSun-ExtG||
 NeoDeskSylva.ttf|Sylfaen|Sylfaen||
 NeoDeskTaiLe.ttf|Microsoft Tai Le|MicrosoftTaiLe||
 NeoDeskTaiLeBold.ttf|Microsoft Tai Le Bold|MicrosoftTaiLe-Bold||
@@ -165,8 +200,10 @@ NeoDeskTaiLue.ttf|Microsoft New Tai Lue|MicrosoftNewTaiLue||
 NeoDeskTaiLueBold.ttf|Microsoft New Tai Lue Bold|MicrosoftNewTaiLue-Bold||
 NeoDeskTaiwan.ttf|Microsoft JhengHei|MicrosoftJhengHeiRegular||
 NeoDeskTaiwanBold.ttf|Microsoft JhengHei Bold|MicrosoftJhengHeiBold||
+NeoDeskTaiwanLight.ttf|Microsoft JhengHei Light|MicrosoftJhengHeiLight|Microsoft JhengHei|Light
 NeoDeskTaiwanUI.ttf|Microsoft JhengHei UI|MicrosoftJhengHeiUIRegular||
 NeoDeskTaiwanUIBold.ttf|Microsoft JhengHei UI Bold|MicrosoftJhengHeiUIBold||
+NeoDeskTaiwanUILight.ttf|Microsoft JhengHei UI Light|MicrosoftJhengHeiUILight|Microsoft JhengHei UI|Light
 NeoDeskTerm.ttf|Cascadia Mono|CascadiaMonoRoman|Cascadia Mono|Regular
 NeoDeskTermBold.ttf|Cascadia Mono Bold|CascadiaMonoRoman-Bold|Cascadia Mono|Bold
 NeoDeskTermItalic.ttf|Cascadia Mono Italic|Cascadia-Mono-Italic|Cascadia Mono|Italic
@@ -175,8 +212,25 @@ NeoDeskTermCode.ttf|Cascadia Code|CascadiaCodeRoman|Cascadia Code|Regular
 NeoDeskTermCodeBold.ttf|Cascadia Code Bold|CascadiaCodeRoman-Bold|Cascadia Code|Bold
 NeoDeskTermCodeItalic.ttf|Cascadia Code Italic|Cascadia-Code-Italic|Cascadia Code|Italic
 NeoDeskTermCodeBoldItalic.ttf|Cascadia Code Bold Italic|Cascadia-Code-Bold-Italic|Cascadia Code|Bold Italic
+NeoDeskTermCodeExtraLight.ttf|Cascadia Code ExtraLight|CascadiaCodeRoman-ExtraLight|Cascadia Code|ExtraLight
+NeoDeskTermCodeExtraLightItalic.ttf|Cascadia Code ExtraLight Italic|Cascadia-Code-ExtraLight-Italic|Cascadia Code|ExtraLight Italic
+NeoDeskTermCodeLight.ttf|Cascadia Code Light|CascadiaCodeRoman-Light|Cascadia Code|Light
+NeoDeskTermCodeLightItalic.ttf|Cascadia Code Light Italic|Cascadia-Code-Light-Italic|Cascadia Code|Light Italic
+NeoDeskTermCodeSemiBold.ttf|Cascadia Code SemiBold|CascadiaCodeRoman-SemiBold|Cascadia Code|SemiBold
+NeoDeskTermCodeSemiBoldItalic.ttf|Cascadia Code SemiBold Italic|Cascadia-Code-SemiBold-Italic|Cascadia Code|SemiBold Italic
+NeoDeskTermCodeSemiLight.ttf|Cascadia Code SemiLight|CascadiaCodeRoman-SemiLight|Cascadia Code|SemiLight
+NeoDeskTermCodeSemiLightItalic.ttf|Cascadia Code SemiLight Italic|Cascadia-Code-SemiLight-Italic|Cascadia Code|SemiLight Italic
+NeoDeskTermExtraLight.ttf|Cascadia Mono ExtraLight|CascadiaMonoRoman-ExtraLight|Cascadia Mono|ExtraLight
+NeoDeskTermExtraLightItalic.ttf|Cascadia Mono ExtraLight Italic|Cascadia-Mono-ExtraLight-Italic|Cascadia Mono|ExtraLight Italic
+NeoDeskTermLight.ttf|Cascadia Mono Light|CascadiaMonoRoman-Light|Cascadia Mono|Light
+NeoDeskTermLightItalic.ttf|Cascadia Mono Light Italic|Cascadia-Mono-Light-Italic|Cascadia Mono|Light Italic
+NeoDeskTermSemiBold.ttf|Cascadia Mono SemiBold|CascadiaMonoRoman-SemiBold|Cascadia Mono|SemiBold
+NeoDeskTermSemiBoldItalic.ttf|Cascadia Mono SemiBold Italic|Cascadia-Mono-SemiBold-Italic|Cascadia Mono|SemiBold Italic
+NeoDeskTermSemiLight.ttf|Cascadia Mono SemiLight|CascadiaMonoRoman-SemiLight|Cascadia Mono|SemiLight
+NeoDeskTermSemiLightItalic.ttf|Cascadia Mono SemiLight Italic|Cascadia-Mono-SemiLight-Italic|Cascadia Mono|SemiLight Italic
 NeoDeskThaiUI.ttf|Leelawadee UI|LeelawadeeUI|Leelawadee UI|Regular
 NeoDeskThaiUIBold.ttf|Leelawadee UI Bold|LeelawadeeUI-Bold|Leelawadee UI|Bold
+NeoDeskThaiUISemilight.ttf|Leelawadee UI Semilight|LeelawadeeUI-Semilight|Leelawadee UI|Semilight
 NeoDeskUI.ttf|Segoe UI|SegoeUI||
 NeoDeskUIBold.ttf|Segoe UI Bold|SegoeUI-Bold||
 NeoDeskUIItalic.ttf|Segoe UI Italic|SegoeUI-Italic||
@@ -194,10 +248,19 @@ NeoDeskUISemilightItalic.ttf|Segoe UI Semilight Italic|SegoeUI-SemilightItalic|S
 NeoDeskUISymbol.ttf|Segoe UI Symbol|SegoeUISymbol||
 NeoDeskUIVariableDisplay.ttf|Segoe UI Variable Display|Segoe-UI-Variable-Display|Segoe UI Variable|Display
 NeoDeskUIVariableDisplayBold.ttf|Segoe UI Variable Display Bold|Segoe-UI-Variable-Display-Bold|Segoe UI Variable|Display Bold
+NeoDeskUIVariableDisplayLight.ttf|Segoe UI Variable Display Light|Segoe-UI-Variable-Display-Light|Segoe UI Variable|Display Light
+NeoDeskUIVariableDisplaySemibold.ttf|Segoe UI Variable Display Semibold|Segoe-UI-Variable-Display-Semibold|Segoe UI Variable|Display Semibold
+NeoDeskUIVariableDisplaySemilight.ttf|Segoe UI Variable Display Semilight|Segoe-UI-Variable-Display-Semilight|Segoe UI Variable|Display Semilight
 NeoDeskUIVariableSmall.ttf|Segoe UI Variable Small|Segoe-UI-Variable-Small|Segoe UI Variable|Small
 NeoDeskUIVariableSmallBold.ttf|Segoe UI Variable Small Bold|Segoe-UI-Variable-Small-Bold|Segoe UI Variable|Small Bold
+NeoDeskUIVariableSmallLight.ttf|Segoe UI Variable Small Light|Segoe-UI-Variable-Small-Light|Segoe UI Variable|Small Light
+NeoDeskUIVariableSmallSemibold.ttf|Segoe UI Variable Small Semibold|Segoe-UI-Variable-Small-Semibold|Segoe UI Variable|Small Semibold
+NeoDeskUIVariableSmallSemilight.ttf|Segoe UI Variable Small Semilight|Segoe-UI-Variable-Small-Semilight|Segoe UI Variable|Small Semilight
 NeoDeskUIVariableText.ttf|Segoe UI Variable Text|Segoe-UI-Variable-Text|Segoe UI Variable|Text
 NeoDeskUIVariableTextBold.ttf|Segoe UI Variable Text Bold|Segoe-UI-Variable-Text-Bold|Segoe UI Variable|Text Bold
+NeoDeskUIVariableTextLight.ttf|Segoe UI Variable Text Light|Segoe-UI-Variable-Text-Light|Segoe UI Variable|Text Light
+NeoDeskUIVariableTextSemibold.ttf|Segoe UI Variable Text Semibold|Segoe-UI-Variable-Text-Semibold|Segoe UI Variable|Text Semibold
+NeoDeskUIVariableTextSemilight.ttf|Segoe UI Variable Text Semilight|Segoe-UI-Variable-Text-Semilight|Segoe UI Variable|Text Semilight
 NeoDeskWide.ttf|Verdana|Verdana||
 NeoDeskWideBold.ttf|Verdana Bold|Verdana-Bold||
 NeoDeskWideItalic.ttf|Verdana Italic|Verdana-Italic||

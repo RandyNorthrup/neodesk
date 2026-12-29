@@ -1,6 +1,6 @@
 # Fonts for Windows apps
 
-Windows apps ask for the fonts of Windows by name, and lay out their windows by the widths and line heights of these fonts. This folder makes free fonts that answer to those names with the same sizes: 209 files for 95 fonts of Windows 11 and Microsoft Office. The package `app-fonts-neodesk` installs them.
+Windows apps ask for the fonts of Windows by name, and lay out their windows by the widths and line heights of these fonts. This folder makes free fonts that answer to those names with the same sizes: 272 files, one for every style of every font that comes with Windows 11, and of the common fonts of Microsoft Office (Arial Narrow, Book Antiqua, Bookman Old Style, Century, Century Gothic, Garamond, Wingdings 2 and 3). The package `app-fonts-neodesk` installs them.
 
 | What a stand-in shares with the Windows font | Checked by `check.py` |
 |---|---|
@@ -37,7 +37,7 @@ The maker's mark `NEOD` in the files tells NeoDesk and Wine that they are stand-
 
 ## Changes
 
-- **Another free font, or another Windows font:** change `styles.py`, run `table.py`, build the package. A new Windows font has to be measured first: run the programs in `measure/` on Windows with its name.
+- **Another free font, or another Windows font:** change `styles.py`, run `table.py`, build the package. A new Windows font has to be measured first: run the programs in `measure/` on Windows with its name. A light or semibold style often has a family name of its own (`Sitka Text Semibold`), and Windows cuts a name after 31 characters when a program asks for it (`Segoe UI Variable Display Semib`).
 - **Try one font:** put the sources from `PKGBUILD` into one folder, then
 
   ```

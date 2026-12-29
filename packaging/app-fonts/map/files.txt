@@ -125,6 +125,7 @@ NeoDeskSerifItalic.ttf|Times New Roman Italic|timesi.ttf
 NeoDeskSerifBoldItalic.ttf|Times New Roman Bold Italic|timesbi.ttf
 NeoDeskSong.ttf|SimSun & NSimSun|simsun.ttc
 NeoDeskSongExt.ttf|SimSun-ExtB|simsunb.ttf
+NeoDeskSongExtTwo.ttf|SimSun-ExtG|SimsunExtG.ttf
 NeoDeskSylva.ttf|Sylfaen|sylfaen.ttf
 NeoDeskTaiLe.ttf|Microsoft Tai Le|taile.ttf
 NeoDeskTaiLeBold.ttf|Microsoft Tai Le Bold|taileb.ttf
@@ -132,10 +133,12 @@ NeoDeskTaiLue.ttf|Microsoft New Tai Lue|ntailu.ttf
 NeoDeskTaiLueBold.ttf|Microsoft New Tai Lue Bold|ntailub.ttf
 NeoDeskTaiwan.ttf|Microsoft JhengHei & Microsoft JhengHei UI|msjh.ttc
 NeoDeskTaiwanBold.ttf|Microsoft JhengHei Bold & Microsoft JhengHei UI Bold|msjhbd.ttc
+NeoDeskTaiwanLight.ttf|Microsoft JhengHei Light & Microsoft JhengHei UI Light|msjhl.ttc
 NeoDeskTerm.ttf|Cascadia Mono Regular|CascadiaMono.ttf
 NeoDeskTermCode.ttf|Cascadia Code Regular|CascadiaCode.ttf
 NeoDeskThaiUI.ttf|Leelawadee UI|leelawui.ttf
 NeoDeskThaiUIBold.ttf|Leelawadee UI Bold|leelauib.ttf
+NeoDeskThaiUISemilight.ttf|Leelawadee UI Semilight|leeluisl.ttf
 NeoDeskUI.ttf|Segoe UI|segoeui.ttf
 NeoDeskUIBold.ttf|Segoe UI Bold|segoeuib.ttf
 NeoDeskUIItalic.ttf|Segoe UI Italic|segoeuii.ttf

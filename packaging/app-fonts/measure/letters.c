@@ -6,10 +6,10 @@ static HDC dc; static const WCHAR *family; static int seen[64], count;
 static int CALLBACK style(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
 {
     static const WCHAR letters[] = L"xHhpdlIoOneag0t."; int key = lf->lfWeight * 2 + !!lf->lfItalic, i; LOGFONTW f = {0}; static BYTE buf[8192]; OUTLINETEXTMETRICW *o = (void *)buf; HFONT font, old; FONTSIGNATURE s; MAT2 m = {{0,1},{0,0},{0,0},{0,1}}; const BYTE *p;
-    if (type != TRUETYPE_FONTTYPE || lstrcmpiW(lf->lfFaceName, family)) return 1;
+    if (type != TRUETYPE_FONTTYPE || _wcsnicmp(lf->lfFaceName, family, LF_FACESIZE - 1)) return 1;
     for (i = 0; i < count; i++) if (seen[i] == key) return 1;
     seen[count++] = key;
-    lstrcpyW(f.lfFaceName, family); f.lfWeight = lf->lfWeight; f.lfItalic = lf->lfItalic; f.lfCharSet = lf->lfCharSet; f.lfHeight = -1000;
+    lstrcpynW(f.lfFaceName, family, LF_FACESIZE); f.lfWeight = lf->lfWeight; f.lfItalic = lf->lfItalic; f.lfCharSet = lf->lfCharSet; f.lfHeight = -1000;
     font = CreateFontIndirectW(&f); old = SelectObject(dc, font); GetOutlineTextMetricsW(dc, sizeof(buf), o); SelectObject(dc, old); DeleteObject(font);
     f.lfHeight = -(int)o->otmEMSquare; font = CreateFontIndirectW(&f); SelectObject(dc, font); GetOutlineTextMetricsW(dc, sizeof(buf), o); GetTextCharsetInfo(dc, &s, 0); p = (const BYTE *)&o->otmPanoseNumber;
     printf("%ls|%ld|%d|%u|%d|%ld|%ld|%x|%x|%x|%x|%x|%d|", family, lf->lfWeight, !!lf->lfItalic, o->otmEMSquare, o->otmItalicAngle, o->otmTextMetrics.tmAveCharWidth, o->otmTextMetrics.tmMaxCharWidth, o->otmTextMetrics.tmFirstChar, o->otmTextMetrics.tmLastChar, o->otmTextMetrics.tmDefaultChar, o->otmTextMetrics.tmBreakChar, o->otmTextMetrics.tmPitchAndFamily, o->otmTextMetrics.tmCharSet);
@@ -21,6 +21,6 @@ static int CALLBACK style(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type,
 int wmain(int argc, WCHAR **argv)
 {
     int i; dc = CreateCompatibleDC(NULL);
-    for (i = 1; i < argc; i++) { LOGFONTW lf = {0}; lf.lfCharSet = DEFAULT_CHARSET; family = argv[i]; lstrcpyW(lf.lfFaceName, family); count = 0; EnumFontFamiliesExW(dc, &lf, (FONTENUMPROCW)style, 0, 0); }
+    for (i = 1; i < argc; i++) { LOGFONTW lf = {0}; lf.lfCharSet = DEFAULT_CHARSET; family = argv[i]; lstrcpynW(lf.lfFaceName, family, LF_FACESIZE); count = 0; EnumFontFamiliesExW(dc, &lf, (FONTENUMPROCW)style, 0, 0); }
     return 0;
 }

@@ -50,7 +50,7 @@ index b5c0ca4..0199d26 100644
 +        UINT i, size;
 +
 +        data->device_checked = 1;
-+        if (ppem != ft_face->size->metrics.y_ppem) return 0;
++        if (ppem != ft_face->size->metrics.y_ppem || ppem > 255) return 0;  /* a record has one byte for its size */
 +        if (freetype_get_font_data( font, MS_HDMX_TAG, 0, &header, sizeof(header) ) != sizeof(header)) return 0;
 +        size = GET_BE_DWORD( header.size );
 +        if (size <= sizeof(record) || size > sizeof(record) + 0xffff + 3) return 0;
