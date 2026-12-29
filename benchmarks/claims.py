@@ -41,7 +41,10 @@ _MARKUP = re.compile(r"<[^>]*>|[*`]|&nbsp;")
 
 # What a public text may count, and the record that it has to match.
 _CLAIMS = {
-    "entries": rf"{_NUMBER} (?:\w+[ -])*(?:verified|unique|total)\b[^.\d]{{0,40}}\bfleet apps",
+    "entries": (
+        rf"{_NUMBER} (?:\w+[ -])*(?:verified|unique|total|deduplicated)\b"
+        rf"[^.\d]{{0,40}}\bfleet (?:apps|(?:catalog )?entries)"
+    ),
     "android": rf"{_NUMBER} (?:total )?(?:bare-metal )?(?:GPU-verified )?Android apps",
     "deep": rf"{_NUMBER} deep-certified",
     "gpus": rf"(?:across (?:our )?{_NUMBER} GPUs|(?P<fleet>\d+)-GPU (?:\w+ ){{0,3}}(?:fleet|hardware))",
