@@ -375,6 +375,20 @@ package_darling-neodesk() {
 	# translation-layer branding; NeoDesk's own `neodesk-macos.xml` + `neodesk-compat` handle routing.
 	rm -rf "$pkgdir/usr/share/applications" "$pkgdir/usr/share/mime"
 
+	# Default macOS app menus inside each app's window so focusing a Mac app never spawns a 22 px
+	# top-of-screen layer bar that shifts all other tiled desktop windows (`#185`).
+	install -dm755 "$pkgdir/usr/libexec/darling/Library/Preferences"
+	cat > "$pkgdir/usr/libexec/darling/Library/Preferences/org.darlinghq.AppKit.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>DarlingMenuBarStyle</key>
+	<string>window</string>
+</dict>
+</plist>
+EOF
+
 	# Setuid bit on `/usr/bin/darling` (required for container mount/PID namespaces).
 	chmod 4755 "$pkgdir/usr/bin/darling"
 	for program in bin/darlingserver libexec/darling/bin/mldr libexec/darling/usr/libexec/darling/mldr; do

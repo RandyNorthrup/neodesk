@@ -138,6 +138,35 @@ fn restore_stashed_prefix_apps(prefix: &Path, stash: &Path) {
     let _ = fs::remove_dir_all(stash);
 }
 
+const DARLING_APPKIT_MENU_BAR_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>DarlingMenuBarStyle</key>
+	<string>window</string>
+</dict>
+</plist>
+"#;
+
+/// Keep macOS application menus inside each app's own window instead of spawning a top-of-screen
+/// 22 px layer surface that shifts every tiled desktop window on focus change (`#185`).
+///
+/// Only creates `/Library/Preferences/org.darlinghq.AppKit.plist` inside an initialized prefix if
+/// absent so explicit user preferences are never overwritten.
+fn ensure_in_window_menu_bar_preference(prefix: &Path) {
+    if !prefix.join(".darling-prefix").exists() {
+        return;
+    }
+    let prefs_dir = prefix.join("Library/Preferences");
+    let plist_path = prefs_dir.join("org.darlinghq.AppKit.plist");
+    if plist_path.exists() {
+        return;
+    }
+    if fs::create_dir_all(&prefs_dir).is_ok() {
+        let _ = fs::write(&plist_path, DARLING_APPKIT_MENU_BAR_PLIST);
+    }
+}
+
 /// Ensure the persistent macOS application runtime service is running in its own systemd scope
 /// so closing the first app never stops sibling apps (`#185` point 2).
 ///
@@ -163,6 +192,7 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
         if let Some(stash) = stashed_apps {
             restore_stashed_prefix_apps(&prefix, &stash);
         }
+        ensure_in_window_menu_bar_preference(&prefix);
         return Ok(());
     }
     if let Ok(status) = Command::new("/usr/bin/systemctl")
@@ -176,6 +206,7 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
         if let Some(stash) = stashed_apps {
             restore_stashed_prefix_apps(&prefix, &stash);
         }
+        ensure_in_window_menu_bar_preference(&prefix);
         return Ok(());
     }
 
@@ -197,6 +228,7 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
     if let Some(stash) = stashed_apps {
         restore_stashed_prefix_apps(&prefix, &stash);
     }
+    ensure_in_window_menu_bar_preference(&prefix);
     Ok(())
 }
 
@@ -1412,5 +1444,26 @@ mod tests {
         assert!(!status.success(), "running app must have been terminated by uninstall");
         assert_eq!(find_running_macos_app_pids(&dirs, &rec), Vec::<i32>::new());
         assert!(!host_bundle_path(&dirs, &rec).exists());
+    }
+
+    #[test]
+    fn in_window_menu_bar_preference_writes_only_into_initialized_prefix_and_preserves_custom_file() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let uninit = tmp.path().join("uninit");
+        fs::create_dir_all(&uninit).expect("mkdir uninit");
+        ensure_in_window_menu_bar_preference(&uninit);
+        assert!(!uninit.join("Library/Preferences/org.darlinghq.AppKit.plist").exists());
+
+        let init = tmp.path().join("init");
+        fs::create_dir_all(&init).expect("mkdir init");
+        fs::write(init.join(".darling-prefix"), b"").expect("marker");
+        ensure_in_window_menu_bar_preference(&init);
+        let plist = init.join("Library/Preferences/org.darlinghq.AppKit.plist");
+        let content = fs::read_to_string(&plist).expect("read plist");
+        assert!(content.contains("<string>window</string>"));
+
+        fs::write(&plist, "<custom/>").expect("custom");
+        ensure_in_window_menu_bar_preference(&init);
+        assert_eq!(fs::read_to_string(&plist).expect("preserve custom"), "<custom/>");
     }
 }
