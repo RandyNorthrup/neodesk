@@ -33,6 +33,12 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from benchmarks import window_proof  # noqa: E402
+from benchmarks.claims import is_error_text  # noqa: E402
+
 REPORT_PATH = REPO_ROOT / "reports" / "certified-500-apps.json"
 SHOTS_DIR = Path.home() / ".cache" / "neodesk-tests" / "cert500-shots"
 WINGET_DB_PATH = Path.home() / ".cache" / "neodesk" / "winget" / "index.db"
@@ -53,8 +59,6 @@ GUI_MAP_TIMEOUT_SECS = 14.0
 MIN_PNG_STDDEV = 0.8
 MIN_PNG_BYTES = 200
 MIN_OUTPUT_LEN = 3
-MIN_WINDOW_W = 60
-MIN_WINDOW_H = 40
 PNG_IHDR_MIN_LEN = 13
 PNG_BIT_DEPTH_8 = 8
 PNG_COLOR_RGB = 2
@@ -1164,14 +1168,15 @@ class HeadlessCompositor:
             return resp
         return []
 
-    def capture_png(self, out_path: Path) -> bool:
-        """Capture the headless compositor framebuffer via `grim`."""
+    def capture_png(self, out_path: Path, window: dict[str, Any]) -> bool:
+        """Capture only the area of ``window``, so that the desktop around it cannot pass for its content."""
+        area = f"{int(window['x'])},{int(window['y'])} {int(window['width'])}x{int(window['height'])}"
         out_path.parent.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         env["WAYLAND_DISPLAY"] = self.socket_name
         env.pop("DISPLAY", None)
         res = subprocess.run(  # noqa: S603
-            [GRIM_BIN, str(out_path)],
+            [GRIM_BIN, "-g", area, str(out_path)],
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -1280,7 +1285,7 @@ def verify_cli_app(pkg: dict[str, Any]) -> dict[str, Any] | None:
         sample = cleaned_lines[0][:160] if cleaned_lines else ""
         lower_all = combined.lower()
         crashed = any(m in lower_all for m in CRASH_MARKERS)
-        if not crashed and res.returncode in (0, 1, 2) and len(sample) >= MIN_OUTPUT_LEN:
+        if not crashed and res.returncode == 0 and len(sample) >= MIN_OUTPUT_LEN and not is_error_text(combined):
             stop_prefix_wine(pfx)
             return {
                 "mode": "cli",
@@ -1325,53 +1330,37 @@ def verify_gui_app(
     env = _build_gui_env(pfx, comp.socket_name)
 
     t0 = time.monotonic()
-    proc = subprocess.Popen(  # noqa: S603
-        [WINE_BIN, str(exe)],
-        env=env,
-        cwd=str(exe.parent),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    foreign = window_proof.programs_of_wine(pfx / "pfx")
+    log_path = SHOTS_DIR / f"{pkg['source']}_{pkg['app_id']}.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(  # noqa: S603
+            [WINE_BIN, str(exe)],
+            env={**env, "WINEDEBUG": window_proof.WINE_LOG},
+            cwd=str(exe.parent),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+        )
 
-    mapped_win: dict[str, Any] | None = None
     deadline = time.monotonic() + GUI_MAP_TIMEOUT_SECS
     try:
-        while time.monotonic() < deadline:
-            wins = comp.windows()
-            visible = [
-                w for w in wins if int(w.get("width", 0)) >= MIN_WINDOW_W and int(w.get("height", 0)) >= MIN_WINDOW_H
-            ]
-            if visible:
-                mapped_win = max(visible, key=lambda w: int(w.get("width", 0)) * int(w.get("height", 0)))
-                time.sleep(0.45)
-                break
+        while window_proof.judge(comp.windows(), foreign, [])[1] == "no_window_of_its_own":
+            if time.monotonic() >= deadline:
+                return None
             time.sleep(0.2)
-
+        launch_ms = round((time.monotonic() - t0) * 1000, 1)
+        windows = window_proof.settled(comp.windows)
+        shown = window_proof.messages(log_path.read_text(encoding="utf-8", errors="replace"))
+        mapped_win, _reason = window_proof.judge(windows, foreign, shown)
         if mapped_win is None:
             return None
+        title_raw = window_proof.without_names(str(mapped_win.get("title", ""))[:120])
+        wm_cls = str(mapped_win.get("wm_class", ""))[:80]
 
-        title_raw = str(mapped_win.get("title", ""))[:120]
-        wm_cls = str(mapped_win.get("app_id", mapped_win.get("class", "")))[:80]
-        low_title = f"{title_raw} {wm_cls}".lower()
-        if any(
-            b in low_title
-            for b in (
-                "google chrome",
-                "chromium",
-                "mozilla firefox",
-                "readthedocs",
-                "setup - ",
-                "setup wizard",
-                "already installed",
-            )
-        ) or low_title.strip().endswith(" setup"):
-            return None
-
-        launch_ms = round((time.monotonic() - t0) * 1000, 1)
         shot_name = f"{pkg['source']}_{pkg['app_id']}.png"
         shot_path = SHOTS_DIR / shot_name
-        if not comp.capture_png(shot_path):
+        if not comp.capture_png(shot_path, mapped_win):
             return None
         w, h, mean, stddev = parse_png_luma_stats(shot_path)
         if not save_shot and shot_path.exists():
