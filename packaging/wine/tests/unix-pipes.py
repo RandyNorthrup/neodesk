@@ -11,6 +11,7 @@ Usage: unix-pipes.py [WINE]              on Linux: builds unix-pipes.c and runs 
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -46,7 +47,7 @@ EXPECTED = {
 
 def ask(command: list[str], stdin: int, stderr: int) -> list[str]:
     """Run the program with these streams and return its answers without the name of the stream."""
-    run = subprocess.run(
+    run = subprocess.run(  # noqa: S603
         command,
         stdin=stdin,
         stdout=subprocess.PIPE,
@@ -57,9 +58,7 @@ def ask(command: list[str], stdin: int, stderr: int) -> list[str]:
     return [line.split(" ", 1)[1] for line in run.stdout.decode().splitlines()]
 
 
-def ask_about_pipes(
-    command: list[str], unread: int = 0, waiting: int = 0, *, closed: bool = False
-) -> list[str]:
+def ask_about_pipes(command: list[str], unread: int = 0, waiting: int = 0, *, closed: bool = False) -> list[str]:
     """Run the program with two pipes that have this many bytes in them."""
     (stdin, fill), (drain, stderr) = os.pipe(), os.pipe()
     os.write(fill, bytes(unread))
@@ -95,23 +94,15 @@ def with_wine(wine: str, work: Path) -> dict[str, list[str]]:
     """Build the test program and ask it with Wine, in a new prefix."""
     program = work / "test.exe"
     source = Path(__file__).with_suffix(".c")
-    subprocess.run(
-        [
-            "x86_64-w64-mingw32-gcc",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            source,
-            "-lntdll",
-            "-o",
-            program,
-        ],
-        check=True,
-    )
+    compiler = shutil.which("x86_64-w64-mingw32-gcc")
+    if compiler is None:
+        sys.exit("unix-pipes.py needs x86_64-w64-mingw32-gcc")
+    build = [compiler, "-Wall", "-Wextra", "-Werror", str(source), "-lntdll", "-o", str(program)]
+    subprocess.run(build, check=True)  # noqa: S603
     os.environ |= {"WINEPREFIX": str(work / "prefix"), "WINEDEBUG": "-all"}
     try:
         # The first start fills the prefix; its helpers must not hold the streams of the test.
-        subprocess.run(
+        subprocess.run(  # noqa: S603
             [wine, "wineboot", "--init"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -119,7 +110,7 @@ def with_wine(wine: str, work: Path) -> dict[str, list[str]]:
         )
         return ask_all([wine, str(program)], work)
     finally:
-        subprocess.run([Path(wine).with_name("wineserver"), "-k"], check=False)
+        subprocess.run([Path(wine).with_name("wineserver"), "-k"], check=False)  # noqa: S603
 
 
 def main() -> int:
@@ -131,18 +122,14 @@ def main() -> int:
         if sys.argv[1:2] == ["--windows"]:
             answers = ask_all([sys.argv[2]], work)
         else:
-            answers = with_wine(
-                sys.argv[1] if len(sys.argv) > 1 else "/usr/bin/wine", work
-            )
+            answers = with_wine(sys.argv[1] if len(sys.argv) > 1 else "/usr/bin/wine", work)
     wrong = 0
     for kind, lines in answers.items():
-        for stream, got, expected in zip(
-            ("input", "error"), lines, EXPECTED[kind], strict=True
-        ):
+        for stream, got, expected in zip(("input", "error"), lines, EXPECTED[kind], strict=True):
             wrong += got != expected
-            print(f"{'ok   ' if got == expected else 'WRONG'} {kind}, {stream}: {got}")
+            sys.stdout.write(f"{'ok   ' if got == expected else 'WRONG'} {kind}, {stream}: {got}\n")
             if got != expected:
-                print(f"      Windows 11 says: {expected}")
+                sys.stdout.write(f"      Windows 11 says: {expected}\n")
     return int(wrong > 0)
 
 
