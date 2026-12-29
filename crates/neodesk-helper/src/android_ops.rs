@@ -86,6 +86,40 @@ for d in Download Documents Pictures Music Movies; do
     fi
 done
 "#;
+/// Runs inside Android and makes the game controllers in `/dev/input` the ones it is given, each as
+/// `name:major:minor:connection` (`#179`).
+///
+/// Controllers are added to the running Android and never through its LXC config. With an entry there, LXC makes
+/// `/dev/input` itself, owned by root, and Android cannot create its mouse and keyboard in it. Making the folder for
+/// Android with the right owner is no way out: its init then watches the folder and waits forever on the first of them.
+///
+/// Android opens a node the moment it appears, so each one is made elsewhere and linked into the folder when complete.
+/// The list from the last time tells whether a name belongs to a new controller now.
+const SYNC_GAMEPADS_SH: &str = r#"
+[ -d /dev/input ] || exit 0
+last=/dev/neodesk-gamepads
+touch "$last"
+for node in /dev/input/event*; do
+    [ -c "$node" ] || continue
+    keep=
+    for pad in "$@"; do
+        [ "${pad%%:*}" = "${node##*/}" ] && grep -qxF "$pad" "$last" && keep=1
+    done
+    [ -n "$keep" ] || rm -f "$node"
+done
+for pad in "$@"; do
+    name=${pad%%:*}
+    numbers=${pad#*:}
+    major=${numbers%%:*}
+    numbers=${numbers#*:}
+    [ -e "/dev/input/$name" ] && continue
+    new="/dev/neodesk-$name"
+    rm -f "$new"
+    mknod -m 660 "$new" c "$major" "${numbers%%:*}" && chown system:input "$new" && ln "$new" "/dev/input/$name"
+    rm -f "$new"
+done
+printf '%s\n' "$@" > "$last"
+"#;
 /// Host `$HOME` folders bind-mounted directly into Android shared storage (`/storage/emulated/0`).
 const USER_FOLDER_MOUNTS: [(&str, &str); 5] = [
     ("Downloads", "Download"),
@@ -285,48 +319,6 @@ pub(crate) fn android_init(env: &mut Environment<'_>) -> Result<(), HelperError>
     );
     let _ = writeln!(std::io::stdout(), "Native Android runtime initialized and active.");
     Ok(())
-}
-
-/// Detect attached joystick/gamepad device nodes under `/dev/input` while strictly excluding
-/// keyboards and mice (preventing both double input alongside Wayland `wl_seat` and raw keystroke
-/// exposure).
-fn detect_gamepad_nodes(dev_input: &Path, sys_input: &Path) -> Vec<PathBuf> {
-    let mut nodes = Vec::new();
-    let Ok(entries) = fs::read_dir(dev_input) else {
-        return nodes;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(fname) = name.to_str() else { continue };
-        if fname.starts_with("js") && fname[2..].bytes().all(|b| b.is_ascii_digit()) {
-            nodes.push(entry.path());
-            continue;
-        }
-        if fname.starts_with("event") && fname[5..].bytes().all(|b| b.is_ascii_digit()) {
-            let caps_dir = sys_input.join(fname).join("device/capabilities");
-            let key_hex = fs::read_to_string(caps_dir.join("key")).unwrap_or_default();
-            if is_gamepad_only_key_bitmap(&key_hex) {
-                nodes.push(entry.path());
-            }
-        }
-    }
-    nodes.sort();
-    nodes
-}
-
-/// Check Linux `capabilities/key` space-separated hex bitmask: returns true only when gamepad or
-/// joystick buttons (`BTN_JOYSTICK` 0x120 / `BTN_GAMEPAD` 0x130) are present AND alphanumeric
-/// keyboard keys (`KEY_Q`..`KEY_P` 16..25) are absent.
-fn is_gamepad_only_key_bitmap(bitmap_hex: &str) -> bool {
-    let words: Vec<u64> = bitmap_hex.split_whitespace().rev().filter_map(|w| u64::from_str_radix(w, 16).ok()).collect();
-    let bit = |code: usize| -> bool {
-        let word_idx = code / 64;
-        let bit_idx = code % 64;
-        words.get(word_idx).is_some_and(|w| (w & (1_u64 << bit_idx)) != 0)
-    };
-    let has_keyboard_letters = (16..=25).all(bit); // KEY_Q..KEY_P
-    let has_gamepad_btn = bit(0x120) || bit(0x130) || bit(0x131); // BTN_TRIGGER / BTN_SOUTH / BTN_EAST
-    has_gamepad_btn && !has_keyboard_letters
 }
 
 /// Detect existing V4L2 media controller nodes (`/dev/media*`).
@@ -608,12 +600,10 @@ pub(crate) fn android_refresh_mounts(env: &mut Environment<'_>) -> Result<(), He
 /// Render `/var/lib/waydroid/lxc/waydroid/config_neodesk` staging ONLY root-owned verified bind-mount
 /// paths under `/run/neodesk/android-mounts/<uid>/*` into `/mnt_extra/neodesk_host/*` (propagated into
 /// `/mnt/pass_through/0/emulated/0/*` on boot so Android 13 `MediaProvider` FUSE exposes them at
-/// `/storage/emulated/0/*`) alongside USB Host (`/dev/bus/usb`), V4L2 media nodes, and gamepads.
-fn render_neodesk_lxc_io_config(
-    safe_folder_mounts: &[(PathBuf, &str)],
-    media_nodes: &[PathBuf],
-    gamepad_nodes: &[PathBuf],
-) -> String {
+/// `/storage/emulated/0/*`) alongside USB Host (`/dev/bus/usb`) and V4L2 media nodes.
+///
+/// Nothing in `/dev/input` may be listed here, see [`SYNC_GAMEPADS_SH`].
+fn render_neodesk_lxc_io_config(safe_folder_mounts: &[(PathBuf, &str)], media_nodes: &[PathBuf]) -> String {
     use std::fmt::Write as _;
 
     let mut out = String::from(
@@ -631,7 +621,7 @@ fn render_neodesk_lxc_io_config(
         );
     }
     out.push_str("lxc.mount.entry = /dev/bus/usb dev/bus/usb none rbind,create=dir,optional 0 0\n");
-    for node in media_nodes.iter().chain(gamepad_nodes.iter()) {
+    for node in media_nodes {
         let rel = node.to_string_lossy();
         if let Some(stripped) = rel.strip_prefix('/') {
             let _ = writeln!(out, "lxc.mount.entry = {rel} {stripped} none bind,create=file,optional 0 0");
@@ -705,7 +695,7 @@ fn resolve_authorized_human_user(username: &str, env: &Environment<'_>) -> Resul
 ///   `/run/neodesk/android-mounts/<uid>/*`.
 /// - Clean up any legacy broken host symlinks inside `~/.local/share/waydroid/data/media/0/` without
 ///   traversing symlinks along the path.
-/// - Expose `/dev/bus/usb`, `/dev/media*`, and verified non-keyboard gamepads into LXC.
+/// - Expose `/dev/bus/usb` and `/dev/media*` into LXC (game controllers: [`sync_android_gamepads`]).
 /// - Advertise `android.hardware.usb.host.xml` and reload `firewalld` so `waydroid0` NAT is active.
 pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
     let (uid, gid, home) = resolve_authorized_human_user(username, env)?;
@@ -757,8 +747,7 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
 
     // 3. Write `/var/lib/waydroid/lxc/waydroid/config_neodesk` pointing strictly at root-owned staging paths.
     let media_nodes = detect_media_nodes(Path::new("/dev"));
-    let gamepads = detect_gamepad_nodes(Path::new("/dev/input"), Path::new("/sys/class/input"));
-    let body = render_neodesk_lxc_io_config(&staged_mounts, &media_nodes, &gamepads);
+    let body = render_neodesk_lxc_io_config(&staged_mounts, &media_nodes);
     let tmp = lxc_neodesk.with_extension("neodesk-tmp");
     fs::write(&tmp, body.as_bytes())?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
@@ -816,9 +805,8 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
 
     let _ = writeln!(
         std::io::stdout(),
-        "Configured Android I/O for {username} ({} user folders, USB host, {} gamepad node(s)).",
-        staged_mounts.len(),
-        gamepads.len()
+        "Configured Android I/O for {username} ({} user folders, USB host).",
+        staged_mounts.len()
     );
     Ok(())
 }
@@ -1371,6 +1359,17 @@ fn sync_android_soft_ime(has_physical_keyboard: bool) {
     }
 }
 
+/// Give the running Android the game controllers that are connected now, and take away the ones that are gone.
+fn sync_android_gamepads() {
+    let pads: Vec<String> = neodesk_core::devices::gamepad_nodes(Path::new("/sys"))
+        .into_iter()
+        .map(|pad| format!("{}:{}:{}:{}", pad.name, pad.dev.0, pad.dev.1, pad.connection))
+        .collect();
+    let mut args = vec!["shell", "--", "sh", "-c", SYNC_GAMEPADS_SH, "neodesk-gamepads"];
+    args.extend(pads.iter().map(String::as_str));
+    let _ = run_checked(WAYDROID, &args);
+}
+
 /// Synchronize live desktop ergonomics inside the running Android runtime (`H271`, `H272`, `H274`):
 /// 1. Suppress Android's software on-screen keyboard (`show_ime_with_hard_keyboard=0` + soft IME
 ///    disable) whenever a real physical keyboard is attached (or re-enable on touch tablets).
@@ -1400,6 +1399,7 @@ pub(crate) fn android_sync_desktop(specs_raw: &[&str], _env: &mut Environment<'_
     let has_kbd = neodesk_core::devices::has_physical_keyboard(Path::new("/sys"));
     sync_android_soft_ime(has_kbd);
     let desired_ime = if has_kbd { "0" } else { "1" };
+    sync_android_gamepads();
 
     // 2. Enforce dynamic portrait/landscape orientation & resizability across all Android apps (`H274`).
     apply_android_orientation_resizability();
@@ -2143,19 +2143,14 @@ mod tests {
     fn renders_neodesk_lxc_io_config_and_inserts_include_after_session() {
         let safe_mounts =
             vec![(PathBuf::from("/home/alex/Downloads"), "Download"), (PathBuf::from("/home/alex/Videos"), "Movies")];
-        let cfg = render_neodesk_lxc_io_config(
-            &safe_mounts,
-            &[PathBuf::from("/dev/media0")],
-            &[PathBuf::from("/dev/input/js0"), PathBuf::from("/dev/input/event14")],
-        );
+        let cfg = render_neodesk_lxc_io_config(&safe_mounts, &[PathBuf::from("/dev/media0")]);
         assert!(
             cfg.contains("/home/alex/Downloads mnt_extra/neodesk_host/Download none rbind,create=dir,optional 0 0")
         );
         assert!(cfg.contains("/home/alex/Videos mnt_extra/neodesk_host/Movies none rbind,create=dir,optional 0 0"));
         assert!(cfg.contains("/dev/bus/usb dev/bus/usb none rbind,create=dir,optional 0 0"));
         assert!(cfg.contains("/dev/media0 dev/media0 none bind,create=file,optional 0 0"));
-        assert!(cfg.contains("/dev/input/js0 dev/input/js0 none bind,create=file,optional 0 0"));
-        assert!(cfg.contains("/dev/input/event14 dev/input/event14 none bind,create=file,optional 0 0"));
+        assert!(!cfg.contains("dev/input"), "Android has to create /dev/input itself: {cfg}");
         assert!(SHARED_FOLDERS_INIT_RC.contains("sys.boot_completed=1"));
         assert!(SHARED_FOLDERS_MOUNT_SH.contains("/mnt/pass_through/0/emulated/0/"));
         assert!(SHARED_FOLDERS_MOUNT_SH.contains("show_ime_with_hard_keyboard 0"));
@@ -2173,17 +2168,6 @@ mod tests {
         let nd_pos = updated.find("config_neodesk").expect("neodesk");
         assert!(nd_pos > sess_pos, "config_neodesk must follow config_session so bind mounts layer over session");
         assert_eq!(ensure_lxc_include_line(&updated, Path::new(WAYDROID_LXC_NEODESK)), updated, "idempotent");
-    }
-
-    #[test]
-    fn gamepad_bitmap_filter_allows_controllers_and_blocks_keyboards() {
-        // Pure gamepad: BTN_SOUTH (0x130 = bit 304 -> word 4 bit 48 = 0x0001000000000000).
-        let gamepad = "1000000000000 0 0 0 0";
-        assert!(is_gamepad_only_key_bitmap(gamepad));
-        // Full keyboard (has KEY_Q..KEY_P in word 0 = bits 16..=25 = 0x03ff0000) even if a gamepad bit is set.
-        let keyboard = "1000000000000 0 0 0 03ff0000";
-        assert!(!is_gamepad_only_key_bitmap(keyboard));
-        assert!(!is_gamepad_only_key_bitmap("0"));
     }
 
     #[test]

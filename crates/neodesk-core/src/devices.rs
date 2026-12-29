@@ -1205,6 +1205,53 @@ fn clean_input_name(raw: &str) -> String {
     trimmed.to_owned()
 }
 
+/// A connected game controller's event device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GamepadNode {
+    /// Its file name in `/dev/input`, such as `event5`.
+    pub name: String,
+    /// Major and minor device number.
+    pub dev: (u32, u32),
+    /// Number of the input device (`inputN` in sysfs). Each connection gets a new one, so it tells a controller that
+    /// was plugged in again from the one that had this name before.
+    pub connection: u32,
+}
+
+/// The connected game controllers, by name. Keyboards and mice are never among them, whatever buttons they have.
+///
+/// Only event devices count: the kernel also makes a `js*` device for a mouse with absolute positions, such as the
+/// one of a virtual machine.
+#[must_use]
+pub fn gamepad_nodes(sys_root: &Path) -> Vec<GamepadNode> {
+    let Ok(entries) = fs::read_dir(sys_root.join("class/input")) else { return Vec::new() };
+    let mut nodes: Vec<GamepadNode> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            name.strip_prefix("event")?.parse::<u32>().ok()?;
+            let device = entry.path().join("device");
+            if !is_gamepad_only_key_bitmap(&read_trim(&device.join("capabilities/key"))?) {
+                return None;
+            }
+            let numbers = read_trim(&entry.path().join("dev"))?;
+            let (major, minor) = numbers.split_once(':')?;
+            let input = fs::read_link(&device).ok()?;
+            let connection = input.file_name()?.to_str()?.strip_prefix("input")?.parse().ok()?;
+            Some(GamepadNode { name, dev: (major.parse().ok()?, minor.parse().ok()?), connection })
+        })
+        .collect();
+    nodes.sort_by(|a, b| a.name.cmp(&b.name));
+    nodes
+}
+
+/// Check the kernel's `capabilities/key` bit mask: true only when gamepad or joystick buttons (`BTN_JOYSTICK` 0x120,
+/// `BTN_GAMEPAD` 0x130) are present and the letter keys (`KEY_Q`..`KEY_P`, 16..25) are not.
+fn is_gamepad_only_key_bitmap(mask: &str) -> bool {
+    let has_letters = (16..=25).all(|key| sysfs_bit_is_set(mask, key));
+    let has_gamepad_button = [0x120, 0x130, 0x131].into_iter().any(|button| sysfs_bit_is_set(mask, button));
+    has_gamepad_button && !has_letters
+}
+
 /// Fast check for whether at least one real physical keyboard (built-in, USB, PS/2, I2C, wireless
 /// keyboard+mouse combo receiver, or Bluetooth HID) is connected under `sys_root` (`/sys`),
 /// suppressing only virtual macro-keyboard sub-interfaces exposed by gaming mice and synthetic
@@ -2088,6 +2135,37 @@ mod tests {
         assert_eq!(pci_class_classification(0x0013_0000, Some("misc")), (DeviceCategory::SystemDevices, true));
         assert!(!sysfs_bit_is_set("", 0));
         assert!(!sysfs_bit_is_set("1", 999));
+    }
+
+    #[test]
+    fn finds_gamepads_and_never_keyboards_or_mice() {
+        const PAD_KEYS: &str = "7fdb000000000000 0 0 0 0";
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let input = tmp.path().join("class/input");
+        let connect = |event: &str, number: u32, keys: &str, minor: u32| {
+            let device = input.join(format!("input{number}"));
+            fs::create_dir_all(device.join("capabilities")).expect("mkdir");
+            fs::write(device.join("capabilities/key"), format!("{keys}\n")).expect("write");
+            fs::create_dir_all(input.join(event)).expect("mkdir");
+            fs::write(input.join(event).join("dev"), format!("13:{minor}\n")).expect("write");
+            let link = input.join(event).join("device");
+            let _ = fs::remove_file(&link);
+            std::os::unix::fs::symlink(&device, link).expect("symlink");
+        };
+        assert_eq!(gamepad_nodes(tmp.path()), []);
+
+        connect("event0", 1, "402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe", 64); // keyboard
+        connect("event1", 2, "1f0000 0 0 0 0", 65); // the mouse of a virtual machine, which also has a js0
+        connect("js0", 2, "1f0000 0 0 0 0", 0);
+        connect("event2", 3, "7fdb000000000000 0 0 0 3ff0000", 66); // a keyboard with gamepad buttons
+        assert_eq!(gamepad_nodes(tmp.path()), []);
+
+        connect("event7", 12, PAD_KEYS, 71);
+        connect("js1", 12, PAD_KEYS, 1);
+        let pad = |connection| GamepadNode { name: "event7".to_owned(), dev: (13, 71), connection };
+        assert_eq!(gamepad_nodes(tmp.path()), [pad(12)]);
+        connect("event7", 13, PAD_KEYS, 71);
+        assert_eq!(gamepad_nodes(tmp.path()), [pad(13)], "plugged in again");
     }
 
     #[test]
