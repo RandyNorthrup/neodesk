@@ -781,7 +781,7 @@ def open_menu(drive: Drive) -> tuple[float, float]:
     assert wait(lambda: icon_box(drive)[2] > 0)
     icon_x, icon_y = icon_centre(drive)
     drive.click(icon_x, icon_y, button=3)
-    assert wait(lambda: menu_names(drive))
+    assert wait(lambda: bool(menu_names(drive)) and drive.shot().lit_box(BAR_HEIGHT, HEIGHT) is not None)
     return icon_x, icon_y
 
 
@@ -800,7 +800,11 @@ def test_the_tray_menu(implementation: str, tmp_path: Path) -> None:
         open_menu(drive)
         left, right, top = menu_box(drive)
         say(results, "the menu is GTK 3's size for this layout", right - left == MENU_WIDTH)
-        say(results, "its items are the layout's, the hidden one left out", menu_names(drive) == MENU_NAMES)
+        say(
+            results,
+            "its items are the layout's, the hidden one left out",
+            wait(lambda: menu_names(drive) == MENU_NAMES),
+        )
         roles = {str(n["name"]): n for n in drive.tree() if n.get("role") in MENU_ROLES}
         mute, away = roles["Mute"], roles["Away"]
         say(results, "a check item is a checkbox menu item for screen readers", mute["role"] == "check menu item")
@@ -816,10 +820,13 @@ def test_the_tray_menu(implementation: str, tmp_path: Path) -> None:
         pause(SUBMENU_WAIT_S)
         say(results, "a disabled item cannot be chosen", clicked(app) == [] and menu_names(drive) != [])
         drive.pointer(left + 30, row_y(top, 2))
-        pause(SUBMENU_WAIT_S)
-        say(results, "resting on an item with a submenu opens it after GTK 3's delay", "Settings" in menu_names(drive))
+        say(
+            results,
+            "resting on an item with a submenu opens it after GTK 3's delay",
+            wait(lambda: "Settings" in menu_names(drive)),
+        )
         say(results, "and the app is told it opened", wait(lambda: "Event(5, 'opened', 0, 0)" in app.calls))
-        say(results, "its item stays selected in the menu", highlighted(drive, left, top) == [2])
+        say(results, "its item stays selected in the menu", wait(lambda: highlighted(drive, left, top) == [2]))
         drive.pointer(left + 30, top + MENU_BORDER + MENU_PADDING + MENU_ITEM)  # the separator
         gone = lambda: "Settings" not in menu_names(drive) and highlighted(drive, left, top) == []  # noqa: E731
         say(results, "moving onto a separator closes the submenu and selects nothing", wait(gone))

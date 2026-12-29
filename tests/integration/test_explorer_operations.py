@@ -340,7 +340,7 @@ def _against_cp_tmpfs(engine: Path, shape: str, tmp_path: Path) -> tuple[float, 
     mount.mkdir()
     out = tmp_path / "bench.json"
     script = (
-        "import json, shutil, subprocess, sys, time\n"
+        "import json, shutil, subprocess, sys, threading, time\n"
         "from pathlib import Path\n"
         "mount, out, engine, shape = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]\n"
         "subprocess.run(['/usr/bin/mount', '-t', 'tmpfs', '-o', 'size=256m', 'none', str(mount)], check=True)\n"
@@ -361,8 +361,11 @@ def _against_cp_tmpfs(engine: Path, shape: str, tmp_path: Path) -> tuple[float, 
         "    for bag, argv in ((cps, ['/usr/bin/cp', '-r', *paths, str(scratch)]),\n"
         "                      (ours, [engine, 'copy', *paths, '--to', str(scratch)])):\n"
         "        scratch.mkdir(); t0 = time.monotonic()\n"
-        "        subprocess.run(argv, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)\n"
-        "        bag.append(time.monotonic() - t0); shutil.rmtree(scratch)\n"
+        "        proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "        watchdog = threading.Timer(120, proc.kill); watchdog.start()\n"
+        "        code = proc.wait(); took = time.monotonic() - t0; watchdog.cancel()\n"
+        "        assert code == 0, argv[:2]\n"
+        "        bag.append(took); shutil.rmtree(scratch)\n"
         "out.write_text(json.dumps([min(ours), min(cps)]), encoding='utf-8')\n"
     )
     subprocess.run(  # noqa: S603 - fixed system programs
