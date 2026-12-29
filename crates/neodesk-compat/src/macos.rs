@@ -330,10 +330,8 @@ fn recycle_runtime_if_upgraded_and_idle(dirs: &XdgDirs) {
     if !prefix.join(".darling-prefix").exists() {
         return;
     }
-    let stamped = fs::read_to_string(prefix.join(PREFIX_RUNTIME_VERSION_FILE))
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .unwrap_or_default();
+    let stamped =
+        fs::read_to_string(prefix.join(PREFIX_RUNTIME_VERSION_FILE)).ok().map_or_default(|s| s.trim().to_owned());
     if stamped == pkg_ver {
         return;
     }
