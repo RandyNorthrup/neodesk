@@ -334,8 +334,28 @@ fn resolve_trusted_system_binary(
     Some((entry_name, canon))
 }
 
+/// Convert a macOS bundle identifier into the exact slug used by generated
+/// `neodesk-macos-<slug>.desktop` filenames so allowlist policy checks match.
+fn macos_bundle_slug(bundle_id: &str) -> String {
+    let mut slug = String::with_capacity(bundle_id.len());
+    let mut prev_dash = false;
+    for ch in bundle_id.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() { "app".to_owned() } else { slug }
+}
+
 /// Extract the delegated target `(desktop_id, app_id)` when a launcher invokes `neodesk-compat`
-/// or `neodesk compat` (Windows/Android app launchers) (`H5`).
+/// or `neodesk compat` (Windows/Android/macOS app launchers) (`H5`).
 fn compat_delegated_target(canon_bin_name: &str, tokens: &[String]) -> Option<(String, String)> {
     let rest: &[String] = if canon_bin_name == "neodesk-compat" {
         tokens.get(1..)?
@@ -349,7 +369,9 @@ fn compat_delegated_target(canon_bin_name: &str, tokens: &[String]) -> Option<(S
             Some((format!("neodesk-win-{id}"), id.clone()))
         }
         [flag, pkg, ..] if flag == "--launch-android" => Some((format!("neodesk-android-{pkg}"), pkg.clone())),
-        [flag, bundle, ..] if flag == "--launch-macos" => Some((format!("neodesk-macos-{bundle}"), bundle.clone())),
+        [flag, bundle, ..] if flag == "--launch-macos" => {
+            Some((format!("neodesk-macos-{}", macos_bundle_slug(bundle)), bundle.clone()))
+        }
         [flag, ..] if matches!(flag.as_str(), "--play-store" | "play-store") => {
             Some(("neodesk-android-com.android.vending".to_owned(), "com.android.vending".to_owned()))
         }
@@ -905,6 +927,13 @@ mod tests {
         assert_eq!(
             compat_delegated_target("neodesk", &strings(&["neodesk", "compat", "play-store"])),
             Some(("neodesk-android-com.android.vending".to_owned(), "com.android.vending".to_owned()))
+        );
+        assert_eq!(
+            compat_delegated_target(
+                "neodesk-compat",
+                &strings(&["neodesk-compat", "--launch-macos", "org.example.editor"])
+            ),
+            Some(("neodesk-macos-org-example-editor".to_owned(), "org.example.editor".to_owned()))
         );
         assert_eq!(compat_delegated_target("neodesk-compat", &strings(&["neodesk-compat", "--unknown"])), None);
         assert_eq!(compat_delegated_target("neodesk", &strings(&["neodesk", "other", "--launch", "calc"])), None);

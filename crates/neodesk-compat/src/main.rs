@@ -627,13 +627,8 @@ fn main() -> ExitCode {
             }
         }
         ["--launch-macos", bundle_id, rest @ ..] => {
-            if let Err(err) = check_compat_launch(
-                &policy,
-                &format!("neodesk-macos-{bundle_id}"),
-                bundle_id,
-                "neodesk-compat",
-                bundle_id,
-            ) {
+            let macos_desktop_id = format!("neodesk-macos-{}", neodesk_compat_core::macos::app_slug(bundle_id));
+            if let Err(err) = check_compat_launch(&policy, &macos_desktop_id, bundle_id, "neodesk-compat", bundle_id) {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
             }

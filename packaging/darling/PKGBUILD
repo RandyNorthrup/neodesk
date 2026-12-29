@@ -28,7 +28,7 @@
 pkgbase=darling-neodesk
 pkgname=('darling-neodesk' 'darling-neodesk-frameworks' 'darling-neodesk-webkit')
 pkgver=0.1.20261228
-pkgrel=2
+pkgrel=3
 arch=('x86_64')
 url='https://www.darlinghq.org'
 license=('GPL-3.0-or-later' 'LGPL-2.1-or-later')
@@ -128,7 +128,7 @@ sha256sums=(
 	'a76b4e4386b2234db3c50b842a085d8d04a98f28d12ac8b2965aa4e20a31d6e2'
 	'187eb1b821ceb781cf3fa73710a844049182b087edd429e355359434797f98f9'
 	'9100a19e2385a018c7d7a433f7d256d8b43d331de3569324322e250a4995fd1c'
-	'5c10192e5248a6fc6d2bc0cc0acc1eec1d2062d53c121a58cbfd51666d2b8533'
+	'5ed99fe46ba0b64719585589dcaf04ffd55f4755b41ae5bcef6b96282eb6bd74'
 )
 
 prepare() {

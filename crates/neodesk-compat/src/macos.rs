@@ -94,6 +94,42 @@ pub fn zip_contains_macos_app(path: &Path) -> bool {
     })
 }
 
+/// Temporarily stash an uninitialized `prefix/Applications` directory (left by an earlier run
+/// before Darling initialized `.darling-prefix`) so Darling sees an empty prefix directory and
+/// initializes cleanly, then merge any preserved `.app` bundles back once initialized.
+fn stash_uninitialized_prefix_apps(prefix: &Path) -> Option<PathBuf> {
+    if !prefix.is_dir() || prefix.join(".darling-prefix").exists() {
+        return None;
+    }
+    let entries: Vec<std::ffi::OsString> = fs::read_dir(prefix).ok()?.flatten().map(|e| e.file_name()).collect();
+    if entries.len() != 1 || entries[0] != "Applications" {
+        return None;
+    }
+    let apps = prefix.join("Applications");
+    if !apps.is_dir() {
+        return None;
+    }
+    let stash = prefix.parent()?.join(format!(".Applications.recover-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&stash);
+    fs::rename(&apps, &stash).ok()?;
+    Some(stash)
+}
+
+fn restore_stashed_prefix_apps(prefix: &Path, stash: &Path) {
+    let apps = prefix.join("Applications");
+    if fs::create_dir_all(&apps).is_ok()
+        && let Ok(entries) = fs::read_dir(stash)
+    {
+        for entry in entries.flatten() {
+            let dst = apps.join(entry.file_name());
+            if !dst.exists() {
+                let _ = fs::rename(entry.path(), &dst);
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(stash);
+}
+
 /// Ensure the persistent macOS application runtime service is running in its own systemd scope
 /// so closing the first app never stops sibling apps (`#185` point 2).
 ///
@@ -105,13 +141,20 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
     }
     let prefix = macos_prefix_dir(dirs);
     fs::create_dir_all(&prefix).map_err(|e| format!("Failed to prepare application storage: {e}"))?;
+    let stashed_apps = stash_uninitialized_prefix_apps(&prefix);
 
     // Prefer the dedicated systemd user service so the background server has its own cgroup
-    // independent of whichever macOS application opened first.
-    if let Ok(status) =
-        Command::new("/usr/bin/systemctl").args(["--user", "is-active", "--quiet", MACOS_RUNTIME_UNIT]).status()
+    // independent of whichever macOS application opened first. Verify `.darling-prefix` actually
+    // exists in `prefix` afterward so an overridden `XDG_DATA_HOME` or `HOME` never silently
+    // assumes the systemd unit initialized a different prefix.
+    if prefix.join(".darling-prefix").exists()
+        && let Ok(status) =
+            Command::new("/usr/bin/systemctl").args(["--user", "is-active", "--quiet", MACOS_RUNTIME_UNIT]).status()
         && status.success()
     {
+        if let Some(stash) = stashed_apps {
+            restore_stashed_prefix_apps(&prefix, &stash);
+        }
         return Ok(());
     }
     if let Ok(status) = Command::new("/usr/bin/systemctl")
@@ -120,11 +163,15 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
         .stderr(Stdio::null())
         .status()
         && status.success()
+        && prefix.join(".darling-prefix").exists()
     {
+        if let Some(stash) = stashed_apps {
+            restore_stashed_prefix_apps(&prefix, &stash);
+        }
         return Ok(());
     }
 
-    // Fallback for non-systemd test environments: start the runtime via an isolated sanitized command.
+    // Fallback for non-systemd test environments or custom `XDG_DATA_HOME`: initialize directly.
     let mut cmd = Command::new(DARLING_BIN);
     cmd.env_clear();
     for (k, v) in clean_macos_env(std::env::vars()) {
@@ -134,13 +181,19 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
     cmd.args(["shell", "/usr/bin/true"]);
     let out = cmd.output().map_err(|e| format!("Failed to initialize macOS application support: {e}"))?;
     if !out.status.success() {
+        if let Some(stash) = stashed_apps {
+            restore_stashed_prefix_apps(&prefix, &stash);
+        }
         return Err("Could not start macOS application support on this computer.".to_owned());
+    }
+    if let Some(stash) = stashed_apps {
+        restore_stashed_prefix_apps(&prefix, &stash);
     }
     Ok(())
 }
 
 /// Extract `.app` bundles from a `.app` directory, `.dmg`, `.pkg`, or `.zip` into `stage`.
-fn collect_app_bundles_from_source(source: &Path, stage: &Path) -> Result<Vec<PathBuf>, String> {
+fn collect_app_bundles_from_source(dirs: &XdgDirs, source: &Path, stage: &Path) -> Result<Vec<PathBuf>, String> {
     let kind = MacPackageKind::from_path(source)
         .ok_or_else(|| format!("Unsupported macOS application package: {}", source.display()))?;
 
@@ -164,7 +217,7 @@ fn collect_app_bundles_from_source(source: &Path, stage: &Path) -> Result<Vec<Pa
         MacPackageKind::Dmg => {
             let out_dir = stage.join("dmg");
             fs::create_dir_all(&out_dir).map_err(|e| format!("create staging directory: {e}"))?;
-            extract_dmg(source, &out_dir)?;
+            extract_dmg(dirs, source, &out_dir)?;
             let found = find_top_level_app_bundles(&out_dir, 4);
             if found.is_empty() {
                 return Err("No macOS application was found inside this disk image.".to_owned());
@@ -188,17 +241,23 @@ fn collect_app_bundles_from_source(source: &Path, stage: &Path) -> Result<Vec<Pa
 }
 
 fn extract_with_bsdtar(archive: &Path, dest: &Path) -> Result<(), String> {
-    let status = Command::new("/usr/bin/bsdtar")
+    let output = Command::new("/usr/bin/bsdtar")
         .args(["-xf"])
         .arg(archive)
         .args(["--no-same-owner", "-C"])
         .arg(dest)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .status()
+        .output()
         .map_err(|e| format!("Failed to unpack archive: {e}"))?;
-    if !status.success() {
-        return Err(format!("Failed to unpack {} cleanly.", archive.display()));
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        if detail.is_empty() {
+            return Err(format!("Failed to unpack {} cleanly.", archive.display()));
+        }
+        return Err(format!("Failed to unpack {}: {detail}", archive.display()));
     }
     Ok(())
 }
@@ -214,8 +273,38 @@ fn normalize_bundle_executable_mode(bundle_dir: &Path, executable: &str) {
     }
 }
 
-fn extract_dmg_via_darling_hdiutil(dmg: &Path, dest: &Path) -> bool {
+/// Shell fragment used both inside `extract_dmg_via_darling_hdiutil` and unit tests to copy
+/// `.app` bundles out of a mounted DMG directory (`$1`) into a destination (`$2`) without ever
+/// following symlinks (such as the standard `Applications -> /Applications` drop-target link,
+/// which would otherwise traverse into Darling's own `/Applications/Chess.app`).
+const COPY_MOUNTED_DMG_APPS_SCRIPT: &str = r#"
+FOUND=0
+for app in "$1"/*.app; do
+    if [ ! -L "$app" ] && [ -d "$app" ] && [ -f "$app/Contents/Info.plist" ]; then
+        /bin/cp -a "$app" "$2/"
+        FOUND=1
+    fi
+done
+if [ "$FOUND" -eq 0 ]; then
+    for sub in "$1"/*; do
+        [ -L "$sub" ] && continue
+        [ -d "$sub" ] || continue
+        for app in "$sub"/*.app; do
+            if [ ! -L "$app" ] && [ -d "$app" ] && [ -f "$app/Contents/Info.plist" ]; then
+                /bin/cp -a "$app" "$2/"
+                FOUND=1
+            fi
+        done
+    done
+fi
+[ "$FOUND" -eq 1 ]
+"#;
+
+fn extract_dmg_via_darling_hdiutil(dirs: &XdgDirs, dmg: &Path, dest: &Path) -> bool {
     if !Path::new(DARLING_BIN).is_file() {
+        return false;
+    }
+    if ensure_macos_runtime_ready(dirs).is_err() {
         return false;
     }
     let Ok(dmg_abs) = fs::canonicalize(dmg) else {
@@ -224,43 +313,41 @@ fn extract_dmg_via_darling_hdiutil(dmg: &Path, dest: &Path) -> bool {
     let Ok(dest_abs) = fs::canonicalize(dest) else {
         return false;
     };
+    let prefix = macos_prefix_dir(dirs);
     let guest_dmg = format!("/Volumes/SystemRoot{}", dmg_abs.display());
     let guest_dest = format!("/Volumes/SystemRoot{}", dest_abs.display());
-    // Attach, copy preserving real HFS+/APFS symlinks, and detach inside a single Darling mount
-    // namespace invocation (`hdiutil` mounts are private to Darling's container namespace).
-    let script = r#"
+    // Attach, copy preserving real HFS+/APFS symlinks (while skipping symlinked directories like
+    // `Applications -> /Applications`), and detach inside a single Darling mount namespace.
+    let script = format!(
+        r#"
 set -e
 MNT="/tmp/nd-dmg-$$"
 mkdir -p "$MNT"
 trap 'rm -rf "$MNT"' EXIT
 /usr/bin/hdiutil attach "$1" -mountpoint "$MNT" -nobrowse -readonly >/dev/null
 trap '/usr/bin/hdiutil detach "$MNT" -force >/dev/null 2>&1 || true; rm -rf "$MNT"' EXIT
-FOUND=0
-for app in "$MNT"/*.app "$MNT"/*/*.app; do
-    if [ -d "$app" ] && [ -f "$app/Contents/Info.plist" ]; then
-        /bin/cp -a "$app" "$2/"
-        FOUND=1
-    fi
-done
-[ "$FOUND" -eq 1 ]
-"#;
+set -- "$MNT" "$2"
+{COPY_MOUNTED_DMG_APPS_SCRIPT}
+"#
+    );
     let mut cmd = Command::new(DARLING_BIN);
     cmd.env_clear();
     for (k, v) in clean_macos_env(std::env::vars()) {
         cmd.env(k, v);
     }
-    cmd.args(["shell", "/bin/sh", "-c", script, "nd-dmg-extract", &guest_dmg, &guest_dest])
+    cmd.env("DPREFIX", &prefix);
+    cmd.args(["shell", "/bin/sh", "-c", &script, "nd-dmg-extract", &guest_dmg, &guest_dest])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     cmd.status().is_ok_and(|s| s.success()) && !find_top_level_app_bundles(dest, 3).is_empty()
 }
 
-fn extract_dmg(dmg: &Path, dest: &Path) -> Result<(), String> {
+fn extract_dmg(dirs: &XdgDirs, dmg: &Path, dest: &Path) -> Result<(), String> {
     // Prefer Darling's native `hdiutil attach` + `cp -a` so HFS+/APFS relative symlinks inside
     // `.app/Contents/Frameworks` (e.g. Audacity 4 QML plugins, LibreOffice `urelibs`) are preserved
     // as real symlinks rather than extracted as plain text files by `7z`.
-    if extract_dmg_via_darling_hdiutil(dmg, dest) {
+    if extract_dmg_via_darling_hdiutil(dirs, dmg, dest) {
         return Ok(());
     }
     // Fallback to `7z` (handles UDIF HFS+/APFS/zlib/bzip2/xz/lzfse images when Darling is unavailable).
@@ -395,7 +482,7 @@ pub fn install_macos_package_only(
     let stage = TempStageDir(tmp_root);
 
     on_status("Inspecting application package…");
-    let bundles = collect_app_bundles_from_source(package_path, &stage.0)?;
+    let bundles = collect_app_bundles_from_source(dirs, package_path, &stage.0)?;
     let src_bundle = &bundles[0];
     let info = inspect_app_bundle(src_bundle)?;
 
@@ -412,16 +499,48 @@ fn install_inspected_bundle(
     src_bundle: &Path,
     on_status: &dyn Fn(&str),
 ) -> Result<InstalledMacApp, String> {
+    // Initialize the macOS runtime prefix BEFORE creating `prefix/Applications`, because Darling
+    // refuses to initialize a non-empty prefix directory on a fresh machine.
+    if Path::new(DARLING_BIN).is_file() {
+        ensure_macos_runtime_ready(dirs)?;
+    }
+
     on_status(&format!("Installing {}…", info.app_name));
 
     let apps_root = macos_applications_dir(dirs);
     fs::create_dir_all(&apps_root).map_err(|e| format!("Failed to create Applications folder: {e}"))?;
 
-    let bundle_dir_name = src_bundle
+    let slug = app_slug(&info.bundle_id);
+    let default_dir_name = src_bundle
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|n| n.to_ascii_lowercase().ends_with(".app"))
         .map_or_else(|| format!("{}.app", info.app_name), str::to_owned);
+
+    // If this exact bundle ID is already installed (possibly under a disambiguated folder name),
+    // update its existing directory in place. Otherwise verify that `default_dir_name` does not
+    // belong to a different bundle ID, disambiguating with the bundle slug when needed so two
+    // distinct apps that share a `.app` filename never overwrite each other.
+    let existing_same = find_installed_macos_app(dirs, &info.bundle_id)
+        .filter(|rec| rec.bundle_id.eq_ignore_ascii_case(&info.bundle_id));
+    let bundle_dir_name = if let Some(prev) = existing_same {
+        prev.bundle_dir_name
+    } else {
+        let candidate = apps_root.join(&default_dir_name);
+        let conflicts_on_disk = candidate.exists()
+            && inspect_app_bundle(&candidate)
+                .map_or(true, |other| !other.bundle_id.eq_ignore_ascii_case(&info.bundle_id));
+        let conflicts_in_registry = list_installed_macos_apps(dirs).iter().any(|rec| {
+            rec.bundle_dir_name.eq_ignore_ascii_case(&default_dir_name)
+                && !rec.bundle_id.eq_ignore_ascii_case(&info.bundle_id)
+        });
+        if conflicts_on_disk || conflicts_in_registry {
+            let stem = default_dir_name.strip_suffix(".app").unwrap_or(&default_dir_name);
+            format!("{stem}-{slug}.app")
+        } else {
+            default_dir_name
+        }
+    };
 
     let dest_bundle = apps_root.join(&bundle_dir_name);
     let stage_bundle = apps_root.join(format!(".{bundle_dir_name}.staging"));
@@ -448,7 +567,6 @@ fn install_inspected_bundle(
     }
 
     // Extract icon PNG (best resolution from `.icns` or PNG resource).
-    let slug = app_slug(&info.bundle_id);
     let icons_dir = macos_icons_dir(dirs);
     let _ = fs::create_dir_all(&icons_dir);
     let icon_path = extract_bundle_icon_png(&dest_bundle, info.icon_name.as_deref()).and_then(|png| {
@@ -518,11 +636,61 @@ pub fn find_installed_macos_app(dirs: &XdgDirs, query: &str) -> Option<Installed
     })
 }
 
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_uri_path(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            let decoded = (hi << 4) | lo;
+            if decoded == 0 {
+                return None;
+            }
+            out.push(decoded);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
 /// Translate a Linux file path or URI for passing into a macOS application.
 #[must_use]
 pub fn translate_open_arg(arg: &str) -> String {
     if let Some(rest) = arg.strip_prefix("file://") {
-        return format!("/Volumes/SystemRoot{rest}");
+        // RFC 8089 local file URIs have either empty authority (`file:///path`) or `localhost`
+        // (`file://localhost/path`); preserve remote-host URIs unchanged.
+        let local_encoded = if rest.starts_with('/') {
+            Some(rest)
+        } else if let Some(slash) = rest.find('/') {
+            let authority = &rest[..slash];
+            authority.eq_ignore_ascii_case("localhost").then_some(&rest[slash..])
+        } else {
+            None
+        };
+        if let Some(encoded_path) = local_encoded {
+            let without_frag = encoded_path.split(['?', '#']).next().unwrap_or(encoded_path);
+            if let Some(decoded) = percent_decode_uri_path(without_frag)
+                && decoded.starts_with('/')
+            {
+                return format!("/Volumes/SystemRoot{decoded}");
+            }
+        }
+        return arg.to_owned();
     }
     if arg.contains("://") {
         return arg.to_owned();
@@ -585,13 +753,15 @@ pub fn launch_macos_app(dirs: &XdgDirs, query: &str, open_args: &[String]) -> Re
 /// extracted icon, and registry entry while leaving user documents untouched).
 ///
 /// # Errors
-/// Returns an error if the application is not installed.
+/// Returns an error if the application is not installed or if removing the installed bundle fails
+/// (retaining the registry entry so a subsequent uninstall attempt can still remove it).
 pub fn uninstall_macos_app(dirs: &XdgDirs, query: &str) -> Result<InstalledMacApp, String> {
     let app =
         find_installed_macos_app(dirs, query).ok_or_else(|| format!("Application '{query}' is not installed."))?;
     let bundle_path = host_bundle_path(dirs, &app);
     if bundle_path.exists() {
-        let _ = fs::remove_dir_all(&bundle_path);
+        fs::remove_dir_all(&bundle_path)
+            .map_err(|e| format!("Failed to remove {} ({e}); app remains registered.", app.app_name))?;
     }
     if app.desktop_entry.is_file() {
         let _ = fs::remove_file(&app.desktop_entry);
@@ -728,10 +898,154 @@ mod tests {
     }
 
     #[test]
-    fn translate_open_arg_maps_linux_paths_and_preserves_urls() {
+    fn translate_open_arg_maps_linux_paths_decodes_file_uris_and_preserves_urls() {
         assert_eq!(translate_open_arg("/home/alice/notes.md"), "/Volumes/SystemRoot/home/alice/notes.md");
         assert_eq!(translate_open_arg("file:///tmp/photo.png"), "/Volumes/SystemRoot/tmp/photo.png");
+        assert_eq!(
+            translate_open_arg("file:///home/user/My%20Notes%20%C3%A9.txt"),
+            "/Volumes/SystemRoot/home/user/My Notes é.txt"
+        );
+        assert_eq!(translate_open_arg("file://localhost/tmp/file%20name.pdf"), "/Volumes/SystemRoot/tmp/file name.pdf");
+        assert_eq!(translate_open_arg("file://remote-host/share/doc.txt"), "file://remote-host/share/doc.txt");
         assert_eq!(translate_open_arg("https://neodesk.org"), "https://neodesk.org");
         assert_eq!(translate_open_arg("obsidian://open?vault=work"), "obsidian://open?vault=work");
+    }
+
+    #[test]
+    fn distinct_bundles_sharing_app_dir_name_do_not_overwrite_each_other() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().join("home"),
+            config_home: tmp.path().join("cfg"),
+            data_home: tmp.path().join("data"),
+            cache_home: tmp.path().join("cache"),
+            state_home: tmp.path().join("state"),
+            runtime_dir: Some(tmp.path().join("run")),
+        };
+        let src_a = tmp.path().join("src-a");
+        let src_b = tmp.path().join("src-b");
+        let app_a = make_synthetic_app(&src_a, "Notes", "org.alpha.notes", "1.0");
+        let app_b = make_synthetic_app(&src_b, "Notes", "org.beta.notes", "2.0");
+
+        let rec_a = install_macos_package_only(&dirs, &app_a, &|_| {}).expect("install A");
+        let rec_b = install_macos_package_only(&dirs, &app_b, &|_| {}).expect("install B");
+        assert_ne!(rec_a.bundle_dir_name, rec_b.bundle_dir_name, "conflicting bundle IDs must use separate dirs");
+        assert!(host_bundle_path(&dirs, &rec_a).is_dir());
+        assert!(host_bundle_path(&dirs, &rec_b).is_dir());
+
+        // Uninstalling A must leave B intact.
+        uninstall_macos_app(&dirs, "org.alpha.notes").expect("uninstall A");
+        assert!(!host_bundle_path(&dirs, &rec_a).exists());
+        assert!(host_bundle_path(&dirs, &rec_b).is_dir());
+        assert_eq!(list_installed_macos_apps(&dirs).len(), 1);
+    }
+
+    #[test]
+    fn uninstall_preserves_registry_when_bundle_removal_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().join("home"),
+            config_home: tmp.path().join("cfg"),
+            data_home: tmp.path().join("data"),
+            cache_home: tmp.path().join("cache"),
+            state_home: tmp.path().join("state"),
+            runtime_dir: Some(tmp.path().join("run")),
+        };
+        let src = tmp.path().join("src");
+        let app = make_synthetic_app(&src, "LockedApp", "org.example.locked", "1.0");
+        let rec = install_macos_package_only(&dirs, &app, &|_| {}).expect("install");
+        let bundle = host_bundle_path(&dirs, &rec);
+        let locked_dir = bundle.join("Contents/Resources");
+        fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o500)).expect("chmod 0500");
+
+        let res = uninstall_macos_app(&dirs, "org.example.locked");
+        // Restore write bit before assertions so tempdir cleanup always succeeds.
+        fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o700)).expect("restore 0700");
+
+        assert!(res.is_err(), "uninstall must fail when bundle directory cannot be deleted");
+        assert_eq!(
+            list_installed_macos_apps(&dirs).len(),
+            1,
+            "registry entry must remain intact so user can retry uninstall"
+        );
+        assert!(rec.desktop_entry.is_file(), "desktop launcher must remain intact on failed removal");
+    }
+
+    #[test]
+    fn stash_uninitialized_prefix_apps_recovers_empty_and_populated_applications_dirs() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        // 1. Empty `Applications/` in uninitialized prefix: stashed so Darling sees an empty dir.
+        let empty_broken = tmp.path().join("empty-broken");
+        fs::create_dir_all(empty_broken.join("Applications")).expect("mkdir");
+        let stash1 = stash_uninitialized_prefix_apps(&empty_broken).expect("stashed empty");
+        assert!(!empty_broken.join("Applications").exists(), "prefix must be empty before Darling init");
+        restore_stashed_prefix_apps(&empty_broken, &stash1);
+        assert!(empty_broken.join("Applications").is_dir());
+        assert!(!stash1.exists());
+
+        // 2. Populated `Applications/MyApp.app` in uninitialized prefix: stashed & restored after init.
+        let pop_broken = tmp.path().join("pop-broken");
+        fs::create_dir_all(pop_broken.join("Applications/MyApp.app")).expect("mkdir");
+        fs::write(pop_broken.join("Applications/MyApp.app/marker"), b"ok").expect("write");
+        let stash2 = stash_uninitialized_prefix_apps(&pop_broken).expect("stashed populated");
+        assert!(!pop_broken.join("Applications").exists(), "prefix must be empty before Darling init");
+        fs::write(pop_broken.join(".darling-prefix"), b"").expect("simulate darling init");
+        restore_stashed_prefix_apps(&pop_broken, &stash2);
+        assert!(pop_broken.join("Applications/MyApp.app/marker").is_file(), "stashed app restored");
+        assert!(!stash2.exists());
+
+        // 3. Already initialized prefix (`.darling-prefix` present): must NOT touch Applications.
+        let valid = tmp.path().join("valid");
+        fs::create_dir_all(valid.join("Applications")).expect("mkdir");
+        fs::write(valid.join(".darling-prefix"), b"").expect("marker");
+        assert!(stash_uninitialized_prefix_apps(&valid).is_none());
+        assert!(valid.join("Applications").is_dir());
+    }
+
+    #[test]
+    fn dmg_extract_script_skips_applications_symlink_to_runtime_apps() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let fake_runtime_apps = tmp.path().join("runtime-apps");
+        let _ = make_synthetic_app(&fake_runtime_apps, "Chess", "com.apple.Chess", "1.0");
+        let _ = make_synthetic_app(&fake_runtime_apps, "TextEdit", "com.apple.TextEdit", "1.0");
+
+        // Case A: standard DMG layout (`KeePassXC.app` + `Applications -> /Applications`).
+        let mnt = tmp.path().join("mnt-keepassxc");
+        let dst = tmp.path().join("dst-keepassxc");
+        fs::create_dir_all(&mnt).expect("mkdir mnt");
+        fs::create_dir_all(&dst).expect("mkdir dst");
+        let _ = make_synthetic_app(&mnt, "KeePassXC", "org.keepassxc.keepassxc", "2.7.9");
+        std::os::unix::fs::symlink(&fake_runtime_apps, mnt.join("Applications")).expect("symlink Applications");
+
+        let status = Command::new("/bin/sh")
+            .args(["-e", "-c", COPY_MOUNTED_DMG_APPS_SCRIPT, "test-dmg"])
+            .arg(&mnt)
+            .arg(&dst)
+            .status()
+            .expect("run dmg copy script");
+        assert!(status.success());
+        assert!(dst.join("KeePassXC.app/Contents/Info.plist").is_file(), "must copy KeePassXC.app");
+        assert!(!dst.join("Chess.app").exists(), "must never follow Applications symlink into Chess.app");
+        assert!(!dst.join("TextEdit.app").exists(), "must never follow Applications symlink into TextEdit.app");
+
+        // Case B: nested real subdirectory (`Subdir/NestedApp.app`) alongside `Applications -> /Applications`.
+        let mnt2 = tmp.path().join("mnt-nested");
+        let dst2 = tmp.path().join("dst-nested");
+        fs::create_dir_all(mnt2.join("Subdir")).expect("mkdir subdir");
+        fs::create_dir_all(&dst2).expect("mkdir dst2");
+        let _ = make_synthetic_app(&mnt2.join("Subdir"), "NestedApp", "org.example.nested", "1.0");
+        std::os::unix::fs::symlink(&fake_runtime_apps, mnt2.join("Applications")).expect("symlink Applications");
+
+        let status2 = Command::new("/bin/sh")
+            .args(["-e", "-c", COPY_MOUNTED_DMG_APPS_SCRIPT, "test-dmg-nested"])
+            .arg(&mnt2)
+            .arg(&dst2)
+            .status()
+            .expect("run nested dmg copy script");
+        assert!(status2.success());
+        assert!(dst2.join("NestedApp.app/Contents/Info.plist").is_file(), "must copy real nested app");
+        assert!(!dst2.join("Chess.app").exists(), "nested scan must skip symlinked Applications dir");
     }
 }

@@ -332,6 +332,21 @@ fn desktop_shortcut_metadata(path: &Path) -> Option<DesktopShortcutMeta> {
     Some(DesktopShortcutMeta { name, icon_names: names, icon_path })
 }
 
+fn title_case_type_description(description: &str) -> String {
+    description
+        .split(' ')
+        .map(|word| {
+            // Preserve intentional mixed-case product names like "macOS", "iOS", or "ePub".
+            if word.chars().skip(1).any(char::is_uppercase) {
+                return word.to_owned();
+            }
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The Type column's text, as Files' `Win32StorageEnumerator` makes it: "Folder" for folders, "Shortcut" for links
 /// and `.desktop` launchers; for a file with a dot in its name the type's own name (Windows' registry there, the
 /// content type's description in Windows' capitals here: "Plain Text Document"), or else the extension and "File"
@@ -348,14 +363,7 @@ pub fn type_name(is_dir: bool, is_symlink: bool, content_type: &str, name: &str)
     if gio::content_type_is_unknown(content_type) {
         return format!("{} {FILE_TYPE}", &name[dot + 1..]);
     }
-    gio::content_type_get_description(content_type)
-        .split(' ')
-        .map(|word| {
-            let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    title_case_type_description(&gio::content_type_get_description(content_type))
 }
 
 fn target_is_dir(info: &gio::FileInfo) -> bool {
@@ -524,6 +532,9 @@ mod tests {
             .unwrap();
         let unnamed = listed(dir.path(), "unnamed.desktop");
         assert!(unnamed.is_desktop_shortcut);
+        assert_eq!(title_case_type_description("macOS application disk image"), "macOS Application Disk Image");
+        assert_eq!(title_case_type_description("plain text document"), "Plain Text Document");
+        assert_eq!(title_case_type_description("iOS backup"), "iOS Backup");
         assert_eq!(unnamed.name, "unnamed");
         assert_eq!(unnamed.type_name, "Shortcut");
     }

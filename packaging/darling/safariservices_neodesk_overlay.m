@@ -6,6 +6,14 @@
 #import <Foundation/Foundation.h>
 @class NSRunningApplication;
 
+NSString * const SFErrorDomain = @"SFErrorDomain";
+
+static NSError *nd_safari_extension_error(NSString *detail) {
+    return [NSError errorWithDomain:SFErrorDomain
+                               code:1 /* SFErrorNoExtensionFound */
+                           userInfo:@{ NSLocalizedDescriptionKey: detail }];
+}
+
 @interface SFSafariExtensionState : NSObject
 @property (nonatomic, readonly, getter=isEnabled) BOOL enabled;
 @end
@@ -64,7 +72,9 @@
 + (void)showPreferencesForExtensionWithIdentifier:(NSString *)identifier
                                 completionHandler:(void (^)(NSError *error))completionHandler {
     (void)identifier;
-    if (completionHandler != nil) completionHandler(nil);
+    if (completionHandler != nil) {
+        completionHandler(nd_safari_extension_error(@"Safari browser extensions are not installed on this system."));
+    }
 }
 
 + (void)dispatchMessageWithName:(NSString *)messageName
@@ -74,7 +84,9 @@
     (void)messageName;
     (void)identifier;
     (void)userInfo;
-    if (completionHandler != nil) completionHandler(nil);
+    if (completionHandler != nil) {
+        completionHandler(nd_safari_extension_error(@"Safari browser extension host is not installed on this system."));
+    }
 }
 
 + (void)getHostApplicationWithCompletionHandler:(void (^)(NSRunningApplication *hostApplication))completionHandler {

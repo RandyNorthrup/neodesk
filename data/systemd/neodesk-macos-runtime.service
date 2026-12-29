@@ -9,9 +9,8 @@ PartOf=graphical-session.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-Environment=DPREFIX=%h/.local/share/neodesk/compat/macos/prefix
-ExecStart=/usr/bin/env -u QT_QPA_PLATFORM -u QT_QPA_PLATFORMTHEME -u QT_STYLE_OVERRIDE -u QT_PLUGIN_PATH -u QT_IM_MODULE -u GDK_BACKEND -u GTK_THEME -u GTK_MODULES -u GTK3_MODULES -u GTK_IM_MODULE -u SDL_VIDEODRIVER -u CLUTTER_BACKEND -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/darling shell /usr/bin/true
-ExecStop=-/usr/bin/env /usr/bin/darling shutdown
+ExecStart=/bin/sh -c 'export DPREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/neodesk/compat/macos/prefix"; mkdir -p "$DPREFIX"; exec /usr/bin/env -u QT_QPA_PLATFORM -u QT_QPA_PLATFORMTHEME -u QT_STYLE_OVERRIDE -u QT_PLUGIN_PATH -u QT_IM_MODULE -u GDK_BACKEND -u GTK_THEME -u GTK_MODULES -u GTK3_MODULES -u GTK_IM_MODULE -u SDL_VIDEODRIVER -u CLUTTER_BACKEND -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/darling shell /usr/bin/true'
+ExecStop=-/bin/sh -c 'export DPREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/neodesk/compat/macos/prefix"; exec /usr/bin/darling shutdown'
 TimeoutStopSec=15
 
 [Install]
