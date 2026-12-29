@@ -1735,6 +1735,7 @@ dependencies = [
  "gio",
  "gio-unix",
  "glib",
+ "neodesk-test-program",
  "nix",
  "serde",
  "serde_json",
@@ -1819,6 +1820,7 @@ version = "0.2.11"
 dependencies = [
  "neodesk-core",
  "neodesk-pam",
+ "neodesk-test-program",
  "rustix 1.1.6",
  "tempfile",
 ]
@@ -1886,6 +1888,7 @@ name = "neodesk-pam"
 version = "0.2.11"
 dependencies = [
  "libc",
+ "neodesk-test-program",
  "tempfile",
 ]
 
@@ -1914,6 +1917,7 @@ dependencies = [
  "indexmap",
  "libsecret",
  "neodesk-core",
+ "neodesk-test-program",
  "nix",
  "rusqlite",
  "serde",
@@ -1965,6 +1969,7 @@ dependencies = [
  "neodesk-indexer",
  "neodesk-pam",
  "neodesk-services",
+ "neodesk-test-program",
  "nix",
  "num-bigint",
  "num-integer",
@@ -2018,6 +2023,13 @@ dependencies = [
 [[package]]
 name = "neodesk-test-glass"
 version = "0.2.11"
+
+[[package]]
+name = "neodesk-test-program"
+version = "0.2.11"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "neodesk-view"

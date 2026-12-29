@@ -21,7 +21,7 @@ flowchart LR
 
 ---
 
-## Workspace Crates (29 Crates · 20 Packaged Binaries)
+## Workspace Crates (30 Crates · 20 Packaged Binaries)
 
 | Crate | Kind | Responsibility |
 |---|---|---|
@@ -52,6 +52,7 @@ flowchart LR
 | `neodesk-pam` | Library + `cdylib` | Minimal audited FFI wrapper for Linux PAM + `pam_neodesk_pin.so` (pure-Rust PBKDF2-HMAC-SHA256 optional Login & Lock PIN module + `systemd-creds` seamless login keyring auto-unlock on Touch ID & PIN logins) |
 | `gtk4-session-lock` | Library | Minimal audited FFI wrapper for `ext-session-lock-v1` |
 | `neodesk-test-glass` | Library | High-speed pixel-level frosted-glass verification library |
+| `neodesk-test-program` | Library | Programs that the tests write and then run |
 
 ---
 

@@ -62,7 +62,7 @@ cd neodesk
 
 ## Install from Source (Arch Package)
 
-Building through `makepkg` compiles the entire 29-crate Rust workspace in release mode (`lto = "fat"`) and installs all 20 binaries, `pam_neodesk_pin.so`, systemd units, portal files, ROM MIME icons, desktop entries, PAM rules, and Polkit policies cleanly into pacman:
+Building through `makepkg` compiles the entire 30-crate Rust workspace in release mode (`lto = "fat"`) and installs all 20 binaries, `pam_neodesk_pin.so`, systemd units, portal files, ROM MIME icons, desktop entries, PAM rules, and Polkit policies cleanly into pacman:
 
 ```sh
 git clone https://github.com/RandyNorthrup/neodesk.git

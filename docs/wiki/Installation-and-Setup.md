@@ -1,6 +1,6 @@
 # Installation & Setup
 
-NeoDesk is available **both** as a **bootable standalone Arch-based OS ISO (NeoDesk OS)** and as a **single-command turnkey install** on existing Arch Linux systems—with the core desktop compiled from a 29-crate Rust workspace (20 binaries; packaged OS dependencies still pull Python for `waydroid` — scheduled for removal in `#182` — and `python-pyclip`).
+NeoDesk is available **both** as a **bootable standalone Arch-based OS ISO (NeoDesk OS)** and as a **single-command turnkey install** on existing Arch Linux systems—with the core desktop compiled from a 30-crate Rust workspace (20 binaries; packaged OS dependencies still pull Python for `waydroid` — scheduled for removal in `#182` — and `python-pyclip`).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-installer.png" alt="NeoDesk OS Centered Sand Frosted-Glass Installer" width="88%">

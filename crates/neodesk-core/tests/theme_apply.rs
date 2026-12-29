@@ -328,8 +328,7 @@ fn a_corrupt_state_file_is_reported() {
 fn a_command_without_an_answer_is_reported_not_raised() {
     let desktop = home();
     let slow = desktop.root.join("slow");
-    fs::write(&slow, "#!/bin/sh\nsleep 5\n").unwrap();
-    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    neodesk_test_program::write_program(&slow, "#!/bin/sh\nsleep 5\n").unwrap();
     let path = |p: &Path| p.to_string_lossy().into_owned();
     assert_eq!(
         apply::run_command(&[path(&slow)], 1),
