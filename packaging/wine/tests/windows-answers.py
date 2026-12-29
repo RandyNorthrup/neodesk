@@ -26,6 +26,7 @@ LIBRARIES = {
     "crash": [],
     "text": ["-lgdi32", "-lusp10"],
     "added-fonts": ["-lgdi32"],
+    "standard-handles": [],
 }
 PROBES = Path(__file__).parent
 LANGUAGES = re.findall(r'^    \{"([^"]+)", L"', (PROBES / "text.c").read_text(encoding="utf-8"), re.MULTILINE)
@@ -81,6 +82,9 @@ removed 1: 0
 removed again: 0
 added from a file 1: 1
 removed 1: 0
+""",
+    "standard-handles": """program: standard handles were given: 1, they are the same: 1
+child without own handles: standard handles were given: 0, they are the same: 1
 """,
 }
 PREFIX_SOURCE = PROBES.parents[2] / "crates/neodesk-compat-core/src/prefix.rs"

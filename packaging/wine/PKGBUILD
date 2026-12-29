@@ -276,7 +276,8 @@ PY
 		91-ole32-drop-targets-of-other-processes.patch \
 		92-advapi32-protected-access-lists.patch \
 		93-gdi32-uniscribe-linked-fonts.patch \
-		94-win32u-added-fonts.patch; do
+		94-win32u-added-fonts.patch \
+		95-ntdll-given-standard-handles.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
