@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Native macOS application installer & bundle MIME types for NeoDesk OS (#185). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-apple-diskimage">
+    <comment>macOS Application Disk Image</comment>
+    <glob pattern="*.dmg"/>
+    <glob pattern="*.DMG"/>
+  </mime-type>
+  <mime-type type="application/x-apple-installer-package">
+    <comment>macOS Application Installer Package</comment>
+    <glob pattern="*.pkg"/>
+    <glob pattern="*.PKG"/>
+  </mime-type>
+</mime-info>

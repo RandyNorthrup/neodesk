@@ -23,6 +23,7 @@ pub mod clickonce;
 pub mod games;
 pub mod installer_script;
 pub mod lnk;
+pub mod macos;
 pub mod office_c2r;
 pub mod ops;
 pub mod pe;

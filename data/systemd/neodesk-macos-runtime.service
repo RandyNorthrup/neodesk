@@ -1,0 +1,18 @@
+[Unit]
+Description=NeoDesk macOS Application Runtime Service
+Documentation=https://github.com/RandyNorthrup/neodesk
+ConditionUser=!@system
+ConditionPathExists=/usr/bin/darling
+After=graphical-session.target pipewire.service pipewire-pulse.service
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=DPREFIX=%h/.local/share/neodesk/compat/macos/prefix
+ExecStart=/usr/bin/env -u QT_QPA_PLATFORM -u QT_QPA_PLATFORMTHEME -u QT_STYLE_OVERRIDE -u QT_PLUGIN_PATH -u QT_IM_MODULE -u GDK_BACKEND -u GTK_THEME -u GTK_MODULES -u GTK3_MODULES -u GTK_IM_MODULE -u SDL_VIDEODRIVER -u CLUTTER_BACKEND -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/darling shell /usr/bin/true
+ExecStop=-/usr/bin/env /usr/bin/darling shutdown
+TimeoutStopSec=15
+
+[Install]
+WantedBy=graphical-session.target

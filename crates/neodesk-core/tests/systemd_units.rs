@@ -62,6 +62,7 @@ fn every_packaged_service_unit_is_described() {
             "neodesk-guest-reset.service",
             "neodesk-headless-audio.service",
             "neodesk-indexer.service",
+            "neodesk-macos-runtime.service",
             "neodesk-office-update.service",
             "neodesk-onedrive.service",
             "neodesk-restrictions-time.service",

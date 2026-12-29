@@ -582,6 +582,80 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ["--list-macos" | "list-macos"] => {
+            let apps = neodesk_compat::macos::list_installed_macos_apps(&dirs);
+            if let Ok(json) = serde_json::to_string_pretty(&apps) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
+        ["--install-macos-only", file] => {
+            let file_path = Path::new(file);
+            if !is_path_permitted(&policy, file_path) {
+                write_stderr(&format!("neodesk-compat: access to '{file}' is restricted by your administrator."));
+                return ExitCode::FAILURE;
+            }
+            match neodesk_compat::macos::install_macos_package_only(&dirs, file_path, &|msg| write_stdout(msg)) {
+                Ok(app) => {
+                    write_stdout(&format!("Installed {} ({})", app.app_name, app.bundle_id));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--install-macos", file] => {
+            let file_path = Path::new(file);
+            if !is_path_permitted(&policy, file_path) {
+                write_stderr(&format!("neodesk-compat: access to '{file}' is restricted by your administrator."));
+                return ExitCode::FAILURE;
+            }
+            match neodesk_compat::macos::install_macos_package_only(&dirs, file_path, &|msg| write_stdout(msg)) {
+                Ok(app) => match neodesk_compat::macos::launch_macos_app(&dirs, &app.bundle_id, &[]) {
+                    Ok(()) => return ExitCode::SUCCESS,
+                    Err(err) => {
+                        write_stderr(&format!("neodesk-compat: {err}"));
+                        return ExitCode::FAILURE;
+                    }
+                },
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--launch-macos", bundle_id, rest @ ..] => {
+            if let Err(err) = check_compat_launch(
+                &policy,
+                &format!("neodesk-macos-{bundle_id}"),
+                bundle_id,
+                "neodesk-compat",
+                bundle_id,
+            ) {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+            let open_args: Vec<String> = rest.iter().map(|s| (*s).to_owned()).collect();
+            match neodesk_compat::macos::launch_macos_app(&dirs, bundle_id, &open_args) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--uninstall-macos", bundle_id] => match neodesk_compat::macos::uninstall_macos_app(&dirs, bundle_id) {
+            Ok(app) => {
+                write_stdout(&format!("Uninstalled {} ({})", app.app_name, app.bundle_id));
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
         ["--play-store" | "play-store", rest @ ..] => {
             if policy.web_filter_active() {
                 write_stderr(

@@ -153,6 +153,9 @@ const SYSTEM_UTILITY_IDS: &[&str] = &[
     "waydroid",
     "waydroid.app.install",
     "waydroid.market",
+    // macOS runtime plumbing (user-installed macOS apps appear natively via neodesk-macos-*).
+    "darling",
+    "darling-shell",
     // Printer & scanner web/service plumbing (managed natively inside Settings > Printers & scanners).
     "cups",
     "system-config-printer",

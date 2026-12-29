@@ -349,6 +349,7 @@ fn compat_delegated_target(canon_bin_name: &str, tokens: &[String]) -> Option<(S
             Some((format!("neodesk-win-{id}"), id.clone()))
         }
         [flag, pkg, ..] if flag == "--launch-android" => Some((format!("neodesk-android-{pkg}"), pkg.clone())),
+        [flag, bundle, ..] if flag == "--launch-macos" => Some((format!("neodesk-macos-{bundle}"), bundle.clone())),
         [flag, ..] if matches!(flag.as_str(), "--play-store" | "play-store") => {
             Some(("neodesk-android-com.android.vending".to_owned(), "com.android.vending".to_owned()))
         }

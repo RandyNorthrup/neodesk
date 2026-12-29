@@ -1300,7 +1300,14 @@ impl Window {
         if let [folder] = folders.as_slice()
             && items.len() == 1
         {
-            tab.navigate(Place::Folder(folder.target_uri.clone().unwrap_or_else(|| folder.uri.clone())));
+            let target_uri = folder.target_uri.as_deref().unwrap_or(&folder.uri);
+            if let Some(path) = gio::File::for_uri(target_uri).path()
+                && is_macos_app_bundle_dir(&path)
+            {
+                self.open_file(target_uri);
+                return;
+            }
+            tab.navigate(Place::Folder(target_uri.to_owned()));
             return;
         }
         for (index, folder) in folders.iter().enumerate() {
@@ -1329,6 +1336,10 @@ impl Window {
                     "Access Restricted",
                     &restriction_denied_message(&path, &policy),
                 );
+                return;
+            }
+            if is_macos_app_bundle_dir(&path) || (path.is_file() && is_macos_installer_file(&path)) {
+                let _ = launching::spawn_here(&["neodesk-compat".to_owned(), path.to_string_lossy().into_owned()]);
                 return;
             }
             if path.is_file() && neodesk_core::drives::is_mountable_disk_image(&path) {
@@ -4187,6 +4198,34 @@ impl Window {
         }
         self.selection_changed();
     }
+}
+
+fn is_macos_app_bundle_dir(path: &std::path::Path) -> bool {
+    path.is_dir()
+        && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        && path.join("Contents/Info.plist").is_file()
+}
+
+fn is_macos_installer_file(path: &std::path::Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if ext.eq_ignore_ascii_case("dmg") || ext.eq_ignore_ascii_case("pkg") {
+        return true;
+    }
+    if ext.eq_ignore_ascii_case("zip")
+        && let Ok(out) = std::process::Command::new("/usr/bin/bsdtar").arg("-tf").arg(path).output()
+        && out.status.success()
+    {
+        return String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+            let trimmed = line.trim().trim_start_matches("./");
+            !trimmed.starts_with("__MACOSX/")
+                && trimmed.ends_with(".app/Contents/Info.plist")
+                && !trimmed.contains(".app/Contents/Resources/")
+                && !trimmed.contains(".app/Contents/Frameworks/")
+        });
+    }
+    false
 }
 
 #[cfg(test)]

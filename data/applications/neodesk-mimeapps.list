@@ -5,7 +5,6 @@ application/x-cd-image=org.neodesk.FileExplorer.desktop
 application/x-raw-disk-image=org.neodesk.FileExplorer.desktop
 application/vnd.efi.iso=org.neodesk.FileExplorer.desktop
 application/vnd.efi.img=org.neodesk.FileExplorer.desktop
-application/x-apple-diskimage=org.neodesk.FileExplorer.desktop
 application/x-iso9660-image=org.neodesk.FileExplorer.desktop
 application/x-udf-image=org.neodesk.FileExplorer.desktop
 application/zip=org.neodesk.FileExplorer.desktop
@@ -36,6 +35,8 @@ application/vnd.android.package-archive=org.neodesk.Compat.desktop
 application/x-xapk=org.neodesk.Compat.desktop
 application/x-apkm=org.neodesk.Compat.desktop
 application/x-apks=org.neodesk.Compat.desktop
+application/x-apple-diskimage=org.neodesk.Compat.desktop
+application/x-apple-installer-package=org.neodesk.Compat.desktop
 
 # All 43 Native Console ROM Systems (route through NeoDesk Compat + Top Bar Slide-Out Menu)
 application/x-nes-rom=org.neodesk.Compat.desktop

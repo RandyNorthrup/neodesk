@@ -369,6 +369,50 @@ pub fn open_window(app: &gtk::Application, dirs: XdgDirs, target_file: Option<Pa
 }
 
 fn handle_native_open(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
+    // 0a. Native macOS application packages (.dmg, .pkg, .app, or .zip containing a .app bundle, #185).
+    let macos_kind = neodesk_compat_core::macos::MacPackageKind::from_path(path);
+    let is_macos_pkg = matches!(
+        macos_kind,
+        Some(
+            neodesk_compat_core::macos::MacPackageKind::AppBundle
+                | neodesk_compat_core::macos::MacPackageKind::Dmg
+                | neodesk_compat_core::macos::MacPackageKind::Pkg
+        )
+    ) || (macos_kind == Some(neodesk_compat_core::macos::MacPackageKind::Zip)
+        && crate::macos::zip_contains_macos_app(path));
+    if is_macos_pkg {
+        let app_clone = app.clone();
+        let pkg_path = path.to_path_buf();
+        let is_dmg = macos_kind == Some(neodesk_compat_core::macos::MacPackageKind::Dmg);
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        std::thread::spawn(move || {
+            let res = match crate::macos::install_macos_package_only(&dirs, &pkg_path, &|_| {}) {
+                Ok(installed) => crate::macos::launch_macos_app(&dirs, &installed.bundle_id, &[]),
+                Err(err) if is_dmg && err.contains("No macOS application was found") => {
+                    // Pure data disk image (not an app installer): open cleanly in File Explorer.
+                    let _ = std::process::Command::new("/usr/bin/neodesk-explorer").arg(&pkg_path).spawn();
+                    Ok(())
+                }
+                Err(err) => Err(err),
+            };
+            let _ = tx.send(res);
+        });
+        let hold = std::cell::RefCell::new(Some(app.hold()));
+        glib::timeout_add_local(std::time::Duration::from_millis(80), move || match rx.try_recv() {
+            Ok(Err(err)) => {
+                show_error_window(&app_clone, "Could Not Open Application", &err);
+                hold.borrow_mut().take();
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Ok(Ok(())) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                hold.borrow_mut().take();
+                glib::ControlFlow::Break
+            }
+        });
+        return;
+    }
+
     // 0. Microsoft Office / Microsoft 365 Click-to-Run (.img/.iso, Office/Data, OfficeSetup.exe)
     if neodesk_compat_core::office_c2r::detect_office_c2r_source(path).is_some() {
         install_office_with_progress(app, dirs, path.to_path_buf());
