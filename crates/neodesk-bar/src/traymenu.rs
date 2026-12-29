@@ -85,14 +85,14 @@ button.tray-overflow-btn image { color: inherit; }
   background: rgba(43, 26, 30, 0.20);
   border: 1px solid rgba(43, 26, 30, 0.28);
   border-radius: 7px;
-  padding: 0 5px;
+  padding: 0 4px;
   margin: 0 4px 0 0;
-  min-height: 22px;
+  min-height: 26px;
 }
-.tray-bar-tile { min-width: 22px; min-height: 22px; border-radius: 5px; }
+.tray-bar-tile { min-width: 28px; min-height: 26px; border-radius: 5px; }
 .tray-bar-tile:hover { background: rgba(43, 26, 30, 0.22); }
 button.tray-tile-pin {
-  min-width: 11px; min-height: 11px; padding: 0; margin: 0; border-radius: 999px;
+  min-width: 8px; min-height: 8px; padding: 0; margin: 0; border-radius: 999px;
   background: rgba(20, 12, 14, 0.88); border: 1px solid rgba(224, 191, 184, 0.42);
   color: #e0bfb8; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); outline: none; }
 button.tray-tile-pin.pinned { background: rgba(183, 110, 121, 0.90); color: #ffffff; border-color: rgba(255, 255, 255, 0.55); }
