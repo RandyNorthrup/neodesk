@@ -2247,4 +2247,350 @@ mod tests {
         assert!(!is_safe_https_url("https://f-droid.org/repo#frag"));
         assert_eq!(sanitize_terminal_text("Hello\x1b[31mWorld\x1b]0;evil\x07!\x1b]52;c;abc\x1b\\OK"), "HelloWorld!OK");
     }
+
+    fn der_tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        let len = body.len();
+        if len < 0x80 {
+            out.push(u8::try_from(len).expect("u8"));
+        } else if len <= 0xff {
+            out.push(0x81);
+            out.push(u8::try_from(len).expect("u8"));
+        } else {
+            out.push(0x82);
+            out.push(u8::try_from((len >> 8) & 0xff).expect("hi"));
+            out.push(u8::try_from(len & 0xff).expect("lo"));
+        }
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn build_cms_signed_data(digest_oid: &[u8], signer_digest_oid: &[u8], sig_oid: &[u8]) -> Vec<u8> {
+        let oid_signed_data = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
+        let alg_id = |oid: &[u8]| der_tlv(0x30, &der_tlv(0x06, oid));
+        let digest_algs = der_tlv(0x31, &alg_id(digest_oid));
+        let encap = der_tlv(0x30, &der_tlv(0x06, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01]));
+        let certs_opt = der_tlv(0xa0, &[0x30, 0x00]);
+        let mut si = Vec::new();
+        si.extend_from_slice(&der_tlv(0x02, &[1])); // version
+        si.extend_from_slice(&der_tlv(0x30, &[])); // sid
+        si.extend_from_slice(&alg_id(signer_digest_oid));
+        si.extend_from_slice(&der_tlv(0xa0, &[])); // signedAttrs
+        si.extend_from_slice(&alg_id(sig_oid));
+        si.extend_from_slice(&der_tlv(0x04, &[1, 2, 3])); // signature
+        let signer_infos = der_tlv(0x31, &der_tlv(0x30, &si));
+        let mut sd = Vec::new();
+        sd.extend_from_slice(&der_tlv(0x02, &[1]));
+        sd.extend_from_slice(&digest_algs);
+        sd.extend_from_slice(&encap);
+        sd.extend_from_slice(&certs_opt);
+        sd.extend_from_slice(&signer_infos);
+        let mut ci = Vec::new();
+        ci.extend_from_slice(&der_tlv(0x06, oid_signed_data));
+        ci.extend_from_slice(&der_tlv(0xa0, &der_tlv(0x30, &sd)));
+        der_tlv(0x30, &ci)
+    }
+
+    fn push_lp(dst: &mut Vec<u8>, bytes: &[u8]) {
+        dst.extend_from_slice(&u32::try_from(bytes.len()).expect("u32").to_le_bytes());
+        dst.extend_from_slice(bytes);
+    }
+
+    fn build_scheme_block_val(is_v3: bool, outer_sdk: (u32, u32), inner_sdk: (u32, u32)) -> Vec<u8> {
+        let mut digest_item = Vec::new();
+        digest_item.extend_from_slice(&0x0103_u32.to_le_bytes());
+        push_lp(&mut digest_item, &[0xaa; 32]);
+        let mut digests = Vec::new();
+        push_lp(&mut digests, &digest_item);
+
+        let mut certs = Vec::new();
+        push_lp(&mut certs, &[0x30, 0x82, 0x01, 0x00]);
+
+        let mut signed_data = Vec::new();
+        push_lp(&mut signed_data, &digests);
+        push_lp(&mut signed_data, &certs);
+        if is_v3 {
+            signed_data.extend_from_slice(&inner_sdk.0.to_le_bytes());
+            signed_data.extend_from_slice(&inner_sdk.1.to_le_bytes());
+        }
+        push_lp(&mut signed_data, &[]);
+
+        let mut sig_item = Vec::new();
+        sig_item.extend_from_slice(&0x0103_u32.to_le_bytes());
+        push_lp(&mut sig_item, &[0x55; 16]);
+        let mut sigs = Vec::new();
+        push_lp(&mut sigs, &sig_item);
+
+        let mut signer = Vec::new();
+        push_lp(&mut signer, &signed_data);
+        if is_v3 {
+            signer.extend_from_slice(&outer_sdk.0.to_le_bytes());
+            signer.extend_from_slice(&outer_sdk.1.to_le_bytes());
+        }
+        push_lp(&mut signer, &sigs);
+        push_lp(&mut signer, &[0x30, 0x2a, 0x01, 0x02]);
+
+        let mut signers = Vec::new();
+        push_lp(&mut signers, &signer);
+        let mut block_val = Vec::new();
+        push_lp(&mut block_val, &signers);
+        block_val
+    }
+
+    fn inject_apk_signing_block(zip_bytes: &[u8], pairs: &[(u32, Vec<u8>)]) -> Vec<u8> {
+        let eocd_pos = zip_bytes.windows(4).rposition(|w| w == ZIP_EOCD_SIG).expect("eocd");
+        let cd_off = read_u32_le(zip_bytes, eocd_pos + 16).expect("cd_off") as usize;
+        let mut body = Vec::new();
+        for (id, val) in pairs {
+            let pair_len = (4 + val.len()) as u64;
+            body.extend_from_slice(&pair_len.to_le_bytes());
+            body.extend_from_slice(&id.to_le_bytes());
+            body.extend_from_slice(val);
+        }
+        let block_size = (body.len() + 24) as u64;
+        let mut block = Vec::new();
+        block.extend_from_slice(&block_size.to_le_bytes());
+        block.extend_from_slice(&body);
+        block.extend_from_slice(&block_size.to_le_bytes());
+        block.extend_from_slice(APK_SIG_BLOCK_MAGIC);
+
+        let mut out = Vec::new();
+        out.extend_from_slice(&zip_bytes[..cd_off]);
+        out.extend_from_slice(&block);
+        let new_cd_off = u32::try_from(out.len()).expect("new_cd_off");
+        out.extend_from_slice(&zip_bytes[cd_off..]);
+        let new_eocd_pos = eocd_pos + block.len();
+        out[new_eocd_pos + 16..new_eocd_pos + 20].copy_from_slice(&new_cd_off.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn covers_config_state_pem_base64_streaming_hash_and_search() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().to_path_buf(),
+            config_home: tmp.path().join("cfg"),
+            data_home: tmp.path().join("data"),
+            cache_home: tmp.path().join("cache"),
+            state_home: tmp.path().join("state"),
+            runtime_dir: None,
+        };
+        assert!(FdroidRepoConfig::config_path(&dirs).ends_with("neodesk/fdroid-repos.toml"));
+        assert!(FdroidRepoConfig::cache_dir(&dirs).ends_with("neodesk/fdroid"));
+        assert!(FdroidState::state_path(&dirs).ends_with("neodesk/fdroid-state.toml"));
+
+        let cfg_path = FdroidRepoConfig::config_path(&dirs);
+        let def_cfg = FdroidRepoConfig::load(&cfg_path).expect("default load");
+        def_cfg.save(&cfg_path).expect("save cfg");
+        let reloaded = FdroidRepoConfig::load(&cfg_path).expect("reload cfg");
+        assert_eq!(reloaded.repos.len(), def_cfg.repos.len());
+
+        // Validation errors on FdroidRepoConfig::load.
+        let bad_id = tmp.path().join("bad-id.toml");
+        fs::write(&bad_id, "[[repos]]\nid = \"BAD!\"\nname = \"X\"\nbase_url = \"https://example.org/repo\"\ncert_sha256 = \"43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab\"\n").expect("w");
+        assert!(FdroidRepoConfig::load(&bad_id).is_err());
+        let dup_id = tmp.path().join("dup-id.toml");
+        fs::write(&dup_id, "[[repos]]\nid = \"r1\"\nname = \"A\"\nbase_url = \"https://a.example/repo\"\ncert_sha256 = \"43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab\"\n[[repos]]\nid = \"r1\"\nname = \"B\"\nbase_url = \"https://b.example/repo\"\ncert_sha256 = \"43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab\"\n").expect("w");
+        assert!(FdroidRepoConfig::load(&dup_id).is_err());
+        let http_cfg = tmp.path().join("http.toml");
+        fs::write(&http_cfg, "[[repos]]\nid = \"r1\"\nname = \"A\"\nbase_url = \"http://a.example/repo\"\ncert_sha256 = \"43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab\"\n").expect("w");
+        assert!(FdroidRepoConfig::load(&http_cfg).is_err());
+
+        // FdroidState save/load round-trip.
+        let st_path = FdroidState::state_path(&dirs);
+        let mut state = FdroidState::load(&st_path).expect("empty state");
+        state.repos.insert(
+            "fdroid".to_owned(),
+            FdroidRepoState {
+                last_timestamp: 12345,
+                last_index_sha256: "aa".repeat(32),
+                base_url: "https://f-droid.org/repo".to_owned(),
+                cert_sha256: "bb".repeat(32),
+            },
+        );
+        state.save(&st_path).expect("save state");
+        assert_eq!(FdroidState::load(&st_path).expect("reload state"), state);
+
+        // PEM splitting & base64 encoding.
+        let pems = "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----\n";
+        assert_eq!(split_pem_certificates(pems).expect("2 pems").len(), 2);
+        assert!(split_pem_certificates("-----BEGIN CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\n").is_err());
+        assert!(split_pem_certificates("-----END CERTIFICATE-----\n").is_err());
+        assert!(split_pem_certificates("-----BEGIN CERTIFICATE-----\nAAA\n").is_err());
+        assert!(split_pem_certificates("nothing").is_err());
+        assert_eq!(encode_base64_standard(b"f"), "Zg==");
+        assert_eq!(encode_base64_standard(b"fo"), "Zm8=");
+        assert_eq!(encode_base64_standard(b"foo"), "Zm9v");
+
+        // Multi-block streaming SHA-256 and SHA-512 (> 128 bytes across incremental updates).
+        let big = vec![b'A'; 300];
+        let mut h256 = Sha256Hasher::default();
+        h256.update(&big[..50]);
+        h256.update(&big[50..180]);
+        h256.update(&big[180..]);
+        assert_eq!(h256.finalize(), sha256_bytes(&big));
+        let mut h512 = Sha512Hasher::default();
+        h512.update(&big[..100]);
+        h512.update(&big[100..260]);
+        h512.update(&big[260..]);
+        assert_eq!(h512.finalize(), sha512_bytes(&big));
+    }
+
+    #[test]
+    fn covers_package_abi_selection_urls_and_ranked_search() {
+        let pkg = FdroidPackage {
+            repo_id: "fdroid".to_owned(),
+            repo_base_url: "https://f-droid.org/repo/".to_owned(),
+            package_id: "com.example.alpha".to_owned(),
+            name: "Alpha Tool".to_owned(),
+            summary: "Handy utility".to_owned(),
+            license: "MIT".to_owned(),
+            categories: vec!["System".to_owned()],
+            icon_name: Some("/icons/alpha.png".to_owned()),
+            icon_sha256: None,
+            releases: vec![
+                FdroidRelease {
+                    version_name: "1.0".to_owned(),
+                    version_code: 10,
+                    file_name: "/alpha_arm64.apk".to_owned(),
+                    sha256: "11".repeat(32),
+                    size: 10,
+                    native_abis: vec!["arm64-v8a".to_owned()],
+                    min_sdk: 21,
+                    signer_sha256: vec!["22".repeat(32)],
+                },
+                FdroidRelease {
+                    version_name: "1.1".to_owned(),
+                    version_code: 11,
+                    file_name: "/alpha_x86.apk".to_owned(),
+                    sha256: "33".repeat(32),
+                    size: 10,
+                    native_abis: vec!["x86_64".to_owned()],
+                    min_sdk: 21,
+                    signer_sha256: vec!["22".repeat(32)],
+                },
+            ],
+        };
+        let best_x86 = pkg.best_release("x86_64").expect("x86_64");
+        assert_eq!(best_x86.version_code, 11);
+        assert_eq!(pkg.download_url(best_x86), "https://f-droid.org/repo/alpha_x86.apk");
+        assert_eq!(pkg.icon_url().as_deref(), Some("https://f-droid.org/repo/icons/alpha.png"));
+        assert_eq!(pkg.best_release("aarch64").expect("arm64").version_code, 10);
+        assert_eq!(search_packages(std::slice::from_ref(&pkg), "alpha tool", 10).len(), 1);
+        assert_eq!(search_packages(std::slice::from_ref(&pkg), "alpha", 10).len(), 1);
+        assert_eq!(search_packages(std::slice::from_ref(&pkg), "handy", 10).len(), 1);
+        assert_eq!(search_packages(std::slice::from_ref(&pkg), "", 10).len(), 1);
+        assert_eq!(search_packages(std::slice::from_ref(&pkg), "nomatch", 10).len(), 0);
+    }
+
+    #[test]
+    fn covers_cms_der_allowlist_and_apk_signing_block_v2_v3_v31_and_digests() {
+        let sha256_oid = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+        let sha384_oid = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
+        let sha1_oid = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
+        let rsa_sha256_oid = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+        let ecdsa_sha384_oid = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
+        let bad_sig_oid = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05]; // sha1WithRSA
+
+        assert!(verify_cms_der_algorithms(&build_cms_signed_data(sha256_oid, sha256_oid, rsa_sha256_oid)).is_ok());
+        assert!(verify_cms_der_algorithms(&build_cms_signed_data(sha384_oid, sha384_oid, ecdsa_sha384_oid)).is_ok());
+        assert!(verify_cms_der_algorithms(&build_cms_signed_data(sha1_oid, sha256_oid, rsa_sha256_oid)).is_err());
+        assert!(verify_cms_der_algorithms(&build_cms_signed_data(sha256_oid, sha1_oid, rsa_sha256_oid)).is_err());
+        assert!(verify_cms_der_algorithms(&build_cms_signed_data(sha256_oid, sha256_oid, bad_sig_oid)).is_err());
+        assert!(verify_cms_der_algorithms(&[0x30, 0x80, 0x00, 0x00]).is_err());
+        assert!(verify_cms_der_algorithms(&der_tlv(0x30, &der_tlv(0x06, &[1, 2]))).is_err());
+
+        // APK Signing Block v2, v3, v3.1, preference order, error checks, and chunked digests.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base_zip = build_minimal_zip(&[("classes.dex", b"DEX_PAYLOAD_DATA", 0o100_644 << 16)]);
+
+        let plain_apk = tmp.path().join("plain.apk");
+        fs::write(&plain_apk, &base_zip).expect("w");
+        let plain_zip = inspect_zip_security(&plain_apk, 1024 * 1024, 16, 1024 * 1024).expect("plain");
+        assert!(parse_apk_signing_block(&plain_apk, &plain_zip).expect("no block").is_none());
+
+        let v2_val = build_scheme_block_val(false, (0, 0), (0, 0));
+        let v3_val = build_scheme_block_val(true, (28, 99), (28, 99));
+        let scheme31_val = build_scheme_block_val(true, (33, 99), (33, 99));
+
+        // Prefer v3.1 > v3 > v2 when all present.
+        let multi_apk = tmp.path().join("multi.apk");
+        fs::write(
+            &multi_apk,
+            inject_apk_signing_block(
+                &base_zip,
+                &[
+                    (APK_SIG_V2_BLOCK_ID, v2_val.clone()),
+                    (APK_SIG_V3_BLOCK_ID, v3_val),
+                    (APK_SIG_V31_BLOCK_ID, scheme31_val),
+                ],
+            ),
+        )
+        .expect("w");
+        let multi_zip = inspect_zip_security(&multi_apk, 1024 * 1024, 16, 1024 * 1024).expect("multi");
+        let parsed_blk = parse_apk_signing_block(&multi_apk, &multi_zip).expect("blk").expect("some");
+        assert_eq!(parsed_blk.scheme_id, APK_SIG_V31_BLOCK_ID);
+        assert_eq!(parsed_blk.signers.len(), 1);
+        assert_eq!(
+            compute_apk_v2_chunked_digest(
+                &multi_apk,
+                &multi_zip,
+                parsed_blk.block_start,
+                ApkChunkedDigestAlgo::ChunkedSha256
+            )
+            .expect("sha256")
+            .len(),
+            32
+        );
+        assert_eq!(
+            compute_apk_v2_chunked_digest(
+                &multi_apk,
+                &multi_zip,
+                parsed_blk.block_start,
+                ApkChunkedDigestAlgo::ChunkedSha512
+            )
+            .expect("sha512")
+            .len(),
+            64
+        );
+
+        // Duplicate scheme block ID rejected.
+        let dup_apk = tmp.path().join("dup.apk");
+        fs::write(
+            &dup_apk,
+            inject_apk_signing_block(
+                &base_zip,
+                &[(APK_SIG_V2_BLOCK_ID, v2_val.clone()), (APK_SIG_V2_BLOCK_ID, v2_val)],
+            ),
+        )
+        .expect("w");
+        let dup_zip = inspect_zip_security(&dup_apk, 1024 * 1024, 16, 1024 * 1024).expect("dup");
+        assert!(parse_apk_signing_block(&dup_apk, &dup_zip).is_err());
+
+        // Mismatched v3 outer/inner SDK range rejected.
+        let mismatch_apk = tmp.path().join("mismatch.apk");
+        fs::write(
+            &mismatch_apk,
+            inject_apk_signing_block(
+                &base_zip,
+                &[(APK_SIG_V3_BLOCK_ID, build_scheme_block_val(true, (28, 34), (29, 34)))],
+            ),
+        )
+        .expect("w");
+        let mm_zip = inspect_zip_security(&mismatch_apk, 1024 * 1024, 16, 1024 * 1024).expect("mm");
+        assert!(parse_apk_signing_block(&mismatch_apk, &mm_zip).is_err());
+
+        // Inverted v3 minSDK > maxSDK rejected.
+        let inv_apk = tmp.path().join("inv.apk");
+        fs::write(
+            &inv_apk,
+            inject_apk_signing_block(
+                &base_zip,
+                &[(APK_SIG_V3_BLOCK_ID, build_scheme_block_val(true, (35, 28), (35, 28)))],
+            ),
+        )
+        .expect("w");
+        let inv_zip = inspect_zip_security(&inv_apk, 1024 * 1024, 16, 1024 * 1024).expect("inv");
+        assert!(parse_apk_signing_block(&inv_apk, &inv_zip).is_err());
+    }
 }

@@ -288,14 +288,14 @@ fn verify_detached_pkcs7_signature(
     if !pkcs7.status.success() {
         return Err("failed to extract signer certificates from PKCS#7 block".to_owned());
     }
-    let certs = split_pem_certificates(&String::from_utf8_lossy(&pkcs7.stdout))?;
-    if certs.len() > 8 {
-        return Err(format!("PKCS#7 block embeds too many certificates ({})", certs.len()));
+    let pem_blocks = split_pem_certificates(&String::from_utf8_lossy(&pkcs7.stdout))?;
+    if pem_blocks.len() > 8 {
+        return Err("PKCS#7 block embeds too many certificates (maximum 8 allowed)".to_owned());
     }
 
     // Hash EVERY embedded certificate individually so an attacker cannot hide a second signing cert (`P0-1`).
     let mut matched_cert: Option<(String, PathBuf)> = None;
-    for (idx, pem) in certs.iter().enumerate() {
+    for (idx, pem) in pem_blocks.iter().enumerate() {
         let cert_file = work_dir.join(format!("cert-{idx}.pem"));
         fs::write(&cert_file, pem).map_err(|e| format!("write {}: {e}", cert_file.display()))?;
         let fp_out = Command::new(OPENSSL)

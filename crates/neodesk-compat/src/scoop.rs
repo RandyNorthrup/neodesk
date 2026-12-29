@@ -273,16 +273,76 @@ fn stage_scoop_downloads(dirs: &XdgDirs, manifest: &ScoopManifest, install_root:
     Ok(())
 }
 
+/// Reconcile any persisted entry in `old_path` that an application replaced with a real
+/// file/directory (e.g. Qt `QSettings` / `MoveFileEx` atomic write-temp-then-rename replacing a
+/// single-file symlink in `install_root` while `persist_root` still holds an older or empty copy).
+///
+/// When `old_path` is a regular file or directory rather than a symlink, its latest contents win
+/// and are copied into `persist_path`. If `persist_path` already holds different non-empty file
+/// contents, a `.bak` copy is preserved alongside it before updating.
+fn reconcile_detached_scoop_persist_entry(old_path: &Path, persist_path: &Path) -> Result<(), String> {
+    let Ok(old_meta) = fs::symlink_metadata(old_path) else {
+        return Ok(());
+    };
+    if old_meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if let Some(parent) = persist_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+    }
+    if old_meta.is_dir() {
+        copy_dir_recursive(old_path, persist_path)?;
+    } else if old_meta.is_file() {
+        if let Ok(existing_bytes) = fs::read(persist_path)
+            && !existing_bytes.is_empty()
+            && let Ok(new_bytes) = fs::read(old_path)
+            && existing_bytes != new_bytes
+            && let Some(file_name) = persist_path.file_name().and_then(|n| n.to_str())
+        {
+            let bak_path = persist_path.with_file_name(format!("{file_name}.bak"));
+            let _ = fs::write(&bak_path, &existing_bytes);
+        }
+        fs::copy(old_path, persist_path).map_err(|e| format!("migrate persist file {}: {e}", old_path.display()))?;
+    }
+    Ok(())
+}
+
+/// Save any detached persisted files/directories from `install_root` back into `persist_root`
+/// before `scoop uninstall` deletes the app directory (covers both manifest-declared entries and
+/// existing files inside `persist_root` if the bucket manifest is no longer available).
+fn reconcile_detached_scoop_persist_before_uninstall(
+    dirs: &XdgDirs,
+    cfg: &ScoopBucketConfig,
+    rec: &InstalledPackage,
+) -> Result<(), String> {
+    let pfx = neodesk_compat_core::prefix::prefix_dir(dirs, &rec.app_id);
+    let install_root = pfx.join("pfx/drive_c/Program Files").join(&rec.id);
+    if !install_root.is_dir() {
+        return Ok(());
+    }
+    let persist_root = ScoopBucketConfig::persist_dir(dirs).join(&rec.id);
+    let spec = rec.bucket.as_deref().map_or_else(|| rec.id.clone(), |b| format!("{b}/{}", rec.id));
+    if let Ok(manifest) = load_manifest_by_spec(dirs, cfg, &spec) {
+        for item in &manifest.persist {
+            reconcile_detached_scoop_persist_entry(&install_root.join(&item.source), &persist_root.join(&item.target))?;
+        }
+        return Ok(());
+    }
+    // Fallback when bucket manifest is unavailable: reconcile any matching top-level persist entries.
+    if let Ok(entries) = fs::read_dir(&persist_root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().ends_with(".bak") {
+                continue;
+            }
+            reconcile_detached_scoop_persist_entry(&install_root.join(&name), &entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Bind every declared Scoop `persist` entry into `install_stage` via symlinks pointing into
 /// `persist_root` (`$XDG_DATA_HOME/neodesk/compat/scoop/persist/<id>/`).
-///
-/// - On upgrades from an existing non-symlink install, existing user files/directories in
-///   `existing_root/<source>` are migrated into `persist_root/<target>` first so zero user data,
-///   configs, plugins, or unsaved backups are lost.
-/// - Default files/directories shipped inside the new package are copied into `persist_root` only
-///   when no persisted data exists yet (never overwriting existing user configuration).
-/// - When neither the archive nor `persist_root` has an entry yet, a file (for extension-bearing
-///   names like `config.xml`) or directory (like `backup`, `plugins`, `config`) is initialized.
 fn bind_scoop_persist(
     persist_root: &Path,
     existing_root: Option<&Path>,
@@ -298,24 +358,11 @@ fn bind_scoop_persist(
         let persist_path = persist_root.join(&item.target);
         let stage_path = install_stage.join(&item.source);
 
-        // 1. Migrate pre-existing real user files/dirs from a prior install (if not already persisted).
-        if !persist_path.exists()
-            && let Some(old_root) = existing_root
-        {
-            let old_path = old_root.join(&item.source);
-            if let Ok(old_meta) = fs::symlink_metadata(&old_path)
-                && !old_meta.file_type().is_symlink()
-            {
-                if let Some(parent) = persist_path.parent() {
-                    fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
-                }
-                if old_meta.is_dir() {
-                    copy_dir_recursive(&old_path, &persist_path)?;
-                } else if old_meta.is_file() {
-                    fs::copy(&old_path, &persist_path)
-                        .map_err(|e| format!("migrate persist file {}: {e}", old_path.display()))?;
-                }
-            }
+        // 1. Reconcile any real user file/dir from a prior install — ALWAYS runs even when
+        //    `persist_path` already exists, because apps using atomic `MoveFileEx`/rename saves
+        //    (e.g. Qt `.ini` files) replace the symlink in `existing_root` with a regular file.
+        if let Some(old_root) = existing_root {
+            reconcile_detached_scoop_persist_entry(&old_root.join(&item.source), &persist_path)?;
         }
 
         // 2. Seed defaults from the newly staged package ONLY when `persist_path` does not exist yet,
@@ -340,17 +387,17 @@ fn bind_scoop_persist(
                     .map_err(|e| format!("replace staged file {}: {e}", stage_path.display()))?;
             }
         } else if !persist_path.exists() {
-            // Neither old install nor new package shipped the entry yet (e.g. Notepad++ `config.xml`
-            // or `backup/`): initialize an empty file for filenames with extensions, else a directory.
+            // Neither old install nor new package shipped the entry yet: create directories (like
+            // `backup/`, `plugins/`), but do NOT create empty 0-byte config files (e.g. `stylers.xml`),
+            // which break XML/INI parsers on first start. Instead keep a symlink pointing at the
+            // future `persist_path` (parent dir created) so direct `CreateFile` writes land in
+            // `persist_root` and atomic `MoveFileEx` renames are reconciled on update/uninstall.
             if let Some(parent) = persist_path.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
             }
             let looks_like_file =
                 Path::new(&item.source).extension().and_then(|e| e.to_str()).is_some_and(|ext| !ext.is_empty());
-            if looks_like_file {
-                fs::write(&persist_path, b"")
-                    .map_err(|e| format!("create persist file {}: {e}", persist_path.display()))?;
-            } else {
+            if !looks_like_file {
                 fs::create_dir_all(&persist_path)
                     .map_err(|e| format!("create persist dir {}: {e}", persist_path.display()))?;
             }
@@ -935,6 +982,14 @@ pub fn run_scoop_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                 err_line("Usage: scoop uninstall [--purge] <app>");
                 return ExitCode::FAILURE;
             };
+            if !purge
+                && let Ok(ledger) = PackageLedger::load(&package_ledger_path(dirs))
+                && let Some(rec) = ledger.find(PkgSource::Scoop, spec)
+                && let Err(err) = reconcile_detached_scoop_persist_before_uninstall(dirs, &cfg, rec)
+            {
+                err_line(&format!("scoop uninstall: failed to save persisted settings: {err}"));
+                return ExitCode::FAILURE;
+            }
             match uninstall_managed_package(dirs, PkgSource::Scoop, spec) {
                 Ok(rec) => {
                     if purge {
@@ -1095,6 +1150,65 @@ mod tests {
         // Removing the old v1 directory after swap must NEVER touch persisted data.
         fs::remove_dir_all(&v1_root).expect("rm v1");
         assert_eq!(fs::read_to_string(v2_stage.join("backup/unsaved.txt")).expect("still there"), "important draft");
+    }
+
+    #[test]
+    fn scoop_persist_reconciles_atomic_rename_files_and_avoids_empty_stub_configs() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let persist_root = tmp.path().join("persist/xnviewmp");
+        let v1_stage = tmp.path().join("install-v1");
+        let v2_stage = tmp.path().join("stage-v2");
+        fs::create_dir_all(&v1_stage).expect("mkdir v1");
+        fs::create_dir_all(&v2_stage).expect("mkdir v2");
+
+        let entries = vec![
+            ScoopPersist { source: "xnview.ini".to_owned(), target: "xnview.ini".to_owned() },
+            ScoopPersist { source: "stylers.xml".to_owned(), target: "stylers.xml".to_owned() },
+            ScoopPersist { source: "thumbs".to_owned(), target: "thumbs".to_owned() },
+        ];
+
+        // Initial install: missing config files must NOT be created as 0-byte files in persist/,
+        // while missing persist directories (`thumbs/`) are created.
+        bind_scoop_persist(&persist_root, None, &v1_stage, &entries).expect("bind v1");
+        assert!(!persist_root.join("xnview.ini").exists(), "must not create empty 0-byte xnview.ini");
+        assert!(!persist_root.join("stylers.xml").exists(), "must not create empty 0-byte stylers.xml");
+        assert!(persist_root.join("thumbs").is_dir());
+        assert!(fs::symlink_metadata(v1_stage.join("xnview.ini")).expect("symlink").file_type().is_symlink());
+
+        // Simulate an older persisted file + an app saving via atomic rename (`MoveFileEx`/Qt),
+        // which replaces the symlink in `v1_stage` with a regular file while `persist/` stays old.
+        fs::write(persist_root.join("xnview.ini"), b"[General]\nold=1\n").expect("old persist");
+        let tmp_ini = v1_stage.join("xnview.ini.tmp");
+        fs::write(&tmp_ini, b"[General]\ntheme=dark\nzoom=150\n").expect("write tmp");
+        fs::rename(&tmp_ini, v1_stage.join("xnview.ini")).expect("atomic rename over symlink");
+        assert!(
+            !fs::symlink_metadata(v1_stage.join("xnview.ini")).expect("meta").file_type().is_symlink(),
+            "atomic rename replaces symlink with regular file"
+        );
+
+        // Update (`bind_scoop_persist` with `existing_root = Some(&v1_stage)`) MUST promote the
+        // newer regular file into `persist/` and save a `.bak` of the previous non-empty copy.
+        bind_scoop_persist(&persist_root, Some(&v1_stage), &v2_stage, &entries).expect("bind v2");
+        assert_eq!(
+            fs::read_to_string(persist_root.join("xnview.ini")).expect("updated persist"),
+            "[General]\ntheme=dark\nzoom=150\n"
+        );
+        assert_eq!(fs::read_to_string(persist_root.join("xnview.ini.bak")).expect("backup"), "[General]\nold=1\n");
+        assert_eq!(
+            fs::read_to_string(v2_stage.join("xnview.ini")).expect("v2 reads updated settings"),
+            "[General]\ntheme=dark\nzoom=150\n"
+        );
+
+        // Simulate another atomic rename before `uninstall`, then verify direct reconcile saves it.
+        let tmp_ini2 = v2_stage.join("xnview.ini.tmp");
+        fs::write(&tmp_ini2, b"[General]\ntheme=light\n").expect("write tmp2");
+        fs::rename(&tmp_ini2, v2_stage.join("xnview.ini")).expect("rename 2");
+        reconcile_detached_scoop_persist_entry(&v2_stage.join("xnview.ini"), &persist_root.join("xnview.ini"))
+            .expect("reconcile uninstall");
+        assert_eq!(
+            fs::read_to_string(persist_root.join("xnview.ini")).expect("saved on uninstall"),
+            "[General]\ntheme=light\n"
+        );
     }
 
     #[test]
