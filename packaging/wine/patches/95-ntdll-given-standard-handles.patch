@@ -1,0 +1,60 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Mon, 28 Dec 2026 22:40:00 -0800
+Subject: [PATCH] ntdll, start: Tell a program that its standard handles were given to it.
+
+A command line program that is started from Linux with pipes or files
+got them as standard handles, but its startup information did not have
+STARTF_USESTDHANDLES, and there is no console either. For Qt that means
+that nobody can see the output: QCommandLineParser shows it in a message
+box and waits for a click, so the program hangs in scripts.
+
+Set the flag when there is no terminal. The loader starts programs for
+another processor (32-bit ones) with start.exe, so pass it on there.
+
+Programs with windows don't get the flag. The launcher starts them
+without a terminal as well, and nobody would see what they print.
+
+diff --git a/dlls/ntdll/unix/env.c b/dlls/ntdll/unix/env.c
+index bddb995..99948e0 100644
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -1379,7 +1379,11 @@ static void get_initial_console( RTL_USER_PROCESS_PARAMETERS *params )
+         output_fd = 1;
+     }
+     if (!params->ConsoleHandle)
++    {
+         params->ConsoleHandle = CONSOLE_HANDLE_SHELL_NO_WINDOW;
++        /* there is no console: tell the program that the handles are its output, as Windows does */
++        params->dwFlags |= STARTF_USESTDHANDLES;
++    }
+ 
+     if (output_fd != -1)
+     {
+diff --git a/programs/start/start.c b/programs/start/start.c
+index 38aafe8..3aae4ae 100644
+--- a/programs/start/start.c
++++ b/programs/start/start.c
+@@ -595,6 +595,23 @@ int __cdecl wmain (int argc, WCHAR *argv[])
+                     si.StartupInfo.dwFlags |= STARTF_USESHOWWINDOW;
+                     si.StartupInfo.lpTitle = opts.title;
+ 
++                    if (opts.cp_inherit)
++                    {
++                        STARTUPINFOW info;
++
++                        /* the loader could not start this program itself, so tell it what the loader would have told it;
++                         * SHGFI_EXETYPE has no version in the high word for a console program */
++                        GetStartupInfoW( &info );
++                        if ((info.dwFlags & STARTF_USESTDHANDLES) &&
++                            !HIWORD( SHGetFileInfoW( opts.sei.lpFile, 0, NULL, 0, SHGFI_EXETYPE )))
++                        {
++                            si.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
++                            si.StartupInfo.hStdInput = info.hStdInput;
++                            si.StartupInfo.hStdOutput = info.hStdOutput;
++                            si.StartupInfo.hStdError = info.hStdError;
++                        }
++                    }
++
+                     if (!CreateProcessW( opts.sei.lpFile, commandline, NULL, NULL, opts.cp_inherit,
+                                          opts.creation_flags, NULL, opts.sei.lpDirectory,
+                                          &si.StartupInfo, &process_information ))
