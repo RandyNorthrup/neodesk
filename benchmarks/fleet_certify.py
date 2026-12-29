@@ -901,12 +901,9 @@ def verify_gui_process(
                         f"Window {ww}x{wh} failed pixel check ({defect}, std={std:.2f})",
                     )
                 title = window_proof.without_names(str(window.get("title", "")))
-                return (
-                    True,
-                    "pass",
-                    f"Opened its window ({ww}x{wh}, std={std:.2f}, edge={edge:.2f}), "
-                    f"program {str(window.get('wm_class', ''))!r}, title {title!r}.",
-                )
+                program = str(window.get("wm_class", ""))
+                picture = f"{ww}x{wh}, std={std:.2f}, edge={edge:.2f}"
+                return True, "pass", f"Opened its window ({picture}), program {program!r}, title {title!r}."
             if rc_now is not None:
                 if rc_now != 0:
                     break
