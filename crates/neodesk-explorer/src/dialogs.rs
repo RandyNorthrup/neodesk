@@ -479,6 +479,52 @@ pub fn name_item(
     entry.grab_focus();
 }
 
+/// "Archive password": `question` and a box for a password; the callback gets it when OK is pressed.
+pub fn password(parent: &gtk::Window, question: &str, done: impl Fn(String) + 'static) {
+    let body = gtk::Box::new(gtk::Orientation::Vertical, NAME_ROW_SPACING);
+    let subtitle = gtk::Label::new(Some(question));
+    wraps(&subtitle);
+    subtitle.set_xalign(0.0);
+    body.append(&subtitle);
+    let entry = gtk::PasswordEntry::builder().placeholder_text(strings::PASSWORD).show_peek_icon(true).build();
+    entry.set_size_request(NAME_WIDTH, -1);
+    entry.add_css_class("explorer-dialog-text");
+    entry.update_property(&[gtk::accessible::Property::Label(strings::PASSWORD)]);
+    body.append(&entry);
+    let typed = entry.downgrade();
+    let window = dialog(
+        parent,
+        strings::ARCHIVE_PASSWORD_TITLE,
+        body.upcast_ref(),
+        &[(strings::OK, true), (strings::CANCEL, false)],
+        move |pressed| {
+            if pressed == Some(0)
+                && let Some(entry) = typed.upgrade()
+            {
+                done(entry.text().to_string());
+            }
+        },
+    );
+    let ok = button_labelled(&window, strings::OK);
+    if let Some(ok) = &ok {
+        ok.set_sensitive(false);
+        let ok = ok.clone();
+        entry.connect_changed(move |entry| ok.set_sensitive(!entry.text().is_empty()));
+    }
+    entry.connect_activate(move |_| {
+        if let Some(ok) = ok.as_ref().filter(|ok| ok.is_sensitive()) {
+            ok.emit_clicked();
+        }
+    });
+    let focus = entry.downgrade();
+    window.connect_map(move |_| {
+        if let Some(entry) = focus.upgrade() {
+            entry.grab_focus();
+        }
+    });
+    entry.grab_focus();
+}
+
 /// The button of the dialog `window` labelled `label`.
 fn button_labelled(window: &gtk::Window, label: &str) -> Option<gtk::Button> {
     let mut stack: Vec<gtk::Widget> = window.child().into_iter().collect();
