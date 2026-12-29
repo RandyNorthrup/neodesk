@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.ui import explorer_driver
 from tests.ui.explorer_driver import explorer_built, running
-from tests.ui.test_explorer import row, select, wait_title
+from tests.ui.test_explorer import DIALOG_TIMEOUT_S, row, select, wait_title
+from tests.ui.test_explorer_views import click, name_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
@@ -74,3 +76,75 @@ def test_dual_pane_split_view_toggles_with_shortcut(tmp_path: Path) -> None:
 
         explorer.key("e", "ctrl-shift")
         assert explorer.wait(lambda: not explorer.has("Close split pane")), "Split pane did not close"
+
+
+def test_split_pane_commands_and_chrome_follow_active_pane(tmp_path: Path) -> None:
+    """Delete, New Folder, Rename, and navigation chrome act on the right split pane when it is active (#223)."""
+    fixture = {
+        "Documents/left-keep.txt": "keep in left pane\n",
+        "Documents/left-other.txt": "unselected item in left pane\n",
+        "Documents/right-del.txt": "delete from right pane\n",
+        "Music/right-only.txt": "rename in right pane\n",
+    }
+    with running(tmp_path, files=fixture, gvfs=True) as explorer:
+        docs = explorer.home / "Documents"
+        music = explorer.home / "Music"
+        explorer.go(docs)
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "left-keep.txt") is not None)
+        assert explorer.wait(lambda: row(explorer, "right-del.txt") is not None)
+
+        # Select a file in the left pane, then open the right split pane.
+        select(explorer, "left-keep")
+        explorer.key("e", "ctrl-shift")
+        assert explorer.wait(lambda: explorer.has("Close split pane")), "Split pane did not open"
+        # Wait until both panes have listed Documents so right-del.txt is visible in the right pane too.
+        assert explorer.wait(
+            lambda: len([n for n in explorer.starting("right-del.txt") if n["role"] in explorer_driver.ROW_ROLES]) >= 2
+        ), "Right split pane did not finish listing Documents"
+
+        # Select a different file in the active right pane and press Delete.
+        select(explorer, "right-del")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S), (
+            f"Delete dialog did not open: {explorer.titles()}"
+        )
+        dialog_labels = [str(b.get("text", "")) for b in explorer.boxes() if b.get("window") == "Delete item"]
+        dialog_text = "\n".join(dialog_labels)
+        assert "right-del.txt" in dialog_text, f"Delete dialog targeted wrong item: {dialog_text!r}"
+        assert "left-keep.txt" not in dialog_text, f"Delete dialog targeted left pane item: {dialog_text!r}"
+        explorer.key("Return")
+        assert explorer.wait(lambda: not (docs / "right-del.txt").exists()), "Right pane file was not deleted"
+        assert (docs / "left-keep.txt").is_file(), "Left pane file was wrongly deleted"
+
+        # Navigate the active right pane via Ctrl+L and verify window chrome + Ctrl+Shift+N target Music.
+        explorer.go(music)
+        wait_title(explorer, "Music")
+        assert explorer.wait(lambda: row(explorer, "right-only.txt") is not None)
+        explorer.key("n", "ctrl-shift")
+        assert explorer.wait(lambda: explorer.editing("New folder")), "New folder rename entry did not appear"
+        explorer.type("RightCreated")
+        explorer.key("Return")
+        assert explorer.wait((music / "RightCreated").is_dir), "New folder was not created in right pane"
+        assert not (docs / "RightCreated").exists(), "New folder leaked into left pane folder"
+        assert not (docs / "New folder").exists(), "Unnamed new folder leaked into left pane folder"
+
+        # Rename a file in the active right pane via F2.
+        select(explorer, "right-only")
+        explorer.key("F2")
+        assert explorer.wait(lambda: explorer.editing("right-only.txt")), "Rename entry did not appear in right pane"
+        explorer.type("right-renamed")
+        explorer.key("Return")
+        assert explorer.wait((music / "right-renamed.txt").is_file), "Right pane file was not renamed"
+        assert not (music / "right-only.txt").exists(), "Old filename still exists in right pane"
+
+        # Clicking between panes updates the active pane and window chrome immediately.
+        click(explorer, name_box(explorer, "left-other.txt"))
+        wait_title(explorer, "Documents")
+        click(explorer, name_box(explorer, "RightCreated"))
+        wait_title(explorer, "Music")
+
+        # Closing the split pane restores window title & chrome immediately back to the left pane (Documents).
+        explorer.key("e", "ctrl-shift")
+        assert explorer.wait(lambda: not explorer.has("Close split pane")), "Split pane did not close"
+        wait_title(explorer, "Documents")
