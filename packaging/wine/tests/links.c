@@ -110,12 +110,14 @@ static void shell(UINT what, const WCHAR *from, const WCHAR *to)
 
 static void script(void)
 {
+    static const char text[] = "CreateObject(\"Scripting.FileSystemObject\").DeleteFolder \"app\", True\r\n";
     WCHAR line[2 * MAX_PATH];
-    FILE *file = _wfopen(path(L"delete.vbs"), L"w");
+    DWORD written;
+    HANDLE file = CreateFileW(path(L"delete.vbs"), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 
-    if (!file) return;
-    fprintf(file, "CreateObject(\"Scripting.FileSystemObject\").DeleteFolder \"app\", True\n");
-    fclose(file);
+    if (file == INVALID_HANDLE_VALUE) return;
+    WriteFile(file, text, sizeof(text) - 1, &written, NULL);
+    CloseHandle(file);
     swprintf(line, 2 * MAX_PATH, L"cscript.exe //nologo \"%ls\"", path(L"delete.vbs"));
     run(line);
     DeleteFileW(path(L"delete.vbs"));
