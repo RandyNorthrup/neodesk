@@ -84,25 +84,28 @@ def build(folder: Path) -> None:
 
 def answers(before: list[str], folder: Path) -> dict[str, str]:
     """Run every program in this folder at the same time and return what each one printed."""
-    running = {
-        program.stem: subprocess.Popen(  # noqa: S603
-            [*before, str(program)],
-            cwd=folder,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        )
-        for program in sorted(folder.glob("*.exe"))
-    }
+    running = {}
+    for program in sorted(folder.glob("*.exe")):
+        # A file, because a pipe stays open as long as a program that the ended one has started.
+        with program.with_suffix(".txt").open("wb") as output:
+            running[program] = subprocess.Popen(  # noqa: S603
+                [*before, str(program)],
+                cwd=folder,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+            )
     end = time.monotonic() + SECONDS
     printed = {}
-    for name, run in running.items():
+    for program, run in running.items():
+        note = ""
         try:
-            output = run.communicate(timeout=max(end - time.monotonic(), 0))[0].decode()
+            run.wait(timeout=max(end - time.monotonic(), 0))
         except subprocess.TimeoutExpired:
             run.kill()
-            output = f"{run.communicate()[0].decode()}still running after {SECONDS} seconds\n"
-        printed[name] = output.replace("\r\n", "\n")
+            run.wait()
+            note = f"still running after {SECONDS} seconds\n"
+        printed[program.stem] = program.with_suffix(".txt").read_text(encoding="utf-8") + note
     return printed
 
 
