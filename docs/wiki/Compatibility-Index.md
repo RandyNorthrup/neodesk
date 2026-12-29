@@ -1,6 +1,6 @@
 # NeoDesk OS Compatibility Index & Issue Reporting
 
-NeoDesk OS maintains an **interactive, searchable 4-GPU Hardware Fleet Compatibility Index** — covering **Windows applications** (`.exe`, `.msi`, ClickOnce, `winget`, `choco`, `Scoop`), **Android apps** (tested on Waydroid; scheduled to expire when Waydroid is replaced by direct-on-Linux Android Translation Layer in [#182](https://github.com/RandyNorthrup/neodesk/issues/182)), **Apple ecosystem utilities & restore** (APFS/FileVault/Time Machine restore, iCloud Drive, HFS+ volumes, Windows iTunes + USB iPhone, Target Drive Mode — native macOS app translation is not yet implemented), **Native Linux apps** (Arch official Wayland GUI & Flathub Flatpaks), **USB / Thunderbolt / Audio / VR hardware**, and **43 Console & Handheld systems**.
+NeoDesk OS maintains an **interactive, searchable 4-GPU Hardware Fleet Compatibility Index** — covering **Windows applications** (`.exe`, `.msi`, ClickOnce, `winget`, `choco`, `Scoop`), **Android apps** (re-testing on the new direct-on-Linux Android Translation Layer runtime after retiring Waydroid in [#182](https://github.com/RandyNorthrup/neodesk/issues/182)), **Apple ecosystem utilities & restore** (APFS/FileVault/Time Machine restore, iCloud Drive, HFS+ volumes, Windows iTunes + USB iPhone, Target Drive Mode — native macOS app translation is not yet implemented), **Native Linux apps** (Arch official Wayland GUI & Flathub Flatpaks), **USB / Thunderbolt / Audio / VR hardware**, and **43 Console & Handheld systems**.
 
 Every entry reports **per-device evidence** backed by recorded test artifacts on each tested GPU (never extrapolated across untested GPUs — automated fleet entries run on 3 bare-metal desktop/laptop GPUs, and flagship entries add the NVIDIA L40S 48 GB):
 - **Intel UHD 617** — Apple MacBook Air T2 (`Core i5-8210Y`, `2560×1600@2×` Retina)
@@ -9,17 +9,19 @@ Every entry reports **per-device evidence** backed by recorded test artifacts on
 - **NVIDIA L40S 48 GB** — AMD EPYC 9124 (`15 vCPU`, `86 GiB RAM`, `46,068 MiB` CUDA / Vulkan)
 
 <!-- written by benchmarks/claims.py -->
-| Checked on | Linux apps open | Android apps open (Waydroid) | Commands answer | Flagship apps tried by hand |
-|---|---:|---:|---:|---:|
-| Intel UHD 617 | 415 | 518 | 1,392 | 80 |
-| Intel Iris Xe | 1,585 | 51 | 5,645 | 69 |
-| NVIDIA GTX 1650 | 183 | 0 | 1,322 | 4 |
-| NVIDIA L40S 48 GB | 0 | 0 | 0 | 48 |
-| **All, each entry once** | 1,919 | 522 | 6,373 | 90 |
+| Checked on | Linux apps open | Commands answer | Flagship apps tried by hand |
+|---|---:|---:|---:|
+| Intel UHD 617 | 415 | 1,392 | 74 |
+| Intel Iris Xe | 1,585 | 5,645 | 68 |
+| NVIDIA GTX 1650 | 183 | 1,322 | 4 |
+| NVIDIA L40S 48 GB | 0 | 0 | 48 |
+| **All, each entry once** | 1,919 | 6,373 | 84 |
 
-The 8,814 automated entries come from: arch-native 2,790, winget 2,041, scoop 1,698, flathub 1,305, fdroid 431, appimage 417, izzyondroid 91, choco 41.
+The 8,292 automated entries come from: arch-native 2,790, winget 2,041, scoop 1,698, flathub 1,305, appimage 417, choco 41.
 
 Windows apps with a window are being tested again with a stricter window check and will be added here.
+
+Android apps are being re-tested on the new direct Android Translation Layer runtime (Waydroid entries expired on runtime replacement) and will be added here.
 <!-- end -->
 
 - **Launch Interactive Compatibility Index:** [randynorthrup.github.io/neodesk](https://randynorthrup.github.io/neodesk/) *(source in [`docs/compat-index/`](https://github.com/RandyNorthrup/neodesk/tree/main/docs/compat-index))*
