@@ -640,8 +640,10 @@ mod tests {
         assert!(host_bundle_path(&dirs, &rec_v1).join("Contents/Info.plist").is_file());
         {
             use std::os::unix::fs::PermissionsExt;
-            let exec_mode =
-                fs::metadata(host_bundle_path(&dirs, &rec_v1).join("Contents/MacOS/DemoEditor")).expect("stat").permissions().mode();
+            let exec_mode = fs::metadata(host_bundle_path(&dirs, &rec_v1).join("Contents/MacOS/DemoEditor"))
+                .expect("stat")
+                .permissions()
+                .mode();
             assert_ne!(exec_mode & 0o100, 0, "installed macOS executable must be executable");
             assert_eq!(exec_mode & 0o6000, 0, "installed macOS executable must not have suid/sgid");
         }
