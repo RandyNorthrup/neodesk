@@ -43,7 +43,7 @@ pub const CHOCO_VERSION: &str = "2.4.1-neodesk";
 
 const WINGET_INDEX_TTL_SECS: u64 = 24 * 60 * 60;
 const INSTALLER_TIMEOUT: Duration = Duration::from_secs(150);
-const PWSH_TIMEOUT: Duration = Duration::from_secs(180);
+pub(crate) const PWSH_TIMEOUT: Duration = Duration::from_secs(180);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const SYSTEM_CHOCO_HELPERS: &str = "/usr/share/neodesk/os/neodesk-choco-helpers.psm1";
 
@@ -956,7 +956,7 @@ pub(crate) fn pick_primary_executable(
     best.map(|(_, p)| p)
 }
 
-fn wait_child_with_timeout(child: &mut std::process::Child, timeout: Duration) -> Result<i32, String> {
+pub(crate) fn wait_child_with_timeout(child: &mut std::process::Child, timeout: Duration) -> Result<i32, String> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {

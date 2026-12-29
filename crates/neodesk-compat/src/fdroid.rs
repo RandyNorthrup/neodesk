@@ -1059,6 +1059,17 @@ fn uninstall_apk_natively(dirs: &XdgDirs, pkg_id: &str) -> Result<(), String> {
     let had_atl = atl_apk.is_file();
     if had_atl {
         fs::remove_file(&atl_apk).map_err(|e| format!("remove {}: {e}", atl_apk.display()))?;
+        let splits_dir = atl_installed_apks_dir(dirs).join(format!("{pkg_id}.splits"));
+        if splits_dir.is_dir() {
+            let _ = fs::remove_dir_all(&splits_dir);
+        }
+        // ATL stores runtime app data under `<data_home>/android_translation_layer/<pkg_id>.apk_`.
+        for data_name in [format!("{pkg_id}.apk_"), pkg_id.to_owned()] {
+            let app_data = dirs.data_home.join("android_translation_layer").join(data_name);
+            if app_data.is_dir() {
+                let _ = fs::remove_dir_all(&app_data);
+            }
+        }
         if desktop_path.is_file() {
             fs::remove_file(&desktop_path).map_err(|e| format!("remove {}: {e}", desktop_path.display()))?;
         }

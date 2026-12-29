@@ -70,6 +70,7 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	test -f /usr/share/mime/packages/neodesk-powershell.xml
 	test -f /usr/share/neodesk/os/neodesk-profile.ps1
 	test -f /usr/share/neodesk/os/neodesk-choco-helpers.psm1
+	test -f /usr/share/neodesk/os/neodesk-scoop-helpers.psm1
 	test -f /etc/xdg/autostart/neodesk-setup.desktop
 	test -x /usr/bin/neodesk-store
 	test -x /usr/bin/neodesk-compat

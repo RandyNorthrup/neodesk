@@ -10,12 +10,15 @@
 //! on `PATH`, and registers GUI `shortcuts` in the launcher.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
-use neodesk_compat_core::pkgmgr::{InstalledPackage, PackageLedger, PkgSource, package_app_id, package_ledger_path};
+use neodesk_compat_core::pkgmgr::{
+    InstalledPackage, PackageLedger, PkgSource, compat_bin_dir, package_app_id, package_ledger_path,
+};
 use neodesk_compat_core::scoop::{
     KNOWN_BUCKETS, ScoopBucket, ScoopBucketConfig, ScoopHash, ScoopHashAlgo, ScoopManifest, ScoopPersist,
     is_valid_scoop_name, parse_scoop_manifest,
@@ -23,15 +26,18 @@ use neodesk_compat_core::scoop::{
 use neodesk_core::paths::XdgDirs;
 
 use crate::pkgmgr::{
-    DiscoveredCandidate, TempWorkDir, compute_sha256_hex, copy_dir_recursive, curl_download_file, extract_archive_into,
-    extract_msi_into, filename_from_url, finalize_pkg_registration, pick_primary_executable, pkgmgr_temp_dir,
-    prepare_isolated_pkg_prefix, truncate_col, try_extract_inno_setup, uninstall_managed_package, walk_exes_in_dir,
+    DiscoveredCandidate, PWSH_TIMEOUT, TempWorkDir, compute_sha256_hex, copy_dir_recursive, curl_download_file,
+    extract_archive_into, extract_msi_into, filename_from_url, finalize_pkg_registration, pick_primary_executable,
+    pkgmgr_temp_dir, prepare_isolated_pkg_prefix, truncate_col, try_extract_inno_setup, uninstall_managed_package,
+    wait_child_with_timeout, walk_exes_in_dir,
 };
 
 /// Reported `scoop --version` string.
 pub const SCOOP_VERSION: &str = "0.5.3-neodesk";
 
 const GIT: &str = "/usr/bin/git";
+const PWSH: &str = "/usr/bin/pwsh";
+const SYSTEM_SCOOP_HELPERS: &str = "/usr/share/neodesk/os/neodesk-scoop-helpers.psm1";
 
 fn out_line(text: &str) {
     let _ = writeln!(std::io::stdout(), "{text}");
@@ -218,12 +224,158 @@ fn resolve_required_extract_dir(stage: &Path, sub: &str) -> Result<PathBuf, Stri
     Ok(cur)
 }
 
-fn stage_scoop_downloads(dirs: &XdgDirs, manifest: &ScoopManifest, install_root: &Path) -> Result<(), String> {
+fn resolve_scoop_helper_module() -> Result<PathBuf, String> {
+    let system = Path::new(SYSTEM_SCOOP_HELPERS);
+    if system.is_file() {
+        return Ok(system.to_path_buf());
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let dev = cwd.join("data/os/powershell/neodesk-scoop-helpers.psm1");
+        if dev.is_file() {
+            return Ok(dev);
+        }
+    }
+    let manifest_dev =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/os/powershell/neodesk-scoop-helpers.psm1");
+    if manifest_dev.is_file() {
+        return Ok(manifest_dev);
+    }
+    Err(format!("Scoop PowerShell helper module not found at {SYSTEM_SCOOP_HELPERS}"))
+}
+
+fn escape_ps_single_quoted(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+/// Execute a Scoop manifest PowerShell hook (`pre_install`, `installer.script`, or `post_install`)
+/// using PowerShell 7 (`/usr/bin/pwsh`) with NeoDesk's Scoop helper module loaded so Windows-style
+/// backslash paths (`"$dir\foo"`, `"$persist_dir\bar"`) and Scoop helper functions work natively.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn run_scoop_pwsh_hook(
+    dirs: &XdgDirs,
+    pfx: &Path,
+    manifest: &ScoopManifest,
+    hook_name: &str,
+    lines: &[String],
+    dir: &Path,
+    persist_dir: &Path,
+    fnames: &[String],
+    cmd_name: &str,
+) -> Result<(), String> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    if !Path::new(PWSH).is_file() {
+        return Err(format!("PowerShell runtime ({PWSH}) not found; cannot execute {hook_name} for '{}'", manifest.id));
+    }
+    let helper_psm1 = resolve_scoop_helper_module()?;
+    let work = TempWorkDir(pkgmgr_temp_dir(dirs, &format!("scoop-hook-{}", manifest.id))?);
+    let ps_tmp = work.0.join("tmp");
+    fs::create_dir_all(&ps_tmp).map_err(|e| format!("mkdir {}: {e}", ps_tmp.display()))?;
+
+    let buckets_dir = ScoopBucketConfig::buckets_dir(dirs);
+    let scoop_dir = dirs.data_home.join("neodesk/compat/scoop");
+    let manifest_json = bucket_manifests_dir(&buckets_dir.join(&manifest.bucket)).join(format!("{}.json", manifest.id));
+
+    let fname_expr = match fnames {
+        [] => "$null".to_owned(),
+        [single] => format!("'{}'", escape_ps_single_quoted(single)),
+        many => {
+            let items: Vec<String> = many.iter().map(|f| format!("'{}'", escape_ps_single_quoted(f))).collect();
+            format!("@({})", items.join(", "))
+        }
+    };
+
+    let manifest_expr = if manifest_json.is_file() {
+        format!(
+            "Microsoft.PowerShell.Management\\Get-Content -Raw -LiteralPath '{}' | ConvertFrom-Json",
+            escape_ps_single_quoted(&manifest_json.to_string_lossy())
+        )
+    } else {
+        format!(
+            "[pscustomobject]@{{ version = '{}'; description = '{}'; homepage = '{}'; license = '{}' }}",
+            escape_ps_single_quoted(&manifest.version),
+            escape_ps_single_quoted(&manifest.description),
+            escape_ps_single_quoted(&manifest.homepage),
+            escape_ps_single_quoted(&manifest.license),
+        )
+    };
+
+    let mut script = String::new();
+    script.push_str("$ErrorActionPreference = 'Stop'\n");
+    let _ = writeln!(
+        script,
+        "Import-Module '{}' -DisableNameChecking -Force",
+        escape_ps_single_quoted(&helper_psm1.to_string_lossy())
+    );
+    let _ = writeln!(script, "$dir = '{}'", escape_ps_single_quoted(&dir.to_string_lossy()));
+    let _ = writeln!(script, "$original_dir = '{}'", escape_ps_single_quoted(&dir.to_string_lossy()));
+    let _ = writeln!(script, "$persist_dir = '{}'", escape_ps_single_quoted(&persist_dir.to_string_lossy()));
+    let _ = writeln!(script, "$bucketsdir = '{}'", escape_ps_single_quoted(&buckets_dir.to_string_lossy()));
+    let _ = writeln!(script, "$scoopdir = '{}'", escape_ps_single_quoted(&scoop_dir.to_string_lossy()));
+    let _ = writeln!(script, "$version = '{}'", escape_ps_single_quoted(&manifest.version));
+    let _ = writeln!(script, "$app = '{}'", escape_ps_single_quoted(&manifest.id));
+    let _ = writeln!(script, "$bucket = '{}'", escape_ps_single_quoted(&manifest.bucket));
+    script.push_str("$architecture = '64bit'\n");
+    script.push_str("$global = $false\n");
+    let _ = writeln!(script, "$cmd = '{}'", escape_ps_single_quoted(cmd_name));
+    script.push_str("$cfg = @{}\n");
+    let _ = writeln!(script, "$fname = {fname_expr}");
+    let _ = writeln!(script, "$manifest = {manifest_expr}");
+    script.push_str("Microsoft.PowerShell.Management\\Set-Location -LiteralPath $dir\n");
+    for line in lines {
+        script.push_str(line);
+        script.push('\n');
+    }
+
+    let script_path = work.0.join(format!("{hook_name}.ps1"));
+    fs::write(&script_path, &script).map_err(|e| format!("write {}: {e}", script_path.display()))?;
+
+    let drive_c = pfx.join("pfx/drive_c");
+    let compat_bin = compat_bin_dir(dirs);
+    let current_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
+    let hook_path = format!("{}:{current_path}", compat_bin.to_string_lossy());
+
+    let mut child = Command::new(PWSH)
+        .args(["-NoProfile", "-NonInteractive", "-File"])
+        .arg(&script_path)
+        .env("PATH", hook_path)
+        .env("NEODESK_DRIVE_C", &drive_c)
+        .env("NEODESK_WINEPREFIX", pfx.join("pfx"))
+        .env("TEMP", &ps_tmp)
+        .env("TMP", &ps_tmp)
+        .env("ProgramFiles", drive_c.join("Program Files"))
+        .env("ProgramFiles(x86)", drive_c.join("Program Files (x86)"))
+        .env("ProgramData", drive_c.join("ProgramData"))
+        .env("LOCALAPPDATA", drive_c.join("users/steamuser/AppData/Local"))
+        .env("APPDATA", drive_c.join("users/steamuser/AppData/Roaming"))
+        .env("USERPROFILE", drive_c.join("users/steamuser"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("launch pwsh {hook_name} for {}: {e}", manifest.id))?;
+
+    let rc = wait_child_with_timeout(&mut child, PWSH_TIMEOUT)?;
+    let output = child.wait_with_output().ok();
+    if rc != 0 {
+        let stderr = output.as_ref().map_or_else(String::new, |o| String::from_utf8_lossy(&o.stderr).trim().to_owned());
+        let stdout = output.as_ref().map_or_else(String::new, |o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+        let raw_detail = if stderr.is_empty() { stdout } else { stderr };
+        let detail = raw_detail.lines().take(4).collect::<Vec<_>>().join(" | ");
+        return Err(format!("scoop {hook_name} hook failed for '{}' (exit {rc}): {detail}", manifest.id));
+    }
+    Ok(())
+}
+
+fn stage_scoop_downloads(dirs: &XdgDirs, manifest: &ScoopManifest, install_root: &Path) -> Result<Vec<String>, String> {
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &format!("scoop-{}", manifest.id))?);
+    let mut fnames = Vec::with_capacity(manifest.downloads.len());
 
     for (idx, dl) in manifest.downloads.iter().enumerate() {
         let fname =
             dl.rename_to.clone().unwrap_or_else(|| filename_from_url(&dl.url, &format!("{}-{idx}.bin", manifest.id)));
+        fnames.push(fname.clone());
         let dl_path = work.0.join(&fname);
         out_line(&format!("Downloading {} {} ({fname})...", manifest.id, manifest.version));
         curl_download_file(&dl.url, &dl_path)?;
@@ -270,7 +422,7 @@ fn stage_scoop_downloads(dirs: &XdgDirs, manifest: &ScoopManifest, install_root:
             fs::copy(&dl_path, target_dir.join(&fname)).map_err(|e| format!("install portable file {fname}: {e}"))?;
         }
     }
-    Ok(())
+    Ok(fnames)
 }
 
 /// Reconcile any persisted entry in `old_path` that an application replaced with a real
@@ -387,20 +539,21 @@ fn bind_scoop_persist(
                     .map_err(|e| format!("replace staged file {}: {e}", stage_path.display()))?;
             }
         } else if !persist_path.exists() {
-            // Neither old install nor new package shipped the entry yet: create directories (like
-            // `backup/`, `plugins/`), but do NOT create empty 0-byte config files (e.g. `stylers.xml`),
-            // which break XML/INI parsers on first start. Instead keep a symlink pointing at the
-            // future `persist_path` (parent dir created) so direct `CreateFile` writes land in
-            // `persist_root` and atomic `MoveFileEx` renames are reconciled on update/uninstall.
-            if let Some(parent) = persist_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
-            }
+            // Neither old install, archive, nor `pre_install`/`installer.script` created this entry:
+            // - For directory entries (e.g. `backup`, `config`, `plugins`), create the persisted
+            //   directory and symlink it so writes inside the folder go straight to `persist_root`.
+            // - For uncreated file entries (e.g. `settings.ini`), leave the slot absent rather than
+            //   creating a 0-byte file or a dangling symlink: dangling symlinks cause Win32
+            //   `CreateFile(CREATE_NEW)` and `CopyFile(..., failIfExists=TRUE)` to fail with
+            //   `ERROR_FILE_EXISTS`. Once the app writes the file, `reconcile_detached_scoop_persist`
+            //   migrates it into `persist_root` on `scoop update` / `scoop uninstall`.
             let looks_like_file =
                 Path::new(&item.source).extension().and_then(|e| e.to_str()).is_some_and(|ext| !ext.is_empty());
-            if !looks_like_file {
-                fs::create_dir_all(&persist_path)
-                    .map_err(|e| format!("create persist dir {}: {e}", persist_path.display()))?;
+            if looks_like_file {
+                continue;
             }
+            fs::create_dir_all(&persist_path)
+                .map_err(|e| format!("create persist dir {}: {e}", persist_path.display()))?;
         }
 
         // 3. Symlink `install_stage/<source>` -> `persist_root/<target>`.
@@ -560,12 +713,13 @@ fn discover_scoop_bins_and_primary(
 
 #[allow(clippy::too_many_lines)]
 fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Result<InstalledPackage, String> {
-    // Refuse upfront when a manifest relies on a Windows PowerShell `installer` script or
-    // interactive/custom `installer.file` to unpack/install the application (e.g. `python`),
-    // rather than half-installing an unusable package without warning.
-    if !manifest.installer_script.is_empty() || manifest.installer_file.is_some() {
+    // Refuse upfront only when a manifest relies on an external `installer.file` executable
+    // without a PowerShell `installer.script` (those require running an interactive/custom
+    // Windows setup binary directly). Manifests with `installer.script`, `pre_install`, and
+    // `post_install` execute natively under PowerShell 7 (`/usr/bin/pwsh`).
+    if manifest.installer_file.is_some() && manifest.installer_script.is_empty() {
         return Err(format!(
-            "scoop package '{}' requires a Windows PowerShell `installer` hook that is not supported natively yet; install a native package (`pacman`/`brew`) or run the Windows installer directly",
+            "scoop package '{}' requires an external `installer.file` executable that is not supported automatically; install a native package (`pacman`/`brew`) or run the Windows installer directly",
             manifest.id
         ));
     }
@@ -582,9 +736,61 @@ fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Re
     let _ = fs::remove_dir_all(&install_backup);
     fs::create_dir_all(&install_stage).map_err(|e| format!("mkdir {}: {e}", install_stage.display()))?;
 
-    // Stage, verify hashes, and extract into a temporary directory BEFORE touching any
-    // existing installation so a network/checksum/extract failure never wipes a working app.
-    if let Err(err) = stage_scoop_downloads(dirs, manifest, &install_stage) {
+    let had_existing = install_root.exists();
+    let cmd_name = if had_existing { "update" } else { "install" };
+
+    // 1. Stage, verify hashes, and extract into a temporary directory BEFORE touching any
+    //    existing installation so a network/checksum/extract failure never wipes a working app.
+    let fnames = match stage_scoop_downloads(dirs, manifest, &install_stage) {
+        Ok(names) => names,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&install_stage);
+            return Err(err);
+        }
+    };
+
+    // 2. On updates, reconcile any detached persisted files (e.g. atomic `MoveFileEx` renames)
+    //    into `persist_root` BEFORE running `pre_install` so `Test-Path "$persist_dir\..."`
+    //    accurately sees the user's saved settings.
+    if had_existing {
+        for item in &manifest.persist {
+            if let Err(err) = reconcile_detached_scoop_persist_entry(
+                &install_root.join(&item.source),
+                &persist_root.join(&item.target),
+            ) {
+                let _ = fs::remove_dir_all(&install_stage);
+                return Err(err);
+            }
+        }
+    }
+
+    // 3. Execute Scoop `pre_install` and `installer.script` PowerShell hooks against `install_stage`
+    //    (matching official Scoop `lib/install.ps1`: extract -> pre_install -> installer.script -> persist).
+    if let Err(err) = run_scoop_pwsh_hook(
+        dirs,
+        &pfx,
+        manifest,
+        "pre_install",
+        &manifest.pre_install,
+        &install_stage,
+        &persist_root,
+        &fnames,
+        cmd_name,
+    ) {
+        let _ = fs::remove_dir_all(&install_stage);
+        return Err(err);
+    }
+    if let Err(err) = run_scoop_pwsh_hook(
+        dirs,
+        &pfx,
+        manifest,
+        "installer",
+        &manifest.installer_script,
+        &install_stage,
+        &persist_root,
+        &fnames,
+        cmd_name,
+    ) {
         let _ = fs::remove_dir_all(&install_stage);
         return Err(err);
     }
@@ -600,9 +806,8 @@ fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Re
         return Err(format!("no runnable Windows executable found inside scoop package '{}'", manifest.id));
     }
 
-    // Bind `persist` user data symlinks BEFORE swapping `install_stage` -> `install_root` so
-    // `scoop update` migrates and preserves every persisted file/directory cleanly.
-    let had_existing = install_root.exists();
+    // 4. Bind `persist` user data symlinks BEFORE swapping `install_stage` -> `install_root` so
+    //    `scoop update` migrates and preserves every persisted file/directory cleanly.
     if let Err(err) = bind_scoop_persist(
         &persist_root,
         had_existing.then_some(install_root.as_path()),
@@ -628,22 +833,6 @@ fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Re
     // Apply `env_set` and `env_add_path` to prefix manifest overrides.
     for (k, v) in expand_scoop_env_vars(manifest, &install_root, &persist_root) {
         app_manifest.extra_env.insert(k, v);
-    }
-
-    // Never silently ignore Windows PowerShell pre_install/post_install scripts.
-    let mut skipped_hooks = Vec::new();
-    if !manifest.pre_install.is_empty() {
-        skipped_hooks.push("pre_install");
-    }
-    if !manifest.post_install.is_empty() {
-        skipped_hooks.push("post_install");
-    }
-    if !skipped_hooks.is_empty() {
-        out_line(&format!(
-            "Note: {} declares Windows PowerShell {} hook(s) that were not executed automatically.",
-            manifest.id,
-            skipped_hooks.join("/")
-        ));
     }
 
     // Library-only packages (e.g. `boost` C++ headers/libs with `env_set` and no executables).
@@ -681,6 +870,25 @@ fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Re
         let mut ledger = PackageLedger::load(&ledger_path)?;
         ledger.upsert(record.clone());
         ledger.save(&ledger_path)?;
+        if let Err(err) = run_scoop_pwsh_hook(
+            dirs,
+            &pfx,
+            manifest,
+            "post_install",
+            &manifest.post_install,
+            &install_root,
+            &persist_root,
+            &fnames,
+            cmd_name,
+        ) {
+            let _ = fs::remove_dir_all(&install_root);
+            if had_existing {
+                let _ = fs::rename(&install_backup, &install_root);
+            } else {
+                let _ = uninstall_managed_package(dirs, PkgSource::Scoop, &manifest.id);
+            }
+            return Err(err);
+        }
         if had_existing {
             let _ = fs::remove_dir_all(&install_backup);
         }
@@ -715,6 +923,27 @@ fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Re
     );
     match reg {
         Ok(rec) => {
+            // 5. Execute Scoop `post_install` hook after activation and CLI shim registration so
+            //    hooks can update symlinked persist folders or invoke newly shimmed binaries.
+            if let Err(err) = run_scoop_pwsh_hook(
+                dirs,
+                &pfx,
+                manifest,
+                "post_install",
+                &manifest.post_install,
+                &install_root,
+                &persist_root,
+                &fnames,
+                cmd_name,
+            ) {
+                let _ = fs::remove_dir_all(&install_root);
+                if had_existing {
+                    let _ = fs::rename(&install_backup, &install_root);
+                } else {
+                    let _ = uninstall_managed_package(dirs, PkgSource::Scoop, &manifest.id);
+                }
+                return Err(err);
+            }
             if had_existing {
                 let _ = fs::remove_dir_all(&install_backup);
             }
@@ -1111,7 +1340,7 @@ mod tests {
         let cmd = create_cli_shim(&dirs, "npp", &pfx, &exe, Some("-multiInst -nosession"), "scoop:notepadplusplus")
             .expect("shim created");
         assert_eq!(cmd, "npp");
-        let shim = fs::read_to_string(neodesk_compat_core::pkgmgr::compat_bin_dir(&dirs).join("npp")).expect("read");
+        let shim = fs::read_to_string(compat_bin_dir(&dirs).join("npp")).expect("read");
         assert!(shim.contains("'-multiInst' '-nosession' \"$@\""), "unexpected shim:\n{shim}");
     }
 
@@ -1153,13 +1382,15 @@ mod tests {
     }
 
     #[test]
-    fn scoop_persist_reconciles_atomic_rename_files_and_avoids_empty_stub_configs() {
+    fn scoop_persist_reconciles_atomic_rename_files_and_avoids_dangling_symlinks() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let persist_root = tmp.path().join("persist/xnviewmp");
         let v1_stage = tmp.path().join("install-v1");
         let v2_stage = tmp.path().join("stage-v2");
+        let v3_stage = tmp.path().join("stage-v3");
         fs::create_dir_all(&v1_stage).expect("mkdir v1");
         fs::create_dir_all(&v2_stage).expect("mkdir v2");
+        fs::create_dir_all(&v3_stage).expect("mkdir v3");
 
         let entries = vec![
             ScoopPersist { source: "xnview.ini".to_owned(), target: "xnview.ini".to_owned() },
@@ -1167,48 +1398,254 @@ mod tests {
             ScoopPersist { source: "thumbs".to_owned(), target: "thumbs".to_owned() },
         ];
 
-        // Initial install: missing config files must NOT be created as 0-byte files in persist/,
-        // while missing persist directories (`thumbs/`) are created.
+        // Initial install: uncreated file entries must NOT create 0-byte stubs AND must NOT create
+        // dangling symlinks (which cause `CreateFile(CREATE_NEW)` / `CopyFile(failIfExists)` to
+        // fail with `ERROR_FILE_EXISTS`), while missing persist directories (`thumbs/`) are created
+        // and symlinked.
         bind_scoop_persist(&persist_root, None, &v1_stage, &entries).expect("bind v1");
         assert!(!persist_root.join("xnview.ini").exists(), "must not create empty 0-byte xnview.ini");
         assert!(!persist_root.join("stylers.xml").exists(), "must not create empty 0-byte stylers.xml");
-        assert!(persist_root.join("thumbs").is_dir());
-        assert!(fs::symlink_metadata(v1_stage.join("xnview.ini")).expect("symlink").file_type().is_symlink());
-
-        // Simulate an older persisted file + an app saving via atomic rename (`MoveFileEx`/Qt),
-        // which replaces the symlink in `v1_stage` with a regular file while `persist/` stays old.
-        fs::write(persist_root.join("xnview.ini"), b"[General]\nold=1\n").expect("old persist");
-        let tmp_ini = v1_stage.join("xnview.ini.tmp");
-        fs::write(&tmp_ini, b"[General]\ntheme=dark\nzoom=150\n").expect("write tmp");
-        fs::rename(&tmp_ini, v1_stage.join("xnview.ini")).expect("atomic rename over symlink");
         assert!(
-            !fs::symlink_metadata(v1_stage.join("xnview.ini")).expect("meta").file_type().is_symlink(),
+            fs::symlink_metadata(v1_stage.join("xnview.ini")).is_err(),
+            "must not create dangling symlink for uncreated xnview.ini"
+        );
+        assert!(
+            fs::symlink_metadata(v1_stage.join("stylers.xml")).is_err(),
+            "must not create dangling symlink for uncreated stylers.xml"
+        );
+        assert!(persist_root.join("thumbs").is_dir());
+        assert!(fs::symlink_metadata(v1_stage.join("thumbs")).expect("thumbs symlink").file_type().is_symlink());
+
+        // App creates `xnview.ini` cleanly on first launch (`CREATE_NEW` succeeds because no
+        // dangling symlink blocks it).
+        fs::write(v1_stage.join("xnview.ini"), b"[General]\nold=1\n").expect("first launch writes xnview.ini");
+
+        // Update v1 -> v2: rescues `v1_stage/xnview.ini` into `persist_root` and links `v2_stage`.
+        bind_scoop_persist(&persist_root, Some(&v1_stage), &v2_stage, &entries).expect("bind v2");
+        assert_eq!(fs::read_to_string(persist_root.join("xnview.ini")).expect("rescued persist"), "[General]\nold=1\n");
+        assert!(fs::symlink_metadata(v2_stage.join("xnview.ini")).expect("v2 symlink").file_type().is_symlink());
+
+        // Now simulate the app saving via atomic rename (`MoveFileEx`/Qt), replacing the symlink
+        // in `v2_stage` with a regular file while `persist/` still holds the older copy.
+        let tmp_ini = v2_stage.join("xnview.ini.tmp");
+        fs::write(&tmp_ini, b"[General]\ntheme=dark\nzoom=150\n").expect("write tmp");
+        fs::rename(&tmp_ini, v2_stage.join("xnview.ini")).expect("atomic rename over symlink");
+        assert!(
+            !fs::symlink_metadata(v2_stage.join("xnview.ini")).expect("meta").file_type().is_symlink(),
             "atomic rename replaces symlink with regular file"
         );
 
-        // Update (`bind_scoop_persist` with `existing_root = Some(&v1_stage)`) MUST promote the
-        // newer regular file into `persist/` and save a `.bak` of the previous non-empty copy.
-        bind_scoop_persist(&persist_root, Some(&v1_stage), &v2_stage, &entries).expect("bind v2");
+        // Update v2 -> v3 MUST promote the newer regular file into `persist/` and save a `.bak`
+        // of the previous non-empty copy.
+        bind_scoop_persist(&persist_root, Some(&v2_stage), &v3_stage, &entries).expect("bind v3");
         assert_eq!(
             fs::read_to_string(persist_root.join("xnview.ini")).expect("updated persist"),
             "[General]\ntheme=dark\nzoom=150\n"
         );
         assert_eq!(fs::read_to_string(persist_root.join("xnview.ini.bak")).expect("backup"), "[General]\nold=1\n");
         assert_eq!(
-            fs::read_to_string(v2_stage.join("xnview.ini")).expect("v2 reads updated settings"),
+            fs::read_to_string(v3_stage.join("xnview.ini")).expect("v3 reads updated settings"),
             "[General]\ntheme=dark\nzoom=150\n"
         );
 
         // Simulate another atomic rename before `uninstall`, then verify direct reconcile saves it.
-        let tmp_ini2 = v2_stage.join("xnview.ini.tmp");
+        let tmp_ini2 = v3_stage.join("xnview.ini.tmp");
         fs::write(&tmp_ini2, b"[General]\ntheme=light\n").expect("write tmp2");
-        fs::rename(&tmp_ini2, v2_stage.join("xnview.ini")).expect("rename 2");
-        reconcile_detached_scoop_persist_entry(&v2_stage.join("xnview.ini"), &persist_root.join("xnview.ini"))
+        fs::rename(&tmp_ini2, v3_stage.join("xnview.ini")).expect("rename 2");
+        reconcile_detached_scoop_persist_entry(&v3_stage.join("xnview.ini"), &persist_root.join("xnview.ini"))
             .expect("reconcile uninstall");
         assert_eq!(
             fs::read_to_string(persist_root.join("xnview.ini")).expect("saved on uninstall"),
             "[General]\ntheme=light\n"
         );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn scoop_pwsh_hooks_execute_real_xnviewmp_notepadplusplus_and_keepassxc_scripts() {
+        if !Path::new(PWSH).is_file() {
+            return;
+        }
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().to_path_buf(),
+            config_home: tmp.path().join("cfg"),
+            data_home: tmp.path().join("data"),
+            cache_home: tmp.path().join("cache"),
+            state_home: tmp.path().join("state"),
+            runtime_dir: Some(tmp.path().join("run")),
+        };
+        let pfx = tmp.path().join("pfx");
+        fs::create_dir_all(pfx.join("pfx/drive_c")).expect("mkdir drive_c");
+
+        let make_manifest = |id: &str, bucket: &str| ScoopManifest {
+            id: id.to_owned(),
+            bucket: bucket.to_owned(),
+            version: "1.0.0".to_owned(),
+            description: "Test".to_owned(),
+            homepage: String::new(),
+            license: "MIT".to_owned(),
+            downloads: Vec::new(),
+            bins: Vec::new(),
+            shortcuts: Vec::new(),
+            persist: Vec::new(),
+            env_set: std::collections::BTreeMap::new(),
+            env_add_path: Vec::new(),
+            depends: Vec::new(),
+            innosetup: false,
+            installer_file: None,
+            installer_script: Vec::new(),
+            pre_install: Vec::new(),
+            post_install: Vec::new(),
+        };
+
+        // 1. XnView MP `pre_install`: creates `$dir\xnview.ini` when `$persist_dir\xnview.ini` is absent,
+        //    and cleans up a stale directory at `$persist_dir\xnview.ini`.
+        let xn_dir = tmp.path().join("xnviewmp");
+        let xn_persist = tmp.path().join("persist/xnviewmp");
+        fs::create_dir_all(&xn_dir).expect("mkdir xn");
+        fs::create_dir_all(xn_persist.join("xnview.ini")).expect("stale dir");
+        let xn_manifest = make_manifest("xnviewmp", "extras");
+        let xn_pre = vec![
+            "if (Test-Path \"$persist_dir\\xnview.ini\" -PathType Container) { Remove-Item \"$persist_dir\\xnview.ini\" -Force -Recurse }".to_owned(),
+            "if (!(Test-Path \"$persist_dir\\xnview.ini\")) { New-Item \"$dir\\xnview.ini\" -ItemType File | Out-Null }".to_owned(),
+        ];
+        run_scoop_pwsh_hook(&dirs, &pfx, &xn_manifest, "pre_install", &xn_pre, &xn_dir, &xn_persist, &[], "install")
+            .expect("xnviewmp pre_install");
+        assert!(!xn_persist.join("xnview.ini").exists(), "stale container removed");
+        assert!(xn_dir.join("xnview.ini").is_file(), "pre_install created staged xnview.ini");
+        bind_scoop_persist(
+            &xn_persist,
+            None,
+            &xn_dir,
+            &[ScoopPersist { source: "xnview.ini".to_owned(), target: "xnview.ini".to_owned() }],
+        )
+        .expect("bind xnviewmp persist");
+        assert!(xn_persist.join("xnview.ini").is_file());
+        assert!(fs::symlink_metadata(xn_dir.join("xnview.ini")).expect("symlink").file_type().is_symlink());
+
+        // 2. Notepad++ `pre_install` + `post_install` (`stylers.model.xml` -> `stylers.xml`,
+        //    `-Encoding Ascii` `.reg` templating, and `Copy-Item -Recurse plugins.original\* plugins\`).
+        let npp_dir = tmp.path().join("notepadplusplus");
+        let npp_persist = tmp.path().join("persist/notepadplusplus");
+        let npp_scripts = ScoopBucketConfig::buckets_dir(&dirs).join("extras/scripts/notepadplusplus");
+        fs::create_dir_all(npp_dir.join("plugins.original/NppExport")).expect("mkdir plugins.original");
+        fs::create_dir_all(&npp_scripts).expect("mkdir scripts");
+        fs::write(npp_dir.join("stylers.model.xml"), b"<NotepadPlus><LexerStyles/></NotepadPlus>").expect("stylers");
+        fs::write(npp_dir.join("plugins.original/NppExport/NppExport.dll"), b"NPP_EXPORT").expect("dll");
+        fs::write(npp_scripts.join("install-context.reg"), b"\"@\"=\"$npp\"\n").expect("reg");
+        let npp_manifest = make_manifest("notepadplusplus", "extras");
+        let npp_pre = vec![
+            "'config.xml', 'session.xml' | ForEach-Object { if (!(Test-Path \"$persist_dir\\$_\")) { New-Item \"$dir\\$_\" -ItemType File | Out-Null } }".to_owned(),
+            "if (!(Test-Path \"$persist_dir\\stylers.xml\")) { Copy-Item \"$dir\\stylers.model.xml\" \"$dir\\stylers.xml\" }".to_owned(),
+        ];
+        run_scoop_pwsh_hook(
+            &dirs,
+            &pfx,
+            &npp_manifest,
+            "pre_install",
+            &npp_pre,
+            &npp_dir,
+            &npp_persist,
+            &[],
+            "install",
+        )
+        .expect("notepadplusplus pre_install");
+        bind_scoop_persist(
+            &npp_persist,
+            None,
+            &npp_dir,
+            &[
+                ScoopPersist { source: "plugins".to_owned(), target: "plugins".to_owned() },
+                ScoopPersist { source: "config.xml".to_owned(), target: "config.xml".to_owned() },
+                ScoopPersist { source: "session.xml".to_owned(), target: "session.xml".to_owned() },
+                ScoopPersist { source: "stylers.xml".to_owned(), target: "stylers.xml".to_owned() },
+            ],
+        )
+        .expect("bind npp persist");
+        assert_eq!(
+            fs::read_to_string(npp_persist.join("stylers.xml")).expect("seeded stylers.xml"),
+            "<NotepadPlus><LexerStyles/></NotepadPlus>"
+        );
+        let npp_post = vec![
+            "if (Test-Path \"$bucketsdir\\extras\\scripts\\notepadplusplus\\install-context.reg\") { $nppPath = \"$dir\\notepad++.exe\".Replace('\\', '\\\\'); $content = (Get-Content \"$bucketsdir\\extras\\scripts\\notepadplusplus\\install-context.reg\").Replace('$npp', $nppPath); Set-Content \"$dir\\install-context.reg\" $content -Encoding Ascii -Force }".to_owned(),
+            "if (Test-Path \"$dir\\plugins.original\") { Copy-Item -Recurse \"$dir\\plugins.original\\*\" \"$dir\\plugins\\\" -Force }".to_owned(),
+        ];
+        run_scoop_pwsh_hook(
+            &dirs,
+            &pfx,
+            &npp_manifest,
+            "post_install",
+            &npp_post,
+            &npp_dir,
+            &npp_persist,
+            &[],
+            "install",
+        )
+        .expect("notepadplusplus post_install");
+        assert!(npp_dir.join("install-context.reg").is_file());
+        assert_eq!(
+            fs::read_to_string(npp_persist.join("plugins/NppExport/NppExport.dll")).expect("plugin copied"),
+            "NPP_EXPORT"
+        );
+
+        // 3. KeePassXC `post_install`: moves legacy `$persist_dir\keepassxc.ini` into symlinked `$dir\config`.
+        let kp_dir = tmp.path().join("keepassxc");
+        let kp_persist = tmp.path().join("persist/keepassxc");
+        fs::create_dir_all(&kp_dir).expect("mkdir kp");
+        fs::create_dir_all(&kp_persist).expect("mkdir kp persist");
+        fs::write(kp_persist.join("keepassxc.ini"), b"[General]\nAutoSave=true\n").expect("legacy ini");
+        bind_scoop_persist(
+            &kp_persist,
+            None,
+            &kp_dir,
+            &[ScoopPersist { source: "config".to_owned(), target: "config".to_owned() }],
+        )
+        .expect("bind kp persist");
+        let kp_manifest = make_manifest("keepassxc", "extras");
+        let kp_post = vec![
+            "if (Test-Path \"$persist_dir\\keepassxc.ini\") { Move-Item \"$persist_dir\\keepassxc.ini\" \"$dir\\config\" -Force }".to_owned(),
+        ];
+        run_scoop_pwsh_hook(&dirs, &pfx, &kp_manifest, "post_install", &kp_post, &kp_dir, &kp_persist, &[], "install")
+            .expect("keepassxc post_install");
+        assert!(fs::symlink_metadata(kp_dir.join("config")).expect("config symlink").file_type().is_symlink());
+        assert_eq!(
+            fs::read_to_string(kp_persist.join("config/keepassxc.ini")).expect("moved ini"),
+            "[General]\nAutoSave=true\n"
+        );
+
+        // 4. `installer.script`: binds `$fname` and fails cleanly on error.
+        let inst_dir = tmp.path().join("inst-pkg");
+        let inst_persist = tmp.path().join("persist/inst-pkg");
+        fs::create_dir_all(&inst_dir).expect("mkdir inst");
+        fs::write(inst_dir.join("payload.bin"), b"MZ").expect("payload");
+        let inst_manifest = make_manifest("inst-pkg", "main");
+        run_scoop_pwsh_hook(
+            &dirs,
+            &pfx,
+            &inst_manifest,
+            "installer",
+            &["Rename-Item \"$dir\\$fname\" 'app.exe'".to_owned()],
+            &inst_dir,
+            &inst_persist,
+            &["payload.bin".to_owned()],
+            "install",
+        )
+        .expect("installer.script");
+        assert!(inst_dir.join("app.exe").is_file());
+        let err = run_scoop_pwsh_hook(
+            &dirs,
+            &pfx,
+            &inst_manifest,
+            "installer",
+            &["abort 'unsupported installer bundle'".to_owned()],
+            &inst_dir,
+            &inst_persist,
+            &[],
+            "install",
+        )
+        .expect_err("abort must return Err");
+        assert!(err.contains("unsupported installer bundle"), "unexpected error: {err}");
     }
 
     #[test]

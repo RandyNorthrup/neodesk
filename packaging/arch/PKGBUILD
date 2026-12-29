@@ -327,6 +327,7 @@ package() {
 	install -Dm644 data/os/fish/neodesk-brew.fish "$pkgdir/etc/fish/conf.d/neodesk-brew.fish"
 	install -Dm644 data/os/powershell/neodesk-profile.ps1 "$pkgdir/usr/share/neodesk/os/neodesk-profile.ps1"
 	install -Dm644 data/os/powershell/neodesk-choco-helpers.psm1 "$pkgdir/usr/share/neodesk/os/neodesk-choco-helpers.psm1"
+	install -Dm644 data/os/powershell/neodesk-scoop-helpers.psm1 "$pkgdir/usr/share/neodesk/os/neodesk-scoop-helpers.psm1"
 	install -Dm644 data/os/udisks2/mount_options.conf "$pkgdir/etc/udisks2/mount_options.conf"
 	install -Dm644 data/os/xdg/user-dirs.defaults "$pkgdir/usr/share/neodesk/os/user-dirs.defaults"
 	install -Dm644 data/os/skel/.config/gtk-3.0/settings.ini "$pkgdir/etc/skel/.config/gtk-3.0/settings.ini"
