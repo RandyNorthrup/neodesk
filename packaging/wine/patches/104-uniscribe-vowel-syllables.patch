@@ -1,0 +1,60 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 08:40:00 -0800
+Subject: [PATCH] gdi32/uniscribe: Don't search forever for a consonant before a vowel.
+
+In a syllable of a vowel letter, a virama, and a consonant that is written
+below, no consonant is before that one, and the search for it never
+ended. Any program that measured or showed such a word hung (#252). Take
+the vowel letter as the base.
+
+Don't read behind the end of the text either.
+
+diff --git a/dlls/gdi32/uniscribe/indic.c b/dlls/gdi32/uniscribe/indic.c
+index 2d527dd..dff772f 100644
+--- a/dlls/gdi32/uniscribe/indic.c
++++ b/dlls/gdi32/uniscribe/indic.c
+@@ -95,7 +95,7 @@ static int consonant_header(const WCHAR *input, unsigned int cChar,
+         if ((next < cChar) && is_consonant( lex(input[next]) ))
+             return next;
+     }
+-    else if ((next < cChar) && is_joiner( lex(input[next]) ) && lex(input[next+1])==lex_Halant)
++    else if ((next + 1 < cChar) && is_joiner( lex(input[next]) ) && lex(input[next+1])==lex_Halant)
+     {
+         next+=2;
+         if ((next < cChar) && is_consonant( lex(input[next]) ))
+@@ -157,11 +157,11 @@ static int parse_vowel_syllable(const WCHAR *input, unsigned int cChar,
+ {
+     if ((next < cChar) && lex(input[next]) == lex_Nukta)
+         next++;
+-    if ((next < cChar) && is_joiner( lex(input[next]) ) && lex(input[next+1])==lex_Halant && is_consonant( lex(input[next+2]) ))
++    if ((next + 2 < cChar) && is_joiner( lex(input[next]) ) && lex(input[next+1])==lex_Halant && is_consonant( lex(input[next+2]) ))
+         next+=3;
+-    else if ((next < cChar) && lex(input[next])==lex_Halant && is_consonant( lex(input[next+1]) ))
++    else if ((next + 1 < cChar) && lex(input[next])==lex_Halant && is_consonant( lex(input[next+1]) ))
+         next+=2;
+-    else if ((next < cChar) && lex(input[next])==lex_ZWJ && is_consonant( lex(input[next+1]) ))
++    else if ((next + 1 < cChar) && lex(input[next])==lex_ZWJ && is_consonant( lex(input[next+1]) ))
+         next+=2;
+ 
+     if ((next < cChar) && is_matra( lex(input[next]) ))
+@@ -274,6 +274,7 @@ static BOOL Consonant_is_ralf(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc,
+ static int FindBaseConsonant(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc,
+         const WCHAR *input, IndicSyllable *s, lexical_function lex, BOOL modern)
+ {
++    const int first_letter = s->base;
+     int i;
+     BOOL blwf = FALSE;
+     BOOL pref = FALSE;
+@@ -309,6 +310,12 @@ static int FindBaseConsonant(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc,
+                 s->base = i;
+                 break;
+             }
++        if (i < s->start)
++        {
++            /* All consonants are written around the vowel letter that the syllable begins with. */
++            s->base = first_letter;
++            break;
++        }
+     }
+ 
+     if (s->ralf >= 0)

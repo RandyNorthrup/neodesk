@@ -32,10 +32,18 @@ LIBRARIES = {
     "links": ["-lshell32"],
     "device-names": [],
     "letter-case": [],
+    "mixed-text": ["-lgdi32", "-lusp10"],
+    "text-drawing": ["-lgdi32", "-lusp10"],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
-LANGUAGES = re.findall(r'^    \{"([^"]+)", L"', (PROBES / "text.c").read_text(encoding="utf-8"), re.MULTILINE)
+
+
+def names_in(program: str) -> list[str]:
+    """Return the names of the texts that a program goes through."""
+    return re.findall(r'^    \{"([^"]+)", L"', (PROBES / program).read_text(encoding="utf-8"), re.MULTILINE)
+
+
 # Read from Windows 11 with this script.
 EXPECTED = {
     "drop-target": """owner registers: 00000000
@@ -80,7 +88,7 @@ event
   no list: protected=1
 """,
     "crash": "before the crash, desktop window: 1\n",
-    "text": "".join(f"{name}, label: 0 missing, text field: 0 missing\n" for name in LANGUAGES)
+    "text": "".join(f"{name}, label: 0 missing, text field: 0 missing\n" for name in names_in("text.c"))
     + "texts in a metafile: 1\nevery character alone: done\n",
     "added-fonts": """before: 0
 added from memory 1: 1
@@ -190,6 +198,20 @@ parts of the name: answered
     "letter-case": """ASCII letters: 15 of 15 found, 15 changed
 other letters: 15 of 15 found, 15 changed
 a short name: 15 of 15 found, 15 changed
+""",
+    "mixed-text": "Arabic after Chinese: same\n"
+    + "".join(f"{name}: label same, field same\n" for name in names_in("mixed-text.c"))
+    + "".join(
+        f"{name}: underline one line one line, strikeout one line one line\n" for name in names_in("mixed-text.c")
+    ),
+    "text-drawing": "".join(
+        f"{name}: letters right, selection right, metafile right, mirrored right right right right, cut off right, "
+        "drawing modes right right, turned right right right right right right\n"
+        for name in names_in("text-drawing.c")
+    )
+    + """order: 0 1 2 6 5 4 3 7 8 9
+cut off without a box: 80070057
+syllables that begin with a vowel: right right right right right right right
 """,
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.
