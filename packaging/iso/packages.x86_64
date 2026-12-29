@@ -70,8 +70,7 @@ libimobiledevice
 ifuse
 android-udev
 android-tools
-waydroid
-python-pyclip
+android-translation-layer-neodesk
 openxr
 steam-devices
 bolt

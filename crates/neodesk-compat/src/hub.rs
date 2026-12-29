@@ -1122,11 +1122,13 @@ fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp)
     });
 
     let launch_btn = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
+    let dirs_launch = ctx.dirs.clone();
     let pkg_launch = app.package_name;
     launch_btn.connect_clicked(move |_| {
+        let dirs = dirs_launch.clone();
         let pkg = pkg_launch.clone();
         std::thread::spawn(move || {
-            let _ = crate::android::launch_android_app(&pkg);
+            let _ = crate::android::launch_android_app(&dirs, &pkg);
         });
     });
 

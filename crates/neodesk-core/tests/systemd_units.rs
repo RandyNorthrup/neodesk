@@ -52,9 +52,7 @@ fn every_packaged_service_unit_is_described() {
         found,
         vec![
             "neodesk-adobe-update.service",
-            "neodesk-android-sync.service",
             "neodesk-bar.service",
-            "neodesk-ble-bridge.service",
             "neodesk-cluster-fabric@.service",
             "neodesk-davinci-fix.service",
             "neodesk-explorer.service",

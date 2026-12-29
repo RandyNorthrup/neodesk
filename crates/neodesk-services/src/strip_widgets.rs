@@ -328,7 +328,6 @@ pub fn parse_proc_net_dev(content: &str) -> (String, u64, u64, bool) {
             || name.starts_with("veth")
             || name.starts_with("virbr")
             || name.starts_with("br-")
-            || name.starts_with("waydroid")
         {
             continue;
         }

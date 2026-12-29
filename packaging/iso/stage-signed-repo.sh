@@ -57,6 +57,7 @@ want = {
 }
 if flavor == "full":
     want.update({
+        "android-translation-layer-neodesk",
         "evdi-dkms",
         "displaylink",
         "ggml-rpc-neodesk",

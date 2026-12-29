@@ -58,8 +58,6 @@ pub enum Category {
     Utilities,
     /// Native Microsoft Store catalog & Microsoft Account apps (`H264`).
     MicrosoftStore,
-    /// Native Google Play Store launcher, device certification & installed Android apps (`H263`).
-    GooglePlay,
     /// All explicitly installed user packages & Flatpak apps.
     Installed,
     /// Pending Arch repository updates.
@@ -79,8 +77,8 @@ impl Category {
         Self::Utilities,
     ];
 
-    /// Integrated third-party OS App Stores shown under `APP STORES` in the sidebar (`H263`, `H264`).
-    pub const STORES: [Self; 2] = [Self::MicrosoftStore, Self::GooglePlay];
+    /// Integrated third-party OS App Stores shown under `APP STORES` in the sidebar (`H264`).
+    pub const STORES: [Self; 1] = [Self::MicrosoftStore];
 
     /// Display label in the sidebar and page header.
     #[must_use]
@@ -95,7 +93,6 @@ impl Category {
             Self::Gaming => "Gaming",
             Self::Utilities => "Utilities",
             Self::MicrosoftStore => "Microsoft Store",
-            Self::GooglePlay => "Google Play Store",
             Self::Installed => "Installed",
             Self::Updates => "Updates",
         }
@@ -114,7 +111,6 @@ impl Category {
             Self::Gaming => "applications-games-symbolic",
             Self::Utilities => "applications-utilities-symbolic",
             Self::MicrosoftStore => "org.neodesk.MicrosoftStore",
-            Self::GooglePlay => "org.neodesk.GooglePlayStore",
             Self::Installed => "folder-download-symbolic",
             Self::Updates => "software-update-available-symbolic",
         }
@@ -136,8 +132,8 @@ pub enum PackageSource {
     CompatStorefront,
     /// Official Microsoft Store Win32 / MSIX package installed natively via `neodesk-compat` (`H264`).
     MicrosoftStore,
-    /// Native Android / Google Play Store application integrated into NeoDesk OS (`H263`).
-    AndroidPlay,
+    /// Native mobile application installed directly on NeoDesk OS (`#182`).
+    AndroidApp,
 }
 
 impl PackageSource {
@@ -151,7 +147,7 @@ impl PackageSource {
             Self::VendorDirect => "Official Vendor",
             Self::CompatStorefront => "1-Click Storefront",
             Self::MicrosoftStore => "Microsoft Store",
-            Self::AndroidPlay => "Google Play",
+            Self::AndroidApp => "Mobile App",
         }
     }
 }
@@ -1115,9 +1111,6 @@ impl RepoIndex {
         if category == Category::MicrosoftStore {
             return msstore::featured_entries();
         }
-        if category == Category::GooglePlay {
-            return msstore::list_installed_play_apps();
-        }
         let mut entries: Vec<AppEntry> = CURATED_APPS
             .iter()
             .filter(|app| match category {
@@ -1317,9 +1310,9 @@ impl RepoIndex {
                 }
             }
         }
-        // Include installed Microsoft Store and Google Play / Android apps.
+        // Include installed Microsoft Store and mobile apps.
         entries.extend(msstore::list_installed_msstore());
-        entries.extend(msstore::list_installed_play_apps());
+        entries.extend(msstore::list_installed_android_apps());
         // Curated desktop apps and official vendor tools first, then alphabetical.
         entries.sort_by_key(|e| {
             (
@@ -1328,7 +1321,7 @@ impl RepoIndex {
                     && e.source != PackageSource::VendorDirect
                     && e.source != PackageSource::CompatStorefront
                     && e.source != PackageSource::MicrosoftStore
-                    && e.source != PackageSource::AndroidPlay,
+                    && e.source != PackageSource::AndroidApp,
                 e.title.to_lowercase(),
             )
         });
@@ -1465,9 +1458,8 @@ pub fn load_detail(entry: &AppEntry) -> PackageDetail {
         }
         return detail;
     }
-    if entry.source == PackageSource::AndroidPlay {
-        detail.url = format!("https://play.google.com/store/apps/details?id={}", entry.package);
-        "Google Play / Native Mobile App".clone_into(&mut detail.licenses);
+    if entry.source == PackageSource::AndroidApp {
+        "Installed Mobile Application".clone_into(&mut detail.licenses);
         if entry.installed {
             detail.desktop_id = Some(format!("neodesk-android-{}.desktop", entry.package));
         }
@@ -1596,10 +1588,8 @@ pub fn install_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), St
         let (code, out) = run(&argv)?;
         return if code == 0 { Ok(()) } else { Err(format!("{} could not be installed: {}", entry.title, out.trim())) };
     }
-    if entry.source == PackageSource::AndroidPlay {
-        let argv = vec!["neodesk-compat".to_owned(), "--play-store".to_owned()];
-        let (code, out) = run(&argv)?;
-        return if code == 0 { Ok(()) } else { Err(format!("Could not open Google Play Store: {}", out.trim())) };
+    if entry.source == PackageSource::AndroidApp {
+        return Err("Open an APK file or run `fdroid install` to install mobile apps".to_owned());
     }
     if entry.source == PackageSource::CompatStorefront {
         if neodesk_compat_core::installer_script::builtin_script_by_slug(&entry.package).is_none() {
@@ -1662,7 +1652,7 @@ pub fn remove_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), Str
             Err(format!("{} could not be uninstalled: {}", entry.title, out.trim()))
         };
     }
-    if entry.source == PackageSource::AndroidPlay {
+    if entry.source == PackageSource::AndroidApp {
         let argv = vec!["neodesk-compat".to_owned(), "--uninstall-android".to_owned(), entry.package.clone()];
         let (code, out) = run(&argv)?;
         return if code == 0 {

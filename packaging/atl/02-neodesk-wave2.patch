@@ -1,0 +1,2745 @@
+diff --git a/meson.build b/meson.build
+index 78ba48e8..fa56f5d9 100644
+--- a/meson.build
++++ b/meson.build
+@@ -20,7 +20,7 @@ bootclasspath_dir = libart_dep.get_variable(pkgconfig: 'libdir') / 'java'
+ 
+ art_incdir_dep = declare_dependency(include_directories: libart_dep.get_variable(pkgconfig: 'includedir'))
+ 
+-bootclasspath = bootclasspath_dir / 'core-all_classes.jar' + ':' + bootclasspath_dir / 'core-junit_classes.jar' + ':' + bootclasspath_dir / 'junit-runner_classes.jar'
++bootclasspath = bootclasspath_dir / 'core-all_classes.jar' + ':' + bootclasspath_dir / 'apachehttp_classes.jar' + ':' + bootclasspath_dir / 'core-junit_classes.jar' + ':' + bootclasspath_dir / 'junit-runner_classes.jar'
+ 
+ marshal_files = gnome.genmarshal('marshal',
+ 	sources: 'src/api-impl-jni/widgets/marshal.list',
+@@ -118,7 +118,8 @@ libandroid_so = shared_library('android', [
+                                           	'src/libandroid/media.c',
+                                           	'src/libandroid/native_window.c',
+                                           	'src/libandroid/sensor.c',
+-                                          	'src/libandroid/sharedmem.c',
++                                          	'src/libandroid/hardware_buffer.c',
++	'src/libandroid/sharedmem.c',
+                                           	'src/libandroid/trace.c',
+                                           ],
+                                           include_directories: shared_includes_dir,
+diff --git a/src/api-impl-jni/android_opengl_GLES20.c b/src/api-impl-jni/android_opengl_GLES20.c
+index 348101ca..35df78af 100644
+--- a/src/api-impl-jni/android_opengl_GLES20.c
++++ b/src/api-impl-jni/android_opengl_GLES20.c
+@@ -58,7 +58,7 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glEnable(JNIEnv *env, jclass,
+ 
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glFrontFace(JNIEnv *env, jclass, jint mode)
+ {
+-	glEnable((GLenum)mode);
++	glFrontFace((GLenum)mode);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glViewport(JNIEnv *env, jclass, jint x, jint y, jint width, jint height)
+@@ -231,10 +231,8 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteShader(JNIEnv *env, jc
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteTextures(JNIEnv *env, jclass, jint n, jintArray textures, jint offset)
+ {
+ 	jint *tex = (*env)->GetIntArrayElements(env, textures, NULL);
+-
+-	glDeleteTextures((GLsizei)n, (const GLuint *)tex + (4 * offset));
+-
+-	(*env)->ReleaseIntArrayElements(env, textures, tex, 0);
++	glDeleteTextures((GLsizei)n, (const GLuint *)tex + offset);
++	(*env)->ReleaseIntArrayElements(env, textures, tex, JNI_ABORT);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUseProgram(JNIEnv *env, jclass, jint program)
+@@ -247,11 +245,25 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glVertexAttribPointer(JNIEnv *
+ 	glVertexAttribPointer((GLuint)indx, (GLint)size, (GLenum)type, (GLboolean)normalized, (GLsizei)stride, (GLvoid *)(intptr_t)offset);
+ }
+ 
+-JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix4fv__IIZ_3FI(JNIEnv *env, jclass, jint location, jint count, jboolean transpose, jfloatArray value_ref, jint offset)
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1f(JNIEnv *env, jclass, jint location, jfloat x)
+ {
+-	jfloat *value = (*env)->GetFloatArrayElements(env, value_ref, NULL);
+-	glUniformMatrix4fv((GLint)location, (GLsizei)count, (GLboolean)transpose, (GLfloat *)value);
+-	(*env)->ReleaseFloatArrayElements(env, value_ref, value, 0);
++	glUniform1f((GLint)location, (GLfloat)x);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1fv__II_3FI(JNIEnv *env, jclass, jint location, jint count, jfloatArray v_ref, jint offset)
++{
++	jfloat *v = (*env)->GetFloatArrayElements(env, v_ref, NULL);
++	glUniform1fv((GLint)location, (GLsizei)count, (const GLfloat *)(v + offset));
++	(*env)->ReleaseFloatArrayElements(env, v_ref, v, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1fv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass, jint location, jint count, jobject v_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *v = get_nio_buffer(env, v_buf, &array_ref, &array);
++	glUniform1fv((GLint)location, (GLsizei)count, (const GLfloat *)v);
++	release_nio_buffer(env, array_ref, array);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1i(JNIEnv *env, jclass, jint location, jint x)
+@@ -259,11 +271,196 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1i(JNIEnv *env, jclas
+ 	glUniform1i((GLint)location, (GLint)x);
+ }
+ 
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1iv__II_3II(JNIEnv *env, jclass, jint location, jint count, jintArray v_ref, jint offset)
++{
++	jint *v = (*env)->GetIntArrayElements(env, v_ref, NULL);
++	glUniform1iv((GLint)location, (GLsizei)count, (const GLint *)(v + offset));
++	(*env)->ReleaseIntArrayElements(env, v_ref, v, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform1iv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass, jint location, jint count, jobject v_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *v = get_nio_buffer(env, v_buf, &array_ref, &array);
++	glUniform1iv((GLint)location, (GLsizei)count, (const GLint *)v);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2f(JNIEnv *env, jclass, jint location, jfloat x, jfloat y)
++{
++	glUniform2f((GLint)location, (GLfloat)x, (GLfloat)y);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2fv__II_3FI(JNIEnv *env, jclass, jint location, jint count, jfloatArray v_ref, jint offset)
++{
++	jfloat *v = (*env)->GetFloatArrayElements(env, v_ref, NULL);
++	glUniform2fv((GLint)location, (GLsizei)count, (const GLfloat *)(v + offset));
++	(*env)->ReleaseFloatArrayElements(env, v_ref, v, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2fv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass, jint location, jint count, jobject v_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *v = get_nio_buffer(env, v_buf, &array_ref, &array);
++	glUniform2fv((GLint)location, (GLsizei)count, (const GLfloat *)v);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2i(JNIEnv *env, jclass, jint location, jint x, jint y)
++{
++	glUniform2i((GLint)location, (GLint)x, (GLint)y);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2iv__II_3II(JNIEnv *env, jclass, jint location, jint count, jintArray v_ref, jint offset)
++{
++	jint *v = (*env)->GetIntArrayElements(env, v_ref, NULL);
++	glUniform2iv((GLint)location, (GLsizei)count, (const GLint *)(v + offset));
++	(*env)->ReleaseIntArrayElements(env, v_ref, v, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform2iv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass, jint location, jint count, jobject v_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *v = get_nio_buffer(env, v_buf, &array_ref, &array);
++	glUniform2iv((GLint)location, (GLsizei)count, (const GLint *)v);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3f(JNIEnv *env, jclass, jint location, jfloat x, jfloat y, jfloat z)
++{
++	glUniform3f((GLint)location, (GLfloat)x, (GLfloat)y, (GLfloat)z);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3fv__II_3FI(JNIEnv *env, jclass, jint location, jint count, jfloatArray v_ref, jint offset)
++{
++	jfloat *v = (*env)->GetFloatArrayElements(env, v_ref, NULL);
++	glUniform3fv((GLint)location, (GLsizei)count, (const GLfloat *)(v + offset));
++	(*env)->ReleaseFloatArrayElements(env, v_ref, v, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3fv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass, jint location, jint count, jobject v_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *v = get_nio_buffer(env, v_buf, &array_ref, &array);
++	glUniform3fv((GLint)location, (GLsizei)count, (const GLfloat *)v);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3i(JNIEnv *env, jclass, jint location, jint x, jint y, jint z)
++{
++	glUniform3i((GLint)location, (GLint)x, (GLint)y, (GLint)z);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3iv__II_3II(JNIEnv *env, jclass, jint location, jint count, jintArray v_ref, jint offset)
++{
++	jint *v = (*env)->GetIntArrayElements(env, v_ref, NULL);
++	glUniform3iv((GLint)location, (GLsizei)count, (const GLint *)(v + offset));
++	(*env)->ReleaseIntArrayElements(env, v_ref, v, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform3iv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass, jint location, jint count, jobject v_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *v = get_nio_buffer(env, v_buf, &array_ref, &array);
++	glUniform3iv((GLint)location, (GLsizei)count, (const GLint *)v);
++	release_nio_buffer(env, array_ref, array);
++}
++
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4f(JNIEnv *env, jclass, jint location, jfloat x, jfloat y, jfloat z, jfloat w)
+ {
+ 	glUniform4f((GLint)location, (GLfloat)x, (GLfloat)y, (GLfloat)z, (GLfloat)w);
+ }
+ 
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4fv__II_3FI(JNIEnv *env, jclass, jint location, jint count, jfloatArray v_ref, jint offset)
++{
++	jfloat *v = (*env)->GetFloatArrayElements(env, v_ref, NULL);
++	glUniform4fv((GLint)location, (GLsizei)count, (const GLfloat *)(v + offset));
++	(*env)->ReleaseFloatArrayElements(env, v_ref, v, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4fv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass, jint location, jint count, jobject v_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *v = get_nio_buffer(env, v_buf, &array_ref, &array);
++	glUniform4fv((GLint)location, (GLsizei)count, (const GLfloat *)v);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4i(JNIEnv *env, jclass, jint location, jint x, jint y, jint z, jint w)
++{
++	glUniform4i((GLint)location, (GLint)x, (GLint)y, (GLint)z, (GLint)w);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4iv__II_3II(JNIEnv *env, jclass, jint location, jint count, jintArray v_ref, jint offset)
++{
++	jint *v = (*env)->GetIntArrayElements(env, v_ref, NULL);
++	glUniform4iv((GLint)location, (GLsizei)count, (const GLint *)(v + offset));
++	(*env)->ReleaseIntArrayElements(env, v_ref, v, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniform4iv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass, jint location, jint count, jobject v_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *v = get_nio_buffer(env, v_buf, &array_ref, &array);
++	glUniform4iv((GLint)location, (GLsizei)count, (const GLint *)v);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix2fv__IIZ_3FI(JNIEnv *env, jclass, jint location, jint count, jboolean transpose, jfloatArray value_ref, jint offset)
++{
++	jfloat *value = (*env)->GetFloatArrayElements(env, value_ref, NULL);
++	glUniformMatrix2fv((GLint)location, (GLsizei)count, (GLboolean)transpose, (const GLfloat *)(value + offset));
++	(*env)->ReleaseFloatArrayElements(env, value_ref, value, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix2fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass, jint location, jint count, jboolean transpose, jobject value_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *value = get_nio_buffer(env, value_buf, &array_ref, &array);
++	glUniformMatrix2fv((GLint)location, (GLsizei)count, (GLboolean)transpose, (const GLfloat *)value);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix3fv__IIZ_3FI(JNIEnv *env, jclass, jint location, jint count, jboolean transpose, jfloatArray value_ref, jint offset)
++{
++	jfloat *value = (*env)->GetFloatArrayElements(env, value_ref, NULL);
++	glUniformMatrix3fv((GLint)location, (GLsizei)count, (GLboolean)transpose, (const GLfloat *)(value + offset));
++	(*env)->ReleaseFloatArrayElements(env, value_ref, value, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix3fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass, jint location, jint count, jboolean transpose, jobject value_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *value = get_nio_buffer(env, value_buf, &array_ref, &array);
++	glUniformMatrix3fv((GLint)location, (GLsizei)count, (GLboolean)transpose, (const GLfloat *)value);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix4fv__IIZ_3FI(JNIEnv *env, jclass, jint location, jint count, jboolean transpose, jfloatArray value_ref, jint offset)
++{
++	jfloat *value = (*env)->GetFloatArrayElements(env, value_ref, NULL);
++	glUniformMatrix4fv((GLint)location, (GLsizei)count, (GLboolean)transpose, (const GLfloat *)(value + offset));
++	(*env)->ReleaseFloatArrayElements(env, value_ref, value, JNI_ABORT);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUniformMatrix4fv__IIZLjava_nio_FloatBuffer_2(JNIEnv *env, jclass, jint location, jint count, jboolean transpose, jobject value_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *value = get_nio_buffer(env, value_buf, &array_ref, &array);
++	glUniformMatrix4fv((GLint)location, (GLsizei)count, (GLboolean)transpose, (const GLfloat *)value);
++	release_nio_buffer(env, array_ref, array);
++}
++
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDrawArrays(JNIEnv *env, jclass, jint mode, jint first, jint count)
+ {
+ 	glDrawArrays((GLenum)mode, (GLint)first, (GLsizei)count);
+@@ -500,9 +697,13 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glColorMask(JNIEnv *env, jclas
+ 	glColorMask((GLboolean)red, (GLboolean)green, (GLboolean)blue, (GLboolean)alpha);
+ }
+ 
+-JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBufferSubData(JNIEnv *env, jclass this, jint target, jint offset, jint size, jobject data)
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBufferSubData(JNIEnv *env, jclass this, jint target, jint offset, jint size, jobject data_buf)
+ {
+-	glBufferSubData((GLenum)target, (GLintptr)offset, (GLsizeiptr)size, (void *)data);
++	jarray array_ref;
++	jbyte *array;
++	GLvoid *data = get_nio_buffer(env, data_buf, &array_ref, &array);
++	glBufferSubData((GLenum)target, (GLintptr)offset, (GLsizeiptr)size, data);
++	release_nio_buffer(env, array_ref, array);
+ }
+ 
+ JNIEXPORT jstring JNICALL Java_android_opengl_GLES20_glGetShaderInfoLog(JNIEnv *env, jclass this, jint shader)
+diff --git a/src/api-impl-jni/app/android_app_Dialog.c b/src/api-impl-jni/app/android_app_Dialog.c
+index 3eb505ca..01ef460d 100644
+--- a/src/api-impl-jni/app/android_app_Dialog.c
++++ b/src/api-impl-jni/app/android_app_Dialog.c
+@@ -55,6 +55,10 @@ JNIEXPORT jlong JNICALL Java_android_app_Dialog_nativeInit(JNIEnv *env, jobject
+ {
+ 	GtkWidget *decor_view = GTK_WIDGET(_PTR(decor_view_ptr));
+ 	GtkWidget *dialog = gtk_window_new();
++	gtk_widget_add_css_class(dialog, "neodesk-app");
++	const char *parent_title = window ? gtk_window_get_title(window) : NULL;
++	if (parent_title && *parent_title)
++		gtk_window_set_title(GTK_WINDOW(dialog), parent_title);
+ 	gtk_window_set_transient_for(GTK_WINDOW(dialog), window);
+ 	gtk_window_set_child(GTK_WINDOW(dialog), gtk_widget_get_parent(decor_view));
+ 	g_signal_connect(GTK_WINDOW(dialog), "close-request", G_CALLBACK(on_close_request), _REF(this));
+diff --git a/src/api-impl-jni/generated_headers/android_graphics_Paint.h b/src/api-impl-jni/generated_headers/android_graphics_Paint.h
+index 5c4623b7..17891c43 100644
+--- a/src/api-impl-jni/generated_headers/android_graphics_Paint.h
++++ b/src/api-impl-jni/generated_headers/android_graphics_Paint.h
+@@ -209,6 +209,14 @@ JNIEXPORT jfloat JNICALL Java_android_graphics_Paint_native_1get_1font_1metrics
+ JNIEXPORT jint JNICALL Java_android_graphics_Paint_native_1get_1font_1metrics_1int
+   (JNIEnv *, jclass, jlong, jobject);
+ 
++/*
++ * Class:     android_graphics_Paint
++ * Method:    native_measure_text
++ * Signature: (JLjava/lang/String;)F
++ */
++JNIEXPORT jfloat JNICALL Java_android_graphics_Paint_native_1measure_1text
++  (JNIEnv *, jclass, jlong, jstring);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/api-impl-jni/graphics/android_graphics_Paint.c b/src/api-impl-jni/graphics/android_graphics_Paint.c
+index b7a12a35..52d53fae 100644
+--- a/src/api-impl-jni/graphics/android_graphics_Paint.c
++++ b/src/api-impl-jni/graphics/android_graphics_Paint.c
+@@ -220,3 +220,24 @@ JNIEXPORT jint JNICALL Java_android_graphics_Paint_native_1get_1font_1metrics_1i
+ 	pango_font_metrics_unref(font_metrics);
+ 	return height;
+ }
++
++JNIEXPORT jfloat JNICALL Java_android_graphics_Paint_native_1measure_1text(JNIEnv *env, jclass clazz, jlong paint_ptr, jstring text_ptr)
++{
++	if (!text_ptr)
++		return 0.f;
++	struct AndroidPaint *paint = _PTR(paint_ptr);
++	if (!window) {
++		jsize len = (*env)->GetStringLength(env, text_ptr);
++		float sz = (float)pango_font_description_get_size(paint->font) / PANGO_SCALE;
++		return (float)len * (sz > 0.f ? sz : 14.f) * 0.6f;
++	}
++	PangoLayout *layout = pango_layout_new(gtk_widget_get_pango_context(window));
++	pango_layout_set_font_description(layout, paint->font);
++	const char *str = (*env)->GetStringUTFChars(env, text_ptr, NULL);
++	pango_layout_set_text(layout, str, -1);
++	(*env)->ReleaseStringUTFChars(env, text_ptr, str);
++	int width = 0;
++	pango_layout_get_size(layout, &width, NULL);
++	g_object_unref(layout);
++	return (jfloat)width / PANGO_SCALE;
++}
+diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
+index 758de960..d1e3054d 100644
+--- a/src/api-impl/android/app/Activity.java
++++ b/src/api-impl/android/app/Activity.java
+@@ -39,7 +39,7 @@ import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
+ 
+-public class Activity extends ContextThemeWrapper implements Window.Callback, LayoutInflater.Factory2 {
++public class Activity extends ContextThemeWrapper implements Window.Callback, LayoutInflater.Factory2, android.content.ComponentCallbacks2 {
+ 	private final static String TAG = "Activity";
+ 
+ 	public static final int RESULT_CANCELED = 0;
+@@ -358,6 +358,24 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		startActivityForResult(intent, requestCode, null);
+ 	}
+ 
++	public boolean startActivityIfNeeded(Intent intent, int requestCode) {
++		return startActivityIfNeeded(intent, requestCode, null);
++	}
++
++	public boolean startActivityIfNeeded(Intent intent, int requestCode, Bundle options) {
++		if (intent == null)
++			return false;
++		ComponentName target = intent.getComponent();
++		ComponentName current = getComponentName();
++		if (target != null && current != null && target.equals(current)
++		    && (intent.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0) {
++			onNewIntent(intent);
++			return false;
++		}
++		startActivityForResult(intent, requestCode, options);
++		return true;
++	}
++
+ 	public void setResult(int resultCode, Intent data) {
+ 		if (resultActivity != null) {
+ 			resultActivity.onActivityResult(resultRequestCode, resultCode, data);
+diff --git a/src/api-impl/android/app/Application.java b/src/api-impl/android/app/Application.java
+index 26643a2e..4eede6ba 100644
+--- a/src/api-impl/android/app/Application.java
++++ b/src/api-impl/android/app/Application.java
+@@ -9,7 +9,7 @@ import android.content.pm.PackageParser;
+ import android.content.res.Configuration;
+ import android.os.Bundle;
+ 
+-public class Application extends ContextWrapper {
++public class Application extends ContextWrapper implements android.content.ComponentCallbacks2 {
+ 	public long native_window;
+ 
+ 	@Export
+@@ -35,7 +35,42 @@ public class Application extends ContextWrapper {
+ 
+ 	@Export
+ 	String get_app_label() {
+-		return getString(this.get_atl_loaded_app().pkg.applicationInfo.labelRes);
++		PackageParser.Package pkg = this.get_atl_loaded_app().pkg;
++		if (pkg != null && pkg.applicationInfo != null) {
++			if (pkg.applicationInfo.nonLocalizedLabel != null) {
++				String s = pkg.applicationInfo.nonLocalizedLabel.toString().trim();
++				if (!s.isEmpty())
++					return s;
++			}
++			if (pkg.applicationInfo.labelRes != 0) {
++				try {
++					String s = getString(pkg.applicationInfo.labelRes);
++					if (s != null && !s.trim().isEmpty())
++						return s.trim();
++				} catch (android.content.res.Resources.NotFoundException ignored) {
++				}
++			}
++		}
++		if (pkg != null && pkg.activities != null) {
++			for (PackageParser.Activity act : pkg.activities) {
++				if (act == null || act.info == null)
++					continue;
++				if (act.info.nonLocalizedLabel != null) {
++					String s = act.info.nonLocalizedLabel.toString().trim();
++					if (!s.isEmpty())
++						return s;
++				}
++				if (act.info.labelRes != 0) {
++					try {
++						String s = getString(act.info.labelRes);
++						if (s != null && !s.trim().isEmpty())
++							return s.trim();
++					} catch (android.content.res.Resources.NotFoundException ignored) {
++					}
++				}
++			}
++		}
++		return getPackageName();
+ 	}
+ 
+ 	@Export
+diff --git a/src/api-impl/android/app/ContextImpl.java b/src/api-impl/android/app/ContextImpl.java
+index ae11e1db..422a87be 100644
+--- a/src/api-impl/android/app/ContextImpl.java
++++ b/src/api-impl/android/app/ContextImpl.java
+@@ -63,26 +63,37 @@ public final class ContextImpl extends Context {
+ 	private final JobScheduler job_scheduler = new JobScheduler(this);
+ 
+ 	private final int atl_flags;
++	private final String mAttributionTag;
+ 
+ 	public ContextImpl(Resources resources, ATLLoadedApp loadedApp, Resources.Theme theme) {
+-		this(resources, loadedApp, 0, 0);
++		this(resources, loadedApp, 0, 0, null);
+ 		getTheme().setTo(theme);
+ 	}
+ 
+ 	private ContextImpl(Resources resources, ATLLoadedApp loadedApp, Resources.Theme theme, int flags) {
+-		this(resources, loadedApp, 0, flags);
++		this(resources, loadedApp, 0, flags, null);
++		getTheme().setTo(theme);
++	}
++
++	private ContextImpl(Resources resources, ATLLoadedApp loadedApp, Resources.Theme theme, int flags, String attributionTag) {
++		this(resources, loadedApp, 0, flags, attributionTag);
+ 		getTheme().setTo(theme);
+ 	}
+ 
+ 	public ContextImpl(Resources resources, ATLLoadedApp loadedApp, int themeResource) {
+-		this(resources, loadedApp, themeResource, 0);
++		this(resources, loadedApp, themeResource, 0, null);
+ 	}
+ 
+ 	private ContextImpl(Resources resources, ATLLoadedApp loadedApp, int themeResource, int flags) {
++		this(resources, loadedApp, themeResource, flags, null);
++	}
++
++	private ContextImpl(Resources resources, ATLLoadedApp loadedApp, int themeResource, int flags, String attributionTag) {
+ 		this.resources = resources;
+ 		this.atl_loaded_app = loadedApp;
+ 		mThemeResource = themeResource;
+ 		this.atl_flags = flags;
++		this.mAttributionTag = attributionTag;
+ 	}
+ 
+ 	@Nullable
+@@ -453,7 +464,17 @@ public final class ContextImpl extends Context {
+ 
+ 	@Override
+ 	public Context createDisplayContext(Display display) {
+-		return new ContextImpl(getResources(), this.atl_loaded_app, getTheme(), this.atl_flags);
++		return new ContextImpl(getResources(), this.atl_loaded_app, getTheme(), this.atl_flags, this.mAttributionTag);
++	}
++
++	@Override
++	public String getAttributionTag() {
++		return this.mAttributionTag;
++	}
++
++	@Override
++	public Context createAttributionContext(String attributionTag) {
++		return new ContextImpl(getResources(), this.atl_loaded_app, getTheme(), this.atl_flags, attributionTag);
+ 	}
+ 
+ 	@Override
+diff --git a/src/api-impl/android/app/Notification.java b/src/api-impl/android/app/Notification.java
+index 54f49eac..656c6fd7 100644
+--- a/src/api-impl/android/app/Notification.java
++++ b/src/api-impl/android/app/Notification.java
+@@ -161,10 +161,15 @@ public class Notification implements Parcelable {
+ 		public Builder setSound(Uri sound, AudioAttributes audioAttributes) { return this; }
+ 
+ 		public Builder addAction(Action action) {
+-			notification.actions.add(action);
++			if (action != null)
++				notification.actions.add(action);
+ 			return this;
+ 		}
+ 
++		public Builder addAction(int icon, CharSequence title, PendingIntent intent) {
++			return addAction(new Action.Builder(icon, title, intent).build());
++		}
++
+ 		public Builder setStyle(Style style) {
+ 			notification.style = style;
+ 			if (style instanceof MediaStyle) {
+@@ -204,10 +209,20 @@ public class Notification implements Parcelable {
+ 
+ 	public static class Action {
+ 
+-		int icon;
+-		String title;
++		public int icon;
++		public String title;
++		public PendingIntent actionIntent;
+ 		PendingIntent intent;
+ 
++		public Action() {}
++
++		public Action(int icon, CharSequence title, PendingIntent intent) {
++			this.icon = icon;
++			this.title = title != null ? title.toString() : null;
++			this.intent = intent;
++			this.actionIntent = intent;
++		}
++
+ 		public String toString() {
+ 			return "Action [" + icon + ", " + title + ", " + intent + "]";
+ 		}
+diff --git a/src/api-impl/android/app/Service.java b/src/api-impl/android/app/Service.java
+index a3a52cde..a4fd6a97 100644
+--- a/src/api-impl/android/app/Service.java
++++ b/src/api-impl/android/app/Service.java
+@@ -5,7 +5,7 @@ import android.content.ContextWrapper;
+ import android.content.Intent;
+ import android.os.IBinder;
+ 
+-public abstract class Service extends ContextWrapper {
++public abstract class Service extends ContextWrapper implements android.content.ComponentCallbacks2 {
+ 
+ 	private int notification_id;
+ 
+diff --git a/src/api-impl/android/app/admin/DevicePolicyManager.java b/src/api-impl/android/app/admin/DevicePolicyManager.java
+index 2599f8cc..12ff4db1 100644
+--- a/src/api-impl/android/app/admin/DevicePolicyManager.java
++++ b/src/api-impl/android/app/admin/DevicePolicyManager.java
+@@ -1,4 +1,33 @@
+ package android.app.admin;
+ 
++import android.content.ComponentName;
++import java.util.Collections;
++import java.util.List;
++
+ public class DevicePolicyManager {
++	public static final int PASSWORD_QUALITY_UNSPECIFIED = 0;
++
++	public String getDeviceOwner() {
++		return null;
++	}
++
++	public ComponentName getProfileOwner() {
++		return null;
++	}
++
++	public boolean isDeviceOwnerApp(String packageName) {
++		return false;
++	}
++
++	public boolean isProfileOwnerApp(String packageName) {
++		return false;
++	}
++
++	public List<ComponentName> getActiveAdmins() {
++		return Collections.emptyList();
++	}
++
++	public int getPasswordQuality(ComponentName admin) {
++		return PASSWORD_QUALITY_UNSPECIFIED;
++	}
+ }
+diff --git a/src/api-impl/android/atl/ATLLoadedApp.java b/src/api-impl/android/atl/ATLLoadedApp.java
+index 6ca40db9..c13d0318 100644
+--- a/src/api-impl/android/atl/ATLLoadedApp.java
++++ b/src/api-impl/android/atl/ATLLoadedApp.java
+@@ -223,10 +223,26 @@ public final class ATLLoadedApp {
+ 		activity.intent = intent;
+ 		Resources r = this.createDefaultResources();
+ 		activity.atl_attach_base_context(new ContextImpl(r, this, theme_res));
+-		if (label_res != 0) {
+-			activity.setTitle(r.getText(label_res));
+-		} else if (pkg.applicationInfo.labelRes != 0) {
+-			activity.setTitle(r.getText(pkg.applicationInfo.labelRes));
++		CharSequence resolvedTitle = null;
++		for (PackageParser.Activity act : pkg.activities) {
++			if (className.equals(act.className) && act.info != null) {
++				if (act.info.nonLocalizedLabel != null && act.info.nonLocalizedLabel.length() > 0)
++					resolvedTitle = act.info.nonLocalizedLabel;
++				break;
++			}
++		}
++		if (resolvedTitle == null && label_res != 0) {
++			try { resolvedTitle = r.getText(label_res); } catch (android.content.res.Resources.NotFoundException ignored) {}
++		}
++		if (resolvedTitle == null && pkg.applicationInfo != null) {
++			if (pkg.applicationInfo.nonLocalizedLabel != null && pkg.applicationInfo.nonLocalizedLabel.length() > 0) {
++				resolvedTitle = pkg.applicationInfo.nonLocalizedLabel;
++			} else if (pkg.applicationInfo.labelRes != 0) {
++				try { resolvedTitle = r.getText(pkg.applicationInfo.labelRes); } catch (android.content.res.Resources.NotFoundException ignored) {}
++			}
++		}
++		if (resolvedTitle != null && resolvedTitle.length() > 0) {
++			activity.setTitle(resolvedTitle);
+ 		}
+ 		return activity;
+ 	}
+diff --git a/src/api-impl/android/content/Context.java b/src/api-impl/android/content/Context.java
+index 054fed0d..c0edcef9 100644
+--- a/src/api-impl/android/content/Context.java
++++ b/src/api-impl/android/content/Context.java
+@@ -599,6 +599,10 @@ public abstract class Context {
+ 	public String getAttributionTag() {
+ 		return null;
+ 	}
++
++	public Context createAttributionContext(String attributionTag) {
++		return this;
++	}
+ 	public abstract boolean isDeviceProtectedStorage();
+ 
+ 	public Drawable getWallpaper() {
+diff --git a/src/api-impl/android/content/ContextWrapper.java b/src/api-impl/android/content/ContextWrapper.java
+index 1dfe5085..258f08f8 100644
+--- a/src/api-impl/android/content/ContextWrapper.java
++++ b/src/api-impl/android/content/ContextWrapper.java
+@@ -106,6 +106,16 @@ public class ContextWrapper extends Context {
+ 		return this.baseContext.createDisplayContext(display);
+ 	}
+ 
++	@Override
++	public String getAttributionTag() {
++		return this.baseContext.getAttributionTag();
++	}
++
++	@Override
++	public Context createAttributionContext(String attributionTag) {
++		return this.baseContext.createAttributionContext(attributionTag);
++	}
++
+ 	@Override
+ 	public boolean isDeviceProtectedStorage() {
+ 		return this.baseContext.isDeviceProtectedStorage();
+diff --git a/src/api-impl/android/content/Intent.java b/src/api-impl/android/content/Intent.java
+index 17c04ccf..1df469c2 100644
+--- a/src/api-impl/android/content/Intent.java
++++ b/src/api-impl/android/content/Intent.java
+@@ -18,6 +18,8 @@ import java.util.Set;
+ import org.xmlpull.v1.XmlPullParser;
+ 
+ public class Intent implements Parcelable {
++	public static final int FLAG_ACTIVITY_SINGLE_TOP = 0x20000000;
++	public static final int FLAG_ACTIVITY_REORDER_TO_FRONT = 0x00020000;
+ 	public static final int FLAG_ACTIVITY_CLEAR_TOP = 1 << 26;
+ 	public static final int FLAG_GRANT_READ_URI_PERMISSION = 0x00000001;
+ 	public static final int FLAG_GRANT_WRITE_URI_PERMISSION = 0x00000002;
+diff --git a/src/api-impl/android/content/pm/PackageManager.java b/src/api-impl/android/content/pm/PackageManager.java
+index 82e54538..7b19a466 100644
+--- a/src/api-impl/android/content/pm/PackageManager.java
++++ b/src/api-impl/android/content/pm/PackageManager.java
+@@ -1214,6 +1214,9 @@ public class PackageManager {
+ 	 */
+ 	@SdkConstant(SdkConstantType.FEATURE)
+ 	public static final String FEATURE_APP_WIDGETS = "android.software.app_widgets";
++	public static final String FEATURE_WEBVIEW = "android.software.webview";
++	public static final String FEATURE_AUDIO_OUTPUT = "android.hardware.audio.output";
++	public static final String FEATURE_ETHERNET = "android.hardware.ethernet";
+ 
+ 	/**
+ 	 * Feature for {@link #getSystemAvailableFeatures} and
+@@ -2185,7 +2188,18 @@ public class PackageManager {
+ 	 * false.
+ 	 */
+ 	public boolean hasSystemFeature(String name) {
++		if (name == null)
++			return false;
+ 		switch (name) {
++			case FEATURE_WEBVIEW:
++			case FEATURE_AUDIO_OUTPUT:
++			case FEATURE_ETHERNET:
++			case FEATURE_WIFI:
++			case FEATURE_SCREEN_LANDSCAPE:
++			case FEATURE_SCREEN_PORTRAIT:
++			case FEATURE_TOUCHSCREEN:
++			case FEATURE_TOUCHSCREEN_MULTITOUCH:
++			case FEATURE_APP_WIDGETS:
+ 			case "android.hardware.touchscreen.multitouch.distinct":
+ 				return true;
+ 			case FEATURE_AUTOMOTIVE:
+diff --git a/src/api-impl/android/graphics/Paint.java b/src/api-impl/android/graphics/Paint.java
+index a38f2740..e0383cb1 100644
+--- a/src/api-impl/android/graphics/Paint.java
++++ b/src/api-impl/android/graphics/Paint.java
+@@ -107,12 +107,29 @@ public class Paint {
+ 	}
+ 
+ 	public float ascent() {
+-		return -getTextSize();
++		FontMetrics fm = new FontMetrics();
++		native_get_font_metrics(paint, fm);
++		return fm.ascent;
++	}
++
++	public float measureText(char[] text, int index, int count) {
++		if (text == null)
++			throw new IllegalArgumentException("text cannot be null");
++		if (index < 0 || count < 0 || index + count > text.length)
++			throw new IndexOutOfBoundsException();
++		if (count == 0)
++			return 0f;
++		return native_measure_text(paint, new String(text, index, count));
+ 	}
+ 
+-	public float measureText(char[] text, int index, int count) { return 10; }
+ 	public float measureText(String text, int start, int end) {
+-		return (end - start) * getTextSize() * .6f;
++		if (text == null)
++			throw new IllegalArgumentException("text cannot be null");
++		if (start < 0 || end < start || end > text.length())
++			throw new IndexOutOfBoundsException();
++		if (start == end)
++			return 0f;
++		return native_measure_text(paint, text.substring(start, end));
+ 	}
+ 	public float measureText(String text) {
+ 		return measureText(text, 0, text.length());
+@@ -233,7 +250,16 @@ public class Paint {
+ 	public /*native*/ float getTextSkewX() { return 0; }
+ 	public /*native*/ void setTextSkewX(float skewX) {}
+ 
+-	public /*native*/ float descent() { return 0; }
++	public float descent() {
++		FontMetrics fm = new FontMetrics();
++		native_get_font_metrics(paint, fm);
++		return fm.descent;
++	}
++
++	public float getFontSpacing() {
++		return native_get_font_metrics(paint, null);
++	}
++
+ 	public float getFontMetrics(FontMetrics metrics) {
+ 		return native_get_font_metrics(paint, metrics);
+ 	}
+@@ -451,4 +477,5 @@ public class Paint {
+ 	private static native void native_set_text_align(long paint, int align);
+ 	private static native float native_get_font_metrics(long paint, FontMetrics metrics);
+ 	private static native int native_get_font_metrics_int(long paint, FontMetricsInt metrics);
++	private static native float native_measure_text(long paint, String text);
+ }
+diff --git a/src/api-impl/android/net/NetworkInfo.java b/src/api-impl/android/net/NetworkInfo.java
+index 75fba76d..1dbe19ff 100644
+--- a/src/api-impl/android/net/NetworkInfo.java
++++ b/src/api-impl/android/net/NetworkInfo.java
+@@ -10,7 +10,21 @@ public class NetworkInfo {
+ 		UNKNOWN
+ 	}
+ 
+-	public enum DetailedState {}
++	public enum DetailedState {
++		IDLE,
++		SCANNING,
++		CONNECTING,
++		AUTHENTICATING,
++		OBTAINING_IPADDR,
++		CONNECTED,
++		SUSPENDED,
++		DISCONNECTING,
++		DISCONNECTED,
++		FAILED,
++		BLOCKED,
++		VERIFYING_POOR_LINK,
++		CAPTIVE_PORTAL_CHECK
++	}
+ 
+ 	private State state = State.DISCONNECTED;
+ 
+@@ -31,7 +45,7 @@ public class NetworkInfo {
+ 	}
+ 
+ 	public boolean isConnectedOrConnecting() {
+-		return state == State.CONNECTED;
++		return state == State.CONNECTED || state == State.CONNECTING;
+ 	}
+ 
+ 	public boolean isFailover() {
+@@ -47,19 +61,32 @@ public class NetworkInfo {
+ 	}
+ 
+ 	public String getTypeName() {
+-		return "UNKNOWN";
++		return state == State.CONNECTED ? "WIFI" : "NONE";
+ 	}
+ 
+ 	public String getSubtypeName() {
+-		return "UNKNOWN";
++		return "";
+ 	}
+ 
+ 	public boolean isAvailable() {
+-		return false;
++		return state == State.CONNECTED;
+ 	}
+ 
+ 	public DetailedState getDetailedState() {
+-		return null;
++		switch (state) {
++			case CONNECTED:
++				return DetailedState.CONNECTED;
++			case CONNECTING:
++				return DetailedState.CONNECTING;
++			case DISCONNECTING:
++				return DetailedState.DISCONNECTING;
++			case SUSPENDED:
++				return DetailedState.SUSPENDED;
++			case DISCONNECTED:
++				return DetailedState.DISCONNECTED;
++			default:
++				return DetailedState.IDLE;
++		}
+ 	}
+ 
+ 	public String getExtraInfo() {
+diff --git a/src/api-impl/android/net/NetworkRequest.java b/src/api-impl/android/net/NetworkRequest.java
+index 1aa9af26..42348967 100644
+--- a/src/api-impl/android/net/NetworkRequest.java
++++ b/src/api-impl/android/net/NetworkRequest.java
+@@ -1,14 +1,74 @@
+ package android.net;
+ 
++import java.util.Collections;
++import java.util.HashSet;
++import java.util.Set;
++
+ public class NetworkRequest {
++	private final Set<Integer> capabilities;
++	private final Set<Integer> transportTypes;
++
++	public NetworkRequest() {
++		this.capabilities = Collections.emptySet();
++		this.transportTypes = Collections.emptySet();
++	}
++
++	NetworkRequest(Set<Integer> capabilities, Set<Integer> transportTypes) {
++		this.capabilities = Collections.unmodifiableSet(new HashSet<>(capabilities));
++		this.transportTypes = Collections.unmodifiableSet(new HashSet<>(transportTypes));
++	}
++
++	public boolean hasCapability(int capability) {
++		return capabilities.contains(capability);
++	}
+ 
+-	public class Builder {
++	public boolean hasTransport(int transportType) {
++		return transportTypes.contains(transportType);
++	}
++
++	public static class Builder {
++		private final Set<Integer> capabilities = new HashSet<>();
++		private final Set<Integer> transportTypes = new HashSet<>();
++
++		public Builder() {
++			capabilities.add(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED);
++			capabilities.add(NetworkCapabilities.NET_CAPABILITY_TRUSTED);
++			capabilities.add(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
++		}
++
++		public Builder(NetworkRequest request) {
++			if (request != null) {
++				capabilities.addAll(request.capabilities);
++				transportTypes.addAll(request.transportTypes);
++			}
++		}
+ 
+ 		public NetworkRequest build() {
+-			return new NetworkRequest();
++			return new NetworkRequest(capabilities, transportTypes);
+ 		}
+ 
+ 		public Builder addCapability(int capability) {
++			capabilities.add(capability);
++			return this;
++		}
++
++		public Builder removeCapability(int capability) {
++			capabilities.remove(capability);
++			return this;
++		}
++
++		public Builder clearCapabilities() {
++			capabilities.clear();
++			return this;
++		}
++
++		public Builder addTransportType(int transportType) {
++			transportTypes.add(transportType);
++			return this;
++		}
++
++		public Builder removeTransportType(int transportType) {
++			transportTypes.remove(transportType);
+ 			return this;
+ 		}
+ 	}
+diff --git a/src/api-impl/android/net/http/AndroidHttpClient.java b/src/api-impl/android/net/http/AndroidHttpClient.java
+new file mode 100644
+index 00000000..fc8b209a
+--- /dev/null
++++ b/src/api-impl/android/net/http/AndroidHttpClient.java
+@@ -0,0 +1,144 @@
++package android.net.http;
++
++import android.content.Context;
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.util.zip.GZIPInputStream;
++import java.util.zip.GZIPOutputStream;
++import org.apache.http.Header;
++import org.apache.http.HttpEntity;
++import org.apache.http.HttpHost;
++import org.apache.http.HttpRequest;
++import org.apache.http.HttpResponse;
++import org.apache.http.client.ClientProtocolException;
++import org.apache.http.client.HttpClient;
++import org.apache.http.client.ResponseHandler;
++import org.apache.http.client.methods.HttpUriRequest;
++import org.apache.http.client.params.HttpClientParams;
++import org.apache.http.conn.ClientConnectionManager;
++import org.apache.http.conn.scheme.PlainSocketFactory;
++import org.apache.http.conn.scheme.Scheme;
++import org.apache.http.conn.scheme.SchemeRegistry;
++import org.apache.http.conn.ssl.SSLSocketFactory;
++import org.apache.http.entity.AbstractHttpEntity;
++import org.apache.http.entity.ByteArrayEntity;
++import org.apache.http.impl.client.DefaultHttpClient;
++import org.apache.http.impl.conn.tsccm.ThreadSafeClientConnManager;
++import org.apache.http.impl.cookie.DateParseException;
++import org.apache.http.impl.cookie.DateUtils;
++import org.apache.http.params.BasicHttpParams;
++import org.apache.http.params.HttpConnectionParams;
++import org.apache.http.params.HttpParams;
++import org.apache.http.params.HttpProtocolParams;
++import org.apache.http.protocol.HttpContext;
++
++public final class AndroidHttpClient implements HttpClient {
++	public static long DEFAULT_SYNC_MIN_GZIP_BYTES = 256;
++	private static final int SOCKET_OPERATION_TIMEOUT = 60 * 1000;
++
++	private final HttpClient delegate;
++
++	public static AndroidHttpClient newInstance(String userAgent, Context context) {
++		HttpParams params = new BasicHttpParams();
++		HttpConnectionParams.setStaleCheckingEnabled(params, false);
++		HttpConnectionParams.setConnectionTimeout(params, SOCKET_OPERATION_TIMEOUT);
++		HttpConnectionParams.setSoTimeout(params, SOCKET_OPERATION_TIMEOUT);
++		HttpConnectionParams.setSocketBufferSize(params, 8192);
++		HttpClientParams.setRedirecting(params, false);
++		if (userAgent != null) {
++			HttpProtocolParams.setUserAgent(params, userAgent);
++		}
++		SchemeRegistry schemeRegistry = new SchemeRegistry();
++		schemeRegistry.register(new Scheme("http", PlainSocketFactory.getSocketFactory(), 80));
++		schemeRegistry.register(new Scheme("https", SSLSocketFactory.getSocketFactory(), 443));
++		ClientConnectionManager manager = new ThreadSafeClientConnManager(params, schemeRegistry);
++		return new AndroidHttpClient(manager, params);
++	}
++
++	public static AndroidHttpClient newInstance(String userAgent) {
++		return newInstance(userAgent, null);
++	}
++
++	private AndroidHttpClient(ClientConnectionManager ccm, HttpParams params) {
++		this.delegate = new DefaultHttpClient(ccm, params);
++	}
++
++	public static void modifyRequestToAcceptGzipResponse(HttpRequest request) {
++		request.addHeader("Accept-Encoding", "gzip");
++	}
++
++	public static InputStream getUngzippedContent(HttpEntity entity) throws IOException {
++		InputStream responseStream = entity.getContent();
++		if (responseStream == null) return null;
++		Header header = entity.getContentEncoding();
++		if (header == null) return responseStream;
++		String contentEncoding = header.getValue();
++		if (contentEncoding == null) return responseStream;
++		if (contentEncoding.contains("gzip")) {
++			responseStream = new GZIPInputStream(responseStream);
++		}
++		return responseStream;
++	}
++
++	public static AbstractHttpEntity getCompressedEntity(byte[] data, android.content.ContentResolver resolver) throws IOException {
++		AbstractHttpEntity entity;
++		if (data.length < getMinGzipSize(resolver)) {
++			entity = new ByteArrayEntity(data);
++		} else {
++			ByteArrayOutputStream arr = new ByteArrayOutputStream();
++			GZIPOutputStream zipper = new GZIPOutputStream(arr);
++			zipper.write(data);
++			zipper.close();
++			entity = new ByteArrayEntity(arr.toByteArray());
++			entity.setContentEncoding("gzip");
++		}
++		return entity;
++	}
++
++	public static long getMinGzipSize(android.content.ContentResolver resolver) {
++		return DEFAULT_SYNC_MIN_GZIP_BYTES;
++	}
++
++	public static long parseDate(String dateString) {
++		try {
++			return DateUtils.parseDate(dateString).getTime();
++		} catch (DateParseException e) {
++			throw new IllegalArgumentException("Invalid date: " + dateString, e);
++		}
++	}
++
++	public void close() {
++		getConnectionManager().shutdown();
++	}
++
++	@Override
++	public HttpParams getParams() { return delegate.getParams(); }
++
++	@Override
++	public ClientConnectionManager getConnectionManager() { return delegate.getConnectionManager(); }
++
++	@Override
++	public HttpResponse execute(HttpUriRequest request) throws IOException { return delegate.execute(request); }
++
++	@Override
++	public HttpResponse execute(HttpUriRequest request, HttpContext context) throws IOException { return delegate.execute(request, context); }
++
++	@Override
++	public HttpResponse execute(HttpHost target, HttpRequest request) throws IOException { return delegate.execute(target, request); }
++
++	@Override
++	public HttpResponse execute(HttpHost target, HttpRequest request, HttpContext context) throws IOException { return delegate.execute(target, request, context); }
++
++	@Override
++	public <T> T execute(HttpUriRequest request, ResponseHandler<? extends T> responseHandler) throws IOException, ClientProtocolException { return delegate.execute(request, responseHandler); }
++
++	@Override
++	public <T> T execute(HttpUriRequest request, ResponseHandler<? extends T> responseHandler, HttpContext context) throws IOException, ClientProtocolException { return delegate.execute(request, responseHandler, context); }
++
++	@Override
++	public <T> T execute(HttpHost target, HttpRequest request, ResponseHandler<? extends T> responseHandler) throws IOException, ClientProtocolException { return delegate.execute(target, request, responseHandler); }
++
++	@Override
++	public <T> T execute(HttpHost target, HttpRequest request, ResponseHandler<? extends T> responseHandler, HttpContext context) throws IOException, ClientProtocolException { return delegate.execute(target, request, responseHandler, context); }
++}
+diff --git a/src/api-impl/android/os/UserManager.java b/src/api-impl/android/os/UserManager.java
+index f45ca945..a7ebcf8f 100644
+--- a/src/api-impl/android/os/UserManager.java
++++ b/src/api-impl/android/os/UserManager.java
+@@ -1,14 +1,46 @@
+ package android.os;
+ 
++import java.util.Collections;
++import java.util.List;
++
+ public class UserManager {
+ 	public boolean isUserUnlocked() {
+ 		return true;
+ 	}
++
++	public boolean isUserUnlocked(UserHandle user) {
++		return true;
++	}
++
++	public boolean isUserRunning(UserHandle user) {
++		return true;
++	}
++
++	public boolean isUserRunningOrStopping(UserHandle user) {
++		return true;
++	}
++
++	public boolean isSystemUser() {
++		return true;
++	}
++
++	public boolean isAdminUser() {
++		return true;
++	}
++
++	public int getUserCount() {
++		return 1;
++	}
++
++	public List<UserHandle> getUserProfiles() {
++		return Collections.singletonList(Process.myUserHandle());
++	}
++
+ 	public static boolean supportsMultipleUsers() {
+ 		return false;
+ 	}
+ 
+ 	public long getSerialNumberForUser(UserHandle user) {
+-		return user.getIdentifier();
++		return user != null ? user.getIdentifier() : 0L;
+ 	}
+ }
+diff --git a/src/api-impl/android/provider/DeviceConfig.java b/src/api-impl/android/provider/DeviceConfig.java
+new file mode 100644
+index 00000000..298630b6
+--- /dev/null
++++ b/src/api-impl/android/provider/DeviceConfig.java
+@@ -0,0 +1,197 @@
++package android.provider;
++
++import java.util.Collections;
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.Executor;
++
++public final class DeviceConfig {
++	private static final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> STORE = new ConcurrentHashMap<>();
++	private static final CopyOnWriteArrayList<ListenerEntry> LISTENERS = new CopyOnWriteArrayList<>();
++
++	private DeviceConfig() {}
++
++	public interface OnPropertiesChangedListener {
++		void onPropertiesChanged(Properties properties);
++	}
++
++	private static final class ListenerEntry {
++		final String namespace;
++		final Executor executor;
++		final OnPropertiesChangedListener listener;
++
++		ListenerEntry(String namespace, Executor executor, OnPropertiesChangedListener listener) {
++			this.namespace = namespace;
++			this.executor = executor;
++			this.listener = listener;
++		}
++	}
++
++	public static class Properties {
++		private final String namespace;
++		private final Map<String, String> values;
++
++		public Properties(String namespace, Map<String, String> keyValueMap) {
++			this.namespace = namespace;
++			this.values = keyValueMap != null ? new HashMap<>(keyValueMap) : new HashMap<>();
++		}
++
++		public String getNamespace() { return namespace; }
++		public Set<String> getKeyset() { return Collections.unmodifiableSet(new HashSet<>(values.keySet())); }
++		public String getString(String name, String defaultValue) {
++			String v = values.get(name);
++			return v != null ? v : defaultValue;
++		}
++		public boolean getBoolean(String name, boolean defaultValue) {
++			String v = values.get(name);
++			return v != null ? Boolean.parseBoolean(v) : defaultValue;
++		}
++		public int getInt(String name, int defaultValue) {
++			String v = values.get(name);
++			if (v == null) return defaultValue;
++			try { return Integer.parseInt(v); } catch (NumberFormatException e) { return defaultValue; }
++		}
++		public long getLong(String name, long defaultValue) {
++			String v = values.get(name);
++			if (v == null) return defaultValue;
++			try { return Long.parseLong(v); } catch (NumberFormatException e) { return defaultValue; }
++		}
++		public float getFloat(String name, float defaultValue) {
++			String v = values.get(name);
++			if (v == null) return defaultValue;
++			try { return Float.parseFloat(v); } catch (NumberFormatException e) { return defaultValue; }
++		}
++
++		public static final class Builder {
++			private final String namespace;
++			private final Map<String, String> values = new HashMap<>();
++
++			public Builder(String namespace) { this.namespace = namespace; }
++			public Builder setString(String name, String value) { values.put(name, value); return this; }
++			public Builder setBoolean(String name, boolean value) { values.put(name, Boolean.toString(value)); return this; }
++			public Builder setInt(String name, int value) { values.put(name, Integer.toString(value)); return this; }
++			public Builder setLong(String name, long value) { values.put(name, Long.toString(value)); return this; }
++			public Builder setFloat(String name, float value) { values.put(name, Float.toString(value)); return this; }
++			public Properties build() { return new Properties(namespace, values); }
++		}
++	}
++
++	public static String getProperty(String namespace, String name) {
++		if (namespace == null || name == null) return null;
++		ConcurrentHashMap<String, String> ns = STORE.get(namespace);
++		return ns != null ? ns.get(name) : null;
++	}
++
++	public static Properties getProperties(String namespace, String... names) {
++		Map<String, String> out = new HashMap<>();
++		ConcurrentHashMap<String, String> ns = namespace != null ? STORE.get(namespace) : null;
++		if (ns != null) {
++			if (names == null || names.length == 0) {
++				out.putAll(ns);
++			} else {
++				for (String k : names) {
++					if (k != null && ns.containsKey(k)) out.put(k, ns.get(k));
++				}
++			}
++		}
++		return new Properties(namespace, out);
++	}
++
++	public static String getString(String namespace, String name, String defaultValue) {
++		String v = getProperty(namespace, name);
++		return v != null ? v : defaultValue;
++	}
++
++	public static boolean getBoolean(String namespace, String name, boolean defaultValue) {
++		String v = getProperty(namespace, name);
++		return v != null ? Boolean.parseBoolean(v) : defaultValue;
++	}
++
++	public static int getInt(String namespace, String name, int defaultValue) {
++		String v = getProperty(namespace, name);
++		if (v == null) return defaultValue;
++		try { return Integer.parseInt(v); } catch (NumberFormatException e) { return defaultValue; }
++	}
++
++	public static long getLong(String namespace, String name, long defaultValue) {
++		String v = getProperty(namespace, name);
++		if (v == null) return defaultValue;
++		try { return Long.parseLong(v); } catch (NumberFormatException e) { return defaultValue; }
++	}
++
++	public static float getFloat(String namespace, String name, float defaultValue) {
++		String v = getProperty(namespace, name);
++		if (v == null) return defaultValue;
++		try { return Float.parseFloat(v); } catch (NumberFormatException e) { return defaultValue; }
++	}
++
++	public static boolean setProperty(String namespace, String name, String value, boolean makeDefault) {
++		if (namespace == null || name == null) return false;
++		ConcurrentHashMap<String, String> ns = getOrCreateNamespace(namespace);
++		if (value == null) ns.remove(name); else ns.put(name, value);
++		notifyListeners(namespace, Collections.singletonMap(name, value));
++		return true;
++	}
++
++	public static boolean setProperties(Properties properties) {
++		if (properties == null || properties.getNamespace() == null) return false;
++		String nsName = properties.getNamespace();
++		ConcurrentHashMap<String, String> ns = getOrCreateNamespace(nsName);
++		Map<String, String> delta = new HashMap<>();
++		for (String k : properties.getKeyset()) {
++			String v = properties.getString(k, null);
++			if (v == null) ns.remove(k); else ns.put(k, v);
++			delta.put(k, v);
++		}
++		notifyListeners(nsName, delta);
++		return true;
++	}
++
++	private static ConcurrentHashMap<String, String> getOrCreateNamespace(String namespace) {
++		ConcurrentHashMap<String, String> ns = STORE.get(namespace);
++		if (ns == null) {
++			ConcurrentHashMap<String, String> created = new ConcurrentHashMap<>();
++			ConcurrentHashMap<String, String> existing = STORE.putIfAbsent(namespace, created);
++			ns = existing != null ? existing : created;
++		}
++		return ns;
++	}
++
++	public static boolean deleteProperty(String namespace, String name) {
++		return setProperty(namespace, name, null, false);
++	}
++
++	public static void addOnPropertiesChangedListener(String namespace, Executor executor, OnPropertiesChangedListener listener) {
++		if (namespace == null || executor == null || listener == null) return;
++		removeOnPropertiesChangedListener(listener);
++		LISTENERS.add(new ListenerEntry(namespace, executor, listener));
++	}
++
++	public static void removeOnPropertiesChangedListener(OnPropertiesChangedListener listener) {
++		if (listener == null) return;
++		List<ListenerEntry> toRemove = new java.util.ArrayList<>();
++		for (ListenerEntry e : LISTENERS) {
++			if (e.listener == listener) toRemove.add(e);
++		}
++		LISTENERS.removeAll(toRemove);
++	}
++
++	private static void notifyListeners(String namespace, Map<String, String> delta) {
++		final Properties props = new Properties(namespace, delta);
++		for (final ListenerEntry e : LISTENERS) {
++			if (namespace.equals(e.namespace)) {
++				e.executor.execute(new Runnable() {
++					@Override
++					public void run() {
++						e.listener.onPropertiesChanged(props);
++					}
++				});
++			}
++		}
++	}
++}
+diff --git a/src/api-impl/android/service/autofill/AutofillService.java b/src/api-impl/android/service/autofill/AutofillService.java
+new file mode 100644
+index 00000000..ed81ebe8
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/AutofillService.java
+@@ -0,0 +1,34 @@
++package android.service.autofill;
++
++import android.app.Service;
++import android.content.Intent;
++import android.os.Binder;
++import android.os.CancellationSignal;
++import android.os.IBinder;
++
++public abstract class AutofillService extends Service {
++	public static final String SERVICE_INTERFACE = "android.service.autofill.AutofillService";
++	public static final String SERVICE_META_DATA = "android.autofill";
++
++	private final IBinder binder = new Binder();
++
++	@Override
++	public final IBinder onBind(Intent intent) {
++		if (SERVICE_INTERFACE.equals(intent != null ? intent.getAction() : null)) {
++			return binder;
++		}
++		return null;
++	}
++
++	public void onConnected() {}
++
++	public abstract void onFillRequest(FillRequest request, CancellationSignal cancellationSignal, FillCallback callback);
++
++	public abstract void onSaveRequest(SaveRequest request, SaveCallback callback);
++
++	public void onDisconnected() {}
++
++	public final FillEventHistory getFillEventHistory() {
++		return null;
++	}
++}
+diff --git a/src/api-impl/android/service/autofill/Dataset.java b/src/api-impl/android/service/autofill/Dataset.java
+new file mode 100644
+index 00000000..c8e28e0c
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/Dataset.java
+@@ -0,0 +1,70 @@
++package android.service.autofill;
++
++import android.content.IntentSender;
++import android.view.autofill.AutofillId;
++import android.view.autofill.AutofillValue;
++import android.widget.RemoteViews;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++public final class Dataset {
++	private final List<AutofillId> fieldIds;
++	private final List<AutofillValue> fieldValues;
++	private final RemoteViews presentation;
++	private final IntentSender authentication;
++	private final String id;
++
++	private Dataset(Builder b) {
++		this.fieldIds = Collections.unmodifiableList(new ArrayList<>(b.fieldIds));
++		this.fieldValues = Collections.unmodifiableList(new ArrayList<>(b.fieldValues));
++		this.presentation = b.presentation;
++		this.authentication = b.authentication;
++		this.id = b.id;
++	}
++
++	public List<AutofillId> getFieldIds() { return fieldIds; }
++	public List<AutofillValue> getFieldValues() { return fieldValues; }
++	public RemoteViews getPresentation() { return presentation; }
++	public IntentSender getAuthentication() { return authentication; }
++	public String getId() { return id; }
++
++	public static final class Builder {
++		private final List<AutofillId> fieldIds = new ArrayList<>();
++		private final List<AutofillValue> fieldValues = new ArrayList<>();
++		private RemoteViews presentation;
++		private IntentSender authentication;
++		private String id;
++
++		public Builder() {}
++		public Builder(RemoteViews presentation) { this.presentation = presentation; }
++
++		public Builder setValue(AutofillId id, AutofillValue value) {
++			fieldIds.add(id);
++			fieldValues.add(value);
++			return this;
++		}
++
++		public Builder setValue(AutofillId id, AutofillValue value, RemoteViews presentation) {
++			fieldIds.add(id);
++			fieldValues.add(value);
++			if (this.presentation == null)
++				this.presentation = presentation;
++			return this;
++		}
++
++		public Builder setAuthentication(IntentSender authentication) {
++			this.authentication = authentication;
++			return this;
++		}
++
++		public Builder setId(String id) {
++			this.id = id;
++			return this;
++		}
++
++		public Dataset build() {
++			return new Dataset(this);
++		}
++	}
++}
+diff --git a/src/api-impl/android/service/autofill/FillCallback.java b/src/api-impl/android/service/autofill/FillCallback.java
+new file mode 100644
+index 00000000..8500e060
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/FillCallback.java
+@@ -0,0 +1,24 @@
++package android.service.autofill;
++
++public final class FillCallback {
++	private FillResponse response;
++	private CharSequence failureMessage;
++	private boolean called;
++
++	public void onSuccess(FillResponse response) {
++		if (called)
++			throw new IllegalStateException("Already called");
++		called = true;
++		this.response = response;
++	}
++
++	public void onFailure(CharSequence message) {
++		if (called)
++			throw new IllegalStateException("Already called");
++		called = true;
++		this.failureMessage = message;
++	}
++
++	public FillResponse getResponse() { return response; }
++	public CharSequence getFailureMessage() { return failureMessage; }
++}
+diff --git a/src/api-impl/android/service/autofill/FillContext.java b/src/api-impl/android/service/autofill/FillContext.java
+new file mode 100644
+index 00000000..9879aab9
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/FillContext.java
+@@ -0,0 +1,21 @@
++package android.service.autofill;
++
++import android.view.autofill.AutofillId;
++
++public final class FillContext {
++	private final int requestId;
++	private final AutofillId focusedId;
++
++	public FillContext(int requestId, AutofillId focusedId) {
++		this.requestId = requestId;
++		this.focusedId = focusedId;
++	}
++
++	public int getRequestId() {
++		return requestId;
++	}
++
++	public AutofillId getFocusedId() {
++		return focusedId;
++	}
++}
+diff --git a/src/api-impl/android/service/autofill/FillEventHistory.java b/src/api-impl/android/service/autofill/FillEventHistory.java
+new file mode 100644
+index 00000000..25d3f51a
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/FillEventHistory.java
+@@ -0,0 +1,53 @@
++package android.service.autofill;
++
++import android.os.Bundle;
++import java.util.Collections;
++import java.util.List;
++
++public final class FillEventHistory {
++	private final Bundle clientState;
++	private final List<Event> events;
++
++	public FillEventHistory(Bundle clientState, List<Event> events) {
++		this.clientState = clientState;
++		this.events = events != null ? Collections.unmodifiableList(events) : Collections.emptyList();
++	}
++
++	public Bundle getClientState() {
++		return clientState;
++	}
++
++	public List<Event> getEvents() {
++		return events;
++	}
++
++	public static final class Event {
++		public static final int TYPE_DATASET_SELECTED = 0;
++		public static final int TYPE_DATASET_AUTHENTICATION_SELECTED = 1;
++		public static final int TYPE_AUTHENTICATION_SELECTED = 2;
++		public static final int TYPE_SAVE_SHOWN = 3;
++		public static final int TYPE_CONTEXT_COMMITTED = 4;
++
++		private final int eventType;
++		private final String datasetId;
++		private final Bundle clientState;
++
++		public Event(int eventType, String datasetId, Bundle clientState) {
++			this.eventType = eventType;
++			this.datasetId = datasetId;
++			this.clientState = clientState;
++		}
++
++		public int getType() {
++			return eventType;
++		}
++
++		public String getDatasetId() {
++			return datasetId;
++		}
++
++		public Bundle getClientState() {
++			return clientState;
++		}
++	}
++}
+diff --git a/src/api-impl/android/service/autofill/FillRequest.java b/src/api-impl/android/service/autofill/FillRequest.java
+new file mode 100644
+index 00000000..03d3c217
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/FillRequest.java
+@@ -0,0 +1,28 @@
++package android.service.autofill;
++
++import android.os.Bundle;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++public final class FillRequest {
++	public static final int FLAG_MANUAL_REQUEST = 0x1;
++	public static final int FLAG_COMPATIBILITY_MODE_REQUEST = 0x2;
++
++	private final int id;
++	private final List<FillContext> contexts;
++	private final Bundle clientState;
++	private final int flags;
++
++	public FillRequest(int id, List<FillContext> contexts, Bundle clientState, int flags) {
++		this.id = id;
++		this.contexts = contexts != null ? Collections.unmodifiableList(new ArrayList<>(contexts)) : Collections.emptyList();
++		this.clientState = clientState;
++		this.flags = flags;
++	}
++
++	public int getId() { return id; }
++	public List<FillContext> getFillContexts() { return contexts; }
++	public Bundle getClientState() { return clientState; }
++	public int getFlags() { return flags; }
++}
+diff --git a/src/api-impl/android/service/autofill/FillResponse.java b/src/api-impl/android/service/autofill/FillResponse.java
+new file mode 100644
+index 00000000..9fa7c848
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/FillResponse.java
+@@ -0,0 +1,82 @@
++package android.service.autofill;
++
++import android.content.IntentSender;
++import android.os.Bundle;
++import android.view.autofill.AutofillId;
++import android.widget.RemoteViews;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++public final class FillResponse {
++	public static final int FLAG_TRACK_CONTEXT_COMMITED = 0x1;
++	public static final int FLAG_DISABLE_ACTIVITY_ONLY = 0x2;
++
++	private final List<Dataset> datasets;
++	private final SaveInfo saveInfo;
++	private final Bundle clientState;
++	private final IntentSender authentication;
++	private final AutofillId[] authenticationIds;
++	private final RemoteViews presentation;
++	private final int flags;
++
++	private FillResponse(Builder b) {
++		this.datasets = Collections.unmodifiableList(new ArrayList<>(b.datasets));
++		this.saveInfo = b.saveInfo;
++		this.clientState = b.clientState;
++		this.authentication = b.authentication;
++		this.authenticationIds = b.authenticationIds;
++		this.presentation = b.presentation;
++		this.flags = b.flags;
++	}
++
++	public List<Dataset> getDatasets() { return datasets; }
++	public SaveInfo getSaveInfo() { return saveInfo; }
++	public Bundle getClientState() { return clientState; }
++	public int getFlags() { return flags; }
++
++	public static final class Builder {
++		private final List<Dataset> datasets = new ArrayList<>();
++		private SaveInfo saveInfo;
++		private Bundle clientState;
++		private IntentSender authentication;
++		private AutofillId[] authenticationIds;
++		private RemoteViews presentation;
++		private int flags;
++
++		public Builder addDataset(Dataset dataset) {
++			if (dataset != null) datasets.add(dataset);
++			return this;
++		}
++
++		public Builder setSaveInfo(SaveInfo saveInfo) {
++			this.saveInfo = saveInfo;
++			return this;
++		}
++
++		public Builder setClientState(Bundle clientState) {
++			this.clientState = clientState;
++			return this;
++		}
++
++		public Builder setAuthentication(AutofillId[] ids, IntentSender authentication, RemoteViews presentation) {
++			this.authenticationIds = ids;
++			this.authentication = authentication;
++			this.presentation = presentation;
++			return this;
++		}
++
++		public Builder setIgnoredIds(AutofillId... ids) {
++			return this;
++		}
++
++		public Builder setFlags(int flags) {
++			this.flags = flags;
++			return this;
++		}
++
++		public FillResponse build() {
++			return new FillResponse(this);
++		}
++	}
++}
+diff --git a/src/api-impl/android/service/autofill/SaveCallback.java b/src/api-impl/android/service/autofill/SaveCallback.java
+new file mode 100644
+index 00000000..466ec454
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/SaveCallback.java
+@@ -0,0 +1,32 @@
++package android.service.autofill;
++
++import android.content.IntentSender;
++
++public final class SaveCallback {
++	private boolean called;
++	private CharSequence failureMessage;
++	private IntentSender intentSender;
++
++	public void onSuccess() {
++		if (called)
++			throw new IllegalStateException("Already called");
++		called = true;
++	}
++
++	public void onSuccess(IntentSender intentSender) {
++		if (called)
++			throw new IllegalStateException("Already called");
++		called = true;
++		this.intentSender = intentSender;
++	}
++
++	public void onFailure(CharSequence message) {
++		if (called)
++			throw new IllegalStateException("Already called");
++		called = true;
++		this.failureMessage = message;
++	}
++
++	public CharSequence getFailureMessage() { return failureMessage; }
++	public IntentSender getIntentSender() { return intentSender; }
++}
+diff --git a/src/api-impl/android/service/autofill/SaveInfo.java b/src/api-impl/android/service/autofill/SaveInfo.java
+new file mode 100644
+index 00000000..24c28671
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/SaveInfo.java
+@@ -0,0 +1,72 @@
++package android.service.autofill;
++
++import android.view.autofill.AutofillId;
++import java.util.Arrays;
++
++public final class SaveInfo {
++	public static final int SAVE_DATA_TYPE_GENERIC = 0x0;
++	public static final int SAVE_DATA_TYPE_PASSWORD = 0x1;
++	public static final int SAVE_DATA_TYPE_ADDRESS = 0x2;
++	public static final int SAVE_DATA_TYPE_CREDIT_CARD = 0x4;
++	public static final int SAVE_DATA_TYPE_USERNAME = 0x8;
++	public static final int SAVE_DATA_TYPE_EMAIL_ADDRESS = 0x10;
++	public static final int FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE = 0x1;
++	public static final int FLAG_DONT_SAVE_ON_FINISH = 0x2;
++
++	private final int type;
++	private final AutofillId[] requiredIds;
++	private final AutofillId[] optionalIds;
++	private final CharSequence description;
++	private final int flags;
++
++	private SaveInfo(Builder b) {
++		this.type = b.type;
++		this.requiredIds = b.requiredIds != null ? Arrays.copyOf(b.requiredIds, b.requiredIds.length) : null;
++		this.optionalIds = b.optionalIds != null ? Arrays.copyOf(b.optionalIds, b.optionalIds.length) : null;
++		this.description = b.description;
++		this.flags = b.flags;
++	}
++
++	public int getType() { return type; }
++	public AutofillId[] getRequiredIds() { return requiredIds; }
++	public AutofillId[] getOptionalIds() { return optionalIds; }
++	public CharSequence getDescription() { return description; }
++	public int getFlags() { return flags; }
++
++	public static final class Builder {
++		private final int type;
++		private final AutofillId[] requiredIds;
++		private AutofillId[] optionalIds;
++		private CharSequence description;
++		private int flags;
++
++		public Builder(int type, AutofillId[] requiredIds) {
++			this.type = type;
++			this.requiredIds = requiredIds;
++		}
++
++		public Builder(int type) {
++			this.type = type;
++			this.requiredIds = null;
++		}
++
++		public Builder setOptionalIds(AutofillId[] ids) {
++			this.optionalIds = ids;
++			return this;
++		}
++
++		public Builder setDescription(CharSequence description) {
++			this.description = description;
++			return this;
++		}
++
++		public Builder setFlags(int flags) {
++			this.flags = flags;
++			return this;
++		}
++
++		public SaveInfo build() {
++			return new SaveInfo(this);
++		}
++	}
++}
+diff --git a/src/api-impl/android/service/autofill/SaveRequest.java b/src/api-impl/android/service/autofill/SaveRequest.java
+new file mode 100644
+index 00000000..ae093914
+--- /dev/null
++++ b/src/api-impl/android/service/autofill/SaveRequest.java
+@@ -0,0 +1,22 @@
++package android.service.autofill;
++
++import android.os.Bundle;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++public final class SaveRequest {
++	private final List<FillContext> contexts;
++	private final Bundle clientState;
++	private final List<String> datasetIds;
++
++	public SaveRequest(List<FillContext> contexts, Bundle clientState, List<String> datasetIds) {
++		this.contexts = contexts != null ? Collections.unmodifiableList(new ArrayList<>(contexts)) : Collections.emptyList();
++		this.clientState = clientState;
++		this.datasetIds = datasetIds != null ? Collections.unmodifiableList(new ArrayList<>(datasetIds)) : Collections.emptyList();
++	}
++
++	public List<FillContext> getFillContexts() { return contexts; }
++	public Bundle getClientState() { return clientState; }
++	public List<String> getDatasetIds() { return datasetIds; }
++}
+diff --git a/src/api-impl/android/speech/tts/TextToSpeech.java b/src/api-impl/android/speech/tts/TextToSpeech.java
+index 1061aa87..7b2de1fc 100644
+--- a/src/api-impl/android/speech/tts/TextToSpeech.java
++++ b/src/api-impl/android/speech/tts/TextToSpeech.java
+@@ -4,8 +4,13 @@ import android.atl.annotation.Export;
+ import android.content.Context;
+ import android.os.Handler;
+ import android.os.Looper;
++import android.os.Bundle;
++import java.util.Collections;
+ import java.util.HashMap;
++import java.util.HashSet;
++import java.util.List;
+ import java.util.Locale;
++import java.util.Set;
+ 
+ public class TextToSpeech {
+ 	public static final int ERROR = -1;
+@@ -21,6 +26,25 @@ public class TextToSpeech {
+ 
+ 	long spd_connection;
+ 
++	public static class EngineInfo {
++		public String name;
++		public String label;
++		public int icon;
++		public boolean system;
++		public int priority;
++
++		public EngineInfo() {}
++		public EngineInfo(String name, String label) {
++			this.name = name;
++			this.label = label;
++			this.system = true;
++		}
++	}
++
++	public TextToSpeech(Context context, OnInitListener listener, String engine) {
++		this(context, listener);
++	}
++
+ 	public TextToSpeech(Context context, OnInitListener listener) {
+ 		default_voice = new Voice(context.getResources().getConfiguration().locale);
+ 		current_voice = default_voice;
+@@ -51,6 +75,62 @@ public class TextToSpeech {
+ 		return SUCCESS;
+ 	}
+ 
++	public static int getMaxSpeechInputLength() {
++		return 4000;
++	}
++
++	public String getDefaultEngine() {
++		return "org.freedesktop.speech-dispatcher";
++	}
++
++	public List<EngineInfo> getEngines() {
++		return Collections.singletonList(new EngineInfo("org.freedesktop.speech-dispatcher", "System Speech"));
++	}
++
++	public Set<Locale> getAvailableLanguages() {
++		Set<Locale> langs = new HashSet<>();
++		langs.add(Locale.getDefault());
++		langs.add(Locale.US);
++		return langs;
++	}
++
++	public Set<Voice> getVoices() {
++		Set<Voice> voices = new HashSet<>();
++		if (default_voice != null)
++			voices.add(default_voice);
++		return voices;
++	}
++
++	public int setVoice(Voice voice) {
++		if (voice == null)
++			return ERROR;
++		current_voice = voice;
++		return SUCCESS;
++	}
++
++	public Locale getLanguage() {
++		return current_voice != null ? current_voice.getLocale() : Locale.getDefault();
++	}
++
++	public boolean isSpeaking() {
++		return false;
++	}
++
++	public int setSpeechRate(float speechRate) {
++		return speechRate > 0f ? SUCCESS : ERROR;
++	}
++
++	public int setPitch(float pitch) {
++		return pitch > 0f ? SUCCESS : ERROR;
++	}
++
++	public int speak(CharSequence text, int queueMode, Bundle params, String utteranceId) {
++		if (text == null)
++			return ERROR;
++		boolean ret = native_speak(spd_connection, text.toString(), utteranceId);
++		return ret ? SUCCESS : ERROR;
++	}
++
+ 	public Voice getDefaultVoice() {
+ 		return default_voice;
+ 	}
+diff --git a/src/api-impl/android/speech/tts/Voice.java b/src/api-impl/android/speech/tts/Voice.java
+index 5e0e1493..b48562fe 100644
+--- a/src/api-impl/android/speech/tts/Voice.java
++++ b/src/api-impl/android/speech/tts/Voice.java
+@@ -1,15 +1,51 @@
+ package android.speech.tts;
+ 
++import java.util.Collections;
++import java.util.HashSet;
+ import java.util.Locale;
++import java.util.Set;
+ 
+ public class Voice {
+-	private Locale locale;
++	public static final int LATENCY_VERY_LOW = 100;
++	public static final int LATENCY_LOW = 200;
++	public static final int LATENCY_NORMAL = 300;
++	public static final int LATENCY_HIGH = 400;
++	public static final int LATENCY_VERY_HIGH = 500;
++	public static final int QUALITY_VERY_LOW = 100;
++	public static final int QUALITY_LOW = 200;
++	public static final int QUALITY_NORMAL = 300;
++	public static final int QUALITY_HIGH = 400;
++	public static final int QUALITY_VERY_HIGH = 500;
++
++	private final String mName;
++	private final Locale mLocale;
++	private final int mQuality;
++	private final int mLatency;
++	private final boolean mRequiresNetworkConnection;
++	private final Set<String> mFeatures;
++
++	public Voice(String name, Locale locale, int quality, int latency, boolean requiresNetworkConnection, Set<String> features) {
++		this.mName = name != null ? name : (locale != null ? locale.toLanguageTag() : "default");
++		this.mLocale = locale != null ? locale : Locale.getDefault();
++		this.mQuality = quality;
++		this.mLatency = latency;
++		this.mRequiresNetworkConnection = requiresNetworkConnection;
++		this.mFeatures = features != null ? Collections.unmodifiableSet(new HashSet<>(features)) : Collections.<String>emptySet();
++	}
+ 
+ 	Voice(Locale locale) {
+-		this.locale = locale;
++		this(locale != null ? locale.toLanguageTag() : "en-US", locale, QUALITY_NORMAL, LATENCY_NORMAL, false, null);
+ 	}
+ 
+-	public Locale getLocale() {
+-		return this.locale;
++	public Locale getLocale() { return mLocale; }
++	public int getQuality() { return mQuality; }
++	public int getLatency() { return mLatency; }
++	public boolean isNetworkConnectionRequired() { return mRequiresNetworkConnection; }
++	public String getName() { return mName; }
++	public Set<String> getFeatures() { return mFeatures; }
++
++	@Override
++	public String toString() {
++		return "Voice[Name: " + mName + ", locale: " + mLocale + ", quality: " + mQuality + ", latency: " + mLatency + "]";
+ 	}
+ }
+diff --git a/src/api-impl/android/view/Window.java b/src/api-impl/android/view/Window.java
+index 530c21e2..bff65262 100644
+--- a/src/api-impl/android/view/Window.java
++++ b/src/api-impl/android/view/Window.java
+@@ -176,7 +176,16 @@ public class Window {
+ 	}
+ 
+ 	public void setTitle(CharSequence title) {
+-		set_title(native_window, title != null ? title.toString() : context.getPackageName());
++		String resolved = (title != null && title.length() > 0) ? title.toString() : null;
++		if (resolved == null && context != null) {
++			android.app.Application app = context.get_atl_loaded_app().getApplication();
++			if (app != null) {
++				CharSequence appLabel = context.getPackageManager().getApplicationLabel(context.getApplicationInfo());
++				if (appLabel != null && appLabel.length() > 0)
++					resolved = appLabel.toString();
++			}
++		}
++		set_title(native_window, resolved != null ? resolved : context.getPackageName());
+ 	}
+ 
+ 	public Transition getSharedElementEnterTransition() {
+diff --git a/src/api-impl/android/view/WindowManager.java b/src/api-impl/android/view/WindowManager.java
+index 737897e8..67afcc95 100644
+--- a/src/api-impl/android/view/WindowManager.java
++++ b/src/api-impl/android/view/WindowManager.java
+@@ -14,26 +14,71 @@ public interface WindowManager {
+ 	public void removeViewImmediate(View view);
+ 
+ 	public class LayoutParams extends ViewGroup.LayoutParams {
+-		public static final int FLAG_KEEP_SCREEN_ON = 0;
+-		public static final int FLAG_DIM_BEHIND = 2;
+-		public static final int FLAG_NOT_FOCUSABLE = 8;
++		public static final int FLAG_ALLOW_LOCK_WHILE_SCREEN_ON = 0x00000001;
++		public static final int FLAG_DIM_BEHIND = 0x00000002;
++		public static final int FLAG_NOT_FOCUSABLE = 0x00000008;
++		public static final int FLAG_NOT_TOUCHABLE = 0x00000010;
++		public static final int FLAG_NOT_TOUCH_MODAL = 0x00000020;
++		public static final int FLAG_KEEP_SCREEN_ON = 0x00000080;
++		public static final int FLAG_LAYOUT_IN_SCREEN = 0x00000100;
++		public static final int FLAG_LAYOUT_NO_LIMITS = 0x00000200;
++		public static final int FLAG_FULLSCREEN = 0x00000400;
++		public static final int FLAG_FORCE_NOT_FULLSCREEN = 0x00000800;
++		public static final int FLAG_SECURE = 0x00002000;
++		public static final int FLAG_TRANSLUCENT_STATUS = 0x04000000;
++		public static final int FLAG_TRANSLUCENT_NAVIGATION = 0x08000000;
++		public static final int FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS = 0x80000000;
+ 
+-		public float screenBrightness = -1;
++		public static final int LAYOUT_CHANGED = 1 << 0;
++		public static final int TYPE_CHANGED = 1 << 1;
++		public static final int FLAGS_CHANGED = 1 << 2;
++		public static final int FORMAT_CHANGED = 1 << 3;
++		public static final int ANIMATION_CHANGED = 1 << 4;
++		public static final int DIM_AMOUNT_CHANGED = 1 << 5;
++		public static final int TITLE_CHANGED = 1 << 6;
++		public static final int ALPHA_CHANGED = 1 << 7;
++		public static final int SOFT_INPUT_MODE_CHANGED = 1 << 9;
++		public static final int SCREEN_ORIENTATION_CHANGED = 1 << 10;
++		public static final int SCREEN_BRIGHTNESS_CHANGED = 1 << 11;
++		public static final int ROTATION_ANIMATION_CHANGED = 1 << 12;
++
++		public float screenBrightness = -1f;
++		public float buttonBrightness = -1f;
+ 		public int softInputMode;
++		public int gravity;
++		public float horizontalMargin;
++		public float verticalMargin;
++		public float horizontalWeight;
++		public float verticalWeight;
+ 		public int x;
+ 		public int y;
+ 		public int windowAnimations;
+ 		public int flags;
+-		public float alpha;
++		public float alpha = 1.0f;
++		public float dimAmount = 1.0f;
+ 		public int type;
+ 		public IBinder token;
+ 		public int format;
++		public int screenOrientation = -1;
+ 		public int layoutInDisplayCutoutMode;
+ 		public String packageName;
+ 		public int rotationAnimation;
++		private CharSequence mTitle = "";
+ 
+ 		public LayoutParams(int w, int h, int type, int flags, int format) {
+ 			super(w, h);
++			this.type = type;
++			this.flags = flags;
++			this.format = format;
++		}
++
++		public LayoutParams(int w, int h, int xpos, int ypos, int type, int flags, int format) {
++			super(w, h);
++			this.x = xpos;
++			this.y = ypos;
++			this.type = type;
++			this.flags = flags;
++			this.format = format;
+ 		}
+ 
+ 		public LayoutParams(int type) {
+@@ -41,8 +86,130 @@ public interface WindowManager {
+ 			this.type = type;
+ 		}
+ 
+-		public LayoutParams() {}
++		public LayoutParams(int type, int flags) {
++			super(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
++			this.type = type;
++			this.flags = flags;
++		}
+ 
+-		public void setTitle(CharSequence title) {}
++		public LayoutParams(int type, int flags, int format) {
++			super(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
++			this.type = type;
++			this.flags = flags;
++			this.format = format;
++		}
++
++		public LayoutParams() {
++			super(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
++		}
++
++		public final void setTitle(CharSequence title) {
++			mTitle = (title == null) ? "" : title;
++		}
++
++		public final CharSequence getTitle() {
++			return mTitle != null ? mTitle : "";
++		}
++
++		public final int copyFrom(LayoutParams o) {
++			if (o == null)
++				return 0;
++			int changes = 0;
++			if (width != o.width) {
++				width = o.width;
++				changes |= LAYOUT_CHANGED;
++			}
++			if (height != o.height) {
++				height = o.height;
++				changes |= LAYOUT_CHANGED;
++			}
++			if (x != o.x) {
++				x = o.x;
++				changes |= LAYOUT_CHANGED;
++			}
++			if (y != o.y) {
++				y = o.y;
++				changes |= LAYOUT_CHANGED;
++			}
++			if (horizontalWeight != o.horizontalWeight) {
++				horizontalWeight = o.horizontalWeight;
++				changes |= LAYOUT_CHANGED;
++			}
++			if (verticalWeight != o.verticalWeight) {
++				verticalWeight = o.verticalWeight;
++				changes |= LAYOUT_CHANGED;
++			}
++			if (horizontalMargin != o.horizontalMargin) {
++				horizontalMargin = o.horizontalMargin;
++				changes |= LAYOUT_CHANGED;
++			}
++			if (verticalMargin != o.verticalMargin) {
++				verticalMargin = o.verticalMargin;
++				changes |= LAYOUT_CHANGED;
++			}
++			if (type != o.type) {
++				type = o.type;
++				changes |= TYPE_CHANGED;
++			}
++			if (flags != o.flags) {
++				flags = o.flags;
++				changes |= FLAGS_CHANGED;
++			}
++			if (softInputMode != o.softInputMode) {
++				softInputMode = o.softInputMode;
++				changes |= SOFT_INPUT_MODE_CHANGED;
++			}
++			if (gravity != o.gravity) {
++				gravity = o.gravity;
++				changes |= LAYOUT_CHANGED;
++			}
++			if (format != o.format) {
++				format = o.format;
++				changes |= FORMAT_CHANGED;
++			}
++			if (windowAnimations != o.windowAnimations) {
++				windowAnimations = o.windowAnimations;
++				changes |= ANIMATION_CHANGED;
++			}
++			if (token == null) {
++				token = o.token;
++			}
++			if (packageName == null) {
++				packageName = o.packageName;
++			}
++			if (mTitle == null || !mTitle.equals(o.mTitle)) {
++				mTitle = o.mTitle;
++				changes |= TITLE_CHANGED;
++			}
++			if (alpha != o.alpha) {
++				alpha = o.alpha;
++				changes |= ALPHA_CHANGED;
++			}
++			if (dimAmount != o.dimAmount) {
++				dimAmount = o.dimAmount;
++				changes |= DIM_AMOUNT_CHANGED;
++			}
++			if (screenOrientation != o.screenOrientation) {
++				screenOrientation = o.screenOrientation;
++				changes |= SCREEN_ORIENTATION_CHANGED;
++			}
++			if (screenBrightness != o.screenBrightness) {
++				screenBrightness = o.screenBrightness;
++				changes |= SCREEN_BRIGHTNESS_CHANGED;
++			}
++			if (buttonBrightness != o.buttonBrightness) {
++				buttonBrightness = o.buttonBrightness;
++				changes |= SCREEN_BRIGHTNESS_CHANGED;
++			}
++			if (rotationAnimation != o.rotationAnimation) {
++				rotationAnimation = o.rotationAnimation;
++				changes |= ROTATION_ANIMATION_CHANGED;
++			}
++			if (layoutInDisplayCutoutMode != o.layoutInDisplayCutoutMode) {
++				layoutInDisplayCutoutMode = o.layoutInDisplayCutoutMode;
++				changes |= LAYOUT_CHANGED;
++			}
++			return changes;
++		}
+ 	}
+ }
+diff --git a/src/api-impl/android/view/WindowManagerGlobal.java b/src/api-impl/android/view/WindowManagerGlobal.java
+index da291bb8..9b35a364 100644
+--- a/src/api-impl/android/view/WindowManagerGlobal.java
++++ b/src/api-impl/android/view/WindowManagerGlobal.java
+@@ -1,8 +1,16 @@
+ package android.view;
+ 
++import java.util.ArrayList;
++
+ public class WindowManagerGlobal {
++	private static final WindowManagerGlobal sDefaultWindowManager = new WindowManagerGlobal();
++	private final ArrayList<View> mViews = new ArrayList<>();
+ 
+ 	public static WindowManagerGlobal getInstance() {
+-		return new WindowManagerGlobal();
++		return sDefaultWindowManager;
++	}
++
++	public String[] getViewRootNames() {
++		return new String[0];
+ 	}
+ }
+diff --git a/src/api-impl/android/widget/RemoteViewsService.java b/src/api-impl/android/widget/RemoteViewsService.java
+new file mode 100644
+index 00000000..59164e72
+--- /dev/null
++++ b/src/api-impl/android/widget/RemoteViewsService.java
+@@ -0,0 +1,29 @@
++package android.widget;
++
++import android.app.Service;
++import android.content.Intent;
++import android.os.Binder;
++import android.os.IBinder;
++
++public abstract class RemoteViewsService extends Service {
++	public interface RemoteViewsFactory {
++		void onCreate();
++		void onDataSetChanged();
++		void onDestroy();
++		int getCount();
++		RemoteViews getViewAt(int position);
++		RemoteViews getLoadingView();
++		int getViewTypeCount();
++		long getItemId(int position);
++		boolean hasStableIds();
++	}
++
++	private final IBinder binder = new Binder();
++
++	@Override
++	public IBinder onBind(Intent intent) {
++		return binder;
++	}
++
++	public abstract RemoteViewsFactory onGetViewFactory(Intent intent);
++}
+diff --git a/src/api-impl/meson.build b/src/api-impl/meson.build
+index fb14553d..47b8e624 100644
+--- a/src/api-impl/meson.build
++++ b/src/api-impl/meson.build
+@@ -398,6 +398,7 @@ srcs = [
+ 	'android/net/Uri.java',
+ 	'android/net/UriCodec.java',
+ 	'android/net/UrlQuerySanitizer.java',
++	'android/net/http/AndroidHttpClient.java',
+ 	'android/net/http/X509TrustManagerExtensions.java',
+ 	'android/net/nsd/NsdManager.java',
+ 	'android/net/ssl/SSLSockets.java',
+@@ -490,6 +491,7 @@ srcs = [
+ 	'android/provider/CalendarContract.java',
+ 	'android/provider/Contacts.java',
+ 	'android/provider/ContactsContract.java',
++	'android/provider/DeviceConfig.java',
+ 	'android/provider/DocumentsContract.java',
+ 	'android/provider/DocumentsProvider.java',
+ 	'android/provider/MediaStore.java',
+@@ -500,6 +502,16 @@ srcs = [
+ 	'android/security/keystore/KeyGenerator.java',
+ 	'android/security/keystore/KeyGenParameterSpec.java',
+ 	'android/service/media/MediaBrowserService.java',
++	'android/service/autofill/AutofillService.java',
++	'android/service/autofill/Dataset.java',
++	'android/service/autofill/FillCallback.java',
++	'android/service/autofill/FillContext.java',
++	'android/service/autofill/FillEventHistory.java',
++	'android/service/autofill/FillRequest.java',
++	'android/service/autofill/FillResponse.java',
++	'android/service/autofill/SaveCallback.java',
++	'android/service/autofill/SaveInfo.java',
++	'android/service/autofill/SaveRequest.java',
+ 	'android/service/notification/StatusBarNotification.java',
+ 	'android/speech/tts/TextToSpeech.java',
+ 	'android/speech/tts/UtteranceProgressListener.java',
+@@ -798,6 +810,7 @@ srcs = [
+ 	'android/widget/RatingBar.java',
+ 	'android/widget/RelativeLayout.java',
+ 	'android/widget/RemoteViews.java',
++	'android/widget/RemoteViewsService.java',
+ 	'android/widget/Scroller.java',
+ 	'android/widget/ScrollView.java',
+ 	'android/widget/SectionIndexer.java',
+diff --git a/src/libandroid/hardware_buffer.c b/src/libandroid/hardware_buffer.c
+new file mode 100644
+index 00000000..9313f69a
+--- /dev/null
++++ b/src/libandroid/hardware_buffer.c
+@@ -0,0 +1,243 @@
++#define _GNU_SOURCE
++#include <errno.h>
++#include <stdatomic.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++typedef struct AHardwareBuffer_Desc {
++	uint32_t width;
++	uint32_t height;
++	uint32_t layers;
++	uint32_t format;
++	uint64_t usage;
++	uint32_t stride;
++	uint32_t rfu0;
++	uint64_t rfu1;
++} AHardwareBuffer_Desc;
++
++typedef struct AHardwareBuffer_Plane {
++	void *data;
++	uint32_t pixelStride;
++	uint32_t rowStride;
++} AHardwareBuffer_Plane;
++
++typedef struct AHardwareBuffer_Planes {
++	uint32_t planeCount;
++	AHardwareBuffer_Plane planes[4];
++} AHardwareBuffer_Planes;
++
++typedef struct ARect {
++	int32_t left;
++	int32_t top;
++	int32_t right;
++	int32_t bottom;
++} ARect;
++
++typedef struct AHardwareBuffer {
++	atomic_uint refcount;
++	uint64_t id;
++	AHardwareBuffer_Desc desc;
++	int memfd;
++	size_t map_size;
++	void *data;
++	uint32_t bytes_per_pixel;
++	uint32_t row_stride_bytes;
++} AHardwareBuffer;
++
++static atomic_uint_fast64_t g_next_ahb_id = 1;
++
++enum {
++	AHB_FMT_R8G8B8A8_UNORM = 1,
++	AHB_FMT_R8G8B8X8_UNORM = 2,
++	AHB_FMT_R8G8B8_UNORM = 3,
++	AHB_FMT_R5G6B5_UNORM = 4,
++	AHB_FMT_R16G16B16A16_FLOAT = 0x16,
++	AHB_FMT_R10G10B10A2_UNORM = 0x2b,
++	AHB_FMT_BLOB = 0x21,
++	AHB_FMT_Y8Cb8Cr8_420 = 0x23,
++	AHB_FMT_R8_UNORM = 0x38,
++};
++
++static uint32_t ahb_bytes_per_pixel(uint32_t format)
++{
++	switch (format) {
++	case AHB_FMT_R8G8B8A8_UNORM:
++	case AHB_FMT_R8G8B8X8_UNORM:
++	case AHB_FMT_R10G10B10A2_UNORM:
++		return 4;
++	case AHB_FMT_R8G8B8_UNORM:
++		return 3;
++	case AHB_FMT_R5G6B5_UNORM:
++		return 2;
++	case AHB_FMT_R16G16B16A16_FLOAT:
++		return 8;
++	case AHB_FMT_BLOB:
++	case AHB_FMT_R8_UNORM:
++	case AHB_FMT_Y8Cb8Cr8_420:
++		return 1;
++	default:
++		return 4;
++	}
++}
++
++int AHardwareBuffer_isSupported(const AHardwareBuffer_Desc *desc)
++{
++	if (!desc || desc->width == 0 || desc->height == 0 || desc->layers == 0)
++		return 0;
++	return 1;
++}
++
++int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *desc, AHardwareBuffer **outBuffer)
++{
++	if (!desc || !outBuffer || desc->width == 0 || desc->height == 0 || desc->layers == 0)
++		return -EINVAL;
++
++	uint32_t bpp = ahb_bytes_per_pixel(desc->format);
++	uint32_t stride = desc->stride >= desc->width ? desc->stride : ((desc->width + 15u) & ~15u);
++	uint64_t row_bytes = (uint64_t)stride * (uint64_t)bpp;
++	uint64_t total_bytes;
++	if (desc->format == AHB_FMT_Y8Cb8Cr8_420) {
++		total_bytes = ((uint64_t)stride * (uint64_t)desc->height * 3u) / 2u * (uint64_t)desc->layers;
++	} else {
++		total_bytes = row_bytes * (uint64_t)desc->height * (uint64_t)desc->layers;
++	}
++	if (total_bytes == 0 || total_bytes > (256ull * 1024ull * 1024ull))
++		return -ENOMEM;
++
++	AHardwareBuffer *buf = calloc(1, sizeof(*buf));
++	if (!buf)
++		return -ENOMEM;
++
++	int fd = memfd_create("neodesk-ahb", MFD_CLOEXEC);
++	if (fd < 0) {
++		free(buf);
++		return -errno;
++	}
++	if (ftruncate(fd, (off_t)total_bytes) != 0) {
++		int err = errno;
++		close(fd);
++		free(buf);
++		return -err;
++	}
++	void *mem = mmap(NULL, (size_t)total_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++	if (mem == MAP_FAILED) {
++		int err = errno;
++		close(fd);
++		free(buf);
++		return -err;
++	}
++
++	atomic_init(&buf->refcount, 1u);
++	buf->id = atomic_fetch_add(&g_next_ahb_id, 1u);
++	buf->desc = *desc;
++	buf->desc.stride = stride;
++	buf->memfd = fd;
++	buf->map_size = (size_t)total_bytes;
++	buf->data = mem;
++	buf->bytes_per_pixel = bpp;
++	buf->row_stride_bytes = (uint32_t)row_bytes;
++	*outBuffer = buf;
++	return 0;
++}
++
++void AHardwareBuffer_acquire(AHardwareBuffer *buffer)
++{
++	if (!buffer)
++		return;
++	atomic_fetch_add(&buffer->refcount, 1u);
++}
++
++void AHardwareBuffer_release(AHardwareBuffer *buffer)
++{
++	if (!buffer)
++		return;
++	if (atomic_fetch_sub(&buffer->refcount, 1u) == 1u) {
++		if (buffer->data && buffer->data != MAP_FAILED)
++			munmap(buffer->data, buffer->map_size);
++		if (buffer->memfd >= 0)
++			close(buffer->memfd);
++		free(buffer);
++	}
++}
++
++void AHardwareBuffer_describe(const AHardwareBuffer *buffer, AHardwareBuffer_Desc *outDesc)
++{
++	if (!buffer || !outDesc)
++		return;
++	*outDesc = buffer->desc;
++}
++
++int AHardwareBuffer_lock(AHardwareBuffer *buffer, uint64_t usage, int32_t fence, const ARect *rect, void **outVirtualAddress)
++{
++	(void)usage;
++	(void)rect;
++	if (fence >= 0)
++		close(fence);
++	if (!buffer || !outVirtualAddress)
++		return -EINVAL;
++	*outVirtualAddress = buffer->data;
++	return 0;
++}
++
++int AHardwareBuffer_lockAndGetInfo(AHardwareBuffer *buffer, uint64_t usage, int32_t fence, const ARect *rect,
++                                   void **outVirtualAddress, int32_t *outBytesPerPixel, int32_t *outBytesPerStride)
++{
++	int rc = AHardwareBuffer_lock(buffer, usage, fence, rect, outVirtualAddress);
++	if (rc != 0)
++		return rc;
++	if (outBytesPerPixel)
++		*outBytesPerPixel = (int32_t)buffer->bytes_per_pixel;
++	if (outBytesPerStride)
++		*outBytesPerStride = (int32_t)buffer->row_stride_bytes;
++	return 0;
++}
++
++int AHardwareBuffer_lockPlanes(AHardwareBuffer *buffer, uint64_t usage, int32_t fence, const ARect *rect,
++                               AHardwareBuffer_Planes *outPlanes)
++{
++	(void)usage;
++	(void)rect;
++	if (fence >= 0)
++		close(fence);
++	if (!buffer || !outPlanes)
++		return -EINVAL;
++	memset(outPlanes, 0, sizeof(*outPlanes));
++	if (buffer->desc.format == AHB_FMT_Y8Cb8Cr8_420) {
++		uint8_t *base = (uint8_t *)buffer->data;
++		size_t y_size = (size_t)buffer->desc.stride * (size_t)buffer->desc.height;
++		size_t uv_stride = (size_t)buffer->desc.stride / 2u;
++		size_t uv_size = uv_stride * ((size_t)buffer->desc.height / 2u);
++		outPlanes->planeCount = 3;
++		outPlanes->planes[0] = (AHardwareBuffer_Plane){ .data = base, .pixelStride = 1, .rowStride = buffer->desc.stride };
++		outPlanes->planes[1] = (AHardwareBuffer_Plane){ .data = base + y_size, .pixelStride = 1, .rowStride = (uint32_t)uv_stride };
++		outPlanes->planes[2] = (AHardwareBuffer_Plane){ .data = base + y_size + uv_size, .pixelStride = 1, .rowStride = (uint32_t)uv_stride };
++	} else {
++		outPlanes->planeCount = 1;
++		outPlanes->planes[0] = (AHardwareBuffer_Plane){
++			.data = buffer->data,
++			.pixelStride = buffer->bytes_per_pixel,
++			.rowStride = buffer->row_stride_bytes,
++		};
++	}
++	return 0;
++}
++
++int AHardwareBuffer_unlock(AHardwareBuffer *buffer, int32_t *fence)
++{
++	if (fence)
++		*fence = -1;
++	if (!buffer)
++		return -EINVAL;
++	return 0;
++}
++
++int AHardwareBuffer_getId(const AHardwareBuffer *buffer, uint64_t *outId)
++{
++	if (!buffer || !outId)
++		return -EINVAL;
++	*outId = buffer->id;
++	return 0;
++}
+diff --git a/src/main-executable/main.c b/src/main-executable/main.c
+index 504c2b4c..d664fef0 100644
+--- a/src/main-executable/main.c
++++ b/src/main-executable/main.c
+@@ -335,6 +335,28 @@ static gboolean install_dbus_service_file(const char *package_name, const char *
+ 	return TRUE;
+ }
+ 
++static gboolean neodesk_on_back_key_pressed(GtkEventControllerKey *controller, guint keyval, guint keycode, GdkModifierType state, gpointer user_data)
++{
++	(void)controller;
++	(void)keycode;
++	(void)user_data;
++	if (keyval == GDK_KEY_Back || (keyval == GDK_KEY_Left && (state & GDK_ALT_MASK))) {
++		current_activity_back_pressed();
++		return TRUE;
++	}
++	return FALSE;
++}
++
++static void neodesk_on_mouse_back_pressed(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer user_data)
++{
++	(void)gesture;
++	(void)n_press;
++	(void)x;
++	(void)y;
++	(void)user_data;
++	current_activity_back_pressed();
++}
++
+ static void open(GtkApplication *app, GFile **files, gint nfiles, const gchar *hint, struct jni_callback_data *d)
+ {
+ 	if (window) { // this is not the first launch, but a DBus request to open an URI in the running app
+@@ -679,16 +701,110 @@ static void open(GtkApplication *app, GFile **files, gint nfiles, const gchar *h
+ 		const char *window_title = label_jstr ? _CSTRING(label_jstr) : NULL;
+ 		if ((*env)->ExceptionCheck(env))
+ 			(*env)->ExceptionClear(env);
+-		gtk_window_set_title(GTK_WINDOW(window), (window_title && *window_title) ? window_title : package_name);
++		const char *resolved_title = (window_title && *window_title) ? window_title : package_name;
++		g_set_prgname(resolved_title);
++		gtk_window_set_title(GTK_WINDOW(window), resolved_title);
+ 	}
+ 	gtk_window_set_default_size(GTK_WINDOW(window), d->window_width, d->window_height);
+ 	g_signal_connect(window, "close-request", G_CALLBACK(app_exit), env);
+ 
++	/* Apply NeoDesk OS native 32px theme-matched window chrome (matching neodesk_css::render_app_chrome). */
++	{
++		const char *theme_key = "slate";
++		char theme_buf[64] = {0};
++		const char *xdg_cfg = g_get_user_config_dir();
++		char *cfg_path = g_build_filename(xdg_cfg, "neodesk", "config.toml", NULL);
++		FILE *cf = fopen(cfg_path, "r");
++		if (cf) {
++			char line[256];
++			int in_appearance = 0;
++			while (fgets(line, sizeof(line), cf)) {
++				char *p = line;
++				while (*p == ' ' || *p == '\t') p++;
++				if (*p == '[') {
++					in_appearance = (strncmp(p, "[appearance]", 12) == 0);
++				} else if (in_appearance && strncmp(p, "theme", 5) == 0) {
++					char *q1 = strchr(p, '"');
++					char *q2 = q1 ? strchr(q1 + 1, '"') : NULL;
++					if (q1 && q2 && (size_t)(q2 - q1 - 1) < sizeof(theme_buf)) {
++						memcpy(theme_buf, q1 + 1, (size_t)(q2 - q1 - 1));
++						theme_buf[q2 - q1 - 1] = '\0';
++						theme_key = theme_buf;
++						break;
++					}
++				}
++			}
++			fclose(cf);
++		}
++		g_free(cfg_path);
++
++		const char *bg = "#0b0e12", *deep = "#1f2630", *light = "#c9d3df", *hi = "#eef2f7", *acc = "138, 157, 182";
++		if (strcmp(theme_key, "rose-gold") == 0) {
++			bg = "#0d0809"; deep = "#2b1a1e"; light = "#e0bfb8"; hi = "#f6e4e0"; acc = "183, 110, 121";
++		} else if (strcmp(theme_key, "powder-blue") == 0) {
++			bg = "#091019"; deep = "#172636"; light = "#cfe4f6"; hi = "#eef6fd"; acc = "146, 191, 227";
++		} else if (strcmp(theme_key, "forest-green") == 0) {
++			bg = "#08100c"; deep = "#172a1f"; light = "#bcdac5"; hi = "#e9f5ec"; acc = "111, 171, 131";
++		} else if (strcmp(theme_key, "sand") == 0) {
++			bg = "#110e0a"; deep = "#2c2419"; light = "#ecdcc3"; hi = "#f8f1e6"; acc = "205, 171, 126";
++		}
++
++		GdkDisplay *disp = gtk_widget_get_display(window);
++		if (disp) {
++			GtkSettings *gtk_settings = gtk_settings_get_for_display(disp);
++			if (gtk_settings)
++				g_object_set(gtk_settings, "gtk-application-prefer-dark-theme", TRUE, NULL);
++			char *chrome_css = g_strdup_printf(
++				"window.neodesk-app { background: %s; color: %s; }\n"
++				"window.neodesk-app headerbar {\n"
++				"  background: linear-gradient(180deg, %s 0%%, %s 100%%);\n"
++				"  color: %s;\n"
++				"  border-bottom: 1px solid rgba(%s, 0.24);\n"
++				"  box-shadow: none; min-height: 32px; padding: 0 6px;\n"
++				"}\n"
++				"window.neodesk-app headerbar:backdrop { background: %s; color: %s; }\n"
++				"window.neodesk-app headerbar .title, window.neodesk-app headerbar label.title {\n"
++				"  font-size: 11.5px; font-weight: 600; color: %s;\n"
++				"}\n"
++				"window.neodesk-app headerbar windowcontrols { border-spacing: 2px; margin: 0; padding: 0; }\n"
++				"window.neodesk-app headerbar windowcontrols > button {\n"
++				"  min-width: 22px; min-height: 22px; padding: 0; border-radius: 999px;\n"
++				"  background: transparent; color: %s; border: 1px solid transparent; box-shadow: none;\n"
++				"}\n"
++				"window.neodesk-app headerbar windowcontrols > button:hover {\n"
++				"  background: rgba(%s, 0.24); color: %s;\n"
++				"}\n",
++				bg, light, deep, bg, light, acc, bg, light, hi, light, acc, hi);
++			GtkCssProvider *chrome_provider = gtk_css_provider_new();
++			gtk_css_provider_load_from_string(chrome_provider, chrome_css);
++			gtk_style_context_add_provider_for_display(disp, GTK_STYLE_PROVIDER(chrome_provider),
++			                                           GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
++			g_object_unref(chrome_provider);
++			g_free(chrome_css);
++		}
++		gtk_widget_add_css_class(window, "neodesk-app");
++	}
++
+ 	GtkWidget *header_bar = gtk_header_bar_new();
+ 	GtkWidget *back_button = back_button_new();
+-
+-	gtk_header_bar_pack_start(GTK_HEADER_BAR(header_bar), back_button);
++	if (g_getenv("ATL_SHOW_BACK_BUTTON") != NULL) {
++		gtk_header_bar_pack_start(GTK_HEADER_BAR(header_bar), back_button);
++	} else {
++		g_object_ref_sink(back_button);
++	}
+ 	gtk_window_set_titlebar(GTK_WINDOW(window), header_bar);
++
++	/* Bind Alt+Left, XF86Back, and mouse Back button (button 8) to Android Back navigation. */
++	{
++		GtkEventController *back_keys = gtk_event_controller_key_new();
++		g_signal_connect(back_keys, "key-pressed", G_CALLBACK(neodesk_on_back_key_pressed), NULL);
++		gtk_widget_add_controller(window, back_keys);
++
++		GtkGesture *mouse_back = gtk_gesture_click_new();
++		gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(mouse_back), 8);
++		g_signal_connect(mouse_back, "pressed", G_CALLBACK(neodesk_on_mouse_back_pressed), NULL);
++		gtk_widget_add_controller(window, GTK_EVENT_CONTROLLER(mouse_back));
++	}
+ 	GtkDropTarget *drop_target = gtk_drop_target_new(G_TYPE_STRING, GDK_ACTION_COPY);
+ 	g_signal_connect(drop_target, "drop", G_CALLBACK(on_drop), NULL);
+ 	gtk_widget_add_controller(window, GTK_EVENT_CONTROLLER(drop_target));

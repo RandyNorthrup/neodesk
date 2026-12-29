@@ -1270,7 +1270,7 @@ pub fn has_physical_keyboard(sys_root: &Path) -> bool {
         let dev = entry.path().join("device");
         let Some(raw_name) = read_trim(&dev.join("name")) else { continue };
         let lower = raw_name.to_ascii_lowercase();
-        if lower.contains("waydroid") || lower.contains("ydotool") || lower.contains("virtual") {
+        if lower.contains("ydotool") || lower.contains("virtual") {
             continue;
         }
         let caps_dir = dev.join("capabilities");
@@ -2195,8 +2195,8 @@ mod tests {
         write("class/input/event1/device/capabilities/ev", "120013\n");
         write("class/input/event1/device/capabilities/key", "10070000\n");
 
-        // Synthetic Waydroid virtual keyboard → ignored
-        write("class/input/event2/device/name", "waydroid_virtual_keyboard\n");
+        // Synthetic virtual keyboard → ignored
+        write("class/input/event2/device/name", "neodesk_virtual_keyboard\n");
         write("class/input/event2/device/capabilities/ev", "120013\n");
         write("class/input/event2/device/capabilities/key", "10070000\n");
         assert!(!has_physical_keyboard(sys));

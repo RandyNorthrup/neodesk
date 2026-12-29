@@ -3,11 +3,10 @@
 
 //! Pure-Rust Bluetooth 5.2 Virtual BLE HCI Controller & L2CAP ATT Multiplexer (`H139`).
 //!
-//! Zero `unsafe` code (`unsafe_code = "deny"`). Translates Android 13 Fluoride/Gabeldorsche
-//! HCI H4 commands and ACL packets into host-safe actions (`StartLeScan`, `StopLeScan`,
-//! `ConnectLe`, `DisconnectLe`, `SendAttPdu`) so Android apps inside Waydroid gain native BLE
-//! discovery and direct Linux kernel L2CAP ATT (`CID=4`, `BT_SECURITY_LOW`, MTU `512`)
-//! connections without claiming `HCI_CHANNEL_USER` or disturbing host Bluetooth audio/headsets.
+//! Zero `unsafe` code (`unsafe_code = "deny"`). Translates Bluetooth HCI H4 commands and ACL packets
+//! into host-safe actions (`StartLeScan`, `StopLeScan`, `ConnectLe`, `DisconnectLe`, `SendAttPdu`)
+//! for direct Linux kernel L2CAP ATT (`CID=4`, `BT_SECURITY_LOW`, MTU `512`) connections without
+//! claiming `HCI_CHANNEL_USER` or disturbing host Bluetooth audio/headsets.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

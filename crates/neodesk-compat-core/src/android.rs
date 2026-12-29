@@ -706,7 +706,7 @@ pub fn extract_package_icon(package_path: &Path, out_path: &Path) -> Result<(), 
     Err(format!("No raster app icon found in {}", package_path.display()))
 }
 
-/// Render a 100% native NeoDesk `.desktop` launcher for an installed Android app with ZERO Waydroid/Android branding.
+/// Render a 100% native NeoDesk `.desktop` launcher for an installed Android app with zero internal runtime branding.
 #[must_use]
 pub fn render_native_desktop_entry(app_name: &str, package_name: &str, icon_path: Option<&Path>) -> String {
     let safe_name = app_name.replace(['\r', '\n'], " ").trim().to_owned();
@@ -720,7 +720,7 @@ pub fn render_native_desktop_entry(app_name: &str, package_name: &str, icon_path
          Icon={icon}\n\
          Terminal=false\n\
          Categories=Application;\n\
-         StartupWMClass=waydroid.{package_name}\n\
+         StartupWMClass={package_name}\n\
          X-NeoDesk-Compat-Platform=android\n\
          X-NeoDesk-Compat-Package={package_name}\n"
     )
@@ -855,7 +855,7 @@ mod tests {
     }
 
     #[test]
-    fn validates_package_names_and_renders_zero_waydroid_branding_desktop_entry() {
+    fn validates_package_names_and_renders_native_desktop_entry() {
         assert!(is_valid_package_name("org.videolan.vlc"));
         assert!(is_valid_package_name("com.supercell.clashroyale"));
         assert!(!is_valid_package_name("../evil"));
@@ -865,7 +865,8 @@ mod tests {
         let desktop = render_native_desktop_entry("Spotify", "com.spotify.music", Some(Path::new("/tmp/spotify.png")));
         assert!(desktop.contains("Name=Spotify"));
         assert!(desktop.contains("Exec=neodesk-compat --launch-android com.spotify.music"));
-        assert!(!desktop.contains("Waydroid"));
+        assert!(desktop.contains("StartupWMClass=com.spotify.music"));
+        assert!(!desktop.to_ascii_lowercase().contains("waydroid"));
         assert!(!desktop.contains("Android"));
     }
 

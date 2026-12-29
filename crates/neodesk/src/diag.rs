@@ -150,7 +150,7 @@ fn collect_system_section(inv: &DeviceInventory) -> String {
     let _ = writeln!(out, "NeoDesk CLI: {}", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(out, "Kernel: Linux {} ({})", inv.kernel, inv.firmware);
     let _ = writeln!(out, "CPU / Memory: {}", read_cpu_and_memory_line());
-    let pkgs = probe_cmd("pacman", &["-Q", "neodesk", "wine-neodesk", "waydroid", "python-pyclip", "mesa"], 20);
+    let pkgs = probe_cmd("pacman", &["-Q", "neodesk", "wine-neodesk", "android-translation-layer-neodesk", "mesa"], 20);
     let _ = writeln!(out, "Core Packages:\n{pkgs}");
     let disk = probe_cmd("df", &["-h", "/"], 4);
     let _ = writeln!(out, "Root Storage:\n{disk}");
@@ -250,23 +250,7 @@ fn collect_runtimes_section(dirs: &XdgDirs) -> String {
             .count()
     });
     let _ = writeln!(out, "Installed Apps: Windows={win_count}, Android={android_count}");
-    let _ =
-        writeln!(out, "Android I/O Config: {}", Path::new("/var/lib/waydroid/lxc/waydroid/config_neodesk").is_file());
-    let _ = writeln!(
-        out,
-        "Android USB Host Overlay: {}",
-        Path::new("/var/lib/waydroid/overlay/vendor/etc/permissions/android.hardware.usb.host.xml").is_file()
-    );
-    let _ = writeln!(
-        out,
-        "Android BLE HAL Overlay: {}",
-        Path::new("/var/lib/waydroid/overlay/vendor/bin/hw/android.hardware.bluetooth@1.1-service.neodesk").is_file()
-    );
-    let _ = writeln!(
-        out,
-        "Firewalld Android Zone: {}",
-        Path::new("/usr/lib/firewalld/zones/neodesk-android.xml").is_file()
-    );
+    let _ = writeln!(out, "Direct Android Runtime: {}", Path::new("/usr/bin/android-translation-layer").is_file());
     out
 }
 
@@ -385,12 +369,6 @@ fn collect_journal_section() -> String {
             "neodesk-warm.service",
             "-u",
             "neodesk-bar.service",
-            "-u",
-            "neodesk-ble-bridge.service",
-            "-u",
-            "neodesk-android-sync.service",
-            "-u",
-            "neodesk-android-session.service",
         ],
         65,
     )
