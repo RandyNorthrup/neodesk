@@ -16,10 +16,10 @@
 #
 #   4. Upstream `darlingserver` calendar-clock initialization fix (`01-darlingserver-calendar-clock-init.patch`,
 #      fixing `scale_delta()` `SIGFPE` on `host_get_clock_service(CALENDAR_CLOCK)` + `clock_get_time`)
-#   5. Five clean-room Mach-O framework overlays (`AppKit`, `MediaPlayer`, `CoreServices`,
-#      `MetalPerformanceShaders`, `SafariServices`) compiled with Arch `clang` + `ld64.lld`
-#      (`-Wl,-no_fixup_chains -Wl,-reexport_library`) and Darling's `install_name_tool_host`
-#      preserving upstream framework compatibility/current versions.
+#   5. Six clean-room Mach-O framework overlays (`Foundation`, `AppKit`, `MediaPlayer`,
+#      `CoreServices`, `MetalPerformanceShaders`, `SafariServices`) compiled with Arch `clang` +
+#      `ld64.lld` (`-Wl,-no_fixup_chains -Wl,-reexport_library`) and Darling's
+#      `install_name_tool_host` preserving upstream framework compatibility/current versions.
 #
 # Split into three sub-250 MiB packages (`darling-neodesk`, `darling-neodesk-frameworks`,
 # `darling-neodesk-webkit`) so every `.pkg.tar.zst` stays well under Cloudflare R2's 300 MiB cap
@@ -103,6 +103,7 @@ source=(
 	"darling-libpthread::git+https://github.com/darlinghq/darling-libpthread.git#commit=${_sub_libpthread}"
 	"darling-xnu::git+https://github.com/darlinghq/darling-xnu.git#commit=${_sub_xnu}"
 	"01-darlingserver-calendar-clock-init.patch"
+	"foundation_neodesk_overlay.m"
 	"appkit_neodesk_overlay.m"
 	"coreservices_neodesk_overlay.c"
 	"mediaplayer_neodesk_overlay.m"
@@ -124,6 +125,7 @@ sha256sums=(
 	'SKIP'
 	'SKIP'
 	'4879eddc1e6a3adbb00e6e26c9a989054b340353eda8797f397f3dcd101f36d6'
+	'50d29db256f5142017e28b1605f4160ec3a464bd575701fa5ede0430cb9b14de'
 	'703b57523556835c5b2bdc56b12f01b0f757299493a3fd7d1a03610d099ab343'
 	'a76b4e4386b2234db3c50b842a085d8d04a98f28d12ac8b2965aa4e20a31d6e2'
 	'187eb1b821ceb781cf3fa73710a844049182b087edd429e355359434797f98f9'
@@ -272,7 +274,7 @@ build() {
 	make DESTDIR="$srcdir/ffmpeg8-stage" install-libs
 
 	# 3. Extract the pinned Mach-O rootfs once into a staging directory shared by split packages,
-	#    then compile & install our 5 clean-room Mach-O framework overlays (`#185`).
+	#    then compile & install our 6 clean-room Mach-O framework overlays (`#185`).
 	if [ ! -d "$srcdir/macho-stage/opt/darling/libexec/darling" ]; then
 		echo "==> Unpacking pinned Mach-O rootfs..."
 		rm -rf "$srcdir/macho-stage"
@@ -280,12 +282,15 @@ build() {
 		tar -xf "$srcdir/darling-${_darling_date}-${_darling_short}-macho.tar.xz" -C "$srcdir/macho-stage"
 	fi
 
-	echo "==> [3/3] Building 5 clean-room Mach-O framework overlays..."
+	echo "==> [3/3] Building 6 clean-room Mach-O framework overlays..."
 	local macho_root="$srcdir/macho-stage/opt/darling/libexec/darling"
 	local sdk="$macho_root/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
 	local int_tool="$srcdir/native-build/src/external/cctools-port/cctools/misc/x86_64-apple-darwin20-install_name_tool"
 	[ -x "$int_tool" ] || { echo "missing host install_name_tool at $int_tool" >&2; return 1; }
 
+	_build_macho_overlay "$macho_root" "$sdk" "$int_tool" \
+		Foundation C 300.0.0 1349.0.0 "$srcdir/foundation_neodesk_overlay.m" \
+		-framework CoreFoundation -lobjc
 	_build_macho_overlay "$macho_root" "$sdk" "$int_tool" \
 		AppKit C 45.0.0 1499.11.0 "$srcdir/appkit_neodesk_overlay.m" \
 		-framework Foundation -lobjc

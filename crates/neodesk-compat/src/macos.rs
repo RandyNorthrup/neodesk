@@ -12,17 +12,25 @@
 //! - Automatically restarts Steam when it exits with code `42` after applying its self-update.
 
 use std::fs;
+use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use neodesk_compat_core::macos::{
     InstalledMacApp, MacAppInfo, MacPackageKind, app_slug, clean_macos_env, desktop_entry_filename,
-    extract_bundle_icon_png, inspect_app_bundle, render_desktop_entry, should_relaunch_on_exit,
+    extract_bundle_icon_png, find_missing_macos_libraries, format_macos_unexpected_exit, inspect_app_bundle,
+    is_normal_macos_exit, missing_libraries_incompatibility_reason, render_desktop_entry, should_relaunch_on_exit,
 };
+use neodesk_core::compositor::{self, Window as CompositorWindow};
 use neodesk_core::paths::XdgDirs;
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::{Pid, Uid};
 
 const DARLING_BIN: &str = "/usr/bin/darling";
+const DARLING_ROOTFS_DIR: &str = "/usr/libexec/darling";
+const DARLING_DYLD_PATH: &str = "/usr/libexec/darling/usr/lib/dyld";
 const MACOS_RUNTIME_UNIT: &str = "neodesk-macos-runtime.service";
 
 /// Full Linux path to an installed `.app` bundle inside the user's macOS prefix.
@@ -465,15 +473,40 @@ fn copy_bundle_preserving_links(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn default_runtime_root() -> Option<&'static Path> {
+    Path::new(DARLING_DYLD_PATH).is_file().then(|| Path::new(DARLING_ROOTFS_DIR))
+}
+
+fn check_bundle_runtime_compatibility(
+    info: &MacAppInfo,
+    bundle_path: &Path,
+    runtime_root: &Path,
+) -> Result<(), String> {
+    let missing = find_missing_macos_libraries(bundle_path, &info.executable, std::env::consts::ARCH, runtime_root);
+    if let Some(reason) = missing_libraries_incompatibility_reason(&info.app_name, &missing) {
+        return Err(reason);
+    }
+    Ok(())
+}
+
 /// Install or update a macOS application from `.dmg`, `.pkg`, `.zip`, or `.app` cleanly without
 /// deleting existing user data on updates.
 ///
 /// # Errors
 /// Returns a user-facing error (zero translation-layer jargon) if extraction, inspection,
-/// architecture validation, or installation fails.
+/// architecture/library compatibility validation, or installation fails.
 pub fn install_macos_package_only(
     dirs: &XdgDirs,
     package_path: &Path,
+    on_status: &dyn Fn(&str),
+) -> Result<InstalledMacApp, String> {
+    install_macos_package_with_runtime(dirs, package_path, default_runtime_root(), on_status)
+}
+
+fn install_macos_package_with_runtime(
+    dirs: &XdgDirs,
+    package_path: &Path,
+    runtime_root: Option<&Path>,
     on_status: &dyn Fn(&str),
 ) -> Result<InstalledMacApp, String> {
     let tmp_root = dirs.cache_home.join(format!("neodesk/compat/macos-stage-{}", std::process::id()));
@@ -488,6 +521,9 @@ pub fn install_macos_package_only(
 
     if let Some(reason) = info.incompatibility_reason(std::env::consts::ARCH) {
         return Err(reason);
+    }
+    if let Some(root) = runtime_root {
+        check_bundle_runtime_compatibility(&info, src_bundle, root)?;
     }
 
     install_inspected_bundle(dirs, &info, src_bundle, on_status)
@@ -705,25 +741,250 @@ pub fn translate_open_arg(arg: &str) -> String {
     }
 }
 
-/// Launch an installed macOS application with a sanitized environment and Steam exit-42 auto-relaunch.
+fn proc_is_zombie(proc_dir: &Path) -> bool {
+    let Ok(stat) = fs::read_to_string(proc_dir.join("stat")) else {
+        return true;
+    };
+    stat.rsplit(") ").next().is_some_and(|rest| rest.starts_with('Z') || rest.starts_with('X'))
+}
+
+fn proc_matches_prefix(proc_dir: &Path, prefix_variants: &[String]) -> bool {
+    if let Ok(mountinfo) = fs::read_to_string(proc_dir.join("mountinfo"))
+        && prefix_variants.iter().any(|p| mountinfo.contains(p.as_str()))
+    {
+        return true;
+    }
+    if let Ok(raw_env) = fs::read(proc_dir.join("environ")) {
+        for entry in raw_env.split(|&b| b == 0) {
+            if let Ok(text) = std::str::from_utf8(entry)
+                && let Some(val) = text.strip_prefix("DPREFIX=")
+                && prefix_variants.iter().any(|p| p == val)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Find running process IDs belonging to an installed macOS application inside `dirs`'s prefix.
+///
+/// Matches guest processes (`mldr` with `/proc/<pid>/mountinfo` bound to this prefix) and
+/// direct prefix-scoped processes (`DPREFIX=<prefix>` in `/proc/<pid>/environ`) owned by the
+/// current user, ignoring zombies and setuid wrapper processes.
+#[must_use]
+pub fn find_running_macos_app_pids(dirs: &XdgDirs, app: &InstalledMacApp) -> Vec<i32> {
+    let current_pid = std::process::id();
+    let owner_uid = Uid::current().as_raw();
+    let prefix = macos_prefix_dir(dirs);
+    let mut prefix_variants = vec![prefix.to_string_lossy().into_owned()];
+    if let Ok(canon) = fs::canonicalize(&prefix) {
+        let s = canon.to_string_lossy().into_owned();
+        if !prefix_variants.contains(&s) {
+            prefix_variants.push(s);
+        }
+    }
+
+    let guest_bundle_prefix = format!("/Applications/{}/", app.bundle_dir_name);
+    let host_bundle = host_bundle_path(dirs, app);
+    let mut host_bundle_prefixes = vec![format!("{}/", host_bundle.display())];
+    if let Ok(canon) = fs::canonicalize(&host_bundle) {
+        let s = format!("{}/", canon.display());
+        if !host_bundle_prefixes.contains(&s) {
+            host_bundle_prefixes.push(s);
+        }
+    }
+
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut pids = Vec::new();
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(pid_u32) = name.parse::<u32>() else {
+            continue;
+        };
+        if pid_u32 == current_pid {
+            continue;
+        }
+        let Ok(pid) = i32::try_from(pid_u32) else {
+            continue;
+        };
+        let proc_dir = entry.path();
+        let Ok(meta) = fs::metadata(&proc_dir) else {
+            continue;
+        };
+        if meta.uid() != owner_uid || proc_is_zombie(&proc_dir) {
+            continue;
+        }
+        let Ok(raw_cmd) = fs::read(proc_dir.join("cmdline")) else {
+            continue;
+        };
+        if raw_cmd.is_empty() {
+            continue;
+        }
+        let args: Vec<String> = raw_cmd
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).trim_end().to_owned())
+            .collect();
+        if args.is_empty() {
+            continue;
+        }
+        // Skip the host `darling` wrapper binary itself (it is setuid root and exits automatically
+        // once its guest `mldr` process terminates).
+        if Path::new(&args[0]).file_name().and_then(|n| n.to_str()) == Some("darling") {
+            continue;
+        }
+        let host_hit = args.iter().any(|a| host_bundle_prefixes.iter().any(|hp| a.starts_with(hp.as_str())));
+        let guest_hit = args.iter().any(|a| a.starts_with(&guest_bundle_prefix));
+        if host_hit || (guest_hit && proc_matches_prefix(&proc_dir, &prefix_variants)) {
+            pids.push(pid);
+        }
+    }
+    pids.sort_unstable();
+    pids
+}
+
+fn compositor_window_matches_macos_app(win: &CompositorWindow, app: &InstalledMacApp) -> bool {
+    if compositor::is_hidden_away(win) {
+        return false;
+    }
+    let bundle_stem = app.bundle_dir_name.strip_suffix(".app").unwrap_or(&app.bundle_dir_name);
+    let needles = [app.bundle_id.as_str(), app.executable.as_str(), app.app_name.as_str(), bundle_stem];
+    for needle in needles {
+        let n = needle.trim();
+        if n.is_empty() {
+            continue;
+        }
+        if win.wm_class.eq_ignore_ascii_case(n)
+            || win.initial_class.eq_ignore_ascii_case(n)
+            || win.title.eq_ignore_ascii_case(n)
+        {
+            return true;
+        }
+    }
+    let title_lower = win.title.to_ascii_lowercase();
+    let app_lower = app.app_name.trim().to_ascii_lowercase();
+    !app_lower.is_empty()
+        && (title_lower.ends_with(&format!(" - {app_lower}"))
+            || title_lower.ends_with(&format!(" \u{2014} {app_lower}"))
+            || title_lower.starts_with(&format!("{app_lower} - "))
+            || title_lower.starts_with(&format!("{app_lower} \u{2014} ")))
+}
+
+fn focus_running_macos_window(app: &InstalledMacApp) -> bool {
+    let backend = compositor::active_backend();
+    let Ok(windows) = backend.windows() else {
+        return false;
+    };
+    let Some(win) = windows.iter().find(|w| compositor_window_matches_macos_app(w, app)) else {
+        return false;
+    };
+    if compositor::is_minimised(win) { backend.restore_window(win).is_ok() } else { backend.focus_window(win).is_ok() }
+}
+
+fn open_documents_in_running_macos_app(
+    dirs: &XdgDirs,
+    app: &InstalledMacApp,
+    translated_args: &[String],
+) -> Result<(), String> {
+    if translated_args.is_empty() {
+        return Ok(());
+    }
+    ensure_macos_runtime_ready(dirs)?;
+    let prefix = macos_prefix_dir(dirs);
+    let guest_app = format!("/Applications/{}", app.bundle_dir_name);
+    let clean_env = clean_macos_env(std::env::vars());
+    let mut cmd = Command::new(DARLING_BIN);
+    cmd.env_clear();
+    for (k, v) in &clean_env {
+        cmd.env(k, v);
+    }
+    cmd.env("DPREFIX", &prefix);
+    cmd.args(["shell", "/usr/bin/open", "-a", &guest_app]).args(translated_args);
+    let status = cmd.status().map_err(|e| format!("Failed to open files in {}: {e}", app.app_name))?;
+    if !is_normal_macos_exit(status.code(), status.signal()) {
+        return Err(format_macos_unexpected_exit(&app.app_name, status.code(), status.signal()));
+    }
+    Ok(())
+}
+
+fn terminate_running_macos_app(dirs: &XdgDirs, app: &InstalledMacApp) {
+    let backend = compositor::active_backend();
+    if let Ok(windows) = backend.windows() {
+        for win in windows.iter().filter(|w| compositor_window_matches_macos_app(w, app)) {
+            let _ = backend.close_window(win);
+        }
+    }
+
+    let initial_pids = find_running_macos_app_pids(dirs, app);
+    if initial_pids.is_empty() {
+        return;
+    }
+    for &pid in &initial_pids {
+        let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
+    }
+
+    let graceful_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < graceful_deadline {
+        if find_running_macos_app_pids(dirs, app).is_empty() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let remaining = find_running_macos_app_pids(dirs, app);
+    for pid in remaining {
+        let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+    }
+    let kill_deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < kill_deadline {
+        if find_running_macos_app_pids(dirs, app).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Launch an installed macOS application with a sanitized environment, single-instance activation,
+/// signal-safe exit handling, and Steam exit-42 auto-relaunch.
 ///
 /// # Errors
-/// Returns a clean user-facing error if the application is not installed or fails to launch.
+/// Returns a clean user-facing error if the application is not installed, incompatible with this
+/// computer, or fails to launch.
 pub fn launch_macos_app(dirs: &XdgDirs, query: &str, open_args: &[String]) -> Result<(), String> {
     let app =
         find_installed_macos_app(dirs, query).ok_or_else(|| format!("Application '{query}' is not installed."))?;
     let host_bundle = host_bundle_path(dirs, &app);
-    if let Ok(info) = inspect_app_bundle(&host_bundle)
-        && let Some(reason) = info.incompatibility_reason(std::env::consts::ARCH)
-    {
-        return Err(reason);
+    if let Ok(info) = inspect_app_bundle(&host_bundle) {
+        if let Some(reason) = info.incompatibility_reason(std::env::consts::ARCH) {
+            return Err(reason);
+        }
+        if let Some(root) = default_runtime_root() {
+            check_bundle_runtime_compatibility(&info, &host_bundle, root)?;
+        }
+    }
+
+    let translated_args: Vec<String> = open_args.iter().map(|a| translate_open_arg(a)).collect();
+
+    // macOS single-instance semantics: if this application is already running in this prefix,
+    // activate its existing window (and forward any documents) instead of starting a second copy.
+    if !find_running_macos_app_pids(dirs, &app).is_empty() {
+        let _ = focus_running_macos_window(&app);
+        if !translated_args.is_empty() {
+            open_documents_in_running_macos_app(dirs, &app, &translated_args)?;
+            let _ = focus_running_macos_window(&app);
+        }
+        return Ok(());
     }
 
     ensure_macos_runtime_ready(dirs)?;
 
     let prefix = macos_prefix_dir(dirs);
     let guest_exec = guest_executable_path(&app);
-    let translated_args: Vec<String> = open_args.iter().map(|a| translate_open_arg(a)).collect();
     let clean_env = clean_macos_env(std::env::vars());
 
     let mut relaunches = 0u32;
@@ -737,20 +998,24 @@ pub fn launch_macos_app(dirs: &XdgDirs, query: &str, open_args: &[String]) -> Re
         cmd.arg("shell").arg(&guest_exec).args(&translated_args);
 
         let status = cmd.status().map_err(|e| format!("Failed to open {}: {e}", app.app_name))?;
-        let code = status.code().unwrap_or(0);
-        if should_relaunch_on_exit(&app.bundle_id, code, relaunches) {
+        let code = status.code();
+        let signal = status.signal();
+        if let Some(c) = code
+            && should_relaunch_on_exit(&app.bundle_id, c, relaunches)
+        {
             relaunches += 1;
             continue;
         }
-        if !status.success() {
-            return Err(format!("{} closed unexpectedly (code {code}).", app.app_name));
+        if !is_normal_macos_exit(code, signal) {
+            return Err(format_macos_unexpected_exit(&app.app_name, code, signal));
         }
         return Ok(());
     }
 }
 
-/// Uninstall a macOS application completely (removing its `.app` bundle, `.desktop` launcher,
-/// extracted icon, and registry entry while leaving user documents untouched).
+/// Uninstall a macOS application completely (terminating any running copy first, then removing its
+/// `.app` bundle, `.desktop` launcher, extracted icon, and registry entry while leaving user
+/// documents untouched).
 ///
 /// # Errors
 /// Returns an error if the application is not installed or if removing the installed bundle fails
@@ -758,6 +1023,7 @@ pub fn launch_macos_app(dirs: &XdgDirs, query: &str, open_args: &[String]) -> Re
 pub fn uninstall_macos_app(dirs: &XdgDirs, query: &str) -> Result<InstalledMacApp, String> {
     let app =
         find_installed_macos_app(dirs, query).ok_or_else(|| format!("Application '{query}' is not installed."))?;
+    terminate_running_macos_app(dirs, &app);
     let bundle_path = host_bundle_path(dirs, &app);
     if bundle_path.exists() {
         fs::remove_dir_all(&bundle_path)
@@ -1047,5 +1313,104 @@ mod tests {
         assert!(status2.success());
         assert!(dst2.join("NestedApp.app/Contents/Info.plist").is_file(), "must copy real nested app");
         assert!(!dst2.join("Chess.app").exists(), "nested scan must skip symlinked Applications dir");
+    }
+
+    #[test]
+    fn install_rejects_app_with_missing_system_library_before_copying() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().join("home"),
+            config_home: tmp.path().join("cfg"),
+            data_home: tmp.path().join("data"),
+            cache_home: tmp.path().join("cache"),
+            state_home: tmp.path().join("state"),
+            runtime_dir: Some(tmp.path().join("run")),
+        };
+        let fake_runtime = tmp.path().join("runtime");
+        fs::create_dir_all(fake_runtime.join("System/Library/Frameworks/Foundation.framework/Versions/C"))
+            .expect("mkdir fw");
+        fs::write(fake_runtime.join("System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"), b"ok")
+            .expect("write fw");
+
+        let src = tmp.path().join("src");
+        let app = make_synthetic_app(&src, "CotEditor", "com.coteditor.CotEditor", "7.2.1");
+        // Rewrite executable with a Mach-O header requiring missing `_StoreKit_SwiftUI.framework`.
+        let lib = "/System/Library/Frameworks/_StoreKit_SwiftUI.framework/Versions/A/_StoreKit_SwiftUI";
+        let raw_len = 24 + lib.len() + 1;
+        let padded = (raw_len + 7) & !7;
+        let mut macho = Vec::new();
+        macho.extend_from_slice(&0xcffa_edfe_u32.to_be_bytes());
+        macho.extend_from_slice(&0x0100_0007_u32.to_le_bytes()); // x86_64
+        macho.extend_from_slice(&3u32.to_le_bytes());
+        macho.extend_from_slice(&2u32.to_le_bytes());
+        macho.extend_from_slice(&1u32.to_le_bytes()); // ncmds = 1
+        macho.extend_from_slice(&u32::try_from(padded).expect("u32").to_le_bytes());
+        macho.extend_from_slice(&0u32.to_le_bytes());
+        macho.extend_from_slice(&0u32.to_le_bytes());
+        macho.extend_from_slice(&0x0000_000c_u32.to_le_bytes()); // LC_LOAD_DYLIB
+        macho.extend_from_slice(&u32::try_from(padded).expect("u32").to_le_bytes());
+        macho.extend_from_slice(&24u32.to_le_bytes());
+        macho.extend_from_slice(&[0u8; 12]);
+        macho.extend_from_slice(lib.as_bytes());
+        macho.push(0);
+        while macho.len() < 32 + padded {
+            macho.push(0);
+        }
+        fs::write(app.join("Contents/MacOS/CotEditor"), &macho).expect("write macho");
+
+        let err = install_macos_package_with_runtime(&dirs, &app, Some(&fake_runtime), &|_| {})
+            .expect_err("must reject app requiring unavailable system framework before installing");
+        assert!(err.contains("CotEditor"), "error must name the app: {err}");
+        assert!(err.contains("_StoreKit_SwiftUI"), "error must name the missing component: {err}");
+        assert!(!err.to_ascii_lowercase().contains("darling"), "Rule R8: no internal jargon");
+        assert_eq!(list_installed_macos_apps(&dirs), Vec::<InstalledMacApp>::new(), "must not install rejected app");
+        assert!(!macos_applications_dir(&dirs).join("CotEditor.app").exists(), "must not copy rejected bundle");
+    }
+
+    #[test]
+    fn running_app_is_reused_on_relaunch_and_terminated_on_uninstall() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().join("home"),
+            config_home: tmp.path().join("cfg"),
+            data_home: tmp.path().join("data"),
+            cache_home: tmp.path().join("cache"),
+            state_home: tmp.path().join("state"),
+            runtime_dir: Some(tmp.path().join("run")),
+        };
+        let src = tmp.path().join("src");
+        let app = make_synthetic_app(&src, "TransTest", "org.example.transtest", "4.1.5");
+        let rec = install_macos_package_with_runtime(&dirs, &app, None, &|_| {}).expect("install");
+
+        // Simulate a running instance of `TransTest` scoped to this prefix (`DPREFIX` + guest path).
+        let mut child = Command::new("/bin/sh")
+            .env("DPREFIX", macos_prefix_dir(&dirs))
+            .args(["-c", "exec -a \"$1\" /usr/bin/sleep 30", "sh", &guest_executable_path(&rec)])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn simulated running app");
+
+        // Wait briefly for `exec -a` to replace `/bin/sh` with the simulated guest executable argv[0].
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while find_running_macos_app_pids(&dirs, &rec).is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let detected = find_running_macos_app_pids(&dirs, &rec);
+        assert!(detected.contains(&i32::try_from(child.id()).expect("pid")), "must detect running app: {detected:?}");
+
+        // Relaunching with no files must activate the running instance and return Ok(()) without
+        // attempting to spawn a second copy.
+        launch_macos_app(&dirs, "org.example.transtest", &[])
+            .expect("relaunching an already-running app must return Ok without starting a duplicate");
+        assert!(child.try_wait().expect("try_wait").is_none(), "running instance must still be alive");
+
+        // Uninstalling must terminate the running instance before removing the bundle.
+        uninstall_macos_app(&dirs, "org.example.transtest").expect("uninstall running app");
+        let status = child.wait().expect("reap terminated child");
+        assert!(!status.success(), "running app must have been terminated by uninstall");
+        assert_eq!(find_running_macos_app_pids(&dirs, &rec), Vec::<i32>::new());
+        assert!(!host_bundle_path(&dirs, &rec).exists());
     }
 }

@@ -628,16 +628,30 @@ fn main() -> ExitCode {
         }
         ["--launch-macos", bundle_id, rest @ ..] => {
             let macos_desktop_id = format!("neodesk-macos-{}", neodesk_compat_core::macos::app_slug(bundle_id));
+            let has_display = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
             if let Err(err) = check_compat_launch(&policy, &macos_desktop_id, bundle_id, "neodesk-compat", bundle_id) {
                 write_stderr(&format!("neodesk-compat: {err}"));
-                return ExitCode::FAILURE;
-            }
-            let open_args: Vec<String> = rest.iter().map(|s| (*s).to_owned()).collect();
-            match neodesk_compat::macos::launch_macos_app(&dirs, bundle_id, &open_args) {
-                Ok(()) => return ExitCode::SUCCESS,
-                Err(err) => {
-                    write_stderr(&format!("neodesk-compat: {err}"));
+                if has_display {
+                    window::OpenMode::ShowError {
+                        heading: "Could Not Open Application".to_owned(),
+                        message: err,
+                        offer_store: false,
+                    }
+                } else {
                     return ExitCode::FAILURE;
+                }
+            } else {
+                let open_args: Vec<String> = rest.iter().map(|s| (*s).to_owned()).collect();
+                if has_display {
+                    window::OpenMode::LaunchMacos { bundle_id: (*bundle_id).to_owned(), open_args }
+                } else {
+                    match neodesk_compat::macos::launch_macos_app(&dirs, bundle_id, &open_args) {
+                        Ok(()) => return ExitCode::SUCCESS,
+                        Err(err) => {
+                            write_stderr(&format!("neodesk-compat: {err}"));
+                            return ExitCode::FAILURE;
+                        }
+                    }
                 }
             }
         }

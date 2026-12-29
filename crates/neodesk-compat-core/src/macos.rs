@@ -8,10 +8,10 @@
 //!
 //! Zero external parser crates and zero `unsafe` code (`unsafe_code = "deny"`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,13 @@ const CPU_TYPE_ARM: u32 = 0x0000_000c;
 const CPU_TYPE_ARM64: u32 = 0x0100_000c;
 const CPU_TYPE_POWERPC: u32 = 0x0000_0012;
 const CPU_TYPE_POWERPC64: u32 = 0x0100_0012;
+
+const LC_LOAD_DYLIB: u32 = 0x0000_000c;
+const LC_RPATH: u32 = 0x8000_001c;
+const LC_REEXPORT_DYLIB: u32 = 0x8000_001f;
+const LC_LOAD_UPWARD_DYLIB: u32 = 0x8000_0023;
+const MAX_MACHO_HEADER_READ: usize = 4 * 1024 * 1024;
+const MAX_BUNDLE_BINARY_SCAN: usize = 64;
 
 const MAX_PLIST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PLIST_DEPTH: usize = 64;
@@ -400,6 +407,332 @@ pub fn inspect_macho(path: &Path) -> MachOInfo {
     inspect_macho_bytes(&buf[..n])
 }
 
+/// Required dynamic libraries and `@rpath` search directories parsed from a Mach-O binary's load commands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MachOLoadCommands {
+    /// Required libraries (`LC_LOAD_DYLIB`, `LC_REEXPORT_DYLIB`, `LC_LOAD_UPWARD_DYLIB`).
+    /// Weak (`LC_LOAD_WEAK_DYLIB`) and lazy (`LC_LAZY_LOAD_DYLIB`) libraries are intentionally omitted.
+    pub required_dylibs: Vec<String>,
+    /// Run-path search entries (`LC_RPATH`).
+    pub rpaths: Vec<String>,
+}
+
+fn read_u32(bytes: &[u8], off: usize, big_endian: bool) -> Option<u32> {
+    let slice: [u8; 4] = bytes.get(off..off + 4)?.try_into().ok()?;
+    Some(if big_endian { u32::from_be_bytes(slice) } else { u32::from_le_bytes(slice) })
+}
+
+fn read_u64(bytes: &[u8], off: usize, big_endian: bool) -> Option<u64> {
+    let slice: [u8; 8] = bytes.get(off..off + 8)?.try_into().ok()?;
+    Some(if big_endian { u64::from_be_bytes(slice) } else { u64::from_le_bytes(slice) })
+}
+
+fn preferred_cpu_types(host_arch: &str) -> &'static [u32] {
+    match host_arch {
+        "x86_64" => &[CPU_TYPE_X86_64, CPU_TYPE_I386],
+        "aarch64" => &[CPU_TYPE_ARM64, CPU_TYPE_X86_64],
+        _ => &[],
+    }
+}
+
+/// Locate the byte `(offset, size)` of the Mach-O slice inside a Universal Fat header that matches `host_arch`.
+fn select_fat_slice(header: &[u8], host_arch: &str) -> Option<(u64, u64)> {
+    let magic = read_u32(header, 0, true)?;
+    let (big_endian, is_64) = match magic {
+        FAT_MAGIC => (true, false),
+        FAT_MAGIC_64 => (true, true),
+        FAT_CIGAM => (false, false),
+        FAT_CIGAM_64 => (false, true),
+        _ => return None,
+    };
+    let nfat = read_u32(header, 4, big_endian)? as usize;
+    let entry_size = if is_64 { 32usize } else { 20usize };
+    if !(1..=64).contains(&nfat) || header.len() < 8 + nfat * entry_size {
+        return None;
+    }
+    let mut slices = Vec::with_capacity(nfat);
+    for i in 0..nfat {
+        let off = 8 + i * entry_size;
+        let cpu = read_u32(header, off, big_endian)?;
+        let (slice_off, slice_size) = if is_64 {
+            (read_u64(header, off + 8, big_endian)?, read_u64(header, off + 16, big_endian)?)
+        } else {
+            (u64::from(read_u32(header, off + 8, big_endian)?), u64::from(read_u32(header, off + 12, big_endian)?))
+        };
+        slices.push((cpu, slice_off, slice_size));
+    }
+    for &wanted_cpu in preferred_cpu_types(host_arch) {
+        if let Some(&(_, slice_off, slice_size)) = slices.iter().find(|(cpu, _, _)| *cpu == wanted_cpu) {
+            return Some((slice_off, slice_size));
+        }
+    }
+    slices.first().map(|&(_, slice_off, slice_size)| (slice_off, slice_size))
+}
+
+fn parse_thin_macho_load_commands(bytes: &[u8]) -> MachOLoadCommands {
+    let mut out = MachOLoadCommands::default();
+    let Some(magic) = read_u32(bytes, 0, true) else {
+        return out;
+    };
+    let (big_endian, header_len) = match magic {
+        MH_MAGIC => (true, 28usize),
+        MH_MAGIC_64 => (true, 32usize),
+        MH_CIGAM => (false, 28usize),
+        MH_CIGAM_64 => (false, 32usize),
+        _ => return out,
+    };
+    if bytes.len() < header_len {
+        return out;
+    }
+    let ncmds = read_u32(bytes, 16, big_endian).unwrap_or(0) as usize;
+    let sizeofcmds = read_u32(bytes, 20, big_endian).unwrap_or(0) as usize;
+    let end = header_len.saturating_add(sizeofcmds).min(bytes.len());
+
+    let mut cursor = header_len;
+    for _ in 0..ncmds {
+        if cursor.saturating_add(8) > end {
+            break;
+        }
+        let Some(cmd) = read_u32(bytes, cursor, big_endian) else { break };
+        let Some(cmdsize_u32) = read_u32(bytes, cursor + 4, big_endian) else { break };
+        let cmdsize = cmdsize_u32 as usize;
+        if cmdsize < 8 || cursor.saturating_add(cmdsize) > end {
+            break;
+        }
+        if matches!(cmd, LC_LOAD_DYLIB | LC_REEXPORT_DYLIB | LC_LOAD_UPWARD_DYLIB | LC_RPATH)
+            && cmdsize >= 12
+            && let Some(str_off_u32) = read_u32(bytes, cursor + 8, big_endian)
+        {
+            let str_off = str_off_u32 as usize;
+            if str_off >= 12 && str_off < cmdsize {
+                let raw = &bytes[cursor + str_off..cursor + cmdsize];
+                let nul_len = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                if let Ok(text) = std::str::from_utf8(&raw[..nul_len]) {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        if cmd == LC_RPATH {
+                            out.rpaths.push(trimmed.to_owned());
+                        } else {
+                            out.required_dylibs.push(trimmed.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        cursor = cursor.saturating_add(cmdsize);
+    }
+    out
+}
+
+/// Parse required Mach-O dynamic libraries (`LC_LOAD_DYLIB`, `LC_REEXPORT_DYLIB`, `LC_LOAD_UPWARD_DYLIB`)
+/// and `@rpath` entries from an in-memory Mach-O or Universal Fat binary for `host_arch`.
+#[must_use]
+pub fn inspect_macho_required_dylibs_bytes(bytes: &[u8], host_arch: &str) -> MachOLoadCommands {
+    if let Some((slice_off, slice_size)) = select_fat_slice(bytes, host_arch) {
+        let Ok(start) = usize::try_from(slice_off) else {
+            return MachOLoadCommands::default();
+        };
+        let end = usize::try_from(slice_off.saturating_add(slice_size)).map_or(bytes.len(), |e| e.min(bytes.len()));
+        if start < end {
+            return parse_thin_macho_load_commands(&bytes[start..end]);
+        }
+        return MachOLoadCommands::default();
+    }
+    parse_thin_macho_load_commands(bytes)
+}
+
+/// Parse required Mach-O dynamic libraries and `@rpath` entries from a binary on disk for `host_arch`.
+#[must_use]
+pub fn inspect_macho_required_dylibs(path: &Path, host_arch: &str) -> MachOLoadCommands {
+    let Ok(mut file) = File::open(path) else {
+        return MachOLoadCommands::default();
+    };
+    let mut head = [0u8; 4096];
+    let n = file.read(&mut head).unwrap_or(0);
+    if n < 8 {
+        return MachOLoadCommands::default();
+    }
+    let slice_offset = select_fat_slice(&head[..n], host_arch).map_or(0u64, |(off, _)| off);
+    if file.seek(SeekFrom::Start(slice_offset)).is_err() {
+        return MachOLoadCommands::default();
+    }
+    let mut mh = [0u8; 32];
+    if file.read_exact(&mut mh).is_err() {
+        return MachOLoadCommands::default();
+    }
+    let Some(magic) = read_u32(&mh, 0, true) else {
+        return MachOLoadCommands::default();
+    };
+    let (big_endian, header_len) = match magic {
+        MH_MAGIC => (true, 28usize),
+        MH_MAGIC_64 => (true, 32usize),
+        MH_CIGAM => (false, 28usize),
+        MH_CIGAM_64 => (false, 32usize),
+        _ => return MachOLoadCommands::default(),
+    };
+    let sizeofcmds = read_u32(&mh, 20, big_endian).unwrap_or(0) as usize;
+    let total = header_len.saturating_add(sizeofcmds).min(MAX_MACHO_HEADER_READ);
+    if file.seek(SeekFrom::Start(slice_offset)).is_err() {
+        return MachOLoadCommands::default();
+    }
+    let mut buf = vec![0u8; total];
+    let mut filled = 0usize;
+    while filled < total {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) | Err(_) => break,
+            Ok(read_now) => filled += read_now,
+        }
+    }
+    parse_thin_macho_load_commands(&buf[..filled])
+}
+
+/// Turn a macOS system framework or library path into a clean user-facing component name
+/// (e.g. `/System/Library/Frameworks/_StoreKit_SwiftUI.framework/Versions/A/_StoreKit_SwiftUI`
+/// -> `_StoreKit_SwiftUI`).
+#[must_use]
+pub fn friendly_macos_library_name(path: &str) -> String {
+    for prefix in ["/System/Library/Frameworks/", "/System/Library/PrivateFrameworks/", "/Library/Frameworks/"] {
+        if let Some(rest) = path.strip_prefix(prefix)
+            && let Some(fw) = rest.split(".framework").next()
+            && !fw.is_empty()
+        {
+            return fw.to_owned();
+        }
+    }
+    let leaf = path.rsplit('/').next().unwrap_or(path);
+    leaf.strip_suffix(".dylib").unwrap_or(leaf).to_owned()
+}
+
+fn expand_macho_token_path(token_path: &str, exec_dir: &Path, loader_dir: &Path) -> Option<PathBuf> {
+    if let Some(rel) = token_path.strip_prefix("@executable_path/") {
+        Some(exec_dir.join(rel))
+    } else if token_path == "@executable_path" {
+        Some(exec_dir.to_path_buf())
+    } else if let Some(rel) = token_path.strip_prefix("@loader_path/") {
+        Some(loader_dir.join(rel))
+    } else if token_path == "@loader_path" {
+        Some(loader_dir.to_path_buf())
+    } else {
+        None
+    }
+}
+
+fn resolve_bundled_dylib(
+    dylib: &str,
+    bundle_root: &Path,
+    exec_dir: &Path,
+    loader_dir: &Path,
+    rpaths: &[String],
+) -> Option<PathBuf> {
+    if let Some(p) = expand_macho_token_path(dylib, exec_dir, loader_dir) {
+        return p.exists().then_some(p);
+    }
+    if let Some(rel) = dylib.strip_prefix("@rpath/") {
+        for rp in rpaths {
+            if let Some(base) = expand_macho_token_path(rp, exec_dir, loader_dir) {
+                let candidate = base.join(rel);
+                if candidate.exists() {
+                    return Some(candidate);
+                }
+            }
+        }
+        for fallback in [bundle_root.join("Contents/Frameworks"), exec_dir.to_path_buf()] {
+            let candidate = fallback.join(rel);
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Inspect a macOS `.app` bundle's main executable and its bundled frameworks/libraries for
+/// required macOS system libraries (`/System/...`, `/usr/lib/...`) missing from `runtime_root`.
+///
+/// Returns deduplicated, sorted missing system library paths (empty when all required system
+/// libraries are present).
+#[must_use]
+pub fn find_missing_macos_libraries(
+    bundle_path: &Path,
+    executable: &str,
+    host_arch: &str,
+    runtime_root: &Path,
+) -> Vec<String> {
+    let exec_dir = bundle_path.join("Contents/MacOS");
+    let main_exec = exec_dir.join(executable);
+    if !main_exec.is_file() {
+        return Vec::new();
+    }
+    let canon_bundle = fs::canonicalize(bundle_path).unwrap_or_else(|_| bundle_path.to_path_buf());
+    let mut visited = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    let mut missing = BTreeSet::new();
+    let mut inherited_rpaths: Vec<String> = Vec::new();
+    queue.push_back(main_exec);
+
+    while let Some(bin_path) = queue.pop_front() {
+        if visited.len() >= MAX_BUNDLE_BINARY_SCAN {
+            break;
+        }
+        let canon = fs::canonicalize(&bin_path).unwrap_or_else(|_| bin_path.clone());
+        if !visited.insert(canon.clone()) {
+            continue;
+        }
+        let lc = inspect_macho_required_dylibs(&bin_path, host_arch);
+        if inherited_rpaths.is_empty() && !lc.rpaths.is_empty() {
+            inherited_rpaths.clone_from(&lc.rpaths);
+        }
+        let mut active_rpaths = lc.rpaths;
+        for rp in &inherited_rpaths {
+            if !active_rpaths.contains(rp) {
+                active_rpaths.push(rp.clone());
+            }
+        }
+        let loader_dir = bin_path.parent().unwrap_or(&exec_dir);
+        for dylib in lc.required_dylibs {
+            if dylib.starts_with("/System/") || dylib.starts_with("/usr/lib/") {
+                let rel = dylib.trim_start_matches('/');
+                if !runtime_root.join(rel).exists() {
+                    missing.insert(dylib);
+                }
+            } else if dylib.starts_with('@')
+                && let Some(resolved) =
+                    resolve_bundled_dylib(&dylib, bundle_path, &exec_dir, loader_dir, &active_rpaths)
+                && let Ok(resolved_canon) = fs::canonicalize(&resolved)
+                && resolved_canon.starts_with(&canon_bundle)
+                && !visited.contains(&resolved_canon)
+            {
+                queue.push_back(resolved);
+            }
+        }
+    }
+    missing.into_iter().collect()
+}
+
+/// Format a clear, zero-jargon incompatibility explanation when a macOS app requires system
+/// components not yet provided by the runtime (`Rule R8`).
+#[must_use]
+pub fn missing_libraries_incompatibility_reason(app_name: &str, missing_libs: &[String]) -> Option<String> {
+    if missing_libs.is_empty() {
+        return None;
+    }
+    let mut friendly: Vec<String> = Vec::new();
+    for lib in missing_libs {
+        let name = friendly_macos_library_name(lib);
+        if !friendly.contains(&name) {
+            friendly.push(name);
+        }
+    }
+    let shown = if friendly.len() > 4 {
+        format!("{}, and {} more", friendly[..4].join(", "), friendly.len() - 4)
+    } else {
+        friendly.join(", ")
+    };
+    Some(format!(
+        "{app_name} cannot run on this computer yet because it requires macOS components that are not available ({shown})."
+    ))
+}
+
 /// Parse an XML or binary (`bplist00`) Apple Property List.
 ///
 /// # Errors
@@ -654,6 +987,28 @@ pub fn should_relaunch_on_exit(bundle_id: &str, exit_code: i32, relaunches_done:
     }
     let lower = bundle_id.to_ascii_lowercase();
     lower == "com.valvesoftware.steam" || lower.starts_with("com.valvesoftware.steam.")
+}
+
+/// Return `true` when a macOS application exited cleanly or was intentionally ended by a normal
+/// termination signal (`SIGHUP=1`, `SIGINT=2`, `SIGKILL=9`, `SIGTERM=15`, or shell-propagated
+/// `128 + signal` codes `129`, `130`, `137`, `143`).
+///
+/// Crash signals (`SIGABRT=6`/`134`, `SIGSEGV=11`/`139`, `SIGBUS=7`/`135`, `SIGILL=4`/`132`,
+/// `SIGFPE=8`/`136`) and non-zero error exit codes return `false`.
+#[must_use]
+pub const fn is_normal_macos_exit(code: Option<i32>, signal: Option<i32>) -> bool {
+    if let Some(sig) = signal {
+        return matches!(sig, 1 | 2 | 9 | 15);
+    }
+    matches!(code, Some(0 | 129 | 130 | 137 | 143))
+}
+
+/// Format an unexpected-exit error message for a macOS application, preserving the true `128 + sig`
+/// code when terminated by a crash signal instead of reporting `(code 0)`.
+#[must_use]
+pub fn format_macos_unexpected_exit(app_name: &str, code: Option<i32>, signal: Option<i32>) -> String {
+    let reported = code.or_else(|| signal.map(|s| 128 + s)).unwrap_or(1);
+    format!("{app_name} closed unexpectedly (code {reported}).")
 }
 
 /// Produce a deterministic filesystem-safe lowercase slug for a bundle ID or app name.
@@ -1762,5 +2117,160 @@ mod tests {
         let mut bad_trailer = vec![0u8; 40];
         bad_trailer[..8].copy_from_slice(BPLIST_MAGIC);
         assert!(parse_plist(&bad_trailer).is_err());
+    }
+
+    fn make_macho_64_with_cmds(cpu_type: u32, cmds: &[(u32, &str)]) -> Vec<u8> {
+        let mut lc_bytes = Vec::new();
+        for &(cmd, text) in cmds {
+            let str_off: u32 = if cmd == LC_RPATH { 12 } else { 24 };
+            let raw_len = (str_off as usize) + text.len() + 1;
+            let padded = (raw_len + 7) & !7;
+            lc_bytes.extend_from_slice(&cmd.to_le_bytes());
+            lc_bytes.extend_from_slice(&u32::try_from(padded).expect("u32").to_le_bytes());
+            lc_bytes.extend_from_slice(&str_off.to_le_bytes());
+            if cmd != LC_RPATH {
+                // timestamp, current_version, compatibility_version
+                lc_bytes.extend_from_slice(&[0u8; 12]);
+            }
+            lc_bytes.extend_from_slice(text.as_bytes());
+            lc_bytes.push(0);
+            while lc_bytes.len() % 8 != 0 {
+                lc_bytes.push(0);
+            }
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&MH_CIGAM_64.to_be_bytes());
+        out.extend_from_slice(&cpu_type.to_le_bytes());
+        out.extend_from_slice(&3u32.to_le_bytes()); // cpusubtype
+        out.extend_from_slice(&2u32.to_le_bytes()); // MH_EXECUTE
+        out.extend_from_slice(&u32::try_from(cmds.len()).expect("ncmds").to_le_bytes());
+        out.extend_from_slice(&u32::try_from(lc_bytes.len()).expect("sizeofcmds").to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // flags
+        out.extend_from_slice(&0u32.to_le_bytes()); // reserved
+        out.extend_from_slice(&lc_bytes);
+        out
+    }
+
+    #[test]
+    fn macho_required_dylib_inspector_detects_missing_frameworks_ignores_weak_and_handles_universal_and_rpath() {
+        let weak_cmd = 0x8000_0018_u32; // LC_LOAD_WEAK_DYLIB
+        let lazy_cmd = 0x0000_0020_u32; // LC_LAZY_LOAD_DYLIB
+
+        // Build Universal Fat binary: arm64 slice wants ArmOnly.framework, x86_64 slice wants
+        // Foundation + _StoreKit_SwiftUI + weak OptionalFW + @rpath/Helper.dylib.
+        let arm_slice = make_macho_64_with_cmds(
+            CPU_TYPE_ARM64,
+            &[(LC_LOAD_DYLIB, "/System/Library/Frameworks/ArmOnly.framework/ArmOnly")],
+        );
+        let x86_slice = make_macho_64_with_cmds(
+            CPU_TYPE_X86_64,
+            &[
+                (LC_LOAD_DYLIB, "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"),
+                (LC_LOAD_DYLIB, "/System/Library/Frameworks/_StoreKit_SwiftUI.framework/Versions/A/_StoreKit_SwiftUI"),
+                (weak_cmd, "/System/Library/Frameworks/OptionalWeak.framework/OptionalWeak"),
+                (lazy_cmd, "/System/Library/Frameworks/OptionalLazy.framework/OptionalLazy"),
+                (LC_RPATH, "@executable_path/../Frameworks"),
+                (LC_LOAD_DYLIB, "@rpath/Helper.dylib"),
+            ],
+        );
+
+        let arm_off = 64u32;
+        let x86_off = arm_off + u32::try_from(arm_slice.len()).expect("u32");
+        let mut fat = Vec::new();
+        fat.extend_from_slice(&FAT_MAGIC.to_be_bytes());
+        fat.extend_from_slice(&2u32.to_be_bytes());
+        // slice 0: arm64
+        fat.extend_from_slice(&CPU_TYPE_ARM64.to_be_bytes());
+        fat.extend_from_slice(&0u32.to_be_bytes());
+        fat.extend_from_slice(&arm_off.to_be_bytes());
+        fat.extend_from_slice(&u32::try_from(arm_slice.len()).expect("u32").to_be_bytes());
+        fat.extend_from_slice(&12u32.to_be_bytes());
+        // slice 1: x86_64
+        fat.extend_from_slice(&CPU_TYPE_X86_64.to_be_bytes());
+        fat.extend_from_slice(&3u32.to_be_bytes());
+        fat.extend_from_slice(&x86_off.to_be_bytes());
+        fat.extend_from_slice(&u32::try_from(x86_slice.len()).expect("u32").to_be_bytes());
+        fat.extend_from_slice(&12u32.to_be_bytes());
+        fat.resize(arm_off as usize, 0);
+        fat.extend_from_slice(&arm_slice);
+        fat.extend_from_slice(&x86_slice);
+
+        let lc = inspect_macho_required_dylibs_bytes(&fat, "x86_64");
+        assert_eq!(lc.rpaths, vec!["@executable_path/../Frameworks"]);
+        assert!(lc.required_dylibs.iter().any(|d| d.contains("_StoreKit_SwiftUI")));
+        assert!(lc.required_dylibs.iter().any(|d| d.contains("Foundation.framework")));
+        assert!(!lc.required_dylibs.iter().any(|d| d.contains("OptionalWeak")), "weak dylib must be ignored");
+        assert!(!lc.required_dylibs.iter().any(|d| d.contains("OptionalLazy")), "lazy dylib must be ignored");
+        assert!(!lc.required_dylibs.iter().any(|d| d.contains("ArmOnly")), "must inspect x86_64 slice on x86_64");
+
+        // End-to-end bundle scan with a transitive missing system framework inside @rpath/Helper.dylib.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let runtime = tmp.path().join("runtime");
+        fs::create_dir_all(runtime.join("System/Library/Frameworks/Foundation.framework/Versions/C")).expect("mkdir");
+        fs::write(runtime.join("System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"), b"ok")
+            .expect("write foundation");
+
+        let bundle = tmp.path().join("CotEditor.app");
+        fs::create_dir_all(bundle.join("Contents/MacOS")).expect("mkdir macos");
+        fs::create_dir_all(bundle.join("Contents/Frameworks")).expect("mkdir fw");
+        fs::write(bundle.join("Contents/MacOS/CotEditor"), &fat).expect("write exe");
+        let helper = make_macho_64_with_cmds(
+            CPU_TYPE_X86_64,
+            &[(LC_REEXPORT_DYLIB, "/System/Library/PrivateFrameworks/MissingPriv.framework/MissingPriv")],
+        );
+        fs::write(bundle.join("Contents/Frameworks/Helper.dylib"), &helper).expect("write helper");
+
+        let missing = find_missing_macos_libraries(&bundle, "CotEditor", "x86_64", &runtime);
+        assert_eq!(missing.len(), 2, "must catch both direct and transitive missing frameworks: {missing:?}");
+        assert!(missing.iter().any(|m| m.contains("_StoreKit_SwiftUI")));
+        assert!(missing.iter().any(|m| m.contains("MissingPriv")));
+
+        let reason = missing_libraries_incompatibility_reason("CotEditor", &missing).expect("reason");
+        assert!(reason.contains("CotEditor"));
+        assert!(reason.contains("_StoreKit_SwiftUI"));
+        assert!(reason.contains("MissingPriv"));
+        assert!(!reason.to_ascii_lowercase().contains("darling"), "Rule R8: zero internal jargon");
+        assert!(!reason.to_ascii_lowercase().contains("mach-o"), "Rule R8: zero internal jargon");
+
+        // When both frameworks exist in runtime, zero missing libraries!
+        fs::create_dir_all(runtime.join("System/Library/Frameworks/_StoreKit_SwiftUI.framework/Versions/A"))
+            .expect("mkdir sk");
+        fs::write(
+            runtime.join("System/Library/Frameworks/_StoreKit_SwiftUI.framework/Versions/A/_StoreKit_SwiftUI"),
+            b"ok",
+        )
+        .expect("write sk");
+        fs::create_dir_all(runtime.join("System/Library/PrivateFrameworks/MissingPriv.framework")).expect("mkdir mp");
+        fs::write(runtime.join("System/Library/PrivateFrameworks/MissingPriv.framework/MissingPriv"), b"ok")
+            .expect("write mp");
+        assert_eq!(find_missing_macos_libraries(&bundle, "CotEditor", "x86_64", &runtime), Vec::<String>::new());
+        assert!(missing_libraries_incompatibility_reason("CotEditor", &[]).is_none());
+    }
+
+    #[test]
+    fn normal_macos_exit_treats_termination_signals_as_normal_and_crashes_as_errors() {
+        assert!(is_normal_macos_exit(Some(0), None));
+        assert!(is_normal_macos_exit(Some(143), None), "SIGTERM (128+15) is normal termination");
+        assert!(is_normal_macos_exit(Some(130), None), "SIGINT (128+2) is normal termination");
+        assert!(is_normal_macos_exit(Some(129), None), "SIGHUP (128+1) is normal termination");
+        assert!(is_normal_macos_exit(Some(137), None), "SIGKILL (128+9) is normal termination");
+        assert!(is_normal_macos_exit(None, Some(15)));
+        assert!(is_normal_macos_exit(None, Some(2)));
+        assert!(is_normal_macos_exit(None, Some(9)));
+
+        assert!(!is_normal_macos_exit(Some(134), None), "SIGABRT (134) is a real crash");
+        assert!(!is_normal_macos_exit(Some(139), None), "SIGSEGV (139) is a real crash");
+        assert!(!is_normal_macos_exit(Some(1), None), "exit 1 is an error");
+        assert!(!is_normal_macos_exit(None, Some(6)), "raw SIGABRT is a crash");
+        assert!(!is_normal_macos_exit(None, Some(11)), "raw SIGSEGV is a crash");
+
+        assert_eq!(
+            format_macos_unexpected_exit("CotEditor", Some(134), None),
+            "CotEditor closed unexpectedly (code 134)."
+        );
+        assert_eq!(
+            format_macos_unexpected_exit("CotEditor", None, Some(6)),
+            "CotEditor closed unexpectedly (code 134)."
+        );
     }
 }
