@@ -21,6 +21,7 @@
 //! nothing is listed when `[explorer] status_center_visibility` says "during-operations".
 
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -34,6 +35,7 @@ use neodesk_explorer_core::operations::{
 };
 use neodesk_explorer_core::{motion, size};
 
+use crate::archive::{self, ArchiveError, ArchiveFormat};
 use crate::dialogs;
 use crate::display;
 use crate::icons;
@@ -59,6 +61,19 @@ enum Message {
     Planned(Result<Plan, operations::OpError>),
     Progress(Progress),
     Done(Outcome),
+}
+
+enum ArchiveMessage {
+    Progress(Progress),
+    Done(Result<PathBuf, ArchiveError>),
+}
+
+/// What kind of status-center job a card represents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Transfer(Operation),
+    Extract,
+    Compress,
 }
 
 /// The status center's height at most (NavigationToolbar.xaml: `OngoingTasksControl`'s `MaxHeight="500"`).
@@ -252,8 +267,9 @@ struct Card {
 /// A running card's parts and figures.
 struct Live {
     job: Cancel,
-    operation: Operation,
+    kind: Kind,
     count: usize,
+    subject: String,
     place: String,
     expand: gtk::ToggleButton,
     chevron: gtk::Image,
@@ -305,13 +321,15 @@ fn count_of(n: u64) -> i64 {
 }
 
 /// `StatusCenterStateToStateIconConverter`: the operation's icon while running or cancelled, a tick, an error mark.
-fn state_icon(operation: Operation, phase: Phase) -> &'static str {
-    match (phase, operation) {
+fn state_icon(kind: Kind, phase: Phase) -> &'static str {
+    match (phase, kind) {
         (Phase::Done, _) => "PathIcon.ActionSuccess",
         (Phase::Failed, _) => "PathIcon.ActionInfo",
-        (_, Operation::Copy) => "PathIcon.ActionCopy",
-        (_, Operation::Move | Operation::Restore) => "PathIcon.ActionMove",
-        (_, Operation::Trash | Operation::DeletePermanently) => "PathIcon.ActionDelete",
+        (_, Kind::Transfer(Operation::Copy)) => "PathIcon.ActionCopy",
+        (_, Kind::Transfer(Operation::Move | Operation::Restore)) => "PathIcon.ActionMove",
+        (_, Kind::Transfer(Operation::Trash | Operation::DeletePermanently)) => "PathIcon.ActionDelete",
+        (_, Kind::Extract) => "Actions.Extracting",
+        (_, Kind::Compress) => "Zip",
     }
 }
 
@@ -344,13 +362,13 @@ fn line(class: &str) -> gtk::Label {
 }
 
 impl Card {
-    /// A card for `operation` in `phase` saying `text`; a running one is cancelled through `job`.
+    /// A card for `kind` in `phase` saying `text`; a running one is cancelled through `job`.
     fn new(
         center: &Rc<StatusCenter>,
-        operation: Operation,
+        kind: Kind,
         phase: Phase,
         text: &str,
-        running: Option<(Cancel, usize, String)>,
+        running: Option<(Cancel, usize, String, String)>,
     ) -> Rc<Self> {
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.add_css_class("explorer-job");
@@ -363,7 +381,7 @@ impl Card {
         let circle = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         circle.add_css_class("explorer-job-state");
         circle.set_opacity(if matches!(phase, Phase::Running | Phase::Cancelled) { CIRCLE_FAINT } else { CIRCLE_FULL });
-        let glyph = gtk::Image::from_icon_name(&icons::name(state_icon(operation, phase)));
+        let glyph = gtk::Image::from_icon_name(&icons::name(state_icon(kind, phase)));
         glyph.set_pixel_size(GLYPH);
         glyph.add_css_class("explorer-job-state-glyph");
         glyph.set_accessible_role(gtk::AccessibleRole::Presentation);
@@ -385,7 +403,8 @@ impl Card {
         actions.set_valign(gtk::Align::Center);
         row.append(&actions);
         widget.append(&row);
-        let live = running.map(|(job, count, place)| Self::live(&widget, &actions, job, operation, count, place));
+        let live =
+            running.map(|(job, count, subject, place)| Self::live(&widget, &actions, job, kind, count, subject, place));
         let card = Rc::new(Self { widget, header, phase, live });
         if card.live.is_none() {
             // CloseItemButton: a finished card's Clear
@@ -432,8 +451,9 @@ impl Card {
         widget: &gtk::Box,
         actions: &gtk::Box,
         job: Cancel,
-        operation: Operation,
+        kind: Kind,
         count: usize,
+        subject: String,
         place: String,
     ) -> Live {
         // ExpandCollapseChevronItemButton
@@ -502,8 +522,9 @@ impl Card {
         let start = Instant::now();
         Live {
             job,
-            operation,
+            kind,
             count,
+            subject,
             place,
             expand,
             chevron,
@@ -597,8 +618,8 @@ impl Card {
                 return;
             }
             figures.shown = Some(now);
-            let message = match live.operation {
-                Operation::Trash | Operation::DeletePermanently => strings::format(
+            let message = match live.kind {
+                Kind::Transfer(Operation::Trash | Operation::DeletePermanently) => strings::format(
                     strings::PROCESSED_ITEMS,
                     &[count_of(progress.done_items), count_of(progress.total_items)],
                 ),
@@ -656,12 +677,14 @@ impl Card {
             live.speed.set_text(&text);
             live.graph.add(point.0, point.1);
             // the header, with the percent once every item is found
-            let mut header =
-                if figures.stage == Stage::Discovering && live.count > 0 && live.operation != Operation::Trash {
-                    strings::format(strings::DISCOVERED, &[count_of(live.count as u64)])
-                } else {
-                    header(live.operation, Phase::Running, live.count, &live.place)
-                };
+            let mut header = if figures.stage == Stage::Discovering
+                && live.count > 0
+                && !matches!(live.kind, Kind::Transfer(Operation::Trash) | Kind::Extract)
+            {
+                strings::format(strings::DISCOVERED, &[count_of(live.count as u64)])
+            } else {
+                card_header(live.kind, Phase::Running, live.count, &live.subject, &live.place)
+            };
             if figures.stage == Stage::Processing {
                 header = format!("{header} ({}%)", figures.percent);
             }
@@ -675,7 +698,7 @@ impl Card {
     fn discovering(&self) {
         let Some(live) = &self.live else { return };
         Self::set_message(live, strings::DISCOVERING_ITEMS);
-        if live.count > 0 && live.operation != Operation::Trash {
+        if live.count > 0 && !matches!(live.kind, Kind::Transfer(Operation::Trash) | Kind::Extract) {
             self.set_header(&strings::format(strings::DISCOVERED, &[count_of(live.count as u64)]));
         }
     }
@@ -701,6 +724,31 @@ impl Card {
             glib::ControlFlow::Continue
         });
         center.notify();
+    }
+}
+
+fn card_header(kind: Kind, phase: Phase, count: usize, subject: &str, place: &str) -> String {
+    use strings as s;
+    match kind {
+        Kind::Transfer(operation) => header(operation, phase, count, place),
+        Kind::Extract => {
+            let template = match phase {
+                Phase::Running => s::DECOMPRESS_IN_PROGRESS,
+                Phase::Done => s::DECOMPRESS_COMPLETE,
+                Phase::Cancelled => s::DECOMPRESS_CANCELED,
+                Phase::Failed => s::DECOMPRESS_FAILED,
+            };
+            strings::with_texts(template, &[subject, place])
+        }
+        Kind::Compress => {
+            let template = match phase {
+                Phase::Running => s::COMPRESS_IN_PROGRESS,
+                Phase::Done => s::COMPRESS_COMPLETE,
+                Phase::Cancelled => s::COMPRESS_CANCELED,
+                Phase::Failed => s::COMPRESS_FAILED,
+            };
+            strings::with_texts(&strings::format(template, &[i64::try_from(count).unwrap_or(i64::MAX)]), &["", place])
+        }
     }
 }
 
@@ -754,10 +802,10 @@ fn place_name(request: &Request) -> String {
 
 /// The running card of a job is replaced by its finished card (Files removes the one and adds the other).
 fn replace(center: &Rc<StatusCenter>, running: &Rc<Card>, phase: Phase, text: &str) {
-    let operation = running.live.as_ref().map_or(Operation::Copy, |live| live.operation);
+    let kind = running.live.as_ref().map_or(Kind::Transfer(Operation::Copy), |live| live.kind);
     center.remove(running);
     neodesk_core::memory::settle(); // what the operation planned is done with
-    center.add(&Card::new(center, operation, phase, text, None));
+    center.add(&Card::new(center, kind, phase, text, None));
 }
 
 /// A failure, told where Files tells it: a missing item and a name taken in Files' own dialogs
@@ -787,10 +835,10 @@ pub fn run(
     let place = place_name(&request);
     let card = Card::new(
         center,
-        operation,
+        Kind::Transfer(operation),
         Phase::Running,
         &header(operation, Phase::Running, count, &place),
-        Some((job.clone(), count, place.clone())),
+        Some((job.clone(), count, String::new(), place.clone())),
     );
     card.discovering();
     center.add(&card);
@@ -990,6 +1038,171 @@ pub fn step(window: &gtk::Window, center: &Rc<StatusCenter>, services: &Rc<Servi
     }
 }
 
+fn folder_label(path: &Path) -> String {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if name.is_empty() || name == "/" { path.display().to_string() } else { name.to_owned() }
+}
+
+/// Extract `archive_path` into `dest_dir` as a live cancelable Status Center job (`#233`).
+///
+/// Password-required responses dismiss the card cleanly so the caller can prompt and retry without leaving a
+/// spurious failure card behind.
+pub fn run_extract(
+    center: &Rc<StatusCenter>,
+    services: &Rc<Services>,
+    archive_path: PathBuf,
+    dest_dir: PathBuf,
+    password: Option<String>,
+    on_done: impl FnOnce(Result<PathBuf, ArchiveError>) + 'static,
+) {
+    let job = Cancel::new();
+    let subject = archive_path.file_name().and_then(|n| n.to_str()).unwrap_or("Archive").to_owned();
+    let place = folder_label(&dest_dir);
+    let card = Card::new(
+        center,
+        Kind::Extract,
+        Phase::Running,
+        &card_header(Kind::Extract, Phase::Running, 0, &subject, &place),
+        Some((job.clone(), 0, subject.clone(), place.clone())),
+    );
+    card.discovering();
+    center.add(&card);
+
+    let dest_loc = Location::from_path(&dest_dir);
+    let (sender, mut receiver) = futures_channel::mpsc::unbounded::<ArchiveMessage>();
+    let worker_job = job;
+    let worker_archive = archive_path;
+    let worker_dest = dest_dir;
+    std::thread::spawn(move || {
+        let progress_sender = sender.clone();
+        let mut report = |progress: &Progress| {
+            let _ = progress_sender.unbounded_send(ArchiveMessage::Progress(progress.clone()));
+        };
+        let result = archive::extract_archive_with_progress(
+            &worker_archive,
+            &worker_dest,
+            password.as_deref(),
+            &worker_job,
+            &mut report,
+        );
+        let _ = sender.unbounded_send(ArchiveMessage::Done(result));
+    });
+
+    let (center, services) = (Rc::clone(center), Rc::clone(services));
+    glib::spawn_future_local(async move {
+        let mut enumerated = false;
+        while let Some(message) = receiver.next().await {
+            match message {
+                ArchiveMessage::Progress(progress) => {
+                    card.report(&center, &progress, !enumerated, false);
+                    enumerated = true;
+                }
+                ArchiveMessage::Done(result) => {
+                    match &result {
+                        Ok(_) => {
+                            touched(&services, &Touched::in_folder(&dest_loc));
+                            replace(
+                                &center,
+                                &card,
+                                Phase::Done,
+                                &card_header(Kind::Extract, Phase::Done, 0, &subject, &place),
+                            );
+                            services.notify(Change::DriveUsage);
+                        }
+                        Err(ArchiveError::Cancelled) => {
+                            replace(
+                                &center,
+                                &card,
+                                Phase::Cancelled,
+                                &card_header(Kind::Extract, Phase::Cancelled, 0, &subject, &place),
+                            );
+                        }
+                        Err(ArchiveError::PasswordNeeded | ArchiveError::WrongPassword) => {
+                            center.remove(&card);
+                        }
+                        Err(ArchiveError::Failed(_)) => {
+                            replace(
+                                &center,
+                                &card,
+                                Phase::Failed,
+                                &card_header(Kind::Extract, Phase::Failed, 0, &subject, &place),
+                            );
+                        }
+                    }
+                    on_done(result);
+                    return;
+                }
+            }
+        }
+        center.remove(&card);
+    });
+}
+
+/// Compress `sources` inside `output_dir` into `format` as a live cancelable Status Center job (`#233`).
+pub fn run_compress(
+    center: &Rc<StatusCenter>,
+    services: &Rc<Services>,
+    sources: Vec<PathBuf>,
+    output_dir: PathBuf,
+    format: ArchiveFormat,
+    on_done: impl FnOnce(Result<PathBuf, ArchiveError>) + 'static,
+) {
+    let job = Cancel::new();
+    let count = sources.len();
+    let place = folder_label(&output_dir);
+    let card = Card::new(
+        center,
+        Kind::Compress,
+        Phase::Running,
+        &card_header(Kind::Compress, Phase::Running, count, "", &place),
+        Some((job.clone(), count, String::new(), place.clone())),
+    );
+    card.discovering();
+    center.add(&card);
+
+    let out_loc = Location::from_path(&output_dir);
+    let (sender, mut receiver) = futures_channel::mpsc::unbounded::<ArchiveMessage>();
+    let worker_job = job;
+    std::thread::spawn(move || {
+        let progress_sender = sender.clone();
+        let mut report = |progress: &Progress| {
+            let _ = progress_sender.unbounded_send(ArchiveMessage::Progress(progress.clone()));
+        };
+        let result = archive::compress_paths_with_progress(&sources, &output_dir, format, &worker_job, &mut report);
+        let _ = sender.unbounded_send(ArchiveMessage::Done(result));
+    });
+
+    let (center, services) = (Rc::clone(center), Rc::clone(services));
+    glib::spawn_future_local(async move {
+        let mut enumerated = false;
+        while let Some(message) = receiver.next().await {
+            match message {
+                ArchiveMessage::Progress(progress) => {
+                    card.report(&center, &progress, !enumerated, false);
+                    enumerated = true;
+                }
+                ArchiveMessage::Done(result) => {
+                    let phase = match &result {
+                        Ok(_) => Phase::Done,
+                        Err(ArchiveError::Cancelled) => Phase::Cancelled,
+                        Err(_) => Phase::Failed,
+                    };
+                    if result.is_ok() {
+                        touched(&services, &Touched::in_folder(&out_loc));
+                    }
+                    replace(&center, &card, phase, &card_header(Kind::Compress, phase, count, "", &place));
+                    if result.is_ok() {
+                        services.notify(Change::DriveUsage);
+                    }
+                    on_done(result);
+                    return;
+                }
+            }
+        }
+        center.remove(&card);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -999,10 +1212,27 @@ mod tests {
         assert_eq!(header(Operation::Copy, Phase::Running, 5, "Documents"), "Copying 5 items to \"Documents\"");
         assert_eq!(header(Operation::Move, Phase::Done, 1, "Music"), "Moved 1 item to \"Music\"");
         assert_eq!(header(Operation::Trash, Phase::Cancelled, 2, "Home"), "Canceled deleting 2 items from \"Home\"");
+        assert_eq!(
+            card_header(Kind::Extract, Phase::Running, 0, "photos.zip", "Downloads"),
+            "Extracting \"photos.zip\" to \"Downloads\""
+        );
+        assert_eq!(
+            card_header(Kind::Extract, Phase::Cancelled, 0, "photos.zip", "Downloads"),
+            "Canceled extracting \"photos.zip\" to \"Downloads\""
+        );
+        assert_eq!(
+            card_header(Kind::Compress, Phase::Running, 3, "", "Documents"),
+            "Compressing 3 items to \"Documents\""
+        );
+        assert_eq!(card_header(Kind::Compress, Phase::Done, 1, "", "Documents"), "Compressed 1 item to \"Documents\"");
+        assert_eq!(
+            card_header(Kind::Compress, Phase::Cancelled, 3, "", "Documents"),
+            "Canceled compressing 3 items to \"Documents\""
+        );
         let request = Request::new(
             Operation::Copy,
-            vec![Location::from_path(std::path::Path::new("/a/b"))],
-            Some(Location::from_path(std::path::Path::new("/srv/Photos"))),
+            vec![Location::from_path(Path::new("/a/b"))],
+            Some(Location::from_path(Path::new("/srv/Photos"))),
         );
         assert_eq!(place_name(&request), "Photos");
     }
@@ -1010,10 +1240,15 @@ mod tests {
     #[test]
     fn state_icons_are_files_converters() {
         // StatusCenterStateToStateIconConverter: the operation's while running or cancelled, else the outcome's
-        assert_eq!(state_icon(Operation::Copy, Phase::Running), "PathIcon.ActionCopy");
-        assert_eq!(state_icon(Operation::Restore, Phase::Cancelled), "PathIcon.ActionMove");
-        assert_eq!(state_icon(Operation::Trash, Phase::Running), "PathIcon.ActionDelete");
-        assert_eq!(state_icon(Operation::Move, Phase::Done), "PathIcon.ActionSuccess");
-        assert_eq!(state_icon(Operation::DeletePermanently, Phase::Failed), "PathIcon.ActionInfo");
+        assert_eq!(state_icon(Kind::Transfer(Operation::Copy), Phase::Running), "PathIcon.ActionCopy");
+        assert_eq!(state_icon(Kind::Transfer(Operation::Restore), Phase::Cancelled), "PathIcon.ActionMove");
+        assert_eq!(state_icon(Kind::Transfer(Operation::Trash), Phase::Running), "PathIcon.ActionDelete");
+        assert_eq!(state_icon(Kind::Extract, Phase::Running), "Actions.Extracting");
+        assert_eq!(state_icon(Kind::Extract, Phase::Cancelled), "Actions.Extracting");
+        assert_eq!(state_icon(Kind::Compress, Phase::Running), "Zip");
+        assert_eq!(state_icon(Kind::Transfer(Operation::Move), Phase::Done), "PathIcon.ActionSuccess");
+        assert_eq!(state_icon(Kind::Extract, Phase::Done), "PathIcon.ActionSuccess");
+        assert_eq!(state_icon(Kind::Compress, Phase::Failed), "PathIcon.ActionInfo");
+        assert_eq!(state_icon(Kind::Transfer(Operation::DeletePermanently), Phase::Failed), "PathIcon.ActionInfo");
     }
 }
