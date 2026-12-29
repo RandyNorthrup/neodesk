@@ -38,12 +38,13 @@ post_install() {
 			power-profiles-daemon.service \
 			udisks2.service \
 			scx_lavd.service \
+			neodesk-brew-reconcile.path \
 			neodesk-davinci-fix.path \
 			neodesk-gpu-driver.service \
 			neodesk-restrictions.service \
 			neodesk-restrictions-time.timer \
 			seatd.service >/dev/null 2>&1 || true
-		systemctl start systemd-timesyncd.service neodesk-davinci-fix.path neodesk-restrictions-time.timer >/dev/null 2>&1 || true
+		systemctl start systemd-timesyncd.service neodesk-brew-reconcile.path neodesk-davinci-fix.path neodesk-restrictions-time.timer >/dev/null 2>&1 || true
 		if [ -f /usr/lib/systemd/system/nvidia-suspend.service ]; then
 			systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service >/dev/null 2>&1 || true
 		fi
@@ -198,50 +199,31 @@ post_install() {
 	if [ -f /etc/pam.d/sudo ] && ! grep -q 'pam_neodesk_pin.so' /etc/pam.d/sudo; then
 		sed -i '/^auth[[:space:]]\+include[[:space:]]\+system-auth/a -auth\t\toptional\tpam_neodesk_pin.so keyring_save' /etc/pam.d/sudo || true
 	fi
-	# Ensure shared Homebrew prefix (`/home/linuxbrew/.linuxbrew`) is writable strictly by
-	# administrators (`wheel` -> `linuxbrew`) and read/execute-only for standard accounts (`#186`).
-	if command -v systemd-sysusers >/dev/null 2>&1; then
-		systemd-sysusers /usr/lib/sysusers.d/neodesk-brew.conf >/dev/null 2>&1 || true
-	fi
+	# Ensure shared Homebrew prefix (`/home/linuxbrew/.linuxbrew`) is owned by `root:wheel`
+	# (`2775`) with strict group-only (`wheel`) POSIX ACLs so demoted administrators immediately
+	# lose write control over files they previously installed (`#186`).
 	if command -v systemd-tmpfiles >/dev/null 2>&1; then
 		systemd-tmpfiles --create /usr/lib/tmpfiles.d/neodesk-brew.conf >/dev/null 2>&1 || true
 	fi
+	if [ -d /home/linuxbrew/.linuxbrew ] && [ ! -L /home/linuxbrew/.linuxbrew ]; then
+		chown -R root:wheel -- /home/linuxbrew/.linuxbrew >/dev/null 2>&1 || true
+		chmod 2775 /home/linuxbrew/.linuxbrew >/dev/null 2>&1 || true
+		if command -v setfacl >/dev/null 2>&1; then
+			setfacl -R -b -- /home/linuxbrew/.linuxbrew >/dev/null 2>&1 || true
+			setfacl -R -m g:wheel:rwX,o::r-X -- /home/linuxbrew/.linuxbrew >/dev/null 2>&1 || true
+			setfacl -R -d -m g:wheel:rwX,o::r-X -- /home/linuxbrew/.linuxbrew >/dev/null 2>&1 || true
+		fi
+	fi
+	# Retire any legacy `linuxbrew` group members left from pre-release testing.
 	if getent group linuxbrew >/dev/null 2>&1; then
-		_wheel_members=",$(getent group wheel 2>/dev/null | cut -d: -f4),"
-		# Revoke any non-administrator (or restricted) account lingering in `linuxbrew` and strip its ACL.
 		_brew_members="$(getent group linuxbrew 2>/dev/null | cut -d: -f4)"
 		if [ -n "$_brew_members" ]; then
 			IFS=, read -r -a _bm_arr <<<"$_brew_members"
 			for _m in "${_bm_arr[@]}"; do
 				[ -z "$_m" ] && continue
-				case "$_wheel_members" in
-				*",${_m},"*)
-					if [ -f "/etc/neodesk/restrictions/${_m}.toml" ]; then
-						gpasswd -d "$_m" linuxbrew >/dev/null 2>&1 || true
-						setfacl -R -x "u:${_m},d:u:${_m}" /home/linuxbrew/.linuxbrew >/dev/null 2>&1 || true
-					fi
-					;;
-				*)
-					gpasswd -d "$_m" linuxbrew >/dev/null 2>&1 || true
-					setfacl -R -x "u:${_m},d:u:${_m}" /home/linuxbrew/.linuxbrew >/dev/null 2>&1 || true
-					;;
-				esac
+				gpasswd -d "$_m" linuxbrew >/dev/null 2>&1 || true
 			done
 		fi
-		# Enroll only unrestricted human administrators (`wheel`).
-		while IFS=: read -r _u _p _uid _g _gecos _home _sh; do
-			case "$_u" in
-			guest | nobody | "") continue ;;
-			esac
-			if [ "${_uid:-0}" -ge 1000 ] && [ "${_uid:-0}" -lt 65000 ] && [ -d "${_home:-}" ]; then
-				[ -f "/etc/neodesk/restrictions/${_u}.toml" ] && continue
-				case "$_wheel_members" in
-				*",${_u},"*)
-					usermod -aG linuxbrew "$_u" >/dev/null 2>&1 || true
-					;;
-				esac
-			fi
-		done </etc/passwd
 	fi
 	if command -v git >/dev/null 2>&1; then
 		for _brew_safe in /home/linuxbrew/.linuxbrew/Homebrew '/home/linuxbrew/.linuxbrew/Homebrew/Library/Taps/*'; do

@@ -14,7 +14,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'polkit' 'noto-fonts' 'noto-fonts-cjk' 'noto-fonts-emoji' 'ttf-dejavu' 'ttf-cascadia-code'
          'libdrm' 'libinput' 'mesa' 'ocl-icd' 'opencl-mesa' 'unixodbc' 'xcb-util-cursor' 'seatd' 'libxkbcommon' 'systemd-libs'
          'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
-         'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
+         'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'msitools' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt5-wayland' 'qt6-wayland'
          'wl-clipboard' 'networkmanager' 'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-strongswan' 'networkmanager-l2tp' 'strongswan' 'networkmanager-vpnc' 'networkmanager-pptp' 'dnsmasq' 'samba' 'llama-cpp' 'ggml-vulkan' 'vulkan-tools' 'distcc' 'sccache' 'nvme-cli' 'moonlight-qt' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
          'power-profiles-daemon' 'upower' 'fprintd' 'orca' 'speech-dispatcher' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
@@ -105,11 +105,12 @@ package() {
 	install -Dm644 data/greetd/greetd-silent.conf "$pkgdir/usr/lib/systemd/system/greetd.service.d/10-neodesk-silent.conf"
 	install -Dm644 data/greetd/plymouth-quit-wait-neodesk.conf "$pkgdir/usr/lib/systemd/system/plymouth-quit-wait.service.d/10-neodesk-greetd.conf"
 	install -Dm644 data/os/sysusers/neodesk-greeter.conf "$pkgdir/usr/lib/sysusers.d/neodesk-greeter.conf"
-	install -Dm644 data/os/sysusers/neodesk-brew.conf "$pkgdir/usr/lib/sysusers.d/neodesk-brew.conf"
 	# Built-in 4K per-theme NeoDesk Arc Burst Eclipse wallpapers (auto-switch with theme unless a custom wallpaper is set).
 	install -Dm644 -t "$pkgdir/usr/share/backgrounds/neodesk" data/wallpapers/neodesk-*.png
 	install -Dm644 -t "$pkgdir/usr/share/neodesk/wallpapers" data/wallpapers/neodesk-*.png data/wallpapers/neodesk-*.svg
 	install -Dm644 data/systemd/scx_lavd.service "$pkgdir/usr/lib/systemd/system/scx_lavd.service"
+	install -Dm644 data/systemd/neodesk-brew-reconcile.path "$pkgdir/usr/lib/systemd/system/neodesk-brew-reconcile.path"
+	install -Dm644 data/systemd/neodesk-brew-reconcile.service "$pkgdir/usr/lib/systemd/system/neodesk-brew-reconcile.service"
 	install -Dm644 data/systemd/neodesk-davinci-fix.path "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.path"
 	install -Dm644 data/systemd/neodesk-davinci-fix.service "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.service"
 	install -Dm644 data/systemd/neodesk-gpu-driver.service "$pkgdir/usr/lib/systemd/system/neodesk-gpu-driver.service"

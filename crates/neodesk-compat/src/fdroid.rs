@@ -4,12 +4,16 @@
 //! Native NeoDesk OS signed F-Droid & `IzzyOnDroid` CLI package manager (`fdroid`, `#186`).
 //!
 //! Cryptographically verifies every repository's `entry.jar` PKCS#7 CMS signature against the
-//! repository's single pinned X.509 SHA-256 certificate (`-binary -nointern -certfile`), enforces
-//! strong CMS digests (`SHA-256`/`SHA-384`/`SHA-512`), certificate validity windows, pure-Rust
-//! ZIP structure checks before reading any entry, `MANIFEST.MF` & `*.SF` SHA-256 digests,
-//! monotonic `entry.timestamp` anti-rollback state, `index-v2.json` SHA-256 on every load,
-//! downloaded `.apk` SHA-256, `AndroidManifest.xml` (`packageName`/`versionCode`), APK signer
-//! verification against `manifest.signer.sha256`, and upgrade signer continuity.
+//! repository's single pinned X.509 SHA-256 certificate (`-binary -nointern -certfile`), validates
+//! ASN.1 DER CMS digest & signature algorithm OIDs against a strict SHA-256/384/512 allowlist,
+//! checks X.509 certificate validity windows in pure Rust, audits ZIP structure (EOCD comment
+//! length, LFH-vs-CD cross-checks, zero duplicates/case-collisions/symlinks/ZIP64/Janus), checks
+//! `MANIFEST.MF` & `*.SF` SHA-256 digests, enforces monotonic `entry.timestamp` anti-rollback
+//! state bound to `(base_url, cert_sha256)`, verifies `index-v2.json` SHA-256 on every load,
+//! verifies downloaded `.apk` SHA-256, `AndroidManifest.xml` (`packageName` & `versionCode`
+//! directly via AXML), full cryptographic APK Signature Scheme v2/v3/v3.1 (1 MiB chunked Merkle
+//! digest + SPKI cert binding + signature verification) or full v1 JAR entry-by-entry verification
+//! against `manifest.signer.sha256`, and upgrade signer continuity.
 
 use std::fs::{self, File};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
@@ -18,15 +22,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use neodesk_compat_core::android::{extract_package_icon, inspect_package, is_valid_package_name};
+use neodesk_compat_core::android::{extract_package_icon, is_valid_package_name, parse_axml};
 use neodesk_compat_core::fdroid::{
-    FdroidPackage, FdroidRepo, FdroidRepoConfig, FdroidRepoState, FdroidState, ValidatedZipEntry,
-    encode_base64_standard, extract_apk_v2_v3_signer_certs_der, inspect_zip_security, is_safe_https_url,
-    is_valid_repo_id, normalize_sha256, parse_entry_json, parse_index_v2, parse_jar_manifest_header,
-    sanitize_terminal_text, search_packages, split_pem_certificates,
+    ApkChunkedDigestAlgo, ApkSchemeSigner, FdroidPackage, FdroidRepo, FdroidRepoConfig, FdroidRepoState, FdroidState,
+    ValidatedZipArchive, ValidatedZipEntry, bytes_to_hex, compute_apk_v2_chunked_digest, encode_base64_standard,
+    inspect_zip_security, is_safe_https_url, is_valid_repo_id, normalize_sha256, parse_apk_signing_block,
+    parse_entry_json, parse_index_v2, parse_iso8601_utc_epoch, parse_jar_manifest_all_sha256,
+    parse_jar_manifest_header, sanitize_terminal_text, search_packages, sha256_bytes, split_pem_certificates,
+    verify_cms_der_algorithms,
 };
 use neodesk_compat_core::pkgmgr::{InstalledPackage, PackageLedger, PkgSource, package_ledger_path};
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::restrictions::AccountRestrictions;
 
 use crate::pkgmgr::{TempWorkDir, compute_sha256_hex, pkgmgr_temp_dir, truncate_col};
 
@@ -47,6 +54,7 @@ const MAX_INDEX_V2_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_APK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_APK_UNCOMPRESSED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const MAX_APK_MEMBER_BYTES: usize = 256 * 1024 * 1024;
 const MAX_FUTURE_SKEW_MS: u64 = 24 * 60 * 60 * 1000;
 
 fn out_line(text: &str) {
@@ -71,6 +79,16 @@ fn host_arch() -> &'static str {
 
 fn repo_index_cache_path(dirs: &XdgDirs, repo_id: &str) -> PathBuf {
     FdroidRepoConfig::cache_dir(dirs).join(format!("{repo_id}-index-v2.json"))
+}
+
+fn invalidate_repo_cache_and_state(dirs: &XdgDirs, repo_id: &str) {
+    let _ = fs::remove_file(repo_index_cache_path(dirs, repo_id));
+    let state_path = FdroidState::state_path(dirs);
+    if let Ok(mut state) = FdroidState::load(&state_path)
+        && state.repos.remove(repo_id).is_some()
+    {
+        let _ = state.save(&state_path);
+    }
 }
 
 /// Strictly HTTPS-only, non-globbing, size-bounded download helper for F-Droid repositories.
@@ -130,38 +148,10 @@ fn fdroid_curl_download(url: &str, dest: &Path, max_bytes: u64, timeout_secs: u6
     Ok(())
 }
 
-fn openssl_sha256_bytes(path: &Path) -> Result<[u8; 32], String> {
-    let dgst = Command::new(OPENSSL)
-        .args(["dgst", "-sha256", "-binary", "--"])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("run openssl dgst: {e}"))?;
-    if !dgst.status.success() {
-        return Err(format!("openssl dgst failed for {}", path.display()));
-    }
-    <[u8; 32]>::try_from(dgst.stdout.as_slice())
-        .map_err(|_| format!("unexpected openssl dgst length ({} bytes)", dgst.stdout.len()))
-}
-
-fn openssl_sha256_base64(path: &Path) -> Result<String, String> {
-    let digest = openssl_sha256_bytes(path)?;
-    Ok(encode_base64_standard(&digest))
-}
-
-fn bytes_to_hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = std::fmt::Write::write_fmt(&mut s, format_args!("{b:02x}"));
-    }
-    s
-}
-
 /// Extract a single already-audited ZIP member cleanly with hard byte-cap enforcement.
 fn extract_validated_zip_member(
     archive: &Path,
+    zip: &ValidatedZipArchive,
     entry: &ValidatedZipEntry,
     max_bytes: usize,
 ) -> Result<Vec<u8>, String> {
@@ -177,19 +167,15 @@ fn extract_validated_zip_member(
         return Err(format!("ZIP member {:?} contains disallowed pattern characters", entry.name));
     }
 
-    // Stored (method 0): read directly in pure Rust without spawning any subprocess.
+    // Stored (method 0): read directly from the LFH-validated `data_offset` without spawning a subprocess.
     if entry.compression_method == 0 {
-        let mut file = File::open(archive).map_err(|e| format!("open {}: {e}", archive.display()))?;
-        file.seek(SeekFrom::Start(entry.local_header_offset)).map_err(|e| format!("seek LFH: {e}"))?;
-        let mut lfh = [0_u8; 30];
-        file.read_exact(&mut lfh).map_err(|e| format!("read LFH: {e}"))?;
-        if lfh[0..4] != [0x50, 0x4b, 0x03, 0x04] {
-            return Err("corrupt ZIP local file header".to_owned());
+        if entry.compressed_size != entry.uncompressed_size
+            || entry.data_offset.saturating_add(entry.compressed_size) > zip.cd_offset
+        {
+            return Err(format!("ZIP stored member {:?} bounds failed validation", entry.name));
         }
-        let name_len = u64::from(u16::from_le_bytes([lfh[26], lfh[27]]));
-        let extra_len = u64::from(u16::from_le_bytes([lfh[28], lfh[29]]));
-        let data_off = entry.local_header_offset + 30 + name_len + extra_len;
-        file.seek(SeekFrom::Start(data_off)).map_err(|e| format!("seek member data: {e}"))?;
+        let mut file = File::open(archive).map_err(|e| format!("open {}: {e}", archive.display()))?;
+        file.seek(SeekFrom::Start(entry.data_offset)).map_err(|e| format!("seek member data: {e}"))?;
         let mut buf = vec![0_u8; expected_len];
         file.read_exact(&mut buf).map_err(|e| format!("read stored member {:?}: {e}", entry.name))?;
         return Ok(buf);
@@ -230,61 +216,9 @@ fn extract_validated_zip_member(
     Ok(buf)
 }
 
-/// Inspect CMS DER structure via OpenSSL and reject weak digest algorithms (`MD2`/`MD5`/`SHA-1`).
-fn verify_cms_digest_strength(sig_path: &Path) -> Result<(), String> {
-    let out = Command::new(OPENSSL)
-        .args(["cms", "-cmsout", "-print", "-inform", "DER", "-in"])
-        .arg(sig_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("inspect CMS structure: {e}"))?;
-    if !out.status.success() {
-        return Err("failed to inspect PKCS#7 CMS structure".to_owned());
-    }
-    let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-    let mut saw_strong = false;
-    let mut in_digest_ctx = false;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.contains("digestalgorithm")
-            || trimmed.contains("digest_alg")
-            || trimmed.contains("signaturealgorithm")
-        {
-            in_digest_ctx = true;
-        } else if trimmed.starts_with("signerinfo")
-            || trimmed.starts_with("certificates")
-            || trimmed.starts_with("encapcontentinfo")
-            || trimmed.starts_with("signature:")
-            || trimmed.starts_with("signedattrs")
-        {
-            in_digest_ctx = false;
-        }
-        if in_digest_ctx && trimmed.contains("algorithm:") {
-            if trimmed.contains("sha1") || trimmed.contains("md5") || trimmed.contains("md2") {
-                return Err(format!("rejected weak CMS digest/signature algorithm: {trimmed}"));
-            }
-            if trimmed.contains("sha256")
-                || trimmed.contains("sha384")
-                || trimmed.contains("sha512")
-                || trimmed.contains("ecdsa-with-sha256")
-                || trimmed.contains("ecdsa-with-sha384")
-                || trimmed.contains("ecdsa-with-sha512")
-            {
-                saw_strong = true;
-            }
-        }
-    }
-    if !saw_strong {
-        return Err("CMS signature does not advertise an approved SHA-256/384/512 digest algorithm".to_owned());
-    }
-    Ok(())
-}
-
-/// Verify an X.509 certificate PEM file is within its validity window (`notBefore <= now <= notAfter`).
+/// Verify an X.509 certificate PEM file is within its validity window (`notBefore <= now <= notAfter`)
+/// using OpenSSL `-checkend 0` and `-dateopt iso_8601` parsed in pure Rust (zero locale/`date` dependency).
 fn verify_cert_validity_dates(cert_pem_path: &Path) -> Result<(), String> {
-    // Reject expired certificates (`notAfter <= now`).
     let not_after = Command::new(OPENSSL)
         .args(["x509", "-noout", "-checkend", "0", "-in"])
         .arg(cert_pem_path)
@@ -297,9 +231,8 @@ fn verify_cert_validity_dates(cert_pem_path: &Path) -> Result<(), String> {
         return Err("signing certificate has expired".to_owned());
     }
 
-    // Reject not-yet-valid certificates (`notBefore > now`).
     let start_out = Command::new(OPENSSL)
-        .args(["x509", "-noout", "-startdate", "-in"])
+        .args(["x509", "-noout", "-startdate", "-dateopt", "iso_8601", "-in"])
         .arg(cert_pem_path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -312,20 +245,7 @@ fn verify_cert_validity_dates(cert_pem_path: &Path) -> Result<(), String> {
     let start_text = String::from_utf8_lossy(&start_out.stdout);
     let raw_date =
         start_text.trim().strip_prefix("notBefore=").ok_or_else(|| "unexpected openssl startdate output".to_owned())?;
-    let epoch_out = Command::new("/usr/bin/date")
-        .args(["-u", "-d", raw_date, "+%s"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| format!("parse certificate startdate: {e}"))?;
-    if !epoch_out.status.success() {
-        return Err(format!("could not parse certificate notBefore date {raw_date:?}"));
-    }
-    let not_before_secs: u64 = String::from_utf8_lossy(&epoch_out.stdout)
-        .trim()
-        .parse()
-        .map_err(|_| "invalid certificate notBefore epoch".to_owned())?;
+    let not_before_secs = parse_iso8601_utc_epoch(raw_date)?;
     if not_before_secs > epoch_now().saturating_add(300) {
         return Err("signing certificate is not yet valid (notBefore is in the future)".to_owned());
     }
@@ -333,9 +253,10 @@ fn verify_cert_validity_dates(cert_pem_path: &Path) -> Result<(), String> {
 }
 
 /// Extract individual certificates from a PKCS#7 DER block, verify their SHA-256 fingerprints
-/// individually, isolate the single certificate matching `allowed_fingerprints` (or if empty,
-/// require a single certificate), verify its validity window + CMS digest strength, and verify
-/// the detached CMS signature over `sf_path` with `-binary -nointern -certfile <pinned_cert>`.
+/// individually, validate CMS ASN.1 DER algorithms against the strict SHA-256/384/512 allowlist,
+/// isolate the single certificate matching `allowed_fingerprints`, verify its validity window
+/// when `check_dates` is true, and verify the detached CMS signature over `sf_path` with
+/// `-binary -nointern -certfile <pinned_cert>`.
 ///
 /// Returns `(verified_fingerprint_hex, verified_sf_bytes)`.
 fn verify_detached_pkcs7_signature(
@@ -345,12 +266,16 @@ fn verify_detached_pkcs7_signature(
     work_dir: &Path,
     check_dates: bool,
 ) -> Result<(String, Vec<u8>), String> {
-    let sig_len = fs::metadata(sig_path).map_err(|e| format!("stat sig: {e}"))?.len();
-    if sig_len == 0 || sig_len > u64::try_from(MAX_SIG_BLOCK_BYTES).unwrap_or(u64::MAX) {
-        return Err(format!("PKCS#7 signature block size out of bounds ({sig_len} bytes)"));
+    if allowed_fingerprints.is_empty() {
+        return Err("PKCS#7 signature verification requires at least one pinned certificate SHA-256".to_owned());
+    }
+    let sig_bytes = fs::read(sig_path).map_err(|e| format!("read sig: {e}"))?;
+    if sig_bytes.is_empty() || sig_bytes.len() > MAX_SIG_BLOCK_BYTES {
+        return Err(format!("PKCS#7 signature block size out of bounds ({} bytes)", sig_bytes.len()));
     }
 
-    verify_cms_digest_strength(sig_path)?;
+    // Pure-Rust ASN.1 DER strict allowlist check over SignedData.digestAlgorithms & SignerInfos (`P1-D`).
+    verify_cms_der_algorithms(&sig_bytes)?;
 
     let pkcs7 = Command::new(OPENSSL)
         .args(["pkcs7", "-inform", "DER", "-print_certs", "-in"])
@@ -368,8 +293,7 @@ fn verify_detached_pkcs7_signature(
         return Err(format!("PKCS#7 block embeds too many certificates ({})", certs.len()));
     }
 
-    // Hash EVERY embedded certificate individually from its own file so an attacker cannot hide
-    // a second signing certificate behind a legitimate first certificate (`P0-1`).
+    // Hash EVERY embedded certificate individually so an attacker cannot hide a second signing cert (`P0-1`).
     let mut matched_cert: Option<(String, PathBuf)> = None;
     for (idx, pem) in certs.iter().enumerate() {
         let cert_file = work_dir.join(format!("cert-{idx}.pem"));
@@ -391,12 +315,7 @@ fn verify_detached_pkcs7_signature(
             .map(|(_, rhs)| rhs)
             .ok_or_else(|| format!("unexpected openssl fingerprint output: {fp_text}"))?;
         let got_fp = normalize_sha256(raw_fp)?;
-        let is_match = if allowed_fingerprints.is_empty() {
-            certs.len() == 1
-        } else {
-            allowed_fingerprints.iter().any(|want| want == &got_fp)
-        };
-        if is_match {
+        if allowed_fingerprints.iter().any(|want| want == &got_fp) {
             if matched_cert.is_some() {
                 return Err("ambiguous duplicate pinned certificate inside PKCS#7 block".to_owned());
             }
@@ -405,11 +324,7 @@ fn verify_detached_pkcs7_signature(
     }
 
     let (verified_fp, pinned_cert_path) = matched_cert.ok_or_else(|| {
-        if allowed_fingerprints.is_empty() {
-            "PKCS#7 block did not contain an unambiguous single signer certificate".to_owned()
-        } else {
-            "signing certificate mismatch: no embedded certificate matches pinned SHA-256 fingerprint".to_owned()
-        }
+        "signing certificate mismatch: no embedded certificate matches pinned SHA-256 fingerprint".to_owned()
     })?;
 
     if check_dates {
@@ -458,15 +373,15 @@ fn is_safe_meta_inf_filename(name: &str) -> bool {
 fn verify_entry_jar(jar_path: &Path, expected_cert_sha256: &str, work_dir: &Path) -> Result<String, String> {
     let want_fp = normalize_sha256(expected_cert_sha256)?;
 
-    // 1. Audit ZIP central directory in pure Rust BEFORE extracting any entry (`P1-1`).
-    let entries = inspect_zip_security(jar_path, MAX_ENTRY_JAR_BYTES, 32, MAX_ENTRY_JAR_BYTES)?;
+    // 1. Audit ZIP structure (EOCD, LFH-vs-CD, duplicates, symlinks, Janus) BEFORE extracting (`P1-1`/`P1-E`).
+    let zip = inspect_zip_security(jar_path, MAX_ENTRY_JAR_BYTES, 32, MAX_ENTRY_JAR_BYTES)?;
 
     let mut manifest_entry: Option<&ValidatedZipEntry> = None;
     let mut entry_json_entry: Option<&ValidatedZipEntry> = None;
     let mut sf_entry: Option<(String, &ValidatedZipEntry)> = None;
     let mut sig_entry: Option<(String, &ValidatedZipEntry)> = None;
 
-    for entry in &entries {
+    for entry in &zip.entries {
         if entry.is_dir {
             if entry.name != "META-INF/" {
                 return Err(format!("entry.jar contains unexpected directory {:?}", entry.name));
@@ -514,21 +429,17 @@ fn verify_entry_jar(jar_path: &Path, expected_cert_sha256: &str, work_dir: &Path
     }
 
     // 2. Extract only the 4 audited members with strict byte caps.
-    let sig_bytes = extract_validated_zip_member(jar_path, sig_zip, MAX_SIG_BLOCK_BYTES)?;
-    let sf_bytes = extract_validated_zip_member(jar_path, sf_zip, MAX_ENTRY_MEMBER_BYTES)?;
-    let manifest_bytes = extract_validated_zip_member(jar_path, manifest_zip, MAX_ENTRY_MEMBER_BYTES)?;
-    let entry_json_bytes = extract_validated_zip_member(jar_path, entry_json_zip, MAX_ENTRY_MEMBER_BYTES)?;
+    let sig_bytes = extract_validated_zip_member(jar_path, &zip, sig_zip, MAX_SIG_BLOCK_BYTES)?;
+    let sf_bytes = extract_validated_zip_member(jar_path, &zip, sf_zip, MAX_ENTRY_MEMBER_BYTES)?;
+    let manifest_bytes = extract_validated_zip_member(jar_path, &zip, manifest_zip, MAX_ENTRY_MEMBER_BYTES)?;
+    let entry_json_bytes = extract_validated_zip_member(jar_path, &zip, entry_json_zip, MAX_ENTRY_MEMBER_BYTES)?;
 
     let sig_path = work_dir.join("entry.sig");
     let sf_path = work_dir.join("entry.sf");
-    let manifest_path = work_dir.join("MANIFEST.MF");
-    let entry_json_path = work_dir.join("entry.json");
     fs::write(&sig_path, &sig_bytes).map_err(|e| format!("write sig: {e}"))?;
     fs::write(&sf_path, &sf_bytes).map_err(|e| format!("write sf: {e}"))?;
-    fs::write(&manifest_path, &manifest_bytes).map_err(|e| format!("write manifest: {e}"))?;
-    fs::write(&entry_json_path, &entry_json_bytes).map_err(|e| format!("write entry.json: {e}"))?;
 
-    // 3. Cryptographically verify PKCS#7 CMS signature against ONLY the single pinned cert (`P0-1`, `P1-5`).
+    // 3. Cryptographically verify PKCS#7 CMS signature against ONLY the single pinned cert (`P0-1`, `P1-D`).
     let (_verified_fp, verified_sf_bytes) =
         verify_detached_pkcs7_signature(&sig_path, &sf_path, &[want_fp], work_dir, true)?;
 
@@ -536,7 +447,7 @@ fn verify_entry_jar(jar_path: &Path, expected_cert_sha256: &str, work_dir: &Path
     let sf_text = std::str::from_utf8(&verified_sf_bytes).map_err(|_| "META-INF/*.SF is not UTF-8".to_owned())?;
     let expected_manifest_b64 = parse_jar_manifest_header(sf_text, None, "SHA-256-Digest-Manifest")?
         .ok_or_else(|| "META-INF/*.SF missing SHA-256-Digest-Manifest".to_owned())?;
-    let actual_manifest_b64 = openssl_sha256_base64(&manifest_path)?;
+    let actual_manifest_b64 = encode_base64_standard(&sha256_bytes(&manifest_bytes));
     if actual_manifest_b64 != expected_manifest_b64 {
         return Err("MANIFEST.MF SHA-256 digest does not match signed .SF header".to_owned());
     }
@@ -545,7 +456,7 @@ fn verify_entry_jar(jar_path: &Path, expected_cert_sha256: &str, work_dir: &Path
     let manifest_text = std::str::from_utf8(&manifest_bytes).map_err(|_| "MANIFEST.MF is not UTF-8".to_owned())?;
     let expected_entry_b64 = parse_jar_manifest_header(manifest_text, Some("entry.json"), "SHA-256-Digest")?
         .ok_or_else(|| "MANIFEST.MF missing SHA-256-Digest for entry.json".to_owned())?;
-    let actual_entry_b64 = openssl_sha256_base64(&entry_json_path)?;
+    let actual_entry_b64 = encode_base64_standard(&sha256_bytes(&entry_json_bytes));
     if actual_entry_b64 != expected_entry_b64 {
         return Err("entry.json SHA-256 digest does not match MANIFEST.MF".to_owned());
     }
@@ -563,12 +474,13 @@ fn update_single_repo(dirs: &XdgDirs, repo: &FdroidRepo, state: &mut FdroidState
     let entry_raw = verify_entry_jar(&jar_path, &repo.cert_sha256, &work.0)?;
     let entry = parse_entry_json(&entry_raw)?;
 
-    // Anti-rollback & future-timestamp defense (`P1-2`).
+    // Anti-rollback & future-timestamp defense (`P1-3`), scoped to matching `(base_url, cert_sha256)`.
     let now_ms = epoch_now_ms();
     if entry.timestamp > now_ms.saturating_add(MAX_FUTURE_SKEW_MS) {
         return Err(format!("rejected future-dated repository index for {}", repo.id));
     }
     if let Some(prev) = state.repos.get(&repo.id)
+        && (prev.base_url.is_empty() || (prev.base_url == repo.base_url && prev.cert_sha256 == repo.cert_sha256))
         && entry.timestamp < prev.last_timestamp
     {
         return Err(format!(
@@ -584,7 +496,12 @@ fn update_single_repo(dirs: &XdgDirs, repo: &FdroidRepo, state: &mut FdroidState
     {
         state.repos.insert(
             repo.id.clone(),
-            FdroidRepoState { last_timestamp: entry.timestamp, last_index_sha256: entry.index_sha256 },
+            FdroidRepoState {
+                last_timestamp: entry.timestamp,
+                last_index_sha256: entry.index_sha256,
+                base_url: repo.base_url.clone(),
+                cert_sha256: repo.cert_sha256.clone(),
+            },
         );
         state.save(&FdroidState::state_path(dirs))?;
         return Ok(usize::try_from(entry.num_packages).unwrap_or(0));
@@ -620,11 +537,19 @@ fn update_single_repo(dirs: &XdgDirs, repo: &FdroidRepo, state: &mut FdroidState
     fs::copy(&tmp_index, &staged).map_err(|e| format!("stage index: {e}"))?;
     fs::set_permissions(&staged, fs::Permissions::from_mode(0o600))
         .map_err(|e| format!("chmod {}: {e}", staged.display()))?;
-    fs::rename(&staged, &cache_path).map_err(|e| format!("install index cache: {e}"))?;
+    fs::rename(&staged, &cache_path).map_err(|e| {
+        let _ = fs::remove_file(&staged);
+        format!("install index cache: {e}")
+    })?;
 
     state.repos.insert(
         repo.id.clone(),
-        FdroidRepoState { last_timestamp: entry.timestamp, last_index_sha256: entry.index_sha256 },
+        FdroidRepoState {
+            last_timestamp: entry.timestamp,
+            last_index_sha256: entry.index_sha256,
+            base_url: repo.base_url.clone(),
+            cert_sha256: repo.cert_sha256.clone(),
+        },
     );
     state.save(&FdroidState::state_path(dirs))?;
     Ok(usize::try_from(entry.num_packages).unwrap_or(0))
@@ -646,6 +571,8 @@ fn load_all_packages(
         let cache_integrity_ok = cache.is_file()
             && state.repos.get(&repo.id).is_some_and(|st| {
                 !st.last_index_sha256.is_empty()
+                    && st.base_url == repo.base_url
+                    && st.cert_sha256 == repo.cert_sha256
                     && compute_sha256_hex(&cache).is_ok_and(|got| got == st.last_index_sha256)
             });
         let needs_refresh = force_refresh
@@ -670,8 +597,294 @@ fn load_all_packages(
     Ok(all)
 }
 
-/// Verify downloaded APK ZIP safety, `AndroidManifest.xml` identity (`packageName`/`versionCode`),
-/// and cryptographic APK signer certificate against `expected_signers` (`P1-3`).
+// ---------------------------------------------------------------------------
+// Complete Cryptographic APK Verification (v2/v3/v3.1 AND v1 full entry check)
+// ---------------------------------------------------------------------------
+
+struct ApkSigAlgSpec {
+    digest_algo: ApkChunkedDigestAlgo,
+    openssl_md: &'static str,
+    rsa_pss_saltlen: Option<&'static str>,
+    rank: u8,
+}
+
+fn apk_v2_sig_alg_spec(alg_id: u32) -> Option<ApkSigAlgSpec> {
+    match alg_id {
+        // RSASSA-PSS with SHA2-512
+        0x0102 => Some(ApkSigAlgSpec {
+            digest_algo: ApkChunkedDigestAlgo::ChunkedSha512,
+            openssl_md: "-sha512",
+            rsa_pss_saltlen: Some("64"),
+            rank: 7,
+        }),
+        // RSASSA-PSS with SHA2-256
+        0x0101 => Some(ApkSigAlgSpec {
+            digest_algo: ApkChunkedDigestAlgo::ChunkedSha256,
+            openssl_md: "-sha256",
+            rsa_pss_saltlen: Some("32"),
+            rank: 6,
+        }),
+        // ECDSA with SHA2-512
+        0x0202 => Some(ApkSigAlgSpec {
+            digest_algo: ApkChunkedDigestAlgo::ChunkedSha512,
+            openssl_md: "-sha512",
+            rsa_pss_saltlen: None,
+            rank: 5,
+        }),
+        // ECDSA with SHA2-256
+        0x0201 => Some(ApkSigAlgSpec {
+            digest_algo: ApkChunkedDigestAlgo::ChunkedSha256,
+            openssl_md: "-sha256",
+            rsa_pss_saltlen: None,
+            rank: 4,
+        }),
+        // RSASSA-PKCS1-v1_5 with SHA2-512
+        0x0104 => Some(ApkSigAlgSpec {
+            digest_algo: ApkChunkedDigestAlgo::ChunkedSha512,
+            openssl_md: "-sha512",
+            rsa_pss_saltlen: None,
+            rank: 3,
+        }),
+        // RSASSA-PKCS1-v1_5 with SHA2-256
+        0x0103 => Some(ApkSigAlgSpec {
+            digest_algo: ApkChunkedDigestAlgo::ChunkedSha256,
+            openssl_md: "-sha256",
+            rsa_pss_saltlen: None,
+            rank: 2,
+        }),
+        // DSA with SHA2-256
+        0x0301 => Some(ApkSigAlgSpec {
+            digest_algo: ApkChunkedDigestAlgo::ChunkedSha256,
+            openssl_md: "-sha256",
+            rsa_pss_saltlen: None,
+            rank: 1,
+        }),
+        _ => None,
+    }
+}
+
+struct ApkV2VerifyCtx<'a> {
+    apk_path: &'a Path,
+    zip: &'a ValidatedZipArchive,
+    block_start: u64,
+    work_dir: &'a Path,
+    sha256_cache: Option<Vec<u8>>,
+    sha512_cache: Option<Vec<u8>>,
+}
+
+fn verify_apk_v2_signer(
+    ctx: &mut ApkV2VerifyCtx<'_>,
+    signer: &ApkSchemeSigner,
+    signer_idx: usize,
+) -> Result<String, String> {
+    let leaf_cert =
+        signer.certificates.first().ok_or_else(|| "APK v2/v3 signer missing leaf certificate".to_owned())?;
+    let cert_fp = bytes_to_hex(&sha256_bytes(leaf_cert));
+
+    // 1. Extract leaf certificate's SPKI DER public key and verify exact match against `signer.public_key_der`.
+    let cert_der_path = ctx.work_dir.join(format!("v2-cert-{signer_idx}.der"));
+    let pub_pem_path = ctx.work_dir.join(format!("v2-pub-{signer_idx}.pem"));
+    fs::write(&cert_der_path, leaf_cert).map_err(|e| format!("write cert der: {e}"))?;
+
+    let pub_pem_out = Command::new(OPENSSL)
+        .args(["x509", "-inform", "DER", "-pubkey", "-noout", "-in"])
+        .arg(&cert_der_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("extract cert pubkey: {e}"))?;
+    if !pub_pem_out.status.success() {
+        return Err("failed to extract X.509 public key from APK v2/v3 leaf certificate".to_owned());
+    }
+    fs::write(&pub_pem_path, &pub_pem_out.stdout).map_err(|e| format!("write pub pem: {e}"))?;
+
+    let cert_spki_out = Command::new(OPENSSL)
+        .args(["pkey", "-pubin", "-inform", "PEM", "-outform", "DER", "-in"])
+        .arg(&pub_pem_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("encode cert SPKI DER: {e}"))?;
+    if !cert_spki_out.status.success() || cert_spki_out.stdout.as_slice() != signer.public_key_der.as_slice() {
+        return Err("APK v2/v3 signer public_key does not match leaf X.509 certificate".to_owned());
+    }
+
+    // 2. Choose the strongest supported signature algorithm present in `signer.signatures`.
+    let (best_alg, best_sig, spec) = signer
+        .signatures
+        .iter()
+        .filter_map(|(alg, sig)| apk_v2_sig_alg_spec(*alg).map(|sp| (*alg, sig, sp)))
+        .max_by_key(|(_, _, sp)| sp.rank)
+        .ok_or_else(|| "APK v2/v3 signer has no supported SHA-256/512 signature algorithm".to_owned())?;
+
+    // 3. Verify signature over `signed_data_bytes` using the certificate's public key.
+    let sd_path = ctx.work_dir.join(format!("v2-sd-{signer_idx}.bin"));
+    let sig_path = ctx.work_dir.join(format!("v2-sig-{signer_idx}.bin"));
+    fs::write(&sd_path, &signer.signed_data_bytes).map_err(|e| format!("write signed_data: {e}"))?;
+    fs::write(&sig_path, best_sig).map_err(|e| format!("write signature: {e}"))?;
+
+    let mut cmd = Command::new(OPENSSL);
+    cmd.arg("dgst").arg(spec.openssl_md).arg("-verify").arg(&pub_pem_path);
+    if let Some(saltlen) = spec.rsa_pss_saltlen {
+        cmd.args(["-sigopt", "rsa_padding_mode:pss", "-sigopt", &format!("rsa_pss_saltlen:{saltlen}")]);
+    }
+    cmd.arg("-signature").arg(&sig_path).arg("--").arg(&sd_path);
+    let verify_out = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("run openssl dgst -verify: {e}"))?;
+    if !verify_out.status.success() {
+        return Err(format!(
+            "APK v2/v3 cryptographic signature verification failed (alg 0x{best_alg:04x}): {}",
+            String::from_utf8_lossy(&verify_out.stderr).trim()
+        ));
+    }
+
+    // 4. Verify the signed content digest in `signed_data.digests` matches the APK's 1 MiB chunked Merkle hash.
+    let expected_digest =
+        signer.digests.iter().find(|(alg, _)| *alg == best_alg).map(|(_, d)| d.as_slice()).ok_or_else(|| {
+            format!("APK v2/v3 signed_data missing digest matching verified signature 0x{best_alg:04x}")
+        })?;
+
+    let computed_digest = match spec.digest_algo {
+        ApkChunkedDigestAlgo::ChunkedSha256 => {
+            if ctx.sha256_cache.is_none() {
+                ctx.sha256_cache = Some(compute_apk_v2_chunked_digest(
+                    ctx.apk_path,
+                    ctx.zip,
+                    ctx.block_start,
+                    ApkChunkedDigestAlgo::ChunkedSha256,
+                )?);
+            }
+            ctx.sha256_cache.as_deref().unwrap_or(&[])
+        }
+        ApkChunkedDigestAlgo::ChunkedSha512 => {
+            if ctx.sha512_cache.is_none() {
+                ctx.sha512_cache = Some(compute_apk_v2_chunked_digest(
+                    ctx.apk_path,
+                    ctx.zip,
+                    ctx.block_start,
+                    ApkChunkedDigestAlgo::ChunkedSha512,
+                )?);
+            }
+            ctx.sha512_cache.as_deref().unwrap_or(&[])
+        }
+    };
+    if computed_digest != expected_digest {
+        return Err("APK v2/v3 Merkle content digest mismatch (APK bytes were modified)".to_owned());
+    }
+
+    Ok(cert_fp)
+}
+
+/// Complete v1 JAR cryptographic APK verifier: verifies CMS signature over `META-INF/*.SF`,
+/// verifies `META-INF/MANIFEST.MF` digest against `.SF`, AND verifies the SHA-256 digest of
+/// EVERY non-`META-INF/` entry in the APK against `MANIFEST.MF`.
+fn verify_apk_v1_full(
+    apk_path: &Path,
+    zip: &ValidatedZipArchive,
+    expected_signers: &[String],
+    work_dir: &Path,
+) -> Result<String, String> {
+    let mut manifest_entry: Option<&ValidatedZipEntry> = None;
+    let mut sf_entry: Option<(String, &ValidatedZipEntry)> = None;
+    let mut sig_entry: Option<(String, &ValidatedZipEntry)> = None;
+
+    for entry in &zip.entries {
+        if entry.is_dir {
+            continue;
+        }
+        if entry.name == "META-INF/MANIFEST.MF" {
+            manifest_entry = Some(entry);
+        } else if let Some(rest) = entry.name.strip_prefix("META-INF/")
+            && is_safe_meta_inf_filename(rest)
+        {
+            let p = Path::new(rest);
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_uppercase();
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_owned();
+            if ext == "SF" && !stem.is_empty() {
+                if sf_entry.is_some() {
+                    return Err("v1 APK contains multiple META-INF/*.SF signature files".to_owned());
+                }
+                sf_entry = Some((stem, entry));
+            } else if matches!(ext.as_str(), "RSA" | "DSA" | "EC") && !stem.is_empty() {
+                if sig_entry.is_some() {
+                    return Err("v1 APK contains multiple META-INF/*.{RSA,DSA,EC} blocks".to_owned());
+                }
+                sig_entry = Some((stem, entry));
+            }
+        }
+    }
+
+    let manifest_zip = manifest_entry.ok_or_else(|| "v1 APK missing META-INF/MANIFEST.MF".to_owned())?;
+    let (sf_stem, sf_zip) = sf_entry.ok_or_else(|| "v1 APK missing META-INF/*.SF".to_owned())?;
+    let (sig_stem, sig_zip) = sig_entry.ok_or_else(|| "v1 APK missing META-INF/*.{RSA,DSA,EC}".to_owned())?;
+    if sf_stem != sig_stem {
+        return Err(format!("v1 APK signature pair mismatch ({sf_stem}.SF vs {sig_stem})"));
+    }
+
+    let apk_sig_dir = work_dir.join("apk-v1-verify");
+    fs::create_dir_all(&apk_sig_dir).map_err(|e| format!("mkdir apk-v1-verify: {e}"))?;
+    let sig_bytes = extract_validated_zip_member(apk_path, zip, sig_zip, MAX_SIG_BLOCK_BYTES)?;
+    let sf_bytes = extract_validated_zip_member(apk_path, zip, sf_zip, 4 * 1024 * 1024)?;
+    let manifest_bytes = extract_validated_zip_member(apk_path, zip, manifest_zip, 8 * 1024 * 1024)?;
+
+    let sig_file = apk_sig_dir.join("apk.sig");
+    let sf_file = apk_sig_dir.join("apk.sf");
+    fs::write(&sig_file, &sig_bytes).map_err(|e| format!("write apk.sig: {e}"))?;
+    fs::write(&sf_file, &sf_bytes).map_err(|e| format!("write apk.sf: {e}"))?;
+
+    // Historical Android v1 APK signing certificates may have passed expiry per Android spec,
+    // so pin strictly to `expected_signers` while verifying strong DER algorithms & CMS signature.
+    let (verified_fp, verified_sf_bytes) =
+        verify_detached_pkcs7_signature(&sig_file, &sf_file, expected_signers, &apk_sig_dir, false)?;
+
+    // Verify MANIFEST.MF against signed `.SF` header.
+    let sf_text = std::str::from_utf8(&verified_sf_bytes).map_err(|_| "APK META-INF/*.SF is not UTF-8".to_owned())?;
+    let expected_manifest_b64 = parse_jar_manifest_header(sf_text, None, "SHA-256-Digest-Manifest")?
+        .ok_or_else(|| "APK META-INF/*.SF missing SHA-256-Digest-Manifest".to_owned())?;
+    let actual_manifest_b64 = encode_base64_standard(&sha256_bytes(&manifest_bytes));
+    if actual_manifest_b64 != expected_manifest_b64 {
+        return Err("APK META-INF/MANIFEST.MF SHA-256 does not match signed .SF".to_owned());
+    }
+
+    // Verify EVERY non-signature APK entry against MANIFEST.MF SHA-256-Digest.
+    let manifest_text = std::str::from_utf8(&manifest_bytes).map_err(|_| "APK MANIFEST.MF is not UTF-8".to_owned())?;
+    let manifest_digests = parse_jar_manifest_all_sha256(manifest_text)?;
+    let sf_name = format!("META-INF/{sf_stem}.SF");
+    let sig_name = sig_zip.name.as_str();
+
+    for entry in &zip.entries {
+        if entry.is_dir || entry.name == "META-INF/MANIFEST.MF" || entry.name == sf_name || entry.name == sig_name {
+            continue;
+        }
+        let expected_b64 = manifest_digests
+            .get(&entry.name)
+            .ok_or_else(|| format!("v1 APK contains unsigned entry {:?} missing from MANIFEST.MF", entry.name))?;
+        let member_bytes = extract_validated_zip_member(apk_path, zip, entry, MAX_APK_MEMBER_BYTES)?;
+        let actual_b64 = encode_base64_standard(&sha256_bytes(&member_bytes));
+        if &actual_b64 != expected_b64 {
+            return Err(format!("v1 APK entry {:?} SHA-256 digest mismatch against MANIFEST.MF", entry.name));
+        }
+    }
+
+    Ok(verified_fp)
+}
+
+/// Verify downloaded APK ZIP safety, `AndroidManifest.xml` identity (`packageName` & `versionCode`
+/// parsed directly via AXML with zero fallback), and complete cryptographic APK signature against
+/// non-empty `expected_signers`.
+///
+/// Verification order:
+/// 1. `/usr/bin/apksigner` if installed.
+/// 2. APK Signature Scheme v2/v3/v3.1 full cryptographic verification (1 MiB chunked Merkle digest,
+///    X.509 SPKI binding, and signature verification) — checked BEFORE v1 so dual-signed APKs with
+///    a legacy SHA-1 v1 block and SHA-256 v2/v3 block verify cleanly without regressing.
+/// 3. Full v1 JAR cryptographic verification (CMS over `.SF` + `MANIFEST.MF` + every APK entry).
 ///
 /// Returns the verified signing certificate SHA-256 fingerprint.
 fn verify_downloaded_apk(
@@ -681,27 +894,41 @@ fn verify_downloaded_apk(
     expected_signers: &[String],
     work_dir: &Path,
 ) -> Result<String, String> {
-    // 1. Audit ZIP central directory (rejects Janus prepended DEX, duplicates, symlinks, zip bombs).
-    let entries = inspect_zip_security(apk_path, MAX_APK_BYTES, 65_536, MAX_APK_UNCOMPRESSED_BYTES)?;
-
-    // 2. Verify internal `AndroidManifest.xml` matches expected `package_id` and `version_code`.
-    let info = inspect_package(apk_path)?;
-    if info.package_name != expected_pkg_id {
-        return Err(format!(
-            "APK AndroidManifest.xml package mismatch (APK declares {:?}, index declared {expected_pkg_id:?})",
-            info.package_name
-        ));
-    }
-    if expected_version_code > 0
-        && let Some(actual_vc) = info.version_code
-        && actual_vc != u64::try_from(expected_version_code).unwrap_or(0)
-    {
-        return Err(format!(
-            "APK AndroidManifest.xml versionCode mismatch (APK declares {actual_vc}, index declared {expected_version_code})"
-        ));
+    if expected_signers.is_empty() {
+        return Err("APK verification failed closed: signed index did not provide manifest.signer.sha256".to_owned());
     }
 
-    // 3. Verify APK cryptographic signature & extract signer certificate SHA-256 fingerprint.
+    // 1. Audit ZIP structure (EOCD, LFH-vs-CD, duplicates, case collisions, symlinks, Janus, zip bombs).
+    let zip = inspect_zip_security(apk_path, MAX_APK_BYTES, 65_536, MAX_APK_UNCOMPRESSED_BYTES)?;
+
+    // 2. Parse `AndroidManifest.xml` directly via AXML (never falling back to `manifest.json` or filename).
+    let manifest_zip = zip
+        .entries
+        .iter()
+        .find(|e| !e.is_dir && e.name == "AndroidManifest.xml")
+        .ok_or_else(|| "APK is missing AndroidManifest.xml".to_owned())?;
+    let axml_bytes = extract_validated_zip_member(apk_path, &zip, manifest_zip, 4 * 1024 * 1024)?;
+    let axml = parse_axml(&axml_bytes);
+    let actual_pkg =
+        axml.package_name.as_deref().ok_or_else(|| "APK AndroidManifest.xml missing package attribute".to_owned())?;
+    if actual_pkg != expected_pkg_id {
+        return Err(format!(
+            "APK AndroidManifest.xml package mismatch (APK declares {actual_pkg:?}, index declared {expected_pkg_id:?})"
+        ));
+    }
+    if expected_version_code > 0 {
+        let want_vc = u64::try_from(expected_version_code).unwrap_or(0);
+        let actual_vc = axml
+            .version_code
+            .ok_or_else(|| "APK AndroidManifest.xml missing android:versionCode attribute".to_owned())?;
+        if actual_vc != want_vc {
+            return Err(format!(
+                "APK AndroidManifest.xml versionCode mismatch (APK declares {actual_vc}, index declared {want_vc})"
+            ));
+        }
+    }
+
+    // 3a. Use `apksigner` when installed on the host.
     if Path::new(APKSIGNER).is_file() {
         let out = Command::new(APKSIGNER)
             .args(["verify", "--print-certs", "--"])
@@ -723,78 +950,36 @@ fn verify_downloaded_apk(
                 found_fps.push(fp);
             }
         }
-        if found_fps.is_empty() {
-            return Err("apksigner verified APK but reported no SHA-256 signer digest".to_owned());
-        }
-        if !expected_signers.is_empty() {
-            let matched = found_fps.iter().find(|fp| expected_signers.contains(fp)).cloned();
-            return matched.ok_or_else(|| {
-                format!("APK signer SHA-256 mismatch (got {}, expected index signer)", found_fps.join(", "))
-            });
-        }
-        return Ok(found_fps[0].clone());
+        let matched = found_fps.iter().find(|fp| expected_signers.contains(fp)).cloned();
+        return matched.ok_or_else(|| {
+            format!("APK signer SHA-256 mismatch (got {}, expected index signer)", found_fps.join(", "))
+        });
     }
 
-    // Fallback when `apksigner` is not installed:
-    // (a) Check v1 JAR PKCS#7 CMS signature over META-INF/*.SF against expected_signers.
-    let mut sf_entry: Option<(String, &ValidatedZipEntry)> = None;
-    let mut sig_entry: Option<(String, &ValidatedZipEntry)> = None;
-    for entry in &entries {
-        if entry.is_dir {
-            continue;
+    // 3b. Full cryptographic APK Signature Scheme v2/v3/v3.1 verification (preferred over v1).
+    if let Some(sig_block) = parse_apk_signing_block(apk_path, &zip)? {
+        let v2_dir = work_dir.join("apk-v2-verify");
+        fs::create_dir_all(&v2_dir).map_err(|e| format!("mkdir apk-v2-verify: {e}"))?;
+        let mut ctx = ApkV2VerifyCtx {
+            apk_path,
+            zip: &zip,
+            block_start: sig_block.block_start,
+            work_dir: &v2_dir,
+            sha256_cache: None,
+            sha512_cache: None,
+        };
+        let mut verified_fps = Vec::new();
+        for (idx, signer) in sig_block.signers.iter().enumerate() {
+            verified_fps.push(verify_apk_v2_signer(&mut ctx, signer, idx)?);
         }
-        if let Some(rest) = entry.name.strip_prefix("META-INF/")
-            && is_safe_meta_inf_filename(rest)
-        {
-            let p = Path::new(rest);
-            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_uppercase();
-            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_owned();
-            if ext == "SF" && !stem.is_empty() {
-                sf_entry = Some((stem, entry));
-            } else if matches!(ext.as_str(), "RSA" | "DSA" | "EC") && !stem.is_empty() {
-                sig_entry = Some((stem, entry));
-            }
-        }
-    }
-    if let (Some((sf_stem, sf_zip)), Some((sig_stem, sig_zip))) = (sf_entry, sig_entry)
-        && sf_stem == sig_stem
-    {
-        let apk_sig_dir = work_dir.join("apk-v1-verify");
-        fs::create_dir_all(&apk_sig_dir).map_err(|e| format!("mkdir apk-v1-verify: {e}"))?;
-        let sig_bytes = extract_validated_zip_member(apk_path, sig_zip, MAX_SIG_BLOCK_BYTES)?;
-        let sf_bytes = extract_validated_zip_member(apk_path, sf_zip, 4 * 1024 * 1024)?;
-        let sig_file = apk_sig_dir.join("apk.sig");
-        let sf_file = apk_sig_dir.join("apk.sf");
-        fs::write(&sig_file, &sig_bytes).map_err(|e| format!("write apk.sig: {e}"))?;
-        fs::write(&sf_file, &sf_bytes).map_err(|e| format!("write apk.sf: {e}"))?;
-        // Android APK v1 signing certificates are long-lived/expired-tolerant per Android spec,
-        // so pin strictly to `expected_signers` without rejecting historical APK release certs.
-        let (verified_fp, _verified_sf) =
-            verify_detached_pkcs7_signature(&sig_file, &sf_file, expected_signers, &apk_sig_dir, false)?;
-        return Ok(verified_fp);
+        let matched = verified_fps.iter().find(|fp| expected_signers.contains(fp)).cloned();
+        return matched.ok_or_else(|| {
+            format!("APK v2/v3 signer SHA-256 mismatch (got {}, expected index signer)", verified_fps.join(", "))
+        });
     }
 
-    // (b) APK Signature Scheme v2/v3/v3.1 block: hash extracted X.509 DER certs and match against
-    // `manifest.signer.sha256` (signed by the repository's verified index + exact APK SHA-256).
-    let v2_certs = extract_apk_v2_v3_signer_certs_der(apk_path)?;
-    if !v2_certs.is_empty() {
-        let mut found_fps = Vec::new();
-        for (idx, der) in v2_certs.iter().enumerate() {
-            let der_path = work_dir.join(format!("apk-v2-cert-{idx}.der"));
-            fs::write(&der_path, der).map_err(|e| format!("write cert der: {e}"))?;
-            let digest = openssl_sha256_bytes(&der_path)?;
-            found_fps.push(bytes_to_hex(&digest));
-        }
-        if !expected_signers.is_empty() {
-            let matched = found_fps.iter().find(|fp| expected_signers.contains(fp)).cloned();
-            return matched.ok_or_else(|| {
-                format!("APK v2/v3 signer SHA-256 mismatch (got {}, expected index signer)", found_fps.join(", "))
-            });
-        }
-        return Ok(found_fps[0].clone());
-    }
-
-    Err("APK contains neither a verifiable v1 JAR signature nor a v2/v3 APK Signing Block".to_owned())
+    // 3c. Fallback for v1-only APKs: full CMS + MANIFEST.MF + every non-META-INF entry verification.
+    verify_apk_v1_full(apk_path, &zip, expected_signers, work_dir)
 }
 
 fn atl_installed_apks_dir(dirs: &XdgDirs) -> PathBuf {
@@ -808,7 +993,10 @@ fn install_apk_natively(dirs: &XdgDirs, pkg: &FdroidPackage, apk_path: &Path) ->
         let dest_apk = store_dir.join(format!("{}.apk", pkg.package_id));
         let staged_apk = store_dir.join(format!(".{}.apk.tmp.{}", pkg.package_id, std::process::id()));
         fs::copy(apk_path, &staged_apk).map_err(|e| format!("stage APK {}: {e}", staged_apk.display()))?;
-        fs::rename(&staged_apk, &dest_apk).map_err(|e| format!("install APK to {}: {e}", dest_apk.display()))?;
+        fs::rename(&staged_apk, &dest_apk).map_err(|e| {
+            let _ = fs::remove_file(&staged_apk);
+            format!("install APK to {}: {e}", dest_apk.display())
+        })?;
 
         let icons_dir = dirs.data_home.join("icons/neodesk-android");
         let _ = fs::create_dir_all(&icons_dir);
@@ -817,7 +1005,6 @@ fn install_apk_natively(dirs: &XdgDirs, pkg: &FdroidPackage, apk_path: &Path) ->
         if extract_package_icon(&dest_apk, &icon_path).is_ok() {
             icon_value = icon_path.to_string_lossy().into_owned();
         } else if let (Some(icon_url), Some(want_sha)) = (pkg.icon_url(), pkg.icon_sha256.as_deref()) {
-            // Fail closed (`P1-6`): only fetch a remote icon when the signed index pins its SHA-256.
             let tmp_icon = icon_path.with_extension(format!("png.tmp.{}", std::process::id()));
             if fdroid_curl_download(&icon_url, &tmp_icon, MAX_ICON_BYTES, 30).is_ok() {
                 let hash_ok = compute_sha256_hex(&tmp_icon).is_ok_and(|got| got == want_sha);
@@ -833,9 +1020,6 @@ fn install_apk_natively(dirs: &XdgDirs, pkg: &FdroidPackage, apk_path: &Path) ->
         fs::create_dir_all(&apps_dir).map_err(|e| format!("mkdir {}: {e}", apps_dir.display()))?;
         let desktop_path = apps_dir.join(format!("neodesk-android-{}.desktop", pkg.package_id));
         let clean_name = sanitize_terminal_text(&pkg.name);
-        // Package-aware delegation through `neodesk-compat --launch-android <pkg_id>` so per-app
-        // administrator allowlists (`neodesk-core::launching::compat_delegated_target`) remain
-        // strictly enforceable for individual Android apps.
         let desktop = format!(
             "[Desktop Entry]\nType=Application\nName={clean_name}\nExec=/usr/bin/neodesk-compat --launch-android {}\nIcon={icon_value}\nCategories=Utility;\nTerminal=false\nStartupNotify=true\nStartupWMClass={}\n",
             pkg.package_id, pkg.package_id
@@ -851,7 +1035,6 @@ fn install_apk_natively(dirs: &XdgDirs, pkg: &FdroidPackage, apk_path: &Path) ->
         return Ok(dest_apk);
     }
 
-    // Fallback to NeoDesk's existing Android package installer when ATL is not yet installed on the host.
     let _ = crate::android::install_android_package_only(dirs, apk_path, &|_| {})?;
     Ok(apk_path.to_path_buf())
 }
@@ -860,7 +1043,6 @@ fn uninstall_apk_natively(dirs: &XdgDirs, pkg_id: &str) -> Result<(), String> {
     let atl_apk = atl_installed_apks_dir(dirs).join(format!("{pkg_id}.apk"));
     let desktop_path = dirs.data_home.join(format!("applications/neodesk-android-{pkg_id}.desktop"));
     let icon_path = dirs.data_home.join(format!("icons/neodesk-android/{pkg_id}.png"));
-    // Determine ATL vs legacy Waydroid strictly from ATL's own stored APK (not the shared `.desktop` path).
     let had_atl = atl_apk.is_file();
     if had_atl {
         fs::remove_file(&atl_apk).map_err(|e| format!("remove {}: {e}", atl_apk.display()))?;
@@ -891,6 +1073,10 @@ fn uninstall_apk_natively(dirs: &XdgDirs, pkg_id: &str) -> Result<(), String> {
 }
 
 fn install_fdroid_package(dirs: &XdgDirs, pkg: &FdroidPackage) -> Result<InstalledPackage, String> {
+    // Defense-in-depth policy enforcement (`P2-B`) even if invoked outside `main.rs`.
+    if AccountRestrictions::load_current_user().web_filter_active() {
+        return Err("mobile apps are disabled while website filtering is active on this account".to_owned());
+    }
     if !is_valid_package_name(&pkg.package_id) {
         return Err(format!("invalid Android package ID {:?}", pkg.package_id));
     }
@@ -942,7 +1128,7 @@ fn install_fdroid_package(dirs: &XdgDirs, pkg: &FdroidPackage) -> Result<Install
             pkg.package_id
         ));
     }
-    out_line("Verified APK SHA-256, manifest identity, and signing certificate.");
+    out_line("Verified APK SHA-256, AndroidManifest.xml identity, and cryptographic signature.");
 
     let installed_path = install_apk_natively(dirs, pkg, &apk_path)?;
     let record = InstalledPackage {
@@ -970,14 +1156,14 @@ fn install_fdroid_package(dirs: &XdgDirs, pkg: &FdroidPackage) -> Result<Install
 fn print_usage() {
     out_line("Usage: fdroid <command> [args]");
     out_line("Commands:");
-    out_line("  update                                 Refresh signed F-Droid & IzzyOnDroid indexes");
-    out_line("  search <query>                         Search apps across enabled signed repositories");
-    out_line("  show|info <package-id>                 Show package metadata and available versions");
-    out_line("  install [--repo ID] <package-id>       Verify signature/SHA-256 and install app");
-    out_line("  list                                   List installed F-Droid / IzzyOnDroid apps");
-    out_line("  upgrade [package-id]                   Upgrade installed apps from their pinned repo");
-    out_line("  uninstall|remove <package-id>          Uninstall app and remove its launcher");
-    out_line("  repo list|add [--force]|remove ...     Manage signed F-Droid repositories");
+    out_line("  update                                        Verify signed entry.jar & refresh repo indices");
+    out_line("  search <query>                                Search F-Droid & IzzyOnDroid packages");
+    out_line("  show|info <package-id>                        Show package details, SHA-256 & version");
+    out_line("  install [--repo ID] <package-id>              Verify SHA-256 + signature & install APK");
+    out_line("  list                                          List installed F-Droid / IzzyOnDroid apps");
+    out_line("  upgrade [package-id]                          Upgrade installed F-Droid / IzzyOnDroid apps");
+    out_line("  uninstall <package-id>                        Uninstall app and remove desktop launcher");
+    out_line("  repo list|add|remove ...                      Manage pinned signed repositories");
 }
 
 /// Top-level CLI entrypoint for `/usr/bin/fdroid` (`neodesk-compat --fdroid`).
@@ -1005,7 +1191,7 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             print_usage();
             ExitCode::SUCCESS
         }
-        "update" => match load_all_packages(dirs, &cfg, true) {
+        "update" | "refresh" => match load_all_packages(dirs, &cfg, true) {
             Ok(pkgs) => {
                 out_line(&format!(
                     "Verified {} package records across {} repository(ies).",
@@ -1021,15 +1207,11 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
         },
         "search" => {
             let query = rest.join(" ");
-            if query.trim().is_empty() {
-                err_line("Usage: fdroid search <query>");
-                return ExitCode::FAILURE;
-            }
             match load_all_packages(dirs, &cfg, false) {
                 Ok(pkgs) => {
                     let hits = search_packages(&pkgs, &query, 40);
                     if hits.is_empty() {
-                        out_line(&format!("No packages found matching '{}'.", sanitize_terminal_text(&query)));
+                        out_line(&format!("No packages matching '{}'.", sanitize_terminal_text(&query)));
                         return ExitCode::SUCCESS;
                     }
                     out_line(&format!(
@@ -1037,15 +1219,15 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                         "Name", "Package ID", "Version", "Repo", "Summary"
                     ));
                     out_line(&"-".repeat(110));
-                    for pkg in hits {
-                        let ver = pkg.best_release(host_arch()).map_or("-", |r| r.version_name.as_str());
+                    for p in hits {
+                        let ver = p.best_release(host_arch()).map_or("-", |r| r.version_name.as_str());
                         out_line(&format!(
                             "{:<26} {:<36} {:<12} {:<12} {}",
-                            truncate_col(&sanitize_terminal_text(&pkg.name), 25),
-                            truncate_col(&sanitize_terminal_text(&pkg.package_id), 35),
+                            truncate_col(&sanitize_terminal_text(&p.name), 25),
+                            truncate_col(&p.package_id, 35),
                             truncate_col(&sanitize_terminal_text(ver), 11),
-                            truncate_col(&pkg.repo_id, 11),
-                            truncate_col(&sanitize_terminal_text(&pkg.summary), 40),
+                            truncate_col(&p.repo_id, 11),
+                            truncate_col(&sanitize_terminal_text(&p.summary), 38),
                         ));
                     }
                     ExitCode::SUCCESS
@@ -1063,16 +1245,16 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             };
             match load_all_packages(dirs, &cfg, false) {
                 Ok(pkgs) => {
-                    let hit = pkgs
+                    let found = pkgs
                         .iter()
                         .find(|p| p.package_id.eq_ignore_ascii_case(query))
-                        .or_else(|| search_packages(&pkgs, query, 1).into_iter().next());
-                    let Some(pkg) = hit else {
+                        .or_else(|| pkgs.iter().find(|p| p.name.eq_ignore_ascii_case(query)));
+                    let Some(pkg) = found else {
                         err_line(&format!("fdroid: package '{}' not found.", sanitize_terminal_text(query)));
                         return ExitCode::FAILURE;
                     };
                     out_line(&format!("Name:        {}", sanitize_terminal_text(&pkg.name)));
-                    out_line(&format!("Package ID:  {}", sanitize_terminal_text(&pkg.package_id)));
+                    out_line(&format!("Package ID:  {}", pkg.package_id));
                     out_line(&format!("Repository:  {} ({})", pkg.repo_id, pkg.repo_base_url));
                     if !pkg.license.is_empty() {
                         out_line(&format!("License:     {}", sanitize_terminal_text(&pkg.license)));
@@ -1200,14 +1382,9 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let installed: Vec<InstalledPackage> = ledger
-                .list(Some(PkgSource::Fdroid))
-                .into_iter()
-                .filter(|p| rest.is_empty() || rest.iter().any(|q| q.eq_ignore_ascii_case(&p.id)))
-                .cloned()
-                .collect();
+            let installed: Vec<InstalledPackage> = ledger.list(Some(PkgSource::Fdroid)).into_iter().cloned().collect();
             if installed.is_empty() {
-                out_line("Nothing to upgrade.");
+                out_line("No F-Droid / IzzyOnDroid packages installed.");
                 return ExitCode::SUCCESS;
             }
             let pkgs = match load_all_packages(dirs, &cfg, true) {
@@ -1217,19 +1394,27 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            let filter = rest.first().map(String::as_str);
             let mut upgraded = 0_usize;
             for item in installed {
-                // Pin upgrades strictly to the originating repository (`item.bucket`) and require
-                // monotonic `version_code > item.version_code` so replays never downgrade (`P1-2`).
-                if let Some(pkg) = pkgs
-                    .iter()
-                    .find(|p| p.package_id == item.id && item.bucket.as_deref().is_none_or(|b| p.repo_id == b))
-                    && let Some(rel) = pkg.best_release(host_arch())
-                    && rel.version_code > item.version_code
+                if let Some(f) = filter
+                    && !item.id.eq_ignore_ascii_case(f)
+                {
+                    continue;
+                }
+                let Some(pkg) = pkgs.iter().find(|p| {
+                    p.package_id == item.id
+                        && item.bucket.as_deref().is_none_or(|origin| p.repo_id.eq_ignore_ascii_case(origin))
+                }) else {
+                    continue;
+                };
+                if let Some(rel) = pkg.best_release(host_arch())
+                    && ((item.version_code > 0 && rel.version_code > item.version_code)
+                        || (item.version_code == 0 && rel.version_name != item.version))
                 {
                     match install_fdroid_package(dirs, pkg) {
                         Ok(rec) => {
-                            out_line(&format!("Upgraded {} {} -> {}.", rec.name, item.version, rec.version));
+                            out_line(&format!("Upgraded {} {} -> {}.", rec.id, item.version, rec.version));
                             upgraded += 1;
                         }
                         Err(err) => {
@@ -1328,6 +1513,7 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                 });
                 match cfg.save(&cfg_path) {
                     Ok(()) => {
+                        invalidate_repo_cache_and_state(dirs, &id);
                         out_line(&format!("Added signed repository '{id}'."));
                         ExitCode::SUCCESS
                     }
@@ -1342,14 +1528,16 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                     err_line("Usage: fdroid repo remove <id>");
                     return ExitCode::FAILURE;
                 };
+                let clean_id = id.to_ascii_lowercase();
                 let before = cfg.repos.len();
-                cfg.repos.retain(|r| !r.id.eq_ignore_ascii_case(id));
+                cfg.repos.retain(|r| !r.id.eq_ignore_ascii_case(&clean_id));
                 if cfg.repos.len() == before {
                     err_line(&format!("fdroid repo remove: repository '{id}' not found."));
                     return ExitCode::FAILURE;
                 }
                 match cfg.save(&cfg_path) {
                     Ok(()) => {
+                        invalidate_repo_cache_and_state(dirs, &clean_id);
                         out_line(&format!("Removed repository '{id}'."));
                         ExitCode::SUCCESS
                     }
@@ -1399,9 +1587,8 @@ mod tests {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .expect("openssl req")
-            .success();
-        assert!(ok, "openssl req failed");
+            .expect("openssl req");
+        assert!(ok.success(), "openssl req failed");
         let fp_out = Command::new(OPENSSL)
             .args(["x509", "-noout", "-fingerprint", "-sha256", "-in"])
             .arg(&cert)
@@ -1429,12 +1616,12 @@ mod tests {
         fs::create_dir_all(&meta).expect("mkdir");
         let entry_path = stage.join("entry.json");
         fs::write(&entry_path, spec.entry_json).expect("write entry");
-        let entry_b64 = openssl_sha256_base64(&entry_path).expect("b64 entry");
+        let entry_b64 = encode_base64_standard(&sha256_bytes(spec.entry_json.as_bytes()));
         let manifest_text =
             format!("Manifest-Version: 1.0\r\n\r\nName: entry.json\r\nSHA-256-Digest: {entry_b64}\r\n\r\n");
         let manifest_path = meta.join("MANIFEST.MF");
         fs::write(&manifest_path, &manifest_text).expect("write manifest");
-        let manifest_b64 = openssl_sha256_base64(&manifest_path).expect("b64 manifest");
+        let manifest_b64 = encode_base64_standard(&sha256_bytes(manifest_text.as_bytes()));
         let sf_text = format!("Signature-Version: 1.0\r\nSHA-256-Digest-Manifest: {manifest_b64}\r\n\r\n");
         let sf_path = meta.join("TESTKEY.SF");
         fs::write(&sf_path, &sf_text).expect("write sf");
@@ -1479,6 +1666,206 @@ mod tests {
         jar_path
     }
 
+    fn build_axml_manifest(pkg: &str, version_code: Option<u32>) -> Vec<u8> {
+        let mut strings: Vec<&str> = vec!["manifest", "package", pkg];
+        if version_code.is_some() {
+            strings.push("versionCode");
+        }
+        let mut str_data = Vec::new();
+        let mut offsets = Vec::new();
+        for s in &strings {
+            offsets.push(u32::try_from(str_data.len()).expect("u32"));
+            let utf16: Vec<u16> = s.encode_utf16().collect();
+            str_data.extend_from_slice(&u16::try_from(utf16.len()).expect("u16").to_le_bytes());
+            for ch in utf16 {
+                str_data.extend_from_slice(&ch.to_le_bytes());
+            }
+            str_data.extend_from_slice(&0_u16.to_le_bytes());
+        }
+        while str_data.len() % 4 != 0 {
+            str_data.push(0);
+        }
+        let strings_start = 28 + offsets.len() * 4;
+        let sp_size = strings_start + str_data.len();
+        let mut sp = Vec::with_capacity(sp_size);
+        sp.extend_from_slice(&0x0001_u16.to_le_bytes());
+        sp.extend_from_slice(&28_u16.to_le_bytes());
+        sp.extend_from_slice(&u32::try_from(sp_size).expect("u32").to_le_bytes());
+        sp.extend_from_slice(&u32::try_from(strings.len()).expect("u32").to_le_bytes());
+        sp.extend_from_slice(&0_u32.to_le_bytes());
+        sp.extend_from_slice(&0_u32.to_le_bytes()); // UTF-16
+        sp.extend_from_slice(&u32::try_from(strings_start).expect("u32").to_le_bytes());
+        sp.extend_from_slice(&0_u32.to_le_bytes());
+        for off in offsets {
+            sp.extend_from_slice(&off.to_le_bytes());
+        }
+        sp.extend_from_slice(&str_data);
+
+        let attr_count: u16 = if version_code.is_some() { 2 } else { 1 };
+        let elem_size: u32 = 36 + u32::from(attr_count) * 20;
+        let mut elem = Vec::with_capacity(elem_size as usize);
+        elem.extend_from_slice(&0x0102_u16.to_le_bytes());
+        elem.extend_from_slice(&16_u16.to_le_bytes());
+        elem.extend_from_slice(&elem_size.to_le_bytes());
+        elem.extend_from_slice(&1_u32.to_le_bytes());
+        elem.extend_from_slice(&0xffff_ffff_u32.to_le_bytes());
+        elem.extend_from_slice(&0xffff_ffff_u32.to_le_bytes());
+        elem.extend_from_slice(&0_u32.to_le_bytes()); // "manifest"
+        elem.extend_from_slice(&20_u16.to_le_bytes());
+        elem.extend_from_slice(&20_u16.to_le_bytes());
+        elem.extend_from_slice(&attr_count.to_le_bytes());
+        elem.extend_from_slice(&0_u16.to_le_bytes());
+        elem.extend_from_slice(&0_u16.to_le_bytes());
+        elem.extend_from_slice(&0_u16.to_le_bytes());
+        // attr 0: package = pkg (string idx 2)
+        elem.extend_from_slice(&0xffff_ffff_u32.to_le_bytes());
+        elem.extend_from_slice(&1_u32.to_le_bytes());
+        elem.extend_from_slice(&2_u32.to_le_bytes());
+        elem.extend_from_slice(&8_u16.to_le_bytes());
+        elem.push(0);
+        elem.push(0x03); // TYPE_STRING
+        elem.extend_from_slice(&2_u32.to_le_bytes());
+        if let Some(vc) = version_code {
+            elem.extend_from_slice(&0xffff_ffff_u32.to_le_bytes());
+            elem.extend_from_slice(&3_u32.to_le_bytes());
+            elem.extend_from_slice(&0xffff_ffff_u32.to_le_bytes());
+            elem.extend_from_slice(&8_u16.to_le_bytes());
+            elem.push(0);
+            elem.push(0x10); // TYPE_INT_DEC
+            elem.extend_from_slice(&vc.to_le_bytes());
+        }
+
+        let total = 8 + sp.len() + elem.len();
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(&0x0003_u16.to_le_bytes());
+        out.extend_from_slice(&8_u16.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(total).expect("u32").to_le_bytes());
+        out.extend_from_slice(&sp);
+        out.extend_from_slice(&elem);
+        out
+    }
+
+    fn append_len_prefixed(out: &mut Vec<u8>, data: &[u8]) {
+        out.extend_from_slice(&u32::try_from(data.len()).expect("u32").to_le_bytes());
+        out.extend_from_slice(data);
+    }
+
+    fn sign_apk_scheme(
+        base_zip: &[u8],
+        signer_key: &Path,
+        signer_cert: &Path,
+        work: &Path,
+        scheme_id: u32,
+        corrupt_sig: bool,
+    ) -> Vec<u8> {
+        let is_v3 = scheme_id != neodesk_compat_core::fdroid::APK_SIG_V2_BLOCK_ID;
+        let base_path = work.join("v2-base.apk");
+        fs::write(&base_path, base_zip).expect("write base");
+        let zip = inspect_zip_security(&base_path, MAX_APK_BYTES, 64, MAX_APK_BYTES).expect("audit base");
+
+        let cert_der = Command::new(OPENSSL)
+            .args(["x509", "-in"])
+            .arg(signer_cert)
+            .args(["-outform", "DER"])
+            .output()
+            .expect("cert der")
+            .stdout;
+        let pub_der = Command::new(OPENSSL)
+            .args(["pkey", "-in"])
+            .arg(signer_key)
+            .args(["-pubout", "-outform", "DER"])
+            .output()
+            .expect("pub der")
+            .stdout;
+
+        // Compute exact 1 MiB chunked SHA-256 Merkle digest over [Section1, CD, EOCD(cd_offset=block_start)].
+        let digest =
+            compute_apk_v2_chunked_digest(&base_path, &zip, zip.cd_offset, ApkChunkedDigestAlgo::ChunkedSha256)
+                .expect("merkle digest");
+
+        // Build signed_data:
+        // v2:      [digests][certificates][additional_attributes]
+        // v3/v3.1: [digests][certificates][minSDK][maxSDK][additional_attributes]
+        let mut dig_item = Vec::new();
+        dig_item.extend_from_slice(&0x0103_u32.to_le_bytes()); // RSA-PKCS1v15-SHA256
+        append_len_prefixed(&mut dig_item, &digest);
+        let mut digests_seq = Vec::new();
+        append_len_prefixed(&mut digests_seq, &dig_item);
+
+        let mut certs_seq = Vec::new();
+        append_len_prefixed(&mut certs_seq, &cert_der);
+
+        let mut signed_data = Vec::new();
+        append_len_prefixed(&mut signed_data, &digests_seq);
+        append_len_prefixed(&mut signed_data, &certs_seq);
+        if is_v3 {
+            signed_data.extend_from_slice(&28_u32.to_le_bytes());
+            signed_data.extend_from_slice(&u32::try_from(i32::MAX).expect("u32").to_le_bytes());
+        }
+        append_len_prefixed(&mut signed_data, &[]);
+
+        let sd_path = work.join("sign-sd.bin");
+        let sig_out = work.join("sign-sd.sig");
+        fs::write(&sd_path, &signed_data).expect("write sd");
+        let st = Command::new(OPENSSL)
+            .args(["dgst", "-sha256", "-sign"])
+            .arg(signer_key)
+            .arg("-out")
+            .arg(&sig_out)
+            .arg("--")
+            .arg(&sd_path)
+            .status()
+            .expect("dgst sign");
+        assert!(st.success());
+        let mut sig_bytes = fs::read(&sig_out).expect("read sig");
+        if corrupt_sig {
+            sig_bytes[0] ^= 0xff;
+        }
+
+        let mut sig_item = Vec::new();
+        sig_item.extend_from_slice(&0x0103_u32.to_le_bytes());
+        append_len_prefixed(&mut sig_item, &sig_bytes);
+        let mut sigs_seq = Vec::new();
+        append_len_prefixed(&mut sigs_seq, &sig_item);
+
+        let mut signer = Vec::new();
+        append_len_prefixed(&mut signer, &signed_data);
+        if is_v3 {
+            signer.extend_from_slice(&28_u32.to_le_bytes());
+            signer.extend_from_slice(&u32::try_from(i32::MAX).expect("u32").to_le_bytes());
+        }
+        append_len_prefixed(&mut signer, &sigs_seq);
+        append_len_prefixed(&mut signer, &pub_der);
+
+        let mut signers_seq = Vec::new();
+        append_len_prefixed(&mut signers_seq, &signer);
+        let mut scheme_val = Vec::new();
+        append_len_prefixed(&mut scheme_val, &signers_seq);
+
+        let pair_len = u64::try_from(4 + scheme_val.len()).expect("u64");
+        let block_size = 8 + pair_len + 8 + 16;
+        let mut sig_block = Vec::new();
+        sig_block.extend_from_slice(&block_size.to_le_bytes());
+        sig_block.extend_from_slice(&pair_len.to_le_bytes());
+        sig_block.extend_from_slice(&scheme_id.to_le_bytes());
+        sig_block.extend_from_slice(&scheme_val);
+        sig_block.extend_from_slice(&block_size.to_le_bytes());
+        sig_block.extend_from_slice(b"APK Sig Block 42");
+
+        let cd_off = usize::try_from(zip.cd_offset).expect("usize");
+        let eocd_off = usize::try_from(zip.eocd_offset).expect("usize");
+        let new_cd_off = u32::try_from(cd_off + sig_block.len()).expect("u32");
+        let mut new_eocd = zip.eocd_bytes.clone();
+        new_eocd[16..20].copy_from_slice(&new_cd_off.to_le_bytes());
+
+        let mut signed_apk = Vec::new();
+        signed_apk.extend_from_slice(&base_zip[..cd_off]);
+        signed_apk.extend_from_slice(&sig_block);
+        signed_apk.extend_from_slice(&base_zip[cd_off..eocd_off]);
+        signed_apk.extend_from_slice(&new_eocd);
+        signed_apk
+    }
+
     #[test]
     fn verify_entry_jar_accepts_legit_and_blocks_multicert_bypass_sha1_and_tampering() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1486,7 +1873,6 @@ mod tests {
         let (evil_key, evil_cert, _evil_fp) = gen_self_signed_cert(tmp.path(), "evil", "30");
         let entry_json = r#"{"timestamp":1798487695544,"index":{"name":"/index-v2.json","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":10,"numPackages":1}}"#;
 
-        // 1. Genuine single-cert SHA-256 signed entry.jar MUST PASS.
         let good_jar = build_signed_entry_jar(
             tmp.path(),
             &SignedEntryJarSpec {
@@ -1505,8 +1891,6 @@ mod tests {
         let verified = verify_entry_jar(&good_jar, &legit_fp, &work1).expect("legit jar should verify");
         assert_eq!(verified, entry_json);
 
-        // 2. P0-1 multi-certificate CMS bypass: attacker signs forged entry.jar with `evil_key`/`evil_cert`
-        //    and embeds `legit_cert` as an extra certificate inside SignedData. MUST FAIL!
         let multicert_jar = build_signed_entry_jar(
             tmp.path(),
             &SignedEntryJarSpec {
@@ -1524,7 +1908,6 @@ mod tests {
         fs::create_dir_all(&work2).expect("w2");
         assert!(verify_entry_jar(&multicert_jar, &legit_fp, &work2).is_err(), "multi-cert CMS bypass must be rejected");
 
-        // 3. P1-5 weak SHA-1 CMS digest MUST FAIL.
         let sha1_jar = build_signed_entry_jar(
             tmp.path(),
             &SignedEntryJarSpec {
@@ -1542,7 +1925,6 @@ mod tests {
         fs::create_dir_all(&work3).expect("w3");
         assert!(verify_entry_jar(&sha1_jar, &legit_fp, &work3).is_err(), "SHA-1 CMS signature must be rejected");
 
-        // 4. P1-1 unexpected unsigned extra entry inside entry.jar MUST FAIL.
         let extra_jar = build_signed_entry_jar(
             tmp.path(),
             &SignedEntryJarSpec {
@@ -1560,7 +1942,6 @@ mod tests {
         fs::create_dir_all(&work4).expect("w4");
         assert!(verify_entry_jar(&extra_jar, &legit_fp, &work4).is_err(), "unexpected unsigned entry must be rejected");
 
-        // 5. P1-1 mismatched META-INF/*.SF vs *.RSA stem MUST FAIL.
         let mismatch_jar = build_signed_entry_jar(
             tmp.path(),
             &SignedEntryJarSpec {
@@ -1577,5 +1958,130 @@ mod tests {
         let work5 = tmp.path().join("w5");
         fs::create_dir_all(&work5).expect("w5");
         assert!(verify_entry_jar(&mismatch_jar, &legit_fp, &work5).is_err(), "mismatched SF/RSA stem must be rejected");
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn verify_downloaded_apk_enforces_real_v2_merkle_signature_and_axml_strictness() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (legit_key, legit_cert, legit_fp) = gen_self_signed_cert(tmp.path(), "appdev", "30");
+        let (_other_key, _other_cert, other_fp) = gen_self_signed_cert(tmp.path(), "other", "30");
+
+        let stage = tmp.path().join("apk-stage");
+        fs::create_dir_all(&stage).expect("mkdir");
+        fs::write(stage.join("AndroidManifest.xml"), build_axml_manifest("com.example.demo", Some(42))).expect("axml");
+        fs::write(stage.join("classes.dex"), b"dex\n035\0LEGIT_DEX_PAYLOAD").expect("dex");
+
+        let raw_apk = tmp.path().join("raw.apk");
+        let st = Command::new(BSDTAR)
+            .args(["--format", "zip", "--options", "zip:compression=store", "-cf"])
+            .arg(&raw_apk)
+            .arg("-C")
+            .arg(&stage)
+            .args(["AndroidManifest.xml", "classes.dex"])
+            .status()
+            .expect("pack apk");
+        assert!(st.success());
+        let raw_bytes = fs::read(&raw_apk).expect("read raw");
+
+        // 1. Valid v2-signed AND v3-signed APKs both verify cleanly.
+        let v2_bytes = sign_apk_scheme(
+            &raw_bytes,
+            &legit_key,
+            &legit_cert,
+            tmp.path(),
+            neodesk_compat_core::fdroid::APK_SIG_V2_BLOCK_ID,
+            false,
+        );
+        let good_apk = tmp.path().join("good-v2.apk");
+        fs::write(&good_apk, &v2_bytes).expect("write good v2");
+        let w1 = tmp.path().join("apk-w1");
+        fs::create_dir_all(&w1).expect("mkdir");
+        let got_fp = verify_downloaded_apk(&good_apk, "com.example.demo", 42, std::slice::from_ref(&legit_fp), &w1)
+            .expect("valid v2 APK must verify");
+        assert_eq!(got_fp, legit_fp);
+
+        let v3_bytes = sign_apk_scheme(
+            &raw_bytes,
+            &legit_key,
+            &legit_cert,
+            tmp.path(),
+            neodesk_compat_core::fdroid::APK_SIG_V3_BLOCK_ID,
+            false,
+        );
+        let good_v3_apk = tmp.path().join("good-v3.apk");
+        fs::write(&good_v3_apk, &v3_bytes).expect("write good v3");
+        let w1v3 = tmp.path().join("apk-w1v3");
+        fs::create_dir_all(&w1v3).expect("mkdir");
+        let got_v3_fp =
+            verify_downloaded_apk(&good_v3_apk, "com.example.demo", 42, std::slice::from_ref(&legit_fp), &w1v3)
+                .expect("valid v3 APK with minSDK/maxSDK must verify");
+        assert_eq!(got_v3_fp, legit_fp);
+
+        // 2. Empty expected_signers must fail closed (P1-B).
+        assert!(verify_downloaded_apk(&good_apk, "com.example.demo", 42, &[], &w1).is_err());
+
+        // 3. Wrong pinned signer must fail.
+        assert!(verify_downloaded_apk(&good_apk, "com.example.demo", 42, &[other_fp], &w1).is_err());
+
+        // 4. Forged/corrupted v2 signature must fail cryptographically (P1-A).
+        let bad_sig_bytes = sign_apk_scheme(
+            &raw_bytes,
+            &legit_key,
+            &legit_cert,
+            tmp.path(),
+            neodesk_compat_core::fdroid::APK_SIG_V2_BLOCK_ID,
+            true,
+        );
+        let bad_sig_apk = tmp.path().join("badsig-v2.apk");
+        fs::write(&bad_sig_apk, &bad_sig_bytes).expect("write bad sig");
+        let w2 = tmp.path().join("apk-w2");
+        fs::create_dir_all(&w2).expect("mkdir");
+        assert!(
+            verify_downloaded_apk(&bad_sig_apk, "com.example.demo", 42, std::slice::from_ref(&legit_fp), &w2).is_err()
+        );
+
+        // 5. Tampering with a single payload byte inside Section 1 must fail Merkle digest check (P1-A).
+        let mut tampered = v2_bytes;
+        let idx =
+            tampered.windows(b"LEGIT_DEX_PAYLOAD".len()).position(|w| w == b"LEGIT_DEX_PAYLOAD").expect("find payload");
+        tampered[idx] = b'X';
+        let tampered_apk = tmp.path().join("tampered-v2.apk");
+        fs::write(&tampered_apk, &tampered).expect("write tampered");
+        let w3 = tmp.path().join("apk-w3");
+        fs::create_dir_all(&w3).expect("mkdir");
+        let err = verify_downloaded_apk(&tampered_apk, "com.example.demo", 42, std::slice::from_ref(&legit_fp), &w3)
+            .expect_err("tampered payload must fail v2 Merkle digest");
+        assert!(err.contains("digest mismatch"), "expected v2 Merkle digest mismatch, got: {err}");
+
+        // 6. Missing versionCode in AndroidManifest.xml must fail closed when expected_version_code > 0 (P1-C).
+        let stage_novc = tmp.path().join("apk-stage-novc");
+        fs::create_dir_all(&stage_novc).expect("mkdir");
+        fs::write(stage_novc.join("AndroidManifest.xml"), build_axml_manifest("com.example.demo", None)).expect("axml");
+        let novc_raw = tmp.path().join("novc-raw.apk");
+        assert!(
+            Command::new(BSDTAR)
+                .args(["--format", "zip", "-cf"])
+                .arg(&novc_raw)
+                .arg("-C")
+                .arg(&stage_novc)
+                .arg("AndroidManifest.xml")
+                .status()
+                .expect("pack")
+                .success()
+        );
+        let novc_v2 = sign_apk_scheme(
+            &fs::read(&novc_raw).expect("read"),
+            &legit_key,
+            &legit_cert,
+            tmp.path(),
+            neodesk_compat_core::fdroid::APK_SIG_V2_BLOCK_ID,
+            false,
+        );
+        let novc_apk = tmp.path().join("novc-v2.apk");
+        fs::write(&novc_apk, &novc_v2).expect("write");
+        let w4 = tmp.path().join("apk-w4");
+        fs::create_dir_all(&w4).expect("mkdir");
+        assert!(verify_downloaded_apk(&novc_apk, "com.example.demo", 42, &[legit_fp], &w4).is_err());
     }
 }

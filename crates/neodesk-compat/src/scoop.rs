@@ -3,9 +3,11 @@
 
 //! Native NeoDesk OS `scoop` CLI package manager (`#186`).
 //!
-//! Uses official upstream Scoop buckets (`ScoopInstaller/Main`, `Extras`, etc.), verifies
-//! cryptographic file hashes (`sha256`/`sha512`/`sha1`/`md5`), extracts packages into isolated
-//! NeoDesk prefixes, exposes `bin` shims on `PATH`, and registers GUI `shortcuts` in the launcher.
+//! Uses official upstream Scoop buckets (`ScoopInstaller/Main`, `Extras`, etc.), enforces
+//! cryptographic file hashes (`sha256`/`sha512`/`sha1`/`md5`), extracts `.zip`/`.7z`/`.tar.*`/
+//! `.msi`/Inno Setup packages into isolated NeoDesk prefixes, preserves `persist` user files
+//! and directories across `scoop update`, wires `env_set`/`env_add_path`, exposes `bin` shims
+//! on `PATH`, and registers GUI `shortcuts` in the launcher.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -15,15 +17,15 @@ use std::process::{Command, ExitCode};
 
 use neodesk_compat_core::pkgmgr::{InstalledPackage, PackageLedger, PkgSource, package_app_id, package_ledger_path};
 use neodesk_compat_core::scoop::{
-    KNOWN_BUCKETS, ScoopBucket, ScoopBucketConfig, ScoopHash, ScoopHashAlgo, ScoopManifest, is_valid_scoop_name,
-    parse_scoop_manifest,
+    KNOWN_BUCKETS, ScoopBucket, ScoopBucketConfig, ScoopHash, ScoopHashAlgo, ScoopManifest, ScoopPersist,
+    is_valid_scoop_name, parse_scoop_manifest,
 };
 use neodesk_core::paths::XdgDirs;
 
 use crate::pkgmgr::{
     DiscoveredCandidate, TempWorkDir, compute_sha256_hex, copy_dir_recursive, curl_download_file, extract_archive_into,
-    filename_from_url, finalize_pkg_registration, pick_primary_executable, pkgmgr_temp_dir,
-    prepare_isolated_pkg_prefix, snapshot_prefix_exes, truncate_col, try_extract_inno_setup, uninstall_managed_package,
+    extract_msi_into, filename_from_url, finalize_pkg_registration, pick_primary_executable, pkgmgr_temp_dir,
+    prepare_isolated_pkg_prefix, truncate_col, try_extract_inno_setup, uninstall_managed_package, walk_exes_in_dir,
 };
 
 /// Reported `scoop --version` string.
@@ -49,11 +51,16 @@ fn verify_scoop_hash(path: &Path, expected: &ScoopHash) -> Result<(), String> {
                 ScoopHashAlgo::Md5 => "/usr/bin/md5sum",
                 ScoopHashAlgo::Sha256 => unreachable!(),
             };
-            let out = Command::new(tool).arg(path).output().map_err(|e| format!("run {tool}: {e}"))?;
+            let out = Command::new(tool).arg("--").arg(path).output().map_err(|e| format!("run {tool}: {e}"))?;
             if !out.status.success() {
                 return Err(format!("{tool} failed for {}", path.display()));
             }
-            String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or("").to_ascii_lowercase()
+            String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_start_matches('\\')
+                .to_ascii_lowercase()
         }
     };
     if actual != expected.hex {
@@ -172,9 +179,47 @@ fn is_scoop_archive(path: &Path) -> bool {
     low.ends_with(".tar.gz") || low.ends_with(".tar.xz") || low.ends_with(".tar.zst")
 }
 
-fn stage_scoop_downloads(dirs: &XdgDirs, manifest: &ScoopManifest, install_root: &Path) -> Result<bool, String> {
+fn is_msi_package(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("msi"))
+}
+
+/// Resolve a declared `extract_dir` inside `stage` (case-insensitively across components so
+/// Windows MSI/archive directory names like `Files\7-Zip` match reliably) and fail closed if
+/// the requested subdirectory does not exist.
+fn resolve_required_extract_dir(stage: &Path, sub: &str) -> Result<PathBuf, String> {
+    let norm = sub.trim().replace('\\', "/");
+    let trimmed = norm.trim_matches('/');
+    if trimmed.is_empty() {
+        return Ok(stage.to_path_buf());
+    }
+    if trimmed.split('/').any(|s| s.is_empty() || s == "." || s == "..") {
+        return Err(format!("unsafe extract_dir {sub:?}"));
+    }
+    let mut cur = stage.to_path_buf();
+    for seg in trimmed.split('/') {
+        let exact = cur.join(seg);
+        if exact.is_dir() {
+            cur = exact;
+            continue;
+        }
+        let found = fs::read_dir(&cur).ok().and_then(|entries| {
+            entries
+                .flatten()
+                .find(|e| e.file_name().to_str().is_some_and(|n| n.eq_ignore_ascii_case(seg)) && e.path().is_dir())
+                .map(|e| e.path())
+        });
+        match found {
+            Some(next) => cur = next,
+            None => {
+                return Err(format!("declared extract_dir '{sub}' was not found inside extracted archive"));
+            }
+        }
+    }
+    Ok(cur)
+}
+
+fn stage_scoop_downloads(dirs: &XdgDirs, manifest: &ScoopManifest, install_root: &Path) -> Result<(), String> {
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &format!("scoop-{}", manifest.id))?);
-    let mut all_verified = !manifest.downloads.is_empty();
 
     for (idx, dl) in manifest.downloads.iter().enumerate() {
         let fname =
@@ -182,11 +227,7 @@ fn stage_scoop_downloads(dirs: &XdgDirs, manifest: &ScoopManifest, install_root:
         let dl_path = work.0.join(&fname);
         out_line(&format!("Downloading {} {} ({fname})...", manifest.id, manifest.version));
         curl_download_file(&dl.url, &dl_path)?;
-        if let Some(ref hash) = dl.hash {
-            verify_scoop_hash(&dl_path, hash)?;
-        } else {
-            all_verified = false;
-        }
+        verify_scoop_hash(&dl_path, &dl.hash)?;
 
         let target_dir = match &dl.extract_to {
             Some(rel) if !rel.is_empty() && !rel.contains("..") => {
@@ -201,27 +242,164 @@ fn stage_scoop_downloads(dirs: &XdgDirs, manifest: &ScoopManifest, install_root:
         fs::create_dir_all(&stage).map_err(|e| format!("mkdir {}: {e}", stage.display()))?;
 
         if manifest.innosetup && try_extract_inno_setup(&dl_path, &stage) {
-            let src = dl
-                .extract_dir
-                .as_deref()
-                .map(|sub| stage.join(sub.replace('\\', "/")))
-                .filter(|p| p.is_dir())
-                .unwrap_or_else(|| stage.clone());
+            let src = match dl.extract_dir.as_deref() {
+                Some(sub) => resolve_required_extract_dir(&stage, sub)?,
+                None => stage.clone(),
+            };
+            copy_dir_recursive(&src, &target_dir)?;
+        } else if is_msi_package(&dl_path) {
+            extract_msi_into(&dl_path, &stage)?;
+            let src = match dl.extract_dir.as_deref() {
+                Some(sub) => resolve_required_extract_dir(&stage, sub)?,
+                None => stage.clone(),
+            };
             copy_dir_recursive(&src, &target_dir)?;
         } else if is_scoop_archive(&dl_path) {
             extract_archive_into(&dl_path, &stage)?;
-            let src = dl
-                .extract_dir
-                .as_deref()
-                .map(|sub| stage.join(sub.replace('\\', "/")))
-                .filter(|p| p.is_dir())
-                .unwrap_or_else(|| stage.clone());
+            let src = match dl.extract_dir.as_deref() {
+                Some(sub) => resolve_required_extract_dir(&stage, sub)?,
+                None => stage.clone(),
+            };
             copy_dir_recursive(&src, &target_dir)?;
         } else {
+            if let Some(ref sub) = dl.extract_dir
+                && !sub.trim().is_empty()
+            {
+                return Err(format!("declared extract_dir '{sub}' cannot be applied to non-archive download {fname}"));
+            }
             fs::copy(&dl_path, target_dir.join(&fname)).map_err(|e| format!("install portable file {fname}: {e}"))?;
         }
     }
-    Ok(all_verified)
+    Ok(())
+}
+
+/// Bind every declared Scoop `persist` entry into `install_stage` via symlinks pointing into
+/// `persist_root` (`$XDG_DATA_HOME/neodesk/compat/scoop/persist/<id>/`).
+///
+/// - On upgrades from an existing non-symlink install, existing user files/directories in
+///   `existing_root/<source>` are migrated into `persist_root/<target>` first so zero user data,
+///   configs, plugins, or unsaved backups are lost.
+/// - Default files/directories shipped inside the new package are copied into `persist_root` only
+///   when no persisted data exists yet (never overwriting existing user configuration).
+/// - When neither the archive nor `persist_root` has an entry yet, a file (for extension-bearing
+///   names like `config.xml`) or directory (like `backup`, `plugins`, `config`) is initialized.
+fn bind_scoop_persist(
+    persist_root: &Path,
+    existing_root: Option<&Path>,
+    install_stage: &Path,
+    entries: &[ScoopPersist],
+) -> Result<(), String> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir_all(persist_root).map_err(|e| format!("mkdir {}: {e}", persist_root.display()))?;
+
+    for item in entries {
+        let persist_path = persist_root.join(&item.target);
+        let stage_path = install_stage.join(&item.source);
+
+        // 1. Migrate pre-existing real user files/dirs from a prior install (if not already persisted).
+        if !persist_path.exists()
+            && let Some(old_root) = existing_root
+        {
+            let old_path = old_root.join(&item.source);
+            if let Ok(old_meta) = fs::symlink_metadata(&old_path)
+                && !old_meta.file_type().is_symlink()
+            {
+                if let Some(parent) = persist_path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+                }
+                if old_meta.is_dir() {
+                    copy_dir_recursive(&old_path, &persist_path)?;
+                } else if old_meta.is_file() {
+                    fs::copy(&old_path, &persist_path)
+                        .map_err(|e| format!("migrate persist file {}: {e}", old_path.display()))?;
+                }
+            }
+        }
+
+        // 2. Seed defaults from the newly staged package ONLY when `persist_path` does not exist yet,
+        //    then remove the staged path so it can be replaced with the symlink.
+        if let Ok(stage_meta) = fs::symlink_metadata(&stage_path) {
+            if !persist_path.exists() {
+                if let Some(parent) = persist_path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+                }
+                if stage_meta.is_dir() {
+                    copy_dir_recursive(&stage_path, &persist_path)?;
+                } else if stage_meta.is_file() {
+                    fs::copy(&stage_path, &persist_path)
+                        .map_err(|e| format!("seed persist file {}: {e}", stage_path.display()))?;
+                }
+            }
+            if stage_meta.is_dir() {
+                fs::remove_dir_all(&stage_path)
+                    .map_err(|e| format!("replace staged dir {}: {e}", stage_path.display()))?;
+            } else {
+                fs::remove_file(&stage_path)
+                    .map_err(|e| format!("replace staged file {}: {e}", stage_path.display()))?;
+            }
+        } else if !persist_path.exists() {
+            // Neither old install nor new package shipped the entry yet (e.g. Notepad++ `config.xml`
+            // or `backup/`): initialize an empty file for filenames with extensions, else a directory.
+            if let Some(parent) = persist_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+            }
+            let looks_like_file =
+                Path::new(&item.source).extension().and_then(|e| e.to_str()).is_some_and(|ext| !ext.is_empty());
+            if looks_like_file {
+                fs::write(&persist_path, b"")
+                    .map_err(|e| format!("create persist file {}: {e}", persist_path.display()))?;
+            } else {
+                fs::create_dir_all(&persist_path)
+                    .map_err(|e| format!("create persist dir {}: {e}", persist_path.display()))?;
+            }
+        }
+
+        // 3. Symlink `install_stage/<source>` -> `persist_root/<target>`.
+        if let Some(parent) = stage_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&persist_path, &stage_path)
+            .map_err(|e| format!("symlink {} -> {}: {e}", stage_path.display(), persist_path.display()))?;
+    }
+    Ok(())
+}
+
+fn expand_scoop_env_vars(manifest: &ScoopManifest, install_root: &Path, persist_root: &Path) -> Vec<(String, String)> {
+    let win_dir = format!("C:\\Program Files\\{}", manifest.id);
+    let win_persist = format!("Z:{}", persist_root.to_string_lossy().replace('/', "\\"));
+    let mut out = Vec::new();
+    for (k, raw_v) in &manifest.env_set {
+        let expanded = raw_v.replace("$dir", &win_dir).replace("$persist_dir", &win_persist);
+        out.push((k.clone(), expanded));
+    }
+    if !manifest.env_add_path.is_empty() {
+        let mut win_parts = Vec::new();
+        for rel in &manifest.env_add_path {
+            if rel == "." {
+                win_parts.push(win_dir.clone());
+            } else if install_root.join(rel).is_dir() {
+                win_parts.push(format!("{win_dir}\\{}", rel.replace('/', "\\")));
+            }
+        }
+        if !win_parts.is_empty() {
+            out.push(("NEODESK_SCOOP_PATH".to_owned(), win_parts.join(";")));
+        }
+    }
+    out
+}
+
+fn dir_has_any_files(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else { return false };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() || (p.is_dir() && dir_has_any_files(&p)) {
+            return true;
+        }
+    }
+    false
 }
 
 fn install_scoop_manifest_recursive(
@@ -244,8 +422,6 @@ fn install_scoop_manifest_recursive(
     }
 
     let result = (|| -> Result<InstalledPackage, String> {
-        // Install declared Scoop dependencies first, reloading the ledger on each iteration so
-        // diamond dependencies installed by an earlier sibling are recognized as completed.
         for dep in &manifest.depends {
             let dep_id = dep.split('/').next_back().unwrap_or(dep).trim();
             let ledger = PackageLedger::load(&ledger_path)?;
@@ -268,22 +444,50 @@ fn install_scoop_manifest_recursive(
 type ExplicitCliBin = (String, PathBuf, Option<String>);
 
 fn discover_scoop_bins_and_primary(
-    pfx: &Path,
     install_root: &Path,
     manifest: &ScoopManifest,
     display_name: &str,
 ) -> (Vec<ExplicitCliBin>, Option<PathBuf>) {
     let mut explicit_bins: Vec<(String, PathBuf, Option<String>)> = Vec::new();
+    let mut seen_aliases: BTreeSet<String> = BTreeSet::new();
+
     for b in &manifest.bins {
         let candidate = install_root.join(&b.target);
-        if candidate.is_file() {
+        if candidate.is_file() && seen_aliases.insert(b.alias.to_ascii_lowercase()) {
             explicit_bins.push((b.alias.clone(), candidate, b.args.clone()));
         }
     }
-    let after = snapshot_prefix_exes(pfx);
-    let mut candidates: Vec<DiscoveredCandidate> = after
+
+    // Expose executables inside declared `env_add_path` directories (e.g. `nodejs-lts` `node.exe`, `npm.cmd`, `npx.cmd`).
+    for rel in &manifest.env_add_path {
+        let scan_dir = if rel == "." { install_root.to_path_buf() } else { install_root.join(rel) };
+        if let Ok(entries) = fs::read_dir(&scan_dir) {
+            let mut found: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension().is_some_and(|e| {
+                            e.eq_ignore_ascii_case("exe")
+                                || e.eq_ignore_ascii_case("cmd")
+                                || e.eq_ignore_ascii_case("bat")
+                        })
+                })
+                .collect();
+            found.sort();
+            for p in found {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+                    && seen_aliases.insert(stem.to_ascii_lowercase())
+                {
+                    explicit_bins.push((stem.to_owned(), p, None));
+                }
+            }
+        }
+    }
+
+    let discovered = walk_exes_in_dir(install_root);
+    let mut candidates: Vec<DiscoveredCandidate> = discovered
         .keys()
-        .filter(|p| p.starts_with(install_root))
         .map(|p| DiscoveredCandidate {
             path: p.clone(),
             from_shortcut: false,
@@ -307,7 +511,18 @@ fn discover_scoop_bins_and_primary(
     (explicit_bins, primary_exe)
 }
 
+#[allow(clippy::too_many_lines)]
 fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Result<InstalledPackage, String> {
+    // Refuse upfront when a manifest relies on a Windows PowerShell `installer` script or
+    // interactive/custom `installer.file` to unpack/install the application (e.g. `python`),
+    // rather than half-installing an unusable package without warning.
+    if !manifest.installer_script.is_empty() || manifest.installer_file.is_some() {
+        return Err(format!(
+            "scoop package '{}' requires a Windows PowerShell `installer` hook that is not supported natively yet; install a native package (`pacman`/`brew`) or run the Windows installer directly",
+            manifest.id
+        ));
+    }
+
     let display_name = manifest.shortcuts.first().map_or_else(|| manifest.id.clone(), |s| s.name.clone());
     let app_id = package_app_id(PkgSource::Scoop, &manifest.id);
     let (pfx, mut app_manifest, _env) = prepare_isolated_pkg_prefix(dirs, &app_id, &display_name, &[])?;
@@ -315,29 +530,42 @@ fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Re
     let install_root = program_files.join(&manifest.id);
     let install_stage = program_files.join(format!(".{}.staging", manifest.id));
     let install_backup = program_files.join(format!(".{}.backup", manifest.id));
+    let persist_root = ScoopBucketConfig::persist_dir(dirs).join(&manifest.id);
     let _ = fs::remove_dir_all(&install_stage);
     let _ = fs::remove_dir_all(&install_backup);
     fs::create_dir_all(&install_stage).map_err(|e| format!("mkdir {}: {e}", install_stage.display()))?;
 
     // Stage, verify hashes, and extract into a temporary directory BEFORE touching any
     // existing installation so a network/checksum/extract failure never wipes a working app.
-    let all_verified = match stage_scoop_downloads(dirs, manifest, &install_stage) {
-        Ok(v) => v,
-        Err(err) => {
-            let _ = fs::remove_dir_all(&install_stage);
-            return Err(err);
-        }
-    };
+    if let Err(err) = stage_scoop_downloads(dirs, manifest, &install_stage) {
+        let _ = fs::remove_dir_all(&install_stage);
+        return Err(err);
+    }
 
+    let staged_exes = walk_exes_in_dir(&install_stage);
     let staged_has_exe = manifest.shortcuts.iter().any(|s| install_stage.join(&s.target).is_file())
         || manifest.bins.iter().any(|b| install_stage.join(&b.target).is_file())
-        || !snapshot_prefix_exes(&install_stage).is_empty();
-    if !staged_has_exe {
+        || !staged_exes.is_empty();
+    let is_library_pkg = !staged_has_exe && !manifest.env_set.is_empty() && dir_has_any_files(&install_stage);
+
+    if !staged_has_exe && !is_library_pkg {
         let _ = fs::remove_dir_all(&install_stage);
         return Err(format!("no runnable Windows executable found inside scoop package '{}'", manifest.id));
     }
 
+    // Bind `persist` user data symlinks BEFORE swapping `install_stage` -> `install_root` so
+    // `scoop update` migrates and preserves every persisted file/directory cleanly.
     let had_existing = install_root.exists();
+    if let Err(err) = bind_scoop_persist(
+        &persist_root,
+        had_existing.then_some(install_root.as_path()),
+        &install_stage,
+        &manifest.persist,
+    ) {
+        let _ = fs::remove_dir_all(&install_stage);
+        return Err(err);
+    }
+
     if had_existing {
         fs::rename(&install_root, &install_backup)
             .map_err(|e| format!("backup existing {}: {e}", install_root.display()))?;
@@ -350,7 +578,69 @@ fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Re
         return Err(format!("activate staged {}: {err}", install_root.display()));
     }
 
-    let (explicit_bins, primary_exe) = discover_scoop_bins_and_primary(&pfx, &install_root, manifest, &display_name);
+    // Apply `env_set` and `env_add_path` to prefix manifest overrides.
+    for (k, v) in expand_scoop_env_vars(manifest, &install_root, &persist_root) {
+        app_manifest.extra_env.insert(k, v);
+    }
+
+    // Never silently ignore Windows PowerShell pre_install/post_install scripts.
+    let mut skipped_hooks = Vec::new();
+    if !manifest.pre_install.is_empty() {
+        skipped_hooks.push("pre_install");
+    }
+    if !manifest.post_install.is_empty() {
+        skipped_hooks.push("post_install");
+    }
+    if !skipped_hooks.is_empty() {
+        out_line(&format!(
+            "Note: {} declares Windows PowerShell {} hook(s) that were not executed automatically.",
+            manifest.id,
+            skipped_hooks.join("/")
+        ));
+    }
+
+    // Library-only packages (e.g. `boost` C++ headers/libs with `env_set` and no executables).
+    if is_library_pkg {
+        app_manifest.name.clone_from(&display_name);
+        app_manifest.executable = install_root.to_string_lossy().into_owned();
+        app_manifest.working_dir = Some(install_root.clone());
+        app_manifest.source = Some(PkgSource::Scoop.as_str().to_owned());
+        if let Err(err) = neodesk_compat_core::prefix::save_manifest(&pfx, &app_manifest) {
+            let _ = fs::remove_dir_all(&install_root);
+            if had_existing {
+                let _ = fs::rename(&install_backup, &install_root);
+            }
+            return Err(format!("save manifest.toml: {err}"));
+        }
+        let now_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let record = InstalledPackage {
+            source: PkgSource::Scoop,
+            id: manifest.id.clone(),
+            name: display_name,
+            version: manifest.version.clone(),
+            app_id: app_manifest.app_id,
+            executable: install_root.to_string_lossy().into_owned(),
+            subsystem: "library".to_owned(),
+            installer_type: "scoop".to_owned(),
+            commands: Vec::new(),
+            installed_epoch: now_epoch,
+            checksum_verified: true,
+            source_url: manifest.downloads.first().map(|d| d.url.clone()),
+            bucket: Some(manifest.bucket.clone()),
+            version_code: 0,
+            signer_sha256: None,
+        };
+        let ledger_path = package_ledger_path(dirs);
+        let mut ledger = PackageLedger::load(&ledger_path)?;
+        ledger.upsert(record.clone());
+        ledger.save(&ledger_path)?;
+        if had_existing {
+            let _ = fs::remove_dir_all(&install_backup);
+        }
+        return Ok(record);
+    }
+
+    let (explicit_bins, primary_exe) = discover_scoop_bins_and_primary(&install_root, manifest, &display_name);
     let Some(primary_exe) = primary_exe else {
         let _ = fs::remove_dir_all(&install_root);
         if had_existing {
@@ -372,7 +662,7 @@ fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Re
         app_manifest,
         &primary_exe,
         &explicit_bins,
-        all_verified,
+        true,
         manifest.downloads.first().map(|d| d.url.clone()),
         Some(manifest.bucket.clone()),
     );
@@ -402,7 +692,7 @@ fn print_usage() {
     out_line("  list                            List installed Scoop packages");
     out_line("  status                          Check for outdated Scoop packages");
     out_line("  update [app|*]                  Update buckets or upgrade installed Scoop apps");
-    out_line("  uninstall <app>                 Uninstall Scoop package, shims, and launcher");
+    out_line("  uninstall [--purge] <app>       Uninstall Scoop package (preserves persist unless --purge)");
     out_line("  bucket list|known|add|rm ...    Manage Scoop buckets");
 }
 
@@ -481,6 +771,10 @@ pub fn run_scoop_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                     if !m.bins.is_empty() {
                         let cmds: Vec<&str> = m.bins.iter().map(|b| b.alias.as_str()).collect();
                         out_line(&format!("Binaries:    {}", cmds.join(", ")));
+                    }
+                    if !m.persist.is_empty() {
+                        let ps: Vec<&str> = m.persist.iter().map(|p| p.source.as_str()).collect();
+                        out_line(&format!("Persisted:   {}", ps.join(", ")));
                     }
                     ExitCode::SUCCESS
                 }
@@ -628,12 +922,24 @@ pub fn run_scoop_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         "uninstall" | "rm" | "remove" => {
-            let Some(spec) = rest.first() else {
-                err_line("Usage: scoop uninstall <app>");
+            let mut purge = false;
+            let mut spec = None;
+            for arg in rest {
+                match arg.as_str() {
+                    "-p" | "--purge" => purge = true,
+                    other if !other.starts_with('-') && spec.is_none() => spec = Some(other),
+                    _ => {}
+                }
+            }
+            let Some(spec) = spec else {
+                err_line("Usage: scoop uninstall [--purge] <app>");
                 return ExitCode::FAILURE;
             };
             match uninstall_managed_package(dirs, PkgSource::Scoop, spec) {
                 Ok(rec) => {
+                    if purge {
+                        let _ = fs::remove_dir_all(ScoopBucketConfig::persist_dir(dirs).join(&rec.id));
+                    }
                     out_line(&format!("Uninstalled {} ({}).", rec.name, rec.version));
                     ExitCode::SUCCESS
                 }
@@ -752,6 +1058,52 @@ mod tests {
         assert_eq!(cmd, "npp");
         let shim = fs::read_to_string(neodesk_compat_core::pkgmgr::compat_bin_dir(&dirs).join("npp")).expect("read");
         assert!(shim.contains("'-multiInst' '-nosession' \"$@\""), "unexpected shim:\n{shim}");
+    }
+
+    #[test]
+    fn scoop_persist_preserves_user_configs_plugins_and_backups_across_updates() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let persist_root = tmp.path().join("persist/notepadplusplus");
+        let v1_root = tmp.path().join("install-v1");
+        let v2_stage = tmp.path().join("stage-v2");
+        fs::create_dir_all(v1_root.join("plugins")).expect("mkdir v1 plugins");
+        fs::create_dir_all(v1_root.join("backup")).expect("mkdir v1 backup");
+        fs::write(v1_root.join("config.xml"), b"<user-config/>").expect("write v1 cfg");
+        fs::write(v1_root.join("backup/unsaved.txt"), b"important draft").expect("write v1 backup");
+        fs::write(v1_root.join("plugins/custom.dll"), b"USER_PLUGIN").expect("write v1 plugin");
+
+        // v2 ships a fresh default config.xml and plugins/default.dll
+        fs::create_dir_all(v2_stage.join("plugins")).expect("mkdir v2 plugins");
+        fs::write(v2_stage.join("config.xml"), b"<default-v2/>").expect("write v2 cfg");
+        fs::write(v2_stage.join("plugins/default.dll"), b"DEFAULT").expect("write v2 plugin");
+
+        let entries = vec![
+            ScoopPersist { source: "config.xml".to_owned(), target: "config.xml".to_owned() },
+            ScoopPersist { source: "backup".to_owned(), target: "backup".to_owned() },
+            ScoopPersist { source: "plugins".to_owned(), target: "plugins".to_owned() },
+            ScoopPersist { source: "config".to_owned(), target: "config".to_owned() },
+        ];
+        bind_scoop_persist(&persist_root, Some(&v1_root), &v2_stage, &entries).expect("bind persist");
+
+        // User's config, unsaved backup, and installed plugin must survive untouched!
+        assert_eq!(fs::read_to_string(v2_stage.join("config.xml")).expect("read cfg"), "<user-config/>");
+        assert_eq!(fs::read_to_string(v2_stage.join("backup/unsaved.txt")).expect("read bak"), "important draft");
+        assert_eq!(fs::read_to_string(v2_stage.join("plugins/custom.dll")).expect("read dll"), "USER_PLUGIN");
+        assert!(v2_stage.join("config").is_dir());
+        assert!(fs::symlink_metadata(v2_stage.join("config.xml")).expect("meta").file_type().is_symlink());
+
+        // Removing the old v1 directory after swap must NEVER touch persisted data.
+        fs::remove_dir_all(&v1_root).expect("rm v1");
+        assert_eq!(fs::read_to_string(v2_stage.join("backup/unsaved.txt")).expect("still there"), "important draft");
+    }
+
+    #[test]
+    fn resolve_required_extract_dir_rejects_missing_subdir() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(tmp.path().join("Files/7-Zip")).expect("mkdir");
+        assert!(resolve_required_extract_dir(tmp.path(), r"files\7-zip").is_ok());
+        assert!(resolve_required_extract_dir(tmp.path(), r"Files\Missing").is_err());
+        assert!(resolve_required_extract_dir(tmp.path(), r"..\escape").is_err());
     }
 
     #[test]

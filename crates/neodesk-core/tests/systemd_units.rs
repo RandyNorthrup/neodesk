@@ -55,6 +55,7 @@ fn every_packaged_service_unit_is_described() {
             "neodesk-android-sync.service",
             "neodesk-bar.service",
             "neodesk-ble-bridge.service",
+            "neodesk-brew-reconcile.service",
             "neodesk-cluster-fabric@.service",
             "neodesk-davinci-fix.service",
             "neodesk-explorer.service",
@@ -101,6 +102,7 @@ fn user_units_define_exact_commands_and_session_lifetimes() {
     // Every per-user NeoDesk unit & timer must guard against starting under system users such as `greeter` (#134).
     let system_units = [
         "scx_lavd.service",
+        "neodesk-brew-reconcile.service",
         "neodesk-cluster-fabric@.service",
         "neodesk-davinci-fix.service",
         "neodesk-gpu-driver.service",
@@ -174,6 +176,7 @@ fn systemd_analyze_accepts_every_packaged_unit() {
         let is_system_unit = matches!(
             name.as_str(),
             "scx_lavd.service"
+                | "neodesk-brew-reconcile.service"
                 | "neodesk-davinci-fix.service"
                 | "neodesk-gpu-driver.service"
                 | "neodesk-guest-reset.service"

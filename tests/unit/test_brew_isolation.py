@@ -20,15 +20,29 @@ def test_polkit_limits_brew_init_strictly_to_wheel_administrators() -> None:
     # `brew-init` must never be authorized outside the `subject.isInGroup("wheel")` block.
     assert "brew-init" not in rules[:wheel_idx]
     assert "brew-init" in rules[wheel_idx:]
+    # `brew-reconcile` is root-only (triggered by systemd) and must not be exposed to Polkit.
+    assert "brew-reconcile" not in rules
 
 
-def test_package_install_only_enrolls_wheel_admins_and_revokes_non_admins() -> None:
+def test_package_install_and_reconcile_unit_reclaim_homebrew_to_root_wheel() -> None:
     install_script = (ROOT / "packaging/arch/neodesk.install").read_text(encoding="utf-8")
-    assert "getent group wheel" in install_script
-    assert 'gpasswd -d "$_m" linuxbrew' in install_script
-    assert 'setfacl -R -x "u:${_m},d:u:${_m}" /home/linuxbrew/.linuxbrew' in install_script
-    # Every `usermod -aG linuxbrew` must occur after checking `wheel` membership.
-    assert install_script.index("getent group wheel") < install_script.index("usermod -aG linuxbrew")
+    assert "chown -R root:wheel -- /home/linuxbrew/.linuxbrew" in install_script
+    assert "setfacl -R -b -- /home/linuxbrew/.linuxbrew" in install_script
+    assert "setfacl -R -m g:wheel:rwX,o::r-X -- /home/linuxbrew/.linuxbrew" in install_script
+    assert "neodesk-brew-reconcile.path" in install_script
+
+    tmpfiles = (ROOT / "data/os/tmpfiles/neodesk-brew.conf").read_text(encoding="utf-8")
+    assert "d /home/linuxbrew/.linuxbrew 2775 root wheel -" in tmpfiles
+    assert "d:g:wheel:rwx,g:wheel:rwx,d:o::r-x,o::r-x" in tmpfiles
+    assert "linuxbrew:" not in tmpfiles
+
+    path_unit = (ROOT / "data/systemd/neodesk-brew-reconcile.path").read_text(encoding="utf-8")
+    assert "PathModified=/etc/group" in path_unit
+    assert "Unit=neodesk-brew-reconcile.service" in path_unit
+
+    svc_unit = (ROOT / "data/systemd/neodesk-brew-reconcile.service").read_text(encoding="utf-8")
+    assert "ConditionPathIsDirectory=/home/linuxbrew/.linuxbrew" in svc_unit
+    assert "ExecStart=/usr/lib/neodesk/neodesk-helper brew-reconcile" in svc_unit
 
 
 def test_brew_bootstrapper_rejects_non_wheel_before_pkexec() -> None:

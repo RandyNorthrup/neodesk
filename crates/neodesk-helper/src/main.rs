@@ -1500,6 +1500,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             brew_ops::brew_init(env)?;
             Ok(EXIT_OK)
         }
+        ["brew-reconcile"] => {
+            brew_ops::brew_reconcile(env)?;
+            Ok(EXIT_OK)
+        }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),
     }
 }

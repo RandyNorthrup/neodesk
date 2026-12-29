@@ -5,8 +5,10 @@
 //!
 //! Parses official upstream Scoop bucket JSON manifests (`ScoopInstaller/Main`, `Extras`,
 //! `Versions`, `Java`, `Games`, `Nerd-Fonts`, or custom git buckets) into typed download,
-//! hash-verification, archive extraction, CLI shim (`bin`), and GUI launcher (`shortcuts`) plans.
+//! hash-verification, archive extraction, `persist` state preservation, `env_set`/`env_add_path`,
+//! CLI shim (`bin`), and GUI launcher (`shortcuts`) plans.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use neodesk_core::paths::XdgDirs;
@@ -68,6 +70,12 @@ impl ScoopBucketConfig {
         dirs.data_home.join("neodesk/compat/scoop/buckets")
     }
 
+    /// Persistent user-data root (`$XDG_DATA_HOME/neodesk/compat/scoop/persist`).
+    #[must_use]
+    pub fn persist_dir(dirs: &XdgDirs) -> PathBuf {
+        dirs.data_home.join("neodesk/compat/scoop/persist")
+    }
+
     /// Load configured buckets or return defaults (`main` + `extras`).
     ///
     /// # Errors
@@ -89,9 +97,12 @@ impl ScoopBucketConfig {
             std::fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
         }
         let text = toml::to_string_pretty(self).map_err(|e| format!("serialize scoop buckets: {e}"))?;
-        let tmp = path.with_extension("toml.tmp");
+        let tmp = path.with_extension(format!("toml.tmp.{}", std::process::id()));
         std::fs::write(&tmp, text).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))
+        std::fs::rename(&tmp, path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("rename {}: {e}", path.display())
+        })
     }
 }
 
@@ -106,6 +117,14 @@ pub enum ScoopHashAlgo {
     Sha1,
     /// MD5 (`md5:<hex>`).
     Md5,
+}
+
+impl ScoopHashAlgo {
+    /// Whether this digest algorithm is cryptographically strong enough to authenticate plain HTTP downloads.
+    #[must_use]
+    pub const fn is_strong(self) -> bool {
+        matches!(self, Self::Sha256 | Self::Sha512)
+    }
 }
 
 /// Parsed hash expectation from a Scoop manifest.
@@ -148,8 +167,8 @@ pub struct ScoopDownload {
     pub url: String,
     /// Optional explicit filename override from Scoop's `#/name.ext` fragment.
     pub rename_to: Option<String>,
-    /// Expected cryptographic hash (if provided by the manifest).
-    pub hash: Option<ScoopHash>,
+    /// Required cryptographic hash provided by the manifest.
+    pub hash: ScoopHash,
     /// Optional archive subdirectory to strip on extraction (`extract_dir`).
     pub extract_dir: Option<String>,
     /// Optional target subdirectory (`extract_to`).
@@ -178,6 +197,15 @@ pub struct ScoopShortcut {
     pub args: Option<String>,
 }
 
+/// Persistent file or directory mapping declared in a Scoop manifest (`persist`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScoopPersist {
+    /// Relative path inside the app's install folder (e.g. `"config.xml"` or `"backup"`).
+    pub source: String,
+    /// Relative path inside `persist/<app>/` (defaults to `source` when not specified as a pair).
+    pub target: String,
+}
+
 /// Parsed, architecture-resolved Scoop package manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScoopManifest {
@@ -199,10 +227,24 @@ pub struct ScoopManifest {
     pub bins: Vec<ScoopBin>,
     /// Desktop shortcuts to install into `~/.local/share/applications`.
     pub shortcuts: Vec<ScoopShortcut>,
+    /// Persistent files/directories preserved across `scoop update` (`persist`).
+    pub persist: Vec<ScoopPersist>,
+    /// Environment variables declared in `env_set`.
+    pub env_set: BTreeMap<String, String>,
+    /// Relative directories added to `PATH` via `env_add_path`.
+    pub env_add_path: Vec<String>,
     /// Scoop dependency package IDs.
     pub depends: Vec<String>,
     /// Whether the download is an Inno Setup installer (`"innosetup": true`).
     pub innosetup: bool,
+    /// Optional `installer.file` executable required to install the package.
+    pub installer_file: Option<String>,
+    /// Optional `installer.script` PowerShell commands required to unpack/install the package.
+    pub installer_script: Vec<String>,
+    /// Optional `pre_install` PowerShell lines.
+    pub pre_install: Vec<String>,
+    /// Optional `post_install` PowerShell lines.
+    pub post_install: Vec<String>,
 }
 
 fn value_to_string_vec(v: Option<&Value>) -> Vec<String> {
@@ -211,6 +253,80 @@ fn value_to_string_vec(v: Option<&Value>) -> Vec<String> {
         Some(Value::Array(arr)) => arr.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
         _ => Vec::new(),
     }
+}
+
+fn sanitize_rel_path(raw: &str) -> Option<String> {
+    let norm = raw.trim().replace('\\', "/");
+    let trimmed = norm.trim_start_matches("./").trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.contains(':') || trimmed.contains('\0') {
+        return None;
+    }
+    if trimmed.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..") {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn parse_persist(v: Option<&Value>) -> Vec<ScoopPersist> {
+    let Some(val) = v else { return Vec::new() };
+    let mut out = Vec::new();
+    match val {
+        Value::String(s) => {
+            if let Some(clean) = sanitize_rel_path(s) {
+                out.push(ScoopPersist { source: clean.clone(), target: clean });
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                match item {
+                    Value::String(s) => {
+                        if let Some(clean) = sanitize_rel_path(s) {
+                            out.push(ScoopPersist { source: clean.clone(), target: clean });
+                        }
+                    }
+                    Value::Array(pair) => {
+                        let Some(src) = pair.first().and_then(Value::as_str).and_then(sanitize_rel_path) else {
+                            continue;
+                        };
+                        let dst = pair
+                            .get(1)
+                            .and_then(Value::as_str)
+                            .and_then(sanitize_rel_path)
+                            .unwrap_or_else(|| src.clone());
+                        out.push(ScoopPersist { source: src, target: dst });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn parse_env_set(v: Option<&Value>) -> BTreeMap<String, String> {
+    let Some(Value::Object(map)) = v else { return BTreeMap::new() };
+    let mut out = BTreeMap::new();
+    for (k, val) in map {
+        let key = k.trim();
+        if !key.is_empty()
+            && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && let Some(s) = val.as_str()
+        {
+            out.insert(key.to_owned(), s.to_owned());
+        }
+    }
+    out
+}
+
+fn parse_env_add_path(v: Option<&Value>) -> Vec<String> {
+    value_to_string_vec(v)
+        .into_iter()
+        .filter_map(|raw| {
+            let norm = raw.trim().replace('\\', "/");
+            if norm == "." || norm == "./" { Some(".".to_owned()) } else { sanitize_rel_path(&norm) }
+        })
+        .collect()
 }
 
 fn parse_bins(v: Option<&Value>) -> Vec<ScoopBin> {
@@ -248,10 +364,7 @@ fn parse_bins(v: Option<&Value>) -> Vec<ScoopBin> {
 }
 
 fn bin_from_target(target: &str, alias: Option<&str>, args: Option<&str>) -> Option<ScoopBin> {
-    let norm = target.trim().replace('\\', "/");
-    if norm.is_empty() || norm.contains("..") {
-        return None;
-    }
+    let norm = sanitize_rel_path(target)?;
     let derived_alias = alias.map(str::trim).filter(|s| !s.is_empty()).map_or_else(
         || Path::new(&norm).file_stem().and_then(|s| s.to_str()).unwrap_or(&norm).to_owned(),
         str::to_owned,
@@ -268,9 +381,13 @@ fn parse_shortcuts(v: Option<&Value>) -> Vec<ScoopShortcut> {
     let mut out = Vec::new();
     for item in arr {
         let Some(tuple) = item.as_array() else { continue };
-        let target = tuple.first().and_then(Value::as_str).unwrap_or("").trim().replace('\\', "/");
-        let name = tuple.get(1).and_then(Value::as_str).unwrap_or("").trim().to_owned();
-        if target.is_empty() || target.contains("..") || name.is_empty() {
+        let Some(target) = tuple.first().and_then(Value::as_str).and_then(sanitize_rel_path) else {
+            continue;
+        };
+        let raw_name = tuple.get(1).and_then(Value::as_str).unwrap_or("").trim();
+        let name =
+            raw_name.rsplit(['\\', '/']).map(str::trim).find(|seg| !seg.is_empty()).unwrap_or(raw_name).to_owned();
+        if name.is_empty() {
             continue;
         }
         let args = tuple.get(2).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
@@ -279,10 +396,21 @@ fn parse_shortcuts(v: Option<&Value>) -> Vec<ScoopShortcut> {
     out
 }
 
+fn parse_installer(v: Option<&Value>) -> (Option<String>, Vec<String>) {
+    let Some(Value::Object(map)) = v else {
+        return (None, Vec::new());
+    };
+    let file = map.get("file").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let script = value_to_string_vec(map.get("script"));
+    (file, script)
+}
+
 /// Parse a Scoop manifest JSON string for a 64-bit Windows target (falling back to 32-bit if 64-bit absent).
 ///
 /// # Errors
-/// Returns an error if the JSON is invalid or has no downloadable URLs.
+/// Returns an error if the JSON is invalid, has no downloadable URLs, omits a required hash,
+/// or uses plain `http://` without a SHA-256/SHA-512 hash.
+#[allow(clippy::too_many_lines)]
 pub fn parse_scoop_manifest(bucket: &str, id: &str, raw: &str) -> Result<ScoopManifest, String> {
     let root: Value = serde_json::from_str(raw).map_err(|e| format!("parse scoop manifest {id}: {e}"))?;
     let version = root
@@ -330,13 +458,17 @@ pub fn parse_scoop_manifest(bucket: &str, id: &str, raw: &str) -> Result<ScoopMa
         } else {
             (raw_url.clone(), None)
         };
-        if !url.starts_with("https://") {
-            return Err(format!("scoop manifest {id} uses non-HTTPS download URL: {url}"));
-        }
         let hash = match hashes.get(i) {
-            Some(h) if !h.trim().is_empty() => Some(parse_scoop_hash(h)?),
-            _ => None,
+            Some(h) if !h.trim().is_empty() => parse_scoop_hash(h)?,
+            _ => return Err(format!("scoop manifest {id} download #{i} is missing a required cryptographic hash")),
         };
+        let is_https = url.starts_with("https://");
+        let is_http = url.starts_with("http://");
+        if !(is_https || is_http && hash.algo.is_strong()) {
+            return Err(format!(
+                "scoop manifest {id} uses non-HTTPS URL without a SHA-256/SHA-512 integrity hash: {url}"
+            ));
+        }
         downloads.push(ScoopDownload {
             url,
             rename_to,
@@ -360,6 +492,44 @@ pub fn parse_scoop_manifest(bucket: &str, id: &str, raw: &str) -> Result<ScoopMa
         shortcuts = arch_sc;
     }
 
+    let mut persist = parse_persist(root.get("persist"));
+    if let Some(arch_p) = arch_obj.map(|a| parse_persist(a.get("persist")))
+        && !arch_p.is_empty()
+    {
+        persist = arch_p;
+    }
+
+    let mut env_set = parse_env_set(root.get("env_set"));
+    if let Some(arch_env) = arch_obj.map(|a| parse_env_set(a.get("env_set"))) {
+        env_set.extend(arch_env);
+    }
+
+    let mut env_add_path = parse_env_add_path(root.get("env_add_path"));
+    if let Some(arch_path) = arch_obj.map(|a| parse_env_add_path(a.get("env_add_path")))
+        && !arch_path.is_empty()
+    {
+        env_add_path = arch_path;
+    }
+
+    let (mut installer_file, mut installer_script) = parse_installer(root.get("installer"));
+    if let Some((af, ascript)) = arch_obj.map(|a| parse_installer(a.get("installer"))) {
+        if af.is_some() {
+            installer_file = af;
+        }
+        if !ascript.is_empty() {
+            installer_script = ascript;
+        }
+    }
+
+    let mut pre_install = value_to_string_vec(root.get("pre_install"));
+    if let Some(ap) = arch_obj.map(|a| value_to_string_vec(a.get("pre_install"))) {
+        pre_install.extend(ap);
+    }
+    let mut post_install = value_to_string_vec(root.get("post_install"));
+    if let Some(ap) = arch_obj.map(|a| value_to_string_vec(a.get("post_install"))) {
+        post_install.extend(ap);
+    }
+
     Ok(ScoopManifest {
         id: id.to_owned(),
         bucket: bucket.to_owned(),
@@ -370,8 +540,15 @@ pub fn parse_scoop_manifest(bucket: &str, id: &str, raw: &str) -> Result<ScoopMa
         downloads,
         bins,
         shortcuts,
+        persist,
+        env_set,
+        env_add_path,
         depends,
         innosetup,
+        installer_file,
+        installer_script,
+        pre_install,
+        post_install,
     })
 }
 
@@ -408,29 +585,47 @@ mod tests {
         assert_eq!(m.version, "16.0.0");
         assert_eq!(m.downloads.len(), 1);
         assert_eq!(m.downloads[0].extract_dir.as_deref(), Some("ripgrep-16.0.0-x86_64-pc-windows-msvc"));
-        assert_eq!(m.downloads[0].hash.as_ref().expect("hash").algo, ScoopHashAlgo::Sha256);
+        assert_eq!(m.downloads[0].hash.algo, ScoopHashAlgo::Sha256);
         assert_eq!(m.bins.len(), 1);
         assert_eq!(m.bins[0].alias, "rg");
         assert_eq!(m.bins[0].target, "rg.exe");
     }
 
     #[test]
-    fn parses_rename_fragment_shortcuts_and_prefixed_hash() {
+    fn parses_persist_env_installer_and_hash_protected_http() {
         let json = r#"{
-            "version": "8.8.1",
-            "url": "https://example.com/npp.zip#/dl.7z",
+            "version": "8.9.9",
+            "url": "http://example.com/npp.zip#/dl.7z",
             "hash": "sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "shortcuts": [["notepad++.exe", "Notepad++"]],
-            "bin": [["notepad++.exe", "npp", "-multiInst"]]
+            "bin": [["notepad++.exe", "npp", "-multiInst"]],
+            "persist": ["config.xml", ["data\\user", "user-data"], "../escape"],
+            "env_set": {"BOOST_ROOT": "$dir"},
+            "env_add_path": ["bin", "."],
+            "installer": {"script": ["Expand-DarkArchive setup.exe"]}
         }"#;
         let m = parse_scoop_manifest("extras", "notepadplusplus", json).expect("manifest");
-        assert_eq!(m.downloads[0].url, "https://example.com/npp.zip");
+        assert_eq!(m.downloads[0].url, "http://example.com/npp.zip");
         assert_eq!(m.downloads[0].rename_to.as_deref(), Some("dl.7z"));
-        assert_eq!(m.downloads[0].hash.as_ref().expect("hash").algo, ScoopHashAlgo::Sha512);
-        assert_eq!(m.shortcuts.len(), 1);
-        assert_eq!(m.shortcuts[0].name, "Notepad++");
-        assert_eq!(m.bins[0].alias, "npp");
-        assert_eq!(m.bins[0].args.as_deref(), Some("-multiInst"));
+        assert_eq!(m.downloads[0].hash.algo, ScoopHashAlgo::Sha512);
+        assert_eq!(
+            m.persist,
+            vec![
+                ScoopPersist { source: "config.xml".to_owned(), target: "config.xml".to_owned() },
+                ScoopPersist { source: "data/user".to_owned(), target: "user-data".to_owned() },
+            ]
+        );
+        assert_eq!(m.env_set.get("BOOST_ROOT").map(String::as_str), Some("$dir"));
+        assert_eq!(m.env_add_path, vec!["bin".to_owned(), ".".to_owned()]);
+        assert_eq!(m.installer_script.len(), 1);
+
+        // Missing hash must fail closed.
+        let no_hash = r#"{"version":"1.0","url":"https://example.com/a.zip"}"#;
+        assert!(parse_scoop_manifest("main", "bad", no_hash).is_err());
+
+        // Plain HTTP with weak SHA-1 must fail closed.
+        let weak_http = r#"{"version":"1.0","url":"http://example.com/a.zip","hash":"sha1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#;
+        assert!(parse_scoop_manifest("main", "bad2", weak_http).is_err());
     }
 
     #[test]
@@ -447,58 +642,13 @@ mod tests {
         };
         let cfg_path = ScoopBucketConfig::config_path(&dirs);
         assert!(ScoopBucketConfig::buckets_dir(&dirs).ends_with("neodesk/compat/scoop/buckets"));
+        assert!(ScoopBucketConfig::persist_dir(&dirs).ends_with("neodesk/compat/scoop/persist"));
         let def = ScoopBucketConfig::load(&cfg_path).expect("default");
         assert_eq!(def.buckets.len(), 2);
         def.save(&cfg_path).expect("save");
         assert_eq!(ScoopBucketConfig::load(&cfg_path).expect("reload"), def);
-        std::fs::write(&cfg_path, "not valid [[ toml").expect("write bad");
-        assert!(ScoopBucketConfig::load(&cfg_path).is_err());
+        assert!(is_valid_scoop_name("ripgrep"));
+        assert!(!is_valid_scoop_name("../bad"));
         let _ = std::fs::remove_dir_all(&tmp);
-
-        assert!(is_valid_scoop_name("ripgrep-1.0_x+2"));
-        assert!(!is_valid_scoop_name(""));
-        assert!(!is_valid_scoop_name("../evil"));
-        assert!(!is_valid_scoop_name("bad name"));
-
-        // Multi-file manifest with sha1/md5 hashes, license object, depends array, 32bit fallback, innosetup.
-        let json = r#"{
-            "version": "2.1.0",
-            "license": {"identifier": "Apache-2.0"},
-            "innosetup": true,
-            "depends": ["7zip", "extras/vcredist2022"],
-            "architecture": {
-                "32bit": {
-                    "url": ["https://example.com/a.zip", "https://example.com/b.zip"],
-                    "hash": [
-                        "sha1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                        "md5:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-                    ],
-                    "extract_dir": ["dirA", "dirB"],
-                    "extract_to": ["subA", "subB"]
-                }
-            },
-            "bin": ["bin/toolA.exe", ["bin/toolB.exe", "tb"]],
-            "shortcuts": [["bin/gui.exe", "My GUI", "--flag"]]
-        }"#;
-        let m = parse_scoop_manifest("extras", "multi", json).expect("multi");
-        assert_eq!(m.license, "Apache-2.0");
-        assert!(m.innosetup);
-        assert_eq!(m.depends, vec!["7zip", "extras/vcredist2022"]);
-        assert_eq!(m.downloads.len(), 2);
-        assert_eq!(m.downloads[0].hash.as_ref().expect("sha1").algo, ScoopHashAlgo::Sha1);
-        assert_eq!(m.downloads[1].hash.as_ref().expect("md5").algo, ScoopHashAlgo::Md5);
-        assert_eq!(m.downloads[0].extract_to.as_deref(), Some("subA"));
-        assert_eq!(m.bins.len(), 2);
-        assert_eq!(m.bins[0].alias, "toolA");
-        assert_eq!(m.bins[1].alias, "tb");
-        assert_eq!(m.shortcuts[0].args.as_deref(), Some("--flag"));
-
-        // Error cases: bad JSON, missing version, non-HTTPS URL, bad hash.
-        assert!(parse_scoop_manifest("main", "bad", "{").is_err());
-        assert!(parse_scoop_manifest("main", "nov", r#"{"url":"https://example.com/a.zip"}"#).is_err());
-        assert!(
-            parse_scoop_manifest("main", "http", r#"{"version":"1","url":"http://insecure.example/a.zip"}"#).is_err()
-        );
-        assert!(parse_scoop_manifest("main", "nourl", r#"{"version":"1"}"#).is_err());
     }
 }

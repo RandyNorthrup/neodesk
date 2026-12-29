@@ -309,6 +309,10 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
     let mut child = Command::new("/usr/bin/curl")
         .args([
             "-fSL",
+            "--proto",
+            "=https,http",
+            "--proto-redir",
+            "=https,http",
             "--retry",
             "4",
             "--retry-delay",
@@ -323,6 +327,7 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
             "-o",
         ])
         .arg(dest)
+        .arg("--")
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -497,6 +502,48 @@ pub(crate) fn extract_archive_into(archive: &Path, dest: &Path) -> Result<(), St
         return Ok(());
     }
     Err(format!("could not extract archive {}", archive.display()))
+}
+
+pub(crate) fn extract_msi_into(msi: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|err| format!("create extract dir {}: {err}", dest.display()))?;
+    if Path::new("/usr/bin/msiextract").is_file()
+        && Command::new("/usr/bin/msiextract")
+            .arg("-C")
+            .arg(dest)
+            .arg("--")
+            .arg(msi)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
+    if Path::new("/usr/bin/wine").is_file() {
+        let msi_abs = fs::canonicalize(msi).unwrap_or_else(|_| msi.to_path_buf());
+        let dest_abs = fs::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
+        let msi_win = format!("Z:{}", msi_abs.to_string_lossy().replace('/', "\\"));
+        let dest_win = format!("Z:{}", dest_abs.to_string_lossy().replace('/', "\\"));
+        let tmp_prefix = dest_abs.parent().unwrap_or(&dest_abs).join(format!(".msi-wine-{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp_prefix);
+        let status = Command::new("/usr/bin/wine")
+            .args(["msiexec", "/a", &msi_win, "/qn", &format!("TARGETDIR={dest_win}")])
+            .env("WINEPREFIX", &tmp_prefix)
+            .env("WINEDEBUG", "-all")
+            .env("WINEDLLOVERRIDES", "mscoree,mshtml=")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = fs::remove_dir_all(&tmp_prefix);
+        if status.is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+    }
+    Err(format!("could not extract MSI package {} (install msitools)", msi.display()))
 }
 
 pub(crate) fn filename_from_url(url: &str, fallback: &str) -> String {
@@ -736,6 +783,12 @@ pub(crate) fn snapshot_prefix_exes(pfx: &Path) -> BTreeMap<PathBuf, u64> {
     for root in roots {
         walk_exes(&root, 0, 6, &mut found);
     }
+    found
+}
+
+pub(crate) fn walk_exes_in_dir(dir: &Path) -> BTreeMap<PathBuf, u64> {
+    let mut found = BTreeMap::new();
+    walk_exes(dir, 0, 6, &mut found);
     found
 }
 
@@ -1166,11 +1219,15 @@ pub(crate) fn create_cli_shim(
             extra.push('\'');
         }
     }
+    let is_batch = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let exec_line = if is_batch {
+        format!("exec /usr/bin/wine cmd /c '{}'{} \"$@\"\n", escape_sq(&exe_path.to_string_lossy()), extra)
+    } else {
+        format!("exec /usr/bin/wine '{}'{} \"$@\"\n", escape_sq(&exe_path.to_string_lossy()), extra)
+    };
     let script = format!(
-        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\nexec /usr/bin/wine '{}'{} \"$@\"\n",
+        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\n{exec_line}",
         escape_sq(&wine_pfx.to_string_lossy()),
-        escape_sq(&exe_path.to_string_lossy()),
-        extra,
     );
     fs::write(&shim_path, script).ok()?;
     #[cfg(unix)]

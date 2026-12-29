@@ -56,6 +56,7 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "7zip",
     "unzip",
     "innoextract",
+    "msitools",
     "scx-scheds",
     "gamemode",
     "gamescope",
@@ -1323,7 +1324,7 @@ pub struct ExtraUser {
 /// device access without permitting background keylogging or raw audio capture, `H7`).
 #[must_use]
 pub const fn user_groups(is_admin: bool) -> &'static str {
-    if is_admin { "wheel,video,input,audio,seat,storage,network,lp,uucp,linuxbrew" } else { "seat,network,lp" }
+    if is_admin { "wheel,video,input,audio,seat,storage,network,lp,uucp" } else { "seat,network,lp" }
 }
 
 /// Remove any legacy `/etc/tmpfiles.d/neodesk-guest.conf` (which skipped dotfiles via `R! /home/guest/*`, `M1`).
@@ -1990,6 +1991,7 @@ fn enable_target_services(root: &Path, enable_guest: bool) -> Result<(), String>
         "bolt.service",
         "power-profiles-daemon.service",
         "scx_lavd.service",
+        "neodesk-brew-reconcile.path",
         "neodesk-gpu-driver.service",
         "neodesk-restrictions.service",
         "neodesk-restrictions-time.timer",
@@ -2733,13 +2735,11 @@ mod tests {
         assert!(admin.contains(&"network"));
         assert!(admin.contains(&"lp"));
         assert!(admin.contains(&"uucp"));
-        assert!(admin.contains(&"linuxbrew"));
 
         let standard: Vec<&str> = user_groups(false).split(',').collect();
         assert!(standard.contains(&"seat"));
         assert!(standard.contains(&"network"));
         assert!(standard.contains(&"lp"));
-        assert!(!standard.contains(&"linuxbrew"));
         assert!(!standard.contains(&"wheel"), "standard user must never get wheel");
         assert!(!standard.contains(&"input"), "standard user must omit input (H7)");
         assert!(!standard.contains(&"audio"), "standard user must omit audio (H7)");

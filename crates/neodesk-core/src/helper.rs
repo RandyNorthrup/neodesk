@@ -126,6 +126,7 @@ const CORE_OS_PACKAGES: &[&str] = &[
     "qt5-wayland",
     "qt6-wayland",
     "innoextract",
+    "msitools",
     "ffmpegthumbnailer",
     "dosfstools",
     "exfatprogs",

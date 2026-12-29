@@ -176,6 +176,7 @@ umu-launcher
 qt5-wayland
 qt6-wayland
 innoextract
+msitools
 wine-neodesk
 wine-mono
 wine-gecko
