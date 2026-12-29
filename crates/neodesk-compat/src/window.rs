@@ -380,6 +380,16 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
     }
 }
 
+fn macos_error_heading(err: &str) -> &'static str {
+    if err.contains("closed unexpectedly") {
+        "Application Closed Unexpectedly"
+    } else if err.contains("restricted by your administrator") {
+        "Application Restricted"
+    } else {
+        "Could Not Open Application"
+    }
+}
+
 fn launch_macos_with_error_ui(app: &gtk::Application, dirs: XdgDirs, bundle_id: String, open_args: Vec<String>) {
     let app_clone = app.clone();
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
@@ -390,7 +400,7 @@ fn launch_macos_with_error_ui(app: &gtk::Application, dirs: XdgDirs, bundle_id: 
     let hold = std::cell::RefCell::new(Some(app.hold()));
     glib::timeout_add_local(std::time::Duration::from_millis(80), move || match rx.try_recv() {
         Ok(Err(err)) => {
-            show_error_dialog(&app_clone, "Could Not Open Application", &err, false);
+            show_error_dialog(&app_clone, macos_error_heading(&err), &err, false);
             hold.borrow_mut().take();
             glib::ControlFlow::Break
         }
@@ -419,13 +429,29 @@ fn install_macos_with_progress(app: &gtk::Application, dirs: XdgDirs, path: &Pat
     let (tx, rx) = std::sync::mpsc::channel::<LaunchEvent<()>>();
     let tx_bg = tx.clone();
     std::thread::spawn(move || {
+        let policy = neodesk_core::restrictions::AccountRestrictions::load_current_user();
         let on_status = |msg: &str| {
             let _ = tx_bg.send(LaunchEvent::Progress(msg.to_owned()));
         };
-        let res = match crate::macos::install_macos_package_only(&dirs, &pkg_path, &on_status) {
+        let res = match crate::macos::install_macos_packages_only(&dirs, &pkg_path, &policy, &on_status) {
             Ok(installed) => {
                 let _ = tx_bg.send(LaunchEvent::Progress(String::new()));
-                crate::macos::launch_macos_app(&dirs, &installed.bundle_id, &[])
+                if installed.len() > 1 {
+                    let names: Vec<&str> = installed.iter().map(|a| a.app_name.as_str()).collect();
+                    let _ = std::process::Command::new("/usr/bin/notify-send")
+                        .args([
+                            "-a",
+                            "NeoDesk",
+                            &format!("Installed {} Applications", installed.len()),
+                            &format!("{} are ready in All Applications.", names.join(", ")),
+                        ])
+                        .status();
+                }
+                if let Some(first) = installed.first() {
+                    crate::macos::launch_macos_app(&dirs, &first.bundle_id, &[])
+                } else {
+                    Ok(())
+                }
             }
             Err(err) if is_dmg && err.contains("No macOS application was found") => {
                 // Pure data disk image (not an app installer): open cleanly in File Explorer.
@@ -460,7 +486,7 @@ fn install_macos_with_progress(app: &gtk::Application, dirs: XdgDirs, path: &Pat
                 }
                 LaunchEvent::Done(Err(err)) => {
                     dismiss_preparing_window(&app_clone, &prep);
-                    show_error_dialog(&app_clone, "Could Not Open Application", &err, false);
+                    show_error_dialog(&app_clone, macos_error_heading(&err), &err, false);
                     hold.borrow_mut().take();
                     return glib::ControlFlow::Break;
                 }

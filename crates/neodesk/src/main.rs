@@ -269,7 +269,10 @@ fn parse(args: &[String]) -> Option<Native> {
         ["snap", action] => Native::Surface(Request::new("snap").with("action", one_of(action, SNAP_ACTIONS)?)),
         ["apps"] => Native::Surface(Request::new("all-apps")),
         ["settings"] => Native::Surface(Request::new("settings").with("page", "")),
-        ["settings", page] if !page.starts_with('-') => Native::Surface(Request::new("settings").with("page", *page)),
+        ["settings", page] if !page.starts_with('-') => {
+            let resolved = neodesk_compat_core::macos::map_macos_system_preferences_uri(page).unwrap_or(page);
+            Native::Surface(Request::new("settings").with("page", resolved))
+        }
         ["devices"] => Native::Surface(Request::new("devices").with("action", "toggle")),
         ["devices", action @ ("toggle" | "open" | "close" | "scan")] => {
             Native::Surface(Request::new("devices").with("action", *action))

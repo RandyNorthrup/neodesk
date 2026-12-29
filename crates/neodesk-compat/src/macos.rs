@@ -25,18 +25,29 @@ use neodesk_compat_core::macos::{
 };
 use neodesk_core::compositor::{self, Window as CompositorWindow};
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::restrictions::{AccountRestrictions, AppRestrictionMode};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, Uid};
 
 const DARLING_BIN: &str = "/usr/bin/darling";
 const DARLING_ROOTFS_DIR: &str = "/usr/libexec/darling";
 const DARLING_DYLD_PATH: &str = "/usr/libexec/darling/usr/lib/dyld";
+const DARLING_RUNTIME_VERSION_FILE: &str = "/usr/libexec/darling/.neodesk-runtime-version";
+const PREFIX_RUNTIME_VERSION_FILE: &str = ".neodesk-runtime-version";
 const MACOS_RUNTIME_UNIT: &str = "neodesk-macos-runtime.service";
 
-/// Full Linux path to an installed `.app` bundle inside the user's macOS prefix.
+/// Full Linux path to an installed `.app` bundle inside the user's macOS prefix (host backing path).
 #[must_use]
 pub fn host_bundle_path(dirs: &XdgDirs, app: &InstalledMacApp) -> PathBuf {
     macos_applications_dir(dirs).join(&app.bundle_dir_name)
+}
+
+/// Live overlay-aware path to an installed `.app` bundle: resolves through the running runtime
+/// server's mounted overlay view (`/proc/<pid>/root/<prefix>/Applications/...`) whenever active
+/// so updates, uninstalls, and reinstalls stay coherent with the mounted overlayfs (`#185`).
+#[must_use]
+pub fn host_bundle_io_path(dirs: &XdgDirs, app: &InstalledMacApp) -> PathBuf {
+    macos_applications_io_dir(dirs).join(&app.bundle_dir_name)
 }
 
 /// Guest path to the executable inside the prefix (`/Applications/<App>.app/Contents/MacOS/<Exec>`).
@@ -59,10 +70,123 @@ pub fn macos_prefix_dir(dirs: &XdgDirs) -> PathBuf {
     dirs.data_home.join("neodesk/compat/macos/prefix")
 }
 
-/// Installed macOS `/Applications` folder inside the user prefix.
+/// Installed macOS `/Applications` folder inside the user prefix (host backing path).
 #[must_use]
 pub fn macos_applications_dir(dirs: &XdgDirs) -> PathBuf {
     macos_prefix_dir(dirs).join("Applications")
+}
+
+/// Overlay-aware `/Applications` folder for reading/writing bundles while the runtime is active.
+#[must_use]
+pub fn macos_applications_io_dir(dirs: &XdgDirs) -> PathBuf {
+    prefix_io_root(&macos_prefix_dir(dirs)).join("Applications")
+}
+
+fn collect_prefix_variants(prefix: &Path) -> Vec<String> {
+    let mut variants = vec![prefix.to_string_lossy().into_owned()];
+    if let Ok(canon) = fs::canonicalize(prefix) {
+        let s = canon.to_string_lossy().into_owned();
+        if !variants.contains(&s) {
+            variants.push(s);
+        }
+    }
+    variants
+}
+
+/// Locate the live `darlingserver` PID currently serving `prefix` for the current user, if any.
+fn find_darlingserver_pid_for_prefix(prefix: &Path) -> Option<u32> {
+    let owner_uid = Uid::current().as_raw();
+    let prefix_variants = collect_prefix_variants(prefix);
+    let entries = fs::read_dir("/proc").ok()?;
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(pid) = name.parse::<u32>() else {
+            continue;
+        };
+        let proc_dir = entry.path();
+        let Ok(meta) = fs::metadata(&proc_dir) else {
+            continue;
+        };
+        if meta.uid() != owner_uid || proc_is_zombie(&proc_dir) {
+            continue;
+        }
+        let Ok(comm) = fs::read_to_string(proc_dir.join("comm")) else {
+            continue;
+        };
+        if comm.trim() != "darlingserver" {
+            continue;
+        }
+        if let Ok(raw_cmd) = fs::read(proc_dir.join("cmdline")) {
+            let cmd_hit = raw_cmd.split(|&b| b == 0).filter(|s| !s.is_empty()).any(|arg| {
+                let s = String::from_utf8_lossy(arg);
+                prefix_variants.iter().any(|p| p == s.as_ref())
+            });
+            if cmd_hit {
+                return Some(pid);
+            }
+        }
+        if proc_matches_prefix(&proc_dir, &prefix_variants) {
+            return Some(pid);
+        }
+    }
+    None
+}
+
+/// Resolve the live writable root of `prefix`.
+///
+/// Linux overlayfs has undefined behavior when files are modified directly in the backing upperdir
+/// while mounted. Whenever the user's `darlingserver` has `prefix` mounted, this returns
+/// `/proc/<darlingserver_pid>/root/<prefix>` so every install, update, overwrite, preference write,
+/// and uninstall goes through the mounted overlay view cleanly without restarting the runtime.
+#[must_use]
+pub fn prefix_io_root(prefix: &Path) -> PathBuf {
+    if let Some(pid) = find_darlingserver_pid_for_prefix(prefix) {
+        let canonical = fs::canonicalize(prefix).unwrap_or_else(|_| prefix.to_path_buf());
+        let rel = canonical.strip_prefix("/").unwrap_or(&canonical);
+        let mounted_view = PathBuf::from(format!("/proc/{pid}/root")).join(rel);
+        if mounted_view.is_dir()
+            && (mounted_view.join(".darling-prefix").exists() || mounted_view.join("Applications").is_dir())
+        {
+            return mounted_view;
+        }
+    }
+    prefix.to_path_buf()
+}
+
+/// Enforce account application restrictions for a macOS application using its human display name
+/// rather than raw reverse-DNS bundle identifiers (Standing Rule R8).
+///
+/// # Errors
+/// Returns a clean user-facing denial message when the application is blocked by policy.
+pub fn check_macos_app_allowed(policy: &AccountRestrictions, bundle_id: &str, app_name: &str) -> Result<(), String> {
+    if !policy.enabled {
+        return Ok(());
+    }
+    let desktop_id = format!("neodesk-macos-{}", app_slug(bundle_id));
+    let exec = "neodesk-compat";
+    let allowed = match policy.app_mode {
+        AppRestrictionMode::All => true,
+        AppRestrictionMode::Allowlist => {
+            policy.is_app_allowed(&desktop_id, Some(exec))
+                || policy.is_app_allowed(bundle_id, Some(exec))
+                || policy.is_app_allowed(app_name, Some(exec))
+                || policy.is_app_allowed("neodesk-compat", Some(exec))
+        }
+        AppRestrictionMode::Blocklist => {
+            policy.is_app_allowed(&desktop_id, Some(exec))
+                && policy.is_app_allowed(bundle_id, Some(exec))
+                && policy.is_app_allowed(app_name, Some(exec))
+                && policy.is_app_allowed("neodesk-compat", Some(exec))
+        }
+    };
+    if allowed {
+        Ok(())
+    } else {
+        let shown = if app_name.trim().is_empty() { bundle_id } else { app_name.trim() };
+        Err(format!("Opening {shown} is restricted by your administrator."))
+    }
 }
 
 fn macos_manifests_dir(dirs: &XdgDirs) -> PathBuf {
@@ -138,7 +262,7 @@ fn restore_stashed_prefix_apps(prefix: &Path, stash: &Path) {
     let _ = fs::remove_dir_all(stash);
 }
 
-const DARLING_APPKIT_MENU_BAR_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+const DARLING_APPKIT_MENU_BAR_PLIST_LEGACY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -148,23 +272,89 @@ const DARLING_APPKIT_MENU_BAR_PLIST: &str = r#"<?xml version="1.0" encoding="UTF
 </plist>
 "#;
 
-/// Keep macOS application menus inside each app's own window instead of spawning a top-of-screen
-/// 22 px layer surface that shifts every tiled desktop window on focus change (`#185`).
+const DARLING_APPKIT_MENU_BAR_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>DarlingMenuBarStyle</key>
+	<string>window</string>
+	<key>DesktopFileChooser</key>
+	<true/>
+</dict>
+</plist>
+"#;
+
+/// Keep macOS application menus inside each application's main window (never on alerts, sheets,
+/// or a 22 px top-of-screen layer bar) and enable native NeoDesk open/save dialogs (`#185`).
 ///
-/// Only creates `/Library/Preferences/org.darlinghq.AppKit.plist` inside an initialized prefix if
-/// absent so explicit user preferences are never overwritten.
+/// Writes through `prefix_io_root(prefix)` so updates stay coherent with a live overlayfs mount.
+/// Creates `/Library/Preferences/org.darlinghq.AppKit.plist` if absent, or migrates our exact
+/// prior default (`DarlingMenuBarStyle = window`), while leaving custom user preferences untouched.
 fn ensure_in_window_menu_bar_preference(prefix: &Path) {
-    if !prefix.join(".darling-prefix").exists() {
+    let io_root = prefix_io_root(prefix);
+    if !io_root.join(".darling-prefix").exists() && !prefix.join(".darling-prefix").exists() {
         return;
     }
-    let prefs_dir = prefix.join("Library/Preferences");
+    let prefs_dir = io_root.join("Library/Preferences");
     let plist_path = prefs_dir.join("org.darlinghq.AppKit.plist");
     if plist_path.exists() {
-        return;
+        let existing = fs::read_to_string(&plist_path).unwrap_or_default();
+        if existing.trim() != DARLING_APPKIT_MENU_BAR_PLIST_LEGACY.trim() {
+            return;
+        }
     }
     if fs::create_dir_all(&prefs_dir).is_ok() {
         let _ = fs::write(&plist_path, DARLING_APPKIT_MENU_BAR_PLIST);
     }
+}
+
+fn read_installed_runtime_version() -> Option<String> {
+    fs::read_to_string(DARLING_RUNTIME_VERSION_FILE).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+fn stamp_prefix_runtime_version(prefix: &Path) {
+    if let Some(ver) = read_installed_runtime_version()
+        && (prefix.join(".darling-prefix").exists() || prefix_io_root(prefix).join(".darling-prefix").exists())
+    {
+        let _ = fs::write(prefix.join(PREFIX_RUNTIME_VERSION_FILE), format!("{ver}\n"));
+    }
+}
+
+/// Recycle the background macOS runtime after a package upgrade ONLY when zero macOS applications
+/// are currently running, so package updates never interrupt or lose unsaved work in open apps.
+fn recycle_runtime_if_upgraded_and_idle(dirs: &XdgDirs) {
+    let Some(pkg_ver) = read_installed_runtime_version() else {
+        return;
+    };
+    let prefix = macos_prefix_dir(dirs);
+    if !prefix.join(".darling-prefix").exists() {
+        return;
+    }
+    let stamped = fs::read_to_string(prefix.join(PREFIX_RUNTIME_VERSION_FILE))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    if stamped == pkg_ver {
+        return;
+    }
+    if !find_any_running_macos_app_pids(dirs).is_empty() {
+        return;
+    }
+    if find_darlingserver_pid_for_prefix(&prefix).is_some() {
+        let _ = Command::new("/usr/bin/systemctl")
+            .args(["--user", "stop", MACOS_RUNTIME_UNIT])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let mut cmd = Command::new(DARLING_BIN);
+        cmd.env_clear();
+        for (k, v) in clean_macos_env(std::env::vars()) {
+            cmd.env(k, v);
+        }
+        cmd.env("DPREFIX", &prefix);
+        let _ = cmd.arg("shutdown").stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    let _ = fs::write(prefix.join(PREFIX_RUNTIME_VERSION_FILE), format!("{pkg_ver}\n"));
 }
 
 /// Ensure the persistent macOS application runtime service is running in its own systemd scope
@@ -178,6 +368,7 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
     }
     let prefix = macos_prefix_dir(dirs);
     fs::create_dir_all(&prefix).map_err(|e| format!("Failed to prepare application storage: {e}"))?;
+    recycle_runtime_if_upgraded_and_idle(dirs);
     let stashed_apps = stash_uninitialized_prefix_apps(&prefix);
 
     // Prefer the dedicated systemd user service so the background server has its own cgroup
@@ -193,6 +384,7 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
             restore_stashed_prefix_apps(&prefix, &stash);
         }
         ensure_in_window_menu_bar_preference(&prefix);
+        stamp_prefix_runtime_version(&prefix);
         return Ok(());
     }
     if let Ok(status) = Command::new("/usr/bin/systemctl")
@@ -207,6 +399,7 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
             restore_stashed_prefix_apps(&prefix, &stash);
         }
         ensure_in_window_menu_bar_preference(&prefix);
+        stamp_prefix_runtime_version(&prefix);
         return Ok(());
     }
 
@@ -229,6 +422,7 @@ pub fn ensure_macos_runtime_ready(dirs: &XdgDirs) -> Result<(), String> {
         restore_stashed_prefix_apps(&prefix, &stash);
     }
     ensure_in_window_menu_bar_preference(&prefix);
+    stamp_prefix_runtime_version(&prefix);
     Ok(())
 }
 
@@ -521,26 +715,46 @@ fn check_bundle_runtime_compatibility(
     Ok(())
 }
 
-/// Install or update a macOS application from `.dmg`, `.pkg`, `.zip`, or `.app` cleanly without
-/// deleting existing user data on updates.
+/// Install or update every macOS application contained in a `.dmg`, `.pkg`, `.zip`, or `.app`
+/// cleanly without deleting existing user data on updates, enforcing account restrictions and
+/// architecture/library compatibility across all bundles before writing anything to disk.
 ///
 /// # Errors
 /// Returns a user-facing error (zero translation-layer jargon) if extraction, inspection,
-/// architecture/library compatibility validation, or installation fails.
+/// policy enforcement, compatibility validation, or installation fails.
+pub fn install_macos_packages_only(
+    dirs: &XdgDirs,
+    package_path: &Path,
+    policy: &AccountRestrictions,
+    on_status: &dyn Fn(&str),
+) -> Result<Vec<InstalledMacApp>, String> {
+    install_macos_packages_with_runtime(dirs, package_path, default_runtime_root(), policy, on_status)
+}
+
+/// Convenience wrapper installing from `package_path` with current-user restrictions and returning
+/// the first installed application record.
+///
+/// # Errors
+/// Returns a user-facing error if installation fails.
 pub fn install_macos_package_only(
     dirs: &XdgDirs,
     package_path: &Path,
     on_status: &dyn Fn(&str),
 ) -> Result<InstalledMacApp, String> {
-    install_macos_package_with_runtime(dirs, package_path, default_runtime_root(), on_status)
+    let policy = AccountRestrictions::load_current_user();
+    install_macos_packages_only(dirs, package_path, &policy, on_status)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "No macOS application was found inside this package.".to_owned())
 }
 
-fn install_macos_package_with_runtime(
+fn install_macos_packages_with_runtime(
     dirs: &XdgDirs,
     package_path: &Path,
     runtime_root: Option<&Path>,
+    policy: &AccountRestrictions,
     on_status: &dyn Fn(&str),
-) -> Result<InstalledMacApp, String> {
+) -> Result<Vec<InstalledMacApp>, String> {
     let tmp_root = dirs.cache_home.join(format!("neodesk/compat/macos-stage-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_root);
     fs::create_dir_all(&tmp_root).map_err(|e| format!("Failed to prepare temporary directory: {e}"))?;
@@ -548,17 +762,35 @@ fn install_macos_package_with_runtime(
 
     on_status("Inspecting application package…");
     let bundles = collect_app_bundles_from_source(dirs, package_path, &stage.0)?;
-    let src_bundle = &bundles[0];
-    let info = inspect_app_bundle(src_bundle)?;
 
-    if let Some(reason) = info.incompatibility_reason(std::env::consts::ARCH) {
-        return Err(reason);
-    }
-    if let Some(root) = runtime_root {
-        check_bundle_runtime_compatibility(&info, src_bundle, root)?;
+    // Inspect and validate EVERY bundle before installing anything so a restricted or incompatible
+    // package never leaves partial files behind.
+    let mut inspected: Vec<(PathBuf, MacAppInfo)> = Vec::with_capacity(bundles.len());
+    for src_bundle in bundles {
+        let info = inspect_app_bundle(&src_bundle)?;
+        check_macos_app_allowed(policy, &info.bundle_id, &info.app_name)?;
+        if let Some(reason) = info.incompatibility_reason(std::env::consts::ARCH) {
+            return Err(reason);
+        }
+        if let Some(root) = runtime_root {
+            check_bundle_runtime_compatibility(&info, &src_bundle, root)?;
+        }
+        inspected.push((src_bundle, info));
     }
 
-    install_inspected_bundle(dirs, &info, src_bundle, on_status)
+    let total = inspected.len();
+    let mut installed = Vec::with_capacity(total);
+    for (idx, (src_bundle, info)) in inspected.iter().enumerate() {
+        let step_status = |msg: &str| {
+            if total > 1 {
+                on_status(&format!("{msg} ({} of {total})", idx + 1));
+            } else {
+                on_status(msg);
+            }
+        };
+        installed.push(install_inspected_bundle(dirs, info, src_bundle, &step_status)?);
+    }
+    Ok(installed)
 }
 
 fn install_inspected_bundle(
@@ -575,7 +807,9 @@ fn install_inspected_bundle(
 
     on_status(&format!("Installing {}…", info.app_name));
 
-    let apps_root = macos_applications_dir(dirs);
+    // Write through the running runtime server's mounted overlayfs view whenever active so
+    // overwrites, updates, and reinstalls are immediately coherent inside the runtime (`#185`).
+    let apps_root = macos_applications_io_dir(dirs);
     fs::create_dir_all(&apps_root).map_err(|e| format!("Failed to create Applications folder: {e}"))?;
 
     let slug = app_slug(&info.bundle_id);
@@ -683,7 +917,7 @@ pub fn list_installed_macos_apps(dirs: &XdgDirs) -> Vec<InstalledMacApp> {
             continue;
         }
         if let Ok(rec) = InstalledMacApp::load_from_file(&path)
-            && host_bundle_path(dirs, &rec).is_dir()
+            && (host_bundle_io_path(dirs, &rec).is_dir() || host_bundle_path(dirs, &rec).is_dir())
         {
             apps.push(rec);
         }
@@ -797,6 +1031,69 @@ fn proc_matches_prefix(proc_dir: &Path, prefix_variants: &[String]) -> bool {
         }
     }
     false
+}
+
+/// Find PIDs of ANY user-launched macOS application currently running inside `dirs`'s prefix.
+///
+/// Used before recycling the background runtime after a package upgrade so running apps are never
+/// killed underneath the user (`#185`).
+#[must_use]
+pub fn find_any_running_macos_app_pids(dirs: &XdgDirs) -> Vec<i32> {
+    let current_pid = std::process::id();
+    let owner_uid = Uid::current().as_raw();
+    let prefix = macos_prefix_dir(dirs);
+    let prefix_variants = collect_prefix_variants(&prefix);
+    let host_apps_prefixes: Vec<String> = prefix_variants.iter().map(|p| format!("{p}/Applications/")).collect();
+
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut pids = Vec::new();
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(pid_u32) = name.parse::<u32>() else {
+            continue;
+        };
+        if pid_u32 == current_pid {
+            continue;
+        }
+        let Ok(pid) = i32::try_from(pid_u32) else {
+            continue;
+        };
+        let proc_dir = entry.path();
+        let Ok(meta) = fs::metadata(&proc_dir) else {
+            continue;
+        };
+        if meta.uid() != owner_uid || proc_is_zombie(&proc_dir) {
+            continue;
+        }
+        let Ok(raw_cmd) = fs::read(proc_dir.join("cmdline")) else {
+            continue;
+        };
+        if raw_cmd.is_empty() {
+            continue;
+        }
+        let args: Vec<String> = raw_cmd
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).trim_end().to_owned())
+            .collect();
+        if args.is_empty() {
+            continue;
+        }
+        if matches!(Path::new(&args[0]).file_name().and_then(|n| n.to_str()), Some("darling" | "darlingserver")) {
+            continue;
+        }
+        let host_hit = args.iter().any(|a| host_apps_prefixes.iter().any(|hp| a.starts_with(hp.as_str())));
+        let guest_hit = args.iter().any(|a| a.starts_with("/Applications/") && a.contains(".app/Contents/MacOS/"));
+        if host_hit || (guest_hit && proc_matches_prefix(&proc_dir, &prefix_variants)) {
+            pids.push(pid);
+        }
+    }
+    pids.sort_unstable();
+    pids
 }
 
 /// Find running process IDs belonging to an installed macOS application inside `dirs`'s prefix.
@@ -990,7 +1287,7 @@ fn terminate_running_macos_app(dirs: &XdgDirs, app: &InstalledMacApp) {
 pub fn launch_macos_app(dirs: &XdgDirs, query: &str, open_args: &[String]) -> Result<(), String> {
     let app =
         find_installed_macos_app(dirs, query).ok_or_else(|| format!("Application '{query}' is not installed."))?;
-    let host_bundle = host_bundle_path(dirs, &app);
+    let host_bundle = host_bundle_io_path(dirs, &app);
     if let Ok(info) = inspect_app_bundle(&host_bundle) {
         if let Some(reason) = info.incompatibility_reason(std::env::consts::ARCH) {
             return Err(reason);
@@ -1039,8 +1336,10 @@ pub fn launch_macos_app(dirs: &XdgDirs, query: &str, open_args: &[String]) -> Re
             continue;
         }
         if !is_normal_macos_exit(code, signal) {
+            recycle_runtime_if_upgraded_and_idle(dirs);
             return Err(format_macos_unexpected_exit(&app.app_name, code, signal));
         }
+        recycle_runtime_if_upgraded_and_idle(dirs);
         return Ok(());
     }
 }
@@ -1056,7 +1355,7 @@ pub fn uninstall_macos_app(dirs: &XdgDirs, query: &str) -> Result<InstalledMacAp
     let app =
         find_installed_macos_app(dirs, query).ok_or_else(|| format!("Application '{query}' is not installed."))?;
     terminate_running_macos_app(dirs, &app);
-    let bundle_path = host_bundle_path(dirs, &app);
+    let bundle_path = host_bundle_io_path(dirs, &app);
     if bundle_path.exists() {
         fs::remove_dir_all(&bundle_path)
             .map_err(|e| format!("Failed to remove {} ({e}); app remains registered.", app.app_name))?;
@@ -1390,8 +1689,14 @@ mod tests {
         }
         fs::write(app.join("Contents/MacOS/CotEditor"), &macho).expect("write macho");
 
-        let err = install_macos_package_with_runtime(&dirs, &app, Some(&fake_runtime), &|_| {})
-            .expect_err("must reject app requiring unavailable system framework before installing");
+        let err = install_macos_packages_with_runtime(
+            &dirs,
+            &app,
+            Some(&fake_runtime),
+            &AccountRestrictions::default(),
+            &|_| {},
+        )
+        .expect_err("must reject app requiring unavailable system framework before installing");
         assert!(err.contains("CotEditor"), "error must name the app: {err}");
         assert!(err.contains("_StoreKit_SwiftUI"), "error must name the missing component: {err}");
         assert!(!err.to_ascii_lowercase().contains("darling"), "Rule R8: no internal jargon");
@@ -1412,7 +1717,11 @@ mod tests {
         };
         let src = tmp.path().join("src");
         let app = make_synthetic_app(&src, "TransTest", "org.example.transtest", "4.1.5");
-        let rec = install_macos_package_with_runtime(&dirs, &app, None, &|_| {}).expect("install");
+        let rec = install_macos_packages_with_runtime(&dirs, &app, None, &AccountRestrictions::default(), &|_| {})
+            .expect("install")
+            .into_iter()
+            .next()
+            .expect("installed app");
 
         // Simulate a running instance of `TransTest` scoped to this prefix (`DPREFIX` + guest path).
         let mut child = Command::new("/bin/sh")
@@ -1461,9 +1770,71 @@ mod tests {
         let plist = init.join("Library/Preferences/org.darlinghq.AppKit.plist");
         let content = fs::read_to_string(&plist).expect("read plist");
         assert!(content.contains("<string>window</string>"));
+        assert!(content.contains("<key>DesktopFileChooser</key>"));
+
+        // Migrates our exact legacy default (without DesktopFileChooser) to include it,
+        // while preserving any custom user-edited plist untouched.
+        fs::write(&plist, DARLING_APPKIT_MENU_BAR_PLIST_LEGACY).expect("write legacy");
+        ensure_in_window_menu_bar_preference(&init);
+        let migrated = fs::read_to_string(&plist).expect("read migrated");
+        assert!(migrated.contains("<key>DesktopFileChooser</key>"));
 
         fs::write(&plist, "<custom/>").expect("custom");
         ensure_in_window_menu_bar_preference(&init);
         assert_eq!(fs::read_to_string(&plist).expect("preserve custom"), "<custom/>");
+    }
+
+    #[test]
+    fn install_enforces_app_restrictions_with_human_name_and_installs_all_apps_from_multi_app_zip() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().join("home"),
+            config_home: tmp.path().join("cfg"),
+            data_home: tmp.path().join("data"),
+            cache_home: tmp.path().join("cache"),
+            state_home: tmp.path().join("state"),
+            runtime_dir: Some(tmp.path().join("run")),
+        };
+
+        // Build a zip containing TWO apps: MacDown and Rectangle.
+        let src = tmp.path().join("multi-src");
+        let app1 = make_synthetic_app(&src, "MacDown", "com.uranusjr.macdown", "0.7.2");
+        let app2 = make_synthetic_app(&src, "Rectangle", "com.knollsoft.Rectangle", "0.85");
+        let multi_zip = tmp.path().join("Bundle.zip");
+        let status = Command::new("/usr/bin/bsdtar")
+            .args(["--format", "zip", "-cf"])
+            .arg(&multi_zip)
+            .args(["-C"])
+            .arg(&src)
+            .arg(app1.file_name().expect("app1"))
+            .arg(app2.file_name().expect("app2"))
+            .status()
+            .expect("create multi zip");
+        assert!(status.success());
+
+        // 1. Blocklisting `com.knollsoft.Rectangle` MUST refuse installing the archive BEFORE
+        // writing anything to disk and report the human app name (not the raw bundle ID).
+        let block_policy = AccountRestrictions {
+            enabled: true,
+            app_mode: AppRestrictionMode::Blocklist,
+            blocked_apps: vec!["com.knollsoft.Rectangle".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        let err = install_macos_packages_with_runtime(&dirs, &multi_zip, None, &block_policy, &|_| {})
+            .expect_err("blocklisted bundle must be refused before install");
+        assert!(err.contains("Rectangle"), "must show human app name: {err}");
+        assert!(!err.contains("com.knollsoft.Rectangle"), "must not leak raw bundle ID: {err}");
+        assert_eq!(list_installed_macos_apps(&dirs), Vec::<InstalledMacApp>::new(), "nothing written on refusal");
+
+        // 2. With restrictions disabled, BOTH apps in the multi-app zip are installed cleanly.
+        let installed =
+            install_macos_packages_with_runtime(&dirs, &multi_zip, None, &AccountRestrictions::default(), &|_| {})
+                .expect("multi-app install");
+        assert_eq!(installed.len(), 2, "must install all apps in archive");
+        let ids: Vec<&str> = installed.iter().map(|a| a.bundle_id.as_str()).collect();
+        assert!(ids.contains(&"com.uranusjr.macdown"));
+        assert!(ids.contains(&"com.knollsoft.Rectangle"));
+        assert_eq!(list_installed_macos_apps(&dirs).len(), 2);
     }
 }

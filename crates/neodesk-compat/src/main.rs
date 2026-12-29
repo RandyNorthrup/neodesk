@@ -595,9 +595,13 @@ fn main() -> ExitCode {
                 write_stderr(&format!("neodesk-compat: access to '{file}' is restricted by your administrator."));
                 return ExitCode::FAILURE;
             }
-            match neodesk_compat::macos::install_macos_package_only(&dirs, file_path, &|msg| write_stdout(msg)) {
-                Ok(app) => {
-                    write_stdout(&format!("Installed {} ({})", app.app_name, app.bundle_id));
+            match neodesk_compat::macos::install_macos_packages_only(&dirs, file_path, &policy, &|msg| {
+                write_stdout(msg);
+            }) {
+                Ok(apps) => {
+                    for app in apps {
+                        write_stdout(&format!("Installed {} ({})", app.app_name, app.bundle_id));
+                    }
                     return ExitCode::SUCCESS;
                 }
                 Err(err) => {
@@ -612,14 +616,24 @@ fn main() -> ExitCode {
                 write_stderr(&format!("neodesk-compat: access to '{file}' is restricted by your administrator."));
                 return ExitCode::FAILURE;
             }
-            match neodesk_compat::macos::install_macos_package_only(&dirs, file_path, &|msg| write_stdout(msg)) {
-                Ok(app) => match neodesk_compat::macos::launch_macos_app(&dirs, &app.bundle_id, &[]) {
-                    Ok(()) => return ExitCode::SUCCESS,
-                    Err(err) => {
-                        write_stderr(&format!("neodesk-compat: {err}"));
-                        return ExitCode::FAILURE;
+            match neodesk_compat::macos::install_macos_packages_only(&dirs, file_path, &policy, &|msg| {
+                write_stdout(msg);
+            }) {
+                Ok(apps) => {
+                    for app in &apps {
+                        write_stdout(&format!("Installed {} ({})", app.app_name, app.bundle_id));
                     }
-                },
+                    if let Some(first) = apps.first() {
+                        match neodesk_compat::macos::launch_macos_app(&dirs, &first.bundle_id, &[]) {
+                            Ok(()) => return ExitCode::SUCCESS,
+                            Err(err) => {
+                                write_stderr(&format!("neodesk-compat: {err}"));
+                                return ExitCode::FAILURE;
+                            }
+                        }
+                    }
+                    return ExitCode::SUCCESS;
+                }
                 Err(err) => {
                     write_stderr(&format!("neodesk-compat: {err}"));
                     return ExitCode::FAILURE;
@@ -627,13 +641,14 @@ fn main() -> ExitCode {
             }
         }
         ["--launch-macos", bundle_id, rest @ ..] => {
-            let macos_desktop_id = format!("neodesk-macos-{}", neodesk_compat_core::macos::app_slug(bundle_id));
+            let display_name = neodesk_compat::macos::find_installed_macos_app(&dirs, bundle_id)
+                .map_or_else(|| (*bundle_id).to_owned(), |a| a.app_name);
             let has_display = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
-            if let Err(err) = check_compat_launch(&policy, &macos_desktop_id, bundle_id, "neodesk-compat", bundle_id) {
+            if let Err(err) = neodesk_compat::macos::check_macos_app_allowed(&policy, bundle_id, &display_name) {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 if has_display {
                     window::OpenMode::ShowError {
-                        heading: "Could Not Open Application".to_owned(),
+                        heading: "Application Restricted".to_owned(),
                         message: err,
                         offer_store: false,
                     }

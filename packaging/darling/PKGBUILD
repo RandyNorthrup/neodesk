@@ -28,7 +28,7 @@
 pkgbase=darling-neodesk
 pkgname=('darling-neodesk' 'darling-neodesk-frameworks' 'darling-neodesk-webkit')
 pkgver=0.1.20261228
-pkgrel=3
+pkgrel=4
 arch=('x86_64')
 url='https://www.darlinghq.org'
 license=('GPL-3.0-or-later' 'LGPL-2.1-or-later')
@@ -109,6 +109,7 @@ source=(
 	"mediaplayer_neodesk_overlay.m"
 	"mps_neodesk_overlay.m"
 	"safariservices_neodesk_overlay.m"
+	"neodesk_settings_bridge.m"
 )
 
 noextract=("darling-${_darling_date}-${_darling_short}-macho.tar.xz")
@@ -126,11 +127,12 @@ sha256sums=(
 	'SKIP'
 	'4879eddc1e6a3adbb00e6e26c9a989054b340353eda8797f397f3dcd101f36d6'
 	'50d29db256f5142017e28b1605f4160ec3a464bd575701fa5ede0430cb9b14de'
-	'703b57523556835c5b2bdc56b12f01b0f757299493a3fd7d1a03610d099ab343'
+	'2ef6d3ef3ef3e5f7b0832e2298c43eca69ebf86eb25965a1c0bb5310577ada0b'
 	'a76b4e4386b2234db3c50b842a085d8d04a98f28d12ac8b2965aa4e20a31d6e2'
 	'187eb1b821ceb781cf3fa73710a844049182b087edd429e355359434797f98f9'
 	'9100a19e2385a018c7d7a433f7d256d8b43d331de3569324322e250a4995fd1c'
 	'5ed99fe46ba0b64719585589dcaf04ffd55f4755b41ae5bcef6b96282eb6bd74'
+	'f8190d7f46276bc15d94157f15a987d47ee1adf9b8949d2b7dcca80e03e95b19'
 )
 
 prepare() {
@@ -306,6 +308,26 @@ build() {
 	_build_macho_overlay "$macho_root" "$sdk" "$int_tool" \
 		SafariServices A 1.0.0 1.0.0 "$srcdir/safariservices_neodesk_overlay.m" \
 		-framework Foundation -framework CoreFoundation -lobjc
+
+	# Build clean-room host Settings bridge replacing Darling's built-in `System Preferences.app`
+	# so `x-apple.systempreferences:` and `com.apple.systempreferences` open NeoDesk Settings (#185).
+	echo "==> Building NeoDesk Settings bridge for System Preferences.app..."
+	env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS clang \
+		--target=x86_64-apple-macos10.15 \
+		-DTARGET_OS_WASI=0 \
+		-Wno-undef-prefix \
+		-Wno-nullability-completeness \
+		-O2 \
+		-isysroot "$macho_root" \
+		-isystem "$sdk/usr/include" \
+		-iframework "$sdk/System/Library/Frameworks" \
+		-L"$macho_root/usr/lib" \
+		-F"$macho_root/System/Library/Frameworks" \
+		-fuse-ld=lld \
+		-Wl,-no_fixup_chains \
+		"$srcdir/neodesk_settings_bridge.m" \
+		-framework AppKit -framework Foundation -lobjc \
+		-o "$srcdir/neodesk-settings-bridge"
 }
 
 package_darling-neodesk() {
@@ -375,8 +397,9 @@ package_darling-neodesk() {
 	# translation-layer branding; NeoDesk's own `neodesk-macos.xml` + `neodesk-compat` handle routing.
 	rm -rf "$pkgdir/usr/share/applications" "$pkgdir/usr/share/mime"
 
-	# Default macOS app menus inside each app's window so focusing a Mac app never spawns a 22 px
-	# top-of-screen layer bar that shifts all other tiled desktop windows (`#185`).
+	# Default macOS app menus inside each app's window (alerts/panels/sheets excluded by our AppKit
+	# overlay, and `neodesk-comp` filters `zwlr_layer_shell_v1` so no 22 px top bar ever spawns)
+	# and enable native NeoDesk open/save file chooser dialogs (`#185`).
 	install -dm755 "$pkgdir/usr/libexec/darling/Library/Preferences"
 	cat > "$pkgdir/usr/libexec/darling/Library/Preferences/org.darlinghq.AppKit.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -385,9 +408,67 @@ package_darling-neodesk() {
 <dict>
 	<key>DarlingMenuBarStyle</key>
 	<string>window</string>
+	<key>DesktopFileChooser</key>
+	<true/>
 </dict>
 </plist>
 EOF
+
+	# Replace Darling's built-in `System Preferences.app` with our headless NeoDesk Settings bridge
+	# so `"Open System Settings"` (`x-apple.systempreferences:`) opens NeoDesk Settings directly
+	# instead of a second Darling System Preferences window (`#185`).
+	local sp_dir="$pkgdir/usr/libexec/darling/Applications/System Preferences.app/Contents"
+	rm -rf "$sp_dir/Resources" "$sp_dir/MacOS"
+	install -Dm755 "$srcdir/neodesk-settings-bridge" "$sp_dir/MacOS/System Preferences"
+	cat > "$sp_dir/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Settings</string>
+	<key>CFBundleExecutable</key>
+	<string>System Preferences</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.apple.systempreferences</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Settings</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>14.0</string>
+	<key>CFBundleVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>System Preferences URL</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>x-apple.systempreferences</string>
+			</array>
+			<key>LSIsAppleDefaultForScheme</key>
+			<true/>
+		</dict>
+	</array>
+</dict>
+</plist>
+EOF
+
+	# Record runtime version so `neodesk-compat` can recycle `neodesk-macos-runtime.service` cleanly
+	# once running macOS apps finish after a package update without interrupting active work (`#185`).
+	printf '%s-%s\n' "$pkgver" "$pkgrel" > "$pkgdir/usr/libexec/darling/.neodesk-runtime-version"
 
 	# Setuid bit on `/usr/bin/darling` (required for container mount/PID namespaces).
 	chmod 4755 "$pkgdir/usr/bin/darling"
@@ -413,6 +494,10 @@ package_darling-neodesk-frameworks() {
 	local macho_sys="$srcdir/macho-stage/opt/darling/libexec/darling/System"
 	install -dm755 "$pkgdir/usr/libexec/darling/System"
 	cp -a "$macho_sys/." "$pkgdir/usr/libexec/darling/System/"
+	# Remove Darling's built-in `Finder.app` so `"Show in Finder"` (`open -R`,
+	# `activateFileViewerSelectingURLs:`) routes natively to NeoDesk File Explorer via the host
+	# XDG OpenDirectory / FileManager1 portal instead of opening a second Finder window (`#185`).
+	rm -rf "$pkgdir/usr/libexec/darling/System/Library/CoreServices/Finder.app"
 	# WebKit & JavaScriptCore live in `darling-neodesk-webkit` to keep each package well under 250 MiB.
 	rm -rf \
 		"$pkgdir/usr/libexec/darling/System/Library/Frameworks/WebKit.framework" \

@@ -1003,12 +1003,51 @@ pub const fn is_normal_macos_exit(code: Option<i32>, signal: Option<i32>) -> boo
     matches!(code, Some(0 | 129 | 130 | 137 | 143))
 }
 
-/// Format an unexpected-exit error message for a macOS application, preserving the true `128 + sig`
-/// code when terminated by a crash signal instead of reporting `(code 0)`.
+/// Format a clean, zero-jargon unexpected-exit message for a macOS application without exposing
+/// raw numeric exit codes or signal numbers (Standing Rule R8).
 #[must_use]
-pub fn format_macos_unexpected_exit(app_name: &str, code: Option<i32>, signal: Option<i32>) -> String {
-    let reported = code.or_else(|| signal.map(|s| 128 + s)).unwrap_or(1);
-    format!("{app_name} closed unexpectedly (code {reported}).")
+pub fn format_macos_unexpected_exit(app_name: &str, _code: Option<i32>, _signal: Option<i32>) -> String {
+    format!("{app_name} closed unexpectedly.")
+}
+
+/// Map a macOS `x-apple.systempreferences:` URI to the closest NeoDesk Settings page identifier
+/// (returning `""` for the Settings home page when no specific pane matches).
+#[must_use]
+pub fn map_macos_system_preferences_uri(uri: &str) -> Option<&'static str> {
+    let lower = uri.trim().to_ascii_lowercase();
+    let rest = lower.strip_prefix("x-apple.systempreferences:")?;
+    if rest.contains("accessibility") {
+        Some("accessibility")
+    } else if rest.contains("display") || rest.contains("monitor") {
+        Some("display")
+    } else if rest.contains("sound") || rest.contains("audio") {
+        Some("sound")
+    } else if rest.contains("bluetooth") {
+        Some("bluetooth")
+    } else if rest.contains("network") || rest.contains("wifi") || rest.contains("wi-fi") {
+        Some("network")
+    } else if rest.contains("keyboard") || rest.contains("mouse") || rest.contains("trackpad") {
+        Some("keyboard")
+    } else if rest.contains("notification") {
+        Some("notifications")
+    } else if rest.contains("battery") || rest.contains("energysaver") || rest.contains("power") {
+        Some("power")
+    } else if rest.contains("datetime") || rest.contains("dateandtime") {
+        Some("datetime")
+    } else if rest.contains("print") || rest.contains("scan") {
+        Some("printers")
+    } else if rest.contains("screensaver") || rest.contains("lock") {
+        Some("lock")
+    } else if rest.contains("softwareupdate") || rest.contains("update") {
+        Some("updates")
+    } else if rest.contains("account") || rest.contains("user") || rest.contains("security") || rest.contains("privacy")
+    {
+        Some("users")
+    } else if rest.contains("appearance") || rest.contains("general") || rest.contains("dock") {
+        Some("appearance")
+    } else {
+        Some("")
+    }
 }
 
 /// Produce a deterministic filesystem-safe lowercase slug for a bundle ID or app name.
@@ -2264,13 +2303,25 @@ mod tests {
         assert!(!is_normal_macos_exit(None, Some(6)), "raw SIGABRT is a crash");
         assert!(!is_normal_macos_exit(None, Some(11)), "raw SIGSEGV is a crash");
 
+        assert_eq!(format_macos_unexpected_exit("CotEditor", Some(134), None), "CotEditor closed unexpectedly.");
+        assert_eq!(format_macos_unexpected_exit("CotEditor", None, Some(6)), "CotEditor closed unexpectedly.");
         assert_eq!(
-            format_macos_unexpected_exit("CotEditor", Some(134), None),
-            "CotEditor closed unexpectedly (code 134)."
+            map_macos_system_preferences_uri(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            ),
+            Some("accessibility")
         );
         assert_eq!(
-            format_macos_unexpected_exit("CotEditor", None, Some(6)),
-            "CotEditor closed unexpectedly (code 134)."
+            map_macos_system_preferences_uri("x-apple.systempreferences:com.apple.preference.displays"),
+            Some("display")
         );
+        assert_eq!(
+            map_macos_system_preferences_uri(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+            ),
+            Some("users")
+        );
+        assert_eq!(map_macos_system_preferences_uri("x-apple.systempreferences:"), Some(""));
+        assert_eq!(map_macos_system_preferences_uri("display"), None);
     }
 }
