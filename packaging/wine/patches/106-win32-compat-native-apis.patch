@@ -1,0 +1,311 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 09:00:00 -0800
+Subject: [PATCH] user32, kernel32, oleacc, gdi32: Implement universal Win32 APIs natively in Wine (#198).
+
+Move clean, cross-architecture Win32 API fixes out of the 64-bit-only IAT
+shim directly into Wine so 64-bit, 32-bit, and console programs receive them
+from the first instruction without runtime import-table rewriting:
+
+- user32: EnableNonClientDpiScaling (validates HWND, succeeds cleanly for Qt6)
+- user32: CalculatePopupWindowPosition and InheritWindowMonitor
+- kernel32: GetDllDirectoryA/W clears LastError to ERROR_SUCCESS when returning 0
+- kernel32: SetFileShortNameA/W (returns FALSE with ERROR_PRIVILEGE_NOT_HELD)
+- oleacc: CreateStdAccessibleProxyA/W (forwards to CreateStdAccessibleObject)
+- gdi32: D3DKMT{Set,Get}ProcessSchedulingPriorityClass and
+  D3DKMTSetProcessSchedulingPriorityBand (process-local priority state)
+
+--- a/dlls/gdi32/gdi32.spec
++++ b/dlls/gdi32/gdi32.spec
+@@ -121,6 +121,7 @@
+ @ stdcall D3DKMTEnumAdapters(ptr) win32u.NtGdiDdDDIEnumAdapters
+ @ stdcall D3DKMTEnumAdapters2(ptr) win32u.NtGdiDdDDIEnumAdapters2
+ @ stdcall D3DKMTEscape(ptr) win32u.NtGdiDdDDIEscape
++@ stdcall D3DKMTGetProcessSchedulingPriorityClass(long ptr)
+ @ stdcall D3DKMTOpenAdapterFromDeviceName(ptr) win32u.NtGdiDdDDIOpenAdapterFromDeviceName
+ @ stdcall D3DKMTOpenAdapterFromGdiDisplayName(ptr)
+ @ stdcall D3DKMTOpenAdapterFromHdc(ptr) win32u.NtGdiDdDDIOpenAdapterFromHdc
+@@ -143,6 +144,8 @@
+ @ stdcall D3DKMTQueryVideoMemoryInfo(ptr) win32u.NtGdiDdDDIQueryVideoMemoryInfo
+ @ stdcall D3DKMTReleaseKeyedMutex(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex
+ @ stdcall D3DKMTReleaseKeyedMutex2(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex2
++@ stdcall D3DKMTSetProcessSchedulingPriorityBand(long long)
++@ stdcall D3DKMTSetProcessSchedulingPriorityClass(long long)
+ @ stdcall D3DKMTSetQueuedLimit(ptr) win32u.NtGdiDdDDISetQueuedLimit
+ @ stdcall D3DKMTSetVidPnSourceOwner(ptr) win32u.NtGdiDdDDISetVidPnSourceOwner
+ @ stdcall D3DKMTShareObjects(long ptr ptr long ptr) win32u.NtGdiDdDDIShareObjects
+--- a/dlls/gdi32/objects.c
++++ b/dlls/gdi32/objects.c
+@@ -1141,3 +1141,36 @@
+     FIXME( "stub\n" );
+     return TRUE;
+ }
++
++static LONG d3dkmt_sched_priority = 2; /* D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL */
++
++/***********************************************************************
++ *           D3DKMTSetProcessSchedulingPriorityClass    (GDI32.@)
++ */
++NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityClass( HANDLE process, LONG priority )
++{
++    if (!process) return STATUS_INVALID_HANDLE;
++    if (priority < 0 || priority > 5) return STATUS_INVALID_PARAMETER;
++    InterlockedExchange( &d3dkmt_sched_priority, priority );
++    return STATUS_SUCCESS;
++}
++
++/***********************************************************************
++ *           D3DKMTGetProcessSchedulingPriorityClass    (GDI32.@)
++ */
++NTSTATUS WINAPI D3DKMTGetProcessSchedulingPriorityClass( HANDLE process, LONG *priority )
++{
++    if (!process) return STATUS_INVALID_HANDLE;
++    if (!priority) return STATUS_INVALID_PARAMETER;
++    *priority = InterlockedCompareExchange( &d3dkmt_sched_priority, 0, 0 );
++    return STATUS_SUCCESS;
++}
++
++/***********************************************************************
++ *           D3DKMTSetProcessSchedulingPriorityBand    (GDI32.@)
++ */
++NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityBand( HANDLE process, UINT band )
++{
++    if (!process) return STATUS_INVALID_HANDLE;
++    return STATUS_SUCCESS;
++}
+--- a/dlls/kernel32/file.c
++++ b/dlls/kernel32/file.c
+@@ -532,3 +532,41 @@
+     WARN("(%s): return = HFILE_ERROR error= %d\n", name,ofs->nErrCode );
+     return HFILE_ERROR;
+ }
++
++/***********************************************************************
++ *           SetFileShortNameW    (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameW( HANDLE file, LPCWSTR name )
++{
++    if (!file || file == INVALID_HANDLE_VALUE)
++    {
++        SetLastError( ERROR_INVALID_HANDLE );
++        return FALSE;
++    }
++    if (!name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    SetLastError( ERROR_PRIVILEGE_NOT_HELD );
++    return FALSE;
++}
++
++/***********************************************************************
++ *           SetFileShortNameA    (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameA( HANDLE file, LPCSTR name )
++{
++    if (!file || file == INVALID_HANDLE_VALUE)
++    {
++        SetLastError( ERROR_INVALID_HANDLE );
++        return FALSE;
++    }
++    if (!name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    SetLastError( ERROR_PRIVILEGE_NOT_HELD );
++    return FALSE;
++}
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1456,8 +1456,8 @@
+ # @ stub SetFileIoOverlappedRange
+ @ stdcall -import SetFilePointer(long long ptr long)
+ @ stdcall -import SetFilePointerEx(long int64 ptr long)
+-# @ stub SetFileShortNameA
+-# @ stub SetFileShortNameW
++@ stdcall SetFileShortNameA(long str)
++@ stdcall SetFileShortNameW(long wstr)
+ @ stdcall -import SetFileTime(long ptr ptr ptr)
+ @ stdcall -import SetFileValidData(ptr int64)
+ @ stdcall SetFirmwareEnvironmentVariableA(str str ptr long)
+--- a/dlls/kernel32/module.c
++++ b/dlls/kernel32/module.c
+@@ -79,6 +79,7 @@
+         if (buffer) *buffer = 0;
+     }
+     if (str.Buffer != data) HeapFree( GetProcessHeap(), 0, str.Buffer );
++    if (!len) SetLastError( ERROR_SUCCESS );
+     return len;
+ }
+ 
+@@ -96,6 +97,7 @@
+     status = LdrGetDllDirectory( &str );
+     if (status == STATUS_BUFFER_TOO_SMALL) status = STATUS_SUCCESS;
+     if (!set_ntstatus( status )) return 0;
++    if (!str.Length) SetLastError( ERROR_SUCCESS );
+     return str.Length / sizeof(WCHAR);
+ }
+ 
+--- a/dlls/oleacc/main.c
++++ b/dlls/oleacc/main.c
+@@ -101,6 +101,26 @@
+     }
+ }
+ 
++HRESULT WINAPI CreateStdAccessibleProxyW( HWND hwnd, LPCWSTR pszClassName, LONG idObject,
++        REFIID riidInterface, void **ppvObject )
++{
++    TRACE("%p %s %ld %s %p\n", hwnd, debugstr_w(pszClassName), idObject,
++          debugstr_guid( riidInterface ), ppvObject );
++
++    if (!ppvObject) return E_INVALIDARG;
++    return CreateStdAccessibleObject( hwnd, idObject, riidInterface, ppvObject );
++}
++
++HRESULT WINAPI CreateStdAccessibleProxyA( HWND hwnd, LPCSTR pszClassName, LONG idObject,
++        REFIID riidInterface, void **ppvObject )
++{
++    TRACE("%p %s %ld %s %p\n", hwnd, debugstr_a(pszClassName), idObject,
++          debugstr_guid( riidInterface ), ppvObject );
++
++    if (!ppvObject) return E_INVALIDARG;
++    return CreateStdAccessibleObject( hwnd, idObject, riidInterface, ppvObject );
++}
++
+ HRESULT WINAPI ObjectFromLresult( LRESULT result, REFIID riid, WPARAM wParam, void **ppObject )
+ {
+     WCHAR atom_str[ARRAY_SIZE(lresult_atom_prefix)+3*8+3];
+--- a/dlls/oleacc/oleacc.spec
++++ b/dlls/oleacc/oleacc.spec
+@@ -3,8 +3,8 @@
+ @ stdcall AccessibleObjectFromPoint(int64 ptr ptr)
+ @ stdcall AccessibleObjectFromWindow(ptr long ptr ptr)
+ @ stdcall CreateStdAccessibleObject(ptr long ptr ptr)
+-@ stub CreateStdAccessibleProxyA
+-@ stub CreateStdAccessibleProxyW
++@ stdcall CreateStdAccessibleProxyA(ptr str long ptr ptr)
++@ stdcall CreateStdAccessibleProxyW(ptr wstr long ptr ptr)
+ @ stdcall -private DllGetClassObject(ptr ptr ptr)
+ @ stdcall -private DllRegisterServer()
+ @ stdcall -private DllUnregisterServer()
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -784,9 +784,14 @@
+  */
+ BOOL WINAPI EnableNonClientDpiScaling( HWND hwnd )
+ {
+-    FIXME("(%p): stub\n", hwnd);
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    TRACE("(%p)\n", hwnd);
++    if (!hwnd || !IsWindow( hwnd ))
++    {
++        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    SetLastError( ERROR_SUCCESS );
++    return TRUE;
+ }
+ 
+ /***********************************************************************
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -244,7 +244,7 @@
+ # @ stub BuildReasonArray
+ @ stdcall CalcChildScroll(long long)
+ @ stdcall CalcMenuBar(long long long long ptr) CalcMenuBar
+-# @ stub CalculatePopupWindowPosition
++@ stdcall CalculatePopupWindowPosition(ptr ptr long ptr ptr)
+ @ stdcall CallMsgFilter(ptr long) NtUserCallMsgFilter
+ @ stdcall CallMsgFilterA(ptr long) NtUserCallMsgFilter
+ @ stdcall CallMsgFilterW(ptr long) NtUserCallMsgFilter
+@@ -742,7 +742,7 @@
+ @ stdcall InSendMessage()
+ @ stdcall InSendMessageEx(ptr)
+ @ stdcall InflateRect(ptr long long)
+-# @ stub InheritWindowMonitor
++@ stdcall InheritWindowMonitor(long long)
+ # @ stub InitDManipHook
+ # @ stub InitializeGenericHidInjection
+ # @ stub InitializeInputDeviceInjection
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -2377,3 +2377,77 @@
+     }
+     return NtUserInvalidateRgn( hwnd, hrgn, erase );
+ }
++
++/**********************************************************************
++ *              CalculatePopupWindowPosition   (USER32.@)
++ */
++#ifndef TPM_WORKAREA
++#define TPM_WORKAREA 0x10000
++#endif
++
++BOOL WINAPI CalculatePopupWindowPosition( const POINT *anchor, const SIZE *size, UINT flags,
++                                          RECT *exclude, RECT *pos )
++{
++    MONITORINFO mi;
++    HMONITOR mon;
++    RECT bounds = { 0, 0, 1920, 1080 };
++    LONG x, y;
++
++    if (!anchor || !size || !pos || size->cx < 0 || size->cy < 0)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++
++    mi.cbSize = sizeof(mi);
++    mon = MonitorFromPoint( *anchor, MONITOR_DEFAULTTONEAREST );
++    if (mon && GetMonitorInfoW( mon, &mi ))
++        bounds = (flags & TPM_WORKAREA) ? mi.rcWork : mi.rcMonitor;
++
++    if (flags & TPM_RIGHTALIGN) x = anchor->x - size->cx;
++    else if (flags & TPM_CENTERALIGN) x = anchor->x - size->cx / 2;
++    else x = anchor->x;
++
++    if (flags & TPM_BOTTOMALIGN) y = anchor->y - size->cy;
++    else if (flags & TPM_VCENTERALIGN) y = anchor->y - size->cy / 2;
++    else y = anchor->y;
++
++    if (exclude && x < exclude->right && x + size->cx > exclude->left &&
++        y < exclude->bottom && y + size->cy > exclude->top)
++    {
++        if (flags & TPM_VERTICAL)
++        {
++            if (exclude->bottom + size->cy <= bounds.bottom) y = exclude->bottom;
++            else if (exclude->top - size->cy >= bounds.top) y = exclude->top - size->cy;
++        }
++        else
++        {
++            if (exclude->right + size->cx <= bounds.right) x = exclude->right;
++            else if (exclude->left - size->cx >= bounds.left) x = exclude->left - size->cx;
++        }
++    }
++
++    if (x + size->cx > bounds.right) x = bounds.right - size->cx;
++    if (y + size->cy > bounds.bottom) y = bounds.bottom - size->cy;
++    if (x < bounds.left) x = bounds.left;
++    if (y < bounds.top) y = bounds.top;
++
++    pos->left = x;
++    pos->top = y;
++    pos->right = x + size->cx;
++    pos->bottom = y + size->cy;
++    return TRUE;
++}
++
++/**********************************************************************
++ *              InheritWindowMonitor   (USER32.@)
++ */
++BOOL WINAPI InheritWindowMonitor( HWND hwnd, HWND inherit )
++{
++    if (!hwnd || !IsWindow( hwnd ) || (inherit && !IsWindow( inherit )))
++    {
++        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    return TRUE;
++}

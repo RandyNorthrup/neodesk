@@ -229,6 +229,7 @@ typedef DWORD (WINAPI *pGetModuleFileNameA_t)(HMODULE, LPSTR, DWORD);
 static pGetModuleFileNameA_t real_GetModuleFileNameA;
 static HMODULE g_ntdll;
 static BOOL g_expose_compat;
+static BOOL g_native_wine_apis;
 
 #ifndef GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
 #define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT 0x00000002
@@ -270,6 +271,7 @@ static BOOL is_system_caller(void *ret_addr)
            contains_ci(path, "\\usr\\lib\\wine\\");
 }
 
+static BOOL handled_natively_by_wine(const char *dll, const char *fn);
 static const struct patch *wrapped_lookup(HMODULE h, LPCSTR name);
 static const struct patch *wrapped_lookup_ordinal(HMODULE h, WORD ordinal);
 /* MS365_TRACE_MODULE=<dll>: log every export lookup into that module and every failed lookup
@@ -2408,10 +2410,12 @@ static const char *ordinal_name(const char *dll, WORD ordinal)
     }
     return NULL;
 }
+static BOOL handled_natively_by_wine(const char *dll, const char *fn);
 static const struct patch *wrapped_lookup(HMODULE h, LPCSTR name)
 {
     for (size_t m = 0; m < NWRAPMODS; m++) {
         if (!WRAPMODS[m].h || WRAPMODS[m].h != h) continue;
+        if (handled_natively_by_wine(WRAPMODS[m].dll, name)) return NULL;
         for (size_t i = 0; i < NPATCHES; i++)
             if (strcmp(PATCHES[i].fn, name) == 0 && lstrcmpiA(PATCHES[i].dll, WRAPMODS[m].dll) == 0) return &PATCHES[i];
         return NULL;
@@ -2439,6 +2443,21 @@ static void dbg(const char *what, const char *mod, const char *fn)
 }
 
 static int ieq(const char *a, const char *b) { return lstrcmpiA(a, b) == 0; }
+
+/* Wine 11.10.272-7+ implements these universal Win32 APIs natively for both 64-bit and 32-bit
+ * processes (patch 106), so skip redundant IAT/code patching when running on it while staying
+ * backward-compatible on older wine-neodesk builds. */
+static BOOL handled_natively_by_wine(const char *dll, const char *fn)
+{
+    if (!g_native_wine_apis) return FALSE;
+    return (ieq(dll, "user32.dll") && strcmp(fn, "EnableNonClientDpiScaling") == 0) ||
+           (ieq(dll, "gdi32.dll") && strncmp(fn, "D3DKMT", 6) == 0) ||
+           (ieq(dll, "oleacc.dll") && strncmp(fn, "CreateStdAccessibleProxy", 24) == 0) ||
+           (ieq(dll, "kernel32.dll") &&
+            (strcmp(fn, "SetFileShortNameW") == 0 || strcmp(fn, "SetFileShortNameA") == 0 ||
+             strcmp(fn, "FindPackagesByPackageFamily") == 0 || strcmp(fn, "SetThreadpoolTimerEx") == 0 ||
+             strcmp(fn, "GetDllDirectoryW") == 0 || strcmp(fn, "GetDllDirectoryA") == 0));
+}
 
 /* Rewrite import slots of one module. */
 static void note_module(HMODULE h, const char *modname)
@@ -2523,6 +2542,7 @@ static void patch_module(HMODULE h, const char *modname)
             }
             for (size_t i = 0; i < NPATCHES; i++) {
                 if (!ieq(dll, PATCHES[i].dll) || strcmp(fn, PATCHES[i].fn) != 0) continue;
+                if (handled_natively_by_wine(dll, fn)) break;
                 if ((void *)iat->u1.Function == PATCHES[i].repl) break;
                 DWORD old;
                 if (!VirtualProtect(&iat->u1.Function, sizeof(void *), PAGE_READWRITE, &old)) { dbg("VirtualProtect failed", modname, fn); break; }
@@ -2561,6 +2581,7 @@ static void patch_stubs(HMODULE h, const char *modname)
 {
     for (size_t i = 0; i < NSTUBPATCHES; i++) {
         if (!ieq(modname, STUBPATCHES[i].dll)) continue;
+        if (handled_natively_by_wine(modname, STUBPATCHES[i].fn)) continue;
         BYTE *fn = find_export(h, STUBPATCHES[i].fn);
         if (!fn) { dbg("stub export not found", modname, STUBPATCHES[i].fn); continue; }
         if (fn[0] == 0x48 && fn[1] == 0xB8 && fn[10] == 0xFF && fn[11] == 0xE0) continue; /* done */
@@ -2681,6 +2702,7 @@ static void *notify_cookie;
  * and as ms365shim.dll through AppInit_DLLs, so that processes that never touch ole32 (Excel)
  * still get the shim. Whichever instance comes first does the patching; the other stays passive. */
 __declspec(dllexport) int ms365_shim_present = 1;
+__declspec(dllexport) volatile LONG ms365_shim_active = 0;
 static BOOL other_instance_active(HINSTANCE inst)
 {
     char path[MAX_PATH]; const char *base;
@@ -2694,7 +2716,13 @@ static BOOL other_instance_active(HINSTANCE inst)
     HMODULE h = GetModuleHandleA(other);
     if (!h && lstrcmpiA(other, "neodesk_compat_shim.dll") == 0) h = GetModuleHandleA("neodesk_office_shim.dll");
     if (!h && lstrcmpiA(other, "neodesk_compat_shim.dll") == 0) h = GetModuleHandleA("ms365shim.dll");
-    return h && h != inst && GetProcAddress(h, "ms365_shim_present") != NULL;
+    if (!h || h == inst) return FALSE;
+    /* Check the runtime activation flag, not mere export presence: when user32 loads
+     * neodesk_compat_shim.dll via AppInit_DLLs in a process that statically imports ole32.dll,
+     * ole32.dll is already mapped into memory even though its DllMain has not run yet. */
+    volatile LONG *active = (volatile LONG *)GetProcAddress(h, "ms365_shim_active");
+    if (active) return InterlockedCompareExchange((LONG *)active, 0, 0) != 0;
+    return GetProcAddress(h, "ms365_shim_present") != NULL;
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
@@ -2713,11 +2741,13 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         real_GetModuleFileNameA = (pGetModuleFileNameA_t)GetProcAddress(k32, "GetModuleFileNameA");
         real_GetDllDirectoryA = (pGetDllDirectoryA)GetProcAddress(k32, "GetDllDirectoryA");
         real_GetDllDirectoryW = (pGetDllDirectoryW)GetProcAddress(k32, "GetDllDirectoryW");
+        g_native_wine_apis = (GetProcAddress(k32, "SetFileShortNameW") != NULL);
         char expose_buf[16];
         if (GetEnvironmentVariableA("NEODESK_EXPOSE_COMPAT", expose_buf, sizeof(expose_buf)) > 0 &&
             expose_buf[0] != '0' && expose_buf[0] != '\0')
             g_expose_compat = TRUE;
         if (other_instance_active(inst)) { OutputDebugStringA("ms365 ole32 shim: second instance, passive"); return TRUE; }
+        InterlockedExchange((LONG *)&ms365_shim_active, 1);
         GetEnvironmentVariableA("MS365_TRACE_MODULE", g_trace_mod_name, sizeof(g_trace_mod_name));
         HMODULE ntdll = g_ntdll;
         pLdrRegisterDllNotification reg = ntdll ? (pLdrRegisterDllNotification)GetProcAddress(ntdll, "LdrRegisterDllNotification") : NULL;

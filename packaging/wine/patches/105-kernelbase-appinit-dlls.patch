@@ -1,0 +1,134 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 09:00:00 -0800
+Subject: [PATCH] kernelbase, user32: Implement LoadAppInitDlls and call it on user32 attach (#198).
+
+Wine's LoadAppInitDlls() in dlls/kernelbase/loader.c was an empty stub and
+user32 never called it during DLL_PROCESS_ATTACH, so AppInit_DLLs in
+HKLM\Software\Microsoft\Windows NT\CurrentVersion\Windows had no effect
+(neither for 64-bit nor for 32-bit WoW64 processes via Wow6432Node).
+
+Implement LoadAppInitDlls() reading LoadAppInit_DLLs, RequireSignedAppInit_DLLs,
+and AppInit_DLLs (REG_SZ or REG_EXPAND_SZ, space/tab/comma-separated with
+optional double-quoted paths), guarding against re-entrancy and preserving
+GetLastError(), and invoke it at the end of user32's DllMain(DLL_PROCESS_ATTACH)
+after imm32.dll is loaded.
+
+--- a/dlls/kernelbase/loader.c
++++ b/dlls/kernelbase/loader.c
+@@ -25,6 +25,7 @@
+ #include "ntstatus.h"
+ #include "windef.h"
+ #include "winbase.h"
++#include "winreg.h"
+ #include "winnls.h"
+ #include "winternl.h"
+ #include "ddk/ntddk.h"
+@@ -600,7 +601,87 @@
+  */
+ void WINAPI LoadAppInitDlls(void)
+ {
++    static const WCHAR windows_key[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
++    static LONG loading;
++    DWORD last_error, type, enabled = 0, require_signed = 0, size;
++    WCHAR *buf = NULL, *expanded = NULL, *p, *start, *end;
++    HKEY hkey;
++
+     TRACE( "\n" );
++
++    if (InterlockedCompareExchange( &loading, 1, 0 )) return;
++    last_error = GetLastError();
++
++    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, windows_key, 0, KEY_QUERY_VALUE, &hkey )) goto done;
++
++    size = sizeof(enabled);
++    if (RegQueryValueExW( hkey, L"LoadAppInit_DLLs", NULL, &type, (BYTE *)&enabled, &size ) ||
++        type != REG_DWORD || !enabled)
++        goto close;
++
++    size = sizeof(require_signed);
++    if (!RegQueryValueExW( hkey, L"RequireSignedAppInit_DLLs", NULL, &type,
++                           (BYTE *)&require_signed, &size ) &&
++        type == REG_DWORD && require_signed)
++    {
++        WARN( "RequireSignedAppInit_DLLs is set; skipping unsigned AppInit_DLLs\n" );
++        goto close;
++    }
++
++    size = 0;
++    if (RegQueryValueExW( hkey, L"AppInit_DLLs", NULL, &type, NULL, &size ) ||
++        (type != REG_SZ && type != REG_EXPAND_SZ) || size < sizeof(WCHAR))
++        goto close;
++
++    if (!(buf = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size + sizeof(WCHAR) ))) goto close;
++    if (RegQueryValueExW( hkey, L"AppInit_DLLs", NULL, &type, (BYTE *)buf, &size ) ||
++        (type != REG_SZ && type != REG_EXPAND_SZ))
++        goto close;
++    buf[size / sizeof(WCHAR)] = 0;
++
++    p = buf;
++    if (type == REG_EXPAND_SZ)
++    {
++        DWORD needed = ExpandEnvironmentStringsW( buf, NULL, 0 );
++        if (needed && (expanded = HeapAlloc( GetProcessHeap(), 0, needed * sizeof(WCHAR) )))
++        {
++            if (ExpandEnvironmentStringsW( buf, expanded, needed )) p = expanded;
++        }
++    }
++
++    while (*p)
++    {
++        while (*p == ' ' || *p == '\t' || *p == ',') p++;
++        if (!*p) break;
++        if (*p == '"')
++        {
++            start = ++p;
++            while (*p && *p != '"') p++;
++            end = p;
++            if (*p == '"') p++;
++        }
++        else
++        {
++            start = p;
++            while (*p && *p != ' ' && *p != '\t' && *p != ',') p++;
++            end = p;
++            if (*p) p++;
++        }
++        *end = 0;
++        if (*start)
++        {
++            TRACE( "loading %s\n", debugstr_w( start ));
++            LoadLibraryW( start );
++        }
++    }
++
++close:
++    HeapFree( GetProcessHeap(), 0, expanded );
++    HeapFree( GetProcessHeap(), 0, buf );
++    RegCloseKey( hkey );
++done:
++    SetLastError( last_error );
++    InterlockedExchange( &loading, 0 );
+ }
+ 
+ 
+--- a/dlls/user32/user_main.c
++++ b/dlls/user32/user_main.c
+@@ -32,6 +32,7 @@
+ HMODULE user32_module = 0;
+ 
+ extern void WDML_NotifyThreadDetach(void);
++extern void WINAPI LoadAppInitDlls(void);
+ 
+ 
+ static NTSTATUS WINAPI User32CopyImage( void *args, ULONG size )
+@@ -261,7 +262,10 @@
+         user32_module = inst;
+         ret = process_attach();
+         if(ret)
++        {
+             imm32_module = LoadLibraryW(L"imm32.dll");
++            LoadAppInitDlls();
++        }
+         break;
+     case DLL_THREAD_DETACH:
+         thread_detach();
