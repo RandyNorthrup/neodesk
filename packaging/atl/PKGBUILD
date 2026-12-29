@@ -80,7 +80,7 @@ makedepends=(
 )
 
 provides=('android-translation-layer' 'art-standalone' 'bionic-translation' 'libopensles-standalone')
-conflicts=('android-translation-layer' 'android-translation-layer-git' 'art-standalone' 'art-standalone-git' 'bionic-translation' 'bionic-translation-git' 'waydroid')
+conflicts=('android-translation-layer' 'android-translation-layer-git' 'art-standalone' 'art-standalone-git' 'bionic-translation' 'bionic-translation-git')
 replaces=('waydroid')
 options=('!lto' '!strip' '!debug')
 

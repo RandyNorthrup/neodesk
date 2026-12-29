@@ -49,6 +49,7 @@ optdepends=('android-translation-layer-neodesk: Direct-on-Linux Android applicat
             'apfs-fuse-git: optional macOS APFS & FileVault 2 migration read-only mount (AUR)'
             'libfvde: optional legacy macOS CoreStorage FileVault migration support (AUR)'
             'gimp: Edit in GIMP in the image viewer')
+conflicts=('waydroid')
 makedepends=('rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).
