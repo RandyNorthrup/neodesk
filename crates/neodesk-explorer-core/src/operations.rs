@@ -26,6 +26,7 @@
 //! item where it went (and each folder's contents theirs), and [`rename`] takes it to the new name.
 
 use std::cell::OnceCell;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -1678,10 +1679,17 @@ pub fn check_name(name: &str, folder: Option<&Path>) -> Result<(), OpError> {
     Ok(())
 }
 
+/// Whether the filenames of `a` and `b` match when lowercased (Unicode case-folding).
+fn differ_only_in_case(a: &Path, b: &Path) -> bool {
+    let lower = |path: &Path| path.file_name().and_then(OsStr::to_str).map(str::to_lowercase);
+    lower(a).is_some_and(|la| lower(b) == Some(la))
+}
+
 /// Whether `src` and `dst` in the same parent folder refer to the exact same directory entry via
-/// case-insensitive lookup (e.g. `a.txt` and `A.TXT` on FAT32/exFAT/casefold ext4), rather than
-/// two distinct directory entries (including two hard links in the same folder on a case-sensitive
-/// filesystem).
+/// case-insensitive lookup (e.g. `a.txt` and `A.TXT` on FAT32/exFAT/casefold ext4, or non-ASCII
+/// FAT UTF-8 renames like `Äpfel.txt` → `äpfel.txt` where `lstat` returns `NotFound` yet `rename`
+/// fails with `EEXIST` due to the entry's own short 8.3 name), rather than two distinct directory
+/// entries (including two hard links in the same folder on a case-sensitive filesystem).
 fn is_same_local_entry(src: &Path, dst: &Path) -> bool {
     let (Some(src_parent), Some(dst_parent), Some(dst_name)) = (src.parent(), dst.parent(), dst.file_name()) else {
         return false;
@@ -1689,11 +1697,17 @@ fn is_same_local_entry(src: &Path, dst: &Path) -> bool {
     if src_parent != dst_parent || src.file_name() == Some(dst_name) {
         return false;
     }
-    let (Ok(s), Ok(d)) = (fs::symlink_metadata(src), fs::symlink_metadata(dst)) else {
+    let Ok(s) = fs::symlink_metadata(src) else {
         return false;
     };
-    if s.dev() != d.dev() || s.ino() != d.ino() {
-        return false;
+    match fs::symlink_metadata(dst) {
+        Ok(d) if s.dev() == d.dev() && s.ino() == d.ino() => {}
+        // With UTF-8 names Linux vfat ignores case for ASCII only (`äpfel.txt` is not found via
+        // `lstat` when `Äpfel.txt` exists), yet refuses the rename with `EEXIST` because the
+        // entry's own 8.3 short name collides. If a different file owns that short name, step 2 of
+        // the two-step rename fails with `Exists` and rolls back cleanly.
+        Err(err) if err.kind() == io::ErrorKind::NotFound && differ_only_in_case(src, dst) => {}
+        _ => return false,
     }
     // If `dst_name` literally exists in `src_parent`, it is a separate directory entry (for
     // example, a second hard link on a case-sensitive filesystem) and must not be replaced.
@@ -2438,6 +2452,26 @@ mod tests {
         assert_eq!(folder_upper.name(), "SUB");
         assert!(listing().contains(&"SUB".to_owned()), "listing={:?}", listing());
         assert_eq!(fs::read(work.join("SUB").join("inside.txt")).unwrap(), b"nested");
+
+        // Non-ASCII case-only rename, Undo, and Redo on both FAT UTF-8 (short-name collision) and exFAT.
+        for (lower_name, upper_name) in [("äpfel.txt", "Äpfel.txt"), ("öl und käse lang.txt", "Öl und Käse lang.txt")]
+        {
+            let lower_path = work.join(lower_name);
+            fs::write(&lower_path, b"umlaut").unwrap();
+            let (up, _) = rename(&Location::from_path(&lower_path), upper_name).expect("non-ASCII rename up");
+            assert_eq!(up.name(), upper_name);
+            assert!(listing().contains(&upper_name.to_owned()), "listing={:?}", listing());
+            let (back, _) = rename_unique(&up, lower_name).expect("non-ASCII undo");
+            assert_eq!(back.name(), lower_name);
+            assert!(listing().contains(&lower_name.to_owned()), "listing={:?}", listing());
+            let (again, _) = rename_unique(&back, upper_name).expect("non-ASCII redo");
+            assert_eq!(again.name(), upper_name);
+            assert!(listing().contains(&upper_name.to_owned()), "listing={:?}", listing());
+            // Direct F2 rename starting from upper-case non-ASCII name -> lower-case.
+            let (direct_down, _) = rename(&again, lower_name).expect("non-ASCII direct rename down");
+            assert_eq!(direct_down.name(), lower_name);
+            assert!(listing().contains(&lower_name.to_owned()), "listing={:?}", listing());
+        }
 
         let _ = fs::remove_dir_all(&work);
     }
