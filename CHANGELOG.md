@@ -18,6 +18,10 @@ All notable changes to NeoDesk are recorded here. The format follows
   - Added unified `render_app_chrome` (`window.neodesk-app`) with a consistent `32 px` compact titlebar, theme-matched AA-contrast controls, and responsive overflow/wrapping so buttons, tabs, and action bars never clip off-screen on narrow split tiles (including `neodesk-view` `⋮` overflow at narrow widths, `neodesk-player` empty-state deck hiding, `neodesk-edit` readable tab pills, `Settings` `.wallpaper-actions` FlowBox & theme-token `.settings-danger`, and byte-exact `.neodesk-glass` preservation).
 
 ### Fixed
+- **Copying in the launcher, the bar and Settings no longer freezes them (`crates/neodesk-core/src/{process,launching}.rs`, fixes `#212`):**
+  - `wl-copy` stays in the background to serve the clipboard and keeps its error output open. NeoDesk waited for the end of that output, so after copying a sum in the launcher the whole shell hung until something else was copied; the bar's and Settings' Copy buttons used the same function. A program that leaves another one in the background no longer holds NeoDesk, whichever program it is.
+  - Copied Wi-Fi and hotspot passwords could be read in the process list by every user and were kept in the clipboard history. They now go to `wl-copy` through a pipe and are marked as secret, which the clipboard history leaves out.
+  - Buttons say "Could not copy" when copying failed, no longer "Copied".
 - **Tests that write a program and start it no longer fail with "Text file busy" (`crates/neodesk-test-program`):**
   - Linux refuses to start a program while anyone has its file open for writing, and a program started by another test at that moment inherits the open file for an instant. So these tests failed now and then on the build server, whatever had been changed. The new test helper lets a separate process write the file, so no thread of the tests ever has it open; it is used in all 15 places.
   - The sign-in dialog's helper start (`crates/neodesk-services/src/polkit.rs`) no longer repeats a start that failed with this error: the repeat was added for these tests, not for a case that happens to users.

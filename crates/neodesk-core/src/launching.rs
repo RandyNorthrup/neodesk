@@ -536,17 +536,32 @@ fn open_target_with_policy(
 /// Put `text` on the clipboard.
 ///
 /// # Errors
-/// wl-clipboard is not installed ([`io::ErrorKind::NotFound`]), or wl-copy could not run in time.
+/// wl-clipboard is not installed ([`io::ErrorKind::NotFound`]), or wl-copy could not run in time or failed.
 pub fn copy_text(text: &str) -> io::Result<()> {
-    copy_text_with(text, std::env::var_os("PATH"), COPY_TIMEOUT)
+    copy_with(text, &[], std::env::var_os("PATH"), COPY_TIMEOUT)
 }
 
-fn copy_text_with(text: &str, path_var: Option<OsString>, timeout: Duration) -> io::Result<()> {
+/// Put a password or another secret on the clipboard, marked so that the clipboard history does not keep it.
+///
+/// # Errors
+/// As [`copy_text`].
+pub fn copy_secret(secret: &str) -> io::Result<()> {
+    copy_with(secret, &["--sensitive"], std::env::var_os("PATH"), COPY_TIMEOUT)
+}
+
+/// `text` is given to wl-copy through its standard input: every user can read a program's arguments. Its kind is named
+/// because wl-copy would otherwise guess it from the text.
+fn copy_with(text: &str, options: &[&str], path_var: Option<OsString>, timeout: Duration) -> io::Result<()> {
     let wl_copy = find_program("wl-copy", path_var)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "wl-copy is not installed (pacman -S wl-clipboard)"))?;
-    let argv = vec![wl_copy.to_string_lossy().into_owned(), "--".to_owned(), text.to_owned()];
-    match process::run(&argv, timeout) {
-        Ok(_) => Ok(()),
+    let argv: Vec<String> = [&*wl_copy.to_string_lossy(), "--type", "text/plain"]
+        .iter()
+        .chain(options)
+        .map(|word| (*word).to_owned())
+        .collect();
+    match process::feed(&argv, text.as_bytes(), timeout) {
+        Ok(0) => Ok(()),
+        Ok(code) => Err(io::Error::other(format!("wl-copy ended with status {code}"))),
         Err(process::RunError::Spawn(err) | process::RunError::Wait(err)) => Err(err),
         Err(err @ process::RunError::TimedOut) => {
             Err(io::Error::new(io::ErrorKind::TimedOut, err.python_message(&argv, timeout)))
@@ -950,24 +965,29 @@ mod tests {
         let missing_dir = empty_cfg.path().join("no-such-workdir");
         assert!(spawn_in(&["/bin/true".to_owned()], &missing_dir).is_err());
 
-        // `copy_text_with`: missing binary, success, spawn error, and timeout.
-        let err = copy_text_with("hello", Some(OsString::from("/nonexistent-neodesk-bin")), COPY_TIMEOUT).unwrap_err();
+        // `copy_with`: missing binary, success, failure, spawn error, and timeout.
+        let err = copy_with("hello", &[], Some(OsString::from("/nonexistent-neodesk-bin")), COPY_TIMEOUT).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
 
         let bin_dir = tempfile::tempdir().expect("tempdir");
         let fake_wl = bin_dir.path().join("wl-copy");
         neodesk_test_program::write_program(&fake_wl, "#!/bin/sh\nexit 0\n").expect("write fake wl-copy");
-        copy_text_with("hello", Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(2))
+        copy_with("hello", &[], Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(2))
             .expect("fake wl-copy succeeds");
 
+        neodesk_test_program::write_program(&fake_wl, "#!/bin/sh\nexit 1\n").expect("write failing wl-copy");
+        let err =
+            copy_with("hello", &[], Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(2)).unwrap_err();
+        assert_eq!(err.to_string(), "wl-copy ended with status 1");
+
         neodesk_test_program::write_program(&fake_wl, "#!/bin/sh\nsleep 5\n").expect("write slow wl-copy");
-        let err = copy_text_with("hello", Some(bin_dir.path().as_os_str().to_owned()), Duration::from_millis(50))
+        let err = copy_with("hello", &[], Some(bin_dir.path().as_os_str().to_owned()), Duration::from_millis(50))
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
 
         neodesk_test_program::write_program(&fake_wl, "#!/nonexistent-neodesk-interp\n").expect("write broken wl-copy");
         let err =
-            copy_text_with("hello", Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(1)).unwrap_err();
+            copy_with("hello", &[], Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(1)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 }
