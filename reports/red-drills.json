@@ -4921,7 +4921,7 @@
       "baseline_exit": 0,
       "mutated_sha256": "f7cbf693687ef21edac2a32e722850ed33e58b99f45a290b8e4aa8cbb22c6ccf",
       "mutated_exit": 1,
-      "observed": "AssertionError: /home/randy/.cache/neodesk-tests/pytest-of-randy/pytest-402/test_copy_path_with_and_withou0/home/Documents/notes.md",
+      "observed": "AssertionError: <tmp>",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
