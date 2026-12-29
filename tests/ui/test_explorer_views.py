@@ -381,7 +381,7 @@ def test_shortcuts_have_the_arrow(tmp_path: Path, layout: str, size: int) -> Non
     with running(tmp_path, prepare=shortcuts) as explorer:
         in_documents(explorer)
         explorer.key(layout, "ctrl-shift")
-        expected = [f"Editor.desktop {size}", f"notes link {size}"]
+        expected = [f"Editor {size}", f"notes link {size}"]
         assert explorer.wait(lambda: arrows(explorer) == expected), arrows(explorer)
 
 
