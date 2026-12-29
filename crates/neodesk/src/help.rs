@@ -147,7 +147,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "notes" => "usage: neodesk notes [-h]\n\nOpen native NeoDesk Notes.",
         "calculator" => "usage: neodesk calculator [-h]\n\nOpen native NeoDesk Calculator.",
         "store" => {
-            "usage: neodesk store [-h] [--msstore-app | --play | --gaming | --category NAME]\n\nOpen native App Store to browse, search, install, and update Linux, Flatpak, Microsoft Store, and Google Play apps (pass --msstore-app for the standalone Windows 11 Fluent Microsoft Store window)."
+            "usage: neodesk store [-h] [--msstore-app | --gaming | --category NAME]\n\nOpen native App Store to browse, search, install, and update Linux, Flatpak, and Microsoft Store apps (pass --msstore-app for the standalone Windows 11 Fluent Microsoft Store window)."
         }
         "camera" => "usage: neodesk camera [-h] [--demo]\n\nOpen native Camera to take photos and record videos.",
         "edit" => "usage: neodesk edit [-h] [FILE...]\n\nOpen native frosted-glass tabbed Text & Codepad Editor.",
@@ -156,7 +156,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
             "usage: neodesk comp [-h] [float [ADDR] | --headless | --nested] [--width W] [--height H] [--scale S] [--socket NAME] [--exec CMD...]\n\nRun NeoDesk's native pure-Rust Wayland compositor (Smithay), or toggle floating mode on a window."
         }
         "compat" => {
-            "usage: neodesk compat [-h] [APP_OR_ROM] | [--configure FILE | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --launch APP_ID | --uninstall APP_ID]\n\nRun or install Windows apps and native console ROMs with slide-down controls, automatic optimization profiles, and your unified game library."
+            "usage: neodesk compat [-h] [APP_APK_OR_ROM] | [--configure FILE | --inspect FILE | --list | --list-android | --install-android-only FILE | --launch-android PKG | --uninstall-android PKG | --games | --caps | --recipes | --systems | --firmware | --launch APP_ID | --uninstall APP_ID]\n\nRun or install Windows apps, Android APKs, and native console ROMs with slide-down controls, automatic optimization profiles, and your unified game library."
         }
         "setup" => {
             "usage: neodesk setup [-h] [--if-needed | --check-components | --install-components]\n\nOpen the First-Run Setup Wizard, or verify/install all mandatory system components."
