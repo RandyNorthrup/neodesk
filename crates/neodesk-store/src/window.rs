@@ -951,6 +951,15 @@ impl StoreWindow {
             }
             return;
         }
+        if entry.source == PackageSource::MacApp {
+            let argv = vec!["neodesk-compat".to_owned(), "--launch-macos".to_owned(), entry.package.clone()];
+            if let Err(err) = neodesk_core::launching::spawn_here(&argv) {
+                self.set_status(&format!("Could not open {}: {err}", entry.title), false, true);
+            } else {
+                self.set_status(&format!("Opened {}", entry.title), false, false);
+            }
+            return;
+        }
         let id = desktop_id.map(str::to_owned).or_else(|| match entry.source {
             PackageSource::MicrosoftStore => Some(msstore::msstore_desktop_id(&entry.package)),
             PackageSource::CompatStorefront => Some(format!("neodesk-win-{}.desktop", entry.package)),
@@ -1938,6 +1947,7 @@ fn friendly_developer(entry: &AppEntry) -> &'static str {
     match entry.source {
         PackageSource::MicrosoftStore => "Microsoft Store",
         PackageSource::AndroidPlay => "Google Play",
+        PackageSource::MacApp => "Desktop App",
         PackageSource::Flatpak => "Flathub",
         PackageSource::VendorDirect | PackageSource::CompatStorefront => "Official Publisher",
         PackageSource::ArchRepo if entry.repo == "neodesk" => "NeoDesk",

@@ -1269,6 +1269,57 @@ pub fn list_installed_play_apps() -> Vec<AppEntry> {
     out
 }
 
+/// List all installed macOS applications from `$XDG_DATA_HOME/applications/neodesk-macos-*.desktop`.
+#[must_use]
+pub fn list_installed_mac_apps() -> Vec<AppEntry> {
+    let Ok(dirs) = paths::resolve() else { return Vec::new() };
+    let apps_dir = dirs.data_home.join("applications");
+    let Ok(read) = fs::read_dir(apps_dir) else { return Vec::new() };
+    let mut out = Vec::new();
+    for entry in read.flatten() {
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { continue };
+        let Some(slug) = name.strip_prefix("neodesk-macos-").and_then(|s| s.strip_suffix(".desktop")) else {
+            continue;
+        };
+        let text = fs::read_to_string(entry.path()).unwrap_or_default();
+        let bundle_id = text
+            .lines()
+            .find_map(|l| l.strip_prefix("X-NeoDesk-MacOS-Bundle="))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(slug)
+            .to_owned();
+        let title = text
+            .lines()
+            .find_map(|l| l.strip_prefix("Name="))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&bundle_id)
+            .to_owned();
+        let icon = text
+            .lines()
+            .find_map(|l| l.strip_prefix("Icon="))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("application-x-executable")
+            .to_owned();
+        out.push(AppEntry {
+            package: bundle_id,
+            title,
+            summary: "Installed desktop application".to_owned(),
+            repo: "desktop-app".to_owned(),
+            version: "Installed".to_owned(),
+            source: PackageSource::MacApp,
+            installed: true,
+            system: false,
+            icon,
+        });
+    }
+    out.sort_by_key(|e| e.title.to_lowercase());
+    out
+}
+
 /// Linked Microsoft Account identity displayed in the Microsoft Store profile button (`H266`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MsAccountInfo {
