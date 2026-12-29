@@ -164,7 +164,10 @@ def index_table(catalog: list[dict[str, Any]], flagship: list[dict[str, Any]]) -
     if "Android apps open" not in kinds:
         rows += [
             "",
-            "Android apps are being re-tested on the new direct Android Translation Layer runtime (Waydroid entries expired on runtime replacement) and will be added here.",
+            (
+                "Android apps are being re-tested on the new direct Android Translation Layer runtime "
+                "(Waydroid entries expired on runtime replacement) and will be added here."
+            ),
         ]
     return "\n".join(rows) + "\n"
 
