@@ -44,8 +44,9 @@ def test_home_must_be_absolute() -> None:
 def test_package_contains_no_literal_home_paths() -> None:
     sources = sorted(p for p in CRATES.glob("*/src/**/*.rs"))
     assert sources, "the scan must look at real Rust source files"
-    # Hard-coded home folders in production code (inline `#[cfg(test)]` modules may use synthetic `/home/u` fixtures).
-    pattern = re.compile(r"""["']/home/\w""")
+    # Hard-coded user home folders in production code (inline `#[cfg(test)]` modules may use synthetic `/home/u`
+    # fixtures, and `/home/linuxbrew` is Homebrew's fixed upstream Linux bottle prefix, not a user home directory).
+    pattern = re.compile(r"""["']/home/(?!linuxbrew(?:/|["']))\w""")
     offenders = [str(p) for p in sources if pattern.search(p.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0])]
     assert offenders == []
 
