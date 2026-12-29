@@ -21,6 +21,7 @@ wait-timeout.workspace = true
 nix = { workspace = true, features = ["time", "user"] }
 
 [dev-dependencies]
+neodesk-test-program = { path = "../neodesk-test-program" }
 serde_json.workspace = true
 tempfile.workspace = true
 

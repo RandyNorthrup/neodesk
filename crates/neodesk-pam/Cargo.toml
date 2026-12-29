@@ -15,6 +15,7 @@ crate-type = ["rlib", "cdylib"]
 libc = "0.2"
 
 [dev-dependencies]
+neodesk-test-program = { path = "../neodesk-test-program" }
 tempfile.workspace = true
 
 [lints]

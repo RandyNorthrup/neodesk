@@ -81,7 +81,7 @@ neodesk keyboard position bottom   # or: top, left, right, floating
 ## Frequently Asked Questions
 
 **Does NeoDesk require Python at runtime?**
-No. The Arch package compiles the entire 29-crate Rust workspace into 20 native binaries with zero Python runtime dependencies. Python is used only in the repository's development/CI test harness.
+No. The Arch package compiles the entire 30-crate Rust workspace into 20 native binaries with zero Python runtime dependencies. Python is used only in the repository's development/CI test harness.
 
 **Does NeoDesk have its own Wayland compositor?**
 Yes. NeoDesk ships **`neodesk-comp`**, its own pure-Rust Smithay Wayland compositor (with bare-metal DRM/KMS, HiDPI auto-scaling, layer-shell, `ext-session-lock`, direct scanout / VRR Game Mode, and full MacBook/laptop hardware keybindings), as the default session via `greetd` + `neodesk-greeter`. Hyprland is not required.

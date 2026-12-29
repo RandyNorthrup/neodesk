@@ -652,8 +652,7 @@ mod tests {
         // Provide a fake `systemd-run` executable in a temp dir so spawn runs cleanly without touching host systemd.
         let bin_dir = tempfile::tempdir().expect("tempdir");
         let fake_sd = bin_dir.path().join("systemd-run");
-        std::fs::write(&fake_sd, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&fake_sd, std::fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(&fake_sd, "#!/bin/sh\nexit 0\n").unwrap();
 
         let mut env = HashMap::new();
         env.insert("PATH".to_owned(), bin_dir.path().to_string_lossy().into_owned());
@@ -957,17 +956,16 @@ mod tests {
 
         let bin_dir = tempfile::tempdir().expect("tempdir");
         let fake_wl = bin_dir.path().join("wl-copy");
-        std::fs::write(&fake_wl, "#!/bin/sh\nexit 0\n").expect("write fake wl-copy");
-        std::fs::set_permissions(&fake_wl, std::fs::Permissions::from_mode(0o755)).expect("chmod ok");
+        neodesk_test_program::write_program(&fake_wl, "#!/bin/sh\nexit 0\n").expect("write fake wl-copy");
         copy_text_with("hello", Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(2))
             .expect("fake wl-copy succeeds");
 
-        std::fs::write(&fake_wl, "#!/bin/sh\nsleep 5\n").expect("write slow wl-copy");
+        neodesk_test_program::write_program(&fake_wl, "#!/bin/sh\nsleep 5\n").expect("write slow wl-copy");
         let err = copy_text_with("hello", Some(bin_dir.path().as_os_str().to_owned()), Duration::from_millis(50))
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
 
-        std::fs::write(&fake_wl, "#!/nonexistent-neodesk-interp\n").expect("write broken wl-copy");
+        neodesk_test_program::write_program(&fake_wl, "#!/nonexistent-neodesk-interp\n").expect("write broken wl-copy");
         let err =
             copy_text_with("hello", Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(1)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);

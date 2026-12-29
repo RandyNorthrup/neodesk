@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -64,15 +63,14 @@ fn fake_systemd_run(folder: &Path) -> PathBuf {
     fs::create_dir_all(&bin).unwrap();
     let record = folder.join("systemd-run.args");
     let script = bin.join("systemd-run");
-    fs::write(
+    neodesk_test_program::write_program(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\nwhile [ \"$1\" != \"--\" ]; do shift; done; shift\nexec \"$@\"\n",
             record.display()
         ),
     )
     .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     record
 }
 
@@ -324,8 +322,11 @@ fn text_is_copied_with_wl_copy_as_one_argument() {
     let scratch = tempfile::tempdir().unwrap();
     let record = scratch.path().join("wl-copy.args");
     let script = scratch.path().join("wl-copy");
-    fs::write(&script, format!("#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\n", record.display())).unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    neodesk_test_program::write_program(
+        &script,
+        &format!("#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\n", record.display()),
+    )
+    .unwrap();
     assert!(copy_in(&format!("{}:/usr/bin:/bin", scratch.path().display())).contains("copied"));
     assert_eq!(recorded(&record), ["--", "it's -- \"text\"", ""]);
     let empty = scratch.path().join("empty");
