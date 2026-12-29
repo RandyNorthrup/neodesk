@@ -1496,10 +1496,15 @@ pub fn parse_apk_signing_block(apk_path: &Path, zip: &ValidatedZipArchive) -> Re
 
     let pairs_end = block.len().saturating_sub(24);
     let mut pos = 8_usize;
-    while pos + 12 <= pairs_end {
-        let Some(pair_len_u64) = read_u64_le(&block, pos) else { break };
+    while pos < pairs_end {
+        if pos + 12 > pairs_end {
+            return Err("trailing bytes in APK Signing Block".to_owned());
+        }
+        let pair_len_u64 =
+            read_u64_le(&block, pos).ok_or_else(|| "truncated APK Signing Block pair length".to_owned())?;
         pos += 8;
-        let Ok(pair_len) = usize::try_from(pair_len_u64) else { break };
+        let pair_len =
+            usize::try_from(pair_len_u64).map_err(|_| "APK Signing Block pair length overflow".to_owned())?;
         if pair_len < 4 || pos.saturating_add(pair_len) > pairs_end {
             return Err("truncated APK Signing Block ID-value pair".to_owned());
         }
@@ -1507,9 +1512,24 @@ pub fn parse_apk_signing_block(apk_path: &Path, zip: &ValidatedZipArchive) -> Re
         let value = &block[pos + 4..pos + pair_len];
         pos += pair_len;
         match pair_id {
-            APK_SIG_V2_BLOCK_ID => v2 = Some(parse_apk_scheme_signers(value, false)?),
-            APK_SIG_V3_BLOCK_ID => v3 = Some(parse_apk_scheme_signers(value, true)?),
-            APK_SIG_V31_BLOCK_ID => v31 = Some(parse_apk_scheme_signers(value, true)?),
+            APK_SIG_V2_BLOCK_ID => {
+                if v2.is_some() {
+                    return Err("duplicate APK Signature Scheme v2 block".to_owned());
+                }
+                v2 = Some(parse_apk_scheme_signers(value, false)?);
+            }
+            APK_SIG_V3_BLOCK_ID => {
+                if v3.is_some() {
+                    return Err("duplicate APK Signature Scheme v3 block".to_owned());
+                }
+                v3 = Some(parse_apk_scheme_signers(value, true)?);
+            }
+            APK_SIG_V31_BLOCK_ID => {
+                if v31.is_some() {
+                    return Err("duplicate APK Signature Scheme v3.1 block".to_owned());
+                }
+                v31 = Some(parse_apk_scheme_signers(value, true)?);
+            }
             _ => {}
         }
     }
@@ -1906,6 +1926,9 @@ pub fn parse_index_v2(repo: &FdroidRepo, raw: &str) -> Result<Vec<FdroidPackage>
 
     let mut out = Vec::with_capacity(packages_obj.len());
     for (pkg_id, entry) in packages_obj {
+        if !crate::android::is_valid_package_name(pkg_id) {
+            continue;
+        }
         let meta = entry.get("metadata");
         let name = {
             let n = pick_localized(meta.and_then(|m| m.get("name")));

@@ -958,6 +958,14 @@ fn verify_downloaded_apk(
 
     // 3b. Full cryptographic APK Signature Scheme v2/v3/v3.1 verification (preferred over v1).
     if let Some(sig_block) = parse_apk_signing_block(apk_path, &zip)? {
+        for entry in &zip.entries {
+            if entry.data_offset.saturating_add(entry.compressed_size) > sig_block.block_start {
+                return Err(format!(
+                    "APK ZIP entry '{}' overlaps unhashed APK Signing Block Section 2",
+                    sanitize_terminal_text(&entry.name)
+                ));
+            }
+        }
         let v2_dir = work_dir.join("apk-v2-verify");
         fs::create_dir_all(&v2_dir).map_err(|e| format!("mkdir apk-v2-verify: {e}"))?;
         let mut ctx = ApkV2VerifyCtx {
@@ -971,6 +979,11 @@ fn verify_downloaded_apk(
         let mut verified_fps = Vec::new();
         for (idx, signer) in sig_block.signers.iter().enumerate() {
             verified_fps.push(verify_apk_v2_signer(&mut ctx, signer, idx)?);
+        }
+        if sig_block.scheme_id == neodesk_compat_core::fdroid::APK_SIG_V2_BLOCK_ID
+            && !verified_fps.iter().all(|fp| expected_signers.contains(fp))
+        {
+            return Err(format!("APK v2 contains unpinned extra signer(s) ({})", verified_fps.join(", ")));
         }
         let matched = verified_fps.iter().find(|fp| expected_signers.contains(fp)).cloned();
         return matched.ok_or_else(|| {
@@ -1224,7 +1237,7 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                         out_line(&format!(
                             "{:<26} {:<36} {:<12} {:<12} {}",
                             truncate_col(&sanitize_terminal_text(&p.name), 25),
-                            truncate_col(&p.package_id, 35),
+                            truncate_col(&sanitize_terminal_text(&p.package_id), 35),
                             truncate_col(&sanitize_terminal_text(ver), 11),
                             truncate_col(&p.repo_id, 11),
                             truncate_col(&sanitize_terminal_text(&p.summary), 38),
@@ -1254,7 +1267,7 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                         return ExitCode::FAILURE;
                     };
                     out_line(&format!("Name:        {}", sanitize_terminal_text(&pkg.name)));
-                    out_line(&format!("Package ID:  {}", pkg.package_id));
+                    out_line(&format!("Package ID:  {}", sanitize_terminal_text(&pkg.package_id)));
                     out_line(&format!("Repository:  {} ({})", pkg.repo_id, pkg.repo_base_url));
                     if !pkg.license.is_empty() {
                         out_line(&format!("License:     {}", sanitize_terminal_text(&pkg.license)));
@@ -1319,7 +1332,11 @@ pub fn run_fdroid_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                                     sanitize_terminal_text(query)
                                 ));
                                 for m in name_matches {
-                                    err_line(&format!("  {} ({})", m.package_id, m.repo_id));
+                                    err_line(&format!(
+                                        "  {} ({})",
+                                        sanitize_terminal_text(&m.package_id),
+                                        sanitize_terminal_text(&m.repo_id)
+                                    ));
                                 }
                                 return ExitCode::FAILURE;
                             }
