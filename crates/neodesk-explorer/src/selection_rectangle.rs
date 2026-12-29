@@ -95,6 +95,15 @@ impl Rectangles {
         made.push((widget.downgrade(), list_item.downgrade()));
     }
 
+    /// The row's Name cell or the tile showing the item at `uri`, and its list item, if the list has made one.
+    pub fn cell_of(&self, uri: &str) -> Option<(gtk::Widget, gtk::ListItem)> {
+        self.made.borrow().iter().find_map(|(widget, list_item)| {
+            let (widget, list_item) = (widget.upgrade()?, list_item.upgrade()?);
+            let shows = list_item.item().as_ref().and_then(item_of).is_some_and(|item| item.uri == uri);
+            (shows && widget.is_mapped()).then_some((widget, list_item))
+        })
+    }
+
     fn take_presses(self: &Rc<Self>) {
         let drag = gtk::GestureDrag::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
         drag.set_propagation_phase(gtk::PropagationPhase::Capture);

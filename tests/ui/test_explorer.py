@@ -274,10 +274,11 @@ def test_renaming_in_place_works_in_every_layout(tmp_path: Path, layout: str) ->
         select(explorer, "notes")
         explorer.key("F2")
         assert explorer.wait(lambda: explorer.editing("notes.md")), "F2 renames in place"
-        explorer.type("renamed")  # the name without its extension is selected
+        # the name without its extension is selected; the new one belongs behind the other items
+        explorer.type("zebra")
         explorer.key("Return")
-        assert explorer.wait((documents / "renamed.md").exists)
-        assert explorer.wait(lambda: any(r.startswith("renamed.md") for r in explorer.selected_rows())), (
+        assert explorer.wait((documents / "zebra.md").exists)
+        assert explorer.wait(lambda: any(r.startswith("zebra.md") for r in explorer.selected_rows())), (
             "it stays selected"
         )
         for made, way in (("New file", "Return"), ("Second", "Escape")):

@@ -712,6 +712,7 @@ impl Window {
 
     fn close_tab_of(&self, tab: &Rc<Tab>) {
         let Some(index) = self.index_of(tab) else { return };
+        tab.commit_rename();
         let open = self.tabs.borrow_mut().remove(index);
         self.closed.borrow_mut().push(vec![open.tab.place()]);
         self.titlebar.tabs.remove(&open.button.widget);
@@ -758,7 +759,7 @@ impl Window {
             tab::Event::Activated(item) => self.open_items(&[item]),
             tab::Event::NewTab(place) => self.add_tab(place, false),
             tab::Event::Menu(item, widget, x, y) => self.item_menu(item.as_deref(), &widget, x, y),
-            tab::Event::Rename(item, name) => self.rename(&item, &name),
+            tab::Event::Rename(item, name) => self.rename(tab, &item, &name),
             tab::Event::Resize(larger) => self.resize_layout(larger),
             tab::Event::Drop(dropped) => self.dropped(&dropped),
             tab::Event::MountSmb(uri) => {
@@ -1491,7 +1492,7 @@ impl Window {
         );
     }
 
-    fn rename(&self, item: &Rc<Item>, name: &str) {
+    fn rename(&self, tab: &Rc<Tab>, item: &Rc<Item>, name: &str) {
         let policy = AccountRestrictions::load_current_user();
         if policy.enabled && policy.files.read_only_files {
             dialogs::tell(
@@ -1509,9 +1510,7 @@ impl Window {
                     if let Some(record) = record {
                         jobs::record(&self.services, record);
                     }
-                    if let Some(tab) = self.tab() {
-                        tab.renamed(&item.uri, renamed.uri());
-                    }
+                    tab.renamed(&item.uri, renamed.uri());
                 }
                 Err(err) => dialogs::tell(self.window.upcast_ref(), strings::RENAME_FAILED, &err.message),
             }
@@ -1520,13 +1519,13 @@ impl Window {
         let old_extension = item.extension().to_owned();
         let new_extension = name.rfind('.').filter(|at| *at > 0).map_or("", |at| &name[at + 1..]).to_owned();
         let is_dir = item.is_dir;
-        let (item, name) = (Rc::clone(item), name.to_owned());
+        let (tab, item, name) = (Rc::downgrade(tab), Rc::clone(item), name.to_owned());
         let go = move || {
             let Some(window) = weak.upgrade() else { return };
             match operations::rename(&Location::from_uri(&item.uri), &name) {
                 Ok((renamed, record)) => {
                     jobs::record(&window.services, record);
-                    if let Some(tab) = window.tab() {
+                    if let Some(tab) = tab.upgrade() {
                         tab.renamed(&item.uri, renamed.uri());
                     }
                 }
@@ -1826,6 +1825,7 @@ impl Window {
     /// The context menu for the selection (or the folder itself) (CTX-01, CTX-02).
     fn item_menu(&self, item: Option<&Item>, widget: &gtk::Widget, x: f64, y: f64) {
         let Some(tab) = self.tab() else { return };
+        tab.stop_rename_wait();
         let place = tab.place();
         let menu = gio::Menu::new();
         let section = |items: &[(&str, &str)]| {
@@ -2943,6 +2943,7 @@ impl Window {
 
     fn set_split_open(&self, open: bool, place: Option<Place>) {
         if !open {
+            self.commit_renames();
             self.split.set_end_child(None::<&gtk::Widget>);
             self.secondary.replace(None);
             self.secondary_active.set(false);
@@ -3168,6 +3169,7 @@ fn wire_split_events(me: &Rc<Window>, tab: &Rc<Tab>) {
                 }
             }
             tab::Event::Drop(drop) => window.dropped(&drop),
+            tab::Event::Rename(item, name) => window.rename(tab, &item, &name),
             tab::Event::Menu(item, widget, x, y) => {
                 window.set_secondary_active(true);
                 window.item_menu(item.as_deref(), &widget, x, y);
@@ -4127,6 +4129,14 @@ impl Window {
                 }
             });
         });
+    }
+
+    /// Keep the name typed so far where an item is renamed: what shows it is about to go.
+    pub fn commit_renames(&self) {
+        let secondary = self.secondary.borrow().as_ref().map(|pane| Rc::clone(&pane.tab));
+        for tab in self.tab().into_iter().chain(secondary) {
+            tab.commit_rename();
+        }
     }
 
     /// Its tabs' places and the one shown (what the session keeps).
