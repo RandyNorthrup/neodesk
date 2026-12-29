@@ -1,0 +1,253 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Mon, 28 Dec 2026 21:00:00 -0800
+Subject: [PATCH] win32u: Use added fonts at once, and remove fonts that were added from
+ memory.
+
+A font that is created is kept in a cache under its LOGFONT, also after
+the program deleted it. The cache was not touched when the program added
+or removed fonts. So the same LOGFONT still gave the replacement font
+after the right one was added, and the removed font after it was removed.
+
+RemoveFontMemResourceEx() was a stub that returned TRUE. Handles are now
+remembered, so removing works once and fails for unknown handles, as on
+Windows 11. They also fit into 32 bits.
+
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index 53b0eb3..bf19c0c 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -1118,7 +1118,10 @@ static void release_face( struct gdi_font_face *face )
+     free( face );
+ }
+ 
+-static int remove_font( const WCHAR *file, DWORD flags )
++static void outdate_cached_fonts(void);
++
++/* remove the faces of a file, or of a font in memory if there is no file */
++static int remove_font( const WCHAR *file, const void *data, DWORD flags )
+ {
+     struct gdi_font_family *family, *family_next;
+     struct gdi_font_face *face, *face_next;
+@@ -1130,9 +1133,9 @@ static int remove_font( const WCHAR *file, DWORD flags )
+         family->refcount++;
+         LIST_FOR_EACH_ENTRY_SAFE( face, face_next, &family->faces, struct gdi_font_face, entry )
+         {
+-            if (!face->file) continue;
++            if (!file != !face->file) continue;
+             if (LOWORD(face->flags) != LOWORD(flags)) continue;
+-            if (!wcsicmp( face->file, file ))
++            if (file ? !wcsicmp( face->file, file ) : face->data_ptr == data)
+             {
+                 TRACE( "removing matching face %s refcount %d\n", debugstr_w(face->file), face->refcount );
+                 release_face( face );
+@@ -1141,6 +1144,7 @@ static int remove_font( const WCHAR *file, DWORD flags )
+ 	}
+         release_family( family );
+     }
++    if (count) outdate_cached_fonts();
+     pthread_mutex_unlock( &font_lock );
+     return count;
+ }
+@@ -2947,7 +2951,7 @@ static unsigned int unused_font_count;
+ static BOOL fontcmp( const struct gdi_font *font, DWORD hash, const LOGFONTW *lf,
+                      const FMAT2 *matrix, BOOL can_use_bitmap )
+ {
+-    if (font->hash != hash) return TRUE;
++    if (font->hash != hash || font->outdated) return TRUE;
+     if (memcmp( &font->matrix, matrix, sizeof(*matrix))) return TRUE;
+     if (memcmp( &font->lf, lf, offsetof(LOGFONTW, lfFaceName))) return TRUE;
+     if (!font->can_use_bitmap != !can_use_bitmap) return TRUE;
+@@ -2979,6 +2983,22 @@ static DWORD hash_font( const LOGFONTW *lf, const FMAT2 *matrix, BOOL can_use_bi
+     return hash;
+ }
+ 
++/* Fonts were added or removed, so the same LOGFONT can mean another font now. font_lock must be held. */
++static void outdate_cached_fonts(void)
++{
++    struct gdi_font *font, *next;
++
++    LIST_FOR_EACH_ENTRY_SAFE( font, next, &unused_gdi_font_list, struct gdi_font, unused_entry )
++    {
++        list_remove( &font->entry );
++        list_remove( &font->unused_entry );
++        free_gdi_font( font );
++    }
++    unused_font_count = 0;
++    /* these are still selected into a DC */
++    LIST_FOR_EACH_ENTRY( font, &gdi_font_list, struct gdi_font, entry ) font->outdated = TRUE;
++}
++
+ static void cache_gdi_font( struct gdi_font *font )
+ {
+     static DWORD cache_num = 1;
+@@ -6613,14 +6633,14 @@ static int add_system_font_resource( const WCHAR *file, DWORD flags )
+     /* try in %WINDIR%/fonts, needed for Fotobuch Designer */
+     get_fonts_win_dir_path( file, path );
+     pthread_mutex_lock( &font_lock );
+-    ret = font_funcs->add_font( path, flags );
++    if ((ret = font_funcs->add_font( path, flags ))) outdate_cached_fonts();
+     pthread_mutex_unlock( &font_lock );
+     /* try in datadir/fonts (or builddir/fonts), needed for Magic the Gathering Online */
+     if (!ret)
+     {
+         get_fonts_data_dir_path( file, path );
+         pthread_mutex_lock( &font_lock );
+-        ret = font_funcs->add_font( path, flags );
++        if ((ret = font_funcs->add_font( path, flags ))) outdate_cached_fonts();
+         pthread_mutex_unlock( &font_lock );
+     }
+     return ret;
+@@ -6632,10 +6652,10 @@ static BOOL remove_system_font_resource( LPCWSTR file, DWORD flags )
+     int ret;
+ 
+     get_fonts_win_dir_path( file, path );
+-    if (!(ret = remove_font( path, flags )))
++    if (!(ret = remove_font( path, NULL, flags )))
+     {
+         get_fonts_data_dir_path( file, path );
+-        ret = remove_font( path, flags );
++        ret = remove_font( path, NULL, flags );
+     }
+     return ret;
+ }
+@@ -6650,7 +6670,7 @@ static int add_font_resource( LPCWSTR file, DWORD flags )
+ 
+         if (!(flags & FR_PRIVATE)) addfont_flags |= ADDFONT_ADD_TO_CACHE;
+         pthread_mutex_lock( &font_lock );
+-        ret = font_funcs->add_font( file, addfont_flags );
++        if ((ret = font_funcs->add_font( file, addfont_flags ))) outdate_cached_fonts();
+         pthread_mutex_unlock( &font_lock );
+     }
+     else if (!wcschr( file, '\\' ))
+@@ -6668,7 +6688,7 @@ static BOOL remove_font_resource( LPCWSTR file, DWORD flags )
+         DWORD addfont_flags = ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE;
+ 
+         if (!(flags & FR_PRIVATE)) addfont_flags |= ADDFONT_ADD_TO_CACHE;
+-        ret = remove_font( file, addfont_flags );
++        ret = remove_font( file, NULL, addfont_flags );
+     }
+     else if (!wcschr( file, '\\' ))
+         ret = remove_system_font_resource( file, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE );
+@@ -7025,12 +7045,23 @@ INT WINAPI NtGdiAddFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWO
+     return add_font_resource( str, flags );
+ }
+ 
++struct memory_font
++{
++    struct list entry;
++    HANDLE handle;
++    void *data;
++};
++
++static struct list memory_fonts = LIST_INIT( memory_fonts );
++
+ /***********************************************************************
+  *           NtGdiAddFontMemResourceEx    (win32u.@)
+  */
+ HANDLE WINAPI NtGdiAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG dv_size,
+                                          DWORD *count )
+ {
++    static unsigned int last_handle = 0x10000;
++    struct memory_font *font;
+     HANDLE ret;
+     DWORD num_fonts;
+     void *copy;
+@@ -7041,24 +7072,32 @@ HANDLE WINAPI NtGdiAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG
+         return NULL;
+     }
+     if (!font_funcs) return NULL;
+-    if (!(copy = malloc( size ))) return NULL;
++    if (!(font = malloc( sizeof(*font) ))) return NULL;
++    if (!(copy = malloc( size )))
++    {
++        free( font );
++        return NULL;
++    }
+     memcpy( copy, ptr, size );
+ 
+     pthread_mutex_lock( &font_lock );
+-    num_fonts = font_funcs->add_mem_font( copy, size, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE );
++    if ((num_fonts = font_funcs->add_mem_font( copy, size, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE )))
++    {
++        /* the handle is only good for RemoveFontMemResourceEx, and has to fit into 32 bits */
++        font->data = copy;
++        font->handle = ret = UlongToHandle( last_handle += 4 );
++        list_add_head( &memory_fonts, &font->entry );
++        outdate_cached_fonts();
++    }
+     pthread_mutex_unlock( &font_lock );
+ 
+     if (!num_fonts)
+     {
+         free( copy );
++        free( font );
+         return NULL;
+     }
+ 
+-    /* FIXME: is the handle only for use in RemoveFontMemResourceEx or should it be a true handle?
+-     * For now return something unique but quite random
+-     */
+-    ret = (HANDLE)((INT_PTR)copy ^ 0x87654321);
+-
+     __TRY
+     {
+         *count = num_fonts;
+@@ -7074,12 +7113,45 @@ HANDLE WINAPI NtGdiAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG
+     return ret;
+ }
+ 
++static BOOL is_font_data_used( const struct list *fonts, const void *data )
++{
++    const struct gdi_font *font;
++
++    LIST_FOR_EACH_ENTRY( font, fonts, const struct gdi_font, entry )
++        if (font->data_ptr == data || is_font_data_used( &font->child_fonts, data )) return TRUE;
++    return FALSE;
++}
++
+ /***********************************************************************
+  *           NtGdiRemoveFontMemResourceEx    (win32u.@)
+  */
+ BOOL WINAPI NtGdiRemoveFontMemResourceEx( HANDLE handle )
+ {
+-    FIXME( "(%p) stub\n", handle );
++    struct memory_font *font, *found = NULL;
++
++    if (!font_funcs) return FALSE;
++
++    pthread_mutex_lock( &font_lock );
++    LIST_FOR_EACH_ENTRY( font, &memory_fonts, struct memory_font, entry )
++    {
++        if (font->handle != handle) continue;
++        list_remove( &font->entry );
++        found = font;
++        break;
++    }
++    pthread_mutex_unlock( &font_lock );
++
++    if (!found)
++    {
++        WARN( "unknown font %p\n", handle );
++        return FALSE;
++    }
++    remove_font( NULL, found->data, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE );
++    pthread_mutex_lock( &font_lock );
++    /* a DC can still have the font, then its data has to stay */
++    if (!is_font_data_used( &gdi_font_list, found->data )) free( found->data );
++    pthread_mutex_unlock( &font_lock );
++    free( found );
+     return TRUE;
+ }
+ 
+diff --git a/dlls/win32u/ntgdi_private.h b/dlls/win32u/ntgdi_private.h
+index 083dad8..d301335 100644
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -279,6 +279,7 @@ struct gdi_font
+     int                    kern_count;
+     struct list            child_fonts;
+     BOOL                   child_fonts_loaded;
++    BOOL                   outdated;  /* fonts were added or removed since it was created */
+     /* the following members can be accessed without locking, they are never modified after creation */
+     void                  *private;  /* font backend private data */
+     DWORD                  handle;

@@ -865,6 +865,86 @@ fn encode_reg_logfontw(face: &str, height_px: i32, font_weight: i32) -> String {
     format!("hex:{}", format_reg_hex_bytes(&bytes))
 }
 
+/// Fonts that Windows apps take characters from which the font of the text does not have, in this order
+/// (`FontLink\SystemLink`, `file,family`). All but the last one come with `noto-fonts` and `noto-fonts-cjk`. The emoji are
+/// last because some of them are plain symbols in the fonts before (#194).
+const LINKED_FONTS: [&str; 74] = [
+    "NotoSansCJK-Regular.ttc,Noto Sans CJK JP",
+    "NotoSansCJK-Regular.ttc,Noto Sans CJK SC",
+    "NotoSansCJK-Regular.ttc,Noto Sans CJK KR",
+    "NotoSansSymbols2-Regular.ttf,Noto Sans Symbols 2",
+    "NotoSansDevanagari-Regular.ttf,Noto Sans Devanagari",
+    "NotoSansThai-Regular.ttf,Noto Sans Thai",
+    "NotoSansHebrew-Regular.ttf,Noto Sans Hebrew",
+    "NotoSansSinhala-Regular.ttf,Noto Sans Sinhala",
+    "NotoSerifTibetan-Regular.ttf,Noto Serif Tibetan",
+    "NotoSansThaana-Regular.ttf,Noto Sans Thaana",
+    "NotoSans-Regular.ttf,Noto Sans",
+    "NotoSansMath-Regular.ttf,Noto Sans Math",
+    "NotoSansYi-Regular.ttf,Noto Sans Yi",
+    "NotoSansEgyptianHieroglyphs-Regular.ttf,Noto Sans EgyptHiero",
+    "NotoSansCanadianAboriginal-Regular.ttf,Noto Sans Canadian Aboriginal",
+    "NotoSansEthiopic-Regular.ttf,Noto Sans Ethiopic",
+    "NotoSansSymbols-Regular.ttf,Noto Sans Symbols",
+    "NotoSansVai-Regular.ttf,Noto Sans Vai",
+    "NotoSansArabic-Regular.ttf,Noto Sans Arabic",
+    "NotoSansMyanmar-Regular.ttf,Noto Sans Myanmar",
+    "NotoSansGeorgian-Regular.ttf,Noto Sans Georgian",
+    "NotoSansCherokee-Regular.ttf,Noto Sans Cherokee",
+    "NotoSansMongolian-Regular.ttf,Noto Sans Mongolian",
+    "NotoSansKhmer-Regular.ttf,Noto Sans Khmer",
+    "NotoSansCoptic-Regular.ttf,Noto Sans Coptic",
+    "NotoSansMalayalam-Regular.ttf,Noto Sans Malayalam",
+    "NotoSansBrahmi-Regular.ttf,Noto Sans Brahmi",
+    "NotoSansTelugu-Regular.ttf,Noto Sans Telugu",
+    "NotoSansBengali-Regular.ttf,Noto Sans Bengali",
+    "NotoSansArmenian-Regular.ttf,Noto Sans Armenian",
+    "NotoSansGlagolitic-Regular.ttf,Noto Sans Glagolitic",
+    "NotoSansOriya-Regular.ttf,Noto Sans Oriya",
+    "NotoSansKannada-Regular.ttf,Noto Sans Kannada",
+    "NotoSansGujarati-Regular.ttf,Noto Sans Gujarati",
+    "NotoSansJavanese-Regular.ttf,Noto Sans Javanese",
+    "NotoSansRunic-Regular.ttf,Noto Sans Runic",
+    "NotoSansAdlam-Regular.ttf,Noto Sans Adlam",
+    "NotoSansBamum-Regular.ttf,Noto Sans Bamum",
+    "NotoSansLao-Regular.ttf,Noto Sans Lao",
+    "NotoSansNewTaiLue-Regular.ttf,Noto Sans New Tai Lue",
+    "NotoSansDeseret-Regular.ttf,Noto Sans Deseret",
+    "NotoSansGurmukhi-Regular.ttf,Noto Sans Gurmukhi",
+    "NotoSansSyriac-Regular.ttf,Noto Sans Syriac",
+    "NotoSansOldTurkic-Regular.ttf,Noto Sans Old Turkic",
+    "NotoSansOsage-Regular.ttf,Noto Sans Osage",
+    "NotoSansTamil-Regular.ttf,Noto Sans Tamil",
+    "NotoSansChakma-Regular.ttf,Noto Sans Chakma",
+    "NotoSansKharoshthi-Regular.ttf,Noto Sans Kharoshthi",
+    "NotoSansMeeteiMayek-Regular.ttf,Noto Sans Meetei Mayek",
+    "NotoSansNKo-Regular.ttf,Noto Sans NKo",
+    "NotoSansTifinagh-Regular.ttf,Noto Sans Tifinagh",
+    "NotoSansPhagsPa-Regular.ttf,Noto Sans PhagsPa",
+    "NotoSansLisu-Regular.ttf,Noto Sans Lisu",
+    "NotoSansOlChiki-Regular.ttf,Noto Sans Ol Chiki",
+    "NotoSansElbasan-Regular.ttf,Noto Sans Elbasan",
+    "NotoSansOldItalic-Regular.ttf,Noto Sans Old Italic",
+    "NotoSansTaiLe-Regular.ttf,Noto Sans Tai Le",
+    "NotoSansSoraSompeng-Regular.ttf,Noto Sans Sora Sompeng",
+    "NotoSansOldSouthArabian-Regular.ttf,Noto Sans Old South Arabian",
+    "NotoSansImperialAramaic-Regular.ttf,Noto Sans ImpAramaic",
+    "NotoSansOsmanya-Regular.ttf,Noto Sans Osmanya",
+    "NotoSansBuginese-Regular.ttf,Noto Sans Buginese",
+    "NotoSansInscriptionalParthian-Regular.ttf,Noto Sans Inscriptional Parthian",
+    "NotoSansOgham-Regular.ttf,Noto Sans Ogham",
+    "NotoSansGothic-Regular.ttf,Noto Sans Gothic",
+    "NotoSansInscriptionalPahlavi-Regular.ttf,Noto Sans InsPahlavi",
+    "NotoSansMeroitic-Regular.ttf,Noto Sans Meroitic",
+    "NotoSansBalinese-Regular.ttf,Noto Sans Balinese",
+    "NotoSansMono-Regular.ttf,Noto Sans Mono",
+    "NotoSansTirhuta-Regular.ttf,Noto Sans Tirhuta",
+    "NotoSansGrantha-Regular.ttf,Noto Sans Grantha",
+    "NotoSansSiddham-Regular.ttf,Noto Sans Siddham",
+    "NotoSerifDivesAkuru-Regular.ttf,Noto Serif Dives Akuru",
+    "NeoDeskEmoji.ttf,NeoDesk Emoji",
+];
+
 /// Generate a pure-text `.reg` file configuring graphics driver (`wayland`/`x11`), disabling
 /// `winemenubuilder`, silencing crash popups, enabling `ClearType` font smoothing, setting DPI,
 /// and syncing NeoDesk's active theme palette.
@@ -1127,6 +1207,7 @@ pub fn render_registry_patch_with_options(
         ("NeoDesk Serif Bold (TrueType)", "NeoDeskSerifBold.ttf"),
         ("NeoDesk Serif Italic (TrueType)", "NeoDeskSerifItalic.ttf"),
         ("NeoDesk Serif Bold Italic (TrueType)", "NeoDeskSerifBoldItalic.ttf"),
+        ("NeoDesk Emoji (TrueType)", "NeoDeskEmoji.ttf"),
         ("NeoDesk UI (TrueType)", "NeoDeskUI.ttf"),
         ("NeoDesk UI Bold (TrueType)", "NeoDeskUIBold.ttf"),
         ("NeoDesk UI Light (TrueType)", "NeoDeskUILight.ttf"),
@@ -1188,18 +1269,7 @@ pub fn render_registry_patch_with_options(
     // Multilingual & symbol glyph fallback chain strictly on Tahoma (#144): Wine applies
     // Tahoma's SystemLink list to every font as its default fallback chain, whereas setting
     // a SystemLink entry on an uninstalled/aliased face causes incorrect metrics.
-    let tahoma_links = encode_reg_multi_sz(&[
-        "NotoSansCJK-Regular.ttc,Noto Sans CJK JP",
-        "NotoSansCJK-Regular.ttc,Noto Sans CJK SC",
-        "NotoSansCJK-Regular.ttc,Noto Sans CJK KR",
-        "NotoSansSymbols2-Regular.ttf,Noto Sans Symbols 2",
-        "NotoSansDevanagari-Regular.ttf,Noto Sans Devanagari",
-        "NotoSansThai-Regular.ttf,Noto Sans Thai",
-        "NotoSansHebrew-Regular.ttf,Noto Sans Hebrew",
-        "NotoSansSinhala-Regular.ttf,Noto Sans Sinhala",
-        "NotoSerifTibetan-Regular.ttf,Noto Serif Tibetan",
-        "NotoSansThaana-Regular.ttf,Noto Sans Thaana",
-    ]);
+    let tahoma_links = encode_reg_multi_sz(&LINKED_FONTS);
     let _ = write!(
         out,
         "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink]\r\n\
@@ -1763,6 +1833,8 @@ mod tests {
         assert!(reg.contains("\"MS Shell Dlg 2\"=\"Tahoma\""));
         assert!(reg.contains("\"Tahoma\"=-"));
         assert!(reg.contains("FontLink\\SystemLink]\r\n\"Tahoma\"=hex(7):"));
+        assert!(reg.contains(&format!("\"Tahoma\"={}\r\n", encode_reg_multi_sz(&LINKED_FONTS))));
+        assert!(reg.contains("\"NeoDesk Emoji (TrueType)\"=\"NeoDeskEmoji.ttf\""));
         assert!(reg.contains("\"CaptionHeight\"=\"-330\""));
         assert!(reg.contains("\"CaptionWidth\"=\"-540\""));
         assert!(reg.contains("\"MenuHeight\"=\"-285\""));
@@ -2004,6 +2076,19 @@ mod tests {
         assert!(!pfx.exists());
         assert!(!desktop_file.exists());
         assert!(!icon_file.exists());
+    }
+
+    #[test]
+    fn linked_fonts_have_a_file_and_a_name_that_gdi_can_use() {
+        let mut seen = std::collections::HashSet::new();
+        for entry in LINKED_FONTS {
+            let (file, family) = entry.split_once(',').expect("file,family");
+            assert!(matches!(file.rsplit_once('.'), Some((_, "ttf" | "ttc"))), "{entry}");
+            assert!(!family.is_empty() && !family.contains(',') && family.trim() == family, "{entry}");
+            assert!(seen.insert(entry), "{entry} is listed twice");
+        }
+        let emoji = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/os/fonts/neodesk-win/wine/NeoDeskEmoji.ttf");
+        assert!(emoji.is_file());
     }
 
     #[test]
