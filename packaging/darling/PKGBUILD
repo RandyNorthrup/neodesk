@@ -191,6 +191,7 @@ build() {
 		--disable-debug \
 		--disable-avdevice \
 		--disable-avfilter \
+		--disable-vulkan \
 		--enable-pic \
 		--enable-gpl \
 		--enable-version3 \
