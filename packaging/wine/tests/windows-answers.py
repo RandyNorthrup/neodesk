@@ -31,6 +31,7 @@ LIBRARIES = {
     "text-threads": ["-lgdi32", "-lusp10"],
     "links": ["-lshell32"],
     "device-names": [],
+    "letter-case": [],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
@@ -185,6 +186,10 @@ case of replaced file: app: empty@ file.txt full@ Old.txt sub\ sub\file.txt sub\
     "device-names": """by device name: 0
 with a similar device: 0
 parts of the name: answered
+""",
+    "letter-case": """ASCII letters: 15 of 15 found, 15 changed
+other letters: 15 of 15 found, 15 changed
+a short name: 15 of 15 found, 15 changed
 """,
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.

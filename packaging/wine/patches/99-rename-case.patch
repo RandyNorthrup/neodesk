@@ -8,7 +8,8 @@ a file that replaces another one kept the spelling of the replaced file.
 
 Send the name with the spelling that was asked for. On file systems that
 ignore case (FAT, exFAT) rename() does nothing in this case, so go over a
-temporary name there.
+temporary name there. The same where FAT refuses the new name because of the
+short name that the file itself has, which happens with letters outside ASCII.
 
 diff --git a/dlls/kernel32/tests/file.c b/dlls/kernel32/tests/file.c
 index dee9899..af555ba 100644
@@ -157,10 +158,10 @@ index 5207f97..4721a50 100644
              free( unix_name );
              free( nt_name.Buffer );
 diff --git a/server/fd.c b/server/fd.c
-index 44efd80..8c629a4 100644
+index 44efd80..46b284b 100644
 --- a/server/fd.c
 +++ b/server/fd.c
-@@ -1145,6 +1145,57 @@ static int is_link_name( const char *name )
+@@ -1145,6 +1145,73 @@ static int is_link_name( const char *name )
      return name && !lstat( name, &st ) && S_ISLNK( st.st_mode );
  }
  
@@ -215,10 +216,26 @@ index 44efd80..8c629a4 100644
 +    return ret;
 +}
 +
++static int rename_file( const char *old_name, const char *new_name, int only_case )
++{
++    struct stat st;
++
++    if (only_case) return rename_case( old_name, new_name );
++    if (!rename( old_name, new_name )) return 0;
++    /* On FAT Linux finds letters outside ASCII only as they are written, but refuses the new name because
++     * the file itself has the same short name. If it is the short name of another file, this fails too. */
++    if (errno == EEXIST && lstat( new_name, &st ) && errno == ENOENT)
++    {
++        if (is_same_dir( old_name, new_name )) return rename_case( old_name, new_name );
++        errno = EEXIST;
++    }
++    return -1;
++}
++
  static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
  {
      /* make sure it is still the same file */
-@@ -2943,7 +2994,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -2943,7 +3010,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
      struct inode *inode;
      struct stat st, st2;
      char *name;
@@ -227,7 +244,7 @@ index 44efd80..8c629a4 100644
      const unsigned int replace = flags & FILE_RENAME_REPLACE_IF_EXISTS;
  
      if (!fd->inode || !fd->unix_name)
-@@ -2994,34 +3045,41 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -2994,34 +3061,41 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
          int is_same = !fstat( fd->unix_fd, &st2 ) && st.st_ino == st2.st_ino && st.st_dev == st2.st_dev;
  
          /* a link is not the same as the file it leads to, or as another link to that file */
@@ -275,7 +292,7 @@ index 44efd80..8c629a4 100644
              !(flags & FILE_RENAME_IGNORE_READONLY_ATTRIBUTE))
          {
              set_error( STATUS_ACCESS_DENIED );
-@@ -3029,7 +3087,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -3029,7 +3103,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
          }
  
          /* can't replace an opened file; a link does not count as opened when the file it leads to is */
@@ -284,7 +301,7 @@ index 44efd80..8c629a4 100644
          {
              int is_empty = list_empty( &inode->open );
              release_object( inode );
-@@ -3042,7 +3100,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -3042,7 +3116,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
  
          /* link() expects that the target doesn't exist */
          /* rename() cannot replace files with directories */
@@ -293,12 +310,12 @@ index 44efd80..8c629a4 100644
          {
              if (unlink( name ))
              {
-@@ -3065,7 +3123,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -3065,7 +3139,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
          return;
      }
  
 -    if (rename( fd->unix_name, name ))
-+    if (only_case ? rename_case( fd->unix_name, name ) : rename( fd->unix_name, name ))
++    if (rename_file( fd->unix_name, name, only_case ))
      {
          file_set_error();
          goto failed;
