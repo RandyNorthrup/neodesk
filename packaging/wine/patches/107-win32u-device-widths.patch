@@ -1,0 +1,124 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 11:45:00 -0800
+Subject: [PATCH] win32u: Use the character widths that a font gives for a size.
+
+A font can say how wide each of its characters is at a size, in its
+horizontal device metrics (hdmx). Windows takes these widths for every
+quality of text. Wine never read them, and made the glyph as wide as its
+black-and-white hints did, so text was up to a few pixels wider or
+narrower than the program had planned for (#258).
+
+Read the table, and fit the glyph to the width that it gives.
+
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+index b5c0ca4..0199d26 100644
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -215,6 +215,9 @@ struct font_private_data
+     FT_Size mono_size;    /* NEUTRON: second size object, used for the MONO loads of an instructed face */
+     int mono_size_failed; /* NEUTRON: it could not be made; MONO loads use the main size */
+     FT_Pos stem;          /* NEUTRON: natural vertical stem width at this size (26.6), 0 if unknown */
++    int device_checked;   /* device_widths is valid */
++    UINT device_count;    /* number of glyphs in device_widths */
++    BYTE *device_widths;  /* advance widths of all glyphs at this size in pixels, from the hdmx table */
+ };
+ 
+ static inline FT_Face get_ft_face( struct gdi_font *font )
+@@ -1714,6 +1717,7 @@ static void freetype_destroy_font( struct gdi_font *font )
+ 
+     if (data->ft_face) pFT_Done_Face( data->ft_face );
+     if (data->mapping) unmap_font_file( data->mapping );
++    free( data->device_widths );
+     free( data );
+ }
+ 
+@@ -3396,6 +3400,40 @@ static FT_Pos get_natural_stem( struct gdi_font *font, FT_Face ft_face )
+     return data->stem;
+ }
+ 
++/* The advance (26.6) that the font gives for the glyph at this size in its horizontal device metrics, 0 if there is
++ * none. Windows takes it for every quality, and FreeType doesn't read the table when it only hints vertically. */
++static FT_Pos get_device_advance( struct gdi_font *font, FT_Face ft_face, FT_UInt glyph )
++{
++    struct font_private_data *data = font->private;
++
++    if (!data->device_checked)
++    {
++        struct { WORD version; WORD count; DWORD size; } header;
++        FT_UShort ppem = ft_face->size->metrics.x_ppem;
++        BYTE record[2];
++        UINT i, size;
++
++        data->device_checked = 1;
++        if (ppem != ft_face->size->metrics.y_ppem) return 0;
++        if (freetype_get_font_data( font, MS_HDMX_TAG, 0, &header, sizeof(header) ) != sizeof(header)) return 0;
++        size = GET_BE_DWORD( header.size );
++        if (size <= sizeof(record) || size > sizeof(record) + 0xffff + 3) return 0;
++        for (i = 0; i < GET_BE_WORD( header.count ); i++)
++        {
++            if (freetype_get_font_data( font, MS_HDMX_TAG, sizeof(header) + i * size, record, sizeof(record) ) != sizeof(record)) break;
++            if (record[0] < ppem) continue;
++            if (record[0] > ppem) break;  /* the sizes are in rising order */
++            if (!(data->device_widths = malloc( size - sizeof(record) ))) break;
++            if (freetype_get_font_data( font, MS_HDMX_TAG, sizeof(header) + i * size + sizeof(record), data->device_widths,
++                                        size - sizeof(record) ) == size - sizeof(record))
++                data->device_count = min( size - sizeof(record), ft_face->num_glyphs );
++            break;
++        }
++        TRACE( "device widths of %u glyphs at %u ppem\n", data->device_count, ppem );
++    }
++    return glyph < data->device_count ? data->device_widths[glyph] << 6 : 0;
++}
++
+ /* fit the loaded (x unhinted) outline to the black-and-white advance: scale x about the pen position, keep the
+  * stroke weight */
+ static void fit_glyph_to_advance( FT_GlyphSlot glyph, FT_Glyph_Metrics *metrics, FT_Pos advance, FT_Pos stem )
+@@ -3456,7 +3494,7 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+     FT_Int load_flags = get_load_flags(format);
+     FT_Matrix transform_matrices[3], *matrices = NULL;
+     BOOL vertical_metrics, one_advance;
+-    FT_Pos strike_advance = 0, compat_advance = 0, stem = 0;
++    FT_Pos strike_advance = 0, compat_advance = 0, device_advance = 0, stem = 0;
+     FT_Size main_size = NULL;
+     BOOL mono_load = FALSE;
+ 
+@@ -3476,6 +3514,10 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+ 
+     vertical_metrics = (tategaki && FT_HAS_VERTICAL(ft_face));
+ 
++    if (!(load_flags & FT_LOAD_NO_HINTING) && !matrices && !vertical_metrics && FT_IS_SFNT( ft_face ) &&
++        (device_advance = get_device_advance( font, ft_face, glyph )))
++        stem = get_natural_stem( font, ft_face );
++
+     if (one_advance && !matrices && !vertical_metrics && format != GGO_BITMAP)
+         strike_advance = get_strike_advance( ft_face, glyph );
+     else if (!one_advance && !(load_flags & FT_LOAD_NO_HINTING) && !matrices && !vertical_metrics &&
+@@ -3489,7 +3531,7 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+         else
+         {
+             stem = get_natural_stem( font, ft_face );
+-            compat_advance = get_bw_hinted_advance( font, ft_face, glyph );
++            compat_advance = device_advance ? device_advance : get_bw_hinted_advance( font, ft_face, glyph );
+         }
+     }
+ 
+@@ -3513,6 +3555,7 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+ 
+     metrics = ft_face->glyph->metrics;
+     if (strike_advance) metrics.horiAdvance = strike_advance;
++    if (device_advance && metrics.horiAdvance != device_advance) compat_advance = device_advance;
+     if (compat_advance) fit_glyph_to_advance( ft_face->glyph, &metrics, compat_advance, stem );
+     if(font->fake_bold) {
+         if (!get_bold_glyph_outline(ft_face->glyph, font->ppem, &metrics) && metrics.width)
+diff --git a/dlls/win32u/ntgdi_private.h b/dlls/win32u/ntgdi_private.h
+index d301335..a11abe6 100644
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -321,6 +321,7 @@ struct gdi_font
+ #define MS_GSUB_TAG MS_MAKE_TAG('G', 'S', 'U', 'B')
+ #define MS_KERN_TAG MS_MAKE_TAG('k', 'e', 'r', 'n')
+ #define MS_TTCF_TAG MS_MAKE_TAG('t', 't', 'c', 'f')
++#define MS_HDMX_TAG MS_MAKE_TAG('h', 'd', 'm', 'x')
+ #define MS_VDMX_TAG MS_MAKE_TAG('V', 'D', 'M', 'X')
+ 
+ #define FS_DBCS_MASK (FS_JISJAPAN | FS_CHINESESIMP | FS_WANSUNG | FS_CHINESETRAD | FS_JOHAB)
