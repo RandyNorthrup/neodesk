@@ -50,3 +50,4 @@ pub mod thumbnailing;
 pub mod thumbnails;
 pub mod trash;
 pub mod workers;
+pub mod zip;

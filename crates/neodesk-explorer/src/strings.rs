@@ -369,6 +369,26 @@ pub fn format(template: &str, values: &[i64]) -> String {
     out
 }
 
+/// An archive that was cut off or changed.
+pub const EXTRACT_DAMAGED: &str =
+    "\u{201c}{0}\u{201d} is damaged or incomplete. If you downloaded it, download it again."; // explorer: Files says only that extracting failed (#215)
+/// An archive packed in a way nothing here can unpack.
+pub const EXTRACT_UNKNOWN_METHOD: &str =
+    "\u{201c}{0}\u{201d} is compressed in a way that File Explorer does not support."; // explorer: Files says only that extracting failed (#215)
+/// The disk is full.
+pub const EXTRACT_NO_SPACE: &str = "There is not enough space on this disk to extract \u{201c}{0}\u{201d}."; // explorer: Files says only that extracting failed (#215)
+/// A folder the user may not change.
+pub const EXTRACT_NOT_ALLOWED: &str =
+    "You do not have permission to extract \u{201c}{0}\u{201d} into this folder. Copy it to another folder first."; // explorer: Files says only that extracting failed (#215)
+/// The title of the question for an archive's password.
+pub const ARCHIVE_PASSWORD_TITLE: &str = "Archive password"; // resw: ArchivePassword
+/// The question itself.
+pub const ARCHIVE_PASSWORD: &str = "\u{201c}{0}\u{201d} is protected with a password."; // explorer: Files' dialog does not say which archive it asks for (#215)
+/// The question after a password that did not fit.
+pub const ARCHIVE_PASSWORD_WRONG: &str = "The password is incorrect. Try again."; // resw: CredentialDialogIncorrectPassword
+/// The box for the password.
+pub const PASSWORD: &str = "Password"; // resw: Password
+
 /// `template` with `{0}`, `{1}` … replaced by the texts (for arguments that are names, not counts).
 #[must_use]
 pub fn with_texts(template: &str, texts: &[&str]) -> String {
