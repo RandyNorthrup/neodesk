@@ -385,7 +385,7 @@ impl NetworkPage {
                         Ok(())
                     }),
                     "0.0.0.0/0, ::/0",
-                    "Subnets routed through the tunnel (e.g. 10.10.11.0/24 for home LAN only)",
+                    "Subnets routed through the tunnel (e.g. 192.0.2.0/24 for home LAN only)",
                 ));
             }
             "openvpn" => {
