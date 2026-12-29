@@ -376,6 +376,12 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
         drive.hyprland.answers.update(workspaces_answers("HEADLESS-1", (1, 2, 3), 3))
         drive.hyprland.send("workspace>>3")
         say(results, "new workspaces get buttons", wait(lambda: drive.item("3") is not None))
+        pause(0.8)
+        say(
+            results,
+            "the preview stays hidden while the pointer rests on the clicked button",
+            tooltip_box(drive) is None,
+        )
         # The tray
         say(results, "an empty tray takes no room", not [n for n in drive.find("image") if n["window"] == 0])
         app = TrayApp(session_connection(drive))
