@@ -214,6 +214,7 @@ install_atl() {
 		curl -fsSL -o "$atl_work/tree.h" "${RAW_BASE}/packaging/atl/tree.h"
 		curl -fsSL -o "$atl_work/01-neodesk-first-stops.patch" "${RAW_BASE}/packaging/atl/01-neodesk-first-stops.patch"
 		curl -fsSL -o "$atl_work/02-neodesk-wave2.patch" "${RAW_BASE}/packaging/atl/02-neodesk-wave2.patch"
+		curl -fsSL -o "$atl_work/03-neodesk-review-fixes.patch" "${RAW_BASE}/packaging/atl/03-neodesk-review-fixes.patch"
 	fi
 	(cd "$atl_work" && makepkg --syncdeps --noconfirm)
 	sudo pacman -U --noconfirm --ask 4 "$atl_work"/android-translation-layer-neodesk-*.pkg.tar.zst

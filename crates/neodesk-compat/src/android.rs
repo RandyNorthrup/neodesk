@@ -21,7 +21,38 @@ use neodesk_core::paths::XdgDirs;
 
 /// Installed direct-on-Linux Android runtime binary (`android-translation-layer-neodesk`).
 pub const ATL_BIN: &str = "/usr/bin/android-translation-layer";
+const BWRAP_BIN: &str = "/usr/bin/bwrap";
 const BSDTAR: &str = "/usr/bin/bsdtar";
+const PKEXEC_BIN: &str = "/usr/bin/pkexec";
+const NEODESK_HELPER_BIN: &str = "/usr/lib/neodesk/neodesk-helper";
+const ATL_PACKAGE_NAME: &str = "android-translation-layer-neodesk";
+
+const SANDBOX_HOME: &str = "/home/android";
+const SANDBOX_DATA_HOME: &str = "/home/android/.local/share";
+const SANDBOX_APP_DIR: &str = "/run/neodesk-app";
+
+/// Read-only host `/etc` entries required for TLS, DNS, fonts, locales, and GPU/GTK drivers
+/// inside the per-app Android sandbox (never exposing host `$HOME` or NetworkManager secrets).
+const SANDBOX_RO_ETC_PATHS: &[&str] = &[
+    "/etc/resolv.conf",
+    "/etc/hosts",
+    "/etc/nsswitch.conf",
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/localtime",
+    "/etc/ssl",
+    "/etc/ca-certificates",
+    "/etc/fonts",
+    "/etc/machine-id",
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/vulkan",
+    "/etc/OpenCL",
+    "/etc/gtk-4.0",
+    "/etc/xdg",
+    "/etc/speech-dispatcher",
+];
 
 /// Whether the direct-on-Linux Android runtime package is installed on this system.
 #[must_use]
@@ -47,10 +78,47 @@ pub fn installed_splits_dir(dirs: &XdgDirs, package_name: &str) -> PathBuf {
     installed_apks_dir(dirs).join(format!("{package_name}.splits"))
 }
 
-/// Per-app user data directory managed by ATL (`$XDG_DATA_HOME/android_translation_layer/<pkg>`).
+/// Sorted list of installed companion split `.apk` files for `package_name` (skips symlinks).
+#[must_use]
+pub fn installed_split_apk_paths(dirs: &XdgDirs, package_name: &str) -> Vec<PathBuf> {
+    let splits_dir = installed_splits_dir(dirs, package_name);
+    let Ok(entries) = fs::read_dir(&splits_dir) else {
+        return Vec::new();
+    };
+    let mut splits = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&p)
+            && !meta.file_type().is_symlink()
+            && meta.is_file()
+            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("apk"))
+        {
+            splits.push(p);
+        }
+    }
+    splits.sort();
+    splits
+}
+
+/// Per-app user data directory managed by ATL (`$XDG_DATA_HOME/android_translation_layer/<pkg>.apk_`).
+///
+/// Matches pinned upstream ATL's `<data_home>/android_translation_layer/<apk-basename>_` convention.
 #[must_use]
 pub fn app_data_dir(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    dirs.data_home.join("android_translation_layer").join(format!("{package_name}.apk_"))
+}
+
+fn legacy_app_data_dir(dirs: &XdgDirs, package_name: &str) -> PathBuf {
     dirs.data_home.join("android_translation_layer").join(package_name)
+}
+
+/// Per-app ART oat/dalvik cache directory (`$XDG_CACHE_HOME/neodesk/android-art/<pkg>`).
+///
+/// Keeping ART's compiled boot/dex cache per-app avoids cross-app cache sharing while making
+/// subsequent launches near-instant after the first `dex2oat` compilation.
+#[must_use]
+pub fn app_art_cache_dir(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    dirs.cache_home.join("neodesk/android-art").join(package_name)
 }
 
 /// Expansion OBB directory for an installed package.
@@ -135,7 +203,7 @@ fn check_android_web_filter_allowed() -> Result<(), String> {
 
 fn safe_extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|err| format!("Could not create staging folder: {err}"))?;
-    let status = Command::new(BSDTAR)
+    let output = Command::new(BSDTAR)
         .args(["-xf"])
         .arg(archive)
         .arg("-C")
@@ -143,9 +211,9 @@ fn safe_extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .status()
+        .output()
         .map_err(|err| format!("Could not unpack application archive: {err}"))?;
-    if !status.success() {
+    if !output.status.success() {
         return Err(format!("Could not unpack {}.", archive.display()));
     }
     Ok(())
@@ -342,36 +410,222 @@ pub fn install_android_package(
     Ok(info)
 }
 
-/// Launch an installed Android app directly on Linux as a native GTK 4 / Wayland window.
+/// Install the direct-on-Linux mobile app runtime automatically via Polkit-authorized
+/// `neodesk-helper` on package-only Arch installations where it is not yet present.
+fn ensure_android_runtime_available(on_status: &dyn Fn(&str)) -> Result<(), String> {
+    if is_runtime_available() {
+        return Ok(());
+    }
+    if Path::new(PKEXEC_BIN).is_file() && Path::new(NEODESK_HELPER_BIN).is_file() {
+        on_status("Installing mobile app runtime…");
+        let status = Command::new(PKEXEC_BIN)
+            .args([NEODESK_HELPER_BIN, "install-package", ATL_PACKAGE_NAME])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if status.is_ok_and(|s| s.success()) && is_runtime_available() {
+            return Ok(());
+        }
+    }
+    Err("The NeoDesk mobile app runtime is not installed on this system.".to_owned())
+}
+
+/// Build the per-app `bubblewrap` (`bwrap`) sandbox command for launching an Android APK and any
+/// companion split APKs directly via ATL without exposing host `$HOME`, `~/.ssh`, `~/.gnupg`,
+/// other Android apps' data, X11, or the raw session D-Bus.
+#[allow(clippy::too_many_lines)]
+fn build_atl_sandbox_command(
+    dirs: &XdgDirs,
+    package_name: &str,
+    apk_path: &Path,
+    split_apks: &[PathBuf],
+    wayland_display: Option<&str>,
+) -> Result<Command, String> {
+    if !Path::new(BWRAP_BIN).is_file() {
+        return Err("App sandboxing support (bubblewrap) is required to run mobile apps.".to_owned());
+    }
+    let host_data_dir = app_data_dir(dirs, package_name);
+    fs::create_dir_all(&host_data_dir).map_err(|err| format!("Could not prepare app data storage: {err}"))?;
+    let host_art_cache = app_art_cache_dir(dirs, package_name);
+    fs::create_dir_all(&host_art_cache).map_err(|err| format!("Could not prepare app cache storage: {err}"))?;
+
+    let uid = nix::unistd::Uid::current().as_raw();
+    let sandbox_runtime = format!("/run/user/{uid}");
+    let sandbox_data_root = format!("{SANDBOX_DATA_HOME}/android_translation_layer");
+    let sandbox_app_data = format!("{sandbox_data_root}/{package_name}.apk_");
+    let sandbox_art_cache = format!("{SANDBOX_HOME}/.cache/art");
+    let sandbox_base_apk = format!("{SANDBOX_APP_DIR}/{package_name}.apk");
+
+    let mut cmd = Command::new(BWRAP_BIN);
+    cmd.args([
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-pid",
+        "--unshare-uts",
+        "--unshare-ipc",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib",
+        "/lib64",
+        "--symlink",
+        "usr/bin",
+        "/bin",
+        "--symlink",
+        "usr/bin",
+        "/sbin",
+        "--ro-bind-try",
+        "/var/cache/fontconfig",
+        "/var/cache/fontconfig",
+        "--ro-bind-try",
+        "/sys/dev/char",
+        "/sys/dev/char",
+        "--ro-bind-try",
+        "/sys/devices",
+        "/sys/devices",
+        "--dev-bind-try",
+        "/dev/dri",
+        "/dev/dri",
+    ]);
+
+    for etc_path in SANDBOX_RO_ETC_PATHS {
+        cmd.args(["--ro-bind-try", etc_path, etc_path]);
+    }
+
+    // Isolated per-app home, ART dalvik-cache, and persistent app data directory (never exposes
+    // host `$HOME` or sibling Android apps).
+    cmd.args(["--tmpfs", SANDBOX_HOME, "--dir", "/home/android/.config", "--dir", &sandbox_art_cache, "--bind"])
+        .arg(&host_art_cache)
+        .arg(&sandbox_art_cache)
+        .args(["--dir", &sandbox_data_root, "--bind"])
+        .arg(&host_data_dir)
+        .arg(&sandbox_app_data);
+
+    let host_obb_dir = app_obb_dir(dirs, package_name);
+    if host_obb_dir.is_dir() {
+        let sandbox_obb_parent = format!("{sandbox_data_root}/obb");
+        let sandbox_obb = format!("{sandbox_obb_parent}/{package_name}");
+        cmd.args(["--dir", &sandbox_obb_parent, "--ro-bind"]).arg(&host_obb_dir).arg(&sandbox_obb);
+    }
+
+    // Bind ONLY this app's base APK and companion split APKs read-only.
+    cmd.args(["--dir", SANDBOX_APP_DIR, "--ro-bind"]).arg(apk_path).arg(&sandbox_base_apk);
+    let mut sandbox_split_args = Vec::with_capacity(split_apks.len());
+    if !split_apks.is_empty() {
+        let sandbox_splits_dir = format!("{SANDBOX_APP_DIR}/splits");
+        cmd.args(["--dir", &sandbox_splits_dir]);
+        for (idx, split) in split_apks.iter().enumerate() {
+            let fname = split
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.contains('/') && !n.contains(".."))
+                .map_or_else(|| format!("split-{idx}.apk"), str::to_owned);
+            let sandbox_split = format!("{sandbox_splits_dir}/{fname}");
+            cmd.arg("--ro-bind").arg(split).arg(&sandbox_split);
+            sandbox_split_args.push(sandbox_split);
+        }
+    }
+
+    // Bind ONLY Wayland, PipeWire/PulseAudio, and Speech Dispatcher sockets from XDG_RUNTIME_DIR
+    // (never the raw host session D-Bus socket or host X11 sockets).
+    cmd.args(["--dir", &sandbox_runtime]);
+    if let Some(rt) = dirs.runtime_dir.as_deref() {
+        if let Some(wd) = wayland_display.filter(|s| !s.is_empty() && !s.contains('/')) {
+            let host_wl = rt.join(wd);
+            if host_wl.exists() {
+                cmd.arg("--bind").arg(&host_wl).arg(format!("{sandbox_runtime}/{wd}"));
+                cmd.args(["--setenv", "WAYLAND_DISPLAY", wd]);
+            }
+        }
+        let host_pw = rt.join("pipewire-0");
+        if host_pw.exists() {
+            cmd.arg("--bind").arg(&host_pw).arg(format!("{sandbox_runtime}/pipewire-0"));
+        }
+        let host_pulse = rt.join("pulse/native");
+        if host_pulse.exists() {
+            let sandbox_pulse_dir = format!("{sandbox_runtime}/pulse");
+            cmd.args(["--dir", &sandbox_pulse_dir, "--bind"])
+                .arg(&host_pulse)
+                .arg(format!("{sandbox_pulse_dir}/native"));
+        }
+        let host_spd = rt.join("speech-dispatcher");
+        if host_spd.exists() {
+            cmd.arg("--bind").arg(&host_spd).arg(format!("{sandbox_runtime}/speech-dispatcher"));
+        }
+    }
+
+    cmd.args([
+        "--setenv",
+        "HOME",
+        SANDBOX_HOME,
+        "--setenv",
+        "XDG_DATA_HOME",
+        SANDBOX_DATA_HOME,
+        "--setenv",
+        "XDG_CONFIG_HOME",
+        "/home/android/.config",
+        "--setenv",
+        "XDG_CACHE_HOME",
+        "/home/android/.cache",
+        "--setenv",
+        "XDG_RUNTIME_DIR",
+        &sandbox_runtime,
+        "--unsetenv",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "--unsetenv",
+        "DISPLAY",
+        "--unsetenv",
+        "XAUTHORITY",
+        "--",
+        ATL_BIN,
+        "--gapplication-app-id",
+        package_name,
+        &sandbox_base_apk,
+    ]);
+    for split_arg in &sandbox_split_args {
+        cmd.arg(split_arg);
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    Ok(cmd)
+}
+
+/// Launch an installed Android app directly on Linux inside a per-app `bubblewrap` sandbox as a
+/// native GTK 4 / Wayland window, passing the base APK and all installed companion split APKs.
 ///
 /// # Errors
 /// Returns a clean user-facing error if the package ID is invalid, the app is not installed,
-/// or the direct runtime binary is not installed on the system.
+/// sandboxing is unavailable, or the direct runtime binary cannot be provisioned/started.
 pub fn launch_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
     check_android_web_filter_allowed()?;
     if !is_valid_package_name(package_name) {
         return Err(format!("Invalid package identifier '{package_name}'."));
     }
-    if !is_runtime_available() {
-        return Err("The NeoDesk mobile app runtime is not installed on this system.".to_owned());
-    }
+    ensure_android_runtime_available(&|_| {})?;
     let apk_path = installed_apk_path(dirs, package_name);
     if !apk_path.is_file() {
         return Err(format!("Application '{package_name}' is not installed."));
     }
+    let split_apks = installed_split_apk_paths(dirs, package_name);
+    let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
 
-    let mut cmd = Command::new(ATL_BIN);
-    cmd.args(["--gapplication-app-id", package_name])
-        .arg(&apk_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    let mut cmd = build_atl_sandbox_command(dirs, package_name, &apk_path, &split_apks, wayland_display.as_deref())?;
     let _child = cmd.spawn().map_err(|err| sanitize_runtime_error(&format!("Could not start application: {err}")))?;
     Ok(())
 }
 
-/// Uninstall an Android app cleanly, removing its stored APK, split APKs, OBBs, user data,
-/// extracted icon, and native `.desktop` launcher.
+/// Uninstall an Android app cleanly, removing its stored APK, split APKs, OBBs, user data
+/// (`<pkg>.apk_` and any legacy `<pkg>` directory), extracted icon, and native `.desktop` launcher.
 ///
 /// # Errors
 /// Returns a clean user-facing error if the package identifier is invalid.
@@ -382,6 +636,8 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
     let apk_path = installed_apk_path(dirs, package_name);
     let splits_dir = installed_splits_dir(dirs, package_name);
     let data_dir = app_data_dir(dirs, package_name);
+    let legacy_data_dir = legacy_app_data_dir(dirs, package_name);
+    let art_cache_dir = app_art_cache_dir(dirs, package_name);
     let obb_dir = app_obb_dir(dirs, package_name);
     let icon_path = app_icon_path(dirs, package_name);
     let desktop_path = app_desktop_path(dirs, package_name);
@@ -391,7 +647,7 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
             let _ = fs::remove_file(f);
         }
     }
-    for d in [&splits_dir, &data_dir, &obb_dir] {
+    for d in [&splits_dir, &data_dir, &legacy_data_dir, &art_cache_dir, &obb_dir] {
         if d.is_dir() {
             let _ = fs::remove_dir_all(d);
         }
@@ -589,9 +845,13 @@ mod tests {
         assert!(desktop.contains(&format!("StartupWMClass={}", info.package_name)));
         assert!(!desktop.to_ascii_lowercase().contains("waydroid"));
 
-        // Seed user data and update the package — user data MUST survive an update.
+        // Seed user data under the pinned ATL `<pkg>.apk_` directory (and a legacy `<pkg>` dir)
+        // and update the package — user data MUST survive an update.
         let user_data = app_data_dir(&dirs, &info.package_name);
+        assert!(user_data.file_name().is_some_and(|n| n == format!("{}.apk_", info.package_name).as_str()));
+        let legacy_data = legacy_app_data_dir(&dirs, &info.package_name);
         fs::create_dir_all(&user_data).expect("mkdir data");
+        fs::create_dir_all(&legacy_data).expect("mkdir legacy");
         fs::write(user_data.join("prefs.xml"), "<map/>").expect("write prefs");
         let _ = install_android_package_only(&dirs, &apk_v1, &|_| {}).expect("update v2");
         assert!(user_data.join("prefs.xml").is_file());
@@ -601,13 +861,66 @@ mod tests {
         assert_eq!(listed[0].package_name, info.package_name);
         assert_eq!(installed_android_to_json(&listed).as_array().map(Vec::len), Some(1));
 
-        // Uninstall must remove APK, launcher, icon, and app data cleanly.
+        // Uninstall must remove APK, launcher, icon, and both `<pkg>.apk_` and legacy app data.
         uninstall_android_app(&dirs, &info.package_name).expect("uninstall");
         assert!(!installed_apk_path(&dirs, &info.package_name).exists());
         assert!(!app_desktop_path(&dirs, &info.package_name).exists());
         assert!(!app_icon_path(&dirs, &info.package_name).exists());
         assert!(!user_data.exists());
+        assert!(!legacy_data.exists());
         assert_eq!(list_installed_android_apps(&dirs).len(), 0);
+
+        let _ = fs::remove_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn atl_sandbox_isolates_home_and_passes_base_and_split_apks() {
+        if !Path::new(BWRAP_BIN).is_file() {
+            return;
+        }
+        let dirs = temp_dirs("sandbox");
+        let pkg = "org.example.splitapp";
+        let apk = installed_apk_path(&dirs, pkg);
+        let splits_dir = installed_splits_dir(&dirs, pkg);
+        fs::create_dir_all(&splits_dir).expect("mkdir splits");
+        fs::write(&apk, b"PK\x03\x04base").expect("write base");
+        fs::write(splits_dir.join("config.x86_64.apk"), b"PK\x03\x04abi").expect("write abi split");
+        fs::write(splits_dir.join("config.en.apk"), b"PK\x03\x04lang").expect("write lang split");
+        fs::write(splits_dir.join("notes.txt"), b"ignored").expect("write non-apk");
+
+        let splits = installed_split_apk_paths(&dirs, pkg);
+        assert_eq!(splits.len(), 2, "must discover only *.apk companion splits");
+
+        let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None).expect("build sandbox cmd");
+        let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(cmd.get_program(), BWRAP_BIN);
+        assert!(argv.contains(&"--unshare-pid".to_owned()));
+        assert!(argv.contains(&"--unshare-ipc".to_owned()));
+        assert!(argv.contains(&"--tmpfs".to_owned()));
+        assert!(argv.contains(&SANDBOX_HOME.to_owned()));
+        assert!(argv.contains(&"DBUS_SESSION_BUS_ADDRESS".to_owned()));
+        assert!(argv.contains(&"DISPLAY".to_owned()));
+        assert!(argv.contains(&format!("{SANDBOX_DATA_HOME}/android_translation_layer/{pkg}.apk_")));
+        assert!(argv.contains(&format!("{SANDBOX_HOME}/.cache/art")));
+        assert!(app_art_cache_dir(&dirs, pkg).is_dir());
+        assert!(
+            !argv.iter().any(|a| a == &dirs.home.to_string_lossy()),
+            "host $HOME must never be bind-mounted into Android sandbox"
+        );
+
+        let sep = argv.iter().position(|a| a == "--").expect("bwrap separator");
+        let inner = &argv[sep + 1..];
+        assert_eq!(
+            inner,
+            &[
+                ATL_BIN.to_owned(),
+                "--gapplication-app-id".to_owned(),
+                pkg.to_owned(),
+                format!("{SANDBOX_APP_DIR}/{pkg}.apk"),
+                format!("{SANDBOX_APP_DIR}/splits/config.en.apk"),
+                format!("{SANDBOX_APP_DIR}/splits/config.x86_64.apk"),
+            ]
+        );
 
         let _ = fs::remove_dir_all(&dirs.home);
     }
