@@ -346,7 +346,7 @@ fn pick_localized(map: Option<&Value>) -> String {
             return s.trim().to_owned();
         }
     }
-    obj.values().find_map(Value::as_str).map(|s| s.trim().to_owned()).unwrap_or_default()
+    obj.values().find_map(Value::as_str).map_or_default(|s| s.trim().to_owned())
 }
 
 /// Parse an F-Droid `index-v2.json` document into searchable packages.
@@ -372,8 +372,7 @@ pub fn parse_index_v2(repo: &FdroidRepo, raw: &str) -> Result<Vec<FdroidPackage>
         let categories = meta
             .and_then(|m| m.get("categories"))
             .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect());
         let (icon_name, icon_sha256) = pick_localized_file(meta.and_then(|m| m.get("icon")));
 
         let mut releases = Vec::new();
@@ -397,8 +396,7 @@ pub fn parse_index_v2(repo: &FdroidRepo, raw: &str) -> Result<Vec<FdroidPackage>
                 let native_abis = manifest
                     .and_then(|m| m.get("nativecode"))
                     .and_then(Value::as_array)
-                    .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                    .unwrap_or_default();
+                    .map_or_default(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect());
                 releases.push(FdroidRelease {
                     version_name,
                     version_code,
