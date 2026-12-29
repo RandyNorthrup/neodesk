@@ -27,6 +27,8 @@ LIBRARIES = {
     "text": ["-lgdi32", "-lusp10"],
     "added-fonts": ["-lgdi32"],
     "standard-handles": [],
+    "letters": ["-lgdi32"],
+    "text-threads": ["-lgdi32", "-lusp10"],
 }
 PROBES = Path(__file__).parent
 LANGUAGES = re.findall(r'^    \{"([^"]+)", L"', (PROBES / "text.c").read_text(encoding="utf-8"), re.MULTILINE)
@@ -86,6 +88,73 @@ removed 1: 0
     "standard-handles": """program: standard handles were given: 1, they are the same: 1
 child without own handles: standard handles were given: 0, they are the same: 1
 """,
+    "letters": """Latin, accents: same
+Cyrillic, accents: same
+Arabic, joined: different
+Arabic, lam alef: different
+Persian, joined: different
+Urdu, joined: different
+Syriac, joined: different
+N'Ko, joined: different
+Mongolian, joined: different
+Hindi, joined: different
+Hindi, reph: different
+Hindi, nukta: same
+Bengali, joined: different
+Bengali, vowel: same
+Bengali, vowel2: same
+Punjabi, joined: different
+Gujarati, joined: different
+Odia, joined: different
+Odia, vowel: same
+Tamil, joined: different
+Tamil, vowel: same
+Tamil, vowel2: same
+Telugu, joined: different
+Telugu, vowel: same
+Kannada, joined: different
+Kannada, vowel: same
+Malayalam, joined: different
+Malayalam, vowel: same
+Sinhala, joined: different
+Thai, sara am: same
+Lao, sara am: same
+Khmer, subscript: different
+Burmese, stacked: different
+Tibetan, stacked: different
+Tibetan, vowel: same
+Hebrew, dots: same
+Javanese, stacked: different
+Balinese, stacked: different
+Korean, syllable: different
+Vietnamese, marks: same
+Vietnamese, marks2: same
+Greek, marks: same
+Arabic, cursor: 2 4 6 8 9, after Backspace: 8 of 9
+Hebrew, cursor: 3 4 6 7, after Backspace: 6 of 7
+Hindi, cursor: 2 6 7 11, after Backspace: 10 of 11
+Bengali, cursor: 6 7 9, after Backspace: 8 of 9
+Punjabi, cursor: 4 5 7, after Backspace: 6 of 7
+Gujarati, cursor: 4 5 7, after Backspace: 6 of 7
+Odia, cursor: 4 5 6, after Backspace: 5 of 6
+Tamil, cursor: 1 3 5 7, after Backspace: 6 of 7
+Telugu, cursor: 6 7 8, after Backspace: 7 of 8
+Kannada, cursor: 6 7 8, after Backspace: 7 of 8
+Malayalam, cursor: 6 7 8, after Backspace: 7 of 8
+Sinhala, cursor: 5 6 7, after Backspace: 6 of 7
+Thai, cursor: 3 6 8, after Backspace: 7 of 8
+Lao, cursor: 3 5, after Backspace: 4 of 5
+Khmer, cursor: 5 7 8, after Backspace: 7 of 8
+Burmese, cursor: 2 4 6 8, after Backspace: 7 of 8
+Tibetan, cursor: 4 5 7, after Backspace: 6 of 7
+Javanese, cursor: 4 5, after Backspace: 4 of 5
+Vietnamese, cursor: 1 2, after Backspace: 1 of 2
+Japanese, cursor: 2 3, after Backspace: 2 of 3
+Chinese, cursor: 3 4, after Backspace: 3 of 4
+Emoji, cursor: 1 3 4 6, after Backspace: 5 of 6
+Adlam, cursor: 2 6 8, after Backspace: 6 of 8
+""",
+    "text-threads": "".join(f"thread {number}: 3000 of 3000 texts\n" for number in range(4)),
 }
 PREFIX_SOURCE = PROBES.parents[2] / "crates/neodesk-compat-core/src/prefix.rs"
 ARCHITECTURES = ("x86_64", "i686")
