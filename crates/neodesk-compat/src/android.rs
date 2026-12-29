@@ -550,12 +550,14 @@ pub fn ensure_runtime_ready_cancellable(
         let _ = run_helper_cancellable(&["android-enable-bluetooth"], cancel);
     }
     check_cancel()?;
-    // Ensure descriptor-bound `/run/neodesk/android-mounts` bind mounts, USB Host, gamepads,
+    // Ensure descriptor-bound `/run/neodesk/android-mounts` bind mounts, USB Host,
     // physical-keyboard soft-IME suppression (`H271`), and firewalld NAT are wired on new and upgraded hosts.
     let lxc_neodesk = Path::new("/var/lib/waydroid/lxc/waydroid/config_neodesk");
     let boot_sh = Path::new("/var/lib/waydroid/overlay/vendor/bin/neodesk-mount-shared-folders.sh");
     let needs_io_cfg = !lxc_neodesk.is_file()
-        || !fs::read_to_string(lxc_neodesk).is_ok_and(|s| s.contains("/run/neodesk/android-mounts/"))
+        // Older versions listed game controllers there, which left Android without mouse and keyboard (`#179`).
+        || !fs::read_to_string(lxc_neodesk)
+            .is_ok_and(|s| s.contains("/run/neodesk/android-mounts/") && !s.contains("dev/input/"))
         || !fs::read_to_string(boot_sh).is_ok_and(|s| {
             s.contains("show_ime_with_hard_keyboard")
                 && s.contains("com.android.inputmethod.latin")
@@ -1516,18 +1518,25 @@ pub fn watch_android_apps(dirs: &XdgDirs) {
     spawn_compositor_android_fit_watcher();
     let mut was_running = false;
     let mut last_has_kbd: Option<bool> = None;
+    let mut last_gamepads = Vec::new();
     let mut last_specs: Vec<String> = Vec::new();
     loop {
         if session_is_running() {
             let _ = sync_android_apps_once(dirs, true);
+            let gamepads = neodesk_core::devices::gamepad_nodes(Path::new("/sys"));
             let has_kbd = neodesk_core::devices::has_physical_keyboard(Path::new("/sys"));
             let sync = collect_waydroid_window_sync();
-            // Only invoke the privileged helper on session startup, physical keyboard hotplug, or
+            // Only invoke the privileged helper on session startup, keyboard or game controller hotplug, or
             // actual Waydroid window-set/geometry changes — zero idle polling or Polkit log spam.
-            if !was_running || last_has_kbd != Some(has_kbd) || sync.signature != last_specs {
+            if !was_running
+                || last_has_kbd != Some(has_kbd)
+                || last_gamepads != gamepads
+                || sync.signature != last_specs
+            {
                 sync_android_desktop_windows();
                 was_running = true;
                 last_has_kbd = Some(has_kbd);
+                last_gamepads = gamepads;
                 last_specs = sync.signature;
             }
             std::thread::sleep(Duration::from_secs(4));
