@@ -214,8 +214,56 @@ fn normalize_bundle_executable_mode(bundle_dir: &Path, executable: &str) {
     }
 }
 
+fn extract_dmg_via_darling_hdiutil(dmg: &Path, dest: &Path) -> bool {
+    if !Path::new(DARLING_BIN).is_file() {
+        return false;
+    }
+    let Ok(dmg_abs) = fs::canonicalize(dmg) else {
+        return false;
+    };
+    let Ok(dest_abs) = fs::canonicalize(dest) else {
+        return false;
+    };
+    let guest_dmg = format!("/Volumes/SystemRoot{}", dmg_abs.display());
+    let guest_dest = format!("/Volumes/SystemRoot{}", dest_abs.display());
+    // Attach, copy preserving real HFS+/APFS symlinks, and detach inside a single Darling mount
+    // namespace invocation (`hdiutil` mounts are private to Darling's container namespace).
+    let script = r#"
+set -e
+MNT="/tmp/nd-dmg-$$"
+mkdir -p "$MNT"
+trap 'rm -rf "$MNT"' EXIT
+/usr/bin/hdiutil attach "$1" -mountpoint "$MNT" -nobrowse -readonly >/dev/null
+trap '/usr/bin/hdiutil detach "$MNT" -force >/dev/null 2>&1 || true; rm -rf "$MNT"' EXIT
+FOUND=0
+for app in "$MNT"/*.app "$MNT"/*/*.app; do
+    if [ -d "$app" ] && [ -f "$app/Contents/Info.plist" ]; then
+        /bin/cp -a "$app" "$2/"
+        FOUND=1
+    fi
+done
+[ "$FOUND" -eq 1 ]
+"#;
+    let mut cmd = Command::new(DARLING_BIN);
+    cmd.env_clear();
+    for (k, v) in clean_macos_env(std::env::vars()) {
+        cmd.env(k, v);
+    }
+    cmd.args(["shell", "/bin/sh", "-c", script, "nd-dmg-extract", &guest_dmg, &guest_dest])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.status().is_ok_and(|s| s.success()) && !find_top_level_app_bundles(dest, 3).is_empty()
+}
+
 fn extract_dmg(dmg: &Path, dest: &Path) -> Result<(), String> {
-    // Prefer `7z` (handles UDIF HFS+/APFS/zlib/bzip2/xz/lzfse images cleanly without root).
+    // Prefer Darling's native `hdiutil attach` + `cp -a` so HFS+/APFS relative symlinks inside
+    // `.app/Contents/Frameworks` (e.g. Audacity 4 QML plugins, LibreOffice `urelibs`) are preserved
+    // as real symlinks rather than extracted as plain text files by `7z`.
+    if extract_dmg_via_darling_hdiutil(dmg, dest) {
+        return Ok(());
+    }
+    // Fallback to `7z` (handles UDIF HFS+/APFS/zlib/bzip2/xz/lzfse images when Darling is unavailable).
     for bin in ["/usr/bin/7z", "/usr/bin/7zz"] {
         if Path::new(bin).is_file() {
             let out_flag = format!("-o{}", dest.display());

@@ -725,8 +725,22 @@ pub fn render_desktop_entry(info: &MacAppInfo, icon_path: Option<&Path>) -> Stri
     let _ = writeln!(out, "Icon={icon}");
     let _ = writeln!(out, "Terminal=false");
     let _ = writeln!(out, "Categories={categories}");
-    if !info.mime_types.is_empty() {
-        let mimes: Vec<&str> = info.mime_types.iter().map(String::as_str).collect();
+    let mimes: Vec<&str> = info
+        .mime_types
+        .iter()
+        .map(String::as_str)
+        .filter(|m| {
+            !matches!(
+                *m,
+                "application/vnd.android.package-archive"
+                    | "application/x-apple-diskimage"
+                    | "application/x-xar"
+                    | "application/x-ms-dos-executable"
+                    | "application/x-msi"
+            )
+        })
+        .collect();
+    if !mimes.is_empty() {
         let _ = writeln!(out, "MimeType={};", mimes.join(";"));
     }
     let _ = writeln!(out, "StartupNotify=true");
@@ -1434,5 +1448,45 @@ mod tests {
         assert!(!should_relaunch_on_exit("com.valvesoftware.steam", 42, 3));
         assert!(!should_relaunch_on_exit("com.valvesoftware.steam", 0, 0));
         assert!(!should_relaunch_on_exit("org.videolan.vlc", 42, 0));
+    }
+
+    #[test]
+    fn render_desktop_entry_strips_platform_installer_mime_types() {
+        let info = MacAppInfo {
+            bundle_path: PathBuf::from("/home/alice/.local/share/neodesk/macos/Applications/Keka.app"),
+            bundle_id: "com.aone.keka".to_owned(),
+            app_name: "Keka".to_owned(),
+            executable: "Keka".to_owned(),
+            version: Some("1.4.4".to_owned()),
+            build_version: None,
+            icon_name: None,
+            apple_category: Some("public.app-category.utilities".to_owned()),
+            document_extensions: BTreeSet::new(),
+            mime_types: [
+                "application/zip",
+                "application/x-7z-compressed",
+                "application/vnd.android.package-archive",
+                "application/x-apple-diskimage",
+                "application/x-xar",
+                "application/x-ms-dos-executable",
+                "application/x-msi",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            url_schemes: BTreeSet::new(),
+            macho: MachOInfo::default(),
+        };
+        let desktop = render_desktop_entry(&info, None);
+        assert!(desktop.contains("MimeType=application/x-7z-compressed;application/zip;"));
+        for forbidden in [
+            "application/vnd.android.package-archive",
+            "application/x-apple-diskimage",
+            "application/x-xar",
+            "application/x-ms-dos-executable",
+            "application/x-msi",
+        ] {
+            assert!(!desktop.contains(forbidden), "unexpected installer mime {forbidden} in {desktop}");
+        }
     }
 }

@@ -1,0 +1,101 @@
+diff --git a/duct-tape/src/init.c b/duct-tape/src/init.c
+index 5824166..05c5d11 100644
+--- a/duct-tape/src/init.c
++++ b/duct-tape/src/init.c
+@@ -120,9 +120,15 @@ void dtape_init(const dtape_hooks_t* hooks) {
+ 	dtape_log_debug("waitq_bootstrap");
+ 	waitq_bootstrap();
+ 
++	dtape_log_debug("clock_config");
++	clock_config();
++
+ 	dtape_log_debug("clock_init");
+ 	clock_init();
+ 
++	dtape_log_debug("clock_initialize_calendar");
++	clock_initialize_calendar();
++
+ 	dtape_log_debug("turnstiles_init");
+ 	turnstiles_init();
+ 
+diff --git a/duct-tape/src/timer.c b/duct-tape/src/timer.c
+index 374fbc3..0009135 100644
+--- a/duct-tape/src/timer.c
++++ b/duct-tape/src/timer.c
+@@ -1,6 +1,7 @@
+ #include <darlingserver/duct-tape/stubs.h>
+ #include <darlingserver/duct-tape/hooks.internal.h>
+ 
++#include <kern/clock.h>
+ #include <kern/timer.h>
+ #include <kern/timer_call.h>
+ #include <kern/timer_queue.h>
+@@ -11,6 +12,7 @@
+ #include <i386/pal_native.h>
+ #endif
+ 
++#define CLOCK_REALTIME 0
+ #define CLOCK_MONOTONIC 1
+ 
+ // copied from glibc's headers
+@@ -98,3 +100,60 @@ timer_coalescing_priority_params_ns_t* timer_call_get_priority_params(void) {
+ 	static timer_coalescing_priority_params_ns_t params = {0};
+ 	return &params;
+ }
++
++
++void PEGetUTCTimeOfDay(clock_sec_t *secs, clock_usec_t *usecs) {
++	struct timespec ts = {0, 0};
++	clock_gettime(CLOCK_REALTIME, &ts);
++	if (secs) {
++		*secs = (clock_sec_t)ts.tv_sec;
++	}
++	if (usecs) {
++		*usecs = (clock_usec_t)(ts.tv_nsec / 1000);
++	}
++}
++
++void PESetUTCTimeOfDay(clock_sec_t secs, clock_usec_t usecs) {
++	(void)secs;
++	(void)usecs;
++}
++
++void ntp_init(void) {
++}
++
++#include <os/log.h>
++
++struct os_log_s { int dummy; };
++struct os_log_s _os_log_default;
++
++void _os_log_internal(void *dso, os_log_t log, os_log_type_t type, const char *message, ...) {
++	(void)dso;
++	(void)log;
++	(void)type;
++	(void)message;
++}
++
++void commpage_set_timestamp(uint64_t abstime, uint64_t sec, uint64_t frac, uint64_t scale, uint64_t tick_per_sec) {
++	(void)abstime;
++	(void)sec;
++	(void)frac;
++	(void)scale;
++	(void)tick_per_sec;
++}
++
++void commpage_update_boottime(uint64_t boottime_usec) {
++	(void)boottime_usec;
++}
++
++void commpage_update_mach_continuous_time(uint64_t sleepers) {
++	(void)sleepers;
++}
++
++int kernel_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
++	(void)name;
++	(void)oldp;
++	(void)oldlenp;
++	(void)newp;
++	(void)newlen;
++	return -1;
++}

@@ -228,12 +228,26 @@ install_darling_runtime() {
 		return 0
 	fi
 	local darling_work="$WORK/darling-neodesk"
+	local darling_files=(
+		PKGBUILD
+		darling.install
+		01-darlingserver-calendar-clock-init.patch
+		appkit_neodesk_overlay.m
+		coreservices_neodesk_overlay.c
+		mediaplayer_neodesk_overlay.m
+		mps_neodesk_overlay.m
+		safariservices_neodesk_overlay.m
+	)
 	mkdir -p "$darling_work"
+	local f
 	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/darling/PKGBUILD" ]; then
-		cp "$SCRIPT_DIR/packaging/darling/PKGBUILD" "$SCRIPT_DIR/packaging/darling/darling.install" "$darling_work/"
+		for f in "${darling_files[@]}"; do
+			cp "$SCRIPT_DIR/packaging/darling/$f" "$darling_work/"
+		done
 	else
-		curl -fsSL -o "$darling_work/PKGBUILD" "${RAW_BASE}/packaging/darling/PKGBUILD"
-		curl -fsSL -o "$darling_work/darling.install" "${RAW_BASE}/packaging/darling/darling.install"
+		for f in "${darling_files[@]}"; do
+			curl -fsSL -o "$darling_work/$f" "${RAW_BASE}/packaging/darling/$f"
+		done
 	fi
 	(cd "$darling_work" && makepkg --syncdeps --noconfirm)
 	sudo pacman -U --noconfirm --ask 4 "$darling_work"/darling-neodesk-*.pkg.tar.zst

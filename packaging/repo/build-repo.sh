@@ -120,7 +120,16 @@ fi
 if [ "${NEODESK_BUILD_DARLING:-0}" = "1" ]; then
 	echo "==> Building darling-neodesk Arch split packages (direct-on-Linux macOS runtime, #185)..."
 	mkdir -p "$work/darling-neodesk"
-	cp "$root/packaging/darling/PKGBUILD" "$root/packaging/darling/darling.install" "$work/darling-neodesk/"
+	cp \
+		"$root/packaging/darling/PKGBUILD" \
+		"$root/packaging/darling/darling.install" \
+		"$root/packaging/darling/01-darlingserver-calendar-clock-init.patch" \
+		"$root/packaging/darling/appkit_neodesk_overlay.m" \
+		"$root/packaging/darling/coreservices_neodesk_overlay.c" \
+		"$root/packaging/darling/mediaplayer_neodesk_overlay.m" \
+		"$root/packaging/darling/mps_neodesk_overlay.m" \
+		"$root/packaging/darling/safariservices_neodesk_overlay.m" \
+		"$work/darling-neodesk/"
 	(
 		cd "$work/darling-neodesk"
 		makepkg --syncdeps --noconfirm
