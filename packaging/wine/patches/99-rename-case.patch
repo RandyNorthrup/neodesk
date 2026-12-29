@@ -1,0 +1,321 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 05:50:00 -0800
+Subject: [PATCH 2/2] server, ntdll: Rename files when only upper and lower case change.
+
+The new name is looked up without regard to case, so it finds the file
+itself. The rename then did nothing and reported success. In the same way
+a file that replaces another one kept the spelling of the replaced file.
+
+Send the name with the spelling that was asked for. On file systems that
+ignore case (FAT, exFAT) rename() does nothing in this case, so go over a
+temporary name there. The same where FAT refuses the new name because of the
+short name that the file itself has, which happens with letters outside ASCII.
+
+diff --git a/dlls/kernel32/tests/file.c b/dlls/kernel32/tests/file.c
+index dee9899..af555ba 100644
+--- a/dlls/kernel32/tests/file.c
++++ b/dlls/kernel32/tests/file.c
+@@ -2078,7 +2078,7 @@ static void test_MoveFileA(void)
+     ok(hfile != INVALID_HANDLE_VALUE, "FindFirstFileA: failed, error %ld\n", GetLastError());
+     if (hfile != INVALID_HANDLE_VALUE)
+     {
+-        todo_wine ok(!lstrcmpA(strrchr(tempdir, '\\') + 1, find_data.cFileName),
++        ok(!lstrcmpA(strrchr(tempdir, '\\') + 1, find_data.cFileName),
+            "MoveFile failed to change casing on same file: got %s\n", find_data.cFileName);
+     }
+     CloseHandle(hfile);
+@@ -2123,7 +2123,7 @@ static void test_MoveFileA(void)
+     ok(hfile != INVALID_HANDLE_VALUE, "FindFirstFileA: failed, error %ld\n", GetLastError());
+     if (hfile != INVALID_HANDLE_VALUE)
+     {
+-        todo_wine ok(!lstrcmpA(strrchr(tempdir, '\\') + 1, find_data.cFileName),
++        ok(!lstrcmpA(strrchr(tempdir, '\\') + 1, find_data.cFileName),
+            "MoveFile failed to change casing on same directory: got %s\n", find_data.cFileName);
+     }
+     CloseHandle(hfile);
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 5207f97..4721a50 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -2164,6 +2164,98 @@ static unsigned int server_get_unix_name( HANDLE handle, char **unix_name )
+     return ret;
+ }
+ 
++/* The new name of a file is looked up without regard to case. Return unix_name with the spelling
++ * that was asked for, or NULL when it has that already. */
++static char *get_asked_spelling( const OBJECT_ATTRIBUTES *attr, const char *unix_name )
++{
++    const WCHAR *start, *end = attr->ObjectName->Buffer + attr->ObjectName->Length / sizeof(WCHAR);
++    const char *base = strrchr( unix_name, '/' );
++    WCHAR found[MAX_DIR_ENTRY_LEN];
++    int len, dir_len;
++    char *ret;
++
++    while (end > attr->ObjectName->Buffer && end[-1] == '\\') end--;
++    for (start = end; start > attr->ObjectName->Buffer && start[-1] != '\\'; start--) /* nothing */;
++
++    base = base ? base + 1 : unix_name;
++    dir_len = base - unix_name;
++    len = ntdll_umbstowcs( base, strlen(base), found, MAX_DIR_ENTRY_LEN );
++    if (len <= 0 || len != end - start) return NULL;
++    if (!memcmp( start, found, len * sizeof(WCHAR) )) return NULL;
++    if (wcsnicmp( start, found, len )) return NULL;  /* it was found by its short name */
++
++    if (!(ret = malloc( dir_len + len * 3 + 1 ))) return NULL;
++    memcpy( ret, unix_name, dir_len );
++    len = ntdll_wcstoumbs( start, len, ret + dir_len, len * 3, TRUE );
++    if (len > 0)
++    {
++        ret[dir_len + len] = 0;
++        return ret;
++    }
++    free( ret );
++    return NULL;
++}
++
++/* check if a name that was found leads to the file itself, not to another link to it */
++static BOOL is_name_of_handle( HANDLE handle, HANDLE root_handle, const char *unix_name )
++{
++    char *old_name = NULL, *old_base, *root = NULL, *path = NULL, *base;
++    struct stat st, old_st;
++    BOOL ret = FALSE;
++
++    if (root_handle && server_get_unix_name( root_handle, &root )) return FALSE;
++    if (server_get_unix_name( handle, &old_name ) || !(old_base = strrchr( old_name, '/' ))) goto done;
++    if (!(path = malloc( (root ? strlen(root) : 0) + strlen(unix_name) + 2 ))) goto done;
++    sprintf( path, "%s%s%s", root ? root : "", root ? "/" : "", unix_name );
++
++    /* is it the same name in the same directory? */
++    if (!(base = strrchr( path, '/' )) || strcmp( base, old_base )) goto done;
++    *base = *old_base = 0;
++    if (stat( *path ? path : "/", &st ) || stat( *old_name ? old_name : "/", &old_st )) goto done;
++    ret = st.st_dev == old_st.st_dev && st.st_ino == old_st.st_ino;
++
++done:
++    free( path );
++    free( root );
++    free( old_name );
++    return ret;
++}
++
++static unsigned int server_set_name_info( HANDLE handle, const OBJECT_ATTRIBUTES *attr,
++                                          const char *unix_name, unsigned int flags )
++{
++    unsigned int status;
++
++    SERVER_START_REQ( set_fd_name_info )
++    {
++        req->handle   = wine_server_obj_handle( handle );
++        req->rootdir  = wine_server_obj_handle( attr->RootDirectory );
++        req->namelen  = attr->ObjectName->Length;
++        req->link     = FALSE;
++        req->flags    = flags;
++        wine_server_add_data( req, attr->ObjectName->Buffer, attr->ObjectName->Length );
++        wine_server_add_data( req, unix_name, strlen(unix_name) );
++        status = wine_server_call( req );
++    }
++    SERVER_END_REQ;
++    return status;
++}
++
++/* rename a file; unix_name is what the new name was found as, exists tells if there is such a file */
++static unsigned int rename_file( HANDLE handle, const OBJECT_ATTRIBUTES *attr, const char *unix_name,
++                                 unsigned int flags, BOOL exists )
++{
++    char *asked = exists ? get_asked_spelling( attr, unix_name ) : NULL;
++    unsigned int status;
++
++    if (asked && is_name_of_handle( handle, attr->RootDirectory, unix_name ))
++        status = server_set_name_info( handle, attr, asked, flags );  /* only the case changes */
++    else if (!(status = server_set_name_info( handle, attr, unix_name, flags )) && asked)
++        server_set_name_info( handle, attr, asked, flags );  /* the replaced file was spelled differently */
++    free( asked );
++    return status;
++}
++
+ static NTSTATUS server_get_name_info( HANDLE handle, FILE_NAME_INFORMATION *info, LONG *name_len )
+ {
+     data_size_t size = 1024;
+@@ -6157,19 +6249,7 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+             status = get_nt_and_unix_names( &attr, &nt_name, &unix_name, FILE_OPEN_IF, TRUE );
+             if (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE)
+             {
+-                SERVER_START_REQ( set_fd_name_info )
+-                {
+-                    req->handle   = wine_server_obj_handle( handle );
+-                    req->rootdir  = wine_server_obj_handle( attr.RootDirectory );
+-                    req->namelen  = attr.ObjectName->Length;
+-                    req->link     = FALSE;
+-                    req->flags    = flags;
+-                    wine_server_add_data( req, attr.ObjectName->Buffer, attr.ObjectName->Length );
+-                    wine_server_add_data( req, unix_name, strlen(unix_name) );
+-                    status = wine_server_call( req );
+-                }
+-                SERVER_END_REQ;
+-
++                status = rename_file( handle, &attr, unix_name, flags, !status );
+             }
+             free( unix_name );
+             free( nt_name.Buffer );
+diff --git a/server/fd.c b/server/fd.c
+index 44efd80..46b284b 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -1145,6 +1145,73 @@ static int is_link_name( const char *name )
+     return name && !lstat( name, &st ) && S_ISLNK( st.st_mode );
+ }
+ 
++/* check if both names are in the same directory */
++static int is_same_dir( const char *name1, const char *name2 )
++{
++    const char *end1 = strrchr( name1, '/' ), *end2 = strrchr( name2, '/' );
++    struct stat st1, st2;
++    char *dir1, *dir2;
++    int ret;
++
++    if (!end1 || !end2) return 0;
++    dir1 = strndup( name1, end1 + 1 - name1 );
++    dir2 = strndup( name2, end2 + 1 - name2 );
++    ret = dir1 && dir2 && !stat( dir1, &st1 ) && !stat( dir2, &st2 ) &&
++          st1.st_dev == st2.st_dev && st1.st_ino == st2.st_ino;
++    free( dir1 );
++    free( dir2 );
++    return ret;
++}
++
++/* change only the case of a name on a file system that ignores case, where rename() does nothing */
++static int rename_case( const char *old_name, const char *new_name )
++{
++    const char *base = strrchr( new_name, '/' ) + 1;
++    size_t dir_len = strrchr( old_name, '/' ) + 1 - old_name;
++    struct stat st;
++    unsigned int i;
++    char *temp, *name;
++    int ret = -1, err;
++
++    /* stay in the directory of the old name, the new one can lead there through another mount */
++    temp = malloc( dir_len + 32 );
++    name = malloc( dir_len + strlen( base ) + 1 );
++    if (temp && name)
++    {
++        sprintf( name, "%.*s%s", (int)dir_len, old_name, base );
++        for (i = 0; i < 100; i++)
++        {
++            sprintf( temp, "%.*s.wine-%x", (int)dir_len, old_name, getpid() + i );
++            if (lstat( temp, &st )) break;
++        }
++        if (i < 100 && !(ret = rename( old_name, temp )) && (ret = rename( temp, name )))
++        {
++            err = errno;
++            rename( temp, old_name );
++            errno = err;
++        }
++    }
++    free( name );
++    free( temp );
++    return ret;
++}
++
++static int rename_file( const char *old_name, const char *new_name, int only_case )
++{
++    struct stat st;
++
++    if (only_case) return rename_case( old_name, new_name );
++    if (!rename( old_name, new_name )) return 0;
++    /* On FAT Linux finds letters outside ASCII only as they are written, but refuses the new name because
++     * the file itself has the same short name. If it is the short name of another file, this fails too. */
++    if (errno == EEXIST && lstat( new_name, &st ) && errno == ENOENT)
++    {
++        if (is_same_dir( old_name, new_name )) return rename_case( old_name, new_name );
++        errno = EEXIST;
++    }
++    return -1;
++}
++
+ static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
+ {
+     /* make sure it is still the same file */
+@@ -2943,7 +3010,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+     struct inode *inode;
+     struct stat st, st2;
+     char *name;
+-    int is_link;
++    int is_link, only_case = 0;
+     const unsigned int replace = flags & FILE_RENAME_REPLACE_IF_EXISTS;
+ 
+     if (!fd->inode || !fd->unix_name)
+@@ -2994,34 +3061,41 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+         int is_same = !fstat( fd->unix_fd, &st2 ) && st.st_ino == st2.st_ino && st.st_dev == st2.st_dev;
+ 
+         /* a link is not the same as the file it leads to, or as another link to that file */
+-        if (is_same && (is_link || is_link_name( fd->unix_name )))
++        if (is_same && !create_link)
+         {
+             char *real_name = get_real_name( name, FILE_OPEN_REPARSE_POINT );
+-            is_same = real_name && !strcmp( real_name, fd->unix_name );
++
++            if (real_name && strcmp( real_name, fd->unix_name ))
++            {
++                if (is_link || is_link_name( fd->unix_name )) is_same = 0;
++                /* two names for a file that has only one: the file system ignores case */
++                else only_case = (S_ISDIR( st.st_mode ) || st.st_nlink == 1) &&
++                                 is_same_dir( real_name, fd->unix_name );
++            }
+             free( real_name );
+         }
+-        if (is_same)
++        if (is_same && !only_case)
+         {
+             if (create_link && !replace) set_error( STATUS_OBJECT_NAME_COLLISION );
+             free( name );
+             return;
+         }
+ 
+-        if (!replace)
++        if (!replace && !only_case)
+         {
+             set_error( STATUS_OBJECT_NAME_COLLISION );
+             goto failed;
+         }
+ 
+         /* can't replace directories or special files */
+-        if (!S_ISREG( st.st_mode ))
++        if (!only_case && !S_ISREG( st.st_mode ))
+         {
+             set_error( STATUS_ACCESS_DENIED );
+             goto failed;
+         }
+ 
+         /* read-only files cannot be replaced */
+-        if (!is_link && !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) &&
++        if (!is_link && !only_case && !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) &&
+             !(flags & FILE_RENAME_IGNORE_READONLY_ATTRIBUTE))
+         {
+             set_error( STATUS_ACCESS_DENIED );
+@@ -3029,7 +3103,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+         }
+ 
+         /* can't replace an opened file; a link does not count as opened when the file it leads to is */
+-        if (!is_link && (inode = get_inode( st.st_dev, st.st_ino, -1 )))
++        if (!is_link && !only_case && (inode = get_inode( st.st_dev, st.st_ino, -1 )))
+         {
+             int is_empty = list_empty( &inode->open );
+             release_object( inode );
+@@ -3042,7 +3116,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+ 
+         /* link() expects that the target doesn't exist */
+         /* rename() cannot replace files with directories */
+-        if (create_link || S_ISDIR( st2.st_mode ))
++        if (create_link || (S_ISDIR( st2.st_mode ) && !only_case))
+         {
+             if (unlink( name ))
+             {
+@@ -3065,7 +3139,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+         return;
+     }
+ 
+-    if (rename( fd->unix_name, name ))
++    if (rename_file( fd->unix_name, name, only_case ))
+     {
+         file_set_error();
+         goto failed;

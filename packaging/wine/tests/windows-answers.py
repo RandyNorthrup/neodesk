@@ -29,7 +29,11 @@ LIBRARIES = {
     "standard-handles": [],
     "letters": ["-lgdi32"],
     "text-threads": ["-lgdi32", "-lusp10"],
+    "links": ["-lshell32"],
+    "device-names": [],
+    "letter-case": [],
 }
+LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
 LANGUAGES = re.findall(r'^    \{"([^"]+)", L"', (PROBES / "text.c").read_text(encoding="utf-8"), re.MULTILINE)
 # Read from Windows 11 with this script.
@@ -155,7 +159,41 @@ Emoji, cursor: 1 3 4 6, after Backspace: 5 of 6
 Adlam, cursor: 2 6 8, after Backspace: 6 of 8
 """,
     "text-threads": "".join(f"thread {number}: 3000 of 3000 texts\n" for number in range(4)),
+    "links": r"""rmdir /s:
+del /s: app: empty@ full@ sub\ sub\full@;
+shell deletes:
+shell deletes link: app: empty@ file.txt own.txt sub\ sub\file.txt sub\full@;
+script:
+DelNode:
+RemoveDirectory: app: empty@ file.txt own.txt sub\ sub\file.txt sub\full@;
+DeleteFile: app: empty@ full@ own.txt sub\ sub\file.txt sub\full@;
+closing deletes folder link: app: empty@ file.txt own.txt sub\ sub\file.txt sub\full@;
+closing deletes file link: app: empty@ full@ own.txt sub\ sub\file.txt sub\full@;
+look: 410, link a000000c, entries: . .., leads there: 1; app: empty@ file.txt full@ own.txt sub\ sub\file.txt sub\full@;
+shell moves: new: empty@ file.txt full@ own.txt sub\ sub\file.txt sub\full@;
+shell moves link: app: empty@ file.txt own.txt sub\ sub\file.txt sub\full@; new: a link;
+move folder link: app: empty@ file.txt new@ own.txt sub\ sub\file.txt sub\full@;
+move file link: app: empty@ full@ new.txt own.txt sub\ sub\file.txt sub\full@;
+move over file: app: empty@ file.txt own.txt@ sub\ sub\file.txt sub\full@;
+move over link to the same: app: empty@ file.txt full@ own.txt sub\ sub\full@;
+file over link: lost file.txt; app: empty@ file.txt full@ own.txt sub\ sub\full@;
+new file: size of the real file: 4; app: empty@ file.txt full@ own.txt sub\ sub\file.txt sub\full@;
+case of file: app: empty@ file.txt full@ OWN.txt sub\ sub\file.txt sub\full@;
+case of folder: app: empty@ file.txt full@ own.txt Sub\ Sub\file.txt Sub\full@;
+case of link: app: empty@ file.txt FULL@ own.txt sub\ sub\file.txt sub\full@;
+case of replaced file: app: empty@ file.txt full@ Old.txt sub\ sub\file.txt sub\full@;
+""",
+    "device-names": """by device name: 0
+with a similar device: 0
+parts of the name: answered
+""",
+    "letter-case": """ASCII letters: 15 of 15 found, 15 changed
+other letters: 15 of 15 found, 15 changed
+a short name: 15 of 15 found, 15 changed
+""",
 }
+# Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.
+EMPTIED_BY_WINDOWS = re.compile("^(script|DelNode):$", re.MULTILINE)
 PREFIX_SOURCE = PROBES.parents[2] / "crates/neodesk-compat-core/src/prefix.rs"
 ARCHITECTURES = ("x86_64", "i686")
 SECONDS = 20
@@ -174,8 +212,31 @@ def build(folder: Path) -> None:
             subprocess.run(command, check=True)  # noqa: S603
 
 
+def lay_out_links(folder: Path) -> None:
+    """Make real files and links to them, once for every case of links.c."""
+    for program in folder.glob("links-*.exe"):
+        for number in range(LINK_CASES):
+            case = program.with_suffix("") / str(number)
+            shutil.rmtree(case, ignore_errors=True)  # from the last time in this folder
+            home, app = case / "home", case / "app"
+            for path in (home / "full" / "deep", home / "empty", app / "sub"):
+                path.mkdir(parents=True)
+            for path in (
+                home / "file.txt",
+                home / "full" / "in.txt",
+                home / "full" / "deep" / "d.txt",
+                app / "own.txt",
+            ):
+                path.write_text("text", encoding="utf-8")
+            for place in (app, app / "sub"):
+                (place / "file.txt").symlink_to(home / "file.txt")
+                (place / "full").symlink_to(home / "full", target_is_directory=True)
+            (app / "empty").symlink_to(home / "empty", target_is_directory=True)
+
+
 def answers(before: list[str], folder: Path) -> dict[str, str]:
     """Run every program in this folder at the same time and return what each one printed."""
+    lay_out_links(folder)
     running = {}
     for program in sorted(folder.glob("*.exe")):
         # A file, because a pipe stays open as long as a program that the ended one has started.
@@ -256,6 +317,9 @@ def main() -> int:
         build(Path(sys.argv[2]))
         return 0
     if sys.argv[1:2] == ["--windows"]:
+        EXPECTED["links"] = EMPTIED_BY_WINDOWS.sub(
+            r"\1: lost full\\in.txt; lost full\\deep; lost full\\deep\\d.txt;", EXPECTED["links"]
+        )
         return int(compare(answers([], Path(sys.argv[2]))) > 0)
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     cache.mkdir(parents=True, exist_ok=True)
