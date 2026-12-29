@@ -5781,12 +5781,37 @@ fn min_size_splits_shift_and_overflow_opens_floating_within_screen() -> TestResu
         w_over.x
     );
 
-    t3.destroy();
-    x3.destroy();
-    s3.destroy();
+    // Explicitly toggling Tile while the workspace still lacks room keeps OverflowThird floating cleanly
+    // instead of dumping it unplaced at (0,0).
+    let over_addr = w_over.address.clone();
+    client.toggle_floating(Some(&over_addr))?;
+    let after_toggle = client.wire_windows()?;
+    let w_over_still = after_toggle.iter().find(|w| w.title == "OverflowThird").ok_or("OverflowThird missing")?;
+    assert!(w_over_still.floating, "cannot-fit Tile toggle must keep valid floating placement");
+    assert!(w_over_still.x + w_over_still.width <= 1280 && w_over_still.y + w_over_still.height <= 800);
+
+    // Once WideRight closes, snapping OverflowThird to the right half clears overflow_floating and tiles it cleanly.
     t2.destroy();
     x2.destroy();
     s2.destroy();
+    q2.roundtrip(&mut p2)?;
+    client.snap_window(&over_addr, false, 640, 0, 640, 800)?;
+    q3.roundtrip(&mut p3)?;
+    let (w3s, h3s) = p3.last_configure_size;
+    assert!(w3s >= 760, "snapped OverflowThird must get >= 760 px width after split shift, got {w3s}x{h3s}");
+    let (_f3s, _p3s, b3s) = make_buf(p3.shm.as_ref().ok_or("missing shm")?, &qh3, w3s, h3s)?;
+    x3.set_window_geometry(0, 0, w3s, h3s);
+    s3.attach(Some(&b3s), 0, 0);
+    s3.commit();
+    q3.roundtrip(&mut p3)?;
+    let after_snap = client.wire_windows()?;
+    let w_snapped = after_snap.iter().find(|w| w.title == "OverflowThird").ok_or("OverflowThird missing after snap")?;
+    assert!(!w_snapped.floating, "snapping an overflow-floated window once room exists must tile it");
+    assert!(w_snapped.x + w_snapped.width <= 1280 && w_snapped.y + w_snapped.height <= 800);
+
+    t3.destroy();
+    x3.destroy();
+    s3.destroy();
     t1.destroy();
     x1.destroy();
     s1.destroy();

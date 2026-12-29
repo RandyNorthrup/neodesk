@@ -3583,6 +3583,10 @@ impl NeoDeskComp {
             return false;
         };
         self.windows[idx].fullscreen = false;
+        self.windows[idx].overflow_floating = false;
+        self.windows[idx].user_floating = false;
+        self.windows[idx].floating_pos = None;
+        self.windows[idx].floating_size = None;
         let workspace = self.windows[idx].workspace.clone();
         if workspace != self.active_workspace {
             self.switch_workspace(&workspace);
@@ -4018,6 +4022,7 @@ impl NeoDeskComp {
         self.remember_frames();
         workspace.clone_into(&mut self.windows[idx].workspace);
         self.windows[idx].minimised = false;
+        self.windows[idx].overflow_floating = false;
         let child_addrs: Vec<String> = self
             .windows
             .iter()
@@ -4142,6 +4147,11 @@ impl NeoDeskComp {
         max_sz: Size<i32, Logical>,
         tiled_state: bool,
     ) -> (Point<i32, Logical>, Size<i32, Logical>, bool) {
+        if !tiled_state {
+            // Fullscreen placements cover the full output_rect and must never be shifted or shrunk
+            // into the panel-excluding work area (`#218`).
+            return (rect.loc, rect.size, false);
+        }
         let fixed_dialog = min_sz.w > 0 && min_sz.w == max_sz.w && min_sz.h > 0 && min_sz.h == max_sz.h;
         let mut target_w = if fixed_dialog
             || (max_sz.w > 0 && max_sz.w < rect.size.w && max_sz.w <= 640 && max_sz.h > 0 && max_sz.h <= 640)
@@ -4247,12 +4257,14 @@ impl NeoDeskComp {
             overflowed.extend(prov.unplaced);
             prov.cells
         };
-        // Any newly opening window whose minimum size could not fit into any tiled split opens floating
-        // (whole, centered, on top) on this very pass instead of running off the screen (`#218`).
+        // Any newly opening (or re-tiled) window whose minimum size could not fit into any tiled split
+        // opens/stays floating (whole, centered, on top) on this very pass instead of running off screen
+        // or landing unplaced (`#218`).
         if !overflowed.is_empty() {
             for managed in &mut self.windows {
-                if overflowed.contains(&managed.address) && !managed.user_tiled {
+                if overflowed.contains(&managed.address) {
                     managed.overflow_floating = true;
+                    managed.user_tiled = false;
                 }
             }
         }
@@ -5742,5 +5754,14 @@ mod magnifier_tests {
             NeoDeskComp::constrained_placement(right_tile, area, (2400, 1400).into(), (0, 0).into(), true);
         assert_eq!(sz_huge, area.size);
         assert_eq!(loc_huge, area.loc);
+
+        // Fullscreen windows (`tiled_state == false`) cover the entire output_rect verbatim,
+        // never shifted down by a top panel's exclusive zone in `area`.
+        let output_rect = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        let (fs_loc, fs_sz, fs_constrained) =
+            NeoDeskComp::constrained_placement(output_rect, area, (640, 480).into(), (0, 0).into(), false);
+        assert!(!fs_constrained);
+        assert_eq!(fs_loc, output_rect.loc);
+        assert_eq!(fs_sz, output_rect.size);
     }
 }
