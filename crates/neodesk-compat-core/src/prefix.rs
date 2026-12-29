@@ -998,6 +998,10 @@ pub struct AppFont {
     pub typographic_family: &'static str,
     /// The style in that family, `Light` for `Segoe UI Light`; empty if the font has none.
     pub typographic_style: &'static str,
+    /// The family that `DirectWrite` lists it under; empty if it derives that from the other names itself.
+    pub listed_family: &'static str,
+    /// The style in that family.
+    pub listed_style: &'static str,
 }
 
 impl AppFont {
@@ -1029,6 +1033,8 @@ pub fn app_fonts() -> impl Iterator<Item = AppFont> {
             post_script_name: part.next()?,
             typographic_family: part.next()?,
             typographic_style: part.next()?,
+            listed_family: part.next()?,
+            listed_style: part.next()?,
         })
     })
 }
@@ -2193,6 +2199,10 @@ mod tests {
             assert!(words().all(|word| font.full_name.split(' ').any(|part| part == word)), "{}", font.full_name);
             assert!(font.post_script_name.is_ascii() && !font.post_script_name.is_empty(), "{}", font.full_name);
             assert_eq!(font.typographic_family.is_empty(), font.typographic_style.is_empty(), "{}", font.full_name);
+            assert_eq!(font.listed_family.is_empty(), font.listed_style.is_empty(), "{}", font.full_name);
+            // DirectWrite doesn't know this word, and would make it a part of the family
+            let unknown = font.typographic_style.to_lowercase().contains("semilight");
+            assert_eq!(font.listed_family.is_empty(), !unknown, "{}", font.full_name);
             assert!(!substitutes.contains(&format!("\"{}\"=\"", font.stands_for)), "{} (#261)", font.stands_for);
         }
         assert_eq!(app_fonts().count(), 272);

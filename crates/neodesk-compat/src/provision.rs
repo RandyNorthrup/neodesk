@@ -1185,6 +1185,8 @@ fn name_app_fonts(source: &Path, shared: &Path) -> std::io::Result<fs::File> {
             post_script_name: font.post_script_name,
             typographic_family: font.typographic_family,
             typographic_style: font.typographic_style,
+            listed_family: font.listed_family,
+            listed_style: font.listed_style,
         };
         fs::write(shared.join(font.file_for_apps()), with_names(&data, &names).unwrap_or(data))?;
     }

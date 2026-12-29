@@ -7,8 +7,11 @@
 //! told so in the registry, but many programs read the font files themselves: Electron, Chrome, Firefox, and everything else
 //! with `DirectWrite` only find a font by the names in its file (#264). So the copies for Windows apps get those names.
 
-/// What a font is called on Windows: family and style as GDI knows them (at most `Bold` and `Italic`), and the typographic
-/// ones, which are empty for a font that has none.
+/// What a font is called on Windows: family and style as GDI knows them (at most `Bold` and `Italic`), the typographic ones, which
+/// are empty for a font that has none, and the ones that `DirectWrite` lists it under.
+///
+/// `DirectWrite` derives the last two from the others, together with the weight, so they are empty for most fonts. If a font has
+/// them, it takes them and the weight as they are. That is for the styles it wouldn't recognize, like `Semilight`.
 pub(crate) struct FontNames<'a> {
     pub family: &'a str,
     pub style: &'a str,
@@ -16,6 +19,8 @@ pub(crate) struct FontNames<'a> {
     pub post_script_name: &'a str,
     pub typographic_family: &'a str,
     pub typographic_style: &'a str,
+    pub listed_family: &'a str,
+    pub listed_style: &'a str,
 }
 
 /// The records of the `name` table that say what the font is called. All others stay: copyright, license, maker, and version.
@@ -77,6 +82,8 @@ fn name_table(old: &[u8], names: &FontNames) -> Option<Vec<u8>> {
         (6, names.post_script_name),
         (16, names.typographic_family),
         (17, names.typographic_style),
+        (21, names.listed_family),
+        (22, names.listed_style),
     ] {
         if !name.is_empty() {
             records
@@ -179,6 +186,8 @@ mod tests {
         post_script_name: "SegoeUI-LightItalic",
         typographic_family: "Segoe UI",
         typographic_style: "Light Italic",
+        listed_family: "",
+        listed_style: "",
     };
 
     #[test]
@@ -213,10 +222,34 @@ mod tests {
     }
 
     #[test]
+    fn direct_write_gets_names_of_its_own() {
+        let semilight = FontNames {
+            typographic_family: "Segoe UI Variable",
+            typographic_style: "Text Semilight",
+            listed_family: "Segoe UI Variable Text",
+            listed_style: "Semilight",
+            ..LIGHT
+        };
+        let font = with_names(FONT, &semilight).expect("renamed");
+        for (id, new) in [
+            (16, "Segoe UI Variable"),
+            (17, "Text Semilight"),
+            (21, "Segoe UI Variable Text"),
+            (22, "Semilight"),
+        ] {
+            assert_eq!(name(&font, id), [new], "{id}");
+        }
+    }
+
+    #[test]
     fn a_font_without_typographic_names_loses_the_old_ones() {
-        let plain = FontNames { typographic_family: "", typographic_style: "", ..LIGHT };
-        let font = with_names(&with_names(FONT, &LIGHT).unwrap(), &plain).expect("renamed");
-        assert_eq!((name(&font, 16), name(&font, 17)), (vec![], vec![]));
+        let plain =
+            FontNames { typographic_family: "", typographic_style: "", ..LIGHT };
+        let named = FontNames { listed_family: "Segoe UI", listed_style: "Light Italic", ..LIGHT };
+        let font = with_names(&with_names(FONT, &named).unwrap(), &plain).expect("renamed");
+        for id in [16, 17, 21, 22] {
+            assert!(name(&font, id).is_empty(), "{id}");
+        }
         assert_eq!(name(&font, 1), ["Segoe UI Light"]);
     }
 

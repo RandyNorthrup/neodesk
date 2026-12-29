@@ -26,14 +26,15 @@ The maker's mark `NEOD` in the files tells NeoDesk and Wine that they are stand-
 | | |
 |---|---|
 | `styles.py` | which free font stands in for which Windows font |
-| `build.py` | makes the text fonts |
-| `dings.py` | makes the picture fonts: Wingdings 1 to 3, Webdings, the two icon fonts, and the emoji for text |
+| `build.py` | makes the text fonts, with `target.py` (what Windows reports about a font), `source.py` (the outlines of a free font), `fit.py` (brings them to the sizes of the Windows font), and `features.py` (marks, joined letters, kerning) |
+| `dings.py` | makes the picture fonts: Wingdings 1 to 3, Webdings, the two icon fonts with `icons.py`, and the emoji for text; it fails if an icon that Microsoft documents has no picture |
 | `check.py` | compares the finished fonts with Windows; the package isn't built if one differs |
 | `table.py` | writes `fonts.txt`, from which NeoDesk gives Windows apps their fonts, and `data/os/fontconfig/60-neodesk-windows-fonts.conf` for Linux apps |
 | `notices.py` | writes the list of the free fonts with their copyright and license |
+| `common.py` | what the scripts share |
 | `measured/` | what Windows 11 reported |
 | `measure/` | the programs that asked it, one for each file in `measured/` |
-| `map/` | which picture belongs to which character, and the names and files of the fonts on Windows (`fontnames.txt` is from `measure/names.c`, the last four names) |
+| `map/` | which picture belongs to which character, and the names and files of the fonts on Windows (`fontnames.txt` is from `measure/names.c`: full name, PostScript name, typographic family and style; the last two, DirectWrite's family and style, are only there for the styles that it doesn't recognize) |
 
 ## Changes
 
