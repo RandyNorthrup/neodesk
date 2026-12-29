@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
@@ -295,13 +295,32 @@ fn read_zip_entry_bytes(archive: &Path, entry: &ZipEntry, max_bytes: usize) -> O
             }
         }
     }
-    // Deflate/other compression: extract cleanly via system libarchive `bsdtar` (zero shell, sandbox-safe).
-    let out = Command::new("/usr/bin/bsdtar").args(["-xOf"]).arg(archive).arg("--").arg(&entry.name).output().ok()?;
-    if out.status.success() && !out.stdout.is_empty() && out.stdout.len() <= max_bytes {
-        Some(out.stdout)
-    } else {
-        None
+    // Deflate/other compression: extract cleanly via system libarchive `bsdtar` (zero shell, bounded read).
+    // Reject fnmatch glob metacharacters so `bsdtar` cannot match unintended entries.
+    if entry.name.bytes().any(|b| matches!(b, b'*' | b'?' | b'[' | b']' | b'\\' | 0)) {
+        return None;
     }
+    let mut child = Command::new("/usr/bin/bsdtar")
+        .args(["-xOf"])
+        .arg(archive)
+        .arg("--")
+        .arg(&entry.name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut buf = Vec::new();
+    let read_ok = child.stdout.take().is_some_and(|stdout| {
+        stdout.take(u64::try_from(max_bytes).unwrap_or(u64::MAX).saturating_add(1)).read_to_end(&mut buf).is_ok()
+    });
+    if buf.len() > max_bytes {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    let status = child.wait().ok()?;
+    if read_ok && status.success() && !buf.is_empty() && buf.len() <= max_bytes { Some(buf) } else { None }
 }
 
 /// Parse an Android Binary XML (`AXML`, `AndroidManifest.xml`) byte buffer in pure Rust.

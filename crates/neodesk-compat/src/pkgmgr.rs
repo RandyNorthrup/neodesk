@@ -68,12 +68,26 @@ fn winget_index_path(dirs: &XdgDirs) -> PathBuf {
 }
 
 pub(crate) fn pkgmgr_temp_dir(dirs: &XdgDirs, label: &str) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+
     let base = dirs.cache_home.join(paths::APP_NAME).join("pkgmgr-tmp");
+    fs::create_dir_all(&base).map_err(|err| format!("create temp base {}: {err}", base.display()))?;
+    let _ = fs::set_permissions(&base, fs::Permissions::from_mode(0o700));
     let clean = sanitize_app_id(label);
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-    let dir = base.join(format!("{clean}-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|err| format!("create temp dir {}: {err}", dir.display()))?;
-    Ok(dir)
+    let pid = std::process::id();
+    for attempt in 0_u32..32 {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let dir = base.join(format!("{clean}-{pid}-{nanos}-{attempt}"));
+        match fs::create_dir(&dir) {
+            Ok(()) => {
+                let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+                return Ok(dir);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(format!("create temp dir {}: {err}", dir.display())),
+        }
+    }
+    Err(format!("failed to allocate unique temp dir under {}", base.display()))
 }
 
 /// RAII temp directory cleanup so installer payloads never accumulate on disk.
@@ -355,7 +369,7 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
                     }
                 }
                 last_progress = Some(prog);
-            } else if trimmed.starts_with("curl:") {
+            } else if trimmed.starts_with("curl:") && error_lines.len() < 16 {
                 error_lines.push(trimmed.to_owned());
             }
         };
@@ -405,6 +419,7 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
 
 pub(crate) fn compute_sha256_hex(path: &Path) -> Result<String, String> {
     let out = Command::new("/usr/bin/sha256sum")
+        .arg("--")
         .arg(path)
         .stdin(Stdio::null())
         .output()
@@ -413,7 +428,15 @@ pub(crate) fn compute_sha256_hex(path: &Path) -> Result<String, String> {
         return Err(format!("sha256sum failed on {}", path.display()));
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    text.split_whitespace().next().map(str::to_ascii_lowercase).ok_or_else(|| "empty sha256sum output".to_owned())
+    let token = text
+        .split_whitespace()
+        .next()
+        .map(|s| s.trim_start_matches('\\').to_ascii_lowercase())
+        .ok_or_else(|| "empty sha256sum output".to_owned())?;
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("unexpected sha256sum output for {}", path.display()));
+    }
+    Ok(token)
 }
 
 pub(crate) fn extract_archive_into(archive: &Path, dest: &Path) -> Result<(), String> {
@@ -1279,6 +1302,8 @@ pub(crate) fn finalize_pkg_registration(
         checksum_verified,
         source_url,
         bucket,
+        version_code: 0,
+        signer_sha256: None,
     };
 
     let ledger_path = package_ledger_path(dirs);

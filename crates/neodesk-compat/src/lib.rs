@@ -2931,6 +2931,8 @@ mod tests {
             checksum_verified: true,
             source_url: None,
             bucket: None,
+            version_code: 0,
+            signer_sha256: None,
         });
         ledger.save(&ledger_path).expect("save ledger");
         let shim_dir = neodesk_compat_core::pkgmgr::compat_bin_dir(&dirs);

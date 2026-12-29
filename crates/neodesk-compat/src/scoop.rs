@@ -773,6 +773,8 @@ mod tests {
             checksum_verified: true,
             source_url: Some("https://example.com/demo.zip".to_owned()),
             bucket: Some("extras".to_owned()),
+            version_code: 0,
+            signer_sha256: None,
         });
         ledger.save(&ledger_path).expect("save ledger");
         let reloaded = PackageLedger::load(&ledger_path).expect("load ledger");

@@ -1216,6 +1216,12 @@ pub struct InstalledPackage {
     /// Originating Scoop bucket or F-Droid repository ID so upgrades remain pinned to the source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bucket: Option<String>,
+    /// Monotonic Android `versionCode` (used by `fdroid upgrade` to prevent downgrades).
+    #[serde(default)]
+    pub version_code: i64,
+    /// Verified APK signing certificate SHA-256 fingerprint (used for signer continuity on upgrade).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_sha256: Option<String>,
 }
 
 /// Persistent ledger stored at `$XDG_DATA_HOME/neodesk/compat/packages.toml`.
@@ -1492,6 +1498,8 @@ Installers:
             checksum_verified: true,
             source_url: Some("https://example.com/jq.exe".to_owned()),
             bucket: None,
+            version_code: 0,
+            signer_sha256: None,
         });
         ledger.save(&path).expect("save");
 

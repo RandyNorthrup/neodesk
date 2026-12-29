@@ -251,7 +251,7 @@ fn scrub_waydroid_desktop_leaks_with_sys_root(dirs: &XdgDirs, sys_apps_dir: &Pat
         }
     }
     if changed {
-        let _ = Command::new("update-desktop-database")
+        let _ = Command::new("/usr/bin/update-desktop-database")
             .arg(&apps_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -789,7 +789,7 @@ pub fn install_android_package_only(
     fs::write(&desktop_dst, desktop_text)
         .map_err(|err| format!("Could not write app launcher {}: {err}", desktop_dst.display()))?;
     scrub_waydroid_desktop_leaks(dirs);
-    let _ = Command::new("update-desktop-database").arg(dirs.data_home.join("applications")).status();
+    let _ = Command::new("/usr/bin/update-desktop-database").arg(dirs.data_home.join("applications")).status();
     Ok(info)
 }
 
@@ -1163,7 +1163,7 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
         let _ = fs::remove_file(&icon);
     }
     scrub_waydroid_desktop_leaks(dirs);
-    let _ = Command::new("update-desktop-database").arg(dirs.data_home.join("applications")).status();
+    let _ = Command::new("/usr/bin/update-desktop-database").arg(dirs.data_home.join("applications")).status();
     Ok(())
 }
 
@@ -1399,7 +1399,7 @@ pub fn sync_android_apps_once(dirs: &XdgDirs, notify: bool) -> Result<AndroidSyn
 
     scrub_waydroid_desktop_leaks(dirs);
     if !summary.added.is_empty() || !summary.removed.is_empty() {
-        let _ = Command::new("update-desktop-database")
+        let _ = Command::new("/usr/bin/update-desktop-database")
             .arg(&apps_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

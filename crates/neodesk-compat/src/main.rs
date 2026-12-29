@@ -151,6 +151,13 @@ fn main() -> ExitCode {
             write_stderr(&format!("neodesk-compat: {err}"));
             return ExitCode::FAILURE;
         }
+        if matches!(mode, CliPkgMgr::Fdroid)
+            && sub_args.first().is_some_and(|c| matches!(c.as_str(), "install" | "upgrade"))
+            && policy.web_filter_active()
+        {
+            write_stderr("neodesk-compat: mobile apps are disabled while website filtering is active on this account.");
+            return ExitCode::FAILURE;
+        }
         let dirs = match paths::resolve() {
             Ok(d) => d,
             Err(err) => {
