@@ -1,0 +1,440 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Mon, 28 Dec 2026 23:56:00 -0800
+Subject: [PATCH 2/2] user32, comctl32: Don't stop inside a letter or an emoji in text fields.
+
+The arrow keys, Delete and Backspace went on by one UTF-16 unit. The
+cursor stopped inside emoji, between a letter and its marks and inside
+the letters of Hindi, Thai, Khmer and others. Backspace left one half of
+an emoji, which is shown as a box and is not valid text. A click went
+behind the first character of a letter, not behind the letter.
+
+Use the cursor stops of ScriptBreak() for the arrow keys and Delete.
+Backspace deletes a single character, as in Windows, for example only the
+accent, but never half of one.
+
+diff --git a/dlls/comctl32_v6/edit.c b/dlls/comctl32_v6/edit.c
+index c5de66e..2998fec 100644
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -803,7 +803,7 @@ static INT EDIT_CharFromPos(EDITSTATE *es, INT x, INT y, LPBOOL after_wrap)
+ 		}
+ 
+ 		ScriptStringXtoCP(line_def->ssa, x , &index, &trailing);
+-		if (trailing) index++;
++		index += trailing;
+ 		index += line_index;
+ 		if (after_wrap)
+ 			*after_wrap = ((index == line_index + line_def->net_length) &&
+@@ -847,7 +847,7 @@ static INT EDIT_CharFromPos(EDITSTATE *es, INT x, INT y, LPBOOL after_wrap)
+ 			if (x + xoff > 0 || !es->ssa)
+ 			{
+ 				ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
+-				if (trailing) index++;
++				index += trailing;
+ 			}
+ 			else
+ 				index = 0;
+@@ -866,7 +866,7 @@ static INT EDIT_CharFromPos(EDITSTATE *es, INT x, INT y, LPBOOL after_wrap)
+ 				else if (es->ssa)
+ 				{
+ 					ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
+-					if (trailing) index++;
++					index += trailing;
+ 				}
+ 				else
+ 					index = 0;
+@@ -1802,6 +1802,83 @@ static void EDIT_EM_ScrollCaret(EDITSTATE *es)
+ }
+ 
+ 
++/*********************************************************************
++ *
++ *	EDIT_GetCursorStops
++ *
++ *	Find out where the cursor may stop around the character at pos: not inside a letter with its marks, an emoji or
++ *	another cluster. The result covers the text from *start to *end and is NULL if there is nothing to find out.
++ */
++static SCRIPT_LOGATTR *EDIT_GetCursorStops(EDITSTATE *es, INT pos, INT *start, INT *end)
++{
++	static const WCHAR first_joining_char = 0x0300; /* no character before it belongs to the one in front of it */
++	const INT length = get_text_length(es);
++	SCRIPT_ANALYSIS sa = { SCRIPT_UNDEFINED };
++	SCRIPT_LOGATTR *stops;
++
++	if (es->text[pos] < first_joining_char) return NULL;
++
++	*start = pos;
++	while (*start && es->text[*start] >= first_joining_char) (*start)--;
++	*end = pos + 1;
++	while (*end < length && es->text[*end] >= first_joining_char) (*end)++;
++
++	if (!(stops = Alloc((*end - *start) * sizeof(*stops)))) return NULL;
++	if (FAILED(ScriptBreak(es->text + *start, *end - *start, &sa, stops)))
++	{
++		Free(stops);
++		return NULL;
++	}
++	return stops;
++}
++
++
++/*********************************************************************
++ *
++ *	EDIT_NextCursorStop
++ *
++ */
++static INT EDIT_NextCursorStop(EDITSTATE *es, INT index)
++{
++	const INT length = get_text_length(es);
++	SCRIPT_LOGATTR *stops;
++	INT start, end;
++
++	if (index >= length) return length;
++	if (++index == length) return index;
++	if (es->text[index - 1] == '\r' && es->text[index] == '\n') return index + 1;
++
++	if ((stops = EDIT_GetCursorStops(es, index, &start, &end)))
++	{
++		while (index < end && !stops[index - start].fCharStop) index++;
++		Free(stops);
++	}
++	return index;
++}
++
++
++/*********************************************************************
++ *
++ *	EDIT_PrevCursorStop
++ *
++ */
++static INT EDIT_PrevCursorStop(EDITSTATE *es, INT index)
++{
++	SCRIPT_LOGATTR *stops;
++	INT start, end;
++
++	if (!index || !--index) return 0;
++	if (es->text[index - 1] == '\r' && es->text[index] == '\n') return index - 1;
++
++	if ((stops = EDIT_GetCursorStops(es, index, &start, &end)))
++	{
++		while (index > start && !stops[index - start].fCharStop) index--;
++		Free(stops);
++	}
++	return index;
++}
++
++
+ /*********************************************************************
+  *
+  *	EDIT_MoveBackward
+@@ -1811,15 +1888,10 @@ static void EDIT_MoveBackward(EDITSTATE *es, BOOL extend)
+ {
+ 	INT e = es->selection_end;
+ 
+-	if (e) {
++	e = EDIT_PrevCursorStop(es, e);
++	/* the soft line break of EM_FMTLINES is \r\r\n */
++	if ((es->style & ES_MULTILINE) && e && (es->text[e - 1] == '\r') && (es->text[e] == '\r') && (es->text[e + 1] == '\n'))
+ 		e--;
+-		if ((es->style & ES_MULTILINE) && e &&
+-				(es->text[e - 1] == '\r') && (es->text[e] == '\n')) {
+-			e--;
+-			if (e && (es->text[e - 1] == '\r'))
+-				e--;
+-		}
+-	}
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -1881,15 +1953,10 @@ static void EDIT_MoveForward(EDITSTATE *es, BOOL extend)
+ {
+ 	INT e = es->selection_end;
+ 
+-	if (es->text[e]) {
+-		e++;
+-		if ((es->style & ES_MULTILINE) && (es->text[e - 1] == '\r')) {
+-			if (es->text[e] == '\n')
+-				e++;
+-			else if ((es->text[e] == '\r') && (es->text[e + 1] == '\n'))
+-				e += 2;
+-		}
+-	}
++	if ((es->style & ES_MULTILINE) && (es->text[e] == '\r') && (es->text[e + 1] == '\r') && (es->text[e + 2] == '\n'))
++		e += 3;
++	else
++		e = EDIT_NextCursorStop(es, e);
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -3024,6 +3091,29 @@ static inline void EDIT_WM_Cut(EDITSTATE *es)
+ }
+ 
+ 
++/*********************************************************************
++ *
++ *	EDIT_DeleteBackward
++ *
++ *	Delete the character left of the caret, for example only the accent of a letter.
++ */
++static void EDIT_DeleteBackward(EDITSTATE *es)
++{
++	INT e = es->selection_end, s = max(e - 1, 0);
++
++	if (s && IS_SURROGATE_PAIR(es->text[s - 1], es->text[s]))
++		s--;
++	else if ((es->style & ES_MULTILINE) && s && (es->text[s - 1] == '\r') && (es->text[s] == '\n')) {
++		s--;
++		if (s && (es->text[s - 1] == '\r'))
++			s--;
++	}
++	EDIT_EM_SetSel(es, e, s, FALSE);
++	EDIT_EM_ScrollCaret(es);
++	EDIT_WM_Clear(es);
++}
++
++
+ /*********************************************************************
+  *
+  *	WM_CHAR
+@@ -3069,10 +3159,7 @@ static LRESULT EDIT_WM_Char(EDITSTATE *es, WCHAR c)
+ 			if (es->selection_start != es->selection_end)
+ 				EDIT_WM_Clear(es);
+ 			else {
+-				/* delete character left of caret */
+-				EDIT_EM_SetSel(es, (UINT)-1, 0, FALSE);
+-				EDIT_MoveBackward(es, TRUE);
+-				EDIT_WM_Clear(es);
++				EDIT_DeleteBackward(es);
+ 			}
+ 		}
+ 		break;
+@@ -3355,11 +3442,12 @@ static LRESULT EDIT_WM_KeyDown(EDITSTATE *es, INT key)
+ 				else
+ 					EDIT_WM_Clear(es);
+ 			} else {
++				if (shift) {
++					EDIT_DeleteBackward(es);
++					break;
++				}
+ 				EDIT_EM_SetSel(es, ~0u, 0, FALSE);
+-				if (shift)
+-					/* delete character left of caret */
+-					EDIT_MoveBackward(es, TRUE);
+-				else if (control)
++				if (control)
+ 					/* delete to end of line */
+ 					EDIT_MoveEnd(es, TRUE, FALSE);
+ 				else
+diff --git a/dlls/user32/edit.c b/dlls/user32/edit.c
+index 599b91b..30dff3c 100644
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -864,7 +864,7 @@ static INT EDIT_CharFromPos(EDITSTATE *es, INT x, INT y, LPBOOL after_wrap)
+ 		}
+ 
+ 		ScriptStringXtoCP(line_def->ssa, x , &index, &trailing);
+-		if (trailing) index++;
++		index += trailing;
+ 		index += line_index;
+ 		if (after_wrap)
+ 			*after_wrap = ((index == line_index + line_def->net_length) &&
+@@ -908,7 +908,7 @@ static INT EDIT_CharFromPos(EDITSTATE *es, INT x, INT y, LPBOOL after_wrap)
+ 			if (x + xoff > 0 || !es->ssa)
+ 			{
+ 				ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
+-				if (trailing) index++;
++				index += trailing;
+ 			}
+ 			else
+ 				index = 0;
+@@ -927,7 +927,7 @@ static INT EDIT_CharFromPos(EDITSTATE *es, INT x, INT y, LPBOOL after_wrap)
+ 				else if (es->ssa)
+ 				{
+ 					ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
+-					if (trailing) index++;
++					index += trailing;
+ 				}
+ 				else
+ 					index = 0;
+@@ -1896,6 +1896,83 @@ static void EDIT_EM_ScrollCaret(EDITSTATE *es)
+ }
+ 
+ 
++/*********************************************************************
++ *
++ *	EDIT_GetCursorStops
++ *
++ *	Find out where the cursor may stop around the character at pos: not inside a letter with its marks, an emoji or
++ *	another cluster. The result covers the text from *start to *end and is NULL if there is nothing to find out.
++ */
++static SCRIPT_LOGATTR *EDIT_GetCursorStops(EDITSTATE *es, INT pos, INT *start, INT *end)
++{
++	static const WCHAR first_joining_char = 0x0300; /* no character before it belongs to the one in front of it */
++	const INT length = get_text_length(es);
++	SCRIPT_ANALYSIS sa = { SCRIPT_UNDEFINED };
++	SCRIPT_LOGATTR *stops;
++
++	if (es->text[pos] < first_joining_char) return NULL;
++
++	*start = pos;
++	while (*start && es->text[*start] >= first_joining_char) (*start)--;
++	*end = pos + 1;
++	while (*end < length && es->text[*end] >= first_joining_char) (*end)++;
++
++	if (!(stops = HeapAlloc(GetProcessHeap(), 0, (*end - *start) * sizeof(*stops)))) return NULL;
++	if (FAILED(ScriptBreak(es->text + *start, *end - *start, &sa, stops)))
++	{
++		HeapFree(GetProcessHeap(), 0, stops);
++		return NULL;
++	}
++	return stops;
++}
++
++
++/*********************************************************************
++ *
++ *	EDIT_NextCursorStop
++ *
++ */
++static INT EDIT_NextCursorStop(EDITSTATE *es, INT index)
++{
++	const INT length = get_text_length(es);
++	SCRIPT_LOGATTR *stops;
++	INT start, end;
++
++	if (index >= length) return length;
++	if (++index == length) return index;
++	if (es->text[index - 1] == '\r' && es->text[index] == '\n') return index + 1;
++
++	if ((stops = EDIT_GetCursorStops(es, index, &start, &end)))
++	{
++		while (index < end && !stops[index - start].fCharStop) index++;
++		HeapFree(GetProcessHeap(), 0, stops);
++	}
++	return index;
++}
++
++
++/*********************************************************************
++ *
++ *	EDIT_PrevCursorStop
++ *
++ */
++static INT EDIT_PrevCursorStop(EDITSTATE *es, INT index)
++{
++	SCRIPT_LOGATTR *stops;
++	INT start, end;
++
++	if (!index || !--index) return 0;
++	if (es->text[index - 1] == '\r' && es->text[index] == '\n') return index - 1;
++
++	if ((stops = EDIT_GetCursorStops(es, index, &start, &end)))
++	{
++		while (index > start && !stops[index - start].fCharStop) index--;
++		HeapFree(GetProcessHeap(), 0, stops);
++	}
++	return index;
++}
++
++
+ /*********************************************************************
+  *
+  *	EDIT_MoveBackward
+@@ -1905,15 +1982,10 @@ static void EDIT_MoveBackward(EDITSTATE *es, BOOL extend)
+ {
+ 	INT e = es->selection_end;
+ 
+-	if (e) {
++	e = EDIT_PrevCursorStop(es, e);
++	/* the soft line break of EM_FMTLINES is \r\r\n */
++	if ((es->style & ES_MULTILINE) && e && (es->text[e - 1] == '\r') && (es->text[e] == '\r') && (es->text[e + 1] == '\n'))
+ 		e--;
+-		if ((es->style & ES_MULTILINE) && e &&
+-				(es->text[e - 1] == '\r') && (es->text[e] == '\n')) {
+-			e--;
+-			if (e && (es->text[e - 1] == '\r'))
+-				e--;
+-		}
+-	}
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -1975,15 +2047,10 @@ static void EDIT_MoveForward(EDITSTATE *es, BOOL extend)
+ {
+ 	INT e = es->selection_end;
+ 
+-	if (es->text[e]) {
+-		e++;
+-		if ((es->style & ES_MULTILINE) && (es->text[e - 1] == '\r')) {
+-			if (es->text[e] == '\n')
+-				e++;
+-			else if ((es->text[e] == '\r') && (es->text[e + 1] == '\n'))
+-				e += 2;
+-		}
+-	}
++	if ((es->style & ES_MULTILINE) && (es->text[e] == '\r') && (es->text[e + 1] == '\r') && (es->text[e + 2] == '\n'))
++		e += 3;
++	else
++		e = EDIT_NextCursorStop(es, e);
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -3184,6 +3251,29 @@ static inline void EDIT_WM_Cut(EDITSTATE *es)
+ }
+ 
+ 
++/*********************************************************************
++ *
++ *	EDIT_DeleteBackward
++ *
++ *	Delete the character left of the caret, for example only the accent of a letter.
++ */
++static void EDIT_DeleteBackward(EDITSTATE *es)
++{
++	INT e = es->selection_end, s = max(e - 1, 0);
++
++	if (s && IS_SURROGATE_PAIR(es->text[s - 1], es->text[s]))
++		s--;
++	else if ((es->style & ES_MULTILINE) && s && (es->text[s - 1] == '\r') && (es->text[s] == '\n')) {
++		s--;
++		if (s && (es->text[s - 1] == '\r'))
++			s--;
++	}
++	EDIT_EM_SetSel(es, e, s, FALSE);
++	EDIT_EM_ScrollCaret(es);
++	EDIT_WM_Clear(es);
++}
++
++
+ /*********************************************************************
+  *
+  *	WM_CHAR
+@@ -3230,10 +3320,7 @@ static LRESULT EDIT_WM_Char(EDITSTATE *es, WCHAR c)
+ 			if (es->selection_start != es->selection_end)
+ 				EDIT_WM_Clear(es);
+ 			else {
+-				/* delete character left of caret */
+-				EDIT_EM_SetSel(es, (UINT)-1, 0, FALSE);
+-				EDIT_MoveBackward(es, TRUE);
+-				EDIT_WM_Clear(es);
++				EDIT_DeleteBackward(es);
+ 			}
+ 		}
+ 		break;
+@@ -3531,11 +3618,12 @@ static LRESULT EDIT_WM_KeyDown(EDITSTATE *es, INT key)
+ 				else
+ 					EDIT_WM_Clear(es);
+ 			} else {
++				if (shift) {
++					EDIT_DeleteBackward(es);
++					break;
++				}
+ 				EDIT_EM_SetSel(es, ~0u, 0, FALSE);
+-				if (shift)
+-					/* delete character left of caret */
+-					EDIT_MoveBackward(es, TRUE);
+-				else if (control)
++				if (control)
+ 					/* delete to end of line */
+ 					EDIT_MoveEnd(es, TRUE, FALSE);
+ 				else
