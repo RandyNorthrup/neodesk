@@ -30,6 +30,7 @@ LIBRARIES = {
     "letters": ["-lgdi32"],
     "text-threads": ["-lgdi32", "-lusp10"],
     "links": ["-lshell32"],
+    "device-names": [],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
@@ -181,6 +182,10 @@ case of folder: app: empty@ file.txt full@ own.txt Sub\ Sub\file.txt Sub\full@;
 case of link: app: empty@ file.txt FULL@ own.txt sub\ sub\file.txt sub\full@;
 case of replaced file: app: empty@ file.txt full@ Old.txt sub\ sub\file.txt sub\full@;
 """,
+    "device-names": """by device name: 0
+with a similar device: 0
+parts of the name: answered
+""",
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.
 EMPTIED_BY_WINDOWS = re.compile("^(script|DelNode):$", re.MULTILINE)
@@ -206,7 +211,9 @@ def lay_out_links(folder: Path) -> None:
     """Make real files and links to them, once for every case of links.c."""
     for program in folder.glob("links-*.exe"):
         for number in range(LINK_CASES):
-            home, app = (program.with_suffix("") / str(number) / name for name in ("home", "app"))
+            case = program.with_suffix("") / str(number)
+            shutil.rmtree(case, ignore_errors=True)  # from the last time in this folder
+            home, app = case / "home", case / "app"
             for path in (home / "full" / "deep", home / "empty", app / "sub"):
                 path.mkdir(parents=True)
             for path in (
