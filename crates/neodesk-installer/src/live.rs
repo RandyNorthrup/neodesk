@@ -220,6 +220,8 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "opencl-mesa-neodesk",
     "lib32-opencl-mesa",
     "lib32-vulkan-icd-loader",
+    "vulkan-swrast",
+    "lib32-vulkan-swrast",
     "lib32-gnutls",
     "lib32-libpulse",
     "lib32-pipewire",

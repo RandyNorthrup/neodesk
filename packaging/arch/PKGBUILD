@@ -16,7 +16,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt5-wayland' 'qt6-wayland'
-         'wl-clipboard' 'networkmanager' 'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-strongswan' 'networkmanager-l2tp' 'strongswan' 'networkmanager-vpnc' 'networkmanager-pptp' 'dnsmasq' 'samba' 'llama-cpp' 'ggml-vulkan' 'vulkan-tools' 'distcc' 'sccache' 'nvme-cli' 'moonlight-qt' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
+         'wl-clipboard' 'networkmanager' 'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-strongswan' 'networkmanager-l2tp' 'strongswan' 'networkmanager-vpnc' 'networkmanager-pptp' 'dnsmasq' 'samba' 'llama-cpp' 'ggml-vulkan' 'vulkan-tools' 'vulkan-swrast' 'distcc' 'sccache' 'nvme-cli' 'moonlight-qt' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
          'power-profiles-daemon' 'upower' 'fprintd' 'orca' 'speech-dispatcher' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
          'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly'
          'gst-libav' 'gst-plugin-va' 'gst-plugin-pipewire' 'libva-utils'
@@ -33,7 +33,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libretro-beetle-psx-hw' 'libretro-beetle-pce-fast' 'libretro-melonds'
          'libretro-flycast' 'libretro-ppsspp' 'libretro-dolphin' 'libretro-kronos'
          'libretro-mame' 'libretro-scummvm')
-depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks' 'lib32-ocl-icd' 'lib32-opencl-mesa')
+depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks' 'lib32-ocl-icd' 'lib32-opencl-mesa' 'lib32-vulkan-swrast')
 install=neodesk.install
 backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check'
         'etc/udisks2/mount_options.conf'

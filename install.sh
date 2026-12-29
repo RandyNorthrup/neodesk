@@ -299,7 +299,7 @@ configure_multilib_and_32bit() {
 	sudo pacman -S --noconfirm --needed --ask 4 \
 		"${header_pkgs[@]}" \
 		neodesk-keyring \
-		lib32-vulkan-icd-loader lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk unixodbc xcb-util-cursor \
+		lib32-vulkan-icd-loader vulkan-swrast lib32-vulkan-swrast lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk unixodbc xcb-util-cursor \
 		wine-neodesk ttf-carlito ttf-caladea ttf-liberation noto-fonts noto-fonts-cjk ttf-cascadia-code exfatprogs xfsprogs f2fs-tools udftools cups udisks2 \
 		gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-dnssd \
 		networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan networkmanager-l2tp strongswan networkmanager-vpnc networkmanager-pptp wireguard-tools dnsmasq samba llama-cpp ggml-vulkan vulkan-tools distcc sccache nvme-cli moonlight-qt \

@@ -81,6 +81,8 @@ pub fn gpu_driver_packages_with_nvidia(
         "lib32-opencl-mesa",
         "vulkan-icd-loader",
         "lib32-vulkan-icd-loader",
+        "vulkan-swrast",
+        "lib32-vulkan-swrast",
     ]);
     let hybrid_igpu = vendors.contains(&GpuVendor::Intel) || vendors.contains(&GpuVendor::Amd);
     for vendor in vendors {
@@ -609,9 +611,15 @@ mod tests {
             "lib32-nvidia-utils",
             "nvidia-prime",
             "lib32-vulkan-icd-loader",
+            "vulkan-swrast",
+            "lib32-vulkan-swrast",
         ] {
             assert!(pkgs.contains(&expected), "missing driver package {expected}");
         }
+        // Machines without a hardware Vulkan GPU (e.g. Hyper-V VMs) still get software Vulkan fallback.
+        let vm_pkgs = gpu_driver_packages(&[]);
+        assert!(vm_pkgs.contains(&"vulkan-swrast"));
+        assert!(vm_pkgs.contains(&"lib32-vulkan-swrast"));
     }
 
     #[test]
