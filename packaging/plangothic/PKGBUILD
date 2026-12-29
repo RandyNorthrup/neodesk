@@ -3,7 +3,7 @@
 
 pkgname=plangothic-fonts-neodesk
 pkgver=2.9.5795
-pkgrel=1
+pkgrel=2
 pkgdesc="Plangothic P1 & P2 fallback fonts covering Unicode CJK Extensions B-I behind Noto (#200)"
 arch=("any")
 url="https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project"
@@ -20,7 +20,7 @@ sha256sums=(
 	"550b5d0775b15405946b18f4843df439a51e69508d7e6778d94c1f7a53dc5ad6"
 	"681933370adfe0fc7253f77735275a82fea09fe4f8adba907bdeb46c110daf8f"
 	"e564f06d018e7b95bc3594c96a17f1d41865af4038c375e7aa974dd69df38602"
-	"5608eba3ca9afcf185d45eb9adfac2e871244144a7b60c537af69224e9727336"
+	"7a6e3a6b292fc420fd48db3d7f89e16ba18fee98c8c12397cc20747db5d0c5f9"
 )
 
 package() {
