@@ -297,11 +297,12 @@ fn install_apk_natively(dirs: &XdgDirs, pkg: &FdroidPackage, apk_path: &Path) ->
         fs::create_dir_all(&apps_dir).map_err(|e| format!("mkdir {}: {e}", apps_dir.display()))?;
         let desktop_path = apps_dir.join(format!("neodesk-android-{}.desktop", pkg.package_id));
         let clean_name = pkg.name.replace(['\r', '\n'], " ");
+        // Package-aware delegation through `neodesk-compat --launch-android <pkg_id>` so per-app
+        // administrator allowlists (`neodesk-core::launching::compat_delegated_target`) remain
+        // strictly enforceable for individual Android apps.
         let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName={clean_name}\nExec={ATL_BIN} --gapplication-app-id {} \"{}\"\nIcon={icon_value}\nCategories=Utility;\nTerminal=false\nStartupNotify=true\nStartupWMClass={}\n",
-            pkg.package_id,
-            dest_apk.display(),
-            pkg.package_id
+            "[Desktop Entry]\nType=Application\nName={clean_name}\nExec=/usr/bin/neodesk-compat --launch-android {}\nIcon={icon_value}\nCategories=Utility;\nTerminal=false\nStartupNotify=true\nStartupWMClass={}\n",
+            pkg.package_id, pkg.package_id
         );
         fs::write(&desktop_path, desktop).map_err(|e| format!("write {}: {e}", desktop_path.display()))?;
         let _ = Command::new("/usr/bin/update-desktop-database").arg("-q").arg(&apps_dir).status();
@@ -317,21 +318,29 @@ fn uninstall_apk_natively(dirs: &XdgDirs, pkg_id: &str) -> Result<(), String> {
     let atl_apk = atl_installed_apks_dir(dirs).join(format!("{pkg_id}.apk"));
     let desktop_path = dirs.data_home.join(format!("applications/neodesk-android-{pkg_id}.desktop"));
     let icon_path = dirs.data_home.join(format!("icons/neodesk-android/{pkg_id}.png"));
-    let had_atl = atl_apk.is_file() || desktop_path.is_file();
-    if atl_apk.is_file() {
+    // Determine ATL vs legacy Waydroid strictly from ATL's own stored APK (not the shared `.desktop` path).
+    let had_atl = atl_apk.is_file();
+    if had_atl {
         let _ = fs::remove_file(&atl_apk);
-    }
-    if desktop_path.is_file() {
-        let _ = fs::remove_file(&desktop_path);
-    }
-    if icon_path.is_file() {
-        let _ = fs::remove_file(&icon_path);
-    }
-    let _ =
-        Command::new("/usr/bin/update-desktop-database").arg("-q").arg(dirs.data_home.join("applications")).status();
-
-    if !had_atl && Path::new("/usr/bin/waydroid").is_file() {
+        if desktop_path.is_file() {
+            let _ = fs::remove_file(&desktop_path);
+        }
+        if icon_path.is_file() {
+            let _ = fs::remove_file(&icon_path);
+        }
+        let _ = Command::new("/usr/bin/update-desktop-database")
+            .arg("-q")
+            .arg(dirs.data_home.join("applications"))
+            .status();
+    } else if Path::new("/usr/bin/waydroid").is_file() {
         crate::android::uninstall_android_app(dirs, pkg_id)?;
+    } else {
+        if desktop_path.is_file() {
+            let _ = fs::remove_file(&desktop_path);
+        }
+        if icon_path.is_file() {
+            let _ = fs::remove_file(&icon_path);
+        }
     }
     Ok(())
 }
@@ -372,6 +381,7 @@ fn install_fdroid_package(dirs: &XdgDirs, pkg: &FdroidPackage) -> Result<Install
         installed_epoch: epoch_now(),
         checksum_verified: true,
         source_url: Some(url),
+        bucket: Some(pkg.repo_id.clone()),
     };
     let ledger_path = package_ledger_path(dirs);
     let mut ledger = PackageLedger::load(&ledger_path)?;

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Privileged multi-user Homebrew prefix initialization (`neodesk-helper brew-init`, `#186`).
+//! Privileged administrator-only Homebrew prefix initialization (`neodesk-helper brew-init`, `#186`).
 //!
 //! Creates `/home/linuxbrew/.linuxbrew` (`2775 root:linuxbrew` with default POSIX ACL
-//! `d:g:linuxbrew:rwx,g:linuxbrew:rwx`), ensures the `linuxbrew` group exists, adds the
-//! calling non-restricted human user (`PKEXEC_UID >= 1000`, never `root` or `guest`) to
-//! `linuxbrew`, and marks `/home/linuxbrew/.linuxbrew/Homebrew` (plus taps) as `safe.directory`
-//! in `/etc/gitconfig` so multiple local users on the same computer share Homebrew cleanly.
+//! `d:g:linuxbrew:rwx,g:linuxbrew:rwx,d:o::r-x,o::r-x`), ensures the `linuxbrew` group exists,
+//! grants write access **strictly to local administrators (`wheel`)** while stripping any non-wheel
+//! user from `linuxbrew` and from prefix ACLs (preventing standard-user -> administrator local
+//! privilege escalation via shared `PATH` or shell completion directories), and marks
+//! `/home/linuxbrew/.linuxbrew/Homebrew` (plus taps) as `safe.directory` in `/etc/gitconfig`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -16,6 +17,7 @@ use std::path::Path;
 use crate::{Environment, HelperError};
 
 const LINUXBREW_GROUP: &str = "linuxbrew";
+const ADMIN_GROUP: &str = "wheel";
 const LINUXBREW_PARENT: &str = "/home/linuxbrew";
 const LINUXBREW_PREFIX: &str = "/home/linuxbrew/.linuxbrew";
 const LINUXBREW_REPO: &str = "/home/linuxbrew/.linuxbrew/Homebrew";
@@ -23,6 +25,7 @@ const LINUXBREW_TAPS_GLOB: &str = "/home/linuxbrew/.linuxbrew/Homebrew/Library/T
 
 const GROUPADD: &str = "/usr/bin/groupadd";
 const USERMOD: &str = "/usr/bin/usermod";
+const GPASSWD: &str = "/usr/bin/gpasswd";
 const CHOWN: &str = "/usr/bin/chown";
 const SETFACL: &str = "/usr/bin/setfacl";
 const GIT: &str = "/usr/bin/git";
@@ -31,7 +34,7 @@ fn resolve_calling_human_user(env: &Environment<'_>) -> Result<String, HelperErr
     let uid = env
         .caller_uid_override
         .or_else(|| std::env::var("PKEXEC_UID").ok().and_then(|v| v.trim().parse::<u32>().ok()))
-        .ok_or_else(|| HelperError::Refused("brew-init requires an authenticated local human caller".to_owned()))?;
+        .ok_or_else(|| HelperError::Refused("brew-init requires an authenticated local administrator".to_owned()))?;
 
     if uid < 1000 {
         return Err(HelperError::Refused(format!("brew-init refused for system uid {uid}")));
@@ -60,18 +63,31 @@ fn group_exists(group_file: &Path, name: &str) -> bool {
     fs::read_to_string(group_file).is_ok_and(|raw| raw.lines().any(|l| l.split(':').next() == Some(name)))
 }
 
+fn group_members(group_file: &Path, group: &str) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(group_file) else {
+        return Vec::new();
+    };
+    for line in raw.lines() {
+        let mut fields = line.split(':');
+        if fields.next() != Some(group) {
+            continue;
+        }
+        let _pw = fields.next();
+        let _gid = fields.next();
+        return fields
+            .next()
+            .unwrap_or("")
+            .split(',')
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_owned)
+            .collect();
+    }
+    Vec::new()
+}
+
 fn user_in_group(group_file: &Path, group: &str, username: &str) -> bool {
-    fs::read_to_string(group_file).is_ok_and(|raw| {
-        raw.lines().any(|line| {
-            let mut fields = line.split(':');
-            if fields.next() != Some(group) {
-                return false;
-            }
-            let _pw = fields.next();
-            let _gid = fields.next();
-            fields.next().is_some_and(|members| members.split(',').any(|m| m.trim() == username))
-        })
-    })
+    group_members(group_file, group).iter().any(|m| m == username)
 }
 
 fn ensure_safe_directories(env: &mut Environment<'_>) {
@@ -84,9 +100,19 @@ fn ensure_safe_directories(env: &mut Environment<'_>) {
     }
 }
 
-/// Initialize the shared `/home/linuxbrew/.linuxbrew` prefix for multi-user access.
+/// Initialize or reconcile the shared `/home/linuxbrew/.linuxbrew` prefix strictly for administrators (`wheel`).
+///
+/// Standard and guest accounts remain able to execute installed Homebrew programs (`0755`/`o::r-X`),
+/// but cannot write to the shared prefix or escalate privileges through shared `PATH`/completions.
 pub(crate) fn brew_init(env: &mut Environment<'_>) -> Result<(), HelperError> {
     let username = resolve_calling_human_user(env)?;
+
+    // Only administrators (`wheel`) may write to the shared system Homebrew prefix.
+    if !user_in_group(&env.group_file, ADMIN_GROUP, &username) {
+        return Err(HelperError::Refused(format!(
+            "brew-init refused: only administrators ({ADMIN_GROUP}) may modify the shared Homebrew prefix (caller {username:?})"
+        )));
+    }
 
     // Refuse accounts that have an active administrator restriction policy.
     let restriction_file = env.restrictions_dir.join(format!("{username}.toml"));
@@ -100,6 +126,19 @@ pub(crate) fn brew_init(env: &mut Environment<'_>) -> Result<(), HelperError> {
         let code = (env.run)(&[GROUPADD, "--system", LINUXBREW_GROUP]);
         if code != 0 && code != 9 {
             return Err(HelperError::Failed(format!("groupadd {LINUXBREW_GROUP} failed (exit {code})")));
+        }
+    }
+
+    // Remove any accounts from `linuxbrew` that are no longer administrators (`wheel`) or are restricted,
+    // and collect them so any lingering per-user ACL entries are stripped below.
+    let existing_brew_members = group_members(&env.group_file, LINUXBREW_GROUP);
+    let mut revoked_users = Vec::new();
+    for member in existing_brew_members {
+        let is_admin = user_in_group(&env.group_file, ADMIN_GROUP, &member);
+        let is_restricted = env.restrictions_dir.join(format!("{member}.toml")).is_file();
+        if !is_admin || is_restricted || member == "guest" || member == "nobody" {
+            let _ = (env.run)(&[GPASSWD, "-d", &member, LINUXBREW_GROUP]);
+            revoked_users.push(member);
         }
     }
 
@@ -129,10 +168,16 @@ pub(crate) fn brew_init(env: &mut Environment<'_>) -> Result<(), HelperError> {
         fs::set_permissions(LINUXBREW_PREFIX, fs::Permissions::from_mode(0o2775))?;
     }
 
-    // Apply recursive + default POSIX ACL so new files/dirs inherit group rwx for `linuxbrew`,
-    // AND grant immediate per-user ACL so the caller can run `brew` in their current login session
-    // without logging out or spawning `sg`/`newgrp`.
-    let acl_spec = format!("g:{LINUXBREW_GROUP}:rwX,u:{username}:rwX");
+    // Strip any lingering per-user ACLs for accounts that are no longer administrators.
+    for revoked in &revoked_users {
+        let drop_spec = format!("u:{revoked},d:u:{revoked}");
+        let _ = (env.run)(&[SETFACL, "-R", "-x", &drop_spec, LINUXBREW_PREFIX]);
+    }
+
+    // Apply recursive + default POSIX ACL so new files/dirs inherit group rwx strictly for `linuxbrew`
+    // (administrators only) and read/execute for others, plus immediate per-user ACL for the calling
+    // administrator so `brew` works in their current session without logging out.
+    let acl_spec = format!("g:{LINUXBREW_GROUP}:rwX,u:{username}:rwX,o::r-X");
     let _ = (env.run)(&[SETFACL, "-R", "-m", &acl_spec, LINUXBREW_PREFIX]);
     let _ = (env.run)(&[SETFACL, "-R", "-d", "-m", &acl_spec, LINUXBREW_PREFIX]);
 
@@ -154,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn brew_init_enrolls_human_user_sets_group_acls_and_rejects_guest_and_restricted() {
+    fn brew_init_allows_only_wheel_admins_and_revokes_non_admin_members() {
         let dir = tempfile::tempdir().expect("tempdir");
         let calls: Rc<RefCell<Vec<Vec<String>>>> = Rc::new(RefCell::new(Vec::new()));
         let calls_ref = Rc::clone(&calls);
@@ -165,10 +210,17 @@ mod tests {
         let mut env = test_env(dir.path(), &mut run);
         fs::write(
             &env.passwd_file,
-            "root:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\nguest:x:1001:1001::/home/guest:/bin/bash\nkid:x:1002:1002::/home/kid:/bin/bash\n",
+            "root:x:0:0::/root:/bin/bash\n\
+             boss:x:1000:1000::/home/boss:/bin/bash\n\
+             guest:x:1001:1001::/home/guest:/bin/bash\n\
+             sam:x:1002:1002::/home/sam:/bin/bash\n\
+             exadmin:x:1003:1003::/home/exadmin:/bin/bash\n\
+             kid:x:1004:1004::/home/kid:/bin/bash\n",
         )
         .expect("passwd");
-        fs::write(&env.group_file, "wheel:x:998:alice\n").expect("group");
+        // Only `boss` and `kid` (restricted) are in wheel; `sam` is a standard user; `exadmin` was demoted
+        // out of wheel but still lingers in `linuxbrew`.
+        fs::write(&env.group_file, "wheel:x:998:boss,kid\nlinuxbrew:x:999:exadmin,sam\n").expect("group");
         fs::create_dir_all(&env.restrictions_dir).expect("restrictions");
         fs::write(env.restrictions_dir.join("kid.toml"), "enabled = true\n").expect("kid policy");
 
@@ -180,22 +232,40 @@ mod tests {
         env.caller_uid_override = Some(1001);
         assert_eq!(run_with(&words(&["brew-init"]), &mut env), EXIT_REFUSED);
 
-        // Restricted user refused
+        // Standard (non-wheel) user `sam` refused — prevents LPE into admin shells
         env.caller_uid_override = Some(1002);
+        assert_eq!(run_with(&words(&["brew-init"]), &mut env), EXIT_REFUSED);
+
+        // Demoted non-wheel user `exadmin` refused
+        env.caller_uid_override = Some(1003);
+        assert_eq!(run_with(&words(&["brew-init"]), &mut env), EXIT_REFUSED);
+
+        // Restricted user refused even if in wheel
+        env.caller_uid_override = Some(1004);
         assert_eq!(run_with(&words(&["brew-init"]), &mut env), EXIT_REFUSED);
         assert!(calls.borrow().is_empty(), "refused callers must execute zero commands");
 
-        // Valid human user succeeds
+        // Valid administrator `boss` succeeds, enrolls `boss`, and strips `exadmin` + `sam` from group & ACLs
         env.caller_uid_override = Some(1000);
         assert_eq!(run_with(&words(&["brew-init"]), &mut env), EXIT_OK);
         let invoked = calls.borrow();
-        assert!(invoked.iter().any(|c| c == &["/usr/bin/groupadd", "--system", "linuxbrew"]));
-        assert!(invoked.iter().any(|c| c == &["/usr/bin/usermod", "-aG", "linuxbrew", "--", "alice"]));
+        assert!(invoked.iter().any(|c| c == &["/usr/bin/usermod", "-aG", "linuxbrew", "--", "boss"]));
+        assert!(invoked.iter().any(|c| c == &["/usr/bin/gpasswd", "-d", "exadmin", "linuxbrew"]));
+        assert!(invoked.iter().any(|c| c == &["/usr/bin/gpasswd", "-d", "sam", "linuxbrew"]));
+        assert!(
+            invoked
+                .iter()
+                .any(|c| c == &["/usr/bin/setfacl", "-R", "-x", "u:exadmin,d:u:exadmin", "/home/linuxbrew/.linuxbrew"])
+        );
+        assert!(
+            invoked
+                .iter()
+                .any(|c| c == &["/usr/bin/setfacl", "-R", "-x", "u:sam,d:u:sam", "/home/linuxbrew/.linuxbrew"])
+        );
         assert!(
             invoked
                 .iter()
                 .any(|c| c == &["/usr/bin/chown", "-R", "root:linuxbrew", "--", "/home/linuxbrew/.linuxbrew"])
         );
-        assert!(invoked.iter().any(|c| c.first().map(String::as_str) == Some("/usr/bin/setfacl")));
     }
 }

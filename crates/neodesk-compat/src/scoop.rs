@@ -228,50 +228,66 @@ fn install_scoop_manifest_recursive(
     dirs: &XdgDirs,
     cfg: &ScoopBucketConfig,
     manifest: &ScoopManifest,
-    visited: &mut BTreeSet<String>,
+    visiting: &mut BTreeSet<String>,
+    completed: &mut BTreeSet<String>,
 ) -> Result<InstalledPackage, String> {
-    if !visited.insert(manifest.id.clone()) {
+    let key = manifest.id.to_ascii_lowercase();
+    let ledger_path = package_ledger_path(dirs);
+    if completed.contains(&key)
+        && let Ok(ledger) = PackageLedger::load(&ledger_path)
+        && let Some(existing) = ledger.find(PkgSource::Scoop, &manifest.id)
+    {
+        return Ok(existing.clone());
+    }
+    if !visiting.insert(key.clone()) {
         return Err(format!("cyclic scoop dependency on '{}'", manifest.id));
     }
 
-    // Install declared Scoop dependencies first (if not already present in ledger).
-    let ledger_path = package_ledger_path(dirs);
-    let ledger = PackageLedger::load(&ledger_path)?;
-    for dep in &manifest.depends {
-        let dep_id = dep.split('/').next_back().unwrap_or(dep).trim();
-        if ledger.find(PkgSource::Scoop, dep_id).is_none()
-            && let Ok(dep_manifest) = load_manifest_by_spec(dirs, cfg, dep)
-        {
-            let _ = install_scoop_manifest_recursive(dirs, cfg, &dep_manifest, visited)?;
+    let result = (|| -> Result<InstalledPackage, String> {
+        // Install declared Scoop dependencies first, reloading the ledger on each iteration so
+        // diamond dependencies installed by an earlier sibling are recognized as completed.
+        for dep in &manifest.depends {
+            let dep_id = dep.split('/').next_back().unwrap_or(dep).trim();
+            let ledger = PackageLedger::load(&ledger_path)?;
+            if ledger.find(PkgSource::Scoop, dep_id).is_none()
+                && let Ok(dep_manifest) = load_manifest_by_spec(dirs, cfg, dep)
+            {
+                let _ = install_scoop_manifest_recursive(dirs, cfg, &dep_manifest, visiting, completed)?;
+            }
         }
+        install_scoop_manifest_staged(dirs, manifest)
+    })();
+
+    visiting.remove(&key);
+    if result.is_ok() {
+        completed.insert(key);
     }
+    result
+}
 
-    let display_name = manifest.shortcuts.first().map_or_else(|| manifest.id.clone(), |s| s.name.clone());
-    let app_id = package_app_id(PkgSource::Scoop, &manifest.id);
-    let (pfx, mut app_manifest, _env) = prepare_isolated_pkg_prefix(dirs, &app_id, &display_name, &[])?;
-    let before = snapshot_prefix_exes(&pfx);
-    let install_root = pfx.join("pfx/drive_c/Program Files").join(&manifest.id);
-    let _ = fs::remove_dir_all(&install_root);
-    fs::create_dir_all(&install_root).map_err(|e| format!("mkdir {}: {e}", install_root.display()))?;
+type ExplicitCliBin = (String, PathBuf, Option<String>);
 
-    let all_verified = stage_scoop_downloads(dirs, manifest, &install_root)?;
-
-    let mut explicit_bins: Vec<(String, PathBuf)> = Vec::new();
+fn discover_scoop_bins_and_primary(
+    pfx: &Path,
+    install_root: &Path,
+    manifest: &ScoopManifest,
+    display_name: &str,
+) -> (Vec<ExplicitCliBin>, Option<PathBuf>) {
+    let mut explicit_bins: Vec<(String, PathBuf, Option<String>)> = Vec::new();
     for b in &manifest.bins {
         let candidate = install_root.join(&b.target);
         if candidate.is_file() {
-            explicit_bins.push((b.alias.clone(), candidate));
+            explicit_bins.push((b.alias.clone(), candidate, b.args.clone()));
         }
     }
-
-    let after = snapshot_prefix_exes(&pfx);
+    let after = snapshot_prefix_exes(pfx);
     let mut candidates: Vec<DiscoveredCandidate> = after
         .keys()
-        .filter(|p| !before.contains_key(*p) || p.starts_with(&install_root))
+        .filter(|p| p.starts_with(install_root))
         .map(|p| DiscoveredCandidate {
             path: p.clone(),
             from_shortcut: false,
-            from_explicit: explicit_bins.iter().any(|(_, bp)| bp == p),
+            from_explicit: explicit_bins.iter().any(|(_, bp, _)| bp == p),
         })
         .collect();
     for s in &manifest.shortcuts {
@@ -280,20 +296,72 @@ fn install_scoop_manifest_recursive(
             candidates.push(DiscoveredCandidate { path: p, from_shortcut: true, from_explicit: false });
         }
     }
-    let cmd_names: Vec<String> = explicit_bins.iter().map(|(alias, _)| alias.clone()).collect();
-
+    let cmd_names: Vec<String> = explicit_bins.iter().map(|(alias, _, _)| alias.clone()).collect();
     let primary_exe = manifest
         .shortcuts
         .first()
         .map(|s| install_root.join(&s.target))
         .filter(|p| p.is_file())
-        .or_else(|| explicit_bins.first().map(|(_, p)| p.clone()))
-        .or_else(|| pick_primary_executable(&candidates, &manifest.id, &display_name, &cmd_names))
-        .ok_or_else(|| format!("no runnable Windows executable found inside scoop package '{}'", manifest.id))?;
+        .or_else(|| explicit_bins.first().map(|(_, p, _)| p.clone()))
+        .or_else(|| pick_primary_executable(&candidates, &manifest.id, display_name, &cmd_names));
+    (explicit_bins, primary_exe)
+}
+
+fn install_scoop_manifest_staged(dirs: &XdgDirs, manifest: &ScoopManifest) -> Result<InstalledPackage, String> {
+    let display_name = manifest.shortcuts.first().map_or_else(|| manifest.id.clone(), |s| s.name.clone());
+    let app_id = package_app_id(PkgSource::Scoop, &manifest.id);
+    let (pfx, mut app_manifest, _env) = prepare_isolated_pkg_prefix(dirs, &app_id, &display_name, &[])?;
+    let program_files = pfx.join("pfx/drive_c/Program Files");
+    let install_root = program_files.join(&manifest.id);
+    let install_stage = program_files.join(format!(".{}.staging", manifest.id));
+    let install_backup = program_files.join(format!(".{}.backup", manifest.id));
+    let _ = fs::remove_dir_all(&install_stage);
+    let _ = fs::remove_dir_all(&install_backup);
+    fs::create_dir_all(&install_stage).map_err(|e| format!("mkdir {}: {e}", install_stage.display()))?;
+
+    // Stage, verify hashes, and extract into a temporary directory BEFORE touching any
+    // existing installation so a network/checksum/extract failure never wipes a working app.
+    let all_verified = match stage_scoop_downloads(dirs, manifest, &install_stage) {
+        Ok(v) => v,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&install_stage);
+            return Err(err);
+        }
+    };
+
+    let staged_has_exe = manifest.shortcuts.iter().any(|s| install_stage.join(&s.target).is_file())
+        || manifest.bins.iter().any(|b| install_stage.join(&b.target).is_file())
+        || !snapshot_prefix_exes(&install_stage).is_empty();
+    if !staged_has_exe {
+        let _ = fs::remove_dir_all(&install_stage);
+        return Err(format!("no runnable Windows executable found inside scoop package '{}'", manifest.id));
+    }
+
+    let had_existing = install_root.exists();
+    if had_existing {
+        fs::rename(&install_root, &install_backup)
+            .map_err(|e| format!("backup existing {}: {e}", install_root.display()))?;
+    }
+    if let Err(err) = fs::rename(&install_stage, &install_root) {
+        let _ = fs::remove_dir_all(&install_stage);
+        if had_existing {
+            let _ = fs::rename(&install_backup, &install_root);
+        }
+        return Err(format!("activate staged {}: {err}", install_root.display()));
+    }
+
+    let (explicit_bins, primary_exe) = discover_scoop_bins_and_primary(&pfx, &install_root, manifest, &display_name);
+    let Some(primary_exe) = primary_exe else {
+        let _ = fs::remove_dir_all(&install_root);
+        if had_existing {
+            let _ = fs::rename(&install_backup, &install_root);
+        }
+        return Err(format!("no runnable Windows executable found inside scoop package '{}'", manifest.id));
+    };
 
     app_manifest.args = manifest.shortcuts.first().and_then(|s| s.args.clone()).into_iter().collect();
 
-    finalize_pkg_registration(
+    let reg = finalize_pkg_registration(
         dirs,
         PkgSource::Scoop,
         &manifest.id,
@@ -306,7 +374,23 @@ fn install_scoop_manifest_recursive(
         &explicit_bins,
         all_verified,
         manifest.downloads.first().map(|d| d.url.clone()),
-    )
+        Some(manifest.bucket.clone()),
+    );
+    match reg {
+        Ok(rec) => {
+            if had_existing {
+                let _ = fs::remove_dir_all(&install_backup);
+            }
+            Ok(rec)
+        }
+        Err(err) => {
+            let _ = fs::remove_dir_all(&install_root);
+            if had_existing {
+                let _ = fs::rename(&install_backup, &install_root);
+            }
+            Err(err)
+        }
+    }
 }
 
 fn print_usage() {
@@ -427,8 +511,9 @@ pub fn run_scoop_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                         return ExitCode::FAILURE;
                     }
                 };
-                let mut visited = BTreeSet::new();
-                match install_scoop_manifest_recursive(dirs, &cfg, &manifest, &mut visited) {
+                let mut visiting = BTreeSet::new();
+                let mut completed = BTreeSet::new();
+                match install_scoop_manifest_recursive(dirs, &cfg, &manifest, &mut visiting, &mut completed) {
                     Ok(rec) => {
                         out_line(&format!("Installed {} ({}) via scoop.", rec.name, rec.version));
                         if !rec.commands.is_empty() {
@@ -482,7 +567,8 @@ pub fn run_scoop_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             };
             let mut outdated = 0_usize;
             for item in ledger.list(Some(PkgSource::Scoop)) {
-                if let Ok(m) = load_manifest_by_spec(dirs, &cfg, &item.id)
+                let spec = item.bucket.as_deref().map_or_else(|| item.id.clone(), |b| format!("{b}/{}", item.id));
+                if let Ok(m) = load_manifest_by_spec(dirs, &cfg, &spec)
                     && m.version != item.version
                 {
                     out_line(&format!("{:<24} {} -> {}", item.id, item.version, m.version));
@@ -519,11 +605,13 @@ pub fn run_scoop_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                 .collect();
             let mut upgraded = 0_usize;
             for item in targets {
-                if let Ok(m) = load_manifest_by_spec(dirs, &cfg, &item.id)
+                let spec = item.bucket.as_deref().map_or_else(|| item.id.clone(), |b| format!("{b}/{}", item.id));
+                if let Ok(m) = load_manifest_by_spec(dirs, &cfg, &spec)
                     && m.version != item.version
                 {
-                    let mut visited = BTreeSet::new();
-                    match install_scoop_manifest_recursive(dirs, &cfg, &m, &mut visited) {
+                    let mut visiting = BTreeSet::new();
+                    let mut completed = BTreeSet::new();
+                    match install_scoop_manifest_recursive(dirs, &cfg, &m, &mut visiting, &mut completed) {
                         Ok(rec) => {
                             out_line(&format!("Updated {} {} -> {}.", rec.id, item.version, rec.version));
                             upgraded += 1;
@@ -636,5 +724,59 @@ pub fn run_scoop_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             err_line(&format!("scoop: unknown command '{other}'. Run `scoop --help`."));
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pkgmgr::create_cli_shim;
+
+    #[test]
+    fn cli_shim_preserves_declared_scoop_default_arguments() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().to_path_buf(),
+            config_home: tmp.path().join("cfg"),
+            data_home: tmp.path().join("data"),
+            cache_home: tmp.path().join("cache"),
+            state_home: tmp.path().join("state"),
+            runtime_dir: Some(tmp.path().join("run")),
+        };
+        let pfx = tmp.path().join("pfx");
+        let exe = pfx.join("pfx/drive_c/Program Files/npp/notepad++.exe");
+        fs::create_dir_all(exe.parent().expect("parent")).expect("mkdir");
+        fs::write(&exe, b"MZ").expect("write exe");
+
+        let cmd = create_cli_shim(&dirs, "npp", &pfx, &exe, Some("-multiInst -nosession"), "scoop:notepadplusplus")
+            .expect("shim created");
+        assert_eq!(cmd, "npp");
+        let shim = fs::read_to_string(neodesk_compat_core::pkgmgr::compat_bin_dir(&dirs).join("npp")).expect("read");
+        assert!(shim.contains("'-multiInst' '-nosession' \"$@\""), "unexpected shim:\n{shim}");
+    }
+
+    #[test]
+    fn scoop_ledger_retains_originating_bucket_across_save_and_load() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ledger_path = tmp.path().join("packages.toml");
+        let mut ledger = PackageLedger::default();
+        ledger.upsert(InstalledPackage {
+            source: PkgSource::Scoop,
+            id: "demo".to_owned(),
+            name: "Demo".to_owned(),
+            version: "1.0.0".to_owned(),
+            app_id: "sc-demo".to_owned(),
+            executable: "/tmp/demo.exe".to_owned(),
+            subsystem: "console".to_owned(),
+            installer_type: "scoop".to_owned(),
+            commands: vec!["demo".to_owned()],
+            installed_epoch: 1_700_000_000,
+            checksum_verified: true,
+            source_url: Some("https://example.com/demo.zip".to_owned()),
+            bucket: Some("extras".to_owned()),
+        });
+        ledger.save(&ledger_path).expect("save ledger");
+        let reloaded = PackageLedger::load(&ledger_path).expect("load ledger");
+        assert_eq!(reloaded.find(PkgSource::Scoop, "demo").and_then(|p| p.bucket.as_deref()), Some("extras"));
     }
 }

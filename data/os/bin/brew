@@ -30,13 +30,17 @@ ensure_prefix_writable() {
 	if [ -d "${BREW_PREFIX}" ] && [ -w "${BREW_PREFIX}" ]; then
 		return 0
 	fi
+	if ! id -nG 2>/dev/null | tr ' ' '\n' | grep -qx 'wheel'; then
+		echo "brew: only administrators can set up or install Homebrew packages. Ask an administrator to run 'brew' first." >&2
+		return 1
+	fi
 	if [ -x /usr/lib/neodesk/neodesk-helper ] && command -v pkexec >/dev/null 2>&1; then
 		pkexec /usr/lib/neodesk/neodesk-helper brew-init
 		if [ -w "${BREW_PREFIX}" ]; then
 			return 0
 		fi
 	fi
-	echo "brew: ${BREW_PREFIX} is not writable. Ask an administrator to run 'neodesk-helper brew-init' or add you to the 'linuxbrew' group." >&2
+	echo "brew: ${BREW_PREFIX} is only writable by administrators (wheel). Ask an administrator to install packages with 'brew'." >&2
 	return 1
 }
 

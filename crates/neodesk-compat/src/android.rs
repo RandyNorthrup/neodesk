@@ -862,6 +862,22 @@ pub fn launch_android_app_cancellable(
     if !is_valid_package_name(package_name) {
         return Err(format!("Invalid package identifier '{package_name}'."));
     }
+
+    // Direct-on-Linux ATL launch path when the APK is installed locally under ATL storage.
+    if let Ok(dirs) = neodesk_core::paths::resolve() {
+        let atl_bin = Path::new("/usr/bin/android-translation-layer");
+        let atl_apk = dirs.data_home.join(format!("android_translation_layer/_installed_apks_/{package_name}.apk"));
+        if atl_bin.is_file() && atl_apk.is_file() {
+            on_status(&format!("Opening {display_name}…"));
+            Command::new(atl_bin)
+                .arg("--gapplication-app-id")
+                .arg(package_name)
+                .arg(&atl_apk)
+                .spawn()
+                .map_err(|err| format!("Failed to start {display_name}: {err}"))?;
+            return Ok(());
+        }
+    }
     if cancel.is_some_and(CancelHandle::is_cancelled) {
         return Err("Setup canceled.".to_owned());
     }

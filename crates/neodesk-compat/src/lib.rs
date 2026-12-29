@@ -2930,6 +2930,7 @@ mod tests {
             installed_epoch: 1_700_000_000,
             checksum_verified: true,
             source_url: None,
+            bucket: None,
         });
         ledger.save(&ledger_path).expect("save ledger");
         let shim_dir = neodesk_compat_core::pkgmgr::compat_bin_dir(&dirs);

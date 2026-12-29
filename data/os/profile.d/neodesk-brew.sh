@@ -48,11 +48,32 @@ if [ -d "/home/linuxbrew/.linuxbrew/share/info" ]; then
   esac
 fi
 
-# Interactive Bash completions for Homebrew-installed commands (zero cost when absent).
-if [ -n "${BASH_VERSION:-}" ] && [ -n "${PS1:-}" ] && [ -d "/home/linuxbrew/.linuxbrew/etc/bash_completion.d" ]; then
-  for __nd_brew_comp in /home/linuxbrew/.linuxbrew/etc/bash_completion.d/*; do
-    # shellcheck disable=SC1090
-    [ -r "$__nd_brew_comp" ] && . "$__nd_brew_comp"
-  done
-  unset __nd_brew_comp
+# Interactive Bash completions for Homebrew-installed commands.
+# Defense-in-depth: only source completion files when the directory and file are not
+# world-writable and the file is owned by root, the current user, or a wheel administrator.
+if [ -n "${BASH_VERSION:-}" ] && [ -n "${PS1:-}" ] && [ -d "/home/linuxbrew/.linuxbrew/etc/bash_completion.d" ] && [ ! -L "/home/linuxbrew/.linuxbrew/etc/bash_completion.d" ]; then
+  __nd_brew_dir_mode="$(stat -c '%a' /home/linuxbrew/.linuxbrew/etc/bash_completion.d 2>/dev/null || echo 777)"
+  case "$__nd_brew_dir_mode" in
+    *[2367]) ;;
+    *)
+      __nd_brew_self_uid="$(id -u)"
+      for __nd_brew_comp in /home/linuxbrew/.linuxbrew/etc/bash_completion.d/*; do
+        [ -f "$__nd_brew_comp" ] && [ -r "$__nd_brew_comp" ] || continue
+        __nd_brew_meta="$(stat -L -c '%u %U %a' "$__nd_brew_comp" 2>/dev/null || true)"
+        [ -n "$__nd_brew_meta" ] || continue
+        __nd_brew_uid="${__nd_brew_meta%% *}"
+        __nd_brew_rest="${__nd_brew_meta#* }"
+        __nd_brew_user="${__nd_brew_rest%% *}"
+        __nd_brew_mode="${__nd_brew_rest#* }"
+        case "$__nd_brew_mode" in
+          *[2367]) continue ;;
+        esac
+        if [ "$__nd_brew_uid" = "0" ] || [ "$__nd_brew_uid" = "$__nd_brew_self_uid" ] || id -nG "$__nd_brew_user" 2>/dev/null | tr ' ' '\n' | grep -qx 'wheel'; then
+          # shellcheck disable=SC1090
+          . "$__nd_brew_comp"
+        fi
+      done
+      ;;
+  esac
+  unset __nd_brew_dir_mode __nd_brew_self_uid __nd_brew_comp __nd_brew_meta __nd_brew_uid __nd_brew_rest __nd_brew_user __nd_brew_mode
 fi

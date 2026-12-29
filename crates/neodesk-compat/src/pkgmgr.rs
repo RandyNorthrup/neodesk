@@ -1099,17 +1099,55 @@ fn sanitize_shim_name(raw: &str) -> Option<String> {
     if clean.is_empty() || clean.starts_with('.') { None } else { Some(clean) }
 }
 
-fn create_cli_shim(dirs: &XdgDirs, cmd_name: &str, pfx: &Path, exe_path: &Path, tag: &str) -> Option<String> {
+fn split_cli_default_args(raw: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for ch in raw.chars() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            None if ch == '\'' || ch == '"' => quote = Some(ch),
+            None if ch.is_whitespace() => {
+                if !cur.is_empty() {
+                    args.push(std::mem::take(&mut cur));
+                }
+            }
+            Some(_) | None => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        args.push(cur);
+    }
+    args
+}
+
+pub(crate) fn create_cli_shim(
+    dirs: &XdgDirs,
+    cmd_name: &str,
+    pfx: &Path,
+    exe_path: &Path,
+    default_args: Option<&str>,
+    tag: &str,
+) -> Option<String> {
     let clean = sanitize_shim_name(cmd_name)?;
     let bin_dir = compat_bin_dir(dirs);
     fs::create_dir_all(&bin_dir).ok()?;
     let shim_path = bin_dir.join(&clean);
     let wine_pfx = pfx.join("pfx");
     let escape_sq = |s: &str| s.replace('\'', "'\\''");
+    let mut extra = String::new();
+    if let Some(raw_args) = default_args {
+        for tok in split_cli_default_args(raw_args) {
+            extra.push_str(" '");
+            extra.push_str(&escape_sq(&tok));
+            extra.push('\'');
+        }
+    }
     let script = format!(
-        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\nexec /usr/bin/wine '{}' \"$@\"\n",
+        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\nexec /usr/bin/wine '{}'{} \"$@\"\n",
         escape_sq(&wine_pfx.to_string_lossy()),
         escape_sq(&exe_path.to_string_lossy()),
+        extra,
     );
     fs::write(&shim_path, script).ok()?;
     #[cfg(unix)]
@@ -1163,9 +1201,10 @@ pub(crate) fn finalize_pkg_registration(
     pfx: &Path,
     mut manifest: AppManifest,
     primary_exe: &Path,
-    explicit_bins: &[(String, PathBuf)],
+    explicit_bins: &[(String, PathBuf, Option<String>)],
     checksum_verified: bool,
     source_url: Option<String>,
+    bucket: Option<String>,
 ) -> Result<InstalledPackage, String> {
     let pe_info = pe::inspect_path(primary_exe).ok();
     let subsystem = match pe_info.as_ref().map(|p| p.subsystem) {
@@ -1211,16 +1250,17 @@ pub(crate) fn finalize_pkg_registration(
     // Install native CLI wrapper shims for declared commands and console executables.
     let tag = format!("{}:{pkg_id}", source.as_str());
     let mut created_cmds: BTreeSet<String> = BTreeSet::new();
-    for (cmd_name, bin_path) in explicit_bins {
+    for (cmd_name, bin_path, default_args) in explicit_bins {
         if bin_path.is_file()
-            && let Some(c) = create_cli_shim(dirs, cmd_name, pfx, bin_path, &tag)
+            && let Some(c) = create_cli_shim(dirs, cmd_name, pfx, bin_path, default_args.as_deref(), &tag)
         {
             created_cmds.insert(c);
         }
     }
     if subsystem == "console"
         && let Some(stem) = primary_exe.file_stem().and_then(|s| s.to_str())
-        && let Some(c) = create_cli_shim(dirs, stem, pfx, primary_exe, &tag)
+        && !created_cmds.contains(stem)
+        && let Some(c) = create_cli_shim(dirs, stem, pfx, primary_exe, None, &tag)
     {
         created_cmds.insert(c);
     }
@@ -1238,6 +1278,7 @@ pub(crate) fn finalize_pkg_registration(
         installed_epoch: epoch_now(),
         checksum_verified,
         source_url,
+        bucket,
     };
 
     let ledger_path = package_ledger_path(dirs);
@@ -1686,6 +1727,8 @@ pub(crate) fn install_winget_payload(
         }
     }
 
+    let explicit_with_args: Vec<(String, PathBuf, Option<String>)> =
+        explicit_bins.into_iter().map(|(name, path)| (name, path, None)).collect();
     finalize_pkg_registration(
         dirs,
         PkgSource::Winget,
@@ -1696,9 +1739,10 @@ pub(crate) fn install_winget_payload(
         pfx,
         app_manifest,
         &primary_exe,
-        &explicit_bins,
+        &explicit_with_args,
         checksum_verified,
         Some(resolved.installer_url.clone()),
+        None,
     )
 }
 
@@ -2251,6 +2295,8 @@ pub fn install_choco_package(
         return Err(format!("Chocolatey package '{}' completed but no Windows executable was found", info.id));
     };
 
+    let explicit_with_args: Vec<(String, PathBuf, Option<String>)> =
+        state.explicit_bins.into_iter().map(|(name, path)| (name, path, None)).collect();
     let inst_type = if state.installer_type.is_empty() { "portable" } else { state.installer_type.as_str() };
     let res = finalize_pkg_registration(
         dirs,
@@ -2262,9 +2308,10 @@ pub fn install_choco_package(
         &pfx,
         app_manifest,
         &primary_exe,
-        &state.explicit_bins,
+        &explicit_with_args,
         state.checksum_verified,
         state.source_url,
+        None,
     );
     if res.is_err() {
         let _ = uninstall_installed_app(dirs, &app_id);
