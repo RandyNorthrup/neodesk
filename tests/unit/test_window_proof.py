@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -79,8 +80,8 @@ def test_wines_own_programs_are_read_from_the_prefix(tmp_path: Path) -> None:
 
 def test_an_error_that_follows_the_start_picture_is_seen(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [0.0]
-    monkeypatch.setattr(window_proof.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(window_proof.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     splash, error = _window("Loading", "app.exe", 500, 155), _window("Error", "app.exe", 360, 193)
     assert window_proof.settled(lambda: [splash] if clock[0] < 2 else [error]) == [error]
 
