@@ -2445,7 +2445,6 @@ static void note_module(HMODULE h, const char *modname)
 {
     for (size_t m = 0; m < NWRAPMODS; m++) {
         if (lstrcmpiA(modname, WRAPMODS[m].dll) != 0) continue;
-        WRAPMODS[m].h = h;
         if (m == 0) {
             real_WinHttpSetOption = (pWinHttpSetOption)real_GetProcAddress(h, "WinHttpSetOption");
             real_WinHttpQueryOption = (pWinHttpQueryOption)real_GetProcAddress(h, "WinHttpQueryOption");
@@ -2475,6 +2474,8 @@ static void note_module(HMODULE h, const char *modname)
             real_MsiEnumClientsW = (pMsiEnumClientsW)real_GetProcAddress(h, "MsiEnumClientsW");
             real_MsiEnumProductsW = (pMsiEnumProductsW)real_GetProcAddress(h, "MsiEnumProductsW");
         }
+        /* From here on my_GetProcAddress() gives out the replacements, which need the pointers above. */
+        InterlockedExchangePointer((void **)&WRAPMODS[m].h, h);
     }
 }
 
@@ -2659,10 +2660,16 @@ static void patch_loaded_modules(void)
     if (!enumMods(GetCurrentProcess(), mods, sizeof(mods), &needed)) return;
     DWORD n = needed / sizeof(HMODULE);
     if (n > 1024) n = 1024;
+    /* Other threads are running already and call a replacement as soon as it is in an import table. So find the
+     * original functions of all modules first: the program comes before user32.dll in this list. */
     for (DWORD i = 0; i < n; i++) {
         char name[128] = "?";
         baseName(GetCurrentProcess(), mods[i], name, sizeof(name));
         note_module(mods[i], name);
+    }
+    for (DWORD i = 0; i < n; i++) {
+        char name[128] = "?";
+        baseName(GetCurrentProcess(), mods[i], name, sizeof(name));
         patch_module(mods[i], name);
         patch_stubs(mods[i], name);
     }
