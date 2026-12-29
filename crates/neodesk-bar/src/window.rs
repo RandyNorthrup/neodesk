@@ -407,7 +407,7 @@ impl Bar {
     }
 
     fn clicked(&self, name: &str, item: &gtk4::Widget, button: u32) {
-        self.0.tooltip.hide(); // a press hides the tooltip, as it hid Waybar's
+        self.0.tooltip.dismiss(item); // a press hides the tooltip, as it hid Waybar's
         let command = {
             let commands = self.0.commands.borrow();
             let set = match button {
@@ -560,10 +560,14 @@ impl Bar {
                     .child(&BarLabel::new(&workspace.name, &[], gtk4::AccessibleRole::Label))
                     .focus_on_click(false)
                     .build();
-                let (weak, number) = (Rc::downgrade(&self.0), workspace.id);
+                let (weak, clicked_button, number) = (Rc::downgrade(&self.0), button.downgrade(), workspace.id);
                 button.connect_clicked(move |_| {
                     if let Some(inner) = weak.upgrade() {
-                        inner.tooltip.hide(); // a click hides a tooltip, as it hid Waybar's
+                        if let Some(btn) = clicked_button.upgrade() {
+                            inner.tooltip.dismiss(btn.upcast_ref()); // a click hides a tooltip, as it hid Waybar's
+                        } else {
+                            inner.tooltip.hide();
+                        }
                         (inner.switch_to)(&inner.connector, number);
                     }
                 });

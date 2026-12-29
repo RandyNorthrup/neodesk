@@ -183,6 +183,7 @@ struct Inner {
     frame: gtk4::Box,
     label: BarLabel,
     owner: RefCell<Option<gtk4::Widget>>,
+    suppressed: RefCell<Option<gtk4::Widget>>,
     waiting: RefCell<Option<(gtk4::Widget, Query, bool)>>,
     align_left: Cell<bool>,
     pointer_x: Cell<f64>,
@@ -212,6 +213,7 @@ impl Tooltip {
             frame,
             label: BarLabel::wrapping(shadow, MAX_WIDTH_CHARS),
             owner: RefCell::new(None),
+            suppressed: RefCell::new(None),
             waiting: RefCell::new(None),
             align_left: Cell::new(false),
             pointer_x: Cell::new(0.0),
@@ -264,6 +266,10 @@ impl Tooltip {
     }
 
     fn hover_with_align(&self, widget: &gtk4::Widget, x: f64, query: Query, align_left: bool) {
+        if self.0.suppressed.borrow().as_ref() == Some(widget) {
+            return;
+        }
+        self.0.suppressed.replace(None);
         #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
         let point = widget.compute_point(&self.0.bar, &graphene::Point::new(x as f32, 0.0));
         self.0.pointer_x.set(point.map_or(x, |p| f64::from(p.x())));
@@ -282,8 +288,19 @@ impl Tooltip {
         self.0.timer.replace(Some(source));
     }
 
+    /// Hide the tooltip on a click on `widget` and suppress re-arming it for `widget` until the pointer leaves it
+    /// (unmapping a layer-shell tooltip can deliver a synthetic pointer crossing on the clicked widget while browse
+    /// mode is still active, which would otherwise pop the tooltip back up after [`BROWSE_MS`]).
+    pub fn dismiss(&self, widget: &gtk4::Widget) {
+        self.0.suppressed.replace(Some(widget.clone()));
+        self.hide();
+    }
+
     /// The pointer left `widget`: no tooltip for it.
     pub fn leave(&self, widget: &gtk4::Widget) {
+        if self.0.suppressed.borrow().as_ref() == Some(widget) {
+            self.0.suppressed.replace(None);
+        }
         let waiting_for = self.0.waiting.borrow().as_ref().map(|(w, _, _)| w.clone());
         if waiting_for.as_ref() == Some(widget) {
             self.cancel();
