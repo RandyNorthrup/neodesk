@@ -940,6 +940,10 @@ path = "crates/neodesk-explorer-core/src/workers.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/zip.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/tests/conformance.rs"
 licence = "MIT"
 
