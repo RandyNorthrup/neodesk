@@ -1521,7 +1521,7 @@
       "devices": {
         "uhd617": {
           "status": "stress",
-          "proof": "Real physical Samsung Galaxy S20 Ultra (R3CN204RYEM) authorized ADB, File Explorer MTP & USB tethering."
+          "proof": "Real physical Samsung Galaxy S20 Ultra authorized ADB, File Explorer MTP & USB tethering."
         },
         "irisxe": {
           "status": "certified",
@@ -2249,7 +2249,7 @@
       "devices": {
         "uhd617": {
           "status": "stress",
-          "proof": "Verified live 192.168.240.112 NAT/ICMP/HTTPS, Bluetooth adapter ON (F0:18:98:92:76:C7), and 2560x1600@2x UI via neodesk-compat."
+          "proof": "Verified live 192.168.240.112 NAT/ICMP/HTTPS, Bluetooth adapter ON, and 2560x1600@2x UI via neodesk-compat."
         }
       }
     }
