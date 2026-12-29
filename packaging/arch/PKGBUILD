@@ -42,6 +42,7 @@ backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check'
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
             'powershell-neodesk: Microsoft PowerShell 7 shell & scripting engine (packaging/powershell)'
             'plangothic-fonts-neodesk: Plangothic P1 & P2 fallback fonts covering Unicode CJK Extensions B-I behind Noto (packaging/plangothic)'
+            'app-fonts-neodesk: free fonts with the sizes that Windows apps expect (packaging/app-fonts)'
             'ggml-rpc-neodesk: GGML distributed RPC backend & ggml-rpc-server for Thunderbolt Cluster LLMs (packaging/ggml-rpc)'
             'umu-launcher: GE-Proton unified launcher for Windows games (multilib)'
             'evdi-dkms: DisplayLink USB-C/USB3 dock DRM kernel module'
@@ -310,9 +311,6 @@ package() {
 		"$pkgdir/usr/lib/modprobe.d/90-neodesk-usb-storage-quirks.conf"
 	install -Dm644 data/os/fontconfig/60-neodesk-windows-fonts.conf "$pkgdir/etc/fonts/conf.d/60-neodesk-windows-fonts.conf"
 	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-selawik" data/os/fonts/selawik/*.ttf data/os/fonts/selawik/OFL.txt
-	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-win" data/os/fonts/neodesk-win/*.ttf data/os/fonts/neodesk-win/README.md
-	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-win/licenses" data/os/fonts/neodesk-win/licenses/*.txt
-	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/fonts" data/os/fonts/neodesk-win/licenses/*.txt
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"
 	install -Dm644 data/os/profile/neodesk-restrictions.sh "$pkgdir/etc/profile.d/neodesk-restrictions.sh"
 	install -Dm644 data/os/fish/neodesk-drives.fish "$pkgdir/etc/fish/conf.d/neodesk-drives.fish"

@@ -110,6 +110,7 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "wine-neodesk",
     "powershell-neodesk",
     "plangothic-fonts-neodesk",
+    "app-fonts-neodesk",
     "wine-mono",
     "wine-gecko",
     "winetricks",

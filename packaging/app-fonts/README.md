@@ -1,0 +1,51 @@
+# Fonts for Windows apps
+
+Windows apps ask for the fonts of Windows by name, and lay out their windows by the widths and line heights of these fonts. This folder makes free fonts that answer to those names with the same sizes: 209 files for 95 fonts of Windows 11 and Microsoft Office. The package `app-fonts-neodesk` installs them.
+
+| What a stand-in shares with the Windows font | Checked by `check.py` |
+|---|---|
+| the width of every character, at every size | A to Z, digits, and signs |
+| line height at every size from 1 to 255 pixels | all |
+| underline and strikeout, x-height, average and largest width, character sets | |
+| kerning pairs and joined letters (`fi`, `ffl`) | |
+| the box for a character that the font doesn't have | all |
+| thickness of the strokes, as far as the free font allows | |
+
+The letters themselves come from free fonts that look alike. **No outline, hint, or table is copied from a Windows font.** The input is only what Windows reports to any program that asks for the size of its text (`GetTextMetrics`, `GetCharWidth`, `GetGlyphOutline` with `GGO_METRICS`, `GetKerningPairs`, `ScriptPlace`).
+
+## Names
+
+The fonts have names of their own (`NeoDesk UI`), and that is how Linux apps get them: `60-neodesk-windows-fonts.conf` tells fontconfig which one to take for `Segoe UI`. A font of that name that the user installed comes first.
+
+Many Windows programs open the font files themselves and look for the name in them, or go through DirectWrite, which does the same. So NeoDesk makes a second set for them, once per user, in `~/.local/share/neodesk/compat/windows/.app-fonts`: the same fonts with the names that they have on Windows (`crates/neodesk-compat/src/font_names.rs`). Each app gets them as `C:\Windows\Fonts\segoeui.ttf` and so on. On btrfs all apps together need the space once.
+
+The maker's mark `NEOD` in the files tells NeoDesk and Wine that they are stand-ins. A real font always wins.
+
+## Files
+
+| | |
+|---|---|
+| `styles.py` | which free font stands in for which Windows font |
+| `build.py` | makes the text fonts |
+| `dings.py` | makes the picture fonts: Wingdings 1 to 3, Webdings, the two icon fonts, and the emoji for text |
+| `check.py` | compares the finished fonts with Windows; the package isn't built if one differs |
+| `table.py` | writes `fonts.txt`, from which NeoDesk gives Windows apps their fonts, and `data/os/fontconfig/60-neodesk-windows-fonts.conf` for Linux apps |
+| `notices.py` | writes the list of the free fonts with their copyright and license |
+| `measured/` | what Windows 11 reported |
+| `measure/` | the programs that asked it, one for each file in `measured/` |
+| `map/` | which picture belongs to which character, and the names and files of the fonts on Windows (`fontnames.txt` is from `measure/names.c`, the last four names) |
+
+## Changes
+
+- **Another free font, or another Windows font:** change `styles.py`, run `table.py`, build the package. A new Windows font has to be measured first: run the programs in `measure/` on Windows with its name.
+- **Try one font:** put the sources from `PKGBUILD` into one folder, then
+
+  ```
+  FONT_SOURCES=<folder> FONT_OUT=out python build.py "Segoe UI"
+  ```
+
+  `build.py` needs `fonttools` and `ttfautohint-py`.
+
+## Licenses
+
+Every finished font keeps the license of the fonts it is made from. `COPYRIGHTS.txt` in the package lists them, and the full texts are next to it. Selawik, Liberation, Source, and other names are reserved by their licenses, so changed fonts have names of their own (`NeoDesk …`). Only the DejaVu fonts, whose license allows it, are combined with fonts under another license.

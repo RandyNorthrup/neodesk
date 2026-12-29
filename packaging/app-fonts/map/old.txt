@@ -1,0 +1,15 @@
+E100 Previous Next Play Pause Edit Save Clear Delete Remove Add Cancel Accept More Redo Undo Home
+E110 Up Forward Back Favorite Camera Setting Video Sync Download Mail Find Help Upload Emoji TwoPage LeaveChat
+E120 MailForward Clock Send Crop RotateCamera People ClosePane OpenPane World Flag PreviewLink Globe Trim AttachCamera ZoomIn Bookmarks
+E130 Document ProtectedDocument Page Bullets Comment MailFilled ContactInfo HangUp ViewAll MapPin Phone VideoChat Switch Contact Rename -
+E140 - Pin MusicInfo Go Keyboard DockLeft DockRight DockBottom Remote Refresh Rotate Shuffle List Shop SelectAll Orientation
+E150 Import ImportAll - - - BrowsePhotos Webcam - Pictures SaveLocal Caption Stop ShowResults Volume Repair Message
+E160 Page2 CalendarDay CalendarWeek Calendar Characters MailReplyAll Read Link Account ShowBcc HideBcc Cut Attach Paste Filter Copy
+E170 Emoji2 Important MailReply Slideshow Sort - - - Manage AllApps DisconnectDrive MapDrive NewWindow OpenWith - -
+E180 - ContactPresence Priority - GotoToday Font FontColor Contact2 Folder Audio Placeholder View SetlockScreen SetTile - -
+E190 CC StopSlideShow Permissions Highlight DisableUpdates Unfavorite Unpin OpenLocal Mute Italic Underline Bold MoveToFolder LikeDislike Dislike Like
+E1A0 AlignRight AlignCenter AlignLeft Zoom ZoomOut OpenFile OtherUser Admin - - - - - - - -
+E1C0 - - - Street Map ClearSelection FontDecrease FontIncrease FontSize CellPhone Reshare Tag RepeatOne RepeatAll OutlineStar SolidStar
+E1D0 Calculator MapDirections Target Library PhoneBook Memo Microphone PostUpdate BackToWindow FullScreen NewFolder CalendarReply - UnsyncFolder ReportHacked SyncFolder
+E1E0 BlockContact SwitchApps AddFriend TouchPointer GoToStart ZeroBars OneBar TwoBars ThreeBars FourBars - - - - - -
+E290 - - - - Scan Preview - - - - - - - - - -
