@@ -193,6 +193,8 @@ pub fn feed(argv: &[String], input: &[u8], timeout: Duration) -> Result<i32, Run
 mod tests {
     use std::time::Instant;
 
+    use neodesk_test_program::Background;
+
     use super::*;
 
     fn argv(items: &[&str]) -> Vec<String> {
@@ -217,11 +219,13 @@ mod tests {
     #[test]
     fn a_program_left_in_the_background_does_not_hold_the_caller() {
         // Quiet or writing without end, it keeps both pipes for longer than the test waits.
+        let folder = tempfile::tempdir().unwrap();
+        let background = Background::new(folder.path());
         for left in ["sleep 20", "timeout 20 yes"] {
             let start = Instant::now();
+            let script = format!("echo out; echo err >&2; {}", background.leave(left));
             let out =
-                run(&argv(&["sh", "-c", &format!("echo out; echo err >&2; {left} & exit 0")]), Duration::from_secs(10))
-                    .unwrap_or_else(|e| unreachable!("{e}"));
+                run(&argv(&["sh", "-c", &script]), Duration::from_secs(10)).unwrap_or_else(|e| unreachable!("{e}"));
             assert!(start.elapsed() < Duration::from_secs(5), "{left}: {:?}", start.elapsed());
             assert!(out.code == 0 && out.stdout.starts_with("out\n") && out.stderr == "err\n", "{left}");
         }
@@ -229,9 +233,13 @@ mod tests {
 
     #[test]
     fn what_was_written_just_before_the_end_is_never_lost() {
-        for _ in 0..300 {
-            let out = run(&argv(&["sh", "-c", "printf last; sleep 1 >&2 &"]), Duration::from_secs(10))
-                .unwrap_or_else(|e| unreachable!("{e}"));
+        let folder = tempfile::tempdir().unwrap();
+        for i in 0..300 {
+            let background = Background::new(&folder.path().join(i.to_string()));
+            std::fs::create_dir(folder.path().join(i.to_string())).unwrap();
+            let script = format!("{}; printf last", background.leave("sleep 20 >&2"));
+            let out =
+                run(&argv(&["sh", "-c", &script]), Duration::from_secs(10)).unwrap_or_else(|e| unreachable!("{e}"));
             assert_eq!(out.stdout, "last");
         }
     }
@@ -248,7 +256,9 @@ mod tests {
         let start = Instant::now();
         let deaf = argv(&["sleep", "20"]);
         assert!(matches!(feed(&deaf, text.as_bytes(), Duration::from_millis(100)), Err(RunError::TimedOut)));
-        assert!(matches!(feed(&argv(&["sh", "-c", "sleep 20 & exit 0"]), b"x", Duration::from_secs(10)), Ok(0)));
+        let background = Background::new(dir.path());
+        let leaves = argv(&["sh", "-c", &background.leave("sleep 20")]);
+        assert!(matches!(feed(&leaves, b"x", Duration::from_secs(10)), Ok(0)));
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
         assert!(matches!(feed(&[], b"", Duration::from_secs(1)), Err(RunError::Spawn(_))));
     }

@@ -9,10 +9,14 @@
 //! test starts a program at that moment, its child has a copy of every open file until it becomes that program, and so
 //! it holds the half-written script open a little longer. [`write_program`] lets a process of its own write the file, so
 //! that the tests' process never has it open.
+//!
+//! [`Background`] ends the processes that a program leaves running, when a test is about just that: nothing that a test
+//! started may outlive the run (`tests/sandbox.py` checks it).
 
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// Write `text` to `path` as a program that can be run at once, whatever the other threads of this process do.
 ///
@@ -30,6 +34,53 @@ pub fn write_program(path: &Path, text: &str) -> io::Result<()> {
         return Err(io::Error::other(format!("{} was not written: {ended}", path.display())));
     }
     sent
+}
+
+/// How long an ended process may take to be gone.
+const GONE: Duration = Duration::from_secs(10);
+
+/// The processes that a test's shell scripts leave in the background on purpose. Dropping it ends them, however the
+/// test ends.
+#[derive(Debug)]
+pub struct Background {
+    /// Their process ids, one a line, written by the scripts.
+    ids: PathBuf,
+}
+
+impl Background {
+    /// Keep the list of processes in `folder`.
+    #[must_use]
+    pub fn new(folder: &Path) -> Self {
+        Self { ids: folder.join("background-processes") }
+    }
+
+    /// Shell text that starts the simple command `command` in the background and leaves it running.
+    #[must_use]
+    pub fn leave(&self, command: &str) -> String {
+        format!("{command} & echo $! >> '{}'", self.ids.display())
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        let ids = std::fs::read_to_string(&self.ids).unwrap_or_default(); // none was started
+        let ids: Vec<&str> = ids.split_whitespace().collect();
+        if ids.is_empty() {
+            return;
+        }
+        // One that ended by itself is an error for `kill`, which goes on with the others.
+        let _ = Command::new("/bin/sh").args(["-c", "kill \"$@\" 2> /dev/null", "kill"]).args(&ids).status();
+        let start = Instant::now();
+        while ids.iter().any(|id| is_running(id)) && start.elapsed() < GONE {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// Whether the process `id` is there and has not ended (one that ended is listed until its parent collects it).
+fn is_running(id: &str) -> bool {
+    std::fs::read_to_string(format!("/proc/{id}/stat"))
+        .is_ok_and(|stat| !stat.rsplit(") ").next().is_some_and(|rest| rest.starts_with('Z')))
 }
 
 #[cfg(test)]
@@ -80,5 +131,20 @@ mod tests {
     fn a_folder_that_is_not_there_is_reported() {
         let refused = write_program(Path::new("/nonexistent-neodesk/program"), "#!/bin/sh\n").unwrap_err();
         assert!(refused.to_string().starts_with("/nonexistent-neodesk/program was not written: "), "{refused}");
+    }
+
+    #[test]
+    fn what_a_script_leaves_running_ends_with_the_test() {
+        let folder = tempfile::tempdir().unwrap();
+        let background = Background::new(folder.path());
+        for command in ["sleep 20", "timeout 20 yes > /dev/null"] {
+            assert!(Command::new("/bin/sh").args(["-c", &background.leave(command)]).status().unwrap().success());
+        }
+        let ids = std::fs::read_to_string(folder.path().join("background-processes")).unwrap();
+        let ids: Vec<&str> = ids.lines().collect();
+        assert!(ids.len() == 2 && ids.iter().all(|id| is_running(id)), "{ids:?}");
+        drop(background);
+        assert!(!ids.iter().any(|id| is_running(id)), "{ids:?}");
+        drop(Background::new(&folder.path().join("nothing was started")));
     }
 }

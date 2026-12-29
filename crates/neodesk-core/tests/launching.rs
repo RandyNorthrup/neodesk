@@ -323,13 +323,15 @@ fn copy_in(path: &str, secret: bool) -> String {
 fn text_is_given_to_wl_copy_out_of_sight_and_it_may_stay() {
     let scratch = tempfile::tempdir().unwrap();
     let [arguments, text] = ["wl-copy.args", "wl-copy.text"].map(|name| scratch.path().join(name));
+    let background = neodesk_test_program::Background::new(scratch.path());
     // As the real one, it stays in the background to serve the clipboard and keeps its error output open.
     neodesk_test_program::write_program(
         &scratch.path().join("wl-copy"),
         &format!(
-            "#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\ncat > {}\nsleep 20 < /dev/null > /dev/null &\n",
+            "#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\ncat > {}\n{}\n",
             arguments.display(),
-            text.display()
+            text.display(),
+            background.leave("sleep 20 < /dev/null > /dev/null")
         ),
     )
     .unwrap();
