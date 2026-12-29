@@ -47,6 +47,11 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from benchmarks.claims import is_error_text  # noqa: E402
+
 FLEET_CATALOG = REPO_ROOT / "docs" / "compat-index" / "fleet-catalog.json"
 RECIPES_PATH = REPO_ROOT / "reports" / "compat-recipes.jsonl"
 WINGET_DB = Path.home() / ".cache" / "neodesk" / "winget" / "index.db"
@@ -983,6 +988,10 @@ def verify_cli_binary(
             )
             if rc != 0 and any(b in low for b in bad_cli):
                 last_reason = "cli_runtime_error"
+                continue
+            # An error message shows at most that the program starts: ask in the next way instead.
+            if is_error_text(combined):
+                last_reason = "cli_error_text"
                 continue
             if rc == 0 and len(combined) >= 2:
                 snippet = re.sub(
