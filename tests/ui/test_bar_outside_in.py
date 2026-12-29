@@ -910,16 +910,19 @@ def test_tray_hover_pin_does_not_cover_icon_or_drop_clicks(tmp_path: Path) -> No
 
         # Rest on the icon center (0.3 s) so the hover pin appears, then left-click and right-click
         # across the center and the top-right quadrant where the old pin overlapped the icon.
+        def activates() -> int:
+            return sum(1 for c in app.calls if c.startswith("Activate("))
+
         cx, cy = icon_centre(drive)
         for dx, dy in ((0, 0), (3, -3), (6, -6)):
-            before_act = sum(1 for c in app.calls if c.startswith("Activate("))
+            before_act = activates()
             drive.pointer(cx + dx, cy + dy)
             pause(0.3)
             drive.click(cx + dx, cy + dy, button=1)
             say(
                 results,
                 f"bar icon left-click ({dx:+d},{dy:+d}) after hover activates app",
-                wait(lambda b=before_act: sum(1 for c in app.calls if c.startswith("Activate(")) > b),
+                wait(lambda: activates() > before_act),  # noqa: B023 - evaluated synchronously before next iteration
             )
             say(results, f"bar icon stays pinned after ({dx:+d},{dy:+d}) left-click", icon_box(drive)[2] >= 14)
 
