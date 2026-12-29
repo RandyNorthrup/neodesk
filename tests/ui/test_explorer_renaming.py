@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests.ui.explorer_driver import Explorer, explorer_built, running
-from tests.ui.test_explorer import pinned, select, shows, wait_title
+from tests.ui.test_explorer import FOCUS_SETTLES_S, pinned, select, shows, wait_title
 from tests.ui.test_explorer_commands import FAR_CORNER, menu_items
 from tests.ui.test_explorer_dnd import point, sidebar_item
 from tests.ui.test_explorer_look import Screen
@@ -21,6 +21,7 @@ from tests.ui.test_explorer_look import Screen
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
 
+MANY = 300  # items, far more than the window shows in either layout
 CHANGES_SHOWN_S = 1.0  # a change on disk is shown long before (50 ms, tab.rs FOLLOW_SETTLE)
 PICTURE_FROM_NAME = {"1": (-12, 0), "4": (0, -60)}  # from the middle of the name's left or top edge: Details, Grid
 LAYOUTS = pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
@@ -107,6 +108,41 @@ def test_a_click_elsewhere_keeps_the_name_typed_and_does_what_it_does(tmp_path: 
         if button == "right" or way == "New":
             explorer.key("Escape")
             assert explorer.wait(lambda: menu_items(explorer) == [])
+        assert answers(explorer), "the window hung"
+
+
+def many_items(home: Path) -> None:
+    for number in range(MANY):
+        (home / "Documents" / f"item {number:03}.txt").write_text("", encoding="utf-8")
+
+
+@LAYOUTS
+def test_an_item_out_of_view_is_renamed_in_place(tmp_path: Path, layout: str) -> None:
+    """A new file is listed far below what the window shows: its row or tile is made only as the list scrolls there."""
+    with running(tmp_path, prepare=many_items) as explorer:
+        documents = documents_shown(explorer, layout)
+        assert not explorer.starting("notes.md"), "the end of the list is out of view"
+        assert explorer.act("New")
+        assert explorer.wait(lambda: explorer.has("File", "menu item"))
+        assert explorer.act("File", "menu item")
+        assert explorer.wait(lambda: explorer.editing("New file")), "an item out of view is renamed in place"
+        time.sleep(FOCUS_SETTLES_S)  # the closing menu does not take the keyboard from it
+        explorer.key("a", "ctrl")
+        explorer.type("Newer")
+        explorer.key("Return")
+        assert explorer.wait((documents / "Newer").exists)
+        assert explorer.wait(lambda: any(r.startswith("Newer") for r in explorer.selected_rows())), "it stays selected"
+
+
+@LAYOUTS
+def test_the_other_layout_keeps_the_name_typed(tmp_path: Path, layout: str) -> None:
+    with running(tmp_path) as explorer:
+        documents = documents_shown(explorer, layout)
+        start_renaming(explorer, "notes.md", "notes", "renamed")
+        explorer.key("1" if layout == "4" else "4", "ctrl-shift")
+        assert explorer.wait((documents / "renamed.md").exists), "the name typed is kept"
+        assert explorer.wait(lambda: shows(explorer, "explorer-grid-tile") == (layout == "1")), "the layout changed"
+        assert explorer.wait(lambda: any(r.startswith("renamed.md") for r in explorer.selected_rows())), "selected"
         assert answers(explorer), "the window hung"
 
 

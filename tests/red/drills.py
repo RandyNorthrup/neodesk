@@ -1384,10 +1384,10 @@ DRILLS = [
     Drill(
         "explorer-grid-renames",
         "an item is renamed in place in Grid too",
-        "crates/neodesk-explorer/src/views.rs",
-        "        rename_in_place(&label, list_item, &weak, &item);\n    });\n    factory.connect_unbind",
-        "        let _ = &weak;\n    });\n    factory.connect_unbind",
-        _pytest("tests/ui/test_explorer.py", "-k", "renaming_in_place"),
+        "crates/neodesk-explorer/src/tab.rs",
+        "        self.show_name(uri); // a row not made yet shows the box once it is\n",
+        "",
+        _pytest("tests/ui/test_explorer.py", "-k", "renaming_in_place and Grid"),
         r"F2 renames in place",
     ),
     Drill(
@@ -1395,11 +1395,11 @@ DRILLS = [
         "a renamed item stays selected",
         "crates/neodesk-explorer/src/window.rs",
         (
-            "                    if let Some(tab) = window.tab() {\n"
+            "                    if let Some(tab) = tab.upgrade() {\n"
             "                        tab.renamed(&item.uri, renamed.uri());"
         ),
         (
-            "                    if let Some(tab) = window.tab() {\n"
+            "                    if let Some(tab) = tab.upgrade() {\n"
             "                        tab.select_uris(&[renamed.uri().to_owned()]);"
         ),
         _pytest("tests/ui/test_explorer.py", "-k", "renaming_in_place"),

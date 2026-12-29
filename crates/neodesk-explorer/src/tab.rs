@@ -941,6 +941,7 @@ impl Tab {
 
     /// Show the items as Details or Grid (Ctrl+Shift+1 / Ctrl+Shift+4).
     pub fn set_layout(&self, layout: Layout) {
+        self.commit_rename(); // the box goes away with its row or tile
         let changed = self.layout.get() != layout;
         self.layout.set(layout);
         self.show_view();
