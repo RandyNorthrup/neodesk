@@ -1,27 +1,47 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Randy Northrup
  *
- * Writes down what Windows answers about the standard error stream (issue #187). Used by unix-pipes.sh.
+ * Tells what Windows answers about the standard input and standard error streams (issue #187). Used by unix-pipes.py.
  */
 #include <stdio.h>
 #include <windows.h>
+#include <winternl.h>
 
-static void write_result(FILE *out, const char *name, BOOL ok)
+#define FilePipeLocalInformation ((FILE_INFORMATION_CLASS)24)
+
+/* The mingw headers do not have it. */
+struct pipe_information {
+    ULONG type, configuration, instances_max, instances, in_size, unread, out_size, room, state, end;
+};
+
+typedef NTSTATUS(NTAPI *query_file)(HANDLE, IO_STATUS_BLOCK *, void *, ULONG, FILE_INFORMATION_CLASS);
+
+static void tell_result(const char *name, BOOL ok)
 {
-    fprintf(out, " %s=%lu", name, ok ? 0 : GetLastError());
+    printf(" %s=%lu", name, ok ? 0 : GetLastError());
 }
 
-int main(int argc, char **argv)
+static void tell(query_file query, const char *name, HANDLE stream)
 {
-    HANDLE stream = GetStdHandle(STD_ERROR_HANDLE);
     DWORD mode = PIPE_READMODE_BYTE | PIPE_WAIT, state, flags;
-    FILE *out;
+    struct pipe_information info;
+    IO_STATUS_BLOCK io;
 
-    if (argc != 2 || !(out = fopen(argv[1], "w"))) return 1;
-    fprintf(out, "type=%lu", GetFileType(stream));
-    write_result(out, "set", SetNamedPipeHandleState(stream, &mode, NULL, NULL));
-    write_result(out, "info", GetNamedPipeInfo(stream, &flags, NULL, NULL, NULL));
-    write_result(out, "state", GetNamedPipeHandleStateA(stream, &state, NULL, NULL, NULL, NULL, 0));
-    fprintf(out, "\n");
-    return fclose(out) != 0;
+    printf("%s type=%lu", name, GetFileType(stream));
+    tell_result("set", SetNamedPipeHandleState(stream, &mode, NULL, NULL));
+    tell_result("info", GetNamedPipeInfo(stream, &flags, NULL, NULL, NULL));
+    tell_result("mode", GetNamedPipeHandleStateA(stream, &state, NULL, NULL, NULL, NULL, 0));
+    if (!query(stream, &io, &info, sizeof(info), FilePipeLocalInformation))
+        printf(" configuration=%lu instances=%lu/%lu unread=%lu waiting=%lu state=%lu end=%lu", info.configuration,
+               info.instances, info.instances_max, info.unread, info.out_size - info.room, info.state, info.end);
+    printf("\n");
+}
+
+int main(void)
+{
+    query_file query = (query_file)(void *)GetProcAddress(GetModuleHandleA("ntdll"), "NtQueryInformationFile");
+
+    tell(query, "input", GetStdHandle(STD_INPUT_HANDLE));
+    tell(query, "error", GetStdHandle(STD_ERROR_HANDLE));
+    return 0;
 }

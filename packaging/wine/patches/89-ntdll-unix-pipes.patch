@@ -14,15 +14,17 @@ with "A JavaScript error occurred in the main process" when its standard
 output or standard error was a pipe or a socket, which is what a systemd
 service gets for the journal.
 
-Answer for them as Windows does for an anonymous pipe: byte mode,
-blocking, one instance. A file and the null device now fail with the
-same errors as on Windows.
+Answer for them as Windows does for an anonymous pipe: byte mode, one
+instance, the read end is the server. The size, the unread bytes, the
+room for writing and whether the other end is gone are those of the pipe
+or socket. A file and the null device now fail with the same errors as
+on Windows.
 
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index 84ea9de..daf2a14 100644
+index 84ea9de..8d42b6d 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -5459,6 +5459,15 @@ NTSTATUS WINAPI NtQueryAttributesFile( const OBJECT_ATTRIBUTES *attr, FILE_BASIC
+@@ -5459,6 +5459,64 @@ NTSTATUS WINAPI NtQueryAttributesFile( const OBJECT_ATTRIBUTES *attr, FILE_BASIC
  }
  
  
@@ -35,10 +37,59 @@ index 84ea9de..daf2a14 100644
 +}
 +
 +
++/* Describe such a pipe like the end of an anonymous pipe on Windows, where the read end is the server. */
++static unsigned int get_unix_pipe_info( int fd, FILE_PIPE_LOCAL_INFORMATION *info )
++{
++    struct pollfd pfd = { .fd = fd, .events = POLLIN | POLLOUT };
++    int flags, in_size = 0, out_size = 0, unread = 0, unsent = 0;
++    unsigned int status;
++    struct stat st;
++    BOOL can_read, can_write;
++
++    if ((status = get_unix_pipe_status( fd, &st ))) return status;
++    if ((flags = fcntl( fd, F_GETFL )) == -1) return errno_to_status( errno );
++    can_read = (flags & O_ACCMODE) != O_WRONLY;
++    can_write = (flags & O_ACCMODE) != O_RDONLY;
++
++    if (ioctl( fd, FIONREAD, &unread ) == -1 || poll( &pfd, 1, 0 ) == -1) return errno_to_status( errno );
++    if (S_ISSOCK( st.st_mode ))
++    {
++        socklen_t in_len = sizeof(in_size), out_len = sizeof(out_size);
++
++        if (getsockopt( fd, SOL_SOCKET, SO_RCVBUF, &in_size, &in_len ) == -1 ||
++            getsockopt( fd, SOL_SOCKET, SO_SNDBUF, &out_size, &out_len ) == -1 ||
++            ioctl( fd, TIOCOUTQ, &unsent ) == -1) return errno_to_status( errno );
++    }
++    else
++    {
++#ifdef F_GETPIPE_SZ
++        if ((in_size = fcntl( fd, F_GETPIPE_SZ )) == -1) return errno_to_status( errno );
++#else
++        in_size = PIPE_BUF;
++#endif
++        out_size = in_size;
++        unsent = unread;
++    }
++
++    info->NamedPipeType          = FILE_PIPE_TYPE_BYTE;
++    info->NamedPipeConfiguration = FILE_PIPE_FULL_DUPLEX;
++    info->MaximumInstances       = 1;
++    info->CurrentInstances       = !(pfd.revents & POLLERR);
++    info->InboundQuota           = in_size;
++    info->ReadDataAvailable      = can_read ? unread : 0;
++    info->OutboundQuota          = out_size;
++    if (!can_write) info->WriteQuotaAvailable = out_size;
++    else info->WriteQuotaAvailable = (pfd.revents & POLLOUT) ? max( out_size - unsent, 0 ) : 0;
++    info->NamedPipeState         = pfd.revents & (POLLHUP | POLLERR) ? FILE_PIPE_CLOSING_STATE : FILE_PIPE_CONNECTED_STATE;
++    info->NamedPipeEnd           = can_write ? FILE_PIPE_CLIENT_END : FILE_PIPE_SERVER_END;
++    return STATUS_SUCCESS;
++}
++
++
  /******************************************************************************
   *              NtQueryInformationFile   (NTDLL.@)
   */
-@@ -5574,6 +5583,32 @@ NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+@@ -5574,6 +5632,18 @@ NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
  
      switch (class)
      {
@@ -52,26 +103,12 @@ index 84ea9de..daf2a14 100644
 +        }
 +        break;
 +    case FilePipeLocalInformation:
-+        if (!(status = get_unix_pipe_status( fd, &st )))
-+        {
-+            FILE_PIPE_LOCAL_INFORMATION *info = ptr;
-+
-+            memset( info, 0, sizeof(*info) );
-+            info->NamedPipeType          = FILE_PIPE_TYPE_BYTE;
-+            info->NamedPipeConfiguration = S_ISSOCK( st.st_mode ) ? FILE_PIPE_FULL_DUPLEX : FILE_PIPE_INBOUND;
-+            info->MaximumInstances       = 1;
-+            info->CurrentInstances       = 1;
-+            info->InboundQuota           = 65536;
-+            info->OutboundQuota          = 65536;
-+            info->WriteQuotaAvailable    = 65536;
-+            info->NamedPipeState         = FILE_PIPE_CONNECTED_STATE;
-+            info->NamedPipeEnd           = FILE_PIPE_CLIENT_END;
-+        }
++        status = get_unix_pipe_info( fd, ptr );
 +        break;
      case FileBasicInformation:
          if (fd_get_file_info( handle, fd, options, &st, &attr, NULL ) == -1)
              status = errno_to_status( errno );
-@@ -5811,6 +5846,16 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+@@ -5811,6 +5881,16 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
                  status = wine_server_call( req );
              }
              SERVER_END_REQ;
