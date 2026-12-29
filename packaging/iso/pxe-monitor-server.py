@@ -365,8 +365,8 @@ class _MonitorHandler(http.server.BaseHTTPRequestHandler):
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="NeoDesk OS PXE HTTP + Live Install Monitor Server")
-    parser.add_argument("--bind", required=True, help="LAN IP address to bind (e.g. 10.10.11.171)")
-    parser.add_argument("--subnet", required=True, help="Allowed LAN CIDR (e.g. 10.10.11.0/24)")
+    parser.add_argument("--bind", required=True, help="LAN IP address to bind (e.g. 192.0.2.10)")
+    parser.add_argument("--subnet", required=True, help="Allowed LAN CIDR (e.g. 192.0.2.0/24)")
     parser.add_argument("--iso-root", required=True, type=Path, help="Read-only mounted NeoDesk OS ISO root")
     parser.add_argument("--log-dir", required=True, type=Path, help="Directory for live telemetry logs")
     parser.add_argument("--http-port", type=int, default=8080, help="HTTP ISO/iPXE port")

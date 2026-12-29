@@ -3124,7 +3124,7 @@ mod tests {
             wg_private_key: "PRIVATE_KEY_BASE64".into(),
             wg_server_pubkey: "SERVER_PUB_BASE64".into(),
             psk: "PSK_BASE64".into(),
-            wg_allowed_ips: "10.10.11.0/24".into(),
+            wg_allowed_ips: "192.0.2.0/24".into(),
             split_tunnel: true,
             autoconnect: true,
             ..VpnSetupSpec::default()
@@ -3134,7 +3134,7 @@ mod tests {
         assert!(conf.contains("Address = 10.99.0.2/24"));
         assert!(conf.contains("DNS = 1.1.1.1"));
         assert!(conf.contains("Endpoint = vpn.home.test:51820"));
-        assert!(conf.contains("AllowedIPs = 10.10.11.0/24"));
+        assert!(conf.contains("AllowedIPs = 192.0.2.0/24"));
         assert!(conf.contains("PresharedKey = PSK_BASE64"));
         let log_file = home.path().join("nmcli-wg.log");
         let tool = nmcli(home.path(), &format!("printf '%s\\n' \"$*\" >> '{}'", log_file.display()));

@@ -620,7 +620,7 @@ pub struct LiveConnectionInfo {
     pub kind: String,
     /// Configured `connection.zone` (`""`, `"public"`, `"home"`, …).
     pub zone: String,
-    /// Active IPv4 addresses in CIDR notation (e.g. `"10.10.11.170/24"`).
+    /// Active IPv4 addresses in CIDR notation (e.g. `"192.0.2.10/24"`).
     pub ipv4_addresses: Vec<String>,
     /// Active IPv4 gateway ("" if none).
     pub ipv4_gateway: String,

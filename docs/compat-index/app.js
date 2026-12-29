@@ -9,7 +9,7 @@ const PAGE_SIZE = 100;
 
 const STATUS_META = {
   high_confidence: { label: "High Confidence · Working", cls: "badge-perfect", color: "#34d399", rank: 0 },
-  launch_verified: { label: "Launch & UI Verified", cls: "badge-launch", color: "#38bdf8", rank: 1 },
+  launch_verified: { label: "Opens (Automated Check)", cls: "badge-launch", color: "#38bdf8", rank: 1 },
   playable: { label: "Playable / Partial", cls: "badge-playable", color: "#60a5fa", rank: 2 },
   workaround: { label: "Needs Workaround", cls: "badge-workaround", color: "#fbbf24", rank: 3 },
   issue: { label: "Known Issue", cls: "badge-issue", color: "#f87171", rank: 4 },
@@ -199,10 +199,10 @@ function renderSummary() {
   const totalHwRuns = state.allEntries.reduce((acc, e) => acc + testedDevicesForEntry(e).length, 0);
 
   const stats = [
-    { label: "Total Verified Apps", value: totalVerified.toLocaleString(), color: "#ffffff" },
-    { label: "Modern GUI Verified", value: guiCount.toLocaleString(), color: STATUS_META.high_confidence.color },
+    { label: "Deduplicated Entries", value: totalVerified.toLocaleString(), color: "#ffffff" },
+    { label: "GUI Opens / Flagship", value: guiCount.toLocaleString(), color: STATUS_META.high_confidence.color },
     { label: "Multi-GPU Tested", value: multiGpu.toLocaleString(), color: "#38bdf8" },
-    { label: `Hardware GPU Runs (${activeDevs.length} GPUs)`, value: totalHwRuns.toLocaleString(), color: "#a78bfa" },
+    { label: `Hardware Runs (${activeDevs.length} GPUs)`, value: totalHwRuns.toLocaleString(), color: "#a78bfa" },
   ];
 
   const cardsHost = document.getElementById("stat-cards");
@@ -282,7 +282,7 @@ function renderDevicePills(entry) {
     if (rec.status === "issue") {
       return el("span", { class: "dev-pill dev-issue", title: `${meta.full} — ${rec.proof || "Known Issue (Tested)"}`, text: `${meta.short} !` });
     }
-    const fallback = rec.status === "launch_ui" ? "Launch & UI Verified" : "Verified";
+    const fallback = rec.status === "launch_ui" ? "Window Opens" : "Automated Check";
     return el("span", { class: "dev-pill dev-ok", title: `${meta.full} — ${rec.proof || fallback}`, text: `${meta.short} ✓` });
   });
   return el("div", { class: "dev-pill-row" }, pills);
@@ -439,8 +439,8 @@ function openModal(entry) {
             : rec.status === "issue"
               ? "Known Issue · Tested"
               : rec.status === "launch_ui"
-                ? "Launch & UI Verified ✓"
-                : "Observed Working ✓";
+                ? "Window Opens ✓"
+                : "Automated Check ✓";
         return el("div", { class: "device-row" }, [
           el("div", { class: "device-row-head" }, [
             el("span", { class: "device-name", text: dmeta.full }),
