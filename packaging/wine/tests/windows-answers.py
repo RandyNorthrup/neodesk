@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
+"""Run small Windows programs with Wine and compare what they print with Windows 11.
+
+Usage: windows-answers.py [WINE]            on Linux: builds the programs and runs them with Wine
+       windows-answers.py --windows FOLDER  on Windows: runs the programs that were built before
+       windows-answers.py --build FOLDER    on Linux: only builds them
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+LIBRARIES = {"drop-target": ["-lole32", "-luuid"], "access-lists": ["-ladvapi32"], "crash": []}
+# Read from Windows 11 with this script.
+EXPECTED = {
+    "drop-target": """owner registers: 00000000
+other process revokes: 8001010e
+other process revokes: 80040100
+other process registers: 00000000
+other process revokes: 00000000
+other process registers: 00000000
+owner registers: 80040101
+owner revokes: 8001010e
+owner registers: 00000000
+other thread revokes: 8001010e
+other thread revokes: 80040100
+other thread registers: 00000000
+other thread revokes: 00000000
+other thread registers: 00000000
+owner revokes: 8001010e
+""",
+    "access-lists": """file
+  a list: protected=0 from the folder=1
+  protected: protected=1 from the folder=0
+  a list after that: protected=1 from the folder=0
+  unprotected: protected=0 from the folder=1
+  both: protected=1 from the folder=0
+  unprotected after that: protected=0 from the folder=1
+  no list: protected=1 from the folder=0
+registry key
+  a list: protected=0
+  protected: protected=1
+  a list after that: protected=1
+  unprotected: protected=0
+  both: protected=1
+  unprotected after that: protected=0
+  no list: protected=1
+event
+  a list: protected=0
+  protected: protected=1
+  a list after that: protected=0
+  unprotected: protected=0
+  both: protected=1
+  unprotected after that: protected=0
+  no list: protected=1
+""",
+    "crash": "before the crash, desktop window: 1\n",
+}
+ARCHITECTURES = ("x86_64", "i686")
+SECONDS = 20
+
+
+def build(folder: Path) -> None:
+    """Build every program into this folder, for 64-bit and 32-bit Windows."""
+    for architecture in ARCHITECTURES:
+        compiler = shutil.which(f"{architecture}-w64-mingw32-gcc")
+        if compiler is None:
+            sys.exit(f"windows-answers.py needs {architecture}-w64-mingw32-gcc")
+        for name, libraries in LIBRARIES.items():
+            source = Path(__file__).with_name(f"{name}.c")
+            program = folder / f"{name}-{architecture}.exe"
+            command = [compiler, "-Wall", "-Wextra", "-Werror", str(source), *libraries, "-o", str(program)]
+            subprocess.run(command, check=True)  # noqa: S603
+
+
+def answers(before: list[str], folder: Path) -> dict[str, str]:
+    """Run every program in this folder at the same time and return what each one printed."""
+    running = {
+        program.stem: subprocess.Popen(  # noqa: S603
+            [*before, str(program)],
+            cwd=folder,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        for program in sorted(folder.glob("*.exe"))
+    }
+    end = time.monotonic() + SECONDS
+    printed = {}
+    for name, run in running.items():
+        try:
+            output = run.communicate(timeout=max(end - time.monotonic(), 0))[0].decode()
+        except subprocess.TimeoutExpired:
+            run.kill()
+            output = f"{run.communicate()[0].decode()}still running after {SECONDS} seconds\n"
+        printed[name] = output.replace("\r\n", "\n")
+    return printed
+
+
+def with_wine(wine: str, folder: Path) -> dict[str, str]:
+    """Run the programs with Wine in a new prefix, with the settings of NeoDesk for crashes."""
+    build(folder)
+    os.environ |= {"WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all"}
+    commands = [["wineboot", "--init"]]
+    for software in ("Software", r"Software\Wow6432Node"):
+        key = rf"HKLM\{software}\Microsoft\Windows NT\CurrentVersion\AeDebug"
+        commands += [
+            ["reg", "add", key, "/v", value, "/d", data, "/f"] for value, data in (("Auto", "0"), ("Debugger", ""))
+        ]
+    try:
+        for command in commands:
+            subprocess.run(  # noqa: S603
+                [wine, *command], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True
+            )
+        # A drive of Windows, because a Linux folder has no access list that a file could inherit.
+        drive = folder / "prefix" / "drive_c" / "answers"
+        drive.mkdir()
+        for program in folder.glob("*.exe"):
+            shutil.copy(program, drive)
+        return answers([wine], drive)
+    finally:
+        subprocess.run([Path(wine).with_name("wineserver"), "-k"], check=False)  # noqa: S603
+
+
+def compare(printed: dict[str, str]) -> int:
+    """Print every program with its result, and return how many differ from Windows."""
+    wrong = 0
+    for name, expected in EXPECTED.items():
+        for architecture in ARCHITECTURES:
+            here = printed.get(f"{name}-{architecture}", "no such program\n")
+            wrong += here != expected
+            sys.stdout.write(f"{'ok   ' if here == expected else 'WRONG'} {name} {architecture}\n")
+            if here != expected:
+                sys.stdout.write(f"--- Windows 11\n{expected}--- here\n{here}\n")
+    return wrong
+
+
+def main() -> int:
+    """Return 1 when a program prints something else than on Windows."""
+    if sys.argv[1:2] == ["--build"]:
+        build(Path(sys.argv[2]))
+        return 0
+    if sys.argv[1:2] == ["--windows"]:
+        return int(compare(answers([], Path(sys.argv[2]))) > 0)
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache, prefix="windows-answers.") as name:
+        return int(compare(with_wine(sys.argv[1] if len(sys.argv) > 1 else "/usr/bin/wine", Path(name))) > 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

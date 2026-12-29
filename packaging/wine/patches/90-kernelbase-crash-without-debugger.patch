@@ -1,0 +1,29 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Mon, 28 Dec 2026 19:45:00 -0800
+Subject: [PATCH] kernelbase: Do not ask about a debugger when none is set up.
+
+NeoDesk sets an empty Debugger in AeDebug, because its users have none.
+With Auto=0, Wine then still showed "Do you wish to debug it?" for every
+crash, and the crashed program stayed open until the question was
+answered. A program without a window of its own never ended.
+
+Windows 11 ends the program at once. Do the same when the command of the
+debugger is empty.
+
+diff --git a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
+index d9a7170..48035f8 100644
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -821,6 +821,12 @@ static BOOL start_debugger( EXCEPTION_POINTERS *epointers, HANDLE event )
+        NtClose( dbg_key );
+     }
+ 
++    if (format && !format[0])  /* no debugger is set up, so there is nothing to start or to ask about */
++    {
++        debugger_free( no_heap, format );
++        return FALSE;
++    }
++
+     if (format)
+     {
+         size_t format_size = lstrlenW( format ) + 2*20;
