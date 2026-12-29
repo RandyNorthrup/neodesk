@@ -191,25 +191,46 @@ impl RowHost for Tab {
             return; // already ended (Enter, then the entry lost its focus)
         }
         self.renaming.replace(None);
-        if let Some(position) = self.model.position_of(&item.uri) {
-            self.model.refresh(position);
-            self.reselect(std::slice::from_ref(&item.uri)); // a row made again is no longer selected
-        }
         if by_key {
             self.focus_view();
         }
+        self.show_name(&item.uri);
         let current = if item.is_desktop_shortcut { &item.name } else { &item.edit_name };
         if let Some(name) = name.filter(|n| n != current && !n.trim().is_empty()) {
             self.emit(Event::Rename(Rc::clone(item), name));
         }
+        if self.settling.borrow().is_none() {
+            self.apply_changes(); // those kept while it was renamed
+        }
     }
 
+    fn rename_left(&self, item: &Rc<Item>, name: String) {
+        // the tab itself, not a weak reference: closing it is one of the ways to leave the box
+        let (tab, item) = (self.me.borrow().upgrade(), Rc::clone(item));
+        glib::idle_add_local_once(move || {
+            if let Some(tab) = tab {
+                tab.rename_done(&item, Some(name), false);
+            }
+        });
+    }
+
+    /// The menu hangs from the list, not from the row it is of: GTK makes a row again when its item changes on disk
+    /// (a download growing), and the menu would go with it.
     fn row_menu(&self, position: u32, widget: &gtk::Widget, x: f64, y: f64) {
+        #[allow(clippy::cast_possible_truncation)] // widget coordinates
+        let at = widget.compute_point(&self.scroller, &gtk::graphene::Point::new(x as f32, y as f32));
+        let Some(at) = at else { return };
+        let Some(item) = self.model.get(position) else { return };
+        // a name being typed is kept first: the menu is of the items as they are then
+        let renamed = self.renaming.borrow().as_deref() == Some(item.uri.as_str());
+        self.commit_rename();
+        let shown = if renamed { self.selected().into_iter().next() } else { Some(item) };
+        let Some(position) = shown.and_then(|item| self.model.position_of(&item.uri)) else { return };
         if !self.selection.is_selected(position) {
             self.selection.select_item(position, true);
         }
         let item = self.model.get(position);
-        self.emit(Event::Menu(item, widget.clone(), x, y));
+        self.emit(Event::Menu(item, self.scroller.clone().upcast(), f64::from(at.x()), f64::from(at.y())));
     }
 
     fn row_middle(&self, position: u32) {
@@ -645,11 +666,13 @@ impl Tab {
 
     /// List again (F5).
     pub fn refresh(&self) {
+        self.commit_rename(); // first: what is selected may have a new name then
         let selected: Vec<String> = self.selected().iter().map(|i| i.uri.clone()).collect();
         self.show(self.place(), selected);
     }
 
     fn show(&self, place: Place, select: Vec<String>) {
+        self.commit_rename(); // while its item is still listed: the click that comes here can be faster than an idle
         if let Some(cancel) = self.loading.replace(None) {
             cancel.cancel();
         }
@@ -1055,14 +1078,43 @@ impl Tab {
     /// Rename the item at `uri` in place (F2, VIEW-18); an item just made is listed first (the monitor may not have
     /// told yet), as Files starts renaming a new folder at once.
     pub fn begin_rename(&self, uri: &str) {
+        if self.renaming.borrow().as_deref() == Some(uri) && self.typed_name().is_some() {
+            return; // F2 again: what is typed stays
+        }
+        self.commit_rename();
         if self.model.position_of(uri).is_none() {
             self.upsert(&gio::File::for_uri(uri));
         }
-        let Some(position) = self.model.position_of(uri) else { return };
+        if self.model.position_of(uri).is_none() {
+            return;
+        }
         self.page.set_visible_child_name("folder"); // the first item of an empty folder
         self.renaming.replace(Some(uri.to_owned()));
-        self.model.refresh(position);
-        self.select_uris(&[uri.to_owned()]); // after: a row made again is no longer selected
+        self.select_uris(&[uri.to_owned()]);
+        self.show_name(uri); // a row not made yet shows the box once it is
+    }
+
+    /// Show the name of the item at `uri` in its row or tile again: its renaming has started or ended.
+    fn show_name(&self, uri: &str) {
+        if let Some((cell, list_item)) = self.rectangles.cell_of(uri) {
+            views::show_name(&cell, &list_item, &self.me.borrow().clone());
+        }
+    }
+
+    /// What the rename box says, while one is on screen.
+    fn typed_name(&self) -> Option<String> {
+        let (cell, _) = self.rectangles.cell_of(self.renaming.borrow().as_deref()?)?;
+        views::typed_name(&cell)
+    }
+
+    /// End a renaming under way with the name typed so far.
+    pub fn commit_rename(&self) {
+        let Some(uri) = self.renaming.borrow().clone() else { return };
+        let typed = self.typed_name();
+        match self.model.position_of(&uri).and_then(|position| self.model.get(position)) {
+            Some(item) => self.rename_done(&item, typed, false),
+            None => _ = self.renaming.replace(None),
+        }
     }
 
     /// Whether one click opens `item` (`OpenFilesWithSingleClick`, `OpenFoldersWithSingleClick`).
@@ -1092,9 +1144,7 @@ impl Tab {
     /// `CheckRenameDoubleClick`: a click on the name of the item a second click renames waits out the double-click
     /// time (a double click opens it instead), then renames it; a click on another item's name makes it the one.
     fn check_rename_click(&self, item: &Item) {
-        if let Some(id) = self.rename_wait.take() {
-            id.remove();
-        }
+        self.stop_rename_wait();
         if self.pre_renaming.borrow().as_deref() != Some(item.uri.as_str()) {
             self.pre_renaming.replace(Some(item.uri.clone()));
             return;
@@ -1118,6 +1168,11 @@ impl Tab {
     /// `ResetRenameDoubleClick`.
     fn reset_rename_click(&self) {
         self.pre_renaming.replace(None);
+        self.stop_rename_wait();
+    }
+
+    /// A second click on a name no longer renames it: something else came within the double-click time (a menu).
+    pub fn stop_rename_wait(&self) {
         if let Some(id) = self.rename_wait.take() {
             id.remove();
         }
@@ -1135,14 +1190,21 @@ impl Tab {
         self.select_uris(&[uri.to_owned()]);
     }
 
-    /// The item at `old` was renamed to `new` here: shown so at once (the monitor may not have told yet), selected.
+    /// The item at `old` was renamed to `new` here: shown so at once (the monitor may not have told yet). It stays
+    /// selected, unless the click that ended the renaming has selected something else by now.
     pub fn renamed(&self, old: &str, new: &str) {
         if self.model.position_of(old).is_none() {
             return; // another place is shown by now
         }
         let item = listing::item_at(&gio::File::for_uri(new)).ok().filter(|item| self.visible(item)).map(Rc::new);
+        let selected: Vec<String> =
+            self.selected().iter().map(|i| if i.uri == old { new.to_owned() } else { i.uri.clone() }).collect();
         self.model.apply(item.into_iter().collect(), &[old.to_owned()]);
-        self.select_uris(&[new.to_owned()]);
+        if selected == [new] {
+            self.select_uris(&selected);
+        } else {
+            self.reselect(&selected);
+        }
     }
 
     /// Start timing a listing or search.
@@ -1393,7 +1455,12 @@ impl Tab {
         }
     }
 
+    /// Not while a name is typed: a change of it, or one that moves it, makes its row again, and the name being typed
+    /// would be cut off there. They are applied as the renaming ends.
     fn apply_changes(&self) {
+        if self.typed_name().is_some() || self.changes.borrow().is_empty() {
+            return;
+        }
         let changes = self.changes.take();
         // the folder's `.hidden` changed: which of its items are hidden changed with it (PROP-03, Q12), and those
         // hidden before may not be listed at all

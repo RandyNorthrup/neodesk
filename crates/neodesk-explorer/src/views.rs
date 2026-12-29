@@ -213,6 +213,9 @@ pub trait RowHost: 'static {
     /// The new name typed for `item` (None: renaming was cancelled). `by_key`: Enter or Escape ended it, so the items
     /// have the keyboard again; otherwise the user has moved it somewhere else.
     fn rename_done(&self, item: &Rc<Item>, name: Option<String>, by_key: bool);
+    /// The keyboard is leaving the rename box of `item`, which says `name`. GTK is still moving it, up from the box
+    /// through its row: nothing may make that row again until it is done.
+    fn rename_left(&self, item: &Rc<Item>, name: String);
     /// A secondary click (or Menu key) on the row at `position`; `x`, `y` in `widget`'s coordinates.
     fn row_menu(&self, position: u32, widget: &gtk::Widget, x: f64, y: f64);
     /// A middle click on the row at `position`.
@@ -443,6 +446,21 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gt
     factory
 }
 
+/// Show the name of the item in `cell` (a row's Name cell, a tile) again, as its renaming starts or ends: the row
+/// stays as it is, only its name turns into the rename box or back.
+pub fn show_name<H: RowHost>(cell: &gtk::Widget, list_item: &gtk::ListItem, host: &std::rc::Weak<H>) {
+    let label = cell.first_child().and_then(|picture| picture.next_sibling()).and_downcast::<gtk::Label>();
+    if let (Some(label), Some(item)) = (label, bound_item(list_item)) {
+        rename_in_place(&label, list_item, host, &item);
+    }
+}
+
+/// What the rename box in `cell` says, while it is shown.
+pub fn typed_name(cell: &gtk::Widget) -> Option<String> {
+    let entry = cell.last_child().and_downcast::<gtk::Entry>().filter(WidgetExt::get_visible)?;
+    Some(entry.text().to_string())
+}
+
 /// Show the rename box in place of an item's name, `label`, while it is renamed (VIEW-18). The box is made the first
 /// time its row or tile is renamed: GTK keeps hundreds made, and a box in each made a large folder's first screen wait.
 fn rename_in_place<H: RowHost>(label: &gtk::Label, list_item: &gtk::ListItem, host: &std::rc::Weak<H>, item: &Item) {
@@ -514,7 +532,7 @@ fn rename_entry<H: RowHost>(label: &gtk::Label, list_item: &gtk::ListItem, host:
             && let Some(item) = bound_item(&list_item)
             && host.renaming().as_deref() == Some(item.uri.as_str())
         {
-            host.rename_done(&item, Some(entry.text().to_string()), false);
+            host.rename_left(&item, entry.text().to_string());
         }
     });
     entry.add_controller(focus);

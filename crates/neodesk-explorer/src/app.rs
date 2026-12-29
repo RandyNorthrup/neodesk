@@ -144,6 +144,7 @@ impl Explorer {
         let closing = Rc::downgrade(&window);
         window.window.connect_close_request(move |_| {
             if let (Some(explorer), Some(window)) = (weak.upgrade(), closing.upgrade()) {
+                window.commit_renames();
                 // App.Window_Closed: the tabs are kept for "Continue where you left off" (SET-GEN-03)
                 let (places, shown) = window.places();
                 explorer.services.session.keep(&places, shown);

@@ -302,15 +302,6 @@ impl ItemModel {
     pub fn len(&self) -> usize {
         self.imp().items.borrow().len()
     }
-
-    /// Tell the view to draw the row at `position` again (to show or end renaming in place).
-    pub fn refresh(&self, position: u32) {
-        if let Some(item) = self.get(position) {
-            // a new object: with the same one GTK would keep the row as it is
-            self.imp().objects.borrow_mut().remove(&Rc::as_ptr(&item));
-            self.items_changed(position, 1, 1);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -353,13 +344,11 @@ mod tests {
         assert_eq!(*changes.borrow(), [(2, 1, 1)]);
         assert!(Rc::ptr_eq(&b, &model.get(1).expect("b")), "the unchanged item is the same one");
 
-        // a row's object is kept while its item is listed, a refreshed row's is new
+        // a row's object is kept while its item is listed
         let object = model.item(3).expect("d's object");
         assert_eq!(model.item(3).expect("d's object again"), object);
         model.extend(vec![listed(folder.path(), "0")]);
         assert_eq!(model.item(4).expect("d moved down"), object, "a moved row keeps its object");
-        model.refresh(4);
-        assert_ne!(model.item(4).expect("d"), object);
         changes.borrow_mut().clear();
 
         // nothing new: nothing announced
