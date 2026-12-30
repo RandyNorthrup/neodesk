@@ -784,6 +784,42 @@ fn a_window_minimises_when_its_app_asks_and_comes_back_with_its_dialogs() -> Tes
     queue.roundtrip(&mut proto)?;
     assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
 
+    // The same goes for the lock screen.
+    let lock = proto.lock_mgr.as_ref().ok_or("missing ext_session_lock_manager_v1")?.lock(&qh, ());
+    queue.roundtrip(&mut proto)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [].into(), "nothing is active behind the lock screen");
+    player.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"));
+    lock.unlock_and_destroy();
+    queue.roundtrip(&mut proto)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
+
+    // A message that doesn't say which window it belongs to: a window of the same app with a fixed size.
+    let notice = map_test_window(&mut proto, &mut queue, &qh, "notice")?;
+    notice.toplevel.set_min_size(160, 60);
+    notice.toplevel.set_max_size(160, 60);
+    notice.surface.commit();
+    queue.roundtrip(&mut proto)?;
+    for (ask, expected) in [(true, away), (false, "1")] {
+        if ask {
+            editor.toplevel.set_minimized();
+        } else {
+            client.restore_window(&editor_window)?;
+        }
+        queue.roundtrip(&mut proto)?;
+        let mut all = at(expected, expected, "1");
+        all.insert(2, ("notice".to_owned(), expected.to_owned()));
+        assert_eq!(places()?, all);
+    }
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [notice.toplevel.id()].into(), "it had the keyboard last");
+    proto.active_toplevels.clear();
+    notice.toplevel.destroy();
+    queue.roundtrip(&mut proto)?;
+
     for window in [&player, &editor] {
         window.toplevel.set_minimized();
     }

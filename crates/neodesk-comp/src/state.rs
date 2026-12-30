@@ -3692,10 +3692,10 @@ impl NeoDeskComp {
     /// Deliver Wayland keyboard focus and X11 `WM_TAKE_FOCUS` / `_NET_WM_STATE_FOCUSED` activation to
     /// `window` (supporting both native Wayland toplevels and `XWayland` X11 windows).
     fn apply_window_keyboard_focus(&mut self, window: &Window) {
-        self.tell_active_window(Some(window));
         if self.is_locked() {
             return;
         }
+        self.tell_active_window(Some(window));
         if let Some(x11) = window.x11_surface()
             && let Some(xwm) = &mut self.xwm
         {
@@ -3767,11 +3767,12 @@ impl NeoDeskComp {
 
     /// The app of the window that `is_it` finds asks for it to be minimised.
     ///
-    /// A fullscreen game asks when it loses the keyboard. If that was because its workspace went out of sight, the
-    /// window stays there, and is back when the workspace is.
+    /// A fullscreen game asks when it loses the keyboard. If that was because its workspace went out of sight or the
+    /// session was locked, the window stays there, and is back when the workspace is or after signing in.
     pub(crate) fn minimise_for_app(&mut self, is_it: impl Fn(&Window) -> bool) {
         if let Some(managed) = self.windows.iter().find(|m| is_it(&m.window))
             && self.output_showing(&managed.workspace).is_some()
+            && !self.is_locked()
         {
             let address = managed.address.clone();
             self.minimise_window_by_address(&address);
@@ -3979,12 +3980,14 @@ impl NeoDeskComp {
     /// Find a non-fixed, non-floating tiled window belonging to the same process (PID) on the same
     /// workspace — preferring an earlier window (`other.id < managed.id`) while still matching a main
     /// resizable window opened moments after a fixed-size splash/helper/dialog of the same PID.
+    ///
+    /// A minimised dialog can belong to a minimised window, so that both come back together.
     #[must_use]
     fn same_pid_parent_address(&self, managed: &ManagedWindow) -> Option<String> {
         let pid = self.client_pid_for(managed)?;
         let matches_parent = |other: &&ManagedWindow| {
             other.address != managed.address
-                && other.is_visible()
+                && (other.is_visible() || (managed.minimised && other.minimised))
                 && !other.is_auxiliary_tiny()
                 && !other.is_floating_child()
                 && !other.is_fixed_size()
@@ -5416,6 +5419,7 @@ impl NeoDeskComp {
             pointer.motion(self, None, &MotionEvent { location: self.pointer_location, serial, time });
             pointer.frame(self);
         }
+        self.tell_active_window(None);
         self.needs_redraw = true;
     }
 
