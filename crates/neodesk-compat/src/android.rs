@@ -392,11 +392,13 @@ pub fn app_media_grants_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
 }
 
 fn write_private_bytes_atomic(path: &Path, payload: &[u8]) -> Result<(), String> {
+    static ATOMIC_SEQ: AtomicU64 = AtomicU64::new(1);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("Could not prepare metadata storage: {err}"))?;
         let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
     }
-    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.tmp.{}-{seq}", std::process::id()));
     fs::write(&tmp, payload).map_err(|err| format!("Could not write metadata: {err}"))?;
     let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
     fs::rename(&tmp, path).map_err(|err| {
@@ -837,6 +839,7 @@ fn check_android_web_filter_allowed() -> Result<(), String> {
 
 /// RAII guard that always removes a temporary staging directory on scope exit (including early
 /// error returns such as ZIP-bomb rejections or `ENOSPC`), preventing partial data leaks.
+#[derive(Debug)]
 struct ScopedDirGuard(PathBuf);
 
 impl Drop for ScopedDirGuard {
@@ -1047,8 +1050,11 @@ fn collect_files_with_ext(root: &Path, ext: &str, out: &mut Vec<PathBuf>) {
 /// Convert any extracted raster icon (including `.webp`) into a clean PNG at `dest_png` so
 /// GTK 4, File Explorer, and launcher menus display it uniformly.
 fn write_normalized_icon(source_pkg: &Path, dest_png: &Path) -> Option<PathBuf> {
-    let raw_tmp = dest_png.with_extension("raw.tmp");
+    static ICON_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = ICON_SEQ.fetch_add(1, Ordering::Relaxed);
+    let raw_tmp = dest_png.with_extension(format!("raw.tmp.{}-{seq}", std::process::id()));
     if extract_package_icon(source_pkg, &raw_tmp).is_err() {
+        let _ = fs::remove_file(&raw_tmp);
         return None;
     }
     let bytes = fs::read(&raw_tmp).ok()?;
@@ -1137,8 +1143,10 @@ fn install_split_android_bundle(
     info: &mut AndroidPackageInfo,
     package_path: &Path,
     on_status: &dyn Fn(&str),
-) -> Result<(PathBuf, Option<ApkSignatureInfo>, PreInstallState), String> {
-    let stage = dirs.cache_home.join(format!("neodesk/apk-stage-{}-{}", info.package_name, std::process::id()));
+) -> Result<(PathBuf, Option<ApkSignatureInfo>, PreInstallState, Flock<File>), String> {
+    static SPLIT_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = SPLIT_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let stage = dirs.cache_home.join(format!("neodesk/apk-stage-{}-{}-{seq}", info.package_name, std::process::id()));
     let _ = fs::remove_dir_all(&stage);
     let stage_guard = ScopedDirGuard(stage.clone());
     safe_extract_archive(package_path, &stage)?;
@@ -1149,6 +1157,11 @@ fn install_split_android_bundle(
     let base_apk = pick_base_apk(&extracted_apks, &info.package_name)
         .ok_or_else(|| format!("No installable APK found inside {}.", package_path.display()))?;
     reconcile_bundle_metadata_from_base_apk(info, &base_apk)?;
+
+    // Acquire the per-package mutation lock as soon as the canonical base APK package ID is known
+    // and hold it across pre-state capture, publication, integrity manifest, signer pin, and desktop
+    // registration so concurrent installers never collide or produce mixed-version state.
+    let mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name)?;
     let pre_state = capture_pre_install_state(dirs, &info.package_name);
 
     let dest_apk = installed_apk_path(dirs, &info.package_name);
@@ -1158,7 +1171,8 @@ fn install_split_android_bundle(
     on_status(&format!("Verifying signatures for {}…", info.app_name));
     let verified_sig = verify_install_or_update_signers(dirs, info, &base_apk, &companion_splits)?;
 
-    let tmp_splits = installed_apks_dir(dirs).join(format!("{}.splits.tmp.{}", info.package_name, std::process::id()));
+    let tmp_splits =
+        installed_apks_dir(dirs).join(format!(".{}.splits.tmp.{}-{seq}", info.package_name, std::process::id()));
     let _ = fs::remove_dir_all(&tmp_splits);
     let _tmp_splits_guard = ScopedDirGuard(tmp_splits.clone());
     if !companion_splits.is_empty() {
@@ -1171,7 +1185,7 @@ fn install_split_android_bundle(
         }
     }
 
-    let tmp_apk = dest_apk.with_extension("apk.tmp");
+    let tmp_apk = installed_apks_dir(dirs).join(format!(".{}.apk.tmp.{}-{seq}", info.package_name, std::process::id()));
     remove_readonly_file(&tmp_apk);
     fs::copy(&base_apk, &tmp_apk).map_err(|err| format!("Could not install base APK: {err}"))?;
     remove_readonly_file(&dest_apk);
@@ -1198,14 +1212,15 @@ fn install_split_android_bundle(
             }
         }
     }
-    drop(stage_guard);
-    let icon_src = if extract_package_icon(package_path, &dirs.cache_home.join("neodesk/icon-probe.tmp")).is_ok() {
-        let _ = fs::remove_file(dirs.cache_home.join("neodesk/icon-probe.tmp"));
+    let icon_probe = stage.join("icon-probe.tmp");
+    let icon_src = if extract_package_icon(package_path, &icon_probe).is_ok() {
+        let _ = fs::remove_file(&icon_probe);
         package_path.to_path_buf()
     } else {
         dest_apk
     };
-    Ok((icon_src, verified_sig, pre_state))
+    drop(stage_guard);
+    Ok((icon_src, verified_sig, pre_state, mutation_lock))
 }
 
 /// Maximum size of a single incoming Android package staged into private storage (4 GiB).
@@ -1277,6 +1292,136 @@ fn stage_incoming_package(store_dir: &Path, package_path: &Path) -> Result<(Scop
     Ok((guard, staged_path))
 }
 
+/// Staged, signature-verified Android package awaiting explicit user confirmation before
+/// installation. Dropping this value without confirming automatically deletes the private staging
+/// directory and makes zero changes to installed apps.
+#[derive(Debug)]
+pub struct PendingAndroidInstall {
+    incoming_guard: ScopedDirGuard,
+    staged_package: PathBuf,
+    /// Clean user-facing application name.
+    pub app_name: String,
+    /// Optional human-readable version string.
+    pub version_name: Option<String>,
+    /// True when updating an already-installed application.
+    pub is_update: bool,
+    /// Plain-language list of requested device/network capabilities shown before confirmation.
+    pub capabilities: Vec<String>,
+}
+
+fn describe_android_install_capabilities(permissions: &[String]) -> Vec<String> {
+    let mut caps = Vec::new();
+    if manifest_requests_internet(permissions) {
+        caps.push("Network access".to_owned());
+    }
+    if permissions.iter().any(|p| p == "android.permission.CAMERA") {
+        caps.push("Camera access".to_owned());
+    }
+    let media = media_access_from_permissions(permissions);
+    if media.microphone {
+        caps.push("Microphone (blocked until you explicitly approve it after install)".to_owned());
+    }
+    if media.pictures || media.music || media.videos {
+        caps.push("Media folders (blocked until you explicitly approve them after install)".to_owned());
+    }
+    if permissions.iter().any(|p| {
+        matches!(
+            p.as_str(),
+            "android.permission.BLUETOOTH"
+                | "android.permission.BLUETOOTH_ADMIN"
+                | "android.permission.BLUETOOTH_CONNECT"
+                | "android.permission.BLUETOOTH_SCAN"
+                | "android.permission.BLUETOOTH_ADVERTISE"
+        )
+    }) {
+        caps.push("Bluetooth devices".to_owned());
+    }
+    if permissions.iter().any(|p| p == "android.permission.REQUEST_INSTALL_PACKAGES") {
+        caps.push("Request installation of other applications".to_owned());
+    }
+    if caps.is_empty() {
+        caps.push("No network or hardware permissions requested".to_owned());
+    }
+    caps
+}
+
+/// Stage an incoming `.apk`/`.xapk`/`.apkm`/`.apks` into a private `0700` directory, verify its
+/// cryptographic signature (and update signer continuity), and extract its plain-language
+/// capability summary so the host UI can present an explicit user confirmation dialog bound to
+/// these exact immutable bytes (`SECURITY.md`).
+///
+/// # Errors
+/// Returns a clean user-facing error if policy blocks mobile apps, the package is malformed, or
+/// cryptographic signature verification fails.
+pub fn prepare_android_install_confirmation(
+    dirs: &XdgDirs,
+    package_path: &Path,
+) -> Result<PendingAndroidInstall, String> {
+    static INSPECT_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+    check_android_web_filter_allowed()?;
+    let store_dir = installed_apks_dir(dirs);
+    let (incoming_guard, staged_package) = stage_incoming_package(&store_dir, package_path)?;
+
+    let mut info = inspect_package(&staged_package)?;
+    if !is_valid_package_name(&info.package_name) {
+        return Err(format!("Invalid package identifier '{}'.", info.package_name));
+    }
+
+    let (verified_sig, permissions) = match info.kind {
+        AndroidPackageKind::Apk => {
+            let sig = verify_install_or_update_signers(dirs, &info, &staged_package, &[])?;
+            (sig, inspect_apk_permissions(&staged_package))
+        }
+        AndroidPackageKind::Xapk | AndroidPackageKind::Apkm | AndroidPackageKind::Apks => {
+            let seq = INSPECT_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+            let inspect_dir =
+                dirs.cache_home.join(format!("neodesk/apk-confirm-{}-{}-{seq}", info.package_name, std::process::id()));
+            let _ = fs::remove_dir_all(&inspect_dir);
+            let _inspect_guard = ScopedDirGuard(inspect_dir.clone());
+            safe_extract_archive(&staged_package, &inspect_dir)?;
+            let mut extracted_apks = Vec::new();
+            collect_files_with_ext(&inspect_dir, "apk", &mut extracted_apks);
+            extracted_apks.sort();
+            let base_apk = pick_base_apk(&extracted_apks, &info.package_name)
+                .ok_or_else(|| format!("No installable package found inside {}.", package_path.display()))?;
+            reconcile_bundle_metadata_from_base_apk(&mut info, &base_apk)?;
+            let companion_splits: Vec<&PathBuf> = extracted_apks.iter().filter(|p| *p != &base_apk).collect();
+            let sig = verify_install_or_update_signers(dirs, &info, &base_apk, &companion_splits)?;
+            (sig, inspect_apk_permissions(&base_apk))
+        }
+    };
+
+    let is_update = installed_apk_path(dirs, &info.package_name).is_file();
+    let mut capabilities = describe_android_install_capabilities(&permissions);
+    if verified_sig.is_none() {
+        capabilities.insert(0, "Unsigned package — developer identity could not be verified".to_owned());
+    }
+    Ok(PendingAndroidInstall {
+        incoming_guard,
+        staged_package,
+        app_name: info.app_name,
+        version_name: info.version_name,
+        is_update,
+        capabilities,
+    })
+}
+
+/// Complete installation and launch strictly from the pre-staged, user-confirmed
+/// [`PendingAndroidInstall`] payload (prevents TOCTOU swaps between confirmation and install).
+///
+/// # Errors
+/// Returns a clean user-facing error if installation or launch fails.
+pub fn confirm_and_install_android_package(
+    dirs: &XdgDirs,
+    pending: PendingAndroidInstall,
+    on_status: &dyn Fn(&str),
+) -> Result<AndroidPackageInfo, String> {
+    let info = install_staged_android_package_only(dirs, pending.incoming_guard, &pending.staged_package, on_status)?;
+    on_status(&format!("Opening {}…", info.app_name));
+    launch_android_app(dirs, &info.package_name)?;
+    Ok(info)
+}
+
 /// Install or update an `.apk`, `.xapk`, `.apkm`, or `.apks` package natively without launching it.
 ///
 /// Updates replace the stored APK, splits, OBBs, icon, and `.desktop` launcher cleanly while
@@ -1290,33 +1435,43 @@ pub fn install_android_package_only(
     on_status: &dyn Fn(&str),
 ) -> Result<AndroidPackageInfo, String> {
     check_android_web_filter_allowed()?;
-    scrub_legacy_android_desktop_leaks(dirs);
-
     let store_dir = installed_apks_dir(dirs);
     let (incoming_guard, staged_package) = stage_incoming_package(&store_dir, package_path)?;
+    install_staged_android_package_only(dirs, incoming_guard, &staged_package, on_status)
+}
+
+fn install_staged_android_package_only(
+    dirs: &XdgDirs,
+    incoming_guard: ScopedDirGuard,
+    staged_package: &Path,
+    on_status: &dyn Fn(&str),
+) -> Result<AndroidPackageInfo, String> {
+    check_android_web_filter_allowed()?;
+    scrub_legacy_android_desktop_leaks(dirs);
 
     on_status("Inspecting application package…");
-    let mut info = inspect_package(&staged_package)?;
+    let mut info = inspect_package(staged_package)?;
     if !is_valid_package_name(&info.package_name) {
         return Err(format!("Invalid package identifier '{}'.", info.package_name));
     }
 
     on_status(&format!("Installing {}…", info.app_name));
 
-    let (icon_source_path, verified_signer, pre_state) = match info.kind {
+    let (icon_source_path, verified_signer, pre_state, _mutation_lock) = match info.kind {
         AndroidPackageKind::Apk => {
+            let mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name)?;
             let pre_state = capture_pre_install_state(dirs, &info.package_name);
             let dest_apk = installed_apk_path(dirs, &info.package_name);
             let splits_dir = installed_splits_dir(dirs, &info.package_name);
             on_status(&format!("Verifying signature for {}…", info.app_name));
-            let verified_sig = verify_install_or_update_signers(dirs, &info, &staged_package, &[])?;
+            let verified_sig = verify_install_or_update_signers(dirs, &info, staged_package, &[])?;
             remove_readonly_file(&dest_apk);
-            fs::rename(&staged_package, &dest_apk).map_err(|err| format!("Could not finalize application: {err}"))?;
+            fs::rename(staged_package, &dest_apk).map_err(|err| format!("Could not finalize application: {err}"))?;
             remove_readonly_dir_all(&splits_dir);
-            (dest_apk, verified_sig, pre_state)
+            (dest_apk, verified_sig, pre_state, mutation_lock)
         }
         AndroidPackageKind::Xapk | AndroidPackageKind::Apkm | AndroidPackageKind::Apks => {
-            install_split_android_bundle(dirs, &mut info, &staged_package, on_status)?
+            install_split_android_bundle(dirs, &mut info, staged_package, on_status)?
         }
     };
     let PreInstallState { was_installed, previous_signer, previous_portal_id } = pre_state;
@@ -2788,12 +2943,16 @@ fn signal_verified_sandbox_tree(
     }
 }
 
-fn open_private_app_lock_file(dirs: &XdgDirs, package_name: &str) -> Result<File, String> {
-    let lock_path = app_lock_path(dirs, package_name);
+fn app_install_lock_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    let base = dirs.runtime_dir.clone().unwrap_or_else(|| dirs.cache_home.join("neodesk"));
+    base.join(format!("neodesk-android-install-{package_name}.lock"))
+}
+
+fn open_private_lock_file_at(lock_path: &Path) -> Result<File, String> {
     if let Some(parent) = lock_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Ok(meta) = fs::symlink_metadata(&lock_path)
+    if let Ok(meta) = fs::symlink_metadata(lock_path)
         && (meta.file_type().is_symlink() || !meta.is_file())
     {
         return Err("Refusing to use non-regular application lock file.".to_owned());
@@ -2805,10 +2964,22 @@ fn open_private_app_lock_file(dirs: &XdgDirs, package_name: &str) -> Result<File
         .truncate(false)
         .custom_flags(OFlag::O_NOFOLLOW.bits())
         .mode(0o600)
-        .open(&lock_path)
+        .open(lock_path)
         .map_err(|err| format!("Could not prepare application lock: {err}"))?;
-    let _ = fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600));
+    let _ = fs::set_permissions(lock_path, fs::Permissions::from_mode(0o600));
     Ok(file)
+}
+
+fn open_private_app_lock_file(dirs: &XdgDirs, package_name: &str) -> Result<File, String> {
+    open_private_lock_file_at(&app_lock_path(dirs, package_name))
+}
+
+/// Serialize concurrent install/update/uninstall mutations for the same `package_name` so two
+/// installers can never race on temporary APKs, splits, integrity manifests, or launcher metadata.
+fn acquire_package_mutation_lock(dirs: &XdgDirs, package_name: &str) -> Result<Flock<File>, String> {
+    let file = open_private_lock_file_at(&app_install_lock_path(dirs, package_name))?;
+    Flock::lock(file, FlockArg::LockExclusive)
+        .map_err(|(_, err)| format!("Could not lock package storage for update: {err}"))
 }
 
 /// Acquire the exclusive package lock before uninstalling, terminating and reaping any running
@@ -3022,6 +3193,9 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
         return Err(format!("Invalid legacy package identifier '{}'.", info.package_name));
     }
 
+    // Serialize legacy migration with any concurrent install/uninstall for the same package.
+    let _mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name)?;
+
     // Never overwrite a package that has already been installed/migrated in `_installed_apks_`.
     if installed_apk_path(dirs, &info.package_name).is_file() {
         return Ok(true);
@@ -3044,7 +3218,9 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
 
     let dest_apk = installed_apk_path(dirs, &info.package_name);
     let splits_dir = installed_splits_dir(dirs, &info.package_name);
-    let tmp_splits = installed_apks_dir(dirs).join(format!("{}.splits.tmp.{}", info.package_name, std::process::id()));
+    let seq = MIGRATE_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_splits =
+        installed_apks_dir(dirs).join(format!(".{}.splits.tmp.{}-{seq}", info.package_name, std::process::id()));
     remove_readonly_dir_all(&tmp_splits);
     let _tmp_splits_guard = ScopedDirGuard(tmp_splits.clone());
     if !staged_splits.is_empty() {
@@ -3060,7 +3236,7 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
         }
     }
 
-    let tmp_apk = dest_apk.with_extension("apk.tmp");
+    let tmp_apk = installed_apks_dir(dirs).join(format!(".{}.apk.tmp.{}-{seq}", info.package_name, std::process::id()));
     remove_readonly_file(&tmp_apk);
     fs::copy(&staged_base, &tmp_apk).map_err(|err| format!("Could not copy migrated base APK: {err}"))?;
     remove_readonly_file(&dest_apk);
@@ -3361,6 +3537,7 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
         return Err(format!("Invalid package identifier '{package_name}'."));
     }
     let _uninstall_lock = stop_and_lock_android_app(dirs, package_name)?;
+    let _mutation_lock = acquire_package_mutation_lock(dirs, package_name)?;
     if let Some(old_portal_id) = resolve_existing_portal_app_id_if_present(dirs, package_name) {
         revoke_document_portal_grants(&old_portal_id);
     }
@@ -3392,7 +3569,9 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
 /// # Errors
 /// Returns an error if no raster icon exists or image decoding/scaling fails.
 pub fn extract_apk_thumbnail(input: &Path, output: &Path, max_size: Option<i32>) -> Result<(), String> {
-    let raw_tmp = output.with_extension("apkthumb.tmp");
+    static THUMB_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = THUMB_SEQ.fetch_add(1, Ordering::Relaxed);
+    let raw_tmp = output.with_extension(format!("apkthumb.tmp.{}-{seq}", std::process::id()));
     extract_package_icon(input, &raw_tmp)?;
     let bytes = fs::read(&raw_tmp).map_err(|err| format!("read extracted icon: {err}"))?;
     let _ = fs::remove_file(&raw_tmp);
@@ -5164,8 +5343,10 @@ f.seek(0)
 f.truncate()
 f.write(f"supervisor={os.getpid()}\nchild={child.pid}\n")
 f.flush()
-with open(ready_path, "w") as rf:
+with open(ready_path + ".tmp", "w") as rf:
     rf.write(f"{os.getpid()} {child.pid}\n")
+    rf.flush()
+os.replace(ready_path + ".tmp", ready_path)
 child.wait()
 f.seek(0)
 f.truncate()
@@ -5235,8 +5416,10 @@ f.seek(0)
 f.truncate()
 f.write(f"supervisor={os.getpid()}\nchild={child.pid}\n")
 f.flush()
-with open(ready_path, "w") as rf:
+with open(ready_path + ".tmp", "w") as rf:
     rf.write(f"{os.getpid()} {child.pid}\n")
+    rf.flush()
+os.replace(ready_path + ".tmp", ready_path)
 child.wait()
 f.close()
 "#;
@@ -5263,6 +5446,183 @@ f.close()
         let _ = sup.wait();
         let child_alive = kill(Pid::from_raw(i32::try_from(child_pid).expect("i32 pid")), None).is_ok();
         assert!(!child_alive, "SIGTERM-ignoring sandbox child MUST be terminated via SIGKILL escalation");
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn concurrent_installs_of_same_package_serialize_cleanly_without_corrupting_state() {
+        if !Path::new(BSDTAR).is_file() || !Path::new("/usr/bin/openssl").is_file() {
+            return;
+        }
+        let dirs = temp_dirs("concurrent-install");
+        let pkg = "org.example.concurrent";
+        let keys_dir = dirs.home.join("keys");
+        fs::create_dir_all(&keys_dir).expect("mkdir keys");
+        let (key, cert) = gen_test_signer(&keys_dir, "concurrent");
+
+        let make_signed_bundle = |tag: &str, payload: &[u8]| -> PathBuf {
+            let stage = dirs.home.join(format!("make-{tag}"));
+            let base_dir = stage.join("base_src");
+            let split_dir = stage.join("split_src");
+            let bundle_dir = stage.join("bundle");
+            fs::create_dir_all(&base_dir).expect("mkdir base");
+            fs::create_dir_all(&split_dir).expect("mkdir split");
+            fs::create_dir_all(&bundle_dir).expect("mkdir bundle");
+
+            let base_apk = bundle_dir.join("base-master.apk");
+            let split_apk = bundle_dir.join("base-en.apk");
+            make_v1_signed_apk_with_package(&base_dir, &base_apk, &key, &cert, payload, Some(pkg));
+            make_v1_signed_apk(&split_dir, &split_apk, &key, &cert, payload);
+
+            let out = dirs.home.join(format!("{tag}.apks"));
+            let st = Command::new(BSDTAR)
+                .args(["--format", "zip", "-cf"])
+                .arg(&out)
+                .arg("-C")
+                .arg(&bundle_dir)
+                .args(["base-master.apk", "base-en.apk"])
+                .status()
+                .expect("zip apks");
+            assert!(st.success());
+            out
+        };
+
+        let bundle_a = make_signed_bundle("v1", b"payload-version-one-111111111111");
+        let bundle_b = make_signed_bundle("v2", b"payload-version-two-222222222222");
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let dirs_a = dirs.clone();
+        let dirs_b = dirs.clone();
+        let bar_a = std::sync::Arc::clone(&barrier);
+        let bar_b = std::sync::Arc::clone(&barrier);
+
+        let t1 = std::thread::spawn(move || {
+            bar_a.wait();
+            install_android_package_only(&dirs_a, &bundle_a, &|_| {})
+        });
+        let t2 = std::thread::spawn(move || {
+            bar_b.wait();
+            install_android_package_only(&dirs_b, &bundle_b, &|_| {})
+        });
+
+        let r1 = t1.join().expect("thread 1");
+        let r2 = t2.join().expect("thread 2");
+        assert!(r1.is_ok(), "concurrent install 1 failed: {r1:?}");
+        assert!(r2.is_ok(), "concurrent install 2 failed: {r2:?}");
+
+        // Final on-disk state MUST be self-consistent: base APK, splits, and saved integrity
+        // manifest MUST match one coherent version with zero leftover `.tmp` files.
+        let installed_base = installed_apk_path(&dirs, pkg);
+        let installed_splits = installed_split_apk_paths(&dirs, pkg);
+        assert!(installed_base.is_file());
+        assert_eq!(installed_splits.len(), 1);
+        let actual_integrity = compute_installed_integrity(&installed_base, &installed_splits).expect("integrity");
+        let saved_integrity = load_installed_integrity(&dirs, pkg).expect("saved integrity");
+        assert_eq!(actual_integrity, saved_integrity, "base APK, splits, and integrity manifest must match coherently");
+
+        let leftovers: Vec<_> = fs::read_dir(installed_apks_dir(&dirs))
+            .expect("read store")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover tmp files found: {leftovers:?}");
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn prepare_android_install_confirmation_stages_immutable_copy_and_describes_capabilities() {
+        if !Path::new(BSDTAR).is_file() || !Path::new("/usr/bin/openssl").is_file() {
+            return;
+        }
+        let dirs = temp_dirs("confirm-install");
+        let keys_dir = dirs.home.join("keys");
+        let src_dir = dirs.home.join("src");
+        fs::create_dir_all(&keys_dir).expect("mkdir keys");
+        fs::create_dir_all(&src_dir).expect("mkdir src");
+        let (key, cert) = gen_test_signer(&keys_dir, "confirmdev");
+
+        // 1. Signed APK produces plain-language capability list, stages an immutable private copy,
+        //    and installs nothing when dropped (Cancel).
+        let signed_apk = dirs.home.join("helper.apk");
+        let work_dir = dirs.home.join("signed_work");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        let pkg = "org.example.nethelper";
+        make_v1_signed_apk_with_package(&work_dir, &signed_apk, &key, &cert, b"confirmed-payload-v1", Some(pkg));
+
+        // 1b. A tampered signed APK MUST be rejected before showing any confirmation dialog.
+        let tampered_dir = dirs.home.join("tampered_work");
+        fs::create_dir_all(&tampered_dir).expect("mkdir tampered");
+        let st_ext = Command::new(BSDTAR)
+            .args(["-xf"])
+            .arg(&signed_apk)
+            .arg("-C")
+            .arg(&tampered_dir)
+            .status()
+            .expect("extract signed apk");
+        assert!(st_ext.success());
+        fs::write(tampered_dir.join("classes.dex"), b"TAMPERED-MALICIOUS-DEX").expect("tamper classes.dex");
+        let tampered_apk = dirs.home.join("tampered.apk");
+        let st_tamp = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&tampered_apk)
+            .arg("-C")
+            .arg(&tampered_dir)
+            .args(["AndroidManifest.xml", "classes.dex", "META-INF"])
+            .status()
+            .expect("rezip tampered apk");
+        assert!(st_tamp.success());
+        assert!(
+            prepare_android_install_confirmation(&dirs, &tampered_apk).is_err(),
+            "tampered APK signature must fail before confirmation dialog"
+        );
+
+        let caps = describe_android_install_capabilities(&[
+            "android.permission.INTERNET".to_owned(),
+            "android.permission.RECORD_AUDIO".to_owned(),
+            "android.permission.REQUEST_INSTALL_PACKAGES".to_owned(),
+        ]);
+        assert!(caps.iter().any(|c| c.contains("Network access")));
+        assert!(caps.iter().any(|c| c.contains("Microphone")));
+        assert!(caps.iter().any(|c| c.contains("Request installation of other applications")));
+
+        let pending = prepare_android_install_confirmation(&dirs, &signed_apk).expect("prepare confirmation");
+        assert!(!pending.is_update);
+        let staged_copy_path = pending.staged_package.clone();
+        assert!(staged_copy_path.is_file());
+        drop(pending);
+        assert!(!staged_copy_path.exists(), "cancelled confirmation must clean staged copy");
+        assert!(!installed_apk_path(&dirs, pkg).exists(), "cancelled confirmation must not install APK");
+
+        // 2. Re-prepare, then swap original source file BEFORE confirming -> confirms strictly the
+        //    original staged bytes (immune to TOCTOU swap while dialog is open).
+        let pending2 = prepare_android_install_confirmation(&dirs, &signed_apk).expect("prepare 2");
+        let expected_sha = sha256_file_hex(&pending2.staged_package).expect("sha staged");
+        fs::write(&signed_apk, b"ATTACKER-SWAPPED-DURING-DIALOG").expect("swap source");
+        let installed =
+            install_staged_android_package_only(&dirs, pending2.incoming_guard, &pending2.staged_package, &|_| {})
+                .expect("install confirmed staged copy");
+        assert_eq!(installed.package_name, pkg);
+        let actual_sha = sha256_file_hex(&installed_apk_path(&dirs, pkg)).expect("sha installed");
+        assert_eq!(actual_sha, expected_sha, "must install confirmed bytes even if source file swapped");
+
+        // 3. Unsigned update to the now-installed signed app MUST be rejected before confirmation.
+        let unsigned_update = dirs.home.join("unsigned-update.apk");
+        fs::write(src_dir.join("AndroidManifest.xml"), make_minimal_axml(pkg)).expect("axml");
+        let st_uns = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&unsigned_update)
+            .arg("-C")
+            .arg(&src_dir)
+            .arg("AndroidManifest.xml")
+            .status()
+            .expect("zip unsigned update");
+        assert!(st_uns.success());
+        assert!(
+            prepare_android_install_confirmation(&dirs, &unsigned_update).is_err(),
+            "unsigned update to signed app must fail before confirmation dialog"
+        );
 
         remove_readonly_dir_all(&dirs.home);
     }

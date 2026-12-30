@@ -449,9 +449,11 @@ fn handle_native_open(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
         return;
     }
 
-    // 1b. Native Mobile/Android package (.apk/.xapk/.apkm/.apks) -> invisible 1-click install & launch!
+    // 1b. Native Mobile/Android package (.apk/.xapk/.apkm/.apks) -> stage & verify first, then
+    //     require explicit host confirmation before installing & launching (prevents silent
+    //     background installs from sandboxed apps via OpenURI / PackageInstaller).
     if let Some(android_info) = info.android {
-        install_android_with_progress(app, dirs, android_info);
+        confirm_and_install_android_ui(app, dirs, android_info);
         return;
     }
 
@@ -514,19 +516,152 @@ fn install_office_with_progress(app: &gtk::Application, dirs: XdgDirs, source_pa
     });
 }
 
-fn install_android_with_progress(
+fn confirm_and_install_android_ui(
     app: &gtk::Application,
     dirs: XdgDirs,
     pkg: neodesk_compat_core::android::AndroidPackageInfo,
 ) {
-    let heading = format!("Installing {}", pkg.app_name);
+    let heading = format!("Inspecting {}", pkg.app_name);
+    let (prep_win, _) = build_preparing_window(app, &heading, "Verifying application signature and permissions…");
+    prep_win.present();
+
+    let (tx, rx) = std::sync::mpsc::channel::<Result<crate::android::PendingAndroidInstall, String>>();
+    let source = pkg.path.clone();
+    let dirs_bg = dirs.clone();
+    std::thread::spawn(move || {
+        let res = crate::android::prepare_android_install_confirmation(&dirs_bg, &source);
+        let _ = tx.send(res);
+    });
+
+    let app_clone = app.clone();
+    let fallback_name = pkg.app_name;
+    glib::timeout_add_local(std::time::Duration::from_millis(60), move || match rx.try_recv() {
+        Ok(Ok(pending)) => {
+            prep_win.close();
+            open_android_install_confirm_window(&app_clone, dirs.clone(), pending);
+            glib::ControlFlow::Break
+        }
+        Ok(Err(err)) => {
+            prep_win.close();
+            show_error_window(&app_clone, &format!("Could Not Install {fallback_name}"), &err);
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            prep_win.close();
+            glib::ControlFlow::Break
+        }
+    });
+}
+
+fn open_android_install_confirm_window(
+    app: &gtk::Application,
+    dirs: XdgDirs,
+    pending: crate::android::PendingAndroidInstall,
+) {
+    let verb = if pending.is_update { "Update" } else { "Install" };
+    let heading = format!("{verb} {}?", pending.app_name);
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(&heading)
+        .default_width(460)
+        .resizable(false)
+        .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
+        .build();
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(20)
+        .margin_bottom(20)
+        .margin_start(22)
+        .margin_end(22)
+        .build();
+    root.append(&wrap_label(&heading, Some("compat-title")));
+
+    let subtitle = match pending.version_name.as_deref() {
+        Some(v) if !v.is_empty() => format!("Version {v} — review requested access before continuing."),
+        _ => "Review requested access before continuing.".to_owned(),
+    };
+    root.append(&wrap_label(&subtitle, Some("compat-subtitle")));
+
+    let card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["compat-card"]).build();
+    card.append(&wrap_label("This application requests:", Some("compat-section-title")));
+    for cap in &pending.capabilities {
+        card.append(&wrap_label(&format!("• {cap}"), None));
+    }
+
+    let pending_slot = std::rc::Rc::new(std::cell::RefCell::new(Some(pending)));
+    let actions =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
+    let cancel_btn = gtk::Button::with_label("Cancel");
+    let win_cancel = window.clone();
+    let slot_cancel = std::rc::Rc::clone(&pending_slot);
+    cancel_btn.connect_clicked(move |_| {
+        drop(slot_cancel.borrow_mut().take());
+        win_cancel.close();
+    });
+    actions.append(&cancel_btn);
+
+    let install_btn = gtk::Button::builder().label(verb).css_classes(["compat-primary"]).build();
+    let win_install = window.clone();
+    let app_install = app.clone();
+    let slot_install = std::rc::Rc::clone(&pending_slot);
+    install_btn.connect_clicked(move |_| {
+        if let Some(confirmed) = slot_install.borrow_mut().take() {
+            win_install.close();
+            install_pending_android_with_progress(&app_install, dirs.clone(), confirmed);
+        }
+    });
+    actions.append(&install_btn);
+    card.append(&actions);
+    root.append(&card);
+
+    let key_ctrl = gtk::EventControllerKey::new();
+    let win_esc = window.clone();
+    let slot_esc = std::rc::Rc::clone(&pending_slot);
+    key_ctrl.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            drop(slot_esc.borrow_mut().take());
+            win_esc.close();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    window.add_controller(key_ctrl);
+
+    let slot_close = std::rc::Rc::clone(&pending_slot);
+    window.connect_close_request(move |_| {
+        drop(slot_close.borrow_mut().take());
+        glib::Propagation::Proceed
+    });
+
+    wire_card_window_responsive(&window, &root, vec![actions]);
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .propagate_natural_height(true)
+        .child(&root)
+        .build();
+    window.set_child(Some(&scroll));
+    window.present();
+    cancel_btn.grab_focus();
+}
+
+fn install_pending_android_with_progress(
+    app: &gtk::Application,
+    dirs: XdgDirs,
+    pending: crate::android::PendingAndroidInstall,
+) {
+    let verb = if pending.is_update { "Updating" } else { "Installing" };
+    let heading = format!("{verb} {}", pending.app_name);
+    let app_name = pending.app_name.clone();
     let (window, status_label) = build_preparing_window(app, &heading, "Preparing native application…");
     window.present();
 
     let (tx, rx) = std::sync::mpsc::channel::<LaunchEvent<String>>();
-    let source = pkg.path.clone();
     std::thread::spawn(move || {
-        let res = crate::android::install_android_package(&dirs, &source, &|msg| {
+        let res = crate::android::confirm_and_install_android_package(&dirs, pending, &|msg| {
             let _ = tx.send(LaunchEvent::Progress(msg.to_owned()));
         })
         .map(|info| info.app_name);
@@ -534,7 +669,6 @@ fn install_android_with_progress(
     });
 
     let app_clone = app.clone();
-    let app_name = pkg.app_name;
     glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
         while let Ok(ev) = rx.try_recv() {
             match ev {

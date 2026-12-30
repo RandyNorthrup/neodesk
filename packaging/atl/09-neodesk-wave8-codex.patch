@@ -1426,12 +1426,13 @@ index 0000000..7de6340
 +	public String getInstallingPackageName() { return mInstallingPackageName; }
 +}
 diff --git a/src/api-impl/android/content/pm/PackageInstaller.java b/src/api-impl/android/content/pm/PackageInstaller.java
-index a953cc5..d6e0762 100644
+index a953cc5..1282578 100644
 --- a/src/api-impl/android/content/pm/PackageInstaller.java
 +++ b/src/api-impl/android/content/pm/PackageInstaller.java
-@@ -1,15 +1,531 @@
+@@ -1,15 +1,588 @@
  package android.content.pm;
  
++import android.atl.ATLLoadedApp;
 +import android.content.Context;
 +import android.content.Intent;
 +import android.content.IntentSender;
@@ -1491,20 +1492,46 @@ index a953cc5..d6e0762 100644
 +
 +	static final class SessionRecord {
 +		final int sessionId;
++		final String ownerPackage;
 +		final SessionParams params;
 +		final File dir;
 +		final SessionInfo info;
 +
-+		SessionRecord(int sessionId, SessionParams params, File dir) {
++		SessionRecord(int sessionId, String ownerPackage, SessionParams params, File dir) {
 +			this.sessionId = sessionId;
++			this.ownerPackage = ownerPackage;
 +			this.params = params;
 +			this.dir = dir;
 +			this.info = new SessionInfo();
 +			this.info.sessionId = sessionId;
++			this.info.installerPackageName = ownerPackage;
 +			this.info.appPackageName = params != null ? params.appPackageName : null;
 +			this.info.appLabel = params != null ? params.appLabel : null;
 +			this.info.sizeBytes = params != null ? params.sizeBytes : -1L;
 +			this.info.active = true;
++		}
++	}
++
++	private static String currentCallerPackage() {
++		ATLLoadedApp primary = ATLLoadedApp.getPrimaryApplication();
++		return (primary != null && primary.pkg != null) ? primary.pkg.packageName : null;
++	}
++
++	private static void enforceInstallPermission() {
++		ATLLoadedApp primary = ATLLoadedApp.getPrimaryApplication();
++		boolean allowed = primary != null
++		    && primary.pkg != null
++		    && primary.pkg.requestedPermissions != null
++		    && primary.pkg.requestedPermissions.contains("android.permission.REQUEST_INSTALL_PACKAGES");
++		if (!allowed) {
++			throw new SecurityException("Caller does not hold android.permission.REQUEST_INSTALL_PACKAGES");
++		}
++	}
++
++	private static void enforceSessionOwnership(SessionRecord rec) {
++		String caller = currentCallerPackage();
++		if (rec == null || caller == null || !caller.equals(rec.ownerPackage)) {
++			throw new SecurityException("Caller does not own package installer session");
 +		}
 +	}
 +
@@ -1554,6 +1581,11 @@ index a953cc5..d6e0762 100644
 +	public int createSession(SessionParams params) throws IOException {
 +		if (params == null)
 +			throw new NullPointerException("params");
++		enforceInstallPermission();
++		String caller = currentCallerPackage();
++		if (caller == null || caller.isEmpty()) {
++			throw new SecurityException("Unable to identify calling package for install session");
++		}
 +		int id = sNextSessionId.getAndIncrement();
 +		File root = getSessionRootDir();
 +		pruneStaleSessionDirs(root);
@@ -1574,7 +1606,7 @@ index a953cc5..d6e0762 100644
 +		dir.setReadable(true, true);
 +		dir.setWritable(true, true);
 +		dir.setExecutable(true, true);
-+		SessionRecord rec = new SessionRecord(id, params, dir);
++		SessionRecord rec = new SessionRecord(id, caller, params, dir);
 +		sSessions.put(id, rec);
 +		for (SessionCallback cb : callbacks) {
 +			cb.onCreated(id);
@@ -1583,9 +1615,11 @@ index a953cc5..d6e0762 100644
 +	}
 +
 +	public Session openSession(int sessionId) throws IOException {
++		enforceInstallPermission();
 +		SessionRecord rec = sSessions.get(sessionId);
 +		if (rec == null)
 +			throw new SecurityException("Unknown package installer session " + sessionId);
++		enforceSessionOwnership(rec);
 +		return new Session(this, rec);
 +	}
 +
@@ -1603,10 +1637,21 @@ index a953cc5..d6e0762 100644
 +	}
 +
 +	public List<SessionInfo> getMySessions() {
-+		return getAllSessions();
++		String caller = currentCallerPackage();
++		List<SessionInfo> list = new ArrayList<>();
++		for (SessionRecord rec : sSessions.values()) {
++			if (caller != null && caller.equals(rec.ownerPackage)) {
++				list.add(rec.info);
++			}
++		}
++		return list;
 +	}
 +
 +	public void abandonSession(int sessionId) {
++		SessionRecord existing = sSessions.get(sessionId);
++		if (existing == null)
++			return;
++		enforceSessionOwnership(existing);
 +		SessionRecord rec = sSessions.remove(sessionId);
 +		if (rec != null) {
 +			rec.info.active = false;
@@ -1641,8 +1686,9 @@ index a953cc5..d6e0762 100644
 +		for (SessionCallback cb : callbacks) {
 +			cb.onFinished(sessionId, success);
 +		}
-+	}
-+
+ 	}
+ 
+-	public void registerSessionCallback(SessionCallback callback) {}
 +	private static void deleteRecursive(File f) {
 +		if (f == null || !f.exists())
 +			return;
@@ -1652,9 +1698,8 @@ index a953cc5..d6e0762 100644
 +				deleteRecursive(c);
 +		}
 +		f.delete();
- 	}
- 
--	public void registerSessionCallback(SessionCallback callback) {}
++	}
++
 +	private static String sanitizeEntryName(String name) {
 +		if (name == null || name.isEmpty())
 +			return "base.apk";
@@ -1795,6 +1840,8 @@ index a953cc5..d6e0762 100644
 +		}
 +
 +		public OutputStream openWrite(String name, long offsetBytes, long lengthBytes) throws IOException {
++			if (!record.info.active || record.info.sealed)
++				throw new SecurityException("Package installer session is closed");
 +			if (offsetBytes < 0)
 +				throw new IllegalArgumentException("offsetBytes must be >= 0");
 +			File target = new File(record.dir, sanitizeEntryName(name));
@@ -1837,6 +1884,8 @@ index a953cc5..d6e0762 100644
 +		}
 +
 +		public void removeSplit(String splitName) throws IOException {
++			if (!record.info.active || record.info.sealed)
++				throw new SecurityException("Package installer session is closed");
 +			File f = new File(record.dir, sanitizeEntryName(splitName));
 +			if (f.equals(primaryApk))
 +				primaryApk = null;
@@ -1893,6 +1942,14 @@ index a953cc5..d6e0762 100644
 +		}
 +
 +		public void commit(IntentSender statusReceiver) {
++			enforceInstallPermission();
++			enforceSessionOwnership(record);
++			if (!record.info.active || record.info.sealed)
++				throw new SecurityException("Package installer session is already closed");
++			if (record.params != null) {
++				// Never allow untrusted callers to request silent installation without host user approval.
++				record.params.requireUserAction = SessionParams.USER_ACTION_REQUIRED;
++			}
 +			record.info.sealed = true;
 +			final List<File> stagedApks = collectStagedApks();
 +			if (stagedApks.isEmpty()) {
@@ -1965,7 +2022,7 @@ index a953cc5..d6e0762 100644
  	public abstract static class SessionCallback {
  		public abstract void onActiveChanged(int sessionId, boolean active);
 diff --git a/src/api-impl/android/content/pm/PackageManager.java b/src/api-impl/android/content/pm/PackageManager.java
-index 7479ccb..e6ba326 100644
+index 7479ccb..337839b 100644
 --- a/src/api-impl/android/content/pm/PackageManager.java
 +++ b/src/api-impl/android/content/pm/PackageManager.java
 @@ -1576,7 +1576,7 @@ public class PackageManager {
@@ -2076,12 +2133,16 @@ index 7479ccb..e6ba326 100644
  	}
  
  	/**
-@@ -3648,6 +3648,10 @@ public class PackageManager {
+@@ -3648,6 +3648,14 @@ public class PackageManager {
  	}
  
  	public boolean canRequestPackageInstalls() {
 -		return false;
-+		return true;
++		ATLLoadedApp primary = ATLLoadedApp.getPrimaryApplication();
++		return primary != null
++		    && primary.pkg != null
++		    && primary.pkg.requestedPermissions != null
++		    && primary.pkg.requestedPermissions.contains("android.permission.REQUEST_INSTALL_PACKAGES");
 +	}
 +
 +	public InstallSourceInfo getInstallSourceInfo(String packageName) throws NameNotFoundException {
@@ -2389,10 +2450,10 @@ index 306812e..5ea3818 100644
 +	public void disableZ() {}
  }
 diff --git a/src/api-impl/android/graphics/Color.java b/src/api-impl/android/graphics/Color.java
-index e2ca0bb..567981b 100644
+index e2ca0bb..29bd384 100644
 --- a/src/api-impl/android/graphics/Color.java
 +++ b/src/api-impl/android/graphics/Color.java
-@@ -47,6 +47,72 @@ public class Color {
+@@ -47,6 +47,180 @@ public class Color {
  		return color;
  	}
  
@@ -2417,6 +2478,49 @@ index e2ca0bb..567981b 100644
 +		return Float.intBitsToFloat(bits);
 +	}
 +
++	private static int floatToHalf(float f) {
++		int bits = Float.floatToRawIntBits(f);
++		int s = (bits >>> 16) & 0x8000;
++		int e = (bits >>> 23) & 0xff;
++		int m = bits & 0x7fffff;
++
++		if (e == 0xff) { // NaN or Inf
++			return s | 0x7c00 | (m != 0 ? (0x0200 | (m >>> 13)) : 0);
++		}
++		int unbiased = e - 127;
++		if (unbiased > 15) { // Overflow -> Inf
++			return s | 0x7c00;
++		}
++		if (unbiased >= -14) { // Normal half
++			int halfExp = (unbiased + 15) << 10;
++			int halfMant = m >>> 13;
++			int rem = m & 0x1fff;
++			// Round to nearest even
++			if (rem > 0x1000 || (rem == 0x1000 && (halfMant & 1) != 0)) {
++				halfMant++;
++				if (halfMant == 0x400) {
++					halfMant = 0;
++					halfExp += 0x400;
++				}
++			}
++			return s | halfExp | halfMant;
++		}
++		if (unbiased < -25) { // Underflow -> signed zero
++			return s;
++		}
++		// Subnormal half
++		int sig = m | 0x800000;
++		int shift = -14 - unbiased + 13;
++		int halfMant = sig >>> shift;
++		int halfway = 1 << (shift - 1);
++		int mask = (1 << shift) - 1;
++		int rem = sig & mask;
++		if (rem > halfway || (rem == halfway && (halfMant & 1) != 0)) {
++			halfMant++;
++		}
++		return s | halfMant;
++	}
++
 +	public static long pack(int color) {
 +		return (((long)color) & 0xffffffffL) << 32;
 +	}
@@ -2426,11 +2530,57 @@ index e2ca0bb..567981b 100644
 +	}
 +
 +	public static long pack(float red, float green, float blue, float alpha) {
-+		int a = Math.max(0, Math.min(255, Math.round(alpha * 255.0f)));
-+		int r = Math.max(0, Math.min(255, Math.round(red * 255.0f)));
-+		int g = Math.max(0, Math.min(255, Math.round(green * 255.0f)));
-+		int b = Math.max(0, Math.min(255, Math.round(blue * 255.0f)));
-+		return pack((a << 24) | (r << 16) | (g << 8) | b);
++		return pack(red, green, blue, alpha, ColorSpace.get(ColorSpace.Named.SRGB));
++	}
++
++	public static long pack(float red, float green, float blue, float alpha, ColorSpace colorSpace) {
++		if (colorSpace == null) {
++			throw new IllegalArgumentException("colorSpace must not be null");
++		}
++		if (colorSpace.isSrgb()) {
++			int a = Math.max(0, Math.min(255, Math.round(alpha * 255.0f)));
++			int r = Math.max(0, Math.min(255, Math.round(red * 255.0f)));
++			int g = Math.max(0, Math.min(255, Math.round(green * 255.0f)));
++			int b = Math.max(0, Math.min(255, Math.round(blue * 255.0f)));
++			return pack((a << 24) | (r << 16) | (g << 8) | b);
++		}
++		int id = colorSpace.getId();
++		if (id < 0 || id > ColorSpace.MAX_ID) {
++			throw new IllegalArgumentException("Unknown color space, please use a color space returned by ColorSpace.get()");
++		}
++		long r = floatToHalf(red) & 0xffffL;
++		long g = floatToHalf(green) & 0xffffL;
++		long b = floatToHalf(blue) & 0xffffL;
++		long a = Math.max(0, Math.min(1023, Math.round(alpha * 1023.0f))) & 0x3ffL;
++		return (r << 48) | (g << 32) | (b << 16) | (a << 6) | (id & 0x3fL);
++	}
++
++	public static float red(long color) {
++		if ((color & 0x3fL) == 0L) {
++			return ((color >>> 48) & 0xffL) / 255.0f;
++		}
++		return halfToFloat((int)((color >>> 48) & 0xffffL));
++	}
++
++	public static float green(long color) {
++		if ((color & 0x3fL) == 0L) {
++			return ((color >>> 40) & 0xffL) / 255.0f;
++		}
++		return halfToFloat((int)((color >>> 32) & 0xffffL));
++	}
++
++	public static float blue(long color) {
++		if ((color & 0x3fL) == 0L) {
++			return ((color >>> 32) & 0xffL) / 255.0f;
++		}
++		return halfToFloat((int)((color >>> 16) & 0xffffL));
++	}
++
++	public static float alpha(long color) {
++		if ((color & 0x3fL) == 0L) {
++			return ((color >>> 56) & 0xffL) / 255.0f;
++		}
++		return ((color >>> 6) & 0x3ffL) / 1023.0f;
 +	}
 +
 +	public static ColorSpace colorSpace(long color) {
@@ -2440,25 +2590,44 @@ index e2ca0bb..567981b 100644
 +	}
 +
 +	public static long convert(int color, ColorSpace colorSpace) {
-+		return pack(color);
++		if (colorSpace == null) {
++			throw new IllegalArgumentException("colorSpace must not be null");
++		}
++		if (colorSpace.isSrgb()) {
++			return pack(color);
++		}
++		ColorSpace srgb = ColorSpace.get(ColorSpace.Named.SRGB);
++		float r = ((color >>> 16) & 0xff) / 255.0f;
++		float g = ((color >>> 8) & 0xff) / 255.0f;
++		float b = (color & 0xff) / 255.0f;
++		float a = ((color >>> 24) & 0xff) / 255.0f;
++		float[] out = ColorSpace.connect(srgb, colorSpace).transform(r, g, b);
++		return pack(out[0], out[1], out[2], a, colorSpace);
 +	}
 +
 +	public static long convert(long color, ColorSpace colorSpace) {
-+		return pack(toArgb(color));
++		if (colorSpace == null) {
++			throw new IllegalArgumentException("colorSpace must not be null");
++		}
++		ColorSpace src = colorSpace(color);
++		if (src == colorSpace || (src.getId() >= 0 && src.getId() == colorSpace.getId())) {
++			return color;
++		}
++		float[] out = ColorSpace.connect(src, colorSpace).transform(red(color), green(color), blue(color));
++		return pack(out[0], out[1], out[2], alpha(color), colorSpace);
 +	}
 +
 +	public static int toArgb(long color) {
 +		if ((color & 0x3fL) == 0L) {
 +			return (int)(color >>> 32);
 +		}
-+		float r = halfToFloat((int)((color >>> 48) & 0xffffL));
-+		float g = halfToFloat((int)((color >>> 32) & 0xffffL));
-+		float b = halfToFloat((int)((color >>> 16) & 0xffffL));
-+		float a = ((color >>> 6) & 0x3ffL) / 1023.0f;
-+		int ai = Math.max(0, Math.min(255, Math.round(a * 255.0f)));
-+		int ri = Math.max(0, Math.min(255, Math.round(r * 255.0f)));
-+		int gi = Math.max(0, Math.min(255, Math.round(g * 255.0f)));
-+		int bi = Math.max(0, Math.min(255, Math.round(b * 255.0f)));
++		ColorSpace src = colorSpace(color);
++		ColorSpace srgb = ColorSpace.get(ColorSpace.Named.SRGB);
++		float[] out = ColorSpace.connect(src, srgb).transform(red(color), green(color), blue(color));
++		int ai = Math.max(0, Math.min(255, Math.round(alpha(color) * 255.0f)));
++		int ri = Math.max(0, Math.min(255, Math.round(out[0] * 255.0f)));
++		int gi = Math.max(0, Math.min(255, Math.round(out[1] * 255.0f)));
++		int bi = Math.max(0, Math.min(255, Math.round(out[2] * 255.0f)));
 +		return (ai << 24) | (ri << 16) | (gi << 8) | bi;
 +	}
 +
@@ -2466,10 +2635,10 @@ index e2ca0bb..567981b 100644
  		return (alpha << 24) | (red << 16) | (green << 8) | (blue << 0);
  	}
 diff --git a/src/api-impl/android/graphics/ColorSpace.java b/src/api-impl/android/graphics/ColorSpace.java
-index 6cf7ee0..66b0044 100644
+index 6cf7ee0..9dcd3e7 100644
 --- a/src/api-impl/android/graphics/ColorSpace.java
 +++ b/src/api-impl/android/graphics/ColorSpace.java
-@@ -1,12 +1,200 @@
+@@ -1,12 +1,510 @@
  package android.graphics;
  
 +import java.util.Arrays;
@@ -2486,6 +2655,13 @@ index 6cf7ee0..66b0044 100644
 +	public static final float[] ILLUMINANT_D65 = { 0.3127f, 0.3290f };
 +	public static final float[] ILLUMINANT_D75 = { 0.29902f, 0.31485f };
 +	public static final float[] ILLUMINANT_E = { 0.33333f, 0.33333f };
++
++	private static final float[] ILLUMINANT_D50_XYZ = { 0.964212f, 1.0f, 0.825188f };
++	private static final float[] BRADFORD_MATRIX = {
++		0.8951f, -0.7502f, 0.0389f,
++		0.2664f,  1.7135f, -0.0685f,
++		-0.1614f, 0.0367f, 1.0296f
++	};
 +
 +	private static final float[] SRGB_PRIMARIES = { 0.640f, 0.330f, 0.300f, 0.600f, 0.150f, 0.060f };
 +	private static final float[] NTSC_1953_PRIMARIES = { 0.67f, 0.33f, 0.21f, 0.71f, 0.14f, 0.08f };
@@ -2507,6 +2683,9 @@ index 6cf7ee0..66b0044 100644
 +		new Rgb.TransferParameters(1 / 1.0993, 0.0993 / 1.0993, 1 / 4.5, 0.08145, 1 / 0.45);
 +	private static final Rgb.TransferParameters PRO_PHOTO_TRANSFER_PARAMETERS =
 +		new Rgb.TransferParameters(1.0, 0.0, 1 / 16.0, 16 / 512.0, 1.8);
++
++	public static final int MIN_ID = -1;
++	public static final int MAX_ID = 63;
 +
 +	public enum Named {
  		SRGB,
@@ -2574,12 +2753,12 @@ index 6cf7ee0..66b0044 100644
 +		sNamedColorSpaces[Named.ACESCG.ordinal()] = new Rgb(
 +			"Academy S-2014-004 ACEScg", ACESCG_PRIMARIES, ILLUMINANT_D60, LINEAR_TRANSFER_PARAMETERS,
 +			Named.ACESCG.ordinal(), false, true, -65504.0f, 65504.0f);
-+		sNamedColorSpaces[Named.CIE_XYZ.ordinal()] = new ColorSpace(
-+			"Generic XYZ", Named.CIE_XYZ.ordinal(), false, false, -2.0f, 2.0f);
-+		sNamedColorSpaces[Named.CIE_LAB.ordinal()] = new ColorSpace(
-+			"Generic L*a*b*", Named.CIE_LAB.ordinal(), false, false, -128.0f, 128.0f);
- 	}
- 
++		sNamedColorSpaces[Named.CIE_XYZ.ordinal()] = new Xyz(
++			"Generic XYZ", Named.CIE_XYZ.ordinal());
++		sNamedColorSpaces[Named.CIE_LAB.ordinal()] = new Lab(
++			"Generic L*a*b*", Named.CIE_LAB.ordinal());
++	}
++
 +	private final String name;
 +	private final int id;
 +	private final boolean srgb;
@@ -2608,6 +2787,20 @@ index 6cf7ee0..66b0044 100644
 +	public float getMinValue(int component) { return minValue; }
 +	public float getMaxValue(int component) { return maxValue; }
 +
++	/**
++	 * Convert a 3-component color value from this space to CIE XYZ (adapted to D50 PCS).
++	 */
++	public float[] toXyz(float[] v) {
++		return v;
++	}
++
++	/**
++	 * Convert a 3-component CIE XYZ (D50 PCS) value into this color space.
++	 */
++	public float[] fromXyz(float[] v) {
++		return v;
+ 	}
+ 
  	public static ColorSpace get(Named named) {
 -		return new ColorSpace();
 +		if (named == null)
@@ -2615,10 +2808,243 @@ index 6cf7ee0..66b0044 100644
 +		return sNamedColorSpaces[named.ordinal()];
 +	}
 +
++	static ColorSpace get(int id) {
++		if (id < 0 || id >= sNamedColorSpaces.length) {
++			throw new IllegalArgumentException("Invalid ColorSpace ID: " + id);
++		}
++		return sNamedColorSpaces[id];
++	}
++
++	public static Connector connect(ColorSpace source, ColorSpace destination) {
++		if (source == null || destination == null) {
++			throw new IllegalArgumentException("Source and destination color spaces must not be null");
++		}
++		return new Connector(source, destination);
++	}
++
++	public static class Connector {
++		private final ColorSpace mSource;
++		private final ColorSpace mDestination;
++		private final boolean mIdentity;
++
++		Connector(ColorSpace source, ColorSpace destination) {
++			mSource = source;
++			mDestination = destination;
++			mIdentity = (source == destination) || (source.getId() >= 0 && source.getId() == destination.getId());
++		}
++
++		public ColorSpace getSource() { return mSource; }
++		public ColorSpace getDestination() { return mDestination; }
++
++		public float[] transform(float r, float g, float b) {
++			return transform(new float[] { r, g, b });
++		}
++
++		public float[] transform(float[] v) {
++			if (mIdentity) {
++				return v;
++			}
++			float[] xyz = mSource.toXyz(v);
++			return mDestination.fromXyz(xyz);
++		}
++	}
++
++	/* --- 3x3 column-major matrix helpers (matching AOSP ColorSpace conventions) --- */
++	static float[] xyToXyz(float[] xy) {
++		float x = xy[0];
++		float y = xy[1];
++		return new float[] { x / y, 1.0f, (1.0f - x - y) / y };
++	}
++
++	static float[] mul3x3(float[] lhs, float[] rhs) {
++		float[] r = new float[9];
++		r[0] = lhs[0] * rhs[0] + lhs[3] * rhs[1] + lhs[6] * rhs[2];
++		r[1] = lhs[1] * rhs[0] + lhs[4] * rhs[1] + lhs[7] * rhs[2];
++		r[2] = lhs[2] * rhs[0] + lhs[5] * rhs[1] + lhs[8] * rhs[2];
++		r[3] = lhs[0] * rhs[3] + lhs[3] * rhs[4] + lhs[6] * rhs[5];
++		r[4] = lhs[1] * rhs[3] + lhs[4] * rhs[4] + lhs[7] * rhs[5];
++		r[5] = lhs[2] * rhs[3] + lhs[5] * rhs[4] + lhs[8] * rhs[5];
++		r[6] = lhs[0] * rhs[6] + lhs[3] * rhs[7] + lhs[6] * rhs[8];
++		r[7] = lhs[1] * rhs[6] + lhs[4] * rhs[7] + lhs[7] * rhs[8];
++		r[8] = lhs[2] * rhs[6] + lhs[5] * rhs[7] + lhs[8] * rhs[8];
++		return r;
++	}
++
++	static float[] mul3x3Float3(float[] lhs, float[] rhs) {
++		float v0 = rhs[0];
++		float v1 = rhs[1];
++		float v2 = rhs[2];
++		rhs[0] = lhs[0] * v0 + lhs[3] * v1 + lhs[6] * v2;
++		rhs[1] = lhs[1] * v0 + lhs[4] * v1 + lhs[7] * v2;
++		rhs[2] = lhs[2] * v0 + lhs[5] * v1 + lhs[8] * v2;
++		return rhs;
++	}
++
++	static float[] mul3x3Diag(float[] lhs, float[] rhs) {
++		return new float[] {
++			lhs[0] * rhs[0], lhs[1] * rhs[1], lhs[2] * rhs[2],
++			lhs[0] * rhs[3], lhs[1] * rhs[4], lhs[2] * rhs[5],
++			lhs[0] * rhs[6], lhs[1] * rhs[7], lhs[2] * rhs[8]
++		};
++	}
++
++	static float[] inverse3x3(float[] m) {
++		float a = m[0], b = m[3], c = m[6];
++		float d = m[1], e = m[4], f = m[7];
++		float g = m[2], h = m[5], i = m[8];
++
++		float A = e * i - f * h;
++		float B = f * g - d * i;
++		float C = d * h - e * g;
++		float det = a * A + b * B + c * C;
++		if (Math.abs(det) < 1e-12f) {
++			return new float[] { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
++		}
++		float invDet = 1.0f / det;
++		return new float[] {
++			A * invDet, B * invDet, C * invDet,
++			(c * h - b * i) * invDet, (a * i - c * g) * invDet, (b * g - a * h) * invDet,
++			(b * f - c * e) * invDet, (c * d - a * f) * invDet, (a * e - b * d) * invDet
++		};
++	}
++
++	static float[] chromaticAdaptation(float[] srcWhitePointXyz, float[] dstWhitePointXyz) {
++		if (Math.abs(srcWhitePointXyz[0] - dstWhitePointXyz[0]) < 1e-5f
++		    && Math.abs(srcWhitePointXyz[1] - dstWhitePointXyz[1]) < 1e-5f
++		    && Math.abs(srcWhitePointXyz[2] - dstWhitePointXyz[2]) < 1e-5f) {
++			return new float[] { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
++		}
++		float[] srcLms = mul3x3Float3(BRADFORD_MATRIX, Arrays.copyOf(srcWhitePointXyz, 3));
++		float[] dstLms = mul3x3Float3(BRADFORD_MATRIX, Arrays.copyOf(dstWhitePointXyz, 3));
++		float[] scale = new float[] {
++			dstLms[0] / srcLms[0],
++			dstLms[1] / srcLms[1],
++			dstLms[2] / srcLms[2]
++		};
++		return mul3x3(inverse3x3(BRADFORD_MATRIX), mul3x3Diag(scale, BRADFORD_MATRIX));
++	}
++
++	private static float[] computeXyzMatrix(float[] primaries, float[] whitePoint) {
++		float rx = primaries[0], ry = primaries[1];
++		float gx = primaries[2], gy = primaries[3];
++		float bx = primaries[4], by = primaries[5];
++		float wx = whitePoint[0], wy = whitePoint[1];
++
++		float oneRxRy = (1.0f - rx) / ry;
++		float oneGxGy = (1.0f - gx) / gy;
++		float oneBxBy = (1.0f - bx) / by;
++		float oneWxWy = (1.0f - wx) / wy;
++
++		float rxRy = rx / ry;
++		float gxGy = gx / gy;
++		float bxBy = bx / by;
++		float wxWy = wx / wy;
++
++		float byNumerator = (oneWxWy - oneRxRy) * (gxGy - rxRy) - (wxWy - rxRy) * (oneGxGy - oneRxRy);
++		float byDenominator = (oneBxBy - oneRxRy) * (gxGy - rxRy) - (bxBy - rxRy) * (oneGxGy - oneRxRy);
++		float bY = byNumerator / byDenominator;
++		float gY = (wxWy - rxRy - bY * (bxBy - rxRy)) / (gxGy - rxRy);
++		float rY = 1.0f - gY - bY;
++
++		float rYry = rY / ry;
++		float gYgy = gY / gy;
++		float bYby = bY / by;
++
++		return new float[] {
++			rYry * rx, rY, rYry * (1.0f - rx - ry),
++			gYgy * gx, gY, gYgy * (1.0f - gx - gy),
++			bYby * bx, bY, bYby * (1.0f - bx - by)
++		};
++	}
++
++	private static final class Xyz extends ColorSpace {
++		Xyz(String name, int id) {
++			super(name, id, false, false, -2.0f, 2.0f);
++		}
++
++		@Override
++		public float[] toXyz(float[] v) {
++			v[0] = clamp(v[0], -2.0f, 2.0f);
++			v[1] = clamp(v[1], -2.0f, 2.0f);
++			v[2] = clamp(v[2], -2.0f, 2.0f);
++			return v;
++		}
++
++		@Override
++		public float[] fromXyz(float[] v) {
++			v[0] = clamp(v[0], -2.0f, 2.0f);
++			v[1] = clamp(v[1], -2.0f, 2.0f);
++			v[2] = clamp(v[2], -2.0f, 2.0f);
++			return v;
++		}
++	}
++
++	private static final class Lab extends ColorSpace {
++		private static final float A = 216.0f / 24389.0f;
++		private static final float B = 841.0f / 108.0f;
++		private static final float C = 4.0f / 29.0f;
++		private static final float D = 6.0f / 29.0f;
++
++		Lab(String name, int id) {
++			super(name, id, false, false, -128.0f, 128.0f);
++		}
++
++		@Override
++		public float getMinValue(int component) {
++			return component == 0 ? 0.0f : -128.0f;
++		}
++
++		@Override
++		public float getMaxValue(int component) {
++			return component == 0 ? 100.0f : 128.0f;
++		}
++
++		@Override
++		public float[] toXyz(float[] v) {
++			v[0] = clamp(v[0], 0.0f, 100.0f);
++			v[1] = clamp(v[1], -128.0f, 128.0f);
++			v[2] = clamp(v[2], -128.0f, 128.0f);
++			float fy = (v[0] + 16.0f) / 116.0f;
++			float fx = fy + (v[1] * 0.002f);
++			float fz = fy - (v[2] * 0.005f);
++			float X = fx > D ? fx * fx * fx : (1.0f / B) * (fx - C);
++			float Y = fy > D ? fy * fy * fy : (1.0f / B) * (fy - C);
++			float Z = fz > D ? fz * fz * fz : (1.0f / B) * (fz - C);
++			v[0] = X * ILLUMINANT_D50_XYZ[0];
++			v[1] = Y * ILLUMINANT_D50_XYZ[1];
++			v[2] = Z * ILLUMINANT_D50_XYZ[2];
++			return v;
++		}
++
++		@Override
++		public float[] fromXyz(float[] v) {
++			float X = v[0] / ILLUMINANT_D50_XYZ[0];
++			float Y = v[1] / ILLUMINANT_D50_XYZ[1];
++			float Z = v[2] / ILLUMINANT_D50_XYZ[2];
++			float fx = X > A ? (float)Math.cbrt(X) : B * X + C;
++			float fy = Y > A ? (float)Math.cbrt(Y) : B * Y + C;
++			float fz = Z > A ? (float)Math.cbrt(Z) : B * Z + C;
++			float L = 116.0f * fy - 16.0f;
++			float a = 500.0f * (fx - fy);
++			float b = 200.0f * (fy - fz);
++			v[0] = clamp(L, 0.0f, 100.0f);
++			v[1] = clamp(a, -128.0f, 128.0f);
++			v[2] = clamp(b, -128.0f, 128.0f);
++			return v;
++		}
++	}
++
++	private static float clamp(float x, float min, float max) {
++		return x < min ? min : (x > max ? max : x);
++	}
++
 +	public static class Rgb extends ColorSpace {
 +		private final float[] primaries;
 +		private final float[] whitePoint;
 +		private final TransferParameters transferParameters;
++		/* Pre-adapted to D50 PCS so any two ColorSpaces connect cleanly through D50 XYZ. */
++		private final float[] mTransformToD50Xyz;
++		private final float[] mInverseFromD50Xyz;
 +
 +		public static class TransferParameters {
 +			public final double a, b, c, d, e, f, g;
@@ -2638,7 +3064,12 @@ index 6cf7ee0..66b0044 100644
 +			super(name, id, srgb, wideGamut, minValue, maxValue);
 +			this.primaries = primaries != null ? Arrays.copyOf(primaries, primaries.length) : Arrays.copyOf(SRGB_PRIMARIES, SRGB_PRIMARIES.length);
 +			this.whitePoint = whitePoint != null ? Arrays.copyOf(whitePoint, whitePoint.length) : Arrays.copyOf(ILLUMINANT_D65, ILLUMINANT_D65.length);
-+			this.transferParameters = function;
++			this.transferParameters = function != null ? function : LINEAR_TRANSFER_PARAMETERS;
++
++			float[] rgbToNativeXyz = computeXyzMatrix(this.primaries, this.whitePoint);
++			float[] adaptToD50 = chromaticAdaptation(xyToXyz(this.whitePoint), ILLUMINANT_D50_XYZ);
++			this.mTransformToD50Xyz = mul3x3(adaptToD50, rgbToNativeXyz);
++			this.mInverseFromD50Xyz = inverse3x3(this.mTransformToD50Xyz);
 +		}
 +
 +		public Rgb(String name, float[] primaries, float[] whitePoint, TransferParameters function) {
@@ -2647,6 +3078,54 @@ index 6cf7ee0..66b0044 100644
 +
 +		public Rgb(String name, float[] primaries, float[] whitePoint, double gamma) {
 +			this(name, primaries, whitePoint, new TransferParameters(1.0, 0.0, 0.0, 0.0, gamma));
++		}
++
++		private double applyEotf(double x) {
++			TransferParameters p = transferParameters;
++			double sign = x < 0.0 ? -1.0 : 1.0;
++			double abs = Math.abs(x);
++			if (p.g == 1.0 && p.a == 1.0 && p.b == 0.0 && p.d == 0.0 && p.e == 0.0 && p.f == 0.0) {
++				return x;
++			}
++			double res = (abs >= p.d)
++				? (Math.pow(p.a * abs + p.b, p.g) + p.e)
++				: (p.c * abs + p.f);
++			return sign * res;
++		}
++
++		private double applyOetf(double x) {
++			TransferParameters p = transferParameters;
++			double sign = x < 0.0 ? -1.0 : 1.0;
++			double abs = Math.abs(x);
++			if (p.g == 1.0 && p.a == 1.0 && p.b == 0.0 && p.d == 0.0 && p.e == 0.0 && p.f == 0.0) {
++				return x;
++			}
++			double threshold = p.c * p.d + p.f;
++			double res;
++			if (abs >= threshold || p.c == 0.0) {
++				double base = Math.max(0.0, abs - p.e);
++				res = (Math.pow(base, 1.0 / p.g) - p.b) / p.a;
++			} else {
++				res = (abs - p.f) / p.c;
++			}
++			return sign * res;
++		}
++
++		@Override
++		public float[] toXyz(float[] v) {
++			v[0] = (float)applyEotf(v[0]);
++			v[1] = (float)applyEotf(v[1]);
++			v[2] = (float)applyEotf(v[2]);
++			return mul3x3Float3(mTransformToD50Xyz, v);
++		}
++
++		@Override
++		public float[] fromXyz(float[] v) {
++			mul3x3Float3(mInverseFromD50Xyz, v);
++			v[0] = clamp((float)applyOetf(v[0]), getMinValue(0), getMaxValue(0));
++			v[1] = clamp((float)applyOetf(v[1]), getMinValue(1), getMaxValue(1));
++			v[2] = clamp((float)applyOetf(v[2]), getMinValue(2), getMaxValue(2));
++			return v;
 +		}
 +
 +		public float[] getPrimaries() {
@@ -2669,6 +3148,253 @@ index 6cf7ee0..66b0044 100644
 +
 +		public TransferParameters getTransferParameters() {
 +			return transferParameters;
++		}
+ 	}
+ }
+diff --git a/src/api-impl/android/graphics/NinePatch.java b/src/api-impl/android/graphics/NinePatch.java
+index 42608b4..2501352 100644
+--- a/src/api-impl/android/graphics/NinePatch.java
++++ b/src/api-impl/android/graphics/NinePatch.java
+@@ -1,11 +1,19 @@
+ package android.graphics;
+ 
+ public class NinePatch {
++	private static final int HEADER_SIZE = 32;
++	private static final int NO_COLOR = 0x00000001;
++	private static final int TRANSPARENT_COLOR = 0x00000000;
++
+ 	private final Bitmap mBitmap;
+ 	private final byte[] mChunk;
+ 	private final String mSrcName;
+ 	private Paint mPaint;
+ 
++	private final int[] mXDivs;
++	private final int[] mYDivs;
++	private final int[] mColors;
++
+ 	public NinePatch(Bitmap bitmap, byte[] chunk) {
+ 		this(bitmap, chunk, null);
+ 	}
+@@ -14,10 +22,202 @@ public class NinePatch {
+ 		mBitmap = bitmap;
+ 		mChunk = chunk;
+ 		mSrcName = srcName;
++
++		int[][] parsed = parseChunk(chunk, bitmap != null ? bitmap.getWidth() : 0, bitmap != null ? bitmap.getHeight() : 0);
++		mXDivs = parsed != null ? parsed[0] : null;
++		mYDivs = parsed != null ? parsed[1] : null;
++		mColors = parsed != null ? parsed[2] : null;
++	}
++
++	private static int readInt32(byte[] data, int off, boolean littleEndian) {
++		if (littleEndian) {
++			return (data[off] & 0xff)
++				| ((data[off + 1] & 0xff) << 8)
++				| ((data[off + 2] & 0xff) << 16)
++				| ((data[off + 3] & 0xff) << 24);
++		}
++		return ((data[off] & 0xff) << 24)
++			| ((data[off + 1] & 0xff) << 16)
++			| ((data[off + 2] & 0xff) << 8)
++			| (data[off + 3] & 0xff);
++	}
++
++	private static int[][] parseChunk(byte[] chunk, int bmpW, int bmpH) {
++		if (chunk == null || chunk.length < HEADER_SIZE || bmpW <= 0 || bmpH <= 0) {
++			return null;
++		}
++		boolean littleEndian = (chunk[0] != 0);
++		int numXDivs = chunk[1] & 0xff;
++		int numYDivs = chunk[2] & 0xff;
++		int numColors = chunk[3] & 0xff;
++		if (numXDivs == 0 || numYDivs == 0) {
++			return null;
++		}
++
++		int xOff = HEADER_SIZE;
++		int yOff = xOff + numXDivs * 4;
++		int cOff = yOff + numYDivs * 4;
++		if (littleEndian) {
++			int hdrX = readInt32(chunk, 4, true);
++			int hdrY = readInt32(chunk, 8, true);
++			int hdrC = readInt32(chunk, 28, true);
++			if (hdrX >= HEADER_SIZE && hdrY >= HEADER_SIZE && hdrC >= HEADER_SIZE
++			    && hdrX + (long)numXDivs * 4L <= chunk.length
++			    && hdrY + (long)numYDivs * 4L <= chunk.length
++			    && hdrC + (long)numColors * 4L <= chunk.length) {
++				xOff = hdrX;
++				yOff = hdrY;
++				cOff = hdrC;
++			}
++		}
++		if (xOff + (long)numXDivs * 4L > chunk.length
++		    || yOff + (long)numYDivs * 4L > chunk.length
++		    || cOff + (long)numColors * 4L > chunk.length) {
++			return null;
++		}
++
++		int[] xDivs = new int[numXDivs];
++		int prev = 0;
++		for (int i = 0; i < numXDivs; i++) {
++			int v = readInt32(chunk, xOff + i * 4, littleEndian);
++			if (v < prev || v > bmpW) {
++				return null;
++			}
++			xDivs[i] = v;
++			prev = v;
++		}
++
++		int[] yDivs = new int[numYDivs];
++		prev = 0;
++		for (int i = 0; i < numYDivs; i++) {
++			int v = readInt32(chunk, yOff + i * 4, littleEndian);
++			if (v < prev || v > bmpH) {
++				return null;
++			}
++			yDivs[i] = v;
++			prev = v;
++		}
++
++		int[] colors = new int[numColors];
++		for (int i = 0; i < numColors; i++) {
++			colors[i] = readInt32(chunk, cOff + i * 4, littleEndian);
++		}
++		return new int[][] { xDivs, yDivs, colors };
++	}
++
++	/**
++	 * Compute destination segment edges along one axis (matching Android SkNinePatchIter):
++	 * even sections are fixed-size borders/corners; odd sections stretch proportionally to fill
++	 * remaining space. If dstSpan is smaller than total fixed width, fixed sections shrink
++	 * proportionally and stretchable sections collapse to 0.
++	 */
++	private static float[] computeAxisEdges(int[] divs, int bmpSpan, float dstStart, float dstSpan) {
++		int segCount = divs.length + 1;
++		float[] edges = new float[segCount + 1];
++		edges[0] = dstStart;
++		if (dstSpan <= 0.0f) {
++			for (int i = 1; i <= segCount; i++) {
++				edges[i] = dstStart;
++			}
++			return edges;
++		}
++
++		float fixedTotal = 0.0f;
++		float stretchTotal = 0.0f;
++		for (int i = 0; i < segCount; i++) {
++			int s0 = (i == 0) ? 0 : divs[i - 1];
++			int s1 = (i == divs.length) ? bmpSpan : divs[i];
++			float len = Math.max(0, s1 - s0);
++			if ((i & 1) == 0) {
++				fixedTotal += len;
++			} else {
++				stretchTotal += len;
++			}
++		}
++
++		float fixedScale;
++		float stretchScale;
++		if (dstSpan >= fixedTotal && stretchTotal > 0.0f) {
++			fixedScale = 1.0f;
++			stretchScale = (dstSpan - fixedTotal) / stretchTotal;
++		} else if (fixedTotal > 0.0f) {
++			fixedScale = dstSpan / fixedTotal;
++			stretchScale = 0.0f;
++		} else {
++			fixedScale = 1.0f;
++			stretchScale = (stretchTotal > 0.0f) ? (dstSpan / stretchTotal) : 0.0f;
++		}
++
++		float cursor = dstStart;
++		for (int i = 0; i < segCount; i++) {
++			int s0 = (i == 0) ? 0 : divs[i - 1];
++			int s1 = (i == divs.length) ? bmpSpan : divs[i];
++			float len = Math.max(0, s1 - s0);
++			cursor += len * (((i & 1) == 0) ? fixedScale : stretchScale);
++			edges[i + 1] = cursor;
++		}
++		edges[segCount] = dstStart + dstSpan;
++		return edges;
++	}
++
++	private void drawChunked(Canvas canvas, float left, float top, float right, float bottom, Paint paint) {
++		float dstW = right - left;
++		float dstH = bottom - top;
++		if (dstW <= 0.0f || dstH <= 0.0f) {
++			return;
++		}
++		int bmpW = mBitmap.getWidth();
++		int bmpH = mBitmap.getHeight();
++		if (mXDivs == null || mYDivs == null || bmpW <= 0 || bmpH <= 0) {
++			canvas.drawBitmap(mBitmap, null, new RectF(left, top, right, bottom), paint);
++			return;
++		}
++
++		float[] dstX = computeAxisEdges(mXDivs, bmpW, left, dstW);
++		float[] dstY = computeAxisEdges(mYDivs, bmpH, top, dstH);
++		int xSegs = mXDivs.length + 1;
++		int ySegs = mYDivs.length + 1;
++		Rect srcCell = new Rect();
++		RectF dstCell = new RectF();
++
++		int colorIdx = 0;
++		for (int j = 0; j < ySegs; j++) {
++			int sy0 = (j == 0) ? 0 : mYDivs[j - 1];
++			int sy1 = (j == mYDivs.length) ? bmpH : mYDivs[j];
++			float dy0 = dstY[j];
++			float dy1 = dstY[j + 1];
++			if (sy1 <= sy0) {
++				continue;
++			}
++			for (int i = 0; i < xSegs; i++) {
++				int sx0 = (i == 0) ? 0 : mXDivs[i - 1];
++				int sx1 = (i == mXDivs.length) ? bmpW : mXDivs[i];
++				float dx0 = dstX[i];
++				float dx1 = dstX[i + 1];
++				if (sx1 <= sx0) {
++					continue;
++				}
++				int cellColor = (mColors != null && colorIdx < mColors.length) ? mColors[colorIdx] : NO_COLOR;
++				colorIdx++;
++
++				if (dx1 <= dx0 || dy1 <= dy0 || cellColor == TRANSPARENT_COLOR) {
++					continue;
++				}
++				srcCell.set(sx0, sy0, sx1, sy1);
++				dstCell.set(dx0, dy0, dx1, dy1);
++				canvas.drawBitmap(mBitmap, srcCell, dstCell, paint);
++			}
++		}
+ 	}
+ 
+ 	public static boolean isNinePatchChunk(byte[] chunk) {
+-		return chunk != null && chunk.length >= 32;
++		if (chunk == null || chunk.length < HEADER_SIZE) {
++			return false;
++		}
++		int numX = chunk[1] & 0xff;
++		int numY = chunk[2] & 0xff;
++		int numC = chunk[3] & 0xff;
++		return numX > 0 && numY > 0 && chunk.length >= HEADER_SIZE + (long)(numX + numY + numC) * 4L;
+ 	}
+ 
+ 	public String getName() { return mSrcName; }
+@@ -38,12 +238,14 @@ public class NinePatch {
+ 	}
+ 
+ 	public void draw(Canvas canvas, Rect location, Paint paint) {
+-		if (canvas != null && mBitmap != null && location != null)
+-			canvas.drawBitmap(mBitmap, null, location, paint != null ? paint : mPaint);
++		if (canvas != null && mBitmap != null && location != null) {
++			drawChunked(canvas, location.left, location.top, location.right, location.bottom, paint != null ? paint : mPaint);
++		}
+ 	}
+ 
+ 	public void draw(Canvas canvas, RectF location, Paint paint) {
+-		if (canvas != null && mBitmap != null && location != null)
+-			canvas.drawBitmap(mBitmap, null, location, paint != null ? paint : mPaint);
++		if (canvas != null && mBitmap != null && location != null) {
++			drawChunked(canvas, location.left, location.top, location.right, location.bottom, paint != null ? paint : mPaint);
 +		}
  	}
  }
@@ -4680,7 +5406,7 @@ index 62d842f..1285e5d 100644
  	'android/graphics/DrawFilter.java',
  	'android/graphics/NinePatch.java',
 diff --git a/src/libandroid/egl.c b/src/libandroid/egl.c
-index e12f840..bd9a9bd 100644
+index e12f840..8e7ee6f 100644
 --- a/src/libandroid/egl.c
 +++ b/src/libandroid/egl.c
 @@ -1,3 +1,5 @@
@@ -4760,7 +5486,7 @@ index e12f840..bd9a9bd 100644
  
  			glGenFramebuffers(1, &atl_surface->buffers[i].gl_framebuffer);
  			glBindFramebuffer(GL_FRAMEBUFFER, atl_surface->buffers[i].gl_framebuffer);
-@@ -463,8 +479,37 @@ EGLBoolean bionic_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
+@@ -463,8 +479,107 @@ EGLBoolean bionic_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
  	}
  	ATLSurface *atl_surface = surface;
  
@@ -4768,26 +5494,96 @@ index e12f840..bd9a9bd 100644
 +		glFinish();
 +		int32_t w = atl_surface->width;
 +		int32_t h = atl_surface->height;
-+		int32_t row_stride = w * 4;
-+		size_t total = (size_t)row_stride * (size_t)h;
-+		uint8_t *raw = malloc(total);
-+		uint8_t *flipped = malloc(total);
++		uint8_t *raw = NULL;
++		uint8_t *flipped = NULL;
++		size_t row_stride = 0;
++		size_t total = 0;
++		if ((size_t)w <= SIZE_MAX / 4) {
++			row_stride = (size_t)w * 4;
++			if ((size_t)h <= SIZE_MAX / row_stride) {
++				total = row_stride * (size_t)h;
++				raw = malloc(total);
++				flipped = malloc(total);
++			}
++		}
 +		if (raw && flipped) {
++			/* Save and isolate GL pixel-pack state so producer pack alignment, GLES 3 row
++			 * stride/skip settings, or a bound PIXEL_PACK_BUFFER cannot overflow `raw` or
++			 * corrupt client-memory readback. Only query GLES 3 enums when the active GL
++			 * context supports them so GLES 2.0 contexts never receive GL_INVALID_ENUM. */
++			const char *gl_ver = (const char *)glGetString(GL_VERSION);
++			bool has_pack_es3 = false;
++			if (gl_ver) {
++				if (strncmp(gl_ver, "OpenGL ES ", 10) == 0) {
++					has_pack_es3 = (gl_ver[10] >= '3' && gl_ver[10] <= '9');
++				} else if (gl_ver[0] >= '2' && gl_ver[0] <= '9') {
++					has_pack_es3 = true;
++				}
++			}
 +			GLint prev_read = 0;
++			GLint prev_pack_alignment = 4;
++			GLint prev_pack_row_length = 0;
++			GLint prev_pack_skip_rows = 0;
++			GLint prev_pack_skip_pixels = 0;
++			GLint prev_pack_pbo = 0;
 +			glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_read);
++			glGetIntegerv(GL_PACK_ALIGNMENT, &prev_pack_alignment);
++			glPixelStorei(GL_PACK_ALIGNMENT, 1);
++			if (has_pack_es3) {
++				/* GLES 3.0 / GL 2.1 standard constants */
++				enum {
++					ATL_GL_PACK_ROW_LENGTH = 0x0D02,
++					ATL_GL_PACK_SKIP_ROWS = 0x0D03,
++					ATL_GL_PACK_SKIP_PIXELS = 0x0D04,
++					ATL_GL_PIXEL_PACK_BUFFER = 0x88EB,
++					ATL_GL_PIXEL_PACK_BUFFER_BINDING = 0x88ED,
++				};
++				glGetIntegerv(ATL_GL_PIXEL_PACK_BUFFER_BINDING, &prev_pack_pbo);
++				glGetIntegerv(ATL_GL_PACK_ROW_LENGTH, &prev_pack_row_length);
++				glGetIntegerv(ATL_GL_PACK_SKIP_ROWS, &prev_pack_skip_rows);
++				glGetIntegerv(ATL_GL_PACK_SKIP_PIXELS, &prev_pack_skip_pixels);
++				if (prev_pack_pbo != 0)
++					glBindBuffer(ATL_GL_PIXEL_PACK_BUFFER, 0);
++				if (prev_pack_row_length != 0)
++					glPixelStorei(ATL_GL_PACK_ROW_LENGTH, 0);
++				if (prev_pack_skip_rows != 0)
++					glPixelStorei(ATL_GL_PACK_SKIP_ROWS, 0);
++				if (prev_pack_skip_pixels != 0)
++					glPixelStorei(ATL_GL_PACK_SKIP_PIXELS, 0);
++			}
++
 +			glBindFramebuffer(GL_FRAMEBUFFER, atl_surface->back_buffer->gl_framebuffer);
 +			glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, raw);
 +			glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev_read);
++
++			if (has_pack_es3) {
++				enum {
++					ATL_GL_PACK_ROW_LENGTH = 0x0D02,
++					ATL_GL_PACK_SKIP_ROWS = 0x0D03,
++					ATL_GL_PACK_SKIP_PIXELS = 0x0D04,
++					ATL_GL_PIXEL_PACK_BUFFER = 0x88EB,
++				};
++				if (prev_pack_skip_pixels != 0)
++					glPixelStorei(ATL_GL_PACK_SKIP_PIXELS, prev_pack_skip_pixels);
++				if (prev_pack_skip_rows != 0)
++					glPixelStorei(ATL_GL_PACK_SKIP_ROWS, prev_pack_skip_rows);
++				if (prev_pack_row_length != 0)
++					glPixelStorei(ATL_GL_PACK_ROW_LENGTH, prev_pack_row_length);
++				if (prev_pack_pbo != 0)
++					glBindBuffer(ATL_GL_PIXEL_PACK_BUFFER, (GLuint)prev_pack_pbo);
++			}
++			glPixelStorei(GL_PACK_ALIGNMENT, prev_pack_alignment);
++
 +			for (int32_t y = 0; y < h; y++) {
-+				memcpy(flipped + (size_t)y * (size_t)row_stride,
-+				       raw + (size_t)(h - 1 - y) * (size_t)row_stride,
-+				       (size_t)row_stride);
++				memcpy(flipped + (size_t)y * row_stride,
++				       raw + (size_t)(h - 1 - y) * row_stride,
++				       row_stride);
 +			}
 +			int64_t ts_ns = g_get_monotonic_time() * 1000LL;
 +			if (native_window->image_reader)
-+				atl_image_reader_submit_frame(native_window->image_reader, flipped, w, h, 1, row_stride, ts_ns);
++				atl_image_reader_submit_frame(native_window->image_reader, flipped, w, h, 1, (int32_t)row_stride, ts_ns);
 +			if (native_window->surface_texture)
-+				atl_surface_texture_submit_frame(native_window->surface_texture, flipped, w, h, row_stride, ts_ns, native_window->transform);
++				atl_surface_texture_submit_frame(native_window->surface_texture, flipped, w, h, (int32_t)row_stride, ts_ns, native_window->transform);
 +		}
 +		free(raw);
 +		free(flipped);
