@@ -457,11 +457,8 @@ impl XdgShellHandler for NeoDeskComp {
         self.relayout_workspace();
     }
 
-    fn minimize_request(&mut self, _surface: ToplevelSurface) {
-        // NeoDesk uses workspace parking rather than client-initiated minimization. Ignoring
-        // xdg_toplevel.set_minimized (standard on tiling Wayland compositors per xdg-shell)
-        // prevents accidental disappearance and stops Win32/.NET apps that create their main
-        // window minimized behind a splash screen from getting trapped in `special:minimized`.
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        self.minimise_for_app(|window| window.toplevel() == Some(&surface));
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, serial: Serial) {

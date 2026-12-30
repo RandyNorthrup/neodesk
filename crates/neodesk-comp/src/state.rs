@@ -3653,13 +3653,12 @@ impl NeoDeskComp {
 
     /// Focus a managed window by compositor handle (switching workspaces or restoring from minimised as needed).
     pub fn focus_window_by_address(&mut self, address: &str) -> bool {
-        let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
+        let Some(mut idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
         let target_ws = self.windows[idx].workspace.clone();
         if self.windows[idx].minimised {
-            self.windows[idx].minimised = false;
-            self.windows[idx].workspace.clone_from(&self.active_workspace);
+            idx = self.bring_back_minimised(idx);
         } else if target_ws != self.active_workspace {
             if let Some(other_output) = self.output_showing(&target_ws) {
                 self.focus_output(&other_output.name());
@@ -3693,22 +3692,14 @@ impl NeoDeskComp {
     /// Deliver Wayland keyboard focus and X11 `WM_TAKE_FOCUS` / `_NET_WM_STATE_FOCUSED` activation to
     /// `window` (supporting both native Wayland toplevels and `XWayland` X11 windows).
     fn apply_window_keyboard_focus(&mut self, window: &Window) {
+        self.tell_active_window(Some(window));
         if self.is_locked() {
             return;
         }
-        // Deactivate any previously active X11 windows before activating the new target.
-        for managed in &self.windows {
-            if managed.window != *window
-                && let Some(x11) = managed.window.x11_surface()
-            {
-                let _ = x11.set_activated(false);
-            }
-        }
-        if let Some(x11) = window.x11_surface() {
-            let _ = x11.set_activated(true);
-            if let Some(xwm) = &mut self.xwm {
-                let _ = xwm.raise_window(x11);
-            }
+        if let Some(x11) = window.x11_surface()
+            && let Some(xwm) = &mut self.xwm
+        {
+            let _ = xwm.raise_window(x11);
         }
         if let Some(keyboard) = self.seat.get_keyboard() {
             if let Some(x11) = window.x11_surface() {
@@ -3727,15 +3718,46 @@ impl NeoDeskComp {
         }
     }
 
-    /// Minimise a window natively without destroying it.
+    /// Tell every window whether it is the active one, also those that are minimised or on a workspace that isn't shown.
+    ///
+    /// A Windows app takes "active" as the sign that it is no longer minimised, so a hidden window must not be told so.
+    fn tell_active_window(&self, active: Option<&Window>) {
+        for managed in &self.windows {
+            managed.window.set_activated(active == Some(&managed.window));
+            if let Some(toplevel) = managed.window.toplevel()
+                && toplevel.is_initial_configure_sent()
+            {
+                toplevel.send_pending_configure();
+            }
+        }
+    }
+
+    /// The window at `idx` and the dialogs that belong to it, their own ones included.
+    fn with_dialogs(&self, idx: usize) -> Vec<usize> {
+        let parents: Vec<_> = self.windows.iter().map(|m| self.parent_address_for_window(&m.window)).collect();
+        let mut family = vec![idx];
+        let mut next = 0;
+        while let Some(&parent) = family.get(next) {
+            let address = Some(&self.windows[parent].address);
+            let dialogs = (0..parents.len()).filter(|i| parents[*i].as_ref() == address && !family.contains(i));
+            family.extend(dialogs.collect::<Vec<_>>());
+            next += 1;
+        }
+        family
+    }
+
+    /// Hide a window and its dialogs without closing them. The dock brings them back.
     pub fn minimise_window_by_address(&mut self, address: &str) -> bool {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
         if !self.windows[idx].minimised {
             self.remember_frames();
-            self.windows[idx].minimised = true;
-            self.space.unmap_elem(&self.windows[idx].window);
+            for idx in self.with_dialogs(idx) {
+                let managed = &mut self.windows[idx];
+                managed.minimised = true;
+                self.space.unmap_elem(&managed.window);
+            }
             self.relayout_workspace();
             self.focus_top_on_active_workspace();
             self.needs_redraw = true;
@@ -3743,13 +3765,48 @@ impl NeoDeskComp {
         true
     }
 
+    /// The app of the window that `is_it` finds asks for it to be minimised.
+    ///
+    /// A fullscreen game asks when it loses the keyboard. If that was because its workspace went out of sight, the
+    /// window stays there, and is back when the workspace is.
+    pub(crate) fn minimise_for_app(&mut self, is_it: impl Fn(&Window) -> bool) {
+        if let Some(managed) = self.windows.iter().find(|m| is_it(&m.window))
+            && self.output_showing(&managed.workspace).is_some()
+        {
+            let address = managed.address.clone();
+            self.minimise_window_by_address(&address);
+        }
+    }
+
+    /// Bring the minimised window at `idx` onto the active workspace, with the window that it belongs to and all of that
+    /// one's dialogs. The one of them that had the keyboard last is to get it.
+    fn bring_back_minimised(&mut self, idx: usize) -> usize {
+        let mut top = idx;
+        for _ in 0..self.windows.len() {
+            let parent = self.parent_address_for_window(&self.windows[top].window);
+            match self.windows.iter().position(|m| m.minimised && Some(&m.address) == parent.as_ref()) {
+                Some(parent) => top = parent,
+                None => break,
+            }
+        }
+        let family: Vec<usize> = self.with_dialogs(top).into_iter().filter(|i| self.windows[*i].minimised).collect();
+        for &idx in &family {
+            let managed = &mut self.windows[idx];
+            managed.minimised = false;
+            managed.workspace.clone_from(&self.active_workspace);
+        }
+        self.sync_space();
+        family.into_iter().max_by_key(|i| self.windows[*i].focus_rank).unwrap_or(idx)
+    }
+
     /// Restore a minimised window back onto the active workspace and focus it.
     pub fn restore_window_by_address(&mut self, address: &str) -> bool {
-        let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
+        let Some(managed) = self.windows.iter_mut().find(|w| w.address == address) else {
             return false;
         };
-        self.windows[idx].minimised = false;
-        self.windows[idx].workspace.clone_from(&self.active_workspace);
+        if !managed.minimised {
+            managed.workspace.clone_from(&self.active_workspace);
+        }
         self.focus_window_by_address(address)
     }
 
@@ -5025,6 +5082,7 @@ impl NeoDeskComp {
                 keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
             }
             self.emit_event(&Event::ActiveWindowChanged { address: None, wm_class: None, title: None, pid: None });
+            self.tell_active_window(None);
         }
     }
 

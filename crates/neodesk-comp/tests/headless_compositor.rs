@@ -252,6 +252,7 @@ struct ProtoClient {
     configure_count: u32,
     last_configure_size: (i32, i32),
     last_configure_states: Vec<u32>,
+    active_toplevels: std::collections::HashSet<wayland_client::backend::ObjectId>,
     close_count: u32,
     locked_count: u32,
     lock_surface_configure_count: u32,
@@ -505,7 +506,7 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for ProtoClient {
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ProtoClient {
     fn event(
         state: &mut Self,
-        _: &xdg_toplevel::XdgToplevel,
+        toplevel: &xdg_toplevel::XdgToplevel,
         event: xdg_toplevel::Event,
         (): &(),
         _: &Connection,
@@ -516,6 +517,11 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ProtoClient {
                 state.last_configure_size = (width, height);
                 state.last_configure_states =
                     states.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes).collect();
+                if state.last_configure_states.contains(&u32::from(xdg_toplevel::State::Activated)) {
+                    state.active_toplevels.insert(toplevel.id());
+                } else {
+                    state.active_toplevels.remove(&toplevel.id());
+                }
             }
             xdg_toplevel::Event::Close => {
                 state.close_count += 1;
@@ -718,6 +724,77 @@ fn shown_workspaces(client: &NeoDeskComp) -> Result<Vec<(String, String)>, Box<d
     let mut shown: Vec<(String, String)> = list.into_iter().filter(|w| w.active).map(|w| (w.monitor, w.name)).collect();
     shown.sort();
     Ok(shown)
+}
+
+#[test]
+fn a_window_minimises_when_its_app_asks_and_comes_back_with_its_dialogs() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-minimise";
+    let (mut guard, control, _) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), name, "1")?;
+    let client = NeoDeskComp::new(&control);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+    let places = || -> Result<Vec<(String, String)>, Box<dyn Error>> {
+        let mut places: Vec<_> = client.windows()?.into_iter().map(|w| (w.title, w.workspace)).collect();
+        places.sort();
+        Ok(places)
+    };
+    let at = |editor: &str, dialog: &str, player: &str| {
+        [("dialog", dialog), ("editor", editor), ("player", player)].map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec()
+    };
+    let away = neodesk_core::compositor::MINIMISED_WORKSPACE;
+
+    let editor = map_test_window(&mut proto, &mut queue, &qh, "editor")?;
+    let player = map_test_window(&mut proto, &mut queue, &qh, "player")?;
+    let dialog = map_test_window(&mut proto, &mut queue, &qh, "dialog")?;
+    dialog.toplevel.set_parent(Some(&editor.toplevel));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"));
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
+    let beside_editor = frame_of(&client, "player")?;
+
+    editor.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at(away, away, "1"), "its dialog goes with it");
+    assert_ne!(frame_of(&client, "player")?, beside_editor, "the other window gets the place");
+    queue.roundtrip(&mut proto)?;
+    // Wine takes "active" as the sign that its window is no longer minimised.
+    assert_eq!(proto.active_toplevels, [player.toplevel.id()].into(), "a minimised window is not active");
+
+    let editor_window = client.windows()?.into_iter().find(|w| w.title == "editor").ok_or("no window")?;
+    client.restore_window(&editor_window)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"), "its dialog comes back with it");
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into(), "and has the keyboard, as before");
+
+    // A game asks when it loses the keyboard. With its workspace out of sight, it is to come back with the workspace.
+    client.switch_workspace("2")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [].into(), "nothing is active on an empty workspace");
+    player.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"));
+    client.switch_workspace("1")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
+
+    for window in [&player, &editor] {
+        window.toplevel.set_minimized();
+    }
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at(away, away, away));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [].into(), "nothing is left to be active");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
 }
 
 #[test]
