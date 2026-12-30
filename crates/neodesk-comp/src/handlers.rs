@@ -1064,8 +1064,8 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
         }
         // Unmanaged override-redirect X11 popups/dropdowns live in `space` but not `windows`:
         // preserve the parent X11 window's focus so the click activates the menu item.
-    } else if let Some(keyboard) = state.seat.get_keyboard() {
-        keyboard.set_focus(state, None, SERIAL_COUNTER.next_serial());
+    } else {
+        state.clear_keyboard_focus();
     }
 }
 

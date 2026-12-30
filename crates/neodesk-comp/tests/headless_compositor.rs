@@ -3428,13 +3428,20 @@ fn menus_are_in_front_of_every_window_and_close_with_a_click_into_another_app() 
         surface.destroy();
     }
 
-    // The keyboard goes to another app, for example with Alt+Tab.
-    app.click((x + 50, y + 300))?;
-    let menu = app.menu(None, (width - 40, 80), GREEN, true)?;
-    assert_eq!(app.closed()?, []);
-    let windows = client.windows()?;
-    client.focus_window(windows.iter().find(|window| window.title == "OtherApp").ok_or("no window")?)?;
-    assert_eq!(app.closed()?, [menu.2.id()]);
+    // The keyboard goes to another app, for example with Alt+Tab, or to nothing on an empty workspace.
+    for to_empty_workspace in [false, true] {
+        app.click((x + 50, y + 300))?;
+        let menu = app.menu(None, (width - 40, 80), GREEN, true)?;
+        assert_eq!(app.closed()?, []);
+        if to_empty_workspace {
+            client.switch_workspace("5")?;
+            client.switch_workspace("1")?;
+        } else {
+            let windows = client.windows()?;
+            client.focus_window(windows.iter().find(|window| window.title == "OtherApp").ok_or("no window")?)?;
+        }
+        assert_eq!(app.closed()?, [menu.2.id()], "to an empty workspace: {to_empty_workspace}");
+    }
 
     // The bar and the desktop close it, though they don't take the keyboard. A panel in front of everything, such as
     // the on-screen keyboard, leaves it open. A tooltip, for which its app asked for nothing, stays in any case.

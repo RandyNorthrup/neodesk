@@ -26,7 +26,7 @@ use smithay::desktop::{
 };
 use smithay::input::keyboard::{FilterResult, Keycode};
 use smithay::input::pointer::{ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent};
-use smithay::input::{Seat, SeatState};
+use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{LoopHandle, LoopSignal};
@@ -5022,10 +5022,8 @@ impl NeoDeskComp {
                 pid: wire.pid,
             });
         } else {
-            if !self.is_locked()
-                && let Some(keyboard) = self.seat.get_keyboard()
-            {
-                keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+            if !self.is_locked() {
+                self.clear_keyboard_focus();
             }
             self.emit_event(&Event::ActiveWindowChanged { address: None, wm_class: None, title: None, pid: None });
         }
@@ -5345,6 +5343,18 @@ impl NeoDeskComp {
         let _ = neodesk_core::launching::spawn(argv, Some(&env));
     }
 
+    /// Take the keyboard away from the app that has it. smithay calls `focus_changed` for a new focus only, so the
+    /// clipboard, the text input, and the menus would never hear of this.
+    pub fn clear_keyboard_focus(&mut self) {
+        if let Some(keyboard) = self.seat.get_keyboard()
+            && keyboard.current_focus().is_some()
+        {
+            keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+            let seat = self.seat.clone();
+            self.focus_changed(&seat, None);
+        }
+    }
+
     /// Clear keyboard & pointer focus, active grabs, and smooth-scroll state atomically on session lock (`M2`).
     pub fn clear_client_focus(&mut self) {
         self.active_grab = None;
@@ -5353,9 +5363,7 @@ impl NeoDeskComp {
         self.smooth_scroller.cancel();
         let serial = SERIAL_COUNTER.next_serial();
         let time = self.synthetic_time_msec();
-        if let Some(keyboard) = self.seat.get_keyboard() {
-            keyboard.set_focus(self, None, serial);
-        }
+        self.clear_keyboard_focus();
         if let Some(pointer) = self.seat.get_pointer() {
             pointer.unset_grab(self, serial, time);
             pointer.motion(self, None, &MotionEvent { location: self.pointer_location, serial, time });
