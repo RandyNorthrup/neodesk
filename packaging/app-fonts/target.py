@@ -28,6 +28,7 @@ class Measurements:
     letters: dict[Style, list[str]]
     numbers: dict[Style, list[str]]
     lines: dict[Style, list[str]]
+    bold: dict[Style, list[str]]
     pairs: dict[Style, dict[tuple[int, int], int]]
     joined: dict[Style, set[str]]
     strokes: dict[Style, dict[str, list[float]]]
@@ -61,7 +62,18 @@ def measurements() -> Measurements:
     """Read all lists."""
     lines = {
         name: [line.split("|", LETTER_FIELDS - 1) for line in measured(name)]
-        for name in ("metrics", "letters", "numbers", "lines", "kerning", "joined", "strokes", "sizes", "missing")
+        for name in (
+            "metrics",
+            "letters",
+            "numbers",
+            "lines",
+            "bold",
+            "kerning",
+            "joined",
+            "strokes",
+            "sizes",
+            "missing",
+        )
     }
     sizes: dict[Style, dict[int, dict[int, int]]] = {}
     for parts in lines["sizes"]:
@@ -87,6 +99,7 @@ def measurements() -> Measurements:
         letters={style(parts): parts for parts in lines["letters"] if len(parts) == LETTER_FIELDS},
         numbers={style(parts): parts for parts in lines["numbers"]},
         lines={style(parts): parts for parts in lines["lines"]},
+        bold={style(parts): parts for parts in lines["bold"]},
         pairs=pairs,
         joined=joined,
         strokes=strokes,
@@ -131,6 +144,10 @@ class Target:
         # if small letters are whole and larger ones scaled: the sizes at which all are whole, and where scaling starts
         self.whole = set(numbers(mixed[0])) if mixed else set()
         self.starts = by_character(mixed[1]) if mixed else {}
+        # from which size on the width of a letter that GDI makes bold comes from the normal one: the usual size, 0 for
+        # a font with a bold style, and that of single characters
+        usual, starts = lists.bold[asked][3:] if asked in lists.bold else ("0", "")
+        self.bold, self.bold_starts = int(usual), by_character(starts)
         # what it shows for a character that it doesn't have: advance, left and upper edge, width, height
         self.absent = lists.missing[asked]
         # left and upper edge, width, and height of some letters

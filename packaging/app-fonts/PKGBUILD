@@ -6,7 +6,7 @@
 
 pkgname=app-fonts-neodesk
 pkgver=1.0.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Free fonts with the widths and line heights that Windows apps expect"
 arch=("any")
 url="https://github.com/RandyNorthrup/neodesk"

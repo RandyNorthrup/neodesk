@@ -1,9 +1,11 @@
 """What a font says about single sizes in pixels: the heights of lines, and how wide the characters are."""
 
 from collections.abc import Mapping
+from struct import pack
 
 from common import Font, fields
 from fontTools.ttLib import newTable
+from fontTools.ttLib.tables.DefaultTable import DefaultTable
 from target import Target
 
 # The base line is at 0, and the letters have a whole number of pixels
@@ -11,6 +13,10 @@ ALWAYS = 0b1001
 # The widths are those at whole letter sizes. Without this flag Windows scales the design width by the height of a line.
 WHOLE_WIDTHS = 0b10000
 SIZES = range(2, 255)
+# A table that only NeoDesk's Wine reads: from which size on a letter that GDI makes bold is one pixel wider than the
+# normal one. Below, it is one pixel wider than the smaller letter that it is made of. In the fonts of Windows this
+# follows from which of the tables below they have, but ours need them to have the right widths at all.
+BOLD_SIZES = "NDbd"
 WIDEST = 255
 
 
@@ -24,12 +30,23 @@ def write_sizes(font: Font, target: Target) -> None:
     fields(font["head"], flags=ALWAYS if target.scaled else ALWAYS | WHOLE_WIDTHS)
     if target.scaled:
         return
+    if target.bold:
+        font[BOLD_SIZES] = fields(DefaultTable(BOLD_SIZES), data=bold_sizes(font, target))
     if target.starts:
         starts = {name: target.starts.get(code, 1) for code, name in font.getBestCmap().items()}
         font["LTSH"] = fields(newTable("LTSH"), yPels={name: starts.get(name, 1) for name in font.getGlyphOrder()})
     records = widths(font, target)
     if records:
         font["hdmx"] = fields(newTable("hdmx"), hdmx=records)
+
+
+def bold_sizes(font: Font, target: Target) -> bytes:
+    """Return the table with the size for each glyph, or with one size for all."""
+    if not target.bold_starts:
+        return pack(">HHB", 0, 1, target.bold)
+    sizes = {name: target.bold_starts.get(code, target.bold) for code, name in font.getBestCmap().items()}
+    order = font.getGlyphOrder()
+    return pack(">HH", 0, len(order)) + bytes(sizes.get(name, target.bold) for name in order)
 
 
 def widths(font: Font, target: Target) -> Mapping[int, Mapping[str, int]]:

@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from common import HERE, ONE, OUT, SYMBOL_TABLE, VERSION, Font, Table, divided, measured, scaled
 from emoji import AS_PICTURE, FILE, is_flag
 from fontTools.ttLib import TTFont
-from sizes import ALWAYS, SIZES, WIDEST, rounded
+from sizes import ALWAYS, BOLD_SIZES, SIZES, WIDEST, bold_sizes, rounded
 from styles import STYLES, Style
 from table import SYMBOLS, rows
 from target import SCRIPT_FIELDS, Target
@@ -58,6 +58,10 @@ def compare_sizes(target: Target, font: Font) -> Iterator[str]:
         yield f"the widths are {'scaled' if exact else 'whole'}, but not on Windows"
     if not target.scaled:
         yield from compare_widths(target, font)
+        if (BOLD_SIZES in font) != bool(target.bold):
+            yield f"it says {'' if BOLD_SIZES in font else 'nothing '}where the widths of bold letters come from"
+        elif target.bold and font[BOLD_SIZES].data != bold_sizes(font, target):
+            yield "the widths of bold letters come from other sizes"
 
 
 def compare_widths(target: Target, font: Font) -> Iterator[str]:

@@ -7,6 +7,7 @@ Windows apps ask for the fonts of Windows by name, and lay out their windows by 
 | the width of every character, at every size | all up to 254 pixels |
 | line height at every size from 1 to 255 pixels, and the size of the letters for a line of a given height | all, and at which sizes the font has a table for it |
 | line height for browsers, superscript and subscript, slope of italics, underline and strikeout, x-height, average width, character sets | all but the last two |
+| where the width of a letter comes from that Windows makes bold itself (`sizes.py` tells about it) | all |
 | kerning pairs and joined letters (`fi`, `ffl`) | |
 | the box for a character that the font doesn't have | all |
 | thickness of the strokes, as far as the free font allows | |
