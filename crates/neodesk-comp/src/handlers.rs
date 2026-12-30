@@ -1000,7 +1000,9 @@ impl XdgActivationHandler for NeoDeskComp {
                     self.mark_workspace_urgent(&target_ws);
                     return;
                 }
-                if self.windows[idx].is_visibly_focusable() {
+                if self.windows[idx].is_visibly_focusable()
+                    || (is_minimised && self.windows[idx].has_visible_sandbox_surface())
+                {
                     self.focus_window_by_address(&address);
                 } else if self.windows[idx].mapping == crate::state::SurfaceMappingState::PendingInitialBuffer {
                     self.windows[idx].pending_host_activation = Some((Instant::now(), p.key_epoch));

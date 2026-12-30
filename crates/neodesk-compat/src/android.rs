@@ -3325,18 +3325,30 @@ struct DataMigrationBudget {
 }
 
 /// Verify that `target` and every component under `anchor` is a real (non-symlink) directory.
-fn is_real_dir_under(anchor: &Path, target: &Path) -> bool {
+/// Propagates non-`NotFound` metadata errors (such as `PermissionDenied` on an unreadable legacy
+/// Android UID directory) so pending data migrations are never silently skipped.
+fn check_real_dir_under(anchor: &Path, target: &Path) -> Result<bool, String> {
     let Ok(rel) = target.strip_prefix(anchor) else {
-        return false;
+        return Ok(false);
     };
     let mut cur = anchor.to_path_buf();
     for comp in rel.components() {
         cur.push(comp);
-        if !fs::symlink_metadata(&cur).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
-            return false;
+        match fs::symlink_metadata(&cur) {
+            Ok(m) if !m.file_type().is_symlink() && m.is_dir() => {}
+            Ok(_) => return Ok(false),
+            Err(err)
+                if err.kind() == std::io::ErrorKind::NotFound
+                    || err.raw_os_error() == Some(nix::errno::Errno::ENOTDIR as i32) =>
+            {
+                return Ok(false);
+            }
+            Err(err) => {
+                return Err(format!("Could not inspect legacy application data directory: {err}"));
+            }
         }
     }
-    true
+    Ok(true)
 }
 
 fn copy_user_data_file_nofollow(
@@ -3400,12 +3412,15 @@ fn copy_user_data_tree_nofollow(
     budget: &mut DataMigrationBudget,
 ) -> Result<(), String> {
     if depth > MAX_MIGRATION_DATA_DEPTH {
-        return Ok(());
+        return Err("Legacy application data exceeds maximum directory depth.".to_owned());
     }
-    let Ok(entries) = fs::read_dir(src_dir) else {
-        return Ok(());
-    };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let entries =
+        fs::read_dir(src_dir).map_err(|err| format!("Could not read legacy application data directory: {err}"))?;
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("Could not read legacy application data entry: {err}"))?;
+        paths.push(entry.path());
+    }
     paths.sort();
 
     for src_path in paths {
@@ -3415,9 +3430,8 @@ fn copy_user_data_tree_nofollow(
         if depth == 0 && fname.to_str().is_some_and(|n| skip_top_names.contains(&n)) {
             continue;
         }
-        let Ok(meta) = fs::symlink_metadata(&src_path) else {
-            continue;
-        };
+        let meta = fs::symlink_metadata(&src_path)
+            .map_err(|err| format!("Could not inspect legacy application data entry: {err}"))?;
         if meta.file_type().is_symlink() {
             continue;
         }
@@ -3426,12 +3440,13 @@ fn copy_user_data_tree_nofollow(
             match fs::symlink_metadata(&dst_path) {
                 Ok(dm) if dm.file_type().is_symlink() || !dm.is_dir() => continue,
                 Ok(_) => {}
-                Err(_) => {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     DirBuilder::new()
                         .mode(0o700)
                         .create(&dst_path)
                         .map_err(|err| format!("Could not create migrated data folder: {err}"))?;
                 }
+                Err(err) => return Err(format!("Could not inspect migrated data folder: {err}")),
             }
             copy_user_data_tree_nofollow(&src_path, &dst_path, depth + 1, &[], budget)?;
         } else if meta.is_file() {
@@ -3441,15 +3456,57 @@ fn copy_user_data_tree_nofollow(
     Ok(())
 }
 
+fn migrate_legacy_waydroid_obbs(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
+    let legacy_obb = legacy_waydroid_obb_dir(dirs, package_name);
+    if !check_real_dir_under(&dirs.data_home, &legacy_obb)? {
+        return Ok(());
+    }
+    let entries =
+        fs::read_dir(&legacy_obb).map_err(|err| format!("Could not read legacy expansion files directory: {err}"))?;
+    let mut obbs = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("Could not read legacy expansion file entry: {err}"))?;
+        let p = entry.path();
+        let meta =
+            fs::symlink_metadata(&p).map_err(|err| format!("Could not inspect legacy expansion file entry: {err}"))?;
+        if !meta.file_type().is_symlink()
+            && meta.is_file()
+            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("obb"))
+        {
+            obbs.push(p);
+        }
+    }
+    if obbs.is_empty() {
+        return Ok(());
+    }
+    obbs.sort();
+    let obb_dest = app_obb_dir(dirs, package_name);
+    fs::create_dir_all(&obb_dest).map_err(|err| format!("Could not prepare migrated expansion folder: {err}"))?;
+    let _ = fs::set_permissions(&obb_dest, fs::Permissions::from_mode(0o700));
+    let mut obb_budget = DataMigrationBudget { remaining_files: 64, remaining_bytes: 8 * 1024 * 1024 * 1024 };
+    for obb in obbs {
+        if let Some(fname) = obb.file_name() {
+            copy_user_data_file_nofollow(&obb, &obb_dest.join(fname), &mut obb_budget)?;
+        }
+    }
+    Ok(())
+}
+
 /// Migrate a package's private app data (`files`, `databases`, `shared_prefs`, `no_backup`,
-/// `app_*`) and scoped external files (`Android/data/<pkg>/files`) from a legacy Waydroid tree
-/// into `app_data_dir()` without following symlinks or overwriting existing data (`#182`).
+/// `app_*`), scoped external files (`Android/data/<pkg>/files`), and OBB expansion files from a
+/// legacy Waydroid tree into ATL storage without following symlinks or overwriting existing data (`#182`).
 fn migrate_legacy_waydroid_app_data(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
+    migrate_legacy_waydroid_obbs(dirs, package_name)?;
     let private_roots = legacy_waydroid_private_data_dirs(dirs, package_name);
     let external_files = legacy_waydroid_external_files_dir(dirs, package_name);
-    let has_private = private_roots.iter().any(|p| is_real_dir_under(&dirs.data_home, p));
-    let has_external = is_real_dir_under(&dirs.data_home, &external_files);
-    if !has_private && !has_external {
+    let mut existing_private = Vec::new();
+    for src_root in &private_roots {
+        if check_real_dir_under(&dirs.data_home, src_root)? {
+            existing_private.push(src_root);
+        }
+    }
+    let has_external = check_real_dir_under(&dirs.data_home, &external_files)?;
+    if existing_private.is_empty() && !has_external {
         return Ok(());
     }
 
@@ -3459,10 +3516,8 @@ fn migrate_legacy_waydroid_app_data(dirs: &XdgDirs, package_name: &str) -> Resul
 
     let mut budget =
         DataMigrationBudget { remaining_files: MAX_MIGRATION_DATA_FILES, remaining_bytes: MAX_MIGRATION_DATA_BYTES };
-    for src_root in &private_roots {
-        if is_real_dir_under(&dirs.data_home, src_root) {
-            copy_user_data_tree_nofollow(src_root, &dest_root, 0, SKIP_LEGACY_EPHEMERAL_DIRS, &mut budget)?;
-        }
+    for src_root in existing_private {
+        copy_user_data_tree_nofollow(src_root, &dest_root, 0, SKIP_LEGACY_EPHEMERAL_DIRS, &mut budget)?;
     }
     if has_external {
         let dest_files = dest_root.join("files");
@@ -3630,22 +3685,6 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
     if tmp_splits.is_dir() {
         fs::rename(&tmp_splits, &splits_dir)
             .map_err(|err| format!("Could not finalize migrated split folder: {err}"))?;
-    }
-
-    // Also migrate any non-symlink legacy OBB expansion files for this package.
-    let legacy_obb = legacy_waydroid_obb_dir(dirs, &info.package_name);
-    if is_real_dir_under(&dirs.data_home, &legacy_obb) {
-        let mut obbs = Vec::new();
-        collect_files_with_ext(&legacy_obb, "obb", &mut obbs);
-        if !obbs.is_empty() {
-            let obb_dest = app_obb_dir(dirs, &info.package_name);
-            let _ = fs::create_dir_all(&obb_dest);
-            for obb in obbs {
-                if let Some(fname) = obb.file_name() {
-                    let _ = fs::copy(&obb, obb_dest.join(fname));
-                }
-            }
-        }
     }
 
     // Pin integrity, signer, generation, and scoped machine-id before migrating app data so that
@@ -5604,6 +5643,50 @@ mod tests {
         migrate_legacy_waydroid_apps(&dirs);
         assert!(!retry_dir.exists(), "legacy dir must be cleaned once retry data migration succeeds");
         assert_eq!(fs::read(retry_dest_files.join("important.db")).expect("retried data"), b"keep-me");
+
+        // Unreadable legacy private-data directory (e.g. Android UID permissions `0o000`) MUST
+        // propagate an error instead of returning Ok(()) and deleting the legacy APK directory!
+        let locked_pkg = "org.legacy.locked";
+        let locked_dir = legacy_waydroid_apps_dir(&dirs).join(format!("{locked_pkg}-lock1=="));
+        fs::create_dir_all(&locked_dir).expect("mkdir locked");
+        make_v1_signed_apk_with_package(
+            &work,
+            &locked_dir.join("base.apk"),
+            &key_b,
+            &cert_b,
+            b"locked-base",
+            Some(locked_pkg),
+        );
+        let locked_parent = dirs.data_home.join("waydroid/data/data");
+        let locked_priv = locked_parent.join(locked_pkg);
+        let locked_dbs = locked_priv.join("databases");
+        fs::create_dir_all(&locked_dbs).expect("mkdir locked dbs");
+        fs::write(locked_dbs.join("secret.db"), b"locked-db-bytes").expect("write locked db");
+        // (a0) Unreadable `waydroid/data/data` parent directory (`0o000`).
+        fs::set_permissions(&locked_parent, fs::Permissions::from_mode(0o000)).expect("chmod 000 parent");
+        migrate_legacy_waydroid_apps(&dirs);
+        fs::set_permissions(&locked_parent, fs::Permissions::from_mode(0o700)).expect("chmod 700 parent");
+        assert!(locked_dir.exists(), "legacy APK dir MUST be retained when data/data parent is unreadable");
+        assert!(!app_data_dir(&dirs, locked_pkg).join("databases/secret.db").exists());
+        // (a) Unreadable package root data directory (`0o000`).
+        fs::set_permissions(&locked_priv, fs::Permissions::from_mode(0o000)).expect("chmod 000 priv");
+        migrate_legacy_waydroid_apps(&dirs);
+        assert!(locked_dir.exists(), "legacy APK dir MUST be retained when private data root is unreadable");
+        assert!(!app_data_dir(&dirs, locked_pkg).join("databases/secret.db").exists());
+        // (b) Readable root, unreadable nested `databases` subdirectory (`0o000`).
+        fs::set_permissions(&locked_priv, fs::Permissions::from_mode(0o700)).expect("chmod 700 priv");
+        fs::set_permissions(&locked_dbs, fs::Permissions::from_mode(0o000)).expect("chmod 000 dbs");
+        migrate_legacy_waydroid_apps(&dirs);
+        assert!(locked_dir.exists(), "legacy APK dir MUST be retained when nested data subdir is unreadable");
+        assert!(!app_data_dir(&dirs, locked_pkg).join("databases/secret.db").exists());
+        // (c) Restore readability -> retry migrates the data and cleans up the legacy APK dir!
+        fs::set_permissions(&locked_dbs, fs::Permissions::from_mode(0o700)).expect("chmod 700 dbs");
+        migrate_legacy_waydroid_apps(&dirs);
+        assert!(!locked_dir.exists(), "legacy APK dir must be cleaned once unreadable data dir becomes readable");
+        assert_eq!(
+            fs::read(app_data_dir(&dirs, locked_pkg).join("databases/secret.db")).expect("migrated locked db"),
+            b"locked-db-bytes"
+        );
         assert!(load_app_machine_id(&dirs, a10_pkg).is_some(), "migrated a10 must get scoped machine-id");
         assert!(load_app_machine_id(&dirs, a11_pkg).is_some(), "migrated a11 must get scoped machine-id");
         assert_ne!(

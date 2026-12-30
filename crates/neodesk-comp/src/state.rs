@@ -267,14 +267,15 @@ impl ManagedWindow {
         self.sandbox_app_id.is_some()
     }
 
-    /// Whether a sandboxed window has a visibly mapped, non-zero-alpha, non-tiny surface eligible
-    /// to receive keyboard focus. Always `true` for unsandboxed host windows.
+    /// Whether a sandboxed window currently has a mapped, non-zero-alpha, non-tiny Wayland surface
+    /// (ignoring `minimised` so validated host activations and restore paths can check eligibility
+    /// atomically before unminimising). Always `true` for unsandboxed host windows.
     #[must_use]
-    pub fn is_visibly_focusable(&self) -> bool {
+    pub fn has_visible_sandbox_surface(&self) -> bool {
         if !self.is_sandboxed() {
             return true;
         }
-        if self.minimised || self.mapping != SurfaceMappingState::Mapped {
+        if self.mapping != SurfaceMappingState::Mapped {
             return false;
         }
         let Some(surface) = self.window.wl_surface() else {
@@ -294,6 +295,17 @@ impl ManagedWindow {
         }
         let geo = self.window.geometry().size;
         geo.w > 4 && geo.h > 4
+    }
+
+    /// Whether a sandboxed window is currently non-minimised and has a visibly mapped,
+    /// non-zero-alpha, non-tiny surface eligible to receive keyboard focus. Always `true` for
+    /// unsandboxed host windows.
+    #[must_use]
+    pub fn is_visibly_focusable(&self) -> bool {
+        if !self.is_sandboxed() {
+            return true;
+        }
+        !self.minimised && self.has_visible_sandbox_surface()
     }
     /// Whether this window is currently visible (neither minimised nor unmapped by a null buffer).
     #[must_use]
@@ -3781,17 +3793,13 @@ impl NeoDeskComp {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
-        if self.windows[idx].is_sandboxed() && !self.windows[idx].minimised && !self.windows[idx].is_visibly_focusable()
-        {
+        if self.windows[idx].is_sandboxed() && !self.windows[idx].has_visible_sandbox_surface() {
             return false;
         }
         let target_ws = self.windows[idx].workspace.clone();
         if self.windows[idx].minimised {
             self.windows[idx].minimised = false;
             self.windows[idx].workspace.clone_from(&self.active_workspace);
-            if self.windows[idx].is_sandboxed() && !self.windows[idx].is_visibly_focusable() {
-                return false;
-            }
         } else if target_ws != self.active_workspace {
             if let Some(other_output) = self.output_showing(&target_ws) {
                 self.focus_output(&other_output.name());

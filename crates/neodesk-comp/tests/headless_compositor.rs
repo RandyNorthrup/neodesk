@@ -4817,6 +4817,36 @@ fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> T
     queue.roundtrip(&mut st)?;
     assert!(sb_st.keyboard_focused, "explicit host activation must focus visibly mapped sandbox window");
 
+    // (iii-b) Minimize the sandbox window, then send a fresh app-ID-matched host activation token:
+    //         valid host activation MUST restore the minimized sandbox window and return focus!
+    let sb_win =
+        client.windows()?.into_iter().find(|w| w.title == "UnactivatedSandbox").ok_or("missing UnactivatedSandbox")?;
+    let sb_addr = sb_win.address.clone();
+    client.minimise_window(&sb_win)?;
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    assert!(!sb_st.keyboard_focused, "minimizing sandbox window must remove its keyboard focus");
+    assert!(st.keyboard_focused, "minimizing sandbox window must return keyboard focus to HostVault");
+
+    st.last_activation_token = None;
+    let restore_tok = host_act.get_activation_token(&qh, ());
+    restore_tok.set_app_id("org.example.Sandboxed".to_owned());
+    restore_tok.commit();
+    queue.roundtrip(&mut st)?;
+    let restore_token = st.last_activation_token.clone().ok_or("missing restore host token")?;
+    restore_tok.destroy();
+    sb_st.activation.as_ref().ok_or("sb xdg_activation_v1")?.activate(restore_token, &sb_vis_surf);
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    assert!(sb_st.keyboard_focused, "valid host activation must restore and focus minimized sandbox window");
+    let restored_win =
+        client.windows()?.into_iter().find(|w| w.address == sb_addr).ok_or("missing restored UnactivatedSandbox")?;
+    assert_ne!(
+        restored_win.workspace,
+        neodesk_core::compositor::MINIMISED_WORKSPACE,
+        "restored sandbox window must leave minimized workspace"
+    );
+
     // (iv) Turning a focused sandbox window invisible (`wp_alpha_modifier_v1` multiplier = 0) MUST immediately revoke focus!
     let sb_alpha = sb_st.alpha_mgr.as_ref().ok_or("sb alpha_mgr")?.get_surface(&sb_vis_surf, &sb_qh, ());
     sb_alpha.set_multiplier(0);
@@ -4825,6 +4855,32 @@ fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> T
     queue.roundtrip(&mut st)?;
     assert!(!sb_st.keyboard_focused, "turning a sandbox window zero-alpha must immediately revoke keyboard focus");
     assert!(st.keyboard_focused, "focus must return to visible HostVault after sandbox turns invisible");
+
+    // (iv-b) A minimized zero-alpha sandbox window MUST NOT be unminimized or focused even with a host token.
+    client.minimise_window(&restored_win)?;
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    st.last_activation_token = None;
+    let invis_tok = host_act.get_activation_token(&qh, ());
+    invis_tok.set_app_id("org.example.Sandboxed".to_owned());
+    invis_tok.commit();
+    queue.roundtrip(&mut st)?;
+    let invis_token = st.last_activation_token.clone().ok_or("missing invis host token")?;
+    invis_tok.destroy();
+    sb_st.activation.as_ref().ok_or("sb xdg_activation_v1")?.activate(invis_token, &sb_vis_surf);
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    assert!(!sb_st.keyboard_focused, "zero-alpha minimized sandbox window must never be focused");
+    let still_min = client
+        .windows()?
+        .into_iter()
+        .find(|w| w.address == sb_addr)
+        .ok_or("missing minimized zero-alpha UnactivatedSandbox")?;
+    assert_eq!(
+        still_min.workspace,
+        neodesk_core::compositor::MINIMISED_WORKSPACE,
+        "zero-alpha minimized sandbox window must stay minimized"
+    );
 
     sb_alpha.destroy();
     sb_vis_top.destroy();
