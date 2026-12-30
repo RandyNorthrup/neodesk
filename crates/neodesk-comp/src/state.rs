@@ -769,6 +769,8 @@ pub struct NeoDeskComp {
     pub space: Space<Window>,
     /// Popup manager tracking XDG popups across toplevels and layer surfaces.
     pub popups: PopupManager,
+    /// The open menus of apps: popups with a grab, the newest last.
+    pub menus: Vec<PopupKind>,
     /// Core Wayland protocol states.
     pub compositor_state: CompositorState,
     /// `wl_shm` state.
@@ -1106,6 +1108,7 @@ impl NeoDeskComp {
             start_time: Instant::now(),
             space: Space::default(),
             popups: PopupManager::default(),
+            menus: Vec::new(),
             seat_state,
             seat,
             outputs: Vec::new(),

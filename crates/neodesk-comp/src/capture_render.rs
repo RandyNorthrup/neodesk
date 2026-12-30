@@ -314,6 +314,14 @@ fn build_capture_output_elements(
         push_capture_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut elements, &mut markers);
     }
 
+    for (popup, location) in crate::backend::window_popups_front_to_back(state, &render_output) {
+        let location = (location - out_geo.loc).to_physical_precise_round(scale);
+        elements.extend(
+            render_elements_from_surface_tree(renderer, popup.wl_surface(), location, scale, 1.0, Kind::Unspecified)
+                .into_iter()
+                .map(CaptureOutputElement::Surface),
+        );
+    }
     let now = std::time::Instant::now();
     for window in state.space.elements().rev() {
         if !state.window_belongs_to_output(window, &render_output) {
@@ -328,7 +336,7 @@ fn build_capture_output_elements(
             .find(|m| m.window == *window)
             .and_then(|m| m.active_visual_rect(now))
             .map_or(win_loc, |r| r.loc);
-        let mut bbox = window.bbox_with_popups();
+        let mut bbox = window.bbox();
         let geom_loc = window.geometry().loc;
         bbox.loc += visual_loc - geom_loc;
         if !out_geo.overlaps(bbox) {
@@ -336,22 +344,6 @@ fn build_capture_output_elements(
         }
         let Some(surface) = window.wl_surface() else { continue };
         let render_loc: Point<i32, Physical> = (visual_loc - geom_loc - out_geo.loc).to_physical_precise_round(scale);
-        for (popup, popup_offset) in PopupManager::popups_for_surface(&surface) {
-            let popup_loc: Point<i32, Physical> =
-                (visual_loc + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
-            elements.extend(
-                render_elements_from_surface_tree(
-                    renderer,
-                    popup.wl_surface(),
-                    popup_loc,
-                    scale,
-                    1.0,
-                    Kind::Unspecified,
-                )
-                .into_iter()
-                .map(CaptureOutputElement::Surface),
-            );
-        }
         elements.extend(
             render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, Kind::Unspecified)
                 .into_iter()

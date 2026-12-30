@@ -411,19 +411,6 @@ fn push_window_elements<'a>(
     }
     let render_loc: smithay::utils::Point<i32, Physical> =
         (win_loc - geo.loc - out_geo.loc).to_physical_precise_round(scale);
-    let popup_origin = active_tr.map_or(win_loc, |tr| tr.current_rect_i32(now).loc);
-    // Popups (menus, tooltips) above the window and never clipped. `popup_offset` from Smithay's
-    // `PopupManager::popups_for_surface` is relative to the parent window's geometry origin (`win_loc`),
-    // NOT `win_loc - geo.loc` (matching `Window::render_elements` and `Window::surface_under`).
-    for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(&surface) {
-        let popup_loc: smithay::utils::Point<i32, Physical> =
-            (popup_origin + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
-        out.extend(
-            render_elements_from_surface_tree(renderer, popup.wl_surface(), popup_loc, scale, 1.0, Kind::Unspecified)
-                .into_iter()
-                .map(DrmElement::Surface),
-        );
-    }
     let surfaces = render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, Kind::Unspecified);
     let Some(look) = look else {
         out.extend(surfaces.into_iter().map(DrmElement::Surface));
@@ -598,10 +585,31 @@ fn build_locked_elements<'a>(
     (relocated, cursor_count)
 }
 
+/// The popups (menus, tooltips) of all windows on `output`, never clipped. They are in front of every window, as
+/// [`crate::backend::surface_under`] finds them.
+fn push_window_popups<'a>(
+    state: &NeoDeskComp,
+    output: &Output,
+    out_geo: Rectangle<i32, smithay::utils::Logical>,
+    scale: f64,
+    renderer: &mut DrmRenderer<'a>,
+    out: &mut Vec<DrmElement<'a>>,
+) {
+    for (popup, location) in crate::backend::window_popups_front_to_back(state, output) {
+        let location = (location - out_geo.loc).to_physical_precise_round(scale);
+        out.extend(
+            render_elements_from_surface_tree(renderer, popup.wl_surface(), location, scale, 1.0, Kind::Unspecified)
+                .into_iter()
+                .map(DrmElement::Surface),
+        );
+    }
+}
+
 /// Build the strict front-to-back render list for one active DRM output:
 /// 1. Pointer cursor (topmost)
 /// 2. `Layer::Overlay` & `Layer::Top` (bar, dock, launcher, OSD, popups)
-/// 3. Mapped app windows (popups, rounded content, border and glow) overlapping this output
+/// 3. The popups (menus, tooltips) of all app windows, then the windows (rounded content, border and glow) that
+///    overlap this output
 /// 4. `Layer::Bottom` & `Layer::Background` (wallpaper)
 ///
 /// Each `layer_map_for_output` guard is scoped tightly and dropped before any other call so it can
@@ -644,6 +652,7 @@ fn build_output_elements<'a>(
         .get_keyboard()
         .and_then(|keyboard| keyboard.current_focus())
         .and_then(|target| WaylandFocus::wl_surface(&target).map(|s| s.id()));
+    push_window_popups(state, &render_output, out_geo, scale, renderer, &mut out_elements);
     for window in state.space.elements().rev() {
         if !state.window_belongs_to_output(window, &render_output) {
             continue;
@@ -651,7 +660,7 @@ fn build_output_elements<'a>(
         let Some(win_loc) = state.space.element_location(window) else {
             continue;
         };
-        let mut bbox = window.bbox_with_popups();
+        let mut bbox = window.bbox();
         let geom_loc = window.geometry().loc;
         bbox.loc += win_loc - geom_loc;
         if !out_geo.overlaps(bbox) {

@@ -3049,6 +3049,8 @@ struct PointerCoordClient {
     last_pointer_surface: Option<wayland_client::backend::ObjectId>,
     last_pointer_coords: Option<(f64, f64)>,
     popup_configures: Vec<(wayland_client::backend::ObjectId, i32, i32, i32, i32)>,
+    popups_done: Vec<wayland_client::backend::ObjectId>,
+    layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for PointerCoordClient {
@@ -3071,6 +3073,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for PointerCoordClient {
                 }
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
                 "zwlr_virtual_pointer_manager_v1" => state.vptr_mgr = Some(registry.bind(name, version.min(2), qh, ())),
+                "zwlr_layer_shell_v1" => state.layer_shell = Some(registry.bind(name, version.min(4), qh, ())),
                 _ => {}
             }
         }
@@ -3222,8 +3225,37 @@ impl Dispatch<xdg_popup::XdgPopup, ()> for PointerCoordClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_popup::Event::Configure { x, y, width, height } = event {
-            state.popup_configures.push((popup.id(), x, y, width, height));
+        match event {
+            xdg_popup::Event::Configure { x, y, width, height } => {
+                state.popup_configures.push((popup.id(), x, y, width, height));
+            }
+            xdg_popup::Event::PopupDone => state.popups_done.push(popup.id()),
+            _ => {}
+        }
+    }
+}
+impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+        _: zwlr_layer_shell_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            layer.ack_configure(serial);
         }
     }
 }
@@ -3248,6 +3280,194 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for PointerCoordClient {
         _: &QueueHandle<Self>,
     ) {
     }
+}
+
+/// An app with a window and menus, each in one color, and a pointer of its own.
+struct MenuApp {
+    state: PointerCoordClient,
+    queue: EventQueue<PointerCoordClient>,
+    pointer: ZwlrVirtualPointerV1,
+    window: xdg_surface::XdgSurface,
+    files: Vec<tempfile::NamedTempFile>,
+}
+
+type Menu = (wl_surface::WlSurface, xdg_surface::XdgSurface, xdg_popup::XdgPopup);
+
+impl MenuApp {
+    fn open(socket: &Path, title: &str, size: (i32, i32), bgra: [u8; 4]) -> Result<Self, Box<dyn Error>> {
+        let conn = Connection::from_socket(UnixStream::connect(socket)?)?;
+        let mut queue = conn.new_event_queue::<PointerCoordClient>();
+        let qh = queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut state = PointerCoordClient::default();
+        queue.roundtrip(&mut state)?;
+        let pointer = state.vptr_mgr.as_ref().ok_or("no virtual pointer")?.create_virtual_pointer(None, &qh, ());
+        let surface = state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
+        let window = state.xdg_wm_base.as_ref().ok_or("no xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+        let toplevel = window.get_toplevel(&qh, ());
+        toplevel.set_app_id(format!("org.neodesk.{title}"));
+        toplevel.set_title(title.to_owned());
+        surface.commit();
+        queue.roundtrip(&mut state)?;
+        let mut app = Self { state, queue, pointer, window, files: Vec::new() };
+        app.show(&surface, size, bgra)?;
+        Ok(app)
+    }
+
+    /// Fill `surface` with one color.
+    fn show(&mut self, surface: &wl_surface::WlSurface, (w, h): (i32, i32), bgra: [u8; 4]) -> TestResult {
+        let qh = self.queue.handle();
+        let file = tempfile::NamedTempFile::new()?;
+        std::fs::write(file.path(), bgra.repeat(usize::try_from(w * h)?))?;
+        let shm = self.state.shm.as_ref().ok_or("no wl_shm")?;
+        let pool = shm.create_pool(std::os::fd::AsFd::as_fd(file.as_file()), w * h * 4, &qh, ());
+        let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        self.files.push(file);
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(())
+    }
+
+    /// Open a 160x120 menu at `(x, y)` of the window or of `parent`.
+    fn menu(
+        &mut self,
+        parent: Option<&Menu>,
+        (x, y): (i32, i32),
+        bgra: [u8; 4],
+        grab: bool,
+    ) -> Result<Menu, Box<dyn Error>> {
+        let qh = self.queue.handle();
+        let xdg = self.state.xdg_wm_base.clone().ok_or("no xdg_wm_base")?;
+        let positioner = xdg.create_positioner(&qh, ());
+        positioner.set_size(160, 120);
+        positioner.set_anchor_rect(x, y, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        let surface = self.state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
+        let xdg_surface = xdg.get_xdg_surface(&surface, &qh, ());
+        let popup = xdg_surface.get_popup(Some(parent.map_or(&self.window, |menu| &menu.1)), &positioner, &qh, ());
+        if grab {
+            popup.grab(self.state.seat.as_ref().ok_or("no wl_seat")?, 1);
+        }
+        surface.commit();
+        self.queue.roundtrip(&mut self.state)?;
+        self.show(&surface, (160, 120), bgra)?;
+        Ok((surface, xdg_surface, popup))
+    }
+
+    fn click(&mut self, (x, y): (i32, i32)) -> TestResult {
+        self.pointer.motion_absolute(10, u32::try_from(x)?, u32::try_from(y)?, 1280, 800);
+        self.pointer.frame();
+        for state in [wl_pointer::ButtonState::Pressed, wl_pointer::ButtonState::Released] {
+            self.pointer.button(10, 0x110, state);
+            self.pointer.frame();
+        }
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(())
+    }
+
+    /// The popups that the compositor closed since the last call.
+    fn closed(&mut self) -> Result<Vec<wayland_client::backend::ObjectId>, Box<dyn Error>> {
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(std::mem::take(&mut self.state.popups_done))
+    }
+}
+
+#[test]
+fn menus_are_in_front_of_every_window_and_close_with_a_click_into_another_app() -> TestResult {
+    const BLUE: [u8; 4] = [240, 40, 20, 255];
+    const RED: [u8; 4] = [30, 40, 240, 255];
+    const GREEN: [u8; 4] = [20, 230, 30, 255];
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-menus";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--width", "1280", "--height", "800"],
+    )?;
+    let socket = runtime.join(name);
+    let client = NeoDeskComp::new(&control);
+    let mut app = MenuApp::open(&socket, "MenuApp", (600, 780), BLUE)?;
+    let mut other = MenuApp::open(&socket, "OtherApp", (600, 780), RED)?;
+    app.queue.roundtrip(&mut app.state)?;
+    let (x, y, width, _) = frame_of(&client, "MenuApp")?;
+    let (other_x, ..) = frame_of(&client, "OtherApp")?;
+    assert!(other_x >= x + width, "the windows stand side by side, the menu's app on the left");
+    let color_at = |(x, y): (i32, i32)| -> Result<[u8; 4], Box<dyn Error>> {
+        thread::sleep(Duration::from_millis(60));
+        let shot = screencopy_blocking(&socket, "HEADLESS-1", None, false)?;
+        let at = usize::try_from((y * i32::try_from(shot.width)? + x) * 4)?;
+        Ok([shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2], shot.pixels[at + 3]])
+    };
+
+    // The menu reaches over the other app's window, which is in front of its own one.
+    let menu = app.menu(None, (width - 40, 80), GREEN, true)?;
+    let over_other = (x + width + 60, y + 100);
+    assert_eq!(color_at(over_other)?, GREEN, "a menu is in front of every window");
+    app.click(over_other)?;
+    assert_eq!(app.state.last_pointer_surface, Some(menu.0.id()), "and gets the clicks there");
+    app.click((x + 50, y + 300))?;
+    assert_eq!(app.closed()?, [], "a click into its own app is the app's to handle");
+
+    // A menu of the menu closes with it, and first.
+    let nested = app.menu(Some(&menu), (100, 60), WHITE, true)?;
+    let in_other = (other_x + 400, y + 500);
+    other.click(in_other)?;
+    assert_eq!(app.closed()?, [nested.2.id(), menu.2.id()]);
+    assert_eq!(color_at(over_other)?, RED, "they are gone at once");
+    assert!(other.state.last_pointer_surface.is_some(), "and the other app got the click");
+    for (surface, xdg_surface, popup) in [nested, menu] {
+        popup.destroy();
+        xdg_surface.destroy();
+        surface.destroy();
+    }
+
+    // The keyboard goes to another app, for example with Alt+Tab.
+    app.click((x + 50, y + 300))?;
+    let menu = app.menu(None, (width - 40, 80), GREEN, true)?;
+    assert_eq!(app.closed()?, []);
+    let windows = client.windows()?;
+    client.focus_window(windows.iter().find(|window| window.title == "OtherApp").ok_or("no window")?)?;
+    assert_eq!(app.closed()?, [menu.2.id()]);
+
+    // The bar and the desktop close it, though they don't take the keyboard. A panel in front of everything, such as
+    // the on-screen keyboard, leaves it open. A tooltip, for which its app asked for nothing, stays in any case.
+    let qh = other.queue.handle();
+    let shell = other.state.layer_shell.clone().ok_or("no layer shell")?;
+    for (place, closes) in [(zwlr_layer_shell_v1::Layer::Top, true), (zwlr_layer_shell_v1::Layer::Overlay, false)] {
+        app.click((x + 50, y + 300))?;
+        let menu = app.menu(None, (width - 40, 80), GREEN, true)?;
+        let tooltip = app.menu(None, (20, 300), WHITE, false)?;
+        let panel = other.state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
+        let layer = shell.get_layer_surface(&panel, None, place, "panel".to_owned(), &qh, ());
+        layer.set_size(200, 100);
+        layer.set_anchor(zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Right);
+        panel.commit();
+        other.queue.roundtrip(&mut other.state)?;
+        other.show(&panel, (200, 100), WHITE)?;
+        other.click((1180, 750))?;
+        assert_eq!(app.closed()?, if closes { vec![menu.2.id()] } else { vec![] }, "{place:?}");
+        assert_eq!(color_at((x + 40, y + 320))?, WHITE, "a tooltip is up to its app");
+        for (surface, xdg_surface, popup) in [tooltip, menu] {
+            popup.destroy();
+            xdg_surface.destroy();
+            surface.destroy();
+        }
+        layer.destroy();
+        panel.destroy();
+        app.queue.roundtrip(&mut app.state)?;
+        other.queue.roundtrip(&mut other.state)?;
+    }
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
 }
 
 #[test]

@@ -26,7 +26,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent};
 use smithay::desktop::space::render_output;
 use smithay::desktop::utils::under_from_surface_tree;
-use smithay::desktop::{PopupManager, WindowSurfaceType, layer_map_for_output};
+use smithay::desktop::{PopupKind, PopupManager, WindowSurfaceType, layer_map_for_output};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorImageSurfaceData, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
     GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
@@ -687,6 +687,28 @@ pub(crate) fn window_popup_under_on_output(
     None
 }
 
+/// The popups (menus, tooltips) of all windows on `output` and where their surfaces are, the front ones first. A window
+/// that is moving to its place takes them along.
+pub(crate) fn window_popups_front_to_back(
+    state: &NeoDeskComp,
+    output: &Output,
+) -> Vec<(PopupKind, Point<i32, Logical>)> {
+    let now = std::time::Instant::now();
+    let mut popups = Vec::new();
+    for window in state.space.elements().rev().filter(|window| state.window_belongs_to_output(window, output)) {
+        let (Some(location), Some(surface)) = (state.space.element_location(window), window.wl_surface()) else {
+            continue;
+        };
+        let managed = state.windows.iter().find(|managed| managed.window == *window && !managed.fullscreen);
+        let origin = managed.and_then(|managed| managed.active_visual_rect(now)).map_or(location, |rect| rect.loc);
+        popups.extend(PopupManager::popups_for_surface(&surface).map(|(popup, offset)| {
+            let location = origin + offset - popup.geometry().loc;
+            (popup, location)
+        }));
+    }
+    popups
+}
+
 /// Layer namespace for the NeoDesk Polkit administrator authentication modal, which must always
 /// stack above Settings and other `Layer::Overlay` sheets for rendering, pointer hits, and keyboard focus.
 const POLKIT_LAYER_NAMESPACE: &str = "neodesk-polkit";
@@ -1047,6 +1069,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             }
             if bstate == ButtonState::Pressed {
                 let pos = state.pointer_location;
+                state.close_menus_for_press(pos);
                 if state.try_begin_pointer_grab(button) {
                     return;
                 }

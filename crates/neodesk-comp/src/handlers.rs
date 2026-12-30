@@ -384,7 +384,9 @@ impl XdgShellHandler for NeoDeskComp {
         }
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+    fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, _serial: Serial) {
+        self.menu_opened(PopupKind::Xdg(surface));
+    }
 
     fn reposition_request(&mut self, surface: PopupSurface, positioner: PositionerState, token: u32) {
         self.constrain_popup(&surface, positioner);
@@ -806,6 +808,7 @@ impl SeatHandler for NeoDeskComp {
         if focused_wl.is_some() {
             ti.enter();
         }
+        self.close_menus_for_focus(focused_wl.as_ref());
         self.sync_touch_osk();
     }
 
@@ -1029,6 +1032,7 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
         }
         return;
     }
+    state.close_menus_for_press(pos);
     if let Some(output) = state.output_at(pos) {
         state.focus_output(&output.name());
     }
