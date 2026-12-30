@@ -141,6 +141,10 @@ path = "src/Files.App/Data/Models/SelectedItemsPropertiesViewModel.cs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/handover.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/home.rs"
 licence = "MIT"
 
