@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
@@ -383,6 +383,59 @@ fn list_zip_entries(path: &Path) -> io::Result<Vec<ZipEntry>> {
     Ok(entries)
 }
 
+/// Extract a single ZIP entry via `/usr/bin/bsdtar -xOf` while streaming stdout under a hard
+/// byte ceiling (`max_bytes`). If the decompressed stream exceeds `max_bytes`, `bsdtar` is killed
+/// and reaped immediately so a high-ratio ZIP bomb cannot exhaust memory before the limit check.
+///
+/// # Errors
+/// Returns an error if `bsdtar` cannot be spawned, the entry exceeds `max_bytes`, or extraction fails.
+pub(crate) fn extract_zip_entry_bounded(archive: &Path, entry_name: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let mut child = Command::new("/usr/bin/bsdtar")
+        .args(["-xOf"])
+        .arg(archive)
+        .arg("--")
+        .arg(entry_name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("Cannot extract '{entry_name}': {err}"))?;
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("Cannot read extracted stream for '{entry_name}'."));
+    };
+
+    let mut out = Vec::new();
+    let mut chunk = [0_u8; 16 * 1024];
+    loop {
+        let n = match stdout.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => {
+                drop(stdout);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Error reading '{entry_name}': {err}"));
+            }
+        };
+        if out.len().saturating_add(n) > max_bytes {
+            drop(stdout);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("ZIP entry '{entry_name}' exceeds maximum allowed size ({max_bytes} bytes)."));
+        }
+        out.extend_from_slice(&chunk[..n]);
+    }
+    drop(stdout);
+    let status = child.wait().map_err(|err| format!("Error waiting for extractor on '{entry_name}': {err}"))?;
+    if !status.success() {
+        return Err(format!("Failed to extract '{entry_name}'."));
+    }
+    Ok(out)
+}
+
 fn read_zip_entry_bytes(archive: &Path, entry: &ZipEntry, max_bytes: usize) -> Option<Vec<u8>> {
     // Fast pure-Rust direct read for Stored (method 0) entries.
     if entry.compression_method == 0
@@ -403,13 +456,8 @@ fn read_zip_entry_bytes(archive: &Path, entry: &ZipEntry, max_bytes: usize) -> O
             }
         }
     }
-    // Deflate/other compression: extract cleanly via system libarchive `bsdtar` (zero shell, sandbox-safe).
-    let out = Command::new("/usr/bin/bsdtar").args(["-xOf"]).arg(archive).arg("--").arg(&entry.name).output().ok()?;
-    if out.status.success() && !out.stdout.is_empty() && out.stdout.len() <= max_bytes {
-        Some(out.stdout)
-    } else {
-        None
-    }
+    // Deflate/other compression: stream-bounded extraction via system libarchive `bsdtar` (zero shell).
+    extract_zip_entry_bounded(archive, &entry.name, max_bytes).ok().filter(|b| !b.is_empty())
 }
 
 /// Parse an Android Binary XML (`AXML`, `AndroidManifest.xml`) byte buffer in pure Rust.
@@ -1443,5 +1491,36 @@ mod tests {
         assert_eq!(AndroidMediaFolder::parse("microphone"), Some(AndroidMediaFolder::Microphone));
         assert_eq!(AndroidMediaFolder::parse("MIC"), Some(AndroidMediaFolder::Microphone));
         assert_eq!(AndroidMediaFolder::parse("documents"), None);
+    }
+
+    #[test]
+    fn extract_zip_entry_bounded_enforces_streaming_size_limit() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let payload_path = tmp.path().join("AndroidManifest.xml");
+        fs::write(&payload_path, vec![0_u8; 512 * 1024]).expect("write compressible payload");
+        let zip_path = tmp.path().join("bomb.apk");
+        let st = Command::new("/usr/bin/bsdtar")
+            .args(["--format", "zip", "-cf"])
+            .arg(&zip_path)
+            .arg("-C")
+            .arg(tmp.path())
+            .arg("AndroidManifest.xml")
+            .status()
+            .expect("create zip");
+        assert!(st.success());
+
+        // Compressed archive is tiny (~1 KiB), yet expands to 512 KiB; streaming cap must kill bsdtar.
+        let err = extract_zip_entry_bounded(&zip_path, "AndroidManifest.xml", 4096)
+            .expect_err("oversized compressed entry must fail");
+        assert!(err.contains("exceeds maximum allowed size"), "unexpected error: {err}");
+
+        let entries = list_zip_entries(&zip_path).expect("list entries");
+        let manifest_entry = entries.iter().find(|e| e.name == "AndroidManifest.xml").expect("manifest entry");
+        assert_eq!(read_zip_entry_bytes(&zip_path, manifest_entry, 4096), None);
+
+        // Within limit extracts the full 512 KiB cleanly; missing entry returns Err.
+        let ok = extract_zip_entry_bounded(&zip_path, "AndroidManifest.xml", 512 * 1024).expect("within cap");
+        assert_eq!(ok.len(), 512 * 1024);
+        assert!(extract_zip_entry_bounded(&zip_path, "missing.xml", 4096).is_err());
     }
 }

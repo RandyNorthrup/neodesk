@@ -48,6 +48,29 @@ const SANDBOX_CACHE_HOME: &str = "/run/neodesk-android/.cache";
 const SANDBOX_APP_DIR: &str = "/run/neodesk-app";
 const SANDBOX_MEDIA_DIR: &str = "/run/neodesk-android/Media";
 
+/// Minimal safe host environment variables forwarded into the cleared `bwrap --clearenv` sandbox
+/// (locale, theme, cursor, and graphics renderer hints only — never credentials, API tokens, or
+/// raw host display/session IPC addresses).
+const SANDBOX_PASSTHROUGH_ENV_VARS: &[&str] = &[
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_NUMERIC",
+    "LC_TIME",
+    "LC_COLLATE",
+    "LC_MONETARY",
+    "LC_MESSAGES",
+    "TZ",
+    "GTK_THEME",
+    "XCURSOR_THEME",
+    "XCURSOR_SIZE",
+    "GSK_RENDERER",
+    "GALLIUM_DRIVER",
+    "LIBGL_ALWAYS_SOFTWARE",
+    "MESA_LOADER_DRIVER_OVERRIDE",
+];
+
 static INSTANCE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Read-only host `/etc` entries required for TLS, DNS, fonts, locales, and GPU/GTK drivers
@@ -966,6 +989,7 @@ fn resolve_host_session_bus(dirs: &XdgDirs) -> Option<String> {
 /// `/.flatpak-info` using the namespaced, signer-bound `portal_app_id` so `xdg-desktop-portal`
 /// honors `OpenURI`, `Settings`, `Notification`, and `FileChooser` (via `xdg-document-portal`)
 /// without ever overlapping a desktop Flatpak's identity or exposing host D-Bus services (`#182`).
+#[allow(clippy::too_many_lines)]
 fn start_portal_proxy(dirs: &XdgDirs, portal_app_id: &str, instance_id: &str) -> Option<PortalProxySession> {
     if !Path::new(XDG_DBUS_PROXY_BIN).is_file() || !Path::new(BWRAP_BIN).is_file() {
         return None;
@@ -1002,7 +1026,12 @@ fn start_portal_proxy(dirs: &XdgDirs, portal_app_id: &str, instance_id: &str) ->
     }
     let mut proxy_cmd = Command::new(BWRAP_BIN);
     proxy_cmd
+        .env_clear()
         .args([
+            "--clearenv",
+            "--setenv",
+            "PATH",
+            "/usr/bin:/bin",
             "--die-with-parent",
             "--ro-bind",
             "/usr",
@@ -1115,7 +1144,11 @@ fn build_atl_sandbox_command(
     let sandbox_base_apk = format!("{SANDBOX_APP_DIR}/{package_name}.apk");
 
     let mut cmd = Command::new(BWRAP_BIN);
-    cmd.args([
+    cmd.env_clear().args([
+        "--clearenv",
+        "--setenv",
+        "PATH",
+        "/usr/local/bin:/usr/bin:/bin:/system/bin",
         "--die-with-parent",
         "--new-session",
         "--unshare-pid",
@@ -1147,7 +1180,7 @@ fn build_atl_sandbox_command(
         "usr/bin",
         "/sbin",
         "--symlink",
-        "usr/bin",
+        "/usr/bin",
         "/system/bin",
         "--ro-bind-try",
         "/var/cache/fontconfig",
@@ -1303,6 +1336,15 @@ fn build_atl_sandbox_command(
             ]);
     } else {
         cmd.args(["--unsetenv", "DBUS_SESSION_BUS_ADDRESS"]);
+    }
+
+    for var in SANDBOX_PASSTHROUGH_ENV_VARS {
+        if let Ok(val) = std::env::var(var)
+            && !val.is_empty()
+            && !val.contains('\0')
+        {
+            cmd.args(["--setenv", var, &val]);
+        }
     }
 
     cmd.args([
@@ -1942,6 +1984,11 @@ mod tests {
             build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms).expect("build sandbox cmd");
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(cmd.get_program(), BWRAP_BIN);
+        assert!(argv.contains(&"--clearenv".to_owned()), "sandbox MUST clear inherited host environment");
+        assert!(
+            argv.windows(3).any(|w| w[0] == "--setenv" && w[1] == "PATH" && w[2].contains("/system/bin")),
+            "sandbox MUST explicitly set a clean PATH after --clearenv"
+        );
         assert!(argv.contains(&"--unshare-pid".to_owned()));
         assert!(argv.contains(&"--unshare-ipc".to_owned()));
         assert!(argv.contains(&"--tmpfs".to_owned()));
@@ -1950,7 +1997,10 @@ mod tests {
         assert!(argv.contains(&"GIO_USE_NETWORK_MONITOR".to_owned()));
         assert!(argv.contains(&"netlink".to_owned()));
         assert!(argv.contains(&"GLYCIN_DISABLE_SANDBOX".to_owned()));
-        assert!(argv.contains(&"/system/bin".to_owned()));
+        assert!(
+            argv.windows(3).any(|w| w[0] == "--symlink" && w[1] == "/usr/bin" && w[2] == "/system/bin"),
+            "/system/bin must be an absolute symlink to /usr/bin so /system/bin/getprop resolves inside bwrap"
+        );
         assert!(argv.contains(&format!("{SANDBOX_CONFIG_HOME}/neodesk/config.toml")));
         assert!(argv.contains(&format!("{SANDBOX_MEDIA_DIR}/Pictures")));
         assert!(!argv.contains(&format!("{SANDBOX_MEDIA_DIR}/Music")));

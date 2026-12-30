@@ -20,7 +20,9 @@ use neodesk_core::cluster::sha256_hex;
 use serde::{Deserialize, Serialize};
 
 const OPENSSL_BIN: &str = "/usr/bin/openssl";
-const BSDTAR_BIN: &str = "/usr/bin/bsdtar";
+const MAX_V1_META_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_V1_ENTRY_BYTES: usize = 64 * 1024 * 1024;
+const MAX_V1_TOTAL_BYTES: usize = 256 * 1024 * 1024;
 
 const ZIP_EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
 const ZIP_CD_SIG: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
@@ -837,11 +839,19 @@ fn verify_v2_or_v3_block(
     })
 }
 
-fn read_sig_zip_entry(apk_path: &Path, file: &mut File, entry: &SigZipEntry) -> Result<Vec<u8>, String> {
-    if entry.uncompressed_size > 256 * 1024 * 1024 {
+fn read_sig_zip_entry(
+    apk_path: &Path,
+    file: &mut File,
+    entry: &SigZipEntry,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    if entry.uncompressed_size > max_bytes as u64 {
         return Err(format!("ZIP entry '{}' exceeds maximum verifiable size.", entry.name));
     }
     if entry.compression_method == 0 {
+        if entry.compressed_size > max_bytes as u64 {
+            return Err(format!("ZIP entry '{}' exceeds maximum verifiable size.", entry.name));
+        }
         file.seek(SeekFrom::Start(entry.local_header_offset))
             .map_err(|err| format!("Cannot seek entry '{}': {err}", entry.name))?;
         let mut lfh = [0_u8; 30];
@@ -867,19 +877,7 @@ fn read_sig_zip_entry(apk_path: &Path, file: &mut File, entry: &SigZipEntry) -> 
         file.read_exact(&mut buf).map_err(|err| format!("Cannot read entry '{}': {err}", entry.name))?;
         return Ok(buf);
     }
-    let out = Command::new(BSDTAR_BIN)
-        .args(["-xOf"])
-        .arg(apk_path)
-        .arg("--")
-        .arg(&entry.name)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|err| format!("Cannot extract '{}' for signature verification: {err}", entry.name))?;
-    if !out.status.success() {
-        return Err(format!("Failed to extract '{}' for signature verification.", entry.name));
-    }
-    Ok(out.stdout)
+    crate::android::extract_zip_entry_bounded(apk_path, &entry.name, max_bytes)
 }
 
 struct ManifestSections<'a> {
@@ -1012,7 +1010,7 @@ fn verify_v1_jar_signature(
         .iter()
         .find(|e| e.name.eq_ignore_ascii_case("META-INF/MANIFEST.MF"))
         .ok_or_else(|| "APK v1 signature is missing META-INF/MANIFEST.MF.".to_owned())?;
-    let manifest_raw = read_sig_zip_entry(apk_path, file, manifest_entry)?;
+    let manifest_raw = read_sig_zip_entry(apk_path, file, manifest_entry, MAX_V1_META_ENTRY_BYTES)?;
     let manifest = parse_jar_manifest_sections(&manifest_raw);
 
     let tmp = ScopedTempDir::new()?;
@@ -1028,8 +1026,8 @@ fn verify_v1_jar_signature(
             .find(|e| e.name.eq_ignore_ascii_case(&sf_target))
             .ok_or_else(|| format!("APK v1 signature is missing matching '{sf_target}'."))?;
 
-        let sig_bytes = read_sig_zip_entry(apk_path, file, sig_entry)?;
-        let sf_bytes = read_sig_zip_entry(apk_path, file, sf_entry)?;
+        let sig_bytes = read_sig_zip_entry(apk_path, file, sig_entry, MAX_V1_META_ENTRY_BYTES)?;
+        let sf_bytes = read_sig_zip_entry(apk_path, file, sf_entry, MAX_V1_META_ENTRY_BYTES)?;
         let sf = parse_jar_manifest_sections(&sf_bytes);
 
         // Enforce Android's anti-downgrade header: reject stripped v2/v3 signatures.
@@ -1092,7 +1090,8 @@ fn verify_v1_jar_signature(
         }
     }
 
-    // Verify EVERY non-signature file entry in the APK against MANIFEST.MF.
+    // Verify EVERY non-signature file entry in the APK against MANIFEST.MF under a cumulative budget.
+    let mut remaining_budget = MAX_V1_TOTAL_BYTES;
     for entry in &entries {
         if entry.name.ends_with('/') || is_jar_signature_metadata(&entry.name) {
             continue;
@@ -1101,7 +1100,9 @@ fn verify_v1_jar_signature(
             .entries
             .get(&entry.name)
             .ok_or_else(|| format!("APK entry '{}' is not covered by META-INF/MANIFEST.MF.", entry.name))?;
-        let content = read_sig_zip_entry(apk_path, file, entry)?;
+        let limit = MAX_V1_ENTRY_BYTES.min(remaining_budget);
+        let content = read_sig_zip_entry(apk_path, file, entry, limit)?;
+        remaining_budget = remaining_budget.saturating_sub(content.len());
         if !verify_jar_digest_header(headers, "", &content)? {
             return Err(format!("APK entry '{}' has no recognized digest in META-INF/MANIFEST.MF.", entry.name));
         }
@@ -1594,5 +1595,32 @@ mod tests {
         let expected_multi = sha256_hex(format!("{},{cert_b}", cert_a.to_ascii_lowercase()).as_bytes());
         assert_eq!(multi.portal_signer_digest(), Some(expected_multi));
         assert!(!multi.matches_split_for(&single));
+    }
+
+    #[test]
+    fn read_sig_zip_entry_enforces_streaming_cap_even_with_spoofed_cd_size() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let payload_path = tmp.path().join("classes.dex");
+        fs::write(&payload_path, vec![0_u8; 256 * 1024]).expect("write compressible payload");
+        let zip_path = tmp.path().join("v1-bomb.apk");
+        let st = Command::new("/usr/bin/bsdtar")
+            .args(["--format", "zip", "-cf"])
+            .arg(&zip_path)
+            .arg("-C")
+            .arg(tmp.path())
+            .arg("classes.dex")
+            .status()
+            .expect("create zip");
+        assert!(st.success());
+
+        let mut file = File::open(&zip_path).expect("open zip");
+        let layout = parse_zip_layout(&mut file).expect("layout");
+        let mut entries = parse_sig_zip_entries(&mut file, &layout).expect("entries");
+        let entry = &mut entries[0];
+        // Simulate an attacker spoofing central-directory uncompressed_size below the cap.
+        entry.uncompressed_size = 64;
+        let err = read_sig_zip_entry(&zip_path, &mut file, entry, 4096)
+            .expect_err("streaming extractor must abort deflated bomb");
+        assert!(err.contains("exceeds maximum allowed size"), "unexpected error: {err}");
     }
 }

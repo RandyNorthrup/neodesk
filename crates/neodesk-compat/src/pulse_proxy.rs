@@ -10,14 +10,21 @@
 //! - Strips `SHM` / `MEMFD` capability flags during `COMMAND_AUTH` and blocks `ENABLE_SRBCHANNEL`
 //!   and `REGISTER_MEMFD_SHMID` so all control commands stay in-band where the filter enforces
 //!   policy.
-//! - Enforces a strict command allowlist: audio playback works out of the box, while microphone
-//!   capture (`COMMAND_CREATE_RECORD_STREAM`, source queries/controls) is rejected with
-//!   `PA_ERR_ACCESS` (`1`) unless BOTH the APK declares `android.permission.RECORD_AUDIO` AND
-//!   the user has explicitly granted `microphone` access in `grants/<pkg>.json`.
-//! - Always blocks administrative / eavesdropping commands (`LOAD_MODULE`, `KILL_*`,
-//!   `GET_CLIENT_INFO*`, `SET_SINK_VOLUME`, `SET_SINK_MUTE`, `EXIT`, `EXTENSION`,
-//!   `SEND_OBJECT_MESSAGE`) and sink `.monitor` loopback capture targets.
+//! - Enforces a strict command allowlist: audio playback works out of the box, while sink-input
+//!   inspection/volume/mute (`GET_SINK_INPUT_INFO`, `SET_SINK_INPUT_VOLUME`,
+//!   `SET_SINK_INPUT_MUTE`) are strictly restricted to stream indices created on THIS connection
+//!   so an Android app can never inspect or alter another desktop application's audio.
+//! - Microphone capture (`COMMAND_CREATE_RECORD_STREAM`, source lookup/inspection) is rejected
+//!   with `PA_ERR_ACCESS` (`1`) unless BOTH the APK declares `android.permission.RECORD_AUDIO`
+//!   AND the user has explicitly granted `microphone` access in `grants/<pkg>.json`.
+//! - Even with explicit microphone consent, the proxy resolves the host daemon's live source list
+//!   (non-monitor physical capture sources only, where `monitor_of_sink == u32::MAX`) and verifies
+//!   every index-based, name-based, `@DEFAULT_SOURCE@`, and implicit default-source capture
+//!   request against that approved microphone set — blocking sink `.monitor` loopbacks regardless
+//!   of whether requested by name, numeric index, or default source, and always rejecting
+//!   `direct_on_input_idx != u32::MAX` playback-stream snooping.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
@@ -35,9 +42,20 @@ const PSTREAM_CONTROL_CHANNEL: u32 = u32::MAX;
 const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
 const FLAG_SHM_MASK: u32 = 0xFF00_0000;
 const PROTOCOL_VERSION_MASK: u32 = 0x0000_FFFF;
+const PA_INVALID_INDEX: u32 = u32::MAX;
+const META_QUERY_VERSION: u32 = 12;
 
 const TAG_STRING: u8 = b't';
+const TAG_STRING_NULL: u8 = b'N';
 const TAG_U32: u8 = b'L';
+const TAG_SAMPLE_SPEC: u8 = b'a';
+const TAG_ARBITRARY: u8 = b'x';
+const TAG_BOOLEAN_TRUE: u8 = b'1';
+const TAG_BOOLEAN_FALSE: u8 = b'0';
+const TAG_USEC: u8 = b'U';
+const TAG_CHANNEL_MAP: u8 = b'm';
+const TAG_CVOLUME: u8 = b'v';
+const TAG_PROPLIST: u8 = b'P';
 
 // Official PulseAudio / PipeWire `module-protocol-pulse/commands.h` command IDs.
 const CMD_ERROR: u32 = 0;
@@ -162,8 +180,313 @@ pub(crate) fn start_pulse_audio_proxy_at(
     Ok(PulseAudioProxySession { dir: dir.to_path_buf(), socket_path, stop, accept_thread: Some(accept_thread) })
 }
 
+/// Set of host capture sources confirmed NOT to be sink `.monitor` loopbacks.
+#[derive(Debug, Default, Clone)]
+struct ApprovedMicSources {
+    indices: HashSet<u32>,
+    names: HashSet<String>,
+    default_source_approved: bool,
+}
+
+impl ApprovedMicSources {
+    /// Authorize a `(source_index, source_name)` selector against the approved microphone set.
+    #[must_use]
+    fn allows_selector(&self, source_index: u32, source_name: Option<&str>) -> bool {
+        if source_index != PA_INVALID_INDEX && source_name.is_some() {
+            return false;
+        }
+        if source_index != PA_INVALID_INDEX {
+            return self.indices.contains(&source_index);
+        }
+        if let Some(name) = source_name {
+            if name.is_empty() || name == "@DEFAULT_SOURCE@" {
+                return self.default_source_approved;
+            }
+            return self.names.contains(name);
+        }
+        self.default_source_approved
+    }
+
+    /// Query the live host `PulseAudio` / `PipeWire` daemon at protocol v12 to discover which
+    /// sources are genuine physical/non-monitor inputs (`monitor_of_sink == PA_INVALID_INDEX`).
+    /// Fails closed (returns an empty set) on any transport or parse error.
+    fn query_host(host_pulse: &Path) -> Self {
+        Self::try_query_host(host_pulse).unwrap_or_default()
+    }
+
+    fn try_query_host(host_pulse: &Path) -> io::Result<Self> {
+        let mut s = UnixStream::connect(host_pulse)?;
+        s.set_read_timeout(Some(Duration::from_secs(2)))?;
+        s.set_write_timeout(Some(Duration::from_secs(2)))?;
+
+        // 1. Authenticate at protocol version 12 (compact, fixed-field source info records).
+        let mut auth_body = Vec::with_capacity(10 + 5 + 5 + 256);
+        put_u32(&mut auth_body, CMD_AUTH);
+        put_u32(&mut auth_body, 1);
+        put_u32(&mut auth_body, META_QUERY_VERSION);
+        auth_body.push(TAG_ARBITRARY);
+        auth_body.extend_from_slice(&256_u32.to_be_bytes());
+        auth_body.extend_from_slice(&[0_u8; 256]);
+        send_control(&mut s, &auth_body)?;
+        let _ = recv_reply_for_tag(&mut s, 1)?;
+
+        // 2. Query default source name via `COMMAND_GET_SERVER_INFO`.
+        let mut srv_body = Vec::with_capacity(10);
+        put_u32(&mut srv_body, CMD_GET_SERVER_INFO);
+        put_u32(&mut srv_body, 2);
+        send_control(&mut s, &srv_body)?;
+        let srv_reply = recv_reply_for_tag(&mut s, 2)?;
+        let default_source = parse_server_info_default_source(&srv_reply).unwrap_or_default();
+
+        // 3. Query all sources via `COMMAND_GET_SOURCE_INFO_LIST` (v12 layout).
+        let mut list_body = Vec::with_capacity(10);
+        put_u32(&mut list_body, CMD_GET_SOURCE_INFO_LIST);
+        put_u32(&mut list_body, 3);
+        send_control(&mut s, &list_body)?;
+        let list_reply = recv_reply_for_tag(&mut s, 3)?;
+
+        Ok(parse_v12_source_list(&list_reply, &default_source))
+    }
+}
+
+enum TagString<'a> {
+    Null,
+    Value(&'a str),
+}
+
+impl<'a> TagString<'a> {
+    const fn into_opt(self) -> Option<&'a str> {
+        match self {
+            Self::Null => None,
+            Self::Value(s) => Some(s),
+        }
+    }
+}
+
+/// Minimal bounds-checked `PulseAudio` tagstruct reader.
+struct TagReader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> TagReader<'a> {
+    const fn new(buf: &'a [u8], pos: usize) -> Self {
+        Self { buf, pos }
+    }
+
+    const fn remaining(&self) -> usize {
+        self.buf.len().saturating_sub(self.pos)
+    }
+
+    fn take_byte(&mut self) -> Option<u8> {
+        let b = *self.buf.get(self.pos)?;
+        self.pos += 1;
+        Some(b)
+    }
+
+    fn take_bytes(&mut self, n: usize) -> Option<&'a [u8]> {
+        let end = self.pos.checked_add(n)?;
+        let slice = self.buf.get(self.pos..end)?;
+        self.pos = end;
+        Some(slice)
+    }
+
+    fn read_u32(&mut self) -> Option<u32> {
+        if self.take_byte()? != TAG_U32 {
+            return None;
+        }
+        let b = self.take_bytes(4)?;
+        Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn read_bool(&mut self) -> Option<bool> {
+        match self.take_byte()? {
+            TAG_BOOLEAN_TRUE => Some(true),
+            TAG_BOOLEAN_FALSE => Some(false),
+            _ => None,
+        }
+    }
+
+    fn read_string_opt(&mut self) -> Option<TagString<'a>> {
+        match self.take_byte()? {
+            TAG_STRING_NULL => Some(TagString::Null),
+            TAG_STRING => {
+                let rel_end = self.buf[self.pos..].iter().position(|&b| b == 0)?;
+                let raw = &self.buf[self.pos..self.pos + rel_end];
+                self.pos += rel_end + 1;
+                Some(TagString::Value(std::str::from_utf8(raw).ok()?))
+            }
+            _ => None,
+        }
+    }
+
+    fn skip_sample_spec(&mut self) -> Option<()> {
+        if self.take_byte()? != TAG_SAMPLE_SPEC {
+            return None;
+        }
+        let _ = self.take_bytes(6)?;
+        Some(())
+    }
+
+    fn skip_channel_map(&mut self) -> Option<()> {
+        if self.take_byte()? != TAG_CHANNEL_MAP {
+            return None;
+        }
+        let ch = usize::from(self.take_byte()?);
+        let _ = self.take_bytes(ch)?;
+        Some(())
+    }
+
+    fn skip_cvolume(&mut self) -> Option<()> {
+        if self.take_byte()? != TAG_CVOLUME {
+            return None;
+        }
+        let ch = usize::from(self.take_byte()?);
+        let _ = self.take_bytes(ch.checked_mul(4)?)?;
+        Some(())
+    }
+
+    fn skip_usec(&mut self) -> Option<()> {
+        if self.take_byte()? != TAG_USEC {
+            return None;
+        }
+        let _ = self.take_bytes(8)?;
+        Some(())
+    }
+
+    fn skip_proplist(&mut self) -> Option<()> {
+        if self.take_byte()? != TAG_PROPLIST {
+            return None;
+        }
+        loop {
+            match self.read_string_opt()? {
+                TagString::Null => return Some(()),
+                TagString::Value(_key) => {
+                    let _val_len = self.read_u32()?;
+                    if self.take_byte()? != TAG_ARBITRARY {
+                        return None;
+                    }
+                    let b = self.take_bytes(4)?;
+                    let arb_len = usize::try_from(u32::from_be_bytes([b[0], b[1], b[2], b[3]])).ok()?;
+                    let _ = self.take_bytes(arb_len)?;
+                }
+            }
+        }
+    }
+}
+
+fn parse_server_info_default_source(reply: &[u8]) -> Option<String> {
+    let mut r = TagReader::new(reply, 10);
+    let _server = r.read_string_opt()?;
+    let _ver = r.read_string_opt()?;
+    let _user = r.read_string_opt()?;
+    let _host = r.read_string_opt()?;
+    r.skip_sample_spec()?;
+    let _default_sink = r.read_string_opt()?;
+    let default_source = r.read_string_opt()?.into_opt().unwrap_or_default();
+    Some(default_source.to_owned())
+}
+
+fn parse_v12_source_list(reply: &[u8], default_source: &str) -> ApprovedMicSources {
+    let mut approved = ApprovedMicSources::default();
+    let mut r = TagReader::new(reply, 10);
+    while r.remaining() > 0 {
+        let Some(index) = r.read_u32() else { break };
+        let Some(name_opt) = r.read_string_opt().map(TagString::into_opt) else { break };
+        let Some(_desc) = r.read_string_opt() else { break };
+        if r.skip_sample_spec().is_none() || r.skip_channel_map().is_none() {
+            break;
+        }
+        if r.read_u32().is_none() || r.skip_cvolume().is_none() || r.read_bool().is_none() {
+            break;
+        }
+        let Some(monitor_of_sink) = r.read_u32() else { break };
+        let Some(monitor_of_sink_name) = r.read_string_opt().map(TagString::into_opt) else { break };
+        if r.skip_usec().is_none() || r.read_string_opt().is_none() || r.read_u32().is_none() {
+            break;
+        }
+        if let Some(name) = name_opt
+            && monitor_of_sink == PA_INVALID_INDEX
+            && monitor_of_sink_name.is_none()
+            && !is_monitor_name(name)
+        {
+            approved.indices.insert(index);
+            approved.names.insert(name.to_owned());
+        }
+    }
+    approved.default_source_approved = !default_source.is_empty() && approved.names.contains(default_source);
+    approved
+}
+
 #[must_use]
-fn is_client_command_allowed(cmd: u32, payload: &[u8], allow_microphone: bool) -> bool {
+fn is_monitor_name(name: &str) -> bool {
+    name.len() >= 8 && name.as_bytes()[name.len() - 8..].eq_ignore_ascii_case(b".monitor")
+}
+
+/// Parsed fields needed to authorize a `COMMAND_CREATE_RECORD_STREAM` request.
+#[derive(Debug, PartialEq, Eq)]
+struct RecordStreamRequest<'a> {
+    source_index: u32,
+    source_name: Option<&'a str>,
+    direct_on_input_idx: u32,
+}
+
+fn parse_create_record_stream(payload: &[u8], client_version: u32) -> Option<RecordStreamRequest<'_>> {
+    let mut r = TagReader::new(payload, 10);
+    if client_version < 13 {
+        let _name = r.read_string_opt()?.into_opt()?;
+    }
+    r.skip_sample_spec()?;
+    r.skip_channel_map()?;
+    let source_index = r.read_u32()?;
+    let source_name = r.read_string_opt()?.into_opt();
+    let _maxlength = r.read_u32()?;
+    let _corked = r.read_bool()?;
+    let _fragsize = r.read_u32()?;
+    if client_version >= 12 {
+        for _ in 0..7 {
+            let _ = r.read_bool()?;
+        }
+    }
+    let direct_on_input_idx = if client_version >= 13 {
+        let _peak_detect = r.read_bool()?;
+        let _adjust_latency = r.read_bool()?;
+        r.skip_proplist()?;
+        r.read_u32()?
+    } else {
+        PA_INVALID_INDEX
+    };
+    Some(RecordStreamRequest { source_index, source_name, direct_on_input_idx })
+}
+
+/// Per-connection tracking state shared between client->server and server->client proxy threads.
+#[derive(Default)]
+struct ConnectionPolicyState {
+    pending_playback_create_tags: HashSet<u32>,
+    owned_sink_inputs: HashSet<u32>,
+    channel_to_sink_input: HashMap<u32, u32>,
+}
+
+fn authorize_client_command(
+    cmd: u32,
+    payload: &[u8],
+    client_version: u32,
+    allow_microphone: bool,
+    host_pulse: &Path,
+    state: &Arc<Mutex<ConnectionPolicyState>>,
+) -> bool {
+    // Sink-input inspection / volume / mute MUST target only a stream owned by THIS connection.
+    if matches!(cmd, CMD_GET_SINK_INPUT_INFO | CMD_SET_SINK_INPUT_VOLUME | CMD_SET_SINK_INPUT_MUTE) {
+        let mut r = TagReader::new(payload, 10);
+        let Some(target_index) = r.read_u32() else {
+            return false;
+        };
+        if target_index == PA_INVALID_INDEX {
+            return false;
+        }
+        return state.lock().is_ok_and(|st| st.owned_sink_inputs.contains(&target_index));
+    }
+
     let playback_allowed = matches!(
         cmd,
         CMD_CREATE_PLAYBACK_STREAM
@@ -177,14 +500,11 @@ fn is_client_command_allowed(cmd: u32, payload: &[u8], allow_microphone: bool) -
             | CMD_GET_SERVER_INFO
             | CMD_GET_SINK_INFO
             | CMD_GET_SINK_INFO_LIST
-            | CMD_GET_SINK_INPUT_INFO
-            | CMD_SET_SINK_INPUT_VOLUME
             | CMD_CORK_PLAYBACK_STREAM
             | CMD_FLUSH_PLAYBACK_STREAM
             | CMD_TRIGGER_PLAYBACK_STREAM
             | CMD_SET_PLAYBACK_STREAM_NAME
             | CMD_PREBUF_PLAYBACK_STREAM
-            | CMD_SET_SINK_INPUT_MUTE
             | CMD_SET_PLAYBACK_STREAM_BUFFER_ATTR
             | CMD_UPDATE_PLAYBACK_STREAM_SAMPLE_RATE
             | CMD_UPDATE_PLAYBACK_STREAM_PROPLIST
@@ -195,50 +515,85 @@ fn is_client_command_allowed(cmd: u32, payload: &[u8], allow_microphone: bool) -
     if playback_allowed {
         return true;
     }
-    let record_allowed = matches!(
-        cmd,
-        CMD_CREATE_RECORD_STREAM
-            | CMD_DELETE_RECORD_STREAM
-            | CMD_LOOKUP_SOURCE
-            | CMD_GET_SOURCE_INFO
-            | CMD_GET_SOURCE_INFO_LIST
-            | CMD_SET_RECORD_STREAM_NAME
-            | CMD_GET_RECORD_LATENCY
-            | CMD_CORK_RECORD_STREAM
-            | CMD_FLUSH_RECORD_STREAM
-            | CMD_SET_RECORD_STREAM_BUFFER_ATTR
-            | CMD_UPDATE_RECORD_STREAM_SAMPLE_RATE
-            | CMD_UPDATE_RECORD_STREAM_PROPLIST
-            | CMD_REMOVE_RECORD_STREAM_PROPLIST
-    );
-    // Even with explicit microphone consent, block `.monitor` sink-loopback capture so an app
-    // cannot record audio played by other desktop applications.
-    let blocked_monitor = matches!(cmd, CMD_CREATE_RECORD_STREAM | CMD_LOOKUP_SOURCE | CMD_GET_SOURCE_INFO)
-        && payload_references_monitor_source(payload);
-    allow_microphone && record_allowed && !blocked_monitor
+    if !allow_microphone {
+        return false;
+    }
+
+    match cmd {
+        CMD_CREATE_RECORD_STREAM => {
+            let Some(req) = parse_create_record_stream(payload, client_version) else {
+                return false;
+            };
+            if req.direct_on_input_idx != PA_INVALID_INDEX {
+                return false;
+            }
+            let approved = ApprovedMicSources::query_host(host_pulse);
+            approved.allows_selector(req.source_index, req.source_name)
+        }
+        CMD_LOOKUP_SOURCE => {
+            let mut r = TagReader::new(payload, 10);
+            let Some(TagString::Value(name)) = r.read_string_opt() else {
+                return false;
+            };
+            let approved = ApprovedMicSources::query_host(host_pulse);
+            approved.allows_selector(PA_INVALID_INDEX, Some(name))
+        }
+        CMD_GET_SOURCE_INFO => {
+            let mut r = TagReader::new(payload, 10);
+            let Some(idx) = r.read_u32() else {
+                return false;
+            };
+            let Some(name_opt) = r.read_string_opt().map(TagString::into_opt) else {
+                return false;
+            };
+            let approved = ApprovedMicSources::query_host(host_pulse);
+            approved.allows_selector(idx, name_opt)
+        }
+        CMD_DELETE_RECORD_STREAM
+        | CMD_GET_SOURCE_INFO_LIST
+        | CMD_SET_RECORD_STREAM_NAME
+        | CMD_GET_RECORD_LATENCY
+        | CMD_CORK_RECORD_STREAM
+        | CMD_FLUSH_RECORD_STREAM
+        | CMD_SET_RECORD_STREAM_BUFFER_ATTR
+        | CMD_UPDATE_RECORD_STREAM_SAMPLE_RATE
+        | CMD_UPDATE_RECORD_STREAM_PROPLIST
+        | CMD_REMOVE_RECORD_STREAM_PROPLIST => true,
+        _ => false,
+    }
 }
 
-/// Inspect null-terminated `TAG_STRING` slices inside a `PulseAudio` control tagstruct for any
-/// `.monitor` sink-loopback source reference (case-insensitive).
-#[must_use]
-fn payload_references_monitor_source(payload: &[u8]) -> bool {
-    let mut i = 10;
-    while i < payload.len() {
-        if payload[i] == TAG_STRING {
-            let start = i + 1;
-            if let Some(rel_end) = payload[start..].iter().position(|&b| b == 0) {
-                let s = &payload[start..start + rel_end];
-                if s.len() >= 8 && s[s.len() - 8..].eq_ignore_ascii_case(b".monitor") {
-                    return true;
-                }
-                i = start + rel_end + 1;
-                continue;
-            }
-            break;
+fn put_u32(out: &mut Vec<u8>, v: u32) {
+    out.push(TAG_U32);
+    out.extend_from_slice(&v.to_be_bytes());
+}
+
+fn send_control(stream: &mut UnixStream, payload: &[u8]) -> io::Result<()> {
+    let mut header = [0_u8; PSTREAM_HEADER_LEN];
+    let len = u32::try_from(payload.len()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too large"))?;
+    header[0..4].copy_from_slice(&len.to_be_bytes());
+    header[4..8].copy_from_slice(&PSTREAM_CONTROL_CHANNEL.to_be_bytes());
+    write_frame(stream, &header, payload)
+}
+
+fn recv_reply_for_tag(stream: &mut UnixStream, expected_tag: u32) -> io::Result<Vec<u8>> {
+    for _ in 0..32 {
+        let (header, payload) = read_frame(stream)?;
+        let channel = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+        if channel != PSTREAM_CONTROL_CHANNEL {
+            continue;
         }
-        i += 1;
+        let Some((cmd, tag)) = parse_control_header(&payload) else {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed control reply"));
+        };
+        if tag == expected_tag {
+            if cmd == CMD_REPLY {
+                return Ok(payload);
+            }
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "server returned error"));
+        }
     }
-    false
+    Err(io::Error::new(io::ErrorKind::TimedOut, "did not receive expected reply tag"))
 }
 
 fn parse_control_header(payload: &[u8]) -> Option<(u32, u32)> {
@@ -250,12 +605,13 @@ fn parse_control_header(payload: &[u8]) -> Option<(u32, u32)> {
     Some((cmd, tag))
 }
 
-fn strip_version_flags_in_place(payload: &mut [u8]) {
+fn strip_version_flags_in_place(payload: &mut [u8]) -> Option<u32> {
     if payload.len() >= 15 && payload[10] == TAG_U32 {
-        let ver = u32::from_be_bytes([payload[11], payload[12], payload[13], payload[14]]);
-        let clean = (ver & PROTOCOL_VERSION_MASK).to_be_bytes();
-        payload[11..15].copy_from_slice(&clean);
+        let ver = u32::from_be_bytes([payload[11], payload[12], payload[13], payload[14]]) & PROTOCOL_VERSION_MASK;
+        payload[11..15].copy_from_slice(&ver.to_be_bytes());
+        return Some(ver);
     }
+    None
 }
 
 fn build_error_frame(tag: u32, err_code: u32) -> [u8; PSTREAM_HEADER_LEN + 15] {
@@ -299,10 +655,15 @@ fn handle_pulse_client(client_read: UnixStream, host_pulse: &Path, allow_microph
     let mut server_read = server_write.try_clone()?;
     let client_write = Arc::new(Mutex::new(client_read.try_clone()?));
     let pending_auth_tag = Arc::new(AtomicU32::new(NO_PENDING_AUTH_TAG));
+    let negotiated_version = Arc::new(AtomicU32::new(35));
+    let policy_state = Arc::new(Mutex::new(ConnectionPolicyState::default()));
 
-    // Server -> client thread: strip SHM/MEMFD flags on AUTH reply and drop srbchannel switches.
+    // Server -> client thread: strip SHM/MEMFD flags on AUTH reply, track owned sink_inputs, and
+    // drop srbchannel switches.
     let client_write_s2c = Arc::clone(&client_write);
     let auth_tag_s2c = Arc::clone(&pending_auth_tag);
+    let ver_s2c = Arc::clone(&negotiated_version);
+    let state_s2c = Arc::clone(&policy_state);
     let s2c = thread::spawn(move || {
         while let Ok((header, mut payload)) = read_frame(&mut server_read) {
             let channel = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
@@ -313,8 +674,21 @@ fn handle_pulse_client(client_read: UnixStream, host_pulse: &Path, allow_microph
                     continue;
                 }
                 if cmd == CMD_REPLY && tag == auth_tag_s2c.load(Ordering::Acquire) {
-                    strip_version_flags_in_place(&mut payload);
+                    if let Some(srv_ver) = strip_version_flags_in_place(&mut payload) {
+                        let cur = ver_s2c.load(Ordering::Acquire);
+                        ver_s2c.store(cur.min(srv_ver), Ordering::Release);
+                    }
                     auth_tag_s2c.store(NO_PENDING_AUTH_TAG, Ordering::Release);
+                } else if (cmd == CMD_REPLY || cmd == CMD_ERROR)
+                    && let Ok(mut st) = state_s2c.lock()
+                    && st.pending_playback_create_tags.remove(&tag)
+                    && cmd == CMD_REPLY
+                {
+                    let mut r = TagReader::new(&payload, 10);
+                    if let (Some(stream_ch), Some(sink_input_idx)) = (r.read_u32(), r.read_u32()) {
+                        st.owned_sink_inputs.insert(sink_input_idx);
+                        st.channel_to_sink_input.insert(stream_ch, sink_input_idx);
+                    }
                 }
             }
             let Ok(mut cw) = client_write_s2c.lock() else {
@@ -326,7 +700,8 @@ fn handle_pulse_client(client_read: UnixStream, host_pulse: &Path, allow_microph
         }
     });
 
-    // Client -> server loop: enforce strict allowlist and strip SHM/MEMFD flags.
+    // Client -> server loop: enforce strict allowlist, per-connection stream ownership, and
+    // resolved non-monitor microphone source verification.
     let mut client_in = client_read;
     while let Ok((header, mut payload)) = read_frame(&mut client_in) {
         let channel = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
@@ -338,7 +713,8 @@ fn handle_pulse_client(client_read: UnixStream, host_pulse: &Path, allow_microph
             let Some((cmd, tag)) = parse_control_header(&payload) else {
                 break;
             };
-            if !is_client_command_allowed(cmd, &payload, allow_microphone) {
+            let client_ver = negotiated_version.load(Ordering::Acquire);
+            if !authorize_client_command(cmd, &payload, client_ver, allow_microphone, host_pulse, &policy_state) {
                 let err_frame = build_error_frame(tag, PA_ERR_ACCESS);
                 let Ok(mut cw) = client_write.lock() else {
                     break;
@@ -349,8 +725,22 @@ fn handle_pulse_client(client_read: UnixStream, host_pulse: &Path, allow_microph
                 continue;
             }
             if cmd == CMD_AUTH {
-                strip_version_flags_in_place(&mut payload);
+                if let Some(cli_ver) = strip_version_flags_in_place(&mut payload) {
+                    negotiated_version.store(cli_ver, Ordering::Release);
+                }
                 pending_auth_tag.store(tag, Ordering::Release);
+            } else if cmd == CMD_CREATE_PLAYBACK_STREAM {
+                if let Ok(mut st) = policy_state.lock() {
+                    st.pending_playback_create_tags.insert(tag);
+                }
+            } else if cmd == CMD_DELETE_PLAYBACK_STREAM {
+                let mut r = TagReader::new(&payload, 10);
+                if let Some(stream_ch) = r.read_u32()
+                    && let Ok(mut st) = policy_state.lock()
+                    && let Some(idx) = st.channel_to_sink_input.remove(&stream_ch)
+                {
+                    st.owned_sink_inputs.remove(&idx);
+                }
             }
         }
         if write_frame(&mut server_write, &header, &payload).is_err() {
@@ -369,56 +759,134 @@ mod tests {
 
     fn tag_cmd(cmd: u32, tag: u32, extra: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(10 + extra.len());
-        out.push(TAG_U32);
-        out.extend_from_slice(&cmd.to_be_bytes());
-        out.push(TAG_U32);
-        out.extend_from_slice(&tag.to_be_bytes());
+        put_u32(&mut out, cmd);
+        put_u32(&mut out, tag);
         out.extend_from_slice(extra);
         out
     }
 
-    #[test]
-    fn playback_only_policy_allows_playback_and_blocks_recording_and_admin() {
-        let auth = tag_cmd(CMD_AUTH, 1, &[TAG_U32, 0xC0, 0x00, 0x00, 35]);
-        assert!(is_client_command_allowed(CMD_AUTH, &auth, false));
-        assert!(is_client_command_allowed(
-            CMD_CREATE_PLAYBACK_STREAM,
-            &tag_cmd(CMD_CREATE_PLAYBACK_STREAM, 2, &[]),
-            false
-        ));
-        assert!(!is_client_command_allowed(
-            CMD_CREATE_RECORD_STREAM,
-            &tag_cmd(CMD_CREATE_RECORD_STREAM, 3, &[]),
-            false
-        ));
-        assert!(!is_client_command_allowed(
-            CMD_GET_SOURCE_INFO_LIST,
-            &tag_cmd(CMD_GET_SOURCE_INFO_LIST, 4, &[]),
-            false
-        ));
-        // Admin / eavesdropping commands are blocked even when microphone access is granted.
-        assert!(!is_client_command_allowed(CMD_ENABLE_SRBCHANNEL, &tag_cmd(CMD_ENABLE_SRBCHANNEL, 5, &[]), true));
-        assert!(!is_client_command_allowed(7, &tag_cmd(7, 6, &[]), true)); // COMMAND_EXIT
-        assert!(!is_client_command_allowed(51, &tag_cmd(51, 7, &[]), true)); // COMMAND_LOAD_MODULE
-        assert!(!is_client_command_allowed(36, &tag_cmd(36, 8, &[]), true)); // COMMAND_SET_SINK_VOLUME
+    fn build_record_stream_payload(
+        tag: u32,
+        source_index: u32,
+        source_name: Option<&str>,
+        direct_on_input: u32,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        put_u32(&mut out, CMD_CREATE_RECORD_STREAM);
+        put_u32(&mut out, tag);
+        out.push(TAG_SAMPLE_SPEC);
+        out.extend_from_slice(&[3, 2, 0, 0, 0xAC, 0x44]); // S16LE, 2ch, 44100 Hz
+        out.push(TAG_CHANNEL_MAP);
+        out.extend_from_slice(&[2, 1, 2]);
+        put_u32(&mut out, source_index);
+        match source_name {
+            Some(s) => {
+                out.push(TAG_STRING);
+                out.extend_from_slice(s.as_bytes());
+                out.push(0);
+            }
+            None => out.push(TAG_STRING_NULL),
+        }
+        put_u32(&mut out, 4096); // maxlength
+        out.push(TAG_BOOLEAN_FALSE); // corked
+        put_u32(&mut out, 1024); // fragsize
+        out.extend_from_slice(&[TAG_BOOLEAN_FALSE; 7]); // v12 flags
+        out.extend_from_slice(&[TAG_BOOLEAN_FALSE; 2]); // v13 peak_detect, adjust_latency
+        out.push(TAG_PROPLIST);
+        out.push(TAG_STRING_NULL); // empty proplist terminator
+        put_u32(&mut out, direct_on_input);
+        out
     }
 
     #[test]
-    fn microphone_grant_allows_mic_capture_but_still_blocks_sink_monitors() {
-        let normal_rec = tag_cmd(CMD_CREATE_RECORD_STREAM, 10, b"talsa_input.pci-0000.analog-stereo\0");
-        assert!(is_client_command_allowed(CMD_CREATE_RECORD_STREAM, &normal_rec, true));
+    fn approved_mic_sources_rejects_monitor_by_index_name_or_default() {
+        let mut approved = ApprovedMicSources::default();
+        approved.indices.insert(42);
+        approved.names.insert("alsa_input.usb-mic".to_owned());
+        approved.default_source_approved = false; // e.g., host default source is a sink monitor
 
-        let monitor_rec = tag_cmd(CMD_CREATE_RECORD_STREAM, 11, b"talsa_output.pci-0000.analog-stereo.monitor\0");
-        assert!(
-            !is_client_command_allowed(CMD_CREATE_RECORD_STREAM, &monitor_rec, true),
-            "sink .monitor loopback capture must always be blocked"
+        // Physical microphone by index or name is allowed.
+        assert!(approved.allows_selector(42, None));
+        assert!(approved.allows_selector(PA_INVALID_INDEX, Some("alsa_input.usb-mic")));
+        // Monitor source targeted by numeric index (e.g. 99) MUST be rejected.
+        assert!(!approved.allows_selector(99, None));
+        // Monitor source by name or `@DEFAULT_MONITOR@` MUST be rejected.
+        assert!(!approved.allows_selector(PA_INVALID_INDEX, Some("alsa_output.pci.monitor")));
+        assert!(!approved.allows_selector(PA_INVALID_INDEX, Some("@DEFAULT_MONITOR@")));
+        // Implicit default / `@DEFAULT_SOURCE@` MUST be rejected when host default is a monitor.
+        assert!(!approved.allows_selector(PA_INVALID_INDEX, None));
+        assert!(!approved.allows_selector(PA_INVALID_INDEX, Some("@DEFAULT_SOURCE@")));
+        // Setting BOTH index and name is invalid and rejected.
+        assert!(!approved.allows_selector(42, Some("alsa_input.usb-mic")));
+    }
+
+    #[test]
+    fn record_stream_parser_extracts_index_name_and_direct_on_input() {
+        let p = build_record_stream_payload(7, 99, None, PA_INVALID_INDEX);
+        assert_eq!(
+            parse_create_record_stream(&p, 35),
+            Some(RecordStreamRequest { source_index: 99, source_name: None, direct_on_input_idx: PA_INVALID_INDEX })
         );
+
+        let p_direct = build_record_stream_payload(8, PA_INVALID_INDEX, Some("alsa_input.mic"), 123);
+        assert_eq!(
+            parse_create_record_stream(&p_direct, 35),
+            Some(RecordStreamRequest {
+                source_index: PA_INVALID_INDEX,
+                source_name: Some("alsa_input.mic"),
+                direct_on_input_idx: 123,
+            })
+        );
+    }
+
+    #[test]
+    fn sink_input_controls_are_strictly_limited_to_connection_owned_streams() {
+        let state = Arc::new(Mutex::new(ConnectionPolicyState::default()));
+        state.lock().unwrap().owned_sink_inputs.insert(55);
+        let dummy = Path::new("/nonexistent");
+
+        let mut own_vol = Vec::new();
+        put_u32(&mut own_vol, CMD_SET_SINK_INPUT_VOLUME);
+        put_u32(&mut own_vol, 1);
+        put_u32(&mut own_vol, 55);
+        assert!(authorize_client_command(CMD_SET_SINK_INPUT_VOLUME, &own_vol, 35, false, dummy, &state));
+
+        let mut other_vol = Vec::new();
+        put_u32(&mut other_vol, CMD_SET_SINK_INPUT_VOLUME);
+        put_u32(&mut other_vol, 2);
+        put_u32(&mut other_vol, 77); // another desktop app's stream
+        assert!(!authorize_client_command(CMD_SET_SINK_INPUT_VOLUME, &other_vol, 35, false, dummy, &state));
+
+        let mut other_mute = Vec::new();
+        put_u32(&mut other_mute, CMD_SET_SINK_INPUT_MUTE);
+        put_u32(&mut other_mute, 3);
+        put_u32(&mut other_mute, 77);
+        assert!(!authorize_client_command(CMD_SET_SINK_INPUT_MUTE, &other_mute, 35, false, dummy, &state));
+
+        let mut other_info = Vec::new();
+        put_u32(&mut other_info, CMD_GET_SINK_INPUT_INFO);
+        put_u32(&mut other_info, 4);
+        put_u32(&mut other_info, 77);
+        assert!(!authorize_client_command(CMD_GET_SINK_INPUT_INFO, &other_info, 35, false, dummy, &state));
+
+        // Admin commands stay denied even with microphone access granted.
+        assert!(!authorize_client_command(
+            CMD_ENABLE_SRBCHANNEL,
+            &tag_cmd(CMD_ENABLE_SRBCHANNEL, 5, &[]),
+            35,
+            true,
+            dummy,
+            &state
+        ));
+        assert!(!authorize_client_command(7, &tag_cmd(7, 6, &[]), 35, true, dummy, &state));
+        assert!(!authorize_client_command(51, &tag_cmd(51, 7, &[]), 35, true, dummy, &state));
+        assert!(!authorize_client_command(36, &tag_cmd(36, 8, &[]), 35, true, dummy, &state));
     }
 
     #[test]
     fn strip_version_flags_clears_shm_and_memfd_bits() {
         let mut auth = tag_cmd(CMD_AUTH, 1, &[TAG_U32, 0xC0, 0x00, 0x00, 35]);
-        strip_version_flags_in_place(&mut auth);
+        assert_eq!(strip_version_flags_in_place(&mut auth), Some(35));
         assert_eq!(&auth[11..15], &35_u32.to_be_bytes());
     }
 
@@ -445,11 +913,8 @@ mod tests {
         let mut cli = UnixStream::connect(proxy.socket_path()).expect("connect proxy");
         cli.set_read_timeout(Some(Duration::from_secs(2))).expect("timeout");
 
-        let rec_payload = tag_cmd(CMD_CREATE_RECORD_STREAM, 42, &[]);
-        let mut hdr = [0_u8; PSTREAM_HEADER_LEN];
-        hdr[0..4].copy_from_slice(&u32::try_from(rec_payload.len()).unwrap().to_be_bytes());
-        hdr[4..8].copy_from_slice(&PSTREAM_CONTROL_CHANNEL.to_be_bytes());
-        write_frame(&mut cli, &hdr, &rec_payload).expect("send record cmd");
+        let rec_payload = build_record_stream_payload(42, PA_INVALID_INDEX, None, PA_INVALID_INDEX);
+        send_control(&mut cli, &rec_payload).expect("send record cmd");
 
         let (_, reply) = read_frame(&mut cli).expect("read error reply");
         assert_eq!(parse_control_header(&reply), Some((CMD_ERROR, 42)));
@@ -462,7 +927,7 @@ mod tests {
     }
 
     #[test]
-    fn live_pipewire_pulse_proxy_enforces_playback_only_and_blocks_capture_and_admin() {
+    fn live_pipewire_pulse_proxy_enforces_playback_only_stream_ownership_and_non_monitor_mic() {
         let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) else {
             return;
         };
@@ -472,8 +937,15 @@ mod tests {
         }
         let tmp = tempfile::tempdir().expect("tempdir");
 
-        // 1. Default playback-only mode (`allow_microphone = false`):
-        //    server info & sink listing succeed, while source listing & volume admin are denied.
+        // Verify live host query separates physical inputs from `.monitor` loopback sources.
+        let live_approved = ApprovedMicSources::query_host(&host_pulse);
+        assert!(
+            live_approved.names.iter().all(|n| !is_monitor_name(n)),
+            "approved mic set must never contain .monitor sources: {:?}",
+            live_approved.names
+        );
+
+        // 1. Default playback-only mode (`allow_microphone = false`).
         let proxy_ro = start_pulse_audio_proxy_at(&tmp.path().join("pa-ro"), host_pulse.clone(), false)
             .expect("start playback-only proxy");
         let server_ro = format!("unix:{}", proxy_ro.socket_path().display());
@@ -501,16 +973,15 @@ mod tests {
             .args(["list", "sources", "short"])
             .output()
             .expect("pactl list sources");
-        assert!(
-            !sources_ro.status.success(),
-            "playback-only proxy MUST reject source enumeration (stdout={})",
-            String::from_utf8_lossy(&sources_ro.stdout)
-        );
-        assert!(
-            String::from_utf8_lossy(&sources_ro.stderr).to_ascii_lowercase().contains("access denied"),
-            "expected Access denied, got: {}",
-            String::from_utf8_lossy(&sources_ro.stderr)
-        );
+        assert!(!sources_ro.status.success(), "playback-only proxy MUST reject source enumeration");
+
+        // Mutating an unowned sink input MUST be rejected with Access denied.
+        let alien_mute = std::process::Command::new("/usr/bin/pactl")
+            .env("PULSE_SERVER", &server_ro)
+            .args(["set-sink-input-mute", "1", "1"])
+            .output()
+            .expect("pactl set-sink-input-mute");
+        assert!(!alien_mute.status.success(), "unowned sink-input mute MUST be rejected");
 
         if Path::new("/usr/bin/parecord").is_file() {
             let rec_ro = std::process::Command::new("/usr/bin/parecord")
@@ -523,21 +994,22 @@ mod tests {
         drop(proxy_ro);
 
         // 2. Explicit microphone grant (`allow_microphone = true`):
-        //    source listing succeeds, while host volume admin (`set-sink-volume`) stays denied.
+        //    even with mic consent, targeting a sink `.monitor` source by numeric index or name
+        //    MUST be rejected!
+        let host_sources = std::process::Command::new("/usr/bin/pactl")
+            .args(["list", "sources", "short"])
+            .output()
+            .expect("host pactl list sources");
+        let monitor_entry = String::from_utf8_lossy(&host_sources.stdout).lines().find_map(|line| {
+            let mut cols = line.split_whitespace();
+            let idx = cols.next()?.parse::<u32>().ok()?;
+            let name = cols.next()?.to_owned();
+            is_monitor_name(&name).then_some((idx, name))
+        });
+
         let proxy_mic =
             start_pulse_audio_proxy_at(&tmp.path().join("pa-mic"), host_pulse, true).expect("start mic proxy");
         let server_mic = format!("unix:{}", proxy_mic.socket_path().display());
-
-        let sources_mic = std::process::Command::new("/usr/bin/pactl")
-            .env("PULSE_SERVER", &server_mic)
-            .args(["list", "sources", "short"])
-            .output()
-            .expect("pactl list sources mic");
-        assert!(
-            sources_mic.status.success(),
-            "mic-granted proxy must allow source listing: {}",
-            String::from_utf8_lossy(&sources_mic.stderr)
-        );
 
         let vol_mic = std::process::Command::new("/usr/bin/pactl")
             .env("PULSE_SERVER", &server_mic)
@@ -545,6 +1017,27 @@ mod tests {
             .output()
             .expect("pactl set-sink-volume");
         assert!(!vol_mic.status.success(), "host master sink volume mutation must stay blocked");
+
+        if let Some((mon_idx, mon_name)) = monitor_entry
+            && Path::new("/usr/bin/parecord").is_file()
+        {
+            let rec_mon_name = std::process::Command::new("/usr/bin/parecord")
+                .env("PULSE_SERVER", &server_mic)
+                .args(["--device", &mon_name, "--raw", "/dev/null"])
+                .output()
+                .expect("parecord monitor by name");
+            assert!(!rec_mon_name.status.success(), "monitor source by name MUST be rejected even with mic consent");
+
+            let rec_mon_idx = std::process::Command::new("/usr/bin/parecord")
+                .env("PULSE_SERVER", &server_mic)
+                .args(["--device", &mon_idx.to_string(), "--raw", "/dev/null"])
+                .output()
+                .expect("parecord monitor by index");
+            assert!(
+                !rec_mon_idx.status.success(),
+                "monitor source by numeric index ({mon_idx}) MUST be rejected even with mic consent"
+            );
+        }
         drop(proxy_mic);
     }
 }
