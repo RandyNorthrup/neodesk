@@ -9,7 +9,7 @@
 //! router/bridge, zero privileged daemon, and zero internal translation-layer branding.
 
 use std::fs::{self, File};
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd, AsRawFd as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -476,22 +476,142 @@ fn check_android_web_filter_allowed() -> Result<(), String> {
     Ok(())
 }
 
-fn safe_extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
-    fs::create_dir_all(dest).map_err(|err| format!("Could not create staging folder: {err}"))?;
-    let output = Command::new(BSDTAR)
-        .args(["-xf"])
+/// RAII guard that always removes a temporary staging directory on scope exit (including early
+/// error returns such as ZIP-bomb rejections or `ENOSPC`), preventing partial data leaks.
+struct ScopedDirGuard(PathBuf);
+
+impl Drop for ScopedDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const MAX_BUNDLE_ENTRIES: usize = 256;
+const MAX_BUNDLE_EXTRACTED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MIN_BUNDLE_BUDGET_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_BUNDLE_EXPANSION_FACTOR: u64 = 16;
+
+fn is_safe_bundle_member_name(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('/') || name.contains('\\') || name.contains('\0') {
+        return false;
+    }
+    Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+fn extract_bundle_member_bounded(
+    archive: &Path,
+    member: &str,
+    dest_file: &Path,
+    remaining_bytes: &mut u64,
+) -> Result<(), String> {
+    if let Some(parent) = dest_file.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("Could not prepare staging subfolder: {err}"))?;
+    }
+    let mut child = Command::new(BSDTAR)
+        .args(["-xOf"])
         .arg(archive)
-        .arg("-C")
-        .arg(dest)
+        .arg("--")
+        .arg(member)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|err| format!("Could not unpack application archive: {err}"))?;
-    if !output.status.success() {
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("Could not unpack {}.", archive.display()));
+    };
+    let mut out = match File::create(dest_file) {
+        Ok(f) => f,
+        Err(err) => {
+            drop(stdout);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Could not write staged file: {err}"));
+        }
+    };
+    let mut buf = [0_u8; 16 * 1024];
+    loop {
+        let n = match stdout.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => {
+                drop(stdout);
+                drop(out);
+                let _ = fs::remove_file(dest_file);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Could not read application archive: {err}"));
+            }
+        };
+        let n_u64 = n as u64;
+        if n_u64 > *remaining_bytes {
+            drop(stdout);
+            drop(out);
+            let _ = fs::remove_file(dest_file);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Application bundle exceeds the maximum allowed unpacked size.".to_owned());
+        }
+        if let Err(err) = out.write_all(&buf[..n]) {
+            drop(stdout);
+            drop(out);
+            let _ = fs::remove_file(dest_file);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Could not unpack application archive: {err}"));
+        }
+        *remaining_bytes -= n_u64;
+    }
+    drop(stdout);
+    drop(out);
+    let status = child.wait().map_err(|err| format!("Could not unpack application archive: {err}"))?;
+    if !status.success() {
+        let _ = fs::remove_file(dest_file);
         return Err(format!("Could not unpack {}.", archive.display()));
     }
     Ok(())
+}
+
+fn safe_extract_archive_with_limits(
+    archive: &Path,
+    dest: &Path,
+    max_entries: usize,
+    max_total_bytes: u64,
+) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|err| format!("Could not create staging folder: {err}"))?;
+    let members = neodesk_compat_core::android::list_zip_entry_names(archive)
+        .map_err(|_| format!("Could not inspect {}.", archive.display()))?;
+    if members.len() > max_entries {
+        return Err("Application bundle contains too many archive entries.".to_owned());
+    }
+    let archive_bytes = fs::metadata(archive).map_or(0, |m| m.len());
+    let ratio_cap = archive_bytes.saturating_mul(MAX_BUNDLE_EXPANSION_FACTOR).max(MIN_BUNDLE_BUDGET_BYTES);
+    let mut remaining_bytes = max_total_bytes.min(ratio_cap);
+
+    for member in members {
+        if member.ends_with('/') {
+            continue;
+        }
+        let wanted = Path::new(&member)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("apk") || e.eq_ignore_ascii_case("obb"));
+        if !wanted {
+            continue;
+        }
+        if !is_safe_bundle_member_name(&member) {
+            return Err("Application bundle contains an unsafe file path.".to_owned());
+        }
+        let target = dest.join(&member);
+        extract_bundle_member_bounded(archive, &member, &target, &mut remaining_bytes)?;
+    }
+    Ok(())
+}
+
+fn safe_extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
+    safe_extract_archive_with_limits(archive, dest, MAX_BUNDLE_ENTRIES, MAX_BUNDLE_EXTRACTED_BYTES)
 }
 
 fn pick_base_apk(extracted_apks: &[PathBuf], package_name: &str) -> Option<PathBuf> {
@@ -613,88 +733,62 @@ fn install_split_android_bundle(
 ) -> Result<(PathBuf, Option<ApkSignatureInfo>), String> {
     let stage = dirs.cache_home.join(format!("neodesk/apk-stage-{}-{}", info.package_name, std::process::id()));
     let _ = fs::remove_dir_all(&stage);
+    let stage_guard = ScopedDirGuard(stage.clone());
     safe_extract_archive(package_path, &stage)?;
 
     let mut extracted_apks = Vec::new();
     collect_files_with_ext(&stage, "apk", &mut extracted_apks);
     extracted_apks.sort();
-    let base_apk = pick_base_apk(&extracted_apks, &info.package_name).ok_or_else(|| {
-        let _ = fs::remove_dir_all(&stage);
-        format!("No installable APK found inside {}.", package_path.display())
-    })?;
-    if let Err(err) = reconcile_bundle_metadata_from_base_apk(info, &base_apk) {
-        let _ = fs::remove_dir_all(&stage);
-        return Err(err);
-    }
+    let base_apk = pick_base_apk(&extracted_apks, &info.package_name)
+        .ok_or_else(|| format!("No installable APK found inside {}.", package_path.display()))?;
+    reconcile_bundle_metadata_from_base_apk(info, &base_apk)?;
 
     let dest_apk = installed_apk_path(dirs, &info.package_name);
     let splits_dir = installed_splits_dir(dirs, &info.package_name);
 
     let companion_splits: Vec<&PathBuf> = extracted_apks.iter().filter(|p| *p != &base_apk).collect();
     on_status(&format!("Verifying signatures for {}…", info.app_name));
-    let verified_sig =
-        verify_install_or_update_signers(dirs, info, &base_apk, &companion_splits).inspect_err(|_| {
-            let _ = fs::remove_dir_all(&stage);
-        })?;
+    let verified_sig = verify_install_or_update_signers(dirs, info, &base_apk, &companion_splits)?;
 
     let tmp_splits = installed_apks_dir(dirs).join(format!("{}.splits.tmp.{}", info.package_name, std::process::id()));
     let _ = fs::remove_dir_all(&tmp_splits);
+    let _tmp_splits_guard = ScopedDirGuard(tmp_splits.clone());
     if !companion_splits.is_empty() {
-        fs::create_dir_all(&tmp_splits).map_err(|err| {
-            let _ = fs::remove_dir_all(&stage);
-            format!("Could not prepare split application folder: {err}")
-        })?;
+        fs::create_dir_all(&tmp_splits).map_err(|err| format!("Could not prepare split application folder: {err}"))?;
         for split in &companion_splits {
             if let Some(fname) = split.file_name() {
-                fs::copy(split, tmp_splits.join(fname)).map_err(|err| {
-                    let _ = fs::remove_dir_all(&tmp_splits);
-                    let _ = fs::remove_dir_all(&stage);
-                    format!("Could not install companion application file: {err}")
-                })?;
+                fs::copy(split, tmp_splits.join(fname))
+                    .map_err(|err| format!("Could not install companion application file: {err}"))?;
             }
         }
     }
 
     let tmp_apk = dest_apk.with_extension("apk.tmp");
-    fs::copy(&base_apk, &tmp_apk).map_err(|err| {
-        let _ = fs::remove_dir_all(&tmp_splits);
-        let _ = fs::remove_dir_all(&stage);
-        format!("Could not install base APK: {err}")
-    })?;
+    fs::copy(&base_apk, &tmp_apk).map_err(|err| format!("Could not install base APK: {err}"))?;
     fs::rename(&tmp_apk, &dest_apk).map_err(|err| {
         let _ = fs::remove_file(&tmp_apk);
-        let _ = fs::remove_dir_all(&tmp_splits);
-        let _ = fs::remove_dir_all(&stage);
         format!("Could not finalize base APK: {err}")
     })?;
 
     let _ = fs::remove_dir_all(&splits_dir);
     if tmp_splits.is_dir() {
-        fs::rename(&tmp_splits, &splits_dir).map_err(|err| {
-            let _ = fs::remove_dir_all(&tmp_splits);
-            let _ = fs::remove_dir_all(&stage);
-            format!("Could not finalize split application folder: {err}")
-        })?;
+        fs::rename(&tmp_splits, &splits_dir)
+            .map_err(|err| format!("Could not finalize split application folder: {err}"))?;
     }
 
     let mut obbs = Vec::new();
     collect_files_with_ext(&stage, "obb", &mut obbs);
     if !obbs.is_empty() {
         let obb_dest = app_obb_dir(dirs, &info.package_name);
-        fs::create_dir_all(&obb_dest).map_err(|err| {
-            let _ = fs::remove_dir_all(&stage);
-            format!("Could not prepare expansion data folder: {err}")
-        })?;
+        fs::create_dir_all(&obb_dest).map_err(|err| format!("Could not prepare expansion data folder: {err}"))?;
         for obb in obbs {
             if let Some(fname) = obb.file_name() {
-                fs::copy(&obb, obb_dest.join(fname)).map_err(|err| {
-                    let _ = fs::remove_dir_all(&stage);
-                    format!("Could not install expansion data file: {err}")
-                })?;
+                fs::copy(&obb, obb_dest.join(fname))
+                    .map_err(|err| format!("Could not install expansion data file: {err}"))?;
             }
         }
     }
-    let _ = fs::remove_dir_all(&stage);
+    drop(stage_guard);
     let icon_src = if extract_package_icon(package_path, &dirs.cache_home.join("neodesk/icon-probe.tmp")).is_ok() {
         let _ = fs::remove_file(dirs.cache_home.join("neodesk/icon-probe.tmp"));
         package_path.to_path_buf()
@@ -2402,6 +2496,54 @@ mod tests {
         let err = install_android_package_only(&dirs, &spoof_xapk, &|_| {})
             .expect_err("mismatched outer manifest.json vs base.apk must be rejected");
         assert!(err.contains("bundle metadata does not match"), "unexpected error: {err}");
+
+        let _ = fs::remove_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn split_bundle_extraction_aborts_zip_bomb_and_cleans_staging_dir() {
+        let dirs = temp_dirs("apks-bomb");
+        let work = dirs.home.join("work");
+        fs::create_dir_all(&work).expect("work dir");
+
+        // Build a ~10 KiB compressed `.apks` bundle whose `base.apk` expands to 8 MiB of zeros.
+        let bomb_dir = work.join("bomb-src");
+        fs::create_dir_all(&bomb_dir).expect("bomb src");
+        fs::write(bomb_dir.join("base.apk"), vec![0_u8; 8 * 1024 * 1024]).expect("write bomb member");
+        let bomb_apks = work.join("bomb.apks");
+        let st = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&bomb_apks)
+            .args(["-C"])
+            .arg(&bomb_dir)
+            .arg("base.apk")
+            .status()
+            .expect("zip bomb");
+        assert!(st.success());
+        assert!(fs::metadata(&bomb_apks).expect("bomb meta").len() < 32 * 1024);
+
+        let err = install_android_package_only(&dirs, &bomb_apks, &|_| {})
+            .expect_err("compressed bundle bomb must abort before writing 8 MiB to disk");
+        assert!(err.contains("maximum allowed unpacked size"), "unexpected error: {err}");
+
+        // ScopedDirGuard MUST leave zero leftover `apk-stage-*` directories in cache.
+        let cache_neodesk = dirs.cache_home.join("neodesk");
+        let leftovers: Vec<_> = fs::read_dir(&cache_neodesk)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("apk-stage-"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover staging dirs after bomb abort: {leftovers:?}");
+
+        // Too-many-entries limit and traversal rejection checks.
+        let stage_check = work.join("stage-check");
+        let limit_err = safe_extract_archive_with_limits(&bomb_apks, &stage_check, 0, MAX_BUNDLE_EXTRACTED_BYTES)
+            .expect_err("zero max_entries must reject bundle");
+        assert!(limit_err.contains("too many archive entries"), "unexpected error: {limit_err}");
+        assert!(!is_safe_bundle_member_name("../escape.apk"));
+        assert!(!is_safe_bundle_member_name("/etc/passwd.apk"));
+        assert!(is_safe_bundle_member_name("splits/base.apk"));
 
         let _ = fs::remove_dir_all(&dirs.home);
     }

@@ -330,6 +330,14 @@ fn read_u32_le(bytes: &[u8], off: usize) -> Option<u32> {
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
+/// List all ZIP central-directory member names without extracting any payloads.
+///
+/// # Errors
+/// Returns an I/O error if `path` cannot be read or is not a valid ZIP archive.
+pub fn list_zip_entry_names(path: &Path) -> io::Result<Vec<String>> {
+    Ok(list_zip_entries(path)?.into_iter().map(|e| e.name).collect())
+}
+
 fn list_zip_entries(path: &Path) -> io::Result<Vec<ZipEntry>> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
@@ -1515,6 +1523,8 @@ mod tests {
         assert!(err.contains("exceeds maximum allowed size"), "unexpected error: {err}");
 
         let entries = list_zip_entries(&zip_path).expect("list entries");
+        let names = list_zip_entry_names(&zip_path).expect("list entry names");
+        assert_eq!(names, vec!["AndroidManifest.xml".to_owned()]);
         let manifest_entry = entries.iter().find(|e| e.name == "AndroidManifest.xml").expect("manifest entry");
         assert_eq!(read_zip_entry_bytes(&zip_path, manifest_entry, 4096), None);
 
