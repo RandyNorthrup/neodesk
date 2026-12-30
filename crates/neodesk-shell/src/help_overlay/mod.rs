@@ -223,6 +223,7 @@ pub fn categorize_shortcut(shortcut: &Shortcut) -> Category {
         Action::CloseFocused
         | Action::MinimiseFocused
         | Action::ToggleFullscreen
+        | Action::SwitchWindows { .. }
         | Action::FocusDirection(_)
         | Action::SwapDirection(_)
         | Action::ResizeDirection(_) => Category::Windows,

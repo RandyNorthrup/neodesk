@@ -26,6 +26,7 @@ pub mod protocols;
 pub mod smooth_scroll;
 pub mod state;
 pub mod stop_signals;
+pub mod switching;
 pub mod touch;
 pub mod xwayland;
 

@@ -462,6 +462,8 @@ impl Dock {
         let weak = self.weak();
         inner.window.connect_is_active_notify(move |_| Self::with(&weak, Self::focus_changed));
         let weak = self.weak();
+        overlay::leave_on_switching(&inner.window, move || Self::with(&weak, Self::close_sheet));
+        let weak = self.weak();
         inner.window.connect_realize(move |window| {
             Self::with(&weak, Self::update_input_region);
             if let Some(surface) = window.surface() {

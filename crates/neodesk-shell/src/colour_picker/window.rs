@@ -15,6 +15,7 @@ use super::model::{ColourFormat, Rgb, SwatchHistory, sample_pixel};
 use crate::screenshot::Screenshots;
 use crate::screenshot::pixels::{Pixels, Screen};
 use crate::ui::layer;
+use crate::ui::overlay::close_on_switching;
 
 const NAMESPACE: &str = "neodesk-colour-picker";
 const TITLE: &str = "Screen Color Picker";
@@ -313,6 +314,7 @@ impl ColourPicker {
             }
             glib::Propagation::Stop
         });
+        close_on_switching(&surf.window);
     }
 
     fn pick_current(&self) -> Option<String> {

@@ -646,6 +646,7 @@ impl SessionLockHandler for NeoDeskComp {
 
     fn lock(&mut self, confirmation: SessionLocker) {
         self.lock_status = SessionLockState::Locked;
+        self.cancel_window_switching();
         self.a11y_keys.reset();
         self.clear_client_focus();
         confirmation.lock();
@@ -1028,6 +1029,12 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
             state.focus_lock_surface(&surface);
         }
         return;
+    }
+    let on_layer = crate::backend::layer_focus_under(state, pos, Layer::Overlay);
+    if on_layer.is_some_and(|(surface, _)| state.is_window_switcher(&surface)) {
+        state.hand_over_window_switching();
+    } else {
+        state.cancel_window_switching(); // a click chooses instead
     }
     if let Some(output) = state.output_at(pos) {
         state.focus_output(&output.name());

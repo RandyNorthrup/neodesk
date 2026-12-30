@@ -26,7 +26,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk4_layer_shell::KeyboardMode;
 use neodesk_core::compositor::hyprland::Hyprland;
-use neodesk_core::compositor::neodesk::{Event as CompEvent, NeoDeskComp};
+use neodesk_core::compositor::neodesk::{Event as CompEvent, NeoDeskComp, WindowSwitching};
 use neodesk_core::compositor::{Backend, CompositorError, Monitor, MonitorConfig, Window};
 use neodesk_services::capture;
 use neodesk_services::compositor::{self as services_compositor, hyprland_dir};
@@ -35,8 +35,9 @@ use neodesk_services::theming;
 use super::model::{self, Area, Chrome, Entry, View};
 use super::thumb::ThumbPicture;
 use crate::apps::Apps;
+use crate::ui::overlay::{Overlay, leave_for_switching, stay_on_switching};
 use crate::ui::pictures::{self, Pixels};
-use crate::ui::{a11y, overlay::Overlay, warmup};
+use crate::ui::{a11y, warmup};
 
 const NAMESPACE: &str = "window-switcher"; // the layer's name, as desktop-menus called it
 const ACCESSIBLE_NAME: &str = "Window switcher";
@@ -61,6 +62,8 @@ const LIST_ROW_SPACING: i32 = 16;
 /// Hyprland's events after which the windows, their titles, places or order may differ.
 const WINDOW_EVENTS: [&str; 7] =
     ["openwindow", "closewindow", "movewindow", "windowtitle", "activewindow", "workspace", "monitor"];
+/// How long `Alt+Tab` is held before the overlay shows, so that a quick one switches without a flash (as GNOME's).
+const SWITCHING_DELAY: Duration = Duration::from_millis(150);
 const FALLBACK_ICON: &str = "application-x-executable-symbolic";
 const SCOPE: &str = "window.switcher";
 const CSS: &str = "
@@ -266,6 +269,18 @@ struct Geometry {
     panel: Chrome,
 }
 
+/// Who goes through the windows while `Alt+Tab` is held.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Switching {
+    /// Nobody: the overlay is closed, or was opened by itself.
+    #[default]
+    Nobody,
+    /// The compositor, which has picked this window; the overlay shows it.
+    Compositor(String),
+    /// The overlay, from the first key or click on that only it knows what to do with, until it closes.
+    Overlay,
+}
+
 #[derive(Default)]
 struct State {
     entries: Vec<Entry>,
@@ -288,6 +303,10 @@ struct State {
     preview_size: (i32, i32),
     generation: u64,
     preview_timer: Option<glib::SourceId>,
+    /// Who goes through the windows while `Alt+Tab` is held.
+    switching: Switching,
+    /// Shows the overlay when `Alt+Tab` is held a moment.
+    switching_timer: Option<glib::SourceId>,
     /// What the view in the window was built for (None: nothing built).
     built: Option<Built>,
 }
@@ -366,6 +385,7 @@ impl Switcher {
         overlay.set_close_on_focus_loss(false); // as the original: only Esc, a click, the key or a choice close it
         overlay.fill();
         let window = overlay.window().clone();
+        stay_on_switching(&window);
         window.add_css_class("switcher");
         let search = gtk::SearchEntry::builder().placeholder_text(PLACEHOLDER).width_request(SEARCH_WIDTH).build();
         search.add_css_class("hit");
@@ -485,6 +505,14 @@ impl Switcher {
                 }
             });
         }
+        let press = gtk::GestureClick::builder().propagation_phase(gtk::PropagationPhase::Capture).button(0).build();
+        let weak = Rc::downgrade(inner);
+        press.connect_pressed(move |_, _, _, _| {
+            Self::with(&weak, |switcher| {
+                switcher.take_over();
+            });
+        });
+        inner.window.add_controller(press);
         let settings = gtk::Settings::for_display(&WidgetExt::display(&inner.window));
         for property in ["gtk-font-name", "gtk-xft-dpi"] {
             let weak = Rc::downgrade(inner);
@@ -494,14 +522,15 @@ impl Switcher {
         let weak = Rc::downgrade(inner);
         keys.connect_key_pressed(move |_, keyval, _code, state| {
             let mut handled = false;
-            Self::with(&weak, |switcher| handled = switcher.key(keyval, state));
+            Self::with(&weak, |switcher| handled = switcher.take_over() && switcher.key(keyval, state));
             if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
         });
         let weak_rel = Rc::downgrade(inner);
         keys.connect_key_released(move |_, keyval, _code, _state| {
             if matches!(keyval, gtk::gdk::Key::Alt_L | gtk::gdk::Key::Alt_R) {
                 Self::with(&weak_rel, |switcher| {
-                    if switcher.is_open() && switcher.inner.search.text().is_empty() {
+                    let followed = matches!(switcher.inner.state.borrow().switching, Switching::Compositor(_));
+                    if switcher.is_open() && !followed && switcher.inner.search.text().is_empty() {
                         switcher.activate();
                     }
                 });
@@ -577,6 +606,13 @@ impl Switcher {
                 state.entries.iter().map(|e| e.window.address.clone()).collect();
             state.textures.retain(|address, _| open.contains(address));
         }
+        {
+            let mut state = inner.state.borrow_mut();
+            if let Switching::Compositor(address) = &state.switching {
+                let picked = state.entries.iter().position(|e| e.window.address == *address);
+                state.selected = picked.or(state.selected);
+            }
+        }
         self.rebuild();
         crate::trace::mark("switcher: view built");
         inner.overlay.set_keyboard(if preview_seconds.is_some() {
@@ -628,6 +664,7 @@ impl Switcher {
     fn closed(&self) {
         let (chosen, swap) = {
             let mut state = self.inner.state.borrow_mut();
+            state.switching = Switching::Nobody;
             state.generation += 1;
             if let Some(timer) = state.preview_timer.take() {
                 timer.remove();
@@ -637,6 +674,8 @@ impl Switcher {
             (state.chosen.take(), swap)
         };
         if let Some(window) = chosen {
+            // The switcher must be gone by then: a surface on screen could get the keyboard back from the window.
+            WidgetExt::display(self.window()).flush();
             let result = if swap {
                 self.inner.compositor.swap_window(&window)
             } else {
@@ -765,16 +804,15 @@ impl Switcher {
             services_compositor::NeoDeskClient::of_session("the switcher reads the windows when it opens")
         {
             let weak = Rc::downgrade(&self.inner);
-            comp.listen(Rc::new(move |event| {
-                if matches!(
-                    event,
-                    CompEvent::WindowOpened { .. }
-                        | CompEvent::WindowClosed { .. }
-                        | CompEvent::WorkspaceChanged { .. }
-                        | CompEvent::ActiveWindowChanged { .. }
-                ) {
-                    Self::with(&weak, Self::build_ahead);
+            comp.listen(Rc::new(move |event| match event {
+                CompEvent::WindowOpened { .. }
+                | CompEvent::WindowClosed { .. }
+                | CompEvent::WorkspaceChanged { .. }
+                | CompEvent::ActiveWindowChanged { .. } => Self::with(&weak, Self::build_ahead),
+                CompEvent::WindowSwitching { address } => {
+                    Self::with(&weak, |switcher| switcher.follow_switching(address.as_deref()));
                 }
+                _ => {}
             }));
             self.inner.neodesk_comp.replace(Some(comp));
             self.build_ahead();
@@ -788,6 +826,63 @@ impl Switcher {
         hyprland.watch(Rc::new(move || Self::with(&weak, Self::build_ahead)), &WINDOW_EVENTS);
         self.inner.hyprland_events.replace(Some(hyprland));
         self.build_ahead();
+    }
+
+    /// `Alt+Tab` has picked the window `address` in the compositor (`None`: it is over). The overlay opens when the
+    /// keys are held a moment, so that a quick `Alt+Tab` only switches.
+    fn follow_switching(&self, address: Option<&str>) {
+        if self.inner.state.borrow().switching == Switching::Overlay {
+            return; // from before it took over
+        }
+        let Some(address) = address else {
+            let timer = self.inner.state.borrow_mut().switching_timer.take();
+            if let Some(timer) = timer {
+                timer.remove();
+            }
+            let was = std::mem::take(&mut self.inner.state.borrow_mut().switching);
+            if was != Switching::Nobody {
+                self.close(None); // the compositor has switched, or was told to stay
+            }
+            return;
+        };
+        self.inner.state.borrow_mut().switching = Switching::Compositor(address.to_owned());
+        leave_for_switching(); // the launcher, for example
+        if self.is_open() {
+            self.select_address(address);
+        } else if self.inner.state.borrow().switching_timer.is_none() {
+            let weak = Rc::downgrade(&self.inner);
+            let timer = glib::timeout_add_local_once(SWITCHING_DELAY, move || {
+                Self::with(&weak, |switcher| {
+                    switcher.inner.state.borrow_mut().switching_timer = None;
+                    let goes_on = switcher.compositor_switching().is_some_and(|s| !s.handed_over);
+                    if goes_on && !switcher.is_open() {
+                        switcher.open(None, None);
+                    }
+                });
+            });
+            self.inner.state.borrow_mut().switching_timer = Some(timer);
+        }
+    }
+
+    /// A key or a click has come to the overlay. If the compositor has left the switching to it with that, go on from
+    /// the window picked there. `false`: the compositor still does it, or it is over: the key is not for the overlay.
+    fn take_over(&self) -> bool {
+        if !matches!(self.inner.state.borrow().switching, Switching::Compositor(_)) {
+            return true;
+        }
+        let Some(switching) = self.compositor_switching().filter(|s| s.handed_over) else { return false };
+        self.inner.state.borrow_mut().switching = Switching::Overlay;
+        self.select_address(&switching.address);
+        true
+    }
+
+    /// How far `Alt+Tab` is in the compositor (`None`: it is over).
+    fn compositor_switching(&self) -> Option<WindowSwitching> {
+        let answer = self.inner.neodesk_comp.borrow().as_ref()?.backend().window_switching();
+        answer.unwrap_or_else(|err| {
+            glib::g_warning!("neodesk-shell", "could not ask how far Alt+Tab is: {err}");
+            None
+        })
     }
 
     /// Build the view an opening would show now (it is hidden; nothing is shown).

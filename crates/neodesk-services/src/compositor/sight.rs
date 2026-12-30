@@ -322,6 +322,7 @@ impl Sight {
             CompEvent::EscapePressed
             | CompEvent::WorkspaceUrgent { .. }
             | CompEvent::ShiftStateChanged { .. }
+            | CompEvent::WindowSwitching { .. }
             | CompEvent::WindowGeometryChanged { .. } => {}
         }));
     }

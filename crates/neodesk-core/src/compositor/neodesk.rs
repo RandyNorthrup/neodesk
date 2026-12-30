@@ -126,6 +126,15 @@ impl From<Monitor> for WireMonitor {
     }
 }
 
+/// How far the switching between windows with a held modifier (`Alt+Tab`) is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowSwitching {
+    /// Handle of the window picked so far.
+    pub address: String,
+    /// The window switcher goes on from there by itself: it gets all the keys now, letting go of `Alt` too.
+    pub handed_over: bool,
+}
+
 /// Wire representation of a [`Window`] exchanged with `neodesk-comp`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireWindow {
@@ -257,6 +266,8 @@ pub enum Request {
         /// Window handle (`Window::address`).
         address: String,
     },
+    /// How far the switching between windows with a held modifier (`Alt+Tab`) is ([`Reply::WindowSwitching`]).
+    WindowSwitching,
     /// Toggle floating vs tiled mode on `address` (or the currently active window when `None`).
     ToggleFloating {
         /// Optional window handle (`Window::address`).
@@ -424,6 +435,11 @@ pub enum Reply {
         /// Focused window, if any.
         window: Option<WireWindow>,
     },
+    /// Switching between windows with a held modifier (`Alt+Tab`).
+    WindowSwitching {
+        /// How far it is (`None`: not switching).
+        switching: Option<WindowSwitching>,
+    },
     /// Session-lock state.
     LockState {
         /// Whether the session is locked (blocks non-lock surfaces & input).
@@ -490,6 +506,12 @@ pub enum Event {
         /// Owning client Unix PID (`None` when unfocused or unknown).
         #[serde(default)]
         pid: Option<u32>,
+    },
+    /// Switching between windows with a held modifier (`Alt+Tab`) started, went on to another window, or is over.
+    /// Not sent any more once the window switcher has taken over.
+    WindowSwitching {
+        /// The picked window's handle (`None`: over, because the switch was made or given up).
+        address: Option<String>,
     },
     /// Active workspace changed.
     WorkspaceChanged {
@@ -737,6 +759,18 @@ impl NeoDeskComp {
             return Err(CompositorError("neodesk-comp closed the connection without replying".to_owned()));
         }
         serde_json::from_str(&response).map_err(|err| CompositorError(format!("unexpected neodesk-comp reply: {err}")))
+    }
+
+    /// How far the switching between windows with a held modifier (`Alt+Tab`) is; `None` when it is over.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the compositor does not answer as expected.
+    pub fn window_switching(&self) -> Result<Option<WindowSwitching>, CompositorError> {
+        match self.send(&Request::WindowSwitching)? {
+            Reply::WindowSwitching { switching } => Ok(switching),
+            Reply::Error { message } => Err(CompositorError(message)),
+            other => Err(CompositorError(format!("unexpected window switching reply: {other:?}"))),
+        }
     }
 
     fn expect_ok(&self, request: &Request) -> Result<(), CompositorError> {

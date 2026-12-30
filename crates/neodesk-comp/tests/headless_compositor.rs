@@ -3872,6 +3872,7 @@ struct OverlayFocusClient {
     keyboard_focus: Option<wayland_client::backend::ObjectId>,
     pointer_focus: Option<wayland_client::backend::ObjectId>,
     configured: Vec<(wayland_client::backend::ObjectId, u32)>,
+    keys: Vec<(u32, u32)>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for OverlayFocusClient {
@@ -4012,6 +4013,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for OverlayFocusClient {
             wl_keyboard::Event::Enter { surface, .. } => state.keyboard_focus = Some(surface.id()),
             wl_keyboard::Event::Leave { surface, .. } if state.keyboard_focus.as_ref() == Some(&surface.id()) => {
                 state.keyboard_focus = None;
+            }
+            wl_keyboard::Event::Key { key, state: wayland_client::WEnum::Value(pressed), .. } => {
+                state.keys.push((key, u32::from(pressed)));
             }
             _ => {}
         }
@@ -5326,6 +5330,348 @@ fn inject_key_and_unicode_drive_shortcuts_focused_clients_and_respect_lock() -> 
     surf.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The evdev codes of the keys that switch windows.
+mod switch_keys {
+    pub const ESC: u32 = 1;
+    pub const TAB: u32 = 15;
+    pub const F: u32 = 33;
+    pub const SHIFT: u32 = 42;
+    pub const ALT: u32 = 56;
+    pub const RIGHT: u32 = 106;
+}
+
+/// A compositor with the windows A, B and C, opened in that order.
+struct SwitchRig {
+    guard: CompGuard,
+    client: NeoDeskComp,
+    /// Follows what the compositor tells the shell.
+    events: UnixStream,
+    queue: EventQueue<InjectKeyClient>,
+    st: InjectKeyClient,
+    display: PathBuf,
+    /// Pixels for the windows, shared between them.
+    pixels: tempfile::NamedTempFile,
+    _dir: tempfile::TempDir,
+}
+
+const SWITCH_RIG_BYTES: i32 = 1280 * 800 * 4;
+
+impl SwitchRig {
+    fn new(wayland_name: &str) -> Result<Self, Box<dyn Error>> {
+        use std::os::fd::AsFd;
+
+        let dir = tempfile::tempdir()?;
+        let (runtime, config_home, state_home) =
+            (dir.path().join("run"), dir.path().join("config"), dir.path().join("state"));
+        let (guard, control_sock, events_sock) =
+            spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+        let display = runtime.join(wayland_name);
+        let conn = Connection::from_socket(UnixStream::connect(&display)?)?;
+        let mut queue = conn.new_event_queue::<InjectKeyClient>();
+        let qh = queue.handle();
+        let mut st = InjectKeyClient::default();
+        let _reg = conn.display().get_registry(&qh, ());
+        queue.roundtrip(&mut st)?;
+        queue.roundtrip(&mut st)?;
+        let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+        let wm = st.wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+        let pixels = tempfile::NamedTempFile::new()?;
+        pixels.as_file().set_len(u64::try_from(SWITCH_RIG_BYTES)?)?;
+        let shm = st.shm.as_ref().ok_or("missing wl_shm")?;
+        let pool = shm.create_pool(pixels.as_file().as_fd(), SWITCH_RIG_BYTES, &qh, ());
+        for title in ["A", "B", "C"] {
+            let surf = comp.create_surface(&qh, ());
+            let top = wm.get_xdg_surface(&surf, &qh, ()).get_toplevel(&qh, ());
+            top.set_title(title.to_owned());
+            surf.commit();
+            queue.roundtrip(&mut st)?;
+            surf.attach(Some(&pool.create_buffer(0, 640, 480, 640 * 4, wl_shm::Format::Argb8888, &qh, ())), 0, 0);
+            surf.commit();
+            queue.roundtrip(&mut st)?;
+        }
+        st.keys.clear();
+        let events = UnixStream::connect(&events_sock)?;
+        events.set_read_timeout(Some(Duration::from_secs(2)))?;
+        let client = NeoDeskComp::new(&control_sock);
+        Ok(Self { guard, client, events, queue, st, display, pixels, _dir: dir })
+    }
+
+    /// The active window's title.
+    fn active(&self) -> Result<String, Box<dyn Error>> {
+        match self.client.send(&Request::ActiveWindow)? {
+            Reply::ActiveWindow { window } => Ok(window.map_or_default(|w| w.title)),
+            other => Err(format!("unexpected reply: {other:?}").into()),
+        }
+    }
+
+    /// The title of the window picked while switching, and whether the window switcher has taken over.
+    fn switching(&self) -> Result<Option<(String, bool)>, Box<dyn Error>> {
+        let Some(switching) = self.client.window_switching()? else { return Ok(None) };
+        let window = self.client.wire_windows()?.into_iter().find(|w| w.address == switching.address);
+        Ok(Some((window.ok_or("picked a window that is not there")?.title, switching.handed_over)))
+    }
+
+    fn key(&self, key: u32, down: bool) -> TestResult {
+        Ok(self.client.inject_key(key, down)?)
+    }
+
+    fn tap(&self, key: u32) -> TestResult {
+        self.key(key, true)?;
+        self.key(key, false)
+    }
+
+    /// `Alt` down, `keys` one after the other, `Alt` up; the active window's title after that.
+    fn with_alt(&self, keys: &[u32]) -> Result<String, Box<dyn Error>> {
+        self.key(switch_keys::ALT, true)?;
+        keys.iter().try_for_each(|key| self.tap(*key))?;
+        self.key(switch_keys::ALT, false)?;
+        self.active()
+    }
+
+    /// What the windows got since the last time: evdev code and 1 for down, 0 for up.
+    fn keys_of_the_windows(&mut self) -> Result<Vec<(u32, u32)>, Box<dyn Error>> {
+        self.queue.roundtrip(&mut self.st)?;
+        Ok(std::mem::take(&mut self.st.keys))
+    }
+
+    /// End it; the windows that the shell was told are picked, in order ("" for over).
+    fn finish(mut self) -> Result<Vec<String>, Box<dyn Error>> {
+        let titles: std::collections::HashMap<String, String> =
+            self.client.wire_windows()?.into_iter().map(|w| (w.address, w.title)).collect();
+        self.client.switch_workspace("7")?;
+        let mut told = Vec::new();
+        for line in BufReader::new(&self.events).lines() {
+            match serde_json::from_str::<Event>(&line?)? {
+                Event::WindowSwitching { address } => told.push(address.map_or_default(|a| titles[&a].clone())),
+                Event::WorkspaceChanged { workspace } if workspace == "7" => break,
+                _ => {}
+            }
+        }
+        self.client.exit_session()?;
+        assert!(self.guard.child.wait()?.success());
+        Ok(told)
+    }
+}
+
+#[test]
+fn alt_tab_switches_windows_without_the_shell() -> TestResult {
+    use switch_keys::{ALT, ESC, F, SHIFT, TAB};
+
+    let mut rig = SwitchRig::new("wayland-neodesk-alt-tab")?;
+    assert_eq!(rig.active()?, "C", "the newest window is active");
+
+    // Alt+Tab goes to the window used before; again: back.
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    assert_eq!(rig.active()?, "C", "nothing changes before Alt is let go");
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "B", "Alt+Tab switches to the window used before");
+    assert_eq!(rig.keys_of_the_windows()?, [(ALT, 1)], "neither window gets Tab, nor Alt being let go");
+    assert_eq!(rig.with_alt(&[TAB])?, "C", "Alt+Tab again switches back");
+
+    // Each further Tab goes one on, with Shift the other way round, past the ends.
+    assert_eq!(rig.with_alt(&[TAB, TAB])?, "A", "from C, B, A by last use");
+    rig.key(ALT, true)?;
+    rig.key(SHIFT, true)?;
+    rig.tap(TAB)?;
+    rig.key(SHIFT, false)?;
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "B", "from A, C, B by last use");
+    assert_eq!(rig.with_alt(&[TAB, TAB, TAB])?, "B", "a full round ends where it started");
+
+    // Esc gives up, and the app gets none of the keys that were meant for the switching.
+    rig.keys_of_the_windows()?;
+    assert_eq!(rig.with_alt(&[TAB, F, ESC])?, "B", "Esc stays with the window");
+    assert_eq!(rig.keys_of_the_windows()?, [(ALT, 1), (ALT, 0)]);
+
+    // An empty workspace has no active window: the window used last is the first to go to.
+    rig.client.switch_workspace("5")?;
+    assert_eq!(rig.with_alt(&[TAB])?, "B");
+
+    let told = rig.finish()?;
+    assert_eq!(told, ["B", "", "C", "", "B", "A", "", "B", "", "A", "C", "B", "", "A", "", "B", ""]);
+    Ok(())
+}
+
+/// A part of the desktop that has the keyboard to itself, over the windows of a [`SwitchRig`].
+struct DesktopOverlay {
+    queue: EventQueue<OverlayFocusClient>,
+    st: OverlayFocusClient,
+    surf: wl_surface::WlSurface,
+    layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+}
+
+impl DesktopOverlay {
+    fn open(rig: &SwitchRig, namespace: &str) -> Result<Self, Box<dyn Error>> {
+        use std::os::fd::AsFd;
+
+        let conn = Connection::from_socket(UnixStream::connect(&rig.display)?)?;
+        let mut queue = conn.new_event_queue::<OverlayFocusClient>();
+        let qh = queue.handle();
+        let mut st = OverlayFocusClient::default();
+        let _reg = conn.display().get_registry(&qh, ());
+        queue.roundtrip(&mut st)?;
+        queue.roundtrip(&mut st)?;
+        let surf = st.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+        let shell = st.layer_shell.as_ref().ok_or("missing layer_shell")?;
+        let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+        let layer = shell.get_layer_surface(&surf, None, overlay, namespace.to_owned(), &qh, ());
+        layer.set_anchor(zwlr_layer_surface_v1::Anchor::all());
+        layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+        surf.commit();
+        queue.roundtrip(&mut st)?;
+        let shm = st.shm.as_ref().ok_or("missing wl_shm")?;
+        let pool = shm.create_pool(rig.pixels.as_file().as_fd(), SWITCH_RIG_BYTES, &qh, ());
+        surf.attach(Some(&pool.create_buffer(0, 1280, 800, 1280 * 4, wl_shm::Format::Argb8888, &qh, ())), 0, 0);
+        surf.commit();
+        queue.roundtrip(&mut st)?;
+        assert_eq!(st.keyboard_focus, Some(surf.id()), "the overlay has the keyboard");
+        st.keys.clear();
+        Ok(Self { queue, st, surf, layer })
+    }
+
+    /// The keys it got since the last time, as [`SwitchRig::keys_of_the_windows`].
+    fn keys(&mut self) -> Result<Vec<(u32, u32)>, Box<dyn Error>> {
+        self.queue.roundtrip(&mut self.st)?;
+        Ok(std::mem::take(&mut self.st.keys))
+    }
+
+    fn close(mut self) -> TestResult {
+        self.layer.destroy();
+        self.surf.destroy();
+        self.queue.roundtrip(&mut self.st)?;
+        Ok(())
+    }
+}
+
+#[test]
+fn alt_tab_stays_the_compositors_while_the_window_switcher_only_shows_it() -> TestResult {
+    use switch_keys::{ALT, SHIFT, TAB};
+
+    let rig = SwitchRig::new("wayland-neodesk-alt-tab-shown")?;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?; // C, B, A by last use: B
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(TAB)?;
+    rig.tap(TAB)?;
+    rig.key(SHIFT, true)?;
+    rig.tap(TAB)?;
+    rig.key(SHIFT, false)?;
+    assert_eq!(rig.switching()?, Some(("A".to_owned(), false)));
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "A", "at once, without the overlay");
+    assert_eq!(overlay.keys()?, [(SHIFT, 1), (SHIFT, 0)], "no key that it could take for its own");
+
+    // The next one does not wait for the overlay to be gone.
+    assert_eq!(rig.with_alt(&[TAB])?, "C");
+    overlay.close()?;
+    assert_eq!(rig.active()?, "C");
+    assert_eq!(rig.finish()?, ["B", "A", "C", "A", "", "C", ""]);
+    Ok(())
+}
+
+#[test]
+fn alt_tab_leaves_a_prompt_alone() -> TestResult {
+    use switch_keys::{ALT, TAB};
+
+    let rig = SwitchRig::new("wayland-neodesk-alt-tab-prompt")?;
+    let mut prompt = DesktopOverlay::open(&rig, "neodesk-polkit")?;
+    assert_eq!(rig.with_alt(&[TAB, TAB])?, "C", "no switching behind it");
+    assert_eq!(prompt.keys()?, [(ALT, 1), (ALT, 0)]);
+    assert_eq!(prompt.st.keyboard_focus, Some(prompt.surf.id()));
+    prompt.close()?;
+
+    // One that comes up in the middle of the switching ends it.
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    let mut prompt = DesktopOverlay::open(&rig, "neodesk-polkit")?;
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "C");
+    assert!(prompt.keys()?.is_empty(), "it was not told that Alt went down either");
+    assert_eq!(prompt.st.keyboard_focus, Some(prompt.surf.id()));
+    prompt.close()?;
+
+    assert_eq!(rig.with_alt(&[TAB])?, "B", "afterwards it works as ever");
+    assert_eq!(rig.finish()?, ["B", "", "B", ""]);
+    Ok(())
+}
+
+#[test]
+fn the_window_switcher_takes_over_from_alt_tab_with_a_key_of_its_own() -> TestResult {
+    use switch_keys::{ALT, F, TAB};
+
+    let rig = SwitchRig::new("wayland-neodesk-alt-tab-overlay")?;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?; // C, B, A by last use: B
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(F)?;
+    rig.tap(TAB)?;
+    assert_eq!(rig.switching()?, Some(("B".to_owned(), true)), "it goes on from the window picked so far");
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "C", "the compositor chooses nothing itself");
+    assert_eq!(rig.switching()?, Some(("B".to_owned(), true)), "a slow switcher can still ask");
+    assert_eq!(overlay.keys()?, [(F, 1), (F, 0), (TAB, 1), (TAB, 0), (ALT, 0)], "every key, in order");
+
+    // Once it is closed, the next Alt+Tab is the compositor's again.
+    rig.key(ALT, true)?;
+    overlay.close()?;
+    rig.tap(TAB)?;
+    assert_eq!(rig.switching()?, Some(("B".to_owned(), false)));
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "B");
+    assert_eq!(rig.finish()?, ["B", "B", ""]);
+    Ok(())
+}
+
+#[test]
+fn keys_pressed_while_the_window_switcher_chooses_are_not_lost() -> TestResult {
+    use switch_keys::{ALT, F, RIGHT, TAB};
+
+    let mut rig = SwitchRig::new("wayland-neodesk-alt-tab-waiting")?;
+    let a = rig.client.wire_windows()?.into_iter().find(|w| w.title == "A").ok_or("no window A")?.address;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?; // C, B, A by last use: B
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(RIGHT)?;
+    rig.key(TAB, true)?;
+    rig.key(ALT, false)?;
+    rig.key(TAB, false)?;
+    rig.keys_of_the_windows()?;
+    overlay.keys()?;
+
+    // It has yet to switch to A: a letter for A, and then Alt+Tab, twice Tab.
+    rig.tap(F)?;
+    assert_eq!(rig.with_alt(&[TAB, TAB])?, "C", "not before the switcher has chosen");
+    assert!(overlay.keys()?.is_empty() && rig.keys_of_the_windows()?.is_empty(), "nobody gets them yet");
+    assert!(matches!(rig.client.send(&Request::FocusWindow { address: a })?, Reply::Ok));
+    overlay.close()?;
+    let since = Instant::now();
+    while rig.active()? != "B" && since.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rig.active()?, "B", "from A, C, B by last use");
+    assert_eq!(rig.keys_of_the_windows()?, [(F, 1), (F, 0), (ALT, 1)]);
+
+    // One that does not answer gets them after a while.
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(RIGHT)?;
+    rig.key(ALT, false)?;
+    rig.tap(F)?;
+    assert_eq!(overlay.keys()?, [(RIGHT, 1), (RIGHT, 0), (ALT, 0)]);
+    let since = Instant::now();
+    let mut got = Vec::new();
+    while got.len() < 2 && since.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(20));
+        got.extend(overlay.keys()?);
+    }
+    assert_eq!(got, [(F, 1), (F, 0)]);
+    overlay.close()?;
+    rig.finish()?;
     Ok(())
 }
 
