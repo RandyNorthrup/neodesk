@@ -722,10 +722,10 @@ index a452398..8fcafd5 100644
  {
  	if (node_ptr != 0)
 diff --git a/src/api-impl-jni/media/android_media_MediaPlayer.c b/src/api-impl-jni/media/android_media_MediaPlayer.c
-index 1cf3b81..41a6afd 100644
+index 1cf3b81..e9932ac 100644
 --- a/src/api-impl-jni/media/android_media_MediaPlayer.c
 +++ b/src/api-impl-jni/media/android_media_MediaPlayer.c
-@@ -4,97 +4,228 @@
+@@ -4,97 +4,243 @@
  #include "../util.h"
  #include "../generated_headers/android_media_MediaPlayer.h"
  
@@ -743,14 +743,14 @@ index 1cf3b81..41a6afd 100644
 +} AtlMediaPlayer;
 +
 +static AtlMediaPlayer *atl_mp_ref(AtlMediaPlayer *mp)
- {
--	if (!media_stream)
++{
 +	g_atomic_int_inc(&mp->ref_count);
 +	return mp;
 +}
 +
 +static void atl_mp_unref(AtlMediaPlayer *mp)
-+{
+ {
+-	if (!media_stream)
 +	if (!mp)
  		return;
 -	// play once muted to ensure file is fully loaded
@@ -759,6 +759,13 @@ index 1cf3b81..41a6afd 100644
 +	if (g_atomic_int_dec_and_test(&mp->ref_count)) {
 +		if (mp->stream)
 +			g_object_unref(mp->stream);
++		JNIEnv *env = get_jni_env();
++		if (env) {
++			if (mp->completion_listener)
++				_UNREF(mp->completion_listener);
++			if (mp->player_ref)
++				_UNREF(mp->player_ref);
++		}
 +		g_free(mp->path);
 +		g_mutex_clear(&mp->lock);
 +		g_free(mp);
@@ -826,22 +833,30 @@ index 1cf3b81..41a6afd 100644
 -	if (!media_stream || !listener)
 +	AtlMediaPlayer *mp = user_data;
 +	if (!media_stream || !mp)
-+		return;
-+	g_mutex_lock(&mp->lock);
-+	jobject listener = mp->completion_listener;
-+	jobject player = mp->player_ref;
-+	g_mutex_unlock(&mp->lock);
-+	if (!listener)
  		return;
  	JNIEnv *env = get_jni_env();
 -	J__MediaPlayer__OnCompletionListener__onCompletion(env, listener, g_object_get_data(G_OBJECT(media_stream), "media_player"));
++	if (!env)
++		return;
++	g_mutex_lock(&mp->lock);
++	jobject listener = mp->completion_listener ? (*env)->NewLocalRef(env, mp->completion_listener) : NULL;
++	jobject player = mp->player_ref ? (*env)->NewLocalRef(env, mp->player_ref) : NULL;
++	g_mutex_unlock(&mp->lock);
++	if (!listener) {
++		if (player)
++			(*env)->DeleteLocalRef(env, player);
++		return;
++	}
 +	J__MediaPlayer__OnCompletionListener__onCompletion(env, listener, player);
  	if ((*env)->ExceptionCheck(env)) {
  		(*env)->ExceptionDescribe(env);
  		(*env)->ExceptionClear(env);
  	}
- }
- 
++	(*env)->DeleteLocalRef(env, listener);
++	if (player)
++		(*env)->DeleteLocalRef(env, player);
++}
++
 +/* Always runs on the GTK main thread so GtkMediaFile / GtkGstSink never clobbers a worker
 + * thread's EGLContext (e.g. OpenGL ES game GLThread) or violates GTK's main-thread contract. */
 +static gboolean mp_ensure_stream_on_main(gpointer user_data)
@@ -909,8 +924,8 @@ index 1cf3b81..41a6afd 100644
 +	mp->player_ref = _REF(this);
 +	g_main_context_invoke(NULL, mp_ensure_stream_on_main, atl_mp_ref(mp));
 +	return _INTPTR(mp);
-+}
-+
+ }
+ 
  JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1setOnCompletionListener(JNIEnv *env, jclass this, jlong media_stream_ptr, jobject listener)
  {
  	(void)this;
@@ -1165,6 +1180,19 @@ index 199fbf4..b0a2368 100644
 +		}
  	}
  }
+diff --git a/src/api-impl-jni/widgets/WrapperWidget.c b/src/api-impl-jni/widgets/WrapperWidget.c
+index baa8d00..66d5fcb 100644
+--- a/src/api-impl-jni/widgets/WrapperWidget.c
++++ b/src/api-impl-jni/widgets/WrapperWidget.c
+@@ -192,6 +192,8 @@ static void wrapper_widget_snapshot(GtkWidget *widget, GdkSnapshot *snapshot)
+ 	if (wrapper->have_custom_draw_method) {
+ 		JNIEnv *env = get_jni_env();
+ 		_SET_LONG_FIELD(wrapper->canvas, "snapshot", _INTPTR(snapshot));
++		_SET_INT_FIELD(wrapper->canvas, "width", wrapper->real_width);
++		_SET_INT_FIELD(wrapper->canvas, "height", wrapper->real_height);
+ 		J__View__draw(env, wrapper->jobj, wrapper->canvas);
+ 		if ((*env)->ExceptionCheck(env))
+ 			(*env)->ExceptionDescribe(env);
 diff --git a/src/api-impl-jni/widgets/android_widget_TextView.c b/src/api-impl-jni/widgets/android_widget_TextView.c
 index e59b652..4c6513c 100644
 --- a/src/api-impl-jni/widgets/android_widget_TextView.c
@@ -2722,10 +2750,36 @@ index ee3067c..262bf44 100644
  	private native void native_open_media_folder();
  }
 diff --git a/src/api-impl/android/atl/GskCanvas.java b/src/api-impl/android/atl/GskCanvas.java
-index c4b02a6..8196c11 100644
+index c4b02a6..be20c31 100644
 --- a/src/api-impl/android/atl/GskCanvas.java
 +++ b/src/api-impl/android/atl/GskCanvas.java
-@@ -80,27 +80,86 @@ public class GskCanvas extends DisplayListCanvas {
+@@ -13,6 +13,8 @@ import java.util.Stack;
+  */
+ public class GskCanvas extends DisplayListCanvas {
+ 	public long snapshot;
++	public int width;
++	public int height;
+ 	private int[] push_history = null;
+ 	private Stack<Matrix> state_stack = new Stack<>();
+ 
+@@ -24,6 +26,16 @@ public class GskCanvas extends DisplayListCanvas {
+ 		state_stack.push(new Matrix());
+ 	}
+ 
++	@Override
++	public int getWidth() {
++		return width;
++	}
++
++	@Override
++	public int getHeight() {
++		return height;
++	}
++
+ 	@Override
+ 	public int save() {
+ 		native_save(snapshot);
+@@ -80,27 +92,86 @@ public class GskCanvas extends DisplayListCanvas {
  		matrix.set(state_stack.peek());
  	}
  
@@ -2822,7 +2876,7 @@ index c4b02a6..8196c11 100644
  		RectF bounds = new RectF();
  		path.computeBounds(bounds, true);
  		return !bounds.isEmpty();
-@@ -164,9 +223,47 @@ public class GskCanvas extends DisplayListCanvas {
+@@ -164,9 +235,47 @@ public class GskCanvas extends DisplayListCanvas {
  		drawRoundRect(left, top, right, bottom, (right - left) / 2, (bottom - top) / 2, paint);
  	}
  
@@ -2871,7 +2925,7 @@ index c4b02a6..8196c11 100644
  	}
  
  	protected native void native_drawBitmap(long snapshot, long texture, int x, int y, int width, int height, long paint);
-@@ -186,5 +283,7 @@ public class GskCanvas extends DisplayListCanvas {
+@@ -186,5 +295,7 @@ public class GskCanvas extends DisplayListCanvas {
  	protected native void native_clipRect(long snapshot, float left, float top, float right, float bottom);
  	protected native void native_clipPath(long snapshot, long path, int fill_rule);
  	protected native void native_pop(long snapshot, int pop_count);
@@ -6232,7 +6286,7 @@ index 3b4ada6..f6617e9 100644
 +	}
  }
 diff --git a/src/api-impl/android/view/RenderNode.java b/src/api-impl/android/view/RenderNode.java
-index 393ad46..afd6648 100644
+index 393ad46..2c371a8 100644
 --- a/src/api-impl/android/view/RenderNode.java
 +++ b/src/api-impl/android/view/RenderNode.java
 @@ -35,12 +35,14 @@ public class RenderNode {
@@ -6339,11 +6393,30 @@ index 393ad46..afd6648 100644
  			}
  		}
  		return transformed_node;
+@@ -364,7 +413,7 @@ public class RenderNode {
+ 		this.height = height;
+ 		children.clear();
+ 		children_nodes.clear();
+-		return new GskCanvas(nativeCreateSnapshot()) {
++		GskCanvas canvas = new GskCanvas(nativeCreateSnapshot()) {
+ 			@Override
+ 			public void drawRenderNode(RenderNode node) {
+ 				/* gtk_snapshot_append_node() may unpack container nodes since GTK 4.22 https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/9488
+@@ -374,6 +423,9 @@ public class RenderNode {
+ 				children_nodes.add(stub_node);
+ 			}
+ 		};
++		canvas.width = width;
++		canvas.height = height;
++		return canvas;
+ 	}
+ 
+ 	public void end(DisplayListCanvas canvas) {
 diff --git a/src/api-impl/android/view/Surface.java b/src/api-impl/android/view/Surface.java
-index bec4962..39d15f8 100644
+index bec4962..78b559c 100644
 --- a/src/api-impl/android/view/Surface.java
 +++ b/src/api-impl/android/view/Surface.java
-@@ -1,25 +1,103 @@
+@@ -1,25 +1,128 @@
  package android.view;
  
 +import android.graphics.Bitmap;
@@ -6354,6 +6427,7 @@ index bec4962..39d15f8 100644
  public class Surface {
  	public long widget;
  	public long native_window;
++	private Bitmap backingBitmap;
 +	private Bitmap lockedBitmap;
 +	private Canvas lockedCanvas;
  
@@ -6381,12 +6455,31 @@ index bec4962..39d15f8 100644
 +			w = 1;
 +		if (h <= 0)
 +			h = 1;
-+		if (inOutDirty != null) {
-+			if (inOutDirty.isEmpty())
++		boolean freshBacking = (backingBitmap == null || backingBitmap.isRecycled()
++		                        || backingBitmap.getWidth() != w || backingBitmap.getHeight() != h);
++		if (freshBacking) {
++			if (backingBitmap != null && !backingBitmap.isRecycled())
++				backingBitmap.recycle();
++			backingBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
++			if (inOutDirty != null)
 +				inOutDirty.set(0, 0, w, h);
++		} else if (inOutDirty != null) {
++			if (inOutDirty.isEmpty()) {
++				inOutDirty.set(0, 0, w, h);
++			} else {
++				int left = Math.max(0, Math.min(w, inOutDirty.left));
++				int top = Math.max(0, Math.min(h, inOutDirty.top));
++				int right = Math.max(left, Math.min(w, inOutDirty.right));
++				int bottom = Math.max(top, Math.min(h, inOutDirty.bottom));
++				inOutDirty.set(left, top, right, bottom);
++			}
 +		}
-+		lockedBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
++		lockedBitmap = backingBitmap;
 +		lockedCanvas = new Canvas(lockedBitmap);
++		if (!freshBacking && inOutDirty != null) {
++			lockedCanvas.save();
++			lockedCanvas.clipRect(inOutDirty);
++		}
 +		return lockedCanvas;
 +	}
 +
@@ -6397,10 +6490,12 @@ index bec4962..39d15f8 100644
 +	public void unlockCanvasAndPost(Canvas canvas) {
 +		if (canvas == null || canvas != lockedCanvas)
 +			throw new IllegalArgumentException("canvas does not match locked Surface canvas");
++		if (canvas.getSaveCount() > 1)
++			canvas.restoreToCount(1);
 +		Bitmap bmp = lockedBitmap;
 +		lockedBitmap = null;
 +		lockedCanvas = null;
-+		if (bmp != null && native_window != 0) {
++		if (bmp != null && !bmp.isRecycled() && native_window != 0) {
 +			int w = bmp.getWidth();
 +			int h = bmp.getHeight();
 +			int[] argb = new int[w * h];
@@ -6431,6 +6526,9 @@ index bec4962..39d15f8 100644
 +	private static native void nativePostRgbaPixels(long nativeWindow, byte[] rgba, int width, int height);
  
  	public void release() {
++		if (backingBitmap != null && !backingBitmap.isRecycled())
++			backingBitmap.recycle();
++		backingBitmap = null;
 +		lockedBitmap = null;
 +		lockedCanvas = null;
  		long nw = native_window;

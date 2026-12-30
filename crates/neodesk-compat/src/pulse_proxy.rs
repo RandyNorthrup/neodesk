@@ -698,6 +698,11 @@ fn handle_pulse_client(client_read: UnixStream, host_pulse: &Path, allow_microph
                 break;
             }
         }
+        // Propagate upstream audio disconnection to the client immediately so any blocked
+        // client read / pending request observes EOF and enters normal reconnect handling.
+        if let Ok(cw) = client_write_s2c.lock() {
+            let _ = cw.shutdown(std::net::Shutdown::Both);
+        }
     });
 
     // Client -> server loop: enforce strict allowlist, per-connection stream ownership, and
@@ -749,6 +754,9 @@ fn handle_pulse_client(client_read: UnixStream, host_pulse: &Path, allow_microph
     }
 
     let _ = server_write.shutdown(std::net::Shutdown::Both);
+    if let Ok(cw) = client_write.lock() {
+        let _ = cw.shutdown(std::net::Shutdown::Both);
+    }
     let _ = s2c.join();
     Ok(())
 }
@@ -1039,5 +1047,49 @@ mod tests {
             );
         }
         drop(proxy_mic);
+    }
+
+    #[test]
+    fn upstream_disconnect_propagates_eof_to_client_without_blocking() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mock_upstream = tmp.path().join("mock-upstream.sock");
+        let upstream_listener = UnixListener::bind(&mock_upstream).expect("bind mock upstream");
+
+        let upstream_thread = thread::spawn(move || {
+            let (mut srv, _) = upstream_listener.accept().expect("accept proxy upstream");
+            let (hdr, payload) = read_frame(&mut srv).expect("read client auth");
+            let (_, tag) = parse_control_header(&payload).expect("parse auth header");
+            // Reply to AUTH and then immediately close the upstream socket (simulating PipeWire restart).
+            let mut reply = Vec::new();
+            put_u32(&mut reply, CMD_REPLY);
+            put_u32(&mut reply, tag);
+            put_u32(&mut reply, 35);
+            let mut rhdr = hdr;
+            rhdr[0..4].copy_from_slice(&(u32::try_from(reply.len()).expect("len").to_be_bytes()));
+            write_frame(&mut srv, &rhdr, &reply).expect("write auth reply");
+            drop(srv);
+        });
+
+        let proxy =
+            start_pulse_audio_proxy_at(&tmp.path().join("pa-eof"), mock_upstream, false).expect("start eof proxy");
+        let mut client = UnixStream::connect(proxy.socket_path()).expect("connect proxy");
+        client.set_read_timeout(Some(Duration::from_secs(2))).expect("read timeout");
+
+        let mut auth = Vec::new();
+        put_u32(&mut auth, CMD_AUTH);
+        put_u32(&mut auth, 1);
+        put_u32(&mut auth, 35);
+        send_control(&mut client, &auth).expect("send auth");
+
+        // Receive the AUTH reply, then confirm the very next read returns clean EOF (not timeout).
+        let (_rhdr, rpayload) = read_frame(&mut client).expect("read auth reply");
+        assert_eq!(parse_control_header(&rpayload), Some((CMD_REPLY, 1)));
+
+        let mut probe = [0_u8; 1];
+        let n = client.read(&mut probe).expect("client read after upstream close must return EOF, not timeout");
+        assert_eq!(n, 0, "upstream audio disconnect must close client socket with EOF");
+
+        upstream_thread.join().expect("upstream thread");
+        drop(proxy);
     }
 }
