@@ -17,6 +17,7 @@ other app's own report). With ``NEODESK_SHOTS`` set, the screens seen during the
 import os
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -123,6 +124,11 @@ def test_a_drop_on_a_folder_moves_copies_or_links_as_the_keys_say(tmp_path: Path
         assert link.resolve() == documents / "notes.md"
 
 
+def is_gone(explorer: Explorer, name: str) -> bool:
+    """Whether the list has no row of this name any more."""
+    return row(explorer, name) is None
+
+
 def test_the_picture_of_a_dragged_row_covers_no_folder_it_is_held_over(tmp_path: Path) -> None:
     """The folder's name looks the same whatever is dragged there, and wherever its row was taken hold of."""
 
@@ -144,7 +150,7 @@ def test_the_picture_of_a_dragged_row_covers_no_folder_it_is_held_over(tmp_path:
         for name, across in dragged:
             start = point(explorer, name_box(explorer, name), across=across)
             explorer.shell.drag(start, centre(explorer, folder), steps=12, before_release=held)
-            assert explorer.wait(lambda gone=name: row(explorer, gone) is None)
+            assert explorer.wait(partial(is_gone, explorer, name))
         assert seen[0] == seen[1], "the picture of notes.md covers the folder's name"
         assert seen[0] == seen[2], "the picture of the long name covers the folder's name"
 
