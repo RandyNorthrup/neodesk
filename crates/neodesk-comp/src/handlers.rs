@@ -1024,7 +1024,7 @@ impl XdgActivationHandler for NeoDeskComp {
         {
             return;
         }
-        self.focus_window_by_address(&address);
+        self.focus_window_for_app(&address);
     }
 }
 

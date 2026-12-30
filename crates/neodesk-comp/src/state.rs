@@ -2229,7 +2229,7 @@ impl NeoDeskComp {
         self.sync_space();
         let wire = self.windows.iter().find(|w| w.address == address).map(|m| self.wire_window_for(m));
         if target_ws == self.active_workspace {
-            self.focus_window_by_address(&address);
+            self.focus_window_for_app(&address);
         } else {
             // Keep the user on their current workspace and pulse the background workspace indicator.
             self.mark_workspace_urgent(&target_ws);
@@ -2270,7 +2270,7 @@ impl NeoDeskComp {
                 self.space.map_element(win, (0, 0), true);
                 self.relayout_workspace();
                 let wire = self.wire_window_for(&self.windows[idx]);
-                self.focus_window_by_address(&address);
+                self.focus_window_for_app(&address);
                 self.emit_event(&Event::WindowOpened { window: wire });
                 self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
                 self.needs_redraw = true;
@@ -2351,7 +2351,7 @@ impl NeoDeskComp {
         // When a floating child/modal dialog closes, return keyboard focus directly to its parent window.
         let focused_parent = parent_addr.as_deref().is_some_and(|addr| {
             self.windows.iter().any(|m| m.address == addr && m.is_visible() && m.workspace == self.active_workspace)
-                && self.focus_window_by_address(addr)
+                && self.focus_window_for_app(addr)
         });
         if !focused_parent {
             self.focus_top_on_active_workspace();
@@ -3656,6 +3656,33 @@ impl NeoDeskComp {
 
     /// Focus a managed window by compositor handle (switching workspaces or restoring from minimised as needed).
     pub fn focus_window_by_address(&mut self, address: &str) -> bool {
+        self.activate_window(address, true)
+    }
+
+    /// Make a window the active one because of its app and not because the user went there: it is new, or another one
+    /// was closed. It doesn't get the keyboard while a part of the desktop has it to itself.
+    pub(crate) fn focus_window_for_app(&mut self, address: &str) -> bool {
+        let give_keyboard = !self.layer_keeps_keyboard();
+        self.activate_window(address, give_keyboard)
+    }
+
+    /// Whether a part of the desktop, such as the launcher or a prompt for a password, has the keyboard to itself. It
+    /// keeps it then: what the user types there must not end up in a window that happens to open.
+    fn layer_keeps_keyboard(&mut self) -> bool {
+        let Some(layer) = crate::backend::topmost_exclusive_layer(self) else { return false };
+        if !self.is_locked()
+            && let Some(keyboard) = self.seat.get_keyboard()
+        {
+            keyboard.set_focus(
+                self,
+                Some(crate::handlers::KeyboardFocusTarget::Wayland(layer)),
+                SERIAL_COUNTER.next_serial(),
+            );
+        }
+        true
+    }
+
+    fn activate_window(&mut self, address: &str, give_keyboard: bool) -> bool {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
@@ -3682,7 +3709,7 @@ impl NeoDeskComp {
         }
         self.relayout_workspace();
         let wire = self.wire_window_for(&self.windows[idx]);
-        self.apply_window_keyboard_focus(&window);
+        self.apply_window_keyboard_focus(&window, give_keyboard);
         self.emit_event(&Event::ActiveWindowChanged {
             address: Some(wire.address),
             wm_class: Some(wire.wm_class),
@@ -3695,7 +3722,7 @@ impl NeoDeskComp {
 
     /// Deliver Wayland keyboard focus and X11 `WM_TAKE_FOCUS` / `_NET_WM_STATE_FOCUSED` activation to
     /// `window` (supporting both native Wayland toplevels and `XWayland` X11 windows).
-    fn apply_window_keyboard_focus(&mut self, window: &Window) {
+    fn apply_window_keyboard_focus(&mut self, window: &Window, give_keyboard: bool) {
         if self.is_locked() {
             return;
         }
@@ -3713,7 +3740,7 @@ impl NeoDeskComp {
                 let _ = xwm.raise_window(x11);
             }
         }
-        if let Some(keyboard) = self.seat.get_keyboard() {
+        if give_keyboard && let Some(keyboard) = self.seat.get_keyboard() {
             if let Some(x11) = window.x11_surface() {
                 keyboard.set_focus(self, Some(x11.clone().into()), SERIAL_COUNTER.next_serial());
             } else if let Some(surface) = window.wl_surface() {
@@ -5007,8 +5034,9 @@ impl NeoDeskComp {
                     .max_by_key(|m| m.focus_rank)
             })
             .map(|m| (m.address.clone(), m.window.clone(), self.wire_window_for(m)));
+        let give_keyboard = !self.layer_keeps_keyboard();
         if let Some((_, window, wire)) = next {
-            self.apply_window_keyboard_focus(&window);
+            self.apply_window_keyboard_focus(&window, give_keyboard);
             self.emit_event(&Event::ActiveWindowChanged {
                 address: Some(wire.address),
                 wm_class: Some(wire.wm_class),
@@ -5016,7 +5044,8 @@ impl NeoDeskComp {
                 pid: wire.pid,
             });
         } else {
-            if !self.is_locked()
+            if give_keyboard
+                && !self.is_locked()
                 && let Some(keyboard) = self.seat.get_keyboard()
             {
                 keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());

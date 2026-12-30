@@ -255,6 +255,25 @@ struct ProtoClient {
     close_count: u32,
     locked_count: u32,
     lock_surface_configure_count: u32,
+    /// The surface that has the keyboard.
+    keyboard_focus: Option<wayland_client::backend::ObjectId>,
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } => state.keyboard_focus = Some(surface.id()),
+            wl_keyboard::Event::Leave { .. } => state.keyboard_focus = None,
+            _ => {}
+        }
+    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
@@ -668,7 +687,7 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
 /// One mapped test window and the protocol objects that keep it alive.
 struct TestWindow {
     surface: wl_surface::WlSurface,
-    _xdg_surface: xdg_surface::XdgSurface,
+    xdg_surface: xdg_surface::XdgSurface,
     toplevel: xdg_toplevel::XdgToplevel,
     buffer: wl_buffer::WlBuffer,
     _file: std::fs::File,
@@ -703,7 +722,7 @@ fn map_test_window(
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     queue.roundtrip(proto)?;
-    Ok(TestWindow { surface, _xdg_surface: xdg_surface, toplevel, buffer, _file: file })
+    Ok(TestWindow { surface, xdg_surface, toplevel, buffer, _file: file })
 }
 
 /// The window titled `title`'s frame `(x, y, width, height)` as the compositor reports it.
@@ -3870,6 +3889,8 @@ struct OverlayFocusClient {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard_focus: Option<wayland_client::backend::ObjectId>,
+    /// How often one of the surfaces lost the keyboard.
+    keyboard_losses: u32,
     pointer_focus: Option<wayland_client::backend::ObjectId>,
     configured: Vec<(wayland_client::backend::ObjectId, u32)>,
 }
@@ -4012,6 +4033,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for OverlayFocusClient {
             wl_keyboard::Event::Enter { surface, .. } => state.keyboard_focus = Some(surface.id()),
             wl_keyboard::Event::Leave { surface, .. } if state.keyboard_focus.as_ref() == Some(&surface.id()) => {
                 state.keyboard_focus = None;
+                state.keyboard_losses += 1;
             }
             _ => {}
         }
@@ -4154,6 +4176,73 @@ fn polkit_overlay_keeps_keyboard_and_pointer_focus_over_settings_overlay() -> Te
     assert_eq!(st.keyboard_focus, Some(s_surf.id()), "Closing Polkit modal restores focus to Settings");
 
     vptr.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn the_launcher_keeps_the_keyboard_while_windows_open_and_close() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (dir.path().join("run"), dir.path().join("config"), dir.path().join("state"));
+    let wayland_name = "wayland-neodesk-launcher-keyboard";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // The launcher: a layer surface that has the keyboard to itself.
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue: EventQueue<OverlayFocusClient> = conn.new_event_queue();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut desktop = OverlayFocusClient::default();
+    queue.roundtrip(&mut desktop)?;
+    queue.roundtrip(&mut desktop)?;
+    let surface = desktop.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let shell = desktop.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?;
+    let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+    let launcher = shell.get_layer_surface(&surface, None, overlay, "neodesk-launcher".to_owned(), &qh, ());
+    launcher.set_size(400, 300);
+    launcher.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    surface.commit();
+    queue.roundtrip(&mut desktop)?;
+    let file = tempfile::tempfile()?;
+    file.set_len(400 * 300 * 4)?;
+    let shm = desktop.shm.as_ref().ok_or("missing wl_shm")?;
+    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(&file), 400 * 300 * 4, &qh, ());
+    let buffer = pool.create_buffer(0, 400, 300, 1600, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut desktop)?;
+    assert_eq!(desktop.keyboard_focus, Some(surface.id()));
+
+    // An app opens a window and a second one and closes the second. The launcher draws nothing meanwhile.
+    let apps = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut app_queue = apps.new_event_queue::<ProtoClient>();
+    let app_qh = app_queue.handle();
+    let _app_registry = apps.display().get_registry(&app_qh, ());
+    let mut app = ProtoClient::default();
+    app_queue.roundtrip(&mut app)?;
+    let _keyboard = app.seat.as_ref().ok_or("missing wl_seat")?.get_keyboard(&app_qh, ());
+    let first = map_test_window(&mut app, &mut app_queue, &app_qh, "First")?;
+    let second = map_test_window(&mut app, &mut app_queue, &app_qh, "Second")?;
+    assert_eq!(client.active_window()?.map(|w| w.title).as_deref(), Some("Second"), "the active window");
+    second.toplevel.destroy();
+    second.xdg_surface.destroy();
+    second.surface.destroy();
+    app_queue.roundtrip(&mut app)?;
+    assert_eq!(client.active_window()?.map(|w| w.title).as_deref(), Some("First"), "the active window");
+    queue.roundtrip(&mut desktop)?;
+    assert_eq!((desktop.keyboard_focus.clone(), desktop.keyboard_losses), (Some(surface.id()), 0), "the launcher");
+    assert_eq!(app.keyboard_focus, None, "no key goes to the app");
+
+    // With the launcher closed the active window gets the keyboard.
+    launcher.destroy();
+    surface.destroy();
+    queue.roundtrip(&mut desktop)?;
+    app_queue.roundtrip(&mut app)?;
+    assert_eq!(app.keyboard_focus, Some(first.surface.id()));
+
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
