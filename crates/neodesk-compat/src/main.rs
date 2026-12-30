@@ -608,7 +608,7 @@ fn main() -> ExitCode {
             let grant = words.first().is_some_and(|w| *w == "--grant-android-media");
             let Some(folder) = neodesk_compat::android::AndroidMediaFolder::parse(scope) else {
                 write_stderr(&format!(
-                    "neodesk-compat: unknown media folder '{scope}' (expected pictures, music, or videos)"
+                    "neodesk-compat: unknown permission scope '{scope}' (expected pictures, music, videos, or microphone)"
                 ));
                 return ExitCode::FAILURE;
             };

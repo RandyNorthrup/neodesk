@@ -56,6 +56,7 @@ const ATTR_TARGET_SDK: u32 = 0x0101_0270;
 /// must explicitly opt in per app and folder (individual files can always be shared on demand
 /// through the desktop file chooser portal).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct AndroidMediaGrants {
     /// Explicit user consent to bind-mount `~/Pictures` read-only.
     #[serde(default)]
@@ -66,9 +67,12 @@ pub struct AndroidMediaGrants {
     /// Explicit user consent to bind-mount `~/Videos` read-only.
     #[serde(default)]
     pub videos: bool,
+    /// Explicit user consent to allow microphone capture through the filtered audio proxy.
+    #[serde(default)]
+    pub microphone: bool,
 }
 
-/// One host media library scope that can be explicitly granted or revoked for a mobile app.
+/// One host media library or capture scope that can be explicitly granted or revoked for a mobile app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AndroidMediaFolder {
     /// Host `~/Pictures`.
@@ -77,10 +81,12 @@ pub enum AndroidMediaFolder {
     Music,
     /// Host `~/Videos`.
     Videos,
+    /// Host microphone input (`RECORD_AUDIO`), enforced by the `PulseAudio` wire filter proxy.
+    Microphone,
 }
 
 impl AndroidMediaFolder {
-    /// Parse a CLI folder token (`pictures`, `music`, or `videos`).
+    /// Parse a CLI permission token (`pictures`, `music`, `videos`, or `microphone`).
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         if raw.eq_ignore_ascii_case("pictures") || raw.eq_ignore_ascii_case("photos") {
@@ -89,6 +95,8 @@ impl AndroidMediaFolder {
             Some(Self::Music)
         } else if raw.eq_ignore_ascii_case("videos") {
             Some(Self::Videos)
+        } else if raw.eq_ignore_ascii_case("microphone") || raw.eq_ignore_ascii_case("mic") {
+            Some(Self::Microphone)
         } else {
             None
         }
@@ -1426,5 +1434,14 @@ mod tests {
         assert!(format_android_portal_app_id("../evil", Some(sig_a), None).is_err());
         assert!(format_android_portal_app_id("com.example.app", None, None).is_err());
         assert!(format_android_portal_app_id("com.example.app", Some("short"), None).is_err());
+
+        assert_eq!(AndroidMediaFolder::parse("pictures"), Some(AndroidMediaFolder::Pictures));
+        assert_eq!(AndroidMediaFolder::parse("PHOTOS"), Some(AndroidMediaFolder::Pictures));
+        assert_eq!(AndroidMediaFolder::parse("music"), Some(AndroidMediaFolder::Music));
+        assert_eq!(AndroidMediaFolder::parse("Audio"), Some(AndroidMediaFolder::Music));
+        assert_eq!(AndroidMediaFolder::parse("videos"), Some(AndroidMediaFolder::Videos));
+        assert_eq!(AndroidMediaFolder::parse("microphone"), Some(AndroidMediaFolder::Microphone));
+        assert_eq!(AndroidMediaFolder::parse("MIC"), Some(AndroidMediaFolder::Microphone));
+        assert_eq!(AndroidMediaFolder::parse("documents"), None);
     }
 }

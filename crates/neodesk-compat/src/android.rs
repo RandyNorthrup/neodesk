@@ -219,6 +219,7 @@ pub fn set_android_media_grant(
         AndroidMediaFolder::Pictures => current.pictures = granted,
         AndroidMediaFolder::Music => current.music = granted,
         AndroidMediaFolder::Videos => current.videos = granted,
+        AndroidMediaFolder::Microphone => current.microphone = granted,
     }
     let payload = serde_json::to_vec_pretty(&current).map_err(|err| format!("Could not serialize grants: {err}"))?;
     write_private_bytes_atomic(&app_media_grants_path(dirs, package_name), &payload)?;
@@ -542,12 +543,49 @@ fn write_normalized_icon(source_pkg: &Path, dest_png: &Path) -> Option<PathBuf> 
     None
 }
 
+fn reconcile_bundle_metadata_from_base_apk(info: &mut AndroidPackageInfo, base_apk: &Path) -> Result<(), String> {
+    let Ok(base_info) = inspect_package(base_apk) else {
+        return Ok(());
+    };
+    if base_info.package_name.starts_with("local.neodesk.") {
+        return Ok(());
+    }
+    if info.package_name.starts_with("local.neodesk.") {
+        if !is_valid_package_name(&base_info.package_name) {
+            return Err(format!("Invalid package identifier '{}'.", base_info.package_name));
+        }
+        info.package_name = base_info.package_name;
+        if !base_info.app_name.trim().is_empty() {
+            info.app_name = base_info.app_name;
+        }
+        if info.version_name.is_none() {
+            info.version_name = base_info.version_name;
+        }
+        if info.version_code.is_none() {
+            info.version_code = base_info.version_code;
+        }
+        if info.min_sdk.is_none() {
+            info.min_sdk = base_info.min_sdk;
+        }
+        if info.target_sdk.is_none() {
+            info.target_sdk = base_info.target_sdk;
+        }
+        if info.uses_permissions.is_empty() {
+            info.uses_permissions = base_info.uses_permissions;
+        }
+    } else if base_info.package_name != info.package_name {
+        return Err(format!(
+            "Cannot install {}: bundle metadata does not match the contained application.",
+            info.app_name
+        ));
+    }
+    Ok(())
+}
+
 fn install_split_android_bundle(
     dirs: &XdgDirs,
-    info: &AndroidPackageInfo,
+    info: &mut AndroidPackageInfo,
     package_path: &Path,
-    dest_apk: &Path,
-    splits_dir: &Path,
     on_status: &dyn Fn(&str),
 ) -> Result<(PathBuf, Option<ApkSignatureInfo>), String> {
     let stage = dirs.cache_home.join(format!("neodesk/apk-stage-{}-{}", info.package_name, std::process::id()));
@@ -561,16 +599,13 @@ fn install_split_android_bundle(
         let _ = fs::remove_dir_all(&stage);
         format!("No installable APK found inside {}.", package_path.display())
     })?;
-    if let Ok(base_info) = inspect_package(&base_apk)
-        && !base_info.package_name.starts_with("local.neodesk.")
-        && base_info.package_name != info.package_name
-    {
+    if let Err(err) = reconcile_bundle_metadata_from_base_apk(info, &base_apk) {
         let _ = fs::remove_dir_all(&stage);
-        return Err(format!(
-            "Cannot install {}: bundle metadata does not match the contained application.",
-            info.app_name
-        ));
+        return Err(err);
     }
+
+    let dest_apk = installed_apk_path(dirs, &info.package_name);
+    let splits_dir = installed_splits_dir(dirs, &info.package_name);
 
     let companion_splits: Vec<&PathBuf> = extracted_apks.iter().filter(|p| *p != &base_apk).collect();
     on_status(&format!("Verifying signatures for {}…", info.app_name));
@@ -603,16 +638,16 @@ fn install_split_android_bundle(
         let _ = fs::remove_dir_all(&stage);
         format!("Could not install base APK: {err}")
     })?;
-    fs::rename(&tmp_apk, dest_apk).map_err(|err| {
+    fs::rename(&tmp_apk, &dest_apk).map_err(|err| {
         let _ = fs::remove_file(&tmp_apk);
         let _ = fs::remove_dir_all(&tmp_splits);
         let _ = fs::remove_dir_all(&stage);
         format!("Could not finalize base APK: {err}")
     })?;
 
-    let _ = fs::remove_dir_all(splits_dir);
+    let _ = fs::remove_dir_all(&splits_dir);
     if tmp_splits.is_dir() {
-        fs::rename(&tmp_splits, splits_dir).map_err(|err| {
+        fs::rename(&tmp_splits, &splits_dir).map_err(|err| {
             let _ = fs::remove_dir_all(&tmp_splits);
             let _ = fs::remove_dir_all(&stage);
             format!("Could not finalize split application folder: {err}")
@@ -641,7 +676,7 @@ fn install_split_android_bundle(
         let _ = fs::remove_file(dirs.cache_home.join("neodesk/icon-probe.tmp"));
         package_path.to_path_buf()
     } else {
-        dest_apk.to_path_buf()
+        dest_apk
     };
     Ok((icon_src, verified_sig))
 }
@@ -662,7 +697,7 @@ pub fn install_android_package_only(
     scrub_legacy_android_desktop_leaks(dirs);
 
     on_status("Inspecting application package…");
-    let info = inspect_package(package_path)?;
+    let mut info = inspect_package(package_path)?;
     if !is_valid_package_name(&info.package_name) {
         return Err(format!("Invalid package identifier '{}'.", info.package_name));
     }
@@ -670,21 +705,21 @@ pub fn install_android_package_only(
     on_status(&format!("Installing {}…", info.app_name));
     let store_dir = installed_apks_dir(dirs);
     fs::create_dir_all(&store_dir).map_err(|err| format!("Could not prepare app storage: {err}"))?;
-    let dest_apk = installed_apk_path(dirs, &info.package_name);
-    let splits_dir = installed_splits_dir(dirs, &info.package_name);
 
     let (icon_source_path, verified_signer) = match info.kind {
         AndroidPackageKind::Apk => {
+            let dest_apk = installed_apk_path(dirs, &info.package_name);
+            let splits_dir = installed_splits_dir(dirs, &info.package_name);
             on_status(&format!("Verifying signature for {}…", info.app_name));
             let verified_sig = verify_install_or_update_signers(dirs, &info, package_path, &[])?;
             let tmp_apk = dest_apk.with_extension("apk.tmp");
             fs::copy(package_path, &tmp_apk).map_err(|err| format!("Could not install application: {err}"))?;
             fs::rename(&tmp_apk, &dest_apk).map_err(|err| format!("Could not finalize application: {err}"))?;
             let _ = fs::remove_dir_all(&splits_dir);
-            (dest_apk.clone(), verified_sig)
+            (dest_apk, verified_sig)
         }
         AndroidPackageKind::Xapk | AndroidPackageKind::Apkm | AndroidPackageKind::Apks => {
-            install_split_android_bundle(dirs, &info, package_path, &dest_apk, &splits_dir, on_status)?
+            install_split_android_bundle(dirs, &mut info, package_path, on_status)?
         }
     };
 
@@ -1045,19 +1080,22 @@ fn media_access_from_permissions(permissions: &[String]) -> AndroidMediaGrants {
         pictures: legacy || has("android.permission.READ_MEDIA_IMAGES"),
         music: legacy || has("android.permission.READ_MEDIA_AUDIO"),
         videos: legacy || has("android.permission.READ_MEDIA_VIDEO"),
+        microphone: has("android.permission.RECORD_AUDIO"),
     }
 }
 
 /// Build the per-app `bubblewrap` (`bwrap`) sandbox command for launching an Android APK and any
 /// companion split APKs directly via ATL without exposing host `$HOME`, `~/.ssh`, `~/.gnupg`,
-/// other Android apps' data, X11, the raw host Wayland socket, or the raw session D-Bus.
-#[allow(clippy::too_many_lines)]
+/// other Android apps' data, X11, the raw host Wayland socket, raw host `pipewire-0`/`pulse/native`
+/// audio sockets, or the raw session D-Bus.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn build_atl_sandbox_command(
     dirs: &XdgDirs,
     package_name: &str,
     apk_path: &Path,
     split_apks: &[PathBuf],
     wayland_security_socket: Option<&Path>,
+    pulse_proxy_socket: Option<&Path>,
     portal: Option<&PortalProxySession>,
     permissions: &[String],
 ) -> Result<Command, String> {
@@ -1210,29 +1248,30 @@ fn build_atl_sandbox_command(
         }
     }
 
-    // Bind ONLY the `wp_security_context_v1` isolated Wayland listener socket, PipeWire/PulseAudio,
-    // Speech Dispatcher, and (when active) the filtered portal D-Bus proxy + namespaced,
-    // signer-bound document-portal mount (never the raw host Wayland socket, raw session D-Bus,
-    // another Flatpak's `doc/by-app/<pkg>` directory, or X11).
-    cmd.args(["--dir", &sandbox_runtime]);
+    // Bind ONLY the `wp_security_context_v1` isolated Wayland listener socket, the consent-gated
+    // PulseAudio wire-filter proxy socket, Speech Dispatcher, and (when active) the filtered portal
+    // D-Bus proxy + namespaced, signer-bound document-portal mount (never the raw host Wayland
+    // socket, raw `pipewire-0` or `pulse/native` sockets, raw session D-Bus, another Flatpak's
+    // `doc/by-app/<pkg>` directory, or X11).
+    cmd.args(["--dir", &sandbox_runtime, "--unsetenv", "PIPEWIRE_REMOTE"]);
     if let Some(wl_sock) = wayland_security_socket {
         cmd.arg("--bind").arg(wl_sock).arg(format!("{sandbox_runtime}/wayland-0"));
         cmd.args(["--setenv", "WAYLAND_DISPLAY", "wayland-0"]);
     } else {
         cmd.args(["--unsetenv", "WAYLAND_DISPLAY"]);
     }
+    if let Some(pa_sock) = pulse_proxy_socket {
+        let sandbox_pulse_dir = format!("{sandbox_runtime}/pulse");
+        let sandbox_pulse_sock = format!("{sandbox_pulse_dir}/native");
+        cmd.args(["--dir", &sandbox_pulse_dir, "--bind"]).arg(pa_sock).arg(&sandbox_pulse_sock).args([
+            "--setenv",
+            "PULSE_SERVER",
+            &format!("unix:{sandbox_pulse_sock}"),
+        ]);
+    } else {
+        cmd.args(["--unsetenv", "PULSE_SERVER"]);
+    }
     if let Some(rt) = dirs.runtime_dir.as_deref() {
-        let host_pw = rt.join("pipewire-0");
-        if host_pw.exists() {
-            cmd.arg("--bind").arg(&host_pw).arg(format!("{sandbox_runtime}/pipewire-0"));
-        }
-        let host_pulse = rt.join("pulse/native");
-        if host_pulse.exists() {
-            let sandbox_pulse_dir = format!("{sandbox_runtime}/pulse");
-            cmd.args(["--dir", &sandbox_pulse_dir, "--bind"])
-                .arg(&host_pulse)
-                .arg(format!("{sandbox_pulse_dir}/native"));
-        }
         let host_spd = rt.join("speech-dispatcher");
         if host_spd.exists() {
             cmd.arg("--bind").arg(&host_spd).arg(format!("{sandbox_runtime}/speech-dispatcher"));
@@ -1413,6 +1452,9 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
         None => None,
     };
     let permissions = inspect_apk_permissions(&apk_path);
+    let allow_microphone = media_access_from_permissions(&permissions).microphone
+        && load_android_media_grants(dirs, package_name).microphone;
+    let pulse_proxy = crate::pulse_proxy::start_pulse_audio_proxy(dirs, &instance_id, allow_microphone);
     let mut portal = start_portal_proxy(dirs, &portal_app_id, &instance_id);
     if let Some(ref p) = portal {
         let _ = clear_cloexec(&p.bwrapinfo_file);
@@ -1425,15 +1467,17 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
         &apk_path,
         &split_apks,
         wayland_sec.as_ref().map(|s| s.socket_path.as_path()),
+        pulse_proxy.as_ref().map(crate::pulse_proxy::PulseAudioProxySession::socket_path),
         portal.as_ref(),
         &permissions,
     )?;
     let mut child =
         cmd.spawn().map_err(|err| sanitize_runtime_error(&format!("Could not start application: {err}")))?;
     // Drop parent copies of the inherited portal fds so `xdg-dbus-proxy` exits the instant `bwrap`
-    // exits, while keeping `wayland_sec` alive in the supervisor until `child.wait()` completes.
+    // exits, while keeping `wayland_sec` and `pulse_proxy` alive until `child.wait()` completes.
     let proxy_cleanup = portal.take().map(|p| (p.proxy_child, p.flatpak_dir));
     let status = child.wait();
+    drop(pulse_proxy);
     drop(wayland_sec);
     if let Some((mut proxy_child, flatpak_dir)) = proxy_cleanup {
         let _ = proxy_child.wait();
@@ -1883,8 +1927,8 @@ mod tests {
             vec!["android.permission.READ_MEDIA_IMAGES".to_owned(), "android.permission.READ_MEDIA_AUDIO".to_owned()];
 
         // By default, declaring READ_MEDIA_* in AndroidManifest.xml MUST NOT bind-mount host media.
-        let cmd_default =
-            build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, &perms).expect("build default sandbox");
+        let cmd_default = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms)
+            .expect("build default sandbox");
         let argv_default: Vec<String> = cmd_default.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(
             !argv_default.iter().any(|a| a.contains(SANDBOX_MEDIA_DIR)),
@@ -1894,7 +1938,8 @@ mod tests {
         // After explicit user consent for Pictures ONLY, Pictures is mounted read-only while Music stays denied.
         let updated = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, true).expect("grant pictures");
         assert!(updated.pictures && !updated.music && !updated.videos);
-        let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, &perms).expect("build sandbox cmd");
+        let cmd =
+            build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms).expect("build sandbox cmd");
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(cmd.get_program(), BWRAP_BIN);
         assert!(argv.contains(&"--unshare-pid".to_owned()));
@@ -1933,8 +1978,8 @@ mod tests {
         // Revoking Pictures removes the bind-mount again.
         let revoked = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, false).expect("revoke");
         assert!(!revoked.pictures);
-        let cmd_revoked =
-            build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, &perms).expect("build revoked sandbox");
+        let cmd_revoked = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms)
+            .expect("build revoked sandbox");
         let argv_revoked: Vec<String> = cmd_revoked.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(!argv_revoked.iter().any(|a| a.contains(SANDBOX_MEDIA_DIR)));
 
@@ -1969,6 +2014,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn sandbox_uses_isolated_wayland_socket_and_namespaced_document_portal_only() {
         if !Path::new(BWRAP_BIN).is_file() {
             return;
@@ -1983,9 +2029,15 @@ mod tests {
         fs::create_dir_all(apk.parent().expect("apk parent")).expect("mkdir apk");
         fs::write(&apk, b"PK\x03\x04unsigned-test-apk").expect("write apk");
 
-        // Pre-populate a desktop Flatpak's own document-portal dir and a raw host Wayland socket.
+        // Pre-populate a desktop Flatpak's own document-portal dir, raw host Wayland socket,
+        // and raw host PipeWire + PulseAudio sockets (NONE of which may be bind-mounted).
         let host_wl = rt.join("wayland-1");
         fs::write(&host_wl, b"").expect("host wayland placeholder");
+        let host_pw = rt.join("pipewire-0");
+        fs::write(&host_pw, b"").expect("host pipewire placeholder");
+        let host_pulse = rt.join("pulse/native");
+        fs::create_dir_all(host_pulse.parent().expect("host pulse parent")).expect("mkdir host pulse");
+        fs::write(&host_pulse, b"").expect("host pulse placeholder");
         let flatpak_doc = rt.join("doc/by-app").join(pkg);
         fs::create_dir_all(&flatpak_doc).expect("mkdir flatpak doc");
 
@@ -2019,6 +2071,9 @@ mod tests {
         let sec_wl = rt.join("neodesk-android-wl-test/wayland-0");
         fs::create_dir_all(sec_wl.parent().expect("sec wl parent")).expect("mkdir sec wl");
         fs::write(&sec_wl, b"").expect("sec wl placeholder");
+        let sec_pa = rt.join("neodesk-android-pa-test/native");
+        fs::create_dir_all(sec_pa.parent().expect("sec pa parent")).expect("mkdir sec pa");
+        fs::write(&sec_pa, b"").expect("sec pa placeholder");
 
         let flatpak_dir = rt.join(".flatpak/test-inst");
         fs::create_dir_all(&flatpak_dir).expect("mkdir flatpak");
@@ -2038,7 +2093,7 @@ mod tests {
             proxy_child,
         };
 
-        let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &[], Some(&sec_wl), Some(&portal), &[])
+        let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &[], Some(&sec_wl), Some(&sec_pa), Some(&portal), &[])
             .expect("build isolated sandbox");
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let _ = portal.proxy_child.wait();
@@ -2054,6 +2109,19 @@ mod tests {
         );
         assert!(
             argv.windows(3)
+                .any(|w| w[0] == "--bind" && w[1] == sec_pa.to_string_lossy() && w[2].ends_with("/pulse/native")),
+            "sandbox must bind only the filtered PulseAudio proxy socket"
+        );
+        assert!(
+            !argv.iter().any(|a| a == &host_pw.to_string_lossy()),
+            "raw host pipewire-0 socket must NEVER be bind-mounted into ATL sandbox"
+        );
+        assert!(
+            !argv.iter().any(|a| a == &host_pulse.to_string_lossy()),
+            "raw host pulse/native socket must NEVER be bind-mounted into ATL sandbox"
+        );
+        assert!(
+            argv.windows(3)
                 .any(|w| w[0] == "--bind" && w[1] == android_doc.to_string_lossy() && w[2].ends_with("/doc")),
             "sandbox must bind the namespaced signer-bound document-portal directory"
         );
@@ -2062,17 +2130,224 @@ mod tests {
             "Flatpak doc/by-app/<pkg> directory must NEVER be bind-mounted into ATL sandbox"
         );
 
-        // Without a security-context socket, WAYLAND_DISPLAY must be unset (never raw fallback).
-        let cmd_no_wl = build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, &[]).expect("build no-wl sandbox");
+        // Without security-context/audio proxy sockets, WAYLAND_DISPLAY and PULSE_SERVER must be unset.
+        let cmd_no_wl =
+            build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, &[]).expect("build no-wl sandbox");
         let argv_no_wl: Vec<String> = cmd_no_wl.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "WAYLAND_DISPLAY"));
+        assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "PULSE_SERVER"));
         assert!(!argv_no_wl.iter().any(|a| a == &host_wl.to_string_lossy()));
+        assert!(!argv_no_wl.iter().any(|a| a == &host_pw.to_string_lossy()));
+        assert!(!argv_no_wl.iter().any(|a| a == &host_pulse.to_string_lossy()));
 
         // `start_wayland_security_context` must fail closed when the display socket is missing.
         let err = start_wayland_security_context(&dirs, "wayland-missing", &portal_id, "inst-1")
             .err()
             .expect("missing display socket must fail closed");
         assert_ne!(err, "");
+
+        let _ = fs::remove_dir_all(&dirs.home);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn apks_bundle_without_outer_manifest_resolves_base_apk_identity_and_rejects_mismatch() {
+        if !Path::new(BSDTAR).is_file() || !Path::new("/usr/bin/openssl").is_file() {
+            return;
+        }
+        let dirs = temp_dirs("apks-bundle");
+        let work = dirs.home.join("work");
+        fs::create_dir_all(&work).expect("mkdir work");
+
+        let key = work.join("bundle.key");
+        let cert = work.join("bundle.pem");
+        let st_k = Command::new("/usr/bin/openssl")
+            .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout"])
+            .arg(&key)
+            .args(["-out"])
+            .arg(&cert)
+            .args(["-subj", "/CN=BundleDev", "-days", "1"])
+            .status()
+            .expect("gen key");
+        assert!(st_k.success());
+
+        // Build a minimal UTF-8 AXML manifest declaring `package="org.example.bundleapp"`.
+        let make_axml = |pkg_name: &str| -> Vec<u8> {
+            let strings = ["manifest", "package", pkg_name];
+            let mut pool_data = Vec::new();
+            let mut offsets = Vec::new();
+            for s in strings {
+                offsets.push(u32::try_from(pool_data.len()).unwrap());
+                let b = s.as_bytes();
+                pool_data.push(u8::try_from(b.len()).unwrap());
+                pool_data.push(u8::try_from(b.len()).unwrap());
+                pool_data.extend_from_slice(b);
+                pool_data.push(0);
+            }
+            while !pool_data.len().is_multiple_of(4) {
+                pool_data.push(0);
+            }
+            let strings_start = 28 + offsets.len() * 4;
+            let pool_size = strings_start + pool_data.len();
+            let mut pool = Vec::new();
+            pool.extend_from_slice(&0x0001_u16.to_le_bytes()); // RES_STRING_POOL_TYPE
+            pool.extend_from_slice(&28_u16.to_le_bytes());
+            pool.extend_from_slice(&u32::try_from(pool_size).unwrap().to_le_bytes());
+            pool.extend_from_slice(&u32::try_from(strings.len()).unwrap().to_le_bytes());
+            pool.extend_from_slice(&0_u32.to_le_bytes());
+            pool.extend_from_slice(&(1_u32 << 8).to_le_bytes()); // UTF-8
+            pool.extend_from_slice(&u32::try_from(strings_start).unwrap().to_le_bytes());
+            pool.extend_from_slice(&0_u32.to_le_bytes());
+            for o in offsets {
+                pool.extend_from_slice(&o.to_le_bytes());
+            }
+            pool.extend_from_slice(&pool_data);
+
+            // StartElement chunk: header(16) + ext(20) + 1 attribute(20) = 56 bytes.
+            let mut elem = Vec::new();
+            elem.extend_from_slice(&0x0102_u16.to_le_bytes()); // RES_XML_START_ELEMENT_TYPE
+            elem.extend_from_slice(&16_u16.to_le_bytes());
+            elem.extend_from_slice(&56_u32.to_le_bytes());
+            elem.extend_from_slice(&1_u32.to_le_bytes()); // lineNumber
+            elem.extend_from_slice(&u32::MAX.to_le_bytes()); // comment
+            elem.extend_from_slice(&u32::MAX.to_le_bytes()); // ns
+            elem.extend_from_slice(&0_u32.to_le_bytes()); // name = "manifest"
+            elem.extend_from_slice(&20_u16.to_le_bytes()); // attrStart
+            elem.extend_from_slice(&20_u16.to_le_bytes()); // attrSize
+            elem.extend_from_slice(&1_u16.to_le_bytes()); // attrCount
+            elem.extend_from_slice(&0_u16.to_le_bytes()); // idIndex
+            elem.extend_from_slice(&0_u16.to_le_bytes()); // classIndex
+            elem.extend_from_slice(&0_u16.to_le_bytes()); // styleIndex
+            // Attribute: ns(-1), name(1="package"), rawValue(2=pkg_name), size(8), 0, TYPE_STRING(3), data(2)
+            elem.extend_from_slice(&u32::MAX.to_le_bytes());
+            elem.extend_from_slice(&1_u32.to_le_bytes());
+            elem.extend_from_slice(&2_u32.to_le_bytes());
+            elem.extend_from_slice(&8_u16.to_le_bytes());
+            elem.push(0);
+            elem.push(3);
+            elem.extend_from_slice(&2_u32.to_le_bytes());
+
+            let total = 8 + pool.len() + elem.len();
+            let mut xml = Vec::with_capacity(total);
+            xml.extend_from_slice(&0x0003_u16.to_le_bytes()); // RES_XML_TYPE
+            xml.extend_from_slice(&8_u16.to_le_bytes());
+            xml.extend_from_slice(&u32::try_from(total).unwrap().to_le_bytes());
+            xml.extend_from_slice(&pool);
+            xml.extend_from_slice(&elem);
+            xml
+        };
+
+        let make_signed_with_axml = |out_apk: &Path, axml: &[u8], payload: &[u8]| {
+            let b64_sha256 = |data: &[u8]| -> String {
+                use std::io::Write as _;
+                let mut child = Command::new("/usr/bin/openssl")
+                    .args(["dgst", "-sha256", "-binary"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .expect("dgst");
+                child.stdin.take().unwrap().write_all(data).unwrap();
+                let digest = child.wait_with_output().unwrap().stdout;
+                let mut enc = Command::new("/usr/bin/openssl")
+                    .args(["base64", "-A"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .expect("b64");
+                enc.stdin.take().unwrap().write_all(&digest).unwrap();
+                String::from_utf8(enc.wait_with_output().unwrap().stdout).unwrap().trim().to_owned()
+            };
+            let src = work.join(format!("src-{}", out_apk.file_stem().and_then(|s| s.to_str()).unwrap_or("x")));
+            let _ = fs::remove_dir_all(&src);
+            fs::create_dir_all(src.join("META-INF")).expect("mkdir meta");
+            fs::write(src.join("AndroidManifest.xml"), axml).expect("axml");
+            fs::write(src.join("classes.dex"), payload).expect("dex");
+            let manifest = format!(
+                "Manifest-Version: 1.0\r\n\r\nName: AndroidManifest.xml\r\nSHA-256-Digest: {}\r\n\r\nName: classes.dex\r\nSHA-256-Digest: {}\r\n\r\n",
+                b64_sha256(axml),
+                b64_sha256(payload),
+            );
+            fs::write(src.join("META-INF/MANIFEST.MF"), manifest.as_bytes()).expect("mf");
+            let sf = format!(
+                "Signature-Version: 1.0\r\nSHA-256-Digest-Manifest: {}\r\n\r\n",
+                b64_sha256(manifest.as_bytes())
+            );
+            let sf_path = src.join("META-INF/CERT.SF");
+            let rsa_path = src.join("META-INF/CERT.RSA");
+            fs::write(&sf_path, sf.as_bytes()).expect("sf");
+            let st_cms = Command::new("/usr/bin/openssl")
+                .args(["cms", "-sign", "-binary", "-in"])
+                .arg(&sf_path)
+                .args(["-signer"])
+                .arg(&cert)
+                .args(["-inkey"])
+                .arg(&key)
+                .args(["-outform", "DER", "-out"])
+                .arg(&rsa_path)
+                .args(["-noattr"])
+                .status()
+                .expect("cms");
+            assert!(st_cms.success());
+            let st_zip = Command::new(BSDTAR)
+                .args(["--format", "zip", "-cf"])
+                .arg(out_apk)
+                .args(["-C"])
+                .arg(&src)
+                .args([
+                    "AndroidManifest.xml",
+                    "classes.dex",
+                    "META-INF/MANIFEST.MF",
+                    "META-INF/CERT.SF",
+                    "META-INF/CERT.RSA",
+                ])
+                .status()
+                .expect("zip apk");
+            assert!(st_zip.success());
+        };
+
+        let bundle_dir = work.join("apks-in");
+        fs::create_dir_all(&bundle_dir).expect("mkdir apks-in");
+        let axml = make_axml("org.example.bundleapp");
+        make_signed_with_axml(&bundle_dir.join("base.apk"), &axml, b"base-dex");
+        make_signed_with_axml(&bundle_dir.join("split_config.en.apk"), &axml, b"en-split");
+
+        // 1. Valid `.apks` with NO outer manifest.json / info.json MUST resolve `org.example.bundleapp`.
+        let apks_path = work.join("mystery.apks");
+        let st_apks = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&apks_path)
+            .args(["-C"])
+            .arg(&bundle_dir)
+            .args(["base.apk", "split_config.en.apk"])
+            .status()
+            .expect("zip apks");
+        assert!(st_apks.success());
+
+        let installed = install_android_package_only(&dirs, &apks_path, &|_| {}).expect("install .apks bundle");
+        assert_eq!(installed.package_name, "org.example.bundleapp");
+        assert!(installed_apk_path(&dirs, "org.example.bundleapp").is_file());
+        assert_eq!(installed_split_apk_paths(&dirs, "org.example.bundleapp").len(), 1);
+        assert!(app_signer_path(&dirs, "org.example.bundleapp").is_file());
+        assert!(app_desktop_path(&dirs, "org.example.bundleapp").is_file());
+        assert!(!installed_apk_path(&dirs, "local.neodesk.mystery").exists());
+
+        // 2. Spoofed `.xapk` declaring `com.victim.app` in manifest.json while base.apk is `org.example.bundleapp`
+        //    MUST be rejected as a genuine bundle metadata mismatch.
+        fs::write(bundle_dir.join("manifest.json"), r#"{"package_name":"com.victim.app","name":"Victim"}"#)
+            .expect("write spoofed manifest.json");
+        let spoof_xapk = work.join("spoof.xapk");
+        let st_xapk = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&spoof_xapk)
+            .args(["-C"])
+            .arg(&bundle_dir)
+            .args(["manifest.json", "base.apk", "split_config.en.apk"])
+            .status()
+            .expect("zip xapk");
+        assert!(st_xapk.success());
+        let err = install_android_package_only(&dirs, &spoof_xapk, &|_| {})
+            .expect_err("mismatched outer manifest.json vs base.apk must be rejected");
+        assert!(err.contains("bundle metadata does not match"), "unexpected error: {err}");
 
         let _ = fs::remove_dir_all(&dirs.home);
     }

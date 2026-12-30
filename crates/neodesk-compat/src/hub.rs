@@ -1113,7 +1113,7 @@ fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp)
         .build();
 
     let requested = crate::android::declared_android_media_requests(&ctx.dirs, &app.package_name);
-    if requested.pictures || requested.music || requested.videos {
+    if requested.pictures || requested.music || requested.videos || requested.microphone {
         let grants = crate::android::load_android_media_grants(&ctx.dirs, &app.package_name);
         let pop_box = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -1123,19 +1123,33 @@ fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp)
             .margin_start(10)
             .margin_end(10)
             .build();
-        pop_box.append(&wrap_label(
-            "Read-only folder access (off by default; applies on next launch)",
-            Some("compat-subtitle"),
-        ));
+        pop_box
+            .append(&wrap_label("App permissions (off by default; applies on next launch)", Some("compat-subtitle")));
         for (req, initial, label, folder) in [
             (
                 requested.pictures,
                 grants.pictures,
-                "Allow access to Pictures",
+                "Allow access to Pictures (read-only)",
                 crate::android::AndroidMediaFolder::Pictures,
             ),
-            (requested.music, grants.music, "Allow access to Music", crate::android::AndroidMediaFolder::Music),
-            (requested.videos, grants.videos, "Allow access to Videos", crate::android::AndroidMediaFolder::Videos),
+            (
+                requested.music,
+                grants.music,
+                "Allow access to Music (read-only)",
+                crate::android::AndroidMediaFolder::Music,
+            ),
+            (
+                requested.videos,
+                grants.videos,
+                "Allow access to Videos (read-only)",
+                crate::android::AndroidMediaFolder::Videos,
+            ),
+            (
+                requested.microphone,
+                grants.microphone,
+                "Allow microphone access",
+                crate::android::AndroidMediaFolder::Microphone,
+            ),
         ] {
             if !req {
                 continue;

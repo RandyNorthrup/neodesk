@@ -1553,4 +1553,46 @@ mod tests {
         fs::write(&dg_path, &dg_zip).unwrap();
         assert!(verify_apk_signature(&dg_path).is_err());
     }
+
+    #[test]
+    fn portal_signer_digest_handles_single_lineage_multi_and_empty_signers() {
+        let empty = ApkSignatureInfo {
+            scheme: ApkSignatureScheme::V3,
+            fingerprints: Vec::new(),
+            lineage_fingerprints: Vec::new(),
+        };
+        assert_eq!(empty.portal_signer_digest(), None);
+        assert!(!empty.matches_split_for(&empty));
+        assert!(!empty.is_compatible_update_for(&empty));
+
+        let cert_a = "AA".repeat(32);
+        let cert_b = "bb".repeat(32);
+        let single = ApkSignatureInfo {
+            scheme: ApkSignatureScheme::V2,
+            fingerprints: vec![cert_a.clone()],
+            lineage_fingerprints: Vec::new(),
+        };
+        assert_eq!(single.portal_signer_digest(), Some(cert_a.to_ascii_lowercase()));
+        assert!(single.matches_split_for(&single));
+
+        // APK v3 key rotation keeps the oldest lineage root so portal identity stays stable across rotation.
+        let rotated = ApkSignatureInfo {
+            scheme: ApkSignatureScheme::V3,
+            fingerprints: vec![cert_b.clone()],
+            lineage_fingerprints: vec![cert_a.clone()],
+        };
+        assert_eq!(rotated.portal_signer_digest(), Some(cert_a.to_ascii_lowercase()));
+        assert!(rotated.is_compatible_update_for(&single));
+        assert!(!single.is_compatible_update_for(&rotated));
+
+        // Multi-signer packages hash the sorted signer set deterministically.
+        let multi = ApkSignatureInfo {
+            scheme: ApkSignatureScheme::V2,
+            fingerprints: vec![cert_a.to_ascii_lowercase(), cert_b.clone()],
+            lineage_fingerprints: Vec::new(),
+        };
+        let expected_multi = sha256_hex(format!("{},{cert_b}", cert_a.to_ascii_lowercase()).as_bytes());
+        assert_eq!(multi.portal_signer_digest(), Some(expected_multi));
+        assert!(!multi.matches_split_for(&single));
+    }
 }
