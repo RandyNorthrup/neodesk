@@ -30,6 +30,12 @@ trap 'rm -rf "$work"' EXIT
 version="$(sed -n 's/^pkgver=//p' "$root/packaging/arch/PKGBUILD")"
 pkgrel="$(sed -n 's/^pkgrel=//p' "$root/packaging/arch/PKGBUILD")"
 
+echo "==> Building app-fonts-neodesk Arch package..."
+cp -R "$root/packaging/app-fonts" "$work/"
+(cd "$work/app-fonts" && makepkg --syncdeps --noconfirm)
+# The neodesk package depends on it, and the repository may not have it yet.
+sudo pacman -U --noconfirm --needed "$work"/app-fonts/app-fonts-neodesk-*.pkg.tar.zst
+
 echo "==> Building neodesk ($version) Arch package..."
 mkdir -p "$work/neodesk"
 cp "$root/packaging/arch/PKGBUILD" "$root/packaging/arch/neodesk.install" "$work/neodesk/"
@@ -67,10 +73,6 @@ mkdir -p "$work/plangothic"
 cp "$root/packaging/plangothic/PKGBUILD" "$root/packaging/plangothic/90-plangothic-fallback.conf" "$work/plangothic/"
 (cd "$work/plangothic" && makepkg --syncdeps --noconfirm)
 
-echo "==> Building app-fonts-neodesk Arch package..."
-cp -R "$root/packaging/app-fonts" "$work/"
-(cd "$work/app-fonts" && makepkg --syncdeps --noconfirm)
-
 echo "==> Building ggml-rpc-neodesk Arch package (Thunderbolt Cluster LLM RPC backend & server)..."
 mkdir -p "$work/ggml-rpc"
 cp "$root/packaging/ggml-rpc/PKGBUILD" "$work/ggml-rpc/"
@@ -103,8 +105,8 @@ if [ "${NEODESK_BUILD_WINE:-0}" = "1" ]; then
 	cp "$root/packaging/wine/PKGBUILD" "$root/packaging/wine/ATTRIBUTION.md" "$work/wine-neodesk/"
 	cp -R "$root/packaging/wine/patches" "$work/wine-neodesk/"
 	cp -R "$root/packaging/compat/windows-shims" "$work/wine-neodesk/"
-	# Its font packages may not be in the repository yet
-	sudo pacman -U --noconfirm --needed "$work"/plangothic/plangothic-fonts-neodesk-*.pkg.tar.zst "$work"/app-fonts/app-fonts-neodesk-*.pkg.tar.zst
+	# Its other font package may not be in the repository yet.
+	sudo pacman -U --noconfirm --needed "$work"/plangothic/plangothic-fonts-neodesk-*.pkg.tar.zst
 	(
 		cd "$work/wine-neodesk"
 		CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm

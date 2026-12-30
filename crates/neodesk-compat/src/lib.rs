@@ -931,16 +931,7 @@ fn ensure_base_prefix_template<S: std::hash::BuildHasher>(
     if write_registry_patch(&base_reg_path, &base_reg).is_ok() {
         let mut reg_env = headless_wine_env(env);
         reg_env.insert("WINEPREFIX".to_owned(), tmp_wine_pfx.to_string_lossy().into_owned());
-        let ok = Command::new("wine")
-            .args(["regedit", "/s"])
-            .arg(unix_to_wine_path(&base_reg_path.to_string_lossy()))
-            .env_clear()
-            .envs(&reg_env)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let ok = provision::apply_registry_patch(&tmp_base, &reg_env);
         run_wineserver_wait(&reg_env);
         if !ok {
             let _ = fs::remove_file(&base_reg_path);
@@ -2269,19 +2260,9 @@ pub(crate) fn sync_registry_if_needed(
         return;
     }
     // Always run regedit headlessly (no DISPLAY/WAYLAND_DISPLAY) with Mono/Gecko/winemenubuilder
-    // disabled so no internal configuration window can ever appear on screen, and pass a Z:\ path
-    // because regedit rejects leading-slash Unix paths.
+    // disabled so no internal configuration window can ever appear on screen.
     let had_running = any_wine_process_in_prefix(&pfx.join("pfx"));
-    let applied = Command::new("wine")
-        .args(["regedit", "/s"])
-        .arg(unix_to_wine_path(&reg.to_string_lossy()))
-        .env_clear()
-        .envs(&headless)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+    let applied = provision::apply_registry_patch(pfx, &headless);
     // Re-apply Office-specific registry policy after refreshing generic neodesk.reg so
     // Microsoft 365 keeps its global win10 version, ClearType font smoothing, and OneAuth keys.
     let office_reg = pfx.join("office_c2r.reg");

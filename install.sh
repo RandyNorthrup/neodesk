@@ -205,7 +205,7 @@ install_app_fonts() {
 		return 0
 	fi
 	echo "==> Installing the fonts for Windows apps (app-fonts-neodesk)..."
-	if sudo pacman -S --noconfirm --needed app-fonts-neodesk >/dev/null 2>&1; then
+	if sudo pacman -Sy --noconfirm --needed app-fonts-neodesk >/dev/null 2>&1; then
 		return 0
 	fi
 	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/app-fonts/PKGBUILD" ]; then
@@ -543,6 +543,8 @@ configure_services() {
 
 enable_multilib_repo
 configure_neodesk_update_repo
+# The neodesk package depends on these fonts.
+install_app_fonts
 if [ "$MODE" = "source" ]; then
 	install_from_source
 else
@@ -553,7 +555,6 @@ configure_multilib_and_32bit
 install_win11_icons
 install_powershell
 install_plangothic_fonts
-install_app_fonts
 install_ggml_rpc
 configure_services
 

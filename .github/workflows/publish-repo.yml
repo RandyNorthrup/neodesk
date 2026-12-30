@@ -55,7 +55,8 @@ jobs:
 
       - name: Install PKGBUILD runtime dependencies
         run: |
-          deps="$(source packaging/arch/PKGBUILD && echo "${depends[*]} ${depends_x86_64[*]}")"
+          # build-repo.sh builds and installs the packages of NeoDesk itself.
+          deps="$(source packaging/arch/PKGBUILD && printf '%s\n' "${depends[@]}" "${depends_x86_64[@]}" | grep -v -- '-neodesk$')"
           # shellcheck disable=SC2086
           pacman -Sy --noconfirm --needed --ask 4 $deps
 

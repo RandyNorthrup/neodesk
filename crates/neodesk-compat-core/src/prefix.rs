@@ -1074,7 +1074,7 @@ fn former_font_titles() -> impl Iterator<Item = String> {
 /// doesn't have. The files have the names of Windows (`provision::name_app_fonts`), so no name leads to another font. A font
 /// that is really there comes before its stand-in: Wine knows the stand-ins by the maker's mark in the file.
 fn render_fonts(out: &mut String, language: &str) {
-    out.push_str("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts]\r\n");
+    let _ = write!(out, "[{FONTS_KEY}]\r\n");
     for title in former_font_titles() {
         let _ = write!(out, "\"{title} (TrueType)\"=-\r\n");
     }
@@ -1470,6 +1470,38 @@ pub fn render_registry_patch(driver: GraphicsDriver, palette: Option<Win32Palett
     render_registry_patch_with_dpi(driver, palette, 96)
 }
 
+/// The registry's list of installed fonts.
+pub const FONTS_KEY: &str = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts";
+
+/// The name and the text of a line with a string value of a `.reg` file.
+fn reg_string(line: &str) -> Option<(&str, String)> {
+    let (name, text) = line.trim_end().strip_prefix('"')?.strip_suffix('"')?.split_once("\"=\"")?;
+    Some((name, text.replace("\\\\", "\\").replace("\\\"", "\"")))
+}
+
+/// Take the fonts out of `patch` that are listed in `exported`, the app's present [`FONTS_KEY`], with a file of their own:
+/// one for which `is_own` is true.
+#[must_use]
+pub fn without_own_fonts(patch: &str, exported: &str, is_own: impl Fn(&str) -> bool) -> String {
+    let own: Vec<String> = exported
+        .lines()
+        .filter_map(reg_string)
+        .filter(|(_, file)| is_own(file))
+        .map(|(title, _)| title.to_lowercase())
+        .collect();
+    let mut in_fonts = false;
+    let mut out = String::with_capacity(patch.len());
+    for line in patch.split_inclusive('\n') {
+        if let Some(key) = line.trim_end().strip_prefix('[') {
+            in_fonts = key.strip_suffix(']').is_some_and(|key| key.eq_ignore_ascii_case(FONTS_KEY));
+        }
+        if !in_fonts || !reg_string(line).is_some_and(|(title, _)| own.contains(&title.to_lowercase())) {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 /// Resolve a Windows `C:\...` path inside `drive_c` case-insensitively on a case-sensitive Linux filesystem.
 #[must_use]
 pub fn resolve_windows_path_in_drive_c(drive_c: &Path, win_path: &str) -> Option<PathBuf> {
@@ -1479,7 +1511,13 @@ pub fn resolve_windows_path_in_drive_c(drive_c: &Path, win_path: &str) -> Option
         .or_else(|| trimmed.strip_prefix("c:\\"))
         .or_else(|| trimmed.strip_prefix("C:/"))
         .or_else(|| trimmed.strip_prefix("c:/"))?;
-    let mut current = drive_c.to_path_buf();
+    resolve_windows_path_in(drive_c, rest)
+}
+
+/// Resolve a Windows path without a drive inside `folder`, like [`resolve_windows_path_in_drive_c`].
+#[must_use]
+pub fn resolve_windows_path_in(folder: &Path, rest: &str) -> Option<PathBuf> {
+    let mut current = folder.to_path_buf();
     for seg in rest.split(['\\', '/']).filter(|s| !s.is_empty()) {
         let direct = current.join(seg);
         if direct.exists() {
@@ -2166,6 +2204,26 @@ mod tests {
             }
             assert_eq!(fonts.len(), LINKED_FONTS.len() + forms.len(), "{language}");
         }
+    }
+
+    #[test]
+    fn fonts_with_a_file_of_their_own_keep_their_entry() {
+        let patch = render_registry_patch_with_dpi(GraphicsDriver::Wayland, None, 96);
+        let exported = format!(
+            "Windows Registry Editor Version 5.00\r\n\r\n[{FONTS_KEY}]\r\n\
+             \"ARIAL (TrueType)\"=\"C:\\\\App\\\\Fonts\\\\custom.ttf\"\r\n\
+             \"Verdana (TrueType)\"=\"verdana.ttf\"\r\n\"Odd\"=dword:00000001\r\n\r\n"
+        );
+        let own = without_own_fonts(&patch, &exported, |file| file == "C:\\App\\Fonts\\custom.ttf");
+        let line = "\"Arial (TrueType)\"=\"arial.ttf\"\r\n";
+        assert!(patch.contains(line), "a stand-in for Arial is listed");
+        assert_eq!(own, patch.replacen(line, "", 1), "only the entry of the installed Arial stays as it is");
+        assert_eq!(without_own_fonts(&patch, &exported, |_| false), patch);
+        assert_eq!(without_own_fonts(&patch, "", |_| true), patch);
+
+        // The same name under another key is something else.
+        let other = "[HKEY_CURRENT_USER\\Fonts]\r\n\"Arial (TrueType)\"=\"a.ttf\"\r\n";
+        assert_eq!(without_own_fonts(other, &exported, |_| true), other);
     }
 
     #[test]

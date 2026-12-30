@@ -24,7 +24,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 
-use neodesk_compat_core::prefix::{APP_FONTS, APP_FONTS_DIRS, AppManifest, WindowsEngine, app_fonts};
+use neodesk_compat_core::prefix::{
+    APP_FONTS, APP_FONTS_DIRS, AppManifest, FONTS_KEY, WindowsEngine, app_fonts, read_registry_patch,
+    resolve_windows_path_in, without_own_fonts, write_registry_patch,
+};
 use neodesk_compat_core::rom::{self, ConsoleSystem, RomLaunchPlan, RomSettings};
 use neodesk_core::helper;
 use neodesk_core::paths::{self, XdgDirs};
@@ -1116,6 +1119,57 @@ pub(crate) fn is_stand_in_font(path: &Path) -> bool {
     font_vendor(path).is_some_and(|vendor| [b"NEOD", b"Wine", b"1ASC", b"WQYF"].contains(&&vendor))
 }
 
+/// Whether an app's registry lists a font with a real file, wherever it is: one from the user, an installer, or a package of
+/// Linux, and not a stand-in or a file that is gone.
+fn is_own_font_file(wine_root: &Path, file: &str) -> bool {
+    let found = match file.split_once(':') {
+        Some((drive, rest)) => {
+            resolve_windows_path_in(&wine_root.join("dosdevices").join(format!("{}:", drive.to_lowercase())), rest)
+        }
+        None => resolve_windows_path_in(&wine_root.join("drive_c/windows/Fonts"), file),
+    };
+    found.is_some_and(|path| {
+        fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() > 0) && !is_stand_in_font(&path)
+    })
+}
+
+/// Run `regedit` or `reg` for an app without a window, and tell whether it worked.
+fn run_registry_tool(program: &str, args: &[&str], headless: &HashMap<String, String>) -> bool {
+    Command::new("wine")
+        .arg(program)
+        .args(args)
+        .env_clear()
+        .envs(headless)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Import `neodesk.reg` into an app's registry. The entries of fonts that are really there stay: a program that looks for the
+/// file of Arial in the registry gets the one that was installed, and Wine finds fonts outside its folder only that way.
+pub(crate) fn apply_registry_patch(pfx: &Path, headless: &HashMap<String, String>) -> bool {
+    let reg = pfx.join("neodesk.reg");
+    let wine_root = if pfx.join("pfx").is_dir() { pfx.join("pfx") } else { pfx.to_path_buf() };
+    let listed = pfx.join(".listed-fonts.reg");
+    let mut import = reg.clone();
+    if run_registry_tool(
+        "reg",
+        &["export", FONTS_KEY, &crate::unix_to_wine_path(&listed.to_string_lossy()), "/y"],
+        headless,
+    ) && let (Ok(patch), Ok(exported)) = (read_registry_patch(&reg), read_registry_patch(&listed))
+    {
+        let without = without_own_fonts(&patch, &exported, |file| is_own_font_file(&wine_root, file));
+        if without != patch && write_registry_patch(&listed, &without).is_ok() {
+            import.clone_from(&listed);
+        }
+    }
+    let applied = run_registry_tool("regedit", &["/s", &crate::unix_to_wine_path(&import.to_string_lossy())], headless);
+    let _ = fs::remove_file(&listed);
+    applied
+}
+
 /// Wine's versions of Arial, Times New Roman, Courier New, and `YaHei`. They have no bold and italic (#153) and would take the
 /// place of NeoDesk's fonts, which have.
 const WINES_VERSIONS: [&str; 4] = ["arial.ttf", "times.ttf", "cour.ttf", "msyh.ttf"];
@@ -1961,17 +2015,8 @@ fn restore_post_dotnet4_registry<S: std::hash::BuildHasher>(pfx: &Path, env: &Ha
         return;
     }
     let headless = crate::headless_wine_env(env);
-    let reg = pfx.join("neodesk.reg");
-    if reg.is_file() {
-        let _ = Command::new("wine")
-            .args(["regedit", "/s"])
-            .arg(crate::unix_to_wine_path(&reg.to_string_lossy()))
-            .env_clear()
-            .envs(&headless)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    if pfx.join("neodesk.reg").is_file() {
+        apply_registry_patch(pfx, &headless);
         crate::run_wineserver_wait(&headless);
     }
     let ndp_reg = pfx.join("dotnet-prereqs.reg");
@@ -2856,6 +2901,42 @@ pub(crate) mod tests {
         font.extend(vendor);
         font.extend(vec![0; more]);
         font
+    }
+
+    #[test]
+    fn only_real_font_files_count_as_installed_wherever_they_are() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (fonts, app, linux) = ("drive_c/windows/Fonts", "drive_c/App/Fonts", "linux/fonts");
+        for folder in [fonts, app, linux, "dosdevices"] {
+            fs::create_dir_all(root.path().join(folder)).unwrap();
+        }
+        std::os::unix::fs::symlink("../drive_c", root.path().join("dosdevices/c:")).unwrap();
+        std::os::unix::fs::symlink("../linux", root.path().join("dosdevices/z:")).unwrap();
+        for (file, vendor) in [
+            (format!("{fonts}/real.ttf"), *b"MONO"),
+            (format!("{fonts}/arial.ttf"), *b"NEOD"),
+            (format!("{app}/Custom.ttf"), *b"MONO"),
+            (format!("{app}/wine.ttf"), *b"Wine"),
+            (format!("{linux}/arial.ttf"), *b"MONO"),
+        ] {
+            fs::write(root.path().join(file), fake_font(vendor, 50)).unwrap();
+        }
+        fs::write(root.path().join(app).join("empty.ttf"), "").unwrap();
+        for (file, own) in [
+            ("REAL.TTF", true),
+            ("arial.ttf", false),
+            ("gone.ttf", false),
+            ("C:\\App\\Fonts\\custom.ttf", true),
+            ("c:/app/fonts/custom.ttf", true),
+            ("C:\\App\\Fonts\\wine.ttf", false),
+            ("C:\\App\\Fonts\\empty.ttf", false),
+            ("C:\\App\\Fonts", false),
+            ("Z:\\fonts\\arial.ttf", true),
+            ("Q:\\fonts\\arial.ttf", false),
+            ("", false),
+        ] {
+            assert_eq!(is_own_font_file(root.path(), file), own, "{file}");
+        }
     }
 
     #[test]
