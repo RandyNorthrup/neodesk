@@ -878,13 +878,8 @@ fn parse_jar_manifest_sections(raw: &[u8]) -> ManifestSections<'_> {
     let mut start = 0_usize;
     let mut i = 0_usize;
     while i < raw.len() {
-        let is_blank = if raw[i] == b'\r' && raw.get(i + 1) == Some(&b'\n') {
-            i + 2 <= raw.len() && (i == start || raw[i.saturating_sub(1)] == b'\n')
-        } else if raw[i] == b'\n' {
-            i == start || raw[i.saturating_sub(1)] == b'\n'
-        } else {
-            false
-        };
+        let at_line_start = i == start || raw[i.saturating_sub(1)] == b'\n';
+        let is_blank = at_line_start && (raw[i] == b'\n' || (raw[i] == b'\r' && raw.get(i + 1) == Some(&b'\n')));
         if is_blank {
             let nl = if raw[i] == b'\r' { 2 } else { 1 };
             if i > start {
