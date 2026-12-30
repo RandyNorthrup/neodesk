@@ -8,6 +8,7 @@ web page (`.url`, `.webloc`) opens the page itself (#226).
 """
 
 import plistlib
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -34,11 +35,30 @@ APPS = {
     "mimeapps.list": LISTED,
 }
 PAGE = "https://example.org/page?a=1&b=2"
+# A type of file that no installed app can have, so that the tests pass on any machine.
+TYPE = """<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-neodesk-test"><glob pattern="*.ndtest"/></mime-type>
+</mime-info>
+"""
+UPDATE_TIMEOUT_S = 10
+
+
+def add_type(home: Path) -> None:
+    mime = home.parent / "data" / "mime"
+    (mime / "packages").mkdir(parents=True)
+    (mime / "packages" / "neodesk-test.xml").write_text(TYPE, encoding="utf-8")
+    subprocess.run(  # noqa: S603
+        ["update-mime-database", str(mime)],  # noqa: S607 - from PATH, as the package manager runs it
+        check=True,
+        timeout=UPDATE_TIMEOUT_S,
+    )
 
 
 def files(home: Path) -> None:
+    add_type(home)
     documents = home / "Documents"
-    (documents / "clip.avi").write_bytes(b"RIFF\x00\x00\x00\x00AVI LIST")
+    (documents / "clip.ndtest").write_bytes(b"\x00\x01clip")
     (documents / "windows.url").write_text(f"[InternetShortcut]\r\nURL={PAGE}\r\n", encoding="utf-8")
     (documents / "mac.webloc").write_bytes(plistlib.dumps({"URL": PAGE}, fmt=plistlib.FMT_BINARY))
     (documents / "local.url").write_text("[InternetShortcut]\r\nURL=file:///usr/bin/true\r\n", encoding="utf-8")
@@ -65,7 +85,7 @@ def test_a_file_that_no_app_opens_asks_for_one(tmp_path: Path) -> None:
     with running(tmp_path, prepare=files, apps=APPS) as explorer:
         documents = documents_shown(explorer)
         open_item(explorer, "clip")
-        title = "Select an app to open this .avi file"
+        title = "Select an app to open this .ndtest file"
         assert explorer.wait(lambda: explorer.has(title, "label")), "it says that an app is missing"
         assert explorer.has("Open App Store", "button")
         assert started(explorer) == [], "nothing is started that would fail unseen"
@@ -90,18 +110,19 @@ def test_a_file_that_no_app_opens_asks_for_one(tmp_path: Path) -> None:
         assert explorer.wait(lambda: len(started(explorer)) == 1)
         chosen = started(explorer)[0]
         assert chosen[:2] == ["gio", "launch"], chosen
-        assert chosen[-1] == (documents / "clip.avi").as_uri(), chosen
+        assert chosen[-1] == (documents / "clip.ndtest").as_uri(), chosen
 
         open_item(explorer, "clip")  # it has an app from now on
         assert explorer.wait(lambda: len(started(explorer)) == 2)
-        assert started(explorer)[1] == ["gio", "open", (documents / "clip.avi").as_uri()]
+        assert started(explorer)[1] == ["gio", "open", (documents / "clip.ndtest").as_uri()]
 
 
 def test_files_of_one_type_ask_once(tmp_path: Path) -> None:
     def two(home: Path) -> None:
-        for name in ("one.avi", "two.avi"):
+        add_type(home)
+        for name in ("one.ndtest", "two.ndtest"):
             (home / "Videos" / name).parent.mkdir(exist_ok=True)
-            (home / "Videos" / name).write_bytes(b"RIFF\x00\x00\x00\x00AVI LIST")
+            (home / "Videos" / name).write_bytes(b"\x00\x01clip")
 
     with running(tmp_path, prepare=two, apps=APPS) as explorer:
         videos = explorer.home / "Videos"
@@ -116,7 +137,7 @@ def test_files_of_one_type_ask_once(tmp_path: Path) -> None:
         assert explorer.wait(lambda: node(explorer, "OK", "button")["sensitive"])
         explorer.key("Return")  # on the chosen app: the same as OK
         assert explorer.wait(lambda: len(started(explorer)) == 1)
-        assert started(explorer)[0][-2:] == [(videos / name).as_uri() for name in ("one.avi", "two.avi")]
+        assert started(explorer)[0][-2:] == [(videos / name).as_uri() for name in ("one.ndtest", "two.ndtest")]
         assert not explorer.has("Open App Store", "button"), "one dialog for both"
 
 
