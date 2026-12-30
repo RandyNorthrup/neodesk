@@ -98,6 +98,7 @@ package() {
 	install -Dm644 data/pam/neodesk-lock "$pkgdir/etc/pam.d/neodesk-lock"
 	install -Dm644 data/pam/neodesk-passwd-check "$pkgdir/etc/pam.d/neodesk-passwd-check"
 	install -Dm644 data/pam/greetd "$pkgdir/usr/share/neodesk/pam-greetd"
+	install -Dm644 data/pam/polkit-1 "$pkgdir/usr/share/neodesk/pam-polkit-1"
 	# Native Wayland greetd login greeter (replaces SDDM) + silent zero-VT-flash boot handoff drop-in.
 	install -Dm755 target/release/neodesk-greeter "$pkgdir/usr/bin/neodesk-greeter"
 	install -Dm644 data/greetd/config.toml "$pkgdir/usr/share/neodesk/greetd.toml"

@@ -1,0 +1,16 @@
+#%PAM-1.0
+# Installed by NeoDesk from /usr/share/neodesk/pam-polkit-1; take this line out to keep changes of your own.
+#
+# The administrator prompt. These are the lines of Arch's system-auth but for one thing: a prompt that is closed gives
+# no password (authtok_err), and that ends here. With system-auth it goes on to authfail as a wrong password does, and
+# three closed prompts lock the account.
+auth        required                                        pam_faillock.so preauth
+-auth       [success=2 default=ignore]                      pam_systemd_home.so
+auth        [success=1 authtok_err=die default=bad]         pam_unix.so try_first_pass nullok
+auth        [default=die]                                   pam_faillock.so authfail
+auth        optional                                        pam_permit.so
+auth        required                                        pam_env.so
+auth        required                                        pam_faillock.so authsucc
+account     include                                         system-auth
+password    include                                         system-auth
+session     include                                         system-auth
