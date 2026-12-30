@@ -1514,9 +1514,6 @@ fn install_staged_android_package_only(
     on_status: &dyn Fn(&str),
 ) -> Result<AndroidPackageInfo, String> {
     check_android_web_filter_allowed()?;
-    // Under the exclusive migration lock, prune any abandoned staging dirs from a previously
-    // interrupted migration inside NeoDesk's own staging namespace (never touching app data dirs).
-    remove_readonly_dir_all(&migration_file_stage_dir(dirs));
     scrub_legacy_android_desktop_leaks(dirs);
 
     on_status("Inspecting application package…");
