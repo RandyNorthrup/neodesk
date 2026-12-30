@@ -9,10 +9,10 @@
 //! router/bridge, zero privileged daemon, and zero internal translation-layer branding.
 
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd, AsRawFd as _};
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
@@ -30,7 +30,7 @@ use neodesk_compat_core::android::{
 };
 use neodesk_core::cluster::sha256_hex;
 use neodesk_core::paths::XdgDirs;
-use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg, fcntl};
+use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg, OFlag, fcntl};
 use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, QueueHandle};
 use wayland_protocols::wp::security_context::v1::client::{wp_security_context_manager_v1, wp_security_context_v1};
@@ -951,6 +951,75 @@ fn install_split_android_bundle(
     Ok((icon_src, verified_sig))
 }
 
+/// Maximum size of a single incoming Android package staged into private storage (4 GiB).
+const MAX_INCOMING_PACKAGE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Copy an untrusted installer input (`package_path`) once into a private `0700` staging directory
+/// inside `store_dir` so inspection, cryptographic signature verification, icon extraction, and
+/// atomic installation all operate strictly on the exact same immutable staged bytes (preventing
+/// TOCTOU swaps on FUSE/network/shared paths).
+fn stage_incoming_package(store_dir: &Path, package_path: &Path) -> Result<(ScopedDirGuard, PathBuf), String> {
+    static INCOMING_SEQ: AtomicU64 = AtomicU64::new(1);
+    fs::create_dir_all(store_dir).map_err(|err| format!("Could not prepare app storage: {err}"))?;
+    let _ = fs::set_permissions(store_dir, fs::Permissions::from_mode(0o700));
+
+    let mut stage_dir = None;
+    for _ in 0..32 {
+        let seq = INCOMING_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = store_dir.join(format!(".incoming-{}-{seq}", std::process::id()));
+        match DirBuilder::new().mode(0o700).create(&candidate) {
+            Ok(()) => {
+                stage_dir = Some(candidate);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(format!("Could not prepare package staging folder: {err}")),
+        }
+    }
+    let stage_dir = stage_dir.ok_or_else(|| "Could not allocate a unique package staging folder.".to_owned())?;
+    let guard = ScopedDirGuard(stage_dir.clone());
+
+    let ext = package_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|e| matches!(e.as_str(), "apk" | "xapk" | "apkm" | "apks"))
+        .unwrap_or_else(|| "apk".to_owned());
+    let safe_stem: String = package_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("package")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .take(96)
+        .collect();
+    let stem = if safe_stem.is_empty() || safe_stem.starts_with('.') { "package" } else { &safe_stem };
+    let staged_path = stage_dir.join(format!("{stem}.{ext}"));
+
+    let src = OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlag::O_NONBLOCK.bits())
+        .open(package_path)
+        .map_err(|err| format!("Could not open application package: {err}"))?;
+    let meta = src.metadata().map_err(|err| format!("Could not inspect application package: {err}"))?;
+    if !meta.is_file() {
+        return Err("Application package must be a regular file.".to_owned());
+    }
+    let mut dst = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&staged_path)
+        .map_err(|err| format!("Could not stage application package: {err}"))?;
+    let copied = std::io::copy(&mut src.take(MAX_INCOMING_PACKAGE_BYTES + 1), &mut dst)
+        .map_err(|err| format!("Could not copy application package for verification: {err}"))?;
+    if copied > MAX_INCOMING_PACKAGE_BYTES {
+        return Err("Application package exceeds the maximum supported size.".to_owned());
+    }
+    dst.flush().map_err(|err| format!("Could not finalize staged application package: {err}"))?;
+    Ok((guard, staged_path))
+}
+
 /// Install or update an `.apk`, `.xapk`, `.apkm`, or `.apks` package natively without launching it.
 ///
 /// Updates replace the stored APK, splits, OBBs, icon, and `.desktop` launcher cleanly while
@@ -966,15 +1035,16 @@ pub fn install_android_package_only(
     check_android_web_filter_allowed()?;
     scrub_legacy_android_desktop_leaks(dirs);
 
+    let store_dir = installed_apks_dir(dirs);
+    let (incoming_guard, staged_package) = stage_incoming_package(&store_dir, package_path)?;
+
     on_status("Inspecting application package…");
-    let mut info = inspect_package(package_path)?;
+    let mut info = inspect_package(&staged_package)?;
     if !is_valid_package_name(&info.package_name) {
         return Err(format!("Invalid package identifier '{}'.", info.package_name));
     }
 
     on_status(&format!("Installing {}…", info.app_name));
-    let store_dir = installed_apks_dir(dirs);
-    fs::create_dir_all(&store_dir).map_err(|err| format!("Could not prepare app storage: {err}"))?;
 
     let was_installed = installed_apk_path(dirs, &info.package_name).is_file()
         || app_signer_path(dirs, &info.package_name).is_file()
@@ -990,15 +1060,13 @@ pub fn install_android_package_only(
             let dest_apk = installed_apk_path(dirs, &info.package_name);
             let splits_dir = installed_splits_dir(dirs, &info.package_name);
             on_status(&format!("Verifying signature for {}…", info.app_name));
-            let verified_sig = verify_install_or_update_signers(dirs, &info, package_path, &[])?;
-            let tmp_apk = dest_apk.with_extension("apk.tmp");
-            fs::copy(package_path, &tmp_apk).map_err(|err| format!("Could not install application: {err}"))?;
-            fs::rename(&tmp_apk, &dest_apk).map_err(|err| format!("Could not finalize application: {err}"))?;
+            let verified_sig = verify_install_or_update_signers(dirs, &info, &staged_package, &[])?;
+            fs::rename(&staged_package, &dest_apk).map_err(|err| format!("Could not finalize application: {err}"))?;
             let _ = fs::remove_dir_all(&splits_dir);
             (dest_apk, verified_sig)
         }
         AndroidPackageKind::Xapk | AndroidPackageKind::Apkm | AndroidPackageKind::Apks => {
-            install_split_android_bundle(dirs, &mut info, package_path, on_status)?
+            install_split_android_bundle(dirs, &mut info, &staged_package, on_status)?
         }
     };
 
@@ -1023,6 +1091,7 @@ pub fn install_android_package_only(
 
     let icon_dest = app_icon_path(dirs, &info.package_name);
     let icon_opt = write_normalized_icon(&icon_source_path, &icon_dest);
+    drop(incoming_guard);
 
     let apps_dir = dirs.data_home.join("applications");
     fs::create_dir_all(&apps_dir).map_err(|err| format!("Could not prepare launcher folder: {err}"))?;
@@ -2803,6 +2872,49 @@ mod tests {
         assert!(!is_safe_bundle_member_name("../escape.apk"));
         assert!(!is_safe_bundle_member_name("/etc/passwd.apk"));
         assert!(is_safe_bundle_member_name("splits/base.apk"));
+
+        let _ = fs::remove_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn install_stages_input_before_verification_blocking_toctou_swap() {
+        if !Path::new(BSDTAR).is_file() || !Path::new("/usr/bin/openssl").is_file() {
+            return;
+        }
+        let dirs = temp_dirs("apk-toctou");
+        let work = dirs.home.join("work");
+        fs::create_dir_all(&work).expect("work dir");
+        let (key, cert) = gen_test_signer(&work, "toctou-dev");
+        let apk_path = work.join("swap-demo.apk");
+        make_v1_signed_apk(&work, &apk_path, &key, &cert, b"verified-signed-payload");
+        let expected_bytes = fs::read(&apk_path).expect("read original signed apk");
+
+        // Simulate a hostile FUSE/shared-path swap right when signature verification starts.
+        let swapped = std::cell::Cell::new(false);
+        let info = install_android_package_only(&dirs, &apk_path, &|msg| {
+            if msg.starts_with("Verifying signature") && !swapped.get() {
+                swapped.set(true);
+                fs::write(&apk_path, b"HOSTILE_UNSIGNED_SWAP_PAYLOAD").expect("swap source path");
+            }
+        })
+        .expect("staged install must succeed using immutable staged copy");
+        assert!(swapped.get(), "swap hook must have fired during verification");
+
+        let installed = installed_apk_path(&dirs, &info.package_name);
+        let installed_bytes = fs::read(&installed).expect("read installed apk");
+        assert_eq!(
+            installed_bytes, expected_bytes,
+            "installed APK must contain exact verified bytes, never swapped source"
+        );
+        assert!(verify_apk_signature(&installed).expect("verify installed").is_some());
+
+        let leftovers: Vec<_> = fs::read_dir(installed_apks_dir(&dirs))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".incoming-"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover incoming staging dirs: {leftovers:?}");
 
         let _ = fs::remove_dir_all(&dirs.home);
     }
