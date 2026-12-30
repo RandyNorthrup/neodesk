@@ -11,7 +11,9 @@ Consolas for all but Western text.
 
 OEM_CHARSET, the character set of text from DOS, was ignored: the font got
 the code page of Windows, and frames became letters. A font has it if it or
-a font that is linked to it has the system's code page for such text.
+a font that is linked to it has the system's code page for such text. In
+East Asia that is the one of Windows. Some code pages have no flag, such as
+720 of Arabic systems; for them each font will do that isn't one of symbols.
 
 Fonts for vertical text ("@MS Gothic") had no linked fonts, because the
 lists don't have names with an @. The linked fonts also need the feature
@@ -36,7 +38,7 @@ index c56180b..aa4b6d6 100644
      hfont = SelectObject(hdc, old_hfont);
      GetObjectA(hfont, sizeof(clf), &clf);
 diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
-index dd80b4b..5be5480 100644
+index dd80b4b..2534105 100644
 --- a/dlls/win32u/font.c
 +++ b/dlls/win32u/font.c
 @@ -1546,6 +1546,7 @@ static struct gdi_font_link *find_gdi_font_link( const WCHAR *name )
@@ -63,7 +65,7 @@ index dd80b4b..5be5480 100644
 +
 +    for (i = 0; i < ARRAY_SIZE(codepages); i++)
 +        if (codepages[i] == oem_cp.CodePage) return (fs->fsCsb[1] >> (16 + i)) & 1;
-+    return FALSE;
++    return !(fs->fsCsb[0] & FS_SYMBOL); /* there is no flag for this code page, for example 720 of Arabic systems */
 +}
 +
  static BOOL can_select_face( const struct gdi_font_face *face, FONTSIGNATURE fs, BOOL can_use_bitmap )
@@ -148,22 +150,24 @@ index dd80b4b..5be5480 100644
      /* first try the family fallbacks */
      while (enum_fallbacks( lf->lfPitchAndFamily, i++, name ))
      {
-@@ -2424,7 +2492,13 @@ static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO
+@@ -2424,7 +2492,15 @@ static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO
      BOOL want_vertical = (lf->lfFaceName[0] == '@');
      struct gdi_font_face *face;
  
 -    if (!translate_charset_info( (DWORD *)(INT_PTR)lf->lfCharSet, csi, TCI_SRCCHARSET ))
 +    if (lf->lfCharSet == OEM_CHARSET)
 +    {
++        /* in East Asia, text from DOS has the code page of Windows, which has a flag of its own */
++        if (!translate_charset_info( (DWORD *)(INT_PTR)oem_cp.CodePage, csi, TCI_SRCCODEPAGE ))
++            csi->fs.fsCsb[0] = FS_OEM;
 +        csi->ciCharset = OEM_CHARSET;
 +        csi->ciACP = oem_cp.CodePage;
-+        csi->fs.fsCsb[0] = FS_OEM;
 +    }
 +    else if (!translate_charset_info( (DWORD *)(INT_PTR)lf->lfCharSet, csi, TCI_SRCCHARSET ))
      {
          if (lf->lfCharSet != DEFAULT_CHARSET) FIXME( "Untranslated charset %d\n", lf->lfCharSet );
          csi->fs.fsCsb[0] = 0;
-@@ -2906,6 +2980,9 @@ static void add_child_font( struct gdi_font *font, const WCHAR *family_name )
+@@ -2906,6 +2982,9 @@ static void add_child_font( struct gdi_font *font, const WCHAR *family_name )
      BOOL use_logfont_name;
  
      if (!(face = find_matching_face_by_name( family_name, NULL, &font->lf, fs, FALSE, NULL, &use_logfont_name ))) return;
@@ -173,7 +177,7 @@ index dd80b4b..5be5480 100644
  
      if (!(child = create_gdi_font( face, family_name, &font->lf ))) return;
      child->matrix = font->matrix;
-@@ -3928,6 +4005,7 @@ static struct list *get_child_fonts( struct gdi_font *font )
+@@ -3928,6 +4007,7 @@ static struct list *get_child_fonts( struct gdi_font *font )
  
  static UINT get_glyph_index_linked( struct gdi_font **font, UINT glyph )
  {
@@ -181,7 +185,7 @@ index dd80b4b..5be5480 100644
      struct gdi_font *child;
      UINT res;
  
-@@ -3936,7 +4014,11 @@ static UINT get_glyph_index_linked( struct gdi_font **font, UINT glyph )
+@@ -3936,7 +4016,11 @@ static UINT get_glyph_index_linked( struct gdi_font **font, UINT glyph )
  
      LIST_FOR_EACH_ENTRY( child, get_child_fonts( *font ), struct gdi_font, entry )
      {
