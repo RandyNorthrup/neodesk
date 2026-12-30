@@ -1085,6 +1085,89 @@ fn build_windows_app_row(ctx: &HubCtx, item: &AppManifest) -> gtk::Box {
     row
 }
 
+const fn android_media_grant_state(
+    grants: neodesk_compat_core::android::AndroidMediaGrants,
+    folder: crate::android::AndroidMediaFolder,
+) -> bool {
+    match folder {
+        crate::android::AndroidMediaFolder::Pictures => grants.pictures,
+        crate::android::AndroidMediaFolder::Music => grants.music,
+        crate::android::AndroidMediaFolder::Videos => grants.videos,
+        crate::android::AndroidMediaFolder::Microphone => grants.microphone,
+    }
+}
+
+fn build_android_permissions_button(dirs: &XdgDirs, package_name: &str) -> Option<gtk::MenuButton> {
+    let requested = crate::android::declared_android_media_requests(dirs, package_name);
+    if !(requested.pictures || requested.music || requested.videos || requested.microphone) {
+        return None;
+    }
+    let grants = crate::android::load_android_media_grants(dirs, package_name);
+    let pop_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(10)
+        .margin_end(10)
+        .build();
+    pop_box.append(&wrap_label("App permissions (off by default; applies on next launch)", Some("compat-subtitle")));
+    let status_lbl = wrap_label("", Some("compat-subtitle"));
+    status_lbl.set_visible(false);
+    for (req, initial, label, folder) in [
+        (
+            requested.pictures,
+            grants.pictures,
+            "Allow access to Pictures (read-only)",
+            crate::android::AndroidMediaFolder::Pictures,
+        ),
+        (requested.music, grants.music, "Allow access to Music (read-only)", crate::android::AndroidMediaFolder::Music),
+        (
+            requested.videos,
+            grants.videos,
+            "Allow access to Videos (read-only)",
+            crate::android::AndroidMediaFolder::Videos,
+        ),
+        (
+            requested.microphone,
+            grants.microphone,
+            "Allow microphone access",
+            crate::android::AndroidMediaFolder::Microphone,
+        ),
+    ] {
+        if !req {
+            continue;
+        }
+        let check = gtk::CheckButton::builder().label(label).active(initial).build();
+        let dirs_g = dirs.clone();
+        let pkg_g = package_name.to_owned();
+        let status_g = status_lbl.clone();
+        let reverting = Rc::new(Cell::new(false));
+        check.connect_toggled(move |btn| {
+            if reverting.get() {
+                return;
+            }
+            let requested_active = btn.is_active();
+            if crate::android::set_android_media_grant(&dirs_g, &pkg_g, folder, requested_active).is_ok() {
+                status_g.set_text("");
+                status_g.set_visible(false);
+            } else {
+                let persisted =
+                    android_media_grant_state(crate::android::load_android_media_grants(&dirs_g, &pkg_g), folder);
+                reverting.set(true);
+                btn.set_active(persisted);
+                reverting.set(false);
+                status_g.set_text("Could not save permission change. Close the app and try again.");
+                status_g.set_visible(true);
+            }
+        });
+        pop_box.append(&check);
+    }
+    pop_box.append(&status_lbl);
+    let popover = gtk::Popover::builder().child(&pop_box).build();
+    Some(gtk::MenuButton::builder().label("Access").popover(&popover).build())
+}
+
 fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp) -> gtk::Box {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
@@ -1112,58 +1195,7 @@ fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp)
         .valign(gtk::Align::Center)
         .build();
 
-    let requested = crate::android::declared_android_media_requests(&ctx.dirs, &app.package_name);
-    if requested.pictures || requested.music || requested.videos || requested.microphone {
-        let grants = crate::android::load_android_media_grants(&ctx.dirs, &app.package_name);
-        let pop_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(6)
-            .margin_top(8)
-            .margin_bottom(8)
-            .margin_start(10)
-            .margin_end(10)
-            .build();
-        pop_box
-            .append(&wrap_label("App permissions (off by default; applies on next launch)", Some("compat-subtitle")));
-        for (req, initial, label, folder) in [
-            (
-                requested.pictures,
-                grants.pictures,
-                "Allow access to Pictures (read-only)",
-                crate::android::AndroidMediaFolder::Pictures,
-            ),
-            (
-                requested.music,
-                grants.music,
-                "Allow access to Music (read-only)",
-                crate::android::AndroidMediaFolder::Music,
-            ),
-            (
-                requested.videos,
-                grants.videos,
-                "Allow access to Videos (read-only)",
-                crate::android::AndroidMediaFolder::Videos,
-            ),
-            (
-                requested.microphone,
-                grants.microphone,
-                "Allow microphone access",
-                crate::android::AndroidMediaFolder::Microphone,
-            ),
-        ] {
-            if !req {
-                continue;
-            }
-            let check = gtk::CheckButton::builder().label(label).active(initial).build();
-            let dirs_g = ctx.dirs.clone();
-            let pkg_g = app.package_name.clone();
-            check.connect_toggled(move |btn| {
-                let _ = crate::android::set_android_media_grant(&dirs_g, &pkg_g, folder, btn.is_active());
-            });
-            pop_box.append(&check);
-        }
-        let popover = gtk::Popover::builder().child(&pop_box).build();
-        let perms_btn = gtk::MenuButton::builder().label("Access").popover(&popover).build();
+    if let Some(perms_btn) = build_android_permissions_button(&ctx.dirs, &app.package_name) {
         actions.append(&perms_btn);
     }
 

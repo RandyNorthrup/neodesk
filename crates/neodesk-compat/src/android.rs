@@ -2088,13 +2088,50 @@ fn stage_and_verify_installed_package_for_launch(
     })
 }
 
-fn portal_proxy_filter_args(portal_app_id: &str) -> Vec<String> {
-    vec![
+fn portal_proxy_filter_args(portal_app_id: &str, allow_network: bool) -> Vec<String> {
+    let mut args = vec![
         "--filter".to_owned(),
-        "--talk=org.freedesktop.portal.*".to_owned(),
+        "--talk=org.freedesktop.portal.Documents".to_owned(),
+        "--see=org.freedesktop.portal.Desktop".to_owned(),
+        "--call=org.freedesktop.portal.Desktop=org.freedesktop.DBus.Properties.*@/org/freedesktop/portal/desktop"
+            .to_owned(),
+        "--call=org.freedesktop.portal.Desktop=org.freedesktop.DBus.Introspectable.*@/org/freedesktop/portal/desktop"
+            .to_owned(),
+        "--call=org.freedesktop.portal.Desktop=org.freedesktop.DBus.Peer.*@/org/freedesktop/portal/desktop".to_owned(),
+        "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.*@/org/freedesktop/portal/desktop"
+            .to_owned(),
+        "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.FileChooser.*@/org/freedesktop/portal/desktop"
+            .to_owned(),
+        "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Notification.*@/org/freedesktop/portal/desktop"
+            .to_owned(),
+        "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Inhibit.*@/org/freedesktop/portal/desktop"
+            .to_owned(),
+        "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Request.*@/org/freedesktop/portal/desktop/request/*"
+            .to_owned(),
+        "--broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.*@/org/freedesktop/portal/desktop"
+            .to_owned(),
+        "--broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.Notification.*@/org/freedesktop/portal/desktop"
+            .to_owned(),
+        "--broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.Request.*@/org/freedesktop/portal/desktop/request/*"
+            .to_owned(),
         format!("--own={portal_app_id}"),
         format!("--own=org.mpris.MediaPlayer2.{portal_app_id}"),
-    ]
+    ];
+    if allow_network {
+        args.extend([
+            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.*@/org/freedesktop/portal/desktop"
+                .to_owned(),
+            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Email.*@/org/freedesktop/portal/desktop"
+                .to_owned(),
+            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.NetworkMonitor.*@/org/freedesktop/portal/desktop"
+                .to_owned(),
+            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.ProxyResolver.*@/org/freedesktop/portal/desktop"
+                .to_owned(),
+            "--broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.NetworkMonitor.*@/org/freedesktop/portal/desktop"
+                .to_owned(),
+        ]);
+    }
+    args
 }
 
 fn clear_cloexec<F: AsFd>(fd: &F) -> Result<(), String> {
@@ -2119,7 +2156,12 @@ fn resolve_host_session_bus(dirs: &XdgDirs) -> Option<String> {
 /// honors `OpenURI`, `Settings`, `Notification`, and `FileChooser` (via `xdg-document-portal`)
 /// without ever overlapping a desktop Flatpak's identity or exposing host D-Bus services (`#182`).
 #[allow(clippy::too_many_lines)]
-fn start_portal_proxy(dirs: &XdgDirs, portal_app_id: &str, instance_id: &str) -> Option<PortalProxySession> {
+fn start_portal_proxy(
+    dirs: &XdgDirs,
+    portal_app_id: &str,
+    instance_id: &str,
+    allow_network: bool,
+) -> Option<PortalProxySession> {
     if !Path::new(XDG_DBUS_PROXY_BIN).is_file() || !Path::new(BWRAP_BIN).is_file() {
         return None;
     }
@@ -2194,7 +2236,7 @@ fn start_portal_proxy(dirs: &XdgDirs, portal_app_id: &str, instance_id: &str) ->
         .args(["--", XDG_DBUS_PROXY_BIN, &host_bus])
         .arg(&proxy_sock)
         .arg(format!("--fd={}", proxy_sync.as_raw_fd()))
-        .args(portal_proxy_filter_args(portal_app_id))
+        .args(portal_proxy_filter_args(portal_app_id, allow_network))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -3507,7 +3549,8 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
     let allow_microphone = media_access_from_permissions(&verified.permissions).microphone
         && load_android_media_grants(dirs, package_name).microphone;
     let pulse_proxy = crate::pulse_proxy::start_pulse_audio_proxy(dirs, &instance_id, allow_microphone);
-    let mut portal = start_portal_proxy(dirs, portal_app_id, &instance_id);
+    let allow_network = manifest_requests_internet(&verified.permissions);
+    let mut portal = start_portal_proxy(dirs, portal_app_id, &instance_id, allow_network);
     if let Some(ref p) = portal {
         let _ = clear_cloexec(&p.bwrapinfo_file);
         let _ = clear_cloexec(&p.app_sync);
@@ -4301,12 +4344,30 @@ mod tests {
             "compromised retired key reinstalled later must never receive rotated app's portal ID"
         );
 
-        let filter_args = portal_proxy_filter_args(&portal_id_reinstalled);
-        assert!(filter_args.iter().any(|a| a == "--talk=org.freedesktop.portal.*"));
+        let offline_filter_args = portal_proxy_filter_args(&portal_id_reinstalled, false);
         assert!(
-            !filter_args.iter().any(|a| a.contains("org.freedesktop.Notifications")),
+            !offline_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.*")),
+            "sandboxed APKs must use least-privilege per-interface portal rules, never wildcard --talk=org.freedesktop.portal.*"
+        );
+        assert!(
+            !offline_filter_args.iter().any(|a| a.contains("OpenURI")
+                || a.contains("Email")
+                || a.contains("NetworkMonitor")
+                || a.contains("ProxyResolver")),
+            "network-disabled APKs must never be allowed to call OpenURI, Email, NetworkMonitor, or ProxyResolver"
+        );
+        assert!(offline_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.FileChooser.*")));
+        assert!(offline_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.Notification.*")));
+        assert!(offline_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.Settings.*")));
+        assert!(
+            !offline_filter_args.iter().any(|a| a.contains("org.freedesktop.Notifications")),
             "sandboxed APKs must route notifications through org.freedesktop.portal.Notification, never raw org.freedesktop.Notifications"
         );
+
+        let online_filter_args = portal_proxy_filter_args(&portal_id_reinstalled, true);
+        assert!(online_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.OpenURI.*")));
+        assert!(online_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.Email.*")));
+        assert!(!online_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.*")));
         let portal_id = portal_id_reinstalled;
         let android_doc = rt.join("doc/by-app").join(&portal_id);
         fs::create_dir_all(&android_doc).expect("mkdir android doc");

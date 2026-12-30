@@ -276,10 +276,10 @@ index 5e51f7e..abba16b 100644
  }
  #endif
 diff --git a/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h b/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h
-index 003ca9f..b4a45e2 100644
+index 003ca9f..fbf4a60 100644
 --- a/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h
 +++ b/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h
-@@ -145,6 +145,14 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipPath
+@@ -145,6 +145,22 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipPath
  JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop
    (JNIEnv *, jobject, jlong, jint);
  
@@ -291,10 +291,18 @@ index 003ca9f..b4a45e2 100644
 +JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pushOpacity
 +  (JNIEnv *, jobject, jlong, jfloat);
 +
++/*
++ * Class:     android_atl_GskCanvas
++ * Method:    native_pushColorFilter
++ * Signature: (JJ)Z
++ */
++JNIEXPORT jboolean JNICALL Java_android_atl_GskCanvas_native_1pushColorFilter
++  (JNIEnv *, jobject, jlong, jlong);
++
  /*
   * Class:     android_atl_GskCanvas
   * Method:    native_drawRenderNode
-@@ -153,6 +161,14 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop
+@@ -153,6 +169,14 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop
  JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1drawRenderNode
    (JNIEnv *, jobject, jlong, jlong);
  
@@ -351,7 +359,7 @@ index c73343b..0560f02 100644
  }
  #endif
 diff --git a/src/api-impl-jni/graphics/android_atl_GskCanvas.c b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
-index 9fb978d..44c1cbd 100644
+index 9fb978d..41a8b30 100644
 --- a/src/api-impl-jni/graphics/android_atl_GskCanvas.c
 +++ b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
 @@ -1,6 +1,9 @@
@@ -364,7 +372,7 @@ index 9fb978d..44c1cbd 100644
  
  #include "../defines.h"
  #include "AndroidPaint.h"
-@@ -211,8 +214,18 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop(JNIEnv *env, jclas
+@@ -211,8 +214,32 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop(JNIEnv *env, jclas
  		gtk_snapshot_pop(snapshot);
  }
  
@@ -376,6 +384,20 @@ index 9fb978d..44c1cbd 100644
 +	gtk_snapshot_push_opacity(snapshot, opacity);
 +}
 +
++JNIEXPORT jboolean JNICALL Java_android_atl_GskCanvas_native_1pushColorFilter(JNIEnv *env, jclass this_class, jlong snapshot_ptr, jlong paint_ptr)
++{
++	(void)env;
++	(void)this_class;
++	if (!snapshot_ptr || !paint_ptr)
++		return JNI_FALSE;
++	struct AndroidPaint *paint = _PTR(paint_ptr);
++	if (!paint || !paint->use_color_filter)
++		return JNI_FALSE;
++	GtkSnapshot *snapshot = GTK_SNAPSHOT(_PTR(snapshot_ptr));
++	gtk_snapshot_push_color_matrix(snapshot, &paint->color_matrix, &paint->color_offset);
++	return JNI_TRUE;
++}
++
  JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1drawRenderNode(JNIEnv *env, jclass this_class, jlong snapshot_ptr, jlong node_ptr)
  {
 +	if (!snapshot_ptr || !node_ptr)
@@ -383,7 +405,7 @@ index 9fb978d..44c1cbd 100644
  	GdkSnapshot *snapshot = GTK_SNAPSHOT(_PTR(snapshot_ptr));
  	GskRenderNode *node = _PTR(node_ptr);
  	gtk_snapshot_append_node(snapshot, node);
-@@ -226,3 +239,311 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipPath(JNIEnv *env,
+@@ -226,3 +253,311 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipPath(JNIEnv *env,
  	gtk_snapshot_append_fill(snapshot, path, fill_rule, &(GdkRGBA){1, 1, 1, 1});
  	gtk_snapshot_pop(snapshot);
  }
@@ -2789,7 +2811,7 @@ index ee3067c..262bf44 100644
  	private native void native_open_media_folder();
  }
 diff --git a/src/api-impl/android/atl/GskCanvas.java b/src/api-impl/android/atl/GskCanvas.java
-index c4b02a6..be20c31 100644
+index c4b02a6..b0e007f 100644
 --- a/src/api-impl/android/atl/GskCanvas.java
 +++ b/src/api-impl/android/atl/GskCanvas.java
 @@ -13,6 +13,8 @@ import java.util.Stack;
@@ -2818,7 +2840,7 @@ index c4b02a6..be20c31 100644
  	@Override
  	public int save() {
  		native_save(snapshot);
-@@ -80,27 +92,86 @@ public class GskCanvas extends DisplayListCanvas {
+@@ -80,27 +92,89 @@ public class GskCanvas extends DisplayListCanvas {
  		matrix.set(state_stack.peek());
  	}
  
@@ -2835,7 +2857,7 @@ index c4b02a6..be20c31 100644
 +		push_history[save_count] += count;
 +	}
 +
-+	private int saveLayerInternal(boolean hasBounds, float left, float top, float right, float bottom, int alpha) {
++	private int saveLayerInternal(boolean hasBounds, float left, float top, float right, float bottom, int alpha, Paint paint) {
 +		int prev = save();
 +		if (snapshot == 0)
 +			return prev;
@@ -2846,6 +2868,9 @@ index c4b02a6..be20c31 100644
 +		float clamped = Math.max(0, Math.min(255, alpha)) / 255.0f;
 +		native_pushOpacity(snapshot, clamped);
 +		recordPush(1);
++		if (paint != null && paint.paint != 0 && native_pushColorFilter(snapshot, paint.paint)) {
++			recordPush(1);
++		}
 +		return prev;
 +	}
 +
@@ -2853,8 +2878,8 @@ index c4b02a6..be20c31 100644
 +	public int saveLayer(RectF bounds, Paint paint, int flags) {
 +		int alpha = paint != null ? paint.getAlpha() : 255;
 +		if (bounds == null)
-+			return saveLayerInternal(false, 0f, 0f, 0f, 0f, alpha);
-+		return saveLayerInternal(true, bounds.left, bounds.top, bounds.right, bounds.bottom, alpha);
++			return saveLayerInternal(false, 0f, 0f, 0f, 0f, alpha, paint);
++		return saveLayerInternal(true, bounds.left, bounds.top, bounds.right, bounds.bottom, alpha, paint);
 +	}
 +
 +	@Override
@@ -2865,7 +2890,7 @@ index c4b02a6..be20c31 100644
 +	@Override
 +	public int saveLayer(float left, float top, float right, float bottom, Paint paint, int saveFlags) {
 +		int alpha = paint != null ? paint.getAlpha() : 255;
-+		return saveLayerInternal(true, left, top, right, bottom, alpha);
++		return saveLayerInternal(true, left, top, right, bottom, alpha, paint);
 +	}
 +
 +	@Override
@@ -2875,19 +2900,19 @@ index c4b02a6..be20c31 100644
 +
 +	@Override
 +	public int saveLayerAlpha(float left, float top, float right, float bottom, int alpha, int saveFlags) {
-+		return saveLayerInternal(true, left, top, right, bottom, alpha);
++		return saveLayerInternal(true, left, top, right, bottom, alpha, null);
 +	}
 +
 +	@Override
 +	public int saveLayerAlpha(float left, float top, float right, float bottom, int alpha) {
-+		return saveLayerInternal(true, left, top, right, bottom, alpha);
++		return saveLayerInternal(true, left, top, right, bottom, alpha, null);
 +	}
 +
 +	@Override
 +	public int saveLayerAlpha(RectF bounds, int alpha, int saveFlags) {
 +		if (bounds == null)
-+			return saveLayerInternal(false, 0f, 0f, 0f, 0f, alpha);
-+		return saveLayerInternal(true, bounds.left, bounds.top, bounds.right, bounds.bottom, alpha);
++			return saveLayerInternal(false, 0f, 0f, 0f, 0f, alpha, null);
++		return saveLayerInternal(true, bounds.left, bounds.top, bounds.right, bounds.bottom, alpha, null);
 +	}
 +
 +	@Override
@@ -2915,7 +2940,7 @@ index c4b02a6..be20c31 100644
  		RectF bounds = new RectF();
  		path.computeBounds(bounds, true);
  		return !bounds.isEmpty();
-@@ -164,9 +235,47 @@ public class GskCanvas extends DisplayListCanvas {
+@@ -164,9 +238,47 @@ public class GskCanvas extends DisplayListCanvas {
  		drawRoundRect(left, top, right, bottom, (right - left) / 2, (bottom - top) / 2, paint);
  	}
  
@@ -2964,11 +2989,12 @@ index c4b02a6..be20c31 100644
  	}
  
  	protected native void native_drawBitmap(long snapshot, long texture, int x, int y, int width, int height, long paint);
-@@ -186,5 +295,7 @@ public class GskCanvas extends DisplayListCanvas {
+@@ -186,5 +298,8 @@ public class GskCanvas extends DisplayListCanvas {
  	protected native void native_clipRect(long snapshot, float left, float top, float right, float bottom);
  	protected native void native_clipPath(long snapshot, long path, int fill_rule);
  	protected native void native_pop(long snapshot, int pop_count);
 +	protected native void native_pushOpacity(long snapshot, float opacity);
++	protected native boolean native_pushColorFilter(long snapshot, long paint);
  	protected native void native_drawRenderNode(long snapshot, long render_node);
 +	protected native void native_drawBitmapMesh(long snapshot, long texture, int meshWidth, int meshHeight, float[] verts, int vertOffset, int[] colors, int colorOffset, long paint);
  }
@@ -5779,6 +5805,147 @@ index d7efb74..4a2a397 100644
 +		registerNetworkCallback(request, networkCallback, handler);
 +	}
  }
+diff --git a/src/api-impl/android/net/nsd/NsdManager.java b/src/api-impl/android/net/nsd/NsdManager.java
+index b0ad4ca..46c650b 100644
+--- a/src/api-impl/android/net/nsd/NsdManager.java
++++ b/src/api-impl/android/net/nsd/NsdManager.java
+@@ -71,17 +71,36 @@ public final class NsdManager {
+ 		}
+ 	}
+ 
++	private static final class RecordLease {
++		final long receivedMs;
++		final long ttlMs;
++		final long expiryMs;
++		int refreshStage;
++
++		RecordLease(long receivedMs, long ttlMs) {
++			this.receivedMs = receivedMs;
++			this.ttlMs = ttlMs;
++			this.expiryMs = receivedMs + ttlMs;
++			this.refreshStage = 0;
++		}
++	}
++
+ 	private static final class DiscoveryEntry {
+ 		final String requestedType;
+ 		final String fullType;
+ 		final DiscoveryListener listener;
+ 		final Map<String, NsdServiceInfo> seen = new ConcurrentHashMap<>();
+-		final Map<String, Long> expiryMs = new ConcurrentHashMap<>();
++		final Map<String, RecordLease> leases = new ConcurrentHashMap<>();
++		volatile long lastQueryMs;
++		volatile long queryIntervalMs = 1000L;
++		volatile long nextPeriodicQueryMs;
+ 
+-		DiscoveryEntry(String requestedType, String fullType, DiscoveryListener listener) {
++		DiscoveryEntry(String requestedType, String fullType, DiscoveryListener listener, long nowMs) {
+ 			this.requestedType = requestedType;
+ 			this.fullType = fullType;
+ 			this.listener = listener;
++			this.lastQueryMs = nowMs;
++			this.nextPeriodicQueryMs = nowMs + 1000L;
+ 		}
+ 	}
+ 
+@@ -391,11 +410,14 @@ public final class NsdManager {
+ 	private void sweepExpiredDiscoveries() {
+ 		long now = System.currentTimeMillis();
+ 		for (DiscoveryEntry d : discoveries.values()) {
+-			for (Map.Entry<String, Long> e : d.expiryMs.entrySet()) {
+-				Long exp = e.getValue();
+-				if (exp != null && now >= exp.longValue()) {
+-					String instKey = e.getKey();
+-					if (d.expiryMs.remove(instKey, exp)) {
++			boolean needsRefresh = false;
++			for (Map.Entry<String, RecordLease> e : d.leases.entrySet()) {
++				RecordLease lease = e.getValue();
++				if (lease == null)
++					continue;
++				String instKey = e.getKey();
++				if (now >= lease.expiryMs) {
++					if (d.leases.remove(instKey, lease)) {
+ 						NsdServiceInfo removed = d.seen.remove(instKey);
+ 						if (removed != null) {
+ 							try {
+@@ -404,6 +426,38 @@ public final class NsdManager {
+ 							}
+ 						}
+ 					}
++				} else if (lease.ttlMs > 0) {
++					/* RFC 6762 §5.2 cache refresh at 80%, 85%, 90%, 95% of TTL before expiring */
++					long elapsed = Math.max(0L, now - lease.receivedMs);
++					long pct = (elapsed * 100L) / lease.ttlMs;
++					int stage = 0;
++					if (pct >= 95L)
++						stage = 4;
++					else if (pct >= 90L)
++						stage = 3;
++					else if (pct >= 85L)
++						stage = 2;
++					else if (pct >= 80L)
++						stage = 1;
++					synchronized (lease) {
++						if (stage > lease.refreshStage) {
++							lease.refreshStage = stage;
++							needsRefresh = true;
++						}
++					}
++				}
++			}
++			if (d.nextPeriodicQueryMs > 0 && now >= d.nextPeriodicQueryMs) {
++				needsRefresh = true;
++				long nextInterval = Math.min(d.queryIntervalMs * 2L, 3600_000L);
++				d.queryIntervalMs = nextInterval;
++				d.nextPeriodicQueryMs = now + nextInterval;
++			}
++			if (needsRefresh && (now - d.lastQueryMs) >= 200L) {
++				d.lastQueryMs = now;
++				try {
++					sendMdns(buildQuery(d.fullType, TYPE_PTR));
++				} catch (IOException ignored) {
+ 				}
+ 			}
+ 		}
+@@ -411,7 +465,7 @@ public final class NsdManager {
+ 
+ 	private void receiveLoop(MulticastSocket ms) {
+ 		try {
+-			ms.setSoTimeout(1000);
++			ms.setSoTimeout(250);
+ 		} catch (IOException ignored) {
+ 		}
+ 		byte[] buf = new byte[4096];
+@@ -502,7 +556,7 @@ public final class NsdManager {
+ 					if (!d.fullType.equalsIgnoreCase(owner))
+ 						continue;
+ 					if (ttl == 0) {
+-						d.expiryMs.remove(instKey);
++						d.leases.remove(instKey);
+ 						NsdServiceInfo removed = d.seen.remove(instKey);
+ 						if (removed != null) {
+ 							try {
+@@ -511,8 +565,9 @@ public final class NsdManager {
+ 							}
+ 						}
+ 					} else {
+-						long deadline = System.currentTimeMillis() + Math.min(ttl, 86400L) * 1000L;
+-						d.expiryMs.put(instKey, deadline);
++						long nowMs = System.currentTimeMillis();
++						long ttlMs = Math.max(1000L, Math.min(ttl, 86400L) * 1000L);
++						d.leases.put(instKey, new RecordLease(nowMs, ttlMs));
+ 						NsdServiceInfo info = new NsdServiceInfo();
+ 						info.setServiceName(serviceName);
+ 						info.setServiceType(d.requestedType);
+@@ -662,7 +717,7 @@ public final class NsdManager {
+ 			listener.onStartDiscoveryFailed(serviceType, FAILURE_ALREADY_ACTIVE);
+ 			return;
+ 		}
+-		DiscoveryEntry entry = new DiscoveryEntry(serviceType, fullType, listener);
++		DiscoveryEntry entry = new DiscoveryEntry(serviceType, fullType, listener, System.currentTimeMillis());
+ 		discoveries.put(listener, entry);
+ 		try {
+ 			sendMdns(buildQuery(fullType, TYPE_PTR));
 diff --git a/src/api-impl/android/os/Handler.java b/src/api-impl/android/os/Handler.java
 index 0036335..6a0a0ca 100644
 --- a/src/api-impl/android/os/Handler.java
@@ -7062,7 +7229,7 @@ index 112afc1..364f2c1 100644
  /**
   * The InputConnection interface is the communication channel from an
 diff --git a/src/api-impl/android/widget/TextView.java b/src/api-impl/android/widget/TextView.java
-index fa6e4e6..48ffe7b 100644
+index fa6e4e6..88d41de 100644
 --- a/src/api-impl/android/widget/TextView.java
 +++ b/src/api-impl/android/widget/TextView.java
 @@ -39,7 +39,7 @@ public class TextView extends View {
@@ -7167,7 +7334,7 @@ index fa6e4e6..48ffe7b 100644
  					case Gravity.START:
  						alignment = Layout.Alignment.ALIGN_NORMAL;
  						break;
-@@ -644,4 +698,19 @@ public class TextView extends View {
+@@ -644,4 +698,21 @@ public class TextView extends View {
  	public java.util.Locale getTextLocale() { return java.util.Locale.getDefault(); }
  	public void setCompoundDrawableTintMode(android.graphics.PorterDuff.Mode tintMode) {}
  	public boolean onTextContextMenuItem(int id) { return false; }
@@ -7178,10 +7345,12 @@ index fa6e4e6..48ffe7b 100644
 +	public void setTextLocales(android.os.LocaleList locales) {}
 +	public int getLineBounds(int line, android.graphics.Rect bounds) {
 +		Layout l = getLayout();
-+		if (bounds != null && l != null) {
++		if (l != null) {
 +			int top = l.getLineTop(line);
 +			int bottom = l.getLineTop(line + 1);
-+			bounds.set(getPaddingLeft(), top, getWidth() - getPaddingRight(), bottom);
++			if (bounds != null) {
++				bounds.set(getPaddingLeft(), top, getWidth() - getPaddingRight(), bottom);
++			}
 +			return bottom - l.getLineDescent(line);
 +		}
 +		return 0;
