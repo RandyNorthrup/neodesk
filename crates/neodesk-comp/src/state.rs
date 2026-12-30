@@ -3833,7 +3833,8 @@ impl NeoDeskComp {
             crate::xwayland::tell_minimised(&managed.window, false);
         }
         self.sync_space();
-        family.into_iter().max_by_key(|i| self.windows[*i].focus_rank).unwrap_or(idx)
+        let shown = family.into_iter().filter(|i| self.windows[*i].is_visible());
+        shown.max_by_key(|i| self.windows[*i].focus_rank).unwrap_or(idx)
     }
 
     /// Whether what the user types goes to a window, and not to the launcher, the bar, or another part of the desktop.
