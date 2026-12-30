@@ -640,6 +640,7 @@ pub fn choose_app(parent: &gtk::Window, title: &str, content_type: &str, store: 
         }
     }
     let list = gtk::ListBox::new();
+    list.set_tab_behavior(gtk::ListTabBehavior::Item); // Tab goes on to the check box; the arrows move in the list
     for app in &apps {
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         if let Some(icon) = app.icon() {
