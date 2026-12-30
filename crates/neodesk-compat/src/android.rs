@@ -40,6 +40,7 @@ use nix::unistd::{Pid, geteuid};
 use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, QueueHandle};
 use wayland_protocols::wp::security_context::v1::client::{wp_security_context_manager_v1, wp_security_context_v1};
+use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 
 /// Installed direct-on-Linux Android runtime binary (`android-translation-layer-neodesk`).
 pub const ATL_BIN: &str = "/usr/bin/android-translation-layer";
@@ -1662,6 +1663,8 @@ struct PortalProxySession {
 #[derive(Default)]
 struct SecurityContextClientState {
     manager: Option<wp_security_context_manager_v1::WpSecurityContextManagerV1>,
+    activation: Option<xdg_activation_v1::XdgActivationV1>,
+    activation_token: Option<String>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for SecurityContextClientState {
@@ -1673,10 +1676,39 @@ impl Dispatch<wl_registry::WlRegistry, ()> for SecurityContextClientState {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        if let wl_registry::Event::Global { name, interface, version } = event
-            && interface == "wp_security_context_manager_v1"
-        {
-            state.manager = Some(registry.bind(name, version.min(1), qh, ()));
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            if interface == "wp_security_context_manager_v1" {
+                state.manager = Some(registry.bind(name, version.min(1), qh, ()));
+            } else if interface == "xdg_activation_v1" {
+                state.activation = Some(registry.bind(name, version.min(1), qh, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<xdg_activation_v1::XdgActivationV1, ()> for SecurityContextClientState {
+    fn event(
+        _: &mut Self,
+        _: &xdg_activation_v1::XdgActivationV1,
+        _: xdg_activation_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for SecurityContextClientState {
+    fn event(
+        state: &mut Self,
+        _: &xdg_activation_token_v1::XdgActivationTokenV1,
+        event: xdg_activation_token_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_activation_token_v1::Event::Done { token } = event {
+            state.activation_token = Some(token);
         }
     }
 }
@@ -1715,6 +1747,7 @@ impl Dispatch<wp_security_context_v1::WpSecurityContextV1, ()> for SecurityConte
 struct WaylandSecurityContextSession {
     dir: PathBuf,
     socket_path: PathBuf,
+    activation_token: Option<String>,
     close_write: Option<UnixStream>,
     _conn: Connection,
 }
@@ -1782,13 +1815,28 @@ fn start_wayland_security_context(
         return Err("Display server rejected app window isolation context.".to_owned());
     }
     sec_ctx.destroy();
+    // Mint a single-use, `portal_app_id`-bound host activation token via `xdg_activation_v1` so the
+    // compositor grants keyboard focus only to this launch's first visibly mapped window (`#182`).
+    if let Some(activation) = state.activation.clone() {
+        let tok = activation.get_activation_token(&qh, ());
+        tok.set_app_id(portal_app_id.to_owned());
+        tok.commit();
+        let _ = queue.roundtrip(&mut state);
+        tok.destroy();
+    }
     let _ = conn.flush();
     // Drop the supervisor's copies of `listener` and `close_read`; the compositor now owns them
     // and keeps the listener active strictly until `close_write` is dropped on app exit.
     drop(listener);
     drop(close_read);
 
-    Ok(WaylandSecurityContextSession { dir, socket_path, close_write: Some(close_write), _conn: conn })
+    Ok(WaylandSecurityContextSession {
+        dir,
+        socket_path,
+        activation_token: state.activation_token,
+        close_write: Some(close_write),
+        _conn: conn,
+    })
 }
 
 /// Resolve the namespaced, signer-bound portal & security-context app ID for an installed APK.
@@ -2533,6 +2581,7 @@ fn build_atl_sandbox_command(
     apk_path: &Path,
     split_apks: &[PathBuf],
     wayland_security_socket: Option<&Path>,
+    wayland_activation_token: Option<&str>,
     pulse_proxy_socket: Option<&Path>,
     portal: Option<&PortalProxySession>,
     permissions: &[String],
@@ -2544,6 +2593,7 @@ fn build_atl_sandbox_command(
         apk_path,
         split_apks,
         wayland_security_socket,
+        wayland_activation_token,
         pulse_proxy_socket,
         portal,
         permissions,
@@ -2560,6 +2610,7 @@ fn build_atl_sandbox_command_with_bins(
     apk_path: &Path,
     split_apks: &[PathBuf],
     wayland_security_socket: Option<&Path>,
+    wayland_activation_token: Option<&str>,
     pulse_proxy_socket: Option<&Path>,
     portal: Option<&PortalProxySession>,
     permissions: &[String],
@@ -2795,8 +2846,11 @@ fn build_atl_sandbox_command_with_bins(
     if let Some(wl_sock) = wayland_security_socket {
         cmd.arg("--bind").arg(wl_sock).arg(format!("{sandbox_runtime}/wayland-0"));
         cmd.args(["--setenv", "WAYLAND_DISPLAY", "wayland-0"]);
+        if let Some(token) = wayland_activation_token.filter(|t| !t.is_empty()) {
+            cmd.args(["--setenv", "XDG_ACTIVATION_TOKEN", token]);
+        }
     } else {
-        cmd.args(["--unsetenv", "WAYLAND_DISPLAY"]);
+        cmd.args(["--unsetenv", "WAYLAND_DISPLAY", "--unsetenv", "XDG_ACTIVATION_TOKEN"]);
     }
     if let Some(pa_sock) = pulse_proxy_socket {
         let sandbox_pulse_dir = format!("{sandbox_runtime}/pulse");
@@ -3309,10 +3363,11 @@ fn copy_user_data_file_nofollow(
     if meta.len() > budget.remaining_bytes {
         return Err("Legacy application data exceeds maximum migrated size.".to_owned());
     }
+    let dst_mode = if (meta.permissions().mode() & 0o100) != 0 { 0o700 } else { 0o600 };
     let mut dst = match OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .mode(dst_mode)
         .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC).bits())
         .open(dst_path)
     {
@@ -3331,6 +3386,7 @@ fn copy_user_data_file_nofollow(
         return Err("Legacy application data exceeds maximum migrated size.".to_owned());
     }
     dst.flush().map_err(|err| format!("Could not flush migrated application data file: {err}"))?;
+    let _ = dst.set_permissions(fs::Permissions::from_mode(dst_mode));
     budget.remaining_files -= 1;
     budget.remaining_bytes -= copied;
     Ok(())
@@ -3491,11 +3547,38 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
     let _mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name)?;
 
     // Never overwrite a package that has already been installed/migrated in `_installed_apks_`.
-    // If the legacy APK matches the installed signer, still copy any missing legacy user data
-    // without overwriting files already written under the new runtime.
-    if installed_apk_path(dirs, &info.package_name).is_file() {
-        if verify_install_or_update_signers(dirs, &info, &staged_base, &[]).is_ok() {
-            let _ = migrate_legacy_waydroid_app_data(dirs, &info.package_name);
+    // If the legacy APK matches the installed signer, finish/retry any remaining legacy data
+    // migration and launcher registration, propagating errors so the legacy directory is kept
+    // retryable until transfer genuinely completes (`#182`).
+    let dest_apk = installed_apk_path(dirs, &info.package_name);
+    if dest_apk.is_file() {
+        if verify_install_or_update_signers(dirs, &info, &staged_base, &[]).is_err() {
+            return Ok(false);
+        }
+        migrate_legacy_waydroid_app_data(dirs, &info.package_name)?;
+        if load_portal_install_generation(dirs, &info.package_name).is_none() {
+            let fresh_gen = generate_portal_install_generation()?;
+            save_portal_install_generation(dirs, &info.package_name, &fresh_gen)?;
+        }
+        if load_app_machine_id(dirs, &info.package_name).is_none() {
+            let fresh_mid = generate_random_hex_id()?;
+            save_app_machine_id(dirs, &info.package_name, &fresh_mid)?;
+        }
+        if !app_desktop_path(dirs, &info.package_name).is_file() {
+            let icon_dest = app_icon_path(dirs, &info.package_name);
+            let icon_opt = write_normalized_icon(&dest_apk, &icon_dest);
+            let launchers_dir = dirs.data_home.join("applications");
+            fs::create_dir_all(&launchers_dir).map_err(|err| format!("Could not prepare launcher folder: {err}"))?;
+            let startup_wm_class = resolve_android_portal_app_id(dirs, &info.package_name, &dest_apk)
+                .unwrap_or_else(|_| info.package_name.clone());
+            let desktop_text = render_native_desktop_entry_with_wm_class(
+                &info.app_name,
+                &info.package_name,
+                &startup_wm_class,
+                icon_opt.as_deref(),
+            );
+            fs::write(app_desktop_path(dirs, &info.package_name), desktop_text)
+                .map_err(|err| format!("Could not update migrated app launcher: {err}"))?;
         }
         return Ok(true);
     }
@@ -3515,7 +3598,6 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
     let split_refs: Vec<&PathBuf> = staged_splits.iter().collect();
     let verified_sig = verify_install_or_update_signers(dirs, &info, &staged_base, &split_refs)?;
 
-    let dest_apk = installed_apk_path(dirs, &info.package_name);
     let splits_dir = installed_splits_dir(dirs, &info.package_name);
     let seq = MIGRATE_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_splits =
@@ -3566,10 +3648,9 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
         }
     }
 
-    // Preserve private app data (`files`, `databases`, `shared_prefs`, `no_backup`, `app_*`)
-    // and scoped external files (`Android/data/<pkg>/files`) in `app_data_dir()` (`#182`).
-    migrate_legacy_waydroid_app_data(dirs, &info.package_name)?;
-
+    // Pin integrity, signer, generation, and scoped machine-id before migrating app data so that
+    // if data migration fails mid-way (e.g. disk full), a subsequent retry passes signer verification
+    // and resumes copying missing files cleanly while retaining the legacy source directory.
     let installed_splits = installed_split_apk_paths(dirs, &info.package_name);
     let integrity = compute_installed_integrity(&dest_apk, &installed_splits)?;
     save_installed_integrity(dirs, &info.package_name, &integrity)?;
@@ -3588,6 +3669,10 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
         let fresh_mid = generate_random_hex_id()?;
         save_app_machine_id(dirs, &info.package_name, &fresh_mid)?;
     }
+
+    // Preserve private app data (`files`, `databases`, `shared_prefs`, `no_backup`, `app_*`)
+    // and scoped external files (`Android/data/<pkg>/files`) in `app_data_dir()` (`#182`).
+    migrate_legacy_waydroid_app_data(dirs, &info.package_name)?;
 
     let icon_dest = app_icon_path(dirs, &info.package_name);
     let icon_opt = write_normalized_icon(&dest_apk, &icon_dest);
@@ -3805,6 +3890,7 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
         &verified.staged_base_apk,
         &verified.staged_splits,
         wayland_sec.as_ref().map(|s| s.socket_path.as_path()),
+        wayland_sec.as_ref().and_then(|s| s.activation_token.as_deref()),
         pulse_proxy.as_ref().map(crate::pulse_proxy::PulseAudioProxySession::socket_path),
         portal.as_ref(),
         &verified.permissions,
@@ -4410,7 +4496,7 @@ mod tests {
             vec!["android.permission.READ_MEDIA_IMAGES".to_owned(), "android.permission.READ_MEDIA_AUDIO".to_owned()];
 
         // By default, declaring READ_MEDIA_* in AndroidManifest.xml MUST NOT bind-mount host media.
-        let cmd_default = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms, None)
+        let cmd_default = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, None, &perms, None)
             .expect("build default sandbox")
             .cmd;
         let argv_default: Vec<String> = cmd_default.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -4422,7 +4508,7 @@ mod tests {
         // After explicit user consent for Pictures ONLY, Pictures is mounted read-only while Music stays denied.
         let updated = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, true).expect("grant pictures");
         assert!(updated.pictures && !updated.music && !updated.videos);
-        let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms, None)
+        let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, None, &perms, None)
             .expect("build sandbox cmd")
             .cmd;
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -4474,7 +4560,7 @@ mod tests {
         // Revoking Pictures removes the bind-mount again.
         let revoked = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, false).expect("revoke");
         assert!(!revoked.pictures);
-        let cmd_revoked = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms, None)
+        let cmd_revoked = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, None, &perms, None)
             .expect("build revoked sandbox")
             .cmd;
         let argv_revoked: Vec<String> = cmd_revoked.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -4666,10 +4752,20 @@ mod tests {
             proxy_child,
         };
 
-        let cmd =
-            build_atl_sandbox_command(&dirs, pkg, &apk, &[], Some(&sec_wl), Some(&sec_pa), Some(&portal), &[], None)
-                .expect("build isolated sandbox")
-                .cmd;
+        let cmd = build_atl_sandbox_command(
+            &dirs,
+            pkg,
+            &apk,
+            &[],
+            Some(&sec_wl),
+            Some("host-launch-token-123"),
+            Some(&sec_pa),
+            Some(&portal),
+            &[],
+            None,
+        )
+        .expect("build isolated sandbox")
+        .cmd;
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let _ = portal.proxy_child.wait();
 
@@ -4677,6 +4773,11 @@ mod tests {
             argv.windows(3)
                 .any(|w| w[0] == "--bind" && w[1] == sec_wl.to_string_lossy() && w[2].ends_with("/wayland-0")),
             "sandbox must bind only the wp_security_context_v1 listener socket"
+        );
+        assert!(
+            argv.windows(3)
+                .any(|w| w[0] == "--setenv" && w[1] == "XDG_ACTIVATION_TOKEN" && w[2] == "host-launch-token-123"),
+            "sandbox must pass host-issued single-use XDG_ACTIVATION_TOKEN when Wayland security context is active"
         );
         assert!(
             !argv.iter().any(|a| a == &host_wl.to_string_lossy()),
@@ -4743,11 +4844,12 @@ mod tests {
         }
 
         // Without security-context/audio proxy sockets, WAYLAND_DISPLAY and PULSE_SERVER must be unset.
-        let cmd_no_wl = build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, &[], None)
+        let cmd_no_wl = build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, None, &[], None)
             .expect("build no-wl sandbox")
             .cmd;
         let argv_no_wl: Vec<String> = cmd_no_wl.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "WAYLAND_DISPLAY"));
+        assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "XDG_ACTIVATION_TOKEN"));
         assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "PULSE_SERVER"));
         assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "SDL_VIDEODRIVER"));
         assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "SDL_AUDIODRIVER"));
@@ -5212,6 +5314,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             &[],
             None,
             &fake_bwrap,
@@ -5233,6 +5336,7 @@ mod tests {
             pkg,
             &apk,
             &[],
+            None,
             None,
             None,
             None,
@@ -5271,6 +5375,7 @@ mod tests {
             pkg,
             &apk,
             &[],
+            None,
             None,
             None,
             None,
@@ -5395,11 +5500,15 @@ mod tests {
         // Private app data (Android 10 `data/data/<pkg>`, Android 11+ `data/user/0/<pkg>`) + scoped external files.
         let a10_priv = dirs.data_home.join("waydroid/data/data").join(a10_pkg);
         fs::create_dir_all(a10_priv.join("files/sub")).expect("mkdir a10 files");
+        fs::create_dir_all(a10_priv.join("files/usr/bin")).expect("mkdir a10 bin");
         fs::create_dir_all(a10_priv.join("databases")).expect("mkdir a10 dbs");
         fs::create_dir_all(a10_priv.join("shared_prefs")).expect("mkdir a10 prefs");
         fs::create_dir_all(a10_priv.join("cache")).expect("mkdir a10 cache");
         fs::create_dir_all(a10_priv.join("code_cache")).expect("mkdir a10 code_cache");
         fs::write(a10_priv.join("files/sub/note.txt"), b"user-note").expect("write note");
+        let a10_tool = a10_priv.join("files/usr/bin/tool");
+        fs::write(&a10_tool, b"#!/bin/sh\necho ok\n").expect("write executable tool");
+        fs::set_permissions(&a10_tool, fs::Permissions::from_mode(0o4755)).expect("chmod tool");
         fs::write(a10_priv.join("databases/app.db"), b"sqlite-bytes").expect("write db");
         fs::write(a10_priv.join("shared_prefs/prefs.xml"), b"<map/>").expect("write prefs");
         fs::write(a10_priv.join("cache/ephemeral.tmp"), b"skip-me").expect("write cache");
@@ -5447,9 +5556,13 @@ mod tests {
         assert!(!a10_data.join("cache").exists(), "ephemeral cache must not be migrated");
         assert!(!a10_data.join("code_cache").exists(), "ephemeral code_cache must not be migrated");
         assert!(!a10_data.join("files/stolen.txt").exists(), "symlinks inside legacy data must never be followed");
-        // Migrated user data must remain writable (0o600) so the app can update databases/prefs.
-        let db_mode = fs::metadata(a10_data.join("databases/app.db")).expect("db meta").permissions().mode() & 0o777;
+        // Migrated user data must stay owner-only writable (`0o600`), while private executables
+        // preserve owner-only execute (`0o700`) with group/other and setuid/setgid bits stripped.
+        let db_mode = fs::metadata(a10_data.join("databases/app.db")).expect("db meta").permissions().mode() & 0o7777;
         assert_eq!(db_mode, 0o600);
+        let tool_mode =
+            fs::metadata(a10_data.join("files/usr/bin/tool")).expect("tool meta").permissions().mode() & 0o7777;
+        assert_eq!(tool_mode, 0o700, "owner +x must be preserved while stripping setuid/group/other bits");
         let a11_data = app_data_dir(&dirs, a11_pkg);
         assert_eq!(fs::read(a11_data.join("shared_prefs/settings.xml")).expect("a11 prefs"), b"<settings/>");
         assert_eq!(fs::read(a11_data.join("files/savegame.dat")).expect("a11 ext save"), b"save-42");
@@ -5460,6 +5573,37 @@ mod tests {
         migrate_legacy_waydroid_app_data(&dirs, a11_pkg).expect("idempotent data migration");
         assert_eq!(fs::read(a11_data.join("files/keep_new.dat")).expect("preserve newer"), b"newer-data");
         assert_eq!(fs::read(a11_data.join("files/recovered.dat")).expect("copy missing"), b"recovered-data");
+
+        // Failed data migration must propagate error and retain the legacy APK dir for retry,
+        // then succeed cleanly once the destination becomes writable again.
+        let retry_pkg = "org.legacy.retry";
+        let retry_dir = legacy_waydroid_apps_dir(&dirs).join(format!("{retry_pkg}-retry1=="));
+        fs::create_dir_all(&retry_dir).expect("mkdir retry");
+        make_v1_signed_apk_with_package(
+            &work,
+            &retry_dir.join("base.apk"),
+            &key_a,
+            &cert_a,
+            b"retry-base",
+            Some(retry_pkg),
+        );
+        let retry_priv = dirs.data_home.join("waydroid/data/data").join(retry_pkg).join("files");
+        fs::create_dir_all(&retry_priv).expect("mkdir retry priv");
+        fs::write(retry_priv.join("important.db"), b"keep-me").expect("write important");
+        // Pre-seed read-only subdir so first migration attempt fails mid-transfer after APK install.
+        let retry_dest_files = app_data_dir(&dirs, retry_pkg).join("files");
+        // Install APK first via normal path, then test retry failure on already-installed branch.
+        let retry_base_apk = retry_dir.join("base.apk");
+        let _ = install_android_package_only(&dirs, &retry_base_apk, &|_| {}).expect("pre-install retry");
+        fs::create_dir_all(&retry_dest_files).expect("mkdir retry dest files");
+        fs::set_permissions(&retry_dest_files, fs::Permissions::from_mode(0o500)).expect("ro dest files");
+        migrate_legacy_waydroid_apps(&dirs);
+        assert!(retry_dir.exists(), "legacy dir MUST be retained when data migration fails on already-installed app");
+        assert!(!retry_dest_files.join("important.db").exists());
+        fs::set_permissions(&retry_dest_files, fs::Permissions::from_mode(0o700)).expect("rw dest files");
+        migrate_legacy_waydroid_apps(&dirs);
+        assert!(!retry_dir.exists(), "legacy dir must be cleaned once retry data migration succeeds");
+        assert_eq!(fs::read(retry_dest_files.join("important.db")).expect("retried data"), b"keep-me");
         assert!(load_app_machine_id(&dirs, a10_pkg).is_some(), "migrated a10 must get scoped machine-id");
         assert!(load_app_machine_id(&dirs, a11_pkg).is_some(), "migrated a11 must get scoped machine-id");
         assert_ne!(
@@ -5564,7 +5708,7 @@ mod tests {
         fs::write(&apk, b"PK\x03\x04stub").expect("write apk");
 
         // Verify `build_atl_sandbox_command` attaches `--seccomp <fd>` in its argv.
-        let built = build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, &[], None).expect("build");
+        let built = build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, None, &[], None).expect("build");
         let argv: Vec<String> = built.cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(argv.windows(2).any(|w| w[0] == "--seccomp" && w[1].parse::<i32>().is_ok()));
         drop(built);

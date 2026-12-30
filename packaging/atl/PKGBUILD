@@ -10,7 +10,7 @@
 
 pkgname=android-translation-layer-neodesk
 pkgver=2026.12.28
-pkgrel=20
+pkgrel=21
 pkgdesc="Direct-on-Linux Android runtime (bionic, ART, OpenSL ES, GTK 4 / Wayland translation layer) for NeoDesk OS"
 arch=('x86_64')
 url="https://gitlab.com/android_translation_layer/android_translation_layer"
@@ -129,7 +129,7 @@ sha256sums=(
 	'ce3438f7708523d3b02b98dfa7b8bc87803b90db7889e14d462cdc989a8e48af'
 	'8aff7d03d3c5bfd72c4d27d45c31635541ed7390e5722cc9c36e2ed7927cc173'
 	'9afc08e517de912202efef3351582b7de081dacbd38914f76f7f792e91740429'
-	'96879ff61f55392e06e33462da0a2d885ed1da43c3646de49b44caa6707f8ff1'
+	'22e136c24bc9fc4a8f6ea731def60a1a0e1c61525863649979d423a3b479fedf'
 	'b732a96112181bc84ade0e3e63f05e61dfb8091ca126c3ca66b030be7e44130d'
 	'9b34519e691932919e0f4071a712e24ec08ae9cf4b121047b4eb63a232a4f902'
 	'807f8c3f1c5d0f7259b652dbc727fbd032a2019ed125efa96a53842564942580'
