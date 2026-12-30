@@ -2625,6 +2625,10 @@ impl NeoDeskComp {
                 }
             }
             Request::WindowSwitching => Reply::WindowSwitching { switching: self.window_switching() },
+            Request::WindowSwitcherStays => {
+                self.switcher_stays();
+                Reply::Ok
+            }
             Request::ToggleFloating { address } => {
                 if self.toggle_floating_window(address.as_deref()) {
                     Reply::Ok
@@ -3143,6 +3147,9 @@ impl NeoDeskComp {
                 comp.set_shift_held(key_state == KeyState::Pressed);
             }
             let switcher_goes_on = comp.switcher_goes_on();
+            if switcher_goes_on {
+                comp.key_reaches_the_switcher(key_state, m);
+            }
             if key_state == KeyState::Pressed {
                 if !comp.is_locked() && name.eq_ignore_ascii_case("Escape") {
                     comp.emit_event(&Event::EscapePressed);
@@ -3171,14 +3178,12 @@ impl NeoDeskComp {
                     if !comp.switcher_has_keyboard() {
                         return FilterResult::Intercept(()); // meant for the switcher, not for the app being left
                     }
-                    comp.key_for_the_switcher(sym, m);
+                    comp.hand_over_window_switching();
                 }
-            } else if switcher_goes_on {
-                comp.switcher_chooses(m);
-            } else if comp.switching.as_ref().is_some_and(|s| s.is_let_go(m)) {
+            } else if !switcher_goes_on && comp.switching.as_ref().is_some_and(|s| s.is_let_go(m)) {
                 switch_now = true;
                 comp.drop_keyboard_focus();
-            } else if is_super_key && !comp.super_chord_dirty {
+            } else if !switcher_goes_on && is_super_key && !comp.super_chord_dirty {
                 let tap_mods = m | Modifiers::SUPER;
                 if comp.try_shortcut(tap_mods, &name, true)
                     || (name.eq_ignore_ascii_case("Super_R") && comp.try_shortcut(tap_mods, "Super_L", true))

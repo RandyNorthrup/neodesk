@@ -11,8 +11,9 @@
 //! Only the window switcher knows what an arrow key, a typed letter or a click does in it. The first of them that
 //! comes while its overlay has the keyboard hands the switching over: from then on every key, `Tab` and letting go
 //! of `Alt` too, goes to the overlay, in the order they are pressed, and the overlay goes on from the window picked
-//! here ([`NeoDeskComp::window_switching`]). Letting go of `Alt` makes it switch to its window and close. Keys pressed
-//! until then wait: they are for that window, or for the next `Alt+Tab`.
+//! here ([`NeoDeskComp::window_switching`]). Letting go of `Alt` makes it switch to its window and close, or say that
+//! it stays because something is typed in it ([`NeoDeskComp::switcher_stays`]). Keys pressed until then wait: they are
+//! for that window, for the next `Alt+Tab`, or for the switcher after all.
 
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,7 @@ use neodesk_core::compositor::{is_hidden_away, is_minimised};
 use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::input::KeyState;
 use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
-use smithay::input::keyboard::{Keycode, Keysym};
+use smithay::input::keyboard::Keycode;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::SERIAL_COUNTER;
@@ -52,10 +53,18 @@ pub struct Switching {
     held: Modifiers,
     /// The window switcher goes on from the picked window by itself.
     handed_over: bool,
-    /// Something was typed in the window switcher: it stays open when the held key is let go.
-    typed: bool,
-    /// The window switcher has been told that the held key was let go; it now switches to its window.
-    choosing: bool,
+    let_go: LetGo,
+}
+
+/// Whether the keys that keep the switching going were let go in the window switcher, and what it does then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LetGo {
+    /// They are held.
+    No,
+    /// They were let go. It has yet to switch to its window, or to say that it stays.
+    Unanswered,
+    /// They were let go, and it stays open.
+    Stays,
 }
 
 /// A key that waits for the window switcher: which, down or up, and when it was pressed.
@@ -69,7 +78,7 @@ impl Switching {
         // Without an active window (an empty workspace) the most recently used one is already another window.
         let first_other = usize::from(active == Some(windows[0].as_str()));
         let selected = if back { last } else { first_other.min(last) };
-        Some(Self { windows, selected, held, handed_over: false, typed: false, choosing: false })
+        Some(Self { windows, selected, held, handed_over: false, let_go: LetGo::No })
     }
 
     /// Pick the next window (the one before it when `back`), around the ends; windows that are no longer `open`
@@ -153,9 +162,11 @@ impl NeoDeskComp {
     /// How far the switching is, for the window switcher. `None`: it is over.
     #[must_use]
     pub fn window_switching(&self) -> Option<WindowSwitching> {
-        self.switching
-            .as_ref()
-            .map(|s| WindowSwitching { address: s.selected().to_owned(), handed_over: s.handed_over })
+        self.switching.as_ref().map(|s| WindowSwitching {
+            address: s.selected().to_owned(),
+            handed_over: s.handed_over,
+            held: s.held.tokens().into_iter().map(str::to_owned).collect(),
+        })
     }
 
     /// The window switcher, if it has taken over, has switched to a window.
@@ -163,34 +174,34 @@ impl NeoDeskComp {
         self.switching.take_if(|s| s.handed_over);
     }
 
-    /// A key that only the window switcher knows what to do with goes to it.
-    pub(crate) fn key_for_the_switcher(&mut self, key: Keysym, modifiers: Modifiers) {
-        self.hand_over_window_switching();
-        let types = key.key_char().is_some_and(|c| !c.is_control()) && !modifiers.contains(Modifiers::CTRL);
-        if let Some(switching) = self.switching.as_mut().filter(|_| types) {
-            switching.typed = true;
+    /// The window switcher, which has taken over, gets a key; `modifiers` are down after it.
+    pub(crate) fn key_reaches_the_switcher(&mut self, key_state: KeyState, modifiers: Modifiers) {
+        let Some(switching) = &mut self.switching else { return };
+        if !switching.is_let_go(modifiers) {
+            switching.let_go = LetGo::No;
+        } else if key_state == KeyState::Released && switching.let_go == LetGo::No {
+            switching.let_go = LetGo::Unanswered;
         }
     }
 
-    /// One of the held keys is let go, `modifiers` being the ones still down, and the window switcher is told.
-    pub(crate) fn switcher_chooses(&mut self, modifiers: Modifiers) {
-        if let Some(switching) = self.switching.as_mut().filter(|s| s.is_let_go(modifiers) && !s.typed) {
-            switching.choosing = true;
+    /// The window switcher stays open though the held key was let go.
+    pub(crate) fn switcher_stays(&mut self) {
+        if let Some(switching) = self.switching.as_mut().filter(|s| s.let_go == LetGo::Unanswered) {
+            switching.let_go = LetGo::Stays;
         }
     }
 
     fn is_switcher_choosing(&mut self) -> bool {
-        self.switching.as_ref().is_some_and(|s| s.choosing) && self.switcher_goes_on()
+        self.switching.as_ref().is_some_and(|s| s.let_go == LetGo::Unanswered) && self.switcher_goes_on()
     }
 
-    /// Whether a key has to wait until the window switcher has switched to its window: that window gets it then.
+    /// Whether a key has to wait until the window switcher has switched to its window (that window gets it then) or says
+    /// that it stays. From the first one pressed on, all of them wait: a Shift key that is let go counts for the letter
+    /// before it.
     pub(crate) fn key_waits(&mut self, (keycode, key_state, time): WaitingKey) -> bool {
         let goes_first = self.waiting_keys.is_empty();
-        if goes_first && !self.is_switcher_choosing() {
+        if goes_first && (key_state == KeyState::Released || !self.is_switcher_choosing()) {
             return false;
-        }
-        if key_state == KeyState::Released && !self.waiting_keys.iter().any(|(waiting, ..)| *waiting == keycode) {
-            return false; // the window switcher knows that it is down
         }
         if goes_first {
             let until = Instant::now() + SWITCHER_CHOOSES_WITHIN;
@@ -211,9 +222,7 @@ impl NeoDeskComp {
     }
 
     fn go_on_with_waiting_keys(&mut self) {
-        if let Some(switching) = &mut self.switching {
-            switching.choosing = false; // it does not answer, so it gets them after all
-        }
+        self.switcher_stays(); // if it has not answered by now, it gets them after all
         for (keycode, key_state, time) in std::mem::take(&mut self.waiting_keys) {
             self.dispatch_keyboard_key_raw(keycode, key_state, time, false, |_| {});
         }

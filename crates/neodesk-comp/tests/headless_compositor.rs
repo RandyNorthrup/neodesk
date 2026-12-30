@@ -5610,10 +5610,12 @@ fn the_window_switcher_takes_over_from_alt_tab_with_a_key_of_its_own() -> TestRe
     rig.tap(F)?;
     rig.tap(TAB)?;
     assert_eq!(rig.switching()?, Some(("B".to_owned(), true)), "it goes on from the window picked so far");
+    assert_eq!(rig.client.window_switching()?.ok_or("not switching")?.held, ["Alt"]);
     rig.key(ALT, false)?;
     assert_eq!(rig.active()?, "C", "the compositor chooses nothing itself");
     assert_eq!(rig.switching()?, Some(("B".to_owned(), true)), "a slow switcher can still ask");
     assert_eq!(overlay.keys()?, [(F, 1), (F, 0), (TAB, 1), (TAB, 0), (ALT, 0)], "every key, in order");
+    rig.client.window_switcher_stays()?; // there is an F in it
 
     // Once it is closed, the next Alt+Tab is the compositor's again.
     rig.key(ALT, true)?;
@@ -5670,6 +5672,72 @@ fn keys_pressed_while_the_window_switcher_chooses_are_not_lost() -> TestResult {
         got.extend(overlay.keys()?);
     }
     assert_eq!(got, [(F, 1), (F, 0)]);
+    overlay.close()?;
+    rig.finish()?;
+    Ok(())
+}
+
+#[test]
+fn a_shift_key_let_go_after_a_waiting_letter_counts_for_it() -> TestResult {
+    use switch_keys::{ALT, F, RIGHT, SHIFT, TAB};
+
+    let mut rig = SwitchRig::new("wayland-neodesk-alt-tab-shift")?;
+    let a = rig.client.wire_windows()?.into_iter().find(|w| w.title == "A").ok_or("no window A")?.address;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(RIGHT)?;
+    rig.key(SHIFT, true)?;
+    rig.key(ALT, false)?;
+    rig.key(F, true)?;
+    rig.key(SHIFT, false)?;
+    rig.key(F, false)?;
+    assert_eq!(overlay.keys()?, [(RIGHT, 1), (RIGHT, 0), (SHIFT, 1), (ALT, 0)]);
+    rig.keys_of_the_windows()?;
+    assert!(matches!(rig.client.send(&Request::FocusWindow { address: a })?, Reply::Ok));
+    overlay.close()?;
+    let since = Instant::now();
+    let mut got = Vec::new();
+    while got.len() < 3 && since.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(5));
+        got.extend(rig.keys_of_the_windows()?);
+    }
+    assert_eq!(got, [(F, 1), (SHIFT, 0), (F, 0)], "a capital F for the window");
+    rig.finish()?;
+    Ok(())
+}
+
+#[test]
+fn the_window_switcher_says_whether_it_stays_open() -> TestResult {
+    use switch_keys::{ALT, F, RIGHT, TAB};
+
+    let rig = SwitchRig::new("wayland-neodesk-alt-tab-stays")?;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(F)?; // only the switcher knows whether what is typed is still there when Alt is let go
+    rig.key(ALT, false)?;
+    overlay.keys()?;
+    rig.tap(F)?;
+    assert!(overlay.keys()?.is_empty(), "it may be about to switch");
+    rig.client.window_switcher_stays()?;
+    let since = Instant::now();
+    let mut got = Vec::new();
+    while got.len() < 2 && since.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(5));
+        got.extend(overlay.keys()?);
+    }
+    assert_eq!(got, [(F, 1), (F, 0)]);
+    rig.tap(F)?;
+    assert_eq!(overlay.keys()?, [(F, 1), (F, 0)], "nothing waits any more");
+
+    // Held and let go once more, it is asked again.
+    rig.tap(ALT)?;
+    overlay.keys()?;
+    rig.key(RIGHT, true)?;
+    assert!(overlay.keys()?.is_empty(), "it may be about to switch");
+    rig.client.window_switcher_stays()?;
+    rig.key(RIGHT, false)?;
     overlay.close()?;
     rig.finish()?;
     Ok(())

@@ -39,6 +39,7 @@ use crate::ui::overlay::{Overlay, leave_for_switching, stay_on_switching};
 use crate::ui::pictures::{self, Pixels};
 use crate::ui::{a11y, warmup};
 
+const ALT: &str = "Alt";
 const NAMESPACE: &str = "window-switcher"; // the layer's name, as desktop-menus called it
 const ACCESSIBLE_NAME: &str = "Window switcher";
 const TITLE: &str = "Windows";
@@ -277,8 +278,20 @@ enum Switching {
     Nobody,
     /// The compositor, which has picked this window; the overlay shows it.
     Compositor(String),
-    /// The overlay, from the first key or click on that only it knows what to do with, until it closes.
-    Overlay,
+    /// The overlay, from the first key or click on that only it knows what to do with, until it closes. Letting go of
+    /// one of these keys switches.
+    Overlay(Vec<String>),
+}
+
+/// Name of the modifier that a key is, as `Modifiers::tokens` has it.
+fn modifier_name(key: gtk::gdk::Key) -> Option<&'static str> {
+    use gtk::gdk::Key;
+    match key {
+        Key::Alt_L | Key::Alt_R | Key::Meta_L | Key::Meta_R => Some(ALT), // Meta: with Shift held
+        Key::Control_L | Key::Control_R => Some("Ctrl"),
+        Key::Super_L | Key::Super_R => Some("Super"),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -527,13 +540,8 @@ impl Switcher {
         });
         let weak_rel = Rc::downgrade(inner);
         keys.connect_key_released(move |_, keyval, _code, _state| {
-            if matches!(keyval, gtk::gdk::Key::Alt_L | gtk::gdk::Key::Alt_R) {
-                Self::with(&weak_rel, |switcher| {
-                    let followed = matches!(switcher.inner.state.borrow().switching, Switching::Compositor(_));
-                    if switcher.is_open() && !followed && switcher.inner.search.text().is_empty() {
-                        switcher.activate();
-                    }
-                });
+            if let Some(modifier) = modifier_name(keyval) {
+                Self::with(&weak_rel, |switcher| switcher.let_go_of(modifier));
             }
         });
         inner.window.add_controller(keys);
@@ -831,7 +839,7 @@ impl Switcher {
     /// `Alt+Tab` has picked the window `address` in the compositor (`None`: it is over). The overlay opens when the
     /// keys are held a moment, so that a quick `Alt+Tab` only switches.
     fn follow_switching(&self, address: Option<&str>) {
-        if self.inner.state.borrow().switching == Switching::Overlay {
+        if matches!(self.inner.state.borrow().switching, Switching::Overlay(_)) {
             return; // from before it took over
         }
         let Some(address) = address else {
@@ -871,9 +879,29 @@ impl Switcher {
             return true;
         }
         let Some(switching) = self.compositor_switching().filter(|s| s.handed_over) else { return false };
-        self.inner.state.borrow_mut().switching = Switching::Overlay;
+        self.inner.state.borrow_mut().switching = Switching::Overlay(switching.held);
         self.select_address(&switching.address);
         true
+    }
+
+    /// A modifier key was let go. If it was held to go through the windows, switch to the selected one, unless something
+    /// is typed.
+    fn let_go_of(&self, modifier: &str) {
+        let taken_over = match &self.inner.state.borrow().switching {
+            Switching::Overlay(held) if held.iter().any(|name| name == modifier) => true,
+            Switching::Nobody if modifier == ALT => false,
+            _ => return,
+        };
+        if self.is_open() && self.inner.search.text().is_empty() {
+            self.activate();
+        }
+        if taken_over && self.is_open() {
+            // The compositor keeps the keys pressed from now on back until it knows who they are for.
+            let told = self.inner.neodesk_comp.borrow().as_ref().map(|comp| comp.backend().window_switcher_stays());
+            if let Some(Err(err)) = told {
+                glib::g_warning!("neodesk-shell", "could not say that the window switcher stays: {err}");
+            }
+        }
     }
 
     /// How far `Alt+Tab` is in the compositor (`None`: it is over).

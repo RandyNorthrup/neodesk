@@ -133,6 +133,8 @@ pub struct WindowSwitching {
     pub address: String,
     /// The window switcher goes on from there by itself: it gets all the keys now, letting go of `Alt` too.
     pub handed_over: bool,
+    /// The held keys: letting go of one of them switches. Names as [`crate::shortcuts::Modifiers::tokens`] has them.
+    pub held: Vec<String>,
 }
 
 /// Wire representation of a [`Window`] exchanged with `neodesk-comp`.
@@ -268,6 +270,8 @@ pub enum Request {
     },
     /// How far the switching between windows with a held modifier (`Alt+Tab`) is ([`Reply::WindowSwitching`]).
     WindowSwitching,
+    /// The window switcher stays open though the held key was let go: something is typed in it.
+    WindowSwitcherStays,
     /// Toggle floating vs tiled mode on `address` (or the currently active window when `None`).
     ToggleFloating {
         /// Optional window handle (`Window::address`).
@@ -771,6 +775,14 @@ impl NeoDeskComp {
             Reply::Error { message } => Err(CompositorError(message)),
             other => Err(CompositorError(format!("unexpected window switching reply: {other:?}"))),
         }
+    }
+
+    /// Say that the window switcher stays open though the held key was let go: it gets the keys pressed since then.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the compositor does not answer as expected.
+    pub fn window_switcher_stays(&self) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::WindowSwitcherStays)
     }
 
     fn expect_ok(&self, request: &Request) -> Result<(), CompositorError> {
