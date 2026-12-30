@@ -816,6 +816,15 @@ fn a_window_minimises_when_its_app_asks_and_comes_back_with_its_dialogs() -> Tes
     }
     queue.roundtrip(&mut proto)?;
     assert_eq!(proto.active_toplevels, [notice.toplevel.id()].into(), "it had the keyboard last");
+    // The app takes the message away meanwhile.
+    editor.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    notice.surface.attach(None, 0, 0);
+    notice.surface.commit();
+    queue.roundtrip(&mut proto)?;
+    client.restore_window(&editor_window)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into(), "a window that isn't there gets no keyboard");
     proto.active_toplevels.clear();
     notice.toplevel.destroy();
     queue.roundtrip(&mut proto)?;

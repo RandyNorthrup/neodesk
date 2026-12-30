@@ -3797,7 +3797,8 @@ impl NeoDeskComp {
             managed.workspace.clone_from(&self.active_workspace);
         }
         self.sync_space();
-        family.into_iter().max_by_key(|i| self.windows[*i].focus_rank).unwrap_or(idx)
+        let shown = family.into_iter().filter(|i| self.windows[*i].is_visible());
+        shown.max_by_key(|i| self.windows[*i].focus_rank).unwrap_or(idx)
     }
 
     /// Restore a minimised window back onto the active workspace and focus it.
