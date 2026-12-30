@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::os::fd::OwnedFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use neodesk_core::compositor::neodesk::Event;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -81,7 +81,7 @@ use smithay::wayland::xdg_activation::{
 use smithay::wayland::xdg_foreign::{XdgForeignHandler, XdgForeignState};
 use smithay::wayland::xdg_system_bell::XdgSystemBellHandler;
 use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler;
-use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabHandler;
+use smithay::wayland::xwayland_keyboard_grab::{XWaylandKeyboardGrab, XWaylandKeyboardGrabHandler};
 
 use crate::state::{ClientState, GrabMode, NeoDeskComp, SessionLockState};
 
@@ -816,6 +816,11 @@ impl SeatHandler for NeoDeskComp {
             ti.enter();
         }
         self.sync_touch_osk();
+        if self.x11_active.is_some() {
+            // Not before everything that belongs to this change is done: from one X11 window to the next, the keyboard
+            // can be with nobody in between.
+            self.loop_handle.insert_idle(|comp| comp.tell_x11_apps_who_is_active());
+        }
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: smithay::input::pointer::CursorImageStatus) {
@@ -877,6 +882,18 @@ impl WaylandDndGrabHandler for NeoDeskComp {
                 let grab = DnDGrab::new_touch(&self.display_handle, start, source, seat);
                 touch.set_grab(self, grab, serial);
             }
+        }
+    }
+}
+
+impl NeoDeskComp {
+    pub(crate) fn tell_x11_apps_who_is_active(&self) {
+        let focus = self.seat.get_keyboard().and_then(|k| k.current_focus());
+        if let Some(active) = &self.x11_active {
+            active.set(match &focus {
+                Some(KeyboardFocusTarget::X11(surface)) => Some(surface),
+                _ => None,
+            });
         }
     }
 }
@@ -1062,6 +1079,7 @@ impl FractionalScaleHandler for NeoDeskComp {
 
 /// Focus what a click or a first finger at `pos` lands on: the monitor there takes focus, then the surface under it.
 pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
+    state.asked_at = Some(Instant::now());
     if state.is_locked() {
         if let Some(output) = state.output_at(pos)
             && let Some(surface) = state.lock_surfaces.get(&output.name()).map(|ls| ls.wl_surface().clone())
@@ -1132,6 +1150,16 @@ impl TabletSeatHandler for NeoDeskComp {
 }
 
 impl XWaylandKeyboardGrabHandler for NeoDeskComp {
+    /// An X11 app grabs the keyboard, as every app with a menu does while it is open.
+    ///
+    /// X11 itself sends that app all keys, as long as any X11 window has the keyboard here. So the focus stays where it
+    /// is: with smithay's grab the window with the menu would lose it, and no key would reach the menu. That grab would
+    /// also keep the keyboard from the lock screen, the launcher, and other windows until the app gives it back.
+    fn grab(&mut self, surface: WlSurface, _seat: Seat<Self>, _grab: XWaylandKeyboardGrab<Self>) {
+        self.x11_app_grabs_keyboard(&surface);
+    }
+
+    /// smithay only calls `grab` when there is a focus.
     fn keyboard_focus_for_xsurface(&self, surface: &WlSurface) -> Option<Self::KeyboardFocus> {
         Some(KeyboardFocusTarget::Wayland(surface.clone()))
     }

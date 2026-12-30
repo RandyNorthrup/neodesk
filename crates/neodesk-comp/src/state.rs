@@ -38,7 +38,8 @@ use smithay::utils::{Clock, IsAlive, Logical, Monotonic, Physical, Point, Rectan
 use smithay::wayland::alpha_modifier::{AlphaModifierState, AlphaModifierSurfaceCachedState};
 use smithay::wayland::commit_timing::{CommitTimerBarrierStateUserData, CommitTimingManagerState, Timestamp};
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorState, TraversalAction, get_parent, with_states, with_surface_tree_downward,
+    CompositorClientState, CompositorState, TraversalAction, get_parent, get_role, with_states,
+    with_surface_tree_downward,
 };
 use smithay::wayland::content_type::ContentTypeState;
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
@@ -64,7 +65,7 @@ use smithay::wayland::selection::ext_data_control::DataControlState as ExtDataCo
 use smithay::wayland::selection::primary_selection::{PrimarySelectionState, set_primary_focus};
 use smithay::wayland::selection::wlr_data_control::DataControlState as WlrDataControlState;
 use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
-use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
+use smithay::wayland::shell::wlr_layer::{LAYER_SURFACE_ROLE, WlrLayerShellState};
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::dialog::XdgDialogState;
 use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, XdgShellState, XdgToplevelSurfaceData};
@@ -80,7 +81,7 @@ use smithay::wayland::xdg_system_bell::XdgSystemBellState;
 use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager;
 use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabState;
 use smithay::wayland::xwayland_shell::XWaylandShellState;
-use smithay::xwayland::X11Wm;
+use smithay::xwayland::{X11Surface, X11Wm};
 
 use crate::backend::later;
 use crate::effects::{EffectsState, WindowTransition};
@@ -878,6 +879,8 @@ pub struct NeoDeskComp {
     pub xwayland_client: Option<smithay::reexports::wayland_server::Client>,
     /// Active `XWayland` `DISPLAY` string (e.g. `":0"`), exported to spawned clients when running.
     pub xwayland_display: Option<String>,
+    /// Tells X11 apps when a native window is active.
+    pub x11_active: Option<crate::x11_active::ActiveForX11>,
     /// Tracks repeated identical `HiDPI` `X11` `ConfigureRequest` sizes.
     pub(crate) x11_cfg_repeat: Option<X11CfgRepeat>,
     /// Native compositor Game Mode and hardware VRR state.
@@ -945,6 +948,8 @@ pub struct NeoDeskComp {
     pub touchpad_swipe: Option<(u32, f64, f64)>,
     /// True when the most recent user input came from a touchscreen (gates automatic touch OSK show).
     pub last_input_was_touch: bool,
+    /// When the user last clicked or tapped, or pressed a key outside of the windows. `None` once they type in a window.
+    pub asked_at: Option<Instant>,
     /// The user's keymap, while a virtual keyboard types with another one.
     pub own_keymap: Option<crate::virtual_keyboard::OwnKeymap>,
     /// True while `neodesk-comp` automatically raised the On-Screen Keyboard for a touch text-input.
@@ -1089,6 +1094,7 @@ impl NeoDeskComp {
             xwm: None,
             xwayland_client: None,
             xwayland_display: None,
+            x11_active: None,
             x11_cfg_repeat: None,
             game_mode: GameModeStatus { enabled: game_mode_enabled, vrr_active: false },
             gaps,
@@ -1128,6 +1134,7 @@ impl NeoDeskComp {
             touch_gestures: crate::touch::TouchGestureTracker::default(),
             touchpad_swipe: None,
             last_input_was_touch: false,
+            asked_at: None,
             own_keymap: None,
             osk_auto_shown: false,
             next_window_id: 1,
@@ -2323,7 +2330,7 @@ impl NeoDeskComp {
     }
 
     /// Explicitly remove a managed window by its `X11Surface` on `unmapped_window` / `destroyed_window`.
-    pub fn remove_window_by_x11(&mut self, surface: &smithay::xwayland::X11Surface) -> bool {
+    pub fn remove_window_by_x11(&mut self, surface: &X11Surface) -> bool {
         if let Some(idx) = self.windows.iter().position(|m| m.window.x11_surface().is_some_and(|x| x == surface)) {
             self.remove_window_at(idx);
             true
@@ -3064,6 +3071,7 @@ impl NeoDeskComp {
         self.use_own_keymap();
         if key_state == KeyState::Pressed {
             self.last_input_was_touch = false;
+            self.asked_at = (!self.window_has_keyboard()).then(Instant::now);
             self.sync_touch_osk();
         }
         let prefs = self.input_prefs.clone();
@@ -3783,6 +3791,7 @@ impl NeoDeskComp {
                 let managed = &mut self.windows[idx];
                 managed.minimised = true;
                 self.space.unmap_elem(&managed.window);
+                crate::xwayland::tell_minimised(&managed.window, true);
             }
             self.relayout_workspace();
             self.focus_top_on_active_workspace();
@@ -3821,9 +3830,73 @@ impl NeoDeskComp {
             let managed = &mut self.windows[idx];
             managed.minimised = false;
             managed.workspace.clone_from(&self.active_workspace);
+            crate::xwayland::tell_minimised(&managed.window, false);
         }
         self.sync_space();
         family.into_iter().max_by_key(|i| self.windows[*i].focus_rank).unwrap_or(idx)
+    }
+
+    /// Whether what the user types goes to a window, and not to the launcher, the bar, or another part of the desktop.
+    fn window_has_keyboard(&self) -> bool {
+        match self.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus()) {
+            Some(crate::handlers::KeyboardFocusTarget::Wayland(surface)) => {
+                get_role(&surface) != Some(LAYER_SURFACE_ROLE)
+            }
+            Some(crate::handlers::KeyboardFocusTarget::X11(_)) => true,
+            None => false,
+        }
+    }
+
+    /// An X11 app asks for one of its windows to become the active one, or to be shown again.
+    ///
+    /// It gets that when it is the active app, or when the user has just clicked something, such as its icon in the bar
+    /// or a link. Otherwise it would take the keyboard from someone who is typing. The time in such a request doesn't
+    /// tell, because Wine always sends 0.
+    pub(crate) fn activate_for_x11_app(&mut self, surface: &X11Surface) {
+        let Some(managed) = self.windows.iter().find(|m| m.window.x11_surface() == Some(surface)) else {
+            return;
+        };
+        if self.is_locked() {
+            return;
+        }
+        let address = managed.address.clone();
+        if !managed.minimised && managed.workspace != self.active_workspace {
+            let workspace = managed.workspace.clone();
+            self.mark_workspace_urgent(&workspace);
+            return;
+        }
+        let active = self.focused_window_address();
+        let active = self.windows.iter().find(|m| Some(&m.address) == active.as_ref());
+        let is_active_app = active.and_then(|m| self.client_pid_for(m)).is_some_and(|pid| Some(pid) == surface.pid());
+        if is_active_app || self.user_just_asked() {
+            self.focus_window_for_app(&address);
+        }
+    }
+
+    /// Whether the user has just clicked something or used a shortcut that may have led to what an app does now.
+    fn user_just_asked(&self) -> bool {
+        const JUST_NOW: Duration = Duration::from_secs(10);
+        self.asked_at.is_some_and(|at| at.elapsed() <= JUST_NOW)
+    }
+
+    /// The X11 app with the window `surface` has grabbed the keyboard. It has it already if one of the X11 windows does.
+    /// Otherwise the app is one that shows up without a window of its own, such as a menu for a shortcut.
+    pub(crate) fn x11_app_grabs_keyboard(&mut self, surface: &WlSurface) {
+        let Some(keyboard) = self.seat.get_keyboard() else { return };
+        if matches!(keyboard.current_focus(), Some(crate::handlers::KeyboardFocusTarget::X11(_)))
+            || self.is_locked()
+            || crate::backend::topmost_exclusive_layer(self).is_some()
+        {
+            return;
+        }
+        let window =
+            self.space.elements().filter_map(|w| w.x11_surface()).find(|x| x.wl_surface().as_ref() == Some(surface));
+        let Some(window) = window.cloned() else { return };
+        if !window.is_override_redirect() {
+            self.activate_for_x11_app(&window);
+        } else if self.user_just_asked() {
+            keyboard.set_focus(self, Some(window.into()), SERIAL_COUNTER.next_serial());
+        }
     }
 
     /// Restore a minimised window back onto the active workspace and focus it.
@@ -4039,7 +4112,7 @@ impl NeoDeskComp {
                 .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == parent_surface.id()))
                 .map(|m| m.address.clone());
         }
-        if let Some(parent_x11) = window.x11_surface().and_then(smithay::xwayland::X11Surface::is_transient_for) {
+        if let Some(parent_x11) = window.x11_surface().and_then(X11Surface::is_transient_for) {
             return self
                 .windows
                 .iter()
@@ -5136,6 +5209,7 @@ impl NeoDeskComp {
             return false;
         };
         crate::log_line(&format!("shortcut {id}: {}", action.to_spec()));
+        self.asked_at = Some(Instant::now());
         self.execute_action(&action);
         true
     }

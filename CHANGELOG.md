@@ -18,6 +18,11 @@ All notable changes to NeoDesk are recorded here. The format follows
   - Added unified `render_app_chrome` (`window.neodesk-app`) with a consistent `32 px` compact titlebar, theme-matched AA-contrast controls, and responsive overflow/wrapping so buttons, tabs, and action bars never clip off-screen on narrow split tiles (including `neodesk-view` `⋮` overflow at narrow widths, `neodesk-player` empty-state deck hiding, `neodesk-edit` readable tab pills, `Settings` `.wallpaper-actions` FlowBox & theme-token `.settings-danger`, and byte-exact `.neodesk-glass` preservation).
 
 ### Fixed
+- **X11 apps, such as Steam and its games, come to the front, minimize, and notice when you leave them (fixes `#302`, fixes `#331`, `crates/neodesk-comp/src/{handlers,state,x11_active,xwayland}.rs`):** NeoDesk ignored what X11 apps ask of a desktop.
+  - A window comes to the front when its app asks for that, as when you click Steam's icon and its window is open already. While you type somewhere else, it doesn't take the keyboard from you.
+  - The minimize button works, and an app that starts minimized does.
+  - A Windows game or program is told when a native window becomes the active one, so it can pause, mute itself, or let go of the mouse.
+  - What you type in the launcher arrives there while a menu of an X11 app is open.
 - **What you type in the launcher and in the administrator prompt stays there when a window opens (fixes `#326`, `crates/neodesk-comp/src/state.rs`):** the new window took the keyboard, so letters were missing, and some of a password could end up in the window. Every part of the desktop that has the keyboard to itself now keeps it until it closes; then the new window gets it.
 - **The compositor uses the current smithay (refs `#302`, `Cargo.toml`, `deny.toml`, `crates/neodesk-comp/`):** `neodesk-comp` now builds against smithay's main branch at a fixed commit, because the newest release (0.7) tells X11 programs neither which window is active nor that one is minimized. What changes at once:
   - A pen has its pressure and tilt with the first contact; the pressure was 0 until the pen moved.

@@ -28,6 +28,7 @@ pub mod state;
 pub mod stop_signals;
 pub mod touch;
 pub mod virtual_keyboard;
+pub mod x11_active;
 pub mod xwayland;
 
 use std::path::PathBuf;

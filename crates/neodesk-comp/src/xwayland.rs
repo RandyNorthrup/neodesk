@@ -13,6 +13,7 @@ use std::process::Stdio;
 
 use smithay::desktop::Window;
 use smithay::desktop::space::RenderZindex;
+use smithay::reexports::x11rb::properties::WmHintsState;
 use smithay::utils::{Logical, Rectangle};
 use smithay::wayland::compositor::CompositorClientState;
 use smithay::wayland::selection::SelectionTarget;
@@ -73,12 +74,18 @@ pub fn start_xwayland(state: &mut NeoDeskComp) -> Result<bool, String> {
                     comp.xwayland_display = Some(display.clone());
                     comp.sync_xwayland_client_scale();
                     crate::log_line(&format!("XWayland ready on DISPLAY={display}"));
+                    match crate::x11_active::ActiveForX11::start(&display) {
+                        Ok(active) => comp.x11_active = Some(active),
+                        Err(err) => crate::log_line(&format!("X11 apps are not told of native windows: {err}")),
+                    }
+                    comp.tell_x11_apps_who_is_active();
                 }
             }
             XWaylandEvent::Error => {
                 comp.xwm = None;
                 comp.xwayland_client = None;
                 comp.xwayland_display = None;
+                comp.x11_active = None;
             }
         })
         .map_err(|err| format!("failed registering XWayland source: {err}"))?;
@@ -119,6 +126,16 @@ impl XWaylandShellHandler for NeoDeskComp {
     }
 }
 
+/// Tell an X11 app whether its window is minimised. It learns that from `WM_STATE` and `_NET_WM_STATE_HIDDEN`: Wine only
+/// restores a window once `WM_STATE` says that it is shown again.
+pub(crate) fn tell_minimised(window: &Window, minimised: bool) {
+    if let Some(x11) = window.x11_surface() {
+        let _ = x11.set_hidden(minimised);
+        // it stays mapped, as in GNOME; this sends `WM_STATE` at once
+        let _ = x11.set_mapped(true);
+    }
+}
+
 impl XwmHandler for NeoDeskComp {
     fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
         self.xwm.as_mut().unwrap_or_else(|| unreachable!("XwmHandler invoked only while X11Wm is active"))
@@ -134,8 +151,11 @@ impl XwmHandler for NeoDeskComp {
         let current = surface.last_configure();
         let geo = if current.size.w > 0 && current.size.h > 0 { current } else { work_area };
         let _ = surface.configure(geo);
-        let window = Window::new_x11_window(surface);
-        self.register_window(window);
+        let starts_minimised = surface.hints().is_some_and(|h| matches!(h.initial_state, Some(WmHintsState::Iconic)));
+        self.register_window(Window::new_x11_window(surface.clone()));
+        if starts_minimised {
+            self.minimise_for_app(|window| window.x11_surface() == Some(&surface));
+        }
     }
 
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, surface: X11Surface) {
@@ -152,6 +172,10 @@ impl XwmHandler for NeoDeskComp {
             let found = self.space.elements().find(|w| w.x11_surface().is_some_and(|x| x == &surface)).cloned();
             if let Some(win) = found {
                 self.space.unmap_elem(&win);
+            }
+            let had_keyboard = self.seat.get_keyboard().and_then(|k| k.current_focus());
+            if had_keyboard.is_some_and(|focus| focus == surface.clone().into()) {
+                self.focus_top_on_active_workspace();
             }
         }
         let _ = surface.set_mapped(false);
@@ -273,8 +297,22 @@ impl XwmHandler for NeoDeskComp {
         self.relayout_workspace();
     }
 
-    fn minimize_request(&mut self, _xwm: XwmId, _surface: X11Surface) {
-        // NeoDesk uses multi-monitor workspace parking instead of hidden minimised windows.
+    fn minimize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        self.minimise_for_app(|window| window.x11_surface() == Some(&surface));
+    }
+
+    fn unminimize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        self.activate_for_x11_app(&surface);
+    }
+
+    fn active_window_request(
+        &mut self,
+        _xwm: XwmId,
+        surface: X11Surface,
+        _timestamp: u32,
+        _currently_active_window: Option<X11Surface>,
+    ) {
+        self.activate_for_x11_app(&surface);
     }
 
     fn resize_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32, resize_edge: ResizeEdge) {
