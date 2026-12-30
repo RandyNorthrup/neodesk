@@ -318,7 +318,10 @@ def linked_fonts() -> list[str]:
     found = re.search(r"const LINKED_FONTS: \[&str; \d+\] = \[(.*?)\];", source, re.DOTALL)
     if found is None:
         sys.exit(f"no LINKED_FONTS in {PREFIX_SOURCE}")
-    return re.findall(r'"([^"]+)"', found[1])
+    fonts = re.findall(r'"([^"]+)"', found[1])
+    # NeoDesk puts the Chinese, Japanese and Korean fonts in second place, in the order of the user's language.
+    fonts.insert(1, "NotoSansCJK-Regular.ttc,Noto Sans CJK JP")
+    return fonts
 
 
 def with_wine(wine: str, folder: Path) -> dict[str, str]:
