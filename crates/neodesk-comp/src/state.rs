@@ -3071,7 +3071,7 @@ impl NeoDeskComp {
         self.use_own_keymap();
         if key_state == KeyState::Pressed {
             self.last_input_was_touch = false;
-            self.asked_at = (!self.window_has_keyboard()).then(Instant::now);
+            self.note_key_press();
             self.sync_touch_osk();
         }
         let prefs = self.input_prefs.clone();
@@ -3871,6 +3871,12 @@ impl NeoDeskComp {
         if is_active_app || self.user_just_asked() {
             self.focus_window_for_app(&address);
         }
+    }
+
+    /// The user presses a key, a real one or one of the on-screen keyboard: in a window they type, and what they clicked
+    /// before that no longer lets an app take the keyboard.
+    pub(crate) fn note_key_press(&mut self) {
+        self.asked_at = (!self.window_has_keyboard()).then(Instant::now);
     }
 
     /// Whether the user has just clicked something or used a shortcut that may have led to what an app does now.

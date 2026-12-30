@@ -6,7 +6,7 @@
 //! Each brings its own keymap, which counts while it types. The user's keymap is back with the next key of a real
 //! keyboard, with the same layout and locks as before.
 
-use smithay::backend::input::{Event as _, InputEvent, KeyboardKeyEvent as _};
+use smithay::backend::input::{Event as _, InputEvent, KeyState, KeyboardKeyEvent as _};
 use smithay::input::keyboard::{FilterResult, KeymapFile};
 use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::input_method::InputMethodSeat as _;
@@ -70,6 +70,9 @@ impl VirtualKeyboardHandler for NeoDeskComp {
                 let device = event.device();
                 self.use_keymap_of(&device);
                 let (code, state, time) = (event.key_code(), event.state(), event.time());
+                if state == KeyState::Pressed {
+                    self.note_key_press();
+                }
                 let serial = SERIAL_COUNTER.next_serial();
                 let input_method = self.seat.input_method().keyboard_grab_client();
                 if input_method.is_some() && input_method == device.client() {
@@ -109,7 +112,7 @@ mod tests {
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
-    use smithay::backend::input::{InputTime, KeyState};
+    use smithay::backend::input::InputTime;
     use smithay::input::keyboard::xkb;
     use smithay::reexports::calloop::EventLoop;
     use smithay::reexports::wayland_server::Display;
@@ -321,6 +324,9 @@ mod tests {
             if step_rx.try_recv().is_ok()
                 && let Some(key) = keys.next()
             {
+                if key == KEY_A {
+                    assert!(state.asked_at.is_none(), "a key of the virtual keyboard counts as typing");
+                }
                 for key_state in [KeyState::Pressed, KeyState::Released] {
                     state.dispatch_keyboard_key(
                         (key + EVDEV_TO_XKB).into(),
@@ -330,6 +336,8 @@ mod tests {
                         |_| {},
                     );
                 }
+                // as a finger on the on-screen keyboard does
+                state.asked_at = Some(Instant::now());
             }
             display.flush_clients()?;
             std::thread::sleep(Duration::from_millis(1));
