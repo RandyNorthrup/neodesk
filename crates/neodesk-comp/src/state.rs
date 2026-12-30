@@ -20,7 +20,7 @@ use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
 use smithay::backend::drm::DrmNode;
 use smithay::backend::input::{ButtonState, InputTime, KeyState, TouchSlot};
-use smithay::desktop::utils::send_frames_surface_tree;
+use smithay::desktop::utils::{bbox_from_surface_tree, send_frames_surface_tree};
 use smithay::desktop::{
     PopupKind, PopupManager, Space, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords,
     layer_map_for_output,
@@ -1755,17 +1755,18 @@ impl NeoDeskComp {
     }
 
     /// The picture of the drag under way and where its top left corner goes on `out_geo`, relative to that output, if
-    /// the pointer or finger that drags is there. While the screen is locked there is none: the drag is an app's.
+    /// the pointer or finger that drags is there or a part of the picture reaches over from the next monitor. While
+    /// the screen is locked there is none: the drag is an app's.
     pub(crate) fn drag_picture_on(
         &self,
         out_geo: Rectangle<i32, Logical>,
     ) -> Option<(&WlSurface, Point<f64, Logical>)> {
         let picture = self.drag_picture.as_ref().filter(|picture| picture.surface.alive() && !self.is_locked())?;
-        let place = self.drag_picture_place(picture);
-        out_geo
-            .to_f64()
-            .contains(place)
-            .then(|| (&picture.surface, place + picture.offset.to_f64() - out_geo.loc.to_f64()))
+        let (pointer, output) = (self.drag_picture_place(picture), out_geo.to_f64());
+        let corner = pointer + picture.offset.to_f64();
+        let mut bounds = bbox_from_surface_tree(&picture.surface, (0, 0)).to_f64();
+        bounds.loc += corner;
+        (output.contains(pointer) || output.overlaps(bounds)).then(|| (&picture.surface, corner - output.loc))
     }
 
     /// Let the picture of the drag under way draw its next frame, if it is on `output`. True if a barrier it waited

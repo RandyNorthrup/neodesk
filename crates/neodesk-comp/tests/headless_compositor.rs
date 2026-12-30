@@ -5066,8 +5066,14 @@ fn the_picture_of_a_drag_follows_the_pointer_until_the_drop() -> TestResult {
     let (runtime, config_home, state_home) =
         (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
     let wayland_name = "wayland-neodesk-drag-picture";
-    let (mut guard, control_sock, _) =
-        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let (mut guard, control_sock, _) = spawn_headless_with(
+        &runtime,
+        &config_home,
+        &state_home,
+        wayland_name,
+        "1",
+        &["--output", "1280x800@1"].repeat(2),
+    )?;
     let socket_path = runtime.join(wayland_name);
     let conn = Connection::from_socket(UnixStream::connect(&socket_path)?)?;
     let mut queue = conn.new_event_queue::<SmoothScrollClient>();
@@ -5098,17 +5104,18 @@ fn the_picture_of_a_drag_follows_the_pointer_until_the_drop() -> TestResult {
         vptr.motion_absolute(10, x, y, 1280, 800);
         vptr.frame();
     };
-    // Where the picture's corners are, None when it is not on the screen.
-    let shown = || -> Result<Option<[usize; 4]>, Box<dyn Error>> {
-        let shot = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)?;
+    // Where the picture's corners are on a monitor, None when it is not there.
+    let shown_on = |output: &str| -> Result<Option<[usize; 4]>, Box<dyn Error>> {
+        let shot = screencopy_blocking(&socket_path, output, None, false)?;
         let (greens, _) = shot.pixels.as_chunks::<4>();
         let at = |i: usize| (i % 1280, i / 1280);
         let green: Vec<_> =
             greens.iter().enumerate().filter(|(_, p)| p[..3] == GREEN[..3]).map(|(i, _)| at(i)).collect();
         let (Some(first), Some(last)) = (green.first(), green.last()) else { return Ok(None) };
-        assert_eq!(green.len(), 100 * 40, "all of it, from {first:?} to {last:?}");
+        assert_eq!(green.len(), (last.0 - first.0 + 1) * 40, "all of it, from {first:?} to {last:?}");
         Ok(Some([first.0, first.1, last.0, last.1]))
     };
+    let shown = || shown_on("HEADLESS-1");
 
     to(300, 400);
     vptr.button(11, BTN_LEFT, wl_pointer::ButtonState::Pressed);
@@ -5140,6 +5147,13 @@ fn the_picture_of_a_drag_follows_the_pointer_until_the_drop() -> TestResult {
     picture.commit();
     queue.roundtrip(&mut st)?;
     assert_eq!(shown()?, Some([670, 190, 769, 229]), "the app moves it: the point it was taken at");
+    to(1270, 200);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([1240, 190, 1279, 229]), "the left part of it at the edge to the next monitor");
+    assert_eq!(shown_on("HEADLESS-2")?, Some([0, 190, 59, 229]), "and the rest there");
+    to(700, 200);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown_on("HEADLESS-2")?, None);
 
     vptr.button(12, BTN_LEFT, wl_pointer::ButtonState::Released);
     vptr.frame();
