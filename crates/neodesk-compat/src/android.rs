@@ -3492,6 +3492,36 @@ fn migrate_legacy_waydroid_obbs(dirs: &XdgDirs, package_name: &str) -> Result<()
     Ok(())
 }
 
+/// Create `target` under `anchor` with mode `0o700` component-by-component, refusing to traverse
+/// through any existing symlink or non-directory component.
+fn ensure_real_dir_under(anchor: &Path, target: &Path) -> Result<bool, String> {
+    let Ok(rel) = target.strip_prefix(anchor) else {
+        return Ok(false);
+    };
+    let mut cur = anchor.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp);
+        match fs::symlink_metadata(&cur) {
+            Ok(m) if m.file_type().is_symlink() || !m.is_dir() => return Ok(false),
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                DirBuilder::new()
+                    .mode(0o700)
+                    .create(&cur)
+                    .map_err(|e| format!("Could not prepare migrated app files folder: {e}"))?;
+            }
+            Err(err) => return Err(format!("Could not inspect migrated app files folder: {err}")),
+        }
+    }
+    Ok(true)
+}
+
+/// Destination inside `app_data_dir(dirs, package_name)` matching ATL `Context.getExternalFilesDir(null)`
+/// (`<app_data_dir>/Android/data/<pkg>/files`), kept separate from private `<app_data_dir>/files`.
+fn app_external_files_dir(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    app_data_dir(dirs, package_name).join("Android/data").join(package_name).join("files")
+}
+
 /// Migrate a package's private app data (`files`, `databases`, `shared_prefs`, `no_backup`,
 /// `app_*`), scoped external files (`Android/data/<pkg>/files`), and OBB expansion files from a
 /// legacy Waydroid tree into ATL storage without following symlinks or overwriting existing data (`#182`).
@@ -3520,11 +3550,8 @@ fn migrate_legacy_waydroid_app_data(dirs: &XdgDirs, package_name: &str) -> Resul
         copy_user_data_tree_nofollow(src_root, &dest_root, 0, SKIP_LEGACY_EPHEMERAL_DIRS, &mut budget)?;
     }
     if has_external {
-        let dest_files = dest_root.join("files");
-        if !fs::symlink_metadata(&dest_files).is_ok_and(|m| m.file_type().is_symlink()) {
-            fs::create_dir_all(&dest_files)
-                .map_err(|err| format!("Could not prepare migrated app files folder: {err}"))?;
-            let _ = fs::set_permissions(&dest_files, fs::Permissions::from_mode(0o700));
+        let dest_files = app_external_files_dir(dirs, package_name);
+        if ensure_real_dir_under(&dest_root, &dest_files)? {
             copy_user_data_tree_nofollow(&external_files, &dest_files, 0, &[], &mut budget)?;
         }
     }
@@ -3550,18 +3577,45 @@ fn collect_direct_regular_apks(dir: &Path) -> Vec<PathBuf> {
     apks
 }
 
+fn infer_legacy_package_name_from_path(app_dir: &Path, raw_apks: &[PathBuf]) -> Option<String> {
+    if let Some(dir_name) = app_dir.file_name().and_then(|n| n.to_str()) {
+        if let Some((candidate_pkg, _)) = dir_name.split_once('-')
+            && is_valid_package_name(candidate_pkg)
+        {
+            return Some(candidate_pkg.to_owned());
+        }
+        if is_valid_package_name(dir_name) {
+            return Some(dir_name.to_owned());
+        }
+    }
+    if raw_apks.len() == 1
+        && let Some(stem) = raw_apks[0].file_stem().and_then(|s| s.to_str())
+        && is_valid_package_name(stem)
+    {
+        return Some(stem.to_owned());
+    }
+    None
+}
+
 /// Migrate a single legacy Waydroid app directory (`base.apk` + companion split APKs + optional OBBs)
 /// into the verified ATL store (`_installed_apks_`, signer pin, SHA-256 integrity manifest, icon,
 /// and native `.desktop` launcher). Returns `Ok(true)` if the legacy directory is safe to remove
-/// (newly migrated or already installed in `_installed_apks_`).
+/// (newly migrated or already installed in `_installed_apks_`), or `Err((pkg, msg))` identifying
+/// the package whose migration failed so launches of that package can be blocked until transfer succeeds.
 #[allow(clippy::too_many_lines)]
-fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks: &[PathBuf]) -> Result<bool, String> {
+fn migrate_one_legacy_waydroid_app_dir(
+    dirs: &XdgDirs,
+    app_dir: &Path,
+    raw_apks: &[PathBuf],
+) -> Result<bool, (Option<String>, String)> {
     static MIGRATE_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+    let guessed_pkg = infer_legacy_package_name_from_path(app_dir, raw_apks);
     let Some(base_src) = pick_base_apk(raw_apks, "") else {
         return Ok(false);
     };
     let store_dir = installed_apks_dir(dirs);
-    fs::create_dir_all(&store_dir).map_err(|err| format!("Could not prepare app storage: {err}"))?;
+    fs::create_dir_all(&store_dir)
+        .map_err(|err| (guessed_pkg.clone(), format!("Could not prepare app storage: {err}")))?;
     let _ = fs::set_permissions(&store_dir, fs::Permissions::from_mode(0o700));
 
     let mut stage_dir = None;
@@ -3574,16 +3628,19 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
                 break;
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(format!("Could not prepare migration staging folder: {err}")),
+            Err(err) => {
+                return Err((guessed_pkg.clone(), format!("Could not prepare migration staging folder: {err}")));
+            }
         }
     }
-    let stage_dir = stage_dir.ok_or_else(|| "Could not allocate migration staging folder.".to_owned())?;
+    let stage_dir =
+        stage_dir.ok_or_else(|| (guessed_pkg.clone(), "Could not allocate migration staging folder.".to_owned()))?;
     let _stage_guard = ScopedDirGuard(stage_dir.clone());
 
     let staged_base = stage_dir.join("base.apk");
-    copy_regular_file_bounded(&base_src, &staged_base)?;
+    copy_regular_file_bounded(&base_src, &staged_base).map_err(|err| (guessed_pkg.clone(), err))?;
 
-    let mut info = inspect_package(&staged_base)?;
+    let mut info = inspect_package(&staged_base).map_err(|err| (guessed_pkg.clone(), err))?;
     if info.package_name.starts_with("local.neodesk.") {
         // Legacy Waydroid folder names follow `<pkg>-<hash>` (or `base.apk` without AXML):
         // derive the real package ID from the directory name if AXML lacked one.
@@ -3595,11 +3652,13 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
         }
     }
     if !is_valid_package_name(&info.package_name) {
-        return Err(format!("Invalid legacy package identifier '{}'.", info.package_name));
+        return Err((guessed_pkg, format!("Invalid legacy package identifier '{}'.", info.package_name)));
     }
+    let pkg_tag = Some(info.package_name.clone());
+    let fail = |msg: String| (pkg_tag.clone(), msg);
 
     // Serialize legacy migration with any concurrent install/uninstall for the same package.
-    let _mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name)?;
+    let _mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name).map_err(&fail)?;
 
     // Never overwrite a package that has already been installed/migrated in `_installed_apks_`.
     // If the legacy APK matches the installed signer, finish/retry any remaining legacy data
@@ -3610,20 +3669,21 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
         if verify_install_or_update_signers(dirs, &info, &staged_base, &[]).is_err() {
             return Ok(false);
         }
-        migrate_legacy_waydroid_app_data(dirs, &info.package_name)?;
+        migrate_legacy_waydroid_app_data(dirs, &info.package_name).map_err(&fail)?;
         if load_portal_install_generation(dirs, &info.package_name).is_none() {
-            let fresh_gen = generate_portal_install_generation()?;
-            save_portal_install_generation(dirs, &info.package_name, &fresh_gen)?;
+            let fresh_gen = generate_portal_install_generation().map_err(&fail)?;
+            save_portal_install_generation(dirs, &info.package_name, &fresh_gen).map_err(&fail)?;
         }
         if load_app_machine_id(dirs, &info.package_name).is_none() {
-            let fresh_mid = generate_random_hex_id()?;
-            save_app_machine_id(dirs, &info.package_name, &fresh_mid)?;
+            let fresh_mid = generate_random_hex_id().map_err(&fail)?;
+            save_app_machine_id(dirs, &info.package_name, &fresh_mid).map_err(&fail)?;
         }
         if !app_desktop_path(dirs, &info.package_name).is_file() {
             let icon_dest = app_icon_path(dirs, &info.package_name);
             let icon_opt = write_normalized_icon(&dest_apk, &icon_dest);
             let launchers_dir = dirs.data_home.join("applications");
-            fs::create_dir_all(&launchers_dir).map_err(|err| format!("Could not prepare launcher folder: {err}"))?;
+            fs::create_dir_all(&launchers_dir)
+                .map_err(|err| fail(format!("Could not prepare launcher folder: {err}")))?;
             let startup_wm_class = resolve_android_portal_app_id(dirs, &info.package_name, &dest_apk)
                 .unwrap_or_else(|_| info.package_name.clone());
             let desktop_text = render_native_desktop_entry_with_wm_class(
@@ -3633,7 +3693,7 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
                 icon_opt.as_deref(),
             );
             fs::write(app_desktop_path(dirs, &info.package_name), desktop_text)
-                .map_err(|err| format!("Could not update migrated app launcher: {err}"))?;
+                .map_err(|err| fail(format!("Could not update migrated app launcher: {err}")))?;
         }
         return Ok(true);
     }
@@ -3646,12 +3706,12 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
             .filter(|n| !n.contains('/') && !n.contains(".."))
             .map_or_else(|| format!("split-{idx}.apk"), str::to_owned);
         let dst = stage_dir.join(&fname);
-        copy_regular_file_bounded(split_src, &dst)?;
+        copy_regular_file_bounded(split_src, &dst).map_err(&fail)?;
         staged_splits.push(dst);
     }
 
     let split_refs: Vec<&PathBuf> = staged_splits.iter().collect();
-    let verified_sig = verify_install_or_update_signers(dirs, &info, &staged_base, &split_refs)?;
+    let verified_sig = verify_install_or_update_signers(dirs, &info, &staged_base, &split_refs).map_err(&fail)?;
 
     let splits_dir = installed_splits_dir(dirs, &info.package_name);
     let seq = MIGRATE_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -3663,60 +3723,60 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
         DirBuilder::new()
             .mode(0o700)
             .create(&tmp_splits)
-            .map_err(|err| format!("Could not prepare split application folder: {err}"))?;
+            .map_err(|err| fail(format!("Could not prepare split application folder: {err}")))?;
         for split in &staged_splits {
             if let Some(fname) = split.file_name() {
                 fs::copy(split, tmp_splits.join(fname))
-                    .map_err(|err| format!("Could not install companion split: {err}"))?;
+                    .map_err(|err| fail(format!("Could not install companion split: {err}")))?;
             }
         }
     }
 
     let tmp_apk = installed_apks_dir(dirs).join(format!(".{}.apk.tmp.{}-{seq}", info.package_name, std::process::id()));
     remove_readonly_file(&tmp_apk);
-    fs::copy(&staged_base, &tmp_apk).map_err(|err| format!("Could not copy migrated base APK: {err}"))?;
+    fs::copy(&staged_base, &tmp_apk).map_err(|err| fail(format!("Could not copy migrated base APK: {err}")))?;
     remove_readonly_file(&dest_apk);
     fs::rename(&tmp_apk, &dest_apk).map_err(|err| {
         let _ = fs::remove_file(&tmp_apk);
-        format!("Could not finalize migrated base APK: {err}")
+        fail(format!("Could not finalize migrated base APK: {err}"))
     })?;
 
     remove_readonly_dir_all(&splits_dir);
     if tmp_splits.is_dir() {
         fs::rename(&tmp_splits, &splits_dir)
-            .map_err(|err| format!("Could not finalize migrated split folder: {err}"))?;
+            .map_err(|err| fail(format!("Could not finalize migrated split folder: {err}")))?;
     }
 
     // Pin integrity, signer, generation, and scoped machine-id before migrating app data so that
     // if data migration fails mid-way (e.g. disk full), a subsequent retry passes signer verification
     // and resumes copying missing files cleanly while retaining the legacy source directory.
     let installed_splits = installed_split_apk_paths(dirs, &info.package_name);
-    let integrity = compute_installed_integrity(&dest_apk, &installed_splits)?;
-    save_installed_integrity(dirs, &info.package_name, &integrity)?;
+    let integrity = compute_installed_integrity(&dest_apk, &installed_splits).map_err(&fail)?;
+    save_installed_integrity(dirs, &info.package_name, &integrity).map_err(&fail)?;
     set_readonly_file(&dest_apk);
     for split in &installed_splits {
         set_readonly_file(split);
     }
     if let Some(ref sig) = verified_sig {
-        save_pinned_signer(dirs, &info.package_name, sig)?;
+        save_pinned_signer(dirs, &info.package_name, sig).map_err(&fail)?;
     }
     if load_portal_install_generation(dirs, &info.package_name).is_none() {
-        let fresh_gen = generate_portal_install_generation()?;
-        save_portal_install_generation(dirs, &info.package_name, &fresh_gen)?;
+        let fresh_gen = generate_portal_install_generation().map_err(&fail)?;
+        save_portal_install_generation(dirs, &info.package_name, &fresh_gen).map_err(&fail)?;
     }
     if load_app_machine_id(dirs, &info.package_name).is_none() {
-        let fresh_mid = generate_random_hex_id()?;
-        save_app_machine_id(dirs, &info.package_name, &fresh_mid)?;
+        let fresh_mid = generate_random_hex_id().map_err(&fail)?;
+        save_app_machine_id(dirs, &info.package_name, &fresh_mid).map_err(&fail)?;
     }
 
-    // Preserve private app data (`files`, `databases`, `shared_prefs`, `no_backup`, `app_*`)
-    // and scoped external files (`Android/data/<pkg>/files`) in `app_data_dir()` (`#182`).
-    migrate_legacy_waydroid_app_data(dirs, &info.package_name)?;
+    // Preserve private app data (`files`, `databases`, `shared_prefs`, `no_backup`, `app_*`),
+    // separate scoped external files (`Android/data/<pkg>/files`), and OBB expansion files (`#182`).
+    migrate_legacy_waydroid_app_data(dirs, &info.package_name).map_err(&fail)?;
 
     let icon_dest = app_icon_path(dirs, &info.package_name);
     let icon_opt = write_normalized_icon(&dest_apk, &icon_dest);
     let launchers_dir = dirs.data_home.join("applications");
-    fs::create_dir_all(&launchers_dir).map_err(|err| format!("Could not prepare launcher folder: {err}"))?;
+    fs::create_dir_all(&launchers_dir).map_err(|err| fail(format!("Could not prepare launcher folder: {err}")))?;
     let desktop_path = app_desktop_path(dirs, &info.package_name);
     let display_name = if info.app_name.trim().is_empty() || info.app_name == info.package_name {
         let existing_name = resolve_display_name(dirs, &info.package_name);
@@ -3732,39 +3792,37 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
         &startup_wm_class,
         icon_opt.as_deref(),
     );
-    fs::write(&desktop_path, desktop_text).map_err(|err| format!("Could not update migrated app launcher: {err}"))?;
+    fs::write(&desktop_path, desktop_text)
+        .map_err(|err| fail(format!("Could not update migrated app launcher: {err}")))?;
     Ok(true)
 }
 
-/// Migrate user-installed APKs and companion split APKs from a pre-0.2.12 Waydroid data tree
-/// (`$XDG_DATA_HOME/waydroid/data/app`, supporting both Android 10 `<pkg>-<hash>/base.apk` and
-/// Android 11+ `~~<rand>/<pkg>-<hash>/base.apk` layouts) into ATL's verified `_installed_apks_`
-/// store before listing or launching installed apps (`#182`, `packaging/arch/neodesk.install`).
-///
-/// Fast O(1) no-op when no legacy Waydroid app directory exists; never follows symlinks.
-pub fn migrate_legacy_waydroid_apps(dirs: &XdgDirs) {
+/// Run legacy Waydroid app & data migration and return a map of `package_name -> error` for any
+/// package whose migration did not complete, without aborting migration of unrelated packages.
+fn migrate_legacy_waydroid_apps_with_failures(dirs: &XdgDirs) -> HashMap<String, String> {
+    let mut failures = HashMap::new();
     let legacy_root = legacy_waydroid_apps_dir(dirs);
     if !fs::symlink_metadata(&legacy_root).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
-        return;
+        return failures;
     }
     let lock_base = dirs.runtime_dir.clone().unwrap_or_else(|| dirs.cache_home.join("neodesk"));
     let _ = fs::create_dir_all(&lock_base);
     let lock_path = lock_base.join("neodesk-android-migrate.lock");
     let Ok(lock_file) = File::options().create(true).write(true).truncate(false).open(&lock_path) else {
-        return;
+        return failures;
     };
     let Ok(_lock_guard) = Flock::lock(lock_file, FlockArg::LockExclusive) else {
-        return;
+        return failures;
     };
     if !fs::symlink_metadata(&legacy_root).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
-        return;
+        return failures;
     }
 
     scrub_legacy_android_desktop_leaks(dirs);
     let mut migrated_any = false;
 
     let Ok(top_entries) = fs::read_dir(&legacy_root) else {
-        return;
+        return failures;
     };
     let mut top_paths: Vec<PathBuf> = top_entries.flatten().map(|e| e.path()).collect();
     top_paths.sort();
@@ -3777,11 +3835,15 @@ pub fn migrate_legacy_waydroid_apps(dirs: &XdgDirs) {
             continue;
         }
         if meta.is_file() && top_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("apk")) {
-            if migrate_one_legacy_waydroid_app_dir(dirs, &legacy_root, std::slice::from_ref(&top_path))
-                .is_ok_and(|done| done)
-            {
-                remove_readonly_file(&top_path);
-                migrated_any = true;
+            match migrate_one_legacy_waydroid_app_dir(dirs, &legacy_root, std::slice::from_ref(&top_path)) {
+                Ok(true) => {
+                    remove_readonly_file(&top_path);
+                    migrated_any = true;
+                }
+                Err((Some(pkg), err)) => {
+                    failures.insert(pkg, err);
+                }
+                Ok(false) | Err((None, _)) => {}
             }
             continue;
         }
@@ -3791,9 +3853,15 @@ pub fn migrate_legacy_waydroid_apps(dirs: &XdgDirs) {
         // Android 10 layout: `waydroid/data/app/<pkg>-<hash>/base.apk` (+ splits).
         let direct_apks = collect_direct_regular_apks(&top_path);
         if !direct_apks.is_empty() {
-            if migrate_one_legacy_waydroid_app_dir(dirs, &top_path, &direct_apks).is_ok_and(|done| done) {
-                remove_readonly_dir_all(&top_path);
-                migrated_any = true;
+            match migrate_one_legacy_waydroid_app_dir(dirs, &top_path, &direct_apks) {
+                Ok(true) => {
+                    remove_readonly_dir_all(&top_path);
+                    migrated_any = true;
+                }
+                Err((Some(pkg), err)) => {
+                    failures.insert(pkg, err);
+                }
+                Ok(false) | Err((None, _)) => {}
             }
             continue;
         }
@@ -3811,11 +3879,17 @@ pub fn migrate_legacy_waydroid_apps(dirs: &XdgDirs) {
                 continue;
             }
             let sub_apks = collect_direct_regular_apks(&sub_path);
-            if !sub_apks.is_empty()
-                && migrate_one_legacy_waydroid_app_dir(dirs, &sub_path, &sub_apks).is_ok_and(|done| done)
-            {
-                remove_readonly_dir_all(&sub_path);
-                migrated_any = true;
+            if !sub_apks.is_empty() {
+                match migrate_one_legacy_waydroid_app_dir(dirs, &sub_path, &sub_apks) {
+                    Ok(true) => {
+                        remove_readonly_dir_all(&sub_path);
+                        migrated_any = true;
+                    }
+                    Err((Some(pkg), err)) => {
+                        failures.insert(pkg, err);
+                    }
+                    Ok(false) | Err((None, _)) => {}
+                }
             }
         }
         // Remove empty `~~<rand>` wrapper directory once all contained packages are migrated.
@@ -3830,6 +3904,31 @@ pub fn migrate_legacy_waydroid_apps(dirs: &XdgDirs) {
     if migrated_any {
         refresh_desktop_database(&dirs.data_home.join("applications"));
     }
+    failures
+}
+
+/// Migrate user-installed APKs and companion split APKs from a pre-0.2.12 Waydroid data tree
+/// (`$XDG_DATA_HOME/waydroid/data/app`, supporting both Android 10 `<pkg>-<hash>/base.apk` and
+/// Android 11+ `~~<rand>/<pkg>-<hash>/base.apk` layouts) into ATL's verified `_installed_apks_`
+/// store before listing or launching installed apps (`#182`, `packaging/arch/neodesk.install`).
+///
+/// Fast O(1) no-op when no legacy Waydroid app directory exists; never follows symlinks.
+pub fn migrate_legacy_waydroid_apps(dirs: &XdgDirs) {
+    let _ = migrate_legacy_waydroid_apps_with_failures(dirs);
+}
+
+/// Ensure any pending legacy app-data migration for `package_name` has succeeded before launching
+/// it, preventing a launch against incomplete storage from creating fresh default files that would
+/// block future migration retries while never blocking unrelated installed packages.
+fn ensure_package_legacy_migration_complete(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
+    let failures = migrate_legacy_waydroid_apps_with_failures(dirs);
+    if let Some(err) = failures.get(package_name) {
+        let app_name = resolve_display_name(dirs, package_name);
+        return Err(sanitize_runtime_error(&format!(
+            "Could not finish transferring existing data for {app_name}: {err}"
+        )));
+    }
+    Ok(())
 }
 
 /// Launch an installed Android app in a detached supervised process (`neodesk-compat --launch-android`).
@@ -3841,7 +3940,7 @@ pub fn launch_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), Stri
     if !is_valid_package_name(package_name) {
         return Err("Invalid application identifier.".to_owned());
     }
-    migrate_legacy_waydroid_apps(dirs);
+    ensure_package_legacy_migration_complete(dirs, package_name)?;
     ensure_android_runtime_available(&|_| {})?;
     if !installed_apk_path(dirs, package_name).is_file() {
         let app_name = resolve_display_name(dirs, package_name);
@@ -3872,7 +3971,7 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
     if !is_valid_package_name(package_name) {
         return Err("Invalid application identifier.".to_owned());
     }
-    migrate_legacy_waydroid_apps(dirs);
+    ensure_package_legacy_migration_complete(dirs, package_name)?;
     ensure_android_runtime_available(&|_| {})?;
     let apk_path = installed_apk_path(dirs, package_name);
     if !apk_path.is_file() {
@@ -5555,10 +5654,13 @@ mod tests {
 
         let a11_user0 = dirs.data_home.join("waydroid/data/user/0").join(a11_pkg);
         fs::create_dir_all(a11_user0.join("shared_prefs")).expect("mkdir a11 prefs");
+        fs::create_dir_all(a11_user0.join("files")).expect("mkdir a11 priv files");
         fs::write(a11_user0.join("shared_prefs/settings.xml"), b"<settings/>").expect("write a11 prefs");
+        fs::write(a11_user0.join("files/settings.json"), b"private-settings").expect("write a11 priv json");
         let a11_ext_files = legacy_waydroid_external_files_dir(&dirs, a11_pkg);
         fs::create_dir_all(&a11_ext_files).expect("mkdir a11 ext files");
         fs::write(a11_ext_files.join("savegame.dat"), b"save-42").expect("write ext file");
+        fs::write(a11_ext_files.join("settings.json"), b"external-settings").expect("write a11 ext json");
 
         // Pre-existing desktop launcher from pre-0.2.12 upgrade + stray Waydroid.desktop leak.
         let apps_dir = dirs.data_home.join("applications");
@@ -5603,15 +5705,25 @@ mod tests {
             fs::metadata(a10_data.join("files/usr/bin/tool")).expect("tool meta").permissions().mode() & 0o7777;
         assert_eq!(tool_mode, 0o700, "owner +x must be preserved while stripping setuid/group/other bits");
         let a11_data = app_data_dir(&dirs, a11_pkg);
+        let a11_ext_dest = app_external_files_dir(&dirs, a11_pkg);
         assert_eq!(fs::read(a11_data.join("shared_prefs/settings.xml")).expect("a11 prefs"), b"<settings/>");
-        assert_eq!(fs::read(a11_data.join("files/savegame.dat")).expect("a11 ext save"), b"save-42");
+        assert_eq!(
+            fs::read(a11_data.join("files/settings.json")).expect("a11 private settings.json"),
+            b"private-settings"
+        );
+        assert_eq!(fs::read(a11_ext_dest.join("savegame.dat")).expect("a11 ext save"), b"save-42");
+        assert_eq!(
+            fs::read(a11_ext_dest.join("settings.json")).expect("a11 external settings.json"),
+            b"external-settings",
+            "private and external files with identical relative names must stay separate"
+        );
         // Re-running data migration must copy missing files without overwriting newer runtime data.
-        fs::write(a11_data.join("files/keep_new.dat"), b"newer-data").expect("write newer");
+        fs::write(a11_ext_dest.join("keep_new.dat"), b"newer-data").expect("write newer");
         fs::write(a11_ext_files.join("keep_new.dat"), b"older-legacy").expect("write older");
         fs::write(a11_ext_files.join("recovered.dat"), b"recovered-data").expect("write recovered");
         migrate_legacy_waydroid_app_data(&dirs, a11_pkg).expect("idempotent data migration");
-        assert_eq!(fs::read(a11_data.join("files/keep_new.dat")).expect("preserve newer"), b"newer-data");
-        assert_eq!(fs::read(a11_data.join("files/recovered.dat")).expect("copy missing"), b"recovered-data");
+        assert_eq!(fs::read(a11_ext_dest.join("keep_new.dat")).expect("preserve newer"), b"newer-data");
+        assert_eq!(fs::read(a11_ext_dest.join("recovered.dat")).expect("copy missing"), b"recovered-data");
 
         // Failed data migration must propagate error and retain the legacy APK dir for retry,
         // then succeed cleanly once the destination becomes writable again.
@@ -5668,20 +5780,36 @@ mod tests {
         fs::set_permissions(&locked_parent, fs::Permissions::from_mode(0o700)).expect("chmod 700 parent");
         assert!(locked_dir.exists(), "legacy APK dir MUST be retained when data/data parent is unreadable");
         assert!(!app_data_dir(&dirs, locked_pkg).join("databases/secret.db").exists());
-        // (a) Unreadable package root data directory (`0o000`).
+        // (a) Unreadable package root data directory (`0o000`) MUST also block launches of `locked_pkg`
+        //     without blocking unrelated installed packages like `a10_pkg`!
         fs::set_permissions(&locked_priv, fs::Permissions::from_mode(0o000)).expect("chmod 000 priv");
-        migrate_legacy_waydroid_apps(&dirs);
+        let blocked_err = ensure_package_legacy_migration_complete(&dirs, locked_pkg)
+            .expect_err("incomplete migration MUST block launching the affected package");
+        assert!(!blocked_err.to_ascii_lowercase().contains("waydroid"), "Rule R8 clean error: {blocked_err}");
+        assert!(
+            ensure_package_legacy_migration_complete(&dirs, a10_pkg).is_ok(),
+            "unrelated installed package MUST NOT be blocked by another package's pending migration"
+        );
+        assert!(
+            launch_android_app(&dirs, locked_pkg).is_err(),
+            "launch_android_app must refuse launch while target package migration is incomplete"
+        );
+        assert!(
+            launch_android_app_supervised(&dirs, locked_pkg).is_err(),
+            "launch_android_app_supervised must refuse launch while target package migration is incomplete"
+        );
         assert!(locked_dir.exists(), "legacy APK dir MUST be retained when private data root is unreadable");
         assert!(!app_data_dir(&dirs, locked_pkg).join("databases/secret.db").exists());
         // (b) Readable root, unreadable nested `databases` subdirectory (`0o000`).
         fs::set_permissions(&locked_priv, fs::Permissions::from_mode(0o700)).expect("chmod 700 priv");
         fs::set_permissions(&locked_dbs, fs::Permissions::from_mode(0o000)).expect("chmod 000 dbs");
-        migrate_legacy_waydroid_apps(&dirs);
+        assert!(ensure_package_legacy_migration_complete(&dirs, locked_pkg).is_err());
         assert!(locked_dir.exists(), "legacy APK dir MUST be retained when nested data subdir is unreadable");
         assert!(!app_data_dir(&dirs, locked_pkg).join("databases/secret.db").exists());
-        // (c) Restore readability -> retry migrates the data and cleans up the legacy APK dir!
+        // (c) Restore readability -> retry migrates the data, cleans up legacy APK dir, and unblocks launch!
         fs::set_permissions(&locked_dbs, fs::Permissions::from_mode(0o700)).expect("chmod 700 dbs");
-        migrate_legacy_waydroid_apps(&dirs);
+        ensure_package_legacy_migration_complete(&dirs, locked_pkg)
+            .expect("launch gate must pass once migration succeeds");
         assert!(!locked_dir.exists(), "legacy APK dir must be cleaned once unreadable data dir becomes readable");
         assert_eq!(
             fs::read(app_data_dir(&dirs, locked_pkg).join("databases/secret.db")).expect("migrated locked db"),
