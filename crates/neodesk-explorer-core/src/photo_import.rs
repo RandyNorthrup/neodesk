@@ -9,7 +9,7 @@
 //! contents, and a different photo gets a new name.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use neodesk_core::media::{self, MediaKind};
@@ -150,9 +150,12 @@ pub fn import(
     for err in &contents.unread {
         outcome.fail(1, copy_of(err));
     }
-    for (done, found) in contents.found.iter().enumerate() {
-        let folder = if found.is_video { videos } else { photos };
-        match fs::create_dir_all(folder).map_err(CopyError::Io).and_then(|()| place(found, folder, canceled, copied)) {
+    // the two folders may be on different disks: one that takes no more files does not end the import into the other
+    let (mut no_photos, mut no_videos) = (None, None);
+    for found in &contents.found {
+        let (folder, full) = if found.is_video { (videos, &mut no_videos) } else { (photos, &mut no_photos) };
+        let made = if full.is_none() { fs::create_dir_all(folder) } else { Ok(()) };
+        match made.map_err(CopyError::Io).and_then(|()| place(found, folder, full.as_ref(), canceled, copied)) {
             Ok(false) => outcome.already += 1,
             Ok(true) if found.is_video => outcome.videos += 1,
             Ok(true) => outcome.photos += 1,
@@ -160,11 +163,12 @@ pub fn import(
                 outcome.canceled = true;
                 break;
             }
-            Err(CopyError::Io(err)) if ends_it(&err) => {
-                outcome.fail(contents.found.len() - done, err);
-                break;
+            Err(CopyError::Io(err)) => {
+                if takes_no_more(&err) {
+                    full.get_or_insert(copy_of(&err));
+                }
+                outcome.fail(1, err);
             }
-            Err(CopyError::Io(err)) => outcome.fail(1, err),
         }
     }
     // the card may be cleared as soon as the message appears: the disk must have the files by then
@@ -178,8 +182,8 @@ pub fn import(
     outcome
 }
 
-/// Whether no other file can be copied after `err` either.
-fn ends_it(err: &io::Error) -> bool {
+/// Whether no other file can be copied to the same place after `err` either.
+fn takes_no_more(err: &io::Error) -> bool {
     matches!(err.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded | io::ErrorKind::ReadOnlyFilesystem)
 }
 
@@ -187,10 +191,12 @@ fn copy_of(err: &io::Error) -> io::Error {
     err.raw_os_error().map_or_else(|| io::Error::from(err.kind()), io::Error::from_raw_os_error)
 }
 
-/// Copy `found` into `folder` under the first name that is free; `false` when the same file is there already.
+/// Copy `found` into `folder` under the first name that is free; `false` when the same file is there already. When
+/// `folder` takes no more files, `full` says why, and a file that is not there already fails with it.
 fn place(
     found: &Found,
     folder: &Path,
+    full: Option<&io::Error>,
     canceled: &dyn Fn() -> bool,
     copied: &mut dyn FnMut(u64),
 ) -> Result<bool, CopyError> {
@@ -202,13 +208,16 @@ fn place(
         }
         let target = if number == 1 { folder.join(name) } else { folder.join(numbered(Path::new(name), number)) };
         if target.symlink_metadata().is_err() {
+            if let Some(err) = full {
+                return Err(CopyError::Io(copy_of(err)));
+            }
             match copy_file(&found.path, &target, false, canceled, copied) {
                 Ok(()) => return Ok(true),
                 Err(CopyError::Io(err)) if err.kind() == io::ErrorKind::AlreadyExists => {} // came in the meantime
                 Err(err) => return Err(err),
             }
         }
-        if is_same(&found.path, &target)? {
+        if is_same(&found.path, &target, canceled)? {
             copied(found.bytes);
             return Ok(false);
         }
@@ -227,34 +236,18 @@ fn numbered(name: &Path, number: u32) -> std::ffi::OsString {
     out
 }
 
-/// Whether two files have the same contents. Files of one size and one date are compared at the start, in the middle
-/// and at the end, so that a full card is through in seconds when it is imported again; all others are compared
-/// completely.
-fn is_same(one: &Path, other: &Path) -> io::Result<bool> {
-    if !fs::metadata(other)?.is_file() {
+/// Whether `other` is a file with the same contents as `one`. All of both is read, whatever their dates say: people
+/// clear the card after "Nothing new to import", and cards with FAT32 count their dates in steps of two seconds.
+fn is_same(one: &Path, other: &Path, canceled: &dyn Fn() -> bool) -> Result<bool, CopyError> {
+    let of_other = fs::symlink_metadata(other)?; // a link is not the photo, whether it leads anywhere or not
+    if !of_other.is_file() || of_other.len() != fs::metadata(one)?.len() {
         return Ok(false);
     }
     let (mut one, mut other) = (File::open(one)?, File::open(other)?);
-    let (of_one, of_other) = (one.metadata()?, other.metadata()?);
-    let len = of_one.len();
-    if len != of_other.len() {
-        return Ok(false);
-    }
-    let block = COMPARE_BYTES as u64;
-    let last = len.saturating_sub(block);
-    for at in [0, last / 2, last] {
-        one.seek(SeekFrom::Start(at))?;
-        other.seek(SeekFrom::Start(at))?;
-        if read_block(&mut one)? != read_block(&mut other)? {
-            return Ok(false);
-        }
-    }
-    if of_one.modified()? == of_other.modified()? {
-        return Ok(true);
-    }
-    one.rewind()?;
-    other.rewind()?;
     loop {
+        if canceled() {
+            return Err(CopyError::Cancelled);
+        }
         let block = read_block(&mut one)?;
         if block != read_block(&mut other)? {
             return Ok(false);
@@ -380,17 +373,53 @@ mod tests {
     }
 
     #[test]
-    fn a_difference_between_the_compared_places_is_found() {
-        let folder = tempfile::tempdir().unwrap();
-        let (one, other) = (folder.path().join("one"), folder.path().join("other"));
-        let mut contents = vec![7_u8; COMPARE_BYTES * 5];
-        fs::write(&one, &contents).unwrap();
-        contents[COMPARE_BYTES + 5] = 8;
-        fs::write(&other, &contents).unwrap();
-        File::open(&other).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
-        assert!(!is_same(&one, &other).unwrap());
-        fs::copy(&one, &other).unwrap();
-        assert!(is_same(&one, &other).unwrap());
+    fn a_difference_anywhere_is_found_although_size_and_date_are_the_same() {
+        let when = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        for at in [0, 1, COMPARE_BYTES + 5, COMPARE_BYTES * 3 - 1, COMPARE_BYTES * 5 - 1] {
+            let case = Case::new();
+            let mut contents = vec![b'7'; COMPARE_BYTES * 5];
+            let photo = case.card.join("1.DNG");
+            fs::write(&photo, &contents).unwrap();
+            File::open(&photo).unwrap().set_modified(when).unwrap();
+            assert_eq!(case.import().photos, 1);
+            assert_eq!(case.import().already, 1);
+            contents[at] = b'8';
+            fs::write(&photo, &contents).unwrap();
+            File::open(&photo).unwrap().set_modified(when).unwrap();
+            assert_eq!(case.import().photos, 1, "a difference at {at}");
+        }
+    }
+
+    #[test]
+    fn a_link_with_the_name_of_a_photo_is_left_alone() {
+        let case = Case::new();
+        let photo = case.put("1.JPG", "one");
+        case.put("2.JPG", "two");
+        fs::create_dir_all(&case.photos).unwrap();
+        std::os::unix::fs::symlink(&photo, case.photos.join("1.JPG")).unwrap(); // to the card, soon cleared
+        std::os::unix::fs::symlink("nowhere", case.photos.join("2.JPG")).unwrap();
+        let outcome = case.import();
+        assert_eq!((outcome.photos, outcome.already, outcome.failed), (2, 0, 0));
+        assert!(case.photos.join("1 (2).JPG").symlink_metadata().unwrap().is_file());
+        assert!(case.photos.join("2 (2).JPG").symlink_metadata().unwrap().is_file());
+    }
+
+    #[test]
+    fn a_full_disk_fails_only_what_is_not_there_yet() {
+        let case = Case::new();
+        case.put("1.JPG", "one");
+        assert_eq!(case.import().photos, 1);
+        case.put("2.JPG", "two");
+        let full = io::Error::from(io::ErrorKind::StorageFull);
+        let tried = look_through(&case.card, &|| false).found.into_iter().map(|found| {
+            match place(&found, &case.photos, Some(&full), &|| false, &mut |_| {}) {
+                Ok(copied) => Ok(copied),
+                Err(CopyError::Io(err)) => Err(err.kind()),
+                Err(CopyError::Cancelled) => unreachable!(),
+            }
+        });
+        assert_eq!(tried.collect::<Vec<_>>(), [Ok(false), Err(io::ErrorKind::StorageFull)]);
+        assert_eq!(listed(&case.photos), pairs(&[("1.JPG", "one")]));
     }
 
     #[test]

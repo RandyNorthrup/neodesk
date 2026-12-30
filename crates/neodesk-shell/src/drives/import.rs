@@ -59,12 +59,18 @@ fn folder_name(label: &str) -> String {
     if safe.is_empty() { "Removable Drive".to_owned() } else { safe.to_owned() }
 }
 
+/// The tag of an import's notices. Two cards may have the same label, and be imported at the same time.
+fn next_tag() -> String {
+    static IMPORTS: AtomicU64 = AtomicU64::new(0);
+    format!("neodesk-import-{}", IMPORTS.fetch_add(1, Ordering::Relaxed))
+}
+
 /// Import the photos and videos of the drive at `mount_point`.
 pub(super) fn start(mount_point: PathBuf, home: &Path, label: String, notifications: NotificationDaemon) {
     let folder = folder_name(&label);
     let photos = user_folder(glib::UserDirectory::Pictures, home, "Pictures").join(FOLDER).join(&folder);
     let videos = user_folder(glib::UserDirectory::Videos, home, "Videos").join(FOLDER).join(&folder);
-    let tag = format!("neodesk-import-{folder}");
+    let tag = next_tag();
     let progress = Arc::new(Progress::default());
 
     let task = gio::spawn_blocking({
