@@ -8,7 +8,8 @@ fontconfig, and opened the files of all fonts to read their names.
 Keep the finished list in a file. It is valid as long as everything it
 was made from is the same: this library, the environment, the settings
 in the registry, and size and time of every font file, folder and
-fontconfig file. Load fontconfig only when it is needed.
+fontconfig file. Every size, count and text in it is checked before use.
+Load fontconfig only when it is needed.
 
 Do not end the list of fonts in the registry at a name that is longer
 than the buffer: installed fonts after a font collection with a long
@@ -16,7 +17,7 @@ name were missing. Find bitmap fonts in the list of names too; Wine
 wrote the list of fonts in the registry again in every session for them.
 
 diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
-index a32c734..f79cd60 100644
+index a32c734..56dffb9 100644
 --- a/dlls/win32u/font.c
 +++ b/dlls/win32u/font.c
 @@ -24,12 +24,18 @@
@@ -169,7 +170,7 @@ index a32c734..f79cd60 100644
      struct gdi_font_face *face;
      DWORD i = 0, dlen;
      HKEY hkey;
-@@ -7113,6 +7153,465 @@ static HKEY open_hkcu(void)
+@@ -7113,6 +7153,525 @@ static HKEY open_hkcu(void)
  /***********************************************************************
   *              font_init
   */
@@ -446,7 +447,7 @@ index a32c734..f79cd60 100644
 +
 +    if (!fstat( fd, &st ) && read( fd, header, sizeof(*header) ) == sizeof(*header) &&
 +        !memcmp( header, &expected, offsetof( struct font_list_header, key_times )) &&
-+        header->size == st.st_size - sizeof(*header) && (data = malloc( header->size + 1 )))
++        header->size <= 0x10000000 && header->size == st.st_size - sizeof(*header) && (data = malloc( header->size + 1 )))
 +    {
 +        get_font_list_key_times( key_times );
 +        if (memcmp( header->key_times, key_times, sizeof(key_times) ) ||
@@ -461,6 +462,58 @@ index a32c734..f79cd60 100644
 +    return data;
 +}
 +
++/* Any program can write to the file, so nothing in it may lead out of the data. */
++static const void *check_font_list_item( const char **ptr, size_t *left, size_t min_size )
++{
++    const char *item = *ptr;
++    size_t size;
++
++    if (*left < min_size) return NULL;
++    size = *(const UINT *)item;
++    if (size < min_size || size > *left || size % 8) return NULL;
++    *ptr += size;
++    *left -= size;
++    return item;
++}
++
++static BOOL check_font_list_strings( const WCHAR *str, const char *end, UINT count )
++{
++    size_t left = (end - (const char *)str) / sizeof(WCHAR);
++
++    for (; count && left; left--) if (!*str++) count--;
++    return !count;
++}
++
++static BOOL check_font_list( const struct font_list_header *header, const char *ptr )
++{
++    size_t left = header->size;
++    UINT i, j;
++
++    for (i = 0; i < header->source_count; i++)
++    {
++        const struct font_list_source *source;
++
++        if (!(source = check_font_list_item( &ptr, &left, offsetof( struct font_list_source, path[1] )))) return FALSE;
++        if (!memchr( source->path, 0, ptr - source->path )) return FALSE;
++    }
++    for (i = 0; i < header->family_count; i++)
++    {
++        const struct font_list_family *family;
++
++        if (!(family = check_font_list_item( &ptr, &left, sizeof(*family) ))) return FALSE;
++        if (!check_font_list_strings( family->family_name, (const char *)family->second_name, 1 )) return FALSE;
++        if (!check_font_list_strings( family->second_name, (const char *)(family + 1), 1 )) return FALSE;
++        for (j = 0; j < family->face_count; j++)
++        {
++            const struct font_list_face *face;
++
++            if (!(face = check_font_list_item( &ptr, &left, offsetof( struct font_list_face, names[1] )))) return FALSE;
++            if (!check_font_list_strings( face->names, ptr, 3 )) return FALSE;
++        }
++    }
++    return !left;
++}
++
 +static BOOL load_font_list( const char *file_name )
 +{
 +    struct font_list_header header;
@@ -468,6 +521,12 @@ index a32c734..f79cd60 100644
 +    UINT i, j;
 +
 +    if (!(ptr = data = read_font_list_file( file_name, &header ))) return FALSE;
++    if (!check_font_list( &header, data ))
++    {
++        WARN( "damaged font list %s\n", debugstr_a(file_name) );
++        free( data );
++        return FALSE;
++    }
 +
 +    for (i = 0; i < header.source_count; i++)
 +    {
@@ -487,8 +546,10 @@ index a32c734..f79cd60 100644
 +    for (i = 0; i < header.family_count; i++)
 +    {
 +        const struct font_list_family *stored_family = (const struct font_list_family *)ptr;
-+        struct gdi_font_family *family = create_family( stored_family->family_name, stored_family->second_name );
++        struct gdi_font_family *family = find_family_from_name( stored_family->family_name );
 +
++        if (family) family->refcount++;
++        else family = create_family( stored_family->family_name, stored_family->second_name );
 +        ptr += stored_family->size;
 +        for (j = 0; j < stored_family->face_count; j++)
 +        {
@@ -586,7 +647,7 @@ index a32c734..f79cd60 100644
 +
 +    if (!(temp_name = malloc( strlen(file_name) + sizeof(".new") ))) return;
 +    strcat( strcpy( temp_name, file_name ), ".new" );
-+    if ((fd = open( temp_name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666 )) != -1)
++    if ((fd = open( temp_name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600 )) != -1)
 +    {
 +        BOOL written = write( fd, header, sizeof(*header) ) == sizeof(*header) &&
 +                       write( fd, buffer->data, buffer->size ) == buffer->size;
@@ -635,7 +696,7 @@ index a32c734..f79cd60 100644
  UINT font_init(void)
  {
      OBJECT_ATTRIBUTES attr = { sizeof(attr) };
-@@ -7137,34 +7636,22 @@ UINT font_init(void)
+@@ -7137,34 +7696,22 @@ UINT font_init(void)
      if (!(font_funcs = init_freetype_lib()))
          return dpi;
  

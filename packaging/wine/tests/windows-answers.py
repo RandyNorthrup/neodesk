@@ -130,6 +130,7 @@ another program adds for itself: 1, here 0, new program 0
  +1 memory: 1 +2 memory: 1 -2: 1 +2 memory: 1 -1: 2 +1 memory: 2 -2: 1 -1: 0
  +2 memory: 2 +1 memory: 2 -1: 2 +1 memory: 2 -2: 1 +2 memory: 1 -1: 2 -2: 0
  +3 for all: 3 +1 for all: 3 +2 memory: 2 -3: 2 -2: 1 -1: 0
+ +1 for all: 1 +2 for all: 1 1 renewed: 2 2 renewed: 1 1 renewed: 2 -2: 3 -1: 0
 """,
     "font-names": """four styles
   Zz

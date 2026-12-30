@@ -10,7 +10,8 @@ process of Electron apps and browsers.
 Keep what was read in the folder where Windows has its font cache. The
 next program only checks size and time of each file and reads those that
 changed. The file has the time stamp of this library, so another version
-never reads it, and a check sum.
+never reads it, and a check sum. Every size, count and text in it is
+checked before use; if one is wrong, the list is made anew.
 
 Look up family names in a tree while the list is made, not one by one.
 Release the font set of a collection.
@@ -28,7 +29,7 @@ index cb5844d..c2d8715 100644
  	freetype.c \
  	gdiinterop.c \
 diff --git a/dlls/dwrite/dwrite_private.h b/dlls/dwrite/dwrite_private.h
-index ac5ca53..f8a0e8d 100644
+index 0eaa0f3..5bba6fd 100644
 --- a/dlls/dwrite/dwrite_private.h
 +++ b/dlls/dwrite/dwrite_private.h
 @@ -476,10 +476,59 @@ extern HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWrite
@@ -92,7 +93,7 @@ index ac5ca53..f8a0e8d 100644
          unsigned int count, BOOL is_system, IDWriteFontSet **ret);
  
 diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
-index 32f3e61..458ebdf 100644
+index 5a7b590..9c1004b 100644
 --- a/dlls/dwrite/font.c
 +++ b/dlls/dwrite/font.c
 @@ -421,6 +421,13 @@ struct dwrite_fontfamily_data
@@ -151,22 +152,24 @@ index 32f3e61..458ebdf 100644
      return hr;
  }
  
--static UINT32 collection_find_family(struct dwrite_fontcollection *collection, const WCHAR *name)
 +static int family_name_compare(const void *key, const struct wine_rb_entry *entry)
- {
--    size_t i;
++{
 +    const struct family_name *name = WINE_RB_ENTRY_VALUE(entry, const struct family_name, entry);
 +    return wcsicmp(key, name->name);
 +}
++
+ static UINT32 collection_find_family(struct dwrite_fontcollection *collection, const WCHAR *name)
+ {
+-    size_t i;
++    struct wine_rb_entry *entry;
  
 -    for (i = 0; i < collection->count; ++i)
 -    {
 -        IDWriteLocalizedStrings *family_name = collection->family_data[i]->familyname;
 -        UINT32 j, count = IDWriteLocalizedStrings_GetCount(family_name);
 -        HRESULT hr;
-+static UINT32 collection_find_family(struct dwrite_fontcollection *collection, const WCHAR *name)
-+{
-+    struct wine_rb_entry *entry;
++    if (!(entry = wine_rb_get(&collection->family_names, name)))
++        return ~0u;
  
 -        for (j = 0; j < count; j++)
 -        {
@@ -176,9 +179,7 @@ index 32f3e61..458ebdf 100644
 -                return i;
 -        }
 -    }
-+    if (!(entry = wine_rb_get(&collection->family_names, name)))
-+        return ~0u;
- 
+-
 -    return ~0u;
 +    return WINE_RB_ENTRY_VALUE(entry, struct family_name, entry)->index;
  }
@@ -223,7 +224,7 @@ index 32f3e61..458ebdf 100644
  }
  
  HRESULT get_filestream_from_file(IDWriteFontFile *file, IDWriteFontFileStream **stream)
-@@ -5288,16 +5318,12 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
+@@ -5301,16 +5331,12 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
      return hr;
  }
  
@@ -241,11 +242,10 @@ index 32f3e61..458ebdf 100644
      fontstrings_get_en_string(font_data->family_names, familyW, ARRAY_SIZE(familyW));
  
      /* ignore dot named faces */
-@@ -5335,6 +5361,55 @@ static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collectio
+@@ -5348,6 +5374,55 @@ static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collectio
      return hr;
  }
  
-+/* The copy gets its own character map and strings when these are needed. */
 +static HRESULT clone_font_data(const struct dwrite_font_data *src, struct dwrite_font_data **ret)
 +{
 +    struct dwrite_font_data *data;
@@ -255,6 +255,7 @@ index 32f3e61..458ebdf 100644
 +
 +    *data = *src;
 +    data->refcount = 1;
++    font_data_reset(data);
 +    IDWriteFontFile_AddRef(data->file);
 +    IDWriteLocalizedStrings_AddRef(data->names);
 +    IDWriteLocalizedStrings_AddRef(data->family_names);
@@ -297,7 +298,7 @@ index 32f3e61..458ebdf 100644
  HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet *fontset,
          DWRITE_FONT_FAMILY_MODEL family_model, REFGUID riid, void **ret)
  {
-@@ -5359,30 +5434,10 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
+@@ -5372,30 +5447,10 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
      collection->set.count = set->count;
      for (i = 0; i < set->count; ++i)
      {
@@ -329,7 +330,7 @@ index 32f3e61..458ebdf 100644
      }
  
      if (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE)
-@@ -8234,6 +8289,11 @@ void release_fontset_entry(struct dwrite_fontset_entry *entry)
+@@ -8247,6 +8302,11 @@ void release_fontset_entry(struct dwrite_fontset_entry *entry)
          if (entry->props[i] && entry->props[i] != MISSING_SET_PROP)
              IDWriteLocalizedStrings_Release(entry->props[i]);
      }
@@ -341,7 +342,7 @@ index 32f3e61..458ebdf 100644
      free(entry);
  }
  
-@@ -8945,6 +9005,132 @@ static HRESULT WINAPI dwritefontsetbuilder2_AddFont(IDWriteFontSetBuilder2 *ifac
+@@ -8958,6 +9018,136 @@ static HRESULT WINAPI dwritefontsetbuilder2_AddFont(IDWriteFontSetBuilder2 *ifac
      return E_NOTIMPL;
  }
  
@@ -357,10 +358,14 @@ index 32f3e61..458ebdf 100644
 +    if (!(exists = font_cache_read(reader, sizeof(*exists)))) return E_FAIL;
 +    if (!*exists) return S_OK;
 +    if (!(cached = font_cache_read(reader, sizeof(*cached)))) return E_FAIL;
++    if (cached->style > DWRITE_FONT_STYLE_ITALIC || cached->stretch > DWRITE_FONT_STRETCH_ULTRA_EXPANDED) return E_FAIL;
 +    if (!(data = malloc(sizeof(*data)))) return E_OUTOFMEMORY;
 +
 +    *data = *cached;
 +    data->refcount = 1;
++    font_data_reset(data);
++    data->names = data->family_names = NULL;
++    data->lf.lfFaceName[LF_FACESIZE - 1] = 0;
 +    data->file = file;
 +    IDWriteFontFile_AddRef(data->file);
 +
@@ -476,10 +481,10 @@ index 32f3e61..458ebdf 100644
      struct dwrite_fontset_builder *builder = impl_from_IDWriteFontSetBuilder2(iface);
 diff --git a/dlls/dwrite/fontcache.c b/dlls/dwrite/fontcache.c
 new file mode 100644
-index 0000000..b80e3d8
+index 0000000..8609f38
 --- /dev/null
 +++ b/dlls/dwrite/fontcache.c
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,340 @@
 +/*
 + *    Cache for the list of installed fonts
 + *
@@ -597,7 +602,17 @@ index 0000000..b80e3d8
 +    return wcsicmp(path, (const WCHAR *)(record + 1));
 +}
 +
-+/* Reads the cache. Without a usable file it is empty. */
++static BOOL font_cache_check_path(const struct font_cache_record *record)
++{
++    const WCHAR *path = (const WCHAR *)(record + 1);
++
++    return record->path_size >= sizeof(*path) && !(record->path_size % sizeof(*path))
++            && !path[record->path_size / sizeof(*path) - 1];
++}
++
++/* Reads the cache. Without a usable file it is empty. Any program can write to the file, so nothing in it may lead out of
++ * the data.
++ */
 +void font_cache_load(struct font_cache *cache)
 +{
 +    struct font_cache_header header, expected;
@@ -648,11 +663,18 @@ index 0000000..b80e3d8
 +        record = (const struct font_cache_record *)ptr;
 +        if (left < sizeof(*record) || record->path_size > left || record->data_size > left) break;
 +        size = sizeof(*record) + font_cache_pad(record->path_size) + font_cache_pad(record->data_size);
-+        if (size > left) break;
++        if (size > left || !font_cache_check_path(record)) break;
 +
 +        cache->records[cache->count] = record;
 +        ptr += size;
 +        left -= size;
++    }
++
++    if (cache->count != header.count || left)
++    {
++        WARN("Damaged cache %s.\n", debugstr_w(path));
++        font_cache_free(cache);
++        return;
 +    }
 +    cache->list_time = header.list_time;
 +}
@@ -696,8 +718,8 @@ index 0000000..b80e3d8
 +{
 +    const BYTE *ptr = reader->ptr;
 +
-+    size = font_cache_pad(size);
 +    if (size > reader->left) return NULL;
++    size = font_cache_pad(size); /* what is left is padded, too */
 +    reader->ptr += size;
 +    reader->left -= size;
 +    return ptr;
@@ -804,10 +826,10 @@ index 0000000..b80e3d8
 +    }
 +}
 diff --git a/dlls/dwrite/main.c b/dlls/dwrite/main.c
-index 00e89e8..9744821 100644
+index 00e89e8..1058a32 100644
 --- a/dlls/dwrite/main.c
 +++ b/dlls/dwrite/main.c
-@@ -565,6 +565,76 @@ static int __cdecl localizedstrings_sorting_compare(const void *left, const void
+@@ -565,6 +565,77 @@ static int __cdecl localizedstrings_sorting_compare(const void *left, const void
      return wcscmp(_l->locale, _r->locale);
  };
  
@@ -852,9 +874,10 @@ index 00e89e8..9744821 100644
 +    *ret = NULL;
 +
 +    if (!(header = font_cache_read(reader, 2 * sizeof(*header)))) return E_FAIL;
++    if (header[1] > reader->left / sizeof(*ptr) || header[0] > header[1] / 2) return E_FAIL;
 +    if (!(ptr = font_cache_read(reader, header[1] * sizeof(*ptr)))) return E_FAIL;
 +    end = ptr + header[1];
-+    if (header[0] > header[1] || (ptr != end && end[-1])) return E_FAIL;
++    if (ptr != end && end[-1]) return E_FAIL;
 +
 +    if (FAILED(hr = create_localizedstrings(ret))) return hr;
 +    strings = impl_from_IDWriteLocalizedStrings(*ret);
@@ -884,7 +907,7 @@ index 00e89e8..9744821 100644
  void sort_localizedstrings(IDWriteLocalizedStrings *iface)
  {
      struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
-@@ -2230,11 +2300,64 @@ static int __cdecl create_system_fontset_compare(const void *left, const void *r
+@@ -2230,11 +2301,64 @@ static int __cdecl create_system_fontset_compare(const void *left, const void *r
      return wcsicmp(_l, _r);
  };
  
@@ -950,7 +973,7 @@ index 00e89e8..9744821 100644
      HRESULT hr;
  
      factory_cleanup_fontset(factory);
-@@ -2242,27 +2365,42 @@ static HRESULT factory_create_system_fontset(struct dwritefactory *factory, cons
+@@ -2242,27 +2366,42 @@ static HRESULT factory_create_system_fontset(struct dwritefactory *factory, cons
  
      if (FAILED(hr = create_fontset_builder(&factory->IDWriteFactory7_iface, TRUE, &builder))) return hr;
  

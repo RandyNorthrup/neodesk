@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Randy Northrup
  *
  * Tells which font a program gets when there are several versions of it, some for all programs and some only for this
- * one. Used by windows-answers.py. The fonts are copies of Tahoma with another name and version.
+ * one, and when another program takes a font away and adds it again. Used by windows-answers.py. The fonts are copies of
+ * Tahoma with another name and version.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,10 +65,45 @@ static void take_away(enum place place, int number)
     printf(" -%d%s: %d", number, done ? "" : " failed", version());
 }
 
+/* What the other program does: like an installer, take a font away and add it again, with this version in the file. */
+static int renew(int number, int version)
+{
+    if (!RemoveFontResourceW(fonts[number].path)) return 1;
+    if (version != number && !CopyFileW(fonts[version].path, fonts[number].path, FALSE)) return 2;
+    return AddFontResourceW(fonts[number].path) ? 0 : 3;
+}
+
+static void let_renew(int number, int new_version)
+{
+    WCHAR program[MAX_PATH], command[MAX_PATH + 32];
+    STARTUPINFOW startup = {.cb = sizeof(startup)};
+    PROCESS_INFORMATION process;
+    DWORD result = ~0u;
+
+    GetModuleFileNameW(NULL, program, MAX_PATH);
+    swprintf(command, ARRAYSIZE(command), L"\"%ls\" %d %d", program, number, new_version);
+    if (CreateProcessW(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) {
+        WaitForSingleObject(process.hProcess, INFINITE);
+        GetExitCodeProcess(process.hProcess, &result);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+    printf(" %d renewed%s: %d", number, result ? " failed" : "", version());
+}
+
+static void name_files(void)
+{
+    WCHAR folder[MAX_PATH];
+    int number;
+
+    GetTempPathW(MAX_PATH, folder);
+    for (number = 1; number < (int)ARRAYSIZE(fonts); number++)
+        swprintf(fonts[number].path, ARRAYSIZE(fonts[number].path), L"%ls%ls %d.ttf", folder, NAME, number);
+}
+
 static void make_fonts(BYTE *data)
 {
     static const char wide[] = "\0T\0a\0h\0o\0m\0a", narrow[] = "Tahoma";
-    WCHAR folder[MAX_PATH];
     BYTE *head = NULL;
     DWORD i, written;
     int number;
@@ -78,7 +114,6 @@ static void make_fonts(BYTE *data)
     }
     for (i = 0; i < (DWORD)(data[4] << 8 | data[5]); i++)
         if (!memcmp(data + 12 + 16 * i, "head", 4)) head = data + get32(data + 12 + 16 * i + 8);
-    GetTempPathW(MAX_PATH, folder);
     for (number = 1; head && number < (int)ARRAYSIZE(fonts); number++) {
         HANDLE file;
 
@@ -86,14 +121,13 @@ static void make_fonts(BYTE *data)
         head[5] = (BYTE)number;
         fonts[number].data = malloc(size);
         memcpy(fonts[number].data, data, size);
-        swprintf(fonts[number].path, ARRAYSIZE(fonts[number].path), L"%ls%ls %d.ttf", folder, NAME, number);
         file = CreateFileW(fonts[number].path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
         WriteFile(file, data, size, &written, NULL);
         CloseHandle(file);
     }
 }
 
-int main(void)
+int main(int count, char **arguments)
 {
     static const enum place PLACES[][2] = {{FOR_ALL, FOR_ALL}, {FOR_ALL, OWN},   {FOR_ALL, MEMORY},
                                            {OWN, OWN},         {OWN, MEMORY},    {MEMORY, MEMORY}};
@@ -101,6 +135,9 @@ int main(void)
     BYTE *data;
     size_t i;
     int number;
+
+    name_files();
+    if (count > 2) return renew(atoi(arguments[1]), atoi(arguments[2]));
 
     SelectObject(dc, CreateFontW(-20, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, L"Tahoma"));
     size = GetFontData(dc, 0, 0, NULL, 0);
@@ -128,6 +165,14 @@ int main(void)
     add(MEMORY, 2);
     take_away(FOR_ALL, 3);
     take_away(MEMORY, 2);
+    take_away(FOR_ALL, 1);
+    printf("\n");
+    add(FOR_ALL, 1);
+    add(FOR_ALL, 2);
+    let_renew(1, 1);
+    let_renew(2, 2);
+    let_renew(1, 3);
+    take_away(FOR_ALL, 2);
     take_away(FOR_ALL, 1);
     printf("\n");
     for (number = 1; number < (int)ARRAYSIZE(fonts); number++) DeleteFileW(fonts[number].path);

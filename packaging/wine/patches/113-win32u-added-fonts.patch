@@ -11,7 +11,8 @@ Share the files of the fonts, with a count, instead of single faces: a
 file is there for all programs until it was removed as often as it was
 added, by whichever program. A number in shared memory tells them that
 something has changed, so that they can look at it whenever they select
-a font.
+a font. The time when a file was added first tells them that it was
+removed and added again, and can have other fonts now.
 
 If there are several fonts with the same name, take one that the program
 has added for itself, else the one that was added first. The version
@@ -19,7 +20,7 @@ makes no difference on Windows. When a font is removed, the one that it
 was in front of comes back.
 
 diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
-index f79cd60..96517c0 100644
+index 56dffb9..c01e89b 100644
 --- a/dlls/win32u/font.c
 +++ b/dlls/win32u/font.c
 @@ -53,7 +53,7 @@
@@ -49,7 +50,25 @@ index f79cd60..96517c0 100644
  static CPTABLEINFO utf8_cp;
  static CPTABLEINFO oem_cp;
  CPTABLEINFO ansi_cp = { 0 };
-@@ -907,7 +905,7 @@ static struct gdi_font_family *find_family_from_any_name( const WCHAR *name )
+@@ -877,6 +875,7 @@ static struct gdi_font_family *create_family( const WCHAR *name, const WCHAR *se
+     list_init( &family->faces );
+     family->replacement = NULL;
+     wine_rb_put( &family_name_tree, family->family_name, &family->name_entry );
++    memset( &family->second_name_entry, 0, sizeof(family->second_name_entry) );
+     if (family->second_name[0]) wine_rb_put( &family_second_name_tree, family->second_name, &family->second_name_entry );
+     return family;
+ }
+@@ -886,7 +885,8 @@ static void release_family( struct gdi_font_family *family )
+     if (--family->refcount) return;
+     assert( list_empty( &family->faces ));
+     wine_rb_remove( &family_name_tree, &family->name_entry );
+-    if (family->second_name[0]) wine_rb_remove( &family_second_name_tree, &family->second_name_entry );
++    if (family->second_name_entry.parent || family_second_name_tree.root == &family->second_name_entry)
++        wine_rb_remove( &family_second_name_tree, &family->second_name_entry );
+     if (family->replacement) release_family( family->replacement );
+     free( family );
+ }
+@@ -907,7 +907,7 @@ static struct gdi_font_family *find_family_from_any_name( const WCHAR *name )
      return WINE_RB_ENTRY_VALUE( entry, struct gdi_font_family, second_name_entry );
  }
  
@@ -58,7 +77,7 @@ index f79cd60..96517c0 100644
  
  /* NEUTRON spi-font-face-stored: is NAME a family the font list holds under exactly this name (a real family or
   * a Replacement family; FontSubstitutes aliases and face full names do not count), and does a font created by
-@@ -921,7 +919,7 @@ BOOL neutron_font_family_listed( const WCHAR *name )
+@@ -921,7 +921,7 @@ BOOL neutron_font_family_listed( const WCHAR *name )
      BOOL ret;
  
      pthread_mutex_lock( &font_lock );
@@ -67,7 +86,7 @@ index f79cd60..96517c0 100644
      family = find_family_from_name( name );
      ret = family != NULL;
      if (family && family->replacement && (subst = get_gdi_font_subst( name, -1, NULL )))
-@@ -988,9 +986,7 @@ static struct gdi_font_face *family_find_face_from_filename( struct gdi_font_fam
+@@ -988,9 +988,7 @@ static struct gdi_font_face *family_find_face_from_filename( struct gdi_font_fam
          file = wcsrchr(face->file, '\\');
          if (!file) file = face->file;
          else file++;
@@ -78,7 +97,7 @@ index f79cd60..96517c0 100644
      }
      return NULL;
  }
-@@ -1028,7 +1024,6 @@ static struct gdi_font_face *find_face_from_filename( const WCHAR *file_name, co
+@@ -1028,7 +1026,6 @@ static struct gdi_font_face *find_face_from_filename( const WCHAR *file_name, co
          FOR_EACH_FAMILY_FACE( face, family )
          {
              if (!face->file || (face->ntmFlags & (NTM_ITALIC | NTM_BOLD))) continue;
@@ -86,7 +105,7 @@ index f79cd60..96517c0 100644
              TRACE( "link %s,%s -> replacement face %s\n", debugstr_w(file_name), debugstr_w(family_name),
                     debugstr_w(face->full_name) );
              return face;
-@@ -1186,7 +1181,6 @@ static void release_face( struct gdi_font_face *face )
+@@ -1186,7 +1183,6 @@ static void release_face( struct gdi_font_face *face )
      if (--face->refcount) return;
      if (face->family)
      {
@@ -94,7 +113,7 @@ index f79cd60..96517c0 100644
          list_remove( &face->entry );
          release_family( face->family );
      }
-@@ -1200,35 +1194,6 @@ static void release_face( struct gdi_font_face *face )
+@@ -1200,35 +1196,6 @@ static void release_face( struct gdi_font_face *face )
  
  static void outdate_cached_fonts(void);
  
@@ -130,7 +149,7 @@ index f79cd60..96517c0 100644
  static inline BOOL faces_equal( const struct gdi_font_face *f1, const struct gdi_font_face *f2 )
  {
      if (facename_compare( f1->full_name, f2->full_name, -1 )) return FALSE;
-@@ -1275,6 +1240,22 @@ static BOOL neutron_same_style_slot( const struct gdi_font_face *f1, const struc
+@@ -1275,6 +1242,22 @@ static BOOL neutron_same_style_slot( const struct gdi_font_face *f1, const struc
             !((f1->ntmFlags ^ f2->ntmFlags) & (NTM_BOLD | NTM_ITALIC));
  }
  
@@ -153,7 +172,7 @@ index f79cd60..96517c0 100644
  /* is one of them the real font and the other one its stand-in? Then both stay, see next_family_face(). */
  static BOOL is_font_and_stand_in( const struct gdi_font_face *f1, const struct gdi_font_face *f2 )
  {
-@@ -1307,13 +1288,25 @@ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_f
+@@ -1307,13 +1290,25 @@ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_f
                     debugstr_w(face->full_name), debugstr_w(family->family_name),
                     cursor->version, face->version );
  
@@ -183,7 +202,7 @@ index f79cd60..96517c0 100644
              if (face->version <= cursor->version &&
                  !(neutron_prefix_fonts_first() && !(face->flags & ADDFONT_EXTERNAL_FONT) &&
                    (cursor->flags & ADDFONT_EXTERNAL_FONT)))
-@@ -1341,6 +1334,14 @@ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_f
+@@ -1341,6 +1336,14 @@ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_f
          }
          if (style_order( face ) < style_order( cursor )) break;
      }
@@ -198,7 +217,7 @@ index f79cd60..96517c0 100644
  
      TRACE( "Adding face %s in family %s from %s\n", debugstr_w(face->full_name),
             debugstr_w(family->family_name), debugstr_w(face->file) );
-@@ -1362,15 +1363,84 @@ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_f
+@@ -1362,15 +1365,84 @@ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_f
      return TRUE;
  }
  
@@ -283,7 +302,7 @@ index f79cd60..96517c0 100644
      face->style_name = wcsdup( style );
      face->full_name  = wcsdup( fullname );
      face->face_index = index;
-@@ -1384,7 +1454,7 @@ static struct gdi_font_face *create_face( struct gdi_font_family *family, const
+@@ -1384,7 +1456,7 @@ static struct gdi_font_face *create_face( struct gdi_font_family *family, const
      if (file) face->file = get_nt_path( file );
      if (size) face->size = *size;
      else face->scalable = TRUE;
@@ -292,7 +311,7 @@ index f79cd60..96517c0 100644
      release_face( face );
      return NULL;
  }
-@@ -1404,10 +1474,7 @@ int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
+@@ -1404,10 +1476,7 @@ int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
  
      if ((face = create_face( family, style, fullname, file, data_ptr, data_size,
                               index, fs, ntmflags, weight, version, flags, size )))
@@ -303,7 +322,7 @@ index f79cd60..96517c0 100644
      release_family( family );
      ret++;
  
-@@ -1437,236 +1504,13 @@ int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
+@@ -1437,236 +1506,13 @@ int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
  
          if ((face = create_face( family, style, fullname, file, data_ptr, data_size,
                                   index, fs, ntmflags, weight, version, flags | ADDFONT_VERTICAL_FONT, size )))
@@ -540,7 +559,7 @@ index f79cd60..96517c0 100644
  struct gdi_font_link
  {
      struct list            entry;
-@@ -1710,7 +1554,7 @@ static struct gdi_font_family *find_family_from_font_links( const WCHAR *name, c
+@@ -1710,7 +1556,7 @@ static struct gdi_font_family *find_family_from_font_links( const WCHAR *name, c
              {
                  const struct gdi_font_link *links;
  
@@ -549,7 +568,7 @@ index f79cd60..96517c0 100644
                  if (!fs.fsCsb[0]) return family;
                  if (fs.fsCsb[0] & entry->fs.fsCsb[0]) return family;
                  if ((links = find_gdi_font_link( family->family_name )) && fs.fsCsb[0] & links->fs.fsCsb[0])
-@@ -3704,7 +3548,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
+@@ -3704,7 +3550,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
      count = create_enum_charset_list( charset, enum_charsets );
  
      pthread_mutex_lock( &font_lock );
@@ -558,7 +577,7 @@ index f79cd60..96517c0 100644
  
      if (lf && lf->lfFaceName[0])
      {
-@@ -4897,6 +4741,7 @@ static HFONT font_SelectFont( PHYSDEV dev, HFONT hfont, UINT *aa_flags )
+@@ -4897,6 +4743,7 @@ static HFONT font_SelectFont( PHYSDEV dev, HFONT hfont, UINT *aa_flags )
          TRACE( "DC transform %f %f %f %f\n", dcmat.eM11, dcmat.eM12, dcmat.eM21, dcmat.eM22 );
  
          pthread_mutex_lock( &font_lock );
@@ -566,7 +585,7 @@ index f79cd60..96517c0 100644
  
          font = select_font( &lf, dcmat, can_use_bitmap );
  
-@@ -6766,56 +6611,247 @@ static int add_system_font_resource( const WCHAR *file, DWORD flags )
+@@ -6766,56 +6613,259 @@ static int add_system_font_resource( const WCHAR *file, DWORD flags )
      return ret;
  }
  
@@ -579,7 +598,7 @@ index f79cd60..96517c0 100644
 -    int ret;
 +    struct list entry;
 +    struct list new_entry;      /* only while refresh_font_files() looks for the new ones */
-+    ULONGLONG   time;
++    ULONGLONG   time;           /* when the first program added it for all, 0 if it was there before */
 +    UINT        private_count;  /* how often this process has added it for itself */
 +    BOOL        shared;         /* is it there for all processes? */
 +    int         num_fonts;
@@ -671,6 +690,7 @@ index f79cd60..96517c0 100644
 +    file->private_count = 0;
 +    file->num_fonts = count_installed_fonts( name );
 +    file->shared = file->num_fonts != 0;
++    file->time = 0;
 +    lstrcpyW( file->name, name );
 +    list_add_tail( &font_files, &file->entry );
 +    return file;
@@ -679,17 +699,20 @@ index f79cd60..96517c0 100644
 +static int load_font_file( struct font_file *file, BOOL is_private )
 +{
 +    UINT flags = ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE;
++    int count;
 +
 +    if (is_private ? file->private_count : file->shared) return file->num_fonts;
 +    if (is_private) flags |= ADDFONT_PRIVATE;
-+    if ((file->num_fonts = font_funcs->add_font( file->name, flags ))) outdate_cached_fonts();
-+    return file->num_fonts;
++    if (!(count = font_funcs->add_font( file->name, flags ))) return 0;
++    file->num_fonts = count;
++    outdate_cached_fonts();
++    return count;
 +}
 +
 +/* Do what other processes have done since the last time. Called with font_lock held. */
 +static void refresh_font_files(void)
 +{
-+    char buffer[FIELD_OFFSET(KEY_VALUE_FULL_INFORMATION, Name[1024]) + sizeof(struct shared_font_file)];
++    char buffer[FIELD_OFFSET(KEY_VALUE_FULL_INFORMATION, Name[1024]) + sizeof(ULONGLONG) + sizeof(struct shared_font_file)];
 +    KEY_VALUE_FULL_INFORMATION *info = (KEY_VALUE_FULL_INFORMATION *)buffer;
 +    LONG changes = ReadAcquire( font_changes );
 +    struct list added = LIST_INIT( added );
@@ -706,19 +729,21 @@ index f79cd60..96517c0 100644
 +    {
 +        if (info->Type != REG_BINARY || info->DataLength != sizeof(shared)) continue;
 +        memcpy( &shared, buffer + info->DataOffset, sizeof(shared) );
-+        if (!(file = find_font_file( name )) || file->shared == (shared.count != 0)) continue;
++        if (!(file = find_font_file( name ))) continue;
++        /* a file with another time was removed and added again, and can have other fonts now */
++        if (shared.count ? file->shared && file->time == shared.time : !file->shared) continue;
 +        TRACE( "%s was %s\n", debugstr_w(name), shared.count ? "added" : "removed" );
 +        changed = TRUE;
++        if (file->shared)
++        {
++            file->shared = FALSE;
++            remove_font( file->name, FALSE, NULL );
++        }
 +        if (shared.count)
 +        {
 +            file->time = shared.time;
 +            LIST_FOR_EACH_ENTRY( next, &added, struct font_file, new_entry ) if (next->time > file->time) break;
 +            list_add_before( &next->new_entry, &file->new_entry );
-+        }
-+        else
-+        {
-+            file->shared = FALSE;
-+            remove_font( file->name, FALSE, NULL );
 +        }
 +    }
 +    LIST_FOR_EACH_ENTRY( file, &added, struct font_file, new_entry )
@@ -753,6 +778,11 @@ index f79cd60..96517c0 100644
 -        pthread_mutex_lock( &font_lock );
 -        if ((ret = font_funcs->add_font( file, addfont_flags ))) outdate_cached_fonts();
 -        pthread_mutex_unlock( &font_lock );
++        if (change < 0)
++        {
++            file->shared = FALSE;
++            return;
++        }
 +        NtQuerySystemTime( &now );
 +        shared.time = now.QuadPart;
      }
@@ -760,6 +790,7 @@ index f79cd60..96517c0 100644
 -        ret = add_system_font_resource( file, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE );
 +    shared.count += change;
 +    file->shared = shared.count != 0;
++    file->time = shared.time;
 +    set_reg_value( added_fonts_key, file->name, REG_BINARY, &shared, sizeof(shared) );
 +    InterlockedIncrement( font_changes );
 +}
@@ -842,7 +873,7 @@ index f79cd60..96517c0 100644
  static void load_system_bitmap_fonts(void)
  {
      static const char * const fonts[] = { "FONTS.FON", "OEMFONT.FON", "FIXEDFON.FON" };
-@@ -7076,7 +7112,7 @@ static void load_registry_fonts(void)
+@@ -7076,7 +7126,7 @@ static void load_registry_fonts(void)
      KEY_VALUE_FULL_INFORMATION *enum_info = (KEY_VALUE_FULL_INFORMATION *)value_buffer;
      WCHAR value[1024], *tmp, *path;
      struct gdi_font_face *face;
@@ -851,7 +882,7 @@ index f79cd60..96517c0 100644
      HKEY hkey;
  
      static const WCHAR dot_fonW[] = {'.','f','o','n',0};
-@@ -7107,20 +7143,21 @@ static void load_registry_fonts(void)
+@@ -7107,20 +7157,21 @@ static void load_registry_fonts(void)
  
          path = get_nt_path( (WCHAR *)info->Data );
          dlen = wcslen( path );
@@ -877,7 +908,7 @@ index f79cd60..96517c0 100644
          else if (dlen >= 5 && !wcsicmp( path + dlen - 4, dot_fonW ))
              add_system_font_resource( path, ADDFONT_ALLOW_BITMAP );
          free( path );
-@@ -7219,7 +7256,6 @@ struct font_list_buffer
+@@ -7219,7 +7270,6 @@ struct font_list_buffer
  static const char font_list_magic[8] = "GDIFONT";
  
  /* while the list is made, what it is made from */
@@ -885,7 +916,7 @@ index f79cd60..96517c0 100644
  
  /* the data is aligned to 8 bytes */
  static void *font_list_reserve( struct font_list_buffer *buffer, size_t size )
-@@ -7614,18 +7650,12 @@ static void init_font_list(void)
+@@ -7674,18 +7724,12 @@ static void init_font_list(void)
  
  UINT font_init(void)
  {
@@ -905,7 +936,7 @@ index f79cd60..96517c0 100644
  
      if (!(hkcu_key = open_hkcu())) return 0;
      wine_fonts_key = reg_create_key( hkcu_key, wine_fonts_keyW, sizeof(wine_fonts_keyW), 0, NULL );
-@@ -7636,24 +7666,14 @@ UINT font_init(void)
+@@ -7696,24 +7740,14 @@ UINT font_init(void)
      if (!(font_funcs = init_freetype_lib()))
          return dpi;
  
@@ -936,7 +967,7 @@ index f79cd60..96517c0 100644
      reorder_font_list();
      load_gdi_font_subst();
      load_gdi_font_replacements();
-@@ -7709,7 +7729,7 @@ HANDLE WINAPI NtGdiAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG
+@@ -7769,7 +7803,7 @@ HANDLE WINAPI NtGdiAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG
      memcpy( copy, ptr, size );
  
      pthread_mutex_lock( &font_lock );
@@ -945,7 +976,7 @@ index f79cd60..96517c0 100644
      {
          /* the handle is only good for RemoveFontMemResourceEx, and has to fit into 32 bits */
          font->data = copy;
-@@ -7774,8 +7794,8 @@ BOOL WINAPI NtGdiRemoveFontMemResourceEx( HANDLE handle )
+@@ -7834,8 +7868,8 @@ BOOL WINAPI NtGdiRemoveFontMemResourceEx( HANDLE handle )
          WARN( "unknown font %p\n", handle );
          return FALSE;
      }
