@@ -6,13 +6,13 @@
 
 pkgname=app-fonts-neodesk
 pkgver=1.0.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Free fonts with the widths and line heights that Windows apps expect"
 arch=("any")
 url="https://github.com/RandyNorthrup/neodesk"
-license=("OFL-1.1" "GPL-2.0-only WITH Font-exception-2.0" "LicenseRef-Bitstream-Vera" "LicenseRef-GUST" "MIT")
+license=("OFL-1.1" "GPL-2.0-only WITH Font-exception-2.0" "LicenseRef-Bitstream-Vera" "LicenseRef-GUST" "MIT" "Apache-2.0")
 depends=("fontconfig")
-makedepends=("python-fonttools" "xz")
+makedepends=("python-fonttools" "python-pyclipper" "xz")
 options=("!strip" "!debug")
 _google=d50d12f162efc7bde4ce60f64b03949c56c9f317
 _fluent=acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331
@@ -102,8 +102,14 @@ source=(
 	"https://www.gust.org.pl/projects/e-foundry/tex-gyre/whole/tg2_501otf.zip"
 	"https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip"
 	"https://files.pythonhosted.org/packages/5c/bd/8f31064345cd131a7d4d9f1442c7c2fe5796c6e0325afb0f3011c11fd0b4/ttfautohint_py-0.6.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+	"https://registry.npmjs.org/@iconify-json/fluent-emoji-flat/-/fluent-emoji-flat-1.2.6.tgz"
+	"https://registry.npmjs.org/@iconify-json/noto/-/noto-1.2.10.tgz"
 )
-noextract=("ttfautohint_py-0.6.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl")
+noextract=(
+	"ttfautohint_py-0.6.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+	"fluent-emoji-flat-1.2.6.tgz"
+	"noto-1.2.10.tgz"
+)
 sha256sums=(
 	"a3055a1893759bdbd7504bb22abc583769e7974c49353176eac0b03792c9fb8e"
 	"6a5550f0e4c3021e7e2e83ac4814e8c649a0fe20385489ce7609f00802097b4d"
@@ -190,17 +196,22 @@ sha256sums=(
 	"d7f8be5317bec4e644cf16c5abf876abeeb83c43dbec0ccb4eee4516b73b1bbe"
 	"3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423"
 	"90250631e8646c96a01fdae1736191b021811e41923a7b8259b07690466b7e7d"
+	"7d064769dee690815f823bc5bcc511d957198caf9f5edd8dd9c1aa48a6aeb175"
+	"f7eb2c3ffc0db97804fb4b2baec735fa8a070e68c9c198911f0177627b7632e0"
 )
 
 build() {
 	rm -rf fonts hint out
-	mkdir -p fonts hint out
+	mkdir -p fonts/fluent-emoji fonts/noto-emoji hint out
 	cp -L -- *.ttf *.json fonts/
 	find liberation-* dejavu-* tg2_501otf selawk*.ttf -type f \( -name '*.ttf' -o -name '*.otf' \) -exec cp -n -t fonts/ {} +
 	bsdtar -xf "ttfautohint_py-0.6.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl" -C hint
+	bsdtar -xf fluent-emoji-flat-1.2.6.tgz -C fonts/fluent-emoji --strip-components=1
+	bsdtar -xf noto-1.2.10.tgz -C fonts/noto-emoji --strip-components=1
 	export FONT_SOURCES="$srcdir/fonts" FONT_OUT="$srcdir/out" PYTHONPATH="$srcdir/hint" PYTHONDONTWRITEBYTECODE=1
 	python "$startdir/build.py"
 	python "$startdir/dings.py"
+	python "$startdir/emoji.py"
 	python "$startdir/notices.py" >COPYRIGHTS.txt
 }
 
@@ -210,7 +221,7 @@ check() {
 
 package() {
 	install -Dm644 -t "$pkgdir/usr/share/fonts/$pkgname" out/*.ttf
-	# Only wine-neodesk links to this one: Linux apps have color emoji, and there it would take the place of other symbols
+	# The emoji are only for Windows apps: Linux apps have emoji of their own, and would take these and other symbols from here
 	install -Dm644 -t "$pkgdir/usr/share/$pkgname/wine" out/wine/*.ttf
 	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" "$startdir"/licenses/*.txt COPYRIGHTS.txt
 	install -Dm644 liberation-fonts-ttf-2.1.5/LICENSE "$pkgdir/usr/share/licenses/$pkgname/Liberation-LICENSE.txt"

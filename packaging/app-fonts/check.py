@@ -3,7 +3,8 @@
 import sys
 from collections.abc import Iterator
 
-from common import HERE, OUT, VERSION, Font
+from common import HERE, OUT, VERSION, Font, Table, measured
+from emoji import FILE, is_flag
 from fontTools.ttLib import TTFont
 from styles import STYLES, Style
 from table import rows
@@ -35,10 +36,48 @@ def compare(job: Style, font: Font) -> Iterator[str]:
             yield f"line at {size} px is {lines[size]}, Windows {height}"
 
 
+def joined(font: Font, codes: list[int]) -> list[str]:
+    """Return the glyphs of a group of characters, joined by the ligatures of the font in their order."""
+    cmap = font.getBestCmap()
+    names = [cmap[code] for code in codes]
+    for lookup in font["GSUB"].table.LookupList.Lookup:
+        ligatures: dict[str, list[Table]] = {}
+        for table in lookup.SubTable:
+            ligatures |= getattr(table, "ExtSubTable", table).ligatures
+        at = 0
+        while at < len(names):
+            for ligature in ligatures.get(names[at], ()):
+                end = at + 1 + len(ligature.Component)
+                if names[at + 1 : end] == ligature.Component:
+                    names[at:end] = [ligature.LigGlyph]
+                    break
+            at += 1
+    return names
+
+
+def compare_emoji(font: Font) -> Iterator[str]:
+    """Report which emoji are not one picture in color, or for a flag two letters, or not as wide as on Windows."""
+    lines = measured("emoji")
+    next(lines)
+    for line in lines:
+        group, count, width, *_ = line.split("|")
+        # Windows shows empty boxes after the flag of a part of a country
+        if "missing" in count:
+            continue
+        codes = [int(code, 16) for code in group.split("-")]
+        glyphs = joined(font, codes)
+        advance = sum(font["hmtx"][name][0] for name in glyphs)
+        colored = sum(name in font["COLR"].ColorLayers for name in glyphs)
+        wanted = (len(codes), 0, int(width)) if is_flag(codes) else (1, 1, int(width))
+        if (len(glyphs), colored, advance) != wanted:
+            yield f"{group}: {len(glyphs)} glyphs, {colored} in color, width {advance} instead of {wanted}"
+
+
 def main() -> None:
     """Compare all fonts, and the list of them that NeoDesk reads."""
     fonts, files, wrong = {}, {}, []
-    for path in sorted(OUT.glob("*.ttf")):
+    emoji = OUT / "wine" / FILE
+    for path in [*sorted(OUT.glob("*.ttf")), emoji]:
         font = TTFont(path, lazy=True)
         name = (font["name"].getDebugName(1), font["name"].getDebugName(2))
         fonts[name], files[path.name] = font, name
@@ -52,6 +91,7 @@ def main() -> None:
         made = fonts.get((job.family, job.style))
         found = compare(job, made) if made else ["not made"]
         wrong += [f"{job.family} {job.style}: {difference}" for difference in found]
+    wrong += compare_emoji(TTFont(emoji))
     print(*wrong, f"{len(STYLES)} styles compared, {len(wrong)} differences", sep="\n")
     sys.exit(bool(wrong))
 

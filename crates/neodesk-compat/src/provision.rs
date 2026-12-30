@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 
-use neodesk_compat_core::prefix::{APP_FONTS, APP_FONTS_DIR, AppManifest, WindowsEngine, app_fonts};
+use neodesk_compat_core::prefix::{APP_FONTS, APP_FONTS_DIRS, AppManifest, WindowsEngine, app_fonts};
 use neodesk_compat_core::rom::{self, ConsoleSystem, RomLaunchPlan, RomSettings};
 use neodesk_core::helper;
 use neodesk_core::paths::{self, XdgDirs};
@@ -1076,7 +1076,7 @@ fn shims_and_fonts_fingerprint(shim_dir: &Path, neutron_unix: &Path) -> String {
         let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|{dll}:{len}:{mt}"));
     }
     let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|n:{}", file_mtime_token(neutron_unix)));
-    let win_font_dir = Path::new(APP_FONTS_DIR).join("NeoDeskUI.ttf");
+    let win_font_dir = Path::new(APP_FONTS_DIRS[0]).join("NeoDeskUI.ttf");
     let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|wf:{}", file_mtime_token(&win_font_dir)));
     let mut names = DefaultHasher::new();
     APP_FONTS.hash(&mut names);
@@ -1156,17 +1156,19 @@ fn purge_former_fonts(fonts_dst: &Path) {
     }
 }
 
-/// Copy the stand-ins for the fonts of Windows from `source` to `shared`, with the file names and the names inside that they
+/// Copy the stand-ins for the fonts of Windows from `sources` to `shared`, with the file names and the names inside that they
 /// have on Windows: many programs open the file instead of asking for the font (#263), or look for the name in it (#264).
 /// All apps of the user share these copies. They are made again when the fonts or the names change; nobody else writes or
 /// uses them as long as the returned file is open.
-fn name_app_fonts(source: &Path, shared: &Path) -> std::io::Result<fs::File> {
+fn name_app_fonts(sources: &[&Path], shared: &Path) -> std::io::Result<fs::File> {
     fs::create_dir_all(shared)?;
     let in_use = fs::File::create(shared.join(".lock"))?;
     in_use.lock()?;
+    let find =
+        |name: &str| sources.iter().map(|folder| folder.join(name)).find(|file| file.is_file()).unwrap_or_default();
     let mut wanted = String::from(APP_FONTS);
     for font in app_fonts() {
-        let file = source.join(font.file);
+        let file = find(font.file);
         let _ = writeln!(wanted, "{} {}", fs::metadata(&file).map_or(0, |meta| meta.len()), file_mtime_token(&file));
     }
     let made_from = shared.join(".made-from");
@@ -1177,7 +1179,7 @@ fn name_app_fonts(source: &Path, shared: &Path) -> std::io::Result<fs::File> {
         fs::remove_file(old.path())?;
     }
     for font in app_fonts() {
-        let Ok(data) = fs::read(source.join(font.file)) else { continue };
+        let Ok(data) = fs::read(find(font.file)) else { continue };
         let names = FontNames {
             family: font.stands_for,
             style: font.style,
@@ -1255,7 +1257,7 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
     if fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == fingerprint)
         && nvidia_bridges_ready
         && (!shim_dir.join("neodesk_compat_shim.dll").is_file() || sys32.join("neodesk_compat_shim.dll").is_file())
-        && (!Path::new(APP_FONTS_DIR).join("NeoDeskUI.ttf").is_file() || fonts_dst.join("segoeui.ttf").is_file())
+        && (!Path::new(APP_FONTS_DIRS[0]).join("NeoDeskUI.ttf").is_file() || fonts_dst.join("segoeui.ttf").is_file())
         && (!Path::new("/usr/share/fonts/neodesk-selawik/selawk.ttf").is_file()
             || fonts_dst.join("selawk.ttf").is_file())
     {
@@ -1279,9 +1281,9 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
     let mut fonts_ready = true;
     if fs::create_dir_all(&fonts_dst).is_ok() {
         purge_former_fonts(&fonts_dst);
-        if Path::new(APP_FONTS_DIR).is_dir() {
+        if Path::new(APP_FONTS_DIRS[0]).is_dir() {
             let shared = pfx.parent().unwrap_or(pfx).join(".app-fonts");
-            fonts_ready = name_app_fonts(Path::new(APP_FONTS_DIR), &shared)
+            fonts_ready = name_app_fonts(&APP_FONTS_DIRS.map(Path::new), &shared)
                 .and_then(|_in_use| stage_app_fonts(&shared, &fonts_dst))
                 .is_ok();
         }
@@ -2859,8 +2861,10 @@ pub(crate) mod tests {
     #[test]
     fn app_fonts_get_their_windows_file_names_and_never_replace_a_real_font() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let [package, shared, fonts] = ["package", ".app-fonts", "Fonts"].map(|name| tmp.path().join(name));
+        let [package, emoji, shared, fonts] =
+            ["package", "emoji", ".app-fonts", "Fonts"].map(|name| tmp.path().join(name));
         fs::create_dir_all(&package).unwrap();
+        fs::create_dir_all(&emoji).unwrap();
         fs::create_dir_all(&fonts).unwrap();
         for file in [
             "NeoDeskSans.ttf",
@@ -2872,7 +2876,10 @@ pub(crate) mod tests {
         ] {
             fs::write(package.join(file), fake_font(*b"NEOD", 100)).unwrap();
         }
-        let stage = || name_app_fonts(&package, &shared).and_then(|_in_use| stage_app_fonts(&shared, &fonts)).unwrap();
+        fs::write(emoji.join("NeoDeskUIEmoji.ttf"), fake_font(*b"NEOD", 100)).unwrap();
+        let package_folders = [package.as_path(), emoji.as_path()];
+        let stage =
+            || name_app_fonts(&package_folders, &shared).and_then(|_in_use| stage_app_fonts(&shared, &fonts)).unwrap();
         // What an app set up by an older NeoDesk has: Wine's fonts, copies under NeoDesk's names, and the user's own fonts.
         fs::write(fonts.join("times.ttf"), fake_font(*b"1ASC", 50)).unwrap();
         fs::write(fonts.join("msyh.ttf"), fake_font(*b"WQYF", 50)).unwrap();
@@ -2889,7 +2896,16 @@ pub(crate) mod tests {
         names.sort();
         assert_eq!(
             names,
-            ["ARIAL.TTF", "NeoDeskPaperMath.ttf", "arialbd.ttf", "other.ttf", "segoeui.ttf", "tahoma.ttf", "times.ttf"]
+            [
+                "ARIAL.TTF",
+                "NeoDeskPaperMath.ttf",
+                "arialbd.ttf",
+                "other.ttf",
+                "segoeui.ttf",
+                "seguiemj.ttf",
+                "tahoma.ttf",
+                "times.ttf"
+            ]
         );
         assert_eq!(font_vendor(&fonts.join("ARIAL.TTF")), Some(*b"MONO"), "the user's Arial stays");
         for file in ["arialbd.ttf", "segoeui.ttf", "tahoma.ttf", "times.ttf"] {
@@ -2907,7 +2923,7 @@ pub(crate) mod tests {
 
         // Fonts of the package that are gone don't stay in the folder for all apps.
         fs::remove_file(package.join("NeoDeskPaperMath.ttf")).unwrap();
-        drop(name_app_fonts(&package, &shared).unwrap());
+        drop(name_app_fonts(&package_folders, &shared).unwrap());
         assert!(!shared.join("NeoDeskPaperMath.ttf").exists() && shared.join("segoeui.ttf").is_file());
 
         // From Wine's folder comes only what is missing.

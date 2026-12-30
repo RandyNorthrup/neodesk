@@ -1,4 +1,4 @@
-"""Copyright and license of every free font that build.py and dings.py read, for the package's license folder."""
+"""Copyright and license of every free font and picture that the scripts read, for the package's license folder."""
 
 import sys
 
@@ -8,6 +8,18 @@ from icons import UNICODE
 from styles import STYLES
 
 INTRODUCTION = "The NeoDesk fonts are made from these fonts. The full license texts are next to this file.\n"
+PICTURES = """The color emoji of NeoDeskUIEmoji.ttf are changed from these pictures:
+
+Fluent Emoji
+  Copyright (c) Microsoft Corporation.
+  MIT License
+  https://github.com/microsoft/fluentui-emoji
+
+Noto Emoji (seven pictures: U+1FA89, U+1FA8F, U+1FABE, U+1FAC6, U+1FADC, U+1FADF, U+1FAE9)
+  Copyright Google Inc.
+  Apache License 2.0
+  https://github.com/googlefonts/noto-emoji
+"""
 
 
 def main() -> None:
@@ -24,6 +36,7 @@ def main() -> None:
         if not owner or not terms:
             sys.exit(f"{path.name} doesn't say who made it or how it is licensed")
         text.append(f"{path.name}\n  {owner}\n  {terms}\n  {notice(names, 14)}".rstrip() + "\n")
+    text.append(PICTURES)
     sys.stdout.buffer.write(("\n".join(text) + "\n").encode())
 
 

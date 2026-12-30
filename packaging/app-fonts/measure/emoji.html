@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- Adds to each line of emoji.c where the picture in color is: it is drawn, and this looks for the first and last pixel in
+     each direction. Open it in a browser on Windows, paste the lines, and leave the field.
+     group|glyphs|advance|place of the outline|x y width height of the picture (y is the upper edge), in units of the font -->
+<html lang="en">
+  <meta charset="utf-8">
+  <title>Places of emoji pictures</title>
+  <textarea id="lines" aria-label="Lines of emoji.c" rows="40" cols="100"></textarea>
+  <script>
+    const SIZE = 512, UNIT = 2048 / SIZE, LEFT = SIZE / 2, BASE = SIZE * 1.4;
+    const HALF = 127;
+    const canvas = document.createElement("canvas");
+    canvas.width = SIZE * 3;
+    canvas.height = SIZE * 2;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+
+    function place(group) {
+      const { width, height } = canvas;
+      context.clearRect(0, 0, width, height);
+      context.font = `${SIZE}px "Segoe UI Emoji"`;
+      context.fillText(String.fromCodePoint(...group.split("-").map((code) => parseInt(code, 16))), LEFT, BASE);
+      const pixels = context.getImageData(0, 0, width, height).data;
+      let left = width, right = -1, top = height, bottom = -1;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          if (pixels[(y * width + x) * 4 + 3] <= HALF) continue;
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+        }
+      }
+      const box = [left - LEFT, BASE - top, right - left + 1, bottom - top + 1];
+      return box.map((value) => Math.round(value * UNIT)).join(" ");
+    }
+
+    const field = document.getElementById("lines");
+    field.addEventListener("change", () => {
+      const lines = field.value.trim().split(/\r?\n/);
+      field.value = lines.map((line) => (line.includes("|") ? `${line}|${place(line.split("|")[0])}` : line)).join("\n");
+    });
+  </script>
+</html>

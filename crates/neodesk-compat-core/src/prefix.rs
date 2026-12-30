@@ -978,7 +978,7 @@ const HAN_FONTS: [(&str, &str, bool); 29] = [
 
 /// A font of the package `app-fonts-neodesk`, which stands in for a font of Windows.
 pub struct AppFont {
-    /// The file in [`APP_FONTS_DIR`].
+    /// The file in one of [`APP_FONTS_DIRS`].
     pub file: &'static str,
     /// The name of the family.
     pub family: &'static str,
@@ -1012,8 +1012,9 @@ impl AppFont {
     }
 }
 
-/// Where the package `app-fonts-neodesk` has its fonts.
-pub const APP_FONTS_DIR: &str = "/usr/share/fonts/app-fonts-neodesk";
+/// Where the package `app-fonts-neodesk` has its fonts. Those in the second folder are only for Windows apps: Linux apps would
+/// take the emoji from there instead of their own.
+pub const APP_FONTS_DIRS: [&str; 2] = ["/usr/share/fonts/app-fonts-neodesk", "/usr/share/app-fonts-neodesk/wine"];
 
 /// The list of the fonts in that package (`packaging/app-fonts/table.py` writes it).
 pub const APP_FONTS: &str = include_str!("../../../packaging/app-fonts/fonts.txt");
