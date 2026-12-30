@@ -27,6 +27,25 @@ index 4480d45..983c2cf 100644
  	open_uri_call_open_file_sync(openuri, "", g_variant_new("h", 0), g_variant_builder_end(&opt_builder), fd_list, NULL, NULL, NULL, NULL);
  	g_object_unref(fd_list);
  	g_object_unref(openuri);
+diff --git a/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h b/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h
+index 003ca9f..9657958 100644
+--- a/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h
++++ b/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h
+@@ -145,6 +145,14 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipPath
+ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop
+   (JNIEnv *, jobject, jlong, jint);
+ 
++/*
++ * Class:     android_atl_GskCanvas
++ * Method:    native_pushOpacity
++ * Signature: (JF)V
++ */
++JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pushOpacity
++  (JNIEnv *, jobject, jlong, jfloat);
++
+ /*
+  * Class:     android_atl_GskCanvas
+  * Method:    native_drawRenderNode
 diff --git a/src/api-impl-jni/generated_headers/android_view_RenderNode.h b/src/api-impl-jni/generated_headers/android_view_RenderNode.h
 index 44bbb9a..557151a 100644
 --- a/src/api-impl-jni/generated_headers/android_view_RenderNode.h
@@ -61,11 +80,21 @@ index c73343b..0560f02 100644
  }
  #endif
 diff --git a/src/api-impl-jni/graphics/android_atl_GskCanvas.c b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
-index 9fb978d..b1931ad 100644
+index 9fb978d..c5e3673 100644
 --- a/src/api-impl-jni/graphics/android_atl_GskCanvas.c
 +++ b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
-@@ -213,6 +213,8 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop(JNIEnv *env, jclas
+@@ -211,8 +211,18 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop(JNIEnv *env, jclas
+ 		gtk_snapshot_pop(snapshot);
+ }
  
++JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pushOpacity(JNIEnv *env, jclass this_class, jlong snapshot_ptr, jfloat opacity)
++{
++	if (!snapshot_ptr)
++		return;
++	GtkSnapshot *snapshot = GTK_SNAPSHOT(_PTR(snapshot_ptr));
++	gtk_snapshot_push_opacity(snapshot, opacity);
++}
++
  JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1drawRenderNode(JNIEnv *env, jclass this_class, jlong snapshot_ptr, jlong node_ptr)
  {
 +	if (!snapshot_ptr || !node_ptr)
@@ -108,10 +137,10 @@ index a452398..8fcafd5 100644
  {
  	if (node_ptr != 0)
 diff --git a/src/api-impl-jni/widgets/android_widget_TextView.c b/src/api-impl-jni/widgets/android_widget_TextView.c
-index e59b652..53d0202 100644
+index e59b652..4c6513c 100644
 --- a/src/api-impl-jni/widgets/android_widget_TextView.c
 +++ b/src/api-impl-jni/widgets/android_widget_TextView.c
-@@ -9,10 +9,46 @@
+@@ -9,10 +9,34 @@
  
  static GtkLabel *box_get_label(JNIEnv *env, GtkWidget *box)
  {
@@ -135,22 +164,10 @@ index e59b652..53d0202 100644
 +	GtkWidget *w = GTK_WIDGET(label);
 +	gtk_widget_set_hexpand(w, TRUE);
 +	gtk_widget_set_vexpand(w, TRUE);
-+	/* Use widget halign/valign instead of label xalign/yalign so labels inside narrow or
-+	 * zero-sized allocations never shift to negative x/y offsets and clip the leading text. */
-+	gtk_label_set_xalign(label, 0.f);
-+	gtk_label_set_yalign(label, 0.f);
-+	GtkAlign halign = GTK_ALIGN_START;
-+	if (xalign >= 0.75f)
-+		halign = GTK_ALIGN_END;
-+	else if (xalign >= 0.25f)
-+		halign = GTK_ALIGN_CENTER;
-+	gtk_widget_set_halign(w, halign);
-+	GtkAlign valign = GTK_ALIGN_START;
-+	if (yalign >= 0.75f)
-+		valign = GTK_ALIGN_END;
-+	else if (yalign >= 0.25f)
-+		valign = GTK_ALIGN_CENTER;
-+	gtk_widget_set_valign(w, valign);
++	gtk_widget_set_halign(w, GTK_ALIGN_FILL);
++	gtk_widget_set_valign(w, GTK_ALIGN_FILL);
++	gtk_label_set_xalign(label, xalign);
++	gtk_label_set_yalign(label, yalign);
 +	GtkJustification j = GTK_JUSTIFY_LEFT;
 +	if (justify == 1)
 +		j = GTK_JUSTIFY_RIGHT;
@@ -959,10 +976,107 @@ index 97eea92..1677308 100644
 +	}
  }
 diff --git a/src/api-impl/android/atl/GskCanvas.java b/src/api-impl/android/atl/GskCanvas.java
-index c4b02a6..4c09cb5 100644
+index c4b02a6..7b75d3c 100644
 --- a/src/api-impl/android/atl/GskCanvas.java
 +++ b/src/api-impl/android/atl/GskCanvas.java
-@@ -166,7 +166,8 @@ public class GskCanvas extends DisplayListCanvas {
+@@ -80,27 +80,86 @@ public class GskCanvas extends DisplayListCanvas {
+ 		matrix.set(state_stack.peek());
+ 	}
+ 
+-	@Override
+-	public boolean clipRect(float left, float top, float right, float bottom) {
+-		native_clipRect(snapshot, left, top, right, bottom);
++	private void recordPush(int count) {
+ 		int save_count = getSaveCount();
+ 		if (push_history == null)
+ 			push_history = new int[save_count + 1];
+ 		else if (push_history.length <= save_count)
+ 			push_history = Arrays.copyOf(push_history, save_count + 1);
+-		push_history[save_count]++;
++		push_history[save_count] += count;
++	}
++
++	private int saveLayerInternal(boolean hasBounds, float left, float top, float right, float bottom, int alpha) {
++		int prev = save();
++		if (snapshot == 0)
++			return prev;
++		if (hasBounds) {
++			native_clipRect(snapshot, left, top, right, bottom);
++			recordPush(1);
++		}
++		float clamped = Math.max(0, Math.min(255, alpha)) / 255.0f;
++		native_pushOpacity(snapshot, clamped);
++		recordPush(1);
++		return prev;
++	}
++
++	@Override
++	public int saveLayer(RectF bounds, Paint paint, int flags) {
++		int alpha = paint != null ? paint.getAlpha() : 255;
++		if (bounds == null)
++			return saveLayerInternal(false, 0f, 0f, 0f, 0f, alpha);
++		return saveLayerInternal(true, bounds.left, bounds.top, bounds.right, bounds.bottom, alpha);
++	}
++
++	@Override
++	public int saveLayer(RectF bounds, Paint paint) {
++		return saveLayer(bounds, paint, 0x1F);
++	}
++
++	@Override
++	public int saveLayer(float left, float top, float right, float bottom, Paint paint, int saveFlags) {
++		int alpha = paint != null ? paint.getAlpha() : 255;
++		return saveLayerInternal(true, left, top, right, bottom, alpha);
++	}
++
++	@Override
++	public int saveLayer(float left, float top, float right, float bottom, Paint paint) {
++		return saveLayer(left, top, right, bottom, paint, 0x1F);
++	}
++
++	@Override
++	public int saveLayerAlpha(float left, float top, float right, float bottom, int alpha, int saveFlags) {
++		return saveLayerInternal(true, left, top, right, bottom, alpha);
++	}
++
++	@Override
++	public int saveLayerAlpha(float left, float top, float right, float bottom, int alpha) {
++		return saveLayerInternal(true, left, top, right, bottom, alpha);
++	}
++
++	@Override
++	public int saveLayerAlpha(RectF bounds, int alpha, int saveFlags) {
++		if (bounds == null)
++			return saveLayerInternal(false, 0f, 0f, 0f, 0f, alpha);
++		return saveLayerInternal(true, bounds.left, bounds.top, bounds.right, bounds.bottom, alpha);
++	}
++
++	@Override
++	public int saveLayerAlpha(RectF bounds, int alpha) {
++		return saveLayerAlpha(bounds, alpha, 0x1F);
++	}
++
++	@Override
++	public boolean clipRect(float left, float top, float right, float bottom) {
++		native_clipRect(snapshot, left, top, right, bottom);
++		recordPush(1);
+ 		return right > left && bottom > top;
+ 	}
+ 
+ 	@Override
+ 	public boolean clipPath(Path path) {
+ 		native_clipPath(snapshot, path.getGskPath(), path.getFillType().fill_rule);
+-		int save_count = getSaveCount();
+-		if (push_history == null)
+-			push_history = new int[save_count + 1];
+-		else if (push_history.length <= save_count)
+-			push_history = Arrays.copyOf(push_history, save_count + 1);
+-		push_history[save_count]++;
++		recordPush(1);
+ 		RectF bounds = new RectF();
+ 		path.computeBounds(bounds, true);
+ 		return !bounds.isEmpty();
+@@ -166,7 +225,8 @@ public class GskCanvas extends DisplayListCanvas {
  
  	@Override
  	public void drawRenderNode(RenderNode node) {
@@ -972,6 +1086,13 @@ index c4b02a6..4c09cb5 100644
  	}
  
  	protected native void native_drawBitmap(long snapshot, long texture, int x, int y, int width, int height, long paint);
+@@ -186,5 +246,6 @@ public class GskCanvas extends DisplayListCanvas {
+ 	protected native void native_clipRect(long snapshot, float left, float top, float right, float bottom);
+ 	protected native void native_clipPath(long snapshot, long path, int fill_rule);
+ 	protected native void native_pop(long snapshot, int pop_count);
++	protected native void native_pushOpacity(long snapshot, float opacity);
+ 	protected native void native_drawRenderNode(long snapshot, long render_node);
+ }
 diff --git a/src/api-impl/android/content/Context.java b/src/api-impl/android/content/Context.java
 index 7e64f28..044acab 100644
 --- a/src/api-impl/android/content/Context.java
@@ -1136,10 +1257,10 @@ index 0000000..7de6340
 +	public String getInstallingPackageName() { return mInstallingPackageName; }
 +}
 diff --git a/src/api-impl/android/content/pm/PackageInstaller.java b/src/api-impl/android/content/pm/PackageInstaller.java
-index a953cc5..ab3783c 100644
+index a953cc5..d6e0762 100644
 --- a/src/api-impl/android/content/pm/PackageInstaller.java
 +++ b/src/api-impl/android/content/pm/PackageInstaller.java
-@@ -1,15 +1,494 @@
+@@ -1,15 +1,531 @@
  package android.content.pm;
  
 +import android.content.Context;
@@ -1165,6 +1286,7 @@ index a953cc5..ab3783c 100644
 +import java.util.Comparator;
  import java.util.List;
 +import java.util.Map;
++import java.util.UUID;
 +import java.util.concurrent.ConcurrentHashMap;
 +import java.util.concurrent.CopyOnWriteArrayList;
 +import java.util.concurrent.atomic.AtomicInteger;
@@ -1239,14 +1361,50 @@ index a953cc5..ab3783c 100644
 +		return root;
 +	}
 +
++	private static void pruneStaleSessionDirs(File root) {
++		File[] children = root.listFiles();
++		if (children == null)
++			return;
++		long cutoff = System.currentTimeMillis() - (24L * 60L * 60L * 1000L);
++		for (File child : children) {
++			if (!child.isDirectory() || !child.getName().startsWith("session-"))
++				continue;
++			boolean inUse = false;
++			for (SessionRecord rec : sSessions.values()) {
++				if (child.equals(rec.dir)) {
++					inUse = true;
++					break;
++				}
++			}
++			if (!inUse && child.lastModified() < cutoff) {
++				deleteRecursive(child);
++			}
++		}
++	}
++
 +	public int createSession(SessionParams params) throws IOException {
 +		if (params == null)
 +			throw new NullPointerException("params");
 +		int id = sNextSessionId.getAndIncrement();
-+		File dir = new File(getSessionRootDir(), "session-" + id);
-+		if (!dir.exists() && !dir.mkdirs()) {
-+			throw new IOException("Could not create session directory for session " + id);
++		File root = getSessionRootDir();
++		pruneStaleSessionDirs(root);
++		File dir = null;
++		for (int attempt = 0; attempt < 32; attempt++) {
++			File candidate = new File(root, "session-" + id + "-" + UUID.randomUUID().toString());
++			if (!candidate.exists() && candidate.mkdir()) {
++				dir = candidate;
++				break;
++			}
 +		}
++		if (dir == null) {
++			throw new IOException("Could not create fresh session directory for session " + id);
++		}
++		dir.setReadable(false, false);
++		dir.setWritable(false, false);
++		dir.setExecutable(false, false);
++		dir.setReadable(true, true);
++		dir.setWritable(true, true);
++		dir.setExecutable(true, true);
 +		SessionRecord rec = new SessionRecord(id, params, dir);
 +		sSessions.put(id, rec);
 +		for (SessionCallback cb : callbacks) {
@@ -1325,8 +1483,9 @@ index a953cc5..ab3783c 100644
 +				deleteRecursive(c);
 +		}
 +		f.delete();
-+	}
-+
+ 	}
+ 
+-	public void registerSessionCallback(SessionCallback callback) {}
 +	private static String sanitizeEntryName(String name) {
 +		if (name == null || name.isEmpty())
 +			return "base.apk";
@@ -1345,9 +1504,8 @@ index a953cc5..ab3783c 100644
 +		if (!safe.endsWith(".apk"))
 +			safe = safe + ".apk";
 +		return safe;
- 	}
- 
--	public void registerSessionCallback(SessionCallback callback) {}
++	}
++
 +	public static class SessionParams implements Parcelable {
 +		public static final int MODE_FULL_INSTALL = 1;
 +		public static final int MODE_INHERIT_EXISTING = 2;
@@ -1833,10 +1991,71 @@ index 89ac5e6..4b4fcd4 100644
  		Bitmap dest = new Bitmap(width, height, src.getConfig());
  		new Canvas(dest).drawBitmap(src, new Rect(x, y, x + width, y + height), new Rect(0, 0, width, height), null);
 diff --git a/src/api-impl/android/graphics/Canvas.java b/src/api-impl/android/graphics/Canvas.java
-index 306812e..875eb80 100644
+index 306812e..5ea3818 100644
 --- a/src/api-impl/android/graphics/Canvas.java
 +++ b/src/api-impl/android/graphics/Canvas.java
-@@ -701,9 +701,115 @@ public class Canvas {
+@@ -550,19 +550,25 @@ public class Canvas {
+ 	}
+ 
+ 	public void drawARGB(int a, int r, int g, int b) {
+-		Log.w("Canvas", "STUB: drawARGB(" + a + ", " + r + ", " + g + ", " + b + ")");
++		drawColor(Color.argb(a, r, g, b));
+ 	}
+ 
+ 	public int saveLayer(RectF bounds, Paint paint, int flags) {
++		if (bitmap != null && gsk_canvas != null) {
++			synchronized (bitmap) {
++				gsk_canvas.snapshot = bitmap.getSnapshot();
++				return gsk_canvas.saveLayer(bounds, paint, flags);
++			}
++		}
+ 		return save();
+ 	}
+ 
+ 	public int saveLayer(RectF bounds, Paint paint) {
+-		return save();
++		return saveLayer(bounds, paint, 0x1F);
+ 	}
+ 
+ 	public int saveLayer(float left, float top, float right, float bottom, Paint paint) {
+-		return save();
++		return saveLayer(left, top, right, bottom, paint, 0x1F);
+ 	}
+ 
+ 	public void drawOval(RectF oval, Paint paint) {
+@@ -661,6 +667,12 @@ public class Canvas {
+ 	}
+ 
+ 	public int saveLayerAlpha(float left, float top, float right, float bottom, int alpha, int saveFlags) {
++		if (bitmap != null && gsk_canvas != null) {
++			synchronized (bitmap) {
++				gsk_canvas.snapshot = bitmap.getSnapshot();
++				return gsk_canvas.saveLayerAlpha(left, top, right, bottom, alpha, saveFlags);
++			}
++		}
+ 		return save();
+ 	}
+ 
+@@ -669,11 +681,17 @@ public class Canvas {
+ 	}
+ 
+ 	public int saveLayerAlpha(RectF bounds, int alpha, int saveFlags) {
++		if (bitmap != null && gsk_canvas != null) {
++			synchronized (bitmap) {
++				gsk_canvas.snapshot = bitmap.getSnapshot();
++				return gsk_canvas.saveLayerAlpha(bounds, alpha, saveFlags);
++			}
++		}
+ 		return save();
+ 	}
+ 
+ 	public int saveLayerAlpha(RectF bounds, int alpha) {
+-		return save();
++		return saveLayerAlpha(bounds, alpha, 0x1F);
+ 	}
+ 
+ 	private int mDensity = 0;
+@@ -701,9 +719,115 @@ public class Canvas {
  	public void drawPicture(Picture picture, Rect dst) {}
  	public void drawPicture(Picture picture, RectF dst) {}
  
@@ -1954,7 +2173,7 @@ index 306812e..875eb80 100644
  		}
  	}
  
-@@ -732,6 +838,12 @@ public class Canvas {
+@@ -732,6 +856,12 @@ public class Canvas {
  			drawText(new String(text, index, count), hOffset, vOffset, paint);
  	}
  
@@ -1967,7 +2186,20 @@ index 306812e..875eb80 100644
  	public void drawTextRun(char[] text, int index, int count, int contextIndex, int contextCount, float x, float y, boolean isRtl, Paint paint) {
  		if (text != null && index >= 0 && count > 0 && index + count <= text.length)
  			drawText(new String(text, index, count), x, y, paint);
-@@ -782,4 +894,19 @@ public class Canvas {
+@@ -766,6 +896,12 @@ public class Canvas {
+ 	}
+ 
+ 	public int saveLayer(float left, float top, float right, float bottom, Paint paint, int saveFlags) {
++		if (bitmap != null && gsk_canvas != null) {
++			synchronized (bitmap) {
++				gsk_canvas.snapshot = bitmap.getSnapshot();
++				return gsk_canvas.saveLayer(left, top, right, bottom, paint, saveFlags);
++			}
++		}
+ 		int c = save();
+ 		clipRect(left, top, right, bottom);
+ 		return c;
+@@ -782,4 +918,19 @@ public class Canvas {
  	public void drawRGB(int r, int g, int b) {
  		drawColor(0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF));
  	}
@@ -2489,22 +2721,202 @@ index 0000000..9b1b345
 +	}
 +}
 diff --git a/src/api-impl/android/graphics/SurfaceTexture.java b/src/api-impl/android/graphics/SurfaceTexture.java
-index 1be3b78..060a04d 100644
+index 1be3b78..38233e6 100644
 --- a/src/api-impl/android/graphics/SurfaceTexture.java
 +++ b/src/api-impl/android/graphics/SurfaceTexture.java
-@@ -8,5 +8,13 @@ public class SurfaceTexture {
+@@ -1,12 +1,189 @@
+ package android.graphics;
  
- 	public void setOnFrameAvailableListener(OnFrameAvailableListener listener) {}
++import android.os.Handler;
++import android.os.Looper;
++
+ public class SurfaceTexture {
  
-+	public void updateTexImage() {}
-+	public void getTransformMatrix(float[] mtx) {
-+		if (mtx != null && mtx.length >= 16) {
-+			java.util.Arrays.fill(mtx, 0f);
-+			mtx[0] = mtx[5] = mtx[10] = mtx[15] = 1f;
+-	public static interface OnFrameAvailableListener {}
++	public interface OnFrameAvailableListener {
++		void onFrameAvailable(SurfaceTexture surfaceTexture);
++	}
++
++	public static class OutOfResourcesException extends Exception {
++		public OutOfResourcesException() {}
++		public OutOfResourcesException(String name) {
++			super(name);
 +		}
 +	}
-+	public void setDefaultBufferSize(int width, int height) {}
- 	public void release() {}
++
++	long native_ptr;
++	private volatile boolean released = false;
++	private volatile OnFrameAvailableListener frameAvailableListener;
++	private volatile Handler frameAvailableHandler;
++
++	public SurfaceTexture(int texName) {
++		this(texName, false);
++	}
++
++	public SurfaceTexture(int texName, boolean singleBufferMode) {
++		this.native_ptr = nativeCreate(texName, singleBufferMode, false);
++	}
++
++	public SurfaceTexture(boolean singleBufferMode) {
++		this.native_ptr = nativeCreate(0, singleBufferMode, true);
++	}
++
++	public void setOnFrameAvailableListener(OnFrameAvailableListener listener) {
++		setOnFrameAvailableListener(listener, null);
++	}
++
++	public void setOnFrameAvailableListener(OnFrameAvailableListener listener, Handler handler) {
++		this.frameAvailableListener = listener;
++		if (listener == null) {
++			this.frameAvailableHandler = null;
++		} else if (handler != null) {
++			this.frameAvailableHandler = handler;
++		} else {
++			Looper looper = Looper.myLooper();
++			this.frameAvailableHandler = (looper != null) ? new Handler(looper) : null;
++		}
++	}
++
++	@SuppressWarnings("unused")
++	private void dispatchFrameAvailable() {
++		final OnFrameAvailableListener listener = this.frameAvailableListener;
++		if (listener == null || this.released)
++			return;
++		final Handler handler = this.frameAvailableHandler;
++		if (handler != null) {
++			handler.post(new Runnable() {
++				@Override
++				public void run() {
++					if (!released)
++						listener.onFrameAvailable(SurfaceTexture.this);
++				}
++			});
++		} else {
++			listener.onFrameAvailable(this);
++		}
++	}
++
++	public void setDefaultBufferSize(int width, int height) {
++		if (width <= 0 || height <= 0)
++			throw new IllegalArgumentException("width and height must be positive");
++		long ptr = native_ptr;
++		if (ptr != 0)
++			nativeSetDefaultBufferSize(ptr, width, height);
++	}
++
++	public void updateTexImage() {
++		long ptr = native_ptr;
++		if (ptr == 0 || released)
++			throw new IllegalStateException("SurfaceTexture has been released");
++		int rc = nativeUpdateTexImage(ptr);
++		if (rc == -2)
++			throw new IllegalStateException("SurfaceTexture is detached from GL context");
++		if (rc == -1)
++			throw new IllegalStateException("SurfaceTexture has been released");
++	}
++
++	public void releaseTexImage() {
++		long ptr = native_ptr;
++		if (ptr != 0)
++			nativeReleaseTexImage(ptr);
++	}
++
++	public void detachFromGLContext() {
++		long ptr = native_ptr;
++		if (ptr == 0 || released)
++			throw new IllegalStateException("SurfaceTexture has been released");
++		nativeDetachFromGLContext(ptr);
++	}
++
++	public void attachToGLContext(int texName) {
++		long ptr = native_ptr;
++		if (ptr == 0 || released)
++			throw new IllegalStateException("SurfaceTexture has been released");
++		nativeAttachToGLContext(ptr, texName);
++	}
++
++	public void getTransformMatrix(float[] mtx) {
++		if (mtx == null || mtx.length != 16)
++			throw new IllegalArgumentException("mtx must be a float[16]");
++		long ptr = native_ptr;
++		if (ptr != 0) {
++			nativeGetTransformMatrix(ptr, mtx);
++		} else {
++			java.util.Arrays.fill(mtx, 0f);
++			mtx[0] = 1f;
++			mtx[5] = -1f;
++			mtx[10] = 1f;
++			mtx[13] = 1f;
++			mtx[15] = 1f;
++		}
++	}
++
++	public long getTimestamp() {
++		long ptr = native_ptr;
++		return (ptr != 0) ? nativeGetTimestamp(ptr) : 0L;
++	}
++
++	public boolean isReleased() {
++		return released || native_ptr == 0;
++	}
++
++	public long acquireNativeWindow() {
++		long ptr = native_ptr;
++		if (ptr == 0 || released)
++			throw new IllegalStateException("SurfaceTexture has been released");
++		return nativeAcquireNativeWindow(ptr);
++	}
++
++	public int getCurrentBufferWidth() {
++		long ptr = native_ptr;
++		return (ptr != 0) ? nativeGetCurrentWidth(ptr) : 0;
++	}
++
++	public int getCurrentBufferHeight() {
++		long ptr = native_ptr;
++		return (ptr != 0) ? nativeGetCurrentHeight(ptr) : 0;
++	}
++
++	public byte[] copyCurrentFramePixels() {
++		long ptr = native_ptr;
++		return (ptr != 0) ? nativeCopyCurrentPixels(ptr) : null;
++	}
+ 
+-	public SurfaceTexture(int texName) {}
++	public void release() {
++		released = true;
++		frameAvailableListener = null;
++		frameAvailableHandler = null;
++		long ptr = native_ptr;
++		native_ptr = 0;
++		if (ptr != 0)
++			nativeRelease(ptr);
++	}
+ 
+-	public void setOnFrameAvailableListener(OnFrameAvailableListener listener) {}
++	@Override
++	protected void finalize() throws Throwable {
++		try {
++			release();
++		} finally {
++			super.finalize();
++		}
++	}
+ 
+-	public void release() {}
++	private native long nativeCreate(int texName, boolean singleBufferMode, boolean detached);
++	private static native long nativeAcquireNativeWindow(long ptr);
++	private static native void nativeSetDefaultBufferSize(long ptr, int width, int height);
++	private static native int nativeAttachToGLContext(long ptr, int texName);
++	private static native int nativeDetachFromGLContext(long ptr);
++	private static native int nativeUpdateTexImage(long ptr);
++	private static native void nativeReleaseTexImage(long ptr);
++	private static native void nativeGetTransformMatrix(long ptr, float[] mtx);
++	private static native long nativeGetTimestamp(long ptr);
++	private static native int nativeGetCurrentWidth(long ptr);
++	private static native int nativeGetCurrentHeight(long ptr);
++	private static native byte[] nativeCopyCurrentPixels(long ptr);
++	private static native void nativeRelease(long ptr);
  }
 diff --git a/src/api-impl/android/graphics/drawable/Drawable.java b/src/api-impl/android/graphics/drawable/Drawable.java
 index a169e3f..0ef1207 100644
@@ -3305,6 +3717,115 @@ index 393ad46..afd6648 100644
  			}
  		}
  		return transformed_node;
+diff --git a/src/api-impl/android/view/Surface.java b/src/api-impl/android/view/Surface.java
+index bec4962..39d15f8 100644
+--- a/src/api-impl/android/view/Surface.java
++++ b/src/api-impl/android/view/Surface.java
+@@ -1,25 +1,103 @@
+ package android.view;
+ 
++import android.graphics.Bitmap;
++import android.graphics.Canvas;
++import android.graphics.Rect;
+ import android.graphics.SurfaceTexture;
+ 
+ public class Surface {
+ 	public long widget;
+ 	public long native_window;
++	private Bitmap lockedBitmap;
++	private Canvas lockedCanvas;
+ 
+ 	public Surface() {}
+ 
+-	public Surface(SurfaceTexture surfaceTexture) {}
++	public Surface(SurfaceTexture surfaceTexture) {
++		if (surfaceTexture == null)
++			throw new IllegalArgumentException("surfaceTexture must not be null");
++		this.native_window = surfaceTexture.acquireNativeWindow();
++	}
+ 
+ 	public boolean isValid() {
+ 		return widget != 0 || native_window != 0;
+ 	}
+ 
++	public Canvas lockCanvas(Rect inOutDirty) {
++		if (native_window == 0)
++			throw new IllegalStateException("Surface has no native window");
++		if (lockedCanvas != null)
++			throw new IllegalStateException("Surface is already locked");
++		int w = nativeGetWidth(native_window);
++		int h = nativeGetHeight(native_window);
++		if (w <= 0)
++			w = 1;
++		if (h <= 0)
++			h = 1;
++		if (inOutDirty != null) {
++			if (inOutDirty.isEmpty())
++				inOutDirty.set(0, 0, w, h);
++		}
++		lockedBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
++		lockedCanvas = new Canvas(lockedBitmap);
++		return lockedCanvas;
++	}
++
++	public Canvas lockHardwareCanvas() {
++		return lockCanvas(null);
++	}
++
++	public void unlockCanvasAndPost(Canvas canvas) {
++		if (canvas == null || canvas != lockedCanvas)
++			throw new IllegalArgumentException("canvas does not match locked Surface canvas");
++		Bitmap bmp = lockedBitmap;
++		lockedBitmap = null;
++		lockedCanvas = null;
++		if (bmp != null && native_window != 0) {
++			int w = bmp.getWidth();
++			int h = bmp.getHeight();
++			int[] argb = new int[w * h];
++			bmp.getPixels(argb, 0, w, 0, 0, w, h);
++			byte[] rgba = new byte[w * h * 4];
++			for (int i = 0; i < argb.length; i++) {
++				int px = argb[i];
++				int o = i * 4;
++				rgba[o] = (byte)((px >> 16) & 0xff);
++				rgba[o + 1] = (byte)((px >> 8) & 0xff);
++				rgba[o + 2] = (byte)(px & 0xff);
++				rgba[o + 3] = (byte)((px >> 24) & 0xff);
++			}
++			nativePostRgbaPixels(native_window, rgba, w, h);
++		}
++	}
++
++	public int setBuffersTransform(int transform) {
++		if (native_window == 0)
++			return -22;
++		return nativeSetBuffersTransform(native_window, transform);
++	}
++
+ 	private static native void nativeRelease(long nativeWindow);
++	private static native int nativeGetWidth(long nativeWindow);
++	private static native int nativeGetHeight(long nativeWindow);
++	private static native int nativeSetBuffersTransform(long nativeWindow, int transform);
++	private static native void nativePostRgbaPixels(long nativeWindow, byte[] rgba, int width, int height);
+ 
+ 	public void release() {
++		lockedBitmap = null;
++		lockedCanvas = null;
+ 		long nw = native_window;
+ 		native_window = 0;
+ 		if (nw != 0)
+ 			nativeRelease(nw);
+ 	}
++
++	@Override
++	protected void finalize() throws Throwable {
++		try {
++			release();
++		} finally {
++			super.finalize();
++		}
++	}
+ }
 diff --git a/src/api-impl/android/view/TextureView.java b/src/api-impl/android/view/TextureView.java
 index 2e9bb82..6481abe 100644
 --- a/src/api-impl/android/view/TextureView.java
@@ -3815,6 +4336,42 @@ index fa6e4e6..48ffe7b 100644
 +		return 0;
 +	}
  }
+diff --git a/src/api-impl/com/google/android/gles_jni/EGLImpl.java b/src/api-impl/com/google/android/gles_jni/EGLImpl.java
+index 8a5116b..8f34b1a 100644
+--- a/src/api-impl/com/google/android/gles_jni/EGLImpl.java
++++ b/src/api-impl/com/google/android/gles_jni/EGLImpl.java
+@@ -16,6 +16,7 @@
+ 
+ package com.google.android.gles_jni;
+ 
++import android.graphics.SurfaceTexture;
+ import android.view.Surface;
+ import android.view.SurfaceHolder;
+ import android.view.SurfaceView;
+@@ -70,14 +71,17 @@ public class EGLImpl implements EGL10 {
+ 		long eglSurfaceId;
+ 		if (sur != null) {
+ 			eglSurfaceId = native_eglCreateWindowSurface(display.native_egl_display, config.native_egl_config, sur, attrib_list);
+-		} /*else if (native_window instanceof SurfaceTexture) {
+-			eglSurfaceId = native_eglCreateWindowSurfaceTexture(display, config,
+-								      native_window, attrib_list);
+-		}*/
+-		else {
++		} else if (native_window instanceof SurfaceTexture) {
++			Surface tmp = new Surface((SurfaceTexture)native_window);
++			try {
++				eglSurfaceId = native_eglCreateWindowSurface(display.native_egl_display, config.native_egl_config, tmp, attrib_list);
++			} finally {
++				tmp.release();
++			}
++		} else {
+ 			throw new java.lang.UnsupportedOperationException(
+ 			    "eglCreateWindowSurface() can only be called with an instance of "
+-			    + "Surface, SurfaceView, SurfaceHolder or [FIXME]SurfaceTexture at the moment.");
++			    + "Surface, SurfaceView, SurfaceHolder or SurfaceTexture.");
+ 		}
+ 
+ 		if (eglSurfaceId == 0) {
 diff --git a/src/api-impl/meson.build b/src/api-impl/meson.build
 index 62d842f..1285e5d 100644
 --- a/src/api-impl/meson.build
@@ -3883,7 +4440,7 @@ index 62d842f..1285e5d 100644
  	'android/graphics/DrawFilter.java',
  	'android/graphics/NinePatch.java',
 diff --git a/src/libandroid/egl.c b/src/libandroid/egl.c
-index e12f840..e9ea470 100644
+index e12f840..bd9a9bd 100644
 --- a/src/libandroid/egl.c
 +++ b/src/libandroid/egl.c
 @@ -1,3 +1,5 @@
@@ -3963,11 +4520,11 @@ index e12f840..e9ea470 100644
  
  			glGenFramebuffers(1, &atl_surface->buffers[i].gl_framebuffer);
  			glBindFramebuffer(GL_FRAMEBUFFER, atl_surface->buffers[i].gl_framebuffer);
-@@ -463,8 +479,34 @@ EGLBoolean bionic_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
+@@ -463,8 +479,37 @@ EGLBoolean bionic_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
  	}
  	ATLSurface *atl_surface = surface;
  
-+	if (native_window->image_reader && atl_surface->back_buffer && atl_surface->width > 0 && atl_surface->height > 0) {
++	if ((native_window->image_reader || native_window->surface_texture) && atl_surface->back_buffer && atl_surface->width > 0 && atl_surface->height > 0) {
 +		glFinish();
 +		int32_t w = atl_surface->width;
 +		int32_t h = atl_surface->height;
@@ -3987,7 +4544,10 @@ index e12f840..e9ea470 100644
 +				       (size_t)row_stride);
 +			}
 +			int64_t ts_ns = g_get_monotonic_time() * 1000LL;
-+			atl_image_reader_submit_frame(native_window->image_reader, flipped, w, h, 1, row_stride, ts_ns);
++			if (native_window->image_reader)
++				atl_image_reader_submit_frame(native_window->image_reader, flipped, w, h, 1, row_stride, ts_ns);
++			if (native_window->surface_texture)
++				atl_surface_texture_submit_frame(native_window->surface_texture, flipped, w, h, row_stride, ts_ns, native_window->transform);
 +		}
 +		free(raw);
 +		free(flipped);
@@ -4328,7 +4888,7 @@ index 4f5d822..9c885ad 100644
  
  void AImage_deleteAsync(AImage *image, int releaseFenceFd)
 diff --git a/src/libandroid/native_window.c b/src/libandroid/native_window.c
-index 73d44a8..4e023ab 100644
+index 73d44a8..30a5860 100644
 --- a/src/libandroid/native_window.c
 +++ b/src/libandroid/native_window.c
 @@ -1,3 +1,5 @@
@@ -4337,15 +4897,54 @@ index 73d44a8..4e023ab 100644
  /*
   * parts of this file originally from AOSP:
   *
-@@ -128,6 +130,7 @@ void ANativeWindow_release(struct ANativeWindow *native_window)
+@@ -16,10 +18,24 @@
+  * limitations under the License.
+  */
+ 
++#include <pthread.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+ 
+ #include <EGL/egl.h>
++#include <EGL/eglext.h>
++#include <GLES2/gl2.h>
++#include <GLES2/gl2ext.h>
++
++#ifndef GL_TEXTURE_EXTERNAL_OES
++#define GL_TEXTURE_EXTERNAL_OES 0x8D65
++#endif
++#ifndef GL_TEXTURE_BINDING_EXTERNAL_OES
++#define GL_TEXTURE_BINDING_EXTERNAL_OES 0x8D67
++#endif
++#ifndef EGL_GL_TEXTURE_2D
++#define EGL_GL_TEXTURE_2D 0x30B1
++#endif
+ 
+ #include <wayland-client.h>
+ #include <wayland-egl.h>
+@@ -114,6 +130,8 @@ void ANativeWindow_acquire(struct ANativeWindow *native_window)
+ 	native_window->refcount++;
+ }
+ 
++static void surface_texture_release_ref_opaque(void *st_ptr);
++
+ void ANativeWindow_release(struct ANativeWindow *native_window)
+ {
+ 	if (!native_window)
+@@ -128,6 +146,12 @@ void ANativeWindow_release(struct ANativeWindow *native_window)
  		} else if (native_window->x11_display) {
  			XDestroyWindow(native_window->x11_display, native_window->egl_window);
  		}
++		if (native_window->surface_texture) {
++			void *st_ptr = native_window->surface_texture;
++			native_window->surface_texture = NULL;
++			surface_texture_release_ref_opaque(st_ptr);
++		}
 +		free(native_window->staging_pixels);
  		free(native_window);
  	}
  }
-@@ -157,7 +160,9 @@ int32_t ANativeWindow_getHeight(struct ANativeWindow *native_window)
+@@ -157,7 +181,9 @@ int32_t ANativeWindow_getHeight(struct ANativeWindow *native_window)
   */
  int32_t ANativeWindow_getFormat(ANativeWindow *window)
  {
@@ -4356,7 +4955,7 @@ index 73d44a8..4e023ab 100644
  }
  
  /**
-@@ -177,40 +182,86 @@ int32_t ANativeWindow_getFormat(ANativeWindow *window)
+@@ -177,40 +203,143 @@ int32_t ANativeWindow_getFormat(ANativeWindow *window)
   * \param format one of AHARDWAREBUFFER_FORMAT_* constants.
   * \return 0 for success, or a negative value on error.
   */
@@ -4407,7 +5006,7 @@ index 73d44a8..4e023ab 100644
                             ARect *inOutDirtyBounds)
  {
 -	return -1;
-+	if (!window || !outBuffer || !window->image_reader)
++	if (!window || !outBuffer || (!window->image_reader && !window->surface_texture))
 +		return -22;
 +	int32_t w = window->width;
 +	int32_t h = window->height;
@@ -4440,6 +5039,44 @@ index 73d44a8..4e023ab 100644
 +		inOutDirtyBounds->bottom = h;
 +	}
 +	return 0;
++}
++
++static uint8_t *convert_staging_to_rgba8888(const uint8_t *src, int32_t w, int32_t h, int32_t fmt, int32_t src_stride)
++{
++	size_t count = (size_t)w * (size_t)h;
++	uint8_t *dst = malloc(count * 4);
++	if (!dst)
++		return NULL;
++	for (int32_t y = 0; y < h; y++) {
++		const uint8_t *srow = src + (size_t)y * (size_t)src_stride;
++		uint8_t *drow = dst + (size_t)y * (size_t)w * 4;
++		if (fmt == 4) { /* RGB_565 */
++			for (int32_t x = 0; x < w; x++) {
++				uint16_t p = (uint16_t)srow[x * 2] | ((uint16_t)srow[x * 2 + 1] << 8);
++				uint8_t r = (uint8_t)((p >> 11) & 0x1f);
++				uint8_t g = (uint8_t)((p >> 5) & 0x3f);
++				uint8_t b = (uint8_t)(p & 0x1f);
++				drow[x * 4 + 0] = (uint8_t)((r << 3) | (r >> 2));
++				drow[x * 4 + 1] = (uint8_t)((g << 2) | (g >> 4));
++				drow[x * 4 + 2] = (uint8_t)((b << 3) | (b >> 2));
++				drow[x * 4 + 3] = 0xff;
++			}
++		} else if (fmt == 3) { /* RGB_888 */
++			for (int32_t x = 0; x < w; x++) {
++				drow[x * 4 + 0] = srow[x * 3 + 0];
++				drow[x * 4 + 1] = srow[x * 3 + 1];
++				drow[x * 4 + 2] = srow[x * 3 + 2];
++				drow[x * 4 + 3] = 0xff;
++			}
++		} else { /* RGBA_8888 / RGBX_8888 */
++			memcpy(drow, srow, (size_t)w * 4);
++			if (fmt == 2) { /* RGBX_8888 */
++				for (int32_t x = 0; x < w; x++)
++					drow[x * 4 + 3] = 0xff;
++			}
++		}
++	}
++	return dst;
  }
  
 -/**
@@ -4451,29 +5088,650 @@ index 73d44a8..4e023ab 100644
  int32_t ANativeWindow_unlockAndPost(ANativeWindow *window)
  {
 -	return -1;
-+	if (!window || !window->image_reader || !window->staging_pixels)
++	if (!window || (!window->image_reader && !window->surface_texture) || !window->staging_pixels)
 +		return -22;
 +	struct timespec ts;
 +	clock_gettime(CLOCK_MONOTONIC, &ts);
 +	int64_t ts_ns = (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
 +	int32_t fmt = window->format > 0 ? window->format : 1;
-+	atl_image_reader_submit_frame(window->image_reader, window->staging_pixels,
-+	                              window->staging_width, window->staging_height,
-+	                              fmt, window->staging_stride, ts_ns);
++	if (window->image_reader) {
++		atl_image_reader_submit_frame(window->image_reader, window->staging_pixels,
++		                              window->staging_width, window->staging_height,
++		                              fmt, window->staging_stride, ts_ns);
++	}
++	if (window->surface_texture) {
++		if (fmt == 1 && window->staging_stride == window->staging_width * 4) {
++			atl_surface_texture_submit_frame(window->surface_texture, window->staging_pixels,
++			                                 window->staging_width, window->staging_height,
++			                                 window->staging_stride, ts_ns, window->transform);
++		} else {
++			uint8_t *rgba = convert_staging_to_rgba8888(window->staging_pixels,
++			                                            window->staging_width, window->staging_height,
++			                                            fmt, window->staging_stride);
++			if (rgba) {
++				atl_surface_texture_submit_frame(window->surface_texture, rgba,
++				                                 window->staging_width, window->staging_height,
++				                                 window->staging_width * 4, ts_ns, window->transform);
++				free(rgba);
++			}
++		}
++	}
 +	return 0;
  }
  
  int32_t ANativeWindow_setFrameRate(ANativeWindow *window, float frameRate, int8_t compatibility)
+@@ -226,7 +355,10 @@ int32_t ANativeWindow_setFrameRate(ANativeWindow *window, float frameRate, int8_
+  */
+ int32_t ANativeWindow_setBuffersTransform(ANativeWindow *window, int32_t transform)
+ {
+-	return -1;
++	if (!window || (transform & ~0x7) != 0)
++		return -22; /* -EINVAL */
++	window->transform = transform;
++	return 0;
+ }
+ 
+ void wl_registry_global_handler(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
+@@ -411,9 +543,259 @@ ANativeWindow *ANativeWindow_fromSurface(JNIEnv *env, jobject surface)
+ 	return native_window;
+ }
+ 
++typedef struct ATLSurfaceTexture {
++	pthread_mutex_t lock;
++	int32_t refcount;
++	bool released;
++	bool detached;
++	bool single_buffer_mode;
++	uint32_t tex_name;
++	GLuint gl_backing_tex;
++	EGLImage gl_egl_image;
++	EGLDisplay gl_egl_display;
++	int32_t default_width;
++	int32_t default_height;
++	uint8_t *pending_rgba;
++	int32_t pending_width;
++	int32_t pending_height;
++	int32_t pending_transform;
++	int64_t pending_timestamp_ns;
++	bool has_pending;
++	uint8_t *current_rgba;
++	int32_t current_width;
++	int32_t current_height;
++	int32_t current_transform;
++	int64_t current_timestamp_ns;
++	float transform_matrix[16];
++	bool has_current;
++	JavaVM *jvm;
++	jweak java_obj;
++	struct ANativeWindow *window;
++} ATLSurfaceTexture;
++
++static void mat4_mul(float out[16], const float a[16], const float b[16])
++{
++	float r[16];
++	for (int col = 0; col < 4; col++) {
++		for (int row = 0; row < 4; row++) {
++			r[col * 4 + row] =
++			    a[0 * 4 + row] * b[col * 4 + 0] +
++			    a[1 * 4 + row] * b[col * 4 + 1] +
++			    a[2 * 4 + row] * b[col * 4 + 2] +
++			    a[3 * 4 + row] * b[col * 4 + 3];
++		}
++	}
++	memcpy(out, r, sizeof(r));
++}
++
++/* Matches AOSP GLConsumer::computeTransformMatrix: top-down buffer Y-flip composed with
++ * ANativeWindowTransform flags (MIRROR_HORIZONTAL, MIRROR_VERTICAL, ROTATE_90). */
++static void surface_texture_compute_matrix(int32_t transform, float out[16])
++{
++	static const float mtx_flip_h[16] = {
++		-1.f, 0.f, 0.f, 0.f,
++		 0.f, 1.f, 0.f, 0.f,
++		 0.f, 0.f, 1.f, 0.f,
++		 1.f, 0.f, 0.f, 1.f,
++	};
++	static const float mtx_flip_v[16] = {
++		 1.f,  0.f, 0.f, 0.f,
++		 0.f, -1.f, 0.f, 0.f,
++		 0.f,  0.f, 1.f, 0.f,
++		 0.f,  1.f, 0.f, 1.f,
++	};
++	static const float mtx_rot_90[16] = {
++		 0.f, 1.f, 0.f, 0.f,
++		-1.f, 0.f, 0.f, 0.f,
++		 0.f, 0.f, 1.f, 0.f,
++		 1.f, 0.f, 0.f, 1.f,
++	};
++	memcpy(out, mtx_flip_v, sizeof(mtx_flip_v));
++	if (transform & ANATIVEWINDOW_TRANSFORM_MIRROR_HORIZONTAL)
++		mat4_mul(out, out, mtx_flip_h);
++	if (transform & ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL)
++		mat4_mul(out, out, mtx_flip_v);
++	if (transform & ANATIVEWINDOW_TRANSFORM_ROTATE_90)
++		mat4_mul(out, out, mtx_rot_90);
++}
++
++static void surface_texture_release_ref(ATLSurfaceTexture *st)
++{
++	if (!st)
++		return;
++	bool destroy = false;
++	pthread_mutex_lock(&st->lock);
++	st->refcount--;
++	if (st->refcount <= 0)
++		destroy = true;
++	pthread_mutex_unlock(&st->lock);
++	if (destroy) {
++		pthread_mutex_destroy(&st->lock);
++		free(st->pending_rgba);
++		free(st->current_rgba);
++		free(st);
++	}
++}
++
++static void surface_texture_release_ref_opaque(void *st_ptr)
++{
++	surface_texture_release_ref((ATLSurfaceTexture *)st_ptr);
++}
++
++static void surface_texture_upload_to_gl_locked(ATLSurfaceTexture *st)
++{
++	if (!st->has_current || !st->current_rgba || st->current_width <= 0 || st->current_height <= 0 || st->tex_name == 0)
++		return;
++	EGLContext ctx = eglGetCurrentContext();
++	EGLDisplay dpy = eglGetCurrentDisplay();
++	if (ctx == EGL_NO_CONTEXT || dpy == EGL_NO_DISPLAY)
++		return;
++
++	GLint prev_unpack = 4;
++	glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_unpack);
++	GLint prev_2d = 0;
++	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_2d);
++	GLint prev_oes = 0;
++	glGetIntegerv(GL_TEXTURE_BINDING_EXTERNAL_OES, &prev_oes);
++	while (glGetError() != GL_NO_ERROR) {}
++
++	bool use_oes = ((GLuint)prev_oes == st->tex_name);
++	if (!use_oes) {
++		glBindTexture(GL_TEXTURE_2D, st->tex_name);
++		if (glGetError() != GL_NO_ERROR) {
++			use_oes = true;
++			glBindTexture(GL_TEXTURE_2D, (GLuint)prev_2d);
++		}
++	}
++
++	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++	if (!use_oes) {
++		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, st->current_width, st->current_height, 0,
++		             GL_RGBA, GL_UNSIGNED_BYTE, st->current_rgba);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++	} else {
++		static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC glEGLImageTargetTexture2DOES_fn = NULL;
++		if (!glEGLImageTargetTexture2DOES_fn)
++			glEGLImageTargetTexture2DOES_fn = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
++		if (glEGLImageTargetTexture2DOES_fn) {
++			if (!st->gl_backing_tex)
++				glGenTextures(1, &st->gl_backing_tex);
++			glBindTexture(GL_TEXTURE_2D, st->gl_backing_tex);
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, st->current_width, st->current_height, 0,
++			             GL_RGBA, GL_UNSIGNED_BYTE, st->current_rgba);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++			if (st->gl_egl_image) {
++				eglDestroyImage(st->gl_egl_display ? st->gl_egl_display : dpy, st->gl_egl_image);
++				st->gl_egl_image = NULL;
++			}
++			st->gl_egl_display = dpy;
++			st->gl_egl_image = eglCreateImage(dpy, ctx, EGL_GL_TEXTURE_2D,
++			                                  (EGLClientBuffer)(uintptr_t)st->gl_backing_tex, NULL);
++			if (st->gl_egl_image) {
++				glBindTexture(GL_TEXTURE_EXTERNAL_OES, st->tex_name);
++				glEGLImageTargetTexture2DOES_fn(GL_TEXTURE_EXTERNAL_OES, st->gl_egl_image);
++				glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++				glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++				glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++				glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++			}
++			glBindTexture(GL_TEXTURE_2D, (GLuint)prev_2d);
++		}
++	}
++	glPixelStorei(GL_UNPACK_ALIGNMENT, prev_unpack);
++	while (glGetError() != GL_NO_ERROR) {}
++}
++
++void atl_surface_texture_submit_frame(void *st_ptr, const uint8_t *rgba_pixels, int32_t width, int32_t height, int32_t row_stride, int64_t timestamp_ns, int32_t transform)
++{
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)st_ptr;
++	if (!st || !rgba_pixels || width <= 0 || height <= 0 || row_stride < width * 4)
++		return;
++	size_t tightly_packed = (size_t)width * (size_t)height * 4;
++	if (tightly_packed == 0 || tightly_packed > (size_t)INT32_MAX)
++		return;
++	uint8_t *copy = malloc(tightly_packed);
++	if (!copy)
++		return;
++	if (row_stride == width * 4) {
++		memcpy(copy, rgba_pixels, tightly_packed);
++	} else {
++		for (int32_t y = 0; y < height; y++) {
++			memcpy(copy + (size_t)y * (size_t)width * 4,
++			       rgba_pixels + (size_t)y * (size_t)row_stride,
++			       (size_t)width * 4);
++		}
++	}
++
++	JavaVM *jvm = NULL;
++	jweak weak_obj = NULL;
++	pthread_mutex_lock(&st->lock);
++	if (st->released) {
++		pthread_mutex_unlock(&st->lock);
++		free(copy);
++		return;
++	}
++	free(st->pending_rgba);
++	st->pending_rgba = copy;
++	st->pending_width = width;
++	st->pending_height = height;
++	st->pending_transform = transform & 0x7;
++	st->pending_timestamp_ns = timestamp_ns;
++	st->has_pending = true;
++	jvm = st->jvm;
++	weak_obj = st->java_obj;
++	st->refcount++;
++	pthread_mutex_unlock(&st->lock);
++
++	if (jvm && weak_obj) {
++		JNIEnv *env = NULL;
++		bool attached = false;
++		jint env_res = (*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6);
++		if (env_res == JNI_EDETACHED) {
++			if ((*jvm)->AttachCurrentThread(jvm, (void **)&env, NULL) == JNI_OK)
++				attached = true;
++		}
++		if (env) {
++			jobject local_obj = (*env)->NewLocalRef(env, weak_obj);
++			if (local_obj) {
++				jclass cls = (*env)->GetObjectClass(env, local_obj);
++				if (cls) {
++					jmethodID mid = (*env)->GetMethodID(env, cls, "dispatchFrameAvailable", "()V");
++					if (mid)
++						(*env)->CallVoidMethod(env, local_obj, mid);
++					(*env)->DeleteLocalRef(env, cls);
++				}
++				if ((*env)->ExceptionCheck(env))
++					(*env)->ExceptionClear(env);
++				(*env)->DeleteLocalRef(env, local_obj);
++			}
++			if (attached)
++				(*jvm)->DetachCurrentThread(jvm);
++		}
++	}
++	surface_texture_release_ref(st);
++}
++
+ ANativeWindow *ANativeWindow_fromSurfaceTexture(JNIEnv *env, jobject surfaceTexture)
+ {
+-	return NULL;
++	if (!env || !surfaceTexture)
++		return NULL;
++	jlong ptr = _GET_LONG_FIELD(surfaceTexture, "native_ptr");
++	if (ptr == 0)
++		return NULL;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	struct ANativeWindow *win = NULL;
++	pthread_mutex_lock(&st->lock);
++	if (!st->released && st->window) {
++		win = st->window;
++		ANativeWindow_acquire(win);
++	}
++	pthread_mutex_unlock(&st->lock);
++	return win;
+ }
+ 
+ // FIXME 1.5: this most likely belongs elsewhere
+@@ -709,3 +1091,326 @@ JNIEXPORT void JNICALL Java_android_view_Surface_nativeRelease(JNIEnv *env, jcla
+ 	if (native_window_ptr != 0)
+ 		ANativeWindow_release((struct ANativeWindow *)_PTR(native_window_ptr));
+ }
++
++JNIEXPORT jint JNICALL Java_android_view_Surface_nativeGetWidth(JNIEnv *env, jclass clazz, jlong native_window_ptr)
++{
++	(void)env;
++	(void)clazz;
++	return native_window_ptr != 0 ? ANativeWindow_getWidth((struct ANativeWindow *)_PTR(native_window_ptr)) : 0;
++}
++
++JNIEXPORT jint JNICALL Java_android_view_Surface_nativeGetHeight(JNIEnv *env, jclass clazz, jlong native_window_ptr)
++{
++	(void)env;
++	(void)clazz;
++	return native_window_ptr != 0 ? ANativeWindow_getHeight((struct ANativeWindow *)_PTR(native_window_ptr)) : 0;
++}
++
++JNIEXPORT jint JNICALL Java_android_view_Surface_nativeSetBuffersTransform(JNIEnv *env, jclass clazz, jlong native_window_ptr, jint transform)
++{
++	(void)env;
++	(void)clazz;
++	if (native_window_ptr == 0)
++		return -22;
++	return ANativeWindow_setBuffersTransform((struct ANativeWindow *)_PTR(native_window_ptr), transform);
++}
++
++JNIEXPORT void JNICALL Java_android_view_Surface_nativePostRgbaPixels(JNIEnv *env, jclass clazz, jlong native_window_ptr, jbyteArray rgba_arr, jint width, jint height)
++{
++	(void)clazz;
++	if (native_window_ptr == 0 || !rgba_arr || width <= 0 || height <= 0)
++		return;
++	jsize len = (*env)->GetArrayLength(env, rgba_arr);
++	int64_t expected = (int64_t)width * (int64_t)height * 4LL;
++	if ((int64_t)len < expected)
++		return;
++	struct ANativeWindow *nw = (struct ANativeWindow *)_PTR(native_window_ptr);
++	jbyte *bytes = (*env)->GetByteArrayElements(env, rgba_arr, NULL);
++	if (!bytes)
++		return;
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	int64_t ts_ns = (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
++	if (nw->width <= 0 || nw->height <= 0) {
++		nw->width = width;
++		nw->height = height;
++	}
++	if (nw->surface_texture) {
++		atl_surface_texture_submit_frame(nw->surface_texture, (const uint8_t *)bytes,
++		                                 width, height, width * 4, ts_ns, nw->transform);
++	}
++	if (nw->image_reader) {
++		atl_image_reader_submit_frame(nw->image_reader, (const uint8_t *)bytes,
++		                              width, height, 1, width * 4, ts_ns);
++	}
++	(*env)->ReleaseByteArrayElements(env, rgba_arr, bytes, JNI_ABORT);
++}
++
++JNIEXPORT jlong JNICALL Java_android_graphics_SurfaceTexture_nativeCreate(JNIEnv *env, jobject thiz, jint texName, jboolean singleBufferMode, jboolean detached)
++{
++	ATLSurfaceTexture *st = calloc(1, sizeof(ATLSurfaceTexture));
++	if (!st)
++		return 0;
++	if (pthread_mutex_init(&st->lock, NULL) != 0) {
++		free(st);
++		return 0;
++	}
++	st->window = calloc(1, sizeof(struct ANativeWindow));
++	if (!st->window) {
++		pthread_mutex_destroy(&st->lock);
++		free(st);
++		return 0;
++	}
++	/* 1 ref for the Java SurfaceTexture object + 1 ref owned by st->window->surface_texture */
++	st->refcount = 2;
++	st->detached = detached ? true : false;
++	st->single_buffer_mode = singleBufferMode ? true : false;
++	st->tex_name = detached ? 0U : (uint32_t)texName;
++	st->default_width = 1;
++	st->default_height = 1;
++	surface_texture_compute_matrix(ANATIVEWINDOW_TRANSFORM_IDENTITY, st->transform_matrix);
++	st->window->refcount = 1;
++	st->window->width = 1;
++	st->window->height = 1;
++	st->window->format = 1;
++	st->window->transform = ANATIVEWINDOW_TRANSFORM_IDENTITY;
++	st->window->surface_texture = st;
++	if ((*env)->GetJavaVM(env, &st->jvm) == JNI_OK)
++		st->java_obj = (*env)->NewWeakGlobalRef(env, thiz);
++	return _INTPTR(st);
++}
++
++JNIEXPORT jlong JNICALL Java_android_graphics_SurfaceTexture_nativeAcquireNativeWindow(JNIEnv *env, jclass clazz, jlong ptr)
++{
++	(void)env;
++	(void)clazz;
++	if (ptr == 0)
++		return 0;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	struct ANativeWindow *win = NULL;
++	pthread_mutex_lock(&st->lock);
++	if (!st->released && st->window) {
++		win = st->window;
++		ANativeWindow_acquire(win);
++	}
++	pthread_mutex_unlock(&st->lock);
++	return _INTPTR(win);
++}
++
++JNIEXPORT void JNICALL Java_android_graphics_SurfaceTexture_nativeSetDefaultBufferSize(JNIEnv *env, jclass clazz, jlong ptr, jint width, jint height)
++{
++	(void)env;
++	(void)clazz;
++	if (ptr == 0 || width <= 0 || height <= 0)
++		return;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	pthread_mutex_lock(&st->lock);
++	st->default_width = width;
++	st->default_height = height;
++	if (st->window) {
++		st->window->width = width;
++		st->window->height = height;
++	}
++	pthread_mutex_unlock(&st->lock);
++}
++
++JNIEXPORT jint JNICALL Java_android_graphics_SurfaceTexture_nativeAttachToGLContext(JNIEnv *env, jclass clazz, jlong ptr, jint texName)
++{
++	(void)env;
++	(void)clazz;
++	if (ptr == 0)
++		return -1;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	pthread_mutex_lock(&st->lock);
++	if (st->released) {
++		pthread_mutex_unlock(&st->lock);
++		return -1;
++	}
++	st->tex_name = (uint32_t)texName;
++	st->detached = false;
++	surface_texture_upload_to_gl_locked(st);
++	pthread_mutex_unlock(&st->lock);
++	return 0;
++}
++
++JNIEXPORT jint JNICALL Java_android_graphics_SurfaceTexture_nativeDetachFromGLContext(JNIEnv *env, jclass clazz, jlong ptr)
++{
++	(void)env;
++	(void)clazz;
++	if (ptr == 0)
++		return -1;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	pthread_mutex_lock(&st->lock);
++	if (st->released) {
++		pthread_mutex_unlock(&st->lock);
++		return -1;
++	}
++	if (st->gl_egl_image && st->gl_egl_display) {
++		eglDestroyImage(st->gl_egl_display, st->gl_egl_image);
++		st->gl_egl_image = NULL;
++	}
++	if (st->gl_backing_tex && eglGetCurrentContext() != EGL_NO_CONTEXT) {
++		glDeleteTextures(1, &st->gl_backing_tex);
++		st->gl_backing_tex = 0;
++	}
++	st->tex_name = 0;
++	st->detached = true;
++	pthread_mutex_unlock(&st->lock);
++	return 0;
++}
++
++JNIEXPORT jint JNICALL Java_android_graphics_SurfaceTexture_nativeUpdateTexImage(JNIEnv *env, jclass clazz, jlong ptr)
++{
++	(void)env;
++	(void)clazz;
++	if (ptr == 0)
++		return -1;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	pthread_mutex_lock(&st->lock);
++	if (st->released) {
++		pthread_mutex_unlock(&st->lock);
++		return -1;
++	}
++	if (st->detached) {
++		pthread_mutex_unlock(&st->lock);
++		return -2;
++	}
++	if (st->has_pending) {
++		free(st->current_rgba);
++		st->current_rgba = st->pending_rgba;
++		st->pending_rgba = NULL;
++		st->current_width = st->pending_width;
++		st->current_height = st->pending_height;
++		st->current_transform = st->pending_transform;
++		st->current_timestamp_ns = st->pending_timestamp_ns;
++		st->has_current = true;
++		st->has_pending = false;
++		surface_texture_compute_matrix(st->current_transform, st->transform_matrix);
++	}
++	surface_texture_upload_to_gl_locked(st);
++	pthread_mutex_unlock(&st->lock);
++	return 0;
++}
++
++JNIEXPORT void JNICALL Java_android_graphics_SurfaceTexture_nativeReleaseTexImage(JNIEnv *env, jclass clazz, jlong ptr)
++{
++	(void)env;
++	(void)clazz;
++	if (ptr == 0)
++		return;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	pthread_mutex_lock(&st->lock);
++	free(st->current_rgba);
++	st->current_rgba = NULL;
++	st->current_width = 0;
++	st->current_height = 0;
++	st->has_current = false;
++	pthread_mutex_unlock(&st->lock);
++}
++
++JNIEXPORT void JNICALL Java_android_graphics_SurfaceTexture_nativeGetTransformMatrix(JNIEnv *env, jclass clazz, jlong ptr, jfloatArray out_mtx)
++{
++	(void)clazz;
++	if (ptr == 0 || !out_mtx || (*env)->GetArrayLength(env, out_mtx) < 16)
++		return;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	float tmp[16];
++	pthread_mutex_lock(&st->lock);
++	memcpy(tmp, st->transform_matrix, sizeof(tmp));
++	pthread_mutex_unlock(&st->lock);
++	(*env)->SetFloatArrayRegion(env, out_mtx, 0, 16, tmp);
++}
++
++JNIEXPORT jlong JNICALL Java_android_graphics_SurfaceTexture_nativeGetTimestamp(JNIEnv *env, jclass clazz, jlong ptr)
++{
++	(void)env;
++	(void)clazz;
++	if (ptr == 0)
++		return 0;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	pthread_mutex_lock(&st->lock);
++	jlong ts = st->current_timestamp_ns;
++	pthread_mutex_unlock(&st->lock);
++	return ts;
++}
++
++JNIEXPORT jint JNICALL Java_android_graphics_SurfaceTexture_nativeGetCurrentWidth(JNIEnv *env, jclass clazz, jlong ptr)
++{
++	(void)env;
++	(void)clazz;
++	if (ptr == 0)
++		return 0;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	pthread_mutex_lock(&st->lock);
++	jint w = st->has_current ? st->current_width : 0;
++	pthread_mutex_unlock(&st->lock);
++	return w;
++}
++
++JNIEXPORT jint JNICALL Java_android_graphics_SurfaceTexture_nativeGetCurrentHeight(JNIEnv *env, jclass clazz, jlong ptr)
++{
++	(void)env;
++	(void)clazz;
++	if (ptr == 0)
++		return 0;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	pthread_mutex_lock(&st->lock);
++	jint h = st->has_current ? st->current_height : 0;
++	pthread_mutex_unlock(&st->lock);
++	return h;
++}
++
++JNIEXPORT jbyteArray JNICALL Java_android_graphics_SurfaceTexture_nativeCopyCurrentPixels(JNIEnv *env, jclass clazz, jlong ptr)
++{
++	(void)clazz;
++	if (ptr == 0)
++		return NULL;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	pthread_mutex_lock(&st->lock);
++	if (!st->has_current || !st->current_rgba || st->current_width <= 0 || st->current_height <= 0) {
++		pthread_mutex_unlock(&st->lock);
++		return NULL;
++	}
++	jsize sz = (jsize)((int64_t)st->current_width * (int64_t)st->current_height * 4LL);
++	jbyteArray arr = (*env)->NewByteArray(env, sz);
++	if (arr)
++		(*env)->SetByteArrayRegion(env, arr, 0, sz, (const jbyte *)st->current_rgba);
++	pthread_mutex_unlock(&st->lock);
++	return arr;
++}
++
++JNIEXPORT void JNICALL Java_android_graphics_SurfaceTexture_nativeRelease(JNIEnv *env, jclass clazz, jlong ptr)
++{
++	(void)clazz;
++	if (ptr == 0)
++		return;
++	ATLSurfaceTexture *st = (ATLSurfaceTexture *)_PTR(ptr);
++	struct ANativeWindow *win = NULL;
++	jweak weak_obj = NULL;
++	pthread_mutex_lock(&st->lock);
++	st->released = true;
++	win = st->window;
++	st->window = NULL;
++	weak_obj = st->java_obj;
++	st->java_obj = NULL;
++	if (st->gl_egl_image && st->gl_egl_display) {
++		eglDestroyImage(st->gl_egl_display, st->gl_egl_image);
++		st->gl_egl_image = NULL;
++	}
++	if (st->gl_backing_tex && eglGetCurrentContext() != EGL_NO_CONTEXT) {
++		glDeleteTextures(1, &st->gl_backing_tex);
++		st->gl_backing_tex = 0;
++	}
++	free(st->pending_rgba);
++	st->pending_rgba = NULL;
++	st->has_pending = false;
++	free(st->current_rgba);
++	st->current_rgba = NULL;
++	st->has_current = false;
++	pthread_mutex_unlock(&st->lock);
++	if (weak_obj && env)
++		(*env)->DeleteWeakGlobalRef(env, weak_obj);
++	if (win)
++		ANativeWindow_release(win);
++	surface_texture_release_ref(st);
++}
 diff --git a/src/libandroid/native_window.h b/src/libandroid/native_window.h
-index de8186f..3a84882 100644
+index de8186f..ac5d3e1 100644
 --- a/src/libandroid/native_window.h
 +++ b/src/libandroid/native_window.h
-@@ -15,8 +15,16 @@ struct ANativeWindow {
+@@ -15,8 +15,19 @@ struct ANativeWindow {
  	int refcount;
  	int width;
  	int height;
 +	int32_t format;
++	int32_t transform;
 +	void *image_reader;
++	void *surface_texture;
 +	uint8_t *staging_pixels;
 +	int32_t staging_width;
 +	int32_t staging_height;
@@ -4481,6 +5739,7 @@ index de8186f..3a84882 100644
  };
  
 +void atl_image_reader_submit_frame(void *reader_ptr, const uint8_t *pixels, int32_t width, int32_t height, int32_t format, int32_t row_stride, int64_t timestamp_ns);
++void atl_surface_texture_submit_frame(void *st_ptr, const uint8_t *rgba_pixels, int32_t width, int32_t height, int32_t row_stride, int64_t timestamp_ns, int32_t transform);
 +
  struct ANativeWindow *ANativeWindow_fromSurface(JNIEnv *env, jobject surface);
  EGLSurface bionic_eglCreateWindowSurface(EGLDisplay display, EGLConfig config, struct ANativeWindow *native_window, EGLint const *attrib_list);

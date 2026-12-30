@@ -9,9 +9,9 @@
 //! `neodesk_core::cluster::sha256_hex`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +35,7 @@ const PROOF_OF_ROTATION_ATTR_ID: u32 = 0x3ba0_6f8c;
 const MAX_SIG_BLOCK_SIZE: u64 = 64 * 1024 * 1024;
 const CHUNK_SIZE_1MIB: usize = 1_048_576;
 const VERITY_CHUNK_SIZE: usize = 4096;
+const VERITY_SALT_LEN: usize = 8;
 const TARGET_ANDROID_API: u32 = 34;
 
 // Standard Android APK Signature Scheme v2/v3 algorithm IDs.
@@ -120,26 +121,106 @@ impl ApkSignatureInfo {
 
 struct ScopedTempDir {
     path: PathBuf,
+    file_seq: AtomicU64,
+}
+
+fn random_temp_nonce() -> String {
+    let mut raw = [0_u8; 16];
+    if let Ok(mut f) = File::open("/dev/urandom")
+        && f.read_exact(&mut raw).is_ok()
+    {
+        let mut out = String::with_capacity(32);
+        for b in raw {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "{b:02x}");
+        }
+        return out;
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{nanos:032x}")
+}
+
+fn preferred_temp_parent_dir() -> PathBuf {
+    if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR")
+        && !rt.is_empty()
+    {
+        let p = PathBuf::from(rt);
+        if fs::symlink_metadata(&p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+            return p;
+        }
+    }
+    std::env::temp_dir()
 }
 
 impl ScopedTempDir {
-    fn new() -> Result<Self, String> {
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("neodesk-apksig-{}-{seq}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).map_err(|err| format!("Could not create signature verification temp dir: {err}"))?;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o700));
-        Ok(Self { path })
+    fn new_in(base: &Path) -> Result<Self, String> {
+        for _ in 0..32 {
+            let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let nonce = random_temp_nonce();
+            let path = base.join(format!("neodesk-apksig-{}-{seq}-{nonce}", std::process::id()));
+            // Atomic `mkdir(path, 0700)` — never accepts a pre-existing or attacker-owned directory/symlink.
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {
+                    let meta = fs::symlink_metadata(&path)
+                        .map_err(|err| format!("Could not verify signature verification temp dir: {err}"))?;
+                    if meta.file_type().is_symlink() || !meta.is_dir() {
+                        return Err("Signature verification temp dir is not a private directory.".to_owned());
+                    }
+                    return Ok(Self { path, file_seq: AtomicU64::new(1) });
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(format!("Could not create signature verification temp dir: {err}")),
+            }
+        }
+        Err("Could not allocate a unique signature verification temp dir.".to_owned())
     }
 
-    fn path(&self) -> &Path {
-        &self.path
+    fn new() -> Result<Self, String> {
+        let preferred = preferred_temp_parent_dir();
+        Self::new_in(&preferred).or_else(|_| {
+            let fallback = std::env::temp_dir();
+            if fallback == preferred {
+                Err("Could not create signature verification temp dir.".to_owned())
+            } else {
+                Self::new_in(&fallback)
+            }
+        })
+    }
+
+    /// Create a brand-new private `0600` file using `O_CREAT | O_EXCL` (`create_new(true)`),
+    /// which is kernel-guaranteed on POSIX never to follow a symlink or overwrite an existing entry.
+    fn write_private_file(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+        let target = self.path.join(name);
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&target)
+            .map_err(|err| format!("Could not create private verification file: {err}"))?;
+        f.write_all(bytes).map_err(|err| format!("Could not write private verification file: {err}"))?;
+        Ok(target)
+    }
+
+    fn write_unique_private_file(&self, suffix: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+        let id = self.file_seq.fetch_add(1, Ordering::Relaxed);
+        self.write_private_file(&format!("f{id}-{suffix}"), bytes)
+    }
+
+    fn allocate_output_path(&self, suffix: &str) -> Result<PathBuf, String> {
+        let id = self.file_seq.fetch_add(1, Ordering::Relaxed);
+        let target = self.path.join(format!("out{id}-{suffix}"));
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err("Unexpected path collision in private verification directory.".to_owned());
+        }
+        Ok(target)
     }
 }
 
 impl Drop for ScopedTempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        if fs::symlink_metadata(&self.path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 
@@ -388,9 +469,9 @@ fn extract_cert_spki_pem_and_der(
     tag: &str,
     cert_der: &[u8],
 ) -> Result<(PathBuf, Vec<u8>), String> {
-    let cert_path = tmp.path().join(format!("{tag}.cert.der"));
-    let pub_path = tmp.path().join(format!("{tag}.pub.pem"));
-    fs::write(&cert_path, cert_der).map_err(|err| format!("Could not stage cert: {err}"))?;
+    let cert_path = tmp
+        .write_unique_private_file(&format!("{tag}.cert.der"), cert_der)
+        .map_err(|err| format!("Could not stage cert: {err}"))?;
     let out = Command::new(OPENSSL_BIN)
         .args(["x509", "-inform", "DER", "-in"])
         .arg(&cert_path)
@@ -405,7 +486,9 @@ fn extract_cert_spki_pem_and_der(
     let pem = String::from_utf8(out.stdout).map_err(|_| "OpenSSL returned non-UTF-8 public key PEM.".to_owned())?;
     let ders = pem_blocks_to_der(&pem, "PUBLIC KEY")?;
     let spki_der = ders.into_iter().next().ok_or_else(|| "Certificate contained no public key.".to_owned())?;
-    fs::write(&pub_path, pem.as_bytes()).map_err(|err| format!("Could not stage public key: {err}"))?;
+    let pub_path = tmp
+        .write_unique_private_file(&format!("{tag}.pub.pem"), pem.as_bytes())
+        .map_err(|err| format!("Could not stage public key: {err}"))?;
     Ok((pub_path, spki_der))
 }
 
@@ -430,10 +513,12 @@ fn verify_sig_with_pub_pem(
     signed_data: &[u8],
     signature: &[u8],
 ) -> Result<(), String> {
-    let data_path = tmp.path().join(format!("{tag}.data"));
-    let sig_path = tmp.path().join(format!("{tag}.sig"));
-    fs::write(&data_path, signed_data).map_err(|err| format!("Could not stage signed data: {err}"))?;
-    fs::write(&sig_path, signature).map_err(|err| format!("Could not stage signature: {err}"))?;
+    let data_path = tmp
+        .write_unique_private_file(&format!("{tag}.data"), signed_data)
+        .map_err(|err| format!("Could not stage signed data: {err}"))?;
+    let sig_path = tmp
+        .write_unique_private_file(&format!("{tag}.sig"), signature)
+        .map_err(|err| format!("Could not stage signature: {err}"))?;
 
     let mut cmd = Command::new(OPENSSL_BIN);
     cmd.arg("dgst");
@@ -567,18 +652,20 @@ fn compute_verity_digest(file: &mut File, layout: &ZipLayout, sig_block_start: u
         .and_then(|v| v.checked_add(sec4_len))
         .ok_or_else(|| "APK verity length overflow.".to_owned())?;
 
+    // Android APK Verity Merkle tree hashes every 4,096-byte block on every level prefixed with
+    // an 8-byte zero salt (`VerityBuilder.DEFAULT_SALT = new byte[8]`).
     let mut level: Vec<u8> = Vec::new();
-    let mut block = [0_u8; VERITY_CHUNK_SIZE];
+    let mut salted_block = [0_u8; VERITY_SALT_LEN + VERITY_CHUNK_SIZE];
     let mut filled = 0_usize;
 
     let mut feed = |mut bytes: &[u8]| -> Result<(), String> {
         while !bytes.is_empty() {
             let take = (VERITY_CHUNK_SIZE - filled).min(bytes.len());
-            block[filled..filled + take].copy_from_slice(&bytes[..take]);
+            salted_block[VERITY_SALT_LEN + filled..VERITY_SALT_LEN + filled + take].copy_from_slice(&bytes[..take]);
             filled += take;
             bytes = &bytes[take..];
             if filled == VERITY_CHUNK_SIZE {
-                level.extend_from_slice(&sha256_bytes(&block)?);
+                level.extend_from_slice(&sha256_bytes(&salted_block)?);
                 filled = 0;
             }
         }
@@ -597,24 +684,21 @@ fn compute_verity_digest(file: &mut File, layout: &ZipLayout, sig_block_start: u
     }
     feed(&patched_eocd)?;
     if filled > 0 {
-        block[filled..].fill(0);
-        level.extend_from_slice(&sha256_bytes(&block)?);
+        salted_block[VERITY_SALT_LEN + filled..].fill(0);
+        level.extend_from_slice(&sha256_bytes(&salted_block)?);
     }
     if level.is_empty() {
-        block.fill(0);
-        level.extend_from_slice(&sha256_bytes(&block)?);
+        salted_block[VERITY_SALT_LEN..].fill(0);
+        level.extend_from_slice(&sha256_bytes(&salted_block)?);
     }
 
+    let mut salted_node = [0_u8; VERITY_SALT_LEN + VERITY_CHUNK_SIZE];
     while level.len() > 32 {
         let mut next = Vec::with_capacity(level.len().div_ceil(VERITY_CHUNK_SIZE) * 32);
         for chunk in level.chunks(VERITY_CHUNK_SIZE) {
-            if chunk.len() == VERITY_CHUNK_SIZE {
-                next.extend_from_slice(&sha256_bytes(chunk)?);
-            } else {
-                let mut padded = [0_u8; VERITY_CHUNK_SIZE];
-                padded[..chunk.len()].copy_from_slice(chunk);
-                next.extend_from_slice(&sha256_bytes(&padded)?);
-            }
+            salted_node[VERITY_SALT_LEN..VERITY_SALT_LEN + chunk.len()].copy_from_slice(chunk);
+            salted_node[VERITY_SALT_LEN + chunk.len()..].fill(0);
+            next.extend_from_slice(&sha256_bytes(&salted_node)?);
         }
         level = next;
     }
@@ -1038,11 +1122,13 @@ fn verify_v1_jar_signature(
         }
 
         // Verify PKCS#7 CMS detached signature over raw .SF bytes and extract the exact signer cert(s).
-        let sig_path = tmp.path().join(format!("v1-{idx}.sig"));
-        let sf_path = tmp.path().join(format!("v1-{idx}.sf"));
-        let signer_pem_path = tmp.path().join(format!("v1-{idx}.signer.pem"));
-        fs::write(&sig_path, &sig_bytes).map_err(|err| format!("Could not stage v1 sig: {err}"))?;
-        fs::write(&sf_path, &sf_bytes).map_err(|err| format!("Could not stage v1 .SF: {err}"))?;
+        let sig_path = tmp
+            .write_unique_private_file(&format!("v1-{idx}.sig"), &sig_bytes)
+            .map_err(|err| format!("Could not stage v1 sig: {err}"))?;
+        let sf_path = tmp
+            .write_unique_private_file(&format!("v1-{idx}.sf"), &sf_bytes)
+            .map_err(|err| format!("Could not stage v1 .SF: {err}"))?;
+        let signer_pem_path = tmp.allocate_output_path(&format!("v1-{idx}.signer.pem"))?;
 
         let out = Command::new(OPENSSL_BIN)
             .args(["cms", "-verify", "-binary", "-inform", "DER", "-in"])
@@ -1076,6 +1162,9 @@ fn verify_v1_jar_signature(
             }
         }
 
+        if !fs::symlink_metadata(&signer_pem_path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
+            return Err("Verified signer certificate output is not a regular file.".to_owned());
+        }
         let signer_pem = fs::read_to_string(&signer_pem_path)
             .map_err(|err| format!("Could not read verified signer cert: {err}"))?;
         let cert_ders = pem_blocks_to_der(&signer_pem, "CERTIFICATE")?;
@@ -1621,5 +1710,182 @@ mod tests {
         let err = read_sig_zip_entry(&zip_path, &mut file, entry, 4096)
             .expect_err("streaming extractor must abort deflated bomb");
         assert!(err.contains("exceeds maximum allowed size"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn scoped_temp_dir_creates_atomic_private_dir_and_rejects_symlinks() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let parent = tempfile::tempdir().expect("parent tempdir");
+        let td = ScopedTempDir::new_in(parent.path()).expect("atomic temp dir");
+        let dir_meta = fs::symlink_metadata(&td.path).expect("meta");
+        assert!(dir_meta.is_dir() && !dir_meta.file_type().is_symlink());
+        assert_eq!(dir_meta.permissions().mode() & 0o777, 0o700, "temp dir must be mode 0700");
+
+        let ok_file = td.write_private_file("v1-0.sf", b"safe-sf").expect("write private file");
+        let file_meta = fs::symlink_metadata(&ok_file).expect("file meta");
+        assert_eq!(file_meta.permissions().mode() & 0o777, 0o600, "staged file must be mode 0600");
+
+        // Pre-planted symlink inside temp dir MUST be rejected atomically without touching the target.
+        let victim = parent.path().join("victim-bashrc");
+        fs::write(&victim, b"original-bashrc").expect("write victim");
+        std::os::unix::fs::symlink(&victim, td.path.join("raced.sf")).expect("plant symlink");
+        assert!(
+            td.write_private_file("raced.sf", b"evil-payload").is_err(),
+            "create_new(true) must never follow a symlink"
+        );
+        assert_eq!(fs::read(&victim).expect("victim intact"), b"original-bashrc");
+
+        let saved_path = td.path.clone();
+        drop(td);
+        assert!(!saved_path.exists(), "ScopedTempDir drop must clean up private directory");
+    }
+
+    fn sign_apk_v2_verity(
+        tmp_dir: &Path,
+        unsigned_zip: &[u8],
+        key_path: &Path,
+        cert_der: &[u8],
+        spki_der: &[u8],
+    ) -> Vec<u8> {
+        let cd_pos = unsigned_zip.windows(4).position(|w| w == ZIP_CD_SIG).expect("cd");
+        let eocd_pos = unsigned_zip.windows(4).rposition(|w| w == ZIP_EOCD_SIG).expect("eocd");
+        let sec1 = &unsigned_zip[..cd_pos];
+        let sec3 = &unsigned_zip[cd_pos..eocd_pos];
+        let sec4 = &unsigned_zip[eocd_pos..];
+
+        // Independent reference implementation of Android's 8-byte zero-salted Verity Merkle tree.
+        let mut raw = Vec::with_capacity(sec1.len() + sec3.len() + sec4.len());
+        raw.extend_from_slice(sec1);
+        raw.extend_from_slice(sec3);
+        raw.extend_from_slice(sec4);
+        let total_len = raw.len() as u64;
+
+        let hash_salted_page = |chunk: &[u8]| -> [u8; 32] {
+            let mut page = [0_u8; VERITY_SALT_LEN + VERITY_CHUNK_SIZE];
+            page[VERITY_SALT_LEN..VERITY_SALT_LEN + chunk.len()].copy_from_slice(chunk);
+            sha256_bytes(&page).expect("sha256")
+        };
+
+        let mut level: Vec<u8> = Vec::new();
+        for chunk in raw.chunks(VERITY_CHUNK_SIZE) {
+            level.extend_from_slice(&hash_salted_page(chunk));
+        }
+        while level.len() > 32 {
+            let mut next = Vec::new();
+            for chunk in level.chunks(VERITY_CHUNK_SIZE) {
+                next.extend_from_slice(&hash_salted_page(chunk));
+            }
+            level = next;
+        }
+        let mut verity_digest = Vec::with_capacity(40);
+        verity_digest.extend_from_slice(&level);
+        verity_digest.extend_from_slice(&total_len.to_le_bytes());
+
+        let put_len_prefixed = |out: &mut Vec<u8>, data: &[u8]| {
+            out.extend_from_slice(&u32::try_from(data.len()).expect("len").to_le_bytes());
+            out.extend_from_slice(data);
+        };
+
+        let mut digest_entry = Vec::new();
+        digest_entry.extend_from_slice(&SIG_VERITY_RSA_PKCS1_SHA256.to_le_bytes());
+        put_len_prefixed(&mut digest_entry, &verity_digest);
+        let mut digests_seq = Vec::new();
+        put_len_prefixed(&mut digests_seq, &digest_entry);
+
+        let mut certs_seq = Vec::new();
+        put_len_prefixed(&mut certs_seq, cert_der);
+
+        let mut signed_data = Vec::new();
+        put_len_prefixed(&mut signed_data, &digests_seq);
+        put_len_prefixed(&mut signed_data, &certs_seq);
+        put_len_prefixed(&mut signed_data, &[]);
+
+        let sd_path = tmp_dir.join("verity-sd.bin");
+        let sig_path = tmp_dir.join("verity-sd.sig");
+        fs::write(&sd_path, &signed_data).expect("write sd");
+        let st = Command::new(OPENSSL_BIN)
+            .args(["dgst", "-sha256", "-sign"])
+            .arg(key_path)
+            .args(["-out"])
+            .arg(&sig_path)
+            .arg(&sd_path)
+            .status()
+            .expect("sign verity");
+        assert!(st.success());
+        let sig_bytes = fs::read(&sig_path).expect("read verity sig");
+
+        let mut sig_entry = Vec::new();
+        sig_entry.extend_from_slice(&SIG_VERITY_RSA_PKCS1_SHA256.to_le_bytes());
+        put_len_prefixed(&mut sig_entry, &sig_bytes);
+        let mut sigs_seq = Vec::new();
+        put_len_prefixed(&mut sigs_seq, &sig_entry);
+
+        let mut signer = Vec::new();
+        put_len_prefixed(&mut signer, &signed_data);
+        put_len_prefixed(&mut signer, &sigs_seq);
+        put_len_prefixed(&mut signer, spki_der);
+
+        let mut signers_seq = Vec::new();
+        put_len_prefixed(&mut signers_seq, &signer);
+        let mut scheme_v2 = Vec::new();
+        put_len_prefixed(&mut scheme_v2, &signers_seq);
+
+        let pair_len = 4_u64 + scheme_v2.len() as u64;
+        let mut pairs = Vec::new();
+        pairs.extend_from_slice(&pair_len.to_le_bytes());
+        pairs.extend_from_slice(&APK_SIG_SCHEME_V2_ID.to_le_bytes());
+        pairs.extend_from_slice(&scheme_v2);
+
+        let block_size = pairs.len() as u64 + 8 + 16;
+        let mut sig_block = Vec::new();
+        sig_block.extend_from_slice(&block_size.to_le_bytes());
+        sig_block.extend_from_slice(&pairs);
+        sig_block.extend_from_slice(&block_size.to_le_bytes());
+        sig_block.extend_from_slice(APK_SIG_BLOCK_MAGIC);
+
+        let new_cd_off = u32::try_from(sec1.len() + sig_block.len()).expect("cd off");
+        let mut new_eocd = sec4.to_vec();
+        new_eocd[16..20].copy_from_slice(&new_cd_off.to_le_bytes());
+
+        let mut out = Vec::with_capacity(unsigned_zip.len() + sig_block.len());
+        out.extend_from_slice(sec1);
+        out.extend_from_slice(&sig_block);
+        out.extend_from_slice(sec3);
+        out.extend_from_slice(&new_eocd);
+        out
+    }
+
+    #[test]
+    fn apk_v2_verity_salted_merkle_signature_verifies_single_and_multilevel_trees() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (key, cert_der, spki_der) = generate_test_key_and_cert(tmp.path(), "veritySigner");
+        let expected_fp = sha256_hex(&cert_der);
+
+        // 1. Small single-level Verity tree (< 4 KiB).
+        let small_zip = build_stored_zip(&[("classes.dex", b"verity-small-payload")]);
+        let small_signed = sign_apk_v2_verity(tmp.path(), &small_zip, &key, &cert_der, &spki_der);
+        let small_path = tmp.path().join("verity-small.apk");
+        fs::write(&small_path, &small_signed).expect("write small verity apk");
+        let small_info = verify_apk_signature(&small_path).expect("verify small verity").expect("sig present");
+        assert_eq!(small_info.scheme, ApkSignatureScheme::V2);
+        assert_eq!(small_info.fingerprints, vec![expected_fp.clone()]);
+
+        // 2. Multi-level Verity tree (> 512 KiB so level-0 exceeds 4,096 bytes / 128 leaf hashes).
+        let large_payload: Vec<u8> = (0..(600 * 1024)).map(|i| u8::try_from(i % 251).unwrap()).collect();
+        let large_zip = build_stored_zip(&[("classes.dex", &large_payload)]);
+        let large_signed = sign_apk_v2_verity(tmp.path(), &large_zip, &key, &cert_der, &spki_der);
+        let large_path = tmp.path().join("verity-large.apk");
+        fs::write(&large_path, &large_signed).expect("write large verity apk");
+        let large_info = verify_apk_signature(&large_path).expect("verify large verity").expect("sig present");
+        assert_eq!(large_info.scheme, ApkSignatureScheme::V2);
+        assert_eq!(large_info.fingerprints, vec![expected_fp]);
+
+        // 3. Flipping 1 byte inside the multi-level payload MUST fail Verity verification.
+        let mut tampered = large_signed;
+        tampered[200_000] ^= 0x01;
+        let tampered_path = tmp.path().join("verity-tampered.apk");
+        fs::write(&tampered_path, &tampered).expect("write tampered verity apk");
+        assert!(verify_apk_signature(&tampered_path).is_err(), "tampered Verity APK must be rejected");
     }
 }

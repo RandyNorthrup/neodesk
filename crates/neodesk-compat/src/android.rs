@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::net::IpAddr;
-use std::os::fd::{AsFd, AsRawFd as _};
+use std::os::fd::{AsFd, AsRawFd as _, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::ExitStatusExt as _;
@@ -500,28 +500,110 @@ fn set_readonly_file(path: &Path) {
 }
 
 fn remove_readonly_file(path: &Path) {
-    if path.exists() || path.symlink_metadata().is_ok() {
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-        let _ = fs::remove_file(path);
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    // NEVER call `set_permissions` on a symlink (it follows the link to the host target).
+    if !meta.file_type().is_symlink()
+        && let Ok(fd) = nix::fcntl::open(
+            path,
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK,
+            nix::sys::stat::Mode::empty(),
+        )
+    {
+        let _ = nix::sys::stat::fchmod(&fd, nix::sys::stat::Mode::from_bits_truncate(0o600));
+    }
+    let _ = fs::remove_file(path);
+}
+
+fn open_dir_nofollow_writable_at(parent: &OwnedFd, name: &std::ffi::CStr) -> Option<OwnedFd> {
+    let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    match nix::fcntl::openat(parent, name, flags, nix::sys::stat::Mode::empty()) {
+        Ok(fd) => Some(fd),
+        Err(nix::errno::Errno::EACCES) => {
+            // Subdirectory was chmod'd unreadable (e.g. 0o000): pin its inode via O_PATH | O_NOFOLLOW | O_DIRECTORY
+            // and restore 0o700 through `/proc/self/fd/<fd>` without ever following symlinks.
+            let pinned = nix::fcntl::openat(
+                parent,
+                name,
+                OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+                nix::sys::stat::Mode::empty(),
+            )
+            .ok()?;
+            let proc_fd = format!("/proc/self/fd/{}", pinned.as_raw_fd());
+            let _ = fs::set_permissions(&proc_fd, fs::Permissions::from_mode(0o700));
+            drop(pinned);
+            nix::fcntl::openat(parent, name, flags, nix::sys::stat::Mode::empty()).ok()
+        }
+        Err(_) => None,
     }
 }
 
-fn remove_readonly_dir_all(dir: &Path) {
-    if !dir.exists() {
+fn remove_dir_contents_at(dir_fd: &OwnedFd) {
+    let _ = nix::sys::stat::fchmod(dir_fd, nix::sys::stat::Mode::from_bits_truncate(0o700));
+    let Ok(dup_fd) = nix::unistd::dup(dir_fd) else {
         return;
-    }
-    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                remove_readonly_dir_all(&p);
-            } else {
-                remove_readonly_file(&p);
-            }
+    };
+    let Ok(mut dir) = nix::dir::Dir::from_fd(dup_fd) else {
+        return;
+    };
+    for entry in dir.iter().flatten() {
+        let cname = entry.file_name();
+        if cname == c"." || cname == c".." {
+            continue;
+        }
+        // Unlink regular files, symlinks, FIFOs, and sockets directly relative to `dir_fd`
+        // without EVER dereferencing symlinks or touching any target outside `dir_fd`.
+        match nix::unistd::unlinkat(dir_fd, cname, nix::unistd::UnlinkatFlags::NoRemoveDir) {
+            Err(nix::errno::Errno::EISDIR | nix::errno::Errno::EPERM | nix::errno::Errno::EACCES) => {}
+            Ok(()) | Err(_) => continue,
+        }
+        if let Some(child_fd) = open_dir_nofollow_writable_at(dir_fd, cname) {
+            remove_dir_contents_at(&child_fd);
+            drop(child_fd);
+            let _ = nix::unistd::unlinkat(dir_fd, cname, nix::unistd::UnlinkatFlags::RemoveDir);
+        } else {
+            let _ = nix::unistd::unlinkat(dir_fd, cname, nix::unistd::UnlinkatFlags::NoRemoveDir);
         }
     }
-    let _ = fs::remove_dir_all(dir);
+}
+
+/// Recursively remove `dir` using strictly descriptor-relative `O_NOFOLLOW | O_DIRECTORY` calls
+/// and `unlinkat`, unlinking symlinks directly without EVER traversing or chmodding their targets.
+fn remove_readonly_dir_all(dir: &Path) {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        let _ = fs::remove_file(dir);
+        return;
+    }
+    if !meta.is_dir() {
+        remove_readonly_file(dir);
+        return;
+    }
+    let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let fd = match nix::fcntl::open(dir, flags, nix::sys::stat::Mode::empty()) {
+        Ok(fd) => Some(fd),
+        Err(nix::errno::Errno::EACCES) => nix::fcntl::open(
+            dir,
+            OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            nix::sys::stat::Mode::empty(),
+        )
+        .ok()
+        .and_then(|pinned| {
+            let proc_fd = format!("/proc/self/fd/{}", pinned.as_raw_fd());
+            let _ = fs::set_permissions(&proc_fd, fs::Permissions::from_mode(0o700));
+            drop(pinned);
+            nix::fcntl::open(dir, flags, nix::sys::stat::Mode::empty()).ok()
+        }),
+        Err(_) => None,
+    };
+    if let Some(dir_fd) = fd {
+        remove_dir_contents_at(&dir_fd);
+        drop(dir_fd);
+    }
+    let _ = fs::remove_dir(dir);
 }
 
 fn resolve_existing_installed_signer(dirs: &XdgDirs, package_name: &str) -> Result<Option<ApkSignatureInfo>, String> {
@@ -1201,12 +1283,12 @@ pub fn install_android_package_only(
     let icon_opt = write_normalized_icon(&icon_source_path, &icon_dest);
     drop(incoming_guard);
 
-    let apps_dir = dirs.data_home.join("applications");
-    fs::create_dir_all(&apps_dir).map_err(|err| format!("Could not prepare launcher folder: {err}"))?;
+    let launchers_dir = dirs.data_home.join("applications");
+    fs::create_dir_all(&launchers_dir).map_err(|err| format!("Could not prepare launcher folder: {err}"))?;
     let desktop_path = app_desktop_path(dirs, &info.package_name);
     let desktop_text = render_native_desktop_entry(&info.app_name, &info.package_name, icon_opt.as_deref());
     fs::write(&desktop_path, desktop_text).map_err(|err| format!("Could not register app launcher: {err}"))?;
-    refresh_desktop_database(&apps_dir);
+    refresh_desktop_database(&launchers_dir);
 
     on_status(&format!("{} is ready.", info.app_name));
     Ok(info)
@@ -1476,12 +1558,85 @@ fn resolve_android_portal_app_id(dirs: &XdgDirs, package_name: &str, apk_path: &
 
 struct VerifiedLaunchPackage {
     stage_guard: ScopedDirGuard,
+    /// Exclusive lock held for the lifetime of the running launcher process so concurrent
+    /// launches never prune this directory while alive, while dead/SIGKILL'd launchers release
+    /// the kernel lock immediately and are garbage-collected on the next launch.
+    _alive_lock: Flock<File>,
     staged_base_apk: PathBuf,
     staged_splits: Vec<PathBuf>,
     portal_app_id: String,
     permissions: Vec<String>,
 }
 
+fn launch_stage_root_dir(dirs: &XdgDirs) -> PathBuf {
+    installed_apks_dir(dirs).join(".launch-stage")
+}
+
+fn is_launch_stage_dir_name(name: &str) -> bool {
+    name.starts_with("neodesk-android-launch-")
+}
+
+fn launch_stage_pid_is_dead(dir_name: &str) -> bool {
+    let Some(rest) = dir_name.strip_prefix("neodesk-android-launch-") else {
+        return false;
+    };
+    let Some(pid_str) = rest.split('-').next() else {
+        return false;
+    };
+    let Ok(pid) = pid_str.parse::<u32>() else {
+        return false;
+    };
+    if pid == std::process::id() {
+        return false;
+    }
+    !Path::new(&format!("/proc/{pid}")).exists()
+}
+
+fn prune_launch_stage_dir_in(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !is_launch_stage_dir_name(name_str) {
+            continue;
+        }
+        let path = entry.path();
+        if !fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+            continue;
+        }
+        let alive_path = path.join(".alive");
+        if fs::symlink_metadata(&alive_path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
+            // Try non-blocking exclusive flock: succeeds ONLY if the owning launcher is dead.
+            if let Ok(f) = OpenOptions::new().read(true).write(true).open(&alive_path)
+                && let Ok(lock) = Flock::lock(f, FlockArg::LockExclusiveNonblock)
+            {
+                remove_readonly_dir_all(&path);
+                drop(lock);
+            }
+        } else if launch_stage_pid_is_dead(name_str) {
+            remove_readonly_dir_all(&path);
+        }
+    }
+}
+
+/// Remove stale launch staging directories left behind by killed launcher processes (both under
+/// `_installed_apks_/.launch-stage` and any legacy `neodesk-android-launch-*` directories in
+/// `$XDG_RUNTIME_DIR`). Live launchers hold an exclusive flock on `.alive` and are never touched.
+fn prune_stale_launch_stage_dirs(dirs: &XdgDirs) {
+    prune_launch_stage_dir_in(&launch_stage_root_dir(dirs));
+    if let Some(rt) = dirs.runtime_dir.as_deref() {
+        prune_launch_stage_dir_in(rt);
+    }
+}
+
+/// Copy a regular file bounded to `MAX_INCOMING_PACKAGE_BYTES`, preferring kernel
+/// `copy_file_range(2)` (instant zero-space `CoW` reflink on Btrfs/XFS when source and destination
+/// share a filesystem) with a bounded userspace read/write fallback on cross-device or unsupported
+/// filesystems.
 fn copy_regular_file_bounded(src_path: &Path, dst_path: &Path) -> Result<(), String> {
     let src = OpenOptions::new()
         .read(true)
@@ -1492,14 +1647,45 @@ fn copy_regular_file_bounded(src_path: &Path, dst_path: &Path) -> Result<(), Str
     if !meta.is_file() {
         return Err("Installed application file must be a regular file.".to_owned());
     }
+    if meta.len() > MAX_INCOMING_PACKAGE_BYTES {
+        return Err("Installed application exceeds maximum supported size.".to_owned());
+    }
     let mut dst = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(dst_path)
         .map_err(|err| format!("Could not prepare verified application image: {err}"))?;
-    let copied = std::io::copy(&mut src.take(MAX_INCOMING_PACKAGE_BYTES + 1), &mut dst)
-        .map_err(|err| format!("Could not stage installed application for verification: {err}"))?;
+
+    let mut copied: u64 = 0;
+    let limit = MAX_INCOMING_PACKAGE_BYTES + 1;
+    let mut fallback_needed = false;
+    while copied < limit {
+        let chunk = usize::try_from((limit - copied).min(1_u64 << 30)).unwrap_or(1 << 30);
+        match nix::fcntl::copy_file_range(&src, None, &dst, None, chunk) {
+            Ok(0) => break,
+            Ok(n) => copied = copied.saturating_add(n as u64),
+            Err(nix::errno::Errno::EINTR) => {}
+            Err(
+                nix::errno::Errno::EXDEV
+                | nix::errno::Errno::ENOSYS
+                | nix::errno::Errno::EINVAL
+                | nix::errno::Errno::EOPNOTSUPP,
+            ) => {
+                fallback_needed = true;
+                break;
+            }
+            Err(err) => {
+                return Err(format!("Could not stage installed application for verification: {err}"));
+            }
+        }
+    }
+    if fallback_needed && copied < limit {
+        let rem = limit - copied;
+        let extra = std::io::copy(&mut src.take(rem), &mut dst)
+            .map_err(|err| format!("Could not stage installed application for verification: {err}"))?;
+        copied = copied.saturating_add(extra);
+    }
     if copied > MAX_INCOMING_PACKAGE_BYTES {
         return Err("Installed application exceeds maximum supported size.".to_owned());
     }
@@ -1508,10 +1694,12 @@ fn copy_regular_file_bounded(src_path: &Path, dst_path: &Path) -> Result<(), Str
     Ok(())
 }
 
-/// Copy the installed base APK and any companion splits once into a private `0700` per-launch
-/// staging directory (`0400` read-only files), cryptographically verify manifest package ID,
-/// developer signatures, and pinned SHA-256 integrity strictly on those staged files, and return
-/// the verified paths + portal app ID + manifest permissions for `bwrap --ro-bind`.
+/// Clone/copy the installed base APK and any companion splits once into a private `0700`
+/// per-launch staging directory next to `_installed_apks_` (disk-backed with instant `CoW` reflink
+/// on Btrfs/XFS instead of RAM-limited `$XDG_RUNTIME_DIR`, `0400` read-only files),
+/// cryptographically verify manifest package ID, developer signatures, and pinned SHA-256
+/// integrity strictly on those staged files, and return the verified paths + portal app ID +
+/// manifest permissions for `bwrap --ro-bind`.
 fn stage_and_verify_installed_package_for_launch(
     dirs: &XdgDirs,
     package_name: &str,
@@ -1520,8 +1708,11 @@ fn stage_and_verify_installed_package_for_launch(
 ) -> Result<VerifiedLaunchPackage, String> {
     static LAUNCH_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
     let app_name = resolve_display_name(dirs, package_name);
-    let stage_parent = dirs.runtime_dir.clone().unwrap_or_else(|| installed_apks_dir(dirs));
+    let stage_parent = launch_stage_root_dir(dirs);
     fs::create_dir_all(&stage_parent).map_err(|err| format!("Could not prepare launch staging directory: {err}"))?;
+    let _ = fs::set_permissions(&stage_parent, fs::Permissions::from_mode(0o700));
+    prune_stale_launch_stage_dirs(dirs);
+
     let mut stage_dir = None;
     for _ in 0..32 {
         let seq = LAUNCH_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -1537,6 +1728,15 @@ fn stage_and_verify_installed_package_for_launch(
     }
     let stage_dir = stage_dir.ok_or_else(|| "Could not allocate a unique launch staging folder.".to_owned())?;
     let stage_guard = ScopedDirGuard(stage_dir.clone());
+    let alive_file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(stage_dir.join(".alive"))
+        .map_err(|err| format!("Could not initialize launch staging lock: {err}"))?;
+    let alive_lock = Flock::lock(alive_file, FlockArg::LockExclusiveNonblock)
+        .map_err(|_| "Could not acquire launch staging lock.".to_owned())?;
 
     let staged_base_apk = stage_dir.join(format!("{package_name}.apk"));
     copy_regular_file_bounded(apk_path, &staged_base_apk)?;
@@ -1596,7 +1796,14 @@ fn stage_and_verify_installed_package_for_launch(
     }
 
     let permissions = inspect_apk_permissions(&staged_base_apk);
-    Ok(VerifiedLaunchPackage { stage_guard, staged_base_apk, staged_splits, portal_app_id, permissions })
+    Ok(VerifiedLaunchPackage {
+        stage_guard,
+        _alive_lock: alive_lock,
+        staged_base_apk,
+        staged_splits,
+        portal_app_id,
+        permissions,
+    })
 }
 
 fn portal_proxy_filter_args(portal_app_id: &str) -> Vec<String> {
@@ -2195,6 +2402,277 @@ fn resolve_display_name(dirs: &XdgDirs, package_name: &str) -> String {
     package_name.rsplit('.').next().map_or_else(|| "Application".to_owned(), str::to_owned)
 }
 
+fn legacy_waydroid_apps_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join("waydroid/data/app")
+}
+
+fn legacy_waydroid_obb_dir(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    dirs.data_home.join("waydroid/data/media/0/Android/obb").join(package_name)
+}
+
+fn collect_direct_regular_apks(dir: &Path) -> Vec<PathBuf> {
+    let mut apks = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return apks;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&p)
+            && !meta.file_type().is_symlink()
+            && meta.is_file()
+            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("apk"))
+        {
+            apks.push(p);
+        }
+    }
+    apks.sort();
+    apks
+}
+
+/// Migrate a single legacy Waydroid app directory (`base.apk` + companion split APKs + optional OBBs)
+/// into the verified ATL store (`_installed_apks_`, signer pin, SHA-256 integrity manifest, icon,
+/// and native `.desktop` launcher). Returns `Ok(true)` if the legacy directory is safe to remove
+/// (newly migrated or already installed in `_installed_apks_`).
+#[allow(clippy::too_many_lines)]
+fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks: &[PathBuf]) -> Result<bool, String> {
+    static MIGRATE_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+    let Some(base_src) = pick_base_apk(raw_apks, "") else {
+        return Ok(false);
+    };
+    let store_dir = installed_apks_dir(dirs);
+    fs::create_dir_all(&store_dir).map_err(|err| format!("Could not prepare app storage: {err}"))?;
+    let _ = fs::set_permissions(&store_dir, fs::Permissions::from_mode(0o700));
+
+    let mut stage_dir = None;
+    for _ in 0..32 {
+        let seq = MIGRATE_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = store_dir.join(format!(".migrate-{}-{seq}", std::process::id()));
+        match DirBuilder::new().mode(0o700).create(&candidate) {
+            Ok(()) => {
+                stage_dir = Some(candidate);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(format!("Could not prepare migration staging folder: {err}")),
+        }
+    }
+    let stage_dir = stage_dir.ok_or_else(|| "Could not allocate migration staging folder.".to_owned())?;
+    let _stage_guard = ScopedDirGuard(stage_dir.clone());
+
+    let staged_base = stage_dir.join("base.apk");
+    copy_regular_file_bounded(&base_src, &staged_base)?;
+
+    let mut info = inspect_package(&staged_base)?;
+    if info.package_name.starts_with("local.neodesk.") {
+        // Legacy Waydroid folder names follow `<pkg>-<hash>` (or `base.apk` without AXML):
+        // derive the real package ID from the directory name if AXML lacked one.
+        if let Some(dir_name) = app_dir.file_name().and_then(|n| n.to_str())
+            && let Some((candidate_pkg, _)) = dir_name.split_once('-')
+            && is_valid_package_name(candidate_pkg)
+        {
+            candidate_pkg.clone_into(&mut info.package_name);
+        }
+    }
+    if !is_valid_package_name(&info.package_name) {
+        return Err(format!("Invalid legacy package identifier '{}'.", info.package_name));
+    }
+
+    // Never overwrite a package that has already been installed/migrated in `_installed_apks_`.
+    if installed_apk_path(dirs, &info.package_name).is_file() {
+        return Ok(true);
+    }
+
+    let mut staged_splits = Vec::new();
+    for (idx, split_src) in raw_apks.iter().filter(|p| *p != &base_src).enumerate() {
+        let fname = split_src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.contains('/') && !n.contains(".."))
+            .map_or_else(|| format!("split-{idx}.apk"), str::to_owned);
+        let dst = stage_dir.join(&fname);
+        copy_regular_file_bounded(split_src, &dst)?;
+        staged_splits.push(dst);
+    }
+
+    let split_refs: Vec<&PathBuf> = staged_splits.iter().collect();
+    let verified_sig = verify_install_or_update_signers(dirs, &info, &staged_base, &split_refs)?;
+
+    let dest_apk = installed_apk_path(dirs, &info.package_name);
+    let splits_dir = installed_splits_dir(dirs, &info.package_name);
+    let tmp_splits = installed_apks_dir(dirs).join(format!("{}.splits.tmp.{}", info.package_name, std::process::id()));
+    remove_readonly_dir_all(&tmp_splits);
+    let _tmp_splits_guard = ScopedDirGuard(tmp_splits.clone());
+    if !staged_splits.is_empty() {
+        DirBuilder::new()
+            .mode(0o700)
+            .create(&tmp_splits)
+            .map_err(|err| format!("Could not prepare split application folder: {err}"))?;
+        for split in &staged_splits {
+            if let Some(fname) = split.file_name() {
+                fs::copy(split, tmp_splits.join(fname))
+                    .map_err(|err| format!("Could not install companion split: {err}"))?;
+            }
+        }
+    }
+
+    let tmp_apk = dest_apk.with_extension("apk.tmp");
+    remove_readonly_file(&tmp_apk);
+    fs::copy(&staged_base, &tmp_apk).map_err(|err| format!("Could not copy migrated base APK: {err}"))?;
+    remove_readonly_file(&dest_apk);
+    fs::rename(&tmp_apk, &dest_apk).map_err(|err| {
+        let _ = fs::remove_file(&tmp_apk);
+        format!("Could not finalize migrated base APK: {err}")
+    })?;
+
+    remove_readonly_dir_all(&splits_dir);
+    if tmp_splits.is_dir() {
+        fs::rename(&tmp_splits, &splits_dir)
+            .map_err(|err| format!("Could not finalize migrated split folder: {err}"))?;
+    }
+
+    // Also migrate any non-symlink legacy OBB expansion files for this package.
+    let legacy_obb = legacy_waydroid_obb_dir(dirs, &info.package_name);
+    if fs::symlink_metadata(&legacy_obb).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+        let mut obbs = Vec::new();
+        collect_files_with_ext(&legacy_obb, "obb", &mut obbs);
+        if !obbs.is_empty() {
+            let obb_dest = app_obb_dir(dirs, &info.package_name);
+            let _ = fs::create_dir_all(&obb_dest);
+            for obb in obbs {
+                if let Some(fname) = obb.file_name() {
+                    let _ = fs::copy(&obb, obb_dest.join(fname));
+                }
+            }
+        }
+    }
+
+    let installed_splits = installed_split_apk_paths(dirs, &info.package_name);
+    let integrity = compute_installed_integrity(&dest_apk, &installed_splits)?;
+    save_installed_integrity(dirs, &info.package_name, &integrity)?;
+    set_readonly_file(&dest_apk);
+    for split in &installed_splits {
+        set_readonly_file(split);
+    }
+    if let Some(ref sig) = verified_sig {
+        save_pinned_signer(dirs, &info.package_name, sig)?;
+    }
+    if load_portal_install_generation(dirs, &info.package_name).is_none() {
+        let fresh_gen = generate_portal_install_generation()?;
+        save_portal_install_generation(dirs, &info.package_name, &fresh_gen)?;
+    }
+
+    let icon_dest = app_icon_path(dirs, &info.package_name);
+    let icon_opt = write_normalized_icon(&dest_apk, &icon_dest);
+    let launchers_dir = dirs.data_home.join("applications");
+    fs::create_dir_all(&launchers_dir).map_err(|err| format!("Could not prepare launcher folder: {err}"))?;
+    let desktop_path = app_desktop_path(dirs, &info.package_name);
+    let display_name = if info.app_name.trim().is_empty() || info.app_name == info.package_name {
+        let existing_name = resolve_display_name(dirs, &info.package_name);
+        if existing_name.is_empty() { info.app_name.clone() } else { existing_name }
+    } else {
+        info.app_name.clone()
+    };
+    let desktop_text = render_native_desktop_entry(&display_name, &info.package_name, icon_opt.as_deref());
+    fs::write(&desktop_path, desktop_text).map_err(|err| format!("Could not update migrated app launcher: {err}"))?;
+    Ok(true)
+}
+
+/// Migrate user-installed APKs and companion split APKs from a pre-0.2.12 Waydroid data tree
+/// (`$XDG_DATA_HOME/waydroid/data/app`, supporting both Android 10 `<pkg>-<hash>/base.apk` and
+/// Android 11+ `~~<rand>/<pkg>-<hash>/base.apk` layouts) into ATL's verified `_installed_apks_`
+/// store before listing or launching installed apps (`#182`, `packaging/arch/neodesk.install`).
+///
+/// Fast O(1) no-op when no legacy Waydroid app directory exists; never follows symlinks.
+pub fn migrate_legacy_waydroid_apps(dirs: &XdgDirs) {
+    let legacy_root = legacy_waydroid_apps_dir(dirs);
+    if !fs::symlink_metadata(&legacy_root).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+        return;
+    }
+    let lock_base = dirs.runtime_dir.clone().unwrap_or_else(|| dirs.cache_home.join("neodesk"));
+    let _ = fs::create_dir_all(&lock_base);
+    let lock_path = lock_base.join("neodesk-android-migrate.lock");
+    let Ok(lock_file) = File::options().create(true).write(true).truncate(false).open(&lock_path) else {
+        return;
+    };
+    let Ok(_lock_guard) = Flock::lock(lock_file, FlockArg::LockExclusive) else {
+        return;
+    };
+    if !fs::symlink_metadata(&legacy_root).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+        return;
+    }
+
+    scrub_legacy_android_desktop_leaks(dirs);
+    let mut migrated_any = false;
+
+    let Ok(top_entries) = fs::read_dir(&legacy_root) else {
+        return;
+    };
+    let mut top_paths: Vec<PathBuf> = top_entries.flatten().map(|e| e.path()).collect();
+    top_paths.sort();
+
+    for top_path in top_paths {
+        let Ok(meta) = fs::symlink_metadata(&top_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_file() && top_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("apk")) {
+            if migrate_one_legacy_waydroid_app_dir(dirs, &legacy_root, std::slice::from_ref(&top_path))
+                .is_ok_and(|done| done)
+            {
+                remove_readonly_file(&top_path);
+                migrated_any = true;
+            }
+            continue;
+        }
+        if !meta.is_dir() {
+            continue;
+        }
+        // Android 10 layout: `waydroid/data/app/<pkg>-<hash>/base.apk` (+ splits).
+        let direct_apks = collect_direct_regular_apks(&top_path);
+        if !direct_apks.is_empty() {
+            if migrate_one_legacy_waydroid_app_dir(dirs, &top_path, &direct_apks).is_ok_and(|done| done) {
+                remove_readonly_dir_all(&top_path);
+                migrated_any = true;
+            }
+            continue;
+        }
+        // Android 11+ layout: `waydroid/data/app/~~<rand>/<pkg>-<hash>/base.apk` (+ splits).
+        let Ok(sub_entries) = fs::read_dir(&top_path) else {
+            continue;
+        };
+        let mut sub_paths: Vec<PathBuf> = sub_entries.flatten().map(|e| e.path()).collect();
+        sub_paths.sort();
+        for sub_path in sub_paths {
+            let Ok(sub_meta) = fs::symlink_metadata(&sub_path) else {
+                continue;
+            };
+            if sub_meta.file_type().is_symlink() || !sub_meta.is_dir() {
+                continue;
+            }
+            let sub_apks = collect_direct_regular_apks(&sub_path);
+            if !sub_apks.is_empty()
+                && migrate_one_legacy_waydroid_app_dir(dirs, &sub_path, &sub_apks).is_ok_and(|done| done)
+            {
+                remove_readonly_dir_all(&sub_path);
+                migrated_any = true;
+            }
+        }
+        // Remove empty `~~<rand>` wrapper directory once all contained packages are migrated.
+        if fs::read_dir(&top_path).is_ok_and(|mut it| it.next().is_none()) {
+            let _ = fs::remove_dir(&top_path);
+        }
+    }
+
+    if fs::read_dir(&legacy_root).is_ok_and(|mut it| it.next().is_none()) {
+        let _ = fs::remove_dir(&legacy_root);
+    }
+    if migrated_any {
+        refresh_desktop_database(&dirs.data_home.join("applications"));
+    }
+}
+
 /// Launch an installed Android app in a detached supervised process (`neodesk-compat --launch-android`).
 ///
 /// # Errors
@@ -2204,6 +2682,7 @@ pub fn launch_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), Stri
     if !is_valid_package_name(package_name) {
         return Err("Invalid application identifier.".to_owned());
     }
+    migrate_legacy_waydroid_apps(dirs);
     ensure_android_runtime_available(&|_| {})?;
     if !installed_apk_path(dirs, package_name).is_file() {
         let app_name = resolve_display_name(dirs, package_name);
@@ -2234,6 +2713,7 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
     if !is_valid_package_name(package_name) {
         return Err("Invalid application identifier.".to_owned());
     }
+    migrate_legacy_waydroid_apps(dirs);
     ensure_android_runtime_available(&|_| {})?;
     let apk_path = installed_apk_path(dirs, package_name);
     if !apk_path.is_file() {
@@ -2422,6 +2902,7 @@ pub fn installed_android_to_json(apps: &[InstalledAndroidApp]) -> serde_json::Va
 /// List all natively installed Android apps from `$XDG_DATA_HOME/applications/neodesk-android-*.desktop`.
 #[must_use]
 pub fn list_installed_android_apps(dirs: &XdgDirs) -> Vec<InstalledAndroidApp> {
+    migrate_legacy_waydroid_apps(dirs);
     let apps_dir = dirs.data_home.join("applications");
     let Ok(entries) = fs::read_dir(&apps_dir) else {
         return Vec::new();
@@ -3624,5 +4105,189 @@ mod tests {
         assert!(!online_argv.windows(2).any(|w| w[0] == "--ro-bind-try" && w[1] == "/etc/resolv.conf"));
 
         let _ = fs::remove_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn uninstall_unlinks_app_planted_symlinks_without_touching_host_targets() {
+        let dirs = temp_dirs("uninstall-symlink-escape");
+        let pkg = "com.malicious.symlinkapp";
+        let victim_dir = dirs.home.join("victim-docs");
+        let victim_sub = victim_dir.join("nested");
+        fs::create_dir_all(&victim_sub).expect("mkdir victim");
+        let victim_file = victim_sub.join("precious.txt");
+        fs::write(&victim_file, b"do not delete").expect("write victim");
+        fs::set_permissions(&victim_file, fs::Permissions::from_mode(0o400)).expect("chmod victim");
+        let victim_standalone = dirs.home.join("standalone.txt");
+        fs::write(&victim_standalone, b"keep me").expect("write standalone");
+        fs::set_permissions(&victim_standalone, fs::Permissions::from_mode(0o400)).expect("chmod standalone");
+
+        let data_dir = app_data_dir(&dirs, pkg);
+        let ro_sub = data_dir.join("locked-sub");
+        let cache_dir = app_art_cache_dir(&dirs, pkg);
+        fs::create_dir_all(&ro_sub).expect("mkdir ro_sub");
+        fs::create_dir_all(&cache_dir).expect("mkdir cache");
+        std::os::unix::fs::symlink(&victim_dir, data_dir.join("wipe")).expect("symlink wipe");
+        std::os::unix::fs::symlink(&victim_dir, ro_sub.join("nested-wipe")).expect("symlink nested wipe");
+        std::os::unix::fs::symlink(&victim_standalone, cache_dir.join("cache-link")).expect("symlink cache");
+        std::os::unix::fs::symlink("/nonexistent/dangling/path", data_dir.join("dangling")).expect("symlink dangling");
+        fs::set_permissions(&ro_sub, fs::Permissions::from_mode(0o500)).expect("chmod ro_sub");
+
+        uninstall_android_app(&dirs, pkg).expect("uninstall");
+
+        assert!(!data_dir.exists() && fs::symlink_metadata(&data_dir).is_err(), "app data dir must be removed");
+        assert!(!cache_dir.exists() && fs::symlink_metadata(&cache_dir).is_err(), "art cache dir must be removed");
+        assert!(victim_dir.is_dir(), "host symlink target dir must remain untouched");
+        assert_eq!(fs::read(&victim_file).expect("victim file intact"), b"do not delete");
+        assert_eq!(
+            fs::metadata(&victim_file).expect("victim perms").permissions().mode() & 0o777,
+            0o400,
+            "victim file permissions must not be altered"
+        );
+        assert_eq!(fs::read(&victim_standalone).expect("standalone intact"), b"keep me");
+        assert_eq!(
+            fs::metadata(&victim_standalone).expect("standalone perms").permissions().mode() & 0o777,
+            0o400,
+            "standalone file permissions must not be altered"
+        );
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn migrates_legacy_waydroid_apks_and_splits_before_listing_or_launch() {
+        if !Path::new(BSDTAR).is_file() || !Path::new("/usr/bin/openssl").is_file() {
+            return;
+        }
+        let dirs = temp_dirs("waydroid-migration");
+        let work = dirs.home.join("work");
+        fs::create_dir_all(&work).expect("mkdir work");
+        let (key_a, cert_a) = gen_test_signer(&work, "legacy-a10");
+        let (key_b, cert_b) = gen_test_signer(&work, "legacy-a11");
+
+        // 1. Android 10 layout: `waydroid/data/app/org.legacy.ten-abc123/base.apk` + companion split.
+        let a10_pkg = "org.legacy.ten";
+        let a10_dir = legacy_waydroid_apps_dir(&dirs).join(format!("{a10_pkg}-abc123=="));
+        fs::create_dir_all(&a10_dir).expect("mkdir a10");
+        make_v1_signed_apk_with_package(&work, &a10_dir.join("base.apk"), &key_a, &cert_a, b"a10-base", Some(a10_pkg));
+        make_v1_signed_apk_with_package(
+            &work,
+            &a10_dir.join("split_config.en.apk"),
+            &key_a,
+            &cert_a,
+            b"a10-en",
+            Some(a10_pkg),
+        );
+
+        // 2. Android 11+ layout: `waydroid/data/app/~~randdir/org.legacy.eleven-xyz/base.apk` + split + OBB.
+        let a11_pkg = "org.legacy.eleven";
+        let a11_dir = legacy_waydroid_apps_dir(&dirs).join("~~rand11").join(format!("{a11_pkg}-xyz999=="));
+        fs::create_dir_all(&a11_dir).expect("mkdir a11");
+        make_v1_signed_apk_with_package(&work, &a11_dir.join("base.apk"), &key_b, &cert_b, b"a11-base", Some(a11_pkg));
+        make_v1_signed_apk_with_package(
+            &work,
+            &a11_dir.join("split_config.x86_64.apk"),
+            &key_b,
+            &cert_b,
+            b"a11-x86",
+            Some(a11_pkg),
+        );
+        let legacy_obb_dir = legacy_waydroid_obb_dir(&dirs, a11_pkg);
+        fs::create_dir_all(&legacy_obb_dir).expect("mkdir obb");
+        fs::write(legacy_obb_dir.join("main.1.org.legacy.eleven.obb"), b"obb-bytes").expect("write obb");
+
+        // Pre-existing desktop launcher from pre-0.2.12 upgrade + stray Waydroid.desktop leak.
+        let apps_dir = dirs.data_home.join("applications");
+        fs::create_dir_all(&apps_dir).expect("mkdir apps");
+        fs::write(app_desktop_path(&dirs, a10_pkg), "[Desktop Entry]\nName=Legacy Ten\n").expect("write desktop");
+        fs::write(apps_dir.join("waydroid.org.legacy.ten.desktop"), "[Desktop Entry]\n").expect("write leak");
+
+        // Plant a symlink inside legacy Waydroid tree pointing to an external dir — must NEVER be followed or deleted.
+        let external_dir = dirs.home.join("external-safe");
+        fs::create_dir_all(&external_dir).expect("mkdir external");
+        fs::write(external_dir.join("keep.txt"), b"safe").expect("write external");
+        std::os::unix::fs::symlink(&external_dir, legacy_waydroid_apps_dir(&dirs).join("escape-link"))
+            .expect("symlink escape");
+
+        // Calling `list_installed_android_apps` migrates both apps & companion splits automatically!
+        let listed = list_installed_android_apps(&dirs);
+        let listed_pkgs: Vec<&str> = listed.iter().map(|a| a.package_name.as_str()).collect();
+        assert!(listed_pkgs.contains(&a10_pkg), "Android 10 app must be migrated and listed: {listed_pkgs:?}");
+        assert!(listed_pkgs.contains(&a11_pkg), "Android 11+ app must be migrated and listed: {listed_pkgs:?}");
+        assert!(installed_apk_path(&dirs, a10_pkg).is_file());
+        assert_eq!(installed_split_apk_paths(&dirs, a10_pkg).len(), 1);
+        assert!(app_signer_path(&dirs, a10_pkg).is_file());
+        assert!(app_integrity_path(&dirs, a10_pkg).is_file());
+        assert!(installed_apk_path(&dirs, a11_pkg).is_file());
+        assert_eq!(installed_split_apk_paths(&dirs, a11_pkg).len(), 1);
+        assert!(app_obb_dir(&dirs, a11_pkg).join("main.1.org.legacy.eleven.obb").is_file());
+        assert!(!apps_dir.join("waydroid.org.legacy.ten.desktop").exists(), "legacy leak must be scrubbed");
+        assert!(!a10_dir.exists(), "migrated Android 10 legacy dir must be cleaned");
+        assert!(!a11_dir.exists(), "migrated Android 11+ legacy dir must be cleaned");
+        assert_eq!(fs::read(external_dir.join("keep.txt")).expect("external safe"), b"safe");
+
+        // Both migrated apps must pass full launch cryptographic & integrity verification!
+        for pkg in [a10_pkg, a11_pkg] {
+            let apk = installed_apk_path(&dirs, pkg);
+            let splits = installed_split_apk_paths(&dirs, pkg);
+            let verified =
+                stage_and_verify_installed_package_for_launch(&dirs, pkg, &apk, &splits).expect("migrated launch ok");
+            assert_eq!(verified.staged_splits.len(), 1);
+            assert!(
+                verified.staged_base_apk.starts_with(launch_stage_root_dir(&dirs)),
+                "launch staging must live beside _installed_apks_, never in RAM-limited XDG_RUNTIME_DIR"
+            );
+        }
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn launch_staging_uses_disk_store_and_prunes_dead_launch_dirs_preserving_live() {
+        if !Path::new(BSDTAR).is_file() || !Path::new("/usr/bin/openssl").is_file() {
+            return;
+        }
+        let mut dirs = temp_dirs("launch-stage-gc");
+        let rt = dirs.home.join("run");
+        fs::create_dir_all(&rt).expect("mkdir rt");
+        dirs.runtime_dir = Some(rt.clone());
+        let work = dirs.home.join("work");
+        fs::create_dir_all(&work).expect("mkdir work");
+        let (key, cert) = gen_test_signer(&work, "stage-dev");
+        let pkg = "org.example.stagegc";
+        let apk_in = work.join("stagegc.apk");
+        make_v1_signed_apk_with_package(&work, &apk_in, &key, &cert, b"stage-payload", Some(pkg));
+        let info = install_android_package_only(&dirs, &apk_in, &|_| {}).expect("install");
+        assert_eq!(info.package_name, pkg);
+        let inst_apk = installed_apk_path(&dirs, pkg);
+
+        // Seed stale launch dirs from dead processes in BOTH `.launch-stage` (with unlocked `.alive`)
+        // and legacy `$XDG_RUNTIME_DIR` (without `.alive`, dead PID 99999999).
+        let stage_root = launch_stage_root_dir(&dirs);
+        let dead_disk_dir = stage_root.join("neodesk-android-launch-99999998-1");
+        fs::create_dir_all(&dead_disk_dir).expect("mkdir dead disk");
+        fs::write(dead_disk_dir.join(".alive"), b"").expect("write unlocked alive");
+        fs::write(dead_disk_dir.join("stale.apk"), b"stale").expect("write stale apk");
+        let dead_rt_dir = rt.join("neodesk-android-launch-99999999-2");
+        fs::create_dir_all(&dead_rt_dir).expect("mkdir dead rt");
+        fs::write(dead_rt_dir.join("stale.apk"), b"stale-rt").expect("write stale rt apk");
+
+        // Launch 1: stages onto disk store and cleans up both dead dirs.
+        let live1 = stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &[]).expect("live1");
+        assert!(live1.staged_base_apk.starts_with(&stage_root));
+        assert!(!live1.staged_base_apk.starts_with(&rt));
+        assert!(!dead_disk_dir.exists(), "dead .launch-stage dir must be pruned");
+        assert!(!dead_rt_dir.exists(), "legacy dead XDG_RUNTIME_DIR launch dir must be pruned");
+
+        // Launch 2 while Launch 1 is still alive: MUST preserve Launch 1's locked stage dir.
+        let live2 = stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &[]).expect("live2");
+        assert!(live1.staged_base_apk.is_file(), "live launcher stage dir must never be pruned");
+        assert!(live2.staged_base_apk.is_file());
+        let p1 = live1.stage_guard.0.clone();
+        let p2 = live2.stage_guard.0.clone();
+        drop(live1);
+        drop(live2);
+        assert!(!p1.exists() && !p2.exists(), "dropping live launch guards must remove stage dirs");
+
+        remove_readonly_dir_all(&dirs.home);
     }
 }
