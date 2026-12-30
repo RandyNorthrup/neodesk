@@ -51,6 +51,17 @@ pub enum IpcError {
     Io(io::Error),
 }
 
+impl IpcError {
+    /// Whether no process listens at the socket: the service isn't running.
+    #[must_use]
+    pub fn is_not_running(&self) -> bool {
+        let Self::Io(err) = self else {
+            return false;
+        };
+        matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
+    }
+}
+
 impl fmt::Display for IpcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -392,6 +403,8 @@ mod tests {
         assert_eq!(unknown, "unknown command 'nope'");
         drop(answering.join().unwrap());
         assert!(!socket.exists(), "the socket goes with the server");
+        assert!(call(&socket, &Request::new("echo"), DEFAULT_TIMEOUT).unwrap_err().is_not_running());
+        assert!(!IpcError::Remote("fail: no such light".to_owned()).is_not_running());
     }
 
     #[test]

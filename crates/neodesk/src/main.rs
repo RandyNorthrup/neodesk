@@ -469,7 +469,7 @@ fn explorer(dirs: &XdgDirs, paths: &[String]) -> u8 {
     };
     match ipc::call(&socket, &with_start(request.clone()), UI_REQUEST_TIMEOUT) {
         Ok(_) => EXIT_OK,
-        Err(IpcError::Io(err)) if not_running(&err) => {
+        Err(err) if err.is_not_running() => {
             let sent = request.args.get("paths").and_then(Value::as_array).cloned().unwrap_or_default();
             let words: Vec<String> = std::iter::once(EXPLORER_OPEN_OPTION.to_owned())
                 .chain(sent.iter().filter_map(Value::as_str).map(str::to_owned))
@@ -491,10 +491,6 @@ fn timed_out(err: &io::Error) -> bool {
     matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
-fn not_running(err: &io::Error) -> bool {
-    matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
-}
-
 /// Toggle, enable, disable, or inspect NeoDesk Game Mode (`Super+G`).
 ///
 /// Routes through `neodesk-warm` so the frosted-glass Game Mode OSD pill appears alongside updating
@@ -511,7 +507,7 @@ fn game_mode_command(dirs: &XdgDirs, action: &str) -> u8 {
             }
             return EXIT_OK;
         }
-        Err(IpcError::Io(err)) if not_running(&err) => {}
+        Err(err) if err.is_not_running() => {}
         Err(IpcError::Io(err)) if timed_out(&err) => {
             complain("the warm host did not answer in time");
             return EXIT_FAILED;
@@ -562,7 +558,7 @@ fn osd(dirs: &XdgDirs, action: &str) -> u8 {
     match ipc::call(&socket, &with_start(Request::new("osd").with("action", action)), ipc::DEFAULT_TIMEOUT) {
         Ok(_) => EXIT_OK,
         // no desktop process: the native one makes the change itself, without a card
-        Err(IpcError::Io(err)) if not_running(&err) => beside(SHELL, &["osd".to_owned(), action.to_owned()]),
+        Err(err) if err.is_not_running() => beside(SHELL, &["osd".to_owned(), action.to_owned()]),
         Err(IpcError::Io(err)) if timed_out(&err) => {
             complain("the warm host did not answer in time");
             EXIT_FAILED
