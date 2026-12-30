@@ -296,7 +296,8 @@ PY
 		110-dwrite-font-names.patch \
 		111-dwrite-font-cache.patch \
 		112-win32u-font-list.patch \
-		113-win32u-added-fonts.patch; do
+		113-win32u-added-fonts.patch \
+		114-win32u-font-weights.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"

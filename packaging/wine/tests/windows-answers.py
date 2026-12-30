@@ -29,6 +29,7 @@ LIBRARIES = {
     "new-fonts": ["-lgdi32", "-ladvapi32"],
     "font-versions": ["-lgdi32"],
     "font-names": ["-lgdi32", "-ldwrite"],
+    "font-weights": ["-lgdi32"],
     "standard-handles": [],
     "letters": ["-lgdi32"],
     "text-threads": ["-lgdi32", "-lusp10"],
@@ -131,6 +132,37 @@ another program adds for itself: 1, here 0, new program 0
  +2 memory: 2 +1 memory: 2 -1: 2 +1 memory: 2 -2: 1 +2 memory: 1 -1: 2 -2: 0
  +3 for all: 3 +1 for all: 3 +2 memory: 2 -3: 2 -2: 1 -1: 0
  +1 for all: 1 +2 for all: 1 1 renewed: 2 2 renewed: 1 1 renewed: 2 -2: 3 -1: 0
+""",
+    "font-weights": """300
+  upright 1:300/300 451:300/700
+  italic  1:300/300i 451:300/700i
+600
+  upright 1:600/600 751:600/700
+  italic  1:600/600i 751:600/700i
+900b
+  upright 1:900b/900
+  italic  1:900b/700i
+400 700b
+  upright 1:400/400 551:400/700 612:700b/700
+  italic  1:400/400i 551:400/700i 612:700b/700i
+700b 400
+  upright 1:400/400 550:700b/700 551:400/700 609:700b/700
+  italic  1:400/400i 550:700b/700i 551:400/700i 609:700b/700i
+300 400
+  upright 1:300/300 351:400/400 451:300/700 551:400/700
+  italic  1:300/300i 351:400/400i 451:300/700i 551:400/700i
+400 600
+  upright 1:400/400 502:600/600 551:400/700 562:600/600 751:600/700
+  italic  1:400/400i 502:600/600i 551:400/700i 562:600/600i 751:600/700i
+400 900b
+  upright 1:400/400 551:400/700 711:900b/900
+  italic  1:400/400i 551:400/700i 711:900b/700i
+400 700b 400i
+  upright 1:400/400 551:400/700 612:700b/700
+  italic  1:400i/400i 551:400i/700i 612:700b/700i
+400 700b 400i 700bi
+  upright 1:400/400 551:400/700 612:700b/700
+  italic  1:400i/400i 551:400i/700i 612:700bi/700i
 """,
     "font-names": """four styles
   Zz

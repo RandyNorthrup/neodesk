@@ -1,0 +1,119 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 18:24:00 -0800
+Subject: [PATCH] win32u: Choose bold and italic styles by the rules of Windows.
+
+For a program that asks for a weight that a font does not have, Windows
+takes the closest style or makes the letters bolder. Wine did both at one
+fixed limit of 550. So text with weight 600, which many programs use for
+headings, was wider than on Windows, and light, semilight and semibold
+fonts were not made bolder where Windows does it.
+
+Windows makes a font bolder that is more than 150 lighter than requested,
+and takes the style with the smallest penalty for weight and slope. The
+numbers come from asking Windows for all weights in 974 families of fonts
+made for this test; the result is the same for all of them.
+
+A bold font that is made slanted has the weight 700.
+
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index c01e89b..1014412 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -2229,29 +2229,53 @@ static BOOL can_select_face( const struct gdi_font_face *face, FONTSIGNATURE fs,
+     return FALSE;
+ }
+ 
++/* A font without a bold style is made bolder if the requested weight is more than this above its own. */
++#define MAX_LIGHTER_WEIGHT 150
++
++static BOOL needs_fake_bold( const struct gdi_font_face *face, const LOGFONTW *lf )
++{
++    return !(face->ntmFlags & NTM_BOLD) && lf->lfWeight > (int)face->weight + MAX_LIGHTER_WEIGHT;
++}
++
++/* How far a font is from the requested one. The numbers were found by asking Windows for each weight from 1 to 1200 in
++ * families with one to four fonts, and give the same font in all cases. */
++static int get_style_penalty( const struct gdi_font_face *face, const LOGFONTW *lf )
++{
++    int weight = face->weight, penalty;
++
++    if (needs_fake_bold( face, lf )) weight += 120;
++    penalty = abs( (lf->lfWeight ? (int)lf->lfWeight : FW_NORMAL) - weight ) * 73 / 256;
++    if (face->ntmFlags & NTM_ITALIC) penalty += lf->lfItalic ? 0 : 4;
++    else penalty += lf->lfItalic ? 1 : 0;
++    return penalty;
++}
++
++/* Of two equally good fonts the one is taken that was there first. The installed ones come before all others. */
++static BOOL was_added_earlier( const struct gdi_font_face *face, const struct gdi_font_face *other )
++{
++    if (!(other->flags & ADDFONT_ADD_RESOURCE)) return FALSE;
++    return !(face->flags & ADDFONT_ADD_RESOURCE) || face->order < other->order;
++}
++
+ static struct gdi_font_face *find_best_matching_face( const struct gdi_font_family *family,
+                                                       const LOGFONTW *lf, FONTSIGNATURE fs,
+                                                       BOOL can_use_bitmap )
+ {
+     struct gdi_font_face *face = NULL, *best = NULL, *best_bitmap = NULL;
+-    unsigned int best_score = 4;
+-    int best_diff = 0;
+-    int it = !!lf->lfItalic;
+-    int bd = lf->lfWeight > 550;
++    int best_diff = 0, best_penalty = INT_MAX;
+     int height = lf->lfHeight;
+ 
+     FOR_EACH_FAMILY_FACE( face, family )
+     {
+-        int italic = !!(face->ntmFlags & NTM_ITALIC);
+-        int bold = !!(face->ntmFlags & NTM_BOLD);
+-        int score = (italic ^ it) + (bold ^ bd);
++        int penalty = get_style_penalty( face, lf );
+ 
+         if (!can_select_face( face, fs, can_use_bitmap )) continue;
+-        if (score > best_score) continue;
+-        TRACE( "(it=%d, bd=%d) is selected for (it=%d, bd=%d)\n", italic, bold, it, bd );
+-        best_score = score;
++        if (penalty > best_penalty) continue;
++        if (penalty == best_penalty && face->scalable && !was_added_earlier( face, best )) continue;
++        TRACE( "%s (%d) is selected for weight %d, italic %d\n", debugstr_w(face->full_name), penalty,
++               (int)lf->lfWeight, lf->lfItalic );
++        best_penalty = penalty;
+         best = face;
+-        if (best->scalable && best_score == 0) break;
+         if (!best->scalable)
+         {
+             int diff;
+@@ -2266,7 +2290,7 @@ static struct gdi_font_face *find_best_matching_face( const struct gdi_font_fami
+                 TRACE( "%d is better for %d diff was %d\n", best->size.height, height, best_diff );
+                 best_diff = diff;
+                 best_bitmap = best;
+-                if (best_score == 0 && best_diff == 0) break;
++                if (!best_penalty && !best_diff) break;
+             }
+         }
+     }
+@@ -2545,7 +2569,7 @@ static struct gdi_font *create_gdi_font( const struct gdi_font_face *face, const
+     font->fs = face->fs;
+     font->lf = *lf;
+     font->fake_italic = (lf->lfItalic && !(face->ntmFlags & NTM_ITALIC));
+-    font->fake_bold = lf->lfWeight > 550 && !(face->ntmFlags & NTM_BOLD) && face->weight < 550;
++    font->fake_bold = needs_fake_bold( face, lf );
+     font->scalable = face->scalable;
+     font->face_index = face->face_index;
+     font->ntmFlags = face->ntmFlags;
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+index 39eeb2d..86dea9a 100644
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -3893,7 +3893,9 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+         TM.tmAveCharWidth = 1; 
+     }
+     TM.tmMaxCharWidth = SCALE_X(ft_face->bbox.xMax - ft_face->bbox.xMin);
+-    TM.tmWeight = font->fake_bold ? FW_BOLD : pOS2->usWeightClass;
++    /* a bold font that is made slanted has the usual weight, too */
++    if (font->fake_bold || (font->fake_italic && (font->ntmFlags & NTM_BOLD))) TM.tmWeight = FW_BOLD;
++    else TM.tmWeight = pOS2->usWeightClass;
+ 
+     TM.tmOverhang = 0;
+     TM.tmDigitizedAspectX = 96; /* FIXME */
