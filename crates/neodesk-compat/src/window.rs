@@ -342,7 +342,11 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
             let pfx = neodesk_compat_core::prefix::prefix_dir(&dirs, &app_id);
             match neodesk_compat_core::prefix::load_manifest(&pfx) {
                 Ok(mut manifest) => {
-                    let extra_args = crate::open_files::windows_arguments(&pfx, &extra_args);
+                    let extra_args = if manifest.is_native_linux {
+                        extra_args
+                    } else {
+                        crate::open_files::windows_arguments(&pfx, &extra_args)
+                    };
                     manifest.args.extend(extra_args.into_iter().filter(|a| !a.is_empty() && !a.contains('\0')));
                     launch_windows_with_progress(app, dirs, manifest);
                 }

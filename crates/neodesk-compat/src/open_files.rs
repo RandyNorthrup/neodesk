@@ -158,7 +158,7 @@ fn has_ended(pid: u32) -> bool {
 }
 
 /// The app with the command for opening `target`, a file or a link. `program` is the one of the menu entry that was
-/// chosen, None for the app's own.
+/// chosen, None for the app's own. A chosen program gets the file, also if another one of the app is registered for it.
 ///
 /// # Errors
 /// If the app isn't there.
@@ -182,6 +182,11 @@ pub fn manifest_to_open(
     } else {
         target.split_once(':').and_then(|(scheme, _)| registered.links.get(&scheme.to_ascii_lowercase()))
     };
+    let chosen = program.map(|program| program_file(&prefix, &program.to_string_lossy()));
+    let opener = opener.filter(|opener| {
+        let (command, _) = file_types::command_for(&opener.command, "");
+        chosen.is_none() || file_types::host_path(&prefix, &command) == chosen
+    });
     let target = file.map_or_else(|| target.to_owned(), |file| file_types::windows_path(&prefix, &file));
     let Some(opener) = opener else {
         return Ok(AppManifest { args: manifest.args.iter().cloned().chain([target]).collect(), ..manifest });
@@ -425,6 +430,8 @@ mod tests {
         assert_eq!(opened(None, &text.to_string_lossy()), is("Main.exe", &["--from-shortcut", r"C:\c.ndtext"]));
         let other = prefix.join("pfx/drive_c/Other.exe");
         assert_eq!(opened(Some(&other), &text.to_string_lossy()), is("Other.exe", &[r"C:\c.ndtext"]));
+        assert_eq!(opened(Some(&other), &model.to_string_lossy()), is("Other.exe", &[r"C:\a b.NDMODEL"]), "as chosen");
+        assert_eq!(opened(Some(&other), "nd-test:x"), is("Other.exe", &["nd-test:x"]));
         assert!(manifest_to_open(&dirs, "none", None, "a.txt").is_err());
         let given = ["--x".to_owned(), text.to_string_lossy().into_owned(), "/none/such".to_owned()];
         assert_eq!(windows_arguments(&prefix, &given), ["--x", r"C:\c.ndtext", "/none/such"]);

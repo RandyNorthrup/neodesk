@@ -5,9 +5,10 @@
 //! command with which Windows would open such a file.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::prefix::resolve_windows_path_in_drive_c;
 use crate::registry::Registry;
@@ -302,6 +303,24 @@ fn split_arguments(line: &str) -> Vec<String> {
     arguments
 }
 
+/// `path` without `.` and `..`. A `..` at the root of a drive stays there, as in Windows.
+fn without_dots(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => drop(plain.pop()),
+            Component::CurDir => {}
+            _ => plain.push(part),
+        }
+    }
+    plain
+}
+
+/// The folder that a link in `folder` leads to. Wine's own links are relative to the folder that they are in.
+fn link_target(folder: &Path, name: &OsStr) -> Option<PathBuf> {
+    Some(without_dots(&folder.join(fs::read_link(folder.join(name)).ok()?)))
+}
+
 /// Where the file with a Windows path is.
 #[must_use]
 pub fn host_path(prefix: &Path, windows: &str) -> Option<PathBuf> {
@@ -310,8 +329,11 @@ pub fn host_path(prefix: &Path, windows: &str) -> Option<PathBuf> {
     if drive.eq_ignore_ascii_case("c") {
         return resolve_windows_path_in_drive_c(&prefix.join("pfx/drive_c"), windows);
     }
-    let root = fs::read_link(prefix.join(format!("pfx/dosdevices/{}:", drive.to_ascii_lowercase()))).ok()?;
-    Some(root.join(rest.replace('\\', "/")))
+    if drive.len() != 1 || !drive.starts_with(|letter: char| letter.is_ascii_alphabetic()) {
+        return None;
+    }
+    let root = link_target(&prefix.join("pfx/dosdevices"), OsStr::new(&format!("{}:", drive.to_ascii_lowercase())))?;
+    Some(root.join(without_dots(Path::new(rest.replace('\\', "/").trim_start_matches('/')))))
 }
 
 /// `path` as the app sees it: in the folders of its user (`C:\users\me\Documents`), else on the drive it is on.
@@ -322,8 +344,8 @@ pub fn windows_path(prefix: &Path, path: &Path) -> String {
         let entries = fs::read_dir(folder).into_iter().flatten().flatten();
         let mut links: Vec<_> = entries
             .filter_map(|entry| {
-                let target = fs::read_link(entry.path()).ok()?;
-                Some((entry.file_name().into_string().ok()?, folder.join(target)))
+                let target = link_target(folder, &entry.file_name())?;
+                Some((entry.file_name().into_string().ok()?, target))
             })
             .collect();
         links.sort();
@@ -409,12 +431,14 @@ fn escaped(text: &str) -> String {
 }
 
 /// A menu entry with these MIME types, whose command takes the files to open. Entries that already take files in their
-/// own way (Office has them) stay as they are.
+/// own way (Office has them) stay as they are, and so do those that don't start a program of an installed app.
 #[must_use]
 pub fn entry_with_types(entry: &str, types: &BTreeSet<String>) -> String {
     let takes_files = format!(" {FILES_OPTION} %U");
     let command = entry.lines().find_map(|line| line.strip_prefix("Exec=")).unwrap_or_default();
-    if command.replace("%%", "").contains('%') && !command.ends_with(&takes_files) {
+    let has_own_way = command.replace("%%", "").contains('%') && !command.ends_with(&takes_files);
+    let starts_app = command.split('"').next().is_some_and(|before_program| before_program.contains("launch"));
+    if has_own_way || !starts_app {
         return entry.to_owned();
     }
     let mut out = String::new();
@@ -601,12 +625,26 @@ mod tests {
         link(pfx.join("dosdevices/c:"), Path::new("../drive_c"));
         link(pfx.join("dosdevices/e:"), Path::new("/run/media/me/STICK"));
         link(pfx.join("dosdevices/e::"), Path::new("/dev/sdb1"));
+        link(pfx.join("dosdevices/f:"), Path::new("../../home/Music"));
         link(pfx.join("dosdevices/z:"), Path::new("/"));
         let shown = |path: &Path| windows_path(dir.path(), path);
         assert_eq!(shown(&home.join("Documents/a b/ü.txt")), r"C:\users\me\Documents\a b\ü.txt");
         assert_eq!(shown(&pfx.join("drive_c/Program Files/a.exe")), r"C:\Program Files\a.exe");
         assert_eq!(shown(Path::new("/run/media/me/STICK/x.txt")), r"E:\x.txt");
         assert_eq!(shown(Path::new("/run/media/me/STICK2/x.txt")), r"Z:\run\media\me\STICK2\x.txt");
+        assert_eq!(shown(&home.join("Music/a.ogg")), r"F:\a.ogg", "a link can be relative");
+
+        let host = |windows: &str| host_path(dir.path(), windows);
+        assert_eq!(host(r"c:\program files\A.EXE"), Some(pfx.join("drive_c/Program Files/a.exe")));
+        assert_eq!(host(r"F:\a\..\b.ogg"), Some(home.join("Music/b.ogg")));
+        assert_eq!(
+            host(r"E:\..\..\x.txt"),
+            Some(PathBuf::from("/run/media/me/STICK/x.txt")),
+            "a drive ends at its root"
+        );
+        assert_eq!(host(r"E:\\x.txt"), Some(PathBuf::from("/run/media/me/STICK/x.txt")));
+        assert_eq!(host(r"..\e:\x.txt"), None, "not a drive");
+        assert_eq!(host(r"G:\x.txt"), None, "no such drive");
     }
 
     #[test]
@@ -645,5 +683,7 @@ mod tests {
         assert!(!entry_with_types(&made, &BTreeSet::new()).contains("MimeType"), "it no longer opens any");
         let office = "[Desktop Entry]\nExec=neodesk-compat --launch-in o \"W.EXE\" %f\nMimeType=application/msword;\n";
         assert_eq!(entry_with_types(office, &types), office);
+        let installer = "[Desktop Entry]\nExec=neodesk-compat \"/a/launch.exe\"\n";
+        assert_eq!(entry_with_types(installer, &types), installer, "it takes one file, the program");
     }
 }
