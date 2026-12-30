@@ -3351,14 +3351,52 @@ fn check_real_dir_under(anchor: &Path, target: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+struct ScopedTempFileGuard(PathBuf);
+
+impl Drop for ScopedTempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+const MIGRATION_TMP_PREFIX: &str = ".neodesk-mig-";
+const MIGRATION_TMP_SUFFIX: &str = ".tmp";
+
+fn prune_abandoned_migration_temps(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with(MIGRATION_TMP_PREFIX)
+            && name.ends_with(MIGRATION_TMP_SUFFIX)
+            && fs::symlink_metadata(&p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+        {
+            let _ = fs::remove_file(&p);
+        }
+    }
+}
+
 fn copy_user_data_file_nofollow(
     src_path: &Path,
     dst_path: &Path,
     budget: &mut DataMigrationBudget,
 ) -> Result<(), String> {
+    static MIGRATE_TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
+
     if budget.remaining_files == 0 {
         return Err("Legacy application data exceeds maximum migrated file count.".to_owned());
     }
+    // Never clobber existing data (or follow symlinks) already present at the destination.
+    match fs::symlink_metadata(dst_path) {
+        Ok(_) => return Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(format!("Could not inspect migrated application data path: {err}")),
+    }
+
     let src = match OpenOptions::new()
         .read(true)
         .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC).bits())
@@ -3376,29 +3414,69 @@ fn copy_user_data_file_nofollow(
         return Err("Legacy application data exceeds maximum migrated size.".to_owned());
     }
     let dst_mode = if (meta.permissions().mode() & 0o100) != 0 { 0o700 } else { 0o600 };
-    let mut dst = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(dst_mode)
-        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC).bits())
-        .open(dst_path)
-    {
-        Ok(f) => f,
-        // Never clobber existing data already created under the new runtime.
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
-        Err(err) => return Err(format!("Could not write migrated application data file: {err}")),
-    };
+    let dst_parent =
+        dst_path.parent().ok_or_else(|| "Migrated application data path has no parent directory.".to_owned())?;
+
+    // Write to a uniquely named sibling temp file first, then publish atomically without
+    // clobbering so an interrupted transfer never leaves a truncated file at `dst_path`.
+    let mut tmp_pair = None;
+    for _ in 0..32 {
+        let seq = MIGRATE_TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate =
+            dst_parent.join(format!("{MIGRATION_TMP_PREFIX}{}-{seq}{MIGRATION_TMP_SUFFIX}", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(dst_mode)
+            .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC).bits())
+            .open(&candidate)
+        {
+            Ok(f) => {
+                tmp_pair = Some((candidate, f));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(format!("Could not write migrated application data file: {err}")),
+        }
+    }
+    let (tmp_path, mut dst) =
+        tmp_pair.ok_or_else(|| "Could not allocate temporary file for migrated application data.".to_owned())?;
+    let _tmp_guard = ScopedTempFileGuard(tmp_path.clone());
+
     let max_read = budget.remaining_bytes.saturating_add(1);
-    let copied = std::io::copy(&mut src.take(max_read), &mut dst).map_err(|err| {
-        let _ = fs::remove_file(dst_path);
-        format!("Could not copy legacy application data file: {err}")
-    })?;
+    let copied = std::io::copy(&mut src.take(max_read), &mut dst)
+        .map_err(|err| format!("Could not copy legacy application data file: {err}"))?;
     if copied > budget.remaining_bytes {
-        let _ = fs::remove_file(dst_path);
         return Err("Legacy application data exceeds maximum migrated size.".to_owned());
     }
     dst.flush().map_err(|err| format!("Could not flush migrated application data file: {err}"))?;
-    let _ = dst.set_permissions(fs::Permissions::from_mode(dst_mode));
+    let _ = dst.sync_data();
+    dst.set_permissions(fs::Permissions::from_mode(dst_mode))
+        .map_err(|err| format!("Could not set permissions on migrated application data file: {err}"))?;
+    drop(dst);
+
+    match fs::hard_link(&tmp_path, dst_path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(err)
+            if matches!(
+                err.raw_os_error(),
+                Some(e)
+                    if e == nix::errno::Errno::EPERM as i32
+                        || e == nix::errno::Errno::EOPNOTSUPP as i32
+                        || e == nix::errno::Errno::EXDEV as i32
+            ) =>
+        {
+            // Fallback for filesystems without hard links (e.g., FAT/exFAT): re-verify non-existence.
+            if fs::symlink_metadata(dst_path).is_ok() {
+                return Ok(());
+            }
+            fs::rename(&tmp_path, dst_path)
+                .map_err(|e| format!("Could not publish migrated application data file: {e}"))?;
+        }
+        Err(err) => return Err(format!("Could not publish migrated application data file: {err}")),
+    }
+
     budget.remaining_files -= 1;
     budget.remaining_bytes -= copied;
     Ok(())
@@ -3414,6 +3492,7 @@ fn copy_user_data_tree_nofollow(
     if depth > MAX_MIGRATION_DATA_DEPTH {
         return Err("Legacy application data exceeds maximum directory depth.".to_owned());
     }
+    prune_abandoned_migration_temps(dst_dir);
     let entries =
         fs::read_dir(src_dir).map_err(|err| format!("Could not read legacy application data directory: {err}"))?;
     let mut paths = Vec::new();
@@ -3483,6 +3562,7 @@ fn migrate_legacy_waydroid_obbs(dirs: &XdgDirs, package_name: &str) -> Result<()
     let obb_dest = app_obb_dir(dirs, package_name);
     fs::create_dir_all(&obb_dest).map_err(|err| format!("Could not prepare migrated expansion folder: {err}"))?;
     let _ = fs::set_permissions(&obb_dest, fs::Permissions::from_mode(0o700));
+    prune_abandoned_migration_temps(&obb_dest);
     let mut obb_budget = DataMigrationBudget { remaining_files: 64, remaining_bytes: 8 * 1024 * 1024 * 1024 };
     for obb in obbs {
         if let Some(fname) = obb.file_name() {
@@ -3658,7 +3738,7 @@ fn migrate_one_legacy_waydroid_app_dir(
     let fail = |msg: String| (pkg_tag.clone(), msg);
 
     // Serialize legacy migration with any concurrent install/uninstall for the same package.
-    let _mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name).map_err(&fail)?;
+    let _mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name).map_err(fail)?;
 
     // Never overwrite a package that has already been installed/migrated in `_installed_apks_`.
     // If the legacy APK matches the installed signer, finish/retry any remaining legacy data
@@ -3669,14 +3749,14 @@ fn migrate_one_legacy_waydroid_app_dir(
         if verify_install_or_update_signers(dirs, &info, &staged_base, &[]).is_err() {
             return Ok(false);
         }
-        migrate_legacy_waydroid_app_data(dirs, &info.package_name).map_err(&fail)?;
+        migrate_legacy_waydroid_app_data(dirs, &info.package_name).map_err(fail)?;
         if load_portal_install_generation(dirs, &info.package_name).is_none() {
-            let fresh_gen = generate_portal_install_generation().map_err(&fail)?;
-            save_portal_install_generation(dirs, &info.package_name, &fresh_gen).map_err(&fail)?;
+            let fresh_gen = generate_portal_install_generation().map_err(fail)?;
+            save_portal_install_generation(dirs, &info.package_name, &fresh_gen).map_err(fail)?;
         }
         if load_app_machine_id(dirs, &info.package_name).is_none() {
-            let fresh_mid = generate_random_hex_id().map_err(&fail)?;
-            save_app_machine_id(dirs, &info.package_name, &fresh_mid).map_err(&fail)?;
+            let fresh_mid = generate_random_hex_id().map_err(fail)?;
+            save_app_machine_id(dirs, &info.package_name, &fresh_mid).map_err(fail)?;
         }
         if !app_desktop_path(dirs, &info.package_name).is_file() {
             let icon_dest = app_icon_path(dirs, &info.package_name);
@@ -3706,12 +3786,12 @@ fn migrate_one_legacy_waydroid_app_dir(
             .filter(|n| !n.contains('/') && !n.contains(".."))
             .map_or_else(|| format!("split-{idx}.apk"), str::to_owned);
         let dst = stage_dir.join(&fname);
-        copy_regular_file_bounded(split_src, &dst).map_err(&fail)?;
+        copy_regular_file_bounded(split_src, &dst).map_err(fail)?;
         staged_splits.push(dst);
     }
 
     let split_refs: Vec<&PathBuf> = staged_splits.iter().collect();
-    let verified_sig = verify_install_or_update_signers(dirs, &info, &staged_base, &split_refs).map_err(&fail)?;
+    let verified_sig = verify_install_or_update_signers(dirs, &info, &staged_base, &split_refs).map_err(fail)?;
 
     let splits_dir = installed_splits_dir(dirs, &info.package_name);
     let seq = MIGRATE_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -3751,27 +3831,27 @@ fn migrate_one_legacy_waydroid_app_dir(
     // if data migration fails mid-way (e.g. disk full), a subsequent retry passes signer verification
     // and resumes copying missing files cleanly while retaining the legacy source directory.
     let installed_splits = installed_split_apk_paths(dirs, &info.package_name);
-    let integrity = compute_installed_integrity(&dest_apk, &installed_splits).map_err(&fail)?;
-    save_installed_integrity(dirs, &info.package_name, &integrity).map_err(&fail)?;
+    let integrity = compute_installed_integrity(&dest_apk, &installed_splits).map_err(fail)?;
+    save_installed_integrity(dirs, &info.package_name, &integrity).map_err(fail)?;
     set_readonly_file(&dest_apk);
     for split in &installed_splits {
         set_readonly_file(split);
     }
     if let Some(ref sig) = verified_sig {
-        save_pinned_signer(dirs, &info.package_name, sig).map_err(&fail)?;
+        save_pinned_signer(dirs, &info.package_name, sig).map_err(fail)?;
     }
     if load_portal_install_generation(dirs, &info.package_name).is_none() {
-        let fresh_gen = generate_portal_install_generation().map_err(&fail)?;
-        save_portal_install_generation(dirs, &info.package_name, &fresh_gen).map_err(&fail)?;
+        let fresh_gen = generate_portal_install_generation().map_err(fail)?;
+        save_portal_install_generation(dirs, &info.package_name, &fresh_gen).map_err(fail)?;
     }
     if load_app_machine_id(dirs, &info.package_name).is_none() {
-        let fresh_mid = generate_random_hex_id().map_err(&fail)?;
-        save_app_machine_id(dirs, &info.package_name, &fresh_mid).map_err(&fail)?;
+        let fresh_mid = generate_random_hex_id().map_err(fail)?;
+        save_app_machine_id(dirs, &info.package_name, &fresh_mid).map_err(fail)?;
     }
 
     // Preserve private app data (`files`, `databases`, `shared_prefs`, `no_backup`, `app_*`),
     // separate scoped external files (`Android/data/<pkg>/files`), and OBB expansion files (`#182`).
-    migrate_legacy_waydroid_app_data(dirs, &info.package_name).map_err(&fail)?;
+    migrate_legacy_waydroid_app_data(dirs, &info.package_name).map_err(fail)?;
 
     let icon_dest = app_icon_path(dirs, &info.package_name);
     let icon_opt = write_normalized_icon(&dest_apk, &icon_dest);
@@ -5717,13 +5797,31 @@ mod tests {
             b"external-settings",
             "private and external files with identical relative names must stay separate"
         );
-        // Re-running data migration must copy missing files without overwriting newer runtime data.
+        // Re-running data migration must copy missing files atomically, prune abandoned temp files,
+        // and never overwrite newer runtime data.
+        let stray_tmp = a11_ext_dest.join(".neodesk-mig-999999-1.tmp");
+        fs::write(&stray_tmp, b"abandoned-partial-bytes").expect("write stray tmp");
         fs::write(a11_ext_dest.join("keep_new.dat"), b"newer-data").expect("write newer");
         fs::write(a11_ext_files.join("keep_new.dat"), b"older-legacy").expect("write older");
         fs::write(a11_ext_files.join("recovered.dat"), b"recovered-data").expect("write recovered");
         migrate_legacy_waydroid_app_data(&dirs, a11_pkg).expect("idempotent data migration");
+        assert!(!stray_tmp.exists(), "abandoned migration temp files must be pruned on retry");
         assert_eq!(fs::read(a11_ext_dest.join("keep_new.dat")).expect("preserve newer"), b"newer-data");
         assert_eq!(fs::read(a11_ext_dest.join("recovered.dat")).expect("copy missing"), b"recovered-data");
+
+        // Exceeding byte budget during copy must NOT leave any partial destination or temp file behind!
+        let oversized_src = a11_ext_files.join("oversized.bin");
+        let oversized_dst = a11_ext_dest.join("oversized.bin");
+        fs::write(&oversized_src, b"1234567890abcdef").expect("write oversized");
+        let mut tiny_budget = DataMigrationBudget { remaining_files: 5, remaining_bytes: 4 };
+        assert!(copy_user_data_file_nofollow(&oversized_src, &oversized_dst, &mut tiny_budget).is_err());
+        assert!(!oversized_dst.exists(), "failed copy must never publish a partial destination file");
+        let leftover_tmps: Vec<_> = fs::read_dir(&a11_ext_dest)
+            .expect("read ext dest")
+            .flatten()
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(MIGRATION_TMP_PREFIX)))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "failed copy must clean up its temp file: {leftover_tmps:?}");
 
         // Failed data migration must propagate error and retain the legacy APK dir for retry,
         // then succeed cleanly once the destination becomes writable again.
