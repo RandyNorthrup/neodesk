@@ -1,0 +1,440 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Wed, 30 Dec 2026 03:00:00 -0800
+Subject: [PATCH] dwrite, win32u: Find fonts by all of their names.
+
+Fonts have names in several languages, and Chinese, Japanese, and Korean
+programs ask for them by those: SimSun is "宋体" there. DirectWrite
+found a font for a LOGFONT only by the family name in the language of the
+system or in English. On Windows each family name and each full name in the
+file finds it, whatever the language of the system is. The full name doesn't
+have to start with the family either: Adobe's fonts are called
+"MyriadPro-Regular". All these names are read with the font now, and are in
+the font cache.
+
+GDI knows one other name for each family, like Windows. But then it said
+that the font has that name, and Windows gives the name of the family. For a
+font that was asked for by its full name it is the other way around: Windows
+gives the full name, as the program wrote it. Programs compare this name to
+see whether a font is there.
+
+The rules come from comparing fonts with names in up to six languages with
+Windows 11.
+
+diff --git a/dlls/dwrite/dwrite_private.h b/dlls/dwrite/dwrite_private.h
+index 5bba6fd..9a5a61d 100644
+--- a/dlls/dwrite/dwrite_private.h
++++ b/dlls/dwrite/dwrite_private.h
+@@ -667,7 +667,7 @@ extern HRESULT opentype_get_font_info_strings(const struct file_stream_desc *str
+ extern BOOL opentype_has_wws_names(const struct file_stream_desc *stream_desc);
+ extern HRESULT opentype_get_font_familyname(const struct file_stream_desc *desc, DWRITE_FONT_FAMILY_MODEL family_model,
+         IDWriteLocalizedStrings **names);
+-extern HRESULT opentype_get_font_facename(struct file_stream_desc*,WCHAR*,IDWriteLocalizedStrings**);
++extern HRESULT opentype_get_font_facename(struct file_stream_desc*,WCHAR*,WCHAR**,UINT32*,IDWriteLocalizedStrings**);
+ extern void opentype_get_typographic_features(struct ot_gsubgpos_table *table, unsigned int script_index,
+         unsigned int language_index, struct tag_array *tags);
+ extern BOOL opentype_get_vdmx_size(const struct dwrite_fonttable *table, INT ppem, UINT16 *ascent,
+diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
+index 9c1004b..9683245 100644
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -402,6 +402,8 @@ struct dwrite_font_data
+     USHORT simulations;
+ 
+     LOGFONTW lf;
++    WCHAR *gdi_names; /* see opentype_get_gdi_names(), none for a simulated font */
++    UINT32 gdi_names_length;
+ 
+     /* used to mark font as tested when scanning for simulation candidate */
+ };
+@@ -859,6 +861,7 @@ static void release_font_data(struct dwrite_font_data *data)
+     dwrite_cmap_release(&data->cmap);
+     IDWriteFontFile_Release(data->file);
+     free(data->facename);
++    free(data->gdi_names);
+     free(data);
+ }
+ 
+@@ -4795,7 +4798,7 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
+     stream_desc.face_index = desc->index;
+     opentype_get_font_properties(&stream_desc, &props);
+     opentype_get_font_metrics(&stream_desc, &data->metrics, NULL);
+-    opentype_get_font_facename(&stream_desc, props.lf.lfFaceName, &data->names);
++    opentype_get_font_facename(&stream_desc, props.lf.lfFaceName, &data->gdi_names, &data->gdi_names_length, &data->names);
+ 
+     if (FAILED(hr = opentype_get_font_familyname(&stream_desc, family_model, &data->family_names)))
+     {
+@@ -4849,6 +4852,17 @@ static void font_data_reset(struct dwrite_font_data *data)
+     memset(&data->cmap, 0, sizeof(data->cmap));
+     memset(data->info_strings, 0, sizeof(data->info_strings));
+     data->facename = NULL;
++    data->gdi_names = NULL;
++    data->gdi_names_length = 0;
++}
++
++static HRESULT font_data_copy_gdi_names(struct dwrite_font_data *data, const WCHAR *names, UINT32 length)
++{
++    if (!length) return S_OK;
++    if (!(data->gdi_names = malloc(length * sizeof(*names)))) return E_OUTOFMEMORY;
++    memcpy(data->gdi_names, names, length * sizeof(*names));
++    data->gdi_names_length = length;
++    return S_OK;
+ }
+ 
+ static HRESULT init_font_data_from_font(const struct dwrite_font_data *src, DWRITE_FONT_SIMULATIONS simulations,
+@@ -4979,26 +4993,18 @@ static HRESULT font_simulate(struct dwrite_font *font, DWRITE_FONT_SIMULATIONS s
+     return S_OK;
+ }
+ 
+-static BOOL font_has_full_name(struct dwrite_font_data *data, const WCHAR *name)
++static BOOL font_has_gdi_name(const struct dwrite_font_data *data, const WCHAR *name, BOOL full_name)
+ {
+-    struct file_stream_desc stream_desc = { .face_type = data->face_type, .face_index = data->face_index };
+-    IDWriteLocalizedStrings *strings;
+-    BOOL exists, found = FALSE;
+-    WCHAR buffer[256];
+-    UINT32 i;
+-
+-    /* The full name starts with the family, no need to read the names of all other files. */
+-    if (wcsnicmp(name, data->lf.lfFaceName, wcslen(data->lf.lfFaceName))) return FALSE;
++    const WCHAR *ptr = data->gdi_names, *end = ptr + data->gdi_names_length;
++    BOOL in_full_names = FALSE;
+ 
+-    if (FAILED(get_font_info_strings(&stream_desc, data->file, DWRITE_INFORMATIONAL_STRING_FULL_NAME,
+-            data->info_strings, &strings, &exists)) || !exists)
+-        return FALSE;
+-
+-    for (i = 0; i < IDWriteLocalizedStrings_GetCount(strings) && !found; ++i)
+-        found = SUCCEEDED(IDWriteLocalizedStrings_GetString(strings, i, buffer, ARRAY_SIZE(buffer))) && !wcsicmp(buffer, name);
+-    IDWriteLocalizedStrings_Release(strings);
++    for (; ptr < end; ptr += wcslen(ptr) + 1)
++    {
++        if (!*ptr) in_full_names = TRUE;
++        else if (in_full_names == full_name && !wcsicmp(ptr, name)) return TRUE;
++    }
+ 
+-    return found;
++    return FALSE;
+ }
+ 
+ /* GDI makes a font bold if it is lighter than the requested weight by more than this, ... */
+@@ -5019,7 +5025,8 @@ static unsigned int font_get_gdi_penalty(const struct dwrite_font_data *data, co
+     return abs(logfont->lfWeight - weight) / 4 + (!logfont->lfItalic != (data->style == DWRITE_FONT_STYLE_NORMAL)) * 1000;
+ }
+ 
+-/* Fonts have two names in GDI: that of a family with at most four styles, and their full name. */
++/* Fonts have two names in GDI: that of a family with at most four styles, and their full name. Both can be in several
++   languages, and all of them count, whatever the language of the user is. */
+ HRESULT create_font_from_logfont(IDWriteFontCollection *iface, const LOGFONTW *logfont, IDWriteFont **ret)
+ {
+     struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3((IDWriteFontCollection3 *)iface);
+@@ -5041,8 +5048,7 @@ HRESULT create_font_from_logfont(IDWriteFontCollection *iface, const LOGFONTW *l
+                 struct dwrite_font_data *data = collection->family_data[i]->fonts[j];
+ 
+                 if (data->simulations) continue;
+-                if (!pass && wcsicmp(data->lf.lfFaceName, logfont->lfFaceName)) continue;
+-                if (pass && !font_has_full_name(data, logfont->lfFaceName)) continue;
++                if (!font_has_gdi_name(data, logfont->lfFaceName, pass)) continue;
+ 
+                 penalty = font_get_gdi_penalty(data, logfont);
+                 if (best && (penalty > best_penalty || (penalty == best_penalty && data->weight >= best->weight))) continue;
+@@ -5387,6 +5393,11 @@ static HRESULT clone_font_data(const struct dwrite_font_data *src, struct dwrite
+     IDWriteFontFile_AddRef(data->file);
+     IDWriteLocalizedStrings_AddRef(data->names);
+     IDWriteLocalizedStrings_AddRef(data->family_names);
++    if (FAILED(font_data_copy_gdi_names(data, src->gdi_names, src->gdi_names_length)))
++    {
++        release_font_data(data);
++        return E_OUTOFMEMORY;
++    }
+ 
+     *ret = data;
+     return S_OK;
+@@ -9025,6 +9036,7 @@ static HRESULT read_cached_font_data(struct font_cache_reader *reader, IDWriteFo
+ {
+     const struct dwrite_font_data *cached;
+     struct dwrite_font_data *data;
++    const WCHAR *gdi_names;
+     const UINT32 *exists;
+ 
+     if (!(exists = font_cache_read(reader, sizeof(*exists)))) return E_FAIL;
+@@ -9042,6 +9054,13 @@ static HRESULT read_cached_font_data(struct font_cache_reader *reader, IDWriteFo
+     IDWriteFontFile_AddRef(data->file);
+ 
+     *ret = data;
++    if (cached->gdi_names_length)
++    {
++        if (cached->gdi_names_length > ~0u / sizeof(*gdi_names)) return E_FAIL;
++        if (!(gdi_names = font_cache_read(reader, cached->gdi_names_length * sizeof(*gdi_names)))) return E_FAIL;
++        if (gdi_names[cached->gdi_names_length - 1]) return E_FAIL;
++        if (FAILED(font_data_copy_gdi_names(data, gdi_names, cached->gdi_names_length))) return E_OUTOFMEMORY;
++    }
+     if (FAILED(font_cache_read_strings(reader, &data->names))) return E_FAIL;
+     return font_cache_read_strings(reader, &data->family_names);
+ }
+@@ -9058,7 +9077,9 @@ static void write_cached_font_data(struct font_cache_writer *writer, const struc
+     copy.file = NULL;
+     copy.names = NULL;
+     copy.family_names = NULL;
++    copy.gdi_names = NULL;
+     font_cache_write(writer, &copy, sizeof(copy));
++    if (data->gdi_names_length) font_cache_write(writer, data->gdi_names, data->gdi_names_length * sizeof(*data->gdi_names));
+     font_cache_write_strings(writer, data->names);
+     font_cache_write_strings(writer, data->family_names);
+ }
+diff --git a/dlls/dwrite/opentype.c b/dlls/dwrite/opentype.c
+index 4549a3d..0d8e989 100644
+--- a/dlls/dwrite/opentype.c
++++ b/dlls/dwrite/opentype.c
+@@ -2721,8 +2721,51 @@ HRESULT opentype_get_font_familyname(const struct file_stream_desc *stream_desc,
+     return hr;
+ }
+ 
++/* What GDI calls a font, in all languages: first the names of its family, as long as they can be in a LOGFONT, then the full
++ * names. An empty name ends each of the two lists.
++ */
++static WCHAR *opentype_get_gdi_names(const struct dwrite_fonttable *table, UINT32 *length)
++{
++    static const enum OPENTYPE_STRING_ID ids[] = { OPENTYPE_STRING_FAMILY_NAME, OPENTYPE_STRING_FULL_FONTNAME };
++    size_t capacity = 0, count = 0, start, at;
++    IDWriteLocalizedStrings *strings;
++    WCHAR *names = NULL;
++    UINT32 i, j, len;
++
++    for (i = 0; i < ARRAY_SIZE(ids); ++i)
++    {
++        start = count;
++        if (FAILED(opentype_get_font_strings_from_id(table, ids[i], &strings))) strings = NULL;
++
++        for (j = 0; strings && j < IDWriteLocalizedStrings_GetCount(strings); ++j)
++        {
++            if (FAILED(IDWriteLocalizedStrings_GetStringLength(strings, j, &len)) || !len) continue;
++            if (!dwrite_array_reserve((void **)&names, &capacity, count + len + 1, sizeof(*names))) break;
++            if (FAILED(IDWriteLocalizedStrings_GetString(strings, j, names + count, len + 1))) continue;
++            if (ids[i] == OPENTYPE_STRING_FAMILY_NAME && len >= LF_FACESIZE) names[count + LF_FACESIZE - 1] = 0;
++
++            for (at = start; at < count && wcsicmp(names + at, names + count); at += wcslen(names + at) + 1)
++                ;
++            if (at == count) count += wcslen(names + count) + 1;
++        }
++
++        if (strings) IDWriteLocalizedStrings_Release(strings);
++        if (!dwrite_array_reserve((void **)&names, &capacity, count + 1, sizeof(*names)))
++        {
++            free(names);
++            *length = 0;
++            return NULL;
++        }
++        names[count++] = 0;
++    }
++
++    *length = count;
++    return names;
++}
++
+ /* FaceName locating order is WWS Face Name -> Preferred Face Name -> Face Name. */
+-HRESULT opentype_get_font_facename(struct file_stream_desc *stream_desc, WCHAR *lfname, IDWriteLocalizedStrings **names)
++HRESULT opentype_get_font_facename(struct file_stream_desc *stream_desc, WCHAR *lfname, WCHAR **gdi_names,
++        UINT32 *gdi_names_length, IDWriteLocalizedStrings **names)
+ {
+     struct dwrite_fonttable name;
+     IDWriteLocalizedStrings *lfnames;
+@@ -2740,6 +2783,8 @@ HRESULT opentype_get_font_facename(struct file_stream_desc *stream_desc, WCHAR *
+     if (FAILED(hr))
+         hr = opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_SUBFAMILY_NAME, names);
+ 
++    *gdi_names = opentype_get_gdi_names(&name, gdi_names_length);
++
+     /* User locale is preferred, with fallback to en-us. */
+     *lfname = 0;
+     if (SUCCEEDED(opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_FAMILY_NAME, &lfnames)))
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index bea32b5..44d3a4b 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -739,7 +739,7 @@ static void dump_gdi_font_subst(void)
+     }
+ }
+ 
+-static const WCHAR *get_gdi_font_subst( const WCHAR *from_name, int from_charset, int *to_charset )
++static struct gdi_font_subst *find_gdi_font_subst( const WCHAR *from_name, int from_charset )
+ {
+     struct gdi_font_subst *subst;
+ 
+@@ -747,14 +747,20 @@ static const WCHAR *get_gdi_font_subst( const WCHAR *from_name, int from_charset
+     {
+         if (!facename_compare( subst->names, from_name, -1 ) &&
+            (subst->from_charset == from_charset || subst->from_charset == -1))
+-        {
+-            if (to_charset) *to_charset = subst->to_charset;
+-            return get_subst_to_name( subst );
+-        }
++            return subst;
+     }
+     return NULL;
+ }
+ 
++static const WCHAR *get_gdi_font_subst( const WCHAR *from_name, int from_charset, int *to_charset )
++{
++    struct gdi_font_subst *subst;
++
++    if (!(subst = find_gdi_font_subst( from_name, from_charset ))) return NULL;
++    if (to_charset) *to_charset = subst->to_charset;
++    return get_subst_to_name( subst );
++}
++
+ static BOOL add_gdi_font_subst( const WCHAR *from_name, int from_charset, const WCHAR *to_name, int to_charset )
+ {
+     struct gdi_font_subst *subst;
+@@ -898,15 +904,21 @@ static struct gdi_font_family *find_family_from_name( const WCHAR *name )
+     return WINE_RB_ENTRY_VALUE( entry, struct gdi_font_family, name_entry );
+ }
+ 
+-static struct gdi_font_family *find_family_from_any_name( const WCHAR *name )
++/* the family that has this name in another language */
++static struct gdi_font_family *find_family_from_second_name( const WCHAR *name )
+ {
+     struct wine_rb_entry *entry;
+-    struct gdi_font_family *family;
+-    if ((family = find_family_from_name( name ))) return family;
+     if (!(entry = wine_rb_get( &family_second_name_tree, name ))) return NULL;
+     return WINE_RB_ENTRY_VALUE( entry, struct gdi_font_family, second_name_entry );
+ }
+ 
++static struct gdi_font_family *find_family_from_any_name( const WCHAR *name )
++{
++    struct gdi_font_family *family;
++    if ((family = find_family_from_name( name ))) return family;
++    return find_family_from_second_name( name );
++}
++
+ static void refresh_font_files(void);
+ 
+ /* NEUTRON spi-font-face-stored: is NAME a family the font list holds under exactly this name (a real family or
+@@ -2307,15 +2319,20 @@ static struct gdi_font_face *find_best_matching_face( const struct gdi_font_fami
+     return best->scalable ? best : best_bitmap;
+ }
+ 
++/* GetTextFace() gives the name of the family, also if the font was asked for by the name in another language. But for a
++ * substitute and for a full name, it gives the name that the program asked for: use_logfont_name. */
+ static struct gdi_font_face *find_matching_face_by_name( const WCHAR *name, const WCHAR *subst,
+                                                          const LOGFONTW *lf, FONTSIGNATURE fs,
+-                                                         BOOL can_use_bitmap, const WCHAR **orig_name )
++                                                         BOOL can_use_bitmap, const WCHAR **orig_name,
++                                                         BOOL *use_logfont_name )
+ {
+     struct gdi_font_family *family;
+     struct gdi_font_face *face;
+ 
++    *use_logfont_name = FALSE;
+     family = find_family_from_any_name( name );
+     if (family && (face = find_best_matching_face( family, lf, fs, can_use_bitmap ))) goto found;
++    *use_logfont_name = TRUE;
+     if (subst)
+     {
+         family = find_family_from_any_name( subst );
+@@ -2329,6 +2346,7 @@ static struct gdi_font_face *find_matching_face_by_name( const WCHAR *name, cons
+                 can_select_face( face, fs, can_use_bitmap ))
+                 return face;
+ 
++    *use_logfont_name = !!subst;
+     if ((family = find_family_from_font_links( name, subst, fs )))
+     {
+         if ((face = find_best_matching_face( family, lf, fs, can_use_bitmap ))) return face;
+@@ -2378,7 +2396,7 @@ static struct gdi_font_face *find_any_face( const LOGFONTW *lf, FONTSIGNATURE fs
+ }
+ 
+ static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO *csi, BOOL can_use_bitmap,
+-                                                 BOOL *substituted, const WCHAR **orig_name )
++                                                 BOOL *use_logfont_name, const WCHAR **orig_name )
+ {
+     BOOL want_vertical = (lf->lfFaceName[0] == '@');
+     struct gdi_font_face *face;
+@@ -2400,13 +2418,13 @@ static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO
+                    debugstr_w(subst), (subst_charset != -1) ? subst_charset : lf->lfCharSet );
+ 	    if (subst_charset != -1)
+                 translate_charset_info( (DWORD *)(INT_PTR)subst_charset, csi, TCI_SRCCHARSET );
+-            *substituted = TRUE;
+ 	}
+ 
+-        if ((face = find_matching_face_by_name( lf->lfFaceName, subst, lf, csi->fs, can_use_bitmap, orig_name )))
++        if ((face = find_matching_face_by_name( lf->lfFaceName, subst, lf, csi->fs, can_use_bitmap, orig_name,
++                                                use_logfont_name )))
+             return face;
+     }
+-    *substituted = FALSE; /* substitution is no longer relevant */
++    *use_logfont_name = FALSE; /* it isn't a font that was asked for */
+ 
+     /* If requested charset was DEFAULT_CHARSET then try using charset
+        corresponding to the current ansi codepage */
+@@ -2861,8 +2879,9 @@ static void add_child_font( struct gdi_font *font, const WCHAR *family_name )
+     FONTSIGNATURE fs = {{0}};
+     struct gdi_font *child;
+     struct gdi_font_face *face;
++    BOOL use_logfont_name;
+ 
+-    if (!(face = find_matching_face_by_name( family_name, NULL, &font->lf, fs, FALSE, NULL ))) return;
++    if (!(face = find_matching_face_by_name( family_name, NULL, &font->lf, fs, FALSE, NULL, &use_logfont_name ))) return;
+ 
+     if (!(child = create_gdi_font( face, family_name, &font->lf ))) return;
+     child->matrix = font->matrix;
+@@ -2933,6 +2952,7 @@ static BOOL fontcmp( const struct gdi_font *font, DWORD hash, const LOGFONTW *lf
+     if (memcmp( &font->matrix, matrix, sizeof(*matrix))) return TRUE;
+     if (memcmp( &font->lf, lf, offsetof(LOGFONTW, lfFaceName))) return TRUE;
+     if (!font->can_use_bitmap != !can_use_bitmap) return TRUE;
++    if (font->use_logfont_name) return wcscmp( font->lf.lfFaceName, lf->lfFaceName ); /* programs get this name */
+     return facename_compare( font->lf.lfFaceName, lf->lfFaceName, -1 );
+ }
+ 
+@@ -3587,16 +3607,20 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
+ 
+     if (lf && lf->lfFaceName[0])
+     {
+-        const WCHAR *face_name = get_gdi_font_subst( lf->lfFaceName, charset, NULL );
++        const struct gdi_font_family *second = find_family_from_second_name( lf->lfFaceName );
++        struct gdi_font_subst *subst = find_gdi_font_subst( lf->lfFaceName, charset );
++        const WCHAR *face_name = lf->lfFaceName;
+         const WCHAR *orig_name = NULL;
++        WCHAR family_name[LF_FACESIZE];
+ 
+         TRACE( "facename = %s charset %d\n", debugstr_w(lf->lfFaceName), charset );
+-        if (face_name)
++        if (second) face_name = lstrcpyW( family_name, second->family_name ); /* it can go while we call the program */
++        else if (subst)
+         {
+-            orig_name = lf->lfFaceName;
+-            TRACE( "substituting %s -> %s\n", debugstr_w(lf->lfFaceName), debugstr_w(face_name) );
++            orig_name = subst->names;
++            face_name = get_subst_to_name( subst );
++            TRACE( "substituting %s -> %s\n", debugstr_w(orig_name), debugstr_w(face_name) );
+         }
+-        else face_name = lf->lfFaceName;
+ 
+         WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+         {
+@@ -4605,7 +4629,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
+     INT height;
+     CHARSETINFO csi;
+     const WCHAR *orig_name = NULL;
+-    BOOL substituted = FALSE;
++    BOOL use_logfont_name = FALSE;
+ 
+     static const WCHAR symbolW[] = {'S','y','m','b','o','l',0};
+ 
+@@ -4621,7 +4645,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
+         TRACE( "returning cached gdiFont(%p)\n", font );
+         return font;
+     }
+-    if (!(face = find_matching_face( lf, &csi, can_use_bitmap, &substituted, &orig_name )))
++    if (!(face = find_matching_face( lf, &csi, can_use_bitmap, &use_logfont_name, &orig_name )))
+     {
+         FIXME( "can't find a single appropriate font - bailing\n" );
+         return NULL;
+@@ -4629,7 +4653,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
+     height = lf->lfHeight;
+ 
+     font = create_gdi_font( face, orig_name, lf );
+-    font->use_logfont_name = substituted;
++    font->use_logfont_name = use_logfont_name;
+     font->matrix = dcmat;
+     font->can_use_bitmap = can_use_bitmap;
+     if (!csi.fs.fsCsb[0]) get_nearest_charset( face->family->family_name, face, &csi );

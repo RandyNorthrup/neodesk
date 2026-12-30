@@ -425,6 +425,27 @@ italic in the family
   Zz Old
     Italic 400/5/2
     Italic Bold 700/5/2 made 1
+names that find a font
+  Zz: GDI "Zz" 400, LOGFONT "Zz" 400, family yes
+  zz: GDI "Zz" 400, LOGFONT "Zz" 400, family yes
+  Haus: GDI "Zz" 400, LOGFONT "Zz" 400, family yes
+  Ie: GDI none, LOGFONT "Zz" 400, family yes
+  Zz Bold: GDI "Zz Bold" 700, LOGFONT "Zz" 700, family no
+  ZZ BOLD: GDI "ZZ BOLD" 700, LOGFONT "Zz" 700, family no
+  Haus Fett: GDI none, LOGFONT "Zz" 700, family no
+  Ie Futoi: GDI none, LOGFONT "Zz" 700, family no
+  Zz Post: GDI "Zz Post" 400, LOGFONT "Zz Post" 400, family yes
+  ZzPost-Regular: GDI "ZzPost-Regular" 400, LOGFONT "Zz Post" 400, family no
+  Zz Zoo: GDI "Zz Zoo" 400, LOGFONT "Zz Zoo" 400, family yes
+  Another Name: GDI "Another Name" 400, LOGFONT "Zz Zoo" 400, family no
+  Zz Light: GDI "Zz Light" 400, LOGFONT "Zz Typographic" 300, family no
+  Zz Typographic: GDI none, LOGFONT none, family yes
+  Zz Regular: GDI none, LOGFONT none, family no
+  Zz Short With A Very Long Full: GDI none, LOGFONT none, family no
+  Zz Short With A Very Long Full Name: GDI "Zz Short With A Very Long Full " 400, LOGFONT none, family no
+  Tahoma of the system: LOGFONT "Tahoma" 400
+  Tahoma Bold of the system: LOGFONT "Tahoma" 700
+  Tahoma Light of the system: LOGFONT none
 """,
     "standard-handles": """program: standard handles were given: 1, they are the same: 1
 child without own handles: standard handles were given: 0, they are the same: 1

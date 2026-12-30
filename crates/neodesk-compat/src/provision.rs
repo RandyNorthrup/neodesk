@@ -32,7 +32,7 @@ use neodesk_compat_core::rom::{self, ConsoleSystem, RomLaunchPlan, RomSettings};
 use neodesk_core::helper;
 use neodesk_core::paths::{self, XdgDirs};
 
-use crate::font_names::{FontNames, with_names};
+use crate::font_names::{FontNames, LOCAL_NAMES, with_names};
 
 const GITHUB_UMU_LATEST: &str = "https://api.github.com/repos/Open-Wine-Components/umu-launcher/releases/latest";
 const GITHUB_GE_PROTON_LATEST: &str = "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest";
@@ -1082,7 +1082,7 @@ fn shims_and_fonts_fingerprint(shim_dir: &Path, neutron_unix: &Path) -> String {
     let win_font_dir = Path::new(APP_FONTS_DIRS[0]).join("NeoDeskUI.ttf");
     let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|wf:{}", file_mtime_token(&win_font_dir)));
     let mut names = DefaultHasher::new();
-    APP_FONTS.hash(&mut names);
+    (APP_FONTS, LOCAL_NAMES).hash(&mut names);
     let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|wn:{:x}", names.finish()));
     fp
 }
@@ -1220,7 +1220,7 @@ fn name_app_fonts(sources: &[&Path], shared: &Path) -> std::io::Result<fs::File>
     in_use.lock()?;
     let find =
         |name: &str| sources.iter().map(|folder| folder.join(name)).find(|file| file.is_file()).unwrap_or_default();
-    let mut wanted = String::from(APP_FONTS);
+    let mut wanted = format!("{APP_FONTS}{LOCAL_NAMES:?}\n");
     for font in app_fonts() {
         let file = find(font.file);
         let _ = writeln!(wanted, "{} {}", fs::metadata(&file).map_or(0, |meta| meta.len()), file_mtime_token(&file));

@@ -5,7 +5,8 @@
 //!
 //! The fonts of the package `app-fonts-neodesk` have names of their own, and stand in for the fonts of Windows. GDI could be
 //! told so in the registry, but many programs read the font files themselves: Electron, Chrome, Firefox, and everything else
-//! with `DirectWrite` only find a font by the names in its file (#264). So the copies for Windows apps get those names.
+//! with `DirectWrite` only find a font by the names in its file (#264). So the copies for Windows apps get those names, and
+//! fonts for Chinese, Japanese, and Korean also those in that language (#306).
 
 /// What a font is called on Windows: family and style as GDI knows them (at most `Bold` and `Italic`), the typographic ones, which
 /// are empty for a font that has none, and the ones that `DirectWrite` lists it under.
@@ -26,8 +27,30 @@ pub(crate) struct FontNames<'a> {
 /// The records of the `name` table that say what the font is called. All others stay: copyright, license, maker, and version.
 const NAMES: [u16; 10] = [1, 2, 3, 4, 6, 16, 17, 18, 21, 22];
 
+/// Those of them that a program can ask for.
+const FAMILY_AND_FULL_NAMES: [u16; 4] = [1, 4, 16, 21];
+
 /// Platform, encoding, and language of the new records: Windows, Unicode, US English.
 const WINDOWS_ENGLISH: [u16; 3] = [3, 1, 0x409];
+
+/// What fonts are called in the language that they are for: the name in English, the other name, and the numbers of the languages
+/// that Windows has it for. Windows finds a font by both, whatever the language of the system is, and programs from these
+/// countries ask for the second.
+pub(crate) const LOCAL_NAMES: [(&str, &str, &[u16]); 13] = [
+    ("Microsoft YaHei", "微软雅黑", &[0x804]),
+    ("SimSun", "宋体", &[0x804, 0x1004]),
+    ("NSimSun", "新宋体", &[0x804, 0x1004]),
+    ("Microsoft JhengHei", "微軟正黑體", &[0x404, 0xC04]),
+    ("MingLiU-ExtB", "細明體-ExtB", &[0x404, 0xC04]),
+    ("PMingLiU-ExtB", "新細明體-ExtB", &[0x404, 0xC04]),
+    ("MingLiU_HKSCS-ExtB", "細明體_HKSCS-ExtB", &[0x404, 0xC04]),
+    ("MingLiU_MSCS-ExtB", "細明體_MSCS-ExtB", &[0x404, 0xC04]),
+    ("Yu Gothic", "游ゴシック", &[0x411]),
+    ("MS Gothic", "ＭＳ ゴシック", &[0x411]),
+    ("MS PGothic", "ＭＳ Ｐゴシック", &[0x411]),
+    ("MS Mincho", "ＭＳ 明朝", &[0x411]),
+    ("Malgun Gothic", "맑은 고딕", &[0x412]),
+];
 
 const TABLE_DIRECTORY: usize = 12;
 const TABLE_ENTRY: usize = 16;
@@ -58,6 +81,16 @@ fn checksum(data: &[u8]) -> u32 {
     })
 }
 
+/// The family or full name `english` in the language that the font is for, with the numbers of the languages. The style after the
+/// name stays in English. The variants for user interfaces, like `Microsoft YaHei UI`, have no such name.
+fn local_name(english: &str) -> Option<(String, &'static [u16])> {
+    LOCAL_NAMES.iter().find_map(|(name, local, languages)| {
+        let style = english.strip_prefix(name)?;
+        let same_font = style.is_empty() || (style.starts_with(' ') && !style.starts_with(" UI"));
+        same_font.then(|| (format!("{local}{style}"), *languages))
+    })
+}
+
 /// The `name` table `old` with new [`NAMES`].
 fn name_table(old: &[u8], names: &FontNames) -> Option<Vec<u8>> {
     let strings = usize::from(u16_at(old, 4)?);
@@ -73,7 +106,10 @@ fn name_table(old: &[u8], names: &FontNames) -> Option<Vec<u8>> {
         records.push((key, old.get(start..start + len)?.to_vec()));
     }
     let unique = format!("NeoDesk;{}", names.post_script_name);
-    let [platform, encoding, language] = WINDOWS_ENGLISH;
+    let [platform, encoding, english] = WINDOWS_ENGLISH;
+    let mut add = |language, id, name: &str| {
+        records.push(([platform, encoding, language, id], name.encode_utf16().flat_map(u16::to_be_bytes).collect()));
+    };
     for (id, name) in [
         (1, names.family),
         (2, names.style),
@@ -86,8 +122,14 @@ fn name_table(old: &[u8], names: &FontNames) -> Option<Vec<u8>> {
         (22, names.listed_style),
     ] {
         if !name.is_empty() {
-            records
-                .push(([platform, encoding, language, id], name.encode_utf16().flat_map(u16::to_be_bytes).collect()));
+            add(english, id, name);
+        }
+        if FAMILY_AND_FULL_NAMES.contains(&id)
+            && let Some((local, languages)) = local_name(name)
+        {
+            for language in languages {
+                add(*language, id, &local);
+            }
         }
     }
     records.sort_by_key(|(key, _)| *key);
@@ -247,6 +289,37 @@ mod tests {
             assert!(name(&font, id).is_empty(), "{id}");
         }
         assert_eq!(name(&font, 1), ["Segoe UI Light"]);
+    }
+
+    #[test]
+    fn fonts_for_one_country_get_the_names_that_they_have_there() {
+        let light = FontNames {
+            family: "Microsoft JhengHei Light",
+            style: "Regular",
+            full_name: "Microsoft JhengHei Light",
+            post_script_name: "MicrosoftJhengHeiLight",
+            typographic_family: "Microsoft JhengHei",
+            typographic_style: "Light",
+            ..LIGHT
+        };
+        // Taiwan has a lower number than the USA, Hong Kong a higher one.
+        let font = with_names(FONT, &light).expect("renamed");
+        for id in [1, 4] {
+            assert_eq!(name(&font, id), ["微軟正黑體 Light", "Microsoft JhengHei Light", "微軟正黑體 Light"], "{id}");
+        }
+        assert_eq!(name(&font, 16), ["微軟正黑體", "Microsoft JhengHei", "微軟正黑體"]);
+        for id in [2, 3, 6, 17] {
+            assert_eq!(name(&font, id).len(), 1, "{id}");
+        }
+
+        let gothic = FontNames { family: "Yu Gothic", full_name: "Yu Gothic Bold", ..LIGHT };
+        let font = with_names(FONT, &gothic).expect("renamed");
+        assert_eq!(name(&font, 1), ["Yu Gothic", "游ゴシック"]);
+        assert_eq!(name(&font, 4), ["Yu Gothic Bold", "游ゴシック Bold"]);
+
+        for other in ["Microsoft YaHei UI Light", "Yu Gothic UI", "MS UI Gothic", "SimSun-ExtB", "Arial"] {
+            assert_eq!(local_name(other), None, "{other}");
+        }
     }
 
     #[test]
