@@ -2574,6 +2574,20 @@ pub const SESSION_USER_SERVICES: [&str; 5] = [
     "neodesk-explorer.service",
 ];
 
+/// What a compositor that ended without a logout leaves behind for the next session.
+///
+/// Its targets are still active, so that starting them again starts nothing of theirs, such as the apps that open at
+/// sign-in. Its services have no display and restart all the time, which uses up the starts that systemd allows them.
+const EARLIER_SESSION_UNITS: [&str; 7] = [
+    "neodesk-session.target",
+    "graphical-session.target",
+    "graphical-session-pre.target",
+    "xdg-desktop-autostart.target",
+    "neodesk-warm.service",
+    "neodesk-bar.service",
+    "neodesk-explorer.service",
+];
+
 /// Build the session environment key/value pairs exported to `systemd --user` and D-Bus activation
 /// when `neodesk-comp` runs as the primary bare-metal Wayland desktop session.
 #[must_use]
@@ -2661,6 +2675,15 @@ fn session_unit_commands(action: &'static str, units: &[&'static str]) -> Vec<Ve
     units.iter().map(|unit| vec!["--user", "--no-block", action, *unit]).collect()
 }
 
+/// The `systemctl` calls that bring up the session's services: first end what is left of an earlier session, and wait
+/// for that, then forget how often its services failed, then start each unit of this one.
+fn session_start_commands() -> Vec<Vec<&'static str>> {
+    let mut commands = vec![["--user", "stop"].into_iter().chain(EARLIER_SESSION_UNITS).collect()];
+    commands.push(vec!["--user", "reset-failed"]);
+    commands.extend(session_unit_commands("start", &SESSION_USER_SERVICES));
+    commands
+}
+
 /// True when an active proprietary NVIDIA DRM device is the host's primary/sole GPU
 /// (so VA-API NVDEC hardware video decoding can be enabled via `libva-nvidia-driver`
 /// without overriding Intel/AMD VA-API on hybrid laptops).
@@ -2707,13 +2730,12 @@ fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Pat
     }
     export_env_pairs(&pairs);
 
-    // Start each session unit independently on a short-lived worker thread so one missing/failed
+    // Each unit is started on its own, on a short-lived worker thread, so one missing/failed
     // unit never prevents `neodesk-warm.service` (dock/wallpaper/overlays), `neodesk-bar.service`,
     // or `neodesk-explorer.service` from launching, and any systemd error is logged to the journal.
-    let commands = session_unit_commands("start", &SESSION_USER_SERVICES);
+    let commands = session_start_commands();
     let _ = std::thread::Builder::new().name("neodesk-session-start".to_owned()).spawn(move || {
         for args in commands {
-            let unit = args.last().copied().unwrap_or_default();
             let mut cmd = Command::new("systemctl");
             cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null());
             for (k, v) in &pairs {
@@ -2725,14 +2747,14 @@ fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Pat
                     let stderr = String::from_utf8_lossy(&out.stderr);
                     let detail = stderr.trim();
                     let msg = if detail.is_empty() {
-                        format!("neodesk-comp: failed to start {unit}: {}\n", out.status)
+                        format!("neodesk-comp: systemctl {} failed: {}\n", args.join(" "), out.status)
                     } else {
-                        format!("neodesk-comp: failed to start {unit}: {detail}\n")
+                        format!("neodesk-comp: systemctl {} failed: {detail}\n", args.join(" "))
                     };
                     let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
                 }
                 Err(err) => {
-                    let msg = format!("neodesk-comp: could not run systemctl for {unit}: {err}\n");
+                    let msg = format!("neodesk-comp: could not run systemctl {}: {err}\n", args.join(" "));
                     let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
                 }
             }
@@ -3096,6 +3118,20 @@ mod tests {
         assert_eq!(cmds[0], vec!["--user", "--no-block", "start", "neodesk-session.target"]);
         assert_eq!(cmds[1], vec!["--user", "--no-block", "start", "neodesk-warm.service"]);
         assert_eq!(cmds[2], vec!["--user", "--no-block", "start", "neodesk-bar.service"]);
+    }
+
+    #[test]
+    fn a_session_after_a_crash_starts_from_nothing() {
+        let commands = session_start_commands();
+        let (stop, rest) = commands.split_first().expect("commands");
+        assert_eq!(stop[..2], ["--user", "stop"], "it waits for the stop, or a start would find the unit still active");
+        for unit in SESSION_USER_SERVICES.iter().filter(|unit| **unit != "neodesk-indexer.service") {
+            assert!(stop.contains(unit), "{unit} is left of the earlier session");
+        }
+        assert!(stop.contains(&"xdg-desktop-autostart.target"), "or no app opens at sign-in");
+        assert!(!stop.contains(&"neodesk-indexer.service"), "it needs no display and goes on");
+        assert_eq!(rest[0], ["--user", "reset-failed"], "systemd refuses a sixth start in ten seconds");
+        assert_eq!(rest[1..], session_unit_commands("start", &SESSION_USER_SERVICES));
     }
 
     #[test]
