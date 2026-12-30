@@ -1,3 +1,232 @@
+diff --git a/src/api-impl-jni/android_opengl_GLES20.c b/src/api-impl-jni/android_opengl_GLES20.c
+index d1504ec..49b1c99 100644
+--- a/src/api-impl-jni/android_opengl_GLES20.c
++++ b/src/api-impl-jni/android_opengl_GLES20.c
+@@ -258,13 +258,6 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteShader(JNIEnv *env, jc
+ 	glDeleteShader((GLuint)shader);
+ }
+ 
+-JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteTextures(JNIEnv *env, jclass, jint n, jintArray textures, jint offset)
+-{
+-	jint *tex = (*env)->GetIntArrayElements(env, textures, NULL);
+-	glDeleteTextures((GLsizei)n, (const GLuint *)tex + offset);
+-	(*env)->ReleaseIntArrayElements(env, textures, tex, JNI_ABORT);
+-}
+-
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glUseProgram(JNIEnv *env, jclass, jint program)
+ {
+ 	glUseProgram((GLuint)program);
+@@ -496,16 +489,6 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDrawArrays(JNIEnv *env, jcla
+ 	glDrawArrays((GLenum)mode, (GLint)first, (GLsizei)count);
+ }
+ 
+-JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDrawElements(JNIEnv *env, jclass, jint mode, jint count, jint type, jobject indices)
+-{
+-	jarray array_ref;
+-	jbyte *array;
+-	GLvoid *data = get_nio_buffer(env, indices, &array_ref, &array);
+-
+-	glDrawElements((GLenum)mode, (GLsizei)type, (GLenum)type, data);
+-	release_nio_buffer(env, array_ref, array);
+-}
+-
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glClearColor(JNIEnv *env, jclass, jfloat red, jfloat green, jfloat blue, jfloat alpha)
+ {
+ 	glClearColor((GLclampf)red, (GLclampf)green, (GLclampf)blue, (GLclampf)alpha);
+diff --git a/src/api-impl-jni/audio/android_media_SoundPool.c b/src/api-impl-jni/audio/android_media_SoundPool.c
+index 469023b..e326106 100644
+--- a/src/api-impl-jni/audio/android_media_SoundPool.c
++++ b/src/api-impl-jni/audio/android_media_SoundPool.c
+@@ -3,37 +3,146 @@
+ #include "../defines.h"
+ #include "../generated_headers/android_media_SoundPool.h"
+ 
++typedef struct {
++	char *path;
++	GtkMediaStream *stream;
++} AtlSoundEntry;
++
++typedef struct {
++	gint ref_count;
++	GMutex lock;
++	GPtrArray *entries;
++} AtlSoundPool;
++
++typedef struct {
++	AtlSoundPool *pool;
++	gint sound_id;
++} AtlSoundPlayReq;
++
++static AtlSoundPool *atl_sound_pool_ref(AtlSoundPool *pool)
++{
++	g_atomic_int_inc(&pool->ref_count);
++	return pool;
++}
++
++static void atl_sound_entry_free(gpointer data)
++{
++	AtlSoundEntry *e = data;
++	if (!e)
++		return;
++	if (e->stream)
++		g_object_unref(e->stream);
++	g_free(e->path);
++	g_free(e);
++}
++
++static void atl_sound_pool_unref(AtlSoundPool *pool)
++{
++	if (!pool)
++		return;
++	if (g_atomic_int_dec_and_test(&pool->ref_count)) {
++		if (pool->entries)
++			g_ptr_array_free(pool->entries, TRUE);
++		g_mutex_clear(&pool->lock);
++		g_free(pool);
++	}
++}
++
++/* Always runs on the GTK main thread so GtkMediaFile / GtkGstSink never touches a worker
++ * thread's EGLContext (e.g. OpenGL ES game GLThread) or violates GTK's single-thread contract. */
++static gboolean sound_pool_play_on_main(gpointer user_data)
++{
++	AtlSoundPlayReq *req = user_data;
++	AtlSoundPool *pool = req->pool;
++	gint id = req->sound_id;
++	g_free(req);
++
++	GtkMediaStream *stream = NULL;
++	char *path_copy = NULL;
++
++	g_mutex_lock(&pool->lock);
++	if (pool->entries && id >= 0 && (guint)id < pool->entries->len) {
++		AtlSoundEntry *entry = g_ptr_array_index(pool->entries, (guint)id);
++		if (entry) {
++			if (entry->stream) {
++				stream = g_object_ref(entry->stream);
++			} else if (entry->path) {
++				path_copy = g_strdup(entry->path);
++			}
++		}
++	}
++	g_mutex_unlock(&pool->lock);
++
++	if (!stream && path_copy) {
++		GtkMediaStream *created = gtk_media_file_new_for_filename(path_copy);
++		g_free(path_copy);
++		if (created) {
++			g_mutex_lock(&pool->lock);
++			if (pool->entries && id >= 0 && (guint)id < pool->entries->len) {
++				AtlSoundEntry *entry = g_ptr_array_index(pool->entries, (guint)id);
++				if (entry && !entry->stream) {
++					entry->stream = g_object_ref(created);
++				}
++			}
++			g_mutex_unlock(&pool->lock);
++			stream = created;
++		}
++	} else {
++		g_free(path_copy);
++	}
++
++	if (stream) {
++		if (gtk_media_stream_get_ended(stream))
++			gtk_media_stream_seek(stream, 0);
++		gtk_media_stream_play(stream);
++		g_object_unref(stream);
++	}
++
++	atl_sound_pool_unref(pool);
++	return G_SOURCE_REMOVE;
++}
++
+ JNIEXPORT jlong JNICALL Java_android_media_SoundPool_native_1constructor(JNIEnv *env, jclass cls)
+ {
+ 	(void)env;
+ 	(void)cls;
+-	GArray *sound_pool_array = g_array_new(FALSE, FALSE, sizeof(GtkMediaStream *));
+-	return _INTPTR(sound_pool_array);
++	AtlSoundPool *pool = g_new0(AtlSoundPool, 1);
++	pool->ref_count = 1;
++	g_mutex_init(&pool->lock);
++	pool->entries = g_ptr_array_new_with_free_func(atl_sound_entry_free);
++	return _INTPTR(pool);
+ }
+ 
+-JNIEXPORT jint JNICALL Java_android_media_SoundPool_nativeLoad(JNIEnv *env, jclass cls, jlong pool, jstring path)
++JNIEXPORT jint JNICALL Java_android_media_SoundPool_nativeLoad(JNIEnv *env, jclass cls, jlong pool_ptr, jstring path)
+ {
+ 	(void)cls;
+-	GArray *sound_pool_array = _PTR(pool);
+-	if (!sound_pool_array || !path)
++	AtlSoundPool *pool = _PTR(pool_ptr);
++	if (!pool || !path)
+ 		return -1;
+ 	const char *nativePath = (*env)->GetStringUTFChars(env, path, NULL);
+ 	if (!nativePath)
+ 		return -1;
+-	GtkMediaStream *media_stream = gtk_media_file_new_for_filename(nativePath);
++	AtlSoundEntry *entry = g_new0(AtlSoundEntry, 1);
++	entry->path = g_strdup(nativePath);
+ 	(*env)->ReleaseStringUTFChars(env, path, nativePath);
+-	return (jint)(g_array_append_val(sound_pool_array, media_stream)->len - 1);
++
++	g_mutex_lock(&pool->lock);
++	g_ptr_array_add(pool->entries, entry);
++	jint id = (jint)(pool->entries->len - 1);
++	g_mutex_unlock(&pool->lock);
++	return id;
+ }
+ 
+-JNIEXPORT jint JNICALL Java_android_media_SoundPool_nativePlay(JNIEnv *env, jclass cls, jlong pool, jint soundID)
++JNIEXPORT jint JNICALL Java_android_media_SoundPool_nativePlay(JNIEnv *env, jclass cls, jlong pool_ptr, jint soundID)
+ {
+ 	(void)env;
+ 	(void)cls;
+-	GArray *sound_pool_array = _PTR(pool);
+-	if (!sound_pool_array || soundID < 0 || (guint)soundID >= sound_pool_array->len)
++	AtlSoundPool *pool = _PTR(pool_ptr);
++	if (!pool || soundID < 0)
+ 		return 0;
+-	GtkMediaStream *media_stream = g_array_index(sound_pool_array, GtkMediaStream *, soundID);
+-	if (media_stream)
+-		gtk_media_stream_play(media_stream);
+-	return 0;
++	AtlSoundPlayReq *req = g_new0(AtlSoundPlayReq, 1);
++	req->pool = atl_sound_pool_ref(pool);
++	req->sound_id = soundID;
++	g_main_context_invoke(NULL, sound_pool_play_on_main, req);
++	return soundID + 1;
+ }
+diff --git a/src/api-impl-jni/content/android_atl_ATLMediaContentProvider.c b/src/api-impl-jni/content/android_atl_ATLMediaContentProvider.c
+index 2999023..0066494 100644
+--- a/src/api-impl-jni/content/android_atl_ATLMediaContentProvider.c
++++ b/src/api-impl-jni/content/android_atl_ATLMediaContentProvider.c
+@@ -44,3 +44,24 @@ JNIEXPORT jstring JNICALL Java_android_atl_ATLMediaContentProvider_native_1get_1
+ 	const char *dir = get_app_data_dir();
+ 	return dir ? _JSTRING(dir) : NULL;
+ }
++
++JNIEXPORT jintArray JNICALL Java_android_atl_ATLMediaContentProvider_native_1probe_1media_1dimensions(JNIEnv *env, jclass clazz, jstring path_jstr)
++{
++	(void)clazz;
++	if (!path_jstr)
++		return NULL;
++	const char *path = (*env)->GetStringUTFChars(env, path_jstr, NULL);
++	if (!path)
++		return NULL;
++	int width = 0;
++	int height = 0;
++	GdkPixbufFormat *fmt = gdk_pixbuf_get_file_info(path, &width, &height);
++	(*env)->ReleaseStringUTFChars(env, path_jstr, path);
++	if (!fmt || width <= 0 || height <= 0)
++		return NULL;
++	jint dims[2] = { (jint)width, (jint)height };
++	jintArray result = (*env)->NewIntArray(env, 2);
++	if (result)
++		(*env)->SetIntArrayRegion(env, result, 0, 2, dims);
++	return result;
++}
 diff --git a/src/api-impl-jni/content/android_content_Context.c b/src/api-impl-jni/content/android_content_Context.c
 index 4480d45..983c2cf 100644
 --- a/src/api-impl-jni/content/android_content_Context.c
@@ -27,8 +256,27 @@ index 4480d45..983c2cf 100644
  	open_uri_call_open_file_sync(openuri, "", g_variant_new("h", 0), g_variant_builder_end(&opt_builder), fd_list, NULL, NULL, NULL, NULL);
  	g_object_unref(fd_list);
  	g_object_unref(openuri);
+diff --git a/src/api-impl-jni/generated_headers/android_atl_ATLMediaContentProvider.h b/src/api-impl-jni/generated_headers/android_atl_ATLMediaContentProvider.h
+index 5e51f7e..abba16b 100644
+--- a/src/api-impl-jni/generated_headers/android_atl_ATLMediaContentProvider.h
++++ b/src/api-impl-jni/generated_headers/android_atl_ATLMediaContentProvider.h
+@@ -23,6 +23,14 @@ JNIEXPORT jstring JNICALL Java_android_atl_ATLMediaContentProvider_native_1get_1
+ JNIEXPORT void JNICALL Java_android_atl_ATLMediaContentProvider_native_1open_1media_1folder
+   (JNIEnv *, jobject);
+ 
++/*
++ * Class:     android_atl_ATLMediaContentProvider
++ * Method:    native_probe_media_dimensions
++ * Signature: (Ljava/lang/String;)[I
++ */
++JNIEXPORT jintArray JNICALL Java_android_atl_ATLMediaContentProvider_native_1probe_1media_1dimensions
++  (JNIEnv *, jclass, jstring);
++
+ #ifdef __cplusplus
+ }
+ #endif
 diff --git a/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h b/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h
-index 003ca9f..9657958 100644
+index 003ca9f..b4a45e2 100644
 --- a/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h
 +++ b/src/api-impl-jni/generated_headers/android_atl_GskCanvas.h
 @@ -145,6 +145,14 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipPath
@@ -46,6 +294,21 @@ index 003ca9f..9657958 100644
  /*
   * Class:     android_atl_GskCanvas
   * Method:    native_drawRenderNode
+@@ -153,6 +161,14 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop
+ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1drawRenderNode
+   (JNIEnv *, jobject, jlong, jlong);
+ 
++/*
++ * Class:     android_atl_GskCanvas
++ * Method:    native_drawBitmapMesh
++ * Signature: (JJII[FI[IIJ)V
++ */
++JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1drawBitmapMesh
++  (JNIEnv *, jobject, jlong, jlong, jint, jint, jfloatArray, jint, jintArray, jint, jlong);
++
+ #ifdef __cplusplus
+ }
+ #endif
 diff --git a/src/api-impl-jni/generated_headers/android_view_RenderNode.h b/src/api-impl-jni/generated_headers/android_view_RenderNode.h
 index 44bbb9a..557151a 100644
 --- a/src/api-impl-jni/generated_headers/android_view_RenderNode.h
@@ -80,10 +343,20 @@ index c73343b..0560f02 100644
  }
  #endif
 diff --git a/src/api-impl-jni/graphics/android_atl_GskCanvas.c b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
-index 9fb978d..c5e3673 100644
+index 9fb978d..44c1cbd 100644
 --- a/src/api-impl-jni/graphics/android_atl_GskCanvas.c
 +++ b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
-@@ -211,8 +211,18 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop(JNIEnv *env, jclas
+@@ -1,6 +1,9 @@
+ #include <graphene.h>
+ #include <gtk/gtk.h>
++#include <math.h>
+ #include <pango/pango.h>
++#include <stdbool.h>
++#include <stdint.h>
+ 
+ #include "../defines.h"
+ #include "AndroidPaint.h"
+@@ -211,8 +214,18 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop(JNIEnv *env, jclas
  		gtk_snapshot_pop(snapshot);
  }
  
@@ -102,6 +375,318 @@ index 9fb978d..c5e3673 100644
  	GdkSnapshot *snapshot = GTK_SNAPSHOT(_PTR(snapshot_ptr));
  	GskRenderNode *node = _PTR(node_ptr);
  	gtk_snapshot_append_node(snapshot, node);
+@@ -226,3 +239,311 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipPath(JNIEnv *env,
+ 	gtk_snapshot_append_fill(snapshot, path, fill_rule, &(GdkRGBA){1, 1, 1, 1});
+ 	gtk_snapshot_pop(snapshot);
+ }
++
++static inline float mesh_clampf(float v, float lo, float hi)
++{
++	return v < lo ? lo : (v > hi ? hi : v);
++}
++
++static inline uint8_t mesh_f2u8(float v)
++{
++	int iv = (int)(v * 255.0f + 0.5f);
++	if (iv < 0)
++		return 0;
++	if (iv > 255)
++		return 255;
++	return (uint8_t)iv;
++}
++
++static inline bool mesh_is_top_left_edge(float ax, float ay, float bx, float by)
++{
++	return (ay == by && bx > ax) || (by < ay);
++}
++
++static void mesh_sample_bilinear_premul(const uint8_t *src, int sw, int sh, float u, float v,
++                                        float *out_r, float *out_g, float *out_b, float *out_a)
++{
++	float fx = mesh_clampf(u - 0.5f, 0.0f, (float)(sw - 1));
++	float fy = mesh_clampf(v - 0.5f, 0.0f, (float)(sh - 1));
++	int x0 = (int)floorf(fx);
++	int y0 = (int)floorf(fy);
++	int x1 = x0 + 1 < sw ? x0 + 1 : sw - 1;
++	int y1 = y0 + 1 < sh ? y0 + 1 : sh - 1;
++	float tx = fx - (float)x0;
++	float ty = fy - (float)y0;
++	float w00 = (1.0f - tx) * (1.0f - ty);
++	float w10 = tx * (1.0f - ty);
++	float w01 = (1.0f - tx) * ty;
++	float w11 = tx * ty;
++
++	const uint8_t *p00 = src + ((size_t)y0 * sw + x0) * 4;
++	const uint8_t *p10 = src + ((size_t)y0 * sw + x1) * 4;
++	const uint8_t *p01 = src + ((size_t)y1 * sw + x0) * 4;
++	const uint8_t *p11 = src + ((size_t)y1 * sw + x1) * 4;
++
++	const float inv255 = 1.0f / 255.0f;
++	*out_r = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) * inv255;
++	*out_g = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) * inv255;
++	*out_b = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) * inv255;
++	*out_a = (p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11) * inv255;
++}
++
++static void mesh_rasterize_triangle(const uint8_t *src, int sw, int sh,
++                                    uint8_t *dst, int dw, int dh,
++                                    float sx0, float sy0, float sx1, float sy1, float sx2, float sy2,
++                                    float dx0, float dy0, float dx1, float dy1, float dx2, float dy2,
++                                    uint32_t c0, uint32_t c1, uint32_t c2)
++{
++	if (!isfinite(dx0) || !isfinite(dy0) || !isfinite(dx1) || !isfinite(dy1) || !isfinite(dx2) || !isfinite(dy2))
++		return;
++	float area = (dx1 - dx0) * (dy2 - dy0) - (dy1 - dy0) * (dx2 - dx0);
++	if (fabsf(area) < 1e-6f)
++		return;
++	/* Orient triangle to positive signed area in y-down screen coordinates so edge
++	 * functions and the top-left fill rule are consistent across shared cell diagonals. */
++	if (area < 0.0f) {
++		float tmp;
++		uint32_t ctmp;
++		tmp = sx1; sx1 = sx2; sx2 = tmp;
++		tmp = sy1; sy1 = sy2; sy2 = tmp;
++		tmp = dx1; dx1 = dx2; dx2 = tmp;
++		tmp = dy1; dy1 = dy2; dy2 = tmp;
++		ctmp = c1; c1 = c2; c2 = ctmp;
++		area = -area;
++	}
++
++	float min_x = fminf(dx0, fminf(dx1, dx2));
++	float max_x = fmaxf(dx0, fmaxf(dx1, dx2));
++	float min_y = fminf(dy0, fminf(dy1, dy2));
++	float max_y = fmaxf(dy0, fmaxf(dy1, dy2));
++
++	int ix0 = (int)floorf(min_x);
++	int ix1 = (int)ceilf(max_x) - 1;
++	int iy0 = (int)floorf(min_y);
++	int iy1 = (int)ceilf(max_y) - 1;
++	if (ix0 < 0) ix0 = 0;
++	if (iy0 < 0) iy0 = 0;
++	if (ix1 >= dw) ix1 = dw - 1;
++	if (iy1 >= dh) iy1 = dh - 1;
++	if (ix0 > ix1 || iy0 > iy1)
++		return;
++
++	bool tl0 = mesh_is_top_left_edge(dx1, dy1, dx2, dy2);
++	bool tl1 = mesh_is_top_left_edge(dx2, dy2, dx0, dy0);
++	bool tl2 = mesh_is_top_left_edge(dx0, dy0, dx1, dy1);
++	float inv_area = 1.0f / area;
++
++	const float inv255 = 1.0f / 255.0f;
++	float a0 = ((c0 >> 24) & 0xFF) * inv255, r0 = ((c0 >> 16) & 0xFF) * inv255, g0 = ((c0 >> 8) & 0xFF) * inv255, b0c = (c0 & 0xFF) * inv255;
++	float a1 = ((c1 >> 24) & 0xFF) * inv255, r1 = ((c1 >> 16) & 0xFF) * inv255, g1 = ((c1 >> 8) & 0xFF) * inv255, b1c = (c1 & 0xFF) * inv255;
++	float a2 = ((c2 >> 24) & 0xFF) * inv255, r2 = ((c2 >> 16) & 0xFF) * inv255, g2 = ((c2 >> 8) & 0xFF) * inv255, b2c = (c2 & 0xFF) * inv255;
++
++	float e0_dx = -(dy2 - dy1), e0_dy = (dx2 - dx1);
++	float e1_dx = -(dy0 - dy2), e1_dy = (dx0 - dx2);
++	float e2_dx = -(dy1 - dy0), e2_dy = (dx1 - dx0);
++
++	float start_px = (float)ix0 + 0.5f;
++	float start_py = (float)iy0 + 0.5f;
++	float w0_row = (dx2 - dx1) * (start_py - dy1) - (dy2 - dy1) * (start_px - dx1);
++	float w1_row = (dx0 - dx2) * (start_py - dy2) - (dy0 - dy2) * (start_px - dx2);
++	float w2_row = (dx1 - dx0) * (start_py - dy0) - (dy1 - dy0) * (start_px - dx0);
++
++	for (int y = iy0; y <= iy1; y++) {
++		float w0 = w0_row;
++		float w1 = w1_row;
++		float w2 = w2_row;
++		uint8_t *row_dst = dst + ((size_t)y * dw + ix0) * 4;
++		for (int x = ix0; x <= ix1; x++, row_dst += 4) {
++			if ((w0 > 0.0f || (w0 == 0.0f && tl0))
++			    && (w1 > 0.0f || (w1 == 0.0f && tl1))
++			    && (w2 > 0.0f || (w2 == 0.0f && tl2))) {
++				float l0 = w0 * inv_area;
++				float l1 = w1 * inv_area;
++				float l2 = 1.0f - l0 - l1;
++
++				float u = l0 * sx0 + l1 * sx1 + l2 * sx2;
++				float v = l0 * sy0 + l1 * sy1 + l2 * sy2;
++				float tr, tg, tb, ta;
++				mesh_sample_bilinear_premul(src, sw, sh, u, v, &tr, &tg, &tb, &ta);
++
++				/* Barycentric per-vertex ARGB interpolation (straight color & alpha),
++				 * modulated with premultiplied texture sample into premultiplied output. */
++				float va = mesh_clampf(l0 * a0 + l1 * a1 + l2 * a2, 0.0f, 1.0f);
++				float vr = mesh_clampf(l0 * r0 + l1 * r1 + l2 * r2, 0.0f, 1.0f);
++				float vg = mesh_clampf(l0 * g0 + l1 * g1 + l2 * g2, 0.0f, 1.0f);
++				float vb = mesh_clampf(l0 * b0c + l1 * b1c + l2 * b2c, 0.0f, 1.0f);
++
++				float sa = ta * va;
++				float sr = tr * vr * va;
++				float sg = tg * vg * va;
++				float sb = tb * vb * va;
++
++				if (row_dst[3] == 0) {
++					row_dst[0] = mesh_f2u8(sr);
++					row_dst[1] = mesh_f2u8(sg);
++					row_dst[2] = mesh_f2u8(sb);
++					row_dst[3] = mesh_f2u8(sa);
++				} else {
++					/* SRC_OVER premultiplied composite for overlapping mesh folds */
++					float inv_sa = 1.0f - sa;
++					float dr = row_dst[0] * inv255;
++					float dg = row_dst[1] * inv255;
++					float db = row_dst[2] * inv255;
++					float da = row_dst[3] * inv255;
++					row_dst[0] = mesh_f2u8(sr + dr * inv_sa);
++					row_dst[1] = mesh_f2u8(sg + dg * inv_sa);
++					row_dst[2] = mesh_f2u8(sb + db * inv_sa);
++					row_dst[3] = mesh_f2u8(sa + da * inv_sa);
++				}
++			}
++			w0 += e0_dx;
++			w1 += e1_dx;
++			w2 += e2_dx;
++		}
++		w0_row += e0_dy;
++		w1_row += e1_dy;
++		w2_row += e2_dy;
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1drawBitmapMesh(
++	JNIEnv *env, jobject this_obj,
++	jlong snapshot_ptr, jlong texture_ptr,
++	jint mesh_width, jint mesh_height,
++	jfloatArray verts_arr, jint vert_offset,
++	jintArray colors_arr, jint color_offset,
++	jlong paint_ptr)
++{
++	(void)this_obj;
++	if (!snapshot_ptr || !texture_ptr || !verts_arr || !colors_arr || mesh_width <= 0 || mesh_height <= 0)
++		return;
++	GtkSnapshot *snapshot = GTK_SNAPSHOT(_PTR(snapshot_ptr));
++	GdkTexture *texture = GDK_TEXTURE(_PTR(texture_ptr));
++	struct AndroidPaint *paint = _PTR(paint_ptr);
++	if (!GDK_IS_TEXTURE(texture))
++		return;
++
++	int sw = gdk_texture_get_width(texture);
++	int sh = gdk_texture_get_height(texture);
++	if (sw <= 0 || sh <= 0)
++		return;
++
++	int64_t cols = (int64_t)mesh_width + 1;
++	int64_t vertex_count = cols * ((int64_t)mesh_height + 1);
++	jsize verts_len = (*env)->GetArrayLength(env, verts_arr);
++	jsize colors_len = (*env)->GetArrayLength(env, colors_arr);
++	if (vert_offset < 0 || color_offset < 0
++	    || (int64_t)vert_offset + vertex_count * 2 > (int64_t)verts_len
++	    || (int64_t)color_offset + vertex_count > (int64_t)colors_len)
++		return;
++
++	jfloat *verts = (*env)->GetFloatArrayElements(env, verts_arr, NULL);
++	jint *colors = (*env)->GetIntArrayElements(env, colors_arr, NULL);
++	if (!verts || !colors) {
++		if (verts) (*env)->ReleaseFloatArrayElements(env, verts_arr, verts, JNI_ABORT);
++		if (colors) (*env)->ReleaseIntArrayElements(env, colors_arr, colors, JNI_ABORT);
++		return;
++	}
++
++	float min_x = HUGE_VALF, min_y = HUGE_VALF;
++	float max_x = -HUGE_VALF, max_y = -HUGE_VALF;
++	bool has_finite = false;
++	for (int64_t i = 0; i < vertex_count; i++) {
++		float vx = verts[vert_offset + i * 2];
++		float vy = verts[vert_offset + i * 2 + 1];
++		if (!isfinite(vx) || !isfinite(vy))
++			continue;
++		if (vx < min_x) min_x = vx;
++		if (vx > max_x) max_x = vx;
++		if (vy < min_y) min_y = vy;
++		if (vy > max_y) max_y = vy;
++		has_finite = true;
++	}
++	if (!has_finite || max_x <= min_x || max_y <= min_y) {
++		(*env)->ReleaseFloatArrayElements(env, verts_arr, verts, JNI_ABORT);
++		(*env)->ReleaseIntArrayElements(env, colors_arr, colors, JNI_ABORT);
++		return;
++	}
++
++	float ox = floorf(min_x);
++	float oy = floorf(min_y);
++	float raw_w = ceilf(max_x) - ox;
++	float raw_h = ceilf(max_y) - oy;
++	const float max_dim = 2048.0f;
++	float scale = 1.0f;
++	if (raw_w > max_dim || raw_h > max_dim) {
++		scale = fminf(max_dim / raw_w, max_dim / raw_h);
++	}
++	int out_w = (int)ceilf(raw_w * scale);
++	int out_h = (int)ceilf(raw_h * scale);
++	if (out_w < 1) out_w = 1;
++	if (out_h < 1) out_h = 1;
++
++	size_t src_bytes = (size_t)sw * (size_t)sh * 4;
++	size_t dst_bytes = (size_t)out_w * (size_t)out_h * 4;
++	uint8_t *src_rgba = g_malloc(src_bytes);
++	uint8_t *dst_rgba = g_malloc0(dst_bytes);
++
++	GdkTextureDownloader *dl = gdk_texture_downloader_new(texture);
++	gdk_texture_downloader_set_format(dl, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
++	gdk_texture_downloader_download_into(dl, src_rgba, (gsize)sw * 4);
++	gdk_texture_downloader_free(dl);
++
++	float step_u = (float)sw / (float)mesh_width;
++	float step_v = (float)sh / (float)mesh_height;
++	for (int row = 0; row < mesh_height; row++) {
++		float sy0 = (float)row * step_v;
++		float sy1 = (float)(row + 1) * step_v;
++		for (int col = 0; col < mesh_width; col++) {
++			float sx0 = (float)col * step_u;
++			float sx1 = (float)(col + 1) * step_u;
++			int64_t i00 = (int64_t)row * cols + col;
++			int64_t i10 = i00 + 1;
++			int64_t i01 = i00 + cols;
++			int64_t i11 = i01 + 1;
++
++			float dx00 = (verts[vert_offset + i00 * 2] - ox) * scale;
++			float dy00 = (verts[vert_offset + i00 * 2 + 1] - oy) * scale;
++			float dx10 = (verts[vert_offset + i10 * 2] - ox) * scale;
++			float dy10 = (verts[vert_offset + i10 * 2 + 1] - oy) * scale;
++			float dx01 = (verts[vert_offset + i01 * 2] - ox) * scale;
++			float dy01 = (verts[vert_offset + i01 * 2 + 1] - oy) * scale;
++			float dx11 = (verts[vert_offset + i11 * 2] - ox) * scale;
++			float dy11 = (verts[vert_offset + i11 * 2 + 1] - oy) * scale;
++
++			uint32_t c00 = (uint32_t)colors[color_offset + i00];
++			uint32_t c10 = (uint32_t)colors[color_offset + i10];
++			uint32_t c01 = (uint32_t)colors[color_offset + i01];
++			uint32_t c11 = (uint32_t)colors[color_offset + i11];
++
++			mesh_rasterize_triangle(src_rgba, sw, sh, dst_rgba, out_w, out_h,
++			                        sx0, sy0, sx1, sy0, sx1, sy1,
++			                        dx00, dy00, dx10, dy10, dx11, dy11,
++			                        c00, c10, c11);
++			mesh_rasterize_triangle(src_rgba, sw, sh, dst_rgba, out_w, out_h,
++			                        sx0, sy0, sx1, sy1, sx0, sy1,
++			                        dx00, dy00, dx11, dy11, dx01, dy01,
++			                        c00, c11, c01);
++		}
++	}
++
++	g_free(src_rgba);
++	(*env)->ReleaseFloatArrayElements(env, verts_arr, verts, JNI_ABORT);
++	(*env)->ReleaseIntArrayElements(env, colors_arr, colors, JNI_ABORT);
++
++	GBytes *bytes = g_bytes_new_take(dst_rgba, dst_bytes);
++	GdkTexture *mesh_tex = gdk_memory_texture_new(out_w, out_h, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED, bytes, (gsize)out_w * 4);
++	g_bytes_unref(bytes);
++
++	bool pushed_opacity = (paint != NULL && paint->color.alpha < 1.0f);
++	if (pushed_opacity)
++		gtk_snapshot_push_opacity(snapshot, paint->color.alpha);
++	if (paint != NULL && paint->use_color_filter)
++		gtk_snapshot_push_color_matrix(snapshot, &paint->color_matrix, &paint->color_offset);
++	gtk_snapshot_append_texture(snapshot, mesh_tex, &GRAPHENE_RECT_INIT(ox, oy, raw_w, raw_h));
++	if (paint != NULL && paint->use_color_filter)
++		gtk_snapshot_pop(snapshot);
++	if (pushed_opacity)
++		gtk_snapshot_pop(snapshot);
++	g_object_unref(mesh_tex);
++}
 diff --git a/src/api-impl-jni/graphics/android_view_RenderNode.c b/src/api-impl-jni/graphics/android_view_RenderNode.c
 index a452398..8fcafd5 100644
 --- a/src/api-impl-jni/graphics/android_view_RenderNode.c
@@ -136,6 +721,281 @@ index a452398..8fcafd5 100644
  JNIEXPORT void JNICALL Java_android_view_RenderNode_nativeUnref(JNIEnv *env, jobject this, jlong node_ptr)
  {
  	if (node_ptr != 0)
+diff --git a/src/api-impl-jni/media/android_media_MediaPlayer.c b/src/api-impl-jni/media/android_media_MediaPlayer.c
+index 1cf3b81..41a6afd 100644
+--- a/src/api-impl-jni/media/android_media_MediaPlayer.c
++++ b/src/api-impl-jni/media/android_media_MediaPlayer.c
+@@ -4,97 +4,228 @@
+ #include "../util.h"
+ #include "../generated_headers/android_media_MediaPlayer.h"
+ 
+-static void on_prepared(GtkMediaStream *media_stream)
++typedef struct {
++	gint ref_count;
++	GMutex lock;
++	char *path;
++	GtkMediaStream *stream;
++	jobject player_ref;
++	jobject completion_listener;
++	gboolean want_play;
++	gint64 duration_ms;
++	gint64 position_ms;
++} AtlMediaPlayer;
++
++static AtlMediaPlayer *atl_mp_ref(AtlMediaPlayer *mp)
+ {
+-	if (!media_stream)
++	g_atomic_int_inc(&mp->ref_count);
++	return mp;
++}
++
++static void atl_mp_unref(AtlMediaPlayer *mp)
++{
++	if (!mp)
+ 		return;
+-	// play once muted to ensure file is fully loaded
+-	gtk_media_stream_set_muted(media_stream, true);
+-	gtk_media_stream_play(media_stream);
++	if (g_atomic_int_dec_and_test(&mp->ref_count)) {
++		if (mp->stream)
++			g_object_unref(mp->stream);
++		g_free(mp->path);
++		g_mutex_clear(&mp->lock);
++		g_free(mp);
++	}
+ }
+ 
+-JNIEXPORT jlong JNICALL Java_android_media_MediaPlayer_native_1setDataSource(JNIEnv *env, jobject this, jstring path_jstr)
++static void on_notify_duration(GtkMediaStream *media_stream, GParamSpec *pspec, gpointer user_data)
+ {
+-	if (!path_jstr)
+-		return 0;
+-	const char *path = _CSTRING(path_jstr);
+-	if (!path)
+-		return 0;
++	(void)pspec;
++	AtlMediaPlayer *mp = user_data;
++	gint64 dur_ms = gtk_media_stream_get_duration(media_stream) / 1000;
++	g_mutex_lock(&mp->lock);
++	mp->duration_ms = dur_ms;
++	g_mutex_unlock(&mp->lock);
++}
+ 
+-	GtkMediaStream *media_stream = gtk_media_file_new_for_filename(path);
+-	if (!media_stream)
+-		return 0;
++static void on_notify_timestamp(GtkMediaStream *media_stream, GParamSpec *pspec, gpointer user_data)
++{
++	(void)pspec;
++	AtlMediaPlayer *mp = user_data;
++	gint64 pos_ms = gtk_media_stream_get_timestamp(media_stream) / 1000;
++	g_mutex_lock(&mp->lock);
++	mp->position_ms = pos_ms;
++	g_mutex_unlock(&mp->lock);
++}
+ 
+-	g_object_set_data(G_OBJECT(media_stream), "media_player", _REF(this));
+-	g_signal_connect(media_stream, "notify::prepared", G_CALLBACK(on_prepared), NULL);
+-	return _INTPTR(media_stream);
++static void on_prepared(GtkMediaStream *media_stream, GParamSpec *pspec, gpointer user_data)
++{
++	(void)pspec;
++	AtlMediaPlayer *mp = user_data;
++	if (!media_stream || !mp)
++		return;
++	gint64 dur_ms = gtk_media_stream_get_duration(media_stream) / 1000;
++	g_mutex_lock(&mp->lock);
++	mp->duration_ms = dur_ms;
++	gboolean should_play = mp->want_play;
++	g_mutex_unlock(&mp->lock);
++	if (should_play) {
++		gtk_media_stream_set_muted(media_stream, false);
++		gtk_media_stream_set_volume(media_stream, 1.0);
++		gtk_media_stream_play(media_stream);
++	} else {
++		// play once muted to ensure file is fully loaded
++		gtk_media_stream_set_muted(media_stream, true);
++		gtk_media_stream_play(media_stream);
++	}
+ }
+ 
+-static void on_ended(GtkMediaStream *media_stream, GParamSpec *pspec, jobject listener)
++static void on_ended(GtkMediaStream *media_stream, GParamSpec *pspec, gpointer user_data)
+ {
+ 	(void)pspec;
+-	if (!media_stream || !listener)
++	AtlMediaPlayer *mp = user_data;
++	if (!media_stream || !mp)
++		return;
++	g_mutex_lock(&mp->lock);
++	jobject listener = mp->completion_listener;
++	jobject player = mp->player_ref;
++	g_mutex_unlock(&mp->lock);
++	if (!listener)
+ 		return;
+ 	JNIEnv *env = get_jni_env();
+-	J__MediaPlayer__OnCompletionListener__onCompletion(env, listener, g_object_get_data(G_OBJECT(media_stream), "media_player"));
++	J__MediaPlayer__OnCompletionListener__onCompletion(env, listener, player);
+ 	if ((*env)->ExceptionCheck(env)) {
+ 		(*env)->ExceptionDescribe(env);
+ 		(*env)->ExceptionClear(env);
+ 	}
+ }
+ 
++/* Always runs on the GTK main thread so GtkMediaFile / GtkGstSink never clobbers a worker
++ * thread's EGLContext (e.g. OpenGL ES game GLThread) or violates GTK's main-thread contract. */
++static gboolean mp_ensure_stream_on_main(gpointer user_data)
++{
++	AtlMediaPlayer *mp = user_data;
++	g_mutex_lock(&mp->lock);
++	gboolean has_stream = (mp->stream != NULL);
++	char *path_copy = (!has_stream && mp->path) ? g_strdup(mp->path) : NULL;
++	gboolean should_play = mp->want_play;
++	g_mutex_unlock(&mp->lock);
++
++	if (!has_stream && path_copy) {
++		GtkMediaStream *stream = gtk_media_file_new_for_filename(path_copy);
++		g_free(path_copy);
++		if (stream) {
++			g_signal_connect_data(stream, "notify::prepared", G_CALLBACK(on_prepared), atl_mp_ref(mp), (GClosureNotify)atl_mp_unref, 0);
++			g_signal_connect_data(stream, "notify::duration", G_CALLBACK(on_notify_duration), atl_mp_ref(mp), (GClosureNotify)atl_mp_unref, 0);
++			g_signal_connect_data(stream, "notify::timestamp", G_CALLBACK(on_notify_timestamp), atl_mp_ref(mp), (GClosureNotify)atl_mp_unref, 0);
++			g_signal_connect_data(stream, "notify::ended", G_CALLBACK(on_ended), atl_mp_ref(mp), (GClosureNotify)atl_mp_unref, 0);
++			g_mutex_lock(&mp->lock);
++			if (!mp->stream) {
++				mp->stream = g_object_ref(stream);
++				should_play = mp->want_play;
++			}
++			g_mutex_unlock(&mp->lock);
++			if (should_play) {
++				gtk_media_stream_set_muted(stream, false);
++				gtk_media_stream_set_volume(stream, 1.0);
++				gtk_media_stream_play(stream);
++			}
++			g_object_unref(stream);
++		}
++	} else {
++		g_free(path_copy);
++		if (should_play) {
++			g_mutex_lock(&mp->lock);
++			GtkMediaStream *s = mp->stream ? g_object_ref(mp->stream) : NULL;
++			g_mutex_unlock(&mp->lock);
++			if (s) {
++				gtk_media_stream_set_muted(s, false);
++				gtk_media_stream_set_volume(s, 1.0);
++				gtk_media_stream_play(s);
++				g_object_unref(s);
++			}
++		}
++	}
++
++	atl_mp_unref(mp);
++	return G_SOURCE_REMOVE;
++}
++
++JNIEXPORT jlong JNICALL Java_android_media_MediaPlayer_native_1setDataSource(JNIEnv *env, jobject this, jstring path_jstr)
++{
++	if (!path_jstr)
++		return 0;
++	const char *path = _CSTRING(path_jstr);
++	if (!path)
++		return 0;
++
++	AtlMediaPlayer *mp = g_new0(AtlMediaPlayer, 1);
++	mp->ref_count = 1;
++	g_mutex_init(&mp->lock);
++	mp->path = g_strdup(path);
++	(*env)->ReleaseStringUTFChars(env, path_jstr, path);
++	mp->player_ref = _REF(this);
++	g_main_context_invoke(NULL, mp_ensure_stream_on_main, atl_mp_ref(mp));
++	return _INTPTR(mp);
++}
++
+ JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1setOnCompletionListener(JNIEnv *env, jclass this, jlong media_stream_ptr, jobject listener)
+ {
+ 	(void)this;
+-	GtkMediaStream *media_stream = _PTR(media_stream_ptr);
+-	if (!media_stream || !listener)
++	AtlMediaPlayer *mp = _PTR(media_stream_ptr);
++	if (!mp)
+ 		return;
+-	g_signal_connect(media_stream, "notify::ended", G_CALLBACK(on_ended), _REF(listener));
++	jobject ref = listener ? _REF(listener) : NULL;
++	g_mutex_lock(&mp->lock);
++	jobject prev = mp->completion_listener;
++	mp->completion_listener = ref;
++	g_mutex_unlock(&mp->lock);
++	if (prev)
++		_UNREF(prev);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1prepare(JNIEnv *env, jclass this, jlong media_stream_ptr)
+ {
+ 	(void)env;
+ 	(void)this;
+-	GtkMediaStream *media_stream = _PTR(media_stream_ptr);
+-	if (!media_stream)
++	AtlMediaPlayer *mp = _PTR(media_stream_ptr);
++	if (!mp)
+ 		return;
+-	if (!gtk_media_stream_is_prepared(media_stream)) {
+-		/* HACK: GtkMediaStream doesn't support synchronous initialization */
+-		gtk_media_stream_stream_prepared(media_stream, true, true, false, 0);
+-	}
++	g_main_context_invoke(NULL, mp_ensure_stream_on_main, atl_mp_ref(mp));
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1start(JNIEnv *env, jclass this, jlong media_stream_ptr)
+ {
+ 	(void)env;
+ 	(void)this;
+-	GtkMediaStream *media_stream = _PTR(media_stream_ptr);
+-	if (!media_stream)
++	AtlMediaPlayer *mp = _PTR(media_stream_ptr);
++	if (!mp)
+ 		return;
+-	gtk_media_stream_set_muted(media_stream, false);
+-	gtk_media_stream_set_volume(media_stream, 1.0);
+-	gtk_media_stream_play(media_stream);
++	g_mutex_lock(&mp->lock);
++	mp->want_play = TRUE;
++	g_mutex_unlock(&mp->lock);
++	g_main_context_invoke(NULL, mp_ensure_stream_on_main, atl_mp_ref(mp));
+ }
+ 
+ JNIEXPORT jint JNICALL Java_android_media_MediaPlayer_native_1getDuration(JNIEnv *env, jclass this, jlong media_stream_ptr)
+ {
+ 	(void)env;
+ 	(void)this;
+-	GtkMediaStream *media_stream = _PTR(media_stream_ptr);
+-	if (!media_stream)
++	AtlMediaPlayer *mp = _PTR(media_stream_ptr);
++	if (!mp)
+ 		return 0;
+-	// convert from microseconds to milliseconds
+-	return (jint)(gtk_media_stream_get_duration(media_stream) / 1000);
++	g_mutex_lock(&mp->lock);
++	jint dur = (jint)mp->duration_ms;
++	g_mutex_unlock(&mp->lock);
++	return dur;
+ }
+ 
+ JNIEXPORT jint JNICALL Java_android_media_MediaPlayer_native_1getCurrentPosition(JNIEnv *env, jclass this, jlong media_stream_ptr)
+ {
+ 	(void)env;
+ 	(void)this;
+-	GtkMediaStream *media_stream = _PTR(media_stream_ptr);
+-	if (!media_stream)
++	AtlMediaPlayer *mp = _PTR(media_stream_ptr);
++	if (!mp)
+ 		return 0;
+-	// convert from microseconds to milliseconds
+-	return (jint)(gtk_media_stream_get_timestamp(media_stream) / 1000);
++	g_mutex_lock(&mp->lock);
++	jint pos = (jint)mp->position_ms;
++	g_mutex_unlock(&mp->lock);
++	return pos;
+ }
 diff --git a/src/api-impl-jni/views/android_view_View.c b/src/api-impl-jni/views/android_view_View.c
 index 7fcbae9..bbccf15 100644
 --- a/src/api-impl-jni/views/android_view_View.c
@@ -358,7 +1218,7 @@ index 63e3eb8..a22592f 100644
 +	public boolean isChangingLayout() { return false; }
  }
 diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
-index 41d56d9..1f75cbd 100644
+index 41d56d9..72ac30c 100644
 --- a/src/api-impl/android/app/Activity.java
 +++ b/src/api-impl/android/app/Activity.java
 @@ -53,6 +53,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
@@ -369,21 +1229,24 @@ index 41d56d9..1f75cbd 100644
  	boolean destroyed = false;
  	private boolean finishing = false;
  
-@@ -159,10 +160,13 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -159,10 +160,15 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  			callback.onActivityCreated(this, savedInstanceState);
  		}
  
 +		FragmentManager fm = getFragmentManager();
++		fm.restoreAllState(savedInstanceState != null ? savedInstanceState.getBundle(FragmentManager.SAVED_FRAGMENTS_KEY) : null);
  		for (Fragment fragment : new ArrayList<>(fragments)) {
  			if (!fragment.created) {
-+				fm.dispatchOnFragmentPreCreated(fragment, savedInstanceState, false);
- 				fragment.onCreate(savedInstanceState);
+-				fragment.onCreate(savedInstanceState);
++				Bundle fragState = fm.consumeSavedStateFor(fragment);
++				fm.dispatchOnFragmentPreCreated(fragment, fragState, false);
++				fragment.onCreate(fragState);
  				fragment.created = true;
-+				fm.dispatchOnFragmentCreated(fragment, savedInstanceState, false);
++				fm.dispatchOnFragmentCreated(fragment, fragState, false);
  			}
  		}
  
-@@ -189,9 +193,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -189,9 +195,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  			callback.onActivityStarted(this);
  		}
  
@@ -394,7 +1257,7 @@ index 41d56d9..1f75cbd 100644
  
  		return;
  	}
-@@ -212,9 +214,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -212,9 +216,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
  			callback.onActivityResumed(this);
  
@@ -405,7 +1268,7 @@ index 41d56d9..1f75cbd 100644
  
  		paused = false;
  		return;
-@@ -236,9 +236,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -236,9 +238,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
  			callback.onActivityPaused(this);
  
@@ -416,7 +1279,7 @@ index 41d56d9..1f75cbd 100644
  
  		paused = true;
  		return;
-@@ -254,9 +252,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -254,9 +254,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
  			callback.onActivityStopped(this);
  
@@ -427,7 +1290,7 @@ index 41d56d9..1f75cbd 100644
  
  		return;
  	}
-@@ -271,9 +267,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -271,9 +269,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
  			callback.onActivityDestroyed(this);
  
@@ -438,11 +1301,15 @@ index 41d56d9..1f75cbd 100644
  
  		destroyed = true;
  		return;
-@@ -287,6 +281,61 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -287,6 +283,56 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	}
  
  	protected void onSaveInstanceState(Bundle outState) {
-+		dispatchFragmentsSaveInstanceState(getFragmentManager(), outState);
++		if (outState == null)
++			return;
++		Bundle fragmentStates = getFragmentManager().saveAllState();
++		if (fragmentStates != null)
++			outState.putBundle(FragmentManager.SAVED_FRAGMENTS_KEY, fragmentStates);
 +	}
 +
 +	private static void dispatchFragmentsStart(FragmentManager fm) {
@@ -481,15 +1348,6 @@ index 41d56d9..1f75cbd 100644
 +		}
 +	}
 +
-+	private static void dispatchFragmentsSaveInstanceState(FragmentManager fm, Bundle outState) {
-+		for (Fragment fragment : new ArrayList<>(fm.fragments)) {
-+			fragment.onSaveInstanceState(outState);
-+			fm.dispatchOnFragmentSaveInstanceState(fragment, outState, false);
-+			if (fragment.childFragmentManager != null)
-+				dispatchFragmentsSaveInstanceState(fragment.childFragmentManager, outState);
-+		}
-+	}
-+
 +	private static void dispatchFragmentsDestroy(FragmentManager fm) {
 +		for (Fragment fragment : new ArrayList<>(fm.fragments)) {
 +			if (fragment.childFragmentManager != null)
@@ -500,7 +1358,7 @@ index 41d56d9..1f75cbd 100644
  	}
  
  	public void onConfigurationChanged(Configuration newConfig) {
-@@ -483,7 +532,9 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -483,7 +529,9 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	}
  
  	public FragmentManager getFragmentManager() {
@@ -562,22 +1420,28 @@ index 29fbe78..2e90178 100644
  		if (activity == null)
  			throw new IllegalStateException("Fragment " + this + " not attached to Activity");
 diff --git a/src/api-impl/android/app/FragmentManager.java b/src/api-impl/android/app/FragmentManager.java
-index e77c336..593a687 100644
+index e77c336..8ff9482 100644
 --- a/src/api-impl/android/app/FragmentManager.java
 +++ b/src/api-impl/android/app/FragmentManager.java
-@@ -1,18 +1,48 @@
+@@ -1,18 +1,122 @@
  package android.app;
  
 +import android.content.Context;
 +import android.os.Bundle;
 +import android.view.View;
 +import java.util.ArrayList;
++import java.util.HashMap;
 +import java.util.List;
++import java.util.Map;
 +import java.util.concurrent.CopyOnWriteArrayList;
 +
  public class FragmentManager {
  
 -	private Activity activity;
++	static final String SAVED_FRAGMENTS_KEY = "android:fragments";
++	private static final String KEY_USER_STATE = "state";
++	private static final String KEY_CHILD_FRAGMENTS = "children";
++
 +	private static final class CallbackRecord {
 +		final FragmentLifecycleCallbacks callback;
 +		final boolean recursive;
@@ -592,6 +1456,8 @@ index e77c336..593a687 100644
 +	private final FragmentManager parent;
 +	final List<Fragment> fragments;
 +	private final CopyOnWriteArrayList<CallbackRecord> lifecycleCallbacks = new CopyOnWriteArrayList<>();
++	private Bundle pendingSavedStates;
++	private final Map<String, Integer> restoreKeyCounts = new HashMap<>();
  
  	public FragmentManager(Activity activity) {
 +		this(activity, null);
@@ -605,6 +1471,72 @@ index e77c336..593a687 100644
 +
 +	Activity getActivity() {
 +		return activity;
++	}
++
++	private static String baseSavedStateKey(Fragment f) {
++		if (f.tag != null && !f.tag.isEmpty())
++			return "tag:" + f.tag;
++		if (f.containerViewId != 0)
++			return "id:" + f.containerViewId + ":" + f.getClass().getName();
++		return "cls:" + f.getClass().getName();
++	}
++
++	Bundle saveAllState() {
++		List<Fragment> snapshot = new ArrayList<>(fragments);
++		if (snapshot.isEmpty())
++			return null;
++		Map<String, Integer> seenCounts = new HashMap<>();
++		Bundle savedMap = new Bundle();
++		for (Fragment fragment : snapshot) {
++			String base = baseSavedStateKey(fragment);
++			Integer prev = seenCounts.get(base);
++			int occ = prev != null ? prev.intValue() : 0;
++			seenCounts.put(base, Integer.valueOf(occ + 1));
++			String key = occ == 0 ? base : (base + "#" + occ);
++
++			Bundle fragState = new Bundle();
++			fragment.onSaveInstanceState(fragState);
++			dispatchOnFragmentSaveInstanceState(fragment, fragState, false);
++
++			Bundle record = new Bundle();
++			record.putBundle(KEY_USER_STATE, fragState);
++			if (fragment.childFragmentManager != null) {
++				Bundle childStates = fragment.childFragmentManager.saveAllState();
++				if (childStates != null && !childStates.isEmpty())
++					record.putBundle(KEY_CHILD_FRAGMENTS, childStates);
++			}
++			savedMap.putBundle(key, record);
++		}
++		return savedMap;
++	}
++
++	void restoreAllState(Bundle savedFragments) {
++		this.pendingSavedStates = savedFragments;
++		this.restoreKeyCounts.clear();
++	}
++
++	Bundle consumeSavedStateFor(Fragment fragment) {
++		if (pendingSavedStates == null || fragment == null)
++			return null;
++		String base = baseSavedStateKey(fragment);
++		Integer prev = restoreKeyCounts.get(base);
++		int occ = prev != null ? prev.intValue() : 0;
++		restoreKeyCounts.put(base, Integer.valueOf(occ + 1));
++		String key = occ == 0 ? base : (base + "#" + occ);
++
++		Bundle record = pendingSavedStates.getBundle(key);
++		if (record == null)
++			return null;
++		Bundle childStates = record.getBundle(KEY_CHILD_FRAGMENTS);
++		if (childStates != null) {
++			if (fragment.activity == null && this.activity != null)
++				fragment.activity = this.activity;
++			if (fragment.hostFragmentManager == null)
++				fragment.hostFragmentManager = this;
++			fragment.getChildFragmentManager().restoreAllState(childStates);
++		}
++		Bundle userState = record.getBundle(KEY_USER_STATE);
++		return userState != null ? new Bundle(userState) : null;
  	}
  
  	public Fragment findFragmentByTag(String tag) {
@@ -618,7 +1550,7 @@ index e77c336..593a687 100644
  			if (tag.equals(f.tag))
  				return f;
  		}
-@@ -20,10 +50,8 @@ public class FragmentManager {
+@@ -20,10 +124,8 @@ public class FragmentManager {
  	}
  
  	public Fragment findFragmentById(int id) {
@@ -631,7 +1563,7 @@ index e77c336..593a687 100644
  			if (f.containerViewId == id)
  				return f;
  		}
-@@ -31,10 +59,224 @@ public class FragmentManager {
+@@ -31,10 +133,224 @@ public class FragmentManager {
  	}
  
  	public FragmentTransaction beginTransaction() {
@@ -858,10 +1790,17 @@ index e77c336..593a687 100644
 +	}
  }
 diff --git a/src/api-impl/android/app/FragmentTransaction.java b/src/api-impl/android/app/FragmentTransaction.java
-index 746700a..a58b099 100644
+index 746700a..f277ca6 100644
 --- a/src/api-impl/android/app/FragmentTransaction.java
 +++ b/src/api-impl/android/app/FragmentTransaction.java
-@@ -17,11 +17,17 @@ public class FragmentTransaction {
+@@ -1,5 +1,6 @@
+ package android.app;
+ 
++import android.os.Bundle;
+ import android.view.ViewGroup;
+ import java.util.ArrayList;
+ import java.util.List;
+@@ -17,11 +18,17 @@ public class FragmentTransaction {
  		String tag;
  	}
  
@@ -880,7 +1819,7 @@ index 746700a..a58b099 100644
  	}
  
  	public FragmentTransaction add(Fragment fragment, String tag) {
-@@ -92,19 +98,31 @@ public class FragmentTransaction {
+@@ -92,19 +99,31 @@ public class FragmentTransaction {
  	}
  
  	private void removeFragment(Fragment f) {
@@ -916,7 +1855,7 @@ index 746700a..a58b099 100644
  			if (f.containerViewId == containerViewId) {
  				removeFragment(f);
  			}
-@@ -112,17 +130,22 @@ public class FragmentTransaction {
+@@ -112,24 +131,33 @@ public class FragmentTransaction {
  	}
  
  	private void addFragment(int containerViewId, Fragment fragment, String tag) {
@@ -934,22 +1873,27 @@ index 746700a..a58b099 100644
 +			fragmentManager.fragments.add(fragment);
 +		fragmentManager.dispatchOnFragmentPreAttached(fragment, activity, false);
  		fragment.onAttach(activity);
+-		fragment.onCreate(null);
 +		fragmentManager.dispatchOnFragmentAttached(fragment, activity, false);
-+		fragmentManager.dispatchOnFragmentPreCreated(fragment, null, false);
- 		fragment.onCreate(null);
++		Bundle fragState = fragmentManager.consumeSavedStateFor(fragment);
++		fragmentManager.dispatchOnFragmentPreCreated(fragment, fragState, false);
++		fragment.onCreate(fragState);
  		fragment.created = true;
-+		fragmentManager.dispatchOnFragmentCreated(fragment, null, false);
++		fragmentManager.dispatchOnFragmentCreated(fragment, fragState, false);
  		ViewGroup container = containerViewId != 0 ? (ViewGroup)activity.findViewById(containerViewId) : null;
- 		fragment.view = fragment.onCreateView(activity.getLayoutInflater(), container, null);
+-		fragment.view = fragment.onCreateView(activity.getLayoutInflater(), container, null);
++		fragment.view = fragment.onCreateView(activity.getLayoutInflater(), container, fragState);
  		if (fragment.view != null && container != null) {
-@@ -130,6 +153,9 @@ public class FragmentTransaction {
+ 			container.removeAllViews();
  			container.addView(fragment.view);
  		}
- 		fragment.onViewCreated(fragment.view, null);
+-		fragment.onViewCreated(fragment.view, null);
+-		fragment.onActivityCreated(null);
++		fragment.onViewCreated(fragment.view, fragState);
 +		if (fragment.view != null)
-+			fragmentManager.dispatchOnFragmentViewCreated(fragment, fragment.view, null, false);
- 		fragment.onActivityCreated(null);
-+		fragmentManager.dispatchOnFragmentActivityCreated(fragment, null, false);
++			fragmentManager.dispatchOnFragmentViewCreated(fragment, fragment.view, fragState, false);
++		fragment.onActivityCreated(fragState);
++		fragmentManager.dispatchOnFragmentActivityCreated(fragment, fragState, false);
  	}
  }
 diff --git a/src/api-impl/android/app/Notification.java b/src/api-impl/android/app/Notification.java
@@ -1144,8 +2088,641 @@ index 97eea92..1677308 100644
 +		}
 +	}
  }
+diff --git a/src/api-impl/android/atl/ATLMediaContentProvider.java b/src/api-impl/android/atl/ATLMediaContentProvider.java
+index ee3067c..262bf44 100644
+--- a/src/api-impl/android/atl/ATLMediaContentProvider.java
++++ b/src/api-impl/android/atl/ATLMediaContentProvider.java
+@@ -16,12 +16,14 @@ import java.io.FileOutputStream;
+ import java.io.IOException;
+ import java.io.InputStreamReader;
+ import java.io.OutputStreamWriter;
++import java.io.RandomAccessFile;
+ import java.nio.charset.StandardCharsets;
+ import java.nio.file.Files;
+ import java.util.ArrayList;
+ import java.util.Collections;
+ import java.util.Comparator;
+ import java.util.HashMap;
++import java.util.LinkedHashMap;
+ import java.util.LinkedHashSet;
+ import java.util.List;
+ import java.util.Locale;
+@@ -30,6 +32,31 @@ import java.util.Set;
+ 
+ public class ATLMediaContentProvider extends ContentProvider {
+ 
++	private static final class MediaDimensions {
++		final int width;
++		final int height;
++		final int orientation;
++		final long lastModified;
++		final long length;
++
++		MediaDimensions(int width, int height, int orientation, long lastModified, long length) {
++			this.width = width;
++			this.height = height;
++			this.orientation = orientation;
++			this.lastModified = lastModified;
++			this.length = length;
++		}
++	}
++
++	private static final MediaDimensions ZERO_DIMS = new MediaDimensions(0, 0, 0, 0L, 0L);
++	private static final int MAX_DIM_CACHE_ENTRIES = 4096;
++	private static final Map<String, MediaDimensions> dimCache = new LinkedHashMap<String, MediaDimensions>(128, 0.75f, true) {
++		@Override
++		protected boolean removeEldestEntry(Map.Entry<String, MediaDimensions> eldest) {
++			return size() > MAX_DIM_CACHE_ENTRIES;
++		}
++	};
++
+ 	private static final String[] MEDIA_ROOTS = new String[] {
+ 	    "/run/neodesk-android/Media/Pictures",
+ 	    "/run/neodesk-android/Media/Music",
+@@ -299,7 +326,432 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 		return selectedFile;
+ 	}
+ 
+-	private static String columnValueString(File f, long id, String mime, int mt, String bucketName, int bucketId, String col) {
++	private static int u8(byte[] b, int off) {
++		return b[off] & 0xFF;
++	}
++
++	private static int u16Be(byte[] b, int off) {
++		return ((b[off] & 0xFF) << 8) | (b[off + 1] & 0xFF);
++	}
++
++	private static int u16Le(byte[] b, int off) {
++		return (b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8);
++	}
++
++	private static int u24Le(byte[] b, int off) {
++		return (b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8) | ((b[off + 2] & 0xFF) << 16);
++	}
++
++	private static int i32Be(byte[] b, int off) {
++		return ((b[off] & 0xFF) << 24) | ((b[off + 1] & 0xFF) << 16) | ((b[off + 2] & 0xFF) << 8) | (b[off + 3] & 0xFF);
++	}
++
++	private static int i32Le(byte[] b, int off) {
++		return (b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8) | ((b[off + 2] & 0xFF) << 16) | ((b[off + 3] & 0xFF) << 24);
++	}
++
++	private static long u32Be(byte[] b, int off) {
++		return i32Be(b, off) & 0xFFFFFFFFL;
++	}
++
++	private static int parseExifOrientation(byte[] seg, int len) {
++		if (len < 14)
++			return 0;
++		if (seg[0] != 'E' || seg[1] != 'x' || seg[2] != 'i' || seg[3] != 'f' || seg[4] != 0 || seg[5] != 0)
++			return 0;
++		int tiff = 6;
++		boolean le;
++		if (seg[tiff] == 'I' && seg[tiff + 1] == 'I')
++			le = true;
++		else if (seg[tiff] == 'M' && seg[tiff + 1] == 'M')
++			le = false;
++		else
++			return 0;
++		int magic = le ? u16Le(seg, tiff + 2) : u16Be(seg, tiff + 2);
++		if (magic != 42)
++			return 0;
++		int ifdOff = le ? i32Le(seg, tiff + 4) : i32Be(seg, tiff + 4);
++		if (ifdOff < 8 || tiff + ifdOff + 2 > len)
++			return 0;
++		int count = le ? u16Le(seg, tiff + ifdOff) : u16Be(seg, tiff + ifdOff);
++		int pos = tiff + ifdOff + 2;
++		for (int i = 0; i < count && pos + 12 <= len; i++, pos += 12) {
++			int tag = le ? u16Le(seg, pos) : u16Be(seg, pos);
++			if (tag == 0x0112) {
++				int val = le ? u16Le(seg, pos + 8) : u16Be(seg, pos + 8);
++				switch (val) {
++					case 3: return 180;
++					case 6: return 90;
++					case 8: return 270;
++					default: return 0;
++				}
++			}
++		}
++		return 0;
++	}
++
++	private static boolean probeJpeg(RandomAccessFile raf, long fileLen, int[] out) throws IOException {
++		long pos = 2;
++		int width = 0, height = 0, orientation = 0;
++		boolean foundSof = false, foundExif = false;
++		byte[] hdr = new byte[8];
++		int steps = 0;
++		while (pos + 2 <= fileLen && steps++ < 4096) {
++			raf.seek(pos);
++			int b = raf.read();
++			if (b != 0xFF)
++				break;
++			int marker = raf.read();
++			while (marker == 0xFF)
++				marker = raf.read();
++			if (marker < 0 || marker == 0xD9 || marker == 0xDA)
++				break;
++			pos = raf.getFilePointer();
++			if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7))
++				continue;
++			if (pos + 2 > fileLen)
++				break;
++			int segLen = (raf.read() << 8) | raf.read();
++			if (segLen < 2 || pos + segLen > fileLen)
++				break;
++			if (!foundExif && marker == 0xE1 && segLen >= 16) {
++				int toRead = Math.min(segLen - 2, 65536);
++				byte[] seg = new byte[toRead];
++				raf.readFully(seg);
++				orientation = parseExifOrientation(seg, toRead);
++				foundExif = true;
++			} else if (!foundSof && ((marker >= 0xC0 && marker <= 0xC3)
++			                         || (marker >= 0xC5 && marker <= 0xC7)
++			                         || (marker >= 0xC9 && marker <= 0xCB)
++			                         || (marker >= 0xCD && marker <= 0xCF)) && segLen >= 7) {
++				raf.readFully(hdr, 0, 5);
++				height = u16Be(hdr, 1);
++				width = u16Be(hdr, 3);
++				foundSof = true;
++			}
++			if (foundSof && foundExif)
++				break;
++			pos += segLen;
++		}
++		if (width > 0 && height > 0) {
++			out[0] = width;
++			out[1] = height;
++			out[2] = orientation;
++			return true;
++		}
++		return false;
++	}
++
++	private static boolean isIsoContainerBox(int type) {
++		return type == 0x6D6F6F76 /* moov */
++		    || type == 0x7472616B /* trak */
++		    || type == 0x6D646961 /* mdia */
++		    || type == 0x6D696E66 /* minf */
++		    || type == 0x7374626C /* stbl */
++		    || type == 0x69707270 /* iprp */
++		    || type == 0x6970636F /* ipco */
++		    || type == 0x6D657461 /* meta */;
++	}
++
++	private static void scanIsoBmffBoxes(RandomAccessFile raf, long start, long end, int depth, int[] budget, int[] out) throws IOException {
++		if (depth > 8 || start >= end)
++			return;
++		byte[] hdr = new byte[16];
++		long pos = start;
++		while (pos + 8 <= end && budget[0]-- > 0) {
++			raf.seek(pos);
++			if (raf.read(hdr, 0, 8) < 8)
++				break;
++			long size = u32Be(hdr, 0);
++			int type = i32Be(hdr, 4);
++			long headerLen = 8;
++			if (size == 1) {
++				if (pos + 16 > end || raf.read(hdr, 8, 8) < 8)
++					break;
++				size = (u32Be(hdr, 8) << 32) | u32Be(hdr, 12);
++				headerLen = 16;
++			} else if (size == 0) {
++				size = end - pos;
++			}
++			if (size < headerLen || pos + size > end)
++				break;
++			long payloadStart = pos + headerLen;
++			long payloadLen = size - headerLen;
++
++			if (type == 0x69737065 /* ispe */ && payloadLen >= 12) {
++				byte[] buf = new byte[12];
++				raf.seek(payloadStart);
++				raf.readFully(buf);
++				int w = i32Be(buf, 4);
++				int h = i32Be(buf, 8);
++				if (w > 0 && h > 0 && ((long)w * h > (long)out[0] * out[1])) {
++					out[0] = w;
++					out[1] = h;
++				}
++			} else if (type == 0x746B6864 /* tkhd */ && payloadLen >= 84) {
++				int readLen = (int)Math.min(payloadLen, 96);
++				byte[] buf = new byte[readLen];
++				raf.seek(payloadStart);
++				raf.readFully(buf);
++				int version = u8(buf, 0);
++				int wOff = (version == 1) ? 88 : 76;
++				if (wOff + 8 <= readLen) {
++					int w = (int)(u32Be(buf, wOff) >>> 16);
++					int h = (int)(u32Be(buf, wOff + 4) >>> 16);
++					if (w > 0 && h > 0 && ((long)w * h > (long)out[0] * out[1])) {
++						out[0] = w;
++						out[1] = h;
++					}
++				}
++			} else if (type == 0x73747364 /* stsd */ && payloadLen >= 8) {
++				long entryPos = payloadStart + 8;
++				long boxEnd = pos + size;
++				while (entryPos + 8 <= boxEnd && budget[0]-- > 0) {
++					raf.seek(entryPos);
++					if (raf.read(hdr, 0, 8) < 8)
++						break;
++					long esize = u32Be(hdr, 0);
++					int etype = i32Be(hdr, 4);
++					if (esize < 8 || entryPos + esize > boxEnd)
++						break;
++					if (esize >= 36 && (etype == 0x61766331 /* avc1 */ || etype == 0x68657631 /* hev1 */
++					                    || etype == 0x68766331 /* hvc1 */ || etype == 0x6D703476 /* mp4v */
++					                    || etype == 0x76703039 /* vp09 */ || etype == 0x61763031 /* av01 */)) {
++						byte[] wh = new byte[4];
++						raf.seek(entryPos + 32);
++						raf.readFully(wh);
++						int w = u16Be(wh, 0);
++						int h = u16Be(wh, 2);
++						if (w > 0 && h > 0 && out[0] == 0 && out[1] == 0) {
++							out[0] = w;
++							out[1] = h;
++						}
++					}
++					entryPos += esize;
++				}
++			} else if (isIsoContainerBox(type)) {
++				long childStart = (type == 0x6D657461 /* meta */) ? (payloadStart + 4) : payloadStart;
++				scanIsoBmffBoxes(raf, childStart, pos + size, depth + 1, budget, out);
++			}
++			pos += size;
++		}
++	}
++
++	private static long readEbmlVint(RandomAccessFile raf, boolean keepMarker, long[] lenOut) throws IOException {
++		int first = raf.read();
++		if (first <= 0)
++			return -1L;
++		int mask = 0x80;
++		int numBytes = 1;
++		while (numBytes <= 8 && (first & mask) == 0) {
++			mask >>>= 1;
++			numBytes++;
++		}
++		if (numBytes > 8)
++			return -1L;
++		long val = keepMarker ? first : (first & (mask - 1));
++		for (int i = 1; i < numBytes; i++) {
++			int b = raf.read();
++			if (b < 0)
++				return -1L;
++			val = (val << 8) | b;
++		}
++		lenOut[0] = numBytes;
++		return val;
++	}
++
++	private static void scanEbmlVideo(RandomAccessFile raf, long start, long end, int depth, int[] budget, int[] out) throws IOException {
++		if (depth > 5 || start >= end || (out[0] > 0 && out[1] > 0))
++			return;
++		long pos = start;
++		long[] lenOut = new long[1];
++		while (pos < end && budget[0]-- > 0 && (out[0] == 0 || out[1] == 0)) {
++			raf.seek(pos);
++			long elemId = readEbmlVint(raf, true, lenOut);
++			if (elemId < 0)
++				break;
++			long idLen = lenOut[0];
++			long dataSize = readEbmlVint(raf, false, lenOut);
++			if (dataSize < 0)
++				break;
++			long sizeLen = lenOut[0];
++			long dataStart = pos + idLen + sizeLen;
++			boolean unknownSize = (sizeLen == 1 && dataSize == 0x7FL)
++			    || (sizeLen == 8 && dataSize == 0x00FFFFFFFFFFFFFFL);
++			long dataEnd = unknownSize ? end : Math.min(end, dataStart + dataSize);
++			if (dataEnd < dataStart)
++				break;
++
++			if (elemId == 0x18538067L /* Segment */
++			    || elemId == 0x1654AE6BL /* Tracks */
++			    || elemId == 0xAEL /* TrackEntry */
++			    || elemId == 0xE0L /* Video */) {
++				long scanLimit = (elemId == 0x18538067L) ? Math.min(dataEnd, dataStart + 4L * 1024L * 1024L) : dataEnd;
++				scanEbmlVideo(raf, dataStart, scanLimit, depth + 1, budget, out);
++			} else if ((elemId == 0xB0L /* PixelWidth */ || elemId == 0xBAL /* PixelHeight */) && dataSize >= 1 && dataSize <= 8) {
++				long v = 0;
++				for (int i = 0; i < (int)dataSize; i++) {
++					int b = raf.read();
++					if (b < 0) {
++						v = 0;
++						break;
++					}
++					v = (v << 8) | b;
++				}
++				if (v > 0 && v <= Integer.MAX_VALUE) {
++					if (elemId == 0xB0L)
++						out[0] = (int)v;
++					else
++						out[1] = (int)v;
++				}
++			}
++			if (unknownSize || dataEnd <= pos)
++				break;
++			pos = dataEnd;
++		}
++	}
++
++	private static boolean probeAvi(RandomAccessFile raf, long fileLen, int[] out) throws IOException {
++		int cap = (int)Math.min(fileLen, 8192L);
++		byte[] buf = new byte[cap];
++		raf.seek(0);
++		raf.readFully(buf);
++		for (int i = 12; i + 48 <= cap; i++) {
++			if (buf[i] == 'a' && buf[i + 1] == 'v' && buf[i + 2] == 'i' && buf[i + 3] == 'h') {
++				int w = i32Le(buf, i + 8 + 32);
++				int h = i32Le(buf, i + 8 + 36);
++				if (w > 0 && h > 0) {
++					out[0] = w;
++					out[1] = h;
++					return true;
++				}
++			}
++		}
++		return false;
++	}
++
++	private static int[] probeDimensionsJava(File f) {
++		int[] out = new int[] { 0, 0, 0 };
++		RandomAccessFile raf = null;
++		try {
++			raf = new RandomAccessFile(f, "r");
++			long fileLen = raf.length();
++			if (fileLen < 10)
++				return out;
++			byte[] head = new byte[(int)Math.min(fileLen, 32L)];
++			raf.readFully(head);
++
++			// PNG: 89 50 4E 47 0D 0A 1A 0A + IHDR
++			if (head.length >= 24 && u8(head, 0) == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G'
++			    && u8(head, 4) == 0x0D && u8(head, 5) == 0x0A && u8(head, 6) == 0x1A && u8(head, 7) == 0x0A) {
++				out[0] = i32Be(head, 16);
++				out[1] = i32Be(head, 20);
++				return out;
++			}
++			// GIF: GIF87a / GIF89a
++			if (head.length >= 10 && head[0] == 'G' && head[1] == 'I' && head[2] == 'F' && head[3] == '8'
++			    && (head[4] == '7' || head[4] == '9') && head[5] == 'a') {
++				out[0] = u16Le(head, 6);
++				out[1] = u16Le(head, 8);
++				return out;
++			}
++			// BMP: BM
++			if (head.length >= 26 && head[0] == 'B' && head[1] == 'M') {
++				int dibSize = i32Le(head, 14);
++				if (dibSize == 12) {
++					out[0] = u16Le(head, 18);
++					out[1] = u16Le(head, 20);
++				} else {
++					out[0] = i32Le(head, 18);
++					out[1] = Math.abs(i32Le(head, 22));
++				}
++				return out;
++			}
++			// JPEG: FF D8
++			if (u8(head, 0) == 0xFF && u8(head, 1) == 0xD8) {
++				probeJpeg(raf, fileLen, out);
++				return out;
++			}
++			// RIFF container: WebP or AVI
++			if (head.length >= 12 && head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F') {
++				if (head[8] == 'W' && head[9] == 'E' && head[10] == 'B' && head[11] == 'P' && head.length >= 30) {
++					if (head[12] == 'V' && head[13] == 'P' && head[14] == '8' && head[15] == 'X') {
++						out[0] = u24Le(head, 24) + 1;
++						out[1] = u24Le(head, 27) + 1;
++						return out;
++					}
++					if (head[12] == 'V' && head[13] == 'P' && head[14] == '8' && head[15] == 'L' && head[20] == 0x2F) {
++						int bits = i32Le(head, 21);
++						out[0] = (bits & 0x3FFF) + 1;
++						out[1] = ((bits >>> 14) & 0x3FFF) + 1;
++						return out;
++					}
++					if (head[12] == 'V' && head[13] == 'P' && head[14] == '8' && head[15] == ' '
++					    && u8(head, 23) == 0x9D && u8(head, 24) == 0x01 && u8(head, 25) == 0x2A) {
++						out[0] = u16Le(head, 26) & 0x3FFF;
++						out[1] = u16Le(head, 28) & 0x3FFF;
++						return out;
++					}
++				} else if (head[8] == 'A' && head[9] == 'V' && head[10] == 'I' && head[11] == ' ') {
++					probeAvi(raf, fileLen, out);
++					return out;
++				}
++			}
++			// ISO Base Media File Format: MP4 / MOV / M4V / HEIC / HEIF / AVIF
++			if (head.length >= 12 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p') {
++				scanIsoBmffBoxes(raf, 0L, fileLen, 0, new int[] { 4096 }, out);
++				return out;
++			}
++			// Matroska / WebM EBML header: 1A 45 DF A3
++			if (u8(head, 0) == 0x1A && u8(head, 1) == 0x45 && u8(head, 2) == 0xDF && u8(head, 3) == 0xA3) {
++				scanEbmlVideo(raf, 0L, fileLen, 0, new int[] { 4096 }, out);
++				return out;
++			}
++		} catch (IOException ignored) {
++		} finally {
++			if (raf != null) {
++				try {
++					raf.close();
++				} catch (IOException ignored) {
++				}
++			}
++		}
++		return out;
++	}
++
++	private static MediaDimensions getMediaDimensions(File f, int mt) {
++		if (f == null || !f.isFile() || (mt != 1 && mt != 3))
++			return ZERO_DIMS;
++		String key = f.getAbsolutePath();
++		long lastMod = f.lastModified();
++		long fileLen = f.length();
++		synchronized (dimCache) {
++			MediaDimensions cached = dimCache.get(key);
++			if (cached != null && cached.lastModified == lastMod && cached.length == fileLen)
++				return cached;
++		}
++		int[] probed = probeDimensionsJava(f);
++		int w = Math.max(0, probed[0]);
++		int h = Math.max(0, probed[1]);
++		int orientation = probed[2];
++		if ((w == 0 || h == 0) && mt == 1) {
++			try {
++				int[] nativeDims = native_probe_media_dimensions(key);
++				if (nativeDims != null && nativeDims.length >= 2 && nativeDims[0] > 0 && nativeDims[1] > 0) {
++					w = nativeDims[0];
++					h = nativeDims[1];
++				}
++			} catch (UnsatisfiedLinkError ignored) {
++			}
++		}
++		MediaDimensions dims = new MediaDimensions(w, h, orientation, lastMod, fileLen);
++		synchronized (dimCache) {
++			dimCache.put(key, dims);
++		}
++		return dims;
++	}
++
++	private static String columnValueString(File f, long id, String mime, int mt, String bucketName, int bucketId, MediaDimensions dims, String col) {
+ 		String key = col.trim().toLowerCase(Locale.ROOT);
+ 		int dot = key.lastIndexOf('.');
+ 		if (dot >= 0)
+@@ -315,9 +767,9 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 			case "date_modified":
+ 			case "date_added": return Long.toString(modMs / 1000L);
+ 			case "datetaken": return Long.toString(modMs);
+-			case "orientation":
+-			case "width":
+-			case "height":
++			case "orientation": return Integer.toString(dims.orientation);
++			case "width": return Integer.toString(dims.width);
++			case "height": return Integer.toString(dims.height);
+ 			case "is_pending":
+ 			case "is_trashed": return "0";
+ 			case "_size": return Long.toString(f.length());
+@@ -469,7 +921,7 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 		return -1;
+ 	}
+ 
+-	private static boolean evalWhere(File f, long id, String mime, int mt, String bucketName, int bucketId, String expr) {
++	private static boolean evalWhere(File f, long id, String mime, int mt, String bucketName, int bucketId, MediaDimensions dims, String expr) {
+ 		String s = stripOuterParens(expr);
+ 		if (s.isEmpty() || "1".equals(s) || "1=1".equals(s.replace(" ", "")))
+ 			return true;
+@@ -479,7 +931,7 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 		List<String> orParts = splitTopLevelKeyword(s, "OR");
+ 		if (orParts.size() > 1) {
+ 			for (String part : orParts) {
+-				if (evalWhere(f, id, mime, mt, bucketName, bucketId, part))
++				if (evalWhere(f, id, mime, mt, bucketName, bucketId, dims, part))
+ 					return true;
+ 			}
+ 			return false;
+@@ -488,7 +940,7 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 		List<String> andParts = splitTopLevelKeyword(s, "AND");
+ 		if (andParts.size() > 1) {
+ 			for (String part : andParts) {
+-				if (!evalWhere(f, id, mime, mt, bucketName, bucketId, part))
++				if (!evalWhere(f, id, mime, mt, bucketName, bucketId, dims, part))
+ 					return false;
+ 			}
+ 			return true;
+@@ -496,15 +948,15 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 
+ 		String upper = s.toUpperCase(Locale.ROOT);
+ 		if (upper.startsWith("NOT ")) {
+-			return !evalWhere(f, id, mime, mt, bucketName, bucketId, s.substring(4));
++			return !evalWhere(f, id, mime, mt, bucketName, bucketId, dims, s.substring(4));
+ 		}
+ 		if (upper.endsWith(" IS NOT NULL")) {
+ 			String col = s.substring(0, s.length() - 12).trim();
+-			return columnValueString(f, id, mime, mt, bucketName, bucketId, col) != null;
++			return columnValueString(f, id, mime, mt, bucketName, bucketId, dims, col) != null;
+ 		}
+ 		if (upper.endsWith(" IS NULL")) {
+ 			String col = s.substring(0, s.length() - 8).trim();
+-			return columnValueString(f, id, mime, mt, bucketName, bucketId, col) == null;
++			return columnValueString(f, id, mime, mt, bucketName, bucketId, dims, col) == null;
+ 		}
+ 
+ 		int inIdx = upper.indexOf(" IN ");
+@@ -512,7 +964,7 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 			inIdx = upper.indexOf(" IN(");
+ 		if (inIdx > 0) {
+ 			String col = s.substring(0, inIdx).trim();
+-			String actual = columnValueString(f, id, mime, mt, bucketName, bucketId, col);
++			String actual = columnValueString(f, id, mime, mt, bucketName, bucketId, dims, col);
+ 			if (actual == null)
+ 				return false;
+ 			int lp = s.indexOf('(', inIdx);
+@@ -532,7 +984,7 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 		if (likeIdx > 0) {
+ 			String col = s.substring(0, likeIdx).trim();
+ 			String pat = unquoteSqlLiteral(s.substring(likeIdx + 6));
+-			String actual = columnValueString(f, id, mime, mt, bucketName, bucketId, col);
++			String actual = columnValueString(f, id, mime, mt, bucketName, bucketId, dims, col);
+ 			return sqlLikeMatch(actual, pat);
+ 		}
+ 
+@@ -542,7 +994,7 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 			if (idx > 0) {
+ 				String col = s.substring(0, idx).trim();
+ 				String rhs = unquoteSqlLiteral(s.substring(idx + op.length()));
+-				String actual = columnValueString(f, id, mime, mt, bucketName, bucketId, col);
++				String actual = columnValueString(f, id, mime, mt, bucketName, bucketId, dims, col);
+ 				if (actual == null)
+ 					return false;
+ 				if ("=".equals(op)) return actual.equals(rhs);
+@@ -557,11 +1009,15 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 		return true;
+ 	}
+ 
+-	private static boolean matchesSelection(File f, long id, String mime, int mt, String bucketName, int bucketId, String selection, String[] selectionArgs) {
++	private static boolean matchesSelection(File f, long id, String mime, int mt, String bucketName, int bucketId, MediaDimensions dims, String selection, String[] selectionArgs) {
+ 		if (selection == null || selection.trim().isEmpty())
+ 			return true;
+ 		String resolved = substituteSelectionArgs(selection, selectionArgs);
+-		return evalWhere(f, id, mime, mt, bucketName, bucketId, resolved);
++		return evalWhere(f, id, mime, mt, bucketName, bucketId, dims, resolved);
++	}
++
++	private static boolean matchesSelection(File f, long id, String mime, int mt, String bucketName, int bucketId, String selection, String[] selectionArgs) {
++		return matchesSelection(f, id, mime, mt, bucketName, bucketId, getMediaDimensions(f, mt), selection, selectionArgs);
+ 	}
+ 
+ 	@Override
+@@ -598,7 +1054,8 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 				File parent = f.getParentFile();
+ 				String bucketName = parent != null ? parent.getName() : "Media";
+ 				int bucketId = parent != null ? parent.getAbsolutePath().hashCode() : 0;
+-				if (!matchesSelection(f, id, mime, mt, bucketName, bucketId, selection, selectionArgs))
++				MediaDimensions dims = getMediaDimensions(f, mt);
++				if (!matchesSelection(f, id, mime, mt, bucketName, bucketId, dims, selection, selectionArgs))
+ 					continue;
+ 				if (!seenBuckets.add(bucketName))
+ 					continue;
+@@ -626,7 +1083,8 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 			File parent = f.getParentFile();
+ 			String bucketName = parent != null ? parent.getName() : "Media";
+ 			int bucketId = parent != null ? parent.getAbsolutePath().hashCode() : 0;
+-			if (!matchesSelection(f, id, mime, mt, bucketName, bucketId, selection, selectionArgs))
++			MediaDimensions dims = getMediaDimensions(f, mt);
++			if (!matchesSelection(f, id, mime, mt, bucketName, bucketId, dims, selection, selectionArgs))
+ 				continue;
+ 			long modMs = f.lastModified();
+ 			Object[] row = new Object[cols.length];
+@@ -641,13 +1099,13 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 					case "date_modified":
+ 					case "date_added": row[i] = modMs / 1000L; break;
+ 					case "datetaken": row[i] = modMs; break;
+-					case "orientation": row[i] = 0; break;
++					case "orientation": row[i] = dims.orientation; break;
+ 					case "_size": row[i] = f.length(); break;
+ 					case "bucket_id": row[i] = bucketId; break;
+ 					case "bucket_display_name": row[i] = bucketName; break;
+ 					case "relative_path": row[i] = bucketName + "/"; break;
+-					case "width":
+-					case "height": row[i] = 0; break;
++					case "width": row[i] = dims.width; break;
++					case "height": row[i] = dims.height; break;
+ 					default: row[i] = null; break;
+ 				}
+ 			}
+@@ -688,5 +1146,6 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 	}
+ 
+ 	private static native String native_get_app_data_dir();
++	private static native int[] native_probe_media_dimensions(String path);
+ 	private native void native_open_media_folder();
+ }
 diff --git a/src/api-impl/android/atl/GskCanvas.java b/src/api-impl/android/atl/GskCanvas.java
-index c4b02a6..7b75d3c 100644
+index c4b02a6..8196c11 100644
 --- a/src/api-impl/android/atl/GskCanvas.java
 +++ b/src/api-impl/android/atl/GskCanvas.java
 @@ -80,27 +80,86 @@ public class GskCanvas extends DisplayListCanvas {
@@ -1245,8 +2822,47 @@ index c4b02a6..7b75d3c 100644
  		RectF bounds = new RectF();
  		path.computeBounds(bounds, true);
  		return !bounds.isEmpty();
-@@ -166,7 +225,8 @@ public class GskCanvas extends DisplayListCanvas {
+@@ -164,9 +223,47 @@ public class GskCanvas extends DisplayListCanvas {
+ 		drawRoundRect(left, top, right, bottom, (right - left) / 2, (bottom - top) / 2, paint);
+ 	}
  
++	@Override
++	public void drawBitmapMesh(Bitmap bitmap, int meshWidth, int meshHeight, float[] verts, int vertOffset, int[] colors, int colorOffset, Paint paint) {
++		if (bitmap == null)
++			throw new NullPointerException("bitmap is null");
++		if (verts == null)
++			throw new NullPointerException("verts is null");
++		if ((meshWidth | meshHeight | vertOffset | colorOffset) < 0)
++			throw new ArrayIndexOutOfBoundsException("negative mesh dimension or offset");
++		if (meshWidth == 0 || meshHeight == 0)
++			return;
++		long vertexCountLong = (long)(meshWidth + 1) * (long)(meshHeight + 1);
++		if (vertexCountLong > Integer.MAX_VALUE / 2)
++			throw new ArrayIndexOutOfBoundsException("mesh vertex count overflow");
++		int vertexCount = (int)vertexCountLong;
++		if (vertOffset + vertexCount * 2 > verts.length)
++			throw new ArrayIndexOutOfBoundsException("verts array too small");
++		if (colors != null && colorOffset + vertexCount > colors.length)
++			throw new ArrayIndexOutOfBoundsException("colors array too small");
++		if (bitmap.getWidth() <= 0 || bitmap.getHeight() <= 0)
++			return;
++
++		boolean hasVertexTint = false;
++		if (colors != null) {
++			for (int i = 0; i < vertexCount; i++) {
++				if (colors[colorOffset + i] != 0xFFFFFFFF) {
++					hasVertexTint = true;
++					break;
++				}
++			}
++		}
++		if (hasVertexTint && snapshot != 0) {
++			native_drawBitmapMesh(snapshot, bitmap.getTexture(), meshWidth, meshHeight, verts, vertOffset, colors, colorOffset, paint != null ? paint.paint : default_paint.paint);
++			return;
++		}
++		super.drawBitmapMesh(bitmap, meshWidth, meshHeight, verts, vertOffset, null, 0, paint);
++	}
++
  	@Override
  	public void drawRenderNode(RenderNode node) {
 -		native_drawRenderNode(snapshot, node.getGskNode());
@@ -1255,12 +2871,13 @@ index c4b02a6..7b75d3c 100644
  	}
  
  	protected native void native_drawBitmap(long snapshot, long texture, int x, int y, int width, int height, long paint);
-@@ -186,5 +246,6 @@ public class GskCanvas extends DisplayListCanvas {
+@@ -186,5 +283,7 @@ public class GskCanvas extends DisplayListCanvas {
  	protected native void native_clipRect(long snapshot, float left, float top, float right, float bottom);
  	protected native void native_clipPath(long snapshot, long path, int fill_rule);
  	protected native void native_pop(long snapshot, int pop_count);
 +	protected native void native_pushOpacity(long snapshot, float opacity);
  	protected native void native_drawRenderNode(long snapshot, long render_node);
++	protected native void native_drawBitmapMesh(long snapshot, long texture, int meshWidth, int meshHeight, float[] verts, int vertOffset, int[] colors, int colorOffset, long paint);
  }
 diff --git a/src/api-impl/android/content/Context.java b/src/api-impl/android/content/Context.java
 index 7e64f28..044acab 100644
@@ -2221,7 +3838,7 @@ index 89ac5e6..4b4fcd4 100644
  		Bitmap dest = new Bitmap(width, height, src.getConfig());
  		new Canvas(dest).drawBitmap(src, new Rect(x, y, x + width, y + height), new Rect(0, 0, width, height), null);
 diff --git a/src/api-impl/android/graphics/Canvas.java b/src/api-impl/android/graphics/Canvas.java
-index 306812e..5ea3818 100644
+index 306812e..e933f35 100644
 --- a/src/api-impl/android/graphics/Canvas.java
 +++ b/src/api-impl/android/graphics/Canvas.java
 @@ -550,19 +550,25 @@ public class Canvas {
@@ -2285,14 +3902,13 @@ index 306812e..5ea3818 100644
  	}
  
  	private int mDensity = 0;
-@@ -701,9 +719,115 @@ public class Canvas {
+@@ -701,9 +719,113 @@ public class Canvas {
  	public void drawPicture(Picture picture, Rect dst) {}
  	public void drawPicture(Picture picture, RectF dst) {}
  
 +	private void drawMeshTriangle(Bitmap bitmap,
 +	                              float sx0, float sy0, float sx1, float sy1, float sx2, float sy2,
 +	                              float dx0, float dy0, float dx1, float dy1, float dx2, float dy2,
-+	                              int color0, int color1, int color2, boolean hasColors,
 +	                              Paint basePaint, Path triPath, Matrix triMatrix, float[] mvals) {
 +		float ux1 = sx1 - sx0;
 +		float uy1 = sy1 - sy0;
@@ -2323,23 +3939,9 @@ index 306812e..5ea3818 100644
 +		triPath.lineTo(dx2, dy2);
 +		triPath.close();
 +
-+		Paint triPaint = basePaint;
-+		if (hasColors) {
-+			int avgA = (((color0 >>> 24) & 0xFF) + ((color1 >>> 24) & 0xFF) + ((color2 >>> 24) & 0xFF)) / 3;
-+			int avgR = (((color0 >>> 16) & 0xFF) + ((color1 >>> 16) & 0xFF) + ((color2 >>> 16) & 0xFF)) / 3;
-+			int avgG = (((color0 >>> 8) & 0xFF) + ((color1 >>> 8) & 0xFF) + ((color2 >>> 8) & 0xFF)) / 3;
-+			int avgB = ((color0 & 0xFF) + (color1 & 0xFF) + (color2 & 0xFF)) / 3;
-+			int avgColor = (avgA << 24) | (avgR << 16) | (avgG << 8) | avgB;
-+			if (avgColor != 0xFFFFFFFF) {
-+				Paint tinted = basePaint != null ? new Paint(basePaint) : new Paint();
-+				tinted.setColorFilter(new PorterDuffColorFilter(avgColor, PorterDuff.Mode.MULTIPLY));
-+				triPaint = tinted;
-+			}
-+		}
-+
 +		save();
 +		clipPath(triPath);
-+		drawBitmap(bitmap, triMatrix, triPaint);
++		drawBitmap(bitmap, triMatrix, basePaint);
 +		restore();
 +	}
 +
@@ -2368,6 +3970,23 @@ index 306812e..5ea3818 100644
 +		if (bw <= 0 || bh <= 0)
 +			return;
 +
++		boolean hasVertexTint = false;
++		if (colors != null) {
++			for (int i = 0; i < vertexCount; i++) {
++				if (colors[colorOffset + i] != 0xFFFFFFFF) {
++					hasVertexTint = true;
++					break;
++				}
++			}
++		}
++		if (hasVertexTint && this.bitmap != null && gsk_canvas != null) {
++			synchronized (this.bitmap) {
++				gsk_canvas.snapshot = this.bitmap.getSnapshot();
++				gsk_canvas.drawBitmapMesh(bitmap, meshWidth, meshHeight, verts, vertOffset, colors, colorOffset, paint);
++			}
++			return;
++		}
++
 +		int cols = meshWidth + 1;
 +		float stepU = (float)bw / (float)meshWidth;
 +		float stepV = (float)bh / (float)meshHeight;
@@ -2393,17 +4012,13 @@ index 306812e..5ea3818 100644
 +				float dy01 = verts[vertOffset + i01 * 2 + 1];
 +				float dx11 = verts[vertOffset + i11 * 2];
 +				float dy11 = verts[vertOffset + i11 * 2 + 1];
-+				int c00 = colors != null ? colors[colorOffset + i00] : 0xFFFFFFFF;
-+				int c10 = colors != null ? colors[colorOffset + i10] : 0xFFFFFFFF;
-+				int c01 = colors != null ? colors[colorOffset + i01] : 0xFFFFFFFF;
-+				int c11 = colors != null ? colors[colorOffset + i11] : 0xFFFFFFFF;
-+				drawMeshTriangle(bitmap, sx0, sy0, sx1, sy0, sx1, sy1, dx00, dy00, dx10, dy10, dx11, dy11, c00, c10, c11, colors != null, paint, triPath, triMatrix, mvals);
-+				drawMeshTriangle(bitmap, sx0, sy0, sx1, sy1, sx0, sy1, dx00, dy00, dx11, dy11, dx01, dy01, c00, c11, c01, colors != null, paint, triPath, triMatrix, mvals);
++				drawMeshTriangle(bitmap, sx0, sy0, sx1, sy0, sx1, sy1, dx00, dy00, dx10, dy10, dx11, dy11, paint, triPath, triMatrix, mvals);
++				drawMeshTriangle(bitmap, sx0, sy0, sx1, sy1, sx0, sy1, dx00, dy00, dx11, dy11, dx01, dy01, paint, triPath, triMatrix, mvals);
 +			}
  		}
  	}
  
-@@ -732,6 +856,12 @@ public class Canvas {
+@@ -732,6 +854,12 @@ public class Canvas {
  			drawText(new String(text, index, count), hOffset, vOffset, paint);
  	}
  
@@ -2416,7 +4031,7 @@ index 306812e..5ea3818 100644
  	public void drawTextRun(char[] text, int index, int count, int contextIndex, int contextCount, float x, float y, boolean isRtl, Paint paint) {
  		if (text != null && index >= 0 && count > 0 && index + count <= text.length)
  			drawText(new String(text, index, count), x, y, paint);
-@@ -766,6 +896,12 @@ public class Canvas {
+@@ -766,6 +894,12 @@ public class Canvas {
  	}
  
  	public int saveLayer(float left, float top, float right, float bottom, Paint paint, int saveFlags) {
@@ -2429,7 +4044,7 @@ index 306812e..5ea3818 100644
  		int c = save();
  		clipRect(left, top, right, bottom);
  		return c;
-@@ -782,4 +918,19 @@ public class Canvas {
+@@ -782,4 +916,19 @@ public class Canvas {
  	public void drawRGB(int r, int g, int b) {
  		drawColor(0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF));
  	}
@@ -2635,10 +4250,10 @@ index e2ca0bb..29bd384 100644
  		return (alpha << 24) | (red << 16) | (green << 8) | (blue << 0);
  	}
 diff --git a/src/api-impl/android/graphics/ColorSpace.java b/src/api-impl/android/graphics/ColorSpace.java
-index 6cf7ee0..ef22535 100644
+index 6cf7ee0..a6cf6db 100644
 --- a/src/api-impl/android/graphics/ColorSpace.java
 +++ b/src/api-impl/android/graphics/ColorSpace.java
-@@ -1,12 +1,548 @@
+@@ -1,12 +1,594 @@
  package android.graphics;
  
 +import java.util.Arrays;
@@ -2788,14 +4403,16 @@ index 6cf7ee0..ef22535 100644
 +	public float getMaxValue(int component) { return maxValue; }
 +
 +	/**
-+	 * Convert a 3-component color value from this space to CIE XYZ (adapted to D50 PCS).
++	 * Convert a 3-component color value from this color space to CIE XYZ (preserving this space's
++	 * native white point for RGB spaces, or D50 PCS for XYZ/Lab).
 +	 */
 +	public float[] toXyz(float[] v) {
 +		return v;
 +	}
 +
 +	/**
-+	 * Convert a 3-component CIE XYZ (D50 PCS) value into this color space.
++	 * Convert a 3-component CIE XYZ value into this color space (in this space's native white
++	 * point for RGB spaces, or D50 PCS for XYZ/Lab).
 +	 */
 +	public float[] fromXyz(float[] v) {
 +		return v;
@@ -2826,11 +4443,23 @@ index 6cf7ee0..ef22535 100644
 +		private final ColorSpace mSource;
 +		private final ColorSpace mDestination;
 +		private final boolean mIdentity;
++		private final float[] mAdaptation;
 +
 +		Connector(ColorSpace source, ColorSpace destination) {
 +			mSource = source;
 +			mDestination = destination;
 +			mIdentity = (source == destination) || (source.getId() >= 0 && source.getId() == destination.getId());
++			if (mIdentity) {
++				mAdaptation = null;
++			} else {
++				float[] srcWp = (source instanceof Rgb) ? ((Rgb)source).getWhitePointXyz() : ILLUMINANT_D50_XYZ;
++				float[] dstWp = (destination instanceof Rgb) ? ((Rgb)destination).getWhitePointXyz() : ILLUMINANT_D50_XYZ;
++				if (sameWhitePointXyz(srcWp, dstWp)) {
++					mAdaptation = null;
++				} else {
++					mAdaptation = chromaticAdaptation(srcWp, dstWp);
++				}
++			}
 +		}
 +
 +		public ColorSpace getSource() { return mSource; }
@@ -2845,8 +4474,17 @@ index 6cf7ee0..ef22535 100644
 +				return v;
 +			}
 +			float[] xyz = mSource.toXyz(v);
++			if (mAdaptation != null) {
++				mul3x3Float3(mAdaptation, xyz);
++			}
 +			return mDestination.fromXyz(xyz);
 +		}
++	}
++
++	private static boolean sameWhitePointXyz(float[] a, float[] b) {
++		return Math.abs(a[0] - b[0]) < 1e-5f
++		    && Math.abs(a[1] - b[1]) < 1e-5f
++		    && Math.abs(a[2] - b[2]) < 1e-5f;
 +	}
 +
 +	/* --- 3x3 column-major matrix helpers (matching AOSP ColorSpace conventions) --- */
@@ -3041,10 +4679,12 @@ index 6cf7ee0..ef22535 100644
 +	public static class Rgb extends ColorSpace {
 +		private final float[] primaries;
 +		private final float[] whitePoint;
++		private final float[] whitePointXyz;
 +		private final TransferParameters transferParameters;
-+		/* Pre-adapted to D50 PCS so any two ColorSpaces connect cleanly through D50 XYZ. */
-+		private final float[] mTransformToD50Xyz;
-+		private final float[] mInverseFromD50Xyz;
++		/* Native white-point RGB<->XYZ matrices per the Android ColorSpace.Rgb contract;
++		 * chromatic adaptation between white points is performed inside ColorSpace.Connector. */
++		private final float[] mTransform;
++		private final float[] mInverseTransform;
 +
 +		public static class TransferParameters {
 +			public final double a, b, c, d, e, f, g;
@@ -3102,12 +4742,11 @@ index 6cf7ee0..ef22535 100644
 +			super(name, id, srgb, wideGamut, minValue, maxValue);
 +			this.primaries = xyPrimaries(primaries);
 +			this.whitePoint = xyWhitePoint(whitePoint);
++			this.whitePointXyz = xyToXyz(this.whitePoint);
 +			this.transferParameters = function != null ? function : LINEAR_TRANSFER_PARAMETERS;
 +
-+			float[] rgbToNativeXyz = computeXyzMatrix(this.primaries, this.whitePoint);
-+			float[] adaptToD50 = chromaticAdaptation(xyToXyz(this.whitePoint), ILLUMINANT_D50_XYZ);
-+			this.mTransformToD50Xyz = mul3x3(adaptToD50, rgbToNativeXyz);
-+			this.mInverseFromD50Xyz = inverse3x3(this.mTransformToD50Xyz);
++			this.mTransform = computeXyzMatrix(this.primaries, this.whitePoint);
++			this.mInverseTransform = inverse3x3(this.mTransform);
 +		}
 +
 +		public Rgb(String name, float[] primaries, float[] whitePoint, TransferParameters function) {
@@ -3154,16 +4793,38 @@ index 6cf7ee0..ef22535 100644
 +			v[0] = (float)applyEotf(v[0]);
 +			v[1] = (float)applyEotf(v[1]);
 +			v[2] = (float)applyEotf(v[2]);
-+			return mul3x3Float3(mTransformToD50Xyz, v);
++			return mul3x3Float3(mTransform, v);
 +		}
 +
 +		@Override
 +		public float[] fromXyz(float[] v) {
-+			mul3x3Float3(mInverseFromD50Xyz, v);
++			mul3x3Float3(mInverseTransform, v);
 +			v[0] = clamp((float)applyOetf(v[0]), getMinValue(0), getMaxValue(0));
 +			v[1] = clamp((float)applyOetf(v[1]), getMinValue(1), getMaxValue(1));
 +			v[2] = clamp((float)applyOetf(v[2]), getMinValue(2), getMaxValue(2));
 +			return v;
++		}
++
++		float[] getWhitePointXyz() {
++			return whitePointXyz;
++		}
++
++		public float[] getTransform() {
++			return Arrays.copyOf(mTransform, mTransform.length);
++		}
++
++		public float[] getTransform(float[] transform) {
++			System.arraycopy(mTransform, 0, transform, 0, Math.min(mTransform.length, transform.length));
++			return transform;
++		}
++
++		public float[] getInverseTransform() {
++			return Arrays.copyOf(mInverseTransform, mInverseTransform.length);
++		}
++
++		public float[] getInverseTransform(float[] inverseTransform) {
++			System.arraycopy(mInverseTransform, 0, inverseTransform, 0, Math.min(mInverseTransform.length, inverseTransform.length));
++			return inverseTransform;
 +		}
 +
 +		public float[] getPrimaries() {

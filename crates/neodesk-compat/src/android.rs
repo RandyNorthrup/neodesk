@@ -1145,12 +1145,17 @@ fn capture_pre_install_state(dirs: &XdgDirs, package_name: &str) -> PreInstallSt
     PreInstallState { was_installed, previous_signer, previous_portal_id }
 }
 
+struct PackagePublicationLocks {
+    _mutation_lock: Flock<File>,
+    _app_lock: Flock<File>,
+}
+
 fn install_split_android_bundle(
     dirs: &XdgDirs,
     info: &mut AndroidPackageInfo,
     package_path: &Path,
     on_status: &dyn Fn(&str),
-) -> Result<(PathBuf, Option<ApkSignatureInfo>, PreInstallState, Flock<File>), String> {
+) -> Result<(PathBuf, Option<ApkSignatureInfo>, PreInstallState, PackagePublicationLocks), String> {
     static SPLIT_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
     let seq = SPLIT_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
     let stage = dirs.cache_home.join(format!("neodesk/apk-stage-{}-{}-{seq}", info.package_name, std::process::id()));
@@ -1166,8 +1171,9 @@ fn install_split_android_bundle(
     reconcile_bundle_metadata_from_base_apk(info, &base_apk)?;
 
     // Acquire the per-package mutation lock as soon as the canonical base APK package ID is known
-    // and hold it across pre-state capture, publication, integrity manifest, signer pin, and desktop
-    // registration so concurrent installers never collide or produce mixed-version state.
+    // and hold it across pre-state capture, signature verification, stopping any running instance,
+    // publication, integrity manifest, signer pin, and desktop registration so concurrent
+    // installers never collide or leave an outdated sandbox running with stale permissions.
     let mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name)?;
     let pre_state = capture_pre_install_state(dirs, &info.package_name);
 
@@ -1177,6 +1183,7 @@ fn install_split_android_bundle(
     let companion_splits: Vec<&PathBuf> = extracted_apks.iter().filter(|p| *p != &base_apk).collect();
     on_status(&format!("Verifying signatures for {}…", info.app_name));
     let verified_sig = verify_install_or_update_signers(dirs, info, &base_apk, &companion_splits)?;
+    let app_lock = stop_and_lock_android_app(dirs, &info.package_name)?;
 
     let tmp_splits =
         installed_apks_dir(dirs).join(format!(".{}.splits.tmp.{}-{seq}", info.package_name, std::process::id()));
@@ -1227,7 +1234,12 @@ fn install_split_android_bundle(
         dest_apk
     };
     drop(stage_guard);
-    Ok((icon_src, verified_sig, pre_state, mutation_lock))
+    Ok((
+        icon_src,
+        verified_sig,
+        pre_state,
+        PackagePublicationLocks { _mutation_lock: mutation_lock, _app_lock: app_lock },
+    ))
 }
 
 /// Maximum size of a single incoming Android package staged into private storage (4 GiB).
@@ -1464,7 +1476,7 @@ fn install_staged_android_package_only(
 
     on_status(&format!("Installing {}…", info.app_name));
 
-    let (icon_source_path, verified_signer, pre_state, _mutation_lock) = match info.kind {
+    let (icon_source_path, verified_signer, pre_state, _publication_locks) = match info.kind {
         AndroidPackageKind::Apk => {
             let mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name)?;
             let pre_state = capture_pre_install_state(dirs, &info.package_name);
@@ -1472,10 +1484,16 @@ fn install_staged_android_package_only(
             let splits_dir = installed_splits_dir(dirs, &info.package_name);
             on_status(&format!("Verifying signature for {}…", info.app_name));
             let verified_sig = verify_install_or_update_signers(dirs, &info, staged_package, &[])?;
+            let app_lock = stop_and_lock_android_app(dirs, &info.package_name)?;
             remove_readonly_file(&dest_apk);
             fs::rename(staged_package, &dest_apk).map_err(|err| format!("Could not finalize application: {err}"))?;
             remove_readonly_dir_all(&splits_dir);
-            (dest_apk, verified_sig, pre_state, mutation_lock)
+            (
+                dest_apk,
+                verified_sig,
+                pre_state,
+                PackagePublicationLocks { _mutation_lock: mutation_lock, _app_lock: app_lock },
+            )
         }
         AndroidPackageKind::Xapk | AndroidPackageKind::Apkm | AndroidPackageKind::Apks => {
             install_split_android_bundle(dirs, &mut info, staged_package, on_status)?
@@ -2996,9 +3014,10 @@ fn acquire_package_mutation_lock(dirs: &XdgDirs, package_name: &str) -> Result<F
         .map_err(|(_, err)| format!("Could not lock package storage for update: {err}"))
 }
 
-/// Acquire the exclusive package lock before uninstalling, terminating and reaping any running
-/// kernel-authenticated sandbox/supervisor first so an uninstalled app can never keep recording
-/// audio or accessing the network from its staged copy.
+/// Acquire the exclusive package lock before updating, revoking permissions, or uninstalling,
+/// terminating and reaping any running kernel-authenticated sandbox/supervisor first so an older
+/// or uninstalled app can never keep recording audio, reading media, or accessing the network from
+/// its staged copy.
 fn stop_and_lock_android_app(dirs: &XdgDirs, package_name: &str) -> Result<Flock<File>, String> {
     const MAX_WAIT: Duration = Duration::from_secs(5);
     const KILL_CHILD_AFTER: Duration = Duration::from_millis(1500);
@@ -3020,10 +3039,7 @@ fn stop_and_lock_android_app(dirs: &XdgDirs, package_name: &str) -> Result<Flock
             Err((mut held_file, _)) => {
                 let elapsed = started.elapsed();
                 if elapsed >= MAX_WAIT {
-                    return Err(
-                        "Could not stop the running application before uninstalling. Please close it and try again."
-                            .to_owned(),
-                    );
+                    return Err("Could not stop the running application. Please close it and try again.".to_owned());
                 }
                 let mut content = String::new();
                 let _ = held_file.seek(SeekFrom::Start(0));
@@ -3557,8 +3573,8 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
     if !is_valid_package_name(package_name) {
         return Err(format!("Invalid package identifier '{package_name}'."));
     }
-    let _uninstall_lock = stop_and_lock_android_app(dirs, package_name)?;
     let _mutation_lock = acquire_package_mutation_lock(dirs, package_name)?;
+    let _uninstall_lock = stop_and_lock_android_app(dirs, package_name)?;
     if let Some(old_portal_id) = resolve_existing_portal_app_id_if_present(dirs, package_name) {
         revoke_document_portal_grants(&old_portal_id);
     }
@@ -5651,21 +5667,9 @@ f.close()
         remove_readonly_dir_all(&dirs.home);
     }
 
-    #[test]
-    fn revoking_media_grant_stops_and_reaps_running_authenticated_sandbox() {
-        let mut dirs = temp_dirs("revoke-stops-running");
-        let rt = dirs.home.join("run");
-        fs::create_dir_all(&rt).expect("mkdir rt");
-        dirs.runtime_dir = Some(rt);
-        let pkg = "org.example.liveaudio";
-
-        // Grant microphone access first.
-        let granted = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Microphone, true).expect("grant mic");
-        assert!(granted.microphone);
-
-        // Simulate a running authenticated sandbox holding the app lock + microphone proxy child.
-        let lock_path = app_lock_path(&dirs, pkg);
-        let ready_file = dirs.home.join("supervisor.ready");
+    fn spawn_simulated_android_supervisor(dirs: &XdgDirs, pkg: &str, tag: &str) -> (Child, u32) {
+        let lock_path = app_lock_path(dirs, pkg);
+        let ready_file = dirs.home.join(format!("supervisor-{tag}.ready"));
         let script = r#"
 import fcntl, os, subprocess, sys
 lock_path, ready_path = sys.argv[1], sys.argv[2]
@@ -5684,7 +5688,7 @@ os.replace(ready_path + ".tmp", ready_path)
 child.wait()
 f.close()
 "#;
-        let mut sup = Command::new("python3")
+        let sup = Command::new("python3")
             .args(["-c", script])
             .arg(&lock_path)
             .arg(&ready_file)
@@ -5693,7 +5697,6 @@ f.close()
             .stderr(Stdio::null())
             .spawn()
             .expect("spawn simulated supervisor");
-
         for _ in 0..100 {
             if ready_file.is_file() {
                 break;
@@ -5704,6 +5707,23 @@ f.close()
         let mut parts = ready_txt.split_whitespace();
         let _sup_pid: u32 = parts.next().expect("sup pid").parse().expect("parse sup");
         let child_pid: u32 = parts.next().expect("child pid").parse().expect("parse child");
+        (sup, child_pid)
+    }
+
+    #[test]
+    fn revoking_media_grant_stops_and_reaps_running_authenticated_sandbox() {
+        let mut dirs = temp_dirs("revoke-stops-running");
+        let rt = dirs.home.join("run");
+        fs::create_dir_all(&rt).expect("mkdir rt");
+        dirs.runtime_dir = Some(rt);
+        let pkg = "org.example.liveaudio";
+
+        // Grant microphone access first.
+        let granted = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Microphone, true).expect("grant mic");
+        assert!(granted.microphone);
+
+        // Simulate a running authenticated sandbox holding the app lock + microphone proxy child.
+        let (mut sup, child_pid) = spawn_simulated_android_supervisor(&dirs, pkg, "revoke");
 
         // Revoking Microphone access MUST stop and reap the running sandbox BEFORE returning.
         let revoked = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Microphone, false).expect("revoke mic");
@@ -5714,6 +5734,103 @@ f.close()
         assert!(sup_status.success(), "supervisor should exit once sandbox child is stopped");
         let child_alive = kill(Pid::from_raw(i32::try_from(child_pid).expect("i32 pid")), None).is_ok();
         assert!(!child_alive, "sandbox child MUST be stopped before media revocation returns");
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn updating_installed_apk_and_split_bundle_stops_running_authenticated_sandbox() {
+        if !Path::new(BSDTAR).is_file() || !Path::new("/usr/bin/openssl").is_file() {
+            return;
+        }
+        let mut dirs = temp_dirs("update-stops-running");
+        let rt = dirs.home.join("run");
+        let keys_dir = dirs.home.join("keys");
+        let work_dir = dirs.home.join("work");
+        fs::create_dir_all(&rt).expect("mkdir rt");
+        fs::create_dir_all(&keys_dir).expect("mkdir keys");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        dirs.runtime_dir = Some(rt);
+        let pkg = "org.example.liveupdate";
+        let (key, cert) = gen_test_signer(&keys_dir, "updatedev");
+
+        // 1. Install signed v1 APK.
+        let v1_apk = dirs.home.join("v1.apk");
+        make_v1_signed_apk_with_package(&work_dir, &v1_apk, &key, &cert, b"app-v1", Some(pkg));
+        install_android_package_only(&dirs, &v1_apk, &|_| {}).expect("install v1");
+
+        // 2. Start a simulated running sandbox for v1, then try a rejected unsigned update first:
+        //    failed signature verification MUST NOT kill the running app.
+        let (mut sup1, child1) = spawn_simulated_android_supervisor(&dirs, pkg, "apk-upd");
+        let unsigned_dir = dirs.home.join("unsigned");
+        fs::create_dir_all(&unsigned_dir).expect("mkdir unsigned");
+        fs::write(unsigned_dir.join("AndroidManifest.xml"), make_minimal_axml(pkg)).expect("axml");
+        let bad_apk = dirs.home.join("unsigned.apk");
+        let st_bad = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&bad_apk)
+            .arg("-C")
+            .arg(&unsigned_dir)
+            .arg("AndroidManifest.xml")
+            .status()
+            .expect("zip unsigned");
+        assert!(st_bad.success());
+        assert!(install_android_package_only(&dirs, &bad_apk, &|_| {}).is_err());
+        assert!(
+            kill(Pid::from_raw(i32::try_from(child1).expect("i32")), None).is_ok(),
+            "rejected unsigned update must not stop the running app"
+        );
+
+        // 3. Valid same-signer single-APK update MUST stop and reap the running sandbox before publish.
+        let v2_apk = dirs.home.join("v2.apk");
+        make_v1_signed_apk_with_package(&work_dir, &v2_apk, &key, &cert, b"app-v2", Some(pkg));
+        let v2_sha = sha256_file_hex(&v2_apk).expect("v2 sha");
+        install_android_package_only(&dirs, &v2_apk, &|_| {}).expect("install v2");
+        assert!(sup1.wait().expect("reap sup1").success());
+        assert!(
+            kill(Pid::from_raw(i32::try_from(child1).expect("i32")), None).is_err(),
+            "single-APK update must stop running sandbox before publishing"
+        );
+        assert_eq!(sha256_file_hex(&installed_apk_path(&dirs, pkg)).expect("installed sha"), v2_sha);
+
+        // 4. Valid same-signer split-bundle (.apks) update MUST also stop and reap the running sandbox.
+        let (mut sup2, child2) = spawn_simulated_android_supervisor(&dirs, pkg, "split-upd");
+        let bundle_src = dirs.home.join("bundle_v3");
+        fs::create_dir_all(&bundle_src).expect("mkdir bundle");
+        make_v1_signed_apk_with_package(
+            &work_dir,
+            &bundle_src.join("base.apk"),
+            &key,
+            &cert,
+            b"app-v3-base",
+            Some(pkg),
+        );
+        make_v1_signed_apk_with_package(
+            &work_dir,
+            &bundle_src.join("split_config.x86_64.apk"),
+            &key,
+            &cert,
+            b"app-v3-split",
+            Some(pkg),
+        );
+        let v3_bundle = dirs.home.join("v3.apks");
+        let st_b = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&v3_bundle)
+            .arg("-C")
+            .arg(&bundle_src)
+            .args(["base.apk", "split_config.x86_64.apk"])
+            .status()
+            .expect("zip v3 bundle");
+        assert!(st_b.success());
+
+        install_android_package_only(&dirs, &v3_bundle, &|_| {}).expect("install v3 split bundle");
+        assert!(sup2.wait().expect("reap sup2").success());
+        assert!(
+            kill(Pid::from_raw(i32::try_from(child2).expect("i32")), None).is_err(),
+            "split-bundle update must stop running sandbox before publishing"
+        );
+        assert_eq!(installed_split_apk_paths(&dirs, pkg).len(), 1);
 
         remove_readonly_dir_all(&dirs.home);
     }
