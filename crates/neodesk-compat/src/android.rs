@@ -8,7 +8,7 @@
 //! user-space Linux processes — zero second Android OS, zero LXC container, zero network
 //! router/bridge, zero privileged daemon, and zero internal translation-layer branding.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_long;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
@@ -2603,6 +2603,110 @@ fn build_atl_sandbox_command(
     )
 }
 
+/// Bind strictly the minimal GPU DRM sysfs metadata nodes (needed by `libdrm`/Mesa/Vulkan for
+/// `/dev/dri`) and CPU count files into `bwrap`, never exposing `/sys/devices` or `/sys/dev/char`
+/// wholesale (hiding disk/NVMe serials, NIC MAC addresses, DMI/SMBIOS UUIDs, USB serials, PCI
+/// extended `config` space, and monitor EDID serials from sandboxed APKs).
+fn add_scoped_sysfs_binds(cmd: &mut Command, sys_root: &Path) {
+    let canon_sys = fs::canonicalize(sys_root).unwrap_or_else(|_| sys_root.to_path_buf());
+    let mut bound_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut bound_files: BTreeSet<(PathBuf, PathBuf)> = BTreeSet::new();
+    let mut bound_symlinks: BTreeSet<(PathBuf, PathBuf)> = BTreeSet::new();
+
+    for cpu_attr in ["devices/system/cpu/online", "devices/system/cpu/possible", "devices/system/cpu/present"] {
+        let host = canon_sys.join(cpu_attr);
+        if fs::symlink_metadata(&host).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
+            bound_files.insert((host, PathBuf::from("/sys").join(cpu_attr)));
+        }
+    }
+
+    let dev_char = canon_sys.join("dev/char");
+    if let Ok(entries) = fs::read_dir(&dev_char) {
+        let mut drm_entries: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("226:")))
+            .collect();
+        drm_entries.sort();
+
+        for entry in drm_entries {
+            let Some(fname) = entry.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Ok(raw_target) = fs::read_link(&entry) else {
+                continue;
+            };
+            let Ok(canon_drm) = fs::canonicalize(&entry) else {
+                continue;
+            };
+            let Ok(rel_drm) = canon_drm.strip_prefix(&canon_sys) else {
+                continue;
+            };
+            if !rel_drm.starts_with("devices") {
+                continue;
+            }
+            let guest_drm = PathBuf::from("/sys").join(rel_drm);
+            bound_dirs.insert(PathBuf::from("/sys/dev/char"));
+            bound_dirs.insert(guest_drm.clone());
+            bound_symlinks.insert((raw_target, PathBuf::from("/sys/dev/char").join(fname)));
+
+            for attr in ["uevent", "dev"] {
+                let host_attr = canon_drm.join(attr);
+                if fs::symlink_metadata(&host_attr).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
+                    bound_files.insert((host_attr, guest_drm.join(attr)));
+                }
+            }
+
+            let drm_dev_link = canon_drm.join("device");
+            if let Ok(dev_raw_target) = fs::read_link(&drm_dev_link)
+                && let Ok(canon_dev) = fs::canonicalize(&drm_dev_link)
+                && let Ok(rel_dev) = canon_dev.strip_prefix(&canon_sys)
+                && rel_dev.starts_with("devices")
+            {
+                let guest_dev = PathBuf::from("/sys").join(rel_dev);
+                bound_dirs.insert(guest_dev.clone());
+                bound_symlinks.insert((dev_raw_target, guest_drm.join("device")));
+                for attr in [
+                    "uevent",
+                    "vendor",
+                    "device",
+                    "subsystem_vendor",
+                    "subsystem_device",
+                    "revision",
+                    "class",
+                    "boot_vga",
+                    "numa_node",
+                    "compatible",
+                ] {
+                    let host_attr = canon_dev.join(attr);
+                    if fs::symlink_metadata(&host_attr).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
+                        bound_files.insert((host_attr, guest_dev.join(attr)));
+                    }
+                }
+                let subsys_link = canon_dev.join("subsystem");
+                if let Ok(subsys_raw) = fs::read_link(&subsys_link)
+                    && let Ok(canon_subsys) = fs::canonicalize(&subsys_link)
+                    && let Ok(rel_subsys) = canon_subsys.strip_prefix(&canon_sys)
+                    && rel_subsys.starts_with("bus")
+                {
+                    bound_dirs.insert(PathBuf::from("/sys").join(rel_subsys));
+                    bound_symlinks.insert((subsys_raw, guest_dev.join("subsystem")));
+                }
+            }
+        }
+    }
+
+    for dir in bound_dirs {
+        cmd.arg("--dir").arg(dir);
+    }
+    for (host, guest) in bound_files {
+        cmd.arg("--ro-bind-try").arg(host).arg(guest);
+    }
+    for (target, link) in bound_symlinks {
+        cmd.arg("--symlink").arg(target).arg(link);
+    }
+}
+
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn build_atl_sandbox_command_with_bins(
     dirs: &XdgDirs,
@@ -2660,6 +2764,10 @@ fn build_atl_sandbox_command_with_bins(
             "none",
             "-U",
             "none",
+            "--ns-mac-addr",
+            "02:00:00:00:00:01",
+            "-I",
+            "eth0",
             "--quiet",
         ]);
         if sandbox_resolv_conf.is_some() {
@@ -2721,16 +2829,11 @@ fn build_atl_sandbox_command_with_bins(
         "--ro-bind-try",
         "/var/cache/fontconfig",
         "/var/cache/fontconfig",
-        "--ro-bind-try",
-        "/sys/dev/char",
-        "/sys/dev/char",
-        "--ro-bind-try",
-        "/sys/devices",
-        "/sys/devices",
         "--dev-bind-try",
         "/dev/dri",
         "/dev/dri",
     ]);
+    add_scoped_sysfs_binds(&mut cmd, Path::new("/sys"));
 
     for etc_path in SANDBOX_RO_ETC_PATHS {
         if *etc_path == "/etc/resolv.conf" && sandbox_resolv_conf.is_some() {
@@ -5507,6 +5610,102 @@ mod tests {
             stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &splits_with_rogue).is_err(),
             "injected extra split APK must fail launch integrity verification"
         );
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn sandbox_hides_host_sysfs_and_nic_identifiers_while_exposing_gpu_metadata() {
+        let dirs = temp_dirs("sysfs-scope");
+        let pkg = "org.example.netgpu";
+        let apk = installed_apk_path(&dirs, pkg);
+        fs::create_dir_all(apk.parent().expect("apk parent")).expect("mkdir apk parent");
+        fs::write(&apk, b"PK\x03\x04stub").expect("write apk");
+        let fake_bwrap = dirs.home.join("fake-bwrap");
+        let fake_pasta = dirs.home.join("fake-pasta");
+        fs::write(&fake_bwrap, b"#!/bin/sh\n").expect("write fake bwrap");
+        fs::write(&fake_pasta, b"#!/bin/sh\n").expect("write fake pasta");
+
+        // 1. Online sandbox must never wholesale-bind `/sys/devices` or `/sys/dev/char`, and must
+        //    mask the namespace NIC MAC and interface name via `pasta`.
+        let internet_perms = vec!["android.permission.INTERNET".to_owned()];
+        let cmd = build_atl_sandbox_command_with_bins(
+            &dirs,
+            pkg,
+            &apk,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            &internet_perms,
+            None,
+            &fake_bwrap,
+            &fake_pasta,
+        )
+        .expect("online sandbox")
+        .cmd;
+        let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(
+            !argv
+                .windows(2)
+                .any(|w| w[0].starts_with("--ro-bind") && (w[1] == "/sys/devices" || w[1] == "/sys/dev/char")),
+            "must never wholesale-bind /sys/devices or /sys/dev/char: {argv:?}"
+        );
+        assert!(argv.windows(2).any(|w| w == ["--ns-mac-addr", "02:00:00:00:00:01"]), "must mask pasta ns MAC");
+        assert!(argv.windows(2).any(|w| w == ["-I", "eth0"]), "must mask pasta ns interface name");
+
+        // 2. Synthetic sysfs fixture with GPU, NIC MAC, NVMe serial, DMI UUID, PCI config, and EDID.
+        let fake_sys = dirs.home.join("fake-sys");
+        let gpu_dev = fake_sys.join("devices/pci0000:00/0000:00:02.0");
+        let drm_render = gpu_dev.join("drm/renderD128");
+        let drm_card_edid = gpu_dev.join("drm/card0/card0-eDP-1");
+        fs::create_dir_all(&drm_render).expect("mkdir renderD128");
+        fs::create_dir_all(&drm_card_edid).expect("mkdir card0 edid");
+        fs::create_dir_all(fake_sys.join("bus/pci")).expect("mkdir bus/pci");
+        fs::create_dir_all(fake_sys.join("dev/char")).expect("mkdir dev/char");
+        fs::create_dir_all(fake_sys.join("devices/system/cpu")).expect("mkdir cpu");
+        fs::create_dir_all(fake_sys.join("devices/pci0000:00/0000:00:14.0/net/wlan0")).expect("mkdir nic");
+        fs::create_dir_all(fake_sys.join("devices/pci0000:00/0000:00:1d.0/nvme/nvme0")).expect("mkdir nvme");
+        fs::create_dir_all(fake_sys.join("devices/virtual/dmi/id")).expect("mkdir dmi");
+
+        fs::write(fake_sys.join("devices/system/cpu/online"), b"0-3\n").expect("cpu online");
+        fs::write(gpu_dev.join("vendor"), b"0x8086\n").expect("vendor");
+        fs::write(gpu_dev.join("device"), b"0x9a49\n").expect("device");
+        fs::write(gpu_dev.join("uevent"), b"DRIVER=i915\n").expect("gpu uevent");
+        fs::write(gpu_dev.join("config"), b"secret-pcie-dsn").expect("pci config");
+        fs::write(drm_render.join("uevent"), b"MAJOR=226\nMINOR=128\n").expect("render uevent");
+        fs::write(drm_render.join("dev"), b"226:128\n").expect("render dev");
+        fs::write(drm_card_edid.join("edid"), b"monitor-serial").expect("edid");
+        fs::write(fake_sys.join("devices/pci0000:00/0000:00:14.0/net/wlan0/address"), b"aa:bb:cc:dd:ee:ff\n")
+            .expect("mac");
+        fs::write(fake_sys.join("devices/pci0000:00/0000:00:1d.0/nvme/nvme0/serial"), b"S5P1NX0R123456\n")
+            .expect("nvme serial");
+        fs::write(fake_sys.join("devices/virtual/dmi/id/product_uuid"), b"11111111-2222-3333-4444-555555555555\n")
+            .expect("dmi uuid");
+        std::os::unix::fs::symlink("../../../0000:00:02.0", drm_render.join("device")).expect("drm device link");
+        std::os::unix::fs::symlink("../../../bus/pci", gpu_dev.join("subsystem")).expect("subsys link");
+        std::os::unix::fs::symlink(
+            "../../devices/pci0000:00/0000:00:02.0/drm/renderD128",
+            fake_sys.join("dev/char/226:128"),
+        )
+        .expect("char 226:128 link");
+        // Non-DRM char device (e.g. input/tty) must be skipped.
+        std::os::unix::fs::symlink("../../devices/virtual/dmi/id", fake_sys.join("dev/char/10:99"))
+            .expect("non-drm char link");
+
+        let mut probe = Command::new(&fake_bwrap);
+        add_scoped_sysfs_binds(&mut probe, &fake_sys);
+        let pargs: Vec<String> = probe.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let joined = pargs.join(" ");
+        assert!(joined.contains("/sys/devices/pci0000:00/0000:00:02.0/vendor"));
+        assert!(joined.contains("/sys/devices/pci0000:00/0000:00:02.0/drm/renderD128/uevent"));
+        assert!(joined.contains("/sys/dev/char/226:128"));
+        assert!(joined.contains("/sys/bus/pci"));
+        assert!(joined.contains("/sys/devices/system/cpu/online"));
+        for forbidden in ["address", "wlan0", "nvme", "serial", "dmi", "product_uuid", "/config", "edid", "10:99"] {
+            assert!(!joined.contains(forbidden), "scoped sysfs must never expose '{forbidden}': {joined}");
+        }
 
         remove_readonly_dir_all(&dirs.home);
     }
