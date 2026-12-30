@@ -34,7 +34,7 @@ use neodesk_core::cluster::{sha256_file_hex, sha256_hex};
 use neodesk_core::compositor::Backend as _;
 use neodesk_core::compositor::neodesk::{NeoDeskComp, WireWindow};
 use neodesk_core::paths::XdgDirs;
-use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg, OFlag, fcntl};
+use nix::fcntl::{AT_FDCWD, FcntlArg, FdFlag, Flock, FlockArg, OFlag, RenameFlags, fcntl, renameat2};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, geteuid};
 use wayland_client::protocol::wl_registry;
@@ -1514,6 +1514,9 @@ fn install_staged_android_package_only(
     on_status: &dyn Fn(&str),
 ) -> Result<AndroidPackageInfo, String> {
     check_android_web_filter_allowed()?;
+    // Under the exclusive migration lock, prune any abandoned staging dirs from a previously
+    // interrupted migration inside NeoDesk's own staging namespace (never touching app data dirs).
+    remove_readonly_dir_all(&migration_file_stage_dir(dirs));
     scrub_legacy_android_desktop_leaks(dirs);
 
     on_status("Inspecting application package…");
@@ -3359,30 +3362,34 @@ impl Drop for ScopedTempFileGuard {
     }
 }
 
-const MIGRATION_TMP_PREFIX: &str = ".neodesk-mig-";
-const MIGRATION_TMP_SUFFIX: &str = ".tmp";
+/// Dedicated NeoDesk-owned temporary staging directory for atomic legacy data-file copies.
+/// Lives on the same filesystem as `app_data_dir()` and `app_obb_dir()`, completely separate from
+/// application data trees so cleanup never touches any application-owned filename.
+fn migration_file_stage_dir(dirs: &XdgDirs) -> PathBuf {
+    installed_apks_dir(dirs).join(".data-migrate-tmp")
+}
 
-fn prune_abandoned_migration_temps(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if name.starts_with(MIGRATION_TMP_PREFIX)
-            && name.ends_with(MIGRATION_TMP_SUFFIX)
-            && fs::symlink_metadata(&p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
-        {
-            let _ = fs::remove_file(&p);
+fn allocate_migration_file_stage_dir(dirs: &XdgDirs) -> Result<ScopedDirGuard, String> {
+    static MIGRATE_STAGE_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+    let root = migration_file_stage_dir(dirs);
+    fs::create_dir_all(&root).map_err(|err| format!("Could not prepare data migration staging folder: {err}"))?;
+    let _ = fs::set_permissions(&root, fs::Permissions::from_mode(0o700));
+    for _ in 0..32 {
+        let seq = MIGRATE_STAGE_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = root.join(format!("run-{}-{seq}", std::process::id()));
+        match DirBuilder::new().mode(0o700).create(&candidate) {
+            Ok(()) => return Ok(ScopedDirGuard(candidate)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(format!("Could not prepare data migration staging folder: {err}")),
         }
     }
+    Err("Could not allocate data migration staging folder.".to_owned())
 }
 
 fn copy_user_data_file_nofollow(
     src_path: &Path,
     dst_path: &Path,
+    stage_dir: &Path,
     budget: &mut DataMigrationBudget,
 ) -> Result<(), String> {
     static MIGRATE_TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -3414,16 +3421,15 @@ fn copy_user_data_file_nofollow(
         return Err("Legacy application data exceeds maximum migrated size.".to_owned());
     }
     let dst_mode = if (meta.permissions().mode() & 0o100) != 0 { 0o700 } else { 0o600 };
-    let dst_parent =
-        dst_path.parent().ok_or_else(|| "Migrated application data path has no parent directory.".to_owned())?;
 
-    // Write to a uniquely named sibling temp file first, then publish atomically without
-    // clobbering so an interrupted transfer never leaves a truncated file at `dst_path`.
+    // Stage inside NeoDesk's dedicated same-filesystem staging directory, then publish atomically
+    // without clobbering via `renameat2(RENAME_NOREPLACE)` (or `hard_link` fallback) so an
+    // interrupted transfer never leaves a truncated file at `dst_path` and concurrent writers are
+    // never overwritten.
     let mut tmp_pair = None;
     for _ in 0..32 {
         let seq = MIGRATE_TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate =
-            dst_parent.join(format!("{MIGRATION_TMP_PREFIX}{}-{seq}{MIGRATION_TMP_SUFFIX}", std::process::id()));
+        let candidate = stage_dir.join(format!("file-{}-{seq}.tmp", std::process::id()));
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -3455,26 +3461,21 @@ fn copy_user_data_file_nofollow(
         .map_err(|err| format!("Could not set permissions on migrated application data file: {err}"))?;
     drop(dst);
 
-    match fs::hard_link(&tmp_path, dst_path) {
+    match renameat2(AT_FDCWD, &tmp_path, AT_FDCWD, dst_path, RenameFlags::RENAME_NOREPLACE) {
         Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
-        Err(err)
-            if matches!(
-                err.raw_os_error(),
-                Some(e)
-                    if e == nix::errno::Errno::EPERM as i32
-                        || e == nix::errno::Errno::EOPNOTSUPP as i32
-                        || e == nix::errno::Errno::EXDEV as i32
-            ) =>
-        {
-            // Fallback for filesystems without hard links (e.g., FAT/exFAT): re-verify non-existence.
-            if fs::symlink_metadata(dst_path).is_ok() {
-                return Ok(());
+        Err(nix::errno::Errno::EEXIST) => return Ok(()),
+        Err(nix::errno::Errno::EINVAL | nix::errno::Errno::ENOSYS | nix::errno::Errno::EOPNOTSUPP) => {
+            // Fallback strictly to atomic non-clobbering `hard_link`; never fall back to an
+            // overwriting `rename(2)`.
+            match fs::hard_link(&tmp_path, dst_path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+                Err(err) => {
+                    return Err(format!("Could not atomically publish migrated application data file: {err}"));
+                }
             }
-            fs::rename(&tmp_path, dst_path)
-                .map_err(|e| format!("Could not publish migrated application data file: {e}"))?;
         }
-        Err(err) => return Err(format!("Could not publish migrated application data file: {err}")),
+        Err(err) => return Err(format!("Could not atomically publish migrated application data file: {err}")),
     }
 
     budget.remaining_files -= 1;
@@ -3485,6 +3486,7 @@ fn copy_user_data_file_nofollow(
 fn copy_user_data_tree_nofollow(
     src_dir: &Path,
     dst_dir: &Path,
+    stage_dir: &Path,
     depth: usize,
     skip_top_names: &[&str],
     budget: &mut DataMigrationBudget,
@@ -3492,7 +3494,6 @@ fn copy_user_data_tree_nofollow(
     if depth > MAX_MIGRATION_DATA_DEPTH {
         return Err("Legacy application data exceeds maximum directory depth.".to_owned());
     }
-    prune_abandoned_migration_temps(dst_dir);
     let entries =
         fs::read_dir(src_dir).map_err(|err| format!("Could not read legacy application data directory: {err}"))?;
     let mut paths = Vec::new();
@@ -3527,15 +3528,15 @@ fn copy_user_data_tree_nofollow(
                 }
                 Err(err) => return Err(format!("Could not inspect migrated data folder: {err}")),
             }
-            copy_user_data_tree_nofollow(&src_path, &dst_path, depth + 1, &[], budget)?;
+            copy_user_data_tree_nofollow(&src_path, &dst_path, stage_dir, depth + 1, &[], budget)?;
         } else if meta.is_file() {
-            copy_user_data_file_nofollow(&src_path, &dst_path, budget)?;
+            copy_user_data_file_nofollow(&src_path, &dst_path, stage_dir, budget)?;
         }
     }
     Ok(())
 }
 
-fn migrate_legacy_waydroid_obbs(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
+fn migrate_legacy_waydroid_obbs(dirs: &XdgDirs, package_name: &str, stage_dir: &Path) -> Result<(), String> {
     let legacy_obb = legacy_waydroid_obb_dir(dirs, package_name);
     if !check_real_dir_under(&dirs.data_home, &legacy_obb)? {
         return Ok(());
@@ -3562,11 +3563,10 @@ fn migrate_legacy_waydroid_obbs(dirs: &XdgDirs, package_name: &str) -> Result<()
     let obb_dest = app_obb_dir(dirs, package_name);
     fs::create_dir_all(&obb_dest).map_err(|err| format!("Could not prepare migrated expansion folder: {err}"))?;
     let _ = fs::set_permissions(&obb_dest, fs::Permissions::from_mode(0o700));
-    prune_abandoned_migration_temps(&obb_dest);
     let mut obb_budget = DataMigrationBudget { remaining_files: 64, remaining_bytes: 8 * 1024 * 1024 * 1024 };
     for obb in obbs {
         if let Some(fname) = obb.file_name() {
-            copy_user_data_file_nofollow(&obb, &obb_dest.join(fname), &mut obb_budget)?;
+            copy_user_data_file_nofollow(&obb, &obb_dest.join(fname), stage_dir, &mut obb_budget)?;
         }
     }
     Ok(())
@@ -3606,7 +3606,9 @@ fn app_external_files_dir(dirs: &XdgDirs, package_name: &str) -> PathBuf {
 /// `app_*`), scoped external files (`Android/data/<pkg>/files`), and OBB expansion files from a
 /// legacy Waydroid tree into ATL storage without following symlinks or overwriting existing data (`#182`).
 fn migrate_legacy_waydroid_app_data(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
-    migrate_legacy_waydroid_obbs(dirs, package_name)?;
+    let stage_guard = allocate_migration_file_stage_dir(dirs)?;
+    let stage_dir = &stage_guard.0;
+    migrate_legacy_waydroid_obbs(dirs, package_name, stage_dir)?;
     let private_roots = legacy_waydroid_private_data_dirs(dirs, package_name);
     let external_files = legacy_waydroid_external_files_dir(dirs, package_name);
     let mut existing_private = Vec::new();
@@ -3627,12 +3629,12 @@ fn migrate_legacy_waydroid_app_data(dirs: &XdgDirs, package_name: &str) -> Resul
     let mut budget =
         DataMigrationBudget { remaining_files: MAX_MIGRATION_DATA_FILES, remaining_bytes: MAX_MIGRATION_DATA_BYTES };
     for src_root in existing_private {
-        copy_user_data_tree_nofollow(src_root, &dest_root, 0, SKIP_LEGACY_EPHEMERAL_DIRS, &mut budget)?;
+        copy_user_data_tree_nofollow(src_root, &dest_root, stage_dir, 0, SKIP_LEGACY_EPHEMERAL_DIRS, &mut budget)?;
     }
     if has_external {
         let dest_files = app_external_files_dir(dirs, package_name);
         if ensure_real_dir_under(&dest_root, &dest_files)? {
-            copy_user_data_tree_nofollow(&external_files, &dest_files, 0, &[], &mut budget)?;
+            copy_user_data_tree_nofollow(&external_files, &dest_files, stage_dir, 0, &[], &mut budget)?;
         }
     }
     Ok(())
@@ -3898,6 +3900,9 @@ fn migrate_legacy_waydroid_apps_with_failures(dirs: &XdgDirs) -> HashMap<String,
         return failures;
     }
 
+    // Under the exclusive migration lock, prune any abandoned staging dirs from a previously
+    // interrupted migration inside NeoDesk's own staging namespace (never touching app data dirs).
+    remove_readonly_dir_all(&migration_file_stage_dir(dirs));
     scrub_legacy_android_desktop_leaks(dirs);
     let mut migrated_any = false;
 
@@ -3981,6 +3986,7 @@ fn migrate_legacy_waydroid_apps_with_failures(dirs: &XdgDirs) -> HashMap<String,
     if fs::read_dir(&legacy_root).is_ok_and(|mut it| it.next().is_none()) {
         let _ = fs::remove_dir(&legacy_root);
     }
+    remove_readonly_dir_all(&migration_file_stage_dir(dirs));
     if migrated_any {
         refresh_desktop_database(&dirs.data_home.join("applications"));
     }
@@ -5797,15 +5803,22 @@ mod tests {
             b"external-settings",
             "private and external files with identical relative names must stay separate"
         );
-        // Re-running data migration must copy missing files atomically, prune abandoned temp files,
-        // and never overwrite newer runtime data.
-        let stray_tmp = a11_ext_dest.join(".neodesk-mig-999999-1.tmp");
-        fs::write(&stray_tmp, b"abandoned-partial-bytes").expect("write stray tmp");
+        // Re-running data migration must copy missing files atomically via NeoDesk's separate
+        // staging namespace, preserve legitimate app files regardless of filename (even matching
+        // `.neodesk-mig-*.tmp`), and never overwrite newer runtime data.
+        let app_named_tmp = a11_ext_dest.join(".neodesk-mig-backup.tmp");
+        fs::write(&app_named_tmp, b"legitimate-app-file").expect("write app-named tmp");
+        let abandoned_stage = migration_file_stage_dir(&dirs).join("run-999999-1");
+        fs::create_dir_all(&abandoned_stage).expect("mkdir abandoned stage");
+        fs::write(abandoned_stage.join("file-999999-1.tmp"), b"abandoned-partial").expect("write abandoned");
         fs::write(a11_ext_dest.join("keep_new.dat"), b"newer-data").expect("write newer");
         fs::write(a11_ext_files.join("keep_new.dat"), b"older-legacy").expect("write older");
         fs::write(a11_ext_files.join("recovered.dat"), b"recovered-data").expect("write recovered");
         migrate_legacy_waydroid_app_data(&dirs, a11_pkg).expect("idempotent data migration");
-        assert!(!stray_tmp.exists(), "abandoned migration temp files must be pruned on retry");
+        assert_eq!(
+            fs::read(&app_named_tmp).expect("app file with .neodesk-mig-*.tmp name must never be deleted"),
+            b"legitimate-app-file"
+        );
         assert_eq!(fs::read(a11_ext_dest.join("keep_new.dat")).expect("preserve newer"), b"newer-data");
         assert_eq!(fs::read(a11_ext_dest.join("recovered.dat")).expect("copy missing"), b"recovered-data");
 
@@ -5813,15 +5826,15 @@ mod tests {
         let oversized_src = a11_ext_files.join("oversized.bin");
         let oversized_dst = a11_ext_dest.join("oversized.bin");
         fs::write(&oversized_src, b"1234567890abcdef").expect("write oversized");
+        let test_stage = allocate_migration_file_stage_dir(&dirs).expect("alloc test stage");
         let mut tiny_budget = DataMigrationBudget { remaining_files: 5, remaining_bytes: 4 };
-        assert!(copy_user_data_file_nofollow(&oversized_src, &oversized_dst, &mut tiny_budget).is_err());
+        assert!(copy_user_data_file_nofollow(&oversized_src, &oversized_dst, &test_stage.0, &mut tiny_budget).is_err());
         assert!(!oversized_dst.exists(), "failed copy must never publish a partial destination file");
-        let leftover_tmps: Vec<_> = fs::read_dir(&a11_ext_dest)
-            .expect("read ext dest")
-            .flatten()
-            .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(MIGRATION_TMP_PREFIX)))
-            .collect();
-        assert!(leftover_tmps.is_empty(), "failed copy must clean up its temp file: {leftover_tmps:?}");
+        assert!(
+            fs::read_dir(&test_stage.0).expect("read test stage").next().is_none(),
+            "failed copy must clean up its staged temp file"
+        );
+        drop(test_stage);
 
         // Failed data migration must propagate error and retain the legacy APK dir for retry,
         // then succeed cleanly once the destination becomes writable again.
@@ -5851,6 +5864,7 @@ mod tests {
         assert!(!retry_dest_files.join("important.db").exists());
         fs::set_permissions(&retry_dest_files, fs::Permissions::from_mode(0o700)).expect("rw dest files");
         migrate_legacy_waydroid_apps(&dirs);
+        assert!(!abandoned_stage.exists(), "abandoned staging dir in NeoDesk namespace must be pruned");
         assert!(!retry_dir.exists(), "legacy dir must be cleaned once retry data migration succeeds");
         assert_eq!(fs::read(retry_dest_files.join("important.db")).expect("retried data"), b"keep-me");
 
