@@ -19,7 +19,7 @@ use neodesk_core::config;
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
 use smithay::backend::drm::DrmNode;
-use smithay::backend::input::{ButtonState, KeyState};
+use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::desktop::{
     PopupKind, PopupManager, Space, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords,
     layer_map_for_output,
@@ -82,6 +82,7 @@ use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabState;
 use smithay::wayland::xwayland_shell::XWaylandShellState;
 use smithay::xwayland::X11Wm;
 
+use crate::backend::later;
 use crate::effects::{EffectsState, WindowTransition};
 use crate::protocols::ProtocolState;
 
@@ -944,6 +945,8 @@ pub struct NeoDeskComp {
     pub touchpad_swipe: Option<(u32, f64, f64)>,
     /// True when the most recent user input came from a touchscreen (gates automatic touch OSK show).
     pub last_input_was_touch: bool,
+    /// The user's keymap, while a virtual keyboard types with another one.
+    pub own_keymap: Option<crate::virtual_keyboard::OwnKeymap>,
     /// True while `neodesk-comp` automatically raised the On-Screen Keyboard for a touch text-input.
     pub osk_auto_shown: bool,
     /// Next numeric window ID.
@@ -1125,6 +1128,7 @@ impl NeoDeskComp {
             touch_gestures: crate::touch::TouchGestureTracker::default(),
             touchpad_swipe: None,
             last_input_was_touch: false,
+            own_keymap: None,
             osk_auto_shown: false,
             next_window_id: 1,
             next_focus_rank: 1,
@@ -1198,6 +1202,7 @@ impl NeoDeskComp {
                 subpixel: Subpixel::Unknown,
                 make: "NeoDesk".to_owned(),
                 model: description.to_owned(),
+                serial_number: String::new(),
             },
         );
         let mode = OutputMode { size: (width, height).into(), refresh: refresh_mhz };
@@ -2790,10 +2795,6 @@ impl NeoDeskComp {
         self.windows.iter().find(|w| w.address == handle || w.stable_id == handle)
     }
 
-    fn synthetic_time_msec(&self) -> u32 {
-        u32::try_from(self.start_time.elapsed().as_millis() & 0xffff_ffff).unwrap_or(0)
-    }
-
     fn send_frame_to_window(&self, window: &Window) {
         let Some(output) = self.outputs.first() else {
             return;
@@ -2874,7 +2875,7 @@ impl NeoDeskComp {
         };
         let saved_pos = self.pointer_location;
         let saved_under = crate::backend::surface_under(self, saved_pos);
-        let time = self.synthetic_time_msec();
+        let time = InputTime::now();
         let s1 = SERIAL_COUNTER.next_serial();
         let s2 = SERIAL_COUNTER.next_serial();
         let s3 = SERIAL_COUNTER.next_serial();
@@ -2895,7 +2896,7 @@ impl NeoDeskComp {
 
     fn focus_target_for_window(window: &Window) -> Option<crate::handlers::KeyboardFocusTarget> {
         if let Some(x11) = window.x11_surface() {
-            Some(crate::handlers::KeyboardFocusTarget::X11(x11.clone()))
+            Some(x11.clone().into())
         } else {
             window.wl_surface().map(|s| crate::handlers::KeyboardFocusTarget::Wayland(s.into_owned()))
         }
@@ -2932,7 +2933,7 @@ impl NeoDeskComp {
         };
         let mod_codes: Vec<u32> = modifiers.iter().filter_map(|m| Self::modifier_evdev_code(m)).collect();
         let saved_focus = keyboard.current_focus();
-        let mut time = self.synthetic_time_msec();
+        let mut time = InputTime::now();
         keyboard.set_focus(self, Some(target_focus), SERIAL_COUNTER.next_serial());
         for &mc in &mod_codes {
             keyboard.input::<(), _>(
@@ -2943,7 +2944,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
         }
         keyboard.input::<(), _>(
             self,
@@ -2953,7 +2954,7 @@ impl NeoDeskComp {
             time,
             |_, _, _| FilterResult::Forward,
         );
-        time = time.wrapping_add(1);
+        time = later(time, Duration::from_millis(1));
         keyboard.input::<(), _>(
             self,
             Keycode::new(keycode + 8),
@@ -2962,7 +2963,7 @@ impl NeoDeskComp {
             time,
             |_, _, _| FilterResult::Forward,
         );
-        time = time.wrapping_add(1);
+        time = later(time, Duration::from_millis(1));
         for &mc in mod_codes.iter().rev() {
             keyboard.input::<(), _>(
                 self,
@@ -2972,7 +2973,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
         }
         keyboard.set_focus(self, saved_focus, SERIAL_COUNTER.next_serial());
         self.send_frame_to_window(&window);
@@ -2997,7 +2998,7 @@ impl NeoDeskComp {
             return Err("compositor seat has no keyboard".to_owned());
         };
         let saved_focus = keyboard.current_focus();
-        let mut time = self.synthetic_time_msec();
+        let mut time = InputTime::now();
         keyboard.set_focus(self, Some(target_focus), SERIAL_COUNTER.next_serial());
         for ch in text.chars() {
             if let Some((evdev_code, shift)) = ascii_char_to_evdev(ch) {
@@ -3010,7 +3011,7 @@ impl NeoDeskComp {
                         time,
                         |_, _, _| FilterResult::Forward,
                     );
-                    time = time.wrapping_add(1);
+                    time = later(time, Duration::from_millis(1));
                 }
                 keyboard.input::<(), _>(
                     self,
@@ -3020,7 +3021,7 @@ impl NeoDeskComp {
                     time,
                     |_, _, _| FilterResult::Forward,
                 );
-                time = time.wrapping_add(1);
+                time = later(time, Duration::from_millis(1));
                 keyboard.input::<(), _>(
                     self,
                     Keycode::new(evdev_code + 8),
@@ -3029,7 +3030,7 @@ impl NeoDeskComp {
                     time,
                     |_, _, _| FilterResult::Forward,
                 );
-                time = time.wrapping_add(1);
+                time = later(time, Duration::from_millis(1));
                 if shift {
                     keyboard.input::<(), _>(
                         self,
@@ -3039,7 +3040,7 @@ impl NeoDeskComp {
                         time,
                         |_, _, _| FilterResult::Forward,
                     );
-                    time = time.wrapping_add(1);
+                    time = later(time, Duration::from_millis(1));
                 }
             }
         }
@@ -3056,10 +3057,11 @@ impl NeoDeskComp {
         &mut self,
         keycode: Keycode,
         key_state: KeyState,
-        time: u32,
+        time: InputTime,
         allow_vt_switch: bool,
         mut on_vt_switch: impl FnMut(i32),
     ) {
+        self.use_own_keymap();
         if key_state == KeyState::Pressed {
             self.last_input_was_touch = false;
             self.sync_touch_osk();
@@ -3088,7 +3090,7 @@ impl NeoDeskComp {
         &mut self,
         keycode: Keycode,
         key_state: KeyState,
-        time: u32,
+        time: InputTime,
         allow_vt_switch: bool,
         mut on_vt_switch: impl FnMut(i32),
     ) {
@@ -3174,7 +3176,7 @@ impl NeoDeskComp {
             return Err("compositor seat has no keyboard".to_owned());
         }
         self.notify_user_activity();
-        let time = self.synthetic_time_msec();
+        let time = InputTime::now();
         let state = if pressed { KeyState::Pressed } else { KeyState::Released };
         self.dispatch_keyboard_key(Keycode::new(keycode + 8), state, time, false, |_| {});
         if let Some(addr) = self.focused_window_address()
@@ -3203,7 +3205,7 @@ impl NeoDeskComp {
         };
         self.notify_user_activity();
         if let Some((evdev_code, shift)) = ascii_char_to_evdev(ch) {
-            let mut time = self.synthetic_time_msec();
+            let mut time = InputTime::now();
             if shift {
                 keyboard.input::<(), _>(
                     self,
@@ -3213,7 +3215,7 @@ impl NeoDeskComp {
                     time,
                     |_, _, _| FilterResult::Forward,
                 );
-                time = time.wrapping_add(1);
+                time = later(time, Duration::from_millis(1));
             }
             keyboard.input::<(), _>(
                 self,
@@ -3223,7 +3225,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
             keyboard.input::<(), _>(
                 self,
                 Keycode::new(evdev_code + 8),
@@ -3232,7 +3234,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
             if shift {
                 keyboard.input::<(), _>(
                     self,
@@ -3286,7 +3288,7 @@ impl NeoDeskComp {
              }};\n"
         );
         if keyboard.set_keymap_from_string(self, keymap).is_ok() {
-            let mut time = self.synthetic_time_msec();
+            let mut time = InputTime::now();
             keyboard.input::<(), _>(
                 self,
                 Keycode::new(248),
@@ -3295,7 +3297,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
             keyboard.input::<(), _>(
                 self,
                 Keycode::new(248),
@@ -3329,7 +3331,7 @@ impl NeoDeskComp {
             }
             if a11y_changed {
                 let releases = self.a11y_keys.reset();
-                let ts = self.synthetic_time_msec();
+                let ts = InputTime::now();
                 for (kc, pressed) in releases {
                     let st = if pressed { KeyState::Pressed } else { KeyState::Released };
                     self.dispatch_keyboard_key_raw(Keycode::new(kc), st, ts, false, |_| {});
@@ -3365,6 +3367,7 @@ impl NeoDeskComp {
         let Some(kbd) = self.seat.get_keyboard() else {
             return;
         };
+        self.own_keymap = None;
         kbd.change_repeat_info(self.input_prefs.repeat_rate, self.input_prefs.repeat_delay);
         let layout = self.input_prefs.kb_layout.clone();
         let options = (!self.input_prefs.kb_options.is_empty()).then(|| self.input_prefs.kb_options.clone());
@@ -3712,11 +3715,7 @@ impl NeoDeskComp {
         }
         if let Some(keyboard) = self.seat.get_keyboard() {
             if let Some(x11) = window.x11_surface() {
-                keyboard.set_focus(
-                    self,
-                    Some(crate::handlers::KeyboardFocusTarget::X11(x11.clone())),
-                    SERIAL_COUNTER.next_serial(),
-                );
+                keyboard.set_focus(self, Some(x11.clone().into()), SERIAL_COUNTER.next_serial());
             } else if let Some(surface) = window.wl_surface() {
                 keyboard.set_focus(
                     self,
@@ -4325,7 +4324,9 @@ impl NeoDeskComp {
                     }
                     self.space.map_element(managed.window.clone(), place_loc, false);
                 } else if let Some(x11) = managed.window.x11_surface() {
-                    let cur = managed.floating_size.unwrap_or_else(|| x11.geometry().size);
+                    let cur = managed
+                        .floating_size
+                        .unwrap_or_else(|| crate::xwayland::without_shadow(x11, x11.last_configure()).size);
                     let w = if cur.w > 0 { cur.w.min(area.size.w.max(1)) } else { (area.size.w / 2).max(1) };
                     let h = if cur.h > 0 { cur.h.min(area.size.h.max(1)) } else { (area.size.h / 2).max(1) };
                     let (raw_x, raw_y) = managed.floating_pos.map_or_else(
@@ -4340,7 +4341,7 @@ impl NeoDeskComp {
                     );
                     self.space.map_element(managed.window.clone(), target_rect.loc, false);
                     let _ = x11.set_maximized(false);
-                    let _ = x11.configure(target_rect);
+                    crate::xwayland::place(x11, target_rect);
                 }
                 pending_updates.push((managed.address.clone(), None));
                 tile_rects.push((managed.address.clone(), None));
@@ -4393,7 +4394,7 @@ impl NeoDeskComp {
                     Self::constrained_placement(rect, area, min_sz, max_sz, tiled_state);
                 let current_loc = self.space.element_location(&managed.window);
                 let current_size = managed.window.geometry().size;
-                let prev_configured_size = toplevel.current_state().size;
+                let prev_configured_size = toplevel.with_committed_state(|state| state.and_then(|state| state.size));
                 let same_output = current_loc.is_some_and(|loc| output_rect.contains(loc));
                 let client_tracks_configure = prev_configured_size.is_some_and(|sz| sz == current_size)
                     || managed.pending_tile_loc.is_some_and(|p| p.size == target_size);
@@ -4491,13 +4492,9 @@ impl NeoDeskComp {
                         (Some((min_w, min_h)), Some((max_w, max_h)))
                             if min_w == max_w && min_h == max_h && min_w > 0 && min_h > 0 =>
                         {
-                            let (loc, sz, _) = Self::constrained_placement(
-                                rect,
-                                area,
-                                (min_w, min_h).into(),
-                                (max_w, max_h).into(),
-                                tiled_state,
-                            );
+                            let bounds = Rectangle::from_size((min_w, min_h).into());
+                            let size = crate::xwayland::without_shadow(x11, bounds).size;
+                            let (loc, sz, _) = Self::constrained_placement(rect, area, size, size, tiled_state);
                             Some(Rectangle::new(loc, sz))
                         }
                         _ => None,
@@ -4527,7 +4524,7 @@ impl NeoDeskComp {
                     ));
                 }
                 let _ = x11.set_maximized(false);
-                let _ = x11.configure(target_rect);
+                crate::xwayland::place(x11, target_rect);
             }
         }
         // Waydroid shares one Android Display 0 across multi-window toplevels and hotplugs it to
@@ -4741,7 +4738,7 @@ impl NeoDeskComp {
             self.space.element_bbox(&window).map_or_else(|| Size::from((640, 480)), |b| b.size)
         };
         if let Some(pointer) = self.seat.get_pointer() {
-            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), self.synthetic_time_msec());
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), InputTime::now());
         }
         self.active_grab = Some(WindowGrab {
             address: address.to_owned(),
@@ -5349,7 +5346,7 @@ impl NeoDeskComp {
         self.border_cursor_override = None;
         self.smooth_scroller.cancel();
         let serial = SERIAL_COUNTER.next_serial();
-        let time = self.synthetic_time_msec();
+        let time = InputTime::now();
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, None, serial);
         }

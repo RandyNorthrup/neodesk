@@ -12,6 +12,7 @@ use std::os::fd::OwnedFd;
 use std::process::Stdio;
 
 use smithay::desktop::Window;
+use smithay::desktop::space::RenderZindex;
 use smithay::utils::{Logical, Rectangle};
 use smithay::wayland::compositor::CompositorClientState;
 use smithay::wayland::selection::SelectionTarget;
@@ -40,6 +41,7 @@ pub fn start_xwayland(state: &mut NeoDeskComp) -> Result<bool, String> {
         &state.display_handle,
         None,
         std::iter::empty::<(String, String)>(),
+        std::iter::empty::<String>(),
         true,
         Stdio::null(),
         Stdio::null(),
@@ -60,7 +62,12 @@ pub fn start_xwayland(state: &mut NeoDeskComp) -> Result<bool, String> {
             XWaylandEvent::Ready { x11_socket, display_number } => {
                 comp.xwayland_client = Some(xwayland_client.clone());
                 comp.sync_xwayland_client_scale();
-                if let Ok(wm) = X11Wm::start_wm(comp.loop_handle.clone(), x11_socket, xwayland_client.clone()) {
+                if let Ok(wm) = X11Wm::start_wm(
+                    comp.loop_handle.clone(),
+                    &comp.display_handle.clone(),
+                    x11_socket,
+                    xwayland_client.clone(),
+                ) {
                     comp.xwm = Some(wm);
                     let display = format!(":{display_number}");
                     comp.xwayland_display = Some(display.clone());
@@ -78,6 +85,17 @@ pub fn start_xwayland(state: &mut NeoDeskComp) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The visible part of an X11 window that covers `bounds`: some toolkits draw a shadow around their windows and
+/// tell its width in `_GTK_FRAME_EXTENTS`.
+pub(crate) fn without_shadow(surface: &X11Surface, bounds: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    bounds - surface.frame_extents()
+}
+
+/// Give an X11 window the place in which its visible part fills `frame`.
+pub(crate) fn place(surface: &X11Surface, frame: Rectangle<i32, Logical>) {
+    let _ = surface.configure(frame + surface.frame_extents());
+}
+
 impl XWaylandShellHandler for NeoDeskComp {
     fn xwayland_shell_state(&mut self) -> &mut smithay::wayland::xwayland_shell::XWaylandShellState {
         &mut self.xwayland_shell_state
@@ -92,15 +110,11 @@ impl XWaylandShellHandler for NeoDeskComp {
         // Re-apply keyboard focus once XWayland associates a `wl_surface` with the currently
         // focused X11 window so `wl_keyboard::enter` is delivered alongside `WM_TAKE_FOCUS`.
         if let Some(keyboard) = self.seat.get_keyboard()
-            && keyboard.current_focus() == Some(crate::handlers::KeyboardFocusTarget::X11(surface.clone()))
+            && keyboard.current_focus() == Some(surface.clone().into())
         {
             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
             keyboard.set_focus(self, None, serial);
-            keyboard.set_focus(
-                self,
-                Some(crate::handlers::KeyboardFocusTarget::X11(surface)),
-                smithay::utils::SERIAL_COUNTER.next_serial(),
-            );
+            keyboard.set_focus(self, Some(surface.into()), smithay::utils::SERIAL_COUNTER.next_serial());
         }
     }
 }
@@ -117,7 +131,7 @@ impl XwmHandler for NeoDeskComp {
     fn map_window_request(&mut self, _xwm: XwmId, surface: X11Surface) {
         let _ = surface.set_mapped(true);
         let work_area = self.usable_work_area();
-        let current = surface.geometry();
+        let current = surface.last_configure();
         let geo = if current.size.w > 0 && current.size.h > 0 { current } else { work_area };
         let _ = surface.configure(geo);
         let window = Window::new_x11_window(surface);
@@ -125,9 +139,11 @@ impl XwmHandler for NeoDeskComp {
     }
 
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, surface: X11Surface) {
-        let loc = surface.geometry().loc;
+        let loc = without_shadow(&surface, surface.last_configure()).loc;
         let window = Window::new_x11_window(surface);
-        self.space.map_element(window, loc, true);
+        // A menu stays above the windows, whatever happens to them while it is open, and its app stays active.
+        window.override_z_index(RenderZindex::Overlay.into());
+        self.space.map_element(window, loc, false);
         self.needs_redraw = true;
     }
 
@@ -157,7 +173,7 @@ impl XwmHandler for NeoDeskComp {
         h: Option<u32>,
         _reorder: Option<Reorder>,
     ) {
-        let cur = surface.geometry();
+        let cur = surface.last_configure();
         let mut geo = cur;
         if let Some(nx) = x {
             geo.loc.x = nx;
@@ -226,7 +242,7 @@ impl XwmHandler for NeoDeskComp {
     ) {
         let found = self.space.elements().find(|w| w.x11_surface().is_some_and(|x| x == &surface)).cloned();
         if let Some(win) = found {
-            self.space.map_element(win, geometry.loc, false);
+            self.space.map_element(win, without_shadow(&surface, geometry).loc, false);
         }
         self.needs_redraw = true;
     }
@@ -328,6 +344,19 @@ impl XwmHandler for NeoDeskComp {
                 .map(|m| m.window.clone());
             if let Some(window) = win {
                 self.sync_child_parent_relationship(&window);
+            }
+        }
+        if matches!(property, smithay::xwayland::xwm::WmWindowProperty::FrameExtents) {
+            let menu = self
+                .space
+                .elements()
+                .find(|w| w.x11_surface().is_some_and(|x| x == &surface && x.is_override_redirect()))
+                .cloned();
+            if let Some(menu) = menu {
+                self.space.map_element(menu, without_shadow(&surface, surface.last_configure()).loc, false);
+                self.needs_redraw = true;
+            } else {
+                self.relayout_workspace();
             }
         }
         if matches!(property, smithay::xwayland::xwm::WmWindowProperty::Hints)

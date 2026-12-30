@@ -27,6 +27,7 @@ pub mod smooth_scroll;
 pub mod state;
 pub mod stop_signals;
 pub mod touch;
+pub mod virtual_keyboard;
 pub mod xwayland;
 
 use std::path::PathBuf;

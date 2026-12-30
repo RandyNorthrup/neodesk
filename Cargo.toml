@@ -65,8 +65,9 @@ bitflags = "2"
 icu_collator = { version = "2.4", features = ["unstable"] }  # `new_root`: the root collation (English has no tailoring), infallible
 icu_properties = "2.4"
 icu_casemap = "2.4"
-# Native NeoDesk Wayland compositor (crates/neodesk-comp): Smithay 0.7 (MIT), zero C++ compositor dependency.
-smithay = { version = "0.7.0", default-features = false, features = [
+# Native NeoDesk Wayland compositor (crates/neodesk-comp): Smithay (MIT), zero C++ compositor dependency. It comes from
+# git because 0.7, the newest release, tells X11 programs neither which window is active nor that one is minimized.
+smithay = { git = "https://github.com/Smithay/smithay", rev = "0bb29c0e6719d72b8f77dfdd95d79cf0b6e78497", default-features = false, features = [
     "wayland_frontend",
     "desktop",
     "renderer_pixman",

@@ -14,6 +14,7 @@
 //! - Atomic lock-screen isolation: when `NeoDeskComp::is_locked()` is true, normal desktop windows
 //!   are never submitted to KMS planes — only `ext-session-lock-v1` lock surfaces or solid black.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -26,7 +27,7 @@ use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
 use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
-use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
+use smithay::backend::drm::exporter::gbm::{GbmFramebufferExporter, NodeFilter};
 use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode};
 use smithay::backend::egl::context::ContextPriority;
@@ -49,6 +50,7 @@ use smithay::desktop::utils::{
 };
 use smithay::desktop::{Window, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
+use smithay::input::tablet::{TabletDescriptor, TabletSeatTrait};
 use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
@@ -64,7 +66,6 @@ use smithay::wayland::drm_lease::{DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseStat
 use smithay::wayland::presentation::Refresh;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
-use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 
 use crate::CompConfig;
 use crate::backend::{
@@ -949,7 +950,7 @@ fn light_connector(
         let refresh_mhz = i32::try_from(drm_mode.vrefresh().saturating_mul(1000)).unwrap_or(60_000);
         let scale = choose_output_scale(width, height, info.size());
         let output = NeoDeskComp::new_output_object(name, &description, width, height, refresh_mhz, scale, phys_mm);
-        match gpu.output_manager.initialize_output(
+        match gpu.output_manager.lock().initialize_output(
             crtc_handle,
             drm_mode,
             &[conn_handle],
@@ -1254,7 +1255,7 @@ fn collect_output_presentation_feedback(
                 ls.wl_surface(),
                 &mut feedback,
                 |_, _| Some(out_clone.clone()),
-                |surface, _| surface_presentation_feedback_flags_from_states(surface, render_states),
+                |surface, _| surface_presentation_feedback_flags_from_states(surface, None, render_states),
             );
         }
         return feedback;
@@ -1264,7 +1265,7 @@ fn collect_output_presentation_feedback(
             window.take_presentation_feedback(
                 &mut feedback,
                 |_, _| Some(out_clone.clone()),
-                |surface, _| surface_presentation_feedback_flags_from_states(surface, render_states),
+                |surface, _| surface_presentation_feedback_flags_from_states(surface, None, render_states),
             );
         }
     }
@@ -1273,7 +1274,7 @@ fn collect_output_presentation_feedback(
         layer.take_presentation_feedback(
             &mut feedback,
             |_, _| Some(out_clone.clone()),
-            |surface, _| surface_presentation_feedback_flags_from_states(surface, render_states),
+            |surface, _| surface_presentation_feedback_flags_from_states(surface, None, render_states),
         );
     }
     feedback
@@ -1557,7 +1558,7 @@ impl DrmRuntime {
                 rt.primary_render = Some((rn, gbm.clone(), formats.clone()));
             }
             let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
-            let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(rn));
+            let exporter = GbmFramebufferExporter::new(gbm.clone(), rn.into());
             // Under software-renderer VM fallback (`vmwgfx` / 3D off), disable hardware cursor planes
             // and keep scanout buffers strictly linear so the cursor never turns invisible or corrupt.
             (rn, rn, sw_fallback, allocator, exporter, formats)
@@ -1590,7 +1591,7 @@ impl DrmRuntime {
                     target_formats
                 };
                 let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
-                let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(node));
+                let exporter = GbmFramebufferExporter::new(gbm.clone(), node.into());
                 (primary_rn, node, true, allocator, exporter, formats)
             } else {
                 log_drm(&format!(
@@ -1615,7 +1616,7 @@ impl DrmRuntime {
                 // allocator to `Modifier::Linear` (NVIDIA's `gbm_bo_create_with_modifiers2` returns `EINVAL`
                 // when `GBM_BO_USE_LINEAR` is combined with an explicit modifiers list).
                 let allocator = GbmAllocator::new(primary_gbm, GbmBufferFlags::RENDERING);
-                let exporter = GbmFramebufferExporter::new(gbm.clone(), None);
+                let exporter = GbmFramebufferExporter::new(gbm.clone(), NodeFilter::None);
                 (primary_rn, primary_rn, true, allocator, exporter, formats)
             }
         } else {
@@ -2321,7 +2322,7 @@ impl DrmRuntime {
     fn activate(&mut self, state: &mut NeoDeskComp) {
         self.active = true;
         for gpu in self.devices.values_mut() {
-            let _ = gpu.output_manager.activate(true);
+            let _ = gpu.output_manager.lock().activate(true);
             // A connector plugged in while paused was never lit: give it a fresh chance now.
             gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
@@ -2354,7 +2355,7 @@ struct DrmSources {
 /// Apply live pointer and touchpad preferences from [`crate::input_prefs::InputPreferences`] to one `libinput`
 /// device, logging any driver refusal instead of discarding errors.
 fn apply_pointer_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::InputPreferences) {
-    let name = device.name().to_owned();
+    let name = device.name().into_owned();
     let is_touchpad = device.config_tap_finger_count() > 0;
     if is_touchpad {
         if let Err(err) = device.config_tap_set_enabled(prefs.tap_to_click) {
@@ -2415,7 +2416,7 @@ fn apply_pointer_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::Inp
 
 /// Apply live drawing tablet / smart pencil orientation preferences to a `libinput` tablet device.
 fn apply_tablet_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::InputPreferences) {
-    let name = device.name().to_owned();
+    let name = device.name().into_owned();
     if device.config_left_handed_is_available()
         && let Err(err) = device.config_left_handed_set(prefs.tablet_left_handed)
     {
@@ -2431,14 +2432,16 @@ fn input_device_added(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: 
         runtime.pointers.push(device.clone());
     }
     if device.has_capability(DeviceCapability::Touch) {
-        let touch =
-            crate::touch::TouchDevice { size_mm: device.size(), output_hint: device.output_name().map(str::to_owned) };
+        let touch = crate::touch::TouchDevice {
+            size_mm: device.size(),
+            output_hint: device.output_name().map(Cow::into_owned),
+        };
         comp.add_touch_device(smithay::backend::input::Device::id(device), touch);
     }
     if device.has_capability(DeviceCapability::TabletTool) {
         apply_tablet_prefs(device, &comp.input_prefs);
         runtime.tablets.push(device.clone());
-        comp.seat.tablet_seat().add_tablet::<NeoDeskComp>(&comp.display_handle, &TabletDescriptor::from(&*device));
+        comp.seat.tablet_seat().add_wp_tablet(&comp.display_handle, &TabletDescriptor::from(&*device));
     }
     if device.has_capability(DeviceCapability::Keyboard) {
         runtime.keyboards.push(device.clone());
@@ -2484,7 +2487,7 @@ fn register_drm_sources(
     let rt_udev = Rc::clone(runtime);
     event_loop
         .handle()
-        .insert_source(udev_backend, move |event, (), comp| match event {
+        .insert_source(udev_backend, move |event, _, comp| match event {
             UdevEvent::Added { device_id, path } => {
                 if let Err(err) = DrmRuntime::open_gpu(&rt_udev, device_id, &path, comp) {
                     log_drm(&format!("hotplugged DRM {} failed: {err}", path.display()));
