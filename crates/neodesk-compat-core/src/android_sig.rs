@@ -96,6 +96,27 @@ impl ApkSignatureInfo {
     pub fn matches_split_for(&self, base: &Self) -> bool {
         !self.fingerprints.is_empty() && self.fingerprints == base.fingerprints
     }
+
+    /// Stable 64-hex-char cryptographic signer digest used to bind portal & Wayland security-context
+    /// identities to the package's verified developer key (`#182`).
+    ///
+    /// For single-signer apps with a verified APK v3 `Proof-of-rotation` lineage, anchors on the
+    /// oldest lineage certificate so legitimate developer key rotations retain their own portal
+    /// grants without ever overlapping another signer or a desktop Flatpak app ID.
+    #[must_use]
+    pub fn portal_signer_digest(&self) -> Option<String> {
+        if self.fingerprints.is_empty() {
+            return None;
+        }
+        if self.fingerprints.len() == 1 {
+            if let Some(root) = self.lineage_fingerprints.first() {
+                return Some(root.to_ascii_lowercase());
+            }
+            return Some(self.fingerprints[0].to_ascii_lowercase());
+        }
+        let joined = self.fingerprints.join(",");
+        Some(sha256_hex(joined.as_bytes()))
+    }
 }
 
 struct ScopedTempDir {

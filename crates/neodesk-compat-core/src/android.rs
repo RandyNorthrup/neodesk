@@ -247,6 +247,42 @@ pub fn is_valid_package_name(pkg: &str) -> bool {
     })
 }
 
+/// Reserved reverse-DNS namespace prefix for NeoDesk mobile app portal & Wayland security-context
+/// identities so no Android APK can ever collide with a desktop Flatpak app ID (`#182`).
+pub const ANDROID_PORTAL_APP_ID_PREFIX: &str = "org.neodesk.Android.";
+
+/// Construct a deterministic, Flatpak/D-Bus-valid, signer-bound portal & Wayland security-context
+/// identity for an Android application (`#182`).
+///
+/// - Always prefixed with [`ANDROID_PORTAL_APP_ID_PREFIX`] (`org.neodesk.Android.`) so an APK whose
+///   package name matches an installed Flatpak (e.g. `org.mozilla.firefox`) can never reuse that
+///   Flatpak's `/.flatpak-info` identity, D-Bus name, or `doc/by-app/<id>` grants.
+/// - Bound to either the verified signing certificate digest (`.s<32-hex>`) or, for unsigned local
+///   builds, the APK file's SHA-256 digest (`.u<32-hex>`), so replacing an app with a different
+///   signer or unsigned build can never inherit previous document-portal grants.
+///
+/// # Errors
+/// Returns a clean error if `package_name` or the cryptographic identity digest is invalid.
+pub fn format_android_portal_app_id(
+    package_name: &str,
+    signer_digest: Option<&str>,
+    unsigned_apk_digest: Option<&str>,
+) -> Result<String, String> {
+    if !is_valid_package_name(package_name) {
+        return Err("Invalid application identifier.".to_owned());
+    }
+    let (tag_kind, raw_digest) = match (signer_digest, unsigned_apk_digest) {
+        (Some(sig), _) => ('s', sig),
+        (None, Some(apk)) => ('u', apk),
+        (None, None) => return Err("Missing cryptographic identity digest for application.".to_owned()),
+    };
+    if raw_digest.len() < 32 || !raw_digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid cryptographic identity digest for application.".to_owned());
+    }
+    let short_digest = raw_digest[..32].to_ascii_lowercase();
+    Ok(format!("{ANDROID_PORTAL_APP_ID_PREFIX}{package_name}.{tag_kind}{short_digest}"))
+}
+
 /// Detect the ideal ARM translator from CPU architecture and `/proc/cpuinfo` vendor text.
 #[must_use]
 pub fn detect_arm_translator_from_cpuinfo(arch: &str, cpuinfo: &str) -> ArmTranslator {
@@ -1360,5 +1396,35 @@ mod tests {
 
         assert_eq!(resolve_arsc_string(&arsc, 0x7f0b_0001).as_deref(), Some("Tasks"));
         assert_eq!(resolve_arsc_string(&arsc, 0x7f0b_0000), None);
+    }
+
+    #[test]
+    fn portal_app_id_namespaces_and_signer_binds_android_apps() {
+        let sig_a = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let sig_b = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        let id_a = format_android_portal_app_id("org.mozilla.firefox", Some(sig_a), None).expect("signed id");
+        let id_b = format_android_portal_app_id("org.mozilla.firefox", Some(sig_b), None).expect("other signer id");
+        let id_u = format_android_portal_app_id("org.mozilla.firefox", None, Some(sig_a)).expect("unsigned id");
+
+        assert!(id_a.starts_with(ANDROID_PORTAL_APP_ID_PREFIX));
+        assert_ne!(id_a, "org.mozilla.firefox", "must never reuse a raw Flatpak app ID");
+        assert_ne!(id_a, id_b, "different signers must get distinct portal identities");
+        assert_ne!(id_a, id_u, "unsigned APK must never share a signed app's portal identity");
+        assert!(id_a.len() <= 255);
+        assert!(id_a.split('.').all(|seg| {
+            !seg.is_empty()
+                && seg.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        }));
+
+        // Worst-case 200-char valid package name still fits strictly inside D-Bus's 255-byte limit.
+        let long_pkg = format!("com.{}", "a".repeat(196));
+        assert!(is_valid_package_name(&long_pkg));
+        let long_id = format_android_portal_app_id(&long_pkg, Some(sig_a), None).expect("max-length id");
+        assert!(long_id.len() <= 255);
+
+        assert!(format_android_portal_app_id("../evil", Some(sig_a), None).is_err());
+        assert!(format_android_portal_app_id("com.example.app", None, None).is_err());
+        assert!(format_android_portal_app_id("com.example.app", Some("short"), None).is_err());
     }
 }

@@ -12,7 +12,7 @@ use std::fs::{self, File};
 use std::io::Read as _;
 use std::os::fd::{AsFd, AsRawFd as _};
 use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -22,11 +22,15 @@ use std::time::Duration;
 use gtk::gdk_pixbuf::prelude::PixbufLoaderExt as _;
 pub use neodesk_compat_core::android::{AndroidMediaFolder, AndroidMediaGrants};
 use neodesk_compat_core::android::{
-    AndroidPackageInfo, AndroidPackageKind, ApkSignatureInfo, extract_package_icon, inspect_apk_permissions,
-    inspect_package, is_valid_package_name, render_native_desktop_entry, verify_apk_signature,
+    AndroidPackageInfo, AndroidPackageKind, ApkSignatureInfo, extract_package_icon, format_android_portal_app_id,
+    inspect_apk_permissions, inspect_package, is_valid_package_name, render_native_desktop_entry, verify_apk_signature,
 };
+use neodesk_core::cluster::sha256_hex;
 use neodesk_core::paths::XdgDirs;
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg, fcntl};
+use wayland_client::protocol::wl_registry;
+use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_protocols::wp::security_context::v1::client::{wp_security_context_manager_v1, wp_security_context_v1};
 
 /// Installed direct-on-Linux Android runtime binary (`android-translation-layer-neodesk`).
 pub const ATL_BIN: &str = "/usr/bin/android-translation-layer";
@@ -739,12 +743,171 @@ fn ensure_android_runtime_available(on_status: &dyn Fn(&str)) -> Result<(), Stri
 }
 
 struct PortalProxySession {
+    portal_app_id: String,
     flatpak_dir: PathBuf,
     info_path: PathBuf,
     bwrapinfo_file: File,
     proxy_sock: PathBuf,
     app_sync: UnixStream,
     proxy_child: Child,
+}
+
+#[derive(Default)]
+struct SecurityContextClientState {
+    manager: Option<wp_security_context_manager_v1::WpSecurityContextManagerV1>,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for SecurityContextClientState {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event
+            && interface == "wp_security_context_manager_v1"
+        {
+            state.manager = Some(registry.bind(name, version.min(1), qh, ()));
+        }
+    }
+}
+
+impl Dispatch<wp_security_context_manager_v1::WpSecurityContextManagerV1, ()> for SecurityContextClientState {
+    fn event(
+        _: &mut Self,
+        _: &wp_security_context_manager_v1::WpSecurityContextManagerV1,
+        _: wp_security_context_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_security_context_v1::WpSecurityContextV1, ()> for SecurityContextClientState {
+    fn event(
+        _: &mut Self,
+        _: &wp_security_context_v1::WpSecurityContextV1,
+        _: wp_security_context_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+/// Active `wp_security_context_v1` sandboxed Wayland listener owned by the supervisor process.
+///
+/// The sandboxed Android process connects exclusively to `socket_path` instead of the raw host
+/// Wayland socket, ensuring `neodesk-comp` hides privileged globals (screencopy, data-control,
+/// session-lock, input-method, virtual-keyboard, and security-context-manager). Dropping this
+/// session closes `close_write` (signalling the compositor via `POLLHUP` to close the listener)
+/// and removes the private socket directory.
+struct WaylandSecurityContextSession {
+    dir: PathBuf,
+    socket_path: PathBuf,
+    close_write: Option<UnixStream>,
+    _conn: Connection,
+}
+
+impl Drop for WaylandSecurityContextSession {
+    fn drop(&mut self) {
+        // Close the `close_fd` peer first so the compositor unregisters the listener promptly.
+        let _ = self.close_write.take();
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Create and commit a `wp_security_context_v1` Wayland listener for one sandboxed Android app
+/// launch. Always fails closed if the host Wayland socket is unavailable or if the compositor
+/// does not advertise `wp_security_context_manager_v1` (never falls back to the raw host socket).
+fn start_wayland_security_context(
+    dirs: &XdgDirs,
+    wayland_display: &str,
+    portal_app_id: &str,
+    instance_id: &str,
+) -> Result<WaylandSecurityContextSession, String> {
+    if wayland_display.is_empty() || wayland_display.contains('/') || wayland_display.contains("..") {
+        return Err("Display session path is invalid.".to_owned());
+    }
+    let rt = dirs.runtime_dir.as_deref().ok_or_else(|| "Runtime directory is unavailable.".to_owned())?;
+    let host_sock = rt.join(wayland_display);
+    let stream = UnixStream::connect(&host_sock)
+        .map_err(|_| "Could not connect to the display session for app isolation.".to_owned())?;
+    let conn =
+        Connection::from_socket(stream).map_err(|_| "Could not initialize display isolation session.".to_owned())?;
+    let mut queue = conn.new_event_queue::<SecurityContextClientState>();
+    let qh = queue.handle();
+    let mut state = SecurityContextClientState::default();
+    let _registry = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut state).map_err(|_| "Could not query display isolation capabilities.".to_owned())?;
+
+    let Some(manager) = state.manager.clone() else {
+        return Err(
+            "Your display session does not support window isolation required to run mobile apps safely.".to_owned()
+        );
+    };
+
+    let dir = rt.join(format!("neodesk-android-wl-{instance_id}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|err| format!("Could not prepare display isolation directory: {err}"))?;
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    let socket_path = dir.join("wayland-0");
+    let listener = UnixListener::bind(&socket_path).map_err(|err| {
+        let _ = fs::remove_dir_all(&dir);
+        format!("Could not bind isolated display socket: {err}")
+    })?;
+    let _ = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600));
+    let (close_read, close_write) = UnixStream::pair().map_err(|err| {
+        let _ = fs::remove_dir_all(&dir);
+        format!("Could not create display isolation lifecycle pipe: {err}")
+    })?;
+
+    let sec_ctx = manager.create_listener(listener.as_fd(), close_read.as_fd(), &qh, ());
+    sec_ctx.set_sandbox_engine("org.neodesk.android".to_owned());
+    sec_ctx.set_app_id(portal_app_id.to_owned());
+    sec_ctx.set_instance_id(instance_id.to_owned());
+    sec_ctx.commit();
+    if queue.roundtrip(&mut state).is_err() {
+        let _ = fs::remove_dir_all(&dir);
+        return Err("Display server rejected app window isolation context.".to_owned());
+    }
+    sec_ctx.destroy();
+    let _ = conn.flush();
+    // Drop the supervisor's copies of `listener` and `close_read`; the compositor now owns them
+    // and keeps the listener active strictly until `close_write` is dropped on app exit.
+    drop(listener);
+    drop(close_read);
+
+    Ok(WaylandSecurityContextSession { dir, socket_path, close_write: Some(close_write), _conn: conn })
+}
+
+/// Resolve the namespaced, signer-bound portal & security-context app ID for an installed APK.
+///
+/// Fails closed if the installed APK's digital signature is corrupted or unreadable.
+fn resolve_android_portal_app_id(dirs: &XdgDirs, package_name: &str, apk_path: &Path) -> Result<String, String> {
+    let app_name = resolve_display_name(dirs, package_name);
+    let sig_opt = if let Some(pinned) = load_pinned_signer(dirs, package_name) {
+        Some(pinned)
+    } else {
+        let verified = verify_apk_signature(apk_path)
+            .map_err(|_| format!("{app_name} has an invalid or corrupted digital signature and cannot be opened."))?;
+        if let Some(ref sig) = verified {
+            let _ = save_pinned_signer(dirs, package_name, sig);
+        }
+        verified
+    };
+    if let Some(sig) = sig_opt {
+        let digest = sig
+            .portal_signer_digest()
+            .ok_or_else(|| format!("{app_name} has an incomplete digital signature record and cannot be opened."))?;
+        return format_android_portal_app_id(package_name, Some(&digest), None);
+    }
+    let apk_bytes = fs::read(apk_path).map_err(|err| format!("Could not read installed application package: {err}"))?;
+    let apk_digest = sha256_hex(&apk_bytes);
+    format_android_portal_app_id(package_name, None, Some(&apk_digest))
 }
 
 fn clear_cloexec<F: AsFd>(fd: &F) -> Result<(), String> {
@@ -765,23 +928,22 @@ fn resolve_host_session_bus(dirs: &XdgDirs) -> Option<String> {
 }
 
 /// Start a Flatpak-style filtered `xdg-dbus-proxy` inside its own minimal `bwrap` with
-/// `/.flatpak-info` so `xdg-desktop-portal` honors `OpenURI`, `Settings`, `Notification`, and
-/// `FileChooser` (via `xdg-document-portal`) while blocking every host D-Bus service (`#182`).
-fn start_portal_proxy(dirs: &XdgDirs, package_name: &str) -> Option<PortalProxySession> {
+/// `/.flatpak-info` using the namespaced, signer-bound `portal_app_id` so `xdg-desktop-portal`
+/// honors `OpenURI`, `Settings`, `Notification`, and `FileChooser` (via `xdg-document-portal`)
+/// without ever overlapping a desktop Flatpak's identity or exposing host D-Bus services (`#182`).
+fn start_portal_proxy(dirs: &XdgDirs, portal_app_id: &str, instance_id: &str) -> Option<PortalProxySession> {
     if !Path::new(XDG_DBUS_PROXY_BIN).is_file() || !Path::new(BWRAP_BIN).is_file() {
         return None;
     }
     let rt = dirs.runtime_dir.as_deref()?;
     let host_bus = resolve_host_session_bus(dirs)?;
-    let seq = INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let instance_id = format!("neodesk-android-{}-{seq}", std::process::id());
-    let flatpak_dir = rt.join(".flatpak").join(&instance_id);
+    let flatpak_dir = rt.join(".flatpak").join(instance_id);
     if fs::create_dir_all(&flatpak_dir).is_err() {
         return None;
     }
     let _ = fs::set_permissions(&flatpak_dir, fs::Permissions::from_mode(0o700));
     let info_path = flatpak_dir.join("info");
-    let info_body = format!("[Application]\nname={package_name}\n\n[Instance]\ninstance-id={instance_id}\n");
+    let info_body = format!("[Application]\nname={portal_app_id}\n\n[Instance]\ninstance-id={instance_id}\n");
     if fs::write(&info_path, info_body).is_err() {
         let _ = fs::remove_dir_all(&flatpak_dir);
         return None;
@@ -843,8 +1005,8 @@ fn start_portal_proxy(dirs: &XdgDirs, package_name: &str) -> Option<PortalProxyS
             "--filter",
             "--talk=org.freedesktop.portal.*",
             "--talk=org.freedesktop.Notifications",
-            &format!("--own={package_name}"),
-            &format!("--own=org.mpris.MediaPlayer2.{package_name}"),
+            &format!("--own={portal_app_id}"),
+            &format!("--own=org.mpris.MediaPlayer2.{portal_app_id}"),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -865,7 +1027,15 @@ fn start_portal_proxy(dirs: &XdgDirs, package_name: &str) -> Option<PortalProxyS
         return None;
     }
 
-    Some(PortalProxySession { flatpak_dir, info_path, bwrapinfo_file, proxy_sock, app_sync, proxy_child })
+    Some(PortalProxySession {
+        portal_app_id: portal_app_id.to_owned(),
+        flatpak_dir,
+        info_path,
+        bwrapinfo_file,
+        proxy_sock,
+        app_sync,
+        proxy_child,
+    })
 }
 
 fn media_access_from_permissions(permissions: &[String]) -> AndroidMediaGrants {
@@ -880,14 +1050,14 @@ fn media_access_from_permissions(permissions: &[String]) -> AndroidMediaGrants {
 
 /// Build the per-app `bubblewrap` (`bwrap`) sandbox command for launching an Android APK and any
 /// companion split APKs directly via ATL without exposing host `$HOME`, `~/.ssh`, `~/.gnupg`,
-/// other Android apps' data, X11, or the raw session D-Bus.
+/// other Android apps' data, X11, the raw host Wayland socket, or the raw session D-Bus.
 #[allow(clippy::too_many_lines)]
 fn build_atl_sandbox_command(
     dirs: &XdgDirs,
     package_name: &str,
     apk_path: &Path,
     split_apks: &[PathBuf],
-    wayland_display: Option<&str>,
+    wayland_security_socket: Option<&Path>,
     portal: Option<&PortalProxySession>,
     permissions: &[String],
 ) -> Result<Command, String> {
@@ -1040,17 +1210,18 @@ fn build_atl_sandbox_command(
         }
     }
 
-    // Bind ONLY Wayland, PipeWire/PulseAudio, Speech Dispatcher, and (when active) the filtered
-    // portal D-Bus proxy + per-app document-portal mount (never the raw host session D-Bus or X11).
+    // Bind ONLY the `wp_security_context_v1` isolated Wayland listener socket, PipeWire/PulseAudio,
+    // Speech Dispatcher, and (when active) the filtered portal D-Bus proxy + namespaced,
+    // signer-bound document-portal mount (never the raw host Wayland socket, raw session D-Bus,
+    // another Flatpak's `doc/by-app/<pkg>` directory, or X11).
     cmd.args(["--dir", &sandbox_runtime]);
+    if let Some(wl_sock) = wayland_security_socket {
+        cmd.arg("--bind").arg(wl_sock).arg(format!("{sandbox_runtime}/wayland-0"));
+        cmd.args(["--setenv", "WAYLAND_DISPLAY", "wayland-0"]);
+    } else {
+        cmd.args(["--unsetenv", "WAYLAND_DISPLAY"]);
+    }
     if let Some(rt) = dirs.runtime_dir.as_deref() {
-        if let Some(wd) = wayland_display.filter(|s| !s.is_empty() && !s.contains('/')) {
-            let host_wl = rt.join(wd);
-            if host_wl.exists() {
-                cmd.arg("--bind").arg(&host_wl).arg(format!("{sandbox_runtime}/{wd}"));
-                cmd.args(["--setenv", "WAYLAND_DISPLAY", wd]);
-            }
-        }
         let host_pw = rt.join("pipewire-0");
         if host_pw.exists() {
             cmd.arg("--bind").arg(&host_pw).arg(format!("{sandbox_runtime}/pipewire-0"));
@@ -1067,11 +1238,10 @@ fn build_atl_sandbox_command(
             cmd.arg("--bind").arg(&host_spd).arg(format!("{sandbox_runtime}/speech-dispatcher"));
         }
         if let Some(p) = portal {
-            let doc_by_app = rt.join("doc/by-app").join(package_name);
-            if doc_by_app.is_dir() {
+            let doc_by_app = rt.join("doc/by-app").join(&p.portal_app_id);
+            if fs::symlink_metadata(&doc_by_app).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
                 cmd.arg("--bind").arg(&doc_by_app).arg(format!("{sandbox_runtime}/doc"));
             }
-            let _ = p;
         }
     }
 
@@ -1234,9 +1404,16 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
     };
 
     let split_apks = installed_split_apk_paths(dirs, package_name);
+    let portal_app_id = resolve_android_portal_app_id(dirs, package_name, &apk_path)?;
+    let seq = INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let instance_id = format!("neodesk-android-{}-{seq}", std::process::id());
     let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
+    let wayland_sec = match wayland_display.as_deref().filter(|s| !s.is_empty()) {
+        Some(wd) => Some(start_wayland_security_context(dirs, wd, &portal_app_id, &instance_id)?),
+        None => None,
+    };
     let permissions = inspect_apk_permissions(&apk_path);
-    let mut portal = start_portal_proxy(dirs, package_name);
+    let mut portal = start_portal_proxy(dirs, &portal_app_id, &instance_id);
     if let Some(ref p) = portal {
         let _ = clear_cloexec(&p.bwrapinfo_file);
         let _ = clear_cloexec(&p.app_sync);
@@ -1247,15 +1424,17 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
         package_name,
         &apk_path,
         &split_apks,
-        wayland_display.as_deref(),
+        wayland_sec.as_ref().map(|s| s.socket_path.as_path()),
         portal.as_ref(),
         &permissions,
     )?;
     let mut child =
         cmd.spawn().map_err(|err| sanitize_runtime_error(&format!("Could not start application: {err}")))?;
-    // Drop parent copies of the inherited fds so `xdg-dbus-proxy` exits the instant `bwrap` exits.
+    // Drop parent copies of the inherited portal fds so `xdg-dbus-proxy` exits the instant `bwrap`
+    // exits, while keeping `wayland_sec` alive in the supervisor until `child.wait()` completes.
     let proxy_cleanup = portal.take().map(|p| (p.proxy_child, p.flatpak_dir));
     let status = child.wait();
+    drop(wayland_sec);
     if let Some((mut proxy_child, flatpak_dir)) = proxy_cleanup {
         let _ = proxy_child.wait();
         let _ = fs::remove_dir_all(&flatpak_dir);
@@ -1787,5 +1966,114 @@ mod tests {
             Some("Europe/Berlin")
         );
         assert_eq!(iana_zone_from_localtime_target(Path::new("/etc/other")), None);
+    }
+
+    #[test]
+    fn sandbox_uses_isolated_wayland_socket_and_namespaced_document_portal_only() {
+        if !Path::new(BWRAP_BIN).is_file() {
+            return;
+        }
+        let mut dirs = temp_dirs("atl-sec-isolation");
+        let rt = dirs.home.join("run");
+        fs::create_dir_all(&rt).expect("mkdir rt");
+        dirs.runtime_dir = Some(rt.clone());
+
+        let pkg = "org.mozilla.firefox";
+        let apk = installed_apk_path(&dirs, pkg);
+        fs::create_dir_all(apk.parent().expect("apk parent")).expect("mkdir apk");
+        fs::write(&apk, b"PK\x03\x04unsigned-test-apk").expect("write apk");
+
+        // Pre-populate a desktop Flatpak's own document-portal dir and a raw host Wayland socket.
+        let host_wl = rt.join("wayland-1");
+        fs::write(&host_wl, b"").expect("host wayland placeholder");
+        let flatpak_doc = rt.join("doc/by-app").join(pkg);
+        fs::create_dir_all(&flatpak_doc).expect("mkdir flatpak doc");
+
+        // Corrupt / truncated non-ZIP APK must fail closed during portal identity resolution.
+        assert!(resolve_android_portal_app_id(&dirs, pkg, &apk).is_err());
+
+        // Pin a verified signing identity and confirm the portal ID is namespaced & signer-bound.
+        let sig_a = ApkSignatureInfo {
+            scheme: neodesk_compat_core::android::ApkSignatureScheme::V3,
+            fingerprints: vec!["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned()],
+            lineage_fingerprints: Vec::new(),
+        };
+        save_pinned_signer(&dirs, pkg, &sig_a).expect("pin signer a");
+        let portal_id = resolve_android_portal_app_id(&dirs, pkg, &apk).expect("portal id");
+        assert!(portal_id.starts_with(neodesk_compat_core::android::ANDROID_PORTAL_APP_ID_PREFIX));
+        assert_ne!(portal_id, pkg);
+        let android_doc = rt.join("doc/by-app").join(&portal_id);
+        fs::create_dir_all(&android_doc).expect("mkdir android doc");
+
+        // A different signer for the same package name MUST derive a distinct portal identity.
+        let sig_b = ApkSignatureInfo {
+            scheme: neodesk_compat_core::android::ApkSignatureScheme::V3,
+            fingerprints: vec!["fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210".to_owned()],
+            lineage_fingerprints: Vec::new(),
+        };
+        save_pinned_signer(&dirs, pkg, &sig_b).expect("pin signer b");
+        let portal_id_b = resolve_android_portal_app_id(&dirs, pkg, &apk).expect("portal id b");
+        assert_ne!(portal_id, portal_id_b, "different signers must get distinct portal identities");
+        save_pinned_signer(&dirs, pkg, &sig_a).expect("restore signer a");
+
+        let sec_wl = rt.join("neodesk-android-wl-test/wayland-0");
+        fs::create_dir_all(sec_wl.parent().expect("sec wl parent")).expect("mkdir sec wl");
+        fs::write(&sec_wl, b"").expect("sec wl placeholder");
+
+        let flatpak_dir = rt.join(".flatpak/test-inst");
+        fs::create_dir_all(&flatpak_dir).expect("mkdir flatpak");
+        let info_path = flatpak_dir.join("info");
+        fs::write(&info_path, format!("[Application]\nname={portal_id}\n")).expect("write info");
+        let bwrapinfo_file = File::create(flatpak_dir.join("bwrapinfo.json")).expect("bwrapinfo");
+        let proxy_sock = flatpak_dir.join("bus");
+        let (_a, app_sync) = UnixStream::pair().expect("pair");
+        let proxy_child = Command::new("/usr/bin/true").spawn().expect("dummy child");
+        let mut portal = PortalProxySession {
+            portal_app_id: portal_id.clone(),
+            flatpak_dir,
+            info_path,
+            bwrapinfo_file,
+            proxy_sock,
+            app_sync,
+            proxy_child,
+        };
+
+        let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &[], Some(&sec_wl), Some(&portal), &[])
+            .expect("build isolated sandbox");
+        let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let _ = portal.proxy_child.wait();
+
+        assert!(
+            argv.windows(3)
+                .any(|w| w[0] == "--bind" && w[1] == sec_wl.to_string_lossy() && w[2].ends_with("/wayland-0")),
+            "sandbox must bind only the wp_security_context_v1 listener socket"
+        );
+        assert!(
+            !argv.iter().any(|a| a == &host_wl.to_string_lossy()),
+            "raw host Wayland socket must NEVER be bind-mounted into ATL sandbox"
+        );
+        assert!(
+            argv.windows(3)
+                .any(|w| w[0] == "--bind" && w[1] == android_doc.to_string_lossy() && w[2].ends_with("/doc")),
+            "sandbox must bind the namespaced signer-bound document-portal directory"
+        );
+        assert!(
+            !argv.iter().any(|a| a == &flatpak_doc.to_string_lossy()),
+            "Flatpak doc/by-app/<pkg> directory must NEVER be bind-mounted into ATL sandbox"
+        );
+
+        // Without a security-context socket, WAYLAND_DISPLAY must be unset (never raw fallback).
+        let cmd_no_wl = build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, &[]).expect("build no-wl sandbox");
+        let argv_no_wl: Vec<String> = cmd_no_wl.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "WAYLAND_DISPLAY"));
+        assert!(!argv_no_wl.iter().any(|a| a == &host_wl.to_string_lossy()));
+
+        // `start_wayland_security_context` must fail closed when the display socket is missing.
+        let err = start_wayland_security_context(&dirs, "wayland-missing", &portal_id, "inst-1")
+            .err()
+            .expect("missing display socket must fail closed");
+        assert_ne!(err, "");
+
+        let _ = fs::remove_dir_all(&dirs.home);
     }
 }

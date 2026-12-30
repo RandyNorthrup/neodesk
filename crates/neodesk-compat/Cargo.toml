@@ -19,6 +19,7 @@ nix = { workspace = true, features = ["signal", "feature", "fs", "resource", "us
 rusqlite.workspace = true
 serde_json.workspace = true
 wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["staging"] }
 wayland-protocols-misc.workspace = true
 
 [dev-dependencies]
