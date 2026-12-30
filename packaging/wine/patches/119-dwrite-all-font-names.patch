@@ -248,7 +248,7 @@ index 4549a3d..0d8e989 100644
      *lfname = 0;
      if (SUCCEEDED(opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_FAMILY_NAME, &lfnames)))
 diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
-index bea32b5..44d3a4b 100644
+index bea32b5..6418070 100644
 --- a/dlls/win32u/font.c
 +++ b/dlls/win32u/font.c
 @@ -739,7 +739,7 @@ static void dump_gdi_font_subst(void)
@@ -385,21 +385,20 @@ index bea32b5..44d3a4b 100644
      return facename_compare( font->lf.lfFaceName, lf->lfFaceName, -1 );
  }
  
-@@ -3587,16 +3607,20 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
+@@ -3587,16 +3607,22 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
  
      if (lf && lf->lfFaceName[0])
      {
 -        const WCHAR *face_name = get_gdi_font_subst( lf->lfFaceName, charset, NULL );
-+        const struct gdi_font_family *second = find_family_from_second_name( lf->lfFaceName );
-+        struct gdi_font_subst *subst = find_gdi_font_subst( lf->lfFaceName, charset );
++        const struct gdi_font_family *second;
++        struct gdi_font_subst *subst;
 +        const WCHAR *face_name = lf->lfFaceName;
          const WCHAR *orig_name = NULL;
 +        WCHAR family_name[LF_FACESIZE];
  
          TRACE( "facename = %s charset %d\n", debugstr_w(lf->lfFaceName), charset );
 -        if (face_name)
-+        if (second) face_name = lstrcpyW( family_name, second->family_name ); /* it can go while we call the program */
-+        else if (subst)
++        if (!find_family_from_second_name( face_name ) && (subst = find_gdi_font_subst( face_name, charset )))
          {
 -            orig_name = lf->lfFaceName;
 -            TRACE( "substituting %s -> %s\n", debugstr_w(lf->lfFaceName), debugstr_w(face_name) );
@@ -408,10 +407,13 @@ index bea32b5..44d3a4b 100644
 +            TRACE( "substituting %s -> %s\n", debugstr_w(orig_name), debugstr_w(face_name) );
          }
 -        else face_name = lf->lfFaceName;
++        /* a copy, because the family can go while we call the program */
++        if ((second = find_family_from_second_name( face_name )))
++            face_name = lstrcpyW( family_name, second->family_name );
  
          WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
          {
-@@ -4605,7 +4629,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
+@@ -4605,7 +4631,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
      INT height;
      CHARSETINFO csi;
      const WCHAR *orig_name = NULL;
@@ -420,7 +422,7 @@ index bea32b5..44d3a4b 100644
  
      static const WCHAR symbolW[] = {'S','y','m','b','o','l',0};
  
-@@ -4621,7 +4645,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
+@@ -4621,7 +4647,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
          TRACE( "returning cached gdiFont(%p)\n", font );
          return font;
      }
@@ -429,7 +431,7 @@ index bea32b5..44d3a4b 100644
      {
          FIXME( "can't find a single appropriate font - bailing\n" );
          return NULL;
-@@ -4629,7 +4653,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
+@@ -4629,7 +4655,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
      height = lf->lfHeight;
  
      font = create_gdi_font( face, orig_name, lf );
