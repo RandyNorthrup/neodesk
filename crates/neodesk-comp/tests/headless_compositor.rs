@@ -4676,6 +4676,10 @@ fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> T
     let _sb_reg = sb_conn.display().get_registry(&sb_qh, ());
     sb_queue.roundtrip(&mut sb_st)?;
 
+    assert!(
+        st.advertised_globals.iter().any(|g| g == "zwp_idle_inhibit_manager_v1"),
+        "unsandboxed host client must still see zwp_idle_inhibit_manager_v1"
+    );
     assert!(sb_st.advertised_globals.iter().any(|g| g == "wl_compositor"), "sandboxed client must get wl_compositor");
     for restricted in [
         "wp_security_context_manager_v1",
@@ -4688,6 +4692,7 @@ fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> T
         "zwp_virtual_keyboard_manager_v1",
         "zwlr_screencopy_manager_v1",
         "zwlr_virtual_pointer_manager_v1",
+        "zwp_idle_inhibit_manager_v1",
     ] {
         assert!(
             !sb_st.advertised_globals.iter().any(|g| g == restricted),

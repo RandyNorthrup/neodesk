@@ -48,7 +48,6 @@ use smithay::wayland::drm_syncobj::DrmSyncobjState;
 use smithay::wayland::fifo::{FifoBarrierCachedState, FifoManagerState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
-use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::input_method::{InputMethodManagerState, PopupSurface as InputMethodPopupSurface};
 use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState;
@@ -814,9 +813,7 @@ pub struct NeoDeskComp {
     pub session_lock_state: SessionLockManagerState,
     /// `ext-idle-notify-v1` idle notification state (drives `neodesk-idle`).
     pub idle_notifier_state: IdleNotifierState<Self>,
-    /// `zwp-idle-inhibit-v1` idle inhibition manager state.
-    pub idle_inhibit_state: IdleInhibitManagerState,
-    /// Surfaces currently holding an active `zwp_idle_inhibitor_v1`.
+    /// Unsandboxed surfaces currently holding an active `zwp_idle_inhibitor_v1`.
     pub idle_inhibitors: Vec<WlSurface>,
     /// `zwp-text-input-v3` state (IME and OSK text insertion).
     pub text_input_state: TextInputManagerState,
@@ -1066,7 +1063,6 @@ impl NeoDeskComp {
             wlr_data_control_state,
             session_lock_state: SessionLockManagerState::new::<Self, _>(&display_handle, unsandboxed),
             idle_notifier_state: IdleNotifierState::new(&display_handle, loop_handle.clone()),
-            idle_inhibit_state: IdleInhibitManagerState::new::<Self>(&display_handle),
             idle_inhibitors: Vec::new(),
             text_input_state: TextInputManagerState::new::<Self>(&display_handle),
             virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&display_handle, unsandboxed),
@@ -2161,6 +2157,23 @@ impl NeoDeskComp {
     /// Notify `ext-idle-notify-v1` listeners of fresh user input activity.
     pub fn notify_user_activity(&mut self) {
         self.idle_notifier_state.notify_activity(&self.seat);
+    }
+
+    /// Register an active idle inhibitor for an unsandboxed surface (`zwp_idle_inhibit_manager_v1`).
+    pub fn inhibit_idle(&mut self, surface: WlSurface) {
+        if surface.client().is_some_and(|c| c.get_data::<ClientState>().is_some_and(ClientState::is_sandboxed)) {
+            return;
+        }
+        if !self.idle_inhibitors.iter().any(|s| s.id() == surface.id()) {
+            self.idle_inhibitors.push(surface);
+        }
+        self.sync_idle_inhibitors();
+    }
+
+    /// Remove an active idle inhibitor for `surface` (`zwp_idle_inhibitor_v1`).
+    pub fn uninhibit_idle(&mut self, surface: &WlSurface) {
+        self.idle_inhibitors.retain(|s| s.id() != surface.id());
+        self.sync_idle_inhibitors();
     }
 
     /// Prune dead idle-inhibitor surfaces and synchronize `ext-idle-notify-v1` inhibition state.

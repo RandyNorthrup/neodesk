@@ -38,7 +38,6 @@ use smithay::wayland::drm_lease::{
 use smithay::wayland::drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleHandler;
-use smithay::wayland::idle_inhibit::IdleInhibitHandler;
 use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
 use smithay::wayland::input_method::{InputMethodHandler, PopupSurface as InputMethodPopupSurface};
 use smithay::wayland::keyboard_shortcuts_inhibit::{
@@ -84,13 +83,13 @@ use smithay::{
     delegate_alpha_modifier, delegate_commit_timing, delegate_compositor, delegate_content_type, delegate_cursor_shape,
     delegate_data_control, delegate_data_device, delegate_dmabuf, delegate_drm_lease, delegate_drm_syncobj,
     delegate_ext_data_control, delegate_fifo, delegate_foreign_toplevel_list, delegate_fractional_scale,
-    delegate_idle_inhibit, delegate_idle_notify, delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit,
-    delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
-    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat,
-    delegate_security_context, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
-    delegate_tablet_manager, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell,
-    delegate_xdg_system_bell, delegate_xdg_toplevel_tag, delegate_xwayland_keyboard_grab, delegate_xwayland_shell,
+    delegate_idle_notify, delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit, delegate_layer_shell,
+    delegate_output, delegate_pointer_constraints, delegate_pointer_gestures, delegate_presentation,
+    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_security_context,
+    delegate_session_lock, delegate_shm, delegate_single_pixel_buffer, delegate_tablet_manager,
+    delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager, delegate_xdg_activation,
+    delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell, delegate_xdg_system_bell,
+    delegate_xdg_toplevel_tag, delegate_xwayland_keyboard_grab, delegate_xwayland_shell,
 };
 
 use crate::state::{ClientState, GrabMode, NeoDeskComp, SessionLockState};
@@ -872,20 +871,6 @@ impl IdleNotifierHandler for NeoDeskComp {
     }
 }
 
-impl IdleInhibitHandler for NeoDeskComp {
-    fn inhibit(&mut self, surface: WlSurface) {
-        if !self.idle_inhibitors.iter().any(|s| s.id() == surface.id()) {
-            self.idle_inhibitors.push(surface);
-        }
-        self.sync_idle_inhibitors();
-    }
-
-    fn uninhibit(&mut self, surface: WlSurface) {
-        self.idle_inhibitors.retain(|s| s.id() != surface.id());
-        self.sync_idle_inhibitors();
-    }
-}
-
 impl PointerConstraintsHandler for NeoDeskComp {
     fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
         if pointer.current_focus().as_ref().is_some_and(|focused| focused.id() == surface.id()) {
@@ -1216,7 +1201,6 @@ delegate_primary_selection!(NeoDeskComp);
 delegate_ext_data_control!(NeoDeskComp);
 delegate_data_control!(NeoDeskComp);
 delegate_idle_notify!(NeoDeskComp);
-delegate_idle_inhibit!(NeoDeskComp);
 delegate_text_input_manager!(NeoDeskComp);
 delegate_virtual_keyboard_manager!(NeoDeskComp);
 delegate_pointer_constraints!(NeoDeskComp);

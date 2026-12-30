@@ -88,10 +88,15 @@ const SANDBOX_PASSTHROUGH_ENV_VARS: &[&str] = &[
 static INSTANCE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Read-only host `/etc` entries required for TLS, DNS, fonts, locales, and GPU/GTK drivers
-/// inside the per-app Android sandbox (never exposing host `$HOME` or NetworkManager secrets).
+/// inside the per-app Android sandbox (never exposing host `$HOME`, `/etc/machine-id`, or
+/// NetworkManager secrets).
 ///
-/// Note: `/etc/localtime` is mounted separately via [`bind_host_timezone`] so its symlink target
-/// under `/usr/share/zoneinfo/` is preserved for Android's `TimeZone.getDefault()` lookup.
+/// Notes:
+/// - `/etc/localtime` is mounted separately via [`bind_host_timezone`] so its symlink target
+///   under `/usr/share/zoneinfo/` is preserved for Android's `TimeZone.getDefault()` lookup.
+/// - `/etc/machine-id` is bind-mounted read-only from a per-app, per-install random identifier
+///   ([`app_machine_id_path`]) so `Settings.Secure.ANDROID_ID` cannot correlate across apps,
+///   reinstalls, or host services.
 const SANDBOX_RO_ETC_PATHS: &[&str] = &[
     "/etc/resolv.conf",
     "/etc/hosts",
@@ -103,7 +108,6 @@ const SANDBOX_RO_ETC_PATHS: &[&str] = &[
     "/etc/ssl",
     "/etc/ca-certificates",
     "/etc/fonts",
-    "/etc/machine-id",
     "/etc/ld.so.cache",
     "/etc/ld.so.conf",
     "/etc/ld.so.conf.d",
@@ -221,7 +225,18 @@ pub fn app_portal_generation_path(dirs: &XdgDirs, package_name: &str) -> PathBuf
     dirs.data_home.join("neodesk/android/generations").join(format!("{package_name}.id"))
 }
 
-fn generate_portal_install_generation() -> Result<String, String> {
+/// Per-app, per-install random 128-bit machine ID (`$XDG_DATA_HOME/neodesk/android/machine-ids/<pkg>.id`).
+///
+/// Bind-mounted read-only as `/etc/machine-id` inside the sandbox so `Settings.Secure.ANDROID_ID`
+/// stays stable across launches for the same installation while never exposing the host
+/// `/etc/machine-id` or enabling cross-app/cross-reinstall correlation. Rotated on signer
+/// rotation and removed on uninstall.
+#[must_use]
+pub fn app_machine_id_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    dirs.data_home.join("neodesk/android/machine-ids").join(format!("{package_name}.id"))
+}
+
+fn generate_random_hex_id() -> Result<String, String> {
     let mut raw = [0_u8; 16];
     let mut urandom = File::open("/dev/urandom")
         .map_err(|err| format!("Could not read system entropy for application identity: {err}"))?;
@@ -232,6 +247,38 @@ fn generate_portal_install_generation() -> Result<String, String> {
         let _ = write!(&mut hex, "{b:02x}");
     }
     Ok(hex)
+}
+
+fn generate_portal_install_generation() -> Result<String, String> {
+    generate_random_hex_id()
+}
+
+fn load_app_machine_id(dirs: &XdgDirs, package_name: &str) -> Option<String> {
+    let path = app_machine_id_path(dirs, package_name);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    let raw = fs::read_to_string(&path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.len() == 32 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(trimmed.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn save_app_machine_id(dirs: &XdgDirs, package_name: &str, id: &str) -> Result<(), String> {
+    let content = format!("{id}\n");
+    write_private_bytes_atomic(&app_machine_id_path(dirs, package_name), content.as_bytes())
+}
+
+fn load_or_create_app_machine_id_path(dirs: &XdgDirs, package_name: &str) -> Result<PathBuf, String> {
+    if load_app_machine_id(dirs, package_name).is_none() {
+        let fresh = generate_random_hex_id()?;
+        save_app_machine_id(dirs, package_name, &fresh)?;
+    }
+    Ok(app_machine_id_path(dirs, package_name))
 }
 
 fn load_portal_install_generation(dirs: &XdgDirs, package_name: &str) -> Option<String> {
@@ -1520,6 +1567,10 @@ fn install_staged_android_package_only(
         let fresh_gen = generate_portal_install_generation()?;
         save_portal_install_generation(dirs, &info.package_name, &fresh_gen)?;
     }
+    if !was_installed || signer_rotated || load_app_machine_id(dirs, &info.package_name).is_none() {
+        let fresh_mid = generate_random_hex_id()?;
+        save_app_machine_id(dirs, &info.package_name, &fresh_mid)?;
+    }
     if was_installed
         && let Some(old_portal_id) = previous_portal_id
         && let Ok(new_portal_id) =
@@ -2104,8 +2155,6 @@ fn portal_proxy_filter_args(portal_app_id: &str, allow_network: bool) -> Vec<Str
             .to_owned(),
         "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Notification.*@/org/freedesktop/portal/desktop"
             .to_owned(),
-        "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Inhibit.*@/org/freedesktop/portal/desktop"
-            .to_owned(),
         "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Request.*@/org/freedesktop/portal/desktop/request/*"
             .to_owned(),
         "--broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.*@/org/freedesktop/portal/desktop"
@@ -2638,6 +2687,8 @@ fn build_atl_sandbox_command_with_bins(
         }
         cmd.args(["--ro-bind-try", etc_path, etc_path]);
     }
+    let scoped_machine_id = load_or_create_app_machine_id_path(dirs, package_name)?;
+    cmd.arg("--ro-bind").arg(&scoped_machine_id).arg("/etc/machine-id");
     if let Some(resolv_path) = sandbox_resolv_conf {
         cmd.arg("--ro-bind").arg(resolv_path).arg("/etc/resolv.conf");
     }
@@ -3198,6 +3249,177 @@ fn legacy_waydroid_obb_dir(dirs: &XdgDirs, package_name: &str) -> PathBuf {
     dirs.data_home.join("waydroid/data/media/0/Android/obb").join(package_name)
 }
 
+fn legacy_waydroid_private_data_dirs(dirs: &XdgDirs, package_name: &str) -> [PathBuf; 2] {
+    [
+        dirs.data_home.join("waydroid/data/data").join(package_name),
+        dirs.data_home.join("waydroid/data/user/0").join(package_name),
+    ]
+}
+
+fn legacy_waydroid_external_files_dir(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    dirs.data_home.join("waydroid/data/media/0/Android/data").join(package_name).join("files")
+}
+
+const MAX_MIGRATION_DATA_DEPTH: usize = 32;
+const MAX_MIGRATION_DATA_FILES: usize = 50_000;
+const MAX_MIGRATION_DATA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const SKIP_LEGACY_EPHEMERAL_DIRS: &[&str] = &["cache", "code_cache", "lib"];
+
+struct DataMigrationBudget {
+    remaining_files: usize,
+    remaining_bytes: u64,
+}
+
+/// Verify that `target` and every component under `anchor` is a real (non-symlink) directory.
+fn is_real_dir_under(anchor: &Path, target: &Path) -> bool {
+    let Ok(rel) = target.strip_prefix(anchor) else {
+        return false;
+    };
+    let mut cur = anchor.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp);
+        if !fs::symlink_metadata(&cur).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn copy_user_data_file_nofollow(
+    src_path: &Path,
+    dst_path: &Path,
+    budget: &mut DataMigrationBudget,
+) -> Result<(), String> {
+    if budget.remaining_files == 0 {
+        return Err("Legacy application data exceeds maximum migrated file count.".to_owned());
+    }
+    let src = match OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC).bits())
+        .open(src_path)
+    {
+        Ok(f) => f,
+        Err(err) if err.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) => return Ok(()),
+        Err(err) => return Err(format!("Could not read legacy application data file: {err}")),
+    };
+    let meta = src.metadata().map_err(|err| format!("Could not inspect legacy application data file: {err}"))?;
+    if !meta.is_file() {
+        return Ok(());
+    }
+    if meta.len() > budget.remaining_bytes {
+        return Err("Legacy application data exceeds maximum migrated size.".to_owned());
+    }
+    let mut dst = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC).bits())
+        .open(dst_path)
+    {
+        Ok(f) => f,
+        // Never clobber existing data already created under the new runtime.
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(err) => return Err(format!("Could not write migrated application data file: {err}")),
+    };
+    let max_read = budget.remaining_bytes.saturating_add(1);
+    let copied = std::io::copy(&mut src.take(max_read), &mut dst).map_err(|err| {
+        let _ = fs::remove_file(dst_path);
+        format!("Could not copy legacy application data file: {err}")
+    })?;
+    if copied > budget.remaining_bytes {
+        let _ = fs::remove_file(dst_path);
+        return Err("Legacy application data exceeds maximum migrated size.".to_owned());
+    }
+    dst.flush().map_err(|err| format!("Could not flush migrated application data file: {err}"))?;
+    budget.remaining_files -= 1;
+    budget.remaining_bytes -= copied;
+    Ok(())
+}
+
+fn copy_user_data_tree_nofollow(
+    src_dir: &Path,
+    dst_dir: &Path,
+    depth: usize,
+    skip_top_names: &[&str],
+    budget: &mut DataMigrationBudget,
+) -> Result<(), String> {
+    if depth > MAX_MIGRATION_DATA_DEPTH {
+        return Ok(());
+    }
+    let Ok(entries) = fs::read_dir(src_dir) else {
+        return Ok(());
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+
+    for src_path in paths {
+        let Some(fname) = src_path.file_name() else {
+            continue;
+        };
+        if depth == 0 && fname.to_str().is_some_and(|n| skip_top_names.contains(&n)) {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&src_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let dst_path = dst_dir.join(fname);
+        if meta.is_dir() {
+            match fs::symlink_metadata(&dst_path) {
+                Ok(dm) if dm.file_type().is_symlink() || !dm.is_dir() => continue,
+                Ok(_) => {}
+                Err(_) => {
+                    DirBuilder::new()
+                        .mode(0o700)
+                        .create(&dst_path)
+                        .map_err(|err| format!("Could not create migrated data folder: {err}"))?;
+                }
+            }
+            copy_user_data_tree_nofollow(&src_path, &dst_path, depth + 1, &[], budget)?;
+        } else if meta.is_file() {
+            copy_user_data_file_nofollow(&src_path, &dst_path, budget)?;
+        }
+    }
+    Ok(())
+}
+
+/// Migrate a package's private app data (`files`, `databases`, `shared_prefs`, `no_backup`,
+/// `app_*`) and scoped external files (`Android/data/<pkg>/files`) from a legacy Waydroid tree
+/// into `app_data_dir()` without following symlinks or overwriting existing data (`#182`).
+fn migrate_legacy_waydroid_app_data(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
+    let private_roots = legacy_waydroid_private_data_dirs(dirs, package_name);
+    let external_files = legacy_waydroid_external_files_dir(dirs, package_name);
+    let has_private = private_roots.iter().any(|p| is_real_dir_under(&dirs.data_home, p));
+    let has_external = is_real_dir_under(&dirs.data_home, &external_files);
+    if !has_private && !has_external {
+        return Ok(());
+    }
+
+    let dest_root = app_data_dir(dirs, package_name);
+    fs::create_dir_all(&dest_root).map_err(|err| format!("Could not prepare migrated app data folder: {err}"))?;
+    let _ = fs::set_permissions(&dest_root, fs::Permissions::from_mode(0o700));
+
+    let mut budget =
+        DataMigrationBudget { remaining_files: MAX_MIGRATION_DATA_FILES, remaining_bytes: MAX_MIGRATION_DATA_BYTES };
+    for src_root in &private_roots {
+        if is_real_dir_under(&dirs.data_home, src_root) {
+            copy_user_data_tree_nofollow(src_root, &dest_root, 0, SKIP_LEGACY_EPHEMERAL_DIRS, &mut budget)?;
+        }
+    }
+    if has_external {
+        let dest_files = dest_root.join("files");
+        if !fs::symlink_metadata(&dest_files).is_ok_and(|m| m.file_type().is_symlink()) {
+            fs::create_dir_all(&dest_files)
+                .map_err(|err| format!("Could not prepare migrated app files folder: {err}"))?;
+            let _ = fs::set_permissions(&dest_files, fs::Permissions::from_mode(0o700));
+            copy_user_data_tree_nofollow(&external_files, &dest_files, 0, &[], &mut budget)?;
+        }
+    }
+    Ok(())
+}
+
 fn collect_direct_regular_apks(dir: &Path) -> Vec<PathBuf> {
     let mut apks = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
@@ -3269,7 +3491,12 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
     let _mutation_lock = acquire_package_mutation_lock(dirs, &info.package_name)?;
 
     // Never overwrite a package that has already been installed/migrated in `_installed_apks_`.
+    // If the legacy APK matches the installed signer, still copy any missing legacy user data
+    // without overwriting files already written under the new runtime.
     if installed_apk_path(dirs, &info.package_name).is_file() {
+        if verify_install_or_update_signers(dirs, &info, &staged_base, &[]).is_ok() {
+            let _ = migrate_legacy_waydroid_app_data(dirs, &info.package_name);
+        }
         return Ok(true);
     }
 
@@ -3325,7 +3552,7 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
 
     // Also migrate any non-symlink legacy OBB expansion files for this package.
     let legacy_obb = legacy_waydroid_obb_dir(dirs, &info.package_name);
-    if fs::symlink_metadata(&legacy_obb).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+    if is_real_dir_under(&dirs.data_home, &legacy_obb) {
         let mut obbs = Vec::new();
         collect_files_with_ext(&legacy_obb, "obb", &mut obbs);
         if !obbs.is_empty() {
@@ -3338,6 +3565,10 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
             }
         }
     }
+
+    // Preserve private app data (`files`, `databases`, `shared_prefs`, `no_backup`, `app_*`)
+    // and scoped external files (`Android/data/<pkg>/files`) in `app_data_dir()` (`#182`).
+    migrate_legacy_waydroid_app_data(dirs, &info.package_name)?;
 
     let installed_splits = installed_split_apk_paths(dirs, &info.package_name);
     let integrity = compute_installed_integrity(&dest_apk, &installed_splits)?;
@@ -3352,6 +3583,10 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
     if load_portal_install_generation(dirs, &info.package_name).is_none() {
         let fresh_gen = generate_portal_install_generation()?;
         save_portal_install_generation(dirs, &info.package_name, &fresh_gen)?;
+    }
+    if load_app_machine_id(dirs, &info.package_name).is_none() {
+        let fresh_mid = generate_random_hex_id()?;
+        save_app_machine_id(dirs, &info.package_name, &fresh_mid)?;
     }
 
     let icon_dest = app_icon_path(dirs, &info.package_name);
@@ -3632,9 +3867,19 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
     let signer_path = app_signer_path(dirs, package_name);
     let integrity_path = app_integrity_path(dirs, package_name);
     let generation_path = app_portal_generation_path(dirs, package_name);
+    let machine_id_path = app_machine_id_path(dirs, package_name);
     let grants_path = app_media_grants_path(dirs, package_name);
 
-    for f in [&apk_path, &icon_path, &desktop_path, &signer_path, &integrity_path, &generation_path, &grants_path] {
+    for f in [
+        &apk_path,
+        &icon_path,
+        &desktop_path,
+        &signer_path,
+        &integrity_path,
+        &generation_path,
+        &machine_id_path,
+        &grants_path,
+    ] {
         remove_readonly_file(f);
     }
     for d in [&splits_dir, &data_dir, &legacy_data_dir, &art_cache_dir, &obb_dir] {
@@ -4001,6 +4246,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn install_update_list_and_uninstall_preserve_data_on_update_and_clean_on_uninstall() {
         let dirs = temp_dirs("lifecycle");
         let keys_dir = dirs.home.join("keys");
@@ -4044,6 +4290,9 @@ mod tests {
         assert!(app_desktop_path(&dirs, &info.package_name).is_file());
         assert!(app_icon_path(&dirs, &info.package_name).is_file());
         assert!(app_signer_path(&dirs, &info.package_name).is_file(), "signer must be pinned on first install");
+        let mid_v1 =
+            load_app_machine_id(&dirs, &info.package_name).expect("scoped machine-id must be created on install");
+        assert_eq!(mid_v1.len(), 32);
 
         let expected_wm_class =
             resolve_android_portal_app_id(&dirs, &info.package_name, &installed_apk_path(&dirs, &info.package_name))
@@ -4062,6 +4311,11 @@ mod tests {
         fs::write(user_data.join("prefs.xml"), "<map/>").expect("write prefs");
         let _ = install_android_package_only(&dirs, &apk_v2, &|_| {}).expect("same-signer update v2");
         assert!(user_data.join("prefs.xml").is_file());
+        assert_eq!(
+            load_app_machine_id(&dirs, &info.package_name).as_deref(),
+            Some(mid_v1.as_str()),
+            "same-signer update must preserve app's scoped ANDROID_ID"
+        );
         let v2_installed_bytes = fs::read(installed_apk_path(&dirs, &info.package_name)).expect("read installed v2");
 
         // Attacker APK signed by a different key MUST be rejected without altering installed APK or data.
@@ -4115,10 +4369,17 @@ mod tests {
         assert!(!app_desktop_path(&dirs, &info.package_name).exists());
         assert!(!app_icon_path(&dirs, &info.package_name).exists());
         assert!(!app_signer_path(&dirs, &info.package_name).exists());
+        assert!(!app_machine_id_path(&dirs, &info.package_name).exists());
         assert!(!app_media_grants_path(&dirs, &info.package_name).exists());
         assert!(!user_data.exists());
         assert!(!legacy_data.exists());
         assert_eq!(list_installed_android_apps(&dirs).len(), 0);
+
+        // Reinstalling after uninstall must mint a fresh scoped ANDROID_ID.
+        let _ = install_android_package_only(&dirs, &apk_v1, &|_| {}).expect("reinstall v1");
+        let mid_reinstalled = load_app_machine_id(&dirs, &info.package_name).expect("reinstalled machine-id");
+        assert_ne!(mid_reinstalled, mid_v1, "reinstalling after uninstall must rotate scoped ANDROID_ID");
+        uninstall_android_app(&dirs, &info.package_name).expect("cleanup reinstall");
 
         let _ = fs::remove_dir_all(&dirs.home);
     }
@@ -4363,11 +4624,19 @@ mod tests {
             !offline_filter_args.iter().any(|a| a.contains("org.freedesktop.Notifications")),
             "sandboxed APKs must route notifications through org.freedesktop.portal.Notification, never raw org.freedesktop.Notifications"
         );
+        assert!(
+            !offline_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.Inhibit")),
+            "sandboxed APKs must NOT be granted org.freedesktop.portal.Inhibit"
+        );
 
         let online_filter_args = portal_proxy_filter_args(&portal_id_reinstalled, true);
         assert!(online_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.OpenURI.*")));
         assert!(online_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.Email.*")));
         assert!(!online_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.*")));
+        assert!(
+            !online_filter_args.iter().any(|a| a.contains("org.freedesktop.portal.Inhibit")),
+            "network-enabled sandboxed APKs must also NOT be granted org.freedesktop.portal.Inhibit"
+        );
         let portal_id = portal_id_reinstalled;
         let android_doc = rt.join("doc/by-app").join(&portal_id);
         fs::create_dir_all(&android_doc).expect("mkdir android doc");
@@ -4449,6 +4718,29 @@ mod tests {
             argv.windows(3).any(|w| w[0] == "--setenv" && w[1] == "GNOTIFICATION_BACKEND" && w[2] == "portal"),
             "sandboxed APKs must force GIO portal notification backend when portal proxy is active"
         );
+        assert!(
+            !argv
+                .windows(3)
+                .any(|w| (w[0] == "--ro-bind" || w[0] == "--ro-bind-try" || w[0] == "--bind")
+                    && w[1] == "/etc/machine-id"),
+            "host /etc/machine-id must NEVER be bind-mounted into ATL sandbox"
+        );
+        let scoped_mid_path = app_machine_id_path(&dirs, pkg);
+        assert!(
+            argv.windows(3)
+                .any(|w| w[0] == "--ro-bind" && w[1] == scoped_mid_path.to_string_lossy() && w[2] == "/etc/machine-id"),
+            "sandbox must bind per-app scoped machine-id read-only at /etc/machine-id"
+        );
+        let mid_pkg_a = load_app_machine_id(&dirs, pkg).expect("pkg a scoped machine-id");
+        let _ = load_or_create_app_machine_id_path(&dirs, "org.example.otherapp").expect("pkg b scoped machine-id");
+        let mid_pkg_b = load_app_machine_id(&dirs, "org.example.otherapp").expect("load pkg b machine-id");
+        assert_ne!(mid_pkg_a, mid_pkg_b, "distinct APKs must receive independent scoped /etc/machine-id values");
+        if let Ok(host_mid) = fs::read_to_string("/etc/machine-id") {
+            let host_trimmed = host_mid.trim().to_ascii_lowercase();
+            if !host_trimmed.is_empty() {
+                assert_ne!(mid_pkg_a, host_trimmed, "scoped /etc/machine-id must never expose host /etc/machine-id");
+            }
+        }
 
         // Without security-context/audio proxy sockets, WAYLAND_DISPLAY and PULSE_SERVER must be unset.
         let cmd_no_wl = build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, &[], None)
@@ -5058,6 +5350,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn migrates_legacy_waydroid_apks_and_splits_before_listing_or_launch() {
         if !Path::new(BSDTAR).is_file() || !Path::new("/usr/bin/openssl").is_file() {
             return;
@@ -5099,20 +5392,42 @@ mod tests {
         fs::create_dir_all(&legacy_obb_dir).expect("mkdir obb");
         fs::write(legacy_obb_dir.join("main.1.org.legacy.eleven.obb"), b"obb-bytes").expect("write obb");
 
+        // Private app data (Android 10 `data/data/<pkg>`, Android 11+ `data/user/0/<pkg>`) + scoped external files.
+        let a10_priv = dirs.data_home.join("waydroid/data/data").join(a10_pkg);
+        fs::create_dir_all(a10_priv.join("files/sub")).expect("mkdir a10 files");
+        fs::create_dir_all(a10_priv.join("databases")).expect("mkdir a10 dbs");
+        fs::create_dir_all(a10_priv.join("shared_prefs")).expect("mkdir a10 prefs");
+        fs::create_dir_all(a10_priv.join("cache")).expect("mkdir a10 cache");
+        fs::create_dir_all(a10_priv.join("code_cache")).expect("mkdir a10 code_cache");
+        fs::write(a10_priv.join("files/sub/note.txt"), b"user-note").expect("write note");
+        fs::write(a10_priv.join("databases/app.db"), b"sqlite-bytes").expect("write db");
+        fs::write(a10_priv.join("shared_prefs/prefs.xml"), b"<map/>").expect("write prefs");
+        fs::write(a10_priv.join("cache/ephemeral.tmp"), b"skip-me").expect("write cache");
+        fs::write(a10_priv.join("code_cache/oat.dex"), b"skip-oat").expect("write code_cache");
+
+        let a11_user0 = dirs.data_home.join("waydroid/data/user/0").join(a11_pkg);
+        fs::create_dir_all(a11_user0.join("shared_prefs")).expect("mkdir a11 prefs");
+        fs::write(a11_user0.join("shared_prefs/settings.xml"), b"<settings/>").expect("write a11 prefs");
+        let a11_ext_files = legacy_waydroid_external_files_dir(&dirs, a11_pkg);
+        fs::create_dir_all(&a11_ext_files).expect("mkdir a11 ext files");
+        fs::write(a11_ext_files.join("savegame.dat"), b"save-42").expect("write ext file");
+
         // Pre-existing desktop launcher from pre-0.2.12 upgrade + stray Waydroid.desktop leak.
         let apps_dir = dirs.data_home.join("applications");
         fs::create_dir_all(&apps_dir).expect("mkdir apps");
         fs::write(app_desktop_path(&dirs, a10_pkg), "[Desktop Entry]\nName=Legacy Ten\n").expect("write desktop");
         fs::write(apps_dir.join("waydroid.org.legacy.ten.desktop"), "[Desktop Entry]\n").expect("write leak");
 
-        // Plant a symlink inside legacy Waydroid tree pointing to an external dir — must NEVER be followed or deleted.
+        // Plant symlinks inside legacy Waydroid app & data trees — must NEVER be followed or copied.
         let external_dir = dirs.home.join("external-safe");
         fs::create_dir_all(&external_dir).expect("mkdir external");
         fs::write(external_dir.join("keep.txt"), b"safe").expect("write external");
         std::os::unix::fs::symlink(&external_dir, legacy_waydroid_apps_dir(&dirs).join("escape-link"))
             .expect("symlink escape");
+        std::os::unix::fs::symlink(external_dir.join("keep.txt"), a10_priv.join("files/stolen.txt"))
+            .expect("symlink data escape");
 
-        // Calling `list_installed_android_apps` migrates both apps & companion splits automatically!
+        // Calling `list_installed_android_apps` migrates both apps, splits, OBBs, and user data automatically!
         let listed = list_installed_android_apps(&dirs);
         let listed_pkgs: Vec<&str> = listed.iter().map(|a| a.package_name.as_str()).collect();
         assert!(listed_pkgs.contains(&a10_pkg), "Android 10 app must be migrated and listed: {listed_pkgs:?}");
@@ -5124,6 +5439,34 @@ mod tests {
         assert!(installed_apk_path(&dirs, a11_pkg).is_file());
         assert_eq!(installed_split_apk_paths(&dirs, a11_pkg).len(), 1);
         assert!(app_obb_dir(&dirs, a11_pkg).join("main.1.org.legacy.eleven.obb").is_file());
+        // Verify private files, databases, shared_prefs, and scoped external files migrated cleanly!
+        let a10_data = app_data_dir(&dirs, a10_pkg);
+        assert_eq!(fs::read(a10_data.join("files/sub/note.txt")).expect("migrated note"), b"user-note");
+        assert_eq!(fs::read(a10_data.join("databases/app.db")).expect("migrated db"), b"sqlite-bytes");
+        assert_eq!(fs::read(a10_data.join("shared_prefs/prefs.xml")).expect("migrated prefs"), b"<map/>");
+        assert!(!a10_data.join("cache").exists(), "ephemeral cache must not be migrated");
+        assert!(!a10_data.join("code_cache").exists(), "ephemeral code_cache must not be migrated");
+        assert!(!a10_data.join("files/stolen.txt").exists(), "symlinks inside legacy data must never be followed");
+        // Migrated user data must remain writable (0o600) so the app can update databases/prefs.
+        let db_mode = fs::metadata(a10_data.join("databases/app.db")).expect("db meta").permissions().mode() & 0o777;
+        assert_eq!(db_mode, 0o600);
+        let a11_data = app_data_dir(&dirs, a11_pkg);
+        assert_eq!(fs::read(a11_data.join("shared_prefs/settings.xml")).expect("a11 prefs"), b"<settings/>");
+        assert_eq!(fs::read(a11_data.join("files/savegame.dat")).expect("a11 ext save"), b"save-42");
+        // Re-running data migration must copy missing files without overwriting newer runtime data.
+        fs::write(a11_data.join("files/keep_new.dat"), b"newer-data").expect("write newer");
+        fs::write(a11_ext_files.join("keep_new.dat"), b"older-legacy").expect("write older");
+        fs::write(a11_ext_files.join("recovered.dat"), b"recovered-data").expect("write recovered");
+        migrate_legacy_waydroid_app_data(&dirs, a11_pkg).expect("idempotent data migration");
+        assert_eq!(fs::read(a11_data.join("files/keep_new.dat")).expect("preserve newer"), b"newer-data");
+        assert_eq!(fs::read(a11_data.join("files/recovered.dat")).expect("copy missing"), b"recovered-data");
+        assert!(load_app_machine_id(&dirs, a10_pkg).is_some(), "migrated a10 must get scoped machine-id");
+        assert!(load_app_machine_id(&dirs, a11_pkg).is_some(), "migrated a11 must get scoped machine-id");
+        assert_ne!(
+            load_app_machine_id(&dirs, a10_pkg),
+            load_app_machine_id(&dirs, a11_pkg),
+            "migrated apps must get distinct scoped machine-ids"
+        );
         assert!(!apps_dir.join("waydroid.org.legacy.ten.desktop").exists(), "legacy leak must be scrubbed");
         assert!(!a10_dir.exists(), "migrated Android 10 legacy dir must be cleaned");
         assert!(!a11_dir.exists(), "migrated Android 11+ legacy dir must be cleaned");
