@@ -8,9 +8,10 @@ of each character, line heights, the height of a few letters, the slant, underli
 """
 
 import os
+import shutil
+import subprocess
 import sys
 import traceback
-from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -24,7 +25,6 @@ from sizes import write_sizes
 from source import Source
 from styles import STYLES, Style
 from target import Target, write_numbers
-from ttfautohint import ttfautohint
 
 # Characters that look the same: a font with one of them has both
 SAME = {0xB5: 0x3BC, 0x3BC: 0xB5, 0x2126: 0x3A9, 0x2206: 0x394}
@@ -48,26 +48,18 @@ SHAPED = (
     range(0xAC00, 0xD800),
 )
 CYRILLIC, DIGITS = range(0x400, 0x530), range(0x30, 0x3A)
-# GDI answers which character sets a font has from flags. This is the character to look for, by the number of the flag.
-CHARACTER_SETS = {
-    0: 0x41,
-    1: 0x159,
-    2: 0x431,
-    3: 0x3B1,
-    4: 0x11F,
-    5: 0x5D0,
-    6: 0x627,
-    7: 0x105,
-    8: 0x1EA1,
-    16: 0xE01,
-    17: 0x3042,
-    18: 0x4E00,
-    19: 0xAC00,
-    20: 0x4E00,
-    21: 0xAC00,
-}
-SYMBOL_SET = 31
+SYMBOL_SET = 1 << 31
 PURPOSE = "Free font with the widths and line heights that Windows apps expect"
+# For all sizes at which programs show text. The file doesn't say how it was hinted.
+HINTING = (
+    "--hinting-range-min=6",
+    "--hinting-range-max=60",
+    "--hinting-limit=200",
+    "--increase-x-height=0",
+    "--default-script=latn",
+    "--fallback-script=none",
+    "--no-info",
+)
 # Fonts with a smaller em get this one
 LEAST_EM, USUAL_EM = 1000, 2048
 
@@ -185,18 +177,9 @@ def set_names(font: Font, job: Style, sources: list[Font]) -> str:
     return short
 
 
-def character_sets(target: Target, cmap: Mapping[int, str]) -> int:
-    """Return the flags of the Windows font, without the scripts that the new font doesn't have."""
-    flags = target.character_sets[0]
-    for flag, code in CHARACTER_SETS.items():
-        if code not in cmap:
-            flags &= ~(1 << flag)
-    return flags if is_symbol(target) else flags | 1
-
-
 def is_symbol(target: Target) -> bool:
     """Tell whether Windows reports a font of symbols."""
-    return bool(target.character_sets and target.character_sets[0] >> SYMBOL_SET)
+    return bool(target.character_sets[0] & SYMBOL_SET)
 
 
 def assemble(job: Style, target: Target, glyphs: Glyphs, em: int) -> Builder:
@@ -226,6 +209,7 @@ def assemble(job: Style, target: Target, glyphs: Glyphs, em: int) -> Builder:
         yStrikeoutSize=round(target.strike[0] * scale),
         yStrikeoutPosition=round(target.strike[1] * scale),
         achVendID="NEOD",
+        # Also those that the letters come from linked fonts for: GDI chooses a font by these flags (#307).
         ulCodePageRange1=target.character_sets[0],
         ulCodePageRange2=target.character_sets[1],
         usDefaultChar=0,
@@ -234,7 +218,6 @@ def assemble(job: Style, target: Target, glyphs: Glyphs, em: int) -> Builder:
     )
     fields(font["OS/2"].panose, **dict(zip(PANOSE, target.panose, strict=True)))
     font["OS/2"].recalcUnicodeRanges(font)
-    fields(font["OS/2"], ulCodePageRange1=character_sets(target, glyphs.cmap))
     builder.setupPost(
         keepGlyphNames=False,
         underlinePosition=round(target.under[1] * scale),
@@ -290,19 +273,15 @@ def finish(path: Path, target: Target, scale: float) -> None:
 
 def hint(path: Path, *, symbol: bool) -> None:
     """Add instructions that put level strokes on whole pixels, made by ttfautohint."""
-    data = ttfautohint(
-        in_buffer=path.read_bytes(),
-        hinting_range_min=6,
-        hinting_range_max=60,
-        hinting_limit=200,
-        increase_x_height=0,
-        default_script="latn",
-        fallback_script="none",
-        symbol=symbol,
-        no_info=True,
-        epoch=0,
-    )
-    path.write_bytes(data)
+    program = shutil.which("ttfautohint")
+    if not program:
+        message = "ttfautohint is not installed"
+        raise FileNotFoundError(message)
+    plain = path.replace(path.with_suffix(".plain"))
+    options = ["--symbol"] if symbol else []
+    command = [program, *HINTING, *options, str(plain), str(path)]
+    subprocess.run(command, check=True, env={**os.environ, "SOURCE_DATE_EPOCH": "0"})  # noqa: S603 - our own files
+    plain.unlink()
 
 
 def try_to_build(job: Style) -> str:

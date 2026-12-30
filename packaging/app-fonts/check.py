@@ -96,6 +96,7 @@ def compare_numbers(target: Target, font: Font, scale: float) -> Iterator[str]:
         ("same width is", [font["post"].isFixedPitch], [target.same_width]),
         ("subscript is", below, [round(value * scale) for value in target.subscript]),
         ("superscript is", above, [round(value * scale) for value in target.superscript]),
+        ("character sets are", [measures.ulCodePageRange1, measures.ulCodePageRange2], target.character_sets),
     ):
         if have != want:
             yield f"{name} {have}, Windows {want}"

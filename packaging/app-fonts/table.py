@@ -3,22 +3,32 @@
 fonts.txt has every font file, its name, and the Windows font it stands in for (crates/neodesk-compat-core reads it):
 
 file|family|style|Windows font|name in the font list of Windows|file on Windows|
-full name|PostScript name|family|style|family|style
+full name|PostScript name|family|style|family|style|character sets of linked fonts
 
 The name in the list and the file on Windows are empty for a font that is a further part of a file there (cambria.ttc
 has Cambria and Cambria Math). They come from map/files.txt, the font list in the registry of a new Windows 11.
 
-The last six are the names of the font on Windows, as DirectWrite reports them there (map/fontnames.txt). NeoDesk writes
+The next six are the names of the font on Windows, as DirectWrite reports them there (map/fontnames.txt). NeoDesk writes
 them into the copies that it makes for Windows apps. After the full name and the PostScript name come the typographic
 family and style. They are empty for a font that has none: Segoe UI Light is a family of its own for most programs, and
 the light style of Segoe UI for others. The last two are the family and style that DirectWrite lists the font under.
 They are only there if DirectWrite would get them wrong from the other names: it doesn't know the word "Semilight".
+
+On Windows, GDI takes Segoe UI also for Chinese text, although it has no Chinese characters: other fonts are linked to
+it. The last field says for which character sets it does that (measured/accepted.txt.xz), as hexadecimal flags like
+those in the OS/2 table of a font. It is empty for a font without linked ones.
 """
 
-from common import HERE
+from common import HERE, measured
 from styles import STYLES, Style
 
 NAMES = {"Regular": "", "Bold": "Bold", "Italic": "Italic", "Bold Italic": "BoldItalic"}
+# GDI's names of fonts are cut at this length
+LONGEST = 31
+# Western to Vietnamese, Thai, Japanese, Chinese, and Korean. Not the sets of old systems, and not the one of symbols.
+CHARACTER_SETS = 0x001F01FF
+# The set of text from DOS. A font has it if it has the code page for such text, which was 437 on the measured system.
+DOS_SET, DOS_CODE_PAGE = 1 << 30, 1 << 31
 SYMBOLS = (
     ("wingding.ttf", "Wingdings", "Wingdings"),
     ("webdings.ttf", "Webdings", "Webdings"),
@@ -96,8 +106,23 @@ FONTCONFIG = """<?xml version="1.0"?>
 
 def rows() -> list[tuple[str, ...]]:
     """Return the lines of fonts.txt, sorted by name and style."""
-    files, names = read("files.txt"), read("fontnames.txt")
-    return [row + files.get(row[0], ("", "")) + names[row[0]] for row in base_rows()]
+    files, names, linked = read("files.txt"), read("fontnames.txt"), linked_sets()
+    return [
+        row + files.get(row[0], ("", "")) + names[row[0]] + (linked.get(row[3][:LONGEST], ""),) for row in base_rows()
+    ]
+
+
+def linked_sets() -> dict[str, str]:
+    """Return the character sets that a Windows font only has because other fonts are linked to it."""
+    more = {}
+    for line in measured("accepted"):
+        name, *flags = line.split("|")
+        own, code_pages, taken = (int(value, 16) for value in flags)
+        own = own & CHARACTER_SETS | (DOS_SET if code_pages & DOS_CODE_PAGE else 0)
+        linked = taken & ~own & (CHARACTER_SETS | DOS_SET)
+        if linked:
+            more[name] = f"{linked:x}"
+    return more
 
 
 def read(name: str) -> dict[str, tuple[str, ...]]:

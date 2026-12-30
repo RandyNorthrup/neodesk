@@ -911,6 +911,9 @@ const LINKED_FONTS: [&str; 73] = [
     "PlangothicP2-Regular.ttf,Plangothic P2",
 ];
 
+/// The font that others take the frames of text from DOS from. As on Windows, it makes them have `OEM_CHARSET` (#310).
+const DOS_FONT: &str = "msgothic.ttc,MS Gothic";
+
 /// Which form of the Han characters a language uses, as in the names of the Noto CJK fonts. Windows goes by the language
 /// of the system too, and uses the Japanese forms where the language has none of its own.
 fn han_form(language: &str) -> &'static str {
@@ -927,9 +930,10 @@ fn han_form(language: &str) -> &'static str {
 /// The complete list of linked fonts, with the Han characters as `language` writes them.
 fn linked_fonts(language: &str) -> Vec<String> {
     let own = han_form(language);
-    let han = std::iter::once(own).chain(["JP", "SC", "KR"].into_iter().filter(|form| *form != own));
+    let han = std::iter::once(own).chain(["JP", "SC", "KR", "TC"].into_iter().filter(|form| *form != own));
     let mut fonts: Vec<String> = LINKED_FONTS.iter().map(ToString::to_string).collect();
     fonts.splice(1..1, han.map(|form| format!("NotoSansCJK-Regular.ttc,Noto Sans CJK {form}")));
+    fonts.push(DOS_FONT.to_owned());
     fonts
 }
 
@@ -1002,6 +1006,9 @@ pub struct AppFont {
     pub listed_family: &'static str,
     /// The style in that family.
     pub listed_style: &'static str,
+    /// The character sets that Windows takes it for although it has no letters for them: other fonts are linked to it.
+    /// Flags as in the `OS/2` table of a font.
+    pub linked_sets: u32,
 }
 
 impl AppFont {
@@ -1009,6 +1016,46 @@ impl AppFont {
     #[must_use]
     pub fn file_for_apps(&self) -> &'static str {
         if self.windows_file.is_empty() { self.file } else { self.windows_file }
+    }
+
+    /// The fonts that are linked to it, for `FontLink\SystemLink`. When a program asks for a font together with a character
+    /// set, GDI only takes the font if it or one of these has the set (#307), and what the font doesn't have comes from
+    /// these first.
+    fn links(&self, language: &str) -> Vec<String> {
+        const LETTERS: u32 = 0x1FE;
+        const THAI: u32 = 1 << 16;
+        const SIMPLIFIED_CHINESE: u32 = 1 << 18;
+        const TRADITIONAL_CHINESE: u32 = 1 << 20;
+        const HAN: u32 = 0x1E_0000;
+        const DOS: u32 = 1 << 30;
+
+        let own = HAN_FONTS.iter().find(|(name, ..)| *name == self.stands_for);
+        let (form, serif) = own.map_or_else(|| (han_form(language), false), |(_, form, serif)| (*form, *serif));
+        let kind = if serif { "Serif" } else { "Sans" };
+        let noto = |form| format!("Noto{kind}CJK-Regular.ttc,Noto {kind} CJK {form}");
+        // each form of the Noto fonts only has one of the Chinese character sets
+        let (other_set, other_form) =
+            if matches!(form, "TC" | "HK") { (SIMPLIFIED_CHINESE, "SC") } else { (TRADITIONAL_CHINESE, "TC") };
+
+        let mut links = Vec::new();
+        if own.is_some() {
+            links.push(noto(form));
+        }
+        if self.linked_sets & THAI != 0 {
+            links.push("tahoma.ttf,Tahoma".into());
+        } else if self.linked_sets & LETTERS != 0 {
+            links.push("segoeui.ttf,Segoe UI".into());
+        }
+        if own.is_none() && self.linked_sets & HAN != 0 {
+            links.extend([LINKED_FONTS[0].into(), noto(form)]);
+        }
+        if self.linked_sets & other_set != 0 {
+            links.push(noto(other_form));
+        }
+        if self.linked_sets & DOS != 0 {
+            links.push(DOS_FONT.into());
+        }
+        links
     }
 }
 
@@ -1036,6 +1083,7 @@ pub fn app_fonts() -> impl Iterator<Item = AppFont> {
             typographic_style: part.next()?,
             listed_family: part.next()?,
             listed_style: part.next()?,
+            linked_sets: u32::from_str_radix(part.next()?, 16).unwrap_or_default(),
         })
     })
 }
@@ -1117,12 +1165,10 @@ fn render_fonts(out: &mut String, language: &str) {
     // Wine takes what a font doesn't have from its own list first, then from the list of Tahoma (#144).
     out.push_str("\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink]\r\n");
     let _ = write!(out, "\"Tahoma\"={}\r\n", encode_reg_multi_sz(&linked_fonts(language)));
-    out.push_str("\"Microsoft Sans Serif\"=-\r\n");
-    for font in app_fonts() {
-        if let Some((_, form, serif)) = HAN_FONTS.iter().find(|(name, ..)| *name == font.stands_for) {
-            let kind = if *serif { "Serif" } else { "Sans" };
-            let link = format!("Noto{kind}CJK-Regular.ttc,Noto {kind} CJK {form}");
-            let _ = write!(out, "\"{}\"={}\r\n", font.full_name, encode_reg_multi_sz(&[link]));
+    for font in app_fonts().filter(|font| font.stands_for != "Tahoma") {
+        let links = font.links(language);
+        if !links.is_empty() {
+            let _ = write!(out, "\"{}\"={}\r\n", font.full_name, encode_reg_multi_sz(&links));
         }
     }
     out.push_str("\r\n");
@@ -2188,24 +2234,25 @@ mod tests {
             "NeoDeskEmoji.ttf,NeoDesk Emoji",
             "PlangothicP1-Regular.ttf,Plangothic P1",
             "PlangothicP2-Regular.ttf,Plangothic P2",
+            DOS_FONT,
         ];
-        assert_eq!(fonts[fonts.len() - 3..], last);
+        assert_eq!(fonts[fonts.len() - last.len()..], last);
         for (language, forms) in [
-            ("en_US.UTF-8", ["JP", "SC", "KR"].as_slice()),
-            ("ja_JP.UTF-8", &["JP", "SC", "KR"]),
-            ("zh_CN.UTF-8", &["SC", "JP", "KR"]),
-            ("zh-Hans", &["SC", "JP", "KR"]),
+            ("en_US.UTF-8", ["JP", "SC", "KR", "TC"].as_slice()),
+            ("ja_JP.UTF-8", &["JP", "SC", "KR", "TC"]),
+            ("zh_CN.UTF-8", &["SC", "JP", "KR", "TC"]),
+            ("zh-Hans", &["SC", "JP", "KR", "TC"]),
             ("zh_TW.UTF-8", &["TC", "JP", "SC", "KR"]),
-            ("zh_HK", &["HK", "JP", "SC", "KR"]),
-            ("ko_KR.UTF-8@x", &["KR", "JP", "SC"]),
-            ("kok_IN", &["JP", "SC", "KR"]),
-            ("", &["JP", "SC", "KR"]),
+            ("zh_HK", &["HK", "JP", "SC", "KR", "TC"]),
+            ("ko_KR.UTF-8@x", &["KR", "JP", "SC", "TC"]),
+            ("kok_IN", &["JP", "SC", "KR", "TC"]),
+            ("", &["JP", "SC", "KR", "TC"]),
         ] {
             let fonts = linked_fonts(language);
             for (n, form) in forms.iter().enumerate() {
                 assert_eq!(fonts[n + 1], format!("NotoSansCJK-Regular.ttc,Noto Sans CJK {form}"), "{language}");
             }
-            assert_eq!(fonts.len(), LINKED_FONTS.len() + forms.len(), "{language}");
+            assert_eq!(fonts.len(), LINKED_FONTS.len() + forms.len() + 1, "{language}");
         }
     }
 
@@ -2302,10 +2349,35 @@ mod tests {
             let font = app_fonts().find(|font| font.stands_for == name).expect(name);
             assert!(links.contains(&link(font.full_name)), "{name}: {form}");
         }
-        let china = encode_reg_multi_sz(&["NotoSansCJK-Regular.ttc,Noto Sans CJK SC"]);
-        assert!(links.contains(&format!("\"Microsoft YaHei Bold\"={china}")));
-        let song = encode_reg_multi_sz(&["NotoSerifCJK-Regular.ttc,Noto Serif CJK SC"]);
-        assert!(links.contains(&format!("{}{song}", link("SimSun"))));
+        let japan = ["NotoSans-Regular.ttf,Noto Sans", "NotoSansCJK-Regular.ttc,Noto Sans CJK JP"];
+        let taiwan = "NotoSansCJK-Regular.ttc,Noto Sans CJK TC";
+        let semibold = encode_reg_multi_sz(&[japan[0], japan[1], taiwan, DOS_FONT]);
+        assert!(links.contains(&format!("\"Segoe UI Semibold Italic\"={semibold}\r\n")));
+        assert_eq!(links.matches("\"Tahoma").count(), 1, "it has the complete list, which is for all fonts");
+    }
+
+    #[test]
+    fn a_font_is_taken_for_the_character_sets_that_it_has_on_windows() {
+        let links = |name: &str, language: &str| {
+            let font = app_fonts().find(|font| font.full_name == name).expect(name);
+            font.links(language).iter().map(|link| link.split_once(',').unwrap().1.to_owned()).collect::<Vec<_>>()
+        };
+        let (noto, dos) = ("Noto Sans", "MS Gothic");
+        for (name, language, linked) in [
+            ("Segoe UI", "en_US.UTF-8", ["Tahoma", noto, "Noto Sans CJK JP", "Noto Sans CJK TC", dos].as_slice()),
+            ("Segoe UI Bold", "zh_TW.UTF-8", &["Tahoma", noto, "Noto Sans CJK TC", "Noto Sans CJK SC", dos]),
+            ("Microsoft Sans Serif", "ko_KR.UTF-8", &[noto, "Noto Sans CJK KR", "Noto Sans CJK TC", dos]),
+            ("Ebrima", "en_US.UTF-8", &["Segoe UI", noto, "Noto Sans CJK JP", "Noto Sans CJK TC"]),
+            ("SimSun", "ja_JP.UTF-8", &["Noto Serif CJK SC", "Tahoma", "Noto Serif CJK TC"]),
+            ("Microsoft JhengHei", "en_US.UTF-8", &["Noto Sans CJK TC", "Segoe UI", "Noto Sans CJK SC"]),
+            ("MS Gothic", "en_US.UTF-8", &["Noto Sans CJK JP", "Noto Sans CJK TC"]),
+            // On Windows it has the characters itself.
+            ("Microsoft JhengHei Light", "en_US.UTF-8", &["Noto Sans CJK TC"]),
+            // A program that asks for it together with Chinese gets another font.
+            ("Arial", "en_US.UTF-8", &[]),
+        ] {
+            assert_eq!(links(name, language), linked, "{name}, {language}");
+        }
     }
 
     #[test]

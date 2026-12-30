@@ -6,7 +6,7 @@ Windows apps ask for the fonts of Windows by name, and lay out their windows by 
 |---|---|
 | the width of every character, at every size | all up to 254 pixels |
 | line height at every size from 1 to 255 pixels, and the size of the letters for a line of a given height | all, and at which sizes the font has a table for it |
-| line height for browsers, superscript and subscript, slope of italics, underline and strikeout, x-height, average width, character sets | all but the last two |
+| line height for browsers, superscript and subscript, slope of italics, underline and strikeout, x-height, average width, character sets | all but x-height and average width |
 | where the width of a letter comes from that Windows makes bold itself (`sizes.py` tells about it) | all |
 | kerning pairs and joined letters (`fi`, `ffl`) | |
 | the box for a character that the font doesn't have | all |
@@ -47,7 +47,7 @@ The maker's mark `NEOD` in the files tells NeoDesk and Wine that they are stand-
   FONT_SOURCES=<folder> FONT_OUT=out python build.py "Segoe UI"
   ```
 
-  `build.py` needs `fonttools` and `ttfautohint-py`.
+  `build.py` needs `fonttools`, `pyclipper`, and the program `ttfautohint`.
 
 ## Licenses
 

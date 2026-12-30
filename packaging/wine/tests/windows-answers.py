@@ -29,6 +29,7 @@ LIBRARIES = {
     "new-fonts": ["-lgdi32", "-ladvapi32"],
     "font-versions": ["-lgdi32"],
     "font-names": ["-lgdi32", "-ldwrite"],
+    "font-choice": ["-lgdi32"],
     "font-weights": ["-lgdi32"],
     "font-sizes": ["-lgdi32"],
     "letter-boxes": ["-lgdi32"],
@@ -370,6 +371,81 @@ widths partly in a table, normal and bold:
     100:73/74,33/34,75/76  101:68/68,29/29,71/70  151:102/101,43/43,106/104  230:156/154,65/65,161/159
 a mark without a width and a very narrow letter, bold: 0,0 0,2 0,0 0,2 0,0 0,2 0,0 6,0
 the font with bold widths of its own: yes
+""",
+    "font-choice": """Zz Western
+  0: Zz Western, Zz Western, Zz Western, Zz Western
+  1: Zz Western (0), Zz Western (0), Zz Western (0), Zz Western (0)
+  204: Arial, Times New Roman, Courier New, Consolas
+  177: Arial, Times New Roman, Courier New, Courier New
+  222: Leelawadee UI
+  128: MS PGothic, MS Gothic, MS Gothic
+  134: SimSun, NSimSun, NSimSun
+  2: Wingdings, Symbol, Wingdings, Symbol
+  255: Arial, Times New Roman, Courier New, Consolas
+Zz Japanese
+  0: Zz Japanese, Zz Japanese, Zz Japanese, Zz Japanese
+  1: Zz Japanese (0), Zz Japanese (0), Zz Japanese (0), Zz Japanese (0)
+  204: Arial, Times New Roman, Courier New, Consolas
+  177: Arial, Times New Roman, Courier New, Courier New
+  222: Leelawadee UI
+  128: Zz Japanese, Zz Japanese, Zz Japanese
+  134: SimSun, NSimSun, NSimSun
+  2: Wingdings, Symbol, Wingdings, Symbol
+  255: Arial, Times New Roman, Courier New, Consolas
+Zz Dos
+  0: Zz Dos, Zz Dos, Zz Dos, Zz Dos
+  1: Zz Dos (0), Zz Dos (0), Zz Dos (0), Zz Dos (0)
+  204: Arial, Times New Roman, Courier New, Consolas
+  177: Arial, Times New Roman, Courier New, Courier New
+  222: Leelawadee UI
+  128: MS PGothic, MS Gothic, MS Gothic
+  134: SimSun, NSimSun, NSimSun
+  2: Wingdings, Symbol, Wingdings, Symbol
+  255: Arial, Times New Roman, Courier New, Consolas
+Zz Dos Page
+  0: Zz Dos Page, Zz Dos Page, Zz Dos Page, Zz Dos Page
+  1: Zz Dos Page (0), Zz Dos Page (0), Zz Dos Page (0), Zz Dos Page (0)
+  204: Arial, Times New Roman, Courier New, Consolas
+  177: Arial, Times New Roman, Courier New, Courier New
+  222: Leelawadee UI
+  128: MS PGothic, MS Gothic, MS Gothic
+  134: SimSun, NSimSun, NSimSun
+  2: Wingdings, Symbol, Wingdings, Symbol
+  255: Zz Dos Page, Zz Dos Page, Zz Dos Page, Zz Dos Page
+Zz Other Page
+  0: Zz Other Page, Zz Other Page, Zz Other Page, Zz Other Page
+  1: Zz Other Page (0), Zz Other Page (0), Zz Other Page (0), Zz Other Page (0)
+  204: Arial, Times New Roman, Courier New, Consolas
+  177: Arial, Times New Roman, Courier New, Courier New
+  222: Leelawadee UI
+  128: MS PGothic, MS Gothic, MS Gothic
+  134: SimSun, NSimSun, NSimSun
+  2: Wingdings, Symbol, Wingdings, Symbol
+  255: Arial, Times New Roman, Courier New, Consolas
+Zz Sign
+  0: Arial, Times New Roman, Courier New, Courier New
+  1: Zz Sign (2), Zz Sign (2), Zz Sign (2), Zz Sign (2)
+  204: Arial, Times New Roman, Courier New, Consolas
+  177: Arial, Times New Roman, Courier New, Courier New
+  222: Leelawadee UI
+  128: MS PGothic, MS Gothic, MS Gothic
+  134: SimSun, NSimSun, NSimSun
+  2: Zz Sign, Zz Sign, Zz Sign, Zz Sign
+  255: Arial, Times New Roman, Courier New, Consolas
+No Such Font
+  0: Arial, Times New Roman, Courier New, Courier New
+  1: Arial (0), Times New Roman (0), Courier New (0), Courier New (0)
+  204: Arial, Times New Roman, Courier New, Consolas
+  177: Arial, Times New Roman, Courier New, Courier New
+  222: Leelawadee UI
+  128: MS PGothic, MS Gothic, MS Gothic
+  134: SimSun, NSimSun, NSimSun
+  2: Wingdings, Symbol, Wingdings, Symbol
+  255: Arial, Times New Roman, Courier New, Consolas
+@No Such Font
+  128: @MS PGothic, @MS Gothic, @MS Gothic
+  134: @SimSun, @NSimSun, @NSimSun
+byte C9: letter letter corner corner
 """,
     "font-names": """four styles
   Zz
