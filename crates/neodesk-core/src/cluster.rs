@@ -1998,6 +1998,25 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex_encode(&sha256(data))
 }
 
+/// Stream a file in 64 KiB chunks and return its lowercase hex SHA-256 digest.
+///
+/// # Errors
+/// Returns an I/O error if the file cannot be opened or read.
+pub fn sha256_file_hex(path: &Path) -> std::io::Result<String> {
+    use std::io::Read as _;
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256Hasher::new();
+    let mut buf = vec![0_u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex_encode(&hasher.finalize()))
+}
+
 /// Canonical RPC body string for `EncodeChunk` so EVERY parameter AND the exact raw media payload
 /// SHA-256 digest are cryptographically bound into `RpcAuth::auth_mac`.
 #[must_use]

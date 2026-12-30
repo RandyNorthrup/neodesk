@@ -71,6 +71,7 @@ ifuse
 android-udev
 android-tools
 android-translation-layer-neodesk
+passt
 openxr
 steam-devices
 bolt

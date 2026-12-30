@@ -220,12 +220,12 @@ install_ggml_rpc() {
 }
 
 install_atl() {
-	if [ -x /usr/bin/android-translation-layer ]; then
+	if [ -x /usr/bin/android-translation-layer ] && [ -x /usr/bin/pasta ]; then
 		return 0
 	fi
-	echo "==> Installing NeoDesk direct-on-Linux Android runtime (android-translation-layer-neodesk)..."
+	echo "==> Installing NeoDesk direct-on-Linux Android runtime (android-translation-layer-neodesk + passt)..."
 	# `--ask 4` cleanly replaces any legacy `waydroid` package on upgraded installs.
-	if sudo pacman -S --noconfirm --needed --ask 4 android-translation-layer-neodesk >/dev/null 2>&1; then
+	if sudo pacman -S --noconfirm --needed --ask 4 android-translation-layer-neodesk passt >/dev/null 2>&1; then
 		return 0
 	fi
 	local atl_work="$WORK/atl"

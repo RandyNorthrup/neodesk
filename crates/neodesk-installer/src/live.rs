@@ -140,6 +140,7 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "android-udev",
     "android-tools",
     "android-translation-layer-neodesk",
+    "passt",
     "bolt",
     "fwupd",
     "usb_modeswitch",

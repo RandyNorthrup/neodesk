@@ -53,7 +53,7 @@ pub const PROTECTED: [&str; 20] = [
 ///
 /// Installed automatically by `packaging/arch/PKGBUILD` (`depends`) and enforced during first-run setup
 /// (`neodesk-setup` -> `neodesk-helper install-system-components`).
-pub const MANDATORY_SYSTEM_PACKAGES: [&str; 53] = [
+pub const MANDATORY_SYSTEM_PACKAGES: [&str; 54] = [
     "xorg-xwayland",
     "wine",
     "wine-mono",
@@ -80,6 +80,7 @@ pub const MANDATORY_SYSTEM_PACKAGES: [&str; 53] = [
     "upower",
     "fprintd",
     "bubblewrap",
+    "passt",
     "wf-recorder",
     "ffmpeg",
     "gst-plugins-good",
@@ -443,6 +444,8 @@ mod tests {
             "bluez",
             "bluez-utils",
             "plymouth",
+            "bubblewrap",
+            "passt",
             "android-translation-layer-neodesk",
         ] {
             assert!(is_protected_package(pkg), "expected {pkg} to be protected");

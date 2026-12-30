@@ -1,3 +1,51 @@
+diff --git a/src/api-impl-jni/content/android_content_Context.c b/src/api-impl-jni/content/android_content_Context.c
+index 4480d45..983c2cf 100644
+--- a/src/api-impl-jni/content/android_content_Context.c
++++ b/src/api-impl-jni/content/android_content_Context.c
+@@ -149,11 +149,23 @@ void update_config_for_window(GtkWindow *window)
+ 
+ JNIEXPORT void JNICALL Java_android_content_Context_nativeOpenFile(JNIEnv *env, jclass class, jint fd)
+ {
++	int dup_fd = dup(fd);
++	if (dup_fd < 0)
++		return;
+ 	GDBusConnection *connection = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
++	if (!connection) {
++		close(dup_fd);
++		return;
++	}
+ 	OpenURI *openuri = open_uri_proxy_new_sync(connection, 0, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", NULL, NULL);
++	if (!openuri) {
++		close(dup_fd);
++		g_object_unref(connection);
++		return;
++	}
+ 	GVariantBuilder opt_builder;
+ 	g_variant_builder_init(&opt_builder, G_VARIANT_TYPE_VARDICT);
+-	GUnixFDList *fd_list = g_unix_fd_list_new_from_array(&fd, 1);
++	GUnixFDList *fd_list = g_unix_fd_list_new_from_array(&dup_fd, 1);
+ 	open_uri_call_open_file_sync(openuri, "", g_variant_new("h", 0), g_variant_builder_end(&opt_builder), fd_list, NULL, NULL, NULL, NULL);
+ 	g_object_unref(fd_list);
+ 	g_object_unref(openuri);
+diff --git a/src/api-impl-jni/generated_headers/android_view_RenderNode.h b/src/api-impl-jni/generated_headers/android_view_RenderNode.h
+index 44bbb9a..557151a 100644
+--- a/src/api-impl-jni/generated_headers/android_view_RenderNode.h
++++ b/src/api-impl-jni/generated_headers/android_view_RenderNode.h
+@@ -47,6 +47,14 @@ JNIEXPORT jlong JNICALL Java_android_view_RenderNode_nativeTransform
+ JNIEXPORT jlong JNICALL Java_android_view_RenderNode_nativeClip
+   (JNIEnv *, jobject, jlong, jfloat, jfloat, jfloat, jfloat);
+ 
++/*
++ * Class:     android_view_RenderNode
++ * Method:    nativeOpacity
++ * Signature: (JF)J
++ */
++JNIEXPORT jlong JNICALL Java_android_view_RenderNode_nativeOpacity
++  (JNIEnv *, jobject, jlong, jfloat);
++
+ /*
+  * Class:     android_view_RenderNode
+  * Method:    nativeUnref
 diff --git a/src/api-impl-jni/generated_headers/android_widget_TextView.h b/src/api-impl-jni/generated_headers/android_widget_TextView.h
 index c73343b..0560f02 100644
 --- a/src/api-impl-jni/generated_headers/android_widget_TextView.h
@@ -12,11 +60,58 @@ index c73343b..0560f02 100644
  #ifdef __cplusplus
  }
  #endif
+diff --git a/src/api-impl-jni/graphics/android_atl_GskCanvas.c b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
+index 9fb978d..b1931ad 100644
+--- a/src/api-impl-jni/graphics/android_atl_GskCanvas.c
++++ b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
+@@ -213,6 +213,8 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1pop(JNIEnv *env, jclas
+ 
+ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1drawRenderNode(JNIEnv *env, jclass this_class, jlong snapshot_ptr, jlong node_ptr)
+ {
++	if (!snapshot_ptr || !node_ptr)
++		return;
+ 	GdkSnapshot *snapshot = GTK_SNAPSHOT(_PTR(snapshot_ptr));
+ 	GskRenderNode *node = _PTR(node_ptr);
+ 	gtk_snapshot_append_node(snapshot, node);
+diff --git a/src/api-impl-jni/graphics/android_view_RenderNode.c b/src/api-impl-jni/graphics/android_view_RenderNode.c
+index a452398..8fcafd5 100644
+--- a/src/api-impl-jni/graphics/android_view_RenderNode.c
++++ b/src/api-impl-jni/graphics/android_view_RenderNode.c
+@@ -59,6 +59,15 @@ static GskRenderNode *patch_node(GskRenderNode *node, GskRenderNode *old_child,
+ 			gsk_render_node_unref(child);
+ 			break;
+ 		}
++		case GSK_OPACITY_NODE: {
++			GskRenderNode *child = patch_node(gsk_opacity_node_get_child(node), old_child, new_child);
++			if (child != gsk_opacity_node_get_child(node))
++				new_node = gsk_opacity_node_new(child, gsk_opacity_node_get_opacity(node));
++			else
++				new_node = gsk_render_node_ref(node);
++			gsk_render_node_unref(child);
++			break;
++		}
+ 		default:
+ 			new_node = gsk_render_node_ref(node);
+ 	}
+@@ -100,6 +109,13 @@ JNIEXPORT jlong JNICALL Java_android_view_RenderNode_nativeClip(JNIEnv *env, job
+ 	return _INTPTR(clipped_node);
+ }
+ 
++JNIEXPORT jlong JNICALL Java_android_view_RenderNode_nativeOpacity(JNIEnv *env, jobject this, jlong node_ptr, jfloat opacity)
++{
++	GskRenderNode *node = _PTR(node_ptr);
++	GskRenderNode *opacity_node = gsk_opacity_node_new(node, opacity);
++	return _INTPTR(opacity_node);
++}
++
+ JNIEXPORT void JNICALL Java_android_view_RenderNode_nativeUnref(JNIEnv *env, jobject this, jlong node_ptr)
+ {
+ 	if (node_ptr != 0)
 diff --git a/src/api-impl-jni/widgets/android_widget_TextView.c b/src/api-impl-jni/widgets/android_widget_TextView.c
-index e59b652..4047f4e 100644
+index e59b652..53d0202 100644
 --- a/src/api-impl-jni/widgets/android_widget_TextView.c
 +++ b/src/api-impl-jni/widgets/android_widget_TextView.c
-@@ -9,10 +9,29 @@
+@@ -9,10 +9,46 @@
  
  static GtkLabel *box_get_label(JNIEnv *env, GtkWidget *box)
  {
@@ -37,8 +132,25 @@ index e59b652..4047f4e 100644
 +	GtkLabel *label = box_get_label(env, _PTR(widget_ptr));
 +	if (!label)
 +		return;
-+	gtk_label_set_xalign(label, xalign);
-+	gtk_label_set_yalign(label, yalign);
++	GtkWidget *w = GTK_WIDGET(label);
++	gtk_widget_set_hexpand(w, TRUE);
++	gtk_widget_set_vexpand(w, TRUE);
++	/* Use widget halign/valign instead of label xalign/yalign so labels inside narrow or
++	 * zero-sized allocations never shift to negative x/y offsets and clip the leading text. */
++	gtk_label_set_xalign(label, 0.f);
++	gtk_label_set_yalign(label, 0.f);
++	GtkAlign halign = GTK_ALIGN_START;
++	if (xalign >= 0.75f)
++		halign = GTK_ALIGN_END;
++	else if (xalign >= 0.25f)
++		halign = GTK_ALIGN_CENTER;
++	gtk_widget_set_halign(w, halign);
++	GtkAlign valign = GTK_ALIGN_START;
++	if (yalign >= 0.75f)
++		valign = GTK_ALIGN_END;
++	else if (yalign >= 0.25f)
++		valign = GTK_ALIGN_CENTER;
++	gtk_widget_set_valign(w, valign);
 +	GtkJustification j = GTK_JUSTIFY_LEFT;
 +	if (justify == 1)
 +		j = GTK_JUSTIFY_RIGHT;
@@ -59,17 +171,488 @@ index 63e3eb8..a22592f 100644
 +
 +	public boolean isChangingLayout() { return false; }
  }
+diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
+index 41d56d9..1f75cbd 100644
+--- a/src/api-impl/android/app/Activity.java
++++ b/src/api-impl/android/app/Activity.java
+@@ -53,6 +53,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	private boolean paused = false;
+ 	private CharSequence title = null;
+ 	List<Fragment> fragments = new ArrayList<>();
++	private FragmentManager fragmentManager;
+ 	boolean destroyed = false;
+ 	private boolean finishing = false;
+ 
+@@ -159,10 +160,13 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 			callback.onActivityCreated(this, savedInstanceState);
+ 		}
+ 
++		FragmentManager fm = getFragmentManager();
+ 		for (Fragment fragment : new ArrayList<>(fragments)) {
+ 			if (!fragment.created) {
++				fm.dispatchOnFragmentPreCreated(fragment, savedInstanceState, false);
+ 				fragment.onCreate(savedInstanceState);
+ 				fragment.created = true;
++				fm.dispatchOnFragmentCreated(fragment, savedInstanceState, false);
+ 			}
+ 		}
+ 
+@@ -189,9 +193,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 			callback.onActivityStarted(this);
+ 		}
+ 
+-		for (Fragment fragment : new ArrayList<>(fragments)) {
+-			fragment.onStart();
+-		}
++		dispatchFragmentsStart(getFragmentManager());
+ 
+ 		return;
+ 	}
+@@ -212,9 +214,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
+ 			callback.onActivityResumed(this);
+ 
+-		for (Fragment fragment : new ArrayList<>(fragments)) {
+-			fragment.onResume();
+-		}
++		dispatchFragmentsResume(getFragmentManager());
+ 
+ 		paused = false;
+ 		return;
+@@ -236,9 +236,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
+ 			callback.onActivityPaused(this);
+ 
+-		for (Fragment fragment : new ArrayList<>(fragments)) {
+-			fragment.onPause();
+-		}
++		dispatchFragmentsPause(getFragmentManager());
+ 
+ 		paused = true;
+ 		return;
+@@ -254,9 +252,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
+ 			callback.onActivityStopped(this);
+ 
+-		for (Fragment fragment : new ArrayList<>(fragments)) {
+-			fragment.onStop();
+-		}
++		dispatchFragmentsStop(getFragmentManager());
+ 
+ 		return;
+ 	}
+@@ -271,9 +267,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
+ 			callback.onActivityDestroyed(this);
+ 
+-		for (Fragment fragment : new ArrayList<>(fragments)) {
+-			fragment.onDestroy();
+-		}
++		dispatchFragmentsDestroy(getFragmentManager());
+ 
+ 		destroyed = true;
+ 		return;
+@@ -287,6 +281,61 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	}
+ 
+ 	protected void onSaveInstanceState(Bundle outState) {
++		dispatchFragmentsSaveInstanceState(getFragmentManager(), outState);
++	}
++
++	private static void dispatchFragmentsStart(FragmentManager fm) {
++		for (Fragment fragment : new ArrayList<>(fm.fragments)) {
++			fragment.onStart();
++			fm.dispatchOnFragmentStarted(fragment, false);
++			if (fragment.childFragmentManager != null)
++				dispatchFragmentsStart(fragment.childFragmentManager);
++		}
++	}
++
++	private static void dispatchFragmentsResume(FragmentManager fm) {
++		for (Fragment fragment : new ArrayList<>(fm.fragments)) {
++			fragment.onResume();
++			fm.dispatchOnFragmentResumed(fragment, false);
++			if (fragment.childFragmentManager != null)
++				dispatchFragmentsResume(fragment.childFragmentManager);
++		}
++	}
++
++	private static void dispatchFragmentsPause(FragmentManager fm) {
++		for (Fragment fragment : new ArrayList<>(fm.fragments)) {
++			if (fragment.childFragmentManager != null)
++				dispatchFragmentsPause(fragment.childFragmentManager);
++			fragment.onPause();
++			fm.dispatchOnFragmentPaused(fragment, false);
++		}
++	}
++
++	private static void dispatchFragmentsStop(FragmentManager fm) {
++		for (Fragment fragment : new ArrayList<>(fm.fragments)) {
++			if (fragment.childFragmentManager != null)
++				dispatchFragmentsStop(fragment.childFragmentManager);
++			fragment.onStop();
++			fm.dispatchOnFragmentStopped(fragment, false);
++		}
++	}
++
++	private static void dispatchFragmentsSaveInstanceState(FragmentManager fm, Bundle outState) {
++		for (Fragment fragment : new ArrayList<>(fm.fragments)) {
++			fragment.onSaveInstanceState(outState);
++			fm.dispatchOnFragmentSaveInstanceState(fragment, outState, false);
++			if (fragment.childFragmentManager != null)
++				dispatchFragmentsSaveInstanceState(fragment.childFragmentManager, outState);
++		}
++	}
++
++	private static void dispatchFragmentsDestroy(FragmentManager fm) {
++		for (Fragment fragment : new ArrayList<>(fm.fragments)) {
++			if (fragment.childFragmentManager != null)
++				dispatchFragmentsDestroy(fragment.childFragmentManager);
++			fragment.onDestroy();
++			fm.dispatchOnFragmentDestroyed(fragment, false);
++		}
+ 	}
+ 
+ 	public void onConfigurationChanged(Configuration newConfig) {
+@@ -483,7 +532,9 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	}
+ 
+ 	public FragmentManager getFragmentManager() {
+-		return new FragmentManager(this);
++		if (fragmentManager == null)
++			fragmentManager = new FragmentManager(this);
++		return fragmentManager;
+ 	}
+ 
+ 	public LayoutInflater getLayoutInflater() {
+diff --git a/src/api-impl/android/app/Fragment.java b/src/api-impl/android/app/Fragment.java
+index 29fbe78..2e90178 100644
+--- a/src/api-impl/android/app/Fragment.java
++++ b/src/api-impl/android/app/Fragment.java
+@@ -10,6 +10,8 @@ import android.view.ViewGroup;
+ public class Fragment {
+ 
+ 	Activity activity;
++	FragmentManager hostFragmentManager;
++	FragmentManager childFragmentManager;
+ 	View view;
+ 	int containerViewId;
+ 	String tag;
+@@ -62,6 +64,9 @@ public class Fragment {
+ 	public void onStop() {
+ 	}
+ 
++	public void onSaveInstanceState(Bundle outState) {
++	}
++
+ 	public void onDestroyView() {
+ 	}
+ 
+@@ -86,6 +91,8 @@ public class Fragment {
+ 	}
+ 
+ 	public final boolean isAdded() {
++		if (hostFragmentManager != null)
++			return hostFragmentManager.fragments.contains(this);
+ 		return activity != null && activity.fragments.contains(this);
+ 	}
+ 
+@@ -98,9 +105,17 @@ public class Fragment {
+ 	}
+ 
+ 	public final FragmentManager getFragmentManager() {
++		if (hostFragmentManager != null)
++			return hostFragmentManager;
+ 		return activity != null ? activity.getFragmentManager() : null;
+ 	}
+ 
++	public final FragmentManager getChildFragmentManager() {
++		if (childFragmentManager == null)
++			childFragmentManager = new FragmentManager(activity, getFragmentManager());
++		return childFragmentManager;
++	}
++
+ 	public final Resources getResources() {
+ 		if (activity == null)
+ 			throw new IllegalStateException("Fragment " + this + " not attached to Activity");
 diff --git a/src/api-impl/android/app/FragmentManager.java b/src/api-impl/android/app/FragmentManager.java
-index e77c336..5c2f077 100644
+index e77c336..593a687 100644
 --- a/src/api-impl/android/app/FragmentManager.java
 +++ b/src/api-impl/android/app/FragmentManager.java
-@@ -37,4 +37,24 @@ public class FragmentManager {
+@@ -1,18 +1,48 @@
+ package android.app;
+ 
++import android.content.Context;
++import android.os.Bundle;
++import android.view.View;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.CopyOnWriteArrayList;
++
+ public class FragmentManager {
+ 
+-	private Activity activity;
++	private static final class CallbackRecord {
++		final FragmentLifecycleCallbacks callback;
++		final boolean recursive;
++
++		CallbackRecord(FragmentLifecycleCallbacks callback, boolean recursive) {
++			this.callback = callback;
++			this.recursive = recursive;
++		}
++	}
++
++	private final Activity activity;
++	private final FragmentManager parent;
++	final List<Fragment> fragments;
++	private final CopyOnWriteArrayList<CallbackRecord> lifecycleCallbacks = new CopyOnWriteArrayList<>();
+ 
+ 	public FragmentManager(Activity activity) {
++		this(activity, null);
++	}
++
++	FragmentManager(Activity activity, FragmentManager parent) {
+ 		this.activity = activity;
++		this.parent = parent;
++		this.fragments = (parent == null && activity != null) ? activity.fragments : new ArrayList<>();
++	}
++
++	Activity getActivity() {
++		return activity;
+ 	}
+ 
+ 	public Fragment findFragmentByTag(String tag) {
+-		if (tag == null || activity == null)
++		if (tag == null)
+ 			return null;
+-		for (int i = activity.fragments.size() - 1; i >= 0; i--) {
+-			Fragment f = activity.fragments.get(i);
++		for (int i = fragments.size() - 1; i >= 0; i--) {
++			Fragment f = fragments.get(i);
+ 			if (tag.equals(f.tag))
+ 				return f;
+ 		}
+@@ -20,10 +50,8 @@ public class FragmentManager {
+ 	}
+ 
+ 	public Fragment findFragmentById(int id) {
+-		if (activity == null)
+-			return null;
+-		for (int i = activity.fragments.size() - 1; i >= 0; i--) {
+-			Fragment f = activity.fragments.get(i);
++		for (int i = fragments.size() - 1; i >= 0; i--) {
++			Fragment f = fragments.get(i);
+ 			if (f.containerViewId == id)
+ 				return f;
+ 		}
+@@ -31,10 +59,224 @@ public class FragmentManager {
+ 	}
+ 
+ 	public FragmentTransaction beginTransaction() {
+-		return new FragmentTransaction(activity);
++		return new FragmentTransaction(this);
+ 	}
+ 
  	public boolean executePendingTransactions() {
  		return false;
  	}
 +
-+	public void registerFragmentLifecycleCallbacks(FragmentLifecycleCallbacks cb, boolean recursive) {}
-+	public void unregisterFragmentLifecycleCallbacks(FragmentLifecycleCallbacks cb) {}
++	public void registerFragmentLifecycleCallbacks(FragmentLifecycleCallbacks cb, boolean recursive) {
++		if (cb == null)
++			return;
++		lifecycleCallbacks.add(new CallbackRecord(cb, recursive));
++	}
++
++	public void unregisterFragmentLifecycleCallbacks(FragmentLifecycleCallbacks cb) {
++		if (cb == null)
++			return;
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (rec.callback == cb)
++				lifecycleCallbacks.remove(rec);
++		}
++	}
++
++	void dispatchOnFragmentPreAttached(Fragment f, Context context, boolean onlyRecursive) {
++		dispatchOnFragmentPreAttached(this, f, context, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentPreAttached(FragmentManager source, Fragment f, Context context, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentPreAttached(source, f, context, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentPreAttached(source, f, context);
++		}
++	}
++
++	void dispatchOnFragmentAttached(Fragment f, Context context, boolean onlyRecursive) {
++		dispatchOnFragmentAttached(this, f, context, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentAttached(FragmentManager source, Fragment f, Context context, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentAttached(source, f, context, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentAttached(source, f, context);
++		}
++	}
++
++	void dispatchOnFragmentPreCreated(Fragment f, Bundle savedInstanceState, boolean onlyRecursive) {
++		dispatchOnFragmentPreCreated(this, f, savedInstanceState, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentPreCreated(FragmentManager source, Fragment f, Bundle savedInstanceState, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentPreCreated(source, f, savedInstanceState, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentPreCreated(source, f, savedInstanceState);
++		}
++	}
++
++	void dispatchOnFragmentCreated(Fragment f, Bundle savedInstanceState, boolean onlyRecursive) {
++		dispatchOnFragmentCreated(this, f, savedInstanceState, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentCreated(FragmentManager source, Fragment f, Bundle savedInstanceState, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentCreated(source, f, savedInstanceState, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentCreated(source, f, savedInstanceState);
++		}
++	}
++
++	void dispatchOnFragmentViewCreated(Fragment f, View v, Bundle savedInstanceState, boolean onlyRecursive) {
++		dispatchOnFragmentViewCreated(this, f, v, savedInstanceState, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentViewCreated(FragmentManager source, Fragment f, View v, Bundle savedInstanceState, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentViewCreated(source, f, v, savedInstanceState, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentViewCreated(source, f, v, savedInstanceState);
++		}
++	}
++
++	void dispatchOnFragmentActivityCreated(Fragment f, Bundle savedInstanceState, boolean onlyRecursive) {
++		dispatchOnFragmentActivityCreated(this, f, savedInstanceState, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentActivityCreated(FragmentManager source, Fragment f, Bundle savedInstanceState, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentActivityCreated(source, f, savedInstanceState, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentActivityCreated(source, f, savedInstanceState);
++		}
++	}
++
++	void dispatchOnFragmentStarted(Fragment f, boolean onlyRecursive) {
++		dispatchOnFragmentStarted(this, f, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentStarted(FragmentManager source, Fragment f, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentStarted(source, f, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentStarted(source, f);
++		}
++	}
++
++	void dispatchOnFragmentResumed(Fragment f, boolean onlyRecursive) {
++		dispatchOnFragmentResumed(this, f, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentResumed(FragmentManager source, Fragment f, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentResumed(source, f, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentResumed(source, f);
++		}
++	}
++
++	void dispatchOnFragmentPaused(Fragment f, boolean onlyRecursive) {
++		dispatchOnFragmentPaused(this, f, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentPaused(FragmentManager source, Fragment f, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentPaused(source, f, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentPaused(source, f);
++		}
++	}
++
++	void dispatchOnFragmentStopped(Fragment f, boolean onlyRecursive) {
++		dispatchOnFragmentStopped(this, f, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentStopped(FragmentManager source, Fragment f, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentStopped(source, f, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentStopped(source, f);
++		}
++	}
++
++	void dispatchOnFragmentSaveInstanceState(Fragment f, Bundle outState, boolean onlyRecursive) {
++		dispatchOnFragmentSaveInstanceState(this, f, outState, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentSaveInstanceState(FragmentManager source, Fragment f, Bundle outState, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentSaveInstanceState(source, f, outState, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentSaveInstanceState(source, f, outState);
++		}
++	}
++
++	void dispatchOnFragmentViewDestroyed(Fragment f, boolean onlyRecursive) {
++		dispatchOnFragmentViewDestroyed(this, f, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentViewDestroyed(FragmentManager source, Fragment f, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentViewDestroyed(source, f, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentViewDestroyed(source, f);
++		}
++	}
++
++	void dispatchOnFragmentDestroyed(Fragment f, boolean onlyRecursive) {
++		dispatchOnFragmentDestroyed(this, f, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentDestroyed(FragmentManager source, Fragment f, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentDestroyed(source, f, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentDestroyed(source, f);
++		}
++	}
++
++	void dispatchOnFragmentDetached(Fragment f, boolean onlyRecursive) {
++		dispatchOnFragmentDetached(this, f, onlyRecursive);
++	}
++
++	private void dispatchOnFragmentDetached(FragmentManager source, Fragment f, boolean onlyRecursive) {
++		if (parent != null)
++			parent.dispatchOnFragmentDetached(source, f, true);
++		for (CallbackRecord rec : lifecycleCallbacks) {
++			if (!onlyRecursive || rec.recursive)
++				rec.callback.onFragmentDetached(source, f);
++		}
++	}
 +
 +	public static abstract class FragmentLifecycleCallbacks {
 +		public void onFragmentPreAttached(FragmentManager fm, Fragment f, android.content.Context context) {}
@@ -87,6 +670,101 @@ index e77c336..5c2f077 100644
 +		public void onFragmentDestroyed(FragmentManager fm, Fragment f) {}
 +		public void onFragmentDetached(FragmentManager fm, Fragment f) {}
 +	}
+ }
+diff --git a/src/api-impl/android/app/FragmentTransaction.java b/src/api-impl/android/app/FragmentTransaction.java
+index 746700a..a58b099 100644
+--- a/src/api-impl/android/app/FragmentTransaction.java
++++ b/src/api-impl/android/app/FragmentTransaction.java
+@@ -17,11 +17,17 @@ public class FragmentTransaction {
+ 		String tag;
+ 	}
+ 
++	private final FragmentManager fragmentManager;
+ 	private final Activity activity;
+ 	private final List<Op> ops = new ArrayList<>();
+ 
++	FragmentTransaction(FragmentManager fragmentManager) {
++		this.fragmentManager = fragmentManager;
++		this.activity = fragmentManager != null ? fragmentManager.getActivity() : null;
++	}
++
+ 	FragmentTransaction(Activity activity) {
+-		this.activity = activity;
++		this(activity != null ? activity.getFragmentManager() : null);
+ 	}
+ 
+ 	public FragmentTransaction add(Fragment fragment, String tag) {
+@@ -92,19 +98,31 @@ public class FragmentTransaction {
+ 	}
+ 
+ 	private void removeFragment(Fragment f) {
+-		if (f == null)
++		if (f == null || fragmentManager == null)
+ 			return;
++		if (f.childFragmentManager != null) {
++			for (Fragment child : new ArrayList<>(f.childFragmentManager.fragments)) {
++				f.childFragmentManager.beginTransaction().remove(child).commit();
++			}
++		}
+ 		if (f.view != null && f.view.getParent() instanceof ViewGroup)
+ 			((ViewGroup)f.view.getParent()).removeView(f.view);
+ 		f.onDestroyView();
++		fragmentManager.dispatchOnFragmentViewDestroyed(f, false);
++		f.view = null;
+ 		f.onDestroy();
++		fragmentManager.dispatchOnFragmentDestroyed(f, false);
+ 		f.onDetach();
+-		activity.fragments.remove(f);
++		fragmentManager.dispatchOnFragmentDetached(f, false);
++		f.hostFragmentManager = null;
++		fragmentManager.fragments.remove(f);
+ 	}
+ 
+ 	private void removeFragmentsInContainer(int containerViewId) {
+-		for (int i = activity.fragments.size() - 1; i >= 0; i--) {
+-			Fragment f = activity.fragments.get(i);
++		if (fragmentManager == null)
++			return;
++		for (int i = fragmentManager.fragments.size() - 1; i >= 0; i--) {
++			Fragment f = fragmentManager.fragments.get(i);
+ 			if (f.containerViewId == containerViewId) {
+ 				removeFragment(f);
+ 			}
+@@ -112,17 +130,22 @@ public class FragmentTransaction {
+ 	}
+ 
+ 	private void addFragment(int containerViewId, Fragment fragment, String tag) {
+-		if (fragment == null)
++		if (fragment == null || fragmentManager == null || activity == null)
+ 			return;
+ 		fragment.activity = activity;
++		fragment.hostFragmentManager = fragmentManager;
+ 		fragment.containerViewId = containerViewId;
+ 		if (tag != null)
+ 			fragment.tag = tag;
+-		if (!activity.fragments.contains(fragment))
+-			activity.fragments.add(fragment);
++		if (!fragmentManager.fragments.contains(fragment))
++			fragmentManager.fragments.add(fragment);
++		fragmentManager.dispatchOnFragmentPreAttached(fragment, activity, false);
+ 		fragment.onAttach(activity);
++		fragmentManager.dispatchOnFragmentAttached(fragment, activity, false);
++		fragmentManager.dispatchOnFragmentPreCreated(fragment, null, false);
+ 		fragment.onCreate(null);
+ 		fragment.created = true;
++		fragmentManager.dispatchOnFragmentCreated(fragment, null, false);
+ 		ViewGroup container = containerViewId != 0 ? (ViewGroup)activity.findViewById(containerViewId) : null;
+ 		fragment.view = fragment.onCreateView(activity.getLayoutInflater(), container, null);
+ 		if (fragment.view != null && container != null) {
+@@ -130,6 +153,9 @@ public class FragmentTransaction {
+ 			container.addView(fragment.view);
+ 		}
+ 		fragment.onViewCreated(fragment.view, null);
++		if (fragment.view != null)
++			fragmentManager.dispatchOnFragmentViewCreated(fragment, fragment.view, null, false);
+ 		fragment.onActivityCreated(null);
++		fragmentManager.dispatchOnFragmentActivityCreated(fragment, null, false);
+ 	}
  }
 diff --git a/src/api-impl/android/app/Notification.java b/src/api-impl/android/app/Notification.java
 index 935c68a..663e810 100644
@@ -280,6 +958,20 @@ index 97eea92..1677308 100644
 +		}
 +	}
  }
+diff --git a/src/api-impl/android/atl/GskCanvas.java b/src/api-impl/android/atl/GskCanvas.java
+index c4b02a6..4c09cb5 100644
+--- a/src/api-impl/android/atl/GskCanvas.java
++++ b/src/api-impl/android/atl/GskCanvas.java
+@@ -166,7 +166,8 @@ public class GskCanvas extends DisplayListCanvas {
+ 
+ 	@Override
+ 	public void drawRenderNode(RenderNode node) {
+-		native_drawRenderNode(snapshot, node.getGskNode());
++		if (node != null && snapshot != 0)
++			native_drawRenderNode(snapshot, node.getGskNode());
+ 	}
+ 
+ 	protected native void native_drawBitmap(long snapshot, long texture, int x, int y, int width, int height, long paint);
 diff --git a/src/api-impl/android/content/Context.java b/src/api-impl/android/content/Context.java
 index 7e64f28..044acab 100644
 --- a/src/api-impl/android/content/Context.java
@@ -444,13 +1136,12 @@ index 0000000..7de6340
 +	public String getInstallingPackageName() { return mInstallingPackageName; }
 +}
 diff --git a/src/api-impl/android/content/pm/PackageInstaller.java b/src/api-impl/android/content/pm/PackageInstaller.java
-index a953cc5..9158755 100644
+index a953cc5..ab3783c 100644
 --- a/src/api-impl/android/content/pm/PackageInstaller.java
 +++ b/src/api-impl/android/content/pm/PackageInstaller.java
-@@ -1,15 +1,387 @@
+@@ -1,15 +1,494 @@
  package android.content.pm;
  
--import java.util.Collections;
 +import android.content.Context;
 +import android.content.Intent;
 +import android.content.IntentSender;
@@ -468,12 +1159,18 @@ index a953cc5..9158755 100644
 +import java.io.IOException;
 +import java.io.InputStream;
 +import java.io.OutputStream;
++import java.io.RandomAccessFile;
 +import java.util.ArrayList;
+ import java.util.Collections;
++import java.util.Comparator;
  import java.util.List;
 +import java.util.Map;
 +import java.util.concurrent.ConcurrentHashMap;
 +import java.util.concurrent.CopyOnWriteArrayList;
 +import java.util.concurrent.atomic.AtomicInteger;
++import java.util.zip.Deflater;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipOutputStream;
  
  public class PackageInstaller {
 +	public static final String ACTION_SESSION_COMMITTED = "android.content.pm.action.SESSION_COMMITTED";
@@ -617,9 +1314,8 @@ index a953cc5..9158755 100644
 +		for (SessionCallback cb : callbacks) {
 +			cb.onFinished(sessionId, success);
 +		}
- 	}
- 
--	public void registerSessionCallback(SessionCallback callback) {}
++	}
++
 +	private static void deleteRecursive(File f) {
 +		if (f == null || !f.exists())
 +			return;
@@ -649,8 +1345,9 @@ index a953cc5..9158755 100644
 +		if (!safe.endsWith(".apk"))
 +			safe = safe + ".apk";
 +		return safe;
-+	}
-+
+ 	}
+ 
+-	public void registerSessionCallback(SessionCallback callback) {}
 +	public static class SessionParams implements Parcelable {
 +		public static final int MODE_FULL_INSTALL = 1;
 +		public static final int MODE_INHERIT_EXISTING = 2;
@@ -738,25 +1435,74 @@ index a953cc5..9158755 100644
 +			installer.notifyProgress(record.sessionId, progress);
 +		}
 +
++		private static final class OffsetFileOutputStream extends OutputStream {
++			private final RandomAccessFile raf;
++
++			OffsetFileOutputStream(File target, long offsetBytes) throws IOException {
++				this.raf = new RandomAccessFile(target, "rw");
++				if (offsetBytes == 0) {
++					this.raf.setLength(0);
++				} else {
++					this.raf.seek(offsetBytes);
++				}
++			}
++
++			@Override
++			public void write(int b) throws IOException {
++				raf.write(b);
++			}
++
++			@Override
++			public void write(byte[] b, int off, int len) throws IOException {
++				raf.write(b, off, len);
++			}
++
++			void sync() throws IOException {
++				raf.getFD().sync();
++			}
++
++			@Override
++			public void close() throws IOException {
++				raf.close();
++			}
++		}
++
 +		public OutputStream openWrite(String name, long offsetBytes, long lengthBytes) throws IOException {
 +			if (offsetBytes < 0)
 +				throw new IllegalArgumentException("offsetBytes must be >= 0");
 +			File target = new File(record.dir, sanitizeEntryName(name));
-+			if (primaryApk == null || target.getName().contains("base"))
++			String lower = target.getName().toLowerCase();
++			boolean isSplitName = lower.startsWith("config.") || lower.startsWith("split_config.");
++			String prevLower = primaryApk != null ? primaryApk.getName().toLowerCase() : "";
++			boolean prevIsSplit = prevLower.startsWith("config.") || prevLower.startsWith("split_config.");
++			if (primaryApk == null || lower.equals("base.apk") || (!isSplitName && prevIsSplit))
 +				primaryApk = target;
-+			return new FileOutputStream(target, offsetBytes > 0);
++			if (offsetBytes == 0)
++				return new FileOutputStream(target, false);
++			return new OffsetFileOutputStream(target, offsetBytes);
 +		}
 +
 +		public void fsync(OutputStream out) throws IOException {
 +			if (out instanceof FileOutputStream) {
 +				out.flush();
 +				((FileOutputStream)out).getFD().sync();
++			} else if (out instanceof OffsetFileOutputStream) {
++				out.flush();
++				((OffsetFileOutputStream)out).sync();
 +			}
 +		}
 +
 +		public String[] getNames() throws IOException {
-+			String[] names = record.dir.list();
-+			return names != null ? names : new String[0];
++			File[] files = record.dir.listFiles();
++			if (files == null)
++				return new String[0];
++			List<String> names = new ArrayList<>();
++			for (File f : files) {
++				if (f.isFile() && f.getName().endsWith(".apk"))
++					names.add(f.getName());
++			}
++			Collections.sort(names);
++			return names.toArray(new String[0]);
 +		}
 +
 +		public InputStream openRead(String name) throws IOException {
@@ -764,34 +1510,86 @@ index a953cc5..9158755 100644
 +		}
 +
 +		public void removeSplit(String splitName) throws IOException {
-+			new File(record.dir, sanitizeEntryName(splitName)).delete();
++			File f = new File(record.dir, sanitizeEntryName(splitName));
++			if (f.equals(primaryApk))
++				primaryApk = null;
++			f.delete();
++		}
++
++		private List<File> collectStagedApks() {
++			List<File> apks = new ArrayList<>();
++			File[] files = record.dir.listFiles();
++			if (files != null) {
++				for (File f : files) {
++					if (f.isFile() && f.getName().endsWith(".apk"))
++						apks.add(f);
++				}
++			}
++			final File preferred = primaryApk;
++			Collections.sort(apks, new Comparator<File>() {
++				@Override
++				public int compare(File a, File b) {
++					String an = a.getName().toLowerCase();
++					String bn = b.getName().toLowerCase();
++					boolean aBase = an.equals("base.apk") || (!an.startsWith("config.") && !an.startsWith("split_config."));
++					boolean bBase = bn.equals("base.apk") || (!bn.startsWith("config.") && !bn.startsWith("split_config."));
++					if (aBase != bBase)
++						return aBase ? -1 : 1;
++					boolean aPref = a.equals(preferred);
++					boolean bPref = b.equals(preferred);
++					if (aPref != bPref)
++						return aPref ? -1 : 1;
++					return an.compareTo(bn);
++				}
++			});
++			return apks;
++		}
++
++		private static File packageMultiApkBundle(File dir, int sessionId, List<File> stagedApks) throws IOException {
++			File bundle = new File(dir, "session-" + sessionId + ".apks");
++			byte[] buffer = new byte[65536];
++			try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(bundle))) {
++				zos.setLevel(Deflater.NO_COMPRESSION);
++				for (File apk : stagedApks) {
++					zos.putNextEntry(new ZipEntry(apk.getName()));
++					try (FileInputStream fis = new FileInputStream(apk)) {
++						int n;
++						while ((n = fis.read(buffer)) != -1) {
++							zos.write(buffer, 0, n);
++						}
++					}
++					zos.closeEntry();
++				}
++				zos.finish();
++			}
++			return bundle;
 +		}
 +
 +		public void commit(IntentSender statusReceiver) {
 +			record.info.sealed = true;
-+			File apk = primaryApk;
-+			if (apk == null || !apk.isFile()) {
-+				File[] files = record.dir.listFiles();
-+				if (files != null) {
-+					for (File f : files) {
-+						if (f.isFile()) {
-+							apk = f;
-+							break;
-+						}
-+					}
-+				}
-+			}
-+			final File stagedApk = apk;
-+			if (stagedApk == null || !stagedApk.isFile()) {
++			final List<File> stagedApks = collectStagedApks();
++			if (stagedApks.isEmpty()) {
 +				notifyReceiver(statusReceiver, STATUS_FAILURE_INVALID, "No APK written to session");
 +				installer.notifyFinished(record.sessionId, false);
 +				return;
 +			}
++			final File handoffFile;
++			if (stagedApks.size() == 1) {
++				handoffFile = stagedApks.get(0);
++			} else {
++				try {
++					handoffFile = packageMultiApkBundle(record.dir, record.sessionId, stagedApks);
++				} catch (IOException e) {
++					notifyReceiver(statusReceiver, STATUS_FAILURE_STORAGE, "Failed to bundle split APKs: " + e.getMessage());
++					installer.notifyFinished(record.sessionId, false);
++					return;
++				}
++			}
 +			Runnable openTask = new Runnable() {
 +				@Override
 +				public void run() {
-+					try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(stagedApk, ParcelFileDescriptor.MODE_READ_ONLY)) {
-+						// Hand staged APK fd to system OpenURI portal -> NeoDesk native signed APK installer dialog.
++					try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(handoffFile, ParcelFileDescriptor.MODE_READ_ONLY)) {
++						// Hand staged APK or multi-APK .apks bundle fd to system OpenURI portal -> NeoDesk native signed APK installer dialog.
 +						// Report STATUS_FAILURE_ABORTED (handed off to external installer, not yet confirmed installed)
 +						// so callers clear their progress UI without falsely displaying "Installed" before confirmation.
 +						Context.nativeOpenFile(pfd.getFd());
@@ -1035,7 +1833,7 @@ index 89ac5e6..4b4fcd4 100644
  		Bitmap dest = new Bitmap(width, height, src.getConfig());
  		new Canvas(dest).drawBitmap(src, new Rect(x, y, x + width, y + height), new Rect(0, 0, width, height), null);
 diff --git a/src/api-impl/android/graphics/Canvas.java b/src/api-impl/android/graphics/Canvas.java
-index 306812e..750b4c4 100644
+index 306812e..875eb80 100644
 --- a/src/api-impl/android/graphics/Canvas.java
 +++ b/src/api-impl/android/graphics/Canvas.java
 @@ -701,9 +701,115 @@ public class Canvas {
@@ -1169,12 +1967,21 @@ index 306812e..750b4c4 100644
  	public void drawTextRun(char[] text, int index, int count, int contextIndex, int contextCount, float x, float y, boolean isRtl, Paint paint) {
  		if (text != null && index >= 0 && count > 0 && index + count <= text.length)
  			drawText(new String(text, index, count), x, y, paint);
-@@ -782,4 +894,10 @@ public class Canvas {
+@@ -782,4 +894,19 @@ public class Canvas {
  	public void drawRGB(int r, int g, int b) {
  		drawColor(0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF));
  	}
 +
-+	public void drawRenderNode(RenderNode renderNode) {}
++	public void drawRenderNode(RenderNode renderNode) {
++		if (renderNode == null)
++			return;
++		if (bitmap != null && gsk_canvas != null) {
++			synchronized (bitmap) {
++				gsk_canvas.snapshot = bitmap.getSnapshot();
++				gsk_canvas.drawRenderNode(renderNode);
++			}
++		}
++	}
 +
 +	public void enableZ() {}
 +
@@ -1258,14 +2065,48 @@ index e2ca0bb..567981b 100644
  		return (alpha << 24) | (red << 16) | (green << 8) | (blue << 0);
  	}
 diff --git a/src/api-impl/android/graphics/ColorSpace.java b/src/api-impl/android/graphics/ColorSpace.java
-index 6cf7ee0..f8b1c9e 100644
+index 6cf7ee0..66b0044 100644
 --- a/src/api-impl/android/graphics/ColorSpace.java
 +++ b/src/api-impl/android/graphics/ColorSpace.java
-@@ -2,11 +2,81 @@ package android.graphics;
+@@ -1,12 +1,200 @@
+ package android.graphics;
  
++import java.util.Arrays;
++
  public class ColorSpace {
  
 -	public static enum Named {
++	public static final float[] ILLUMINANT_A = { 0.44757f, 0.40745f };
++	public static final float[] ILLUMINANT_B = { 0.34842f, 0.35161f };
++	public static final float[] ILLUMINANT_C = { 0.31006f, 0.31616f };
++	public static final float[] ILLUMINANT_D50 = { 0.34567f, 0.35850f };
++	public static final float[] ILLUMINANT_D55 = { 0.33242f, 0.34743f };
++	public static final float[] ILLUMINANT_D60 = { 0.32168f, 0.33767f };
++	public static final float[] ILLUMINANT_D65 = { 0.3127f, 0.3290f };
++	public static final float[] ILLUMINANT_D75 = { 0.29902f, 0.31485f };
++	public static final float[] ILLUMINANT_E = { 0.33333f, 0.33333f };
++
++	private static final float[] SRGB_PRIMARIES = { 0.640f, 0.330f, 0.300f, 0.600f, 0.150f, 0.060f };
++	private static final float[] NTSC_1953_PRIMARIES = { 0.67f, 0.33f, 0.21f, 0.71f, 0.14f, 0.08f };
++	private static final float[] SMPTE_C_PRIMARIES = { 0.630f, 0.340f, 0.310f, 0.595f, 0.155f, 0.070f };
++	private static final float[] DCI_P3_PRIMARIES = { 0.680f, 0.320f, 0.265f, 0.690f, 0.150f, 0.060f };
++	private static final float[] BT2020_PRIMARIES = { 0.708f, 0.292f, 0.170f, 0.797f, 0.131f, 0.046f };
++	private static final float[] ADOBE_RGB_PRIMARIES = { 0.64f, 0.33f, 0.21f, 0.71f, 0.15f, 0.06f };
++	private static final float[] PRO_PHOTO_RGB_PRIMARIES = { 0.7347f, 0.2653f, 0.1596f, 0.8404f, 0.0366f, 0.0001f };
++	private static final float[] ACES_PRIMARIES = { 0.73470f, 0.26530f, 0.0f, 1.0f, 0.00010f, -0.0770f };
++	private static final float[] ACESCG_PRIMARIES = { 0.713f, 0.293f, 0.165f, 0.830f, 0.128f, 0.044f };
++
++	private static final Rgb.TransferParameters SRGB_TRANSFER_PARAMETERS =
++		new Rgb.TransferParameters(1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045, 2.4);
++	private static final Rgb.TransferParameters LINEAR_TRANSFER_PARAMETERS =
++		new Rgb.TransferParameters(1.0, 0.0, 0.0, 0.0, 1.0);
++	private static final Rgb.TransferParameters SMPTE_170M_TRANSFER_PARAMETERS =
++		new Rgb.TransferParameters(1 / 1.099, 0.099 / 1.099, 1 / 4.5, 0.081, 1 / 0.45);
++	private static final Rgb.TransferParameters BT2020_TRANSFER_PARAMETERS =
++		new Rgb.TransferParameters(1 / 1.0993, 0.0993 / 1.0993, 1 / 4.5, 0.08145, 1 / 0.45);
++	private static final Rgb.TransferParameters PRO_PHOTO_TRANSFER_PARAMETERS =
++		new Rgb.TransferParameters(1.0, 0.0, 1 / 16.0, 16 / 512.0, 1.8);
++
 +	public enum Named {
  		SRGB,
 +		LINEAR_SRGB,
@@ -1283,39 +2124,99 @@ index 6cf7ee0..f8b1c9e 100644
 +		ACESCG,
 +		CIE_XYZ,
 +		CIE_LAB,
++	}
++
++	private static final ColorSpace[] sNamedColorSpaces = new ColorSpace[Named.values().length];
++
++	static {
++		sNamedColorSpaces[Named.SRGB.ordinal()] = new Rgb(
++			"sRGB IEC61966-2.1", SRGB_PRIMARIES, ILLUMINANT_D65, SRGB_TRANSFER_PARAMETERS,
++			Named.SRGB.ordinal(), true, false, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.LINEAR_SRGB.ordinal()] = new Rgb(
++			"sRGB IEC61966-2.1 (Linear)", SRGB_PRIMARIES, ILLUMINANT_D65, LINEAR_TRANSFER_PARAMETERS,
++			Named.LINEAR_SRGB.ordinal(), false, false, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.EXTENDED_SRGB.ordinal()] = new Rgb(
++			"scRGB-nl IEC 61966-2-2:2003", SRGB_PRIMARIES, ILLUMINANT_D65, SRGB_TRANSFER_PARAMETERS,
++			Named.EXTENDED_SRGB.ordinal(), false, true, -0.799f, 2.399f);
++		sNamedColorSpaces[Named.LINEAR_EXTENDED_SRGB.ordinal()] = new Rgb(
++			"scRGB IEC 61966-2-2:2003", SRGB_PRIMARIES, ILLUMINANT_D65, LINEAR_TRANSFER_PARAMETERS,
++			Named.LINEAR_EXTENDED_SRGB.ordinal(), false, true, -0.5f, 7.499f);
++		sNamedColorSpaces[Named.BT709.ordinal()] = new Rgb(
++			"Rec. ITU-R BT.709-5", SRGB_PRIMARIES, ILLUMINANT_D65, SMPTE_170M_TRANSFER_PARAMETERS,
++			Named.BT709.ordinal(), false, false, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.BT2020.ordinal()] = new Rgb(
++			"Rec. ITU-R BT.2020-1", BT2020_PRIMARIES, ILLUMINANT_D65, BT2020_TRANSFER_PARAMETERS,
++			Named.BT2020.ordinal(), false, true, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.DCI_P3.ordinal()] = new Rgb(
++			"SMPTE RP 431-2-2007 DCI (P3)", DCI_P3_PRIMARIES, new float[] { 0.314f, 0.351f },
++			new Rgb.TransferParameters(1.0, 0.0, 0.0, 0.0, 2.6),
++			Named.DCI_P3.ordinal(), false, true, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.DISPLAY_P3.ordinal()] = new Rgb(
++			"Display P3", DCI_P3_PRIMARIES, ILLUMINANT_D65, SRGB_TRANSFER_PARAMETERS,
++			Named.DISPLAY_P3.ordinal(), false, true, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.NTSC_1953.ordinal()] = new Rgb(
++			"NTSC (1953)", NTSC_1953_PRIMARIES, ILLUMINANT_C, SMPTE_170M_TRANSFER_PARAMETERS,
++			Named.NTSC_1953.ordinal(), false, false, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.SMPTE_C.ordinal()] = new Rgb(
++			"SMPTE-C RGB", SMPTE_C_PRIMARIES, ILLUMINANT_D65, SMPTE_170M_TRANSFER_PARAMETERS,
++			Named.SMPTE_C.ordinal(), false, false, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.ADOBE_RGB.ordinal()] = new Rgb(
++			"Adobe RGB (1998)", ADOBE_RGB_PRIMARIES, ILLUMINANT_D65,
++			new Rgb.TransferParameters(1.0, 0.0, 0.0, 0.0, 2.2),
++			Named.ADOBE_RGB.ordinal(), false, true, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.PRO_PHOTO_RGB.ordinal()] = new Rgb(
++			"ROMM RGB ISO 22028-2:2013", PRO_PHOTO_RGB_PRIMARIES, ILLUMINANT_D50, PRO_PHOTO_TRANSFER_PARAMETERS,
++			Named.PRO_PHOTO_RGB.ordinal(), false, true, 0.0f, 1.0f);
++		sNamedColorSpaces[Named.ACES.ordinal()] = new Rgb(
++			"SMPTE ST 2065-1:2012 ACES", ACES_PRIMARIES, ILLUMINANT_D60, LINEAR_TRANSFER_PARAMETERS,
++			Named.ACES.ordinal(), false, true, -65504.0f, 65504.0f);
++		sNamedColorSpaces[Named.ACESCG.ordinal()] = new Rgb(
++			"Academy S-2014-004 ACEScg", ACESCG_PRIMARIES, ILLUMINANT_D60, LINEAR_TRANSFER_PARAMETERS,
++			Named.ACESCG.ordinal(), false, true, -65504.0f, 65504.0f);
++		sNamedColorSpaces[Named.CIE_XYZ.ordinal()] = new ColorSpace(
++			"Generic XYZ", Named.CIE_XYZ.ordinal(), false, false, -2.0f, 2.0f);
++		sNamedColorSpaces[Named.CIE_LAB.ordinal()] = new ColorSpace(
++			"Generic L*a*b*", Named.CIE_LAB.ordinal(), false, false, -128.0f, 128.0f);
  	}
  
 +	private final String name;
 +	private final int id;
 +	private final boolean srgb;
 +	private final boolean wideGamut;
++	private final float minValue;
++	private final float maxValue;
 +
 +	protected ColorSpace(String name, int id, boolean srgb, boolean wideGamut) {
++		this(name, id, srgb, wideGamut, 0.0f, 1.0f);
++	}
++
++	protected ColorSpace(String name, int id, boolean srgb, boolean wideGamut, float minValue, float maxValue) {
 +		this.name = name != null ? name : "sRGB";
 +		this.id = id;
 +		this.srgb = srgb;
 +		this.wideGamut = wideGamut;
++		this.minValue = minValue;
++		this.maxValue = maxValue;
 +	}
 +
 +	public String getName() { return name; }
 +	public int getId() { return id; }
 +	public boolean isSrgb() { return srgb; }
 +	public boolean isWideGamut() { return wideGamut; }
++	public int getComponentCount() { return 3; }
++	public float getMinValue(int component) { return minValue; }
++	public float getMaxValue(int component) { return maxValue; }
 +
  	public static ColorSpace get(Named named) {
 -		return new ColorSpace();
 +		if (named == null)
 +			named = Named.SRGB;
-+		boolean isSrgb = (named == Named.SRGB);
-+		boolean isWide = (named == Named.DISPLAY_P3 || named == Named.DCI_P3
-+		                  || named == Named.BT2020 || named == Named.ADOBE_RGB
-+		                  || named == Named.PRO_PHOTO_RGB || named == Named.EXTENDED_SRGB
-+		                  || named == Named.LINEAR_EXTENDED_SRGB || named == Named.ACES
-+		                  || named == Named.ACESCG);
-+		return new ColorSpace(named.name(), named.ordinal(), isSrgb, isWide);
++		return sNamedColorSpaces[named.ordinal()];
 +	}
 +
 +	public static class Rgb extends ColorSpace {
++		private final float[] primaries;
++		private final float[] whitePoint;
 +		private final TransferParameters transferParameters;
 +
 +		public static class TransferParameters {
@@ -1331,13 +2232,38 @@ index 6cf7ee0..f8b1c9e 100644
 +			}
 +		}
 +
-+		public Rgb(String name, float[] primaries, float[] whitePoint, TransferParameters function) {
-+			super(name, -1, false, false);
++		Rgb(String name, float[] primaries, float[] whitePoint, TransferParameters function,
++		    int id, boolean srgb, boolean wideGamut, float minValue, float maxValue) {
++			super(name, id, srgb, wideGamut, minValue, maxValue);
++			this.primaries = primaries != null ? Arrays.copyOf(primaries, primaries.length) : Arrays.copyOf(SRGB_PRIMARIES, SRGB_PRIMARIES.length);
++			this.whitePoint = whitePoint != null ? Arrays.copyOf(whitePoint, whitePoint.length) : Arrays.copyOf(ILLUMINANT_D65, ILLUMINANT_D65.length);
 +			this.transferParameters = function;
++		}
++
++		public Rgb(String name, float[] primaries, float[] whitePoint, TransferParameters function) {
++			this(name, primaries, whitePoint, function, -1, false, false, 0.0f, 1.0f);
 +		}
 +
 +		public Rgb(String name, float[] primaries, float[] whitePoint, double gamma) {
 +			this(name, primaries, whitePoint, new TransferParameters(1.0, 0.0, 0.0, 0.0, gamma));
++		}
++
++		public float[] getPrimaries() {
++			return Arrays.copyOf(primaries, primaries.length);
++		}
++
++		public float[] getPrimaries(float[] primaries) {
++			System.arraycopy(this.primaries, 0, primaries, 0, Math.min(this.primaries.length, primaries.length));
++			return primaries;
++		}
++
++		public float[] getWhitePoint() {
++			return Arrays.copyOf(whitePoint, whitePoint.length);
++		}
++
++		public float[] getWhitePoint(float[] whitePoint) {
++			System.arraycopy(this.whitePoint, 0, whitePoint, 0, Math.min(this.whitePoint.length, whitePoint.length));
++			return whitePoint;
 +		}
 +
 +		public TransferParameters getTransferParameters() {
@@ -1385,10 +2311,10 @@ index 63e9929..8316b87 100644
  		native_get_text_bounds(paint, text.substring(start, end), bounds);
 diff --git a/src/api-impl/android/graphics/RecordingCanvas.java b/src/api-impl/android/graphics/RecordingCanvas.java
 new file mode 100644
-index 0000000..cfc4205
+index 0000000..02332f0
 --- /dev/null
 +++ b/src/api-impl/android/graphics/RecordingCanvas.java
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,8 @@
 +package android.graphics;
 +
 +public class RecordingCanvas extends Canvas {
@@ -1396,18 +2322,13 @@ index 0000000..cfc4205
 +	public boolean isHardwareAccelerated() {
 +		return true;
 +	}
-+
-+	@Override
-+	public void drawRenderNode(RenderNode renderNode) {
-+		super.drawRenderNode(renderNode);
-+	}
 +}
 diff --git a/src/api-impl/android/graphics/RenderNode.java b/src/api-impl/android/graphics/RenderNode.java
 new file mode 100644
-index 0000000..eb14e7c
+index 0000000..9b1b345
 --- /dev/null
 +++ b/src/api-impl/android/graphics/RenderNode.java
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,159 @@
 +package android.graphics;
 +
 +import android.view.DisplayListCanvas;
@@ -1545,10 +2466,6 @@ index 0000000..eb14e7c
 +
 +	public boolean isForceDarkAllowed() {
 +		return mForceDarkAllowed;
-+	}
-+
-+	public boolean setClipRect(Rect rect) {
-+		return false;
 +	}
 +
 +	public boolean setProjectBackwards(boolean shouldProject) {
@@ -1736,21 +2653,6 @@ index d7efb74..4a2a397 100644
 +		registerNetworkCallback(request, networkCallback, handler);
 +	}
  }
-diff --git a/src/api-impl/android/os/Build.java b/src/api-impl/android/os/Build.java
-index 6b182da..afca41f 100644
---- a/src/api-impl/android/os/Build.java
-+++ b/src/api-impl/android/os/Build.java
-@@ -136,8 +136,8 @@ public class Build {
- 				File mainApk = new File(mainApkPath);
- 				if (mainApk.isFile()) {
- 					SDK_INT_tmp = EarlyPackageParser.parseMinSdkInt(mainApk, SDK_INT_tmp);
--					// Always ensure the SDK int is at least gingerbread for older applications.
--					SDK_INT_tmp = Math.max(SDK_INT_tmp, Build.VERSION_CODES.GINGERBREAD);
-+					// Report at least Android 10 (API 29) so app stores and version checks see the supported platform level.
-+					SDK_INT_tmp = Math.max(SDK_INT_tmp, Build.VERSION_CODES.Q);
- 				}
- 			}
- 
 diff --git a/src/api-impl/android/os/Handler.java b/src/api-impl/android/os/Handler.java
 index 0036335..6a0a0ca 100644
 --- a/src/api-impl/android/os/Handler.java
@@ -1786,19 +2688,6 @@ index 55c531e..98ee88d 100644
  	@Override
  	public synchronized String toString() {
  		return "PersistableBundle[" + mMap.toString() + "]";
-diff --git a/src/api-impl/android/os/SystemProperties.java b/src/api-impl/android/os/SystemProperties.java
-index 72ec6c4..7b1fab1 100644
---- a/src/api-impl/android/os/SystemProperties.java
-+++ b/src/api-impl/android/os/SystemProperties.java
-@@ -8,7 +8,7 @@ public class SystemProperties {
- 	static {
- 		String SDK_INT_str = System.getProperty("Build.VERSION.SDK_INT");
- 		if (SDK_INT_str == null)
--			SDK_INT_str = "" + Build.VERSION_CODES.GINGERBREAD;
-+			SDK_INT_str = "" + Build.VERSION_CODES.Q;
- 		properties.put("ro.build.version.sdk", SDK_INT_str);
- 		String deviceName = System.getenv("NEODESK_DEVICE_NAME");
- 		if (deviceName == null || deviceName.trim().isEmpty()) {
 diff --git a/src/api-impl/android/os/Trace.java b/src/api-impl/android/os/Trace.java
 index 5db8890..5ecccc1 100644
 --- a/src/api-impl/android/os/Trace.java
@@ -2156,29 +3045,29 @@ index 0000000..317592b
 +	}
 +}
 diff --git a/src/api-impl/android/view/DisplayListCanvas.java b/src/api-impl/android/view/DisplayListCanvas.java
-index af7a865..df78695 100644
+index af7a865..6b1decf 100644
 --- a/src/api-impl/android/view/DisplayListCanvas.java
 +++ b/src/api-impl/android/view/DisplayListCanvas.java
-@@ -1,11 +1,17 @@
+@@ -1,10 +1,16 @@
  package android.view;
  
 -import android.graphics.Canvas;
 +import android.graphics.RecordingCanvas;
  
 -public class DisplayListCanvas extends Canvas {
-+public class DisplayListCanvas extends RecordingCanvas {
++public abstract class DisplayListCanvas extends RecordingCanvas {
  
- 	public void drawRenderNode(RenderNode node) {}
- 
+-	public void drawRenderNode(RenderNode node) {}
++	public abstract void drawRenderNode(RenderNode node);
++
 +	@Override
 +	public void drawRenderNode(android.graphics.RenderNode node) {
 +		if (node != null)
 +			drawRenderNode((RenderNode)node);
 +	}
-+
+ 
  	@Override
  	public boolean isHardwareAccelerated() {
- 		return true;
 diff --git a/src/api-impl/android/view/InputDevice.java b/src/api-impl/android/view/InputDevice.java
 index 3b4ada6..f6617e9 100644
 --- a/src/api-impl/android/view/InputDevice.java
@@ -2309,10 +3198,25 @@ index 3b4ada6..f6617e9 100644
 +	}
  }
 diff --git a/src/api-impl/android/view/RenderNode.java b/src/api-impl/android/view/RenderNode.java
-index 393ad46..edc5b60 100644
+index 393ad46..afd6648 100644
 --- a/src/api-impl/android/view/RenderNode.java
 +++ b/src/api-impl/android/view/RenderNode.java
-@@ -201,6 +201,10 @@ public class RenderNode {
+@@ -35,12 +35,14 @@ public class RenderNode {
+ 	private boolean clipToOutline = false;
+ 	private float alpha = 1.0f;
+ 	private Outline outline = null;
++	private Rect clipRect = null;
+ 
+ 	private native long nativeCreateSnapshot();
+ 	private native long nativeCreateNode(long snapshot);
+ 	private native long nativePatchNode(long node, long old_child, long new_child);
+ 	private native long nativeTransform(long node, float scaleX, float scaleY, float translationX, float translationY, float rotation, float pivotX, float pivotY);
+ 	private native long nativeClip(long node, float left, float top, float right, float bottom);
++	private native long nativeOpacity(long node, float opacity);
+ 	private native void nativeUnref(long node);
+ 	private native long nativeAddStubNode(long snapshot);
+ 	private native long nativeCreateEmpyNode();
+@@ -201,18 +203,41 @@ public class RenderNode {
  		return changed;
  	}
  
@@ -2322,7 +3226,85 @@ index 393ad46..edc5b60 100644
 +
  	public boolean setClipToBounds(boolean clipToBounds) {
  		boolean changed = this.clipToBounds != clipToBounds;
++		if (changed && transformed_node != 0) {
++			nativeUnref(transformed_node);
++			transformed_node = 0;
++		}
  		this.clipToBounds = clipToBounds;
+ 		return changed;
+ 	}
+ 
++	public boolean setClipRect(Rect rect) {
++		Rect next = rect != null ? new Rect(rect) : null;
++		boolean changed = !Objects.equals(this.clipRect, next);
++		if (changed && transformed_node != 0) {
++			nativeUnref(transformed_node);
++			transformed_node = 0;
++		}
++		this.clipRect = next;
++		return changed;
++	}
++
+ 	public float getAlpha() {
+ 		return alpha;
+ 	}
+ 
+ 	public boolean setAlpha(float alpha) {
+ 		boolean changed = this.alpha != alpha;
++		if (changed && transformed_node != 0) {
++			nativeUnref(transformed_node);
++			transformed_node = 0;
++		}
+ 		this.alpha = alpha;
+ 		return changed;
+ 	}
+@@ -343,17 +368,41 @@ public class RenderNode {
+ 		if (transformed_node == 0 || old_render_node != render_node) {
+ 			nativeUnref(transformed_node);
+ 			long base_node = render_node;
+-			long clipped_node = 0;
++			long owned_node = 0;
++			if (clipToBounds && width > 0.0f && height > 0.0f) {
++				long clipped = nativeClip(base_node, 0.0f, 0.0f, width, height);
++				if (owned_node != 0)
++					nativeUnref(owned_node);
++				owned_node = clipped;
++				base_node = clipped;
++			}
++			if (clipRect != null) {
++				long clipped = nativeClip(base_node, clipRect.left, clipRect.top, clipRect.right, clipRect.bottom);
++				if (owned_node != 0)
++					nativeUnref(owned_node);
++				owned_node = clipped;
++				base_node = clipped;
++			}
+ 			if (clipToOutline && outline != null) {
+ 				Rect bounds = new Rect();
+ 				if (outline.getRect(bounds)) {
+-					clipped_node = nativeClip(base_node, bounds.left, bounds.top, bounds.right, bounds.bottom);
+-					base_node = clipped_node;
++					long clipped = nativeClip(base_node, bounds.left, bounds.top, bounds.right, bounds.bottom);
++					if (owned_node != 0)
++						nativeUnref(owned_node);
++					owned_node = clipped;
++					base_node = clipped;
+ 				}
+ 			}
++			if (alpha < 1.0f) {
++				long faded = nativeOpacity(base_node, Math.max(0.0f, alpha));
++				if (owned_node != 0)
++					nativeUnref(owned_node);
++				owned_node = faded;
++				base_node = faded;
++			}
+ 			transformed_node = nativeTransform(base_node, scaleX, scaleY, left + translationX, top + translationY, rotation, pivotX, pivotY);
+-			if (clipped_node != 0) {
+-				nativeUnref(clipped_node);
++			if (owned_node != 0) {
++				nativeUnref(owned_node);
+ 			}
+ 		}
+ 		return transformed_node;
 diff --git a/src/api-impl/android/view/TextureView.java b/src/api-impl/android/view/TextureView.java
 index 2e9bb82..6481abe 100644
 --- a/src/api-impl/android/view/TextureView.java
@@ -2708,7 +3690,7 @@ index 112afc1..364f2c1 100644
  /**
   * The InputConnection interface is the communication channel from an
 diff --git a/src/api-impl/android/widget/TextView.java b/src/api-impl/android/widget/TextView.java
-index fa6e4e6..5344370 100644
+index fa6e4e6..48ffe7b 100644
 --- a/src/api-impl/android/widget/TextView.java
 +++ b/src/api-impl/android/widget/TextView.java
 @@ -39,7 +39,7 @@ public class TextView extends View {
@@ -2743,7 +3725,7 @@ index fa6e4e6..5344370 100644
  	public void setLinkTextColor(ColorStateList colorStateList) {}
  
  	public void setSingleLine() {}
-@@ -310,7 +315,54 @@ public class TextView extends View {
+@@ -310,7 +315,53 @@ public class TextView extends View {
  	public float getTextSize() { return 10; }
  
  	public int getGravity() {
@@ -2758,7 +3740,6 @@ index fa6e4e6..5344370 100644
 +		if ((gravity & Gravity.VERTICAL_GRAVITY_MASK) == 0)
 +			gravity |= Gravity.TOP;
 +		mTextGravity = gravity;
-+		super.setGravity(gravity);
 +		applyNativeGravity();
 +	}
 +
@@ -2799,7 +3780,7 @@ index fa6e4e6..5344370 100644
  	}
  
  	public int getCompoundPaddingTop() { return 0; }
-@@ -589,9 +641,12 @@ public class TextView extends View {
+@@ -589,9 +640,12 @@ public class TextView extends View {
  	/* Copyright (C) 2006 The Android Open Source Project */
  	private Layout.Alignment getLayoutAlignment() {
  		Layout.Alignment alignment;
@@ -2814,7 +3795,7 @@ index fa6e4e6..5344370 100644
  					case Gravity.START:
  						alignment = Layout.Alignment.ALIGN_NORMAL;
  						break;
-@@ -644,4 +699,19 @@ public class TextView extends View {
+@@ -644,4 +698,19 @@ public class TextView extends View {
  	public java.util.Locale getTextLocale() { return java.util.Locale.getDefault(); }
  	public void setCompoundDrawableTintMode(android.graphics.PorterDuff.Mode tintMode) {}
  	public boolean onTextContextMenuItem(int id) { return false; }
@@ -3527,3 +4508,18 @@ index c1a5d29..a178dc6 100644
  
  .ATL-no-background {
  	background-color: rgba(0,0,0,0);
+diff --git a/src/main-executable/main.c b/src/main-executable/main.c
+index b6af73b..1d5969a 100644
+--- a/src/main-executable/main.c
++++ b/src/main-executable/main.c
+@@ -998,6 +998,10 @@ int main(int argc, char **argv)
+ 	// for correct functionality
+ 	setenv("LC_ALL", "C.UTF-8", 1);
+ 
++	// Desktop SDL driver hints (e.g. "wayland,x11") are invalid for Android-built libSDL2.so which only ships the "android" driver.
++	unsetenv("SDL_VIDEODRIVER");
++	unsetenv("SDL_AUDIODRIVER");
++
+ 	libc_bio_set_apply_path_overrides_func(apply_path_overrides);
+ 
+ 	struct jni_callback_data *callback_data = malloc(sizeof(struct jni_callback_data));

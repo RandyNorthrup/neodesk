@@ -8,9 +8,10 @@
 //! user-space Linux processes — zero second Android OS, zero LXC container, zero network
 //! router/bridge, zero privileged daemon, and zero internal translation-layer branding.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read as _, Write as _};
+use std::net::IpAddr;
 use std::os::fd::{AsFd, AsRawFd as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -28,7 +29,7 @@ use neodesk_compat_core::android::{
     format_android_portal_app_id, inspect_apk_permissions, inspect_package, is_valid_package_name,
     render_native_desktop_entry, verify_apk_signature,
 };
-use neodesk_core::cluster::sha256_hex;
+use neodesk_core::cluster::{sha256_file_hex, sha256_hex};
 use neodesk_core::paths::XdgDirs;
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg, OFlag, fcntl};
 use wayland_client::protocol::wl_registry;
@@ -38,11 +39,16 @@ use wayland_protocols::wp::security_context::v1::client::{wp_security_context_ma
 /// Installed direct-on-Linux Android runtime binary (`android-translation-layer-neodesk`).
 pub const ATL_BIN: &str = "/usr/bin/android-translation-layer";
 const BWRAP_BIN: &str = "/usr/bin/bwrap";
+const PASTA_BIN: &str = "/usr/bin/pasta";
 const XDG_DBUS_PROXY_BIN: &str = "/usr/bin/xdg-dbus-proxy";
 const BSDTAR: &str = "/usr/bin/bsdtar";
 const PKEXEC_BIN: &str = "/usr/bin/pkexec";
 const NEODESK_HELPER_BIN: &str = "/usr/lib/neodesk/neodesk-helper";
 const ATL_PACKAGE_NAME: &str = "android-translation-layer-neodesk";
+const PASST_PACKAGE_NAME: &str = "passt";
+/// Link-local address inside `pasta`'s isolated network namespace used to forward DNS queries to
+/// the host resolver ONLY when host `/etc/resolv.conf` points at a loopback stub (e.g. `127.0.0.53`).
+const PASTA_DNS_FORWARD_ADDR: &str = "169.254.2.53";
 
 const SANDBOX_HOME: &str = "/run/neodesk-android";
 const SANDBOX_DATA_HOME: &str = "/run/neodesk-android/.local/share";
@@ -192,6 +198,13 @@ pub fn app_desktop_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
 #[must_use]
 pub fn app_signer_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
     dirs.data_home.join("neodesk/android/signers").join(format!("{package_name}.json"))
+}
+
+/// Pinned SHA-256 integrity manifest for installed base & split APKs
+/// (`$XDG_DATA_HOME/neodesk/android/signers/<pkg>.integrity.json`).
+#[must_use]
+pub fn app_integrity_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    dirs.data_home.join("neodesk/android/signers").join(format!("{package_name}.integrity.json"))
 }
 
 /// Per-install random portal generation token (`$XDG_DATA_HOME/neodesk/android/generations/<pkg>.id`).
@@ -428,6 +441,89 @@ fn save_pinned_signer(dirs: &XdgDirs, package_name: &str, sig: &ApkSignatureInfo
     write_private_bytes_atomic(&app_signer_path(dirs, package_name), &payload)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InstalledPackageIntegrity {
+    base_sha256: String,
+    splits: BTreeMap<String, String>,
+}
+
+fn load_installed_integrity(dirs: &XdgDirs, package_name: &str) -> Option<InstalledPackageIntegrity> {
+    let raw = fs::read_to_string(app_integrity_path(dirs, package_name)).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let base_sha256 = val.get("base_sha256")?.as_str()?.trim().to_ascii_lowercase();
+    if base_sha256.len() != 64 || !base_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut splits = BTreeMap::new();
+    if let Some(obj) = val.get("splits").and_then(serde_json::Value::as_object) {
+        for (k, v) in obj {
+            let digest = v.as_str()?.trim().to_ascii_lowercase();
+            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            splits.insert(k.clone(), digest);
+        }
+    }
+    Some(InstalledPackageIntegrity { base_sha256, splits })
+}
+
+fn save_installed_integrity(
+    dirs: &XdgDirs,
+    package_name: &str,
+    integrity: &InstalledPackageIntegrity,
+) -> Result<(), String> {
+    let val = serde_json::json!({
+        "base_sha256": integrity.base_sha256,
+        "splits": integrity.splits,
+    });
+    let payload =
+        serde_json::to_vec_pretty(&val).map_err(|err| format!("Could not serialize integrity record: {err}"))?;
+    write_private_bytes_atomic(&app_integrity_path(dirs, package_name), &payload)
+}
+
+fn compute_installed_integrity(base_apk: &Path, splits: &[PathBuf]) -> Result<InstalledPackageIntegrity, String> {
+    let base_sha256 =
+        sha256_file_hex(base_apk).map_err(|err| format!("Could not hash installed application: {err}"))?;
+    let mut split_map = BTreeMap::new();
+    for split in splits {
+        if let Some(fname) = split.file_name().and_then(|n| n.to_str()) {
+            let digest =
+                sha256_file_hex(split).map_err(|err| format!("Could not hash companion application file: {err}"))?;
+            split_map.insert(fname.to_owned(), digest);
+        }
+    }
+    Ok(InstalledPackageIntegrity { base_sha256, splits: split_map })
+}
+
+fn set_readonly_file(path: &Path) {
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o400));
+}
+
+fn remove_readonly_file(path: &Path) {
+    if path.exists() || path.symlink_metadata().is_ok() {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn remove_readonly_dir_all(dir: &Path) {
+    if !dir.exists() {
+        return;
+    }
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                remove_readonly_dir_all(&p);
+            } else {
+                remove_readonly_file(&p);
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
 fn resolve_existing_installed_signer(dirs: &XdgDirs, package_name: &str) -> Result<Option<ApkSignatureInfo>, String> {
     if let Some(pinned) = load_pinned_signer(dirs, package_name) {
         return Ok(Some(pinned));
@@ -635,7 +731,7 @@ struct ScopedDirGuard(PathBuf);
 
 impl Drop for ScopedDirGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        remove_readonly_dir_all(&self.0);
     }
 }
 
@@ -917,13 +1013,15 @@ fn install_split_android_bundle(
     }
 
     let tmp_apk = dest_apk.with_extension("apk.tmp");
+    remove_readonly_file(&tmp_apk);
     fs::copy(&base_apk, &tmp_apk).map_err(|err| format!("Could not install base APK: {err}"))?;
+    remove_readonly_file(&dest_apk);
     fs::rename(&tmp_apk, &dest_apk).map_err(|err| {
         let _ = fs::remove_file(&tmp_apk);
         format!("Could not finalize base APK: {err}")
     })?;
 
-    let _ = fs::remove_dir_all(&splits_dir);
+    remove_readonly_dir_all(&splits_dir);
     if tmp_splits.is_dir() {
         fs::rename(&tmp_splits, &splits_dir)
             .map_err(|err| format!("Could not finalize split application folder: {err}"))?;
@@ -1061,14 +1159,24 @@ pub fn install_android_package_only(
             let splits_dir = installed_splits_dir(dirs, &info.package_name);
             on_status(&format!("Verifying signature for {}…", info.app_name));
             let verified_sig = verify_install_or_update_signers(dirs, &info, &staged_package, &[])?;
+            remove_readonly_file(&dest_apk);
             fs::rename(&staged_package, &dest_apk).map_err(|err| format!("Could not finalize application: {err}"))?;
-            let _ = fs::remove_dir_all(&splits_dir);
+            remove_readonly_dir_all(&splits_dir);
             (dest_apk, verified_sig)
         }
         AndroidPackageKind::Xapk | AndroidPackageKind::Apkm | AndroidPackageKind::Apks => {
             install_split_android_bundle(dirs, &mut info, &staged_package, on_status)?
         }
     };
+
+    let installed_base = installed_apk_path(dirs, &info.package_name);
+    let installed_splits = installed_split_apk_paths(dirs, &info.package_name);
+    let integrity = compute_installed_integrity(&installed_base, &installed_splits)?;
+    save_installed_integrity(dirs, &info.package_name, &integrity)?;
+    set_readonly_file(&installed_base);
+    for split in &installed_splits {
+        set_readonly_file(split);
+    }
 
     if let Some(ref sig) = verified_signer {
         save_pinned_signer(dirs, &info.package_name, sig)?;
@@ -1119,25 +1227,36 @@ pub fn install_android_package(
     Ok(info)
 }
 
-/// Install the direct-on-Linux mobile app runtime automatically via Polkit-authorized
-/// `neodesk-helper` on package-only Arch installations where it is not yet present.
+/// Install the direct-on-Linux mobile app runtime (and its loopback-isolating network sandbox
+/// helper `passt`) automatically via Polkit-authorized `neodesk-helper` on package-only Arch
+/// installations where either component is not yet present.
 fn ensure_android_runtime_available(on_status: &dyn Fn(&str)) -> Result<(), String> {
-    if is_runtime_available() {
-        return Ok(());
+    if !is_runtime_available() {
+        if Path::new(PKEXEC_BIN).is_file() && Path::new(NEODESK_HELPER_BIN).is_file() {
+            on_status("Installing mobile app runtime…");
+            let status = Command::new(PKEXEC_BIN)
+                .args([NEODESK_HELPER_BIN, "install-package", ATL_PACKAGE_NAME])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            if !status.is_ok_and(|s| s.success()) || !is_runtime_available() {
+                return Err("The NeoDesk mobile app runtime is not installed on this system.".to_owned());
+            }
+        } else {
+            return Err("The NeoDesk mobile app runtime is not installed on this system.".to_owned());
+        }
     }
-    if Path::new(PKEXEC_BIN).is_file() && Path::new(NEODESK_HELPER_BIN).is_file() {
-        on_status("Installing mobile app runtime…");
-        let status = Command::new(PKEXEC_BIN)
-            .args([NEODESK_HELPER_BIN, "install-package", ATL_PACKAGE_NAME])
+    if !Path::new(PASTA_BIN).is_file() && Path::new(PKEXEC_BIN).is_file() && Path::new(NEODESK_HELPER_BIN).is_file() {
+        on_status("Installing network sandbox support…");
+        let _ = Command::new(PKEXEC_BIN)
+            .args([NEODESK_HELPER_BIN, "install-package", PASST_PACKAGE_NAME])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
-        if status.is_ok_and(|s| s.success()) && is_runtime_available() {
-            return Ok(());
-        }
     }
-    Err("The NeoDesk mobile app runtime is not installed on this system.".to_owned())
+    Ok(())
 }
 
 struct PortalProxySession {
@@ -1305,31 +1424,179 @@ fn resolve_existing_portal_app_id_if_present(dirs: &XdgDirs, package_name: &str)
 /// Resolve the namespaced, current-signer- and install-generation-bound portal & Wayland
 /// security-context app ID for an installed Android app (`#182`).
 ///
-/// Fails closed if the installed APK's digital signature is corrupted or unreadable.
+/// Always authenticates the live `apk_path` bytes (manifest package ID, cryptographic APK
+/// signature matched against any pinned signer, and pinned SHA-256 integrity manifest when
+/// present) rather than trusting the saved signer file alone. Fails closed on any mismatch.
 fn resolve_android_portal_app_id(dirs: &XdgDirs, package_name: &str, apk_path: &Path) -> Result<String, String> {
     let app_name = resolve_display_name(dirs, package_name);
-    let generation = load_or_create_portal_install_generation(dirs, package_name)?;
-    let sig_opt = if let Some(pinned) = load_pinned_signer(dirs, package_name) {
-        Some(pinned)
-    } else {
-        let verified = verify_apk_signature(apk_path)
-            .map_err(|_| format!("{app_name} has an invalid or corrupted digital signature and cannot be opened."))?;
-        if let Some(ref sig) = verified {
-            let _ = save_pinned_signer(dirs, package_name, sig);
+    let live_info = inspect_package(apk_path).map_err(|_| format!("{app_name} is corrupted and cannot be opened."))?;
+    if live_info.package_name != package_name
+        && !(package_name.starts_with("local.neodesk.") && live_info.package_name.starts_with("local.neodesk."))
+    {
+        return Err(format!("{app_name} failed package identity verification and cannot be opened."));
+    }
+    let live_sig = verify_apk_signature(apk_path)
+        .map_err(|_| format!("{app_name} has an invalid or corrupted digital signature and cannot be opened."))?;
+    if let Some(pinned) = load_pinned_signer(dirs, package_name) {
+        let pinned_digest = pinned
+            .portal_signer_digest()
+            .ok_or_else(|| format!("{app_name} has an incomplete digital signature record and cannot be opened."))?;
+        let matches =
+            live_sig.as_ref().and_then(ApkSignatureInfo::portal_signer_digest).is_some_and(|d| d == pinned_digest);
+        if !matches {
+            return Err(format!(
+                "{app_name} failed digital signature verification and cannot be opened. Reinstall it to restore."
+            ));
         }
-        verified
-    };
-    if let Some(sig) = sig_opt {
+    } else if let Some(ref sig) = live_sig {
+        let _ = save_pinned_signer(dirs, package_name, sig);
+    }
+    if let Some(integrity) = load_installed_integrity(dirs, package_name) {
+        let live_sha = sha256_file_hex(apk_path)
+            .map_err(|err| format!("Could not verify installed application package: {err}"))?;
+        if live_sha != integrity.base_sha256 {
+            return Err(format!(
+                "{app_name} failed integrity verification and cannot be opened. Reinstall it to restore."
+            ));
+        }
+    }
+    let generation = load_or_create_portal_install_generation(dirs, package_name)?;
+    if let Some(sig) = live_sig {
         let raw_digest = sig
             .portal_signer_digest()
             .ok_or_else(|| format!("{app_name} has an incomplete digital signature record and cannot be opened."))?;
         let bound_digest = derive_install_portal_digest(&raw_digest, &generation)?;
         return format_android_portal_app_id(package_name, Some(&bound_digest), None);
     }
-    let apk_bytes = fs::read(apk_path).map_err(|err| format!("Could not read installed application package: {err}"))?;
-    let apk_digest = sha256_hex(&apk_bytes);
+    let apk_digest =
+        sha256_file_hex(apk_path).map_err(|err| format!("Could not read installed application package: {err}"))?;
     let bound_digest = derive_install_portal_digest(&apk_digest, &generation)?;
     format_android_portal_app_id(package_name, None, Some(&bound_digest))
+}
+
+struct VerifiedLaunchPackage {
+    stage_guard: ScopedDirGuard,
+    staged_base_apk: PathBuf,
+    staged_splits: Vec<PathBuf>,
+    portal_app_id: String,
+    permissions: Vec<String>,
+}
+
+fn copy_regular_file_bounded(src_path: &Path, dst_path: &Path) -> Result<(), String> {
+    let src = OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlag::O_NONBLOCK.bits())
+        .open(src_path)
+        .map_err(|err| format!("Could not open installed application file: {err}"))?;
+    let meta = src.metadata().map_err(|err| format!("Could not inspect installed application file: {err}"))?;
+    if !meta.is_file() {
+        return Err("Installed application file must be a regular file.".to_owned());
+    }
+    let mut dst = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dst_path)
+        .map_err(|err| format!("Could not prepare verified application image: {err}"))?;
+    let copied = std::io::copy(&mut src.take(MAX_INCOMING_PACKAGE_BYTES + 1), &mut dst)
+        .map_err(|err| format!("Could not stage installed application for verification: {err}"))?;
+    if copied > MAX_INCOMING_PACKAGE_BYTES {
+        return Err("Installed application exceeds maximum supported size.".to_owned());
+    }
+    dst.flush().map_err(|err| format!("Could not finalize verified application image: {err}"))?;
+    set_readonly_file(dst_path);
+    Ok(())
+}
+
+/// Copy the installed base APK and any companion splits once into a private `0700` per-launch
+/// staging directory (`0400` read-only files), cryptographically verify manifest package ID,
+/// developer signatures, and pinned SHA-256 integrity strictly on those staged files, and return
+/// the verified paths + portal app ID + manifest permissions for `bwrap --ro-bind`.
+fn stage_and_verify_installed_package_for_launch(
+    dirs: &XdgDirs,
+    package_name: &str,
+    apk_path: &Path,
+    split_apks: &[PathBuf],
+) -> Result<VerifiedLaunchPackage, String> {
+    static LAUNCH_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+    let app_name = resolve_display_name(dirs, package_name);
+    let stage_parent = dirs.runtime_dir.clone().unwrap_or_else(|| installed_apks_dir(dirs));
+    fs::create_dir_all(&stage_parent).map_err(|err| format!("Could not prepare launch staging directory: {err}"))?;
+    let mut stage_dir = None;
+    for _ in 0..32 {
+        let seq = LAUNCH_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = stage_parent.join(format!("neodesk-android-launch-{}-{seq}", std::process::id()));
+        match DirBuilder::new().mode(0o700).create(&candidate) {
+            Ok(()) => {
+                stage_dir = Some(candidate);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(format!("Could not prepare launch staging folder: {err}")),
+        }
+    }
+    let stage_dir = stage_dir.ok_or_else(|| "Could not allocate a unique launch staging folder.".to_owned())?;
+    let stage_guard = ScopedDirGuard(stage_dir.clone());
+
+    let staged_base_apk = stage_dir.join(format!("{package_name}.apk"));
+    copy_regular_file_bounded(apk_path, &staged_base_apk)?;
+
+    let mut staged_splits = Vec::with_capacity(split_apks.len());
+    let mut actual_split_hashes = BTreeMap::new();
+    if !split_apks.is_empty() {
+        let splits_stage_dir = stage_dir.join("splits");
+        DirBuilder::new()
+            .mode(0o700)
+            .create(&splits_stage_dir)
+            .map_err(|err| format!("Could not prepare split verification folder: {err}"))?;
+        for split in split_apks {
+            let Some(fname) = split.file_name().and_then(|n| n.to_str()) else {
+                return Err(format!("{app_name} contains an invalid companion file name."));
+            };
+            let dst = splits_stage_dir.join(fname);
+            copy_regular_file_bounded(split, &dst)?;
+            let digest =
+                sha256_file_hex(&dst).map_err(|err| format!("Could not hash companion application file: {err}"))?;
+            actual_split_hashes.insert(fname.to_owned(), digest);
+            staged_splits.push(dst);
+        }
+    }
+
+    let portal_app_id = resolve_android_portal_app_id(dirs, package_name, &staged_base_apk)?;
+    let base_sig = verify_apk_signature(&staged_base_apk)
+        .map_err(|_| format!("{app_name} has an invalid or corrupted digital signature and cannot be opened."))?;
+
+    for split in &staged_splits {
+        if let Ok(split_info) = inspect_package(split)
+            && !split_info.package_name.starts_with("local.neodesk.")
+            && split_info.package_name != package_name
+        {
+            return Err(format!("{app_name} contains a companion component belonging to another application."));
+        }
+        let split_sig = verify_apk_signature(split).map_err(|_| {
+            format!("{app_name} contains a companion component with an invalid or corrupted digital signature.")
+        })?;
+        match (base_sig.as_ref(), split_sig.as_ref()) {
+            (Some(base_s), Some(split_s)) if split_s.matches_split_for(base_s) => {}
+            (None, None) => {}
+            _ => {
+                return Err(format!(
+                    "{app_name} failed companion signature verification and cannot be opened. Reinstall it to restore."
+                ));
+            }
+        }
+    }
+
+    if let Some(integrity) = load_installed_integrity(dirs, package_name)
+        && actual_split_hashes != integrity.splits
+    {
+        return Err(format!(
+            "{app_name} failed companion integrity verification and cannot be opened. Reinstall it to restore."
+        ));
+    }
+
+    let permissions = inspect_apk_permissions(&staged_base_apk);
+    Ok(VerifiedLaunchPackage { stage_guard, staged_base_apk, staged_splits, portal_app_id, permissions })
 }
 
 fn portal_proxy_filter_args(portal_app_id: &str) -> Vec<String> {
@@ -1480,11 +1747,65 @@ fn media_access_from_permissions(permissions: &[String]) -> AndroidMediaGrants {
     }
 }
 
+fn manifest_requests_internet(permissions: &[String]) -> bool {
+    permissions.iter().any(|p| p == "android.permission.INTERNET")
+}
+
+/// If the host's `/etc/resolv.conf` points to any loopback nameserver (such as `systemd-resolved`'s
+/// `127.0.0.53`), write a private `0600` sandbox `resolv.conf` inside `stage_dir` redirecting those
+/// stub entries to [`PASTA_DNS_FORWARD_ADDR`] so DNS continues working while host loopback remains
+/// completely isolated. Returns `Ok(None)` when the host uses non-loopback nameservers directly.
+fn prepare_pasta_resolv_conf(stage_dir: &Path, host_resolv_contents: &str) -> Result<Option<PathBuf>, String> {
+    let mut saw_loopback = false;
+    let mut rewritten = String::new();
+    let mut added_forward = false;
+    for raw_line in host_resolv_contents.lines() {
+        let line = raw_line.trim();
+        let mut parts = line.split_whitespace();
+        if parts.next() == Some("nameserver")
+            && let Some(addr_token) = parts.next()
+        {
+            let addr_no_zone = addr_token.split('%').next().unwrap_or(addr_token);
+            if addr_no_zone.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
+                saw_loopback = true;
+                if !added_forward {
+                    rewritten.push_str("nameserver ");
+                    rewritten.push_str(PASTA_DNS_FORWARD_ADDR);
+                    rewritten.push('\n');
+                    added_forward = true;
+                }
+                continue;
+            }
+        }
+        rewritten.push_str(raw_line);
+        rewritten.push('\n');
+    }
+    if !saw_loopback {
+        return Ok(None);
+    }
+    let path = stage_dir.join("resolv.conf");
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|err| format!("Could not prepare sandbox resolver configuration: {err}"))?;
+    f.write_all(rewritten.as_bytes())
+        .map_err(|err| format!("Could not write sandbox resolver configuration: {err}"))?;
+    Ok(Some(path))
+}
+
 /// Build the per-app `bubblewrap` (`bwrap`) sandbox command for launching an Android APK and any
 /// companion split APKs directly via ATL without exposing host `$HOME`, `~/.ssh`, `~/.gnupg`,
-/// other Android apps' data, X11, the raw host Wayland socket, raw host `pipewire-0`/`pulse/native`
-/// audio sockets, or the raw session D-Bus.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+/// other Android apps' data, host loopback services (`127.0.0.1`/`::1`), X11, the raw host Wayland
+/// socket, raw host `pipewire-0`/`pulse/native` audio sockets, or the raw session D-Bus.
+///
+/// - Apps that do NOT declare `android.permission.INTERNET` run inside `bwrap --unshare-net`
+///   (zero network access, zero loopback access).
+/// - Apps that declare `android.permission.INTERNET` run inside a rootless `pasta` private network
+///   namespace (`--map-host-loopback none --no-map-gw -t none -u none -T none -U none`), allowing
+///   outbound Internet while blocking all host loopback services (fail-closed if `pasta` is absent).
+#[allow(clippy::too_many_arguments)]
 fn build_atl_sandbox_command(
     dirs: &XdgDirs,
     package_name: &str,
@@ -1494,9 +1815,43 @@ fn build_atl_sandbox_command(
     pulse_proxy_socket: Option<&Path>,
     portal: Option<&PortalProxySession>,
     permissions: &[String],
+    sandbox_resolv_conf: Option<&Path>,
 ) -> Result<Command, String> {
-    if !Path::new(BWRAP_BIN).is_file() {
-        return Err("App sandboxing support (bubblewrap) is required to run mobile apps.".to_owned());
+    build_atl_sandbox_command_with_bins(
+        dirs,
+        package_name,
+        apk_path,
+        split_apks,
+        wayland_security_socket,
+        pulse_proxy_socket,
+        portal,
+        permissions,
+        sandbox_resolv_conf,
+        Path::new(BWRAP_BIN),
+        Path::new(PASTA_BIN),
+    )
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+fn build_atl_sandbox_command_with_bins(
+    dirs: &XdgDirs,
+    package_name: &str,
+    apk_path: &Path,
+    split_apks: &[PathBuf],
+    wayland_security_socket: Option<&Path>,
+    pulse_proxy_socket: Option<&Path>,
+    portal: Option<&PortalProxySession>,
+    permissions: &[String],
+    sandbox_resolv_conf: Option<&Path>,
+    bwrap_bin: &Path,
+    pasta_bin: &Path,
+) -> Result<Command, String> {
+    if !bwrap_bin.is_file() {
+        return Err("App sandboxing support is required to run mobile apps.".to_owned());
+    }
+    let wants_network = manifest_requests_internet(permissions);
+    if wants_network && !pasta_bin.is_file() {
+        return Err("Network sandboxing support is required to run mobile apps with internet access.".to_owned());
     }
     let host_data_dir = app_data_dir(dirs, package_name);
     fs::create_dir_all(&host_data_dir).map_err(|err| format!("Could not prepare app data storage: {err}"))?;
@@ -1510,8 +1865,37 @@ fn build_atl_sandbox_command(
     let sandbox_art_cache = format!("{SANDBOX_HOME}/.cache/art");
     let sandbox_base_apk = format!("{SANDBOX_APP_DIR}/{package_name}.apk");
 
-    let mut cmd = Command::new(BWRAP_BIN);
-    cmd.env_clear().args([
+    let mut cmd = if wants_network {
+        let mut c = Command::new(pasta_bin);
+        c.env_clear().args([
+            "--pass-fds",
+            "--no-pidns",
+            "--config-net",
+            "--map-host-loopback",
+            "none",
+            "--no-map-gw",
+            "-t",
+            "none",
+            "-u",
+            "none",
+            "-T",
+            "none",
+            "-U",
+            "none",
+            "--quiet",
+        ]);
+        if sandbox_resolv_conf.is_some() {
+            c.args(["--dns-forward", PASTA_DNS_FORWARD_ADDR]);
+        }
+        c.arg("--").arg(bwrap_bin);
+        c
+    } else {
+        let mut c = Command::new(bwrap_bin);
+        c.env_clear();
+        c
+    };
+
+    cmd.args([
         "--clearenv",
         "--setenv",
         "PATH",
@@ -1521,6 +1905,11 @@ fn build_atl_sandbox_command(
         "--unshare-pid",
         "--unshare-uts",
         "--unshare-ipc",
+    ]);
+    if !wants_network {
+        cmd.arg("--unshare-net");
+    }
+    cmd.args([
         "--proc",
         "/proc",
         "--dev",
@@ -1564,7 +1953,13 @@ fn build_atl_sandbox_command(
     ]);
 
     for etc_path in SANDBOX_RO_ETC_PATHS {
+        if *etc_path == "/etc/resolv.conf" && sandbox_resolv_conf.is_some() {
+            continue;
+        }
         cmd.args(["--ro-bind-try", etc_path, etc_path]);
+    }
+    if let Some(resolv_path) = sandbox_resolv_conf {
+        cmd.arg("--ro-bind").arg(resolv_path).arg("/etc/resolv.conf");
     }
     bind_host_timezone(&mut cmd);
     let device_name = resolve_device_name();
@@ -1747,6 +2142,10 @@ fn build_atl_sandbox_command(
         "DISPLAY",
         "--unsetenv",
         "XAUTHORITY",
+        "--unsetenv",
+        "SDL_VIDEODRIVER",
+        "--unsetenv",
+        "SDL_AUDIODRIVER",
         "--",
         ATL_BIN,
         "--gapplication-app-id",
@@ -1859,33 +2258,42 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
     };
 
     let split_apks = installed_split_apk_paths(dirs, package_name);
-    let portal_app_id = resolve_android_portal_app_id(dirs, package_name, &apk_path)?;
+    let verified = stage_and_verify_installed_package_for_launch(dirs, package_name, &apk_path, &split_apks)?;
+    let portal_app_id = &verified.portal_app_id;
     let seq = INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed);
     let instance_id = format!("neodesk-android-{}-{seq}", std::process::id());
     let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
     let wayland_sec = match wayland_display.as_deref().filter(|s| !s.is_empty()) {
-        Some(wd) => Some(start_wayland_security_context(dirs, wd, &portal_app_id, &instance_id)?),
+        Some(wd) => Some(start_wayland_security_context(dirs, wd, portal_app_id, &instance_id)?),
         None => None,
     };
-    let permissions = inspect_apk_permissions(&apk_path);
-    let allow_microphone = media_access_from_permissions(&permissions).microphone
+    let allow_microphone = media_access_from_permissions(&verified.permissions).microphone
         && load_android_media_grants(dirs, package_name).microphone;
     let pulse_proxy = crate::pulse_proxy::start_pulse_audio_proxy(dirs, &instance_id, allow_microphone);
-    let mut portal = start_portal_proxy(dirs, &portal_app_id, &instance_id);
+    let mut portal = start_portal_proxy(dirs, portal_app_id, &instance_id);
     if let Some(ref p) = portal {
         let _ = clear_cloexec(&p.bwrapinfo_file);
         let _ = clear_cloexec(&p.app_sync);
     }
 
+    let sandbox_resolv_conf = if manifest_requests_internet(&verified.permissions) {
+        fs::read_to_string("/etc/resolv.conf")
+            .ok()
+            .and_then(|txt| prepare_pasta_resolv_conf(&verified.stage_guard.0, &txt).ok().flatten())
+    } else {
+        None
+    };
+
     let mut cmd = build_atl_sandbox_command(
         dirs,
         package_name,
-        &apk_path,
-        &split_apks,
+        &verified.staged_base_apk,
+        &verified.staged_splits,
         wayland_sec.as_ref().map(|s| s.socket_path.as_path()),
         pulse_proxy.as_ref().map(crate::pulse_proxy::PulseAudioProxySession::socket_path),
         portal.as_ref(),
-        &permissions,
+        &verified.permissions,
+        sandbox_resolv_conf.as_deref(),
     )?;
     let mut child =
         cmd.spawn().map_err(|err| sanitize_runtime_error(&format!("Could not start application: {err}")))?;
@@ -1934,18 +2342,15 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
     let icon_path = app_icon_path(dirs, package_name);
     let desktop_path = app_desktop_path(dirs, package_name);
     let signer_path = app_signer_path(dirs, package_name);
+    let integrity_path = app_integrity_path(dirs, package_name);
     let generation_path = app_portal_generation_path(dirs, package_name);
     let grants_path = app_media_grants_path(dirs, package_name);
 
-    for f in [&apk_path, &icon_path, &desktop_path, &signer_path, &generation_path, &grants_path] {
-        if f.exists() {
-            let _ = fs::remove_file(f);
-        }
+    for f in [&apk_path, &icon_path, &desktop_path, &signer_path, &integrity_path, &generation_path, &grants_path] {
+        remove_readonly_file(f);
     }
     for d in [&splits_dir, &data_dir, &legacy_data_dir, &art_cache_dir, &obb_dir] {
-        if d.is_dir() {
-            let _ = fs::remove_dir_all(d);
-        }
+        remove_readonly_dir_all(d);
     }
     refresh_desktop_database(&dirs.data_home.join("applications"));
     Ok(())
@@ -2103,7 +2508,77 @@ mod tests {
         let _ = fs::remove_dir_all(&dirs.home);
     }
 
-    fn make_v1_signed_apk(work_dir: &Path, out_apk: &Path, key_path: &Path, cert_pem: &Path, payload: &[u8]) {
+    fn make_minimal_axml(pkg_name: &str) -> Vec<u8> {
+        let strings = ["manifest", "package", pkg_name];
+        let mut pool_data = Vec::new();
+        let mut offsets = Vec::new();
+        for s in strings {
+            offsets.push(u32::try_from(pool_data.len()).unwrap());
+            let b = s.as_bytes();
+            pool_data.push(u8::try_from(b.len()).unwrap());
+            pool_data.push(u8::try_from(b.len()).unwrap());
+            pool_data.extend_from_slice(b);
+            pool_data.push(0);
+        }
+        while !pool_data.len().is_multiple_of(4) {
+            pool_data.push(0);
+        }
+        let strings_start = 28 + offsets.len() * 4;
+        let pool_size = strings_start + pool_data.len();
+        let mut pool = Vec::new();
+        pool.extend_from_slice(&0x0001_u16.to_le_bytes()); // RES_STRING_POOL_TYPE
+        pool.extend_from_slice(&28_u16.to_le_bytes());
+        pool.extend_from_slice(&u32::try_from(pool_size).unwrap().to_le_bytes());
+        pool.extend_from_slice(&u32::try_from(strings.len()).unwrap().to_le_bytes());
+        pool.extend_from_slice(&0_u32.to_le_bytes());
+        pool.extend_from_slice(&(1_u32 << 8).to_le_bytes()); // UTF-8
+        pool.extend_from_slice(&u32::try_from(strings_start).unwrap().to_le_bytes());
+        pool.extend_from_slice(&0_u32.to_le_bytes());
+        for o in offsets {
+            pool.extend_from_slice(&o.to_le_bytes());
+        }
+        pool.extend_from_slice(&pool_data);
+
+        let mut elem = Vec::new();
+        elem.extend_from_slice(&0x0102_u16.to_le_bytes()); // RES_XML_START_ELEMENT_TYPE
+        elem.extend_from_slice(&16_u16.to_le_bytes());
+        elem.extend_from_slice(&56_u32.to_le_bytes());
+        elem.extend_from_slice(&1_u32.to_le_bytes());
+        elem.extend_from_slice(&u32::MAX.to_le_bytes());
+        elem.extend_from_slice(&u32::MAX.to_le_bytes());
+        elem.extend_from_slice(&0_u32.to_le_bytes());
+        elem.extend_from_slice(&20_u16.to_le_bytes());
+        elem.extend_from_slice(&20_u16.to_le_bytes());
+        elem.extend_from_slice(&1_u16.to_le_bytes());
+        elem.extend_from_slice(&0_u16.to_le_bytes());
+        elem.extend_from_slice(&0_u16.to_le_bytes());
+        elem.extend_from_slice(&0_u16.to_le_bytes());
+        elem.extend_from_slice(&u32::MAX.to_le_bytes());
+        elem.extend_from_slice(&1_u32.to_le_bytes());
+        elem.extend_from_slice(&2_u32.to_le_bytes());
+        elem.extend_from_slice(&8_u16.to_le_bytes());
+        elem.push(0);
+        elem.push(3);
+        elem.extend_from_slice(&2_u32.to_le_bytes());
+
+        let total = 8 + pool.len() + elem.len();
+        let mut xml = Vec::with_capacity(total);
+        xml.extend_from_slice(&0x0003_u16.to_le_bytes()); // RES_XML_TYPE
+        xml.extend_from_slice(&8_u16.to_le_bytes());
+        xml.extend_from_slice(&u32::try_from(total).unwrap().to_le_bytes());
+        xml.extend_from_slice(&pool);
+        xml.extend_from_slice(&elem);
+        xml
+    }
+
+    fn make_v1_signed_apk_with_package(
+        work_dir: &Path,
+        out_apk: &Path,
+        key_path: &Path,
+        cert_pem: &Path,
+        payload: &[u8],
+        package_name: Option<&str>,
+    ) {
         let png: &[u8] = &[
             0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R', 0x00, 0x00,
             0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
@@ -2137,11 +2612,25 @@ mod tests {
         fs::write(src.join("res/mipmap-xxxhdpi/ic_launcher.png"), png).expect("png");
         fs::write(src.join("classes.dex"), payload).expect("dex");
 
-        let manifest = format!(
+        let mut manifest = format!(
             "Manifest-Version: 1.0\r\n\r\nName: res/mipmap-xxxhdpi/ic_launcher.png\r\nSHA-256-Digest: {}\r\n\r\nName: classes.dex\r\nSHA-256-Digest: {}\r\n\r\n",
             b64_sha256(png),
             b64_sha256(payload),
         );
+        let mut entries = vec![
+            "res/mipmap-xxxhdpi/ic_launcher.png",
+            "classes.dex",
+            "META-INF/MANIFEST.MF",
+            "META-INF/CERT.SF",
+            "META-INF/CERT.RSA",
+        ];
+        if let Some(pkg) = package_name {
+            use std::fmt::Write as _;
+            let axml = make_minimal_axml(pkg);
+            fs::write(src.join("AndroidManifest.xml"), &axml).expect("axml");
+            let _ = write!(manifest, "Name: AndroidManifest.xml\r\nSHA-256-Digest: {}\r\n\r\n", b64_sha256(&axml));
+            entries.insert(0, "AndroidManifest.xml");
+        }
         fs::write(src.join("META-INF/MANIFEST.MF"), manifest.as_bytes()).expect("mf");
         let sf =
             format!("Signature-Version: 1.0\r\nSHA-256-Digest-Manifest: {}\r\n\r\n", b64_sha256(manifest.as_bytes()));
@@ -2167,16 +2656,14 @@ mod tests {
             .arg(out_apk)
             .args(["-C"])
             .arg(&src)
-            .args([
-                "res/mipmap-xxxhdpi/ic_launcher.png",
-                "classes.dex",
-                "META-INF/MANIFEST.MF",
-                "META-INF/CERT.SF",
-                "META-INF/CERT.RSA",
-            ])
+            .args(&entries)
             .status()
             .expect("zip apk");
         assert!(st_zip.success());
+    }
+
+    fn make_v1_signed_apk(work_dir: &Path, out_apk: &Path, key_path: &Path, cert_pem: &Path, payload: &[u8]) {
+        make_v1_signed_apk_with_package(work_dir, out_apk, key_path, cert_pem, payload, None);
     }
 
     fn gen_test_signer(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
@@ -2347,7 +2834,7 @@ mod tests {
             vec!["android.permission.READ_MEDIA_IMAGES".to_owned(), "android.permission.READ_MEDIA_AUDIO".to_owned()];
 
         // By default, declaring READ_MEDIA_* in AndroidManifest.xml MUST NOT bind-mount host media.
-        let cmd_default = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms)
+        let cmd_default = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms, None)
             .expect("build default sandbox");
         let argv_default: Vec<String> = cmd_default.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(
@@ -2358,8 +2845,8 @@ mod tests {
         // After explicit user consent for Pictures ONLY, Pictures is mounted read-only while Music stays denied.
         let updated = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, true).expect("grant pictures");
         assert!(updated.pictures && !updated.music && !updated.videos);
-        let cmd =
-            build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms).expect("build sandbox cmd");
+        let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms, None)
+            .expect("build sandbox cmd");
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(cmd.get_program(), BWRAP_BIN);
         assert!(argv.contains(&"--clearenv".to_owned()), "sandbox MUST clear inherited host environment");
@@ -2406,7 +2893,7 @@ mod tests {
         // Revoking Pictures removes the bind-mount again.
         let revoked = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, false).expect("revoke");
         assert!(!revoked.pictures);
-        let cmd_revoked = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms)
+        let cmd_revoked = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms, None)
             .expect("build revoked sandbox");
         let argv_revoked: Vec<String> = cmd_revoked.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(!argv_revoked.iter().any(|a| a.contains(SANDBOX_MEDIA_DIR)));
@@ -2471,36 +2958,50 @@ mod tests {
         let host_spd = rt.join("speech-dispatcher");
         fs::create_dir_all(&host_spd).expect("mkdir speech-dispatcher");
 
-        // Corrupt / truncated non-ZIP APK must fail closed during portal identity resolution.
+        // Corrupt / truncated non-ZIP APK must fail closed during portal identity resolution,
+        // EVEN when a pinned signer record exists on disk (`PRRT_kwDOV2yo_c7KXjTI`).
         assert!(resolve_android_portal_app_id(&dirs, pkg, &apk).is_err());
 
-        // Pin a verified signing identity and confirm the portal ID is namespaced & signer-bound.
-        let sig_a = ApkSignatureInfo {
-            scheme: neodesk_compat_core::android::ApkSignatureScheme::V3,
-            fingerprints: vec!["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned()],
-            lineage_fingerprints: Vec::new(),
-        };
+        let work = dirs.home.join("work-portal");
+        fs::create_dir_all(&work).expect("mkdir work-portal");
+        let (key_a, cert_a) = gen_test_signer(&work, "portal-a");
+        let (key_b, cert_b) = gen_test_signer(&work, "portal-b");
+        let apk_a = work.join("a.apk");
+        let apk_b = work.join("b.apk");
+        make_v1_signed_apk_with_package(&work, &apk_a, &key_a, &cert_a, b"dex-portal-a", Some(pkg));
+        make_v1_signed_apk_with_package(&work, &apk_b, &key_b, &cert_b, b"dex-portal-b", Some(pkg));
+        let sig_a = verify_apk_signature(&apk_a).expect("verify a").expect("sig a");
+        let sig_b = verify_apk_signature(&apk_b).expect("verify b").expect("sig b");
+
+        // Pin signer A while corrupt bytes are still on disk -> MUST still fail closed!
         save_pinned_signer(&dirs, pkg, &sig_a).expect("pin signer a");
+        assert!(
+            resolve_android_portal_app_id(&dirs, pkg, &apk).is_err(),
+            "pinned signer must never bypass live APK cryptographic verification"
+        );
+
+        // Install genuine APK signed with key A -> portal ID is namespaced & signer-bound.
+        fs::copy(&apk_a, &apk).expect("install apk a");
         let portal_id = resolve_android_portal_app_id(&dirs, pkg, &apk).expect("portal id");
         assert!(portal_id.starts_with(neodesk_compat_core::android::ANDROID_PORTAL_APP_ID_PREFIX));
         assert_ne!(portal_id, pkg);
         let android_doc = rt.join("doc/by-app").join(&portal_id);
         fs::create_dir_all(&android_doc).expect("mkdir android doc");
 
-        // A different signer or rotated signer MUST NOT share the retired signer's portal identity,
-        // and uninstalling + reinstalling with the retired key MUST get a brand-new install
-        // generation & portal ID.
-        let sig_b = ApkSignatureInfo {
-            scheme: neodesk_compat_core::android::ApkSignatureScheme::V3,
-            fingerprints: vec!["fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210".to_owned()],
-            lineage_fingerprints: Vec::new(),
-        };
+        // Replacing on-disk APK with key B while signer A is pinned MUST fail closed!
+        fs::copy(&apk_b, &apk).expect("swap apk b");
+        assert!(
+            resolve_android_portal_app_id(&dirs, pkg, &apk).is_err(),
+            "differently-signed APK on disk must be rejected against pinned signer"
+        );
+
+        // Pin signer B matching key B on disk -> distinct portal ID from signer A.
         save_pinned_signer(&dirs, pkg, &sig_b).expect("pin signer b");
         let portal_id_b = resolve_android_portal_app_id(&dirs, pkg, &apk).expect("portal id b");
         assert_ne!(portal_id, portal_id_b, "different signers must get distinct portal identities");
 
         let sig_rotated = ApkSignatureInfo {
-            scheme: neodesk_compat_core::android::ApkSignatureScheme::V3,
+            scheme: sig_b.scheme,
             fingerprints: sig_b.fingerprints.clone(),
             lineage_fingerprints: sig_a.fingerprints.clone(),
         };
@@ -2508,7 +3009,9 @@ mod tests {
         let portal_id_rotated = resolve_android_portal_app_id(&dirs, pkg, &apk).expect("portal id rotated");
         assert_ne!(portal_id, portal_id_rotated, "rotated signer must get distinct portal identity from retired key");
 
+        // Uninstall + reinstall with retired key A -> new generation & brand-new portal ID.
         let _ = fs::remove_file(app_portal_generation_path(&dirs, pkg));
+        fs::copy(&apk_a, &apk).expect("reinstall apk a");
         save_pinned_signer(&dirs, pkg, &sig_a).expect("restore retired signer after uninstall");
         let portal_id_reinstalled = resolve_android_portal_app_id(&dirs, pkg, &apk).expect("portal id reinstalled");
         assert_ne!(
@@ -2555,8 +3058,9 @@ mod tests {
             proxy_child,
         };
 
-        let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &[], Some(&sec_wl), Some(&sec_pa), Some(&portal), &[])
-            .expect("build isolated sandbox");
+        let cmd =
+            build_atl_sandbox_command(&dirs, pkg, &apk, &[], Some(&sec_wl), Some(&sec_pa), Some(&portal), &[], None)
+                .expect("build isolated sandbox");
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let _ = portal.proxy_child.wait();
 
@@ -2608,10 +3112,14 @@ mod tests {
 
         // Without security-context/audio proxy sockets, WAYLAND_DISPLAY and PULSE_SERVER must be unset.
         let cmd_no_wl =
-            build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, &[]).expect("build no-wl sandbox");
+            build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, &[], None).expect("build no-wl sandbox");
         let argv_no_wl: Vec<String> = cmd_no_wl.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "WAYLAND_DISPLAY"));
         assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "PULSE_SERVER"));
+        assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "SDL_VIDEODRIVER"));
+        assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "SDL_AUDIODRIVER"));
+        assert!(!argv_no_wl.windows(2).any(|w| w[0] == "--setenv" && w[1] == "SDL_VIDEODRIVER"));
+        assert!(!argv_no_wl.windows(2).any(|w| w[0] == "--setenv" && w[1] == "SDL_AUDIODRIVER"));
         assert!(!argv_no_wl.iter().any(|a| a == &host_wl.to_string_lossy()));
         assert!(!argv_no_wl.iter().any(|a| a == &host_pw.to_string_lossy()));
         assert!(!argv_no_wl.iter().any(|a| a == &host_pulse.to_string_lossy()));
@@ -2915,6 +3423,205 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().starts_with(".incoming-"))
             .collect();
         assert!(leftovers.is_empty(), "leftover incoming staging dirs: {leftovers:?}");
+
+        let _ = fs::remove_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn launch_rejects_post_install_apk_and_split_tampering_even_with_pinned_signer() {
+        if !Path::new(BSDTAR).is_file() || !Path::new("/usr/bin/openssl").is_file() {
+            return;
+        }
+        let mut dirs = temp_dirs("apk-post-install-tamper");
+        let rt = dirs.home.join("run");
+        fs::create_dir_all(&rt).expect("mkdir rt");
+        dirs.runtime_dir = Some(rt);
+        let work = dirs.home.join("work");
+        fs::create_dir_all(&work).expect("mkdir work");
+        let (key_a, cert_a) = gen_test_signer(&work, "allowlisted-a");
+        let (key_b, cert_b) = gen_test_signer(&work, "attacker-b");
+
+        let bundle_dir = work.join("bundle");
+        fs::create_dir_all(&bundle_dir).expect("mkdir bundle");
+        make_v1_signed_apk(&work, &bundle_dir.join("base.apk"), &key_a, &cert_a, b"good-base");
+        make_v1_signed_apk(&work, &bundle_dir.join("config.en.apk"), &key_a, &cert_a, b"good-split");
+        let bundle_apks = work.join("allowlisted.apks");
+        let st = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&bundle_apks)
+            .args(["-C"])
+            .arg(&bundle_dir)
+            .args(["base.apk", "config.en.apk"])
+            .status()
+            .expect("zip bundle");
+        assert!(st.success());
+
+        let info = install_android_package_only(&dirs, &bundle_apks, &|_| {}).expect("install bundle");
+        let pkg = &info.package_name;
+        let inst_apk = installed_apk_path(&dirs, pkg);
+        let inst_splits = installed_split_apk_paths(&dirs, pkg);
+        assert_eq!(inst_splits.len(), 1);
+        assert!(app_signer_path(&dirs, pkg).is_file());
+        assert!(app_integrity_path(&dirs, pkg).is_file());
+
+        // Untouched installed package MUST pass launch verification and stage immutable copies.
+        let verified =
+            stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &inst_splits).expect("valid launch");
+        assert!(verified.staged_base_apk.is_file());
+        assert_eq!(verified.staged_splits.len(), 1);
+        drop(verified);
+
+        let good_apk_bytes = fs::read(&inst_apk).expect("read good apk");
+        let good_split_bytes = fs::read(&inst_splits[0]).expect("read good split");
+
+        // 1. Replace base APK with differently-signed APK -> MUST fail even though signer A is pinned.
+        let evil_apk = work.join("evil-b.apk");
+        make_v1_signed_apk(&work, &evil_apk, &key_b, &cert_b, b"evil-payload");
+        let _ = fs::set_permissions(&inst_apk, fs::Permissions::from_mode(0o600));
+        fs::copy(&evil_apk, &inst_apk).expect("overwrite base with evil key");
+        assert!(
+            stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &inst_splits).is_err(),
+            "differently-signed replacement APK must fail launch verification"
+        );
+
+        // 2. Replace base APK with same-key but modified content -> MUST fail SHA-256 integrity verification.
+        let alt_same_key = work.join("alt-same-key.apk");
+        make_v1_signed_apk(&work, &alt_same_key, &key_a, &cert_a, b"different-payload-same-key");
+        fs::copy(&alt_same_key, &inst_apk).expect("overwrite base with alt same-key apk");
+        assert!(
+            stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &inst_splits).is_err(),
+            "post-install modified base APK must fail integrity verification"
+        );
+
+        // Restore genuine base APK, then tamper with companion split and inject a rogue split.
+        fs::write(&inst_apk, &good_apk_bytes).expect("restore base");
+        let _ = fs::set_permissions(&inst_splits[0], fs::Permissions::from_mode(0o600));
+        fs::copy(&evil_apk, &inst_splits[0]).expect("overwrite split with evil apk");
+        assert!(
+            stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &inst_splits).is_err(),
+            "tampered companion split must fail launch verification"
+        );
+
+        fs::write(&inst_splits[0], &good_split_bytes).expect("restore split");
+        let rogue_split = installed_splits_dir(&dirs, pkg).join("config.rogue.apk");
+        fs::copy(&alt_same_key, &rogue_split).expect("inject rogue split");
+        let splits_with_rogue = installed_split_apk_paths(&dirs, pkg);
+        assert!(
+            stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &splits_with_rogue).is_err(),
+            "injected extra split APK must fail launch integrity verification"
+        );
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn sandbox_isolates_network_and_host_loopback_for_offline_and_online_apks() {
+        let dirs = temp_dirs("net-isolation");
+        let pkg = "org.example.netapp";
+        let apk = installed_apk_path(&dirs, pkg);
+        fs::create_dir_all(apk.parent().expect("apk parent")).expect("mkdir apk parent");
+        fs::write(&apk, b"PK\x03\x04stub").expect("write apk");
+
+        let fake_bwrap = dirs.home.join("fake-bwrap");
+        let fake_pasta = dirs.home.join("fake-pasta");
+        let missing_pasta = dirs.home.join("missing-pasta");
+        fs::write(&fake_bwrap, b"#!/bin/sh\n").expect("write fake bwrap");
+        fs::write(&fake_pasta, b"#!/bin/sh\n").expect("write fake pasta");
+
+        // 1. Offline APK (no android.permission.INTERNET) -> bwrap --unshare-net directly, no pasta required.
+        let offline_cmd = build_atl_sandbox_command_with_bins(
+            &dirs,
+            pkg,
+            &apk,
+            &[],
+            None,
+            None,
+            None,
+            &[],
+            None,
+            &fake_bwrap,
+            &missing_pasta,
+        )
+        .expect("offline apk sandbox");
+        assert_eq!(offline_cmd.get_program(), fake_bwrap.as_os_str());
+        let offline_argv: Vec<String> = offline_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(
+            offline_argv.contains(&"--unshare-net".to_owned()),
+            "offline APKs must unshare the network namespace directly"
+        );
+
+        // 2. Online APK (android.permission.INTERNET) MUST fail closed if pasta is missing (never share host loopback).
+        let internet_perms = vec!["android.permission.INTERNET".to_owned()];
+        let err = build_atl_sandbox_command_with_bins(
+            &dirs,
+            pkg,
+            &apk,
+            &[],
+            None,
+            None,
+            None,
+            &internet_perms,
+            None,
+            &fake_bwrap,
+            &missing_pasta,
+        )
+        .expect_err("online APK without pasta must fail closed");
+        assert!(!err.contains("pasta") && !err.contains("bwrap"), "user error must avoid internal tool jargon: {err}");
+
+        // 3. Online APK with pasta present wraps bwrap inside a loopback-isolated pasta netns.
+        let stage_dir = dirs.home.join("stage");
+        fs::create_dir_all(&stage_dir).expect("mkdir stage");
+        assert!(
+            prepare_pasta_resolv_conf(&stage_dir, "search lan\nnameserver 10.10.11.1\n")
+                .expect("direct resolv")
+                .is_none(),
+            "non-loopback host resolv.conf needs no rewrite"
+        );
+        let rewritten_resolv = prepare_pasta_resolv_conf(
+            &stage_dir,
+            "# systemd-resolved stub\nsearch ivettnet\nnameserver 127.0.0.53\nnameserver ::1\noptions edns0\n",
+        )
+        .expect("stub resolv")
+        .expect("loopback stub resolv.conf must be rewritten");
+        let rewritten_text = fs::read_to_string(&rewritten_resolv).expect("read rewritten resolv");
+        assert!(rewritten_text.contains("search ivettnet"));
+        assert!(rewritten_text.contains("options edns0"));
+        assert!(rewritten_text.contains(&format!("nameserver {PASTA_DNS_FORWARD_ADDR}")));
+        assert!(!rewritten_text.contains("127.0.0.53"));
+        assert!(!rewritten_text.contains("::1"));
+
+        let online_cmd = build_atl_sandbox_command_with_bins(
+            &dirs,
+            pkg,
+            &apk,
+            &[],
+            None,
+            None,
+            None,
+            &internet_perms,
+            Some(&rewritten_resolv),
+            &fake_bwrap,
+            &fake_pasta,
+        )
+        .expect("online apk sandbox");
+        assert_eq!(online_cmd.get_program(), fake_pasta.as_os_str());
+        let online_argv: Vec<String> = online_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(online_argv.contains(&"--pass-fds".to_owned()));
+        assert!(online_argv.contains(&"--no-pidns".to_owned()));
+        assert!(online_argv.contains(&"--config-net".to_owned()));
+        assert!(online_argv.windows(2).any(|w| w[0] == "--map-host-loopback" && w[1] == "none"));
+        assert!(online_argv.contains(&"--no-map-gw".to_owned()));
+        assert!(online_argv.windows(2).any(|w| w[0] == "-t" && w[1] == "none"));
+        assert!(online_argv.windows(2).any(|w| w[0] == "-u" && w[1] == "none"));
+        assert!(online_argv.windows(2).any(|w| w[0] == "-T" && w[1] == "none"));
+        assert!(online_argv.windows(2).any(|w| w[0] == "-U" && w[1] == "none"));
+        assert!(online_argv.windows(2).any(|w| w[0] == "--dns-forward" && w[1] == PASTA_DNS_FORWARD_ADDR));
+        assert!(online_argv.windows(2).any(|w| w[0] == "--" && w[1] == fake_bwrap.to_string_lossy()));
+        assert!(!online_argv.contains(&"--unshare-net".to_owned()));
+        assert!(online_argv.windows(3).any(|w| {
+            w[0] == "--ro-bind" && w[1] == rewritten_resolv.to_string_lossy() && w[2] == "/etc/resolv.conf"
+        }));
+        assert!(!online_argv.windows(2).any(|w| w[0] == "--ro-bind-try" && w[1] == "/etc/resolv.conf"));
 
         let _ = fs::remove_dir_all(&dirs.home);
     }
