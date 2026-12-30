@@ -17,6 +17,11 @@ font that was asked for by its full name it is the other way around: Windows
 gives the full name, as the program wrote it. Programs compare this name to
 see whether a font is there.
 
+The registry's lists of linked fonts have English names. On a system with
+the language of a font these lists were dropped, because the English name is
+only the second one there, and SimSun took its Chinese characters from a
+font without serifs. Both names lead to the list now.
+
 The rules come from comparing fonts with names in up to six languages with
 Windows 11.
 
@@ -248,7 +253,7 @@ index 4549a3d..0d8e989 100644
      *lfname = 0;
      if (SUCCEEDED(opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_FAMILY_NAME, &lfnames)))
 diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
-index bea32b5..6418070 100644
+index bea32b5..dd80b4b 100644
 --- a/dlls/win32u/font.c
 +++ b/dlls/win32u/font.c
 @@ -739,7 +739,7 @@ static void dump_gdi_font_subst(void)
@@ -310,7 +315,95 @@ index bea32b5..6418070 100644
  static void refresh_font_files(void);
  
  /* NEUTRON spi-font-face-stored: is NAME a family the font list holds under exactly this name (a real family or
-@@ -2307,15 +2319,20 @@ static struct gdi_font_face *find_best_matching_face( const struct gdi_font_fami
+@@ -1014,7 +1026,7 @@ static struct gdi_font_face *find_face_from_filename( const WCHAR *file_name, co
+         return NULL;
+     }
+ 
+-    if (!(family = find_family_from_name( family_name ))) return NULL;
++    if (!(family = find_family_from_any_name( family_name ))) return NULL;
+     if ((face = family_find_face_from_filename( family, file_name ))) return face;
+     /* NEUTRON: a font link names Microsoft's file ("SEGUISYM.TTF,Segoe UI Symbol"). When that family
+        is only present as a Replacement (HKCU\Software\Wine\Fonts\Replacements), its stand-in's file
+@@ -1539,6 +1551,29 @@ static struct gdi_font_link *find_gdi_font_link( const WCHAR *name )
+     return NULL;
+ }
+ 
++/* The registry has the English name of a font. If the system has the language of the font, that is the second one. */
++static struct gdi_font_link *find_family_font_link( const struct gdi_font_family *family )
++{
++    struct gdi_font_link *link = find_gdi_font_link( family->family_name );
++
++    if (!link && family->second_name[0]) link = find_gdi_font_link( family->second_name );
++    return link;
++}
++
++/* the fonts that are linked to this style of a family */
++static struct gdi_font_link *find_face_font_link( const struct gdi_font_face *face )
++{
++    const struct gdi_font_family *family = face->family;
++    struct gdi_font_link *link = find_gdi_font_link( face->full_name );
++    WCHAR name[LF_FACESIZE + LF_FULLFACESIZE];
++    int len = lstrlenW( family->family_name );
++
++    if (link || !family->second_name[0] || wcsnicmp( face->full_name, family->family_name, len )) return link;
++    lstrcpyW( name, family->second_name );
++    lstrcpynW( name + lstrlenW( name ), face->full_name + len, LF_FULLFACESIZE );
++    return find_gdi_font_link( name );
++}
++
+ static struct gdi_font_family *find_family_from_font_links( const WCHAR *name, const WCHAR *subst,
+                                                             FONTSIGNATURE fs )
+ {
+@@ -1556,10 +1591,10 @@ static struct gdi_font_family *find_family_from_font_links( const WCHAR *name, c
+             {
+                 const struct gdi_font_link *links;
+ 
+-                if (!(family = find_family_from_name( entry->family_name ))) continue;  /* it was removed */
++                if (!(family = find_family_from_any_name( entry->family_name ))) continue;  /* it was removed */
+                 if (!fs.fsCsb[0]) return family;
+                 if (fs.fsCsb[0] & entry->fs.fsCsb[0]) return family;
+-                if ((links = find_gdi_font_link( family->family_name )) && fs.fsCsb[0] & links->fs.fsCsb[0])
++                if ((links = find_family_font_link( family )) && fs.fsCsb[0] & links->fs.fsCsb[0])
+                     return family;
+             }
+         }
+@@ -2066,7 +2101,7 @@ static void populate_system_links( const WCHAR *name, const WCHAR * const *value
+     const WCHAR *file, *value;
+ 
+     /* Don't store fonts that are only substitutes for other fonts */
+-    if (get_gdi_font_subst( name, -1, NULL ))
++    if (!find_family_from_second_name( name ) && get_gdi_font_subst( name, -1, NULL ))
+     {
+         TRACE( "%s: Internal SystemLink entry for substituted font, ignoring\n", debugstr_w(name) );
+         return;
+@@ -2076,7 +2111,7 @@ static void populate_system_links( const WCHAR *name, const WCHAR * const *value
+     {
+         if  (!facename_compare( name, *values, -1 )) continue;
+         if (!(value = get_gdi_font_subst( *values, -1, NULL ))) value = *values;
+-        if (!(family = find_family_from_name( value ))) continue;
++        if (!(family = find_family_from_any_name( value ))) continue;
+         /* use first extant filename for this Family */
+         FOR_EACH_FAMILY_FACE( face, family )
+         {
+@@ -2120,7 +2155,7 @@ static void load_system_links(void)
+         {
+             if (info->Type == REG_NONE) continue;
+             /* Don't store fonts that are only substitutes for other fonts */
+-            if (!get_gdi_font_subst( value, -1, NULL ))
++            if (find_family_from_second_name( value ) || !get_gdi_font_subst( value, -1, NULL ))
+             {
+                 char *data = (char *)info + info->DataOffset;
+                 font_link = add_gdi_font_link( value );
+@@ -2224,7 +2259,7 @@ static BOOL can_select_face( const struct gdi_font_face *face, FONTSIGNATURE fs,
+     if (!face->scalable && !can_use_bitmap) return FALSE;
+     if (!fs.fsCsb[0]) return TRUE;
+     if (fs.fsCsb[0] & face->fs.fsCsb[0]) return TRUE;
+-    if (!(font_link = find_gdi_font_link( face->family->family_name ))) return FALSE;
++    if (!(font_link = find_family_font_link( face->family ))) return FALSE;
+     if (fs.fsCsb[0] & font_link->fs.fsCsb[0]) return TRUE;
+     return FALSE;
+ }
+@@ -2307,15 +2342,20 @@ static struct gdi_font_face *find_best_matching_face( const struct gdi_font_fami
      return best->scalable ? best : best_bitmap;
  }
  
@@ -332,7 +425,7 @@ index bea32b5..6418070 100644
      if (subst)
      {
          family = find_family_from_any_name( subst );
-@@ -2329,6 +2346,7 @@ static struct gdi_font_face *find_matching_face_by_name( const WCHAR *name, cons
+@@ -2329,6 +2369,7 @@ static struct gdi_font_face *find_matching_face_by_name( const WCHAR *name, cons
                  can_select_face( face, fs, can_use_bitmap ))
                  return face;
  
@@ -340,7 +433,7 @@ index bea32b5..6418070 100644
      if ((family = find_family_from_font_links( name, subst, fs )))
      {
          if ((face = find_best_matching_face( family, lf, fs, can_use_bitmap ))) return face;
-@@ -2378,7 +2396,7 @@ static struct gdi_font_face *find_any_face( const LOGFONTW *lf, FONTSIGNATURE fs
+@@ -2378,7 +2419,7 @@ static struct gdi_font_face *find_any_face( const LOGFONTW *lf, FONTSIGNATURE fs
  }
  
  static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO *csi, BOOL can_use_bitmap,
@@ -349,7 +442,7 @@ index bea32b5..6418070 100644
  {
      BOOL want_vertical = (lf->lfFaceName[0] == '@');
      struct gdi_font_face *face;
-@@ -2400,13 +2418,13 @@ static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO
+@@ -2400,13 +2441,13 @@ static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO
                     debugstr_w(subst), (subst_charset != -1) ? subst_charset : lf->lfCharSet );
  	    if (subst_charset != -1)
                  translate_charset_info( (DWORD *)(INT_PTR)subst_charset, csi, TCI_SRCCHARSET );
@@ -366,7 +459,15 @@ index bea32b5..6418070 100644
  
      /* If requested charset was DEFAULT_CHARSET then try using charset
         corresponding to the current ansi codepage */
-@@ -2861,8 +2879,9 @@ static void add_child_font( struct gdi_font *font, const WCHAR *family_name )
+@@ -2587,6 +2628,7 @@ static struct gdi_font *create_gdi_font( const struct gdi_font_face *face, const
+     font->otm.otmpFamilyName = (char *)wcsdup( family_name );
+     font->otm.otmpStyleName = (char *)wcsdup( face->style_name );
+     font->otm.otmpFaceName = (char *)wcsdup( face->full_name );
++    font->font_link = find_face_font_link( face );
+     return font;
+ }
+ 
+@@ -2861,8 +2903,9 @@ static void add_child_font( struct gdi_font *font, const WCHAR *family_name )
      FONTSIGNATURE fs = {{0}};
      struct gdi_font *child;
      struct gdi_font_face *face;
@@ -377,7 +478,21 @@ index bea32b5..6418070 100644
  
      if (!(child = create_gdi_font( face, family_name, &font->lf ))) return;
      child->matrix = font->matrix;
-@@ -2933,6 +2952,7 @@ static BOOL fontcmp( const struct gdi_font *font, DWORD hash, const LOGFONTW *lf
+@@ -2878,11 +2921,11 @@ static void add_child_font( struct gdi_font *font, const WCHAR *family_name )
+ 
+ static void create_child_font_list( struct gdi_font *font )
+ {
+-    struct gdi_font_link *font_link;
++    const struct gdi_font_link *font_link;
+     struct gdi_font_link_entry *entry;
+     const WCHAR* font_name = (WCHAR *)font->otm.otmpFaceName;
+ 
+-    if ((font_link = find_gdi_font_link( font_name )))
++    if ((font_link = font->font_link))
+     {
+         TRACE("found entry in system list\n");
+         LIST_FOR_EACH_ENTRY( entry, &font_link->links, struct gdi_font_link_entry, entry )
+@@ -2933,6 +2976,7 @@ static BOOL fontcmp( const struct gdi_font *font, DWORD hash, const LOGFONTW *lf
      if (memcmp( &font->matrix, matrix, sizeof(*matrix))) return TRUE;
      if (memcmp( &font->lf, lf, offsetof(LOGFONTW, lfFaceName))) return TRUE;
      if (!font->can_use_bitmap != !can_use_bitmap) return TRUE;
@@ -385,7 +500,7 @@ index bea32b5..6418070 100644
      return facename_compare( font->lf.lfFaceName, lf->lfFaceName, -1 );
  }
  
-@@ -3587,16 +3607,22 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
+@@ -3587,16 +3631,22 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
  
      if (lf && lf->lfFaceName[0])
      {
@@ -413,7 +528,25 @@ index bea32b5..6418070 100644
  
          WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
          {
-@@ -4605,7 +4631,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
+@@ -4565,7 +4615,7 @@ static BOOL font_GetTextMetrics( PHYSDEV dev, TEXTMETRICW *metrics )
+ }
+ 
+ 
+-static void get_nearest_charset( const WCHAR *family_name, struct gdi_font_face *face, CHARSETINFO *csi )
++static void get_nearest_charset( const struct gdi_font_face *face, CHARSETINFO *csi )
+ {
+   /* Only get here if lfCharSet == DEFAULT_CHARSET or we couldn't find
+      a single face with the requested charset.  The idea is to check if
+@@ -4579,7 +4629,7 @@ static void get_nearest_charset( const WCHAR *family_name, struct gdi_font_face
+         const struct gdi_font_link *font_link;
+ 
+         if (csi->fs.fsCsb[0] & face->fs.fsCsb[0]) return;
+-        font_link = find_gdi_font_link(family_name);
++        font_link = find_family_font_link( face->family );
+         if (font_link && (csi->fs.fsCsb[0] & font_link->fs.fsCsb[0])) return;
+     }
+     for (i = 0; i < 32; i++)
+@@ -4605,7 +4655,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
      INT height;
      CHARSETINFO csi;
      const WCHAR *orig_name = NULL;
@@ -422,7 +555,7 @@ index bea32b5..6418070 100644
  
      static const WCHAR symbolW[] = {'S','y','m','b','o','l',0};
  
-@@ -4621,7 +4647,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
+@@ -4621,7 +4671,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
          TRACE( "returning cached gdiFont(%p)\n", font );
          return font;
      }
@@ -431,7 +564,7 @@ index bea32b5..6418070 100644
      {
          FIXME( "can't find a single appropriate font - bailing\n" );
          return NULL;
-@@ -4629,7 +4655,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
+@@ -4629,10 +4679,10 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
      height = lf->lfHeight;
  
      font = create_gdi_font( face, orig_name, lf );
@@ -439,4 +572,20 @@ index bea32b5..6418070 100644
 +    font->use_logfont_name = use_logfont_name;
      font->matrix = dcmat;
      font->can_use_bitmap = can_use_bitmap;
-     if (!csi.fs.fsCsb[0]) get_nearest_charset( face->family->family_name, face, &csi );
+-    if (!csi.fs.fsCsb[0]) get_nearest_charset( face->family->family_name, face, &csi );
++    if (!csi.fs.fsCsb[0]) get_nearest_charset( face, &csi );
+     font->charset = csi.ciCharset;
+     font->codepage = csi.ciACP;
+ 
+diff --git a/dlls/win32u/ntgdi_private.h b/dlls/win32u/ntgdi_private.h
+index 76243dc..c8bbb31 100644
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -277,6 +277,7 @@ struct gdi_font
+     OUTLINETEXTMETRICW     otm;
+     KERNINGPAIR           *kern_pairs;
+     int                    kern_count;
++    const struct gdi_font_link *font_link;  /* the fonts that are linked to it, NULL if there are none */
+     struct list            child_fonts;
+     BOOL                   child_fonts_loaded;
+     BOOL                   outdated;  /* fonts were added or removed since it was created */

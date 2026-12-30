@@ -1073,8 +1073,11 @@ fn former_font_titles() -> impl Iterator<Item = String> {
 /// The registry entries that give Windows apps their fonts: the list of files, and where characters come from that a font
 /// doesn't have. The files have the names of Windows (`provision::name_app_fonts`), so no name leads to another font. A font
 /// that is really there comes before its stand-in: Wine knows the stand-ins by the maker's mark in the file.
+///
+/// The entries begin with the language of the system. When that changes, Wine replaces some of them with its own, and they
+/// have to be written again, also if they are the same as before (#309).
 fn render_fonts(out: &mut String, language: &str) {
-    let _ = write!(out, "[{FONTS_KEY}]\r\n");
+    let _ = write!(out, "; Fonts for the system language {}\r\n[{FONTS_KEY}]\r\n", language.escape_default());
     for title in former_font_titles() {
         let _ = write!(out, "\"{title} (TrueType)\"=-\r\n");
     }
@@ -2204,6 +2207,22 @@ mod tests {
             }
             assert_eq!(fonts.len(), LINKED_FONTS.len() + forms.len(), "{language}");
         }
+    }
+
+    #[test]
+    fn fonts_are_written_again_for_another_language() {
+        let fonts = |language| {
+            let mut out = String::new();
+            render_fonts(&mut out, language);
+            out
+        };
+        assert_eq!(linked_fonts("en_US.UTF-8"), linked_fonts("ru_RU.UTF-8"));
+        assert_ne!(
+            fonts("en_US.UTF-8"),
+            fonts("ru_RU.UTF-8"),
+            "Wine has another code page now, and its own fonts for it"
+        );
+        assert_eq!(fonts("en_US.UTF-8"), fonts("en_US.UTF-8"));
     }
 
     #[test]
