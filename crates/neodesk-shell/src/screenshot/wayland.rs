@@ -128,6 +128,17 @@ pub enum Picture {
     },
 }
 
+impl Picture {
+    /// Its width and height in pixels, as shown.
+    #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        match self {
+            Self::Memory { pixels, .. } => (pixels.width, pixels.height),
+            Self::Gpu { buffer, .. } => (buffer.width, buffer.height),
+        }
+    }
+}
+
 /// The pixels of a GPU picture, read back into memory (on the save worker: it takes a few milliseconds).
 ///
 /// # Errors

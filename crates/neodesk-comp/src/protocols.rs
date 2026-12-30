@@ -23,7 +23,7 @@ use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
-use smithay::utils::{Point, Transform};
+use smithay::utils::{Physical, Point, Rectangle, Size, Transform};
 use smithay::wayland::compositor::{self, Cacheable};
 use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
 use smithay::wayland::shm::with_buffer_contents;
@@ -639,24 +639,30 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for NeoDeskComp {
                 width,
                 height,
             } => {
-                // The region is in the output's logical coordinates; the buffer is in its physical pixels.
+                // The region is in the output's logical coordinates, upright; the buffer is in the physical pixels of
+                // the panel, which is turned when the monitor is.
                 let found = find_output_by_wl(&state.outputs, &output);
                 let scale = found.as_ref().map_or(1.0, |o| o.current_scale().fractional_scale());
-                let mode = found
+                let transform = found.as_ref().map_or(Transform::Normal, Output::current_transform);
+                let upright = found
                     .as_ref()
-                    .and_then(Output::current_mode)
-                    .map_or((1, 1), |m| (m.size.w.max(1), m.size.h.max(1)));
+                    .and_then(crate::state::upright_output_size)
+                    .map_or_else(|| (1, 1).into(), |size| Size::from((size.w.max(1), size.h.max(1))));
                 #[allow(clippy::cast_possible_truncation)] // physical pixel coordinates fit in i32
                 let to_px = |v: i32| (f64::from(v) * scale).round() as i32;
-                let x1 = to_px(x).clamp(0, mode.0);
-                let y1 = to_px(y).clamp(0, mode.1);
-                let x2 = to_px(x.saturating_add(width)).clamp(0, mode.0);
-                let y2 = to_px(y.saturating_add(height)).clamp(0, mode.1);
+                let x1 = to_px(x).clamp(0, upright.w);
+                let y1 = to_px(y).clamp(0, upright.h);
+                let x2 = to_px(x.saturating_add(width)).clamp(0, upright.w);
+                let y2 = to_px(y.saturating_add(height)).clamp(0, upright.h);
                 let valid = found.is_some() && width > 0 && height > 0 && x2 > x1 && y2 > y1;
-                let pw = if valid { x2 - x1 } else { 1 };
-                let ph = if valid { y2 - y1 } else { 1 };
-                let w = u32::try_from(pw).unwrap_or(1);
-                let h = u32::try_from(ph).unwrap_or(1);
+                let region = if valid {
+                    let picked: Rectangle<i32, Physical> = Rectangle::new((x1, y1).into(), (x2 - x1, y2 - y1).into());
+                    transform.invert().transform_rect_in(picked, &upright)
+                } else {
+                    Rectangle::from_size((1, 1).into())
+                };
+                let w = u32::try_from(region.size.w).unwrap_or(1);
+                let h = u32::try_from(region.size.h).unwrap_or(1);
                 let stride = w.saturating_mul(BYTES_PER_PIXEL_XRGB);
                 let f = data_init.init(
                     frame,
@@ -665,7 +671,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for NeoDeskComp {
                         height: h,
                         stride,
                         output_name: if valid { found.map(|o| o.name()) } else { None },
-                        origin: (if valid { x1 } else { 0 }, if valid { y1 } else { 0 }),
+                        origin: (region.loc.x, region.loc.y),
                         overlay_cursor: overlay_cursor != 0,
                     },
                 );
@@ -1110,6 +1116,7 @@ impl Dispatch<ZwlrOutputConfigurationV1, OutputConfigData> for NeoDeskComp {
                         state.protocols.output_power_on.insert(name.clone(), false);
                     }
                 }
+                state.arrange_layers();
                 state.relayout_workspace();
                 state.needs_redraw = true;
                 resource.succeeded();

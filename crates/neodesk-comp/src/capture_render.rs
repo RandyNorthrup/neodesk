@@ -49,7 +49,7 @@ use crate::backend::surface_cursor_hotspot;
 use crate::blur::{BlurElement, BlurMarker, BlurShaders, layer_uses_fullscreen_glass_blur};
 use crate::cursor::CursorThemeCache;
 use crate::protocols::{PendingCapture, PendingScreencopy};
-use crate::state::NeoDeskComp;
+use crate::state::{NeoDeskComp, upright_output_size};
 
 smithay::backend::renderer::element::render_elements! {
     /// Composite element enum rendered offscreen for headless and nested output screencopies.
@@ -368,9 +368,9 @@ fn build_capture_output_elements(
     if let Some(shaders) = blur_shaders
         && !state.game_mode.enabled
         && !markers.is_empty()
-        && let Some(mode) = output.current_mode()
+        && let Some(size) = upright_output_size(output)
     {
-        apply_capture_blur(&mut elements, markers, mode.size, scale, clear, shaders, renderer);
+        apply_capture_blur(&mut elements, markers, size, scale, clear, shaders, renderer);
     }
 
     (elements, cursor_count)
@@ -501,8 +501,9 @@ fn apply_capture_blur(
     }
 }
 
-/// Render `elements` into an offscreen buffer matching `output`'s mode, read back each requested region,
-/// write top-down rows into each client's `wl_shm` buffer, and emit `damage`/`flags`/`ready` (or `failed`).
+/// Render `elements` into an offscreen buffer as `output`'s panel gets them (turned when the monitor is), read back
+/// each requested region, write top-down rows into each client's `wl_shm` buffer, and emit `damage`/`flags`/`ready`
+/// (or `failed`).
 fn render_and_complete_screencopies<R, E>(
     renderer: &mut R,
     output: &Output,
@@ -518,7 +519,7 @@ fn render_and_complete_screencopies<R, E>(
         let size: Size<i32, BufferCoord> = (mode.size.w, mode.size.h).into();
         let mut target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, size).ok()?;
         let mut framebuffer = renderer.bind(&mut target).ok()?;
-        let mut tracker = OutputDamageTracker::new(mode.size, scale, Transform::Normal);
+        let mut tracker = OutputDamageTracker::new(mode.size, scale, output.current_transform());
         tracker.render_output(renderer, &mut framebuffer, 0, elements, clear).ok()?;
         let mut regions_read = Vec::with_capacity(requests.len());
         for pending in &requests {
@@ -764,7 +765,7 @@ where
         })
         .or_else(|| state.outputs.first().cloned())
         .ok_or_else(|| "no output available for workspace capture".to_owned())?;
-    let mode = output.current_mode().ok_or_else(|| "output has no active mode".to_owned())?;
+    let size = upright_output_size(&output).ok_or_else(|| "output has no active mode".to_owned())?;
     let scale = output.current_scale().fractional_scale();
     let out_loc = state.space.output_geometry(&output).map_or_else(Point::default, |g| g.loc);
 
@@ -792,7 +793,7 @@ where
         ));
     }
     let clear = Color32F::from(state.effects.backdrop_rgba);
-    readback_elements_rgba(renderer, mode.size, scale, &elements, clear)
+    readback_elements_rgba(renderer, size, scale, &elements, clear)
 }
 
 fn readback_elements_rgba<R, E>(

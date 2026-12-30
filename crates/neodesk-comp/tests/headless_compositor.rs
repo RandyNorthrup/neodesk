@@ -1490,6 +1490,17 @@ fn wlr_layer_shell_sends_initial_configure_to_wallpaper_and_bar() -> TestResult 
         lc.configures
     );
 
+    // 3. A monitor that is turned, or gets another scale, gives both their new size at once, without a commit of
+    // theirs.
+    lc.configures.clear();
+    client.configure_monitor(&headless_1(|m| m.transform = Some(1)))?;
+    queue.roundtrip(&mut lc)?;
+    assert_eq!(lc.configures, [(800, 30), (800, 1280)], "turned by 90 degrees");
+    lc.configures.clear();
+    client.configure_monitor(&headless_1(|m| (m.transform, m.scale) = (Some(0), Some(2.0))))?;
+    queue.roundtrip(&mut lc)?;
+    assert_eq!(lc.configures, [(640, 30), (640, 400)], "upright again, at 200 percent");
+
     bar_layer.destroy();
     bar_surf.destroy();
     wp_layer.destroy();
@@ -1499,6 +1510,23 @@ fn wlr_layer_shell_sends_initial_configure_to_wallpaper_and_bar() -> TestResult 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
+}
+
+/// A change of the first headless monitor.
+fn headless_1(change: impl FnOnce(&mut MonitorConfig)) -> MonitorConfig {
+    let mut config = MonitorConfig {
+        name: "HEADLESS-1".to_owned(),
+        enabled: true,
+        mode: None,
+        position: None,
+        scale: None,
+        transform: None,
+        vrr: None,
+        mirror_of: None,
+        primary: None,
+    };
+    change(&mut config);
+    config
 }
 
 #[derive(Default)]
@@ -2304,6 +2332,100 @@ fn screencopy_captures_whole_output_and_regions_on_idle_screen() -> TestResult {
         .err()
         .ok_or("empty region must fail")?;
     assert!(empty_err.contains("answered failed"), "expected immediate failure on empty region, got: {empty_err}");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// Where the point `(x, y)` of the upright picture (`width` x `height`) is on the panel of a monitor that is turned
+/// by `transform` (a `wl_output` number): counterclockwise, mirrored left to right before that from 4 on.
+fn on_the_panel(transform: i64, (x, y): (i32, i32), (width, height): (i32, i32)) -> (i32, i32) {
+    let (right, below) = (width - 1 - x, height - 1 - y);
+    match transform {
+        1 => (y, right),
+        2 => (right, below),
+        3 => (below, x),
+        4 => (right, y),
+        5 => (y, x),
+        6 => (x, below),
+        7 => (below, right),
+        _ => (x, y),
+    }
+}
+
+#[test]
+fn screencopy_of_a_turned_monitor_is_complete_and_turned_with_it() -> TestResult {
+    use std::os::fd::AsFd as _;
+    use std::os::unix::fs::FileExt as _;
+
+    const GREEN: [u8; 4] = [0x30, 0xc0, 0x20, 0xff]; // blue, green, red
+    const MODE: (i32, i32) = (1280, 800);
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-screencopy-turned";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let socket_path = runtime.join(wayland_name);
+    let client = NeoDeskComp::new(&control_sock);
+
+    // A small green panel near the bottom right corner of the upright picture: 100 x 40, 60 and 20 from the edges.
+    let conn = Connection::from_socket(UnixStream::connect(&socket_path)?)?;
+    let mut queue = conn.new_event_queue::<OverlayFocusClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut lc = OverlayFocusClient::default();
+    queue.roundtrip(&mut lc)?;
+    let surface = lc.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let shell = lc.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?;
+    let top = zwlr_layer_shell_v1::Layer::Top;
+    let layer = shell.get_layer_surface(&surface, None, top, "corner".to_owned(), &qh, ());
+    layer.set_anchor(zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Right);
+    layer.set_size(100, 40);
+    layer.set_margin(0, 60, 20, 0);
+    surface.commit();
+    queue.roundtrip(&mut lc)?;
+    let file = tempfile::tempfile()?;
+    file.write_all_at(&GREEN.repeat(100 * 40), 0)?;
+    let pool = lc.shm.as_ref().ok_or("missing wl_shm")?.create_pool(file.as_fd(), 100 * 40 * 4, &qh, ());
+    let buffer = pool.create_buffer(0, 100, 40, 400, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut lc)?;
+
+    let green = |shot: &ScreencopyResult, (x, y): (i32, i32)| -> Result<bool, Box<dyn Error>> {
+        let at = (usize::try_from(y)? * usize::try_from(shot.width)? + usize::try_from(x)?) * 4;
+        Ok(shot.pixels[at..at + 3] == GREEN[..3])
+    };
+    for transform in 0..8_i64 {
+        client.configure_monitor(&headless_1(|m| m.transform = Some(transform)))?;
+        let upright = if transform % 2 == 0 { MODE } else { (MODE.1, MODE.0) };
+        let (left, top) = (upright.0 - 160, upright.1 - 60); // of the green panel
+        let whole = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)?;
+        assert_eq!((whole.width, whole.height), (1280, 800), "the panel's own pixels, transform {transform}");
+        for (point, inside) in [
+            ((left, top), true),
+            ((left + 99, top), true),
+            ((left, top + 39), true),
+            ((left + 99, top + 39), true),
+            ((left - 1, top), false),
+            ((left, top - 1), false),
+            ((left + 100, top + 39), false),
+            ((left + 99, top + 40), false),
+        ] {
+            let found = green(&whole, on_the_panel(transform, point, upright))?;
+            assert_eq!(found, inside, "transform {transform}, {point:?} of the upright picture {upright:?}");
+        }
+        // The left half of the green panel with as much of what is left of it: green on the side that was right.
+        let part = screencopy_blocking(&socket_path, "HEADLESS-1", Some((left - 50, top, 100, 40)), false)?;
+        let size = if transform % 2 == 0 { (100, 40) } else { (40, 100) };
+        assert_eq!((part.width, part.height), size, "a region, transform {transform}");
+        for (point, inside) in [((49, 0), false), ((50, 0), true), ((49, 39), false), ((99, 39), true)] {
+            let found = green(&part, on_the_panel(transform, point, (100, 40)))?;
+            assert_eq!(found, inside, "transform {transform}, {point:?} of the region");
+        }
+    }
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
