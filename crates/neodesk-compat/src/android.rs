@@ -9,13 +9,14 @@
 //! router/bridge, zero privileged daemon, and zero internal translation-layer branding.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::c_long;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{Read as _, Write as _};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::net::IpAddr;
 use std::os::fd::{AsFd, AsRawFd as _, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::os::unix::process::ExitStatusExt as _;
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +31,8 @@ use neodesk_compat_core::android::{
     render_native_desktop_entry, verify_apk_signature,
 };
 use neodesk_core::cluster::{sha256_file_hex, sha256_hex};
+use neodesk_core::compositor::Backend as _;
+use neodesk_core::compositor::neodesk::{NeoDeskComp, WireWindow};
 use neodesk_core::paths::XdgDirs;
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg, OFlag, fcntl};
 use wayland_client::protocol::wl_registry;
@@ -1056,12 +1059,30 @@ fn reconcile_bundle_metadata_from_base_apk(info: &mut AndroidPackageInfo, base_a
     Ok(())
 }
 
+struct PreInstallState {
+    was_installed: bool,
+    previous_signer: Option<ApkSignatureInfo>,
+    previous_portal_id: Option<String>,
+}
+
+fn capture_pre_install_state(dirs: &XdgDirs, package_name: &str) -> PreInstallState {
+    let was_installed = installed_apk_path(dirs, package_name).is_file()
+        || app_signer_path(dirs, package_name).is_file()
+        || app_data_dir(dirs, package_name).exists()
+        || legacy_app_data_dir(dirs, package_name).exists();
+    let previous_signer =
+        if was_installed { resolve_existing_installed_signer(dirs, package_name).ok().flatten() } else { None };
+    let previous_portal_id =
+        if was_installed { resolve_existing_portal_app_id_if_present(dirs, package_name) } else { None };
+    PreInstallState { was_installed, previous_signer, previous_portal_id }
+}
+
 fn install_split_android_bundle(
     dirs: &XdgDirs,
     info: &mut AndroidPackageInfo,
     package_path: &Path,
     on_status: &dyn Fn(&str),
-) -> Result<(PathBuf, Option<ApkSignatureInfo>), String> {
+) -> Result<(PathBuf, Option<ApkSignatureInfo>, PreInstallState), String> {
     let stage = dirs.cache_home.join(format!("neodesk/apk-stage-{}-{}", info.package_name, std::process::id()));
     let _ = fs::remove_dir_all(&stage);
     let stage_guard = ScopedDirGuard(stage.clone());
@@ -1073,6 +1094,7 @@ fn install_split_android_bundle(
     let base_apk = pick_base_apk(&extracted_apks, &info.package_name)
         .ok_or_else(|| format!("No installable APK found inside {}.", package_path.display()))?;
     reconcile_bundle_metadata_from_base_apk(info, &base_apk)?;
+    let pre_state = capture_pre_install_state(dirs, &info.package_name);
 
     let dest_apk = installed_apk_path(dirs, &info.package_name);
     let splits_dir = installed_splits_dir(dirs, &info.package_name);
@@ -1128,7 +1150,7 @@ fn install_split_android_bundle(
     } else {
         dest_apk
     };
-    Ok((icon_src, verified_sig))
+    Ok((icon_src, verified_sig, pre_state))
 }
 
 /// Maximum size of a single incoming Android package staged into private storage (4 GiB).
@@ -1226,17 +1248,9 @@ pub fn install_android_package_only(
 
     on_status(&format!("Installing {}…", info.app_name));
 
-    let was_installed = installed_apk_path(dirs, &info.package_name).is_file()
-        || app_signer_path(dirs, &info.package_name).is_file()
-        || app_data_dir(dirs, &info.package_name).exists()
-        || legacy_app_data_dir(dirs, &info.package_name).exists();
-    let previous_signer =
-        if was_installed { resolve_existing_installed_signer(dirs, &info.package_name).ok().flatten() } else { None };
-    let previous_portal_id =
-        if was_installed { resolve_existing_portal_app_id_if_present(dirs, &info.package_name) } else { None };
-
-    let (icon_source_path, verified_signer) = match info.kind {
+    let (icon_source_path, verified_signer, pre_state) = match info.kind {
         AndroidPackageKind::Apk => {
+            let pre_state = capture_pre_install_state(dirs, &info.package_name);
             let dest_apk = installed_apk_path(dirs, &info.package_name);
             let splits_dir = installed_splits_dir(dirs, &info.package_name);
             on_status(&format!("Verifying signature for {}…", info.app_name));
@@ -1244,12 +1258,13 @@ pub fn install_android_package_only(
             remove_readonly_file(&dest_apk);
             fs::rename(&staged_package, &dest_apk).map_err(|err| format!("Could not finalize application: {err}"))?;
             remove_readonly_dir_all(&splits_dir);
-            (dest_apk, verified_sig)
+            (dest_apk, verified_sig, pre_state)
         }
         AndroidPackageKind::Xapk | AndroidPackageKind::Apkm | AndroidPackageKind::Apks => {
             install_split_android_bundle(dirs, &mut info, &staged_package, on_status)?
         }
     };
+    let PreInstallState { was_installed, previous_signer, previous_portal_id } = pre_state;
 
     let installed_base = installed_apk_path(dirs, &info.package_name);
     let installed_splits = installed_split_apk_paths(dirs, &info.package_name);
@@ -1576,8 +1591,8 @@ fn is_launch_stage_dir_name(name: &str) -> bool {
     name.starts_with("neodesk-android-launch-")
 }
 
-fn launch_stage_pid_is_dead(dir_name: &str) -> bool {
-    let Some(rest) = dir_name.strip_prefix("neodesk-android-launch-") else {
+fn dead_pid_for_prefix(dir_name: &str, prefix: &str) -> bool {
+    let Some(rest) = dir_name.strip_prefix(prefix) else {
         return false;
     };
     let Some(pid_str) = rest.split('-').next() else {
@@ -1590,6 +1605,29 @@ fn launch_stage_pid_is_dead(dir_name: &str) -> bool {
         return false;
     }
     !Path::new(&format!("/proc/{pid}")).exists()
+}
+
+fn launch_stage_pid_is_dead(dir_name: &str) -> bool {
+    dead_pid_for_prefix(dir_name, "neodesk-android-launch-")
+}
+
+fn prune_dead_pid_dirs_in(parent: &Path, prefixes: &[&str]) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !prefixes.iter().any(|p| dead_pid_for_prefix(name_str, p)) {
+            continue;
+        }
+        let path = entry.path();
+        if fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+            remove_readonly_dir_all(&path);
+        }
+    }
 }
 
 fn prune_launch_stage_dir_in(parent: &Path) {
@@ -1623,13 +1661,15 @@ fn prune_launch_stage_dir_in(parent: &Path) {
     }
 }
 
-/// Remove stale launch staging directories left behind by killed launcher processes (both under
-/// `_installed_apks_/.launch-stage` and any legacy `neodesk-android-launch-*` directories in
-/// `$XDG_RUNTIME_DIR`). Live launchers hold an exclusive flock on `.alive` and are never touched.
+/// Remove stale launch staging directories and runtime proxy directories (`neodesk-android-wl-*`,
+/// `neodesk-android-pa-*`, `.flatpak/neodesk-android-*`) left behind by killed launcher processes.
+/// Live launchers hold an exclusive flock on `.alive` or have a live `/proc/<pid>` and are never touched.
 fn prune_stale_launch_stage_dirs(dirs: &XdgDirs) {
     prune_launch_stage_dir_in(&launch_stage_root_dir(dirs));
     if let Some(rt) = dirs.runtime_dir.as_deref() {
         prune_launch_stage_dir_in(rt);
+        prune_dead_pid_dirs_in(rt, &["neodesk-android-wl-neodesk-android-", "neodesk-android-pa-neodesk-android-"]);
+        prune_dead_pid_dirs_in(&rt.join(".flatpak"), &["neodesk-android-"]);
     }
 }
 
@@ -2002,10 +2042,151 @@ fn prepare_pasta_resolv_conf(stage_dir: &Path, host_resolv_contents: &str) -> Re
     Ok(Some(path))
 }
 
+/// Prepared Android sandbox command paired with its inherited anonymous seccomp BPF descriptor
+/// (kept open across `Command::spawn()` so `bwrap --seccomp <fd>` loads the filter and closed
+/// immediately when dropped in the supervisor).
+#[derive(Debug)]
+struct AtlSandboxCommand {
+    cmd: Command,
+    _seccomp_file: File,
+}
+
+fn encode_bpf_stmt(code: u16, jt: u8, jf: u8, k: u32) -> [u8; 8] {
+    let mut out = [0_u8; 8];
+    out[0..2].copy_from_slice(&code.to_ne_bytes());
+    out[2] = jt;
+    out[3] = jf;
+    out[4..8].copy_from_slice(&k.to_ne_bytes());
+    out
+}
+
+/// Build a classic seccomp-BPF filter blocking the Linux kernel keyring syscalls (`add_key`,
+/// `request_key`, `keyctl`) with `EPERM` across native and compat ABIs while failing closed on
+/// unexpected audit architectures.
+fn build_keyring_seccomp_bpf() -> Vec<u8> {
+    const BPF_LD_W_ABS: u16 = 0x20;
+    const BPF_JMP_JEQ_K: u16 = 0x15;
+    const BPF_RET_K: u16 = 0x06;
+    const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
+    const SECCOMP_RET_ERRNO_EPERM: u32 = 0x0005_0001; // SECCOMP_RET_ERRNO | EPERM(1)
+    const OFF_NR: u32 = 0;
+    const OFF_ARCH: u32 = 4;
+
+    #[cfg(target_arch = "x86_64")]
+    let instrs: &[(u16, u8, u8, u32)] = &[
+        (BPF_LD_W_ABS, 0, 0, OFF_ARCH),
+        (BPF_JMP_JEQ_K, 0, 8, 0xc000_003e),   // AUDIT_ARCH_X86_64 -> 2, else -> 10
+        (BPF_LD_W_ABS, 0, 0, OFF_NR),         // 2
+        (BPF_JMP_JEQ_K, 12, 0, 248),          // 3: x86_64 add_key -> 16
+        (BPF_JMP_JEQ_K, 11, 0, 249),          // 4: x86_64 request_key -> 16
+        (BPF_JMP_JEQ_K, 10, 0, 250),          // 5: x86_64 keyctl -> 16
+        (BPF_JMP_JEQ_K, 9, 0, 0x4000_00f8),   // 6: x32 add_key -> 16
+        (BPF_JMP_JEQ_K, 8, 0, 0x4000_00f9),   // 7: x32 request_key -> 16
+        (BPF_JMP_JEQ_K, 7, 0, 0x4000_00fa),   // 8: x32 keyctl -> 16
+        (BPF_RET_K, 0, 0, SECCOMP_RET_ALLOW), // 9
+        (BPF_JMP_JEQ_K, 0, 5, 0x4000_0003),   // 10: AUDIT_ARCH_I386 -> 11, else -> 16
+        (BPF_LD_W_ABS, 0, 0, OFF_NR),         // 11
+        (BPF_JMP_JEQ_K, 3, 0, 286),           // 12: i386 add_key -> 16
+        (BPF_JMP_JEQ_K, 2, 0, 287),           // 13: i386 request_key -> 16
+        (BPF_JMP_JEQ_K, 1, 0, 288),           // 14: i386 keyctl -> 16
+        (BPF_RET_K, 0, 0, SECCOMP_RET_ALLOW), // 15
+        (BPF_RET_K, 0, 0, SECCOMP_RET_ERRNO_EPERM), // 16
+    ];
+
+    #[cfg(target_arch = "aarch64")]
+    let instrs: &[(u16, u8, u8, u32)] = &[
+        (BPF_LD_W_ABS, 0, 0, OFF_ARCH),
+        (BPF_JMP_JEQ_K, 0, 5, 0xc000_00b7),   // AUDIT_ARCH_AARCH64 -> 2, else -> 7
+        (BPF_LD_W_ABS, 0, 0, OFF_NR),         // 2
+        (BPF_JMP_JEQ_K, 9, 0, 217),           // 3: aarch64 add_key -> 13
+        (BPF_JMP_JEQ_K, 8, 0, 218),           // 4: aarch64 request_key -> 13
+        (BPF_JMP_JEQ_K, 7, 0, 219),           // 5: aarch64 keyctl -> 13
+        (BPF_RET_K, 0, 0, SECCOMP_RET_ALLOW), // 6
+        (BPF_JMP_JEQ_K, 0, 5, 0x4000_0028),   // 7: AUDIT_ARCH_ARM -> 8, else -> 13
+        (BPF_LD_W_ABS, 0, 0, OFF_NR),         // 8
+        (BPF_JMP_JEQ_K, 3, 0, 309),           // 9: arm add_key -> 13
+        (BPF_JMP_JEQ_K, 2, 0, 310),           // 10: arm request_key -> 13
+        (BPF_JMP_JEQ_K, 1, 0, 311),           // 11: arm keyctl -> 13
+        (BPF_RET_K, 0, 0, SECCOMP_RET_ALLOW), // 12
+        (BPF_RET_K, 0, 0, SECCOMP_RET_ERRNO_EPERM), // 13
+    ];
+
+    let mut bytes = Vec::with_capacity(instrs.len() * 8);
+    for &(code, jt, jf, k) in instrs {
+        bytes.extend_from_slice(&encode_bpf_stmt(code, jt, jf, k));
+    }
+    bytes
+}
+
+/// Create an anonymous unlinked `0600` file containing the keyring-blocking seccomp BPF program,
+/// rewound to offset 0 with `FD_CLOEXEC` cleared so `bwrap --seccomp <fd>` can read it directly.
+fn create_keyring_seccomp_filter_file(dirs: &XdgDirs) -> Result<File, String> {
+    static SECCOMP_SEQ: AtomicU64 = AtomicU64::new(1);
+    let base = dirs.runtime_dir.clone().unwrap_or_else(|| dirs.cache_home.join("neodesk"));
+    fs::create_dir_all(&base).map_err(|err| format!("Could not prepare sandbox security directory: {err}"))?;
+    let mut created = None;
+    for _ in 0..32 {
+        let seq = SECCOMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = base.join(format!(".neodesk-android-seccomp-{}-{seq}.bpf", std::process::id()));
+        match OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(file) => {
+                // Immediately unlink so the descriptor is strictly anonymous and unreachable by path.
+                let _ = fs::remove_file(&path);
+                created = Some(file);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(format!("Could not prepare sandbox syscall filter: {err}")),
+        }
+    }
+    let mut file = created.ok_or_else(|| "Could not allocate sandbox syscall filter descriptor.".to_owned())?;
+    let bpf = build_keyring_seccomp_bpf();
+    file.write_all(&bpf).map_err(|err| format!("Could not write sandbox syscall filter: {err}"))?;
+    file.seek(SeekFrom::Start(0)).map_err(|err| format!("Could not rewind sandbox syscall filter: {err}"))?;
+    clear_cloexec(&file)?;
+    Ok(file)
+}
+
+/// Detach the sandboxed child from the host user's `pam_keyinit` login session keyring by joining
+/// a brand-new empty anonymous session keyring (`KEYCTL_JOIN_SESSION_KEYRING(NULL)`) strictly
+/// inside `pre_exec` right before `execve`.
+#[allow(unsafe_code)]
+fn attach_keyring_isolation_pre_exec(cmd: &mut Command) {
+    unsafe extern "C" {
+        fn syscall(num: c_long, ...) -> c_long;
+    }
+    #[cfg(target_arch = "x86_64")]
+    const SYS_KEYCTL: c_long = 250;
+    #[cfg(target_arch = "aarch64")]
+    const SYS_KEYCTL: c_long = 219;
+    const KEYCTL_JOIN_SESSION_KEYRING: c_long = 1;
+    const EPERM: i32 = 1;
+    const EACCES: i32 = 13;
+    const ENOSYS: i32 = 38;
+
+    // SAFETY: The closure invokes only a single async-signal-safe raw `syscall(SYS_keyctl, ...)`
+    // with zero heap allocation, locks, or Rust I/O before `execve`.
+    unsafe {
+        cmd.pre_exec(|| {
+            let ret = syscall(SYS_KEYCTL, KEYCTL_JOIN_SESSION_KEYRING, 0_usize, 0_usize, 0_usize, 0_usize);
+            if ret == -1 {
+                let err = std::io::Error::last_os_error();
+                if matches!(err.raw_os_error(), Some(EPERM | EACCES | ENOSYS)) {
+                    // Outer container/kernel policy already blocks `keyctl`; seccomp also enforces it.
+                    return Ok(());
+                }
+                return Err(err);
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Build the per-app `bubblewrap` (`bwrap`) sandbox command for launching an Android APK and any
 /// companion split APKs directly via ATL without exposing host `$HOME`, `~/.ssh`, `~/.gnupg`,
 /// other Android apps' data, host loopback services (`127.0.0.1`/`::1`), X11, the raw host Wayland
-/// socket, raw host `pipewire-0`/`pulse/native` audio sockets, or the raw session D-Bus.
+/// socket, raw host `pipewire-0`/`pulse/native` audio sockets, the host session kernel keyring,
+/// or the raw session D-Bus.
 ///
 /// - Apps that do NOT declare `android.permission.INTERNET` run inside `bwrap --unshare-net`
 ///   (zero network access, zero loopback access).
@@ -2023,7 +2204,7 @@ fn build_atl_sandbox_command(
     portal: Option<&PortalProxySession>,
     permissions: &[String],
     sandbox_resolv_conf: Option<&Path>,
-) -> Result<Command, String> {
+) -> Result<AtlSandboxCommand, String> {
     build_atl_sandbox_command_with_bins(
         dirs,
         package_name,
@@ -2052,7 +2233,7 @@ fn build_atl_sandbox_command_with_bins(
     sandbox_resolv_conf: Option<&Path>,
     bwrap_bin: &Path,
     pasta_bin: &Path,
-) -> Result<Command, String> {
+) -> Result<AtlSandboxCommand, String> {
     if !bwrap_bin.is_file() {
         return Err("App sandboxing support is required to run mobile apps.".to_owned());
     }
@@ -2062,13 +2243,19 @@ fn build_atl_sandbox_command_with_bins(
     }
     let host_data_dir = app_data_dir(dirs, package_name);
     fs::create_dir_all(&host_data_dir).map_err(|err| format!("Could not prepare app data storage: {err}"))?;
+    let host_files_dir = host_data_dir.join("files");
+    fs::create_dir_all(&host_files_dir).map_err(|err| format!("Could not prepare app files storage: {err}"))?;
     let host_art_cache = app_art_cache_dir(dirs, package_name);
     fs::create_dir_all(&host_art_cache).map_err(|err| format!("Could not prepare app cache storage: {err}"))?;
+    let seccomp_file = create_keyring_seccomp_filter_file(dirs)?;
+    let seccomp_fd_str = seccomp_file.as_raw_fd().to_string();
 
     let uid = nix::unistd::Uid::current().as_raw();
     let sandbox_runtime = format!("/run/user/{uid}");
     let sandbox_data_root = format!("{SANDBOX_DATA_HOME}/android_translation_layer");
     let sandbox_app_data = format!("{sandbox_data_root}/{package_name}.apk_");
+    let sandbox_android_data = format!("/data/data/{package_name}");
+    let sandbox_android_user_data = format!("/data/user/0/{package_name}");
     let sandbox_art_cache = format!("{SANDBOX_HOME}/.cache/art");
     let sandbox_base_apk = format!("{SANDBOX_APP_DIR}/{package_name}.apk");
 
@@ -2112,6 +2299,8 @@ fn build_atl_sandbox_command_with_bins(
         "--unshare-pid",
         "--unshare-uts",
         "--unshare-ipc",
+        "--seccomp",
+        &seccomp_fd_str,
     ]);
     if !wants_network {
         cmd.arg("--unshare-net");
@@ -2173,13 +2362,21 @@ fn build_atl_sandbox_command_with_bins(
     cmd.args(["--setenv", "NEODESK_DEVICE_NAME", &device_name]);
 
     // Isolated per-app home, ART dalvik-cache, and persistent app data directory (never exposes
-    // host `$HOME` or sibling Android apps).
+    // host `$HOME` or sibling Android apps). Also expose the same isolated per-app data directory
+    // at standard Android `/data/data/<pkg>` and `/data/user/0/<pkg>` paths for NDK/JNI apps
+    // (e.g. Termux) that reference their private `/data/data/<pkg>/files` tree directly.
     cmd.args(["--tmpfs", SANDBOX_HOME, "--dir", SANDBOX_CONFIG_HOME, "--dir", &sandbox_art_cache, "--bind"])
         .arg(&host_art_cache)
         .arg(&sandbox_art_cache)
         .args(["--dir", &sandbox_data_root, "--bind"])
         .arg(&host_data_dir)
-        .arg(&sandbox_app_data);
+        .arg(&sandbox_app_data)
+        .args(["--dir", "/data/data", "--bind"])
+        .arg(&host_data_dir)
+        .arg(&sandbox_android_data)
+        .args(["--dir", "/data/user/0", "--bind"])
+        .arg(&host_data_dir)
+        .arg(&sandbox_android_user_data);
 
     // Expose only NeoDesk's theme config and GTK 4 appearance settings read-only so Android apps
     // follow the user's selected desktop theme and crisp font rendering (never host secrets).
@@ -2365,7 +2562,8 @@ fn build_atl_sandbox_command_with_bins(
     // Inherit stderr in `--launch-android` so terminal invocations and journald capture diagnostics;
     // GUI launches via `launch_android_app()` redirect the supervisor process's stdio to null.
     cmd.stdin(Stdio::null()).stdout(Stdio::null());
-    Ok(cmd)
+    attach_keyring_isolation_pre_exec(&mut cmd);
+    Ok(AtlSandboxCommand { cmd, _seccomp_file: seccomp_file })
 }
 
 fn app_lock_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
@@ -2373,19 +2571,115 @@ fn app_lock_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
     base.join(format!("neodesk-android-lock-{package_name}.lock"))
 }
 
-fn try_focus_running_android_window(package_name: &str) -> bool {
-    let backend = neodesk_core::compositor::active_backend();
-    let Ok(windows) = backend.windows() else {
+fn write_lock_owner_pids(lock_file: &mut File, supervisor_pid: u32, child_pid: u32) {
+    let _ = lock_file.seek(SeekFrom::Start(0));
+    let _ = lock_file.set_len(0);
+    let _ = write!(lock_file, "supervisor={supervisor_pid}\nchild={child_pid}\n");
+    let _ = lock_file.flush();
+}
+
+fn clear_lock_owner_pids(lock_file: &mut File) {
+    let _ = lock_file.seek(SeekFrom::Start(0));
+    let _ = lock_file.set_len(0);
+    let _ = lock_file.flush();
+}
+
+fn read_proc_ppid(pid: u32) -> Option<u32> {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("PPid:") {
+            return rest.trim().parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+fn pid_is_descendant_of(mut cur_pid: u32, ancestor_pid: u32) -> bool {
+    if cur_pid == 0 || ancestor_pid == 0 {
+        return false;
+    }
+    if cur_pid == ancestor_pid {
+        return true;
+    }
+    for _ in 0..16 {
+        let Some(parent_pid) = read_proc_ppid(cur_pid) else {
+            return false;
+        };
+        if parent_pid == ancestor_pid {
+            return true;
+        }
+        if parent_pid <= 1 || parent_pid == cur_pid {
+            return false;
+        }
+        cur_pid = parent_pid;
+    }
+    false
+}
+
+fn parse_lock_owner_pids(content: &str) -> Option<(u32, u32)> {
+    let mut supervisor = None;
+    let mut child = None;
+    for line in content.lines() {
+        if let Some(v) = line.strip_prefix("supervisor=") {
+            supervisor = v.trim().parse::<u32>().ok().filter(|&p| p > 0);
+        } else if let Some(v) = line.strip_prefix("child=") {
+            child = v.trim().parse::<u32>().ok().filter(|&p| p > 0);
+        }
+    }
+    match (supervisor, child) {
+        (Some(s), Some(c)) => Some((s, c)),
+        _ => None,
+    }
+}
+
+/// Verify that a trusted `neodesk-compat` supervisor currently holds the exclusive lock for
+/// `package_name` and return its `(supervisor_pid, child_pid)` pair strictly when the recorded
+/// sandbox child process descends from that live supervisor.
+fn read_verified_running_android_pids(dirs: &XdgDirs, package_name: &str) -> Option<(u32, u32)> {
+    let lock_path = app_lock_path(dirs, package_name);
+    if !fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
+        return None;
+    }
+    let file = OpenOptions::new().read(true).custom_flags(OFlag::O_NOFOLLOW.bits()).open(&lock_path).ok()?;
+    // If we can acquire the exclusive flock, NO live supervisor is running this package.
+    match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+        Ok(unheld) => {
+            drop(unheld);
+            None
+        }
+        Err((mut held_file, _)) => {
+            let mut content = String::new();
+            held_file.read_to_string(&mut content).ok()?;
+            let (supervisor_pid, child_pid) = parse_lock_owner_pids(&content)?;
+            pid_is_descendant_of(child_pid, supervisor_pid).then_some((supervisor_pid, child_pid))
+        }
+    }
+}
+
+fn select_authenticated_android_window(windows: &[WireWindow], verified_child_pid: u32) -> Option<&WireWindow> {
+    windows.iter().find(|w| w.pid.is_some_and(|wpid| pid_is_descendant_of(wpid, verified_child_pid)))
+}
+
+/// Focus an already-running window for `package_name` ONLY after verifying that a trusted
+/// supervisor holds `package_name`'s exclusive lock and matching strictly by kernel-authenticated
+/// Wayland client PID ancestry (`SO_PEERCRED` -> sandbox child PID), never client-supplied
+/// `xdg_toplevel.app_id` / `wm_class` (prevents malicious APKs from spoofing another app's focus).
+fn try_focus_running_android_window(dirs: &XdgDirs, package_name: &str) -> bool {
+    let Some((_, child_pid)) = read_verified_running_android_pids(dirs, package_name) else {
         return false;
     };
-    let Some(win) = windows
-        .iter()
-        .find(|w| w.wm_class.eq_ignore_ascii_case(package_name) || w.initial_class.eq_ignore_ascii_case(package_name))
-    else {
+    let Some(comp) = NeoDeskComp::from_env() else {
         return false;
     };
-    let _ = backend.restore_window(win);
-    backend.focus_window(win).is_ok()
+    let Ok(windows) = comp.wire_windows() else {
+        return false;
+    };
+    let Some(wire_win) = select_authenticated_android_window(&windows, child_pid) else {
+        return false;
+    };
+    let win = neodesk_core::compositor::Window::from(wire_win.clone());
+    let _ = comp.restore_window(&win);
+    comp.focus_window(&win).is_ok()
 }
 
 fn resolve_display_name(dirs: &XdgDirs, package_name: &str) -> String {
@@ -2688,7 +2982,7 @@ pub fn launch_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), Stri
         let app_name = resolve_display_name(dirs, package_name);
         return Err(format!("{app_name} is not installed."));
     }
-    if try_focus_running_android_window(package_name) {
+    if try_focus_running_android_window(dirs, package_name) {
         return Ok(());
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/usr/bin/neodesk-compat"));
@@ -2726,14 +3020,17 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
     if let Some(parent) = lock_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let lock_file = File::options()
-        .create(true)
+    let lock_file = OpenOptions::new()
+        .read(true)
         .write(true)
+        .create(true)
         .truncate(false)
+        .mode(0o600)
         .open(&lock_path)
         .map_err(|err| format!("Could not prepare application lock: {err}"))?;
-    let Ok(_lock_guard) = Flock::lock(lock_file, FlockArg::LockExclusiveNonblock) else {
-        let _ = try_focus_running_android_window(package_name);
+    let _ = fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600));
+    let Ok(mut lock_guard) = Flock::lock(lock_file, FlockArg::LockExclusiveNonblock) else {
+        let _ = try_focus_running_android_window(dirs, package_name);
         return Ok(());
     };
 
@@ -2764,7 +3061,7 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
         None
     };
 
-    let mut cmd = build_atl_sandbox_command(
+    let mut sandbox = build_atl_sandbox_command(
         dirs,
         package_name,
         &verified.staged_base_apk,
@@ -2776,11 +3073,14 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
         sandbox_resolv_conf.as_deref(),
     )?;
     let mut child =
-        cmd.spawn().map_err(|err| sanitize_runtime_error(&format!("Could not start application: {err}")))?;
+        sandbox.cmd.spawn().map_err(|err| sanitize_runtime_error(&format!("Could not start application: {err}")))?;
+    drop(sandbox);
+    write_lock_owner_pids(&mut lock_guard, std::process::id(), child.id());
     // Drop parent copies of the inherited portal fds so `xdg-dbus-proxy` exits the instant `bwrap`
     // exits, while keeping `wayland_sec` and `pulse_proxy` alive until `child.wait()` completes.
     let proxy_cleanup = portal.take().map(|p| (p.proxy_child, p.flatpak_dir));
     let status = child.wait();
+    clear_lock_owner_pids(&mut lock_guard);
     drop(pulse_proxy);
     drop(wayland_sec);
     if let Some((mut proxy_child, flatpak_dir)) = proxy_cleanup {
@@ -3316,7 +3616,8 @@ mod tests {
 
         // By default, declaring READ_MEDIA_* in AndroidManifest.xml MUST NOT bind-mount host media.
         let cmd_default = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms, None)
-            .expect("build default sandbox");
+            .expect("build default sandbox")
+            .cmd;
         let argv_default: Vec<String> = cmd_default.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(
             !argv_default.iter().any(|a| a.contains(SANDBOX_MEDIA_DIR)),
@@ -3327,7 +3628,8 @@ mod tests {
         let updated = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, true).expect("grant pictures");
         assert!(updated.pictures && !updated.music && !updated.videos);
         let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms, None)
-            .expect("build sandbox cmd");
+            .expect("build sandbox cmd")
+            .cmd;
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(cmd.get_program(), BWRAP_BIN);
         assert!(argv.contains(&"--clearenv".to_owned()), "sandbox MUST clear inherited host environment");
@@ -3353,6 +3655,9 @@ mod tests {
         assert!(argv.contains(&"DBUS_SESSION_BUS_ADDRESS".to_owned()));
         assert!(argv.contains(&"DISPLAY".to_owned()));
         assert!(argv.contains(&format!("{SANDBOX_DATA_HOME}/android_translation_layer/{pkg}.apk_")));
+        assert!(argv.contains(&format!("/data/data/{pkg}")));
+        assert!(argv.contains(&format!("/data/user/0/{pkg}")));
+        assert!(app_data_dir(&dirs, pkg).join("files").is_dir());
         assert!(argv.contains(&format!("{SANDBOX_HOME}/.cache/art")));
         assert!(argv.contains(&"NEODESK_DEVICE_NAME".to_owned()));
         if fs::read_link("/etc/localtime").is_ok() {
@@ -3375,7 +3680,8 @@ mod tests {
         let revoked = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, false).expect("revoke");
         assert!(!revoked.pictures);
         let cmd_revoked = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, None, &perms, None)
-            .expect("build revoked sandbox");
+            .expect("build revoked sandbox")
+            .cmd;
         let argv_revoked: Vec<String> = cmd_revoked.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(!argv_revoked.iter().any(|a| a.contains(SANDBOX_MEDIA_DIR)));
 
@@ -3541,7 +3847,8 @@ mod tests {
 
         let cmd =
             build_atl_sandbox_command(&dirs, pkg, &apk, &[], Some(&sec_wl), Some(&sec_pa), Some(&portal), &[], None)
-                .expect("build isolated sandbox");
+                .expect("build isolated sandbox")
+                .cmd;
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let _ = portal.proxy_child.wait();
 
@@ -3592,8 +3899,9 @@ mod tests {
         );
 
         // Without security-context/audio proxy sockets, WAYLAND_DISPLAY and PULSE_SERVER must be unset.
-        let cmd_no_wl =
-            build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, &[], None).expect("build no-wl sandbox");
+        let cmd_no_wl = build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, &[], None)
+            .expect("build no-wl sandbox")
+            .cmd;
         let argv_no_wl: Vec<String> = cmd_no_wl.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "WAYLAND_DISPLAY"));
         assert!(argv_no_wl.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == "PULSE_SERVER"));
@@ -3796,6 +4104,47 @@ mod tests {
         assert!(app_desktop_path(&dirs, "org.example.bundleapp").is_file());
         assert!(!installed_apk_path(&dirs, "local.neodesk.mystery").exists());
 
+        // 1b. Same-signer update via an outer-manifest-less `.apks` bundle MUST preserve the
+        //     existing portal generation and portal app ID so document-portal grants survive (`c7KdQfR`).
+        let gen_before = load_portal_install_generation(&dirs, "org.example.bundleapp").expect("gen before");
+        let portal_before = resolve_android_portal_app_id(
+            &dirs,
+            "org.example.bundleapp",
+            &installed_apk_path(&dirs, "org.example.bundleapp"),
+        )
+        .expect("portal before");
+        let bundle_v2_dir = work.join("apks-in-v2");
+        fs::create_dir_all(&bundle_v2_dir).expect("mkdir apks-in-v2");
+        make_signed_with_axml(&bundle_v2_dir.join("base.apk"), &axml, b"base-dex-v2");
+        make_signed_with_axml(&bundle_v2_dir.join("split_config.en.apk"), &axml, b"en-split-v2");
+        let apks_v2_path = work.join("mystery-v2.apks");
+        let st_apks_v2 = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&apks_v2_path)
+            .args(["-C"])
+            .arg(&bundle_v2_dir)
+            .args(["base.apk", "split_config.en.apk"])
+            .status()
+            .expect("zip apks v2");
+        assert!(st_apks_v2.success());
+        let updated = install_android_package_only(&dirs, &apks_v2_path, &|_| {}).expect("update .apks bundle");
+        assert_eq!(updated.package_name, "org.example.bundleapp");
+        assert_eq!(
+            load_portal_install_generation(&dirs, "org.example.bundleapp").as_deref(),
+            Some(gen_before.as_str()),
+            "same-signer outer-manifest-less .apks update must preserve portal install generation"
+        );
+        assert_eq!(
+            resolve_android_portal_app_id(
+                &dirs,
+                "org.example.bundleapp",
+                &installed_apk_path(&dirs, "org.example.bundleapp"),
+            )
+            .expect("portal after"),
+            portal_before,
+            "same-signer outer-manifest-less .apks update must preserve portal app ID"
+        );
+
         // 2. Spoofed `.xapk` declaring `com.victim.app` in manifest.json while base.apk is `org.example.bundleapp`
         //    MUST be rejected as a genuine bundle metadata mismatch.
         fs::write(bundle_dir.join("manifest.json"), r#"{"package_name":"com.victim.app","name":"Victim"}"#)
@@ -3996,6 +4345,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn sandbox_isolates_network_and_host_loopback_for_offline_and_online_apks() {
         let dirs = temp_dirs("net-isolation");
         let pkg = "org.example.netapp";
@@ -4023,7 +4373,8 @@ mod tests {
             &fake_bwrap,
             &missing_pasta,
         )
-        .expect("offline apk sandbox");
+        .expect("offline apk sandbox")
+        .cmd;
         assert_eq!(offline_cmd.get_program(), fake_bwrap.as_os_str());
         let offline_argv: Vec<String> = offline_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(
@@ -4084,7 +4435,8 @@ mod tests {
             &fake_bwrap,
             &fake_pasta,
         )
-        .expect("online apk sandbox");
+        .expect("online apk sandbox")
+        .cmd;
         assert_eq!(online_cmd.get_program(), fake_pasta.as_os_str());
         let online_argv: Vec<String> = online_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(online_argv.contains(&"--pass-fds".to_owned()));
@@ -4270,13 +4622,24 @@ mod tests {
         let dead_rt_dir = rt.join("neodesk-android-launch-99999999-2");
         fs::create_dir_all(&dead_rt_dir).expect("mkdir dead rt");
         fs::write(dead_rt_dir.join("stale.apk"), b"stale-rt").expect("write stale rt apk");
+        let dead_wl_dir = rt.join("neodesk-android-wl-neodesk-android-99999999-3");
+        let dead_pa_dir = rt.join("neodesk-android-pa-neodesk-android-99999999-3");
+        let dead_fp_dir = rt.join(".flatpak/neodesk-android-99999999-3");
+        let live_wl_dir = rt.join(format!("neodesk-android-wl-neodesk-android-{}-99", std::process::id()));
+        for d in [&dead_wl_dir, &dead_pa_dir, &dead_fp_dir, &live_wl_dir] {
+            fs::create_dir_all(d).expect("mkdir proxy dir");
+        }
 
-        // Launch 1: stages onto disk store and cleans up both dead dirs.
+        // Launch 1: stages onto disk store and cleans up all dead dirs while preserving live PID dirs.
         let live1 = stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &[]).expect("live1");
         assert!(live1.staged_base_apk.starts_with(&stage_root));
         assert!(!live1.staged_base_apk.starts_with(&rt));
         assert!(!dead_disk_dir.exists(), "dead .launch-stage dir must be pruned");
         assert!(!dead_rt_dir.exists(), "legacy dead XDG_RUNTIME_DIR launch dir must be pruned");
+        assert!(!dead_wl_dir.exists(), "dead Wayland proxy dir must be pruned");
+        assert!(!dead_pa_dir.exists(), "dead PulseAudio proxy dir must be pruned");
+        assert!(!dead_fp_dir.exists(), "dead flatpak proxy dir must be pruned");
+        assert!(live_wl_dir.exists(), "live PID Wayland proxy dir must never be pruned");
 
         // Launch 2 while Launch 1 is still alive: MUST preserve Launch 1's locked stage dir.
         let live2 = stage_and_verify_installed_package_for_launch(&dirs, pkg, &inst_apk, &[]).expect("live2");
@@ -4287,6 +4650,150 @@ mod tests {
         drop(live1);
         drop(live2);
         assert!(!p1.exists() && !p2.exists(), "dropping live launch guards must remove stage dirs");
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn sandbox_isolates_kernel_session_keyring_and_blocks_keyctl_syscalls() {
+        if !Path::new(BWRAP_BIN).is_file() || !Path::new("/usr/bin/python3").is_file() {
+            return;
+        }
+        let mut dirs = temp_dirs("keyring-seccomp");
+        let rt = dirs.home.join("run");
+        fs::create_dir_all(&rt).expect("mkdir rt");
+        dirs.runtime_dir = Some(rt);
+        let pkg = "org.example.keyringtest";
+        let apk = installed_apk_path(&dirs, pkg);
+        fs::create_dir_all(apk.parent().expect("apk parent")).expect("mkdir apk parent");
+        fs::write(&apk, b"PK\x03\x04stub").expect("write apk");
+
+        // Verify `build_atl_sandbox_command` attaches `--seccomp <fd>` in its argv.
+        let built = build_atl_sandbox_command(&dirs, pkg, &apk, &[], None, None, None, &[], None).expect("build");
+        let argv: Vec<String> = built.cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(argv.windows(2).any(|w| w[0] == "--seccomp" && w[1].parse::<i32>().is_ok()));
+        drop(built);
+
+        // Execute a real `bwrap --seccomp <fd>` child with our exact seccomp filter and
+        // `KEYCTL_JOIN_SESSION_KEYRING` `pre_exec` hook, proving all 3 keyring syscalls fail with EPERM.
+        let seccomp_file = create_keyring_seccomp_filter_file(&dirs).expect("seccomp file");
+        let seccomp_fd_str = seccomp_file.as_raw_fd().to_string();
+        let probe_py = "\
+import ctypes, platform
+libc = ctypes.CDLL('libc.so.6', use_errno=True)
+if platform.machine() == 'aarch64':
+    n_add, n_req, n_ctl = 217, 218, 219
+else:
+    n_add, n_req, n_ctl = 248, 249, 250
+r1 = libc.syscall(n_ctl, 0, -3, 0, 0, 0); e1 = ctypes.get_errno()
+r2 = libc.syscall(n_add, b'user', b'k', b'v', 1, -3); e2 = ctypes.get_errno()
+r3 = libc.syscall(n_req, b'user', b'k', None, -3); e3 = ctypes.get_errno()
+print(f'{r1}/{e1} {r2}/{e2} {r3}/{e3}')
+";
+        let mut cmd = Command::new(BWRAP_BIN);
+        cmd.args([
+            "--unshare-pid",
+            "--unshare-net",
+            "--proc",
+            "/proc",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib",
+            "/lib64",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--seccomp",
+            &seccomp_fd_str,
+            "--",
+            "/usr/bin/python3",
+            "-c",
+            probe_py,
+        ]);
+        attach_keyring_isolation_pre_exec(&mut cmd);
+        let output = cmd.output().expect("run bwrap seccomp probe");
+        drop(seccomp_file);
+        assert!(output.status.success(), "bwrap seccomp probe failed: {}", String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout.trim(), "-1/1 -1/1 -1/1", "all three keyring syscalls must fail with EPERM(1)");
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn focus_running_android_window_requires_live_supervisor_lock_and_verified_pid_ancestry() {
+        let mut dirs = temp_dirs("auth-focus");
+        let rt = dirs.home.join("run");
+        fs::create_dir_all(&rt).expect("mkdir rt");
+        dirs.runtime_dir = Some(rt);
+        let victim_pkg = "org.example.victimbank";
+
+        // 1. Without a live supervisor holding the lock, `read_verified_running_android_pids` MUST return None.
+        assert_eq!(read_verified_running_android_pids(&dirs, victim_pkg), None);
+
+        // 2. Acquire the supervisor exclusive lock and spawn a real child process so `/proc/<pid>/status`
+        //    `PPid:` ancestry is verified against the real Linux kernel.
+        let lock_path = app_lock_path(&dirs, victim_pkg);
+        let lock_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&lock_path)
+            .expect("open lock");
+        let mut lock_guard = Flock::lock(lock_file, FlockArg::LockExclusiveNonblock).expect("flock");
+        let mut child = Command::new("/usr/bin/sleep").arg("15").spawn().expect("spawn sleep");
+        let my_pid = std::process::id();
+        let child_pid = child.id();
+        write_lock_owner_pids(&mut lock_guard, my_pid, child_pid);
+
+        assert_eq!(read_verified_running_android_pids(&dirs, victim_pkg), Some((my_pid, child_pid)));
+
+        let make_win = |addr: &str, class: &str, pid: Option<u32>| WireWindow {
+            address: addr.to_owned(),
+            stable_id: String::new(),
+            wm_class: class.to_owned(),
+            initial_class: class.to_owned(),
+            title: "Window".to_owned(),
+            workspace: "1".to_owned(),
+            pid,
+            monitor: String::new(),
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+            floating: false,
+            fullscreen: false,
+        };
+
+        // 3. Spoofed attacker window advertising the victim's `wm_class` / `initial_class` under an
+        //    unrelated PID (PID 1) MUST be ignored; ONLY the kernel-verified sandbox descendant matches.
+        let windows = vec![
+            make_win("0xattacker", victim_pkg, Some(1)),
+            make_win("0xunowned", victim_pkg, None),
+            make_win("0xgenuine", "renamed.window", Some(child_pid)),
+        ];
+        let matched = select_authenticated_android_window(&windows, child_pid).expect("verified window");
+        assert_eq!(matched.address, "0xgenuine");
+
+        let spoof_only = vec![make_win("0xattacker", victim_pkg, Some(1))];
+        assert!(
+            select_authenticated_android_window(&spoof_only, child_pid).is_none(),
+            "spoofed client-supplied app_id with unverified PID must never be focused"
+        );
+
+        // 4. Clearing & dropping the lock causes verification to return None again.
+        let _ = child.kill();
+        let _ = child.wait();
+        clear_lock_owner_pids(&mut lock_guard);
+        drop(lock_guard);
+        assert_eq!(read_verified_running_android_pids(&dirs, victim_pkg), None);
 
         remove_readonly_dir_all(&dirs.home);
     }

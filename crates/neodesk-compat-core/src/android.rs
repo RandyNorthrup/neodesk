@@ -587,6 +587,20 @@ pub fn parse_axml(bytes: &[u8]) -> AxmlManifest {
                             }
                             let _ = ATTR_ICON; // icon resolved directly from highest-res mipmap/drawable PNGs
                         }
+                        "activity" | "activity-alias" => {
+                            if (attr_res_id == ATTR_LABEL || attr_name == "label")
+                                && manifest.label.is_none()
+                                && manifest.label_res_id.is_none()
+                            {
+                                if let Some(lbl) = str_val()
+                                    && !lbl.trim().is_empty()
+                                {
+                                    manifest.label = Some(lbl);
+                                } else if val_type == TYPE_REFERENCE && val_data != 0 {
+                                    manifest.label_res_id = Some(val_data);
+                                }
+                            }
+                        }
                         "uses-permission" | "uses-permission-sdk-23" => {
                             if (attr_res_id == ATTR_NAME || attr_name == "name")
                                 && let Some(perm) = str_val()
@@ -734,8 +748,59 @@ fn pick_best_icon_entry(entries: &[ZipEntry]) -> Option<String> {
         .map(|(_, n)| n.clone())
 }
 
+fn looks_like_reverse_dns_stem(stem: &str, package_name: &str) -> bool {
+    if !package_name.is_empty() && stem.starts_with(package_name) {
+        return true;
+    }
+    let mut parts = stem.split('.');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let Some(second) = parts.next() else {
+        return false;
+    };
+    !second.is_empty()
+        && matches!(
+            first.to_ascii_lowercase().as_str(),
+            "com"
+                | "org"
+                | "net"
+                | "io"
+                | "app"
+                | "de"
+                | "fr"
+                | "eu"
+                | "me"
+                | "dev"
+                | "uk"
+                | "ch"
+                | "nl"
+                | "au"
+                | "ca"
+                | "co"
+                | "info"
+                | "xyz"
+                | "tv"
+                | "gg"
+                | "jp"
+                | "cn"
+                | "ru"
+                | "local"
+        )
+}
+
+fn title_case_word(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
 fn humanize_app_name(package_name: &str, path: &Path) -> String {
-    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+    if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        && !looks_like_reverse_dns_stem(stem, package_name)
+    {
         let cleaned = stem
             .replace(['_', '.', '-'], " ")
             .split_whitespace()
@@ -752,16 +817,47 @@ fn humanize_app_name(package_name: &str, path: &Path) -> String {
             return cleaned;
         }
     }
-    package_name.rsplit('.').next().map_or_else(
-        || "Android App".to_owned(),
-        |s| {
-            let mut chars = s.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
-                None => "Android App".to_owned(),
-            }
-        },
-    )
+    let segs: Vec<&str> = package_name.split('.').filter(|s| !s.is_empty()).collect();
+    let chosen = if segs.len() >= 3 {
+        let last = segs[segs.len() - 1];
+        let last_lower = last.to_ascii_lowercase();
+        if last.len() <= 3
+            || matches!(
+                last_lower.as_str(),
+                "android"
+                    | "app"
+                    | "mobile"
+                    | "client"
+                    | "foss"
+                    | "free"
+                    | "pro"
+                    | "lite"
+                    | "fdroid"
+                    | "play"
+                    | "release"
+                    | "beta"
+                    | "nightly"
+                    | "debug"
+            )
+        {
+            segs[segs.len() - 2]
+        } else {
+            last
+        }
+    } else {
+        segs.last().copied().unwrap_or("")
+    };
+    let mut words: Vec<&str> = chosen.split(['_', '-']).filter(|w| !w.is_empty()).collect();
+    while words.len() > 1
+        && matches!(
+            words.last().copied().unwrap_or("").to_ascii_lowercase().as_str(),
+            "fdroid" | "foss" | "android" | "release" | "beta" | "debug" | "nightly"
+        )
+    {
+        words.pop();
+    }
+    let titled: Vec<String> = words.into_iter().map(title_case_word).collect();
+    if titled.is_empty() { "Application".to_owned() } else { titled.join(" ") }
 }
 
 /// Resolve a string resource ID (e.g. `0x7f11001b` for `@string/app_name`) from an APK's
@@ -996,7 +1092,7 @@ pub fn inspect_package(path: &Path) -> Result<AndroidPackageInfo, String> {
         if app_name.is_none()
             && let Some(label_id) = axml.label_res_id
             && let Some(arsc_entry) = entries.iter().find(|e| e.name == "resources.arsc")
-            && let Some(arsc_raw) = read_zip_entry_bytes(path, arsc_entry, 32 * 1024 * 1024)
+            && let Some(arsc_raw) = read_zip_entry_bytes(path, arsc_entry, 64 * 1024 * 1024)
         {
             app_name = resolve_arsc_string(&arsc_raw, label_id);
         }
@@ -1561,5 +1657,21 @@ mod tests {
         let ok = extract_zip_entry_bounded(&zip_path, "AndroidManifest.xml", 512 * 1024).expect("within cap");
         assert_eq!(ok.len(), 512 * 1024);
         assert!(extract_zip_entry_bounded(&zip_path, "missing.xml", 4096).is_err());
+    }
+
+    #[test]
+    fn humanize_app_name_never_leaks_reverse_dns_package_ids() {
+        assert_eq!(
+            humanize_app_name("org.mozilla.fennec_fdroid", Path::new("/tmp/org.mozilla.fennec_fdroid_1350020.apk")),
+            "Fennec"
+        );
+        assert_eq!(
+            humanize_app_name("org.supertuxkart.stk", Path::new("/tmp/org.supertuxkart.stk_1500.apk")),
+            "Supertuxkart"
+        );
+        assert_eq!(
+            humanize_app_name("com.example.cool_notes", Path::new("/tmp/Cool Notes-1.2-arm64.apk")),
+            "Cool Notes"
+        );
     }
 }

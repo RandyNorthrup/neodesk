@@ -136,6 +136,175 @@ index a452398..8fcafd5 100644
  JNIEXPORT void JNICALL Java_android_view_RenderNode_nativeUnref(JNIEnv *env, jobject this, jlong node_ptr)
  {
  	if (node_ptr != 0)
+diff --git a/src/api-impl-jni/views/android_view_View.c b/src/api-impl-jni/views/android_view_View.c
+index 7fcbae9..bbccf15 100644
+--- a/src/api-impl-jni/views/android_view_View.c
++++ b/src/api-impl-jni/views/android_view_View.c
+@@ -684,8 +684,8 @@ JNIEXPORT void JNICALL Java_android_view_View_native_1layout(JNIEnv *env, jobjec
+ 		.x = l,
+ 		.y = t,
+ 	};
+-	int width = r - l;
+-	int height = b - t;
++	int width = r > l ? (r - l) : 0;
++	int height = b > t ? (b - t) : 0;
+ 	WrapperWidget *wrapper = WRAPPER_WIDGET(widget);
+ 	if (wrapper->real_width != width || wrapper->real_height != height) {
+ 		wrapper->real_width = width;
+@@ -992,7 +992,8 @@ JNIEXPORT jboolean JNICALL Java_android_view_View_nativeIsAttachedToWindow(JNIEn
+ JNIEXPORT jobject JNICALL Java_android_view_View_native_1get_1window(JNIEnv *env, jobject this, jlong widget_ptr)
+ {
+ 	GtkWidget *widget = GTK_WIDGET(_PTR(widget_ptr));
+-	return g_object_get_data(G_OBJECT(gtk_widget_get_root(widget)), "jobject");
++	GtkRoot *root = gtk_widget_get_root(widget);
++	return root ? g_object_get_data(G_OBJECT(root), "jobject") : NULL;
+ }
+ 
+ extern GtkWindow *window;
+diff --git a/src/api-impl-jni/views/android_view_ViewTreeObserver.c b/src/api-impl-jni/views/android_view_ViewTreeObserver.c
+index 199fbf4..b0a2368 100644
+--- a/src/api-impl-jni/views/android_view_ViewTreeObserver.c
++++ b/src/api-impl-jni/views/android_view_ViewTreeObserver.c
+@@ -28,28 +28,82 @@ extern GtkWidget *window;
+ 
+ void _gdb_force_java_stack_trace(void);
+ 
++static void unref_jobject_notify(gpointer data, GClosure *closure)
++{
++	(void)closure;
++	if (!data)
++		return;
++	JNIEnv *env = get_jni_env();
++	if (env)
++		_UNREF((jobject)data);
++}
++
++static void on_realize_attach_global_layout(GtkWidget *window, gpointer user_data)
++{
++	jobject view_tree_observer = (jobject)user_data;
++	gulong pending_id = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(window), "atl-vto-gl-pending-id"));
++	g_object_set_data(G_OBJECT(window), "atl-vto-gl-pending-id", NULL);
++	JNIEnv *env = get_jni_env();
++	gulong signal_handle = _GET_LONG_FIELD(view_tree_observer, "onGlobalLayout_signal_handle");
++	GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
++	if (clock && !signal_handle) {
++		signal_handle = g_signal_connect_data(G_OBJECT(clock), "layout", G_CALLBACK(on_global_layout_callback), _REF(view_tree_observer), unref_jobject_notify, 0);
++		_SET_LONG_FIELD(view_tree_observer, "onGlobalLayout_signal_handle", signal_handle);
++		atl_safe_gtk_widget_queue_allocate(window);
++	}
++	if (pending_id)
++		g_signal_handler_disconnect(G_OBJECT(window), pending_id);
++}
++
++static void on_realize_attach_predraw(GtkWidget *window, gpointer user_data)
++{
++	jobject view_tree_observer = (jobject)user_data;
++	gulong pending_id = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(window), "atl-vto-pd-pending-id"));
++	g_object_set_data(G_OBJECT(window), "atl-vto-pd-pending-id", NULL);
++	JNIEnv *env = get_jni_env();
++	gulong signal_handle = _GET_LONG_FIELD(view_tree_observer, "onPreDraw_signal_handle");
++	GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
++	if (clock && !signal_handle) {
++		signal_handle = g_signal_connect_data(G_OBJECT(clock), "paint", G_CALLBACK(on_pre_draw_callback), _REF(view_tree_observer), unref_jobject_notify, 0);
++		_SET_LONG_FIELD(view_tree_observer, "onPreDraw_signal_handle", signal_handle);
++	}
++	if (pending_id)
++		g_signal_handler_disconnect(G_OBJECT(window), pending_id);
++}
++
+ JNIEXPORT void JNICALL Java_android_view_ViewTreeObserver_native_1set_1have_1global_1layout_1listeners(JNIEnv *env, jobject this, jboolean have_listeners)
+ {
+ 	GtkWidget *window = _PTR(_GET_LONG_FIELD(this, "window"));
+ 
+ 	if (!window) {
+-		fprintf(stderr, "Java_android_view_ViewTreeObserver_native_1set_1have_1global_1layout_1listeners: no window\n");
+ 		return;
+ 	}
+ 
+ 	gulong signal_handle = _GET_LONG_FIELD(this, "onGlobalLayout_signal_handle");
+ 	GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
+ 
+-	if (have_listeners && !signal_handle) {
+-		/* GTKs own handler is always the first, so our handler gets called after all widgets have been measured and allocated */
+-		signal_handle = g_signal_connect(G_OBJECT(clock), "layout", G_CALLBACK(on_global_layout_callback), _REF(this)); // FIXME: cleanup callback for _UNREF
+-		_SET_LONG_FIELD(this, "onGlobalLayout_signal_handle", signal_handle);
+-	} else if (!have_listeners && signal_handle) {
+-		g_signal_handler_disconnect(G_OBJECT(clock), signal_handle);
+-		_SET_LONG_FIELD(this, "onGlobalLayout_signal_handle", 0);
++	if (have_listeners) {
++		if (signal_handle)
++			return;
++		if (clock) {
++			/* GTKs own handler is always the first, so our handler gets called after all widgets have been measured and allocated */
++			signal_handle = g_signal_connect_data(G_OBJECT(clock), "layout", G_CALLBACK(on_global_layout_callback), _REF(this), unref_jobject_notify, 0);
++			_SET_LONG_FIELD(this, "onGlobalLayout_signal_handle", signal_handle);
++			atl_safe_gtk_widget_queue_allocate(window);
++		} else if (!g_object_get_data(G_OBJECT(window), "atl-vto-gl-pending-id")) {
++			gulong pending_id = g_signal_connect_data(G_OBJECT(window), "realize", G_CALLBACK(on_realize_attach_global_layout), _REF(this), unref_jobject_notify, 0);
++			g_object_set_data(G_OBJECT(window), "atl-vto-gl-pending-id", GSIZE_TO_POINTER(pending_id));
++		}
+ 	} else {
+-		fprintf(stderr, "Java_android_view_ViewTreeObserver_native_1set_1have_1global_1layout_1listeners: invalid state: have_listeners: %d, signal_handle: 0x%016w64x\n", have_listeners, signal_handle);
+-		exit(1);
++		gulong pending_id = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(window), "atl-vto-gl-pending-id"));
++		if (pending_id) {
++			g_object_set_data(G_OBJECT(window), "atl-vto-gl-pending-id", NULL);
++			g_signal_handler_disconnect(G_OBJECT(window), pending_id);
++		}
++		if (signal_handle && clock) {
++			g_signal_handler_disconnect(G_OBJECT(clock), signal_handle);
++			_SET_LONG_FIELD(this, "onGlobalLayout_signal_handle", 0);
++		}
+ 	}
+ }
+ 
+@@ -58,24 +112,34 @@ JNIEXPORT void JNICALL Java_android_view_ViewTreeObserver_native_1set_1have_1pre
+ 	GtkWidget *window = _PTR(_GET_LONG_FIELD(this, "window"));
+ 
+ 	if (!window) {
+-		fprintf(stderr, "Java_android_view_ViewTreeObserver_native_1set_1have_1predraw_1listeners: no window\n");
+ 		return;
+ 	}
+ 
+ 	gulong signal_handle = _GET_LONG_FIELD(this, "onPreDraw_signal_handle");
+ 	GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
+ 
+-	if (have_listeners && !signal_handle) {
+-		/* Unlike AOSP, our hook gets invoked after all widgets have been drawn. */
+-		/* Switching to ::layout would fix the timing, but we would miss frames where no layout was requested. */
+-		/* TODO: Hook into the DecorView snapshot function to get in before widget drawing. */
+-		signal_handle = g_signal_connect(G_OBJECT(clock), "paint", G_CALLBACK(on_pre_draw_callback), _REF(this)); // FIXME: cleanup callback for _UNREF
+-		_SET_LONG_FIELD(this, "onPreDraw_signal_handle", signal_handle);
+-	} else if (!have_listeners && signal_handle) {
+-		g_signal_handler_disconnect(G_OBJECT(clock), signal_handle);
+-		_SET_LONG_FIELD(this, "onPreDraw_signal_handle", 0);
++	if (have_listeners) {
++		if (signal_handle)
++			return;
++		if (clock) {
++			/* Unlike AOSP, our hook gets invoked after all widgets have been drawn. */
++			/* Switching to ::layout would fix the timing, but we would miss frames where no layout was requested. */
++			/* TODO: Hook into the DecorView snapshot function to get in before widget drawing. */
++			signal_handle = g_signal_connect_data(G_OBJECT(clock), "paint", G_CALLBACK(on_pre_draw_callback), _REF(this), unref_jobject_notify, 0);
++			_SET_LONG_FIELD(this, "onPreDraw_signal_handle", signal_handle);
++		} else if (!g_object_get_data(G_OBJECT(window), "atl-vto-pd-pending-id")) {
++			gulong pending_id = g_signal_connect_data(G_OBJECT(window), "realize", G_CALLBACK(on_realize_attach_predraw), _REF(this), unref_jobject_notify, 0);
++			g_object_set_data(G_OBJECT(window), "atl-vto-pd-pending-id", GSIZE_TO_POINTER(pending_id));
++		}
+ 	} else {
+-		fprintf(stderr, "Java_android_view_ViewTreeObserver_native_1set_1have_1predraw_1listeners: invalid state: have_listeners: %d, signal_handle: 0x%016w64x\n", have_listeners, signal_handle);
+-		exit(1);
++		gulong pending_id = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(window), "atl-vto-pd-pending-id"));
++		if (pending_id) {
++			g_object_set_data(G_OBJECT(window), "atl-vto-pd-pending-id", NULL);
++			g_signal_handler_disconnect(G_OBJECT(window), pending_id);
++		}
++		if (signal_handle && clock) {
++			g_signal_handler_disconnect(G_OBJECT(clock), signal_handle);
++			_SET_LONG_FIELD(this, "onPreDraw_signal_handle", 0);
++		}
+ 	}
+ }
 diff --git a/src/api-impl-jni/widgets/android_widget_TextView.c b/src/api-impl-jni/widgets/android_widget_TextView.c
 index e59b652..4c6513c 100644
 --- a/src/api-impl-jni/widgets/android_widget_TextView.c
@@ -3850,10 +4019,53 @@ index 2e9bb82..6481abe 100644
  	}
  }
 diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
-index 15acdb1..352d73c 100644
+index 15acdb1..aef77d4 100644
 --- a/src/api-impl/android/view/View.java
 +++ b/src/api-impl/android/view/View.java
-@@ -2660,6 +2660,7 @@ public class View implements Drawable.Callback {
+@@ -1546,7 +1546,8 @@ public class View implements Drawable.Callback {
+ 				window.view_tree_observer = new ViewTreeObserver(window);
+ 			return window.view_tree_observer;
+ 		} else {
+-			floating_observer = new ViewTreeObserver(null);
++			if (floating_observer == null)
++				floating_observer = new ViewTreeObserver(null);
+ 			return floating_observer;
+ 		}
+ 	}
+@@ -1917,9 +1918,11 @@ public class View implements Drawable.Callback {
+ 	@Export
+ 	private void layoutInternal(int width, int height) {
+ 		in_layout = true;
+-		// if the layout is triggered from a native widget, we might not have measured yet
+-		if (!(parent instanceof ViewGroup) && (width != getMeasuredWidth() || height != getMeasuredHeight())) {
+-			requestLayout();
++		// if the layout is triggered from a native widget or a descendant called requestLayout()
++		// without changing the root window size, re-measure before laying out children
++		if (!(parent instanceof ViewGroup) && (layoutRequested || width != getMeasuredWidth() || height != getMeasuredHeight())) {
++			if (!layoutRequested)
++				requestLayout();
+ 			measure(width | MeasureSpec.EXACTLY, height | MeasureSpec.EXACTLY);
+ 		}
+ 		boolean changed = oldWidth != width || oldHeight != height;
+@@ -2005,13 +2008,11 @@ public class View implements Drawable.Callback {
+ 
+ 	public void requestLayout() {
+ 		native_requestLayout(widget);
+-		View view = this;
+-		while (!view.layoutRequested) {
++		this.layoutRequested = true;
++		View view = (this.parent instanceof View) ? (View)this.parent : null;
++		while (view != null && !view.layoutRequested) {
+ 			view.layoutRequested = true;
+-			if (view.parent instanceof View)
+-				view = (View)view.parent;
+-			else
+-				break;
++			view = (view.parent instanceof View) ? (View)view.parent : null;
+ 		}
+ 	};
+ 
+@@ -2660,6 +2661,7 @@ public class View implements Drawable.Callback {
  	public boolean hasOnClickListeners() { return false; }
  
  	public void setTextAlignment(int textAlignment) {
@@ -3861,7 +4073,7 @@ index 15acdb1..352d73c 100644
  		String[] classesToRemove = {"ATL-text-align-left", "ATL-text-align-center", "ATL-text-align-right"};
  		native_removeClasses(widget, classesToRemove);
  
-@@ -2758,7 +2759,27 @@ public class View implements Drawable.Callback {
+@@ -2758,7 +2760,27 @@ public class View implements Drawable.Callback {
  		pendingLongClick = null;
  	}
  
@@ -4888,7 +5100,7 @@ index 4f5d822..9c885ad 100644
  
  void AImage_deleteAsync(AImage *image, int releaseFenceFd)
 diff --git a/src/libandroid/native_window.c b/src/libandroid/native_window.c
-index 73d44a8..30a5860 100644
+index 73d44a8..45c6e32 100644
 --- a/src/libandroid/native_window.c
 +++ b/src/libandroid/native_window.c
 @@ -1,3 +1,5 @@
@@ -5132,7 +5344,7 @@ index 73d44a8..30a5860 100644
  }
  
  void wl_registry_global_handler(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
-@@ -411,9 +543,259 @@ ANativeWindow *ANativeWindow_fromSurface(JNIEnv *env, jobject surface)
+@@ -411,9 +543,265 @@ ANativeWindow *ANativeWindow_fromSurface(JNIEnv *env, jobject surface)
  	return native_window;
  }
  
@@ -5248,32 +5460,21 @@ index 73d44a8..30a5860 100644
 +	glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_unpack);
 +	GLint prev_2d = 0;
 +	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_2d);
-+	GLint prev_oes = 0;
-+	glGetIntegerv(GL_TEXTURE_BINDING_EXTERNAL_OES, &prev_oes);
 +	while (glGetError() != GL_NO_ERROR) {}
 +
-+	bool use_oes = ((GLuint)prev_oes == st->tex_name);
-+	if (!use_oes) {
-+		glBindTexture(GL_TEXTURE_2D, st->tex_name);
-+		if (glGetError() != GL_NO_ERROR) {
-+			use_oes = true;
-+			glBindTexture(GL_TEXTURE_2D, (GLuint)prev_2d);
-+		}
-+	}
++	/* Per Android SurfaceTexture contract, fresh/attached texture names must bind to
++	 * GL_TEXTURE_EXTERNAL_OES (for samplerExternalOES consumers). Only fall back to
++	 * GL_TEXTURE_2D if the caller explicitly pre-bound tex_name as GL_TEXTURE_2D or
++	 * GL_OES_EGL_image_external is unavailable. */
++	static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC glEGLImageTargetTexture2DOES_fn = NULL;
++	if (!glEGLImageTargetTexture2DOES_fn)
++		glEGLImageTargetTexture2DOES_fn = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
 +
-+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-+	if (!use_oes) {
-+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, st->current_width, st->current_height, 0,
-+		             GL_RGBA, GL_UNSIGNED_BYTE, st->current_rgba);
-+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-+	} else {
-+		static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC glEGLImageTargetTexture2DOES_fn = NULL;
-+		if (!glEGLImageTargetTexture2DOES_fn)
-+			glEGLImageTargetTexture2DOES_fn = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
-+		if (glEGLImageTargetTexture2DOES_fn) {
++	bool uploaded_oes = false;
++	if (glEGLImageTargetTexture2DOES_fn && (GLuint)prev_2d != st->tex_name) {
++		glBindTexture(GL_TEXTURE_EXTERNAL_OES, st->tex_name);
++		if (glGetError() == GL_NO_ERROR) {
++			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 +			if (!st->gl_backing_tex)
 +				glGenTextures(1, &st->gl_backing_tex);
 +			glBindTexture(GL_TEXTURE_2D, st->gl_backing_tex);
@@ -5281,6 +5482,8 @@ index 73d44a8..30a5860 100644
 +			             GL_RGBA, GL_UNSIGNED_BYTE, st->current_rgba);
 +			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 +			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 +			if (st->gl_egl_image) {
 +				eglDestroyImage(st->gl_egl_display ? st->gl_egl_display : dpy, st->gl_egl_image);
 +				st->gl_egl_image = NULL;
@@ -5295,9 +5498,21 @@ index 73d44a8..30a5860 100644
 +				glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 +				glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 +				glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++				uploaded_oes = true;
 +			}
 +			glBindTexture(GL_TEXTURE_2D, (GLuint)prev_2d);
 +		}
++	}
++
++	if (!uploaded_oes) {
++		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++		glBindTexture(GL_TEXTURE_2D, st->tex_name);
++		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, st->current_width, st->current_height, 0,
++		             GL_RGBA, GL_UNSIGNED_BYTE, st->current_rgba);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 +	}
 +	glPixelStorei(GL_UNPACK_ALIGNMENT, prev_unpack);
 +	while (glGetError() != GL_NO_ERROR) {}
@@ -5324,12 +5539,27 @@ index 73d44a8..30a5860 100644
 +		}
 +	}
 +
-+	JavaVM *jvm = NULL;
-+	jweak weak_obj = NULL;
++	/* st->jvm is immutable for the lifetime of st; obtain/attach JNIEnv before locking so
++	 * we can promote st->java_obj to a strong local ref strictly while holding st->lock,
++	 * preventing concurrent nativeRelease() from deleting the weak global ref mid-dispatch. */
++	JavaVM *jvm = st->jvm;
++	JNIEnv *env = NULL;
++	bool attached = false;
++	if (jvm) {
++		jint env_res = (*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6);
++		if (env_res == JNI_EDETACHED) {
++			if ((*jvm)->AttachCurrentThread(jvm, (void **)&env, NULL) == JNI_OK)
++				attached = true;
++		}
++	}
++
++	jobject local_obj = NULL;
 +	pthread_mutex_lock(&st->lock);
 +	if (st->released) {
 +		pthread_mutex_unlock(&st->lock);
 +		free(copy);
++		if (attached)
++			(*jvm)->DetachCurrentThread(jvm);
 +		return;
 +	}
 +	free(st->pending_rgba);
@@ -5339,37 +5569,25 @@ index 73d44a8..30a5860 100644
 +	st->pending_transform = transform & 0x7;
 +	st->pending_timestamp_ns = timestamp_ns;
 +	st->has_pending = true;
-+	jvm = st->jvm;
-+	weak_obj = st->java_obj;
++	if (env && st->java_obj)
++		local_obj = (*env)->NewLocalRef(env, st->java_obj);
 +	st->refcount++;
 +	pthread_mutex_unlock(&st->lock);
 +
-+	if (jvm && weak_obj) {
-+		JNIEnv *env = NULL;
-+		bool attached = false;
-+		jint env_res = (*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6);
-+		if (env_res == JNI_EDETACHED) {
-+			if ((*jvm)->AttachCurrentThread(jvm, (void **)&env, NULL) == JNI_OK)
-+				attached = true;
++	if (env && local_obj) {
++		jclass cls = (*env)->GetObjectClass(env, local_obj);
++		if (cls) {
++			jmethodID mid = (*env)->GetMethodID(env, cls, "dispatchFrameAvailable", "()V");
++			if (mid)
++				(*env)->CallVoidMethod(env, local_obj, mid);
++			(*env)->DeleteLocalRef(env, cls);
 +		}
-+		if (env) {
-+			jobject local_obj = (*env)->NewLocalRef(env, weak_obj);
-+			if (local_obj) {
-+				jclass cls = (*env)->GetObjectClass(env, local_obj);
-+				if (cls) {
-+					jmethodID mid = (*env)->GetMethodID(env, cls, "dispatchFrameAvailable", "()V");
-+					if (mid)
-+						(*env)->CallVoidMethod(env, local_obj, mid);
-+					(*env)->DeleteLocalRef(env, cls);
-+				}
-+				if ((*env)->ExceptionCheck(env))
-+					(*env)->ExceptionClear(env);
-+				(*env)->DeleteLocalRef(env, local_obj);
-+			}
-+			if (attached)
-+				(*jvm)->DetachCurrentThread(jvm);
-+		}
++		if ((*env)->ExceptionCheck(env))
++			(*env)->ExceptionClear(env);
++		(*env)->DeleteLocalRef(env, local_obj);
 +	}
++	if (attached)
++		(*jvm)->DetachCurrentThread(jvm);
 +	surface_texture_release_ref(st);
 +}
 +
@@ -5393,7 +5611,7 @@ index 73d44a8..30a5860 100644
  }
  
  // FIXME 1.5: this most likely belongs elsewhere
-@@ -709,3 +1091,326 @@ JNIEXPORT void JNICALL Java_android_view_Surface_nativeRelease(JNIEnv *env, jcla
+@@ -709,3 +1097,326 @@ JNIEXPORT void JNICALL Java_android_view_Surface_nativeRelease(JNIEnv *env, jcla
  	if (native_window_ptr != 0)
  		ANativeWindow_release((struct ANativeWindow *)_PTR(native_window_ptr));
  }
