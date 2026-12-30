@@ -1,0 +1,3529 @@
+diff --git a/src/api-impl-jni/generated_headers/android_widget_TextView.h b/src/api-impl-jni/generated_headers/android_widget_TextView.h
+index c73343b..0560f02 100644
+--- a/src/api-impl-jni/generated_headers/android_widget_TextView.h
++++ b/src/api-impl-jni/generated_headers/android_widget_TextView.h
+@@ -269,6 +269,9 @@ JNIEXPORT void JNICALL Java_android_widget_TextView_native_1setTextColor
+ JNIEXPORT void JNICALL Java_android_widget_TextView_native_1setCompoundDrawables
+   (JNIEnv *, jobject, jlong, jlong, jlong, jlong, jlong);
+ 
++JNIEXPORT void JNICALL Java_android_widget_TextView_native_1setGravity
++  (JNIEnv *, jobject, jlong, jfloat, jfloat, jint);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/api-impl-jni/widgets/android_widget_TextView.c b/src/api-impl-jni/widgets/android_widget_TextView.c
+index e59b652..4047f4e 100644
+--- a/src/api-impl-jni/widgets/android_widget_TextView.c
++++ b/src/api-impl-jni/widgets/android_widget_TextView.c
+@@ -9,10 +9,29 @@
+ 
+ static GtkLabel *box_get_label(JNIEnv *env, GtkWidget *box)
+ {
++	if (!box || !GTK_IS_BOX(box))
++		return NULL;
+ 	GtkWidget *label = gtk_widget_get_last_child(GTK_WIDGET(box));
+-	if (!GTK_IS_LABEL(label))
++	if (label && !GTK_IS_LABEL(label))
+ 		label = gtk_widget_get_prev_sibling(label);
+-	return GTK_LABEL(label);
++	return (label && GTK_IS_LABEL(label)) ? GTK_LABEL(label) : NULL;
++}
++
++JNIEXPORT void JNICALL Java_android_widget_TextView_native_1setGravity(JNIEnv *env, jobject this, jlong widget_ptr, jfloat xalign, jfloat yalign, jint justify)
++{
++	(void)env;
++	(void)this;
++	GtkLabel *label = box_get_label(env, _PTR(widget_ptr));
++	if (!label)
++		return;
++	gtk_label_set_xalign(label, xalign);
++	gtk_label_set_yalign(label, yalign);
++	GtkJustification j = GTK_JUSTIFY_LEFT;
++	if (justify == 1)
++		j = GTK_JUSTIFY_RIGHT;
++	else if (justify == 2)
++		j = GTK_JUSTIFY_CENTER;
++	gtk_label_set_justify(label, j);
+ }
+ 
+ JNIEXPORT jlong JNICALL Java_android_widget_TextView_native_1constructor(JNIEnv *env, jobject this, jobject context, jobject attrs)
+diff --git a/src/api-impl/android/animation/LayoutTransition.java b/src/api-impl/android/animation/LayoutTransition.java
+index 63e3eb8..a22592f 100644
+--- a/src/api-impl/android/animation/LayoutTransition.java
++++ b/src/api-impl/android/animation/LayoutTransition.java
+@@ -21,4 +21,6 @@ public class LayoutTransition {
+ 	public void disableTransitionType(int transitionType) {}
+ 
+ 	public void setAnimateParentHierarchy(boolean animateParentHierarchy) {}
++
++	public boolean isChangingLayout() { return false; }
+ }
+diff --git a/src/api-impl/android/app/FragmentManager.java b/src/api-impl/android/app/FragmentManager.java
+index e77c336..5c2f077 100644
+--- a/src/api-impl/android/app/FragmentManager.java
++++ b/src/api-impl/android/app/FragmentManager.java
+@@ -37,4 +37,24 @@ public class FragmentManager {
+ 	public boolean executePendingTransactions() {
+ 		return false;
+ 	}
++
++	public void registerFragmentLifecycleCallbacks(FragmentLifecycleCallbacks cb, boolean recursive) {}
++	public void unregisterFragmentLifecycleCallbacks(FragmentLifecycleCallbacks cb) {}
++
++	public static abstract class FragmentLifecycleCallbacks {
++		public void onFragmentPreAttached(FragmentManager fm, Fragment f, android.content.Context context) {}
++		public void onFragmentAttached(FragmentManager fm, Fragment f, android.content.Context context) {}
++		public void onFragmentPreCreated(FragmentManager fm, Fragment f, android.os.Bundle savedInstanceState) {}
++		public void onFragmentCreated(FragmentManager fm, Fragment f, android.os.Bundle savedInstanceState) {}
++		public void onFragmentActivityCreated(FragmentManager fm, Fragment f, android.os.Bundle savedInstanceState) {}
++		public void onFragmentViewCreated(FragmentManager fm, Fragment f, android.view.View v, android.os.Bundle savedInstanceState) {}
++		public void onFragmentStarted(FragmentManager fm, Fragment f) {}
++		public void onFragmentResumed(FragmentManager fm, Fragment f) {}
++		public void onFragmentPaused(FragmentManager fm, Fragment f) {}
++		public void onFragmentStopped(FragmentManager fm, Fragment f) {}
++		public void onFragmentSaveInstanceState(FragmentManager fm, Fragment f, android.os.Bundle outState) {}
++		public void onFragmentViewDestroyed(FragmentManager fm, Fragment f) {}
++		public void onFragmentDestroyed(FragmentManager fm, Fragment f) {}
++		public void onFragmentDetached(FragmentManager fm, Fragment f) {}
++	}
+ }
+diff --git a/src/api-impl/android/app/Notification.java b/src/api-impl/android/app/Notification.java
+index 935c68a..663e810 100644
+--- a/src/api-impl/android/app/Notification.java
++++ b/src/api-impl/android/app/Notification.java
+@@ -81,6 +81,11 @@ public class Notification implements Parcelable {
+ 			this(context);
+ 		}
+ 
++		public Builder setChannelId(String channelId) { return this; }
++		public Builder setAllowSystemGeneratedContextualActions(boolean allowed) { return this; }
++		public Builder setColorized(boolean colorize) { return this; }
++		public Builder setBubbleMetadata(BubbleMetadata data) { return this; }
++
+ 		public Builder setWhen(long when) { return this; }
+ 
+ 		public Builder setSmallIcon(int icon, int level) {
+@@ -256,6 +261,12 @@ public class Notification implements Parcelable {
+ 
+ 			public Builder setAllowGeneratedReplies(boolean allowGeneratedReplies) { return this; }
+ 
++			public Builder setSemanticAction(int semanticAction) { return this; }
++
++			public Builder setContextual(boolean isContextual) { return this; }
++
++			public Builder setShowsUserInterface(boolean showsUserInterface) { return this; }
++
+ 			public Action build() {
+ 				return action;
+ 			}
+@@ -310,4 +321,20 @@ public class Notification implements Parcelable {
+ 
+ 		public InboxStyle addLine(CharSequence line) { return this; }
+ 	}
++
++	public static final class BubbleMetadata {
++		public static final class Builder {
++			public Builder() {}
++			public Builder(PendingIntent intent, Icon icon) {}
++			public Builder(String shortcutId) {}
++			public Builder setDesiredHeight(int height) { return this; }
++			public Builder setDesiredHeightResId(int heightResId) { return this; }
++			public Builder setAutoExpandBubble(boolean shouldExpand) { return this; }
++			public Builder setSuppressNotification(boolean shouldSuppressNotif) { return this; }
++			public Builder setDeleteIntent(PendingIntent deleteIntent) { return this; }
++			public Builder setIcon(Icon icon) { return this; }
++			public Builder setIntent(PendingIntent intent) { return this; }
++			public BubbleMetadata build() { return new BubbleMetadata(); }
++		}
++	}
+ }
+diff --git a/src/api-impl/android/app/NotificationChannel.java b/src/api-impl/android/app/NotificationChannel.java
+index 4cf4092..73e1ac6 100644
+--- a/src/api-impl/android/app/NotificationChannel.java
++++ b/src/api-impl/android/app/NotificationChannel.java
+@@ -20,5 +20,8 @@ public class NotificationChannel {
+ 	public boolean shouldVibrate() { return false; }
+ 	public Uri getSound() { return null; }
+ 	public void setDescription(String description) {}
++	private boolean allowBubbles = true;
++	public void setAllowBubbles(boolean allowBubbles) { this.allowBubbles = allowBubbles; }
++	public boolean canBubble() { return allowBubbles; }
+ 	public void setBypassDnd(boolean bypassDnd) {}
+ }
+diff --git a/src/api-impl/android/app/NotificationManager.java b/src/api-impl/android/app/NotificationManager.java
+index ef47e68..c2b44c9 100644
+--- a/src/api-impl/android/app/NotificationManager.java
++++ b/src/api-impl/android/app/NotificationManager.java
+@@ -107,4 +107,8 @@ public class NotificationManager {
+ 	public NotificationChannel getNotificationChannel(String channel) {
+ 		return null;
+ 	}
++
++	public NotificationChannelGroup getNotificationChannelGroup(String channelGroupId) {
++		return null;
++	}
+ }
+diff --git a/src/api-impl/android/app/PendingIntent.java b/src/api-impl/android/app/PendingIntent.java
+index a3da665..ef4f93d 100644
+--- a/src/api-impl/android/app/PendingIntent.java
++++ b/src/api-impl/android/app/PendingIntent.java
+@@ -10,10 +10,14 @@ import android.view.GestureDetector;
+ 
+ public class PendingIntent implements Parcelable {
+ 
++	private static final java.util.concurrent.atomic.AtomicInteger NEXT_PARCEL_TOKEN = new java.util.concurrent.atomic.AtomicInteger(1);
++	private static final java.util.concurrent.ConcurrentHashMap<Integer, PendingIntent> PARCEL_REGISTRY = new java.util.concurrent.ConcurrentHashMap<>();
++
+ 	private int requestCode;
+ 	Intent intent;
+ 	int type; // 0: activity, 1: service, 2: broadcast
+ 	private volatile boolean canceled = false;
++	private int parcelToken = 0;
+ 
+ 	private PendingIntent(int requestCode, Intent intent, int type) {
+ 		this.requestCode = requestCode;
+@@ -36,6 +40,33 @@ public class PendingIntent implements Parcelable {
+ 		return type;
+ 	}
+ 
++	public int getRequestCode() {
++		return requestCode;
++	}
++
++	public Intent getTargetIntent() {
++		return intent;
++	}
++
++	public synchronized int registerForParcel() {
++		if (parcelToken == 0) {
++			parcelToken = NEXT_PARCEL_TOKEN.getAndIncrement();
++			PARCEL_REGISTRY.put(parcelToken, this);
++		}
++		return parcelToken;
++	}
++
++	public static PendingIntent lookupFromParcel(int token) {
++		return token > 0 ? PARCEL_REGISTRY.get(token) : null;
++	}
++
++	public static PendingIntent reconstructFromParcel(int requestCode, int type, boolean canceled, Intent intent) {
++		PendingIntent pi = new PendingIntent(requestCode, intent, type);
++		if (canceled)
++			pi.cancel();
++		return pi;
++	}
++
+ 	public Intent mergeIntent(Intent fillIn, int flagsMask, int flagsValues) {
+ 		Intent toSend = (this.intent != null) ? new Intent(this.intent) : new Intent();
+ 		Bundle merged = new Bundle();
+diff --git a/src/api-impl/android/app/Service.java b/src/api-impl/android/app/Service.java
+index a4fd6a9..197d898 100644
+--- a/src/api-impl/android/app/Service.java
++++ b/src/api-impl/android/app/Service.java
+@@ -23,6 +23,9 @@ public abstract class Service extends ContextWrapper implements android.content.
+ 
+ 	public abstract IBinder onBind(Intent intent);
+ 
++	@Deprecated
++	public void onStart(Intent intent, int startId) {}
++
+ 	public int onStartCommand(Intent intent, int flags, int startId) {
+ 		System.out.println("Service.onStartCommand(" + intent + ", " + flags + ", " + startId + ") called");
+ 		return 0;
+@@ -33,6 +36,10 @@ public abstract class Service extends ContextWrapper implements android.content.
+ 		this.notification_id = id;
+ 	}
+ 
++	public void startForeground(int id, Notification notification, int foregroundServiceType) {
++		startForeground(id, notification);
++	}
++
+ 	public void stopForeground(boolean remove) {
+ 		System.out.println("stopForeground(" + remove + ") called");
+ 		if (remove)
+diff --git a/src/api-impl/android/app/job/JobInfo.java b/src/api-impl/android/app/job/JobInfo.java
+index 1966125..18d3ee0 100644
+--- a/src/api-impl/android/app/job/JobInfo.java
++++ b/src/api-impl/android/app/job/JobInfo.java
+@@ -103,6 +103,18 @@ public class JobInfo {
+ 			return this;
+ 		}
+ 
++		public Builder setImportantWhileForeground(boolean importantWhileForeground) {
++			return this;
++		}
++
++		public Builder setPrefetch(boolean prefetch) {
++			return this;
++		}
++
++		public Builder setExpedited(boolean expedited) {
++			return this;
++		}
++
+ 		public Builder addTriggerContentUri(TriggerContentUri triggerContentUri) {
+ 			return this;
+ 		}
+diff --git a/src/api-impl/android/app/job/JobScheduler.java b/src/api-impl/android/app/job/JobScheduler.java
+index 97eea92..1677308 100644
+--- a/src/api-impl/android/app/job/JobScheduler.java
++++ b/src/api-impl/android/app/job/JobScheduler.java
+@@ -81,4 +81,10 @@ public class JobScheduler {
+ 			});
+ 		}
+ 	}
++
++	public void cancelAll() {
++		for (Integer id : new java.util.ArrayList<>(pendingJobs.keySet())) {
++			cancel(id);
++		}
++	}
+ }
+diff --git a/src/api-impl/android/content/Context.java b/src/api-impl/android/content/Context.java
+index 7e64f28..044acab 100644
+--- a/src/api-impl/android/content/Context.java
++++ b/src/api-impl/android/content/Context.java
+@@ -105,7 +105,7 @@ public abstract class Context {
+ 	// TODO: Migrate to ATLLoadedApp, cannot remove yet due to being called by native
+ 	// The current replacement is ATLLoadedApp.getPrimaryApplication().getApplication()
+ 	@Deprecated
+-	private static Application this_application;
++	public static Application this_application;
+ 
+ 	File data_dir = null;
+ 	File prefs_dir = null;
+@@ -159,7 +159,7 @@ public abstract class Context {
+ 	}
+ 
+ 	protected static native void native_updateConfig(Configuration config);
+-	protected static native void nativeOpenFile(int fd);
++	public static native void nativeOpenFile(int fd);
+ 	protected static native void nativeShareFile(String text, int fd);
+ 	private static native void nativeExportUnifiedPush(String packageName);
+ 	private static native void nativeRegisterUnifiedPush(String token, String application);
+@@ -671,4 +671,12 @@ public abstract class Context {
+ 		if (dir == null) return false;
+ 		return new java.io.File(dir, name).delete();
+ 	}
++
++	public String getOpPackageName() {
++		return getPackageName();
++	}
++
++	public ComponentName startForegroundService(Intent service) {
++		return startService(service);
++	}
+ }
+diff --git a/src/api-impl/android/content/DialogInterface.java b/src/api-impl/android/content/DialogInterface.java
+index 96055cf..e15c005 100644
+--- a/src/api-impl/android/content/DialogInterface.java
++++ b/src/api-impl/android/content/DialogInterface.java
+@@ -26,6 +26,7 @@ public interface DialogInterface {
+ 		void onShow(DialogInterface dialog);
+ 	}
+ 	public interface OnCancelListener {
++		void onCancel(DialogInterface dialog);
+ 	}
+ 	public interface OnMultiChoiceClickListener {
+ 	}
+diff --git a/src/api-impl/android/content/IntentSender.java b/src/api-impl/android/content/IntentSender.java
+index ff80059..e3d2a2c 100644
+--- a/src/api-impl/android/content/IntentSender.java
++++ b/src/api-impl/android/content/IntentSender.java
+@@ -1,6 +1,7 @@
+ package android.content;
+ 
+ import android.app.PendingIntent;
++import android.net.Uri;
+ import android.os.Handler;
+ import android.os.Parcel;
+ import android.os.Parcelable;
+@@ -89,5 +90,79 @@ public class IntentSender implements Parcelable {
+ 	}
+ 
+ 	@Override
+-	public void writeToParcel(Parcel out, int flags) {}
++	public void writeToParcel(Parcel out, int flags) {
++		if (target == null) {
++			out.writeInt(0);
++			return;
++		}
++		out.writeInt(1);
++		out.writeInt(target.registerForParcel());
++		out.writeInt(target.getTargetType());
++		out.writeInt(target.getRequestCode());
++		out.writeInt(target.isCanceled() ? 1 : 0);
++		Intent raw = target.getTargetIntent();
++		if (raw == null) {
++			out.writeInt(0);
++			return;
++		}
++		out.writeInt(1);
++		out.writeString(raw.getAction());
++		out.writeString(raw.getDataString());
++		ComponentName comp = raw.getComponent();
++		out.writeString(comp != null ? comp.getPackageName() : null);
++		out.writeString(comp != null ? comp.getClassName() : null);
++		out.writeInt(raw.getFlags());
++	}
++
++	public static void writeIntentSenderOrNullToParcel(IntentSender sender, Parcel out) {
++		if (sender != null) {
++			out.writeInt(1);
++			sender.writeToParcel(out, 0);
++		} else {
++			out.writeInt(0);
++		}
++	}
++
++	public static IntentSender readIntentSenderOrNullFromParcel(Parcel in) {
++		return in.readInt() != 0 ? CREATOR.createFromParcel(in) : null;
++	}
++
++	public static final Parcelable.Creator<IntentSender> CREATOR = new Parcelable.Creator<IntentSender>() {
++		@Override
++		public IntentSender createFromParcel(Parcel in) {
++			int hasTarget = in.readInt();
++			if (hasTarget == 0)
++				return new IntentSender((PendingIntent)null);
++			int token = in.readInt();
++			int targetType = in.readInt();
++			int requestCode = in.readInt();
++			boolean canceled = in.readInt() != 0;
++			int hasIntent = in.readInt();
++			Intent reconstructed = null;
++			if (hasIntent != 0) {
++				String action = in.readString();
++				String dataStr = in.readString();
++				String compPkg = in.readString();
++				String compCls = in.readString();
++				int intentFlags = in.readInt();
++				reconstructed = new Intent();
++				if (action != null)
++					reconstructed.setAction(action);
++				if (dataStr != null)
++					reconstructed.setData(Uri.parse(dataStr));
++				if (compPkg != null && compCls != null)
++					reconstructed.setComponent(new ComponentName(compPkg, compCls));
++				reconstructed.setFlags(intentFlags);
++			}
++			PendingIntent existing = PendingIntent.lookupFromParcel(token);
++			if (existing != null)
++				return new IntentSender(existing);
++			return new IntentSender(PendingIntent.reconstructFromParcel(requestCode, targetType, canceled, reconstructed));
++		}
++
++		@Override
++		public IntentSender[] newArray(int size) {
++			return new IntentSender[size];
++		}
++	};
+ }
+diff --git a/src/api-impl/android/content/pm/InstallSourceInfo.java b/src/api-impl/android/content/pm/InstallSourceInfo.java
+new file mode 100644
+index 0000000..7de6340
+--- /dev/null
++++ b/src/api-impl/android/content/pm/InstallSourceInfo.java
+@@ -0,0 +1,17 @@
++package android.content.pm;
++
++public final class InstallSourceInfo {
++	private final String mInitiatingPackageName;
++	private final String mOriginatingPackageName;
++	private final String mInstallingPackageName;
++
++	public InstallSourceInfo(String initiatingPackageName, String originatingPackageName, String installingPackageName) {
++		mInitiatingPackageName = initiatingPackageName;
++		mOriginatingPackageName = originatingPackageName;
++		mInstallingPackageName = installingPackageName;
++	}
++
++	public String getInitiatingPackageName() { return mInitiatingPackageName; }
++	public String getOriginatingPackageName() { return mOriginatingPackageName; }
++	public String getInstallingPackageName() { return mInstallingPackageName; }
++}
+diff --git a/src/api-impl/android/content/pm/PackageInstaller.java b/src/api-impl/android/content/pm/PackageInstaller.java
+index a953cc5..9158755 100644
+--- a/src/api-impl/android/content/pm/PackageInstaller.java
++++ b/src/api-impl/android/content/pm/PackageInstaller.java
+@@ -1,15 +1,387 @@
+ package android.content.pm;
+ 
+-import java.util.Collections;
++import android.content.Context;
++import android.content.Intent;
++import android.content.IntentSender;
++import android.graphics.Bitmap;
++import android.net.Uri;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.Parcel;
++import android.os.ParcelFileDescriptor;
++import android.os.Parcelable;
++import java.io.Closeable;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.util.ArrayList;
+ import java.util.List;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.atomic.AtomicInteger;
+ 
+ public class PackageInstaller {
++	public static final String ACTION_SESSION_COMMITTED = "android.content.pm.action.SESSION_COMMITTED";
++	public static final String ACTION_SESSION_DETAILS = "android.content.pm.action.SESSION_DETAILS";
++	public static final String EXTRA_PACKAGE_NAME = "android.content.pm.extra.PACKAGE_NAME";
++	public static final String EXTRA_SESSION_ID = "android.content.pm.extra.SESSION_ID";
++	public static final String EXTRA_STATUS = "android.content.pm.extra.STATUS";
++	public static final String EXTRA_STATUS_MESSAGE = "android.content.pm.extra.STATUS_MESSAGE";
++	public static final String EXTRA_OTHER_PACKAGE_NAME = "android.content.pm.extra.OTHER_PACKAGE_NAME";
++	public static final String EXTRA_STORAGE_PATH = "android.content.pm.extra.STORAGE_PATH";
+ 
+-	public List getMySessions() {
+-		return Collections.emptyList();
++	public static final int STATUS_PENDING_USER_ACTION = -1;
++	public static final int STATUS_SUCCESS = 0;
++	public static final int STATUS_FAILURE = 1;
++	public static final int STATUS_FAILURE_BLOCKED = 2;
++	public static final int STATUS_FAILURE_ABORTED = 3;
++	public static final int STATUS_FAILURE_INVALID = 4;
++	public static final int STATUS_FAILURE_CONFLICT = 5;
++	public static final int STATUS_FAILURE_STORAGE = 6;
++	public static final int STATUS_FAILURE_INCOMPATIBLE = 7;
++
++	private static final AtomicInteger sNextSessionId = new AtomicInteger(1);
++	private static final Map<Integer, SessionRecord> sSessions = new ConcurrentHashMap<>();
++	private final CopyOnWriteArrayList<SessionCallback> callbacks = new CopyOnWriteArrayList<>();
++
++	static final class SessionRecord {
++		final int sessionId;
++		final SessionParams params;
++		final File dir;
++		final SessionInfo info;
++
++		SessionRecord(int sessionId, SessionParams params, File dir) {
++			this.sessionId = sessionId;
++			this.params = params;
++			this.dir = dir;
++			this.info = new SessionInfo();
++			this.info.sessionId = sessionId;
++			this.info.appPackageName = params != null ? params.appPackageName : null;
++			this.info.appLabel = params != null ? params.appLabel : null;
++			this.info.sizeBytes = params != null ? params.sizeBytes : -1L;
++			this.info.active = true;
++		}
++	}
++
++	private static File getSessionRootDir() throws IOException {
++		File base = null;
++		if (Context.this_application != null) {
++			base = Context.this_application.getCacheDir();
++		}
++		if (base == null) {
++			String tmp = System.getProperty("java.io.tmpdir", "/tmp");
++			base = new File(tmp);
++		}
++		File root = new File(base, "neodesk-pkg-sessions");
++		if (!root.exists() && !root.mkdirs()) {
++			throw new IOException("Could not create package session staging directory");
++		}
++		root.setReadable(false, false);
++		root.setWritable(false, false);
++		root.setExecutable(false, false);
++		root.setReadable(true, true);
++		root.setWritable(true, true);
++		root.setExecutable(true, true);
++		return root;
++	}
++
++	public int createSession(SessionParams params) throws IOException {
++		if (params == null)
++			throw new NullPointerException("params");
++		int id = sNextSessionId.getAndIncrement();
++		File dir = new File(getSessionRootDir(), "session-" + id);
++		if (!dir.exists() && !dir.mkdirs()) {
++			throw new IOException("Could not create session directory for session " + id);
++		}
++		SessionRecord rec = new SessionRecord(id, params, dir);
++		sSessions.put(id, rec);
++		for (SessionCallback cb : callbacks) {
++			cb.onCreated(id);
++		}
++		return id;
++	}
++
++	public Session openSession(int sessionId) throws IOException {
++		SessionRecord rec = sSessions.get(sessionId);
++		if (rec == null)
++			throw new SecurityException("Unknown package installer session " + sessionId);
++		return new Session(this, rec);
++	}
++
++	public SessionInfo getSessionInfo(int sessionId) {
++		SessionRecord rec = sSessions.get(sessionId);
++		return rec != null ? rec.info : null;
++	}
++
++	public List<SessionInfo> getAllSessions() {
++		List<SessionInfo> list = new ArrayList<>();
++		for (SessionRecord rec : sSessions.values()) {
++			list.add(rec.info);
++		}
++		return list;
++	}
++
++	public List<SessionInfo> getMySessions() {
++		return getAllSessions();
++	}
++
++	public void abandonSession(int sessionId) {
++		SessionRecord rec = sSessions.remove(sessionId);
++		if (rec != null) {
++			rec.info.active = false;
++			deleteRecursive(rec.dir);
++			for (SessionCallback cb : callbacks) {
++				cb.onFinished(sessionId, false);
++			}
++		}
++	}
++
++	public void registerSessionCallback(SessionCallback callback) {
++		if (callback != null)
++			callbacks.addIfAbsent(callback);
++	}
++
++	public void registerSessionCallback(SessionCallback callback, Handler handler) {
++		registerSessionCallback(callback);
++	}
++
++	public void unregisterSessionCallback(SessionCallback callback) {
++		if (callback != null)
++			callbacks.remove(callback);
++	}
++
++	void notifyProgress(int sessionId, float progress) {
++		for (SessionCallback cb : callbacks) {
++			cb.onProgressChanged(sessionId, progress);
++		}
++	}
++
++	void notifyFinished(int sessionId, boolean success) {
++		for (SessionCallback cb : callbacks) {
++			cb.onFinished(sessionId, success);
++		}
+ 	}
+ 
+-	public void registerSessionCallback(SessionCallback callback) {}
++	private static void deleteRecursive(File f) {
++		if (f == null || !f.exists())
++			return;
++		File[] children = f.listFiles();
++		if (children != null) {
++			for (File c : children)
++				deleteRecursive(c);
++		}
++		f.delete();
++	}
++
++	private static String sanitizeEntryName(String name) {
++		if (name == null || name.isEmpty())
++			return "base.apk";
++		StringBuilder sb = new StringBuilder();
++		for (int i = 0; i < name.length() && sb.length() < 120; i++) {
++			char c = name.charAt(i);
++			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') {
++				sb.append(c);
++			} else {
++				sb.append('_');
++			}
++		}
++		String safe = sb.toString();
++		if (safe.isEmpty() || safe.startsWith(".") || safe.contains(".."))
++			safe = "base.apk";
++		if (!safe.endsWith(".apk"))
++			safe = safe + ".apk";
++		return safe;
++	}
++
++	public static class SessionParams implements Parcelable {
++		public static final int MODE_FULL_INSTALL = 1;
++		public static final int MODE_INHERIT_EXISTING = 2;
++		public static final int USER_ACTION_UNSPECIFIED = 0;
++		public static final int USER_ACTION_REQUIRED = 1;
++		public static final int USER_ACTION_NOT_REQUIRED = 2;
++
++		public int mode;
++		public String appPackageName;
++		public CharSequence appLabel;
++		public Bitmap appIcon;
++		public long sizeBytes = -1L;
++		public Uri originatingUri;
++		public Uri referrerUri;
++		public int installReason;
++		public int requireUserAction = USER_ACTION_UNSPECIFIED;
++		public boolean requestUpdateOwnership;
++		public boolean dontKillApp;
++
++		public SessionParams(int mode) {
++			this.mode = mode;
++		}
++
++		public void setAppPackageName(String appPackageName) { this.appPackageName = appPackageName; }
++		public void setAppLabel(CharSequence appLabel) { this.appLabel = appLabel; }
++		public void setAppIcon(Bitmap appIcon) { this.appIcon = appIcon; }
++		public void setSize(long sizeBytes) { this.sizeBytes = sizeBytes; }
++		public void setOriginatingUri(Uri originatingUri) { this.originatingUri = originatingUri; }
++		public void setReferrerUri(Uri referrerUri) { this.referrerUri = referrerUri; }
++		public void setInstallReason(int installReason) { this.installReason = installReason; }
++		public void setRequireUserAction(int requireUserAction) { this.requireUserAction = requireUserAction; }
++		public void setRequestUpdateOwnership(boolean enable) { this.requestUpdateOwnership = enable; }
++		public void setDontKillApp(boolean dontKillApp) { this.dontKillApp = dontKillApp; }
++		public void setInstallLocation(int installLocation) {}
++
++		@Override public int describeContents() { return 0; }
++		@Override public void writeToParcel(Parcel dest, int flags) {
++			dest.writeInt(mode);
++			dest.writeString(appPackageName);
++			dest.writeLong(sizeBytes);
++		}
++	}
++
++	public static class SessionInfo implements Parcelable {
++		public int sessionId;
++		public String installerPackageName;
++		public String appPackageName;
++		public CharSequence appLabel;
++		public Bitmap appIcon;
++		public float progress;
++		public boolean active;
++		public boolean sealed;
++		public long sizeBytes = -1L;
++
++		public int getSessionId() { return sessionId; }
++		public String getInstallerPackageName() { return installerPackageName; }
++		public String getAppPackageName() { return appPackageName; }
++		public CharSequence getAppLabel() { return appLabel; }
++		public Bitmap getAppIcon() { return appIcon; }
++		public float getProgress() { return progress; }
++		public boolean isActive() { return active; }
++		public boolean isSealed() { return sealed; }
++		public long getSize() { return sizeBytes; }
++
++		@Override public int describeContents() { return 0; }
++		@Override public void writeToParcel(Parcel dest, int flags) {
++			dest.writeInt(sessionId);
++			dest.writeString(appPackageName);
++			dest.writeFloat(progress);
++		}
++	}
++
++	public static class Session implements Closeable {
++		private final PackageInstaller installer;
++		private final SessionRecord record;
++		private File primaryApk;
++
++		Session(PackageInstaller installer, SessionRecord record) {
++			this.installer = installer;
++			this.record = record;
++		}
++
++		public void setStagingProgress(float progress) {
++			record.info.progress = progress;
++			installer.notifyProgress(record.sessionId, progress);
++		}
++
++		public OutputStream openWrite(String name, long offsetBytes, long lengthBytes) throws IOException {
++			if (offsetBytes < 0)
++				throw new IllegalArgumentException("offsetBytes must be >= 0");
++			File target = new File(record.dir, sanitizeEntryName(name));
++			if (primaryApk == null || target.getName().contains("base"))
++				primaryApk = target;
++			return new FileOutputStream(target, offsetBytes > 0);
++		}
++
++		public void fsync(OutputStream out) throws IOException {
++			if (out instanceof FileOutputStream) {
++				out.flush();
++				((FileOutputStream)out).getFD().sync();
++			}
++		}
++
++		public String[] getNames() throws IOException {
++			String[] names = record.dir.list();
++			return names != null ? names : new String[0];
++		}
++
++		public InputStream openRead(String name) throws IOException {
++			return new FileInputStream(new File(record.dir, sanitizeEntryName(name)));
++		}
++
++		public void removeSplit(String splitName) throws IOException {
++			new File(record.dir, sanitizeEntryName(splitName)).delete();
++		}
++
++		public void commit(IntentSender statusReceiver) {
++			record.info.sealed = true;
++			File apk = primaryApk;
++			if (apk == null || !apk.isFile()) {
++				File[] files = record.dir.listFiles();
++				if (files != null) {
++					for (File f : files) {
++						if (f.isFile()) {
++							apk = f;
++							break;
++						}
++					}
++				}
++			}
++			final File stagedApk = apk;
++			if (stagedApk == null || !stagedApk.isFile()) {
++				notifyReceiver(statusReceiver, STATUS_FAILURE_INVALID, "No APK written to session");
++				installer.notifyFinished(record.sessionId, false);
++				return;
++			}
++			Runnable openTask = new Runnable() {
++				@Override
++				public void run() {
++					try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(stagedApk, ParcelFileDescriptor.MODE_READ_ONLY)) {
++						// Hand staged APK fd to system OpenURI portal -> NeoDesk native signed APK installer dialog.
++						// Report STATUS_FAILURE_ABORTED (handed off to external installer, not yet confirmed installed)
++						// so callers clear their progress UI without falsely displaying "Installed" before confirmation.
++						Context.nativeOpenFile(pfd.getFd());
++						notifyReceiver(statusReceiver, STATUS_FAILURE_ABORTED, "Handed off to NeoDesk installer");
++						installer.notifyFinished(record.sessionId, false);
++					} catch (Exception e) {
++						notifyReceiver(statusReceiver, STATUS_FAILURE, e.getMessage());
++						installer.notifyFinished(record.sessionId, false);
++					} finally {
++						sSessions.remove(record.sessionId);
++						record.info.active = false;
++					}
++				}
++			};
++			if (Looper.myLooper() == Looper.getMainLooper()) {
++				openTask.run();
++			} else {
++				new Handler(Looper.getMainLooper()).post(openTask);
++			}
++		}
++
++		private void notifyReceiver(IntentSender statusReceiver, int status, String msg) {
++			if (statusReceiver == null || Context.this_application == null)
++				return;
++			try {
++				Intent fillIn = new Intent();
++				fillIn.putExtra(EXTRA_SESSION_ID, record.sessionId);
++				fillIn.putExtra(EXTRA_STATUS, status);
++				if (record.info.appPackageName != null)
++					fillIn.putExtra(EXTRA_PACKAGE_NAME, record.info.appPackageName);
++				if (msg != null)
++					fillIn.putExtra(EXTRA_STATUS_MESSAGE, msg);
++				statusReceiver.sendIntent(Context.this_application, status, fillIn, null, null);
++			} catch (Exception ignored) {
++			}
++		}
++
++		public void abandon() {
++			installer.abandonSession(record.sessionId);
++		}
++
++		@Override
++		public void close() {}
++	}
+ 
+ 	public abstract static class SessionCallback {
+ 		public abstract void onActiveChanged(int sessionId, boolean active);
+diff --git a/src/api-impl/android/content/pm/PackageManager.java b/src/api-impl/android/content/pm/PackageManager.java
+index 7479ccb..e6ba326 100644
+--- a/src/api-impl/android/content/pm/PackageManager.java
++++ b/src/api-impl/android/content/pm/PackageManager.java
+@@ -1576,7 +1576,7 @@ public class PackageManager {
+ 	 * information about all of the known permission groups.
+ 	 */
+ 	public List<PermissionGroupInfo> getAllPermissionGroups(int flags) {
+-		return null;
++		return new ArrayList<PermissionGroupInfo>();
+ 	}
+ 
+ 	/**
+@@ -1810,7 +1810,7 @@ public class PackageManager {
+ 	 */
+ 	public List<PackageInfo> getPackagesHoldingPermissions(
+ 	    String[] permissions, int flags) {
+-		return null;
++		return new ArrayList<PackageInfo>();
+ 	}
+ 
+ 	/**
+@@ -1851,7 +1851,7 @@ public class PackageManager {
+ 	 * @hide
+ 	 */
+ 	public List<PackageInfo> getInstalledPackages(int flags, int userId) {
+-		return null;
++		return new ArrayList<PackageInfo>();
+ 	}
+ 
+ 	/**
+@@ -2144,7 +2144,7 @@ public class PackageManager {
+ 	 * @see #GET_UNINSTALLED_PACKAGES
+ 	 */
+ 	public List<ApplicationInfo> getInstalledApplications(int flags) {
+-		return null;
++		return new ArrayList<ApplicationInfo>();
+ 	}
+ 
+ 	/**
+@@ -2413,7 +2413,7 @@ public class PackageManager {
+ 	 */
+ 	public List<ResolveInfo> queryIntentActivityOptions(
+ 	    ComponentName caller, Intent[] specifics, Intent intent, int flags) {
+-		return null;
++		return new ArrayList<ResolveInfo>();
+ 	}
+ 
+ 	/**
+@@ -2459,7 +2459,7 @@ public class PackageManager {
+ 	 */
+ 	public List<ResolveInfo> queryBroadcastReceivers(Intent intent,
+ 	                                                 int flags, int userId) {
+-		return null;
++		return new ArrayList<ResolveInfo>();
+ 	}
+ 
+ 	/**
+@@ -2538,7 +2538,7 @@ public class PackageManager {
+ 	 */
+ 	public List<ResolveInfo> queryIntentServicesAsUser(Intent intent,
+ 	                                                   int flags, int userId) {
+-		return null;
++		return queryIntentServices(intent, flags);
+ 	}
+ 
+ 	/**
+@@ -2546,7 +2546,7 @@ public class PackageManager {
+ 	 */
+ 	public List<ResolveInfo> queryIntentContentProvidersAsUser(
+ 	    Intent intent, int flags, int userId) {
+-		return null;
++		return queryIntentContentProviders(intent, flags);
+ 	}
+ 
+ 	/**
+@@ -2562,7 +2562,7 @@ public class PackageManager {
+ 	 * @see #GET_RESOLVED_FILTER
+ 	 */
+ 	public List<ResolveInfo> queryIntentContentProviders(Intent intent, int flags) {
+-		return null;
++		return new ArrayList<ResolveInfo>();
+ 	}
+ 
+ 	/**
+@@ -2605,7 +2605,7 @@ public class PackageManager {
+ 	 */
+ 	public List<ProviderInfo> queryContentProviders(
+ 	    String processName, int uid, int flags) {
+-		return null;
++		return new ArrayList<ProviderInfo>();
+ 	}
+ 
+ 	/**
+@@ -2644,7 +2644,7 @@ public class PackageManager {
+ 	 */
+ 	public List<InstrumentationInfo> queryInstrumentation(
+ 	    String targetPackage, int flags) {
+-		return null;
++		return new ArrayList<InstrumentationInfo>();
+ 	}
+ 
+ 	/**
+@@ -3386,7 +3386,7 @@ public class PackageManager {
+ 	 * @see #GET_SIGNATURES
+ 	 */
+ 	public List<PackageInfo> getPreferredPackages(int flags) {
+-		return null;
++		return new ArrayList<PackageInfo>();
+ 	}
+ 
+ 	/**
+@@ -3648,6 +3648,10 @@ public class PackageManager {
+ 	}
+ 
+ 	public boolean canRequestPackageInstalls() {
+-		return false;
++		return true;
++	}
++
++	public InstallSourceInfo getInstallSourceInfo(String packageName) throws NameNotFoundException {
++		return new InstallSourceInfo(null, null, null);
+ 	}
+ }
+diff --git a/src/api-impl/android/content/res/Resources.java b/src/api-impl/android/content/res/Resources.java
+index 0f7091f..1714992 100644
+--- a/src/api-impl/android/content/res/Resources.java
++++ b/src/api-impl/android/content/res/Resources.java
+@@ -1775,6 +1775,12 @@ public class Resources {
+ 	 * @return The resource's current display metrics.
+ 	 */
+ 	public DisplayMetrics getDisplayMetrics() {
++		if (android.view.Display.window_width > 0 && android.view.Display.window_height > 0) {
++			mMetrics.widthPixels = android.view.Display.window_width;
++			mMetrics.heightPixels = android.view.Display.window_height;
++			mMetrics.noncompatWidthPixels = android.view.Display.window_width;
++			mMetrics.noncompatHeightPixels = android.view.Display.window_height;
++		}
+ 		if (DEBUG_CONFIG)
+ 			Slog.v(TAG, "Returning DisplayMetrics: " + mMetrics.widthPixels + "x" + mMetrics.heightPixels + " " + mMetrics.density);
+ 		return mMetrics;
+@@ -1787,6 +1793,12 @@ public class Resources {
+ 	 * @return The resource's current configuration.
+ 	 */
+ 	public Configuration getConfiguration() {
++		if (Context.sys_config != null && Context.sys_config.screenWidthDp > 0 && Context.sys_config.screenHeightDp > 0) {
++			mConfiguration.screenWidthDp = Context.sys_config.screenWidthDp;
++			mConfiguration.screenHeightDp = Context.sys_config.screenHeightDp;
++			mConfiguration.smallestScreenWidthDp = Context.sys_config.smallestScreenWidthDp;
++			mConfiguration.orientation = Context.sys_config.orientation;
++		}
+ 		return mConfiguration;
+ 	}
+ 
+diff --git a/src/api-impl/android/graphics/Bitmap.java b/src/api-impl/android/graphics/Bitmap.java
+index 89ac5e6..4b4fcd4 100644
+--- a/src/api-impl/android/graphics/Bitmap.java
++++ b/src/api-impl/android/graphics/Bitmap.java
+@@ -48,6 +48,7 @@ public final class Bitmap implements Parcelable {
+ 	private long snapshot;
+ 	private Config config = Config.ARGB_8888;
+ 	private boolean hasAlpha = true;
++	private ColorSpace colorSpace = ColorSpace.get(ColorSpace.Named.SRGB);
+ 	long bytes = 0; // used by native function AndroidBitmap_lockPixels()
+ 	private boolean recycled = false;
+ 	boolean mutable = true;
+@@ -75,12 +76,28 @@ public final class Bitmap implements Parcelable {
+ 		return new Bitmap(width, height, config);
+ 	}
+ 
++	public static Bitmap createBitmap(int width, int height, Config config, boolean hasAlpha, ColorSpace colorSpace) {
++		return createBitmap(null, width, height, config, hasAlpha, colorSpace);
++	}
++
+ 	public static Bitmap createBitmap(DisplayMetrics metrics, int width, int height, Config config, boolean hasAlpha, ColorSpace colorSpace) {
+ 		Bitmap bitmap = new Bitmap(width, height, config);
+ 		bitmap.hasAlpha = hasAlpha;
++		if (colorSpace != null)
++			bitmap.colorSpace = colorSpace;
+ 		return bitmap;
+ 	}
+ 
++	public ColorSpace getColorSpace() {
++		return colorSpace;
++	}
++
++	public void setColorSpace(ColorSpace colorSpace) {
++		if (colorSpace == null)
++			throw new IllegalArgumentException("colorSpace must not be null");
++		this.colorSpace = colorSpace;
++	}
++
+ 	public static Bitmap createBitmap(Bitmap src, int x, int y, int width, int height) {
+ 		Bitmap dest = new Bitmap(width, height, src.getConfig());
+ 		new Canvas(dest).drawBitmap(src, new Rect(x, y, x + width, y + height), new Rect(0, 0, width, height), null);
+diff --git a/src/api-impl/android/graphics/Canvas.java b/src/api-impl/android/graphics/Canvas.java
+index 306812e..750b4c4 100644
+--- a/src/api-impl/android/graphics/Canvas.java
++++ b/src/api-impl/android/graphics/Canvas.java
+@@ -701,9 +701,115 @@ public class Canvas {
+ 	public void drawPicture(Picture picture, Rect dst) {}
+ 	public void drawPicture(Picture picture, RectF dst) {}
+ 
++	private void drawMeshTriangle(Bitmap bitmap,
++	                              float sx0, float sy0, float sx1, float sy1, float sx2, float sy2,
++	                              float dx0, float dy0, float dx1, float dy1, float dx2, float dy2,
++	                              int color0, int color1, int color2, boolean hasColors,
++	                              Paint basePaint, Path triPath, Matrix triMatrix, float[] mvals) {
++		float ux1 = sx1 - sx0;
++		float uy1 = sy1 - sy0;
++		float ux2 = sx2 - sx0;
++		float uy2 = sy2 - sy0;
++		float det = ux1 * uy2 - ux2 * uy1;
++		if (Math.abs(det) < 1e-6f)
++			return;
++		float vx1 = dx1 - dx0;
++		float vy1 = dy1 - dy0;
++		float vx2 = dx2 - dx0;
++		float vy2 = dy2 - dy0;
++		float invDet = 1.0f / det;
++		float a = (vx1 * uy2 - vx2 * uy1) * invDet;
++		float b = (vx2 * ux1 - vx1 * ux2) * invDet;
++		float c = (vy1 * uy2 - vy2 * uy1) * invDet;
++		float d = (vy2 * ux1 - vy1 * ux2) * invDet;
++		float tx = dx0 - a * sx0 - b * sy0;
++		float ty = dy0 - c * sx0 - d * sy0;
++		mvals[0] = a; mvals[1] = b; mvals[2] = tx;
++		mvals[3] = c; mvals[4] = d; mvals[5] = ty;
++		mvals[6] = 0.0f; mvals[7] = 0.0f; mvals[8] = 1.0f;
++		triMatrix.setValues(mvals);
++
++		triPath.reset();
++		triPath.moveTo(dx0, dy0);
++		triPath.lineTo(dx1, dy1);
++		triPath.lineTo(dx2, dy2);
++		triPath.close();
++
++		Paint triPaint = basePaint;
++		if (hasColors) {
++			int avgA = (((color0 >>> 24) & 0xFF) + ((color1 >>> 24) & 0xFF) + ((color2 >>> 24) & 0xFF)) / 3;
++			int avgR = (((color0 >>> 16) & 0xFF) + ((color1 >>> 16) & 0xFF) + ((color2 >>> 16) & 0xFF)) / 3;
++			int avgG = (((color0 >>> 8) & 0xFF) + ((color1 >>> 8) & 0xFF) + ((color2 >>> 8) & 0xFF)) / 3;
++			int avgB = ((color0 & 0xFF) + (color1 & 0xFF) + (color2 & 0xFF)) / 3;
++			int avgColor = (avgA << 24) | (avgR << 16) | (avgG << 8) | avgB;
++			if (avgColor != 0xFFFFFFFF) {
++				Paint tinted = basePaint != null ? new Paint(basePaint) : new Paint();
++				tinted.setColorFilter(new PorterDuffColorFilter(avgColor, PorterDuff.Mode.MULTIPLY));
++				triPaint = tinted;
++			}
++		}
++
++		save();
++		clipPath(triPath);
++		drawBitmap(bitmap, triMatrix, triPaint);
++		restore();
++	}
++
+ 	public void drawBitmapMesh(Bitmap bitmap, int meshWidth, int meshHeight, float[] verts, int vertOffset, int[] colors, int colorOffset, Paint paint) {
+-		if (bitmap != null && verts != null && verts.length >= vertOffset + 2) {
+-			drawBitmap(bitmap, verts[vertOffset], verts[vertOffset + 1], paint);
++		if (bitmap == null)
++			throw new NullPointerException("bitmap is null");
++		if (verts == null)
++			throw new NullPointerException("verts is null");
++		if ((meshWidth | meshHeight | vertOffset | colorOffset) < 0)
++			throw new ArrayIndexOutOfBoundsException("negative mesh dimension or offset");
++		if (meshWidth == 0 || meshHeight == 0)
++			return;
++		long vertexCountLong = (long)(meshWidth + 1) * (long)(meshHeight + 1);
++		if (vertexCountLong > Integer.MAX_VALUE / 2)
++			throw new ArrayIndexOutOfBoundsException("mesh vertex count overflow");
++		int vertexCount = (int)vertexCountLong;
++		if (vertOffset + vertexCount * 2 > verts.length)
++			throw new ArrayIndexOutOfBoundsException("verts array too small");
++		if (colors != null && colorOffset + vertexCount > colors.length)
++			throw new ArrayIndexOutOfBoundsException("colors array too small");
++
++		int bw = bitmap.getWidth();
++		int bh = bitmap.getHeight();
++		if (bw <= 0 || bh <= 0)
++			return;
++
++		int cols = meshWidth + 1;
++		float stepU = (float)bw / (float)meshWidth;
++		float stepV = (float)bh / (float)meshHeight;
++		Path triPath = new Path();
++		Matrix triMatrix = new Matrix();
++		float[] mvals = new float[9];
++
++		for (int row = 0; row < meshHeight; row++) {
++			float sy0 = row * stepV;
++			float sy1 = (row + 1) * stepV;
++			for (int col = 0; col < meshWidth; col++) {
++				float sx0 = col * stepU;
++				float sx1 = (col + 1) * stepU;
++				int i00 = row * cols + col;
++				int i10 = i00 + 1;
++				int i01 = i00 + cols;
++				int i11 = i01 + 1;
++				float dx00 = verts[vertOffset + i00 * 2];
++				float dy00 = verts[vertOffset + i00 * 2 + 1];
++				float dx10 = verts[vertOffset + i10 * 2];
++				float dy10 = verts[vertOffset + i10 * 2 + 1];
++				float dx01 = verts[vertOffset + i01 * 2];
++				float dy01 = verts[vertOffset + i01 * 2 + 1];
++				float dx11 = verts[vertOffset + i11 * 2];
++				float dy11 = verts[vertOffset + i11 * 2 + 1];
++				int c00 = colors != null ? colors[colorOffset + i00] : 0xFFFFFFFF;
++				int c10 = colors != null ? colors[colorOffset + i10] : 0xFFFFFFFF;
++				int c01 = colors != null ? colors[colorOffset + i01] : 0xFFFFFFFF;
++				int c11 = colors != null ? colors[colorOffset + i11] : 0xFFFFFFFF;
++				drawMeshTriangle(bitmap, sx0, sy0, sx1, sy0, sx1, sy1, dx00, dy00, dx10, dy10, dx11, dy11, c00, c10, c11, colors != null, paint, triPath, triMatrix, mvals);
++				drawMeshTriangle(bitmap, sx0, sy0, sx1, sy1, sx0, sy1, dx00, dy00, dx11, dy11, dx01, dy01, c00, c11, c01, colors != null, paint, triPath, triMatrix, mvals);
++			}
+ 		}
+ 	}
+ 
+@@ -732,6 +838,12 @@ public class Canvas {
+ 			drawText(new String(text, index, count), hOffset, vOffset, paint);
+ 	}
+ 
++	public void drawTextRun(CharSequence text, int start, int end, int contextStart, int contextEnd, float x, float y, boolean isRtl, Paint paint) {
++		if (text == null || start < 0 || end < start || end > text.length())
++			return;
++		drawText(text, start, end, x, y, paint);
++	}
++
+ 	public void drawTextRun(char[] text, int index, int count, int contextIndex, int contextCount, float x, float y, boolean isRtl, Paint paint) {
+ 		if (text != null && index >= 0 && count > 0 && index + count <= text.length)
+ 			drawText(new String(text, index, count), x, y, paint);
+@@ -782,4 +894,10 @@ public class Canvas {
+ 	public void drawRGB(int r, int g, int b) {
+ 		drawColor(0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF));
+ 	}
++
++	public void drawRenderNode(RenderNode renderNode) {}
++
++	public void enableZ() {}
++
++	public void disableZ() {}
+ }
+diff --git a/src/api-impl/android/graphics/Color.java b/src/api-impl/android/graphics/Color.java
+index e2ca0bb..567981b 100644
+--- a/src/api-impl/android/graphics/Color.java
++++ b/src/api-impl/android/graphics/Color.java
+@@ -47,6 +47,72 @@ public class Color {
+ 		return color;
+ 	}
+ 
++	private static float halfToFloat(int h) {
++		int s = (h >>> 15) & 0x1;
++		int e = (h >>> 10) & 0x1f;
++		int m = h & 0x3ff;
++		int bits;
++		if (e == 0) {
++			if (m == 0) {
++				bits = s << 31;
++			} else {
++				float v = m / 1024.0f;
++				v *= (1.0f / 16384.0f);
++				return s != 0 ? -v : v;
++			}
++		} else if (e == 31) {
++			bits = (s << 31) | (0xff << 23) | (m << 13);
++		} else {
++			bits = (s << 31) | ((e + (127 - 15)) << 23) | (m << 13);
++		}
++		return Float.intBitsToFloat(bits);
++	}
++
++	public static long pack(int color) {
++		return (((long)color) & 0xffffffffL) << 32;
++	}
++
++	public static long pack(float red, float green, float blue) {
++		return pack(red, green, blue, 1.0f);
++	}
++
++	public static long pack(float red, float green, float blue, float alpha) {
++		int a = Math.max(0, Math.min(255, Math.round(alpha * 255.0f)));
++		int r = Math.max(0, Math.min(255, Math.round(red * 255.0f)));
++		int g = Math.max(0, Math.min(255, Math.round(green * 255.0f)));
++		int b = Math.max(0, Math.min(255, Math.round(blue * 255.0f)));
++		return pack((a << 24) | (r << 16) | (g << 8) | b);
++	}
++
++	public static ColorSpace colorSpace(long color) {
++		int id = (int)(color & 0x3fL);
++		ColorSpace.Named[] vals = ColorSpace.Named.values();
++		return ColorSpace.get((id >= 0 && id < vals.length) ? vals[id] : ColorSpace.Named.SRGB);
++	}
++
++	public static long convert(int color, ColorSpace colorSpace) {
++		return pack(color);
++	}
++
++	public static long convert(long color, ColorSpace colorSpace) {
++		return pack(toArgb(color));
++	}
++
++	public static int toArgb(long color) {
++		if ((color & 0x3fL) == 0L) {
++			return (int)(color >>> 32);
++		}
++		float r = halfToFloat((int)((color >>> 48) & 0xffffL));
++		float g = halfToFloat((int)((color >>> 32) & 0xffffL));
++		float b = halfToFloat((int)((color >>> 16) & 0xffffL));
++		float a = ((color >>> 6) & 0x3ffL) / 1023.0f;
++		int ai = Math.max(0, Math.min(255, Math.round(a * 255.0f)));
++		int ri = Math.max(0, Math.min(255, Math.round(r * 255.0f)));
++		int gi = Math.max(0, Math.min(255, Math.round(g * 255.0f)));
++		int bi = Math.max(0, Math.min(255, Math.round(b * 255.0f)));
++		return (ai << 24) | (ri << 16) | (gi << 8) | bi;
++	}
++
+ 	public static int argb(int alpha, int red, int green, int blue) {
+ 		return (alpha << 24) | (red << 16) | (green << 8) | (blue << 0);
+ 	}
+diff --git a/src/api-impl/android/graphics/ColorSpace.java b/src/api-impl/android/graphics/ColorSpace.java
+index 6cf7ee0..f8b1c9e 100644
+--- a/src/api-impl/android/graphics/ColorSpace.java
++++ b/src/api-impl/android/graphics/ColorSpace.java
+@@ -2,11 +2,81 @@ package android.graphics;
+ 
+ public class ColorSpace {
+ 
+-	public static enum Named {
++	public enum Named {
+ 		SRGB,
++		LINEAR_SRGB,
++		EXTENDED_SRGB,
++		LINEAR_EXTENDED_SRGB,
++		BT709,
++		BT2020,
++		DCI_P3,
++		DISPLAY_P3,
++		NTSC_1953,
++		SMPTE_C,
++		ADOBE_RGB,
++		PRO_PHOTO_RGB,
++		ACES,
++		ACESCG,
++		CIE_XYZ,
++		CIE_LAB,
+ 	}
+ 
++	private final String name;
++	private final int id;
++	private final boolean srgb;
++	private final boolean wideGamut;
++
++	protected ColorSpace(String name, int id, boolean srgb, boolean wideGamut) {
++		this.name = name != null ? name : "sRGB";
++		this.id = id;
++		this.srgb = srgb;
++		this.wideGamut = wideGamut;
++	}
++
++	public String getName() { return name; }
++	public int getId() { return id; }
++	public boolean isSrgb() { return srgb; }
++	public boolean isWideGamut() { return wideGamut; }
++
+ 	public static ColorSpace get(Named named) {
+-		return new ColorSpace();
++		if (named == null)
++			named = Named.SRGB;
++		boolean isSrgb = (named == Named.SRGB);
++		boolean isWide = (named == Named.DISPLAY_P3 || named == Named.DCI_P3
++		                  || named == Named.BT2020 || named == Named.ADOBE_RGB
++		                  || named == Named.PRO_PHOTO_RGB || named == Named.EXTENDED_SRGB
++		                  || named == Named.LINEAR_EXTENDED_SRGB || named == Named.ACES
++		                  || named == Named.ACESCG);
++		return new ColorSpace(named.name(), named.ordinal(), isSrgb, isWide);
++	}
++
++	public static class Rgb extends ColorSpace {
++		private final TransferParameters transferParameters;
++
++		public static class TransferParameters {
++			public final double a, b, c, d, e, f, g;
++
++			public TransferParameters(double a, double b, double c, double d, double g) {
++				this(a, b, c, d, 0.0, 0.0, g);
++			}
++
++			public TransferParameters(double a, double b, double c, double d, double e, double f, double g) {
++				this.a = a; this.b = b; this.c = c; this.d = d;
++				this.e = e; this.f = f; this.g = g;
++			}
++		}
++
++		public Rgb(String name, float[] primaries, float[] whitePoint, TransferParameters function) {
++			super(name, -1, false, false);
++			this.transferParameters = function;
++		}
++
++		public Rgb(String name, float[] primaries, float[] whitePoint, double gamma) {
++			this(name, primaries, whitePoint, new TransferParameters(1.0, 0.0, 0.0, 0.0, gamma));
++		}
++
++		public TransferParameters getTransferParameters() {
++			return transferParameters;
++		}
+ 	}
+ }
+diff --git a/src/api-impl/android/graphics/Paint.java b/src/api-impl/android/graphics/Paint.java
+index 63e9929..8316b87 100644
+--- a/src/api-impl/android/graphics/Paint.java
++++ b/src/api-impl/android/graphics/Paint.java
+@@ -44,6 +44,10 @@ public class Paint {
+ 		native_set_color(paint, color);
+ 	}
+ 
++	public void setColor(long color) {
++		setColor(Color.toArgb(color));
++	}
++
+ 	public void setARGB(int a, int r, int g, int b) {
+ 		setColor(Color.argb(a, r, g, b));
+ 	}
+@@ -53,6 +57,11 @@ public class Paint {
+ 		return native_get_color(paint);
+ 	}
+ 
++	public long getColorLong() {
++		return Color.pack(getColor());
++	}
++
++
+ 	public void setAlpha(int a) {
+ 		native_set_alpha(paint, a);
+ 	}
+@@ -90,6 +99,10 @@ public class Paint {
+ 	public void getTextBounds(char[] text, int index, int count, Rect bounds) {
+ 		native_get_text_bounds(paint, new String(text, index, count), bounds);
+ 	}
++	public void getTextBounds(CharSequence text, int start, int end, Rect bounds) {
++		if (text == null) return;
++		getTextBounds(text.toString(), start, end, bounds);
++	}
+ 	public int getTextWidths(String text, int start, int end, float[] widths) {
+ 		Rect bounds = new Rect();
+ 		native_get_text_bounds(paint, text.substring(start, end), bounds);
+diff --git a/src/api-impl/android/graphics/RecordingCanvas.java b/src/api-impl/android/graphics/RecordingCanvas.java
+new file mode 100644
+index 0000000..cfc4205
+--- /dev/null
++++ b/src/api-impl/android/graphics/RecordingCanvas.java
+@@ -0,0 +1,13 @@
++package android.graphics;
++
++public class RecordingCanvas extends Canvas {
++	@Override
++	public boolean isHardwareAccelerated() {
++		return true;
++	}
++
++	@Override
++	public void drawRenderNode(RenderNode renderNode) {
++		super.drawRenderNode(renderNode);
++	}
++}
+diff --git a/src/api-impl/android/graphics/RenderNode.java b/src/api-impl/android/graphics/RenderNode.java
+new file mode 100644
+index 0000000..eb14e7c
+--- /dev/null
++++ b/src/api-impl/android/graphics/RenderNode.java
+@@ -0,0 +1,163 @@
++package android.graphics;
++
++import android.view.DisplayListCanvas;
++import java.util.concurrent.atomic.AtomicLong;
++
++public final class RenderNode extends android.view.RenderNode {
++	private static final AtomicLong sNextUniqueId = new AtomicLong(1);
++	private final long mUniqueId = sNextUniqueId.getAndIncrement();
++	private final String mName;
++	private DisplayListCanvas mRecordingCanvas;
++	private float mTranslationZ = 0.0f;
++	private int mAmbientShadowColor = Color.BLACK;
++	private int mSpotShadowColor = Color.BLACK;
++	private boolean mPivotExplicitlySet = false;
++	private boolean mUseCompositingLayer = false;
++	private boolean mForceDarkAllowed = true;
++	private boolean mHasOverlappingRendering = true;
++
++	public RenderNode(String name) {
++		super();
++		mName = name;
++	}
++
++	public String getName() { return mName; }
++	public long getUniqueId() { return mUniqueId; }
++
++	public RecordingCanvas beginRecording(int width, int height) {
++		mRecordingCanvas = super.start(width, height);
++		return mRecordingCanvas;
++	}
++
++	public RecordingCanvas beginRecording() {
++		return beginRecording(getWidth(), getHeight());
++	}
++
++	public void endRecording() {
++		if (mRecordingCanvas != null) {
++			super.end(mRecordingCanvas);
++			mRecordingCanvas = null;
++		}
++	}
++
++	public boolean hasDisplayList() {
++		return isValid();
++	}
++
++	public boolean setRotationZ(float rotation) {
++		return setRotation(rotation);
++	}
++
++	public float getRotationZ() {
++		return getRotation();
++	}
++
++	public boolean setTranslationZ(float translationZ) {
++		boolean changed = mTranslationZ != translationZ;
++		mTranslationZ = translationZ;
++		return changed;
++	}
++
++	public float getTranslationZ() {
++		return mTranslationZ;
++	}
++
++	@Override
++	public boolean setPivotX(float pivotX) {
++		mPivotExplicitlySet = true;
++		return super.setPivotX(pivotX);
++	}
++
++	@Override
++	public boolean setPivotY(float pivotY) {
++		mPivotExplicitlySet = true;
++		return super.setPivotY(pivotY);
++	}
++
++	public boolean resetPivot() {
++		mPivotExplicitlySet = false;
++		boolean cx = super.setPivotX(getWidth() * 0.5f);
++		boolean cy = super.setPivotY(getHeight() * 0.5f);
++		return cx || cy;
++	}
++
++	public boolean isPivotExplicitlySet() {
++		return mPivotExplicitlySet;
++	}
++
++	public boolean setAmbientShadowColor(int color) {
++		boolean changed = mAmbientShadowColor != color;
++		mAmbientShadowColor = color;
++		return changed;
++	}
++
++	public int getAmbientShadowColor() {
++		return mAmbientShadowColor;
++	}
++
++	public boolean setSpotShadowColor(int color) {
++		boolean changed = mSpotShadowColor != color;
++		mSpotShadowColor = color;
++		return changed;
++	}
++
++	public int getSpotShadowColor() {
++		return mSpotShadowColor;
++	}
++
++	public boolean setUseCompositingLayer(boolean forceToLayer, Paint paint) {
++		boolean changed = mUseCompositingLayer != forceToLayer;
++		mUseCompositingLayer = forceToLayer;
++		return changed;
++	}
++
++	public boolean getUseCompositingLayer() {
++		return mUseCompositingLayer;
++	}
++
++	@Override
++	public boolean setHasOverlappingRendering(boolean hasOverlappingRendering) {
++		boolean changed = mHasOverlappingRendering != hasOverlappingRendering;
++		mHasOverlappingRendering = hasOverlappingRendering;
++		return changed;
++	}
++
++	@Override
++	public boolean hasOverlappingRendering() {
++		return mHasOverlappingRendering;
++	}
++
++	public boolean setForceDarkAllowed(boolean allow) {
++		boolean changed = mForceDarkAllowed != allow;
++		mForceDarkAllowed = allow;
++		return changed;
++	}
++
++	public boolean isForceDarkAllowed() {
++		return mForceDarkAllowed;
++	}
++
++	public boolean setClipRect(Rect rect) {
++		return false;
++	}
++
++	public boolean setProjectBackwards(boolean shouldProject) {
++		return false;
++	}
++
++	public boolean setProjectionReceiver(boolean shouldReceive) {
++		return false;
++	}
++
++	public boolean hasIdentityMatrix() {
++		return getTranslationX() == 0f && getTranslationY() == 0f && getRotation() == 0f
++		    && getScaleX() == 1f && getScaleY() == 1f;
++	}
++
++	public void getInverseMatrix(Matrix outMatrix) {
++		Matrix m = new Matrix();
++		getMatrix(m);
++		if (!m.invert(outMatrix))
++			outMatrix.reset();
++	}
++}
+diff --git a/src/api-impl/android/graphics/SurfaceTexture.java b/src/api-impl/android/graphics/SurfaceTexture.java
+index 1be3b78..060a04d 100644
+--- a/src/api-impl/android/graphics/SurfaceTexture.java
++++ b/src/api-impl/android/graphics/SurfaceTexture.java
+@@ -8,5 +8,13 @@ public class SurfaceTexture {
+ 
+ 	public void setOnFrameAvailableListener(OnFrameAvailableListener listener) {}
+ 
++	public void updateTexImage() {}
++	public void getTransformMatrix(float[] mtx) {
++		if (mtx != null && mtx.length >= 16) {
++			java.util.Arrays.fill(mtx, 0f);
++			mtx[0] = mtx[5] = mtx[10] = mtx[15] = 1f;
++		}
++	}
++	public void setDefaultBufferSize(int width, int height) {}
+ 	public void release() {}
+ }
+diff --git a/src/api-impl/android/graphics/drawable/Drawable.java b/src/api-impl/android/graphics/drawable/Drawable.java
+index a169e3f..0ef1207 100644
+--- a/src/api-impl/android/graphics/drawable/Drawable.java
++++ b/src/api-impl/android/graphics/drawable/Drawable.java
+@@ -458,8 +458,17 @@ public class Drawable {
+ 		return bm != null ? new BitmapDrawable(bm) : null;
+ 	}
+ 
++	public static int resolveOpacity(int op1, int op2) {
++		if (op1 == op2) return op1;
++		if (op1 == android.graphics.PixelFormat.UNKNOWN || op2 == android.graphics.PixelFormat.UNKNOWN) return android.graphics.PixelFormat.UNKNOWN;
++		if (op1 == android.graphics.PixelFormat.TRANSLUCENT || op2 == android.graphics.PixelFormat.TRANSLUCENT) return android.graphics.PixelFormat.TRANSLUCENT;
++		if (op1 == android.graphics.PixelFormat.TRANSPARENT || op2 == android.graphics.PixelFormat.TRANSPARENT) return android.graphics.PixelFormat.TRANSPARENT;
++		return op1;
++	}
++
+ 	public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+ 	public android.graphics.Region getTransparentRegion() { return null; }
++	public android.graphics.Rect getDirtyBounds() { return getBounds(); }
+ 	public int getAlpha() { return 255; }
+ 	protected boolean onLevelChange(int level) { return false; }
+ 	public void getOutline(android.graphics.Outline outline) {}
+diff --git a/src/api-impl/android/graphics/drawable/LayerDrawable.java b/src/api-impl/android/graphics/drawable/LayerDrawable.java
+index 2054cf2..1b121f9 100644
+--- a/src/api-impl/android/graphics/drawable/LayerDrawable.java
++++ b/src/api-impl/android/graphics/drawable/LayerDrawable.java
+@@ -220,6 +220,13 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
+ 	 * @param id The layer ID to search for.
+ 	 * @return The {@link Drawable} of the layer that has the given id in the hierarchy or null.
+ 	 */
++	public int addLayer(Drawable dr) {
++		if (dr == null) return -1;
++		addLayer(dr, View.NO_ID, 0, 0, 0, 0);
++		ensurePadding();
++		return mLayerState.mNum - 1;
++	}
++
+ 	public Drawable findDrawableByLayerId(int id) {
+ 		final ChildDrawable[] layers = mLayerState.mChildren;
+ 
+diff --git a/src/api-impl/android/graphics/drawable/RippleDrawable.java b/src/api-impl/android/graphics/drawable/RippleDrawable.java
+index 204d609..919783b 100644
+--- a/src/api-impl/android/graphics/drawable/RippleDrawable.java
++++ b/src/api-impl/android/graphics/drawable/RippleDrawable.java
+@@ -20,6 +20,16 @@ public class RippleDrawable extends LayerDrawable {
+ 		return 0;
+ 	}
+ 
++	@Override
++	public android.graphics.Rect getDirtyBounds() {
++		return getBounds();
++	}
++
++	public void getHotspotBounds(android.graphics.Rect outRect) {
++		if (outRect != null)
++			outRect.set(getBounds());
++	}
++
+ 	@Override
+ 	public void draw(Canvas canvas) {
+ 		final ChildDrawable[] array = mLayerState.mChildren;
+diff --git a/src/api-impl/android/hardware/input/InputManager.java b/src/api-impl/android/hardware/input/InputManager.java
+index 4e1ecb6..21281c5 100644
+--- a/src/api-impl/android/hardware/input/InputManager.java
++++ b/src/api-impl/android/hardware/input/InputManager.java
+@@ -13,6 +13,9 @@ public class InputManager {
+ 	public void registerInputDeviceListener(InputManager.InputDeviceListener listener, Handler handler) {
+ 	}
+ 
++	public void unregisterInputDeviceListener(InputManager.InputDeviceListener listener) {
++	}
++
+ 	public int[] getInputDeviceIds() {
+ 		return InputDevice.getDeviceIds();
+ 	}
+diff --git a/src/api-impl/android/media/MediaDrm.java b/src/api-impl/android/media/MediaDrm.java
+index d46f655..b390cdb 100644
+--- a/src/api-impl/android/media/MediaDrm.java
++++ b/src/api-impl/android/media/MediaDrm.java
+@@ -39,16 +39,4 @@ public final class MediaDrm implements AutoCloseable {
+ 	public void close() {
+ 		release();
+ 	}
+-
+-	public static class MediaDrmException extends Exception {
+-		public MediaDrmException(String detailMessage) {
+-			super(detailMessage);
+-		}
+-	}
+-
+-	public static final class UnsupportedSchemeException extends MediaDrmException {
+-		public UnsupportedSchemeException(String detailMessage) {
+-			super(detailMessage);
+-		}
+-	}
+ }
+diff --git a/src/api-impl/android/media/MediaDrmException.java b/src/api-impl/android/media/MediaDrmException.java
+new file mode 100644
+index 0000000..63ab087
+--- /dev/null
++++ b/src/api-impl/android/media/MediaDrmException.java
+@@ -0,0 +1,7 @@
++package android.media;
++
++public class MediaDrmException extends Exception {
++	public MediaDrmException(String detailMessage) {
++		super(detailMessage);
++	}
++}
+diff --git a/src/api-impl/android/media/UnsupportedSchemeException.java b/src/api-impl/android/media/UnsupportedSchemeException.java
+new file mode 100644
+index 0000000..9ec43ea
+--- /dev/null
++++ b/src/api-impl/android/media/UnsupportedSchemeException.java
+@@ -0,0 +1,7 @@
++package android.media;
++
++public final class UnsupportedSchemeException extends MediaDrmException {
++	public UnsupportedSchemeException(String detailMessage) {
++		super(detailMessage);
++	}
++}
+diff --git a/src/api-impl/android/net/ConnectivityManager.java b/src/api-impl/android/net/ConnectivityManager.java
+index d7efb74..4a2a397 100644
+--- a/src/api-impl/android/net/ConnectivityManager.java
++++ b/src/api-impl/android/net/ConnectivityManager.java
+@@ -174,4 +174,20 @@ public class ConnectivityManager {
+ 	public boolean bindProcessToNetwork(Network network) { return true; }
+ 
+ 	public Network getBoundNetworkForProcess() { return getActiveNetwork(); }
++
++	public void requestNetwork(NetworkRequest request, NetworkCallback networkCallback) {
++		registerNetworkCallback(request, networkCallback);
++	}
++
++	public void requestNetwork(NetworkRequest request, NetworkCallback networkCallback, Handler handler) {
++		registerNetworkCallback(request, networkCallback, handler);
++	}
++
++	public void requestNetwork(NetworkRequest request, NetworkCallback networkCallback, int timeoutMs) {
++		registerNetworkCallback(request, networkCallback);
++	}
++
++	public void requestNetwork(NetworkRequest request, NetworkCallback networkCallback, Handler handler, int timeoutMs) {
++		registerNetworkCallback(request, networkCallback, handler);
++	}
+ }
+diff --git a/src/api-impl/android/os/Build.java b/src/api-impl/android/os/Build.java
+index 6b182da..afca41f 100644
+--- a/src/api-impl/android/os/Build.java
++++ b/src/api-impl/android/os/Build.java
+@@ -136,8 +136,8 @@ public class Build {
+ 				File mainApk = new File(mainApkPath);
+ 				if (mainApk.isFile()) {
+ 					SDK_INT_tmp = EarlyPackageParser.parseMinSdkInt(mainApk, SDK_INT_tmp);
+-					// Always ensure the SDK int is at least gingerbread for older applications.
+-					SDK_INT_tmp = Math.max(SDK_INT_tmp, Build.VERSION_CODES.GINGERBREAD);
++					// Report at least Android 10 (API 29) so app stores and version checks see the supported platform level.
++					SDK_INT_tmp = Math.max(SDK_INT_tmp, Build.VERSION_CODES.Q);
+ 				}
+ 			}
+ 
+diff --git a/src/api-impl/android/os/Handler.java b/src/api-impl/android/os/Handler.java
+index 0036335..6a0a0ca 100644
+--- a/src/api-impl/android/os/Handler.java
++++ b/src/api-impl/android/os/Handler.java
+@@ -387,6 +387,10 @@ public class Handler {
+ 		return sendMessageDelayed(getPostMessage(r), delayMillis);
+ 	}
+ 
++	public final boolean postDelayed(Runnable r, Object token, long delayMillis) {
++		return sendMessageDelayed(getPostMessage(r, token), delayMillis);
++	}
++
+ 	/**
+ 	 * Posts a message to an object that implements Runnable.
+ 	 * Causes the Runnable r to executed on the next iteration through the
+diff --git a/src/api-impl/android/os/PersistableBundle.java b/src/api-impl/android/os/PersistableBundle.java
+index 55c531e..98ee88d 100644
+--- a/src/api-impl/android/os/PersistableBundle.java
++++ b/src/api-impl/android/os/PersistableBundle.java
+@@ -2,6 +2,15 @@ package android.os;
+ 
+ public class PersistableBundle extends BaseBundle {
+ 
++	public void putPersistableBundle(String key, PersistableBundle value) {
++		mMap.put(key, value);
++	}
++
++	public PersistableBundle getPersistableBundle(String key) {
++		Object o = mMap.get(key);
++		return (o instanceof PersistableBundle) ? (PersistableBundle)o : null;
++	}
++
+ 	@Override
+ 	public synchronized String toString() {
+ 		return "PersistableBundle[" + mMap.toString() + "]";
+diff --git a/src/api-impl/android/os/SystemProperties.java b/src/api-impl/android/os/SystemProperties.java
+index 72ec6c4..7b1fab1 100644
+--- a/src/api-impl/android/os/SystemProperties.java
++++ b/src/api-impl/android/os/SystemProperties.java
+@@ -8,7 +8,7 @@ public class SystemProperties {
+ 	static {
+ 		String SDK_INT_str = System.getProperty("Build.VERSION.SDK_INT");
+ 		if (SDK_INT_str == null)
+-			SDK_INT_str = "" + Build.VERSION_CODES.GINGERBREAD;
++			SDK_INT_str = "" + Build.VERSION_CODES.Q;
+ 		properties.put("ro.build.version.sdk", SDK_INT_str);
+ 		String deviceName = System.getenv("NEODESK_DEVICE_NAME");
+ 		if (deviceName == null || deviceName.trim().isEmpty()) {
+diff --git a/src/api-impl/android/os/Trace.java b/src/api-impl/android/os/Trace.java
+index 5db8890..5ecccc1 100644
+--- a/src/api-impl/android/os/Trace.java
++++ b/src/api-impl/android/os/Trace.java
+@@ -330,4 +330,22 @@ public final class Trace {
+ 	public static boolean isEnabled() {
+ 		return isTagEnabled(TRACE_TAG_APP);
+ 	}
++
++	public static void setCounter(String counterName, long counterValue) {
++		if (isTagEnabled(TRACE_TAG_APP)) {
++			traceCounter(TRACE_TAG_APP, counterName, (int)counterValue);
++		}
++	}
++
++	public static void beginAsyncSection(String methodName, int cookie) {
++		if (isTagEnabled(TRACE_TAG_APP)) {
++			asyncTraceBegin(TRACE_TAG_APP, methodName, cookie);
++		}
++	}
++
++	public static void endAsyncSection(String methodName, int cookie) {
++		if (isTagEnabled(TRACE_TAG_APP)) {
++			asyncTraceEnd(TRACE_TAG_APP, methodName, cookie);
++		}
++	}
+ }
+diff --git a/src/api-impl/android/os/Vibrator.java b/src/api-impl/android/os/Vibrator.java
+index f0588f9..14d6e71 100644
+--- a/src/api-impl/android/os/Vibrator.java
++++ b/src/api-impl/android/os/Vibrator.java
+@@ -10,7 +10,7 @@ public class Vibrator {
+ 	}
+ 
+ 	public boolean hasVibrator() {
+-		return true;
++		return fd != -1;
+ 	}
+ 
+ 	public void vibrate(long millis) {
+diff --git a/src/api-impl/android/text/Annotation.java b/src/api-impl/android/text/Annotation.java
+index 5677afe..0e487f3 100644
+--- a/src/api-impl/android/text/Annotation.java
++++ b/src/api-impl/android/text/Annotation.java
+@@ -1,6 +1,14 @@
+ package android.text;
+ 
+-public class Annotation {
++public class Annotation implements ParcelableSpan {
++	private final String mKey;
++	private final String mValue;
+ 
+-	public Annotation(String tag, String value) {}
++	public Annotation(String key, String value) {
++		mKey = key;
++		mValue = value;
++	}
++
++	public String getKey() { return mKey; }
++	public String getValue() { return mValue; }
+ }
+diff --git a/src/api-impl/android/text/BoringLayout.java b/src/api-impl/android/text/BoringLayout.java
+index 6aca519..e719bd4 100644
+--- a/src/api-impl/android/text/BoringLayout.java
++++ b/src/api-impl/android/text/BoringLayout.java
+@@ -1,23 +1,116 @@
+ package android.text;
+ 
+ import android.graphics.Paint;
++import android.text.style.ParagraphStyle;
+ 
+ public class BoringLayout extends Layout {
++	private int mTopPadding;
++	private int mBottomPadding;
++	private int mBottom;
++	private int mDesc;
++	private int mMax;
++	private int mEllipsizedWidth;
++	private int mEllipsizedStart;
++	private int mEllipsizedCount;
+ 
+ 	public BoringLayout(CharSequence source, TextPaint paint, int outerwidth, Layout.Alignment align, float spacingMult, float spacingAdd, BoringLayout.Metrics metrics, boolean includePad) {
+ 		super(source, paint, outerwidth, align, spacingMult, spacingAdd);
++		initMetrics(source, paint, outerwidth, metrics, includePad, null, outerwidth);
+ 	}
+ 
+ 	public BoringLayout(CharSequence source, TextPaint paint, int outerwidth, Layout.Alignment align, float spacingMult, float spacingAdd, BoringLayout.Metrics metrics, boolean includePad, TextUtils.TruncateAt ellipsize, int ellipsizedWidth) {
+ 		super(source, paint, outerwidth, align, spacingMult, spacingAdd);
++		initMetrics(source, paint, outerwidth, metrics, includePad, ellipsize, ellipsizedWidth);
+ 	}
+ 
++	private void initMetrics(CharSequence source, TextPaint paint, int outerwidth, BoringLayout.Metrics metrics, boolean includePad, TextUtils.TruncateAt ellipsize, int ellipsizedWidth) {
++		if (metrics == null) {
++			metrics = new Metrics();
++			if (paint != null) {
++				paint.getFontMetricsInt(metrics);
++				metrics.width = source != null ? (int)Math.ceil(paint.measureText(source, 0, source.length())) : 0;
++			}
++		}
++		int spacing = includePad ? (metrics.bottom - metrics.top) : (metrics.descent - metrics.ascent);
++		if (spacing <= 0)
++			spacing = 1;
++		mBottom = spacing;
++		mDesc = includePad ? metrics.bottom : metrics.descent;
++		mTopPadding = metrics.top - metrics.ascent;
++		mBottomPadding = metrics.bottom - metrics.descent;
++		mMax = metrics.width;
++		mEllipsizedWidth = ellipsize != null ? ellipsizedWidth : outerwidth;
++		mEllipsizedStart = 0;
++		mEllipsizedCount = 0;
++	}
++
++	public static BoringLayout make(CharSequence source, TextPaint paint, int outerWidth, Layout.Alignment align, float spacingMult, float spacingAdd, BoringLayout.Metrics metrics, boolean includePad) {
++		return new BoringLayout(source, paint, outerWidth, align, spacingMult, spacingAdd, metrics, includePad);
++	}
++
++	public static BoringLayout make(CharSequence source, TextPaint paint, int outerWidth, Layout.Alignment align, float spacingMult, float spacingAdd, BoringLayout.Metrics metrics, boolean includePad, TextUtils.TruncateAt ellipsize, int ellipsizedWidth) {
++		return new BoringLayout(source, paint, outerWidth, align, spacingMult, spacingAdd, metrics, includePad, ellipsize, ellipsizedWidth);
++	}
++
++	public BoringLayout replaceOrMake(CharSequence source, TextPaint paint, int outerwidth, Layout.Alignment align, float spacingMult, float spacingAdd, BoringLayout.Metrics metrics, boolean includePad) {
++		return new BoringLayout(source, paint, outerwidth, align, spacingMult, spacingAdd, metrics, includePad);
++	}
++
++	public BoringLayout replaceOrMake(CharSequence source, TextPaint paint, int outerwidth, Layout.Alignment align, float spacingMult, float spacingAdd, BoringLayout.Metrics metrics, boolean includePad, TextUtils.TruncateAt ellipsize, int ellipsizedWidth) {
++		return new BoringLayout(source, paint, outerwidth, align, spacingMult, spacingAdd, metrics, includePad, ellipsize, ellipsizedWidth);
++	}
++
++	public int getHeight() { return mBottom; }
++	@Override public int getLineCount() { return 1; }
++	@Override public int getLineTop(int line) { return line == 0 ? 0 : mBottom; }
++	@Override public int getLineDescent(int line) { return mDesc; }
++	@Override public int getLineStart(int line) { return line == 0 ? 0 : getText().length(); }
++	@Override public float getLineWidth(int line) { return line == 0 ? mMax : 0; }
++	public float getLineMax(int line) { return mMax; }
++	public int getTopPadding() { return mTopPadding; }
++	public int getBottomPadding() { return mBottomPadding; }
++	public int getEllipsizedWidth() { return mEllipsizedWidth; }
++	public int getEllipsisStart(int line) { return mEllipsizedStart; }
++	@Override public int getEllipsisCount(int line) { return mEllipsizedCount; }
++
+ 	public static class Metrics extends Paint.FontMetricsInt {
+ 		public int width;
+ 	}
+ 
+-	public static Metrics isBoring(CharSequence source, TextPaint paint, Metrics metrics) {
++	private static boolean isEligibleForBoring(CharSequence source) {
+ 		if (source == null)
++			return false;
++		int len = source.length();
++		for (int i = 0; i < len; i++) {
++			char c = source.charAt(i);
++			if (c == '\n' || c == '\r' || c == '\t' || c == '\u2028' || c == '\u2029')
++				return false;
++			if (c >= 0x0590) {
++				byte dir = Character.getDirectionality(c);
++				if (dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT
++				    || dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
++				    || dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT_EMBEDDING
++				    || dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT_OVERRIDE
++				    || dir == Character.DIRECTIONALITY_LEFT_TO_RIGHT_EMBEDDING
++				    || dir == Character.DIRECTIONALITY_LEFT_TO_RIGHT_OVERRIDE
++				    || dir == Character.DIRECTIONALITY_POP_DIRECTIONAL_FORMAT) {
++					return false;
++				}
++				/* Unicode directional isolates (U+2066..U+2069) */
++				if (c >= 0x2066 && c <= 0x2069)
++					return false;
++			}
++		}
++		if (source instanceof Spanned) {
++			ParagraphStyle[] styles = ((Spanned)source).getSpans(0, len, ParagraphStyle.class);
++			if (styles != null && styles.length > 0)
++				return false;
++		}
++		return true;
++	}
++
++	public static Metrics isBoring(CharSequence source, TextPaint paint, Metrics metrics) {
++		if (!isEligibleForBoring(source))
+ 			return null;
+ 		if (metrics == null)
+ 			metrics = new Metrics();
+diff --git a/src/api-impl/android/text/StaticLayout.java b/src/api-impl/android/text/StaticLayout.java
+index 8e2f31e..360636f 100644
+--- a/src/api-impl/android/text/StaticLayout.java
++++ b/src/api-impl/android/text/StaticLayout.java
+@@ -56,6 +56,8 @@ public class StaticLayout extends Layout {
+ 
+ 		public Builder setJustificationMode(int mode) { return this; }
+ 
++		public Builder setUseLineSpacingFromFallbacks(boolean useFallbackLineSpacing) { return this; }
++
+ 		public StaticLayout build() { return layout; }
+ 	}
+ }
+diff --git a/src/api-impl/android/text/style/ScaleXSpan.java b/src/api-impl/android/text/style/ScaleXSpan.java
+new file mode 100644
+index 0000000..f260750
+--- /dev/null
++++ b/src/api-impl/android/text/style/ScaleXSpan.java
+@@ -0,0 +1,33 @@
++package android.text.style;
++
++import android.os.Parcel;
++import android.text.ParcelableSpan;
++import android.text.TextPaint;
++
++public class ScaleXSpan extends MetricAffectingSpan implements ParcelableSpan {
++	private final float mProportion;
++
++	public ScaleXSpan(float proportion) {
++		mProportion = proportion;
++	}
++
++	public ScaleXSpan(Parcel src) {
++		mProportion = src != null ? src.readFloat() : 1.0f;
++	}
++
++	public float getScaleX() {
++		return mProportion;
++	}
++
++	@Override
++	public void updateDrawState(TextPaint ds) {
++		if (ds != null)
++			ds.setTextScaleX(ds.getTextScaleX() * mProportion);
++	}
++
++	@Override
++	public void updateMeasureState(TextPaint ds) {
++		if (ds != null)
++			ds.setTextScaleX(ds.getTextScaleX() * mProportion);
++	}
++}
+diff --git a/src/api-impl/android/text/style/SuperscriptSpan.java b/src/api-impl/android/text/style/SuperscriptSpan.java
+new file mode 100644
+index 0000000..bf7047c
+--- /dev/null
++++ b/src/api-impl/android/text/style/SuperscriptSpan.java
+@@ -0,0 +1,23 @@
++package android.text.style;
++
++import android.os.Parcel;
++import android.text.ParcelableSpan;
++import android.text.TextPaint;
++
++public class SuperscriptSpan extends MetricAffectingSpan implements ParcelableSpan {
++	public SuperscriptSpan() {}
++
++	public SuperscriptSpan(Parcel src) {}
++
++	@Override
++	public void updateDrawState(TextPaint tp) {
++		if (tp != null)
++			tp.baselineShift += (int)(tp.ascent() / 2);
++	}
++
++	@Override
++	public void updateMeasureState(TextPaint tp) {
++		if (tp != null)
++			tp.baselineShift += (int)(tp.ascent() / 2);
++	}
++}
+diff --git a/src/api-impl/android/text/style/TtsSpan.java b/src/api-impl/android/text/style/TtsSpan.java
+new file mode 100644
+index 0000000..136d788
+--- /dev/null
++++ b/src/api-impl/android/text/style/TtsSpan.java
+@@ -0,0 +1,54 @@
++package android.text.style;
++
++import android.os.Parcel;
++import android.os.PersistableBundle;
++import android.text.ParcelableSpan;
++
++public class TtsSpan implements ParcelableSpan {
++	public static final String TYPE_TEXT = "android.type.text";
++	public static final String TYPE_VERBATIM = "android.type.verbatim";
++	public static final String ARG_TEXT = "android.arg.text";
++	public static final String ARG_VERBATIM = "android.arg.verbatim";
++
++	private final String mType;
++	private final PersistableBundle mArgs;
++
++	public TtsSpan(String type, PersistableBundle args) {
++		mType = type;
++		mArgs = args != null ? args : new PersistableBundle();
++	}
++
++	public TtsSpan(Parcel src) {
++		mType = src != null ? src.readString() : TYPE_TEXT;
++		mArgs = new PersistableBundle();
++	}
++
++	public String getType() { return mType; }
++	public PersistableBundle getArgs() { return mArgs; }
++
++	public static class Builder<C extends Builder<?>> {
++		private final String mType;
++		private final PersistableBundle mArgs = new PersistableBundle();
++
++		public Builder(String type) { mType = type; }
++		public TtsSpan build() { return new TtsSpan(mType, mArgs); }
++		@SuppressWarnings("unchecked")
++		public C setStringArgument(String arg, String value) { mArgs.putString(arg, value); return (C)this; }
++		@SuppressWarnings("unchecked")
++		public C setIntArgument(String arg, int value) { mArgs.putInt(arg, value); return (C)this; }
++		@SuppressWarnings("unchecked")
++		public C setLongArgument(String arg, long value) { mArgs.putLong(arg, value); return (C)this; }
++	}
++
++	public static class TextBuilder extends Builder<TextBuilder> {
++		public TextBuilder() { super(TYPE_TEXT); }
++		public TextBuilder(String text) { super(TYPE_TEXT); setText(text); }
++		public TextBuilder setText(String text) { return setStringArgument(ARG_TEXT, text); }
++	}
++
++	public static class VerbatimBuilder extends Builder<VerbatimBuilder> {
++		public VerbatimBuilder() { super(TYPE_VERBATIM); }
++		public VerbatimBuilder(String verbatim) { super(TYPE_VERBATIM); setVerbatim(verbatim); }
++		public VerbatimBuilder setVerbatim(String verbatim) { return setStringArgument(ARG_VERBATIM, verbatim); }
++	}
++}
+diff --git a/src/api-impl/android/util/CloseGuard.java b/src/api-impl/android/util/CloseGuard.java
+new file mode 100644
+index 0000000..317592b
+--- /dev/null
++++ b/src/api-impl/android/util/CloseGuard.java
+@@ -0,0 +1,26 @@
++package android.util;
++
++public final class CloseGuard {
++	private boolean mOpened;
++	private String mCloserName;
++
++	public CloseGuard() {}
++
++	public void open(String closeMethodName) {
++		if (closeMethodName == null)
++			throw new NullPointerException("closeMethodName == null");
++		mCloserName = closeMethodName;
++		mOpened = true;
++	}
++
++	public void close() {
++		mOpened = false;
++		mCloserName = null;
++	}
++
++	public void warnIfOpen() {
++		if (mOpened && mCloserName != null) {
++			Slog.w("CloseGuard", "A resource failed to call " + mCloserName);
++		}
++	}
++}
+diff --git a/src/api-impl/android/view/DisplayListCanvas.java b/src/api-impl/android/view/DisplayListCanvas.java
+index af7a865..df78695 100644
+--- a/src/api-impl/android/view/DisplayListCanvas.java
++++ b/src/api-impl/android/view/DisplayListCanvas.java
+@@ -1,11 +1,17 @@
+ package android.view;
+ 
+-import android.graphics.Canvas;
++import android.graphics.RecordingCanvas;
+ 
+-public class DisplayListCanvas extends Canvas {
++public class DisplayListCanvas extends RecordingCanvas {
+ 
+ 	public void drawRenderNode(RenderNode node) {}
+ 
++	@Override
++	public void drawRenderNode(android.graphics.RenderNode node) {
++		if (node != null)
++			drawRenderNode((RenderNode)node);
++	}
++
+ 	@Override
+ 	public boolean isHardwareAccelerated() {
+ 		return true;
+diff --git a/src/api-impl/android/view/InputDevice.java b/src/api-impl/android/view/InputDevice.java
+index 3b4ada6..f6617e9 100644
+--- a/src/api-impl/android/view/InputDevice.java
++++ b/src/api-impl/android/view/InputDevice.java
+@@ -1,5 +1,6 @@
+ package android.view;
+ 
++import android.os.Vibrator;
+ import java.util.ArrayList;
+ import java.util.List;
+ 
+@@ -15,8 +16,10 @@ public class InputDevice {
+ 	public static final int KEYBOARD_TYPE_NON_ALPHABETIC = 1;
+ 	public static final int KEYBOARD_TYPE_ALPHABETIC = 2;
+ 
++	private Vibrator vibrator;
++
+ 	public static int[] getDeviceIds() {
+-		return new int[] {0}; // might work?
++		return new int[] {0};
+ 	}
+ 
+ 	public static InputDevice getDevice(int id) {
+@@ -24,7 +27,7 @@ public class InputDevice {
+ 	}
+ 
+ 	public int getId() {
+-		return 0; // might work?
++		return 0;
+ 	}
+ 
+ 	public int getProductId() {
+@@ -36,11 +39,11 @@ public class InputDevice {
+ 	}
+ 
+ 	public String getName() {
+-		return "FIXME-name";
++		return "NeoDesk Input";
+ 	}
+ 
+ 	public String getDescriptor() {
+-		return "FIXME-descriptor";
++		return "neodesk-input-0";
+ 	}
+ 
+ 	public boolean isVirtual() {
+@@ -55,9 +58,12 @@ public class InputDevice {
+ 		return KEYBOARD_TYPE_ALPHABETIC;
+ 	}
+ 
+-	/*
+-	 * FIXME: We pretend we can do literally everything here...
+-	 */
++	public synchronized Vibrator getVibrator() {
++		if (vibrator == null) {
++			vibrator = new Vibrator();
++		}
++		return vibrator;
++	}
+ 
+ 	public boolean[] hasKeys(int... keys) {
+ 		boolean[] ret = new boolean[keys.length];
+@@ -68,32 +74,52 @@ public class InputDevice {
+ 	}
+ 
+ 	public List<InputDevice.MotionRange> getMotionRanges() {
+-		MotionRange[] ranges = new MotionRange[32];
+-
+-		for (int i = 0; i < ranges.length; i++) {
+-			ranges[i] = new MotionRange(i);
+-		}
+-
+ 		return new ArrayList<InputDevice.MotionRange>();
+ 	}
+ 
+ 	public boolean supportsSource(int source) {
+-		return true;
++		return (getSources() & source) == source;
++	}
++
++	public MotionRange getMotionRange(int axis) {
++		return new MotionRange(axis, getSources());
+ 	}
+ 
+ 	public MotionRange getMotionRange(int axis, int source) {
+-		return new MotionRange(axis);
++		return new MotionRange(axis, source);
+ 	}
+ 
+-	public class MotionRange {
+-		int axis;
++	public static class MotionRange {
++		private final int axis;
++		private final int source;
++		private final float min;
++		private final float max;
++		private final float flat;
++		private final float fuzz;
++		private final float resolution;
+ 
+ 		public MotionRange(int axis) {
+-			this.axis = axis;
++			this(axis, SOURCE_CLASS_POINTER);
+ 		}
+ 
+-		public int getAxis() {
+-			return this.axis;
++		public MotionRange(int axis, int source) {
++			this.axis = axis;
++			this.source = source;
++			this.min = -1.0f;
++			this.max = 1.0f;
++			this.flat = 0.0f;
++			this.fuzz = 0.0f;
++			this.resolution = 0.0f;
+ 		}
+-	};
++
++		public int getAxis() { return axis; }
++		public int getSource() { return source; }
++		public boolean isFromSource(int s) { return (source & s) == s; }
++		public float getMin() { return min; }
++		public float getMax() { return max; }
++		public float getRange() { return max - min; }
++		public float getFlat() { return flat; }
++		public float getFuzz() { return fuzz; }
++		public float getResolution() { return resolution; }
++	}
+ }
+diff --git a/src/api-impl/android/view/RenderNode.java b/src/api-impl/android/view/RenderNode.java
+index 393ad46..edc5b60 100644
+--- a/src/api-impl/android/view/RenderNode.java
++++ b/src/api-impl/android/view/RenderNode.java
+@@ -201,6 +201,10 @@ public class RenderNode {
+ 		return changed;
+ 	}
+ 
++	public boolean getClipToBounds() {
++		return clipToBounds;
++	}
++
+ 	public boolean setClipToBounds(boolean clipToBounds) {
+ 		boolean changed = this.clipToBounds != clipToBounds;
+ 		this.clipToBounds = clipToBounds;
+diff --git a/src/api-impl/android/view/TextureView.java b/src/api-impl/android/view/TextureView.java
+index 2e9bb82..6481abe 100644
+--- a/src/api-impl/android/view/TextureView.java
++++ b/src/api-impl/android/view/TextureView.java
+@@ -27,7 +27,17 @@ public class TextureView extends View {
+ 		return surfaceTextureListener;
+ 	}
+ 
++	private android.graphics.SurfaceTexture surfaceTexture;
++
++	public android.graphics.SurfaceTexture getSurfaceTexture() {
++		return surfaceTexture;
++	}
++
++	public void setSurfaceTexture(android.graphics.SurfaceTexture surfaceTexture) {
++		this.surfaceTexture = surfaceTexture;
++	}
++
+ 	public boolean isAvailable() {
+-		return false;
++		return surfaceTexture != null;
+ 	}
+ }
+diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
+index 15acdb1..352d73c 100644
+--- a/src/api-impl/android/view/View.java
++++ b/src/api-impl/android/view/View.java
+@@ -2660,6 +2660,7 @@ public class View implements Drawable.Callback {
+ 	public boolean hasOnClickListeners() { return false; }
+ 
+ 	public void setTextAlignment(int textAlignment) {
++		mTextAlignment = textAlignment;
+ 		String[] classesToRemove = {"ATL-text-align-left", "ATL-text-align-center", "ATL-text-align-right"};
+ 		native_removeClasses(widget, classesToRemove);
+ 
+@@ -2758,7 +2759,27 @@ public class View implements Drawable.Callback {
+ 		pendingLongClick = null;
+ 	}
+ 
+-	public int getTextAlignment() { return 0; }
++	private int mTextAlignment = TEXT_ALIGNMENT_INHERIT;
++
++	public int getTextAlignment() { return mTextAlignment; }
++
++	public boolean onKeyShortcut(int keyCode, KeyEvent event) { return false; }
++	public boolean dispatchKeyShortcutEvent(KeyEvent event) { return onKeyShortcut(event != null ? event.getKeyCode() : 0, event); }
++	public boolean dispatchKeyEventPreIme(KeyEvent event) { return onKeyPreIme(event != null ? event.getKeyCode() : 0, event); }
++	public boolean onKeyPreIme(int keyCode, KeyEvent event) { return false; }
++	public void dispatchProvideStructure(ViewStructure structure) {}
++	private CharSequence mStateDescription;
++	private int mImportantForContentCapture = 0;
++	public void setStateDescription(CharSequence stateDescription) { mStateDescription = stateDescription; }
++	public CharSequence getStateDescription() { return mStateDescription; }
++	public void setImportantForContentCapture(int mode) { mImportantForContentCapture = mode; }
++	public int getImportantForContentCapture() { return mImportantForContentCapture; }
++	private android.view.contentcapture.ContentCaptureSession mContentCaptureSession;
++	public android.view.contentcapture.ContentCaptureSession getContentCaptureSession() { return mContentCaptureSession; }
++	public void setContentCaptureSession(android.view.contentcapture.ContentCaptureSession session) { mContentCaptureSession = session; }
++	private static final java.util.concurrent.atomic.AtomicLong sNextDrawingId = new java.util.concurrent.atomic.AtomicLong(1);
++	private final long mUniqueDrawingId = sNextDrawingId.getAndIncrement();
++	public long getUniqueDrawingId() { return mUniqueDrawingId; }
+ 
+ 	public View findViewWithTag(Object tag) {
+ 		if (Objects.equals(tag, this.tag))
+diff --git a/src/api-impl/android/view/ViewGroup.java b/src/api-impl/android/view/ViewGroup.java
+index 8edafc8..f839b62 100644
+--- a/src/api-impl/android/view/ViewGroup.java
++++ b/src/api-impl/android/view/ViewGroup.java
+@@ -512,6 +512,21 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
+ 		return false;
+ 	}
+ 
++	@Override
++	public boolean dispatchKeyEventPreIme(KeyEvent event) {
++		return super.dispatchKeyEventPreIme(event);
++	}
++
++	@Override
++	public void dispatchProvideStructure(ViewStructure structure) {
++		super.dispatchProvideStructure(structure);
++		for (int i = 0; i < getChildCount(); i++) {
++			View child = getChildAt(i);
++			if (child != null)
++				child.dispatchProvideStructure(structure);
++		}
++	}
++
+ 	public void setClipToPadding(boolean clipToPadding) {}
+ 
+ 	public View findViewById(int id) {
+diff --git a/src/api-impl/android/view/Window.java b/src/api-impl/android/view/Window.java
+index ba2d0b4..66fbed6 100644
+--- a/src/api-impl/android/view/Window.java
++++ b/src/api-impl/android/view/Window.java
+@@ -61,6 +61,8 @@ public class Window {
+ 		default public void onActionModeStarted(ActionMode mode) {}
+ 
+ 		default public void onActionModeFinished(ActionMode mode) {}
++
++		default public void onProvideKeyboardShortcuts(java.util.List<?> data, Menu menu, int deviceId) {}
+ 	}
+ 
+ 	public static interface OnFrameMetricsAvailableListener {}
+@@ -171,9 +173,12 @@ public class Window {
+ 
+ 	public void takeSurface(SurfaceHolder.Callback2 callback) {}
+ 
+-	public void setStatusBarColor(int color) {}
++	private int statusBarColor = 0;
++	private int navigationBarColor = 0;
++
++	public void setStatusBarColor(int color) { statusBarColor = color; }
+ 
+-	public void setNavigationBarColor(int color) {}
++	public void setNavigationBarColor(int color) { navigationBarColor = color; }
+ 
+ 	public void setFormat(int format) {}
+ 
+@@ -197,7 +202,7 @@ public class Window {
+ 		setBackgroundDrawable(context.getDrawable(resId));
+ 	}
+ 
+-	public int getStatusBarColor() { return 0xFFFF0000; }
++	public int getStatusBarColor() { return statusBarColor; }
+ 
+ 	public Context getContext() {
+ 		return context;
+diff --git a/src/api-impl/android/view/WindowInsets.java b/src/api-impl/android/view/WindowInsets.java
+index 15b38c4..a70ba0d 100644
+--- a/src/api-impl/android/view/WindowInsets.java
++++ b/src/api-impl/android/view/WindowInsets.java
+@@ -61,6 +61,10 @@ public class WindowInsets {
+ 		return Insets.NONE;
+ 	}
+ 
++	public Insets getInsetsIgnoringVisibility(int typeMask) {
++		return getInsets(typeMask);
++	}
++
+ 	public Insets getSystemGestureInsets() {
+ 		return Insets.NONE;
+ 	}
+diff --git a/src/api-impl/android/view/WindowManager.java b/src/api-impl/android/view/WindowManager.java
+index 67afcc9..6735831 100644
+--- a/src/api-impl/android/view/WindowManager.java
++++ b/src/api-impl/android/view/WindowManager.java
+@@ -13,6 +13,17 @@ public interface WindowManager {
+ 
+ 	public void removeViewImmediate(View view);
+ 
++	default public WindowMetrics getCurrentWindowMetrics() {
++		Display d = getDefaultDisplay();
++		int w = d != null ? d.getWidth() : Display.window_width;
++		int h = d != null ? d.getHeight() : Display.window_height;
++		return new WindowMetrics(new android.graphics.Rect(0, 0, w, h), WindowInsets.CONSUMED);
++	}
++
++	default public WindowMetrics getMaximumWindowMetrics() {
++		return getCurrentWindowMetrics();
++	}
++
+ 	public class LayoutParams extends ViewGroup.LayoutParams {
+ 		public static final int FLAG_ALLOW_LOCK_WHILE_SCREEN_ON = 0x00000001;
+ 		public static final int FLAG_DIM_BEHIND = 0x00000002;
+diff --git a/src/api-impl/android/view/WindowMetrics.java b/src/api-impl/android/view/WindowMetrics.java
+new file mode 100644
+index 0000000..d4ad01c
+--- /dev/null
++++ b/src/api-impl/android/view/WindowMetrics.java
+@@ -0,0 +1,21 @@
++package android.view;
++
++import android.graphics.Rect;
++
++public final class WindowMetrics {
++	private final Rect mBounds;
++	private final WindowInsets mWindowInsets;
++
++	public WindowMetrics(Rect bounds, WindowInsets windowInsets) {
++		mBounds = bounds != null ? new Rect(bounds) : new Rect();
++		mWindowInsets = windowInsets != null ? windowInsets : WindowInsets.CONSUMED;
++	}
++
++	public Rect getBounds() {
++		return new Rect(mBounds);
++	}
++
++	public WindowInsets getWindowInsets() {
++		return mWindowInsets;
++	}
++}
+diff --git a/src/api-impl/android/view/accessibility/AccessibilityNodeInfo.java b/src/api-impl/android/view/accessibility/AccessibilityNodeInfo.java
+index e8b5ec8..2b6b7bb 100644
+--- a/src/api-impl/android/view/accessibility/AccessibilityNodeInfo.java
++++ b/src/api-impl/android/view/accessibility/AccessibilityNodeInfo.java
+@@ -60,6 +60,13 @@ public class AccessibilityNodeInfo implements Parcelable {
+ 		public static final AccessibilityAction ACTION_PAGE_RIGHT = new AccessibilityAction(0x01020049, null);
+ 		public static final AccessibilityAction ACTION_MOVE_WINDOW = new AccessibilityAction(0x01020042, null);
+ 		public static final AccessibilityAction ACTION_SHOW_TOOLTIP = new AccessibilityAction(0x01020044, null);
++		public static final AccessibilityAction ACTION_PRESS_AND_HOLD = new AccessibilityAction(0x0102004a, null);
++		public static final AccessibilityAction ACTION_IME_ENTER = new AccessibilityAction(0x01020054, null);
++		public static final AccessibilityAction ACTION_DRAG_START = new AccessibilityAction(0x01020055, null);
++		public static final AccessibilityAction ACTION_DRAG_DROP = new AccessibilityAction(0x01020056, null);
++		public static final AccessibilityAction ACTION_DRAG_CANCEL = new AccessibilityAction(0x01020057, null);
++		public static final AccessibilityAction ACTION_SHOW_TEXT_SUGGESTIONS = new AccessibilityAction(0x01020058, null);
++		public static final AccessibilityAction ACTION_SCROLL_IN_DIRECTION = new AccessibilityAction(0x0102005e, null);
+ 		public static final AccessibilityAction ACTION_HIDE_TOOLTIP = new AccessibilityAction(0x01020045, null);
+ 
+ 		private final int mActionId;
+diff --git a/src/api-impl/android/view/animation/Animation.java b/src/api-impl/android/view/animation/Animation.java
+index 45e2bd2..5f5c08b 100644
+--- a/src/api-impl/android/view/animation/Animation.java
++++ b/src/api-impl/android/view/animation/Animation.java
+@@ -11,12 +11,16 @@ public class Animation {
+ 	}
+ 
+ 	private AnimationListener listener;
++	private boolean started = false;
++	private boolean ended = false;
+ 
+ 	public void setDuration(long durationMillis) {}
+ 
+ 	public void setInterpolator(Interpolator i) {}
+ 
+-	public void cancel() {}
++	public void cancel() {
++		ended = true;
++	}
+ 
+ 	public void setFillBefore(boolean dummy) {}
+ 	public void setFillAfter(boolean dummy) {}
+@@ -35,9 +39,14 @@ public class Animation {
+ 
+ 	public void applyTransformation(float interpolatedTime, Transformation t) {}
+ 
+-	public void reset() {}
++	public void reset() {
++		started = false;
++		ended = false;
++	}
+ 
+ 	public void start() {
++		started = true;
++		ended = false;
+ 		new Handler().post(new Runnable() {
+ 			@Override
+ 			public void run() {
+@@ -45,6 +54,7 @@ public class Animation {
+ 				if (listener != null)
+ 					listener.onAnimationStart(Animation.this);
+ 				applyTransformation(1, new Transformation());
++				ended = true;
+ 				if (listener != null)
+ 					listener.onAnimationEnd(Animation.this);
+ 			}
+@@ -52,7 +62,11 @@ public class Animation {
+ 	}
+ 
+ 	public boolean hasStarted() {
+-		return false;
++		return started;
++	}
++
++	public boolean hasEnded() {
++		return ended;
+ 	}
+ 
+ 	public void setStartTime(long startTime) {}
+diff --git a/src/api-impl/android/view/autofill/AutofillManager.java b/src/api-impl/android/view/autofill/AutofillManager.java
+index 9105598..50d6452 100644
+--- a/src/api-impl/android/view/autofill/AutofillManager.java
++++ b/src/api-impl/android/view/autofill/AutofillManager.java
+@@ -18,4 +18,16 @@ public class AutofillManager {
+ 	public void notifyValueChanged(View view, int id, AutofillValue value) {}
+ 
+ 	public void notifyViewExited(View view, int id) {}
++
++	public void notifyViewVisibilityChanged(View view, boolean isVisible) {}
++
++	public void notifyViewVisibilityChanged(View view, int virtualId, boolean isVisible) {}
++
++	public void commit() {}
++
++	public void cancel() {}
++
++	public boolean isEnabled() { return false; }
++
++	public boolean isAutofillSupported() { return false; }
+ }
+diff --git a/src/api-impl/android/view/contentcapture/ContentCaptureSession.java b/src/api-impl/android/view/contentcapture/ContentCaptureSession.java
+new file mode 100644
+index 0000000..a6ddd29
+--- /dev/null
++++ b/src/api-impl/android/view/contentcapture/ContentCaptureSession.java
+@@ -0,0 +1,18 @@
++package android.view.contentcapture;
++
++import android.view.View;
++import android.view.ViewStructure;
++import android.view.autofill.AutofillId;
++
++public abstract class ContentCaptureSession implements AutoCloseable {
++	public void notifyViewAppeared(ViewStructure node) {}
++	public void notifyViewDisappeared(AutofillId id) {}
++	public void notifyViewsDisappeared(AutofillId hostId, long[] virtualIds) {}
++	public void notifyViewTextChanged(AutofillId id, CharSequence text) {}
++	public AutofillId newAutofillId(AutofillId hostId, long virtualChildId) { return hostId; }
++	public ViewStructure newViewStructure(View view) { return null; }
++	public ViewStructure newVirtualViewStructure(AutofillId parentId, long virtualId) { return null; }
++	public void destroy() {}
++	@Override
++	public void close() { destroy(); }
++}
+diff --git a/src/api-impl/android/view/inputmethod/ExtractedText.java b/src/api-impl/android/view/inputmethod/ExtractedText.java
+new file mode 100644
+index 0000000..c068143
+--- /dev/null
++++ b/src/api-impl/android/view/inputmethod/ExtractedText.java
+@@ -0,0 +1,53 @@
++package android.view.inputmethod;
++
++import android.os.Parcel;
++import android.os.Parcelable;
++
++public class ExtractedText implements Parcelable {
++	public static final int FLAG_SINGLE_LINE = 0x0001;
++	public static final int FLAG_SELECTING = 0x0002;
++
++	public CharSequence text;
++	public int startOffset;
++	public int partialStartOffset;
++	public int partialEndOffset;
++	public int selectionStart;
++	public int selectionEnd;
++	public int flags;
++	public CharSequence hint;
++
++	@Override
++	public int describeContents() {
++		return 0;
++	}
++
++	@Override
++	public void writeToParcel(Parcel dest, int flags) {
++		dest.writeString(text != null ? text.toString() : null);
++		dest.writeInt(startOffset);
++		dest.writeInt(partialStartOffset);
++		dest.writeInt(partialEndOffset);
++		dest.writeInt(selectionStart);
++		dest.writeInt(selectionEnd);
++		dest.writeInt(this.flags);
++	}
++
++	public static final Parcelable.Creator<ExtractedText> CREATOR = new Parcelable.Creator<ExtractedText>() {
++		@Override
++		public ExtractedText createFromParcel(Parcel source) {
++			ExtractedText res = new ExtractedText();
++			res.text = source.readString();
++			res.startOffset = source.readInt();
++			res.partialStartOffset = source.readInt();
++			res.partialEndOffset = source.readInt();
++			res.selectionStart = source.readInt();
++			res.selectionEnd = source.readInt();
++			res.flags = source.readInt();
++			return res;
++		}
++		@Override
++		public ExtractedText[] newArray(int size) {
++			return new ExtractedText[size];
++		}
++	};
++}
+diff --git a/src/api-impl/android/view/inputmethod/InputConnection.java b/src/api-impl/android/view/inputmethod/InputConnection.java
+index 112afc1..364f2c1 100644
+--- a/src/api-impl/android/view/inputmethod/InputConnection.java
++++ b/src/api-impl/android/view/inputmethod/InputConnection.java
+@@ -18,7 +18,6 @@ import android.atl.annotation.Export;
+ import android.os.Bundle;
+ import android.view.KeyEvent;
+ 
+-class ExtractedText {}
+ 
+ /**
+  * The InputConnection interface is the communication channel from an
+diff --git a/src/api-impl/android/widget/TextView.java b/src/api-impl/android/widget/TextView.java
+index fa6e4e6..5344370 100644
+--- a/src/api-impl/android/widget/TextView.java
++++ b/src/api-impl/android/widget/TextView.java
+@@ -39,7 +39,7 @@ public class TextView extends View {
+ 	private boolean include_padding = false;
+ 	private int break_strategy = 0 /*BREAK_STRATEGY_SIMPLE*/;
+ 	private int hyphenation_frequency = 0 /*HYPHENATION_FREQUENCY_NONE*/;
+-	private int gravity = Gravity.CENTER;
++	private int mTextGravity = Gravity.TOP | Gravity.START;
+ 	private OnEditorActionListener onEditorActionListener;
+ 	private ArrayList<TextWatcher> textChangeListeners;
+ 
+@@ -94,6 +94,11 @@ public class TextView extends View {
+ 				boolean allCaps = a.getBoolean(com.android.internal.R.styleable.TextView_textAllCaps, false);
+ 				setAllCaps(allCaps);
+ 			}
++			if (a.hasValue(com.android.internal.R.styleable.TextView_gravity)) {
++				setGravity(a.getInt(com.android.internal.R.styleable.TextView_gravity, Gravity.TOP | Gravity.START));
++			} else {
++				applyNativeGravity();
++			}
+ 		} catch (java.lang.Exception e) {
+ 			System.out.println("exception while inflating TextView:");
+ 			e.printStackTrace();
+@@ -257,8 +262,8 @@ public class TextView extends View {
+ 		return null;
+ 	}
+ 
+-	public void setHintTextColor(ColorStateList colorStateList) {}
+-	public void setHintTextColor(int i) {}
++	public void setHintTextColor(ColorStateList colorStateList) { hintColors = colorStateList; }
++	public void setHintTextColor(int i) { hintColors = ColorStateList.valueOf(i); }
+ 	public void setLinkTextColor(ColorStateList colorStateList) {}
+ 
+ 	public void setSingleLine() {}
+@@ -310,7 +315,54 @@ public class TextView extends View {
+ 	public float getTextSize() { return 10; }
+ 
+ 	public int getGravity() {
+-		return gravity;
++		return mTextGravity;
++	}
++
++	@Override
++	public void setGravity(int gravity) {
++		if ((gravity & Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK) == 0)
++			gravity |= Gravity.START;
++		if ((gravity & Gravity.VERTICAL_GRAVITY_MASK) == 0)
++			gravity |= Gravity.TOP;
++		mTextGravity = gravity;
++		super.setGravity(gravity);
++		applyNativeGravity();
++	}
++
++	@Override
++	public void setTextAlignment(int textAlignment) {
++		super.setTextAlignment(textAlignment);
++		applyNativeGravity();
++	}
++
++	private native void native_setGravity(long widget, float xalign, float yalign, int justify);
++
++	private void applyNativeGravity() {
++		if (widget == 0)
++			return;
++		Layout.Alignment align = getLayoutAlignment();
++		float xalign = 0.0f;
++		int justify = 0; // GTK_JUSTIFY_LEFT
++		if (align == Layout.Alignment.ALIGN_CENTER) {
++			xalign = 0.5f;
++			justify = 2; // GTK_JUSTIFY_CENTER
++		} else if (align == Layout.Alignment.ALIGN_RIGHT || align == Layout.Alignment.ALIGN_OPPOSITE) {
++			xalign = 1.0f;
++			justify = 1; // GTK_JUSTIFY_RIGHT
++		}
++		float yalign = 0.0f;
++		switch (mTextGravity & Gravity.VERTICAL_GRAVITY_MASK) {
++			case Gravity.CENTER_VERTICAL:
++				yalign = 0.5f;
++				break;
++			case Gravity.BOTTOM:
++				yalign = 1.0f;
++				break;
++			default:
++				yalign = 0.0f;
++				break;
++		}
++		native_setGravity(widget, xalign, yalign, justify);
+ 	}
+ 
+ 	public int getCompoundPaddingTop() { return 0; }
+@@ -589,9 +641,12 @@ public class TextView extends View {
+ 	/* Copyright (C) 2006 The Android Open Source Project */
+ 	private Layout.Alignment getLayoutAlignment() {
+ 		Layout.Alignment alignment;
+-		switch (getTextAlignment()) {
++		int ta = getTextAlignment();
++		if (ta == TEXT_ALIGNMENT_INHERIT)
++			ta = TEXT_ALIGNMENT_GRAVITY;
++		switch (ta) {
+ 			case TEXT_ALIGNMENT_GRAVITY:
+-				switch (gravity & Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK) {
++				switch (mTextGravity & Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK) {
+ 					case Gravity.START:
+ 						alignment = Layout.Alignment.ALIGN_NORMAL;
+ 						break;
+@@ -644,4 +699,19 @@ public class TextView extends View {
+ 	public java.util.Locale getTextLocale() { return java.util.Locale.getDefault(); }
+ 	public void setCompoundDrawableTintMode(android.graphics.PorterDuff.Mode tintMode) {}
+ 	public boolean onTextContextMenuItem(int id) { return false; }
++	private ColorStateList hintColors;
++	public ColorStateList getHintTextColors() { return hintColors != null ? hintColors : colors; }
++	public void setMaxEms(int maxEms) {}
++	public void setMinEms(int minEms) {}
++	public void setTextLocales(android.os.LocaleList locales) {}
++	public int getLineBounds(int line, android.graphics.Rect bounds) {
++		Layout l = getLayout();
++		if (bounds != null && l != null) {
++			int top = l.getLineTop(line);
++			int bottom = l.getLineTop(line + 1);
++			bounds.set(getPaddingLeft(), top, getWidth() - getPaddingRight(), bottom);
++			return bottom - l.getLineDescent(line);
++		}
++		return 0;
++	}
+ }
+diff --git a/src/api-impl/meson.build b/src/api-impl/meson.build
+index 62d842f..1285e5d 100644
+--- a/src/api-impl/meson.build
++++ b/src/api-impl/meson.build
+@@ -160,6 +160,7 @@ srcs = [
+ 	'android/content/pm/LauncherApps.java',
+ 	'android/content/pm/ManifestDigest.java',
+ 	'android/content/pm/PackageInfo.java',
++	'android/content/pm/InstallSourceInfo.java',
+ 	'android/content/pm/PackageInstaller.java',
+ 	'android/content/pm/PackageItemInfo.java',
+ 	'android/content/pm/PackageManager.java',
+@@ -287,7 +288,9 @@ srcs = [
+ 	'android/graphics/PorterDuffColorFilter.java',
+ 	'android/graphics/PorterDuffXfermode.java',
+ 	'android/graphics/RadialGradient.java',
++	'android/graphics/RecordingCanvas.java',
+ 	'android/graphics/Rect.java',
++	'android/graphics/RenderNode.java',
+ 	'android/graphics/RectF.java',
+ 	'android/graphics/Region.java',
+ 	'android/graphics/Shader.java',
+@@ -393,6 +396,7 @@ srcs = [
+ 	'android/animation/TypeConverter.java',
+ 
+ 	'android/net/VpnService.java',
++	'android/util/CloseGuard.java',
+ 	'android/util/Range.java',
+ 	'android/accessibilityservice/AccessibilityServiceInfo.java',
+ 	'android/view/accessibility/AccessibilityRecord.java',
+@@ -603,7 +607,10 @@ srcs = [
+ 	'android/text/style/ReplacementSpan.java',
+ 	'android/text/style/StrikethroughSpan.java',
+ 	'android/text/style/StyleSpan.java',
++	'android/text/style/ScaleXSpan.java',
+ 	'android/text/style/SubscriptSpan.java',
++	'android/text/style/SuperscriptSpan.java',
++	'android/text/style/TtsSpan.java',
+ 	'android/text/style/SuggestionSpan.java',
+ 	'android/text/style/TextAppearanceSpan.java',
+ 	'android/text/style/TypefaceSpan.java',
+@@ -720,6 +727,8 @@ srcs = [
+ 	'android/view/WindowInsetsAnimation.java',
+ 	'android/view/WindowInsetsController.java',
+ 	'android/view/WindowManager.java',
++	'android/view/WindowMetrics.java',
++	'android/view/contentcapture/ContentCaptureSession.java',
+ 	'android/view/WindowManagerGlobal.java',
+ 	'android/view/WindowManagerImpl.java',
+ 	'android/view/accessibility/AccessibilityManager.java',
+@@ -752,6 +761,7 @@ srcs = [
+ 	'android/view/inputmethod/CorrectionInfo.java',
+ 	'android/view/inputmethod/CursorAnchorInfo.java',
+ 	'android/view/inputmethod/EditorInfo.java',
++	'android/view/inputmethod/ExtractedText.java',
+ 	'android/view/inputmethod/ExtractedTextRequest.java',
+ 	'android/view/inputmethod/InputBinding.java',
+ 	'android/view/inputmethod/InputConnection.java',
+@@ -899,6 +909,8 @@ srcs = [
+ 	'org/apache/harmony/xnet/provider/jsse/SSLParametersImpl.java',
+ 	'android/view/DragAndDropPermissions.java',
+ 	'android/media/MediaDrm.java',
++	'android/media/MediaDrmException.java',
++	'android/media/UnsupportedSchemeException.java',
+ 	'android/media/MediaDataSource.java',
+ 	'android/graphics/DrawFilter.java',
+ 	'android/graphics/NinePatch.java',
+diff --git a/src/libandroid/egl.c b/src/libandroid/egl.c
+index e12f840..e9ea470 100644
+--- a/src/libandroid/egl.c
++++ b/src/libandroid/egl.c
+@@ -1,3 +1,5 @@
++#include <stdlib.h>
++#include <string.h>
+ #include <gdk/wayland/gdkwayland.h>
+ #include <gdk/x11/gdkx.h>
+ #include <gtk/gtk.h>
+@@ -217,18 +219,28 @@ G_DECLARE_FINAL_TYPE(ATLSurface, atl_surface, ATL, SURFACE, GObject);
+ static void atl_surface_dispose(GObject *object)
+ {
+ 	ATLSurface *atl_surface = ATL_SURFACE(object);
+-	GdkGLContext *gtk_gl_context = gdk_surface_create_gl_context(gtk_native_get_surface(gtk_widget_get_native(GTK_WIDGET(atl_surface->surface_view_widget))), NULL);
+-	gdk_gl_context_make_current(gtk_gl_context);
+-	for (int i = 0; i < NUM_BUFFERS; i++) {
+-		if (atl_surface->buffers[i].texture_builder) {
+-			GLuint texture_id = gdk_gl_texture_builder_get_id(atl_surface->buffers[i].texture_builder);
+-			glDeleteTextures(1, &texture_id);
+-			g_object_unref(atl_surface->buffers[i].texture_builder);
++	if (atl_surface->surface_view_widget) {
++		GdkGLContext *gtk_gl_context = gdk_surface_create_gl_context(gtk_native_get_surface(gtk_widget_get_native(GTK_WIDGET(atl_surface->surface_view_widget))), NULL);
++		gdk_gl_context_make_current(gtk_gl_context);
++		for (int i = 0; i < NUM_BUFFERS; i++) {
++			if (atl_surface->buffers[i].texture_builder) {
++				GLuint texture_id = gdk_gl_texture_builder_get_id(atl_surface->buffers[i].texture_builder);
++				glDeleteTextures(1, &texture_id);
++				g_object_unref(atl_surface->buffers[i].texture_builder);
++				atl_surface->buffers[i].texture_builder = NULL;
++			}
+ 		}
++		g_object_unref(atl_surface->surface_view_widget);
++		atl_surface->surface_view_widget = NULL;
++	}
++	if (atl_surface->unused_buffers) {
++		g_async_queue_unref(atl_surface->unused_buffers);
++		atl_surface->unused_buffers = NULL;
++	}
++	if (atl_surface->vsync) {
++		g_async_queue_unref(atl_surface->vsync);
++		atl_surface->vsync = NULL;
+ 	}
+-	g_async_queue_unref(atl_surface->unused_buffers);
+-	g_async_queue_unref(atl_surface->vsync);
+-	g_object_unref(atl_surface->surface_view_widget);
+ }
+ static void atl_surface_class_init(ATLSurfaceClass *class)
+ {
+@@ -271,7 +283,9 @@ EGLSurface bionic_eglCreateWindowSurface(EGLDisplay display, EGLConfig config, s
+ 		ATLSurface *atl_surface = g_object_new(atl_surface_get_type(), NULL);
+ 		atl_surface->width = native_window->width;
+ 		atl_surface->height = native_window->height;
+-		atl_surface->surface_view_widget = SURFACE_VIEW_WIDGET(g_object_ref(native_window->surface_view_widget));
++		atl_surface->surface_view_widget = native_window->surface_view_widget
++		    ? SURFACE_VIEW_WIDGET(g_object_ref(native_window->surface_view_widget))
++		    : NULL;
+ 		EGLint alpha_size = 0;
+ 		EGLint depth_size = 0;
+ 		EGLint stencil_size = 0;
+@@ -380,12 +394,14 @@ EGLBoolean bionic_eglMakeCurrent(EGLDisplay display, EGLSurface draw, EGLSurface
+ 			glBindTexture(GL_TEXTURE_2D, atl_surface->buffers[i].gl_texture);
+ 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, native_window->width, native_window->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+ 
+-			// Create EGLImage from texture
+-			atl_surface->buffers[i].egl_image = eglCreateImage(eglGetCurrentDisplay(),
+-			                                                   eglGetCurrentContext(), // The current context
+-			                                                   EGL_GL_TEXTURE_2D,
+-			                                                   (EGLClientBuffer)(uintptr_t)atl_surface->buffers[i].gl_texture,
+-			                                                   NULL);
++			if (atl_surface->surface_view_widget) {
++				// Create EGLImage from texture for GTK4 presentation
++				atl_surface->buffers[i].egl_image = eglCreateImage(eglGetCurrentDisplay(),
++				                                                   eglGetCurrentContext(), // The current context
++				                                                   EGL_GL_TEXTURE_2D,
++				                                                   (EGLClientBuffer)(uintptr_t)atl_surface->buffers[i].gl_texture,
++				                                                   NULL);
++			}
+ 
+ 			glGenFramebuffers(1, &atl_surface->buffers[i].gl_framebuffer);
+ 			glBindFramebuffer(GL_FRAMEBUFFER, atl_surface->buffers[i].gl_framebuffer);
+@@ -463,8 +479,34 @@ EGLBoolean bionic_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
+ 	}
+ 	ATLSurface *atl_surface = surface;
+ 
++	if (native_window->image_reader && atl_surface->back_buffer && atl_surface->width > 0 && atl_surface->height > 0) {
++		glFinish();
++		int32_t w = atl_surface->width;
++		int32_t h = atl_surface->height;
++		int32_t row_stride = w * 4;
++		size_t total = (size_t)row_stride * (size_t)h;
++		uint8_t *raw = malloc(total);
++		uint8_t *flipped = malloc(total);
++		if (raw && flipped) {
++			GLint prev_read = 0;
++			glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_read);
++			glBindFramebuffer(GL_FRAMEBUFFER, atl_surface->back_buffer->gl_framebuffer);
++			glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, raw);
++			glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev_read);
++			for (int32_t y = 0; y < h; y++) {
++				memcpy(flipped + (size_t)y * (size_t)row_stride,
++				       raw + (size_t)(h - 1 - y) * (size_t)row_stride,
++				       (size_t)row_stride);
++			}
++			int64_t ts_ns = g_get_monotonic_time() * 1000LL;
++			atl_image_reader_submit_frame(native_window->image_reader, flipped, w, h, 1, row_stride, ts_ns);
++		}
++		free(raw);
++		free(flipped);
++		return EGL_TRUE;
++	}
+ 	glFlush();
+-	if (atl_surface->back_buffer) {
++	if (atl_surface->back_buffer && atl_surface->surface_view_widget) {
+ 		g_async_queue_timeout_pop(atl_surface->vsync, 50000); // 50ms
+ 		atl_surface->front_buffer = atl_surface->back_buffer;
+ 		atl_surface->back_buffer = NULL;
+diff --git a/src/libandroid/media.c b/src/libandroid/media.c
+index 4f5d822..9c885ad 100644
+--- a/src/libandroid/media.c
++++ b/src/libandroid/media.c
+@@ -584,6 +584,7 @@ void *AMediaExtractor_new(void)
+ 
+ /* --- Android NDK AImage / AImageReader (libmediandk) --- */
+ 
++#include <pthread.h>
+ #include <string.h>
+ #include <unistd.h>
+ #include "native_window.h"
+@@ -611,18 +612,9 @@ typedef struct AImageCropRect {
+ 	int32_t bottom;
+ } AImageCropRect;
+ 
+-struct AImageReader {
+-	int32_t width;
+-	int32_t height;
+-	int32_t format;
+-	uint64_t usage;
+-	int32_t max_images;
+-	AImageReader_ImageListener listener;
+-	AImageReader_BufferRemovedListener removed_listener;
+-	struct ANativeWindow *window;
+-};
+-
+ struct AImage {
++	AImageReader *owner;
++	bool acquired;
+ 	int32_t width;
+ 	int32_t height;
+ 	int32_t format;
+@@ -635,6 +627,107 @@ struct AImage {
+ 	void *hw_buffer;
+ };
+ 
++struct AImageReader {
++	pthread_mutex_t lock;
++	int32_t refcount;
++	bool closed;
++	int32_t width;
++	int32_t height;
++	int32_t format;
++	uint64_t usage;
++	int32_t max_images;
++	int32_t acquired_count;
++	AImage **queue;
++	int32_t queue_head;
++	int32_t queue_count;
++	int32_t queue_cap;
++	AImageReader_ImageListener listener;
++	AImageReader_BufferRemovedListener removed_listener;
++	struct ANativeWindow *window;
++};
++
++static void image_reader_release_ref_unlocked(AImageReader *r)
++{
++	bool destroy = false;
++	pthread_mutex_lock(&r->lock);
++	r->refcount--;
++	if (r->refcount <= 0)
++		destroy = true;
++	pthread_mutex_unlock(&r->lock);
++	if (destroy) {
++		pthread_mutex_destroy(&r->lock);
++		free(r->queue);
++		free(r);
++	}
++}
++
++void atl_image_reader_submit_frame(void *reader_ptr, const uint8_t *pixels, int32_t width, int32_t height, int32_t format, int32_t row_stride, int64_t timestamp_ns)
++{
++	AImageReader *r = (AImageReader *)reader_ptr;
++	if (!r || !pixels || width <= 0 || height <= 0 || row_stride <= 0)
++		return;
++	size_t data_size = (size_t)row_stride * (size_t)height;
++	if (data_size == 0 || data_size > (size_t)INT32_MAX)
++		return;
++
++	AImage *img = calloc(1, sizeof(AImage));
++	if (!img)
++		return;
++	img->data = malloc(data_size);
++	if (!img->data) {
++		free(img);
++		return;
++	}
++	memcpy(img->data, pixels, data_size);
++	img->width = width;
++	img->height = height;
++	img->format = format > 0 ? format : r->format;
++	img->timestamp = timestamp_ns;
++	img->num_planes = 1;
++	img->data_len = (int32_t)data_size;
++	img->row_stride = row_stride;
++	img->pixel_stride = (width > 0 && row_stride >= width) ? (row_stride / width) : 4;
++
++	AImageReader_ImageListener img_cb = {0};
++	AImageReader_BufferRemovedListener rem_cb = {0};
++	AImage *dropped = NULL;
++
++	pthread_mutex_lock(&r->lock);
++	if (r->closed) {
++		pthread_mutex_unlock(&r->lock);
++		free(img->data);
++		free(img);
++		return;
++	}
++	img->owner = r;
++	r->refcount++;
++	if (r->queue_count >= r->queue_cap) {
++		dropped = r->queue[r->queue_head];
++		r->queue[r->queue_head] = NULL;
++		r->queue_head = (r->queue_head + 1) % r->queue_cap;
++		r->queue_count--;
++		rem_cb = r->removed_listener;
++	}
++	int32_t tail = (r->queue_head + r->queue_count) % r->queue_cap;
++	r->queue[tail] = img;
++	r->queue_count++;
++	img_cb = r->listener;
++	r->refcount++;
++	pthread_mutex_unlock(&r->lock);
++
++	if (dropped) {
++		if (rem_cb.onBufferRemoved)
++			rem_cb.onBufferRemoved(rem_cb.context, r, dropped->hw_buffer);
++		dropped->owner = NULL;
++		free(dropped->data);
++		free(dropped);
++		image_reader_release_ref_unlocked(r);
++	}
++	if (img_cb.onImageAvailable)
++		img_cb.onImageAvailable(img_cb.context, r);
++	image_reader_release_ref_unlocked(r);
++}
++
+ media_status_t AImageReader_newWithUsage(int32_t width, int32_t height, int32_t format, uint64_t usage, int32_t maxImages, AImageReader **reader)
+ {
+ 	if (!reader || width <= 0 || height <= 0 || maxImages <= 0)
+@@ -642,17 +735,35 @@ media_status_t AImageReader_newWithUsage(int32_t width, int32_t height, int32_t
+ 	AImageReader *r = calloc(1, sizeof(AImageReader));
+ 	if (!r)
+ 		return -10000;
++	if (pthread_mutex_init(&r->lock, NULL) != 0) {
++		free(r);
++		return -10000;
++	}
++	r->queue = calloc((size_t)maxImages, sizeof(AImage *));
++	if (!r->queue) {
++		pthread_mutex_destroy(&r->lock);
++		free(r);
++		return -10000;
++	}
++	r->window = calloc(1, sizeof(struct ANativeWindow));
++	if (!r->window) {
++		free(r->queue);
++		pthread_mutex_destroy(&r->lock);
++		free(r);
++		return -10000;
++	}
++	r->refcount = 1;
+ 	r->width = width;
+ 	r->height = height;
+-	r->format = format;
++	r->format = format > 0 ? format : 1;
+ 	r->usage = usage;
+ 	r->max_images = maxImages;
+-	r->window = calloc(1, sizeof(struct ANativeWindow));
+-	if (r->window) {
+-		r->window->refcount = 1;
+-		r->window->width = width;
+-		r->window->height = height;
+-	}
++	r->queue_cap = maxImages;
++	r->window->refcount = 1;
++	r->window->width = width;
++	r->window->height = height;
++	r->window->format = r->format;
++	r->window->image_reader = r;
+ 	*reader = r;
+ 	return 0;
+ }
+@@ -666,9 +777,29 @@ void AImageReader_delete(AImageReader *reader)
+ {
+ 	if (!reader)
+ 		return;
+-	if (reader->window)
+-		ANativeWindow_release(reader->window);
+-	free(reader);
++	struct ANativeWindow *win = NULL;
++	pthread_mutex_lock(&reader->lock);
++	reader->closed = true;
++	win = reader->window;
++	reader->window = NULL;
++	if (win)
++		win->image_reader = NULL;
++	while (reader->queue_count > 0) {
++		AImage *img = reader->queue[reader->queue_head];
++		reader->queue[reader->queue_head] = NULL;
++		reader->queue_head = (reader->queue_head + 1) % reader->queue_cap;
++		reader->queue_count--;
++		if (img) {
++			img->owner = NULL;
++			reader->refcount--;
++			free(img->data);
++			free(img);
++		}
++	}
++	pthread_mutex_unlock(&reader->lock);
++	if (win)
++		ANativeWindow_release(win);
++	image_reader_release_ref_unlocked(reader);
+ }
+ 
+ media_status_t AImageReader_getWindow(AImageReader *reader, struct ANativeWindow **window)
+@@ -715,10 +846,12 @@ media_status_t AImageReader_setImageListener(AImageReader *reader, AImageReader_
+ {
+ 	if (!reader)
+ 		return -10001;
++	pthread_mutex_lock(&reader->lock);
+ 	if (listener)
+ 		reader->listener = *listener;
+ 	else
+ 		memset(&reader->listener, 0, sizeof(reader->listener));
++	pthread_mutex_unlock(&reader->lock);
+ 	return 0;
+ }
+ 
+@@ -726,10 +859,12 @@ media_status_t AImageReader_setBufferRemovedListener(AImageReader *reader, AImag
+ {
+ 	if (!reader)
+ 		return -10001;
++	pthread_mutex_lock(&reader->lock);
+ 	if (listener)
+ 		reader->removed_listener = *listener;
+ 	else
+ 		memset(&reader->removed_listener, 0, sizeof(reader->removed_listener));
++	pthread_mutex_unlock(&reader->lock);
+ 	return 0;
+ }
+ 
+@@ -738,12 +873,61 @@ media_status_t AImageReader_acquireNextImage(AImageReader *reader, AImage **imag
+ 	if (!reader || !image)
+ 		return -10001;
+ 	*image = NULL;
+-	return -10010; /* AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE */
++	pthread_mutex_lock(&reader->lock);
++	if (reader->acquired_count >= reader->max_images) {
++		pthread_mutex_unlock(&reader->lock);
++		return -10009; /* AMEDIA_IMGREADER_MAX_IMAGES_ACQUIRED */
++	}
++	if (reader->queue_count <= 0) {
++		pthread_mutex_unlock(&reader->lock);
++		return -10010; /* AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE */
++	}
++	AImage *img = reader->queue[reader->queue_head];
++	reader->queue[reader->queue_head] = NULL;
++	reader->queue_head = (reader->queue_head + 1) % reader->queue_cap;
++	reader->queue_count--;
++	img->acquired = true;
++	reader->acquired_count++;
++	pthread_mutex_unlock(&reader->lock);
++	*image = img;
++	return 0;
+ }
+ 
+ media_status_t AImageReader_acquireLatestImage(AImageReader *reader, AImage **image)
+ {
+-	return AImageReader_acquireNextImage(reader, image);
++	if (!reader || !image)
++		return -10001;
++	*image = NULL;
++	pthread_mutex_lock(&reader->lock);
++	if (reader->acquired_count >= reader->max_images) {
++		pthread_mutex_unlock(&reader->lock);
++		return -10009; /* AMEDIA_IMGREADER_MAX_IMAGES_ACQUIRED */
++	}
++	if (reader->queue_count <= 0) {
++		pthread_mutex_unlock(&reader->lock);
++		return -10010; /* AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE */
++	}
++	while (reader->queue_count > 1) {
++		AImage *old = reader->queue[reader->queue_head];
++		reader->queue[reader->queue_head] = NULL;
++		reader->queue_head = (reader->queue_head + 1) % reader->queue_cap;
++		reader->queue_count--;
++		if (old) {
++			old->owner = NULL;
++			reader->refcount--;
++			free(old->data);
++			free(old);
++		}
++	}
++	AImage *img = reader->queue[reader->queue_head];
++	reader->queue[reader->queue_head] = NULL;
++	reader->queue_head = (reader->queue_head + 1) % reader->queue_cap;
++	reader->queue_count--;
++	img->acquired = true;
++	reader->acquired_count++;
++	pthread_mutex_unlock(&reader->lock);
++	*image = img;
++	return 0;
+ }
+ 
+ media_status_t AImageReader_acquireNextImageAsync(AImageReader *reader, AImage **image, int *acquireFenceFd)
+@@ -764,8 +948,20 @@ void AImage_delete(AImage *image)
+ {
+ 	if (!image)
+ 		return;
++	AImageReader *owner = image->owner;
++	bool was_acquired = image->acquired;
++	image->owner = NULL;
+ 	free(image->data);
+ 	free(image);
++	if (owner) {
++		if (was_acquired) {
++			pthread_mutex_lock(&owner->lock);
++			if (owner->acquired_count > 0)
++				owner->acquired_count--;
++			pthread_mutex_unlock(&owner->lock);
++		}
++		image_reader_release_ref_unlocked(owner);
++	}
+ }
+ 
+ void AImage_deleteAsync(AImage *image, int releaseFenceFd)
+diff --git a/src/libandroid/native_window.c b/src/libandroid/native_window.c
+index 73d44a8..4e023ab 100644
+--- a/src/libandroid/native_window.c
++++ b/src/libandroid/native_window.c
+@@ -1,3 +1,5 @@
++#include <string.h>
++#include <time.h>
+ /*
+  * parts of this file originally from AOSP:
+  *
+@@ -128,6 +130,7 @@ void ANativeWindow_release(struct ANativeWindow *native_window)
+ 		} else if (native_window->x11_display) {
+ 			XDestroyWindow(native_window->x11_display, native_window->egl_window);
+ 		}
++		free(native_window->staging_pixels);
+ 		free(native_window);
+ 	}
+ }
+@@ -157,7 +160,9 @@ int32_t ANativeWindow_getHeight(struct ANativeWindow *native_window)
+  */
+ int32_t ANativeWindow_getFormat(ANativeWindow *window)
+ {
+-	return -1;
++	if (window && window->format > 0)
++		return window->format;
++	return 1; /* WINDOW_FORMAT_RGBA_8888 */
+ }
+ 
+ /**
+@@ -177,40 +182,86 @@ int32_t ANativeWindow_getFormat(ANativeWindow *window)
+  * \param format one of AHARDWAREBUFFER_FORMAT_* constants.
+  * \return 0 for success, or a negative value on error.
+  */
++static int32_t pixel_bytes_for_format(int32_t format)
++{
++	if (format == 4) /* WINDOW_FORMAT_RGB_565 */
++		return 2;
++	if (format == 3) /* WINDOW_FORMAT_RGB_888 */
++		return 3;
++	return 4; /* RGBA_8888 / RGBX_8888 default */
++}
++
+ int32_t ANativeWindow_setBuffersGeometry(ANativeWindow *window,
+                                          int32_t width, int32_t height, int32_t format)
+ {
+-	return -1;
++	if (!window)
++		return -22; /* -EINVAL */
++	if (width > 0)
++		window->width = width;
++	if (height > 0)
++		window->height = height;
++	if (format > 0)
++		window->format = format;
++	return 0;
+ }
+ 
+-/**
+- * Lock the window's next drawing surface for writing.
+- * inOutDirtyBounds is used as an in/out parameter, upon entering the
+- * function, it contains the dirty region, that is, the region the caller
+- * intends to redraw. When the function returns, inOutDirtyBounds is updated
+- * with the actual area the caller needs to redraw -- this region is often
+- * extended by {@link ANativeWindow_lock}.
+- *
+- * \return 0 for success, or a negative value on error.
+- */
+-
+-typedef void ARect;
++typedef struct ARect {
++	int32_t left;
++	int32_t top;
++	int32_t right;
++	int32_t bottom;
++} ARect;
+ 
+ int32_t ANativeWindow_lock(ANativeWindow *window, ANativeWindow_Buffer *outBuffer,
+                            ARect *inOutDirtyBounds)
+ {
+-	return -1;
++	if (!window || !outBuffer || !window->image_reader)
++		return -22;
++	int32_t w = window->width;
++	int32_t h = window->height;
++	if (w <= 0 || h <= 0)
++		return -22;
++	int32_t fmt = window->format > 0 ? window->format : 1;
++	int32_t bpp = pixel_bytes_for_format(fmt);
++	int32_t stride_bytes = w * bpp;
++	size_t needed = (size_t)stride_bytes * (size_t)h;
++	if (!window->staging_pixels || window->staging_width != w || window->staging_height != h || window->staging_stride != stride_bytes) {
++		uint8_t *buf = calloc(1, needed);
++		if (!buf)
++			return -12; /* -ENOMEM */
++		free(window->staging_pixels);
++		window->staging_pixels = buf;
++		window->staging_width = w;
++		window->staging_height = h;
++		window->staging_stride = stride_bytes;
++	}
++	memset(outBuffer, 0, sizeof(*outBuffer));
++	outBuffer->width = w;
++	outBuffer->height = h;
++	outBuffer->stride = w;
++	outBuffer->format = fmt;
++	outBuffer->bits = window->staging_pixels;
++	if (inOutDirtyBounds) {
++		inOutDirtyBounds->left = 0;
++		inOutDirtyBounds->top = 0;
++		inOutDirtyBounds->right = w;
++		inOutDirtyBounds->bottom = h;
++	}
++	return 0;
+ }
+ 
+-/**
+- * Unlock the window's drawing surface after previously locking it,
+- * posting the new buffer to the display.
+- *
+- * \return 0 for success, or a negative value on error.
+- */
+ int32_t ANativeWindow_unlockAndPost(ANativeWindow *window)
+ {
+-	return -1;
++	if (!window || !window->image_reader || !window->staging_pixels)
++		return -22;
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	int64_t ts_ns = (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
++	int32_t fmt = window->format > 0 ? window->format : 1;
++	atl_image_reader_submit_frame(window->image_reader, window->staging_pixels,
++	                              window->staging_width, window->staging_height,
++	                              fmt, window->staging_stride, ts_ns);
++	return 0;
+ }
+ 
+ int32_t ANativeWindow_setFrameRate(ANativeWindow *window, float frameRate, int8_t compatibility)
+diff --git a/src/libandroid/native_window.h b/src/libandroid/native_window.h
+index de8186f..3a84882 100644
+--- a/src/libandroid/native_window.h
++++ b/src/libandroid/native_window.h
+@@ -15,8 +15,16 @@ struct ANativeWindow {
+ 	int refcount;
+ 	int width;
+ 	int height;
++	int32_t format;
++	void *image_reader;
++	uint8_t *staging_pixels;
++	int32_t staging_width;
++	int32_t staging_height;
++	int32_t staging_stride;
+ };
+ 
++void atl_image_reader_submit_frame(void *reader_ptr, const uint8_t *pixels, int32_t width, int32_t height, int32_t format, int32_t row_stride, int64_t timestamp_ns);
++
+ struct ANativeWindow *ANativeWindow_fromSurface(JNIEnv *env, jobject surface);
+ EGLSurface bionic_eglCreateWindowSurface(EGLDisplay display, EGLConfig config, struct ANativeWindow *native_window, EGLint const *attrib_list);
+ EGLBoolean bionic_eglDestroySurface(EGLDisplay display, EGLSurface surface);
+diff --git a/src/main-executable/css/default-stylesheet.css b/src/main-executable/css/default-stylesheet.css
+index c1a5d29..a178dc6 100644
+--- a/src/main-executable/css/default-stylesheet.css
++++ b/src/main-executable/css/default-stylesheet.css
+@@ -17,17 +17,7 @@
+ 	text-transform: uppercase;
+ }
+ 
+-.ATL-text-align-left > * {
+-	text-align: left;
+-}
+-
+-.ATL-text-align-center > * {
+-	text-align: center;
+-}
+-
+-.ATL-text-align-right > * {
+-	text-align: right;
+-}
++/* Horizontal text alignment is applied natively via GtkLabel xalign/justify in TextView. */
+ 
+ .ATL-no-background {
+ 	background-color: rgba(0,0,0,0);
