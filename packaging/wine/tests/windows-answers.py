@@ -26,6 +26,9 @@ LIBRARIES = {
     "crash": [],
     "text": ["-lgdi32", "-lusp10"],
     "added-fonts": ["-lgdi32"],
+    "new-fonts": ["-lgdi32", "-ladvapi32"],
+    "font-versions": ["-lgdi32"],
+    "font-names": ["-lgdi32", "-ldwrite"],
     "standard-handles": [],
     "letters": ["-lgdi32"],
     "text-threads": ["-lgdi32", "-lusp10"],
@@ -97,6 +100,91 @@ removed 1: 0
 removed again: 0
 added from a file 1: 1
 removed 1: 0
+""",
+    "new-fonts": """this program looks: 0, here 0, new program 0
+this program adds: 1, here 1, new program 1
+another program adds: 1, here 1, new program 1
+this program removes: 1, here 1, new program 1
+another program removes: 1, here 0, new program 0
+this program removes: 0, here 0, new program 0
+another program adds: 1, here 1, new program 1
+this program removes: 1, here 0, new program 0
+this program adds for itself: 1, here 1, new program 0
+this program removes: 0, here 1, new program 0
+another program removes for itself: 0, here 1, new program 0
+this program adds: 1, here 1, new program 1
+this program removes for itself: 1, here 1, new program 1
+another program removes: 1, here 0, new program 0
+another program adds for itself: 1, here 0, new program 0
+""",
+    "font-versions": """ +1 for all: 1 +2 for all: 1 -2: 1 +2 for all: 1 -1: 2 +1 for all: 2 -2: 1 -1: 0
+ +2 for all: 2 +1 for all: 2 -1: 2 +1 for all: 2 -2: 1 +2 for all: 1 -1: 2 -2: 0
+ +1 for all: 1 +2 own: 2 -2: 1 +2 own: 2 -1: 2 +1 for all: 2 -2: 1 -1: 0
+ +2 for all: 2 +1 own: 1 -1: 2 +1 own: 1 -2: 1 +2 for all: 1 -1: 2 -2: 0
+ +1 for all: 1 +2 memory: 2 -2: 1 +2 memory: 2 -1: 2 +1 for all: 2 -2: 1 -1: 0
+ +2 for all: 2 +1 memory: 1 -1: 2 +1 memory: 1 -2: 1 +2 for all: 1 -1: 2 -2: 0
+ +1 own: 1 +2 own: 1 -2: 1 +2 own: 1 -1: 2 +1 own: 2 -2: 1 -1: 0
+ +2 own: 2 +1 own: 2 -1: 2 +1 own: 2 -2: 1 +2 own: 1 -1: 2 -2: 0
+ +1 own: 1 +2 memory: 1 -2: 1 +2 memory: 1 -1: 2 +1 own: 2 -2: 1 -1: 0
+ +2 own: 2 +1 memory: 2 -1: 2 +1 memory: 2 -2: 1 +2 own: 1 -1: 2 -2: 0
+ +1 memory: 1 +2 memory: 1 -2: 1 +2 memory: 1 -1: 2 +1 memory: 2 -2: 1 -1: 0
+ +2 memory: 2 +1 memory: 2 -1: 2 +1 memory: 2 -2: 1 +2 memory: 1 -1: 2 -2: 0
+ +3 for all: 3 +1 for all: 3 +2 memory: 2 -3: 2 -2: 1 -1: 0
+""",
+    "font-names": """four styles
+  Zz
+    Regular 400/5/0
+    Italic 400/5/2
+    Bold 700/5/0
+    Bold Italic 700/5/2
+    Oblique 400/5/1 made 2
+    Bold Oblique 700/5/1 made 2
+one style
+  Zz
+    Regular 400/5/0
+    Oblique 400/5/1 made 2
+    Bold 700/5/0 made 1
+    Bold Oblique 700/5/1 made 3
+weight in the family
+  Zz
+    Light 300/5/0
+    Regular 400/5/0
+    Black 900/5/0
+    Light Oblique 300/5/1 made 2
+    Oblique 400/5/1 made 2
+    Black Oblique 900/5/1 made 2
+typographic names
+  Zz
+    Regular 400/5/0
+    Semibold 600/5/0
+    Oblique 400/5/1 made 2
+    Semibold Oblique 600/5/1 made 2
+  Zz Semilight
+    Italic 350/5/2
+    Italic Bold 700/5/2 made 1
+narrow
+  Zz
+    Regular 400/5/0
+    Narrow 400/3/0
+    Narrow Bold 700/3/0
+    Oblique 400/5/1 made 2
+    Narrow Oblique 400/3/1 made 2
+    Bold 700/5/0 made 1
+    Bold Oblique 700/5/1 made 3
+    Narrow Bold Oblique 700/3/1 made 2
+other words
+  Zz Rounded MT
+    Bold 700/5/0
+    Bold Oblique 700/5/1 made 2
+  Zz Book
+    Regular 400/5/0
+    Oblique 400/5/1 made 2
+    Bold 700/5/0 made 1
+    Bold Oblique 700/5/1 made 3
+italic in the family
+  Zz Old
+    Italic 400/5/2
+    Italic Bold 700/5/2 made 1
 """,
     "standard-handles": """program: standard handles were given: 1, they are the same: 1
 child without own handles: standard handles were given: 0, they are the same: 1
@@ -324,8 +412,15 @@ def linked_fonts() -> list[str]:
     return fonts
 
 
+# Windows reads the list of installed fonts only when it starts, so new-fonts.c looks at that part only with Wine.
+INSTALLED_FONTS = """installed: new program 1, next program 1
+not installed any more: new program 0
+"""
+
+
 def with_wine(wine: str, folder: Path) -> dict[str, str]:
     """Run the programs with Wine in a new prefix, with the settings of NeoDesk for crashes and fonts."""
+    EXPECTED["new-fonts"] += INSTALLED_FONTS
     build(folder)
     os.environ |= {"WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all"}
     commands = [["wineboot", "--init"]]
