@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
 use neodesk_core::compositor::{Backend, Mode, MonitorConfig};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
+    wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -4791,6 +4791,14 @@ struct SmoothScrollClient {
     configured: bool,
     axis_values: Vec<f64>,
     axis_stops: usize,
+    /// Serial of the last button press.
+    press_serial: Option<u32>,
+    data_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
+    /// `wl_surface.frame` callbacks that came.
+    frames: usize,
+    /// How many drags were canceled, and how many ended with a drop.
+    drags_canceled: usize,
+    drops: usize,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for SmoothScrollClient {
@@ -4809,6 +4817,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for SmoothScrollClient {
                 "xdg_wm_base" => state.wm_base = Some(reg.bind(name, version.min(2), qh, ())),
                 "wl_seat" => state.seat = Some(reg.bind(name, version.min(8), qh, ())),
                 "zwlr_virtual_pointer_manager_v1" => state.vptr_mgr = Some(reg.bind(name, version.min(2), qh, ())),
+                "wl_data_device_manager" => state.data_manager = Some(reg.bind(name, version.min(3), qh, ())),
                 _ => {}
             }
         }
@@ -4942,6 +4951,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for SmoothScrollClient {
             } => {
                 state.axis_stops += 1;
             }
+            wl_pointer::Event::Button {
+                serial,
+                state: wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed),
+                ..
+            } => {
+                state.press_serial = Some(serial);
+            }
             _ => {}
         }
     }
@@ -4967,6 +4983,195 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for SmoothScrollClient {
         _: &QueueHandle<Self>,
     ) {
     }
+}
+
+impl Dispatch<wl_data_device_manager::WlDataDeviceManager, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_data_device_manager::WlDataDeviceManager,
+        _: wl_data_device_manager::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_data_source::WlDataSource, ()> for SmoothScrollClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_data_source::WlDataSource,
+        event: wl_data_source::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Cancelled => state.drags_canceled += 1,
+            wl_data_source::Event::DndDropPerformed => state.drops += 1,
+            _ => {}
+        }
+    }
+}
+impl Dispatch<wl_data_offer::WlDataOffer, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_data_offer::WlDataOffer,
+        _: wl_data_offer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_data_device::WlDataDevice, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_data_device::WlDataDevice,
+        _: wl_data_device::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+
+    wayland_client::event_created_child!(Self, wl_data_device::WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, ())
+    ]);
+}
+impl Dispatch<wl_callback::WlCallback, ()> for SmoothScrollClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        state.frames += 1;
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one drag to a drop, one that is canceled
+fn the_picture_of_a_drag_follows_the_pointer_until_the_drop() -> TestResult {
+    use std::os::fd::AsFd as _;
+    use std::os::unix::fs::FileExt as _;
+
+    const GREEN: [u8; 4] = [0x30, 0xc0, 0x20, 0xff]; // blue, green, red
+    const BTN_LEFT: u32 = 0x110;
+    const KEY_ESC: u32 = 1;
+    const FULL: i32 = 1280 * 800 * 4;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-drag-picture";
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let socket_path = runtime.join(wayland_name);
+    let conn = Connection::from_socket(UnixStream::connect(&socket_path)?)?;
+    let mut queue = conn.new_event_queue::<SmoothScrollClient>();
+    let qh = queue.handle();
+    let mut st = SmoothScrollClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+    queue.roundtrip(&mut st)?;
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let vptr = st.vptr_mgr.as_ref().ok_or("missing vptr_mgr")?.create_virtual_pointer(None, &qh, ());
+
+    // A black window, and a green picture of 100 x 40.
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(FULL + 100 * 40 * 4)?)?;
+    file.write_all_at(&GREEN.repeat(100 * 40), u64::try_from(FULL)?)?;
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?;
+    let pool = shm.create_pool(file.as_fd(), FULL + 100 * 40 * 4, &qh, ());
+    let surf = comp.create_surface(&qh, ());
+    let wm = st.wm_base.as_ref().ok_or("missing xdg_wm_base")?;
+    let _toplevel = wm.get_xdg_surface(&surf, &qh, ()).get_toplevel(&qh, ());
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+    surf.attach(Some(&pool.create_buffer(0, 1280, 800, 1280 * 4, wl_shm::Format::Xrgb8888, &qh, ())), 0, 0);
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+
+    let to = |x: u32, y: u32| {
+        vptr.motion_absolute(10, x, y, 1280, 800);
+        vptr.frame();
+    };
+    // Where the picture's corners are, None when it is not on the screen.
+    let shown = || -> Result<Option<[usize; 4]>, Box<dyn Error>> {
+        let shot = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)?;
+        let (greens, _) = shot.pixels.as_chunks::<4>();
+        let at = |i: usize| (i % 1280, i / 1280);
+        let green: Vec<_> =
+            greens.iter().enumerate().filter(|(_, p)| p[..3] == GREEN[..3]).map(|(i, _)| at(i)).collect();
+        let (Some(first), Some(last)) = (green.first(), green.last()) else { return Ok(None) };
+        assert_eq!(green.len(), 100 * 40, "all of it, from {first:?} to {last:?}");
+        Ok(Some([first.0, first.1, last.0, last.1]))
+    };
+
+    to(300, 400);
+    vptr.button(11, BTN_LEFT, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    let manager = st.data_manager.as_ref().ok_or("missing wl_data_device_manager")?.clone();
+    let source = manager.create_data_source(&qh, ());
+    source.offer("text/plain".to_owned());
+    let device = manager.get_data_device(st.seat.as_ref().ok_or("missing wl_seat")?, &qh, ());
+    let picture = comp.create_surface(&qh, ());
+    device.start_drag(Some(&source), &surf, Some(&picture), st.press_serial.ok_or("the window got no click")?);
+    picture.attach(Some(&pool.create_buffer(FULL, 100, 40, 400, wl_shm::Format::Argb8888, &qh, ())), 0, 0);
+    picture.damage_buffer(0, 0, 100, 40);
+    picture.frame(&qh, ());
+    picture.commit();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([300, 400, 399, 439]), "at the pointer");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while st.frames == 0 && Instant::now() < deadline {
+        queue.roundtrip(&mut st)?;
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(st.frames, 1, "the app can go on drawing the picture");
+
+    to(700, 200);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([700, 200, 799, 239]), "it follows the pointer");
+    picture.offset(-30, -10);
+    picture.commit();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([670, 190, 769, 229]), "the app moves it: the point it was taken at");
+
+    vptr.button(12, BTN_LEFT, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, None, "gone with the drop");
+
+    // Esc cancels the next one: at once, and letting go of the button drops nothing.
+    let client = NeoDeskComp::new(&control_sock);
+    vptr.button(13, BTN_LEFT, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    let source = manager.create_data_source(&qh, ());
+    source.offer("text/plain".to_owned());
+    let picture = comp.create_surface(&qh, ());
+    device.start_drag(Some(&source), &surf, Some(&picture), st.press_serial.ok_or("the window got no click")?);
+    picture.attach(Some(&pool.create_buffer(FULL, 100, 40, 400, wl_shm::Format::Argb8888, &qh, ())), 0, 0);
+    picture.commit();
+    (st.drags_canceled, st.drops) = (0, 0);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([700, 200, 799, 239]));
+    client.inject_key(KEY_ESC, true)?;
+    client.inject_key(KEY_ESC, false)?;
+    queue.roundtrip(&mut st)?;
+    assert_eq!((shown()?, st.drags_canceled, st.drops), (None, 1, 0));
+    vptr.button(14, BTN_LEFT, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    assert_eq!((st.drags_canceled, st.drops), (1, 0), "it was over before the button was let go");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
 }
 
 #[test]

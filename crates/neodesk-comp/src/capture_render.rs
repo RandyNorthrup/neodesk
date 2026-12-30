@@ -291,6 +291,14 @@ fn build_capture_output_elements(
         }
     }
     let cursor_count = elements.len();
+    if let Some((picture, place)) = state.drag_picture_on(out_geo) {
+        let place = place.to_physical(scale).to_i32_round();
+        elements.extend(
+            render_elements_from_surface_tree(renderer, picture, place, scale, 1.0, Kind::Unspecified)
+                .into_iter()
+                .map(CaptureOutputElement::Surface),
+        );
+    }
 
     // Apply Night Light warm tint on headless / non-CRTC capture outputs when a non-identity LUT is active (`H183`).
     if let Some(lut) = state.protocols.output_gamma.get(&output.name())

@@ -19,11 +19,13 @@ use neodesk_core::config;
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
 use smithay::backend::drm::DrmNode;
-use smithay::backend::input::{ButtonState, InputTime, KeyState};
+use smithay::backend::input::{ButtonState, InputTime, KeyState, TouchSlot};
+use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::desktop::{
     PopupKind, PopupManager, Space, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords,
     layer_map_for_output,
 };
+use smithay::input::dnd::GrabType;
 use smithay::input::keyboard::{FilterResult, Keycode};
 use smithay::input::pointer::{ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent};
 use smithay::input::{Seat, SeatState};
@@ -530,6 +532,17 @@ pub enum SessionLockState {
     Locked,
 }
 
+/// The picture of what is being dragged: a surface of the app the drag comes from.
+#[derive(Debug, Clone)]
+pub struct DragPicture {
+    /// The surface that shows it.
+    pub surface: WlSurface,
+    /// Its top left corner relative to the pointer or finger: the app moves it with `wl_surface.offset`.
+    pub offset: Point<i32, Logical>,
+    /// The finger that drags and where it is; None for a drag with the pointer.
+    pub finger: Option<(TouchSlot, Point<f64, Logical>)>,
+}
+
 /// Interactive pointer move or resize operation in progress on a managed window.
 #[derive(Debug, Clone)]
 pub struct WindowGrab {
@@ -938,7 +951,7 @@ pub struct NeoDeskComp {
     /// Touch devices by device id, with what they report about their panels (see [`crate::touch`]).
     pub touch_devices: HashMap<String, crate::touch::TouchDevice>,
     /// The touch slots (fingers) currently down.
-    pub touch_slots: HashSet<smithay::backend::input::TouchSlot>,
+    pub touch_slots: HashSet<TouchSlot>,
     /// Recogniser for touchscreen edge swipes, 3-finger swipes, 2-finger pinch, and long-press right-click.
     pub touch_gestures: crate::touch::TouchGestureTracker,
     /// Active 3-finger touchpad swipe accumulator `(fingers, dx, dy)`.
@@ -965,6 +978,10 @@ pub struct NeoDeskComp {
     pub border_cursor_override: Option<CursorIcon>,
     /// Active interactive pointer window move/resize grab, if any.
     pub active_grab: Option<WindowGrab>,
+    /// What an app's data is being dragged with (`None`: nothing is dragged).
+    pub dragging: Option<GrabType>,
+    /// The picture of what is being dragged, if the app gave one.
+    pub drag_picture: Option<DragPicture>,
     /// `app_id`s registered as drop-down overlay (scratchpad) windows by a `@scratchpad` shortcut.
     pub scratchpad_apps: HashSet<String>,
     /// Tracks whether any non-modifier key was pressed while Super was held (for lone Super-tap).
@@ -1138,6 +1155,8 @@ impl NeoDeskComp {
             cursor_status: CursorImageStatus::default_named(),
             border_cursor_override: None,
             active_grab: None,
+            dragging: None,
+            drag_picture: None,
             scratchpad_apps: HashSet::new(),
             super_chord_dirty: false,
             shortcuts,
@@ -1599,6 +1618,12 @@ impl NeoDeskComp {
         {
             return output.current_scale().fractional_scale();
         }
+        if let Some(picture) = &self.drag_picture
+            && picture.surface.id() == id
+            && let Some(output) = self.output_at_point(self.drag_picture_place(picture))
+        {
+            return output.current_scale().fractional_scale();
+        }
         if let Some((out_name, _)) = self.lock_surfaces.iter().find(|(_, ls)| ls.wl_surface().id() == id)
             && let Some(output) = self.outputs.iter().find(|o| o.name() == *out_name)
         {
@@ -1698,13 +1723,20 @@ impl NeoDeskComp {
             .cloned()
     }
 
-    /// Push the current output's `wl_output.enter` / `leave` and fractional scale onto a client cursor surface
-    /// whenever the cursor changes or moves onto a different output.
+    /// Push the current output's `wl_output.enter` / `leave` and fractional scale onto a client cursor surface and the
+    /// picture of a drag whenever they change or move onto a different output.
     pub fn sync_cursor_surface_output(&self) {
-        let CursorImageStatus::Surface(surf) = &self.cursor_status else {
-            return;
-        };
-        let Some(current) = self.output_at_point(self.pointer_location) else {
+        if let CursorImageStatus::Surface(surf) = &self.cursor_status {
+            self.sync_surface_output_at(surf, self.pointer_location);
+        }
+        if let Some(picture) = &self.drag_picture {
+            self.sync_surface_output_at(&picture.surface, self.drag_picture_place(picture));
+        }
+    }
+
+    /// Tell `surf`, which moves with the pointer or a finger at `place`, which output it is on, and its scale.
+    fn sync_surface_output_at(&self, surf: &WlSurface, place: Point<f64, Logical>) {
+        let Some(current) = self.output_at_point(place) else {
             return;
         };
         for output in &self.outputs {
@@ -1715,6 +1747,38 @@ impl NeoDeskComp {
             }
         }
         set_tree_fractional_scale(surf, current.current_scale().fractional_scale());
+    }
+
+    /// Where the pointer or the finger that drags `picture` is.
+    fn drag_picture_place(&self, picture: &DragPicture) -> Point<f64, Logical> {
+        picture.finger.map_or(self.pointer_location, |(_, place)| place)
+    }
+
+    /// The picture of the drag under way and where its top left corner goes on `out_geo`, relative to that output, if
+    /// the pointer or finger that drags is there. While the screen is locked there is none: the drag is an app's.
+    pub(crate) fn drag_picture_on(
+        &self,
+        out_geo: Rectangle<i32, Logical>,
+    ) -> Option<(&WlSurface, Point<f64, Logical>)> {
+        let picture = self.drag_picture.as_ref().filter(|picture| picture.surface.alive() && !self.is_locked())?;
+        let place = self.drag_picture_place(picture);
+        out_geo
+            .to_f64()
+            .contains(place)
+            .then(|| (&picture.surface, place + picture.offset.to_f64() - out_geo.loc.to_f64()))
+    }
+
+    /// Let the picture of the drag under way draw its next frame, if it is on `output`. True if a barrier it waited
+    /// for (`wp_fifo_v1`, `wp_commit_timing_v1`) was released.
+    #[must_use]
+    pub fn send_drag_picture_frame(&self, output: &Output, time: Duration) -> bool {
+        let shown = self.space.output_geometry(output).and_then(|geo| self.drag_picture_on(geo));
+        let Some((surface, _)) = shown else {
+            return false;
+        };
+        let no_throttle = Some(Duration::ZERO);
+        send_frames_surface_tree(surface, output, time, no_throttle, |_, _| Some(output.clone()));
+        Self::release_surface_frame_barriers(surface, Clock::<Monotonic>::new().now().into())
     }
 
     /// Push each output's fractional scale (and `wl_output` enter for lock surfaces) to every window, layer surface,
@@ -3098,6 +3162,7 @@ impl NeoDeskComp {
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
+        let mut cancel_drag = false;
         keyboard.input::<(), _>(self, keycode, key_state, serial, time, |comp, mods, keysym| {
             let sym = keysym.modified_sym();
             let name = smithay::input::keyboard::xkb::keysym_get_name(sym);
@@ -3131,6 +3196,10 @@ impl NeoDeskComp {
             if key_state == KeyState::Pressed {
                 if !comp.is_locked() && name.eq_ignore_ascii_case("Escape") {
                     comp.emit_event(&Event::EscapePressed);
+                    if comp.dragging.is_some() {
+                        cancel_drag = true; // and nothing else: the app would close a dialog, for example
+                        return FilterResult::Intercept(());
+                    }
                 }
                 if is_super_key {
                     comp.super_chord_dirty = false;
@@ -3158,6 +3227,9 @@ impl NeoDeskComp {
             }
             FilterResult::Forward
         });
+        if cancel_drag {
+            self.cancel_drag(serial, time);
+        }
     }
 
     /// Inject a system-wide Linux evdev key press or release into the live compositor keyboard pipeline
