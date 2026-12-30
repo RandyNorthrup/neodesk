@@ -1234,6 +1234,10 @@ fn build_atl_sandbox_command(
     let allow_pictures = declared_media.pictures && granted_media.pictures;
     let allow_music = declared_media.music && granted_media.music;
     let allow_videos = declared_media.videos && granted_media.videos;
+    let allow_microphone = declared_media.microphone && granted_media.microphone;
+    if allow_microphone {
+        cmd.args(["--setenv", "NEODESK_ALLOW_MICROPHONE", "1"]);
+    }
     if allow_pictures || allow_music || allow_videos {
         cmd.args(["--dir", SANDBOX_MEDIA_DIR]);
         if allow_pictures {

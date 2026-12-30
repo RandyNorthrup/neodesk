@@ -1004,14 +1004,14 @@ impl NeoDeskComp {
         let compositor_state = CompositorState::new::<Self>(&display_handle);
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
-        let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
+        let unsandboxed = |client: &smithay::reexports::wayland_server::Client| {
+            client.get_data::<ClientState>().is_none_or(|d| !d.is_sandboxed())
+        };
+        let layer_shell_state = WlrLayerShellState::new_with_filter::<Self, _>(&display_handle, unsandboxed);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&display_handle);
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&display_handle);
-        let unsandboxed = |client: &smithay::reexports::wayland_server::Client| {
-            client.get_data::<ClientState>().is_none_or(|d| !d.is_sandboxed())
-        };
         let ext_data_control_state =
             ExtDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), unsandboxed);
         let wlr_data_control_state =
@@ -1079,7 +1079,10 @@ impl NeoDeskComp {
             drm_lease_states: HashMap::new(),
             active_drm_leases: HashMap::new(),
             drm_lease_request_fn: None,
-            foreign_toplevel_list_state: ForeignToplevelListState::new::<Self>(&display_handle),
+            foreign_toplevel_list_state: ForeignToplevelListState::new_with_filter::<Self>(
+                &display_handle,
+                unsandboxed,
+            ),
             xwayland_shell_state: XWaylandShellState::new::<Self>(&display_handle),
             xwm: None,
             xwayland_client: None,

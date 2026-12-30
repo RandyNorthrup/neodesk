@@ -4653,11 +4653,15 @@ fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> T
     assert!(sb_st.advertised_globals.iter().any(|g| g == "wl_compositor"), "sandboxed client must get wl_compositor");
     for restricted in [
         "wp_security_context_manager_v1",
+        "zwlr_layer_shell_v1",
+        "ext_foreign_toplevel_list_v1",
         "zwp_input_method_manager_v2",
         "ext_session_lock_manager_v1",
         "zwlr_data_control_manager_v1",
         "ext_data_control_manager_v1",
         "zwp_virtual_keyboard_manager_v1",
+        "zwlr_screencopy_manager_v1",
+        "zwlr_virtual_pointer_manager_v1",
     ] {
         assert!(
             !sb_st.advertised_globals.iter().any(|g| g == restricted),
