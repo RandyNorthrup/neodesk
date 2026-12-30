@@ -1231,7 +1231,21 @@ pub fn extract_package_icon(package_path: &Path, out_path: &Path) -> Result<(), 
 /// Render a 100% native NeoDesk `.desktop` launcher for an installed Android app with zero internal runtime branding.
 #[must_use]
 pub fn render_native_desktop_entry(app_name: &str, package_name: &str, icon_path: Option<&Path>) -> String {
+    render_native_desktop_entry_with_wm_class(app_name, package_name, package_name, icon_path)
+}
+
+/// Render a 100% native NeoDesk `.desktop` launcher bound to an explicit compositor `StartupWMClass`
+/// (such as the signer- and install-generation-bound `wp_security_context_v1` app ID).
+#[must_use]
+pub fn render_native_desktop_entry_with_wm_class(
+    app_name: &str,
+    package_name: &str,
+    startup_wm_class: &str,
+    icon_path: Option<&Path>,
+) -> String {
     let safe_name = app_name.replace(['\r', '\n'], " ").trim().to_owned();
+    let safe_wm_class = startup_wm_class.replace(['\r', '\n'], "").trim().to_owned();
+    let wm_class = if safe_wm_class.is_empty() { package_name } else { safe_wm_class.as_str() };
     let icon = icon_path.map_or_else(|| "application-x-executable".to_owned(), |p| p.to_string_lossy().into_owned());
     format!(
         "[Desktop Entry]\n\
@@ -1242,7 +1256,7 @@ pub fn render_native_desktop_entry(app_name: &str, package_name: &str, icon_path
          Icon={icon}\n\
          Terminal=false\n\
          Categories=Application;\n\
-         StartupWMClass={package_name}\n\
+         StartupWMClass={wm_class}\n\
          X-NeoDesk-Compat-Platform=android\n\
          X-NeoDesk-Compat-Package={package_name}\n"
     )

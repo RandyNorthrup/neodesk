@@ -28,7 +28,7 @@ pub use neodesk_compat_core::android::{AndroidMediaFolder, AndroidMediaGrants};
 use neodesk_compat_core::android::{
     AndroidPackageInfo, AndroidPackageKind, ApkSignatureInfo, derive_install_portal_digest, extract_package_icon,
     format_android_portal_app_id, inspect_apk_manifest, inspect_apk_permissions, inspect_package,
-    is_valid_package_name, render_native_desktop_entry, verify_apk_signature,
+    is_valid_package_name, render_native_desktop_entry_with_wm_class, verify_apk_signature,
 };
 use neodesk_core::cluster::{sha256_file_hex, sha256_hex};
 use neodesk_core::compositor::Backend as _;
@@ -420,10 +420,15 @@ pub fn load_android_media_grants(dirs: &XdgDirs, package_name: &str) -> AndroidM
         .unwrap_or_default()
 }
 
-/// Explicitly grant or revoke read-only access to one host media library for an installed app.
+/// Explicitly grant or revoke read-only access to one host media library or microphone for an installed app.
+///
+/// When revoking access (`granted == false`), any running authenticated sandbox for `package_name`
+/// is stopped and reaped under the exclusive app lock BEFORE persisting the revoked grant so live
+/// bind-mounts and `PulseAudio` proxy connections cannot continue capturing or reading revoked scopes.
 ///
 /// # Errors
-/// Returns a clean user-facing error if `package_name` is invalid or persistence fails.
+/// Returns a clean user-facing error if `package_name` is invalid, a running instance cannot be
+/// stopped cleanly, or persistence fails.
 pub fn set_android_media_grant(
     dirs: &XdgDirs,
     package_name: &str,
@@ -433,6 +438,8 @@ pub fn set_android_media_grant(
     if !is_valid_package_name(package_name) {
         return Err("Invalid application identifier.".to_owned());
     }
+    let _mutation_lock = acquire_package_mutation_lock(dirs, package_name)?;
+    let _app_lock = if granted { None } else { Some(stop_and_lock_android_app(dirs, package_name)?) };
     let mut current = load_android_media_grants(dirs, package_name);
     match folder {
         AndroidMediaFolder::Pictures => current.pictures = granted,
@@ -1511,7 +1518,14 @@ fn install_staged_android_package_only(
     let launchers_dir = dirs.data_home.join("applications");
     fs::create_dir_all(&launchers_dir).map_err(|err| format!("Could not prepare launcher folder: {err}"))?;
     let desktop_path = app_desktop_path(dirs, &info.package_name);
-    let desktop_text = render_native_desktop_entry(&info.app_name, &info.package_name, icon_opt.as_deref());
+    let startup_wm_class = resolve_android_portal_app_id(dirs, &info.package_name, &installed_base)
+        .unwrap_or_else(|_| info.package_name.clone());
+    let desktop_text = render_native_desktop_entry_with_wm_class(
+        &info.app_name,
+        &info.package_name,
+        &startup_wm_class,
+        icon_opt.as_deref(),
+    );
     fs::write(&desktop_path, desktop_text).map_err(|err| format!("Could not register app launcher: {err}"))?;
     refresh_desktop_database(&launchers_dir);
 
@@ -3293,7 +3307,14 @@ fn migrate_one_legacy_waydroid_app_dir(dirs: &XdgDirs, app_dir: &Path, raw_apks:
     } else {
         info.app_name.clone()
     };
-    let desktop_text = render_native_desktop_entry(&display_name, &info.package_name, icon_opt.as_deref());
+    let startup_wm_class = resolve_android_portal_app_id(dirs, &info.package_name, &dest_apk)
+        .unwrap_or_else(|_| info.package_name.clone());
+    let desktop_text = render_native_desktop_entry_with_wm_class(
+        &display_name,
+        &info.package_name,
+        &startup_wm_class,
+        icon_opt.as_deref(),
+    );
     fs::write(&desktop_path, desktop_text).map_err(|err| format!("Could not update migrated app launcher: {err}"))?;
     Ok(true)
 }
@@ -3965,8 +3986,11 @@ mod tests {
         assert!(app_icon_path(&dirs, &info.package_name).is_file());
         assert!(app_signer_path(&dirs, &info.package_name).is_file(), "signer must be pinned on first install");
 
+        let expected_wm_class =
+            resolve_android_portal_app_id(&dirs, &info.package_name, &installed_apk_path(&dirs, &info.package_name))
+                .expect("resolve signer-bound wm_class");
         let desktop = fs::read_to_string(app_desktop_path(&dirs, &info.package_name)).expect("read desktop");
-        assert!(desktop.contains(&format!("StartupWMClass={}", info.package_name)));
+        assert!(desktop.contains(&format!("StartupWMClass={expected_wm_class}")));
         assert!(!desktop.to_ascii_lowercase().contains("waydroid"));
 
         // Seed user data under the pinned ATL `<pkg>.apk_` directory (and a legacy `<pkg>` dir)
@@ -5623,6 +5647,73 @@ f.close()
             prepare_android_install_confirmation(&dirs, &unsigned_update).is_err(),
             "unsigned update to signed app must fail before confirmation dialog"
         );
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn revoking_media_grant_stops_and_reaps_running_authenticated_sandbox() {
+        let mut dirs = temp_dirs("revoke-stops-running");
+        let rt = dirs.home.join("run");
+        fs::create_dir_all(&rt).expect("mkdir rt");
+        dirs.runtime_dir = Some(rt);
+        let pkg = "org.example.liveaudio";
+
+        // Grant microphone access first.
+        let granted = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Microphone, true).expect("grant mic");
+        assert!(granted.microphone);
+
+        // Simulate a running authenticated sandbox holding the app lock + microphone proxy child.
+        let lock_path = app_lock_path(&dirs, pkg);
+        let ready_file = dirs.home.join("supervisor.ready");
+        let script = r#"
+import fcntl, os, subprocess, sys
+lock_path, ready_path = sys.argv[1], sys.argv[2]
+f = open(lock_path, "a+")
+os.chmod(lock_path, 0o600)
+fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+child = subprocess.Popen(["sleep", "60"])
+f.seek(0)
+f.truncate()
+f.write(f"supervisor={os.getpid()}\nchild={child.pid}\n")
+f.flush()
+with open(ready_path + ".tmp", "w") as rf:
+    rf.write(f"{os.getpid()} {child.pid}\n")
+    rf.flush()
+os.replace(ready_path + ".tmp", ready_path)
+child.wait()
+f.close()
+"#;
+        let mut sup = Command::new("python3")
+            .args(["-c", script])
+            .arg(&lock_path)
+            .arg(&ready_file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn simulated supervisor");
+
+        for _ in 0..100 {
+            if ready_file.is_file() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ready_txt = fs::read_to_string(&ready_file).expect("supervisor ready");
+        let mut parts = ready_txt.split_whitespace();
+        let _sup_pid: u32 = parts.next().expect("sup pid").parse().expect("parse sup");
+        let child_pid: u32 = parts.next().expect("child pid").parse().expect("parse child");
+
+        // Revoking Microphone access MUST stop and reap the running sandbox BEFORE returning.
+        let revoked = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Microphone, false).expect("revoke mic");
+        assert!(!revoked.microphone);
+        assert!(!load_android_media_grants(&dirs, pkg).microphone);
+
+        let sup_status = sup.wait().expect("reap supervisor");
+        assert!(sup_status.success(), "supervisor should exit once sandbox child is stopped");
+        let child_alive = kill(Pid::from_raw(i32::try_from(child_pid).expect("i32 pid")), None).is_ok();
+        assert!(!child_alive, "sandbox child MUST be stopped before media revocation returns");
 
         remove_readonly_dir_all(&dirs.home);
     }

@@ -4607,6 +4607,32 @@ fn modern_wayland_protocols_advertised_fifo_releases_and_bell_marks_urgent() -> 
     Ok(())
 }
 
+fn assert_sandboxed_app_id_locked(
+    client: &NeoDeskComp,
+    sb_st: &mut ProtoClient,
+    sb_queue: &mut EventQueue<ProtoClient>,
+    expected_app_id: &str,
+) -> TestResult {
+    let (sb_surf, sb_xdg, sb_top, _sb_file) = sb_st.map_shm_toplevel(sb_queue, "SandboxedPhisher", 0x30)?;
+    for spoof in ["org.keepassxc.KeePassXC", "firefox"] {
+        sb_top.set_app_id(spoof.to_owned());
+        sb_surf.commit();
+        sb_queue.roundtrip(sb_st)?;
+        let sb_win = client
+            .wire_windows()?
+            .into_iter()
+            .find(|w| w.title == "SandboxedPhisher")
+            .ok_or("missing SandboxedPhisher window")?;
+        assert_eq!(sb_win.wm_class, expected_app_id, "sandboxed client must not spoof wm_class to {spoof}");
+        assert_eq!(sb_win.initial_class, expected_app_id, "sandboxed client must not spoof initial_class to {spoof}");
+    }
+    sb_top.destroy();
+    sb_xdg.destroy();
+    sb_surf.destroy();
+    sb_queue.roundtrip(sb_st)?;
+    Ok(())
+}
+
 #[test]
 fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> TestResult {
     use std::os::fd::AsFd;
@@ -4668,6 +4694,10 @@ fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> T
             "sandboxed security-context client must NOT see privileged global '{restricted}'"
         );
     }
+
+    // 3b) Sandboxed client maps a toplevel and attempts to spoof trusted host app_ids (`KeePassXC`
+    //     and `firefox`): compositor MUST lock both `wm_class` and `initial_class` to the security-context app_id.
+    assert_sandboxed_app_id_locked(&client, &mut sb_st, &mut sb_queue, "org.example.Sandboxed")?;
 
     // 4) Map a normal window on the host client, then map a zero-alpha (`multiplier = 0`) surface:
     //    the zero-alpha surface must NEVER split the workspace in half.

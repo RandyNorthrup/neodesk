@@ -129,6 +129,22 @@ impl ClientState {
     pub const fn is_sandboxed(&self) -> bool {
         self.security_context.is_some()
     }
+
+    /// Authoritative compositor-enforced window class for sandboxed clients (`wp_security_context_v1`).
+    ///
+    /// Returns `Some(...)` for every client connected via a security-context listener so native code
+    /// inside a sandbox can never forge another application's `xdg_toplevel.app_id` (`wm_class`) to
+    /// hijack pinned dock entries, switchers, or window-grouping metadata.
+    #[must_use]
+    pub fn sandbox_bound_app_id(&self) -> Option<String> {
+        let ctx = self.security_context.as_ref()?;
+        if let Some(app_id) = ctx.app_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(app_id.to_owned());
+        }
+        let engine = ctx.sandbox_engine.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("unknown");
+        let instance = ctx.instance_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("unknown");
+        Some(format!("sandbox:{engine}:{instance}"))
+    }
 }
 
 impl ClientData for ClientState {
@@ -197,6 +213,9 @@ pub struct ManagedWindow {
     pub focus_rank: u64,
     /// First non-empty app ID observed when the window mapped.
     pub initial_class: String,
+    /// Authoritative `wp_security_context_v1` app ID when created by a sandboxed Wayland client
+    /// (overrides client-controlled `xdg_toplevel.app_id` across IPC, dock, switcher, and foreign toplevels).
+    pub sandbox_app_id: Option<String>,
     /// `ext-foreign-toplevel-list-v1` handle broadcast to bars/docks/switchers.
     pub foreign_handle: Option<ForeignToplevelHandle>,
     /// Where the window's frame (its geometry) last was on screen: reported while it sits on another workspace,
@@ -251,9 +270,13 @@ impl ManagedWindow {
         matches!(self.mapping, SurfaceMappingState::Unmapped)
     }
 
-    /// Current app ID (`xdg_toplevel.app_id` or X11 `WM_CLASS`).
+    /// Current app ID (`wp_security_context_v1` bound app ID for sandboxed clients, otherwise
+    /// `xdg_toplevel.app_id` or X11 `WM_CLASS`).
     #[must_use]
     pub fn app_id(&self) -> String {
+        if let Some(ref bound) = self.sandbox_app_id {
+            return bound.clone();
+        }
         if let Some(x11) = self.window.x11_surface() {
             return x11.class();
         }
@@ -2183,6 +2206,10 @@ impl NeoDeskComp {
         let rank = self.bump_focus_rank();
         let address = format!("0x{id:x}");
         let workspace = self.parent_workspace_for_window(&window).unwrap_or_else(|| self.active_workspace.clone());
+        let sandbox_app_id = window
+            .toplevel()
+            .and_then(|t| self.display_handle.get_client(t.wl_surface().id()).ok())
+            .and_then(|c| c.get_data::<ClientState>().and_then(ClientState::sandbox_bound_app_id));
         let mut managed = ManagedWindow {
             id,
             address: address.clone(),
@@ -2193,6 +2220,7 @@ impl NeoDeskComp {
             fullscreen: false,
             focus_rank: rank,
             initial_class: String::new(),
+            sandbox_app_id,
             foreign_handle: None,
             last_frame: None,
             last_size_bounds: (Size::default(), Size::default()),
