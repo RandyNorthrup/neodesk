@@ -63,7 +63,8 @@ def test_a_file_that_no_app_opens_asks_for_one(tmp_path: Path) -> None:
 
         open_item(explorer, "clip")
         assert explorer.wait(lambda: explorer.has(title, "label"))
-        assert explorer.act("Always use this app", "check box")
+        assert explorer.shell.focus("Always use this app", "check box")
+        explorer.key("space")
         assert explorer.act("OK", "button")
         assert explorer.wait(lambda: len(started(explorer)) == 1)
         chosen = started(explorer)[0]

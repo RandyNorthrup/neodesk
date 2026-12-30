@@ -971,8 +971,11 @@ impl Tab {
     /// Enter on the item that has the keyboard, or a double click on it: opens every selected item if it is one of
     /// them, as Windows does. The first click of a double click leaves only its own item selected.
     fn activate(&self, position: u32) {
-        let items =
-            if self.selection.is_selected(position) { self.selected() } else { self.model.get(position).into_iter().collect() };
+        let items = if self.selection.is_selected(position) {
+            self.selected()
+        } else {
+            self.model.get(position).into_iter().collect()
+        };
         if !items.is_empty() {
             self.emit(Event::Activated(items));
         }

@@ -774,7 +774,7 @@ impl Window {
                     self.selection_changed();
                 }
             }
-            tab::Event::Activated(item) => self.open_items_in(tab, &[item]),
+            tab::Event::Activated(items) => self.open_items_in(tab, &items),
             tab::Event::NewTab(place) => self.add_tab(place, false),
             tab::Event::Menu(item, widget, x, y) => {
                 self.set_secondary_active(false);
@@ -3268,7 +3268,7 @@ fn wire_split_events(me: &Rc<Window>, tab: &Rc<Tab>) {
                     window.selection_changed();
                 }
             }
-            tab::Event::Activated(item) => window.open_items_in(tab, &[item]),
+            tab::Event::Activated(items) => window.open_items_in(tab, &items),
             tab::Event::NewTab(place) => window.add_tab(place, false),
             tab::Event::Menu(item, widget, x, y) => {
                 window.set_secondary_active(true);
