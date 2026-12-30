@@ -608,7 +608,8 @@ fn open_android_install_confirm_window(
     let app_install = app.clone();
     let slot_install = std::rc::Rc::clone(&pending_slot);
     install_btn.connect_clicked(move |_| {
-        if let Some(confirmed) = slot_install.borrow_mut().take() {
+        let confirmed = slot_install.borrow_mut().take();
+        if let Some(confirmed) = confirmed {
             win_install.close();
             install_pending_android_with_progress(&app_install, dirs.clone(), confirmed);
         }
