@@ -32,6 +32,7 @@ LIBRARIES = {
     "links": ["-lshell32"],
     "device-names": [],
     "letter-case": [],
+    "start-minimized": ["-lgdi32"],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
@@ -190,6 +191,11 @@ parts of the name: answered
     "letter-case": """ASCII letters: 15 of 15 found, 15 changed
 other letters: 15 of 15 found, 15 changed
 a short name: 15 of 15 found, 15 changed
+""",
+    "start-minimized": """shown minimized: minimized=1
+restored: minimized=0
+minimized: minimized=1
+restored: minimized=0
 """,
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.

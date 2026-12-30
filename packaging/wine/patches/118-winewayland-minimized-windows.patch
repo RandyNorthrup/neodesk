@@ -1,0 +1,190 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Wed, 30 Dec 2026 02:40:00 -0800
+Subject: [PATCH] winewayland: Keep windows that start or become minimized.
+
+The first frame of a tiled window acknowledges its configure early and marks
+it, so that wayland_configure_window() doesn't do so again. The two ways out
+of that function for minimized windows didn't look at the mark. The second
+acknowledgment is a protocol error, and the compositor ended every program
+that showed its window minimized at the start.
+
+A configure with "active" was the sign that the user had restored the
+window, also when the compositor had sent it before it saw the request to
+minimize. The window was then forgotten as minimized, and when the program
+restored it itself, the compositor wasn't asked to show it. Wait until the
+compositor has seen the request.
+
+A restore only gave the window its old size. If it has become a tile of
+another size in the meantime, that size came with the same configure and was
+lost: the window covered half of its tile.
+
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -543,11 +543,13 @@
+         neutron_sb_configure_event(data, surface, width, height, config_state, activated);   /* NEUTRON owned-sendback */
+         /* NEUTRON app-unminimize (window.c): an activated toplevel is on screen, so the compositor un-minimized it
+          * itself (the user restored it) and there is nothing left to undo */
+-        if (activated) surface->neutron_app_minimized = surface->neutron_unmin_token = FALSE;
++        if (activated && !surface->minimize_seen)
++            surface->neutron_app_minimized = surface->neutron_unmin_token = FALSE;
+         surface->pending.width = width;
+         surface->pending.height = height;
+         surface->pending.state = config_state;
+         surface->pending.activated = activated;   /* NEUTRON app-unminimize (window.c) */
++        surface->pending.shown_again = activated && surface->neutron_min_sent && !surface->minimize_seen;
+         surface->pending.neutron_tile_edges = tile_edges;   /* NEUTRON snap-changing (window.c) */
+     }
+ 
+@@ -2474,6 +2476,7 @@
+         surface->neutron_app_minimized = FALSE;        /* NEUTRON app-unminimize: per xdg_toplevel */
+         surface->neutron_unmin_token = surface->neutron_unmin_remap = FALSE;   /* NEUTRON unminimize-activate */
+         surface->neutron_min_sent = FALSE;             /* NEUTRON minimize-once: per xdg_toplevel */
++        surface->minimize_seen = NULL;                 /* its listener destroys it */
+         surface->neutron_session_fit_width = surface->neutron_session_fit_height = 0;   /* NEUTRON session-fit */
+         surface->neutron_first_output = 0;
+         surface->neutron_followed_output = 0;          /* NEUTRON follow-once: per xdg_toplevel */
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -389,6 +389,7 @@
+     BOOL activated;   /* NEUTRON app-unminimize: the toplevel configure carried the activated state */
+     uint32_t neutron_tile_edges;   /* NEUTRON snap-changing: the tiled edges (1 left, 2 right, 4 top, 8 bottom) */
+     BOOL neutron_noack;   /* NEUTRON tiled-not-max: an acked configure applied again as a tile (never acked twice) */
++    BOOL shown_again;     /* the compositor shows the window that it had minimized for us */
+ };
+ 
+ struct wayland_window_config
+@@ -517,6 +518,7 @@
+     /* NEUTRON minimize-once (window.c): set_minimized was sent for the window's current Win32 minimize -- per
+      * xdg_toplevel, reset when Win32 has the window un-minimized again or the toplevel is destroyed */
+     BOOL neutron_min_sent;
++    struct wl_callback *minimize_seen;   /* answered once the compositor has seen the last set_minimized */
+     uint32_t neutron_first_output;
+     uint32_t neutron_followed_output;   /* NEUTRON follow-once: the output follow-output-normal last settled on */
+     DWORD neutron_follow_time;          /* NEUTRON app-move: tick of the last follow-output-normal move (the user's) */
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -1427,18 +1427,34 @@
+ }
+ 
+ /* wl_display.sync, answered on the driver's event queue */
+-static void neutron_unmin_sync(const struct wl_callback_listener *listener, HWND hwnd)
++static struct wl_callback *neutron_unmin_sync(const struct wl_callback_listener *listener, HWND hwnd)
+ {
+     struct wl_display *wrapper;
+     struct wl_callback *callback;
+ 
+-    if (!(wrapper = wl_proxy_create_wrapper(process_wayland.wl_display))) return;
++    if (!(wrapper = wl_proxy_create_wrapper(process_wayland.wl_display))) return NULL;
+     wl_proxy_set_queue((struct wl_proxy *)wrapper, process_wayland.wl_event_queue);
+     if ((callback = wl_display_sync(wrapper))) wl_callback_add_listener(callback, listener, hwnd);
+     wl_proxy_wrapper_destroy(wrapper);
+     wl_display_flush(process_wayland.wl_display);
++    return callback;
+ }
+ 
++static void minimize_seen_done(void *ctx, struct wl_callback *callback, uint32_t data)
++{
++    struct wayland_win_data *wd;
++
++    if ((wd = wayland_win_data_get(ctx)))
++    {
++        if (wd->wayland_surface && wd->wayland_surface->minimize_seen == callback)
++            wd->wayland_surface->minimize_seen = NULL;
++        wayland_win_data_release(wd);
++    }
++    wl_callback_destroy(callback);
++}
++
++static const struct wl_callback_listener minimize_seen_listener = { minimize_seen_done };
++
+ static void neutron_unmin_check_last(void *ctx, struct wl_callback *callback, uint32_t data)
+ {
+     struct wayland_win_data *wd;
+@@ -2112,6 +2128,9 @@
+             xdg_toplevel_set_minimized(surface->xdg_toplevel);
+             surface->neutron_app_minimized = TRUE;   /* NEUTRON app-unminimize: see wayland_win_data_create_wayland_surface */
+             surface->neutron_min_sent = TRUE;        /* NEUTRON minimize-once */
++            /* What the compositor sent before it saw this request doesn't undo it, even if the window was active. */
++            surface->minimize_seen = neutron_unmin_sync(&minimize_seen_listener, surface->hwnd);
++            surface->pending.shown_again = surface->requested.shown_again = surface->processing.shown_again = FALSE;
+             ERR("neutron-min-once: hwnd=%p set_minimized sent (Win32 minimized it)\n", surface->hwnd);
+         }
+         else if (surface->window.minimized && neutron_wl_diag())
+@@ -3986,6 +4005,41 @@
+ 
+ static void neutron_tp_activated(HWND hwnd);   /* NEUTRON topmost-parent */
+ 
++/* win_data locked: take over the config of a minimized window, but not its size. The first frame of a tile has
++ * acknowledged it already. Doing so twice is a protocol error, which ends the process. */
++static void ack_minimized_config(struct wayland_surface *surface)
++{
++    BOOL acked = surface->processing.neutron_noack;
++
++    surface->current = surface->processing;
++    surface->current.neutron_noack = FALSE;
++    memset(&surface->processing, 0, sizeof(surface->processing));
++    if (acked) return;
++    xdg_surface_ack_configure(surface->xdg_surface, surface->current.serial);
++    surface->neutron_rt_ack_new = TRUE;   /* NEUTRON resize-trace */
++}
++
++/* Win32 has given the window the size from before it was minimized. The config that brought it back may ask for
++ * another one, such as that of a tile whose neighbor is gone, and the compositor doesn't send that again. */
++static void apply_config_after_restore(HWND hwnd)
++{
++    struct wayland_win_data *data;
++    struct wayland_surface *surface;
++    BOOL again = FALSE;
++
++    if (!(data = wayland_win_data_get(hwnd))) return;
++    if ((surface = data->wayland_surface) && wayland_surface_is_toplevel(surface) && !surface->window.minimized &&
++        surface->current.serial && surface->current.state && !surface->requested.serial && !surface->processing.serial)
++    {
++        surface->requested = surface->current;
++        surface->requested.processed = FALSE;
++        surface->requested.neutron_noack = TRUE;
++        again = TRUE;
++    }
++    wayland_win_data_release(data);
++    if (again) NtUserPostMessage(hwnd, WM_WAYLAND_CONFIGURE, 0, 0);
++}
++
+ static void wayland_configure_window(HWND hwnd)
+ {
+     struct wayland_surface *surface;
+@@ -4304,17 +4358,14 @@
+     restoring_from_minimize = surface->window.rect.left <= -32000 &&
+                               surface->window.rect.top  <= -32000 &&
+                               surface->window.minimized &&
+-                              (surface->processing.activated || !neutron_app_unminimize_on());
++                              (surface->processing.shown_again || !neutron_app_unminimize_on());
+     if (restoring_from_minimize)
+     {
+         TRACE("hwnd=%p restoring from minimize\n", hwnd);
+-        surface->current = surface->processing;
+-        memset(&surface->processing, 0, sizeof(surface->processing));
+-        xdg_surface_ack_configure(surface->xdg_surface,
+-                                  surface->current.serial);
+-        surface->neutron_rt_ack_new = TRUE;   /* NEUTRON resize-trace */
++        ack_minimized_config(surface);
+         wayland_win_data_release(data);
+         send_message(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0);
++        apply_config_after_restore(hwnd);
+         return;
+     }
+     /* NEUTRON app-unminimize: still minimized, in Win32 and on screen. Ack only, as Windows ignores a minimized
+@@ -4322,10 +4373,7 @@
+     if (surface->window.rect.left <= -32000 && surface->window.rect.top <= -32000 && surface->window.minimized &&
+         neutron_app_unminimize_on())
+     {
+-        surface->current = surface->processing;
+-        memset(&surface->processing, 0, sizeof(surface->processing));
+-        xdg_surface_ack_configure(surface->xdg_surface, surface->current.serial);
+-        surface->neutron_rt_ack_new = TRUE;   /* NEUTRON resize-trace */
++        ack_minimized_config(surface);
+         wayland_win_data_release(data);
+         return;
+     }
