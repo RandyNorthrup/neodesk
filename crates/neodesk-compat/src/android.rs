@@ -14,27 +14,29 @@ use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::net::IpAddr;
 use std::os::fd::{AsFd, AsRawFd as _, OwnedFd};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use glib::prelude::ToVariant as _;
 use gtk::gdk_pixbuf::prelude::PixbufLoaderExt as _;
 pub use neodesk_compat_core::android::{AndroidMediaFolder, AndroidMediaGrants};
 use neodesk_compat_core::android::{
     AndroidPackageInfo, AndroidPackageKind, ApkSignatureInfo, derive_install_portal_digest, extract_package_icon,
-    format_android_portal_app_id, inspect_apk_permissions, inspect_package, is_valid_package_name,
-    render_native_desktop_entry, verify_apk_signature,
+    format_android_portal_app_id, inspect_apk_manifest, inspect_apk_permissions, inspect_package,
+    is_valid_package_name, render_native_desktop_entry, verify_apk_signature,
 };
 use neodesk_core::cluster::{sha256_file_hex, sha256_hex};
 use neodesk_core::compositor::Backend as _;
 use neodesk_core::compositor::neodesk::{NeoDeskComp, WireWindow};
 use neodesk_core::paths::XdgDirs;
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg, OFlag, fcntl};
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::{Pid, geteuid};
 use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, QueueHandle};
 use wayland_protocols::wp::security_context::v1::client::{wp_security_context_manager_v1, wp_security_context_v1};
@@ -303,8 +305,24 @@ fn list_document_portal_grants_for_app(bus: &gio::DBusConnection, app_id: &str) 
     granted
 }
 
+/// Apply a single grant migration step: invoke `revoke` ONLY when `grant` succeeded so a transient
+/// or failed `GrantPermissions` call never strips the user's existing document access (`#182`).
+fn migrate_single_portal_grant<G, R>(grant: G, revoke: R) -> bool
+where
+    G: FnOnce() -> bool,
+    R: FnOnce(),
+{
+    if grant() {
+        revoke();
+        true
+    } else {
+        false
+    }
+}
+
 /// Migrate `xdg-document-portal` grants from `old_app_id` to `new_app_id` during a verified
-/// in-place developer key rotation (`#182`), revoking the retired identity afterward.
+/// in-place developer key rotation (`#182`), revoking the retired identity ONLY after the
+/// replacement grant has been confirmed by `org.freedesktop.portal.Documents`.
 fn migrate_document_portal_grants(old_app_id: &str, new_app_id: &str) {
     if old_app_id == new_app_id {
         return;
@@ -314,27 +332,34 @@ fn migrate_document_portal_grants(old_app_id: &str, new_app_id: &str) {
     };
     for (doc_id, perms) in list_document_portal_grants_for_app(&bus, old_app_id) {
         let perm_refs: Vec<&str> = perms.iter().map(String::as_str).collect();
-        let _ = bus.call_sync(
-            Some("org.freedesktop.portal.Documents"),
-            "/org/freedesktop/portal/documents",
-            "org.freedesktop.portal.Documents",
-            "GrantPermissions",
-            Some(&(doc_id.as_str(), new_app_id, perm_refs.as_slice()).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            2000,
-            gio::Cancellable::NONE,
-        );
-        let _ = bus.call_sync(
-            Some("org.freedesktop.portal.Documents"),
-            "/org/freedesktop/portal/documents",
-            "org.freedesktop.portal.Documents",
-            "RevokePermissions",
-            Some(&(doc_id.as_str(), old_app_id, perm_refs.as_slice()).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            2000,
-            gio::Cancellable::NONE,
+        let _ = migrate_single_portal_grant(
+            || {
+                bus.call_sync(
+                    Some("org.freedesktop.portal.Documents"),
+                    "/org/freedesktop/portal/documents",
+                    "org.freedesktop.portal.Documents",
+                    "GrantPermissions",
+                    Some(&(doc_id.as_str(), new_app_id, perm_refs.as_slice()).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    2000,
+                    gio::Cancellable::NONE,
+                )
+                .is_ok()
+            },
+            || {
+                let _ = bus.call_sync(
+                    Some("org.freedesktop.portal.Documents"),
+                    "/org/freedesktop/portal/documents",
+                    "org.freedesktop.portal.Documents",
+                    "RevokePermissions",
+                    Some(&(doc_id.as_str(), old_app_id, perm_refs.as_slice()).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    2000,
+                    gio::Cancellable::NONE,
+                );
+            },
         );
     }
 }
@@ -950,18 +975,48 @@ fn safe_extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
 
 fn pick_base_apk(extracted_apks: &[PathBuf], package_name: &str) -> Option<PathBuf> {
     let pkg_apk = format!("{package_name}.apk");
+    // 1. Inspect `AndroidManifest.xml` first: a real base APK has `manifest/@split` absent,
+    //    whereas configuration/locale/ABI splits (`base-en.apk`, `base-arm64_v8a.apk`, `config.*.apk`)
+    //    declare `manifest/@split="..."`.
+    let mut manifest_base: Option<&PathBuf> = None;
+    for candidate in extracted_apks {
+        if let Some(manifest) = inspect_apk_manifest(candidate)
+            && manifest.package_name.is_some()
+            && manifest.split.is_none()
+        {
+            let matches_pkg = !package_name.is_empty() && manifest.package_name.as_deref() == Some(package_name);
+            let is_named_base = candidate.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.eq_ignore_ascii_case("base.apk")
+                    || n.eq_ignore_ascii_case("base-master.apk")
+                    || (!package_name.is_empty() && n.eq_ignore_ascii_case(&pkg_apk))
+            });
+            if matches_pkg || is_named_base {
+                return Some(candidate.clone());
+            }
+            if manifest_base.is_none() {
+                manifest_base = Some(candidate);
+            }
+        }
+    }
+    if let Some(base) = manifest_base {
+        return Some(base.clone());
+    }
+
+    // 2. Fallback by canonical base filename (`base.apk`, bundletool `base-master.apk`, `<pkg>.apk`).
     for candidate in extracted_apks {
         if let Some(name) = candidate.file_name().and_then(|n| n.to_str())
-            && (name.eq_ignore_ascii_case("base.apk") || name.eq_ignore_ascii_case(&pkg_apk))
+            && (name.eq_ignore_ascii_case("base.apk")
+                || name.eq_ignore_ascii_case("base-master.apk")
+                || (!package_name.is_empty() && name.eq_ignore_ascii_case(&pkg_apk)))
         {
             return Some(candidate.clone());
         }
     }
-    // Prefer an APK whose name does not start with `config.` or `split_config.`.
+    // 3. Final fallback: prefer an APK that does not look like a config/locale split.
     for candidate in extracted_apks {
         if let Some(name) = candidate.file_name().and_then(|n| n.to_str()) {
             let low = name.to_ascii_lowercase();
-            if !low.starts_with("config.") && !low.starts_with("split_config.") {
+            if !low.starts_with("config.") && !low.starts_with("split_config.") && !low.starts_with("base-") {
                 return Some(candidate.clone());
             }
         }
@@ -2616,7 +2671,7 @@ fn pid_is_descendant_of(mut cur_pid: u32, ancestor_pid: u32) -> bool {
     false
 }
 
-fn parse_lock_owner_pids(content: &str) -> Option<(u32, u32)> {
+fn parse_lock_owner_pids_allow_starting(content: &str) -> Option<(u32, Option<u32>)> {
     let mut supervisor = None;
     let mut child = None;
     for line in content.lines() {
@@ -2626,9 +2681,201 @@ fn parse_lock_owner_pids(content: &str) -> Option<(u32, u32)> {
             child = v.trim().parse::<u32>().ok().filter(|&p| p > 0);
         }
     }
-    match (supervisor, child) {
-        (Some(s), Some(c)) => Some((s, c)),
-        _ => None,
+    supervisor.map(|s| (s, child))
+}
+
+fn parse_lock_owner_pids(content: &str) -> Option<(u32, u32)> {
+    let (supervisor, child) = parse_lock_owner_pids_allow_starting(content)?;
+    Some((supervisor, child?))
+}
+
+fn process_matches_uid(pid: u32, expected_uid: u32) -> bool {
+    let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) else {
+        return false;
+    };
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            let mut fields = rest.split_whitespace();
+            let real_uid = fields.next().and_then(|s| s.parse::<u32>().ok());
+            let eff_uid = fields.next().and_then(|s| s.parse::<u32>().ok());
+            return real_uid == Some(expected_uid) && eff_uid == Some(expected_uid);
+        }
+    }
+    false
+}
+
+/// Kernel-authenticated proof that `pid` is owned by our effective UID and currently holds an open
+/// file descriptor referencing the exact `(st_dev, st_ino)` inode of the package lock file.
+/// Prevents arbitrary-PID signaling even across rapid PID reuse.
+fn process_holds_file_inode(pid: u32, expected_dev: u64, expected_ino: u64) -> bool {
+    if pid == 0 || !process_matches_uid(pid, geteuid().as_raw()) {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        if let Ok(meta) = fs::metadata(entry.path())
+            && meta.dev() == expected_dev
+            && meta.ino() == expected_ino
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn direct_child_pids(parent_pid: u32) -> Vec<u32> {
+    if let Ok(children) = fs::read_to_string(format!("/proc/{parent_pid}/task/{parent_pid}/children")) {
+        return children.split_whitespace().filter_map(|s| s.parse::<u32>().ok()).filter(|&p| p > 0).collect();
+    }
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        if let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok())
+            && read_proc_ppid(pid) == Some(parent_pid)
+        {
+            out.push(pid);
+        }
+    }
+    out
+}
+
+fn send_signal_to_verified_pid(pid: u32, signal: Signal) {
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    if let Ok(raw) = i32::try_from(pid) {
+        let _ = kill(Pid::from_raw(raw), signal);
+    }
+}
+
+/// Signal ONLY processes kernel-authenticated as belonging to the active lock-holding supervisor
+/// (verified via open lock-file inode `(dev, ino)` + UID match + `/proc/<pid>/status` `PPid:`
+/// ancestry), including direct sandbox grandchildren such as `bwrap` under `pasta`.
+fn signal_verified_sandbox_tree(
+    supervisor_pid: u32,
+    child_pid: Option<u32>,
+    lock_dev: u64,
+    lock_ino: u64,
+    signal: Signal,
+    include_supervisor: bool,
+) {
+    let self_pid = std::process::id();
+    let owner_uid = geteuid().as_raw();
+    if supervisor_pid == 0
+        || supervisor_pid == self_pid
+        || !process_holds_file_inode(supervisor_pid, lock_dev, lock_ino)
+    {
+        return;
+    }
+    if let Some(cpid) = child_pid
+        && cpid != self_pid
+        && process_matches_uid(cpid, owner_uid)
+        && pid_is_descendant_of(cpid, supervisor_pid)
+    {
+        for gpid in direct_child_pids(cpid) {
+            if gpid != self_pid && process_matches_uid(gpid, owner_uid) && pid_is_descendant_of(gpid, cpid) {
+                send_signal_to_verified_pid(gpid, signal);
+            }
+        }
+        send_signal_to_verified_pid(cpid, signal);
+    }
+    if include_supervisor && process_holds_file_inode(supervisor_pid, lock_dev, lock_ino) {
+        send_signal_to_verified_pid(supervisor_pid, signal);
+    }
+}
+
+fn open_private_app_lock_file(dirs: &XdgDirs, package_name: &str) -> Result<File, String> {
+    let lock_path = app_lock_path(dirs, package_name);
+    if let Some(parent) = lock_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(meta) = fs::symlink_metadata(&lock_path)
+        && (meta.file_type().is_symlink() || !meta.is_file())
+    {
+        return Err("Refusing to use non-regular application lock file.".to_owned());
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(OFlag::O_NOFOLLOW.bits())
+        .mode(0o600)
+        .open(&lock_path)
+        .map_err(|err| format!("Could not prepare application lock: {err}"))?;
+    let _ = fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600));
+    Ok(file)
+}
+
+/// Acquire the exclusive package lock before uninstalling, terminating and reaping any running
+/// kernel-authenticated sandbox/supervisor first so an uninstalled app can never keep recording
+/// audio or accessing the network from its staged copy.
+fn stop_and_lock_android_app(dirs: &XdgDirs, package_name: &str) -> Result<Flock<File>, String> {
+    const MAX_WAIT: Duration = Duration::from_secs(5);
+    const KILL_CHILD_AFTER: Duration = Duration::from_millis(1500);
+    const KILL_SUPERVISOR_AFTER: Duration = Duration::from_secs(3);
+    const POLL_STEP: Duration = Duration::from_millis(50);
+
+    let mut file = open_private_app_lock_file(dirs, package_name)?;
+    let meta = file.metadata().map_err(|err| format!("Could not stat application lock: {err}"))?;
+    let (lock_dev, lock_ino) = (meta.dev(), meta.ino());
+
+    let started = Instant::now();
+    let mut termed_target: Option<(u32, Option<u32>)> = None;
+    let mut killed_child_target: Option<(u32, Option<u32>)> = None;
+    let mut killed_supervisor = false;
+
+    loop {
+        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+            Ok(guard) => return Ok(guard),
+            Err((mut held_file, _)) => {
+                let elapsed = started.elapsed();
+                if elapsed >= MAX_WAIT {
+                    return Err(
+                        "Could not stop the running application before uninstalling. Please close it and try again."
+                            .to_owned(),
+                    );
+                }
+                let mut content = String::new();
+                let _ = held_file.seek(SeekFrom::Start(0));
+                let _ = held_file.read_to_string(&mut content);
+                if let Some((sup_pid, child_pid)) = parse_lock_owner_pids_allow_starting(&content) {
+                    let target = (sup_pid, child_pid);
+                    if termed_target != Some(target) {
+                        signal_verified_sandbox_tree(
+                            sup_pid,
+                            child_pid,
+                            lock_dev,
+                            lock_ino,
+                            Signal::SIGTERM,
+                            child_pid.is_none(),
+                        );
+                        termed_target = Some(target);
+                    }
+                    if elapsed >= KILL_CHILD_AFTER && killed_child_target != Some(target) {
+                        signal_verified_sandbox_tree(
+                            sup_pid,
+                            child_pid,
+                            lock_dev,
+                            lock_ino,
+                            Signal::SIGKILL,
+                            child_pid.is_none(),
+                        );
+                        killed_child_target = Some(target);
+                    }
+                    if elapsed >= KILL_SUPERVISOR_AFTER && !killed_supervisor {
+                        signal_verified_sandbox_tree(sup_pid, child_pid, lock_dev, lock_ino, Signal::SIGKILL, true);
+                        killed_supervisor = true;
+                    }
+                }
+                std::thread::sleep(POLL_STEP);
+                file = held_file;
+            }
+        }
     }
 }
 
@@ -2641,6 +2888,8 @@ fn read_verified_running_android_pids(dirs: &XdgDirs, package_name: &str) -> Opt
         return None;
     }
     let file = OpenOptions::new().read(true).custom_flags(OFlag::O_NOFOLLOW.bits()).open(&lock_path).ok()?;
+    let meta = file.metadata().ok()?;
+    let (lock_dev, lock_ino) = (meta.dev(), meta.ino());
     // If we can acquire the exclusive flock, NO live supervisor is running this package.
     match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
         Ok(unheld) => {
@@ -2651,7 +2900,9 @@ fn read_verified_running_android_pids(dirs: &XdgDirs, package_name: &str) -> Opt
             let mut content = String::new();
             held_file.read_to_string(&mut content).ok()?;
             let (supervisor_pid, child_pid) = parse_lock_owner_pids(&content)?;
-            pid_is_descendant_of(child_pid, supervisor_pid).then_some((supervisor_pid, child_pid))
+            (process_holds_file_inode(supervisor_pid, lock_dev, lock_ino)
+                && pid_is_descendant_of(child_pid, supervisor_pid))
+            .then_some((supervisor_pid, child_pid))
         }
     }
 }
@@ -3016,23 +3267,19 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
     }
 
     // Single-instance guard: never run two processes concurrently against the same writable data dir.
-    let lock_path = app_lock_path(dirs, package_name);
-    if let Some(parent) = lock_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let lock_file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(&lock_path)
-        .map_err(|err| format!("Could not prepare application lock: {err}"))?;
-    let _ = fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600));
+    let lock_file = open_private_app_lock_file(dirs, package_name)?;
     let Ok(mut lock_guard) = Flock::lock(lock_file, FlockArg::LockExclusiveNonblock) else {
         let _ = try_focus_running_android_window(dirs, package_name);
         return Ok(());
     };
+    // Publish our verified supervisor PID immediately (before staging/proxies start) and re-verify
+    // the APK still exists so a concurrent uninstall stops us cleanly and cannot race past launch.
+    write_lock_owner_pids(&mut lock_guard, std::process::id(), 0);
+    if !apk_path.is_file() {
+        clear_lock_owner_pids(&mut lock_guard);
+        let app_name = resolve_display_name(dirs, package_name);
+        return Err(format!("{app_name} is not installed."));
+    }
 
     let split_apks = installed_split_apk_paths(dirs, package_name);
     let verified = stage_and_verify_installed_package_for_launch(dirs, package_name, &apk_path, &split_apks)?;
@@ -3088,8 +3335,8 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
         let _ = fs::remove_dir_all(&flatpak_dir);
     }
     if let Ok(st) = status {
-        let killed_by_term = matches!(st.signal(), Some(libc_sig) if libc_sig == 15 || libc_sig == 2);
-        if !st.success() && !killed_by_term {
+        let killed_by_stop = matches!(st.signal(), Some(libc_sig) if libc_sig == 15 || libc_sig == 9 || libc_sig == 2);
+        if !st.success() && !killed_by_stop {
             let app_name = resolve_display_name(dirs, package_name);
             let msg = format!("{app_name} closed unexpectedly.");
             if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
@@ -3101,15 +3348,19 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
     Ok(())
 }
 
-/// Uninstall an Android app cleanly, removing its stored APK, split APKs, OBBs, user data
-/// (`<pkg>.apk_` and any legacy `<pkg>` directory), extracted icon, and native `.desktop` launcher.
+/// Uninstall an Android app cleanly: first stop and reap any running authenticated sandbox while
+/// holding the package lock, then revoke portal grants and remove its stored APK, split APKs,
+/// OBBs, user data (`<pkg>.apk_` and any legacy `<pkg>` directory), extracted icon, and native
+/// `.desktop` launcher.
 ///
 /// # Errors
-/// Returns a clean user-facing error if the package identifier is invalid.
+/// Returns a clean user-facing error if the package identifier is invalid or a running instance
+/// cannot be stopped before deletion.
 pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
     if !is_valid_package_name(package_name) {
         return Err(format!("Invalid package identifier '{package_name}'."));
     }
+    let _uninstall_lock = stop_and_lock_android_app(dirs, package_name)?;
     if let Some(old_portal_id) = resolve_existing_portal_app_id_if_present(dirs, package_name) {
         revoke_document_portal_grants(&old_portal_id);
     }
@@ -3289,11 +3540,15 @@ mod tests {
         let _ = fs::remove_dir_all(&dirs.home);
     }
 
-    fn make_minimal_axml(pkg_name: &str) -> Vec<u8> {
-        let strings = ["manifest", "package", pkg_name];
+    fn make_minimal_axml_with_split(pkg_name: &str, split_name: Option<&str>) -> Vec<u8> {
+        let mut strings: Vec<&str> = vec!["manifest", "package", pkg_name];
+        if let Some(sp) = split_name {
+            strings.push("split");
+            strings.push(sp);
+        }
         let mut pool_data = Vec::new();
         let mut offsets = Vec::new();
-        for s in strings {
+        for s in &strings {
             offsets.push(u32::try_from(pool_data.len()).unwrap());
             let b = s.as_bytes();
             pool_data.push(u8::try_from(b.len()).unwrap());
@@ -3320,20 +3575,23 @@ mod tests {
         }
         pool.extend_from_slice(&pool_data);
 
+        let attr_count: u16 = if split_name.is_some() { 2 } else { 1 };
+        let elem_size: u32 = 36 + u32::from(attr_count) * 20;
         let mut elem = Vec::new();
         elem.extend_from_slice(&0x0102_u16.to_le_bytes()); // RES_XML_START_ELEMENT_TYPE
         elem.extend_from_slice(&16_u16.to_le_bytes());
-        elem.extend_from_slice(&56_u32.to_le_bytes());
+        elem.extend_from_slice(&elem_size.to_le_bytes());
         elem.extend_from_slice(&1_u32.to_le_bytes());
         elem.extend_from_slice(&u32::MAX.to_le_bytes());
         elem.extend_from_slice(&u32::MAX.to_le_bytes());
         elem.extend_from_slice(&0_u32.to_le_bytes());
         elem.extend_from_slice(&20_u16.to_le_bytes());
         elem.extend_from_slice(&20_u16.to_le_bytes());
-        elem.extend_from_slice(&1_u16.to_le_bytes());
+        elem.extend_from_slice(&attr_count.to_le_bytes());
         elem.extend_from_slice(&0_u16.to_le_bytes());
         elem.extend_from_slice(&0_u16.to_le_bytes());
         elem.extend_from_slice(&0_u16.to_le_bytes());
+        // attr 0: package = pkg_name
         elem.extend_from_slice(&u32::MAX.to_le_bytes());
         elem.extend_from_slice(&1_u32.to_le_bytes());
         elem.extend_from_slice(&2_u32.to_le_bytes());
@@ -3341,6 +3599,16 @@ mod tests {
         elem.push(0);
         elem.push(3);
         elem.extend_from_slice(&2_u32.to_le_bytes());
+        if split_name.is_some() {
+            // attr 1: split = split_name
+            elem.extend_from_slice(&u32::MAX.to_le_bytes());
+            elem.extend_from_slice(&3_u32.to_le_bytes());
+            elem.extend_from_slice(&4_u32.to_le_bytes());
+            elem.extend_from_slice(&8_u16.to_le_bytes());
+            elem.push(0);
+            elem.push(3);
+            elem.extend_from_slice(&4_u32.to_le_bytes());
+        }
 
         let total = 8 + pool.len() + elem.len();
         let mut xml = Vec::with_capacity(total);
@@ -3350,6 +3618,10 @@ mod tests {
         xml.extend_from_slice(&pool);
         xml.extend_from_slice(&elem);
         xml
+    }
+
+    fn make_minimal_axml(pkg_name: &str) -> Vec<u8> {
+        make_minimal_axml_with_split(pkg_name, None)
     }
 
     fn make_v1_signed_apk_with_package(
@@ -4794,6 +5066,203 @@ print(f'{r1}/{e1} {r2}/{e2} {r3}/{e3}')
         clear_lock_owner_pids(&mut lock_guard);
         drop(lock_guard);
         assert_eq!(read_verified_running_android_pids(&dirs, victim_pkg), None);
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn pick_base_apk_prefers_bundletool_base_master_and_manifest_non_split_over_sorted_splits() {
+        let dirs = temp_dirs("bundletool-base");
+        let splits_dir = dirs.home.join("splits");
+        fs::create_dir_all(&splits_dir).expect("mkdir splits");
+        // 1. Filename fallback: `base-en.apk` sorts BEFORE `base-master.apk`.
+        let en_split = splits_dir.join("base-en.apk");
+        let master = splits_dir.join("base-master.apk");
+        fs::write(&en_split, b"PK\x03\x04en-split").expect("write en");
+        fs::write(&master, b"PK\x03\x04master").expect("write master");
+        let sorted = vec![en_split, master.clone()];
+        assert_eq!(
+            pick_base_apk(&sorted, ""),
+            Some(master),
+            "bundletool base-master.apk must be chosen over alphabetically earlier base-en.apk"
+        );
+
+        // 2. Real manifest `@split` inspection: even when neither APK uses a canonical `base*.apk`
+        //    filename, the split APK declaring `manifest/@split="config.en"` MUST be skipped in favor
+        //    of the real base APK whose `manifest/@split` is absent.
+        if Path::new(BSDTAR).is_file() {
+            let pkg = "org.example.splitcheck";
+            let make_zip_apk = |name: &str, axml: &[u8]| -> PathBuf {
+                let stage = dirs.home.join(format!("stage-{name}"));
+                fs::create_dir_all(&stage).expect("mkdir stage");
+                fs::write(stage.join("AndroidManifest.xml"), axml).expect("write manifest");
+                let out = splits_dir.join(name);
+                let st = Command::new(BSDTAR)
+                    .args(["--format", "zip", "-cf"])
+                    .arg(&out)
+                    .arg("-C")
+                    .arg(&stage)
+                    .arg("AndroidManifest.xml")
+                    .status()
+                    .expect("zip apk");
+                assert!(st.success());
+                out
+            };
+            let split_apk = make_zip_apk("a-locale.apk", &make_minimal_axml_with_split(pkg, Some("config.en")));
+            let base_apk = make_zip_apk("z-main.apk", &make_minimal_axml_with_split(pkg, None));
+            assert_eq!(inspect_apk_manifest(&split_apk).and_then(|m| m.split), Some("config.en".to_owned()));
+            assert_eq!(inspect_apk_manifest(&base_apk).and_then(|m| m.split), None);
+            assert_eq!(
+                pick_base_apk(&[split_apk, base_apk.clone()], ""),
+                Some(base_apk),
+                "manifest non-split base APK must beat alphabetically earlier split APK"
+            );
+        }
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn migrate_single_portal_grant_never_revokes_old_identity_when_new_grant_fails() {
+        let mut revoked_on_fail = false;
+        let ok_fail = migrate_single_portal_grant(|| false, || revoked_on_fail = true);
+        assert!(!ok_fail);
+        assert!(!revoked_on_fail, "failed GrantPermissions MUST preserve existing grants");
+
+        let mut revoked_on_ok = false;
+        let ok_pass = migrate_single_portal_grant(|| true, || revoked_on_ok = true);
+        assert!(ok_pass);
+        assert!(revoked_on_ok, "confirmed GrantPermissions must revoke retired identity");
+    }
+
+    #[test]
+    fn uninstall_stops_and_reaps_running_authenticated_sandbox_before_deleting_state() {
+        let dirs = temp_dirs("uninstall-running");
+        let pkg = "org.example.runningmic";
+        let apk = installed_apk_path(&dirs, pkg);
+        let grants = app_media_grants_path(&dirs, pkg);
+        fs::create_dir_all(apk.parent().expect("apk parent")).expect("mkdir apks");
+        fs::create_dir_all(grants.parent().expect("grants parent")).expect("mkdir grants");
+        fs::write(&apk, b"fake-apk").expect("write apk");
+        fs::write(&grants, r#"{"microphone":true}"#).expect("write grants");
+
+        let lock_path = app_lock_path(&dirs, pkg);
+        fs::create_dir_all(lock_path.parent().expect("lock parent")).expect("mkdir rt");
+        let ready_file = dirs.home.join("supervisor.ready");
+
+        // Spawn a real supervisor subprocess that holds the exclusive flock on `lock_path`, spawns
+        // a real sandbox-like child (`sleep 60`), records `supervisor=` and `child=` in the lock
+        // file, and only exits + releases the flock AFTER its child has been terminated & reaped.
+        let script = r#"
+import fcntl, os, subprocess, sys, time
+lock_path, ready_path = sys.argv[1], sys.argv[2]
+f = open(lock_path, "a+")
+os.chmod(lock_path, 0o600)
+fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+child = subprocess.Popen(["sleep", "60"])
+f.seek(0)
+f.truncate()
+f.write(f"supervisor={os.getpid()}\nchild={child.pid}\n")
+f.flush()
+with open(ready_path, "w") as rf:
+    rf.write(f"{os.getpid()} {child.pid}\n")
+child.wait()
+f.seek(0)
+f.truncate()
+f.flush()
+f.close()
+"#;
+        let mut sup = Command::new("python3")
+            .args(["-c", script])
+            .arg(&lock_path)
+            .arg(&ready_file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn simulated supervisor");
+
+        for _ in 0..100 {
+            if ready_file.is_file() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ready_txt = fs::read_to_string(&ready_file).expect("supervisor ready");
+        let mut parts = ready_txt.split_whitespace();
+        let sup_pid: u32 = parts.next().expect("sup pid").parse().expect("parse sup");
+        let child_pid: u32 = parts.next().expect("child pid").parse().expect("parse child");
+        assert_eq!(sup_pid, sup.id());
+        assert_eq!(read_verified_running_android_pids(&dirs, pkg), Some((sup_pid, child_pid)));
+
+        // Uninstall MUST stop and reap the authenticated sandbox BEFORE removing files.
+        uninstall_android_app(&dirs, pkg).expect("uninstall running app succeeds");
+
+        let sup_status = sup.wait().expect("reap simulated supervisor");
+        assert!(sup_status.success(), "supervisor should exit cleanly once sandbox child terminates");
+        let child_alive = kill(Pid::from_raw(i32::try_from(child_pid).expect("i32 pid")), None).is_ok();
+        assert!(!child_alive, "sandbox child process MUST be terminated before uninstall returns");
+        assert!(!apk.exists(), "installed APK must be removed after sandbox stops");
+        assert!(!grants.exists(), "media grants must be removed after sandbox stops");
+
+        // Unrelated PIDs not holding the lock inode must NEVER pass inode verification.
+        let lock_meta = fs::metadata(&lock_path).expect("lock meta");
+        assert!(
+            !process_holds_file_inode(1, lock_meta.dev(), lock_meta.ino()),
+            "PID 1 does not hold our lock inode and must never be signaled"
+        );
+
+        remove_readonly_dir_all(&dirs.home);
+    }
+
+    #[test]
+    fn uninstall_escalates_to_sigkill_when_sandbox_ignores_sigterm() {
+        let dirs = temp_dirs("uninstall-sigkill");
+        let pkg = "org.example.stubborn";
+        let lock_path = app_lock_path(&dirs, pkg);
+        fs::create_dir_all(lock_path.parent().expect("lock parent")).expect("mkdir rt");
+        let ready_file = dirs.home.join("stubborn.ready");
+
+        // Simulated malicious sandbox child ignores SIGTERM so uninstall MUST escalate to SIGKILL.
+        let script = r#"
+import fcntl, os, subprocess, sys
+lock_path, ready_path = sys.argv[1], sys.argv[2]
+f = open(lock_path, "a+")
+os.chmod(lock_path, 0o600)
+fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+child = subprocess.Popen(["python3", "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
+f.seek(0)
+f.truncate()
+f.write(f"supervisor={os.getpid()}\nchild={child.pid}\n")
+f.flush()
+with open(ready_path, "w") as rf:
+    rf.write(f"{os.getpid()} {child.pid}\n")
+child.wait()
+f.close()
+"#;
+        let mut sup = Command::new("python3")
+            .args(["-c", script])
+            .arg(&lock_path)
+            .arg(&ready_file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn stubborn supervisor");
+
+        for _ in 0..100 {
+            if ready_file.is_file() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ready_txt = fs::read_to_string(&ready_file).expect("stubborn ready");
+        let child_pid: u32 = ready_txt.split_whitespace().nth(1).expect("child pid").parse().expect("parse child");
+
+        uninstall_android_app(&dirs, pkg).expect("uninstall escalates to SIGKILL and succeeds");
+        let _ = sup.wait();
+        let child_alive = kill(Pid::from_raw(i32::try_from(child_pid).expect("i32 pid")), None).is_ok();
+        assert!(!child_alive, "SIGTERM-ignoring sandbox child MUST be terminated via SIGKILL escalation");
 
         remove_readonly_dir_all(&dirs.home);
     }

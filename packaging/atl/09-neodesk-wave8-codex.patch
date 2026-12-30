@@ -2890,10 +2890,10 @@ index 0000000..9b1b345
 +	}
 +}
 diff --git a/src/api-impl/android/graphics/SurfaceTexture.java b/src/api-impl/android/graphics/SurfaceTexture.java
-index 1be3b78..38233e6 100644
+index 1be3b78..6af0fd8 100644
 --- a/src/api-impl/android/graphics/SurfaceTexture.java
 +++ b/src/api-impl/android/graphics/SurfaceTexture.java
-@@ -1,12 +1,189 @@
+@@ -1,12 +1,217 @@
  package android.graphics;
  
 +import android.os.Handler;
@@ -2914,6 +2914,7 @@ index 1be3b78..38233e6 100644
 +	}
 +
 +	long native_ptr;
++	private final Object mNativeLock = new Object();
 +	private volatile boolean released = false;
 +	private volatile OnFrameAvailableListener frameAvailableListener;
 +	private volatile Handler frameAvailableHandler;
@@ -2968,16 +2969,21 @@ index 1be3b78..38233e6 100644
 +	public void setDefaultBufferSize(int width, int height) {
 +		if (width <= 0 || height <= 0)
 +			throw new IllegalArgumentException("width and height must be positive");
-+		long ptr = native_ptr;
-+		if (ptr != 0)
-+			nativeSetDefaultBufferSize(ptr, width, height);
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			if (ptr != 0 && !released)
++				nativeSetDefaultBufferSize(ptr, width, height);
++		}
 +	}
 +
 +	public void updateTexImage() {
-+		long ptr = native_ptr;
-+		if (ptr == 0 || released)
-+			throw new IllegalStateException("SurfaceTexture has been released");
-+		int rc = nativeUpdateTexImage(ptr);
++		int rc;
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			if (ptr == 0 || released)
++				throw new IllegalStateException("SurfaceTexture has been released");
++			rc = nativeUpdateTexImage(ptr);
++		}
 +		if (rc == -2)
 +			throw new IllegalStateException("SurfaceTexture is detached from GL context");
 +		if (rc == -1)
@@ -2985,81 +2991,103 @@ index 1be3b78..38233e6 100644
 +	}
 +
 +	public void releaseTexImage() {
-+		long ptr = native_ptr;
-+		if (ptr != 0)
-+			nativeReleaseTexImage(ptr);
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			if (ptr != 0 && !released)
++				nativeReleaseTexImage(ptr);
++		}
 +	}
 +
 +	public void detachFromGLContext() {
-+		long ptr = native_ptr;
-+		if (ptr == 0 || released)
-+			throw new IllegalStateException("SurfaceTexture has been released");
-+		nativeDetachFromGLContext(ptr);
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			if (ptr == 0 || released)
++				throw new IllegalStateException("SurfaceTexture has been released");
++			nativeDetachFromGLContext(ptr);
++		}
 +	}
 +
 +	public void attachToGLContext(int texName) {
-+		long ptr = native_ptr;
-+		if (ptr == 0 || released)
-+			throw new IllegalStateException("SurfaceTexture has been released");
-+		nativeAttachToGLContext(ptr, texName);
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			if (ptr == 0 || released)
++				throw new IllegalStateException("SurfaceTexture has been released");
++			nativeAttachToGLContext(ptr, texName);
++		}
 +	}
 +
 +	public void getTransformMatrix(float[] mtx) {
 +		if (mtx == null || mtx.length != 16)
 +			throw new IllegalArgumentException("mtx must be a float[16]");
-+		long ptr = native_ptr;
-+		if (ptr != 0) {
-+			nativeGetTransformMatrix(ptr, mtx);
-+		} else {
-+			java.util.Arrays.fill(mtx, 0f);
-+			mtx[0] = 1f;
-+			mtx[5] = -1f;
-+			mtx[10] = 1f;
-+			mtx[13] = 1f;
-+			mtx[15] = 1f;
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			if (ptr != 0 && !released) {
++				nativeGetTransformMatrix(ptr, mtx);
++				return;
++			}
 +		}
++		java.util.Arrays.fill(mtx, 0f);
++		mtx[0] = 1f;
++		mtx[5] = -1f;
++		mtx[10] = 1f;
++		mtx[13] = 1f;
++		mtx[15] = 1f;
 +	}
 +
 +	public long getTimestamp() {
-+		long ptr = native_ptr;
-+		return (ptr != 0) ? nativeGetTimestamp(ptr) : 0L;
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			return (ptr != 0 && !released) ? nativeGetTimestamp(ptr) : 0L;
++		}
 +	}
 +
 +	public boolean isReleased() {
-+		return released || native_ptr == 0;
++		synchronized (mNativeLock) {
++			return released || native_ptr == 0;
++		}
 +	}
 +
 +	public long acquireNativeWindow() {
-+		long ptr = native_ptr;
-+		if (ptr == 0 || released)
-+			throw new IllegalStateException("SurfaceTexture has been released");
-+		return nativeAcquireNativeWindow(ptr);
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			if (ptr == 0 || released)
++				throw new IllegalStateException("SurfaceTexture has been released");
++			return nativeAcquireNativeWindow(ptr);
++		}
 +	}
 +
 +	public int getCurrentBufferWidth() {
-+		long ptr = native_ptr;
-+		return (ptr != 0) ? nativeGetCurrentWidth(ptr) : 0;
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			return (ptr != 0 && !released) ? nativeGetCurrentWidth(ptr) : 0;
++		}
 +	}
 +
 +	public int getCurrentBufferHeight() {
-+		long ptr = native_ptr;
-+		return (ptr != 0) ? nativeGetCurrentHeight(ptr) : 0;
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			return (ptr != 0 && !released) ? nativeGetCurrentHeight(ptr) : 0;
++		}
 +	}
 +
 +	public byte[] copyCurrentFramePixels() {
-+		long ptr = native_ptr;
-+		return (ptr != 0) ? nativeCopyCurrentPixels(ptr) : null;
++		synchronized (mNativeLock) {
++			long ptr = native_ptr;
++			return (ptr != 0 && !released) ? nativeCopyCurrentPixels(ptr) : null;
++		}
 +	}
  
 -	public SurfaceTexture(int texName) {}
 +	public void release() {
-+		released = true;
-+		frameAvailableListener = null;
-+		frameAvailableHandler = null;
-+		long ptr = native_ptr;
-+		native_ptr = 0;
-+		if (ptr != 0)
-+			nativeRelease(ptr);
++		synchronized (mNativeLock) {
++			released = true;
++			frameAvailableListener = null;
++			frameAvailableHandler = null;
++			long ptr = native_ptr;
++			native_ptr = 0;
++			if (ptr != 0)
++				nativeRelease(ptr);
++		}
 +	}
  
 -	public void setOnFrameAvailableListener(OnFrameAvailableListener listener) {}

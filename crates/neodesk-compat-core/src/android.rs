@@ -212,6 +212,8 @@ pub struct AndroidPackageInfo {
 pub struct AxmlManifest {
     /// `manifest/@package`.
     pub package_name: Option<String>,
+    /// `manifest/@split` when the APK is a configuration/feature split rather than the base APK.
+    pub split: Option<String>,
     /// `manifest/@android:versionName`.
     pub version_name: Option<String>,
     /// `manifest/@android:versionCode`.
@@ -562,6 +564,8 @@ pub fn parse_axml(bytes: &[u8]) -> AxmlManifest {
                         "manifest" => {
                             if attr_name == "package" {
                                 manifest.package_name = str_val();
+                            } else if attr_name == "split" {
+                                manifest.split = str_val().filter(|s| !s.trim().is_empty());
                             } else if attr_res_id == ATTR_VERSION_NAME || attr_name == "versionName" {
                                 manifest.version_name = str_val();
                             } else if attr_res_id == ATTR_VERSION_CODE || attr_name == "versionCode" {
@@ -1193,6 +1197,15 @@ pub fn inspect_apk_permissions(apk_path: &Path) -> Vec<String> {
         return Vec::new();
     };
     parse_axml(&raw).uses_permissions
+}
+
+/// Inspect `AndroidManifest.xml` inside an `.apk` archive (returning `None` if absent or unreadable).
+#[must_use]
+pub fn inspect_apk_manifest(apk_path: &Path) -> Option<AxmlManifest> {
+    let entries = list_zip_entries(apk_path).ok()?;
+    let manifest_entry = entries.iter().find(|e| e.name == "AndroidManifest.xml")?;
+    let raw = read_zip_entry_bytes(apk_path, manifest_entry, 4 * 1024 * 1024)?;
+    Some(parse_axml(&raw))
 }
 
 /// Extract the highest-resolution app icon from an `.apk`/`.xapk`/`.apkm`/`.apks` into `out_path`.
