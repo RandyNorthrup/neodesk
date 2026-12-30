@@ -1,0 +1,1305 @@
+diff --git a/src/api-impl-jni/accounts/android_accounts_AccountManager.c b/src/api-impl-jni/accounts/android_accounts_AccountManager.c
+index cd0494bd..2094a1c2 100644
+--- a/src/api-impl-jni/accounts/android_accounts_AccountManager.c
++++ b/src/api-impl-jni/accounts/android_accounts_AccountManager.c
+@@ -2,6 +2,7 @@
+ #include <fcntl.h>
+ #include <glib.h>
+ #include <libsecret/secret.h>
++#include <stdio.h>
+ #include <string.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+@@ -12,13 +13,15 @@
+ 
+ extern char *get_app_data_dir(void);
+ 
++static GMutex local_accounts_mutex;
++
+ static const SecretSchema account_schema = {
+ 	"android.accounts.Account",
+ 	SECRET_SCHEMA_NONE,
+ 	{{"type", SECRET_SCHEMA_ATTRIBUTE_STRING},
+-          {"name", SECRET_SCHEMA_ATTRIBUTE_STRING},
+-          {"key", SECRET_SCHEMA_ATTRIBUTE_STRING},
+-          {NULL, 0}}
++	 {"name", SECRET_SCHEMA_ATTRIBUTE_STRING},
++	 {"key", SECRET_SCHEMA_ATTRIBUTE_STRING},
++	 {NULL, 0}}
+ };
+ 
+ static char *local_accounts_path(void)
+@@ -29,7 +32,7 @@ static char *local_accounts_path(void)
+ 	return g_build_filename(data_dir, ".neodesk-accounts.ini", NULL);
+ }
+ 
+-static GKeyFile *load_local_accounts(void)
++static GKeyFile *load_local_accounts_locked(void)
+ {
+ 	GKeyFile *kf = g_key_file_new();
+ 	char *path = local_accounts_path();
+@@ -40,8 +43,11 @@ static GKeyFile *load_local_accounts(void)
+ 	return kf;
+ }
+ 
+-static gboolean save_local_accounts(GKeyFile *kf)
++static gboolean save_local_accounts_locked(GKeyFile *kf)
+ {
++	const char *data_dir = get_app_data_dir();
++	if (data_dir && *data_dir)
++		g_mkdir_with_parents(data_dir, 0700);
+ 	char *path = local_accounts_path();
+ 	if (!path)
+ 		return FALSE;
+@@ -49,7 +55,8 @@ static gboolean save_local_accounts(GKeyFile *kf)
+ 	gchar *data = g_key_file_to_data(kf, &len, NULL);
+ 	gboolean ok = FALSE;
+ 	if (data) {
+-		int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
++		char *tmp_path = g_strdup_printf("%s.tmp.XXXXXX", path);
++		int fd = g_mkstemp_full(tmp_path, O_RDWR | O_CLOEXEC, 0600);
+ 		if (fd >= 0) {
+ 			gsize written = 0;
+ 			ok = TRUE;
+@@ -63,8 +70,16 @@ static gboolean save_local_accounts(GKeyFile *kf)
+ 				}
+ 				written += (gsize)n;
+ 			}
+-			close(fd);
++			if (ok && fsync(fd) != 0)
++				ok = FALSE;
++			if (close(fd) != 0)
++				ok = FALSE;
++			if (ok && rename(tmp_path, path) != 0)
++				ok = FALSE;
++			if (!ok)
++				unlink(tmp_path);
+ 		}
++		g_free(tmp_path);
+ 		g_free(data);
+ 	}
+ 	g_free(path);
+@@ -83,6 +98,7 @@ static char *account_group(const char *type, const char *name)
+ 
+ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeGet(JNIEnv *env, jclass clazz, jstring type_jstr, jstring name_jstr, jstring key_jstr)
+ {
++	(void)clazz;
+ 	const char *type = (*env)->GetStringUTFChars(env, type_jstr, NULL);
+ 	const char *name = (*env)->GetStringUTFChars(env, name_jstr, NULL);
+ 	const char *key = (*env)->GetStringUTFChars(env, key_jstr, NULL);
+@@ -97,7 +113,8 @@ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeGet(JNIEnv
+ 			g_error_free(error);
+ 		if (value)
+ 			secret_password_free(value);
+-		GKeyFile *kf = load_local_accounts();
++		g_mutex_lock(&local_accounts_mutex);
++		GKeyFile *kf = load_local_accounts_locked();
+ 		char *grp = account_group(type, name);
+ 		gchar *local = g_key_file_get_string(kf, grp, key, NULL);
+ 		if (local) {
+@@ -106,6 +123,7 @@ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeGet(JNIEnv
+ 		}
+ 		g_free(grp);
+ 		g_key_file_free(kf);
++		g_mutex_unlock(&local_accounts_mutex);
+ 	}
+ 	(*env)->ReleaseStringUTFChars(env, type_jstr, type);
+ 	(*env)->ReleaseStringUTFChars(env, name_jstr, name);
+@@ -115,6 +133,7 @@ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeGet(JNIEnv
+ 
+ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeSet(JNIEnv *env, jclass clazz, jstring type_jstr, jstring name_jstr, jstring key_jstr, jstring value_jstr)
+ {
++	(void)clazz;
+ 	GError *error = NULL;
+ 	const char *type = (*env)->GetStringUTFChars(env, type_jstr, NULL);
+ 	const char *name = (*env)->GetStringUTFChars(env, name_jstr, NULL);
+@@ -131,7 +150,8 @@ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeSet(JNIEnv
+ 	if (error || !ok) {
+ 		if (error)
+ 			g_error_free(error);
+-		GKeyFile *kf = load_local_accounts();
++		g_mutex_lock(&local_accounts_mutex);
++		GKeyFile *kf = load_local_accounts_locked();
+ 		char *grp = account_group(type, name);
+ 		if (value) {
+ 			g_key_file_set_string(kf, grp, "__type", type);
+@@ -140,9 +160,10 @@ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeSet(JNIEnv
+ 		} else {
+ 			g_key_file_remove_key(kf, grp, key, NULL);
+ 		}
+-		ok = save_local_accounts(kf);
++		ok = save_local_accounts_locked(kf);
+ 		g_free(grp);
+ 		g_key_file_free(kf);
++		g_mutex_unlock(&local_accounts_mutex);
+ 	}
+ 	if (value)
+ 		(*env)->ReleaseStringUTFChars(env, value_jstr, value);
+@@ -154,6 +175,7 @@ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeSet(JNIEnv
+ 
+ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeRemove(JNIEnv *env, jclass clazz, jstring type_jstr, jstring name_jstr)
+ {
++	(void)clazz;
+ 	const char *type = (*env)->GetStringUTFChars(env, type_jstr, NULL);
+ 	const char *name = (*env)->GetStringUTFChars(env, name_jstr, NULL);
+ 	GError *error = NULL;
+@@ -161,13 +183,15 @@ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeRemove(JNI
+ 	if (error || !removed) {
+ 		if (error)
+ 			g_error_free(error);
+-		GKeyFile *kf = load_local_accounts();
++		g_mutex_lock(&local_accounts_mutex);
++		GKeyFile *kf = load_local_accounts_locked();
+ 		char *grp = account_group(type, name);
+ 		removed = g_key_file_remove_group(kf, grp, NULL);
+ 		if (removed)
+-			save_local_accounts(kf);
++			save_local_accounts_locked(kf);
+ 		g_free(grp);
+ 		g_key_file_free(kf);
++		g_mutex_unlock(&local_accounts_mutex);
+ 	}
+ 	(*env)->ReleaseStringUTFChars(env, type_jstr, type);
+ 	(*env)->ReleaseStringUTFChars(env, name_jstr, name);
+@@ -176,6 +200,7 @@ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeRemove(JNI
+ 
+ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeListAccounts(JNIEnv *env, jclass clazz)
+ {
++	(void)clazz;
+ 	GString *list = g_string_new("");
+ 	GError *error = NULL;
+ 	GList *items = secret_password_search_sync(&account_schema, SECRET_SEARCH_ALL, NULL, &error, "key", "account", NULL);
+@@ -189,7 +214,8 @@ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeListAccount
+ 	} else {
+ 		if (error)
+ 			g_error_free(error);
+-		GKeyFile *kf = load_local_accounts();
++		g_mutex_lock(&local_accounts_mutex);
++		GKeyFile *kf = load_local_accounts_locked();
+ 		gsize n = 0;
+ 		gchar **groups = g_key_file_get_groups(kf, &n);
+ 		for (gsize i = 0; i < n; i++) {
+@@ -202,6 +228,7 @@ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeListAccount
+ 		}
+ 		g_strfreev(groups);
+ 		g_key_file_free(kf);
++		g_mutex_unlock(&local_accounts_mutex);
+ 	}
+ 	jstring ret = _JSTRING(list->str);
+ 	g_string_free(list, TRUE);
+diff --git a/src/api-impl-jni/android_opengl_GLES30.c b/src/api-impl-jni/android_opengl_GLES30.c
+index 91d8c148..6729439b 100644
+--- a/src/api-impl-jni/android_opengl_GLES30.c
++++ b/src/api-impl-jni/android_opengl_GLES30.c
+@@ -461,3 +461,111 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glCopyBufferSubData(JNIEnv *en
+ 	if (p_glCopyBufferSubData)
+ 		p_glCopyBufferSubData((GLenum)readTarget, (GLenum)writeTarget, (GLintptr)readOffset, (GLintptr)writeOffset, (GLsizeiptr)size);
+ }
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferiv__II_3II(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jintArray value_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glClearBufferiv, PFNGLCLEARBUFFERIVPROC);
++	if (!p_glClearBufferiv || !value_ref || offset < 0)
++		return;
++	jsize len = (*env)->GetArrayLength(env, value_ref);
++	if (offset >= len)
++		return;
++	jint *vals = (*env)->GetIntArrayElements(env, value_ref, NULL);
++	if (vals) {
++		p_glClearBufferiv((GLenum)buffer, (GLint)drawbuffer, (const GLint *)(vals + offset));
++		(*env)->ReleaseIntArrayElements(env, value_ref, vals, JNI_ABORT);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jobject value_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glClearBufferiv, PFNGLCLEARBUFFERIVPROC);
++	if (!p_glClearBufferiv || !value_buf)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	const GLint *vals = get_nio_buffer(env, value_buf, &array_ref, &array);
++	if (vals)
++		p_glClearBufferiv((GLenum)buffer, (GLint)drawbuffer, vals);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferuiv__II_3II(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jintArray value_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glClearBufferuiv, PFNGLCLEARBUFFERUIVPROC);
++	if (!p_glClearBufferuiv || !value_ref || offset < 0)
++		return;
++	jsize len = (*env)->GetArrayLength(env, value_ref);
++	if (offset >= len)
++		return;
++	jint *vals = (*env)->GetIntArrayElements(env, value_ref, NULL);
++	if (vals) {
++		p_glClearBufferuiv((GLenum)buffer, (GLint)drawbuffer, (const GLuint *)(vals + offset));
++		(*env)->ReleaseIntArrayElements(env, value_ref, vals, JNI_ABORT);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferuiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jobject value_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glClearBufferuiv, PFNGLCLEARBUFFERUIVPROC);
++	if (!p_glClearBufferuiv || !value_buf)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	const GLuint *vals = get_nio_buffer(env, value_buf, &array_ref, &array);
++	if (vals)
++		p_glClearBufferuiv((GLenum)buffer, (GLint)drawbuffer, vals);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferfv__II_3FI(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jfloatArray value_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glClearBufferfv, PFNGLCLEARBUFFERFVPROC);
++	if (!p_glClearBufferfv || !value_ref || offset < 0)
++		return;
++	jsize len = (*env)->GetArrayLength(env, value_ref);
++	if (offset >= len)
++		return;
++	jfloat *vals = (*env)->GetFloatArrayElements(env, value_ref, NULL);
++	if (vals) {
++		p_glClearBufferfv((GLenum)buffer, (GLint)drawbuffer, (const GLfloat *)(vals + offset));
++		(*env)->ReleaseFloatArrayElements(env, value_ref, vals, JNI_ABORT);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferfv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jobject value_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glClearBufferfv, PFNGLCLEARBUFFERFVPROC);
++	if (!p_glClearBufferfv || !value_buf)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	const GLfloat *vals = get_nio_buffer(env, value_buf, &array_ref, &array);
++	if (vals)
++		p_glClearBufferfv((GLenum)buffer, (GLint)drawbuffer, vals);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferfi(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jfloat depth, jint stencil)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glClearBufferfi, PFNGLCLEARBUFFERFIPROC);
++	if (p_glClearBufferfi)
++		p_glClearBufferfi((GLenum)buffer, (GLint)drawbuffer, (GLfloat)depth, (GLint)stencil);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glFramebufferTextureLayer(JNIEnv *env, jclass clazz, jint target, jint attachment, jint texture, jint level, jint layer)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glFramebufferTextureLayer, PFNGLFRAMEBUFFERTEXTURELAYERPROC);
++	if (p_glFramebufferTextureLayer)
++		p_glFramebufferTextureLayer((GLenum)target, (GLenum)attachment, (GLuint)texture, (GLint)level, (GLint)layer);
++}
+diff --git a/src/api-impl-jni/content/android_atl_ATLMediaContentProvider.c b/src/api-impl-jni/content/android_atl_ATLMediaContentProvider.c
+index b9ff0397..29990239 100644
+--- a/src/api-impl-jni/content/android_atl_ATLMediaContentProvider.c
++++ b/src/api-impl-jni/content/android_atl_ATLMediaContentProvider.c
+@@ -37,3 +37,10 @@ JNIEXPORT void JNICALL Java_android_atl_ATLMediaContentProvider_native_1open_1me
+ 	gtk_file_dialog_set_modal(GTK_FILE_DIALOG(dialog), TRUE);
+ 	gtk_file_dialog_open(dialog, window, NULL, file_dialog_callback, _REF(this));
+ }
++
++JNIEXPORT jstring JNICALL Java_android_atl_ATLMediaContentProvider_native_1get_1app_1data_1dir(JNIEnv *env, jclass clazz)
++{
++	(void)clazz;
++	const char *dir = get_app_data_dir();
++	return dir ? _JSTRING(dir) : NULL;
++}
+diff --git a/src/api-impl-jni/generated_headers/android_atl_ATLMediaContentProvider.h b/src/api-impl-jni/generated_headers/android_atl_ATLMediaContentProvider.h
+index a1950587..5e51f7e4 100644
+--- a/src/api-impl-jni/generated_headers/android_atl_ATLMediaContentProvider.h
++++ b/src/api-impl-jni/generated_headers/android_atl_ATLMediaContentProvider.h
+@@ -7,6 +7,14 @@
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
++/*
++ * Class:     android_atl_ATLMediaContentProvider
++ * Method:    native_get_app_data_dir
++ * Signature: ()Ljava/lang/String;
++ */
++JNIEXPORT jstring JNICALL Java_android_atl_ATLMediaContentProvider_native_1get_1app_1data_1dir
++  (JNIEnv *, jclass);
++
+ /*
+  * Class:     android_atl_ATLMediaContentProvider
+  * Method:    native_open_media_folder
+diff --git a/src/api-impl-jni/generated_headers/android_net_ConnectivityManager.h b/src/api-impl-jni/generated_headers/android_net_ConnectivityManager.h
+index 1e82279e..ab8d28d3 100644
+--- a/src/api-impl-jni/generated_headers/android_net_ConnectivityManager.h
++++ b/src/api-impl-jni/generated_headers/android_net_ConnectivityManager.h
+@@ -25,11 +25,19 @@ extern "C" {
+ #define android_net_ConnectivityManager_RESTRICT_BACKGROUND_STATUS_ENABLED 3L
+ /*
+  * Class:     android_net_ConnectivityManager
+- * Method:    registerNetworkCallback
+- * Signature: (Landroid/net/NetworkRequest;Landroid/net/ConnectivityManager/NetworkCallback;)V
++ * Method:    nativeRegisterNetworkCallback
++ * Signature: (Landroid/net/ConnectivityManager/NetworkCallback;)V
+  */
+-JNIEXPORT void JNICALL Java_android_net_ConnectivityManager_registerNetworkCallback
+-  (JNIEnv *, jobject, jobject, jobject);
++JNIEXPORT void JNICALL Java_android_net_ConnectivityManager_nativeRegisterNetworkCallback
++  (JNIEnv *, jobject, jobject);
++
++/*
++ * Class:     android_net_ConnectivityManager
++ * Method:    nativeUnregisterNetworkCallback
++ * Signature: (Landroid/net/ConnectivityManager/NetworkCallback;)V
++ */
++JNIEXPORT void JNICALL Java_android_net_ConnectivityManager_nativeUnregisterNetworkCallback
++  (JNIEnv *, jobject, jobject);
+ 
+ /*
+  * Class:     android_net_ConnectivityManager
+diff --git a/src/api-impl-jni/generated_headers/android_security_keystore_AndroidKeyStore.h b/src/api-impl-jni/generated_headers/android_security_keystore_AndroidKeyStore.h
+index ce2c7854..428c9bee 100644
+--- a/src/api-impl-jni/generated_headers/android_security_keystore_AndroidKeyStore.h
++++ b/src/api-impl-jni/generated_headers/android_security_keystore_AndroidKeyStore.h
+@@ -23,6 +23,22 @@ JNIEXPORT void JNICALL Java_android_security_keystore_AndroidKeyStore_nativeSetK
+ JNIEXPORT jbyteArray JNICALL Java_android_security_keystore_AndroidKeyStore_nativeGetKey
+   (JNIEnv *, jclass, jstring, jstring);
+ 
++/*
++ * Class:     android_security_keystore_AndroidKeyStore
++ * Method:    nativeDeleteKey
++ * Signature: (Ljava/lang/String;Ljava/lang/String;)V
++ */
++JNIEXPORT void JNICALL Java_android_security_keystore_AndroidKeyStore_nativeDeleteKey
++  (JNIEnv *, jclass, jstring, jstring);
++
++/*
++ * Class:     android_security_keystore_AndroidKeyStore
++ * Method:    nativeListAliases
++ * Signature: (Ljava/lang/String;)[Ljava/lang/String;
++ */
++JNIEXPORT jobjectArray JNICALL Java_android_security_keystore_AndroidKeyStore_nativeListAliases
++  (JNIEnv *, jclass, jstring);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/api-impl-jni/generated_headers/android_webkit_WebView.h b/src/api-impl-jni/generated_headers/android_webkit_WebView.h
+index 7ed73cc9..f41219ff 100644
+--- a/src/api-impl-jni/generated_headers/android_webkit_WebView.h
++++ b/src/api-impl-jni/generated_headers/android_webkit_WebView.h
+@@ -275,6 +275,30 @@ JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1loadDataWithBaseURL
+ JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1loadUrl
+   (JNIEnv *, jobject, jlong, jstring);
+ 
++/*
++ * Class:     android_webkit_WebView
++ * Method:    native_findAllAsync
++ * Signature: (JLjava/lang/String;)V
++ */
++JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1findAllAsync
++  (JNIEnv *, jobject, jlong, jstring);
++
++/*
++ * Class:     android_webkit_WebView
++ * Method:    native_findNext
++ * Signature: (JZ)V
++ */
++JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1findNext
++  (JNIEnv *, jobject, jlong, jboolean);
++
++/*
++ * Class:     android_webkit_WebView
++ * Method:    native_clearMatches
++ * Signature: (J)V
++ */
++JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1clearMatches
++  (JNIEnv *, jobject, jlong);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/api-impl-jni/widgets/android_webkit_WebView.c b/src/api-impl-jni/widgets/android_webkit_WebView.c
+index ef0513d5..73447171 100644
+--- a/src/api-impl-jni/widgets/android_webkit_WebView.c
++++ b/src/api-impl-jni/widgets/android_webkit_WebView.c
+@@ -55,6 +55,55 @@ static gboolean decide_policy(WebKitWebView *web_view, WebKitPolicyDecision *dec
+ 	return FALSE;
+ }
+ 
++
++typedef struct {
++	WrapperWidget *wrapper;
++	jint active_ordinal;
++	jint match_count;
++} WebViewFindState;
++
++static void web_view_find_state_free(gpointer data)
++{
++	g_free(data);
++}
++
++static void web_view_find_counted_matches(WebKitFindController *fc, guint match_count, gpointer user_data)
++{
++	(void)fc;
++	WebViewFindState *st = (WebViewFindState *)user_data;
++	if (!st || !st->wrapper || !st->wrapper->jobj)
++		return;
++	st->match_count = (jint)match_count;
++	if (match_count == 0 || st->active_ordinal >= (jint)match_count)
++		st->active_ordinal = 0;
++	JNIEnv *env = get_jni_env();
++	J__WebView__internalOnFindResultReceived(env, st->wrapper->jobj, st->active_ordinal, st->match_count, JNI_TRUE);
++}
++
++static void web_view_find_found_text(WebKitFindController *fc, guint match_count, gpointer user_data)
++{
++	(void)fc;
++	WebViewFindState *st = (WebViewFindState *)user_data;
++	if (!st || !st->wrapper || !st->wrapper->jobj)
++		return;
++	if (match_count > 0)
++		st->match_count = (jint)match_count;
++	JNIEnv *env = get_jni_env();
++	J__WebView__internalOnFindResultReceived(env, st->wrapper->jobj, st->active_ordinal, st->match_count, JNI_FALSE);
++}
++
++static void web_view_find_failed(WebKitFindController *fc, gpointer user_data)
++{
++	(void)fc;
++	WebViewFindState *st = (WebViewFindState *)user_data;
++	if (!st || !st->wrapper || !st->wrapper->jobj)
++		return;
++	st->active_ordinal = 0;
++	st->match_count = 0;
++	JNIEnv *env = get_jni_env();
++	J__WebView__internalOnFindResultReceived(env, st->wrapper->jobj, 0, 0, JNI_TRUE);
++}
++
+ JNIEXPORT jlong JNICALL Java_android_webkit_WebView_native_1constructor(JNIEnv *env, jobject this, jobject context, jobject attrs)
+ {
+ 	/*
+@@ -73,6 +122,13 @@ JNIEXPORT jlong JNICALL Java_android_webkit_WebView_native_1constructor(JNIEnv *
+ 	webkit_web_context_register_uri_scheme(webkit_web_view_get_context(WEBKIT_WEB_VIEW(webview)), "android-asset", asset_uri_scheme_request_cb, NULL, NULL);
+ 	g_signal_connect(G_OBJECT(webview), "load-changed", G_CALLBACK(web_view_load_changed), NULL);
+ 	g_signal_connect(webview, "decide-policy", G_CALLBACK(decide_policy), wrapper);
++	WebKitFindController *fc = webkit_web_view_get_find_controller(WEBKIT_WEB_VIEW(webview));
++	WebViewFindState *fst = g_new0(WebViewFindState, 1);
++	fst->wrapper = WRAPPER_WIDGET(wrapper);
++	g_object_set_data_full(G_OBJECT(fc), "atl-find-state", fst, web_view_find_state_free);
++	g_signal_connect(fc, "counted-matches", G_CALLBACK(web_view_find_counted_matches), fst);
++	g_signal_connect(fc, "found-text", G_CALLBACK(web_view_find_found_text), fst);
++	g_signal_connect(fc, "failed-to-find-text", G_CALLBACK(web_view_find_failed), fst);
+ 	return _INTPTR(webview);
+ }
+ 
+@@ -97,3 +153,79 @@ JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1loadDataWithBaseURL(J
+ 	(*env)->GetStringUTFRegion(env, data_jstr, 0, data_jlen, data);
+ 	webkit_web_view_load_bytes(webview, g_bytes_new(data, data_len), mime_type ? _CSTRING(mime_type) : "text/html", encoding ? _CSTRING(encoding) : NULL, base_url ? _CSTRING(base_url) : NULL);
+ }
++
++JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1findAllAsync(JNIEnv *env, jobject this, jlong widget_ptr, jstring find_jstr)
++{
++	if (!widget_ptr || !getenv("ATL_UGLY_ENABLE_WEBVIEW")) {
++		J__WebView__internalOnFindResultReceived(env, this, 0, 0, JNI_TRUE);
++		return;
++	}
++	GtkWidget *w = _PTR(widget_ptr);
++	if (!WEBKIT_IS_WEB_VIEW(w)) {
++		J__WebView__internalOnFindResultReceived(env, this, 0, 0, JNI_TRUE);
++		return;
++	}
++	WebKitFindController *fc = webkit_web_view_get_find_controller(WEBKIT_WEB_VIEW(w));
++	WebViewFindState *st = (WebViewFindState *)g_object_get_data(G_OBJECT(fc), "atl-find-state");
++	const char *query = find_jstr ? (*env)->GetStringUTFChars(env, find_jstr, NULL) : NULL;
++	if (!query || !*query) {
++		webkit_find_controller_search_finish(fc);
++		if (st) {
++			st->active_ordinal = 0;
++			st->match_count = 0;
++		}
++		if (query)
++			(*env)->ReleaseStringUTFChars(env, find_jstr, query);
++		J__WebView__internalOnFindResultReceived(env, this, 0, 0, JNI_TRUE);
++		return;
++	}
++	if (st) {
++		st->active_ordinal = 0;
++		st->match_count = 0;
++	}
++	guint32 opts = WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND;
++	webkit_find_controller_search(fc, query, opts, G_MAXUINT);
++	webkit_find_controller_count_matches(fc, query, WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE, G_MAXUINT);
++	(*env)->ReleaseStringUTFChars(env, find_jstr, query);
++}
++
++JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1findNext(JNIEnv *env, jobject this, jlong widget_ptr, jboolean forward)
++{
++	if (!widget_ptr || !getenv("ATL_UGLY_ENABLE_WEBVIEW"))
++		return;
++	GtkWidget *w = _PTR(widget_ptr);
++	if (!WEBKIT_IS_WEB_VIEW(w))
++		return;
++	WebKitFindController *fc = webkit_web_view_get_find_controller(WEBKIT_WEB_VIEW(w));
++	WebViewFindState *st = (WebViewFindState *)g_object_get_data(G_OBJECT(fc), "atl-find-state");
++	if (st && st->match_count > 0) {
++		if (forward)
++			st->active_ordinal = (st->active_ordinal + 1) % st->match_count;
++		else
++			st->active_ordinal = (st->active_ordinal + st->match_count - 1) % st->match_count;
++	}
++	if (forward)
++		webkit_find_controller_search_next(fc);
++	else
++		webkit_find_controller_search_previous(fc);
++	if (st)
++		J__WebView__internalOnFindResultReceived(env, this, st->active_ordinal, st->match_count, JNI_TRUE);
++}
++
++JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1clearMatches(JNIEnv *env, jobject this, jlong widget_ptr)
++{
++	(void)env;
++	(void)this;
++	if (!widget_ptr || !getenv("ATL_UGLY_ENABLE_WEBVIEW"))
++		return;
++	GtkWidget *w = _PTR(widget_ptr);
++	if (!WEBKIT_IS_WEB_VIEW(w))
++		return;
++	WebKitFindController *fc = webkit_web_view_get_find_controller(WEBKIT_WEB_VIEW(w));
++	WebViewFindState *st = (WebViewFindState *)g_object_get_data(G_OBJECT(fc), "atl-find-state");
++	if (st) {
++		st->active_ordinal = 0;
++		st->match_count = 0;
++	}
++	webkit_find_controller_search_finish(fc);
++}
+diff --git a/src/api-impl/android/atl/ATLMediaContentProvider.java b/src/api-impl/android/atl/ATLMediaContentProvider.java
+index 8323bf72..ee3067c2 100644
+--- a/src/api-impl/android/atl/ATLMediaContentProvider.java
++++ b/src/api-impl/android/atl/ATLMediaContentProvider.java
+@@ -7,11 +7,20 @@ import android.database.Cursor;
+ import android.database.MatrixCursor;
+ import android.net.Uri;
+ import android.os.ParcelFileDescriptor;
++import java.io.BufferedReader;
++import java.io.BufferedWriter;
+ import java.io.File;
++import java.io.FileInputStream;
+ import java.io.FileNotFoundException;
++import java.io.FileOutputStream;
+ import java.io.IOException;
++import java.io.InputStreamReader;
++import java.io.OutputStreamWriter;
++import java.nio.charset.StandardCharsets;
+ import java.nio.file.Files;
+ import java.util.ArrayList;
++import java.util.Collections;
++import java.util.Comparator;
+ import java.util.HashMap;
+ import java.util.LinkedHashSet;
+ import java.util.List;
+@@ -36,8 +45,110 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 	private final Map<Long, File> idToFile = new HashMap<>();
+ 	private final Map<String, Long> pathToId = new HashMap<>();
+ 	private long nextMediaId = 1L;
++	private boolean indexLoaded = false;
++	private boolean indexDirty = false;
++	File selectedFile = null;
++
++	private static File getIndexFile() {
++		String dataDir = null;
++		try {
++			dataDir = native_get_app_data_dir();
++		} catch (Throwable ignored) {
++		}
++		if (dataDir == null || dataDir.isEmpty())
++			return null;
++		return new File(dataDir, ".neodesk-media-index.tsv");
++	}
++
++	private void ensureIndexLoadedLocked() {
++		if (indexLoaded)
++			return;
++		indexLoaded = true;
++		File idxFile = getIndexFile();
++		if (idxFile == null || !idxFile.isFile())
++			return;
++		BufferedReader reader = null;
++		try {
++			reader = new BufferedReader(new InputStreamReader(new FileInputStream(idxFile), StandardCharsets.UTF_8));
++			String line;
++			while ((line = reader.readLine()) != null) {
++				int tab = line.indexOf('\t');
++				if (tab <= 0 || tab + 1 >= line.length())
++					continue;
++				long id;
++				try {
++					id = Long.parseLong(line.substring(0, tab));
++				} catch (NumberFormatException ignored) {
++					continue;
++				}
++				if (id <= 0L)
++					continue;
++				String abs = line.substring(tab + 1);
++				File f = new File(abs);
++				idToFile.put(id, f);
++				pathToId.put(abs, id);
++				if (id >= nextMediaId)
++					nextMediaId = id + 1L;
++			}
++		} catch (IOException ignored) {
++		} finally {
++			if (reader != null) {
++				try {
++					reader.close();
++				} catch (IOException ignored) {
++				}
++			}
++		}
++	}
++
++	private void saveIndexIfDirtyLocked() {
++		if (!indexDirty)
++			return;
++		File idxFile = getIndexFile();
++		if (idxFile == null)
++			return;
++		File parent = idxFile.getParentFile();
++		if (parent != null && !parent.exists())
++			parent.mkdirs();
++		File tmp = new File(idxFile.getParentFile(), ".neodesk-media-index.tsv.tmp." + Thread.currentThread().getId());
++		BufferedWriter writer = null;
++		boolean ok = false;
++		try {
++			writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(tmp), StandardCharsets.UTF_8));
++			List<Long> ids = new ArrayList<>(idToFile.keySet());
++			Collections.sort(ids);
++			for (Long id : ids) {
++				File f = idToFile.get(id);
++				if (f == null)
++					continue;
++				String abs = f.getAbsolutePath();
++				if (abs.indexOf('\n') >= 0 || abs.indexOf('\r') >= 0 || abs.indexOf('\t') >= 0)
++					continue;
++				writer.write(Long.toString(id.longValue()));
++				writer.write('\t');
++				writer.write(abs);
++				writer.write('\n');
++			}
++			writer.flush();
++			ok = true;
++		} catch (IOException ignored) {
++		} finally {
++			if (writer != null) {
++				try {
++					writer.close();
++				} catch (IOException ignored) {
++				}
++			}
++		}
++		if (ok && tmp.renameTo(idxFile)) {
++			indexDirty = false;
++		} else {
++			tmp.delete();
++		}
++	}
+ 
+ 	private long idForFileLocked(File f) {
++		ensureIndexLoadedLocked();
+ 		String abs = f.getAbsolutePath();
+ 		Long existing = pathToId.get(abs);
+ 		if (existing != null) {
+@@ -47,9 +158,9 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 		long id = nextMediaId++;
+ 		pathToId.put(abs, id);
+ 		idToFile.put(id, f);
++		indexDirty = true;
+ 		return id;
+ 	}
+-	File selectedFile = null;
+ 
+ 	@Export
+ 	void setSelectedFile(String selectedFile) {
+@@ -113,25 +224,55 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 		}
+ 	}
+ 
+-	private List<File> collectMedia(Uri uri) {
++	private static Long parseItemId(Uri uri) {
++		if (uri == null)
++			return null;
++		String last = uri.getLastPathSegment();
++		if (last == null || last.isEmpty())
++			return null;
++		for (int i = 0; i < last.length(); i++) {
++			char c = last.charAt(i);
++			if (c < '0' || c > '9')
++				return null;
++		}
++		try {
++			return Long.valueOf(Long.parseLong(last));
++		} catch (NumberFormatException ignored) {
++			return null;
++		}
++	}
++
++	private static boolean matchesUriCollection(Uri uri, int mediaType) {
+ 		String path = uri != null && uri.getPath() != null ? uri.getPath().toLowerCase(Locale.ROOT) : "";
+ 		boolean wantImages = path.contains("/images") || (!path.contains("/audio") && !path.contains("/video"));
+ 		boolean wantAudio = path.contains("/audio") || (!path.contains("/images") && !path.contains("/video"));
+ 		boolean wantVideo = path.contains("/video") || (!path.contains("/images") && !path.contains("/audio"));
++		return (mediaType == 1 && wantImages) || (mediaType == 2 && wantAudio) || (mediaType == 3 && wantVideo);
++	}
++
++	private List<File> collectMedia(Uri uri) {
+ 		List<File> all = new ArrayList<>();
+ 		for (String rootPath : MEDIA_ROOTS) {
+ 			scanDir(new File(rootPath), all, 0);
+ 		}
++		Collections.sort(all, new Comparator<File>() {
++			@Override
++			public int compare(File a, File b) {
++				return a.getAbsolutePath().compareTo(b.getAbsolutePath());
++			}
++		});
+ 		List<File> filtered = new ArrayList<>();
+ 		synchronized (idToFile) {
++			ensureIndexLoadedLocked();
+ 			for (File f : all) {
+ 				idForFileLocked(f);
+ 				String mime = mimeForFile(f);
+ 				int mt = mediaTypeForMime(mime);
+-				if ((mt == 1 && wantImages) || (mt == 2 && wantAudio) || (mt == 3 && wantVideo)) {
++				if (matchesUriCollection(uri, mt)) {
+ 					filtered.add(f);
+ 				}
+ 			}
++			saveIndexIfDirtyLocked();
+ 		}
+ 		return filtered;
+ 	}
+@@ -139,37 +280,328 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 	private File resolveUriFile(Uri uri) {
+ 		if (uri == null)
+ 			return selectedFile;
+-		String last = uri.getLastPathSegment();
+-		if (last != null) {
+-			try {
+-				long id = Long.parseLong(last);
+-				synchronized (idToFile) {
+-					File found = idToFile.get(id);
+-					if (found != null)
+-						return found;
+-				}
+-			} catch (NumberFormatException ignored) {
++		Long itemId = parseItemId(uri);
++		if (itemId != null) {
++			synchronized (idToFile) {
++				ensureIndexLoadedLocked();
++				File found = idToFile.get(itemId);
++				if (found != null && found.isFile())
++					return found;
++			}
++			collectMedia(uri);
++			synchronized (idToFile) {
++				File found = idToFile.get(itemId);
++				if (found != null && found.isFile())
++					return found;
+ 			}
++			return null;
+ 		}
+ 		return selectedFile;
+ 	}
+ 
++	private static String columnValueString(File f, long id, String mime, int mt, String bucketName, int bucketId, String col) {
++		String key = col.trim().toLowerCase(Locale.ROOT);
++		int dot = key.lastIndexOf('.');
++		if (dot >= 0)
++			key = key.substring(dot + 1);
++		long modMs = f.lastModified();
++		switch (key) {
++			case "_id": return Long.toString(id);
++			case "_data": return f.getAbsolutePath();
++			case "_display_name":
++			case "title": return f.getName();
++			case "mime_type": return mime;
++			case "media_type": return Integer.toString(mt);
++			case "date_modified":
++			case "date_added": return Long.toString(modMs / 1000L);
++			case "datetaken": return Long.toString(modMs);
++			case "orientation":
++			case "width":
++			case "height":
++			case "is_pending":
++			case "is_trashed": return "0";
++			case "_size": return Long.toString(f.length());
++			case "bucket_id": return Integer.toString(bucketId);
++			case "bucket_display_name": return bucketName;
++			case "relative_path": return bucketName + "/";
++			default: return null;
++		}
++	}
++
++	private static String substituteSelectionArgs(String selection, String[] args) {
++		if (args == null || args.length == 0 || selection.indexOf('?') < 0)
++			return selection;
++		StringBuilder sb = new StringBuilder(selection.length() + 32);
++		int argIdx = 0;
++		boolean inQuotes = false;
++		for (int i = 0; i < selection.length(); i++) {
++			char c = selection.charAt(i);
++			if (c == '\'') {
++				inQuotes = !inQuotes;
++				sb.append(c);
++			} else if (c == '?' && !inQuotes && argIdx < args.length) {
++				String v = args[argIdx++];
++				if (v == null) {
++					sb.append("NULL");
++				} else {
++					sb.append('\'').append(v.replace("'", "''")).append('\'');
++				}
++			} else {
++				sb.append(c);
++			}
++		}
++		return sb.toString();
++	}
++
++	private static String stripOuterParens(String s) {
++		String cur = s.trim();
++		while (cur.length() >= 2 && cur.charAt(0) == '(' && cur.charAt(cur.length() - 1) == ')') {
++			int depth = 0;
++			boolean wrapsAll = true;
++			boolean inQuotes = false;
++			for (int i = 0; i < cur.length(); i++) {
++				char c = cur.charAt(i);
++				if (c == '\'') inQuotes = !inQuotes;
++				else if (!inQuotes) {
++					if (c == '(') depth++;
++					else if (c == ')') {
++						depth--;
++						if (depth == 0 && i < cur.length() - 1) {
++							wrapsAll = false;
++							break;
++						}
++					}
++				}
++			}
++			if (!wrapsAll)
++				break;
++			cur = cur.substring(1, cur.length() - 1).trim();
++		}
++		return cur;
++	}
++
++	private static List<String> splitTopLevelKeyword(String expr, String kw) {
++		List<String> parts = new ArrayList<>();
++		String upper = expr.toUpperCase(Locale.ROOT);
++		int kwLen = kw.length();
++		int depth = 0;
++		boolean inQuotes = false;
++		int start = 0;
++		for (int i = 0; i < expr.length(); i++) {
++			char c = expr.charAt(i);
++			if (c == '\'') {
++				inQuotes = !inQuotes;
++			} else if (!inQuotes) {
++				if (c == '(') depth++;
++				else if (c == ')') depth--;
++				else if (depth == 0 && i + kwLen <= expr.length() && upper.regionMatches(i, kw, 0, kwLen)) {
++					boolean leftOk = (i == 0 || Character.isWhitespace(expr.charAt(i - 1)) || expr.charAt(i - 1) == ')');
++					boolean rightOk = (i + kwLen == expr.length() || Character.isWhitespace(expr.charAt(i + kwLen)) || expr.charAt(i + kwLen) == '(');
++					if (leftOk && rightOk) {
++						parts.add(expr.substring(start, i).trim());
++						start = i + kwLen;
++						i += kwLen - 1;
++					}
++				}
++			}
++		}
++		parts.add(expr.substring(start).trim());
++		return parts;
++	}
++
++	private static String unquoteSqlLiteral(String raw) {
++		String s = raw.trim();
++		if (s.length() >= 2 && s.charAt(0) == '\'' && s.charAt(s.length() - 1) == '\'') {
++			return s.substring(1, s.length() - 1).replace("''", "'");
++		}
++		return s;
++	}
++
++	private static boolean sqlLikeMatch(String value, String pattern) {
++		if (value == null || pattern == null)
++			return false;
++		String v = value.toLowerCase(Locale.ROOT);
++		String p = pattern.toLowerCase(Locale.ROOT);
++		int vi = 0, pi = 0, starIdx = -1, matchIdx = 0;
++		while (vi < v.length()) {
++			if (pi < p.length() && (p.charAt(pi) == '_' || p.charAt(pi) == v.charAt(vi))) {
++				vi++;
++				pi++;
++			} else if (pi < p.length() && p.charAt(pi) == '%') {
++				starIdx = pi++;
++				matchIdx = vi;
++			} else if (starIdx != -1) {
++				pi = starIdx + 1;
++				vi = ++matchIdx;
++			} else {
++				return false;
++			}
++		}
++		while (pi < p.length() && p.charAt(pi) == '%')
++			pi++;
++		return pi == p.length();
++	}
++
++	private static int compareSqlValues(String actual, String rhs) {
++		try {
++			long a = Long.parseLong(actual.trim());
++			long b = Long.parseLong(rhs.trim());
++			return Long.compare(a, b);
++		} catch (NumberFormatException ignored) {
++			return actual.compareTo(rhs);
++		}
++	}
++
++	private static int findOpOutsideQuotes(String s, String op) {
++		boolean inQuotes = false;
++		int depth = 0;
++		int opLen = op.length();
++		for (int i = 0; i <= s.length() - opLen; i++) {
++			char c = s.charAt(i);
++			if (c == '\'') inQuotes = !inQuotes;
++			else if (!inQuotes) {
++				if (c == '(') depth++;
++				else if (c == ')') depth--;
++				else if (depth == 0 && s.regionMatches(i, op, 0, opLen))
++					return i;
++			}
++		}
++		return -1;
++	}
++
++	private static boolean evalWhere(File f, long id, String mime, int mt, String bucketName, int bucketId, String expr) {
++		String s = stripOuterParens(expr);
++		if (s.isEmpty() || "1".equals(s) || "1=1".equals(s.replace(" ", "")))
++			return true;
++		if ("0".equals(s))
++			return false;
++
++		List<String> orParts = splitTopLevelKeyword(s, "OR");
++		if (orParts.size() > 1) {
++			for (String part : orParts) {
++				if (evalWhere(f, id, mime, mt, bucketName, bucketId, part))
++					return true;
++			}
++			return false;
++		}
++
++		List<String> andParts = splitTopLevelKeyword(s, "AND");
++		if (andParts.size() > 1) {
++			for (String part : andParts) {
++				if (!evalWhere(f, id, mime, mt, bucketName, bucketId, part))
++					return false;
++			}
++			return true;
++		}
++
++		String upper = s.toUpperCase(Locale.ROOT);
++		if (upper.startsWith("NOT ")) {
++			return !evalWhere(f, id, mime, mt, bucketName, bucketId, s.substring(4));
++		}
++		if (upper.endsWith(" IS NOT NULL")) {
++			String col = s.substring(0, s.length() - 12).trim();
++			return columnValueString(f, id, mime, mt, bucketName, bucketId, col) != null;
++		}
++		if (upper.endsWith(" IS NULL")) {
++			String col = s.substring(0, s.length() - 8).trim();
++			return columnValueString(f, id, mime, mt, bucketName, bucketId, col) == null;
++		}
++
++		int inIdx = upper.indexOf(" IN ");
++		if (inIdx < 0)
++			inIdx = upper.indexOf(" IN(");
++		if (inIdx > 0) {
++			String col = s.substring(0, inIdx).trim();
++			String actual = columnValueString(f, id, mime, mt, bucketName, bucketId, col);
++			if (actual == null)
++				return false;
++			int lp = s.indexOf('(', inIdx);
++			int rp = s.lastIndexOf(')');
++			if (lp < 0 || rp <= lp)
++				return false;
++			String listBody = s.substring(lp + 1, rp);
++			String[] items = listBody.split(",");
++			for (String item : items) {
++				if (actual.equals(unquoteSqlLiteral(item)))
++					return true;
++			}
++			return false;
++		}
++
++		int likeIdx = upper.indexOf(" LIKE ");
++		if (likeIdx > 0) {
++			String col = s.substring(0, likeIdx).trim();
++			String pat = unquoteSqlLiteral(s.substring(likeIdx + 6));
++			String actual = columnValueString(f, id, mime, mt, bucketName, bucketId, col);
++			return sqlLikeMatch(actual, pat);
++		}
++
++		String[] ops = new String[] { "!=", "<>", ">=", "<=", "=", ">", "<" };
++		for (String op : ops) {
++			int idx = findOpOutsideQuotes(s, op);
++			if (idx > 0) {
++				String col = s.substring(0, idx).trim();
++				String rhs = unquoteSqlLiteral(s.substring(idx + op.length()));
++				String actual = columnValueString(f, id, mime, mt, bucketName, bucketId, col);
++				if (actual == null)
++					return false;
++				if ("=".equals(op)) return actual.equals(rhs);
++				if ("!=".equals(op) || "<>".equals(op)) return !actual.equals(rhs);
++				int cmp = compareSqlValues(actual, rhs);
++				if (">=".equals(op)) return cmp >= 0;
++				if ("<=".equals(op)) return cmp <= 0;
++				if (">".equals(op)) return cmp > 0;
++				if ("<".equals(op)) return cmp < 0;
++			}
++		}
++		return true;
++	}
++
++	private static boolean matchesSelection(File f, long id, String mime, int mt, String bucketName, int bucketId, String selection, String[] selectionArgs) {
++		if (selection == null || selection.trim().isEmpty())
++			return true;
++		String resolved = substituteSelectionArgs(selection, selectionArgs);
++		return evalWhere(f, id, mime, mt, bucketName, bucketId, resolved);
++	}
++
+ 	@Override
+ 	public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
+ 		String[] cols = (projection != null && projection.length > 0) ? projection : DEFAULT_PROJECTION;
+ 		MatrixCursor cursor = new MatrixCursor(cols);
+-		List<File> files = collectMedia(uri);
+-		if (files.isEmpty() && selectedFile != null && selectedFile.isFile()) {
+-			files.add(selectedFile);
++		List<File> files;
++		Long itemId = parseItemId(uri);
++		if (itemId != null) {
++			files = new ArrayList<>();
++			File target = resolveUriFile(uri);
++			if (target != null && target.isFile()) {
++				String mime = mimeForFile(target);
++				if (matchesUriCollection(uri, mediaTypeForMime(mime))) {
++					files.add(target);
++				}
++			}
++		} else {
++			files = collectMedia(uri);
++			if (files.isEmpty() && selectedFile != null && selectedFile.isFile()) {
++				files.add(selectedFile);
++			}
+ 		}
+ 		if (uri != null && uri.getQueryParameter("distinct") != null) {
+ 			Set<String> seenBuckets = new LinkedHashSet<>();
+ 			for (File f : files) {
++				long id;
++				synchronized (idToFile) {
++					id = idForFileLocked(f);
++					saveIndexIfDirtyLocked();
++				}
++				String mime = mimeForFile(f);
++				int mt = mediaTypeForMime(mime);
+ 				File parent = f.getParentFile();
+ 				String bucketName = parent != null ? parent.getName() : "Media";
++				int bucketId = parent != null ? parent.getAbsolutePath().hashCode() : 0;
++				if (!matchesSelection(f, id, mime, mt, bucketName, bucketId, selection, selectionArgs))
++					continue;
+ 				if (!seenBuckets.add(bucketName))
+ 					continue;
+-				int bucketId = parent != null ? parent.getAbsolutePath().hashCode() : 0;
+ 				Object[] row = new Object[cols.length];
+ 				for (int i = 0; i < cols.length; i++) {
+ 					switch (cols[i]) {
+@@ -184,12 +616,18 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 			return cursor;
+ 		}
+ 		for (File f : files) {
+-			long id; synchronized (idToFile) { id = idForFileLocked(f); }
++			long id;
++			synchronized (idToFile) {
++				id = idForFileLocked(f);
++				saveIndexIfDirtyLocked();
++			}
+ 			String mime = mimeForFile(f);
+ 			int mt = mediaTypeForMime(mime);
+ 			File parent = f.getParentFile();
+ 			String bucketName = parent != null ? parent.getName() : "Media";
+ 			int bucketId = parent != null ? parent.getAbsolutePath().hashCode() : 0;
++			if (!matchesSelection(f, id, mime, mt, bucketName, bucketId, selection, selectionArgs))
++				continue;
+ 			long modMs = f.lastModified();
+ 			Object[] row = new Object[cols.length];
+ 			for (int i = 0; i < cols.length; i++) {
+@@ -249,5 +687,6 @@ public class ATLMediaContentProvider extends ContentProvider {
+ 		return 0;
+ 	}
+ 
++	private static native String native_get_app_data_dir();
+ 	private native void native_open_media_folder();
+ }
+diff --git a/src/api-impl/android/net/nsd/NsdManager.java b/src/api-impl/android/net/nsd/NsdManager.java
+index 5d8ba702..fd89ac64 100644
+--- a/src/api-impl/android/net/nsd/NsdManager.java
++++ b/src/api-impl/android/net/nsd/NsdManager.java
+@@ -513,13 +513,24 @@ public final class NsdManager {
+ 						int slen = buf[tpos++] & 0xff;
+ 						if (slen == 0 || tpos + slen > tend)
+ 							break;
+-						String kv = new String(buf, tpos, slen, StandardCharsets.UTF_8);
++						int eqPos = -1;
++						for (int k = 0; k < slen; k++) {
++							if (buf[tpos + k] == (byte)'=') {
++								eqPos = k;
++								break;
++							}
++						}
++						if (eqPos > 0) {
++							String attrKey = new String(buf, tpos, eqPos, StandardCharsets.US_ASCII);
++							int valLen = slen - eqPos - 1;
++							byte[] valBytes = new byte[valLen];
++							System.arraycopy(buf, tpos + eqPos + 1, valBytes, 0, valLen);
++							rec.txt.put(attrKey, valBytes);
++						} else if (eqPos != 0) {
++							String attrKey = new String(buf, tpos, slen, StandardCharsets.US_ASCII);
++							rec.txt.put(attrKey, null);
++						}
+ 						tpos += slen;
+-						int eq = kv.indexOf('=');
+-						if (eq > 0)
+-							rec.txt.put(kv.substring(0, eq), kv.substring(eq + 1).getBytes(StandardCharsets.UTF_8));
+-						else
+-							rec.txt.put(kv, null);
+ 					}
+ 					rec.notifyAll();
+ 				}
+@@ -719,7 +730,7 @@ public final class NsdManager {
+ 					out.setHost(resolvedAddr);
+ 					out.setPort(resolvedPort);
+ 					for (Map.Entry<String, byte[]> kv : resolvedTxt.entrySet()) {
+-						out.setAttribute(kv.getKey(), kv.getValue() != null ? new String(kv.getValue(), StandardCharsets.UTF_8) : null);
++						out.setAttributeBytes(kv.getKey(), kv.getValue());
+ 					}
+ 					listener.onServiceResolved(out);
+ 				} else {
+diff --git a/src/api-impl/android/net/nsd/NsdServiceInfo.java b/src/api-impl/android/net/nsd/NsdServiceInfo.java
+index af240e85..4fb22284 100644
+--- a/src/api-impl/android/net/nsd/NsdServiceInfo.java
++++ b/src/api-impl/android/net/nsd/NsdServiceInfo.java
+@@ -1,6 +1,8 @@
+ package android.net.nsd;
+ 
+ import java.net.InetAddress;
++import java.nio.charset.StandardCharsets;
++import java.util.Arrays;
+ import java.util.Collections;
+ import java.util.HashMap;
+ import java.util.Map;
+@@ -25,7 +27,12 @@ public final class NsdServiceInfo {
+ 	public Map<String, byte[]> getAttributes() { return Collections.unmodifiableMap(mTxtRecord); }
+ 	public void setAttribute(String key, String value) {
+ 		if (key != null) {
+-			mTxtRecord.put(key, value != null ? value.getBytes() : null);
++			mTxtRecord.put(key, value != null ? value.getBytes(StandardCharsets.UTF_8) : null);
++		}
++	}
++	void setAttributeBytes(String key, byte[] value) {
++		if (key != null) {
++			mTxtRecord.put(key, value != null ? Arrays.copyOf(value, value.length) : null);
+ 		}
+ 	}
+ 	public void removeAttribute(String key) { mTxtRecord.remove(key); }
+diff --git a/src/api-impl/android/opengl/GLES30.java b/src/api-impl/android/opengl/GLES30.java
+index 93f4aa81..299f9b74 100644
+--- a/src/api-impl/android/opengl/GLES30.java
++++ b/src/api-impl/android/opengl/GLES30.java
+@@ -1,6 +1,7 @@
+ package android.opengl;
+ 
+ import java.nio.Buffer;
++import java.nio.FloatBuffer;
+ import java.nio.IntBuffer;
+ 
+ public class GLES30 extends GLES20 {
+@@ -283,4 +284,12 @@ public class GLES30 extends GLES20 {
+ 	public static native boolean glUnmapBuffer(int target);
+ 	public static native void glFlushMappedBufferRange(int target, int offset, int length);
+ 	public static native void glCopyBufferSubData(int readTarget, int writeTarget, int readOffset, int writeOffset, int size);
++	public static native void glClearBufferiv(int buffer, int drawbuffer, int[] value, int offset);
++	public static native void glClearBufferiv(int buffer, int drawbuffer, IntBuffer value);
++	public static native void glClearBufferuiv(int buffer, int drawbuffer, int[] value, int offset);
++	public static native void glClearBufferuiv(int buffer, int drawbuffer, IntBuffer value);
++	public static native void glClearBufferfv(int buffer, int drawbuffer, float[] value, int offset);
++	public static native void glClearBufferfv(int buffer, int drawbuffer, FloatBuffer value);
++	public static native void glClearBufferfi(int buffer, int drawbuffer, float depth, int stencil);
++	public static native void glFramebufferTextureLayer(int target, int attachment, int texture, int level, int layer);
+ }
+diff --git a/src/api-impl/android/webkit/WebView.java b/src/api-impl/android/webkit/WebView.java
+index 613f78cd..64d9649e 100644
+--- a/src/api-impl/android/webkit/WebView.java
++++ b/src/api-impl/android/webkit/WebView.java
+@@ -144,17 +144,34 @@ public class WebView extends ViewGroup {
+ 
+ 	public void clearHistory() {}
+ 
++	private FindListener findListener;
++
+ 	public interface FindListener {
+ 		void onFindResultReceived(int activeMatchOrdinal, int numberOfMatches, boolean isDoneCounting);
+ 	}
+ 
+-	public void setFindListener(FindListener listener) {}
++	public void setFindListener(FindListener listener) {
++		this.findListener = listener;
++	}
++
++	@Export
++	void internalOnFindResultReceived(int activeMatchOrdinal, int numberOfMatches, boolean isDoneCounting) {
++		FindListener listener = this.findListener;
++		if (listener != null)
++			listener.onFindResultReceived(activeMatchOrdinal, numberOfMatches, isDoneCounting);
++	}
+ 
+-	public void findAllAsync(String find) {}
++	public void findAllAsync(String find) {
++		native_findAllAsync(widget, find);
++	}
+ 
+-	public void findNext(boolean forward) {}
++	public void findNext(boolean forward) {
++		native_findNext(widget, forward);
++	}
+ 
+-	public void clearMatches() {}
++	public void clearMatches() {
++		native_clearMatches(widget);
++	}
+ 
+ 	public void clearSslPreferences() {}
+ 
+@@ -171,4 +188,7 @@ public class WebView extends ViewGroup {
+ 	protected native long native_constructor(Context context, AttributeSet attrs);
+ 	private native void native_loadDataWithBaseURL(long widget, String baseUrl, String data, String mimeType, String encoding);
+ 	private native void native_loadUrl(long widget, String url);
++	private native void native_findAllAsync(long widget, String find);
++	private native void native_findNext(long widget, boolean forward);
++	private native void native_clearMatches(long widget);
+ }
