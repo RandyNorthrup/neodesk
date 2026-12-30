@@ -259,6 +259,25 @@ pub fn is_valid_package_name(pkg: &str) -> bool {
 /// identities so no Android APK can ever collide with a desktop Flatpak app ID (`#182`).
 pub const ANDROID_PORTAL_APP_ID_PREFIX: &str = "org.neodesk.Android.";
 
+/// Bind a cryptographic signer or APK digest to an opaque per-install generation token so
+/// uninstalled apps (or compromised retired keys reinstalled later) can never reclaim an earlier
+/// installation's `xdg-document-portal` grants (`#182`).
+///
+/// # Errors
+/// Returns an error if either digest or generation token is not at least 32 ASCII hex characters.
+pub fn derive_install_portal_digest(material_digest: &str, install_generation: &str) -> Result<String, String> {
+    if material_digest.len() < 32
+        || !material_digest.bytes().all(|b| b.is_ascii_hexdigit())
+        || install_generation.len() < 32
+        || !install_generation.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("Invalid cryptographic identity material for application.".to_owned());
+    }
+    let mat = material_digest.to_ascii_lowercase();
+    let gen_hex = install_generation.to_ascii_lowercase();
+    Ok(neodesk_core::cluster::sha256_hex(format!("neodesk-portal-v2:{mat}:{gen_hex}").as_bytes()))
+}
+
 /// Construct a deterministic, Flatpak/D-Bus-valid, signer-bound portal & Wayland security-context
 /// identity for an Android application (`#182`).
 ///
@@ -1490,6 +1509,16 @@ mod tests {
         assert!(format_android_portal_app_id("../evil", Some(sig_a), None).is_err());
         assert!(format_android_portal_app_id("com.example.app", None, None).is_err());
         assert!(format_android_portal_app_id("com.example.app", Some("short"), None).is_err());
+
+        let gen_1 = "11111111111111111111111111111111";
+        let gen_2 = "22222222222222222222222222222222";
+        let first_digest = derive_install_portal_digest(sig_a, gen_1).expect("digest a1");
+        let reinstalled_digest = derive_install_portal_digest(sig_a, gen_2).expect("digest a2");
+        let rotated_digest = derive_install_portal_digest(sig_b, gen_1).expect("digest b1");
+        assert_ne!(first_digest, reinstalled_digest, "reinstall with new generation must get distinct portal digest");
+        assert_ne!(first_digest, rotated_digest, "rotated or distinct current signer must get distinct portal digest");
+        assert!(derive_install_portal_digest("short", gen_1).is_err());
+        assert!(derive_install_portal_digest(sig_a, "short").is_err());
 
         assert_eq!(AndroidMediaFolder::parse("pictures"), Some(AndroidMediaFolder::Pictures));
         assert_eq!(AndroidMediaFolder::parse("PHOTOS"), Some(AndroidMediaFolder::Pictures));

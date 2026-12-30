@@ -99,21 +99,18 @@ impl ApkSignatureInfo {
         !self.fingerprints.is_empty() && self.fingerprints == base.fingerprints
     }
 
-    /// Stable 64-hex-char cryptographic signer digest used to bind portal & Wayland security-context
-    /// identities to the package's verified developer key (`#182`).
+    /// Stable 64-hex-char cryptographic signer digest bound strictly to the package's current
+    /// active signing certificate(s) (`#182`).
     ///
-    /// For single-signer apps with a verified APK v3 `Proof-of-rotation` lineage, anchors on the
-    /// oldest lineage certificate so legitimate developer key rotations retain their own portal
-    /// grants without ever overlapping another signer or a desktop Flatpak app ID.
+    /// Never anchors on retired `lineage_fingerprints` certificates so a compromised retired key
+    /// can never derive the same portal identity as a rotated package; verified in-place key
+    /// rotations migrate document-portal grants explicitly at update time.
     #[must_use]
     pub fn portal_signer_digest(&self) -> Option<String> {
         if self.fingerprints.is_empty() {
             return None;
         }
         if self.fingerprints.len() == 1 {
-            if let Some(root) = self.lineage_fingerprints.first() {
-                return Some(root.to_ascii_lowercase());
-            }
             return Some(self.fingerprints[0].to_ascii_lowercase());
         }
         let joined = self.fingerprints.join(",");
@@ -1576,13 +1573,15 @@ mod tests {
         assert_eq!(single.portal_signer_digest(), Some(cert_a.to_ascii_lowercase()));
         assert!(single.matches_split_for(&single));
 
-        // APK v3 key rotation keeps the oldest lineage root so portal identity stays stable across rotation.
+        // APK v3 key rotation MUST bind to the current active leaf certificate (`cert_b`), never
+        // the retired root (`cert_a`), so a compromised retired key cannot reclaim portal grants.
         let rotated = ApkSignatureInfo {
             scheme: ApkSignatureScheme::V3,
             fingerprints: vec![cert_b.clone()],
             lineage_fingerprints: vec![cert_a.clone()],
         };
-        assert_eq!(rotated.portal_signer_digest(), Some(cert_a.to_ascii_lowercase()));
+        assert_eq!(rotated.portal_signer_digest(), Some(cert_b.to_ascii_lowercase()));
+        assert_ne!(rotated.portal_signer_digest(), single.portal_signer_digest());
         assert!(rotated.is_compatible_update_for(&single));
         assert!(!single.is_compatible_update_for(&rotated));
 

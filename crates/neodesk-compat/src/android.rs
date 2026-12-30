@@ -8,6 +8,7 @@
 //! user-space Linux processes — zero second Android OS, zero LXC container, zero network
 //! router/bridge, zero privileged daemon, and zero internal translation-layer branding.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd, AsRawFd as _};
@@ -19,11 +20,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use glib::prelude::ToVariant as _;
 use gtk::gdk_pixbuf::prelude::PixbufLoaderExt as _;
 pub use neodesk_compat_core::android::{AndroidMediaFolder, AndroidMediaGrants};
 use neodesk_compat_core::android::{
-    AndroidPackageInfo, AndroidPackageKind, ApkSignatureInfo, extract_package_icon, format_android_portal_app_id,
-    inspect_apk_permissions, inspect_package, is_valid_package_name, render_native_desktop_entry, verify_apk_signature,
+    AndroidPackageInfo, AndroidPackageKind, ApkSignatureInfo, derive_install_portal_digest, extract_package_icon,
+    format_android_portal_app_id, inspect_apk_permissions, inspect_package, is_valid_package_name,
+    render_native_desktop_entry, verify_apk_signature,
 };
 use neodesk_core::cluster::sha256_hex;
 use neodesk_core::paths::XdgDirs;
@@ -189,6 +192,156 @@ pub fn app_desktop_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
 #[must_use]
 pub fn app_signer_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
     dirs.data_home.join("neodesk/android/signers").join(format!("{package_name}.json"))
+}
+
+/// Per-install random portal generation token (`$XDG_DATA_HOME/neodesk/android/generations/<pkg>.id`).
+///
+/// Created fresh on install, rotated on verified key-rotation updates, and deleted on uninstall so
+/// reinstalled packages or compromised retired signing keys can never reclaim prior document-portal grants.
+#[must_use]
+pub fn app_portal_generation_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    dirs.data_home.join("neodesk/android/generations").join(format!("{package_name}.id"))
+}
+
+fn generate_portal_install_generation() -> Result<String, String> {
+    let mut raw = [0_u8; 16];
+    let mut urandom = File::open("/dev/urandom")
+        .map_err(|err| format!("Could not read system entropy for application identity: {err}"))?;
+    urandom.read_exact(&mut raw).map_err(|err| format!("Could not generate application identity token: {err}"))?;
+    let mut hex = String::with_capacity(32);
+    for b in raw {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
+fn load_portal_install_generation(dirs: &XdgDirs, package_name: &str) -> Option<String> {
+    let raw = fs::read_to_string(app_portal_generation_path(dirs, package_name)).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.len() >= 32 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(trimmed.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn save_portal_install_generation(dirs: &XdgDirs, package_name: &str, generation: &str) -> Result<(), String> {
+    write_private_bytes_atomic(&app_portal_generation_path(dirs, package_name), generation.as_bytes())
+}
+
+fn load_or_create_portal_install_generation(dirs: &XdgDirs, package_name: &str) -> Result<String, String> {
+    if let Some(existing) = load_portal_install_generation(dirs, package_name) {
+        return Ok(existing);
+    }
+    let fresh = generate_portal_install_generation()?;
+    save_portal_install_generation(dirs, package_name, &fresh)?;
+    Ok(fresh)
+}
+
+fn list_document_portal_grants_for_app(bus: &gio::DBusConnection, app_id: &str) -> Vec<(String, Vec<String>)> {
+    let Ok(list_ty) = glib::VariantTy::new("(a{say})") else {
+        return Vec::new();
+    };
+    let Ok(info_ty) = glib::VariantTy::new("(aya{sas})") else {
+        return Vec::new();
+    };
+    let Ok(list_res) = bus.call_sync(
+        Some("org.freedesktop.portal.Documents"),
+        "/org/freedesktop/portal/documents",
+        "org.freedesktop.portal.Documents",
+        "List",
+        Some(&(app_id,).to_variant()),
+        Some(list_ty),
+        gio::DBusCallFlags::NONE,
+        2000,
+        gio::Cancellable::NONE,
+    ) else {
+        return Vec::new();
+    };
+    let Some((docs,)) = list_res.get::<(HashMap<String, Vec<u8>>,)>() else {
+        return Vec::new();
+    };
+    let mut granted = Vec::new();
+    for doc_id in docs.keys() {
+        let Ok(info_res) = bus.call_sync(
+            Some("org.freedesktop.portal.Documents"),
+            "/org/freedesktop/portal/documents",
+            "org.freedesktop.portal.Documents",
+            "Info",
+            Some(&(doc_id.as_str(),).to_variant()),
+            Some(info_ty),
+            gio::DBusCallFlags::NONE,
+            2000,
+            gio::Cancellable::NONE,
+        ) else {
+            continue;
+        };
+        if let Some((_path, apps)) = info_res.get::<(Vec<u8>, HashMap<String, Vec<String>>)>()
+            && let Some(perms) = apps.get(app_id)
+            && !perms.is_empty()
+        {
+            granted.push((doc_id.clone(), perms.clone()));
+        }
+    }
+    granted
+}
+
+/// Migrate `xdg-document-portal` grants from `old_app_id` to `new_app_id` during a verified
+/// in-place developer key rotation (`#182`), revoking the retired identity afterward.
+fn migrate_document_portal_grants(old_app_id: &str, new_app_id: &str) {
+    if old_app_id == new_app_id {
+        return;
+    }
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return;
+    };
+    for (doc_id, perms) in list_document_portal_grants_for_app(&bus, old_app_id) {
+        let perm_refs: Vec<&str> = perms.iter().map(String::as_str).collect();
+        let _ = bus.call_sync(
+            Some("org.freedesktop.portal.Documents"),
+            "/org/freedesktop/portal/documents",
+            "org.freedesktop.portal.Documents",
+            "GrantPermissions",
+            Some(&(doc_id.as_str(), new_app_id, perm_refs.as_slice()).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            2000,
+            gio::Cancellable::NONE,
+        );
+        let _ = bus.call_sync(
+            Some("org.freedesktop.portal.Documents"),
+            "/org/freedesktop/portal/documents",
+            "org.freedesktop.portal.Documents",
+            "RevokePermissions",
+            Some(&(doc_id.as_str(), old_app_id, perm_refs.as_slice()).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            2000,
+            gio::Cancellable::NONE,
+        );
+    }
+}
+
+/// Revoke all `xdg-document-portal` grants held by `app_id` when an Android app is uninstalled (`#182`).
+fn revoke_document_portal_grants(app_id: &str) {
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return;
+    };
+    for (doc_id, perms) in list_document_portal_grants_for_app(&bus, app_id) {
+        let perm_refs: Vec<&str> = perms.iter().map(String::as_str).collect();
+        let _ = bus.call_sync(
+            Some("org.freedesktop.portal.Documents"),
+            "/org/freedesktop/portal/documents",
+            "org.freedesktop.portal.Documents",
+            "RevokePermissions",
+            Some(&(doc_id.as_str(), app_id, perm_refs.as_slice()).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            2000,
+            gio::Cancellable::NONE,
+        );
+    }
 }
 
 /// Explicit per-app user media-folder grants (`$XDG_DATA_HOME/neodesk/android/grants/<pkg>.json`).
@@ -823,6 +976,15 @@ pub fn install_android_package_only(
     let store_dir = installed_apks_dir(dirs);
     fs::create_dir_all(&store_dir).map_err(|err| format!("Could not prepare app storage: {err}"))?;
 
+    let was_installed = installed_apk_path(dirs, &info.package_name).is_file()
+        || app_signer_path(dirs, &info.package_name).is_file()
+        || app_data_dir(dirs, &info.package_name).exists()
+        || legacy_app_data_dir(dirs, &info.package_name).exists();
+    let previous_signer =
+        if was_installed { resolve_existing_installed_signer(dirs, &info.package_name).ok().flatten() } else { None };
+    let previous_portal_id =
+        if was_installed { resolve_existing_portal_app_id_if_present(dirs, &info.package_name) } else { None };
+
     let (icon_source_path, verified_signer) = match info.kind {
         AndroidPackageKind::Apk => {
             let dest_apk = installed_apk_path(dirs, &info.package_name);
@@ -842,6 +1004,21 @@ pub fn install_android_package_only(
 
     if let Some(ref sig) = verified_signer {
         save_pinned_signer(dirs, &info.package_name, sig)?;
+    }
+
+    let signer_rotated = previous_signer.as_ref().and_then(ApkSignatureInfo::portal_signer_digest)
+        != verified_signer.as_ref().and_then(ApkSignatureInfo::portal_signer_digest);
+    if !was_installed || signer_rotated || load_portal_install_generation(dirs, &info.package_name).is_none() {
+        let fresh_gen = generate_portal_install_generation()?;
+        save_portal_install_generation(dirs, &info.package_name, &fresh_gen)?;
+    }
+    if was_installed
+        && let Some(old_portal_id) = previous_portal_id
+        && let Ok(new_portal_id) =
+            resolve_android_portal_app_id(dirs, &info.package_name, &installed_apk_path(dirs, &info.package_name))
+        && old_portal_id != new_portal_id
+    {
+        migrate_document_portal_grants(&old_portal_id, &new_portal_id);
     }
 
     let icon_dest = app_icon_path(dirs, &info.package_name);
@@ -1038,9 +1215,31 @@ fn start_wayland_security_context(
 
 /// Resolve the namespaced, signer-bound portal & security-context app ID for an installed APK.
 ///
+/// Resolve an installed Android app's existing portal identity without mutating on-disk state
+/// (used prior to verified key-rotation migration or uninstall revocation).
+fn resolve_existing_portal_app_id_if_present(dirs: &XdgDirs, package_name: &str) -> Option<String> {
+    let generation = load_portal_install_generation(dirs, package_name)?;
+    let apk_path = installed_apk_path(dirs, package_name);
+    if let Some(sig) = load_pinned_signer(dirs, package_name)
+        .or_else(|| apk_path.is_file().then(|| verify_apk_signature(&apk_path).ok().flatten()).flatten())
+    {
+        let raw_digest = sig.portal_signer_digest()?;
+        let bound = derive_install_portal_digest(&raw_digest, &generation).ok()?;
+        return format_android_portal_app_id(package_name, Some(&bound), None).ok();
+    }
+    let apk_bytes = fs::read(&apk_path).ok()?;
+    let apk_digest = sha256_hex(&apk_bytes);
+    let bound = derive_install_portal_digest(&apk_digest, &generation).ok()?;
+    format_android_portal_app_id(package_name, None, Some(&bound)).ok()
+}
+
+/// Resolve the namespaced, current-signer- and install-generation-bound portal & Wayland
+/// security-context app ID for an installed Android app (`#182`).
+///
 /// Fails closed if the installed APK's digital signature is corrupted or unreadable.
 fn resolve_android_portal_app_id(dirs: &XdgDirs, package_name: &str, apk_path: &Path) -> Result<String, String> {
     let app_name = resolve_display_name(dirs, package_name);
+    let generation = load_or_create_portal_install_generation(dirs, package_name)?;
     let sig_opt = if let Some(pinned) = load_pinned_signer(dirs, package_name) {
         Some(pinned)
     } else {
@@ -1052,14 +1251,25 @@ fn resolve_android_portal_app_id(dirs: &XdgDirs, package_name: &str, apk_path: &
         verified
     };
     if let Some(sig) = sig_opt {
-        let digest = sig
+        let raw_digest = sig
             .portal_signer_digest()
             .ok_or_else(|| format!("{app_name} has an incomplete digital signature record and cannot be opened."))?;
-        return format_android_portal_app_id(package_name, Some(&digest), None);
+        let bound_digest = derive_install_portal_digest(&raw_digest, &generation)?;
+        return format_android_portal_app_id(package_name, Some(&bound_digest), None);
     }
     let apk_bytes = fs::read(apk_path).map_err(|err| format!("Could not read installed application package: {err}"))?;
     let apk_digest = sha256_hex(&apk_bytes);
-    format_android_portal_app_id(package_name, None, Some(&apk_digest))
+    let bound_digest = derive_install_portal_digest(&apk_digest, &generation)?;
+    format_android_portal_app_id(package_name, None, Some(&bound_digest))
+}
+
+fn portal_proxy_filter_args(portal_app_id: &str) -> Vec<String> {
+    vec![
+        "--filter".to_owned(),
+        "--talk=org.freedesktop.portal.*".to_owned(),
+        format!("--own={portal_app_id}"),
+        format!("--own=org.mpris.MediaPlayer2.{portal_app_id}"),
+    ]
 }
 
 fn clear_cloexec<F: AsFd>(fd: &F) -> Result<(), String> {
@@ -1158,14 +1368,8 @@ fn start_portal_proxy(dirs: &XdgDirs, portal_app_id: &str, instance_id: &str) ->
         .arg("/.flatpak-info")
         .args(["--", XDG_DBUS_PROXY_BIN, &host_bus])
         .arg(&proxy_sock)
-        .args([
-            &format!("--fd={}", proxy_sync.as_raw_fd()),
-            "--filter",
-            "--talk=org.freedesktop.portal.*",
-            "--talk=org.freedesktop.Notifications",
-            &format!("--own={portal_app_id}"),
-            &format!("--own=org.mpris.MediaPlayer2.{portal_app_id}"),
-        ])
+        .arg(format!("--fd={}", proxy_sync.as_raw_fd()))
+        .args(portal_proxy_filter_args(portal_app_id))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -1431,6 +1635,9 @@ fn build_atl_sandbox_command(
                 "--setenv",
                 "GTK_USE_PORTAL",
                 "1",
+                "--setenv",
+                "GNOTIFICATION_BACKEND",
+                "portal",
             ]);
     } else {
         cmd.args(["--unsetenv", "DBUS_SESSION_BUS_ADDRESS"]);
@@ -1646,6 +1853,9 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
     if !is_valid_package_name(package_name) {
         return Err(format!("Invalid package identifier '{package_name}'."));
     }
+    if let Some(old_portal_id) = resolve_existing_portal_app_id_if_present(dirs, package_name) {
+        revoke_document_portal_grants(&old_portal_id);
+    }
     let apk_path = installed_apk_path(dirs, package_name);
     let splits_dir = installed_splits_dir(dirs, package_name);
     let data_dir = app_data_dir(dirs, package_name);
@@ -1655,9 +1865,10 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
     let icon_path = app_icon_path(dirs, package_name);
     let desktop_path = app_desktop_path(dirs, package_name);
     let signer_path = app_signer_path(dirs, package_name);
+    let generation_path = app_portal_generation_path(dirs, package_name);
     let grants_path = app_media_grants_path(dirs, package_name);
 
-    for f in [&apk_path, &icon_path, &desktop_path, &signer_path, &grants_path] {
+    for f in [&apk_path, &icon_path, &desktop_path, &signer_path, &generation_path, &grants_path] {
         if f.exists() {
             let _ = fs::remove_file(f);
         }
@@ -2207,7 +2418,9 @@ mod tests {
         let android_doc = rt.join("doc/by-app").join(&portal_id);
         fs::create_dir_all(&android_doc).expect("mkdir android doc");
 
-        // A different signer for the same package name MUST derive a distinct portal identity.
+        // A different signer or rotated signer MUST NOT share the retired signer's portal identity,
+        // and uninstalling + reinstalling with the retired key MUST get a brand-new install
+        // generation & portal ID.
         let sig_b = ApkSignatureInfo {
             scheme: neodesk_compat_core::android::ApkSignatureScheme::V3,
             fingerprints: vec!["fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210".to_owned()],
@@ -2216,7 +2429,37 @@ mod tests {
         save_pinned_signer(&dirs, pkg, &sig_b).expect("pin signer b");
         let portal_id_b = resolve_android_portal_app_id(&dirs, pkg, &apk).expect("portal id b");
         assert_ne!(portal_id, portal_id_b, "different signers must get distinct portal identities");
-        save_pinned_signer(&dirs, pkg, &sig_a).expect("restore signer a");
+
+        let sig_rotated = ApkSignatureInfo {
+            scheme: neodesk_compat_core::android::ApkSignatureScheme::V3,
+            fingerprints: sig_b.fingerprints.clone(),
+            lineage_fingerprints: sig_a.fingerprints.clone(),
+        };
+        save_pinned_signer(&dirs, pkg, &sig_rotated).expect("pin rotated signer");
+        let portal_id_rotated = resolve_android_portal_app_id(&dirs, pkg, &apk).expect("portal id rotated");
+        assert_ne!(portal_id, portal_id_rotated, "rotated signer must get distinct portal identity from retired key");
+
+        let _ = fs::remove_file(app_portal_generation_path(&dirs, pkg));
+        save_pinned_signer(&dirs, pkg, &sig_a).expect("restore retired signer after uninstall");
+        let portal_id_reinstalled = resolve_android_portal_app_id(&dirs, pkg, &apk).expect("portal id reinstalled");
+        assert_ne!(
+            portal_id_reinstalled, portal_id,
+            "reinstalling after uninstall must mint a new generation and never reclaim prior portal grants"
+        );
+        assert_ne!(
+            portal_id_reinstalled, portal_id_rotated,
+            "compromised retired key reinstalled later must never receive rotated app's portal ID"
+        );
+
+        let filter_args = portal_proxy_filter_args(&portal_id_reinstalled);
+        assert!(filter_args.iter().any(|a| a == "--talk=org.freedesktop.portal.*"));
+        assert!(
+            !filter_args.iter().any(|a| a.contains("org.freedesktop.Notifications")),
+            "sandboxed APKs must route notifications through org.freedesktop.portal.Notification, never raw org.freedesktop.Notifications"
+        );
+        let portal_id = portal_id_reinstalled;
+        let android_doc = rt.join("doc/by-app").join(&portal_id);
+        fs::create_dir_all(&android_doc).expect("mkdir android doc");
 
         let sec_wl = rt.join("neodesk-android-wl-test/wayland-0");
         fs::create_dir_all(sec_wl.parent().expect("sec wl parent")).expect("mkdir sec wl");
@@ -2288,6 +2531,10 @@ mod tests {
         assert!(
             !argv.windows(3).any(|w| w[0] == "--bind" && w[1] == host_spd.to_string_lossy()),
             "host speech-dispatcher runtime directory must NEVER be writable from ATL sandbox"
+        );
+        assert!(
+            argv.windows(3).any(|w| w[0] == "--setenv" && w[1] == "GNOTIFICATION_BACKEND" && w[2] == "portal"),
+            "sandboxed APKs must force GIO portal notification backend when portal proxy is active"
         );
 
         // Without security-context/audio proxy sockets, WAYLAND_DISPLAY and PULSE_SERVER must be unset.
