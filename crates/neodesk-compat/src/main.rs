@@ -152,7 +152,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--version | --configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --warm-base-prefix | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--version | --configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --warm-base-prefix | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --list-android | --android-media-grants PKG | --grant-android-media PKG pictures|music|videos | --revoke-android-media PKG pictures|music|videos | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -593,6 +593,38 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ["--android-media-grants", pkg] => {
+            if !neodesk_compat_core::android::is_valid_package_name(pkg) {
+                write_stderr("neodesk-compat: invalid application identifier.");
+                return ExitCode::FAILURE;
+            }
+            let grants = neodesk_compat::android::load_android_media_grants(&dirs, pkg);
+            if let Ok(json) = serde_json::to_string_pretty(&grants) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
+        ["--grant-android-media" | "--revoke-android-media", pkg, scope] => {
+            let grant = words.first().is_some_and(|w| *w == "--grant-android-media");
+            let Some(folder) = neodesk_compat::android::AndroidMediaFolder::parse(scope) else {
+                write_stderr(&format!(
+                    "neodesk-compat: unknown media folder '{scope}' (expected pictures, music, or videos)"
+                ));
+                return ExitCode::FAILURE;
+            };
+            match neodesk_compat::android::set_android_media_grant(&dirs, pkg, folder, grant) {
+                Ok(updated) => {
+                    if let Ok(json) = serde_json::to_string_pretty(&updated) {
+                        write_stdout(&json);
+                    }
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         ["--search-msstore" | "search-msstore", query] => match neodesk_compat::msstore::search_store(query) {
             Ok(hits) => {
                 if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::msstore::hits_to_json(&hits)) {

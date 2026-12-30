@@ -20,9 +20,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gtk::gdk_pixbuf::prelude::PixbufLoaderExt as _;
+pub use neodesk_compat_core::android::{AndroidMediaFolder, AndroidMediaGrants};
 use neodesk_compat_core::android::{
-    AndroidPackageInfo, AndroidPackageKind, extract_package_icon, inspect_apk_permissions, inspect_package,
-    is_valid_package_name, render_native_desktop_entry,
+    AndroidPackageInfo, AndroidPackageKind, ApkSignatureInfo, extract_package_icon, inspect_apk_permissions,
+    inspect_package, is_valid_package_name, render_native_desktop_entry, verify_apk_signature,
 };
 use neodesk_core::paths::XdgDirs;
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg, fcntl};
@@ -155,6 +156,177 @@ pub fn app_icon_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
 #[must_use]
 pub fn app_desktop_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
     dirs.data_home.join("applications").join(format!("neodesk-android-{package_name}.desktop"))
+}
+
+/// Pinned cryptographic APK signer record (`$XDG_DATA_HOME/neodesk/android/signers/<pkg>.json`).
+#[must_use]
+pub fn app_signer_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    dirs.data_home.join("neodesk/android/signers").join(format!("{package_name}.json"))
+}
+
+/// Explicit per-app user media-folder grants (`$XDG_DATA_HOME/neodesk/android/grants/<pkg>.json`).
+#[must_use]
+pub fn app_media_grants_path(dirs: &XdgDirs, package_name: &str) -> PathBuf {
+    dirs.data_home.join("neodesk/android/grants").join(format!("{package_name}.json"))
+}
+
+fn write_private_bytes_atomic(path: &Path, payload: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("Could not prepare metadata storage: {err}"))?;
+        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+    }
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    fs::write(&tmp, payload).map_err(|err| format!("Could not write metadata: {err}"))?;
+    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    fs::rename(&tmp, path).map_err(|err| {
+        let _ = fs::remove_file(&tmp);
+        format!("Could not persist metadata: {err}")
+    })
+}
+
+/// Load explicit per-app user media-folder grants (fail-closed: all `false` when absent or invalid).
+#[must_use]
+pub fn load_android_media_grants(dirs: &XdgDirs, package_name: &str) -> AndroidMediaGrants {
+    if !is_valid_package_name(package_name) {
+        return AndroidMediaGrants::default();
+    }
+    let path = app_media_grants_path(dirs, package_name);
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<AndroidMediaGrants>(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Explicitly grant or revoke read-only access to one host media library for an installed app.
+///
+/// # Errors
+/// Returns a clean user-facing error if `package_name` is invalid or persistence fails.
+pub fn set_android_media_grant(
+    dirs: &XdgDirs,
+    package_name: &str,
+    folder: AndroidMediaFolder,
+    granted: bool,
+) -> Result<AndroidMediaGrants, String> {
+    if !is_valid_package_name(package_name) {
+        return Err("Invalid application identifier.".to_owned());
+    }
+    let mut current = load_android_media_grants(dirs, package_name);
+    match folder {
+        AndroidMediaFolder::Pictures => current.pictures = granted,
+        AndroidMediaFolder::Music => current.music = granted,
+        AndroidMediaFolder::Videos => current.videos = granted,
+    }
+    let payload = serde_json::to_vec_pretty(&current).map_err(|err| format!("Could not serialize grants: {err}"))?;
+    write_private_bytes_atomic(&app_media_grants_path(dirs, package_name), &payload)?;
+    Ok(current)
+}
+
+/// Inspect which standard media libraries an installed app's manifest declares interest in.
+///
+/// Declaring a permission does NOT grant access; it is only used to show relevant opt-in toggles
+/// in the UI and enforce the intersection of declared and explicitly user-granted scopes.
+#[must_use]
+pub fn declared_android_media_requests(dirs: &XdgDirs, package_name: &str) -> AndroidMediaGrants {
+    if !is_valid_package_name(package_name) {
+        return AndroidMediaGrants::default();
+    }
+    let apk = installed_apk_path(dirs, package_name);
+    if !apk.is_file() {
+        return AndroidMediaGrants::default();
+    }
+    media_access_from_permissions(&inspect_apk_permissions(&apk))
+}
+
+fn load_pinned_signer(dirs: &XdgDirs, package_name: &str) -> Option<ApkSignatureInfo> {
+    let path = app_signer_path(dirs, package_name);
+    fs::read_to_string(path).ok().and_then(|raw| serde_json::from_str::<ApkSignatureInfo>(&raw).ok())
+}
+
+fn save_pinned_signer(dirs: &XdgDirs, package_name: &str, sig: &ApkSignatureInfo) -> Result<(), String> {
+    let payload = serde_json::to_vec_pretty(sig).map_err(|err| format!("Could not serialize signer record: {err}"))?;
+    write_private_bytes_atomic(&app_signer_path(dirs, package_name), &payload)
+}
+
+fn resolve_existing_installed_signer(dirs: &XdgDirs, package_name: &str) -> Result<Option<ApkSignatureInfo>, String> {
+    if let Some(pinned) = load_pinned_signer(dirs, package_name) {
+        return Ok(Some(pinned));
+    }
+    let existing_apk = installed_apk_path(dirs, package_name);
+    if existing_apk.is_file() {
+        return verify_apk_signature(&existing_apk);
+    }
+    Ok(None)
+}
+
+fn verify_install_or_update_signers(
+    dirs: &XdgDirs,
+    info: &AndroidPackageInfo,
+    base_apk: &Path,
+    companion_splits: &[&PathBuf],
+) -> Result<Option<ApkSignatureInfo>, String> {
+    let incoming_base_sig = verify_apk_signature(base_apk).map_err(|_| {
+        format!("{} has an invalid or corrupted digital signature and cannot be installed.", info.app_name)
+    })?;
+
+    // Verify every companion split APK matches the base APK's package ID and signing identity.
+    for split in companion_splits {
+        if let Ok(split_info) = inspect_package(split)
+            && !split_info.package_name.starts_with("local.neodesk.")
+            && split_info.package_name != info.package_name
+        {
+            return Err(format!(
+                "Cannot install {}: a companion package component belongs to a different application.",
+                info.app_name
+            ));
+        }
+        let split_sig = verify_apk_signature(split).map_err(|_| {
+            format!("{} contains a companion component with an invalid or corrupted digital signature.", info.app_name)
+        })?;
+        match (incoming_base_sig.as_ref(), split_sig.as_ref()) {
+            (Some(base_s), Some(split_s)) if split_s.matches_split_for(base_s) => {}
+            (None, None) => {}
+            _ => {
+                return Err(format!(
+                    "Cannot install {}: companion package components were not signed by the same developer.",
+                    info.app_name
+                ));
+            }
+        }
+    }
+
+    let is_existing_install = installed_apk_path(dirs, &info.package_name).is_file()
+        || app_signer_path(dirs, &info.package_name).is_file()
+        || app_data_dir(dirs, &info.package_name).exists()
+        || legacy_app_data_dir(dirs, &info.package_name).exists();
+
+    if is_existing_install {
+        let existing_sig = resolve_existing_installed_signer(dirs, &info.package_name).map_err(|_| {
+            format!(
+                "Cannot update {}: the currently installed version does not have a valid digital signature. Uninstall it first to replace it.",
+                info.app_name
+            )
+        })?;
+        let Some(installed_s) = existing_sig else {
+            return Err(format!(
+                "Cannot update {}: the currently installed version is not cryptographically signed. Uninstall it first to replace it.",
+                info.app_name
+            ));
+        };
+        let Some(ref new_s) = incoming_base_sig else {
+            return Err(format!(
+                "Cannot update {}: the update package is not cryptographically signed.",
+                info.app_name
+            ));
+        };
+        if !new_s.is_compatible_update_for(&installed_s) {
+            return Err(format!(
+                "Cannot update {}: this package was signed by a different developer than the installed version. Uninstall the existing app first if you want to replace it.",
+                info.app_name
+            ));
+        }
+    }
+
+    Ok(incoming_base_sig)
 }
 
 /// Remove internal runtime / plumbing names so users only ever see clean native OS messages (`R8`).
@@ -366,6 +538,110 @@ fn write_normalized_icon(source_pkg: &Path, dest_png: &Path) -> Option<PathBuf> 
     None
 }
 
+fn install_split_android_bundle(
+    dirs: &XdgDirs,
+    info: &AndroidPackageInfo,
+    package_path: &Path,
+    dest_apk: &Path,
+    splits_dir: &Path,
+    on_status: &dyn Fn(&str),
+) -> Result<(PathBuf, Option<ApkSignatureInfo>), String> {
+    let stage = dirs.cache_home.join(format!("neodesk/apk-stage-{}-{}", info.package_name, std::process::id()));
+    let _ = fs::remove_dir_all(&stage);
+    safe_extract_archive(package_path, &stage)?;
+
+    let mut extracted_apks = Vec::new();
+    collect_files_with_ext(&stage, "apk", &mut extracted_apks);
+    extracted_apks.sort();
+    let base_apk = pick_base_apk(&extracted_apks, &info.package_name).ok_or_else(|| {
+        let _ = fs::remove_dir_all(&stage);
+        format!("No installable APK found inside {}.", package_path.display())
+    })?;
+    if let Ok(base_info) = inspect_package(&base_apk)
+        && !base_info.package_name.starts_with("local.neodesk.")
+        && base_info.package_name != info.package_name
+    {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(format!(
+            "Cannot install {}: bundle metadata does not match the contained application.",
+            info.app_name
+        ));
+    }
+
+    let companion_splits: Vec<&PathBuf> = extracted_apks.iter().filter(|p| *p != &base_apk).collect();
+    on_status(&format!("Verifying signatures for {}…", info.app_name));
+    let verified_sig =
+        verify_install_or_update_signers(dirs, info, &base_apk, &companion_splits).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&stage);
+        })?;
+
+    let tmp_splits = installed_apks_dir(dirs).join(format!("{}.splits.tmp.{}", info.package_name, std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_splits);
+    if !companion_splits.is_empty() {
+        fs::create_dir_all(&tmp_splits).map_err(|err| {
+            let _ = fs::remove_dir_all(&stage);
+            format!("Could not prepare split application folder: {err}")
+        })?;
+        for split in &companion_splits {
+            if let Some(fname) = split.file_name() {
+                fs::copy(split, tmp_splits.join(fname)).map_err(|err| {
+                    let _ = fs::remove_dir_all(&tmp_splits);
+                    let _ = fs::remove_dir_all(&stage);
+                    format!("Could not install companion application file: {err}")
+                })?;
+            }
+        }
+    }
+
+    let tmp_apk = dest_apk.with_extension("apk.tmp");
+    fs::copy(&base_apk, &tmp_apk).map_err(|err| {
+        let _ = fs::remove_dir_all(&tmp_splits);
+        let _ = fs::remove_dir_all(&stage);
+        format!("Could not install base APK: {err}")
+    })?;
+    fs::rename(&tmp_apk, dest_apk).map_err(|err| {
+        let _ = fs::remove_file(&tmp_apk);
+        let _ = fs::remove_dir_all(&tmp_splits);
+        let _ = fs::remove_dir_all(&stage);
+        format!("Could not finalize base APK: {err}")
+    })?;
+
+    let _ = fs::remove_dir_all(splits_dir);
+    if tmp_splits.is_dir() {
+        fs::rename(&tmp_splits, splits_dir).map_err(|err| {
+            let _ = fs::remove_dir_all(&tmp_splits);
+            let _ = fs::remove_dir_all(&stage);
+            format!("Could not finalize split application folder: {err}")
+        })?;
+    }
+
+    let mut obbs = Vec::new();
+    collect_files_with_ext(&stage, "obb", &mut obbs);
+    if !obbs.is_empty() {
+        let obb_dest = app_obb_dir(dirs, &info.package_name);
+        fs::create_dir_all(&obb_dest).map_err(|err| {
+            let _ = fs::remove_dir_all(&stage);
+            format!("Could not prepare expansion data folder: {err}")
+        })?;
+        for obb in obbs {
+            if let Some(fname) = obb.file_name() {
+                fs::copy(&obb, obb_dest.join(fname)).map_err(|err| {
+                    let _ = fs::remove_dir_all(&stage);
+                    format!("Could not install expansion data file: {err}")
+                })?;
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&stage);
+    let icon_src = if extract_package_icon(package_path, &dirs.cache_home.join("neodesk/icon-probe.tmp")).is_ok() {
+        let _ = fs::remove_file(dirs.cache_home.join("neodesk/icon-probe.tmp"));
+        package_path.to_path_buf()
+    } else {
+        dest_apk.to_path_buf()
+    };
+    Ok((icon_src, verified_sig))
+}
+
 /// Install or update an `.apk`, `.xapk`, `.apkm`, or `.apks` package natively without launching it.
 ///
 /// Updates replace the stored APK, splits, OBBs, icon, and `.desktop` launcher cleanly while
@@ -393,88 +669,24 @@ pub fn install_android_package_only(
     let dest_apk = installed_apk_path(dirs, &info.package_name);
     let splits_dir = installed_splits_dir(dirs, &info.package_name);
 
-    let icon_source_path: PathBuf = match info.kind {
+    let (icon_source_path, verified_signer) = match info.kind {
         AndroidPackageKind::Apk => {
+            on_status(&format!("Verifying signature for {}…", info.app_name));
+            let verified_sig = verify_install_or_update_signers(dirs, &info, package_path, &[])?;
             let tmp_apk = dest_apk.with_extension("apk.tmp");
             fs::copy(package_path, &tmp_apk).map_err(|err| format!("Could not install application: {err}"))?;
             fs::rename(&tmp_apk, &dest_apk).map_err(|err| format!("Could not finalize application: {err}"))?;
             let _ = fs::remove_dir_all(&splits_dir);
-            dest_apk.clone()
+            (dest_apk.clone(), verified_sig)
         }
         AndroidPackageKind::Xapk | AndroidPackageKind::Apkm | AndroidPackageKind::Apks => {
-            let stage = dirs.cache_home.join(format!("neodesk/apk-stage-{}-{}", info.package_name, std::process::id()));
-            let _ = fs::remove_dir_all(&stage);
-            safe_extract_archive(package_path, &stage)?;
-
-            let mut extracted_apks = Vec::new();
-            collect_files_with_ext(&stage, "apk", &mut extracted_apks);
-            extracted_apks.sort();
-            let base_apk = pick_base_apk(&extracted_apks, &info.package_name).ok_or_else(|| {
-                let _ = fs::remove_dir_all(&stage);
-                format!("No installable APK found inside {}.", package_path.display())
-            })?;
-
-            let tmp_apk = dest_apk.with_extension("apk.tmp");
-            fs::copy(&base_apk, &tmp_apk).map_err(|err| {
-                let _ = fs::remove_dir_all(&stage);
-                format!("Could not install base APK: {err}")
-            })?;
-            fs::rename(&tmp_apk, &dest_apk).map_err(|err| {
-                let _ = fs::remove_dir_all(&stage);
-                format!("Could not finalize base APK: {err}")
-            })?;
-
-            let _ = fs::remove_dir_all(&splits_dir);
-            let companion_splits: Vec<&PathBuf> = extracted_apks.iter().filter(|p| *p != &base_apk).collect();
-            if !companion_splits.is_empty() {
-                fs::create_dir_all(&splits_dir).map_err(|err| {
-                    let _ = fs::remove_file(&dest_apk);
-                    let _ = fs::remove_dir_all(&stage);
-                    format!("Could not prepare split application folder: {err}")
-                })?;
-                for split in companion_splits {
-                    if let Some(fname) = split.file_name() {
-                        fs::copy(split, splits_dir.join(fname)).map_err(|err| {
-                            let _ = fs::remove_file(&dest_apk);
-                            let _ = fs::remove_dir_all(&splits_dir);
-                            let _ = fs::remove_dir_all(&stage);
-                            format!("Could not install companion application file: {err}")
-                        })?;
-                    }
-                }
-            }
-
-            let mut obbs = Vec::new();
-            collect_files_with_ext(&stage, "obb", &mut obbs);
-            if !obbs.is_empty() {
-                let obb_dest = app_obb_dir(dirs, &info.package_name);
-                fs::create_dir_all(&obb_dest).map_err(|err| {
-                    let _ = fs::remove_file(&dest_apk);
-                    let _ = fs::remove_dir_all(&splits_dir);
-                    let _ = fs::remove_dir_all(&stage);
-                    format!("Could not prepare expansion data folder: {err}")
-                })?;
-                for obb in obbs {
-                    if let Some(fname) = obb.file_name() {
-                        fs::copy(&obb, obb_dest.join(fname)).map_err(|err| {
-                            let _ = fs::remove_file(&dest_apk);
-                            let _ = fs::remove_dir_all(&splits_dir);
-                            let _ = fs::remove_dir_all(&obb_dest);
-                            let _ = fs::remove_dir_all(&stage);
-                            format!("Could not install expansion data file: {err}")
-                        })?;
-                    }
-                }
-            }
-            let _ = fs::remove_dir_all(&stage);
-            if extract_package_icon(package_path, &dirs.cache_home.join("neodesk/icon-probe.tmp")).is_ok() {
-                let _ = fs::remove_file(dirs.cache_home.join("neodesk/icon-probe.tmp"));
-                package_path.to_path_buf()
-            } else {
-                dest_apk.clone()
-            }
+            install_split_android_bundle(dirs, &info, package_path, &dest_apk, &splits_dir, on_status)?
         }
     };
+
+    if let Some(ref sig) = verified_signer {
+        save_pinned_signer(dirs, &info.package_name, sig)?;
+    }
 
     let icon_dest = app_icon_path(dirs, &info.package_name);
     let icon_opt = write_normalized_icon(&icon_source_path, &icon_dest);
@@ -656,16 +868,10 @@ fn start_portal_proxy(dirs: &XdgDirs, package_name: &str) -> Option<PortalProxyS
     Some(PortalProxySession { flatpak_dir, info_path, bwrapinfo_file, proxy_sock, app_sync, proxy_child })
 }
 
-struct MediaFolderAccess {
-    pictures: bool,
-    music: bool,
-    videos: bool,
-}
-
-fn media_access_from_permissions(permissions: &[String]) -> MediaFolderAccess {
+fn media_access_from_permissions(permissions: &[String]) -> AndroidMediaGrants {
     let has = |name: &str| permissions.iter().any(|p| p == name);
     let legacy = has("android.permission.READ_EXTERNAL_STORAGE") || has("android.permission.MANAGE_EXTERNAL_STORAGE");
-    MediaFolderAccess {
+    AndroidMediaGrants {
         pictures: legacy || has("android.permission.READ_MEDIA_IMAGES"),
         music: legacy || has("android.permission.READ_MEDIA_AUDIO"),
         videos: legacy || has("android.permission.READ_MEDIA_VIDEO"),
@@ -779,23 +985,29 @@ fn build_atl_sandbox_command(
         cmd.args(["--ro-bind"]).arg(&gtk4_cfg_dir).arg(format!("{SANDBOX_CONFIG_HOME}/gtk-4.0"));
     }
 
-    // Expose user Pictures/Music/Videos read-only ONLY to apps whose manifest declares media access.
-    let media_access = media_access_from_permissions(permissions);
-    if media_access.pictures || media_access.music || media_access.videos {
+    // Expose user Pictures/Music/Videos read-only ONLY when BOTH the app manifest requests it AND
+    // the user has explicitly granted that folder in `grants/<pkg>.json` (default: none mounted;
+    // individual files are shared on demand through the desktop file chooser portal).
+    let declared_media = media_access_from_permissions(permissions);
+    let granted_media = load_android_media_grants(dirs, package_name);
+    let allow_pictures = declared_media.pictures && granted_media.pictures;
+    let allow_music = declared_media.music && granted_media.music;
+    let allow_videos = declared_media.videos && granted_media.videos;
+    if allow_pictures || allow_music || allow_videos {
         cmd.args(["--dir", SANDBOX_MEDIA_DIR]);
-        if media_access.pictures {
+        if allow_pictures {
             let pic_dir = dirs.home.join("Pictures");
             if pic_dir.is_dir() {
                 cmd.args(["--ro-bind"]).arg(&pic_dir).arg(format!("{SANDBOX_MEDIA_DIR}/Pictures"));
             }
         }
-        if media_access.music {
+        if allow_music {
             let mus_dir = dirs.home.join("Music");
             if mus_dir.is_dir() {
                 cmd.args(["--ro-bind"]).arg(&mus_dir).arg(format!("{SANDBOX_MEDIA_DIR}/Music"));
             }
         }
-        if media_access.videos {
+        if allow_videos {
             let vid_dir = dirs.home.join("Videos");
             if vid_dir.is_dir() {
                 cmd.args(["--ro-bind"]).arg(&vid_dir).arg(format!("{SANDBOX_MEDIA_DIR}/Videos"));
@@ -1079,8 +1291,10 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
     let obb_dir = app_obb_dir(dirs, package_name);
     let icon_path = app_icon_path(dirs, package_name);
     let desktop_path = app_desktop_path(dirs, package_name);
+    let signer_path = app_signer_path(dirs, package_name);
+    let grants_path = app_media_grants_path(dirs, package_name);
 
-    for f in [&apk_path, &icon_path, &desktop_path] {
+    for f in [&apk_path, &icon_path, &desktop_path, &signer_path, &grants_path] {
         if f.exists() {
             let _ = fs::remove_file(f);
         }
@@ -1246,64 +1460,217 @@ mod tests {
         let _ = fs::remove_dir_all(&dirs.home);
     }
 
+    fn make_v1_signed_apk(work_dir: &Path, out_apk: &Path, key_path: &Path, cert_pem: &Path, payload: &[u8]) {
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R', 0x00, 0x00,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+            0x0A, b'I', b'D', b'A', b'T', 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D,
+            0xB4, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let b64_sha256 = |data: &[u8]| -> String {
+            use std::io::Write as _;
+            let mut child = Command::new("/usr/bin/openssl")
+                .args(["dgst", "-sha256", "-binary"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("openssl dgst");
+            child.stdin.take().unwrap().write_all(data).unwrap();
+            let digest = child.wait_with_output().unwrap().stdout;
+            let mut enc = Command::new("/usr/bin/openssl")
+                .args(["base64", "-A"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("openssl base64");
+            enc.stdin.take().unwrap().write_all(&digest).unwrap();
+            String::from_utf8(enc.wait_with_output().unwrap().stdout).unwrap().trim().to_owned()
+        };
+
+        let src = work_dir.join(format!("apk-src-{}", out_apk.file_stem().and_then(|s| s.to_str()).unwrap_or("pkg")));
+        let _ = fs::remove_dir_all(&src);
+        fs::create_dir_all(src.join("res/mipmap-xxxhdpi")).expect("mkdir res");
+        fs::create_dir_all(src.join("META-INF")).expect("mkdir meta");
+        fs::write(src.join("res/mipmap-xxxhdpi/ic_launcher.png"), png).expect("png");
+        fs::write(src.join("classes.dex"), payload).expect("dex");
+
+        let manifest = format!(
+            "Manifest-Version: 1.0\r\n\r\nName: res/mipmap-xxxhdpi/ic_launcher.png\r\nSHA-256-Digest: {}\r\n\r\nName: classes.dex\r\nSHA-256-Digest: {}\r\n\r\n",
+            b64_sha256(png),
+            b64_sha256(payload),
+        );
+        fs::write(src.join("META-INF/MANIFEST.MF"), manifest.as_bytes()).expect("mf");
+        let sf =
+            format!("Signature-Version: 1.0\r\nSHA-256-Digest-Manifest: {}\r\n\r\n", b64_sha256(manifest.as_bytes()));
+        let sf_path = src.join("META-INF/CERT.SF");
+        let rsa_path = src.join("META-INF/CERT.RSA");
+        fs::write(&sf_path, sf.as_bytes()).expect("sf");
+        let st_cms = Command::new("/usr/bin/openssl")
+            .args(["cms", "-sign", "-binary", "-in"])
+            .arg(&sf_path)
+            .args(["-signer"])
+            .arg(cert_pem)
+            .args(["-inkey"])
+            .arg(key_path)
+            .args(["-outform", "DER", "-out"])
+            .arg(&rsa_path)
+            .args(["-noattr"])
+            .status()
+            .expect("cms sign");
+        assert!(st_cms.success());
+
+        let st_zip = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(out_apk)
+            .args(["-C"])
+            .arg(&src)
+            .args([
+                "res/mipmap-xxxhdpi/ic_launcher.png",
+                "classes.dex",
+                "META-INF/MANIFEST.MF",
+                "META-INF/CERT.SF",
+                "META-INF/CERT.RSA",
+            ])
+            .status()
+            .expect("zip apk");
+        assert!(st_zip.success());
+    }
+
+    fn gen_test_signer(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
+        let key = dir.join(format!("{name}.key"));
+        let cert = dir.join(format!("{name}.pem"));
+        let st1 = Command::new("/usr/bin/openssl")
+            .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out"])
+            .arg(&key)
+            .stderr(Stdio::null())
+            .status()
+            .expect("genpkey");
+        assert!(st1.success());
+        let st2 = Command::new("/usr/bin/openssl")
+            .args(["req", "-new", "-x509", "-key"])
+            .arg(&key)
+            .args(["-subj", &format!("/CN={name}"), "-days", "1", "-out"])
+            .arg(&cert)
+            .stderr(Stdio::null())
+            .status()
+            .expect("req");
+        assert!(st2.success());
+        (key, cert)
+    }
+
     #[test]
     fn install_update_list_and_uninstall_preserve_data_on_update_and_clean_on_uninstall() {
         let dirs = temp_dirs("lifecycle");
-        // Build a minimal stored ZIP APK with AndroidManifest.xml + 1x1 PNG icon.
-        let apk_v1 = dirs.home.join("demo-v1.apk");
+        let keys_dir = dirs.home.join("keys");
+        fs::create_dir_all(&keys_dir).expect("mkdir keys");
+        let (key_a, cert_a) = gen_test_signer(&keys_dir, "devA");
+        let (key_b, cert_b) = gen_test_signer(&keys_dir, "devB");
+
+        // Build two versions signed by devA and one attacker replacement signed by devB
+        // (same filename stem -> same fallback package ID `local.neodesk.demo`).
+        let v1_dir = dirs.home.join("v1");
+        let v2_dir = dirs.home.join("v2");
+        let evil_dir = dirs.home.join("evil");
+        let unsigned_dir = dirs.home.join("unsigned");
+        for d in [&v1_dir, &v2_dir, &evil_dir, &unsigned_dir] {
+            fs::create_dir_all(d).expect("mkdir");
+        }
+        let apk_v1 = v1_dir.join("demo.apk");
+        let apk_v2 = v2_dir.join("demo.apk");
+        let apk_evil = evil_dir.join("demo.apk");
+        let apk_unsigned = unsigned_dir.join("demo.apk");
+        make_v1_signed_apk(&v1_dir, &apk_v1, &key_a, &cert_a, b"dex-v1");
+        make_v1_signed_apk(&v2_dir, &apk_v2, &key_a, &cert_a, b"dex-v2-updated");
+        make_v1_signed_apk(&evil_dir, &apk_evil, &key_b, &cert_b, b"dex-evil-hijack");
         {
-            let tmp_src = dirs.home.join("src");
-            fs::create_dir_all(tmp_src.join("res/mipmap-xxxhdpi")).expect("mkdir");
-            // Minimal valid 1x1 transparent PNG
-            let png: &[u8] = &[
-                0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R', 0x00,
-                0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00,
-                0x00, 0x00, 0x0A, b'I', b'D', b'A', b'T', 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
-                0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82,
-            ];
-            fs::write(tmp_src.join("res/mipmap-xxxhdpi/ic_launcher.png"), png).expect("png");
+            let u_src = unsigned_dir.join("usrc");
+            fs::create_dir_all(&u_src).expect("mkdir");
+            fs::write(u_src.join("classes.dex"), b"unsigned").expect("write");
             let st = Command::new(BSDTAR)
                 .args(["--format", "zip", "-cf"])
-                .arg(&apk_v1)
+                .arg(&apk_unsigned)
                 .args(["-C"])
-                .arg(&tmp_src)
-                .arg("res")
+                .arg(&u_src)
+                .arg("classes.dex")
                 .status()
-                .expect("zip apk");
+                .expect("zip unsigned");
             assert!(st.success());
         }
-        assert!(fs::metadata(&apk_v1).expect("apk metadata").len() > 0);
 
         let info = install_android_package_only(&dirs, &apk_v1, &|_| {}).expect("install v1");
         assert!(installed_apk_path(&dirs, &info.package_name).is_file());
         assert!(app_desktop_path(&dirs, &info.package_name).is_file());
         assert!(app_icon_path(&dirs, &info.package_name).is_file());
+        assert!(app_signer_path(&dirs, &info.package_name).is_file(), "signer must be pinned on first install");
 
         let desktop = fs::read_to_string(app_desktop_path(&dirs, &info.package_name)).expect("read desktop");
         assert!(desktop.contains(&format!("StartupWMClass={}", info.package_name)));
         assert!(!desktop.to_ascii_lowercase().contains("waydroid"));
 
         // Seed user data under the pinned ATL `<pkg>.apk_` directory (and a legacy `<pkg>` dir)
-        // and update the package — user data MUST survive an update.
+        // and update with a legitimately same-key signed v2 APK — user data MUST survive.
         let user_data = app_data_dir(&dirs, &info.package_name);
         assert!(user_data.file_name().is_some_and(|n| n == format!("{}.apk_", info.package_name).as_str()));
         let legacy_data = legacy_app_data_dir(&dirs, &info.package_name);
         fs::create_dir_all(&user_data).expect("mkdir data");
         fs::create_dir_all(&legacy_data).expect("mkdir legacy");
         fs::write(user_data.join("prefs.xml"), "<map/>").expect("write prefs");
-        let _ = install_android_package_only(&dirs, &apk_v1, &|_| {}).expect("update v2");
+        let _ = install_android_package_only(&dirs, &apk_v2, &|_| {}).expect("same-signer update v2");
         assert!(user_data.join("prefs.xml").is_file());
+        let v2_installed_bytes = fs::read(installed_apk_path(&dirs, &info.package_name)).expect("read installed v2");
+
+        // Attacker APK signed by a different key MUST be rejected without altering installed APK or data.
+        let hijack_err =
+            install_android_package_only(&dirs, &apk_evil, &|_| {}).expect_err("different-signer update must fail");
+        assert!(hijack_err.contains("different developer"), "unexpected error: {hijack_err}");
+        assert_eq!(
+            fs::read(installed_apk_path(&dirs, &info.package_name)).expect("read after hijack"),
+            v2_installed_bytes
+        );
+        assert!(user_data.join("prefs.xml").is_file());
+
+        // Unsigned replacement MUST also be rejected.
+        let unsigned_err =
+            install_android_package_only(&dirs, &apk_unsigned, &|_| {}).expect_err("unsigned update must fail");
+        assert!(unsigned_err.contains("not cryptographically signed"), "unexpected error: {unsigned_err}");
+
+        // Split bundle whose companion split is signed by a different key MUST be rejected.
+        let bad_bundle_dir = dirs.home.join("bad-bundle");
+        fs::create_dir_all(&bad_bundle_dir).expect("mkdir bundle");
+        let base_copy = bad_bundle_dir.join("base.apk");
+        let split_copy = bad_bundle_dir.join("config.x86_64.apk");
+        fs::copy(&apk_v2, &base_copy).expect("cp base");
+        fs::copy(&apk_evil, &split_copy).expect("cp split");
+        let bad_apks = dirs.home.join("badsplit.apks");
+        let st_bundle = Command::new(BSDTAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&bad_apks)
+            .args(["-C"])
+            .arg(&bad_bundle_dir)
+            .args(["base.apk", "config.x86_64.apk"])
+            .status()
+            .expect("zip apks");
+        assert!(st_bundle.success());
+        let split_err =
+            install_android_package_only(&dirs, &bad_apks, &|_| {}).expect_err("mismatched split signer must fail");
+        assert!(split_err.contains("not signed by the same developer"), "unexpected error: {split_err}");
+
+        let _ = set_android_media_grant(&dirs, &info.package_name, AndroidMediaFolder::Pictures, true)
+            .expect("grant media");
+        assert!(app_media_grants_path(&dirs, &info.package_name).is_file());
 
         let listed = list_installed_android_apps(&dirs);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].package_name, info.package_name);
         assert_eq!(installed_android_to_json(&listed).as_array().map(Vec::len), Some(1));
 
-        // Uninstall must remove APK, launcher, icon, and both `<pkg>.apk_` and legacy app data.
+        // Uninstall must remove APK, launcher, icon, signer pin, media grants, and both data dirs.
         uninstall_android_app(&dirs, &info.package_name).expect("uninstall");
         assert!(!installed_apk_path(&dirs, &info.package_name).exists());
         assert!(!app_desktop_path(&dirs, &info.package_name).exists());
         assert!(!app_icon_path(&dirs, &info.package_name).exists());
+        assert!(!app_signer_path(&dirs, &info.package_name).exists());
+        assert!(!app_media_grants_path(&dirs, &info.package_name).exists());
         assert!(!user_data.exists());
         assert!(!legacy_data.exists());
         assert_eq!(list_installed_android_apps(&dirs).len(), 0);
@@ -1332,8 +1699,22 @@ mod tests {
         fs::create_dir_all(cfg.parent().expect("cfg parent")).expect("mkdir cfg");
         fs::write(&cfg, "theme = \"rose-gold\"\n").expect("write cfg");
         fs::create_dir_all(dirs.home.join("Pictures")).expect("mkdir pictures");
-        let perms = vec!["android.permission.READ_MEDIA_IMAGES".to_owned()];
+        fs::create_dir_all(dirs.home.join("Music")).expect("mkdir music");
+        let perms =
+            vec!["android.permission.READ_MEDIA_IMAGES".to_owned(), "android.permission.READ_MEDIA_AUDIO".to_owned()];
 
+        // By default, declaring READ_MEDIA_* in AndroidManifest.xml MUST NOT bind-mount host media.
+        let cmd_default =
+            build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, &perms).expect("build default sandbox");
+        let argv_default: Vec<String> = cmd_default.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(
+            !argv_default.iter().any(|a| a.contains(SANDBOX_MEDIA_DIR)),
+            "host media folders must NEVER be mounted from manifest declarations alone"
+        );
+
+        // After explicit user consent for Pictures ONLY, Pictures is mounted read-only while Music stays denied.
+        let updated = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, true).expect("grant pictures");
+        assert!(updated.pictures && !updated.music && !updated.videos);
         let cmd = build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, &perms).expect("build sandbox cmd");
         let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(cmd.get_program(), BWRAP_BIN);
@@ -1369,6 +1750,14 @@ mod tests {
             !argv.iter().any(|a| a == &dirs.home.to_string_lossy()),
             "host $HOME must never be bind-mounted into Android sandbox"
         );
+
+        // Revoking Pictures removes the bind-mount again.
+        let revoked = set_android_media_grant(&dirs, pkg, AndroidMediaFolder::Pictures, false).expect("revoke");
+        assert!(!revoked.pictures);
+        let cmd_revoked =
+            build_atl_sandbox_command(&dirs, pkg, &apk, &splits, None, None, &perms).expect("build revoked sandbox");
+        let argv_revoked: Vec<String> = cmd_revoked.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(!argv_revoked.iter().any(|a| a.contains(SANDBOX_MEDIA_DIR)));
 
         let sep = argv.iter().position(|a| a == "--").expect("bwrap separator");
         let inner = &argv[sep + 1..];

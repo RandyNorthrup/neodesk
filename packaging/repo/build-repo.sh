@@ -120,8 +120,7 @@ fi
 if [ "${NEODESK_BUILD_ATL:-0}" = "1" ]; then
 	echo "==> Building android-translation-layer-neodesk Arch package (direct-on-Linux Android runtime, #182)..."
 	mkdir -p "$work/atl"
-	cp "$root/packaging/atl/PKGBUILD" "$root/packaging/atl/tree.h" \
-		"$root/packaging/atl/"[0-9][0-9]-*.patch "$work/atl/"
+	cp -a "$root/packaging/atl/." "$work/atl/"
 	(
 		cd "$work/atl"
 		makepkg --syncdeps --noconfirm

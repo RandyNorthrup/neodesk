@@ -17,6 +17,8 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::android_sig::{ApkSignatureInfo, ApkSignatureScheme, verify_apk_signature};
+
 const ZIP_EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
 const ZIP_CD_SIG: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
 const ZIP_LFH_SIG: [u8; 4] = [0x50, 0x4b, 0x03, 0x04];
@@ -46,6 +48,52 @@ const ATTR_MIN_SDK: u32 = 0x0101_020c;
 const ATTR_VERSION_CODE: u32 = 0x0101_021b;
 const ATTR_VERSION_NAME: u32 = 0x0101_021c;
 const ATTR_TARGET_SDK: u32 = 0x0101_0270;
+
+/// User-granted read-only access to standard host media libraries for one mobile app.
+///
+/// Every scope defaults to `false` (denied). Declaring `READ_MEDIA_*` or `READ_EXTERNAL_STORAGE`
+/// in an untrusted `AndroidManifest.xml` never mounts host directories automatically; the user
+/// must explicitly opt in per app and folder (individual files can always be shared on demand
+/// through the desktop file chooser portal).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AndroidMediaGrants {
+    /// Explicit user consent to bind-mount `~/Pictures` read-only.
+    #[serde(default)]
+    pub pictures: bool,
+    /// Explicit user consent to bind-mount `~/Music` read-only.
+    #[serde(default)]
+    pub music: bool,
+    /// Explicit user consent to bind-mount `~/Videos` read-only.
+    #[serde(default)]
+    pub videos: bool,
+}
+
+/// One host media library scope that can be explicitly granted or revoked for a mobile app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AndroidMediaFolder {
+    /// Host `~/Pictures`.
+    Pictures,
+    /// Host `~/Music`.
+    Music,
+    /// Host `~/Videos`.
+    Videos,
+}
+
+impl AndroidMediaFolder {
+    /// Parse a CLI folder token (`pictures`, `music`, or `videos`).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        if raw.eq_ignore_ascii_case("pictures") || raw.eq_ignore_ascii_case("photos") {
+            Some(Self::Pictures)
+        } else if raw.eq_ignore_ascii_case("music") || raw.eq_ignore_ascii_case("audio") {
+            Some(Self::Music)
+        } else if raw.eq_ignore_ascii_case("videos") {
+            Some(Self::Videos)
+        } else {
+            None
+        }
+    }
+}
 
 /// Supported Android installer package formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

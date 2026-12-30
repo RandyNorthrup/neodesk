@@ -231,14 +231,26 @@ install_atl() {
 	local atl_work="$WORK/atl"
 	mkdir -p "$atl_work"
 	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/atl/PKGBUILD" ]; then
-		cp "$SCRIPT_DIR/packaging/atl/PKGBUILD" "$SCRIPT_DIR/packaging/atl/tree.h" \
-			"$SCRIPT_DIR/packaging/atl/"[0-9][0-9]-*.patch "$atl_work/"
+		cp -a "$SCRIPT_DIR/packaging/atl/." "$atl_work/"
 	else
 		curl -fsSL -o "$atl_work/PKGBUILD" "${RAW_BASE}/packaging/atl/PKGBUILD"
-		curl -fsSL -o "$atl_work/tree.h" "${RAW_BASE}/packaging/atl/tree.h"
-		curl -fsSL -o "$atl_work/01-neodesk-first-stops.patch" "${RAW_BASE}/packaging/atl/01-neodesk-first-stops.patch"
-		curl -fsSL -o "$atl_work/02-neodesk-wave2.patch" "${RAW_BASE}/packaging/atl/02-neodesk-wave2.patch"
-		curl -fsSL -o "$atl_work/03-neodesk-review-fixes.patch" "${RAW_BASE}/packaging/atl/03-neodesk-review-fixes.patch"
+		local src_file
+		while IFS= read -r src_file; do
+			[ -z "$src_file" ] && continue
+			curl -fsSL -o "$atl_work/$src_file" "${RAW_BASE}/packaging/atl/$src_file"
+		done < <(
+			python3 - "$atl_work/PKGBUILD" <<'PY'
+import re, sys
+txt = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"source=\((.*?)\)", txt, re.S)
+if m:
+    for item in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1)):
+        val = item[0] or item[1]
+        if "://" not in val and "::" not in val:
+            print(val)
+PY
+		)
+		[ -f "$atl_work/neodesk-getprop" ] && chmod 0755 "$atl_work/neodesk-getprop"
 	fi
 	(cd "$atl_work" && makepkg --syncdeps --noconfirm)
 	sudo pacman -U --noconfirm --ask 4 "$atl_work"/android-translation-layer-neodesk-*.pkg.tar.zst

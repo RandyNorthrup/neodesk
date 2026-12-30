@@ -1111,6 +1111,48 @@ fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp)
         .halign(gtk::Align::End)
         .valign(gtk::Align::Center)
         .build();
+
+    let requested = crate::android::declared_android_media_requests(&ctx.dirs, &app.package_name);
+    if requested.pictures || requested.music || requested.videos {
+        let grants = crate::android::load_android_media_grants(&ctx.dirs, &app.package_name);
+        let pop_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .margin_top(8)
+            .margin_bottom(8)
+            .margin_start(10)
+            .margin_end(10)
+            .build();
+        pop_box.append(&wrap_label(
+            "Read-only folder access (off by default; applies on next launch)",
+            Some("compat-subtitle"),
+        ));
+        for (req, initial, label, folder) in [
+            (
+                requested.pictures,
+                grants.pictures,
+                "Allow access to Pictures",
+                crate::android::AndroidMediaFolder::Pictures,
+            ),
+            (requested.music, grants.music, "Allow access to Music", crate::android::AndroidMediaFolder::Music),
+            (requested.videos, grants.videos, "Allow access to Videos", crate::android::AndroidMediaFolder::Videos),
+        ] {
+            if !req {
+                continue;
+            }
+            let check = gtk::CheckButton::builder().label(label).active(initial).build();
+            let dirs_g = ctx.dirs.clone();
+            let pkg_g = app.package_name.clone();
+            check.connect_toggled(move |btn| {
+                let _ = crate::android::set_android_media_grant(&dirs_g, &pkg_g, folder, btn.is_active());
+            });
+            pop_box.append(&check);
+        }
+        let popover = gtk::Popover::builder().child(&pop_box).build();
+        let perms_btn = gtk::MenuButton::builder().label("Access").popover(&popover).build();
+        actions.append(&perms_btn);
+    }
+
     let remove_btn = gtk::Button::builder().label("Uninstall").build();
     let dirs_rm = ctx.dirs.clone();
     let pkg_rm = app.package_name.clone();

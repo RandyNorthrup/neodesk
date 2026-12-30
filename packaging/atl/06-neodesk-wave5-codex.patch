@@ -1,0 +1,2231 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build	2026-12-30 01:34:48.973393752 +0000
++++ b/meson.build	2026-12-30 01:38:42.285042984 +0000
+@@ -149,6 +149,7 @@
+                                                                   	'src/api-impl-jni/android_app_NativeActivity.c',
+                                                                   	'src/api-impl-jni/android_content_res_AssetManager.c',
+                                                                   	'src/api-impl-jni/android_opengl_GLES20.c',
++                                                                  	'src/api-impl-jni/android_opengl_GLES30.c',
+                                                                   	'src/api-impl-jni/android_opengl_GLUtils.c',
+                                                                   	'src/api-impl-jni/android_os_Environment.c',
+                                                                   	'src/api-impl-jni/android_os_MemoryFile.c',
+diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
+--- a/src/api-impl/android/app/Activity.java	2026-12-30 01:34:48.973834222 +0000
++++ b/src/api-impl/android/app/Activity.java	2026-12-30 01:38:42.315575333 +0000
+@@ -172,9 +172,6 @@
+ 	@Export
+ 	protected void onPostCreate(Bundle savedInstanceState) {
+ 		Slog.i(TAG, "- onPostCreate - yay!");
+-		Application app = getApplication();
+-		if (app != null)
+-			app.dispatchActivityPostCreated(this, savedInstanceState);
+ 		return;
+ 	}
+ 
+@@ -196,8 +193,6 @@
+ 			fragment.onStart();
+ 		}
+ 
+-		if (app != null)
+-			app.dispatchActivityPostStarted(this);
+ 		return;
+ 	}
+ 
+@@ -228,9 +223,6 @@
+ 	@Export
+ 	protected void onPostResume() {
+ 		Slog.i(TAG, "- onPostResume - yay!");
+-		Application app = getApplication();
+-		if (app != null)
+-			app.dispatchActivityPostResumed(this);
+ 		return;
+ 	}
+ 
+@@ -239,10 +231,8 @@
+ 		Slog.i(TAG, "- onPause - yay!");
+ 
+ 		Application app = getApplication();
+-		if (app != null) {
+-			app.dispatchActivityPrePaused(this);
++		if (app != null)
+ 			app.dispatchActivityPaused(this);
+-		}
+ 		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
+ 			callback.onActivityPaused(this);
+ 
+@@ -259,10 +249,8 @@
+ 		Slog.i(TAG, "- onStop - yay!");
+ 
+ 		Application app = getApplication();
+-		if (app != null) {
+-			app.dispatchActivityPreStopped(this);
++		if (app != null)
+ 			app.dispatchActivityStopped(this);
+-		}
+ 		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
+ 			callback.onActivityStopped(this);
+ 
+@@ -278,10 +266,8 @@
+ 		Slog.i(TAG, "- onDestroy - yay!");
+ 
+ 		Application app = getApplication();
+-		if (app != null) {
+-			app.dispatchActivityPreDestroyed(this);
++		if (app != null)
+ 			app.dispatchActivityDestroyed(this);
+-		}
+ 		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
+ 			callback.onActivityDestroyed(this);
+ 
+diff --git a/src/api-impl/android/atl/ATLMediaContentProvider.java b/src/api-impl/android/atl/ATLMediaContentProvider.java
+--- a/src/api-impl/android/atl/ATLMediaContentProvider.java	2026-12-30 01:34:48.960051969 +0000
++++ b/src/api-impl/android/atl/ATLMediaContentProvider.java	2026-12-30 01:38:42.301141827 +0000
+@@ -34,6 +34,21 @@
+ 	};
+ 
+ 	private final Map<Long, File> idToFile = new HashMap<>();
++	private final Map<String, Long> pathToId = new HashMap<>();
++	private long nextMediaId = 1L;
++
++	private long idForFileLocked(File f) {
++		String abs = f.getAbsolutePath();
++		Long existing = pathToId.get(abs);
++		if (existing != null) {
++			idToFile.put(existing, f);
++			return existing.longValue();
++		}
++		long id = nextMediaId++;
++		pathToId.put(abs, id);
++		idToFile.put(id, f);
++		return id;
++	}
+ 	File selectedFile = null;
+ 
+ 	@Export
+@@ -109,13 +124,11 @@
+ 		}
+ 		List<File> filtered = new ArrayList<>();
+ 		synchronized (idToFile) {
+-			idToFile.clear();
+ 			for (File f : all) {
++				idForFileLocked(f);
+ 				String mime = mimeForFile(f);
+ 				int mt = mediaTypeForMime(mime);
+ 				if ((mt == 1 && wantImages) || (mt == 2 && wantAudio) || (mt == 3 && wantVideo)) {
+-					long id = (long)(f.getAbsolutePath().hashCode() & 0x7fffffff) + 1L;
+-					idToFile.put(id, f);
+ 					filtered.add(f);
+ 				}
+ 			}
+@@ -171,7 +184,7 @@
+ 			return cursor;
+ 		}
+ 		for (File f : files) {
+-			long id = (long)(f.getAbsolutePath().hashCode() & 0x7fffffff) + 1L;
++			long id; synchronized (idToFile) { id = idForFileLocked(f); }
+ 			String mime = mimeForFile(f);
+ 			int mt = mediaTypeForMime(mime);
+ 			File parent = f.getParentFile();
+diff --git a/src/api-impl/android/net/ConnectivityManager.java b/src/api-impl/android/net/ConnectivityManager.java
+--- a/src/api-impl/android/net/ConnectivityManager.java	2026-12-30 01:34:48.961314998 +0000
++++ b/src/api-impl/android/net/ConnectivityManager.java	2026-12-30 01:38:42.287972072 +0000
+@@ -2,8 +2,7 @@
+ 
+ import android.atl.annotation.Export;
+ import android.os.Handler;
+-import java.util.Collections;
+-import java.util.Set;
++import java.util.Map;
+ import java.util.concurrent.ConcurrentHashMap;
+ 
+ class ProxyInfo {}
+@@ -20,8 +19,8 @@
+ 	public static final int RESTRICT_BACKGROUND_STATUS_WHITELISTED = 2;
+ 	public static final int RESTRICT_BACKGROUND_STATUS_ENABLED = 3;
+ 
+-	private final Set<NetworkCallback> registeredCallbacks =
+-	    Collections.newSetFromMap(new ConcurrentHashMap<NetworkCallback, Boolean>());
++	private static final Object NULL_HANDLER_SENTINEL = new Object();
++	private final Map<NetworkCallback, Object> callbackHandlers = new ConcurrentHashMap<>();
+ 
+ 	public static class NetworkCallback {
+ 		@Export
+@@ -55,19 +54,71 @@
+ 		return nativeGetNetworkAvailable() ? new NetworkInfo(true) : null;
+ 	}
+ 
+-	public native void registerNetworkCallback(NetworkRequest request, NetworkCallback callback);
++	private native void nativeRegisterNetworkCallback(NetworkCallback callback);
++	private native void nativeUnregisterNetworkCallback(NetworkCallback callback);
+ 
+-	public void registerNetworkCallback(NetworkRequest request, NetworkCallback callback, Handler handler) {
++	@Export
++	void dispatchNetworkStateChanged(final NetworkCallback cb, final boolean available) {
++		if (cb == null || !callbackHandlers.containsKey(cb))
++			return;
++		Object h = callbackHandlers.get(cb);
++		final Handler handler = (h instanceof Handler) ? (Handler)h : null;
++		final Network net = new Network();
++		final NetworkCapabilities caps = available ? getNetworkCapabilities(net) : null;
++		Runnable task = new Runnable() {
++			@Override
++			public void run() {
++				if (!callbackHandlers.containsKey(cb))
++					return;
++				try {
++					if (available) {
++						cb.onAvailable(net);
++						if (caps != null)
++							cb.onCapabilitiesChanged(net, caps);
++					} else {
++						cb.onLost(net);
++					}
++				} catch (Throwable ignored) {
++				}
++			}
++		};
++		if (handler != null)
++			handler.post(task);
++		else
++			task.run();
++	}
++
++	private void registerCallbackInternal(NetworkCallback callback, Handler handler) {
+ 		if (callback == null)
+ 			return;
+-		registeredCallbacks.add(callback);
+-		registerNetworkCallback(request, callback);
+-		dispatchInitialCapabilities(callback, handler);
++		boolean alreadyRegistered = callbackHandlers.put(callback, handler != null ? handler : NULL_HANDLER_SENTINEL) != null;
++		if (!alreadyRegistered)
++			nativeRegisterNetworkCallback(callback);
++		if (nativeGetNetworkAvailable())
++			dispatchNetworkStateChanged(callback, true);
++	}
++
++	public void registerNetworkCallback(NetworkRequest request, NetworkCallback callback) {
++		registerCallbackInternal(callback, null);
++	}
++
++	public void registerNetworkCallback(NetworkRequest request, NetworkCallback callback, Handler handler) {
++		registerCallbackInternal(callback, handler);
++	}
++
++	public void registerDefaultNetworkCallback(NetworkCallback cb, Handler hdl) {
++		registerCallbackInternal(cb, hdl);
++	}
++
++	public void registerDefaultNetworkCallback(NetworkCallback cb) {
++		registerCallbackInternal(cb, null);
+ 	}
+ 
+ 	public void unregisterNetworkCallback(NetworkCallback callback) {
+-		if (callback != null)
+-			registeredCallbacks.remove(callback);
++		if (callback == null)
++			return;
++		if (callbackHandlers.remove(callback) != null)
++			nativeUnregisterNetworkCallback(callback);
+ 	}
+ 
+ 	public native boolean isActiveNetworkMetered();
+@@ -112,42 +163,13 @@
+ 		return capabilities;
+ 	}
+ 
+-	private void dispatchInitialCapabilities(final NetworkCallback cb, Handler hdl) {
+-		if (cb == null || !nativeGetNetworkAvailable())
+-			return;
+-		final Network net = new Network();
+-		final NetworkCapabilities caps = getNetworkCapabilities(net);
+-		Runnable task = new Runnable() {
+-			@Override
+-			public void run() {
+-				try {
+-					cb.onAvailable(net);
+-					if (caps != null)
+-						cb.onCapabilitiesChanged(net, caps);
+-				} catch (Throwable ignored) {
+-				}
+-			}
+-		};
+-		if (hdl != null)
+-			hdl.post(task);
+-		else
+-			task.run();
+-	}
+-
+-	public void registerDefaultNetworkCallback(NetworkCallback cb, Handler hdl) {
+-		if (cb == null)
+-			return;
+-		registeredCallbacks.add(cb);
+-		dispatchInitialCapabilities(cb, hdl);
+-	}
+-
+-	public void registerDefaultNetworkCallback(NetworkCallback cb) {
+-		registerDefaultNetworkCallback(cb, null);
+-	}
+-
+ 	public ProxyInfo getDefaultProxy() { return null; }
+ 
+-	public LinkProperties getLinkProperties(Network network) { return null; }
++	public LinkProperties getLinkProperties(Network network) {
++		if (network == null || !nativeGetNetworkAvailable())
++			return null;
++		return new LinkProperties();
++	}
+ 
+ 	public boolean bindProcessToNetwork(Network network) { return true; }
+ 
+diff --git a/src/api-impl/android/net/nsd/NsdManager.java b/src/api-impl/android/net/nsd/NsdManager.java
+--- a/src/api-impl/android/net/nsd/NsdManager.java	2026-12-30 01:34:48.961506638 +0000
++++ b/src/api-impl/android/net/nsd/NsdManager.java	2026-12-30 01:40:53.648083840 +0000
+@@ -1,11 +1,46 @@
+ package android.net.nsd;
+ 
++import android.content.Context;
++import android.os.SystemProperties;
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.net.DatagramPacket;
++import java.net.Inet4Address;
++import java.net.InetAddress;
++import java.net.InetSocketAddress;
++import java.net.MulticastSocket;
++import java.net.NetworkInterface;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.Enumeration;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++
+ public final class NsdManager {
+-	public static final int PROTOCOL_DNS_SD = 0x0001;
++	public static final int PROTOCOL_DNS_SD = 1;
+ 	public static final int FAILURE_INTERNAL_ERROR = 0;
+ 	public static final int FAILURE_ALREADY_ACTIVE = 3;
+ 	public static final int FAILURE_MAX_LIMIT = 4;
+ 
++	private static final String MDNS_GROUP = "224.0.0.251";
++	private static final int MDNS_PORT = 5353;
++	private static final int TYPE_A = 1;
++	private static final int TYPE_PTR = 12;
++	private static final int TYPE_TXT = 16;
++	private static final int TYPE_SRV = 33;
++	private static final int CLASS_IN = 1;
++	private static final int DEFAULT_TTL = 120;
++
++	public interface RegistrationListener {
++		void onRegistrationFailed(NsdServiceInfo serviceInfo, int errorCode);
++		void onUnregistrationFailed(NsdServiceInfo serviceInfo, int errorCode);
++		void onServiceRegistered(NsdServiceInfo serviceInfo);
++		void onServiceUnregistered(NsdServiceInfo serviceInfo);
++	}
++
+ 	public interface DiscoveryListener {
+ 		void onStartDiscoveryFailed(String serviceType, int errorCode);
+ 		void onStopDiscoveryFailed(String serviceType, int errorCode);
+@@ -15,37 +50,684 @@
+ 		void onServiceLost(NsdServiceInfo serviceInfo);
+ 	}
+ 
+-	public interface RegistrationListener {
+-		void onRegistrationFailed(NsdServiceInfo serviceInfo, int errorCode);
+-		void onUnregistrationFailed(NsdServiceInfo serviceInfo, int errorCode);
+-		void onServiceRegistered(NsdServiceInfo serviceInfo);
+-		void onServiceUnregistered(NsdServiceInfo serviceInfo);
+-	}
+-
+ 	public interface ResolveListener {
+ 		void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode);
+ 		void onServiceResolved(NsdServiceInfo serviceInfo);
+ 	}
+ 
+-	public void discoverServices(String serviceType, int protocolType, DiscoveryListener listener) {
+-		if (listener != null) {
+-			listener.onDiscoveryStarted(serviceType);
++	private static final class RegisteredEntry {
++		final NsdServiceInfo info;
++		final String fullType;
++		final String instanceFqdn;
++		final String hostFqdn;
++		final Inet4Address hostAddr;
++
++		RegisteredEntry(NsdServiceInfo info, String fullType, String instanceFqdn, String hostFqdn, Inet4Address hostAddr) {
++			this.info = info;
++			this.fullType = fullType;
++			this.instanceFqdn = instanceFqdn;
++			this.hostFqdn = hostFqdn;
++			this.hostAddr = hostAddr;
++		}
++	}
++
++	private static final class DiscoveryEntry {
++		final String requestedType;
++		final String fullType;
++		final DiscoveryListener listener;
++		final Map<String, NsdServiceInfo> seen = new ConcurrentHashMap<>();
++
++		DiscoveryEntry(String requestedType, String fullType, DiscoveryListener listener) {
++			this.requestedType = requestedType;
++			this.fullType = fullType;
++			this.listener = listener;
+ 		}
+ 	}
+ 
+-	public void stopServiceDiscovery(DiscoveryListener listener) {}
++	private static final class ResolvedRecord {
++		String targetHost;
++		int port;
++		InetAddress address;
++		final Map<String, byte[]> txt = new HashMap<>();
++	}
++
++	private final Map<RegistrationListener, RegisteredEntry> registrations = new ConcurrentHashMap<>();
++	private final Map<DiscoveryListener, DiscoveryEntry> discoveries = new ConcurrentHashMap<>();
++	private final Map<String, ResolvedRecord> resolvedCache = new ConcurrentHashMap<>();
++	private final Map<String, InetAddress> hostCache = new ConcurrentHashMap<>();
++
++	private final Object socketLock = new Object();
++	private MulticastSocket socket;
++	private InetAddress groupAddr;
++	private Thread readerThread;
++
++	private ResolvedRecord getOrCreateResolvedRecord(String key) {
++		ResolvedRecord rec = resolvedCache.get(key);
++		if (rec == null) {
++			ResolvedRecord created = new ResolvedRecord();
++			ResolvedRecord prev = resolvedCache.putIfAbsent(key, created);
++			rec = prev != null ? prev : created;
++		}
++		return rec;
++	}
++
++	public NsdManager() {}
++	public NsdManager(Context context) {}
++
++	private static String normalizeServiceType(String raw) {
++		if (raw == null)
++			return null;
++		String s = raw.trim();
++		while (s.endsWith("."))
++			s = s.substring(0, s.length() - 1);
++		if (s.isEmpty())
++			return null;
++		if (!s.toLowerCase(Locale.ROOT).endsWith(".local"))
++			s = s + ".local";
++		return s;
++	}
++
++	private static String stripLocalSuffix(String fqdn) {
++		if (fqdn == null)
++			return "";
++		String s = fqdn;
++		while (s.endsWith("."))
++			s = s.substring(0, s.length() - 1);
++		if (s.toLowerCase(Locale.ROOT).endsWith(".local"))
++			s = s.substring(0, s.length() - 6);
++		return s;
++	}
++
++	private static String sanitizeHostLabel(String raw) {
++		if (raw == null || raw.trim().isEmpty())
++			return "neodesk";
++		StringBuilder sb = new StringBuilder();
++		for (int i = 0; i < raw.length() && sb.length() < 63; i++) {
++			char c = raw.charAt(i);
++			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')
++				sb.append(c);
++			else if (c == '.' || c == '_' || c == ' ')
++				sb.append('-');
++		}
++		return sb.length() > 0 ? sb.toString() : "neodesk";
++	}
++
++	private static Inet4Address resolveLocalIpv4() {
++		try {
++			Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
++			while (ifaces != null && ifaces.hasMoreElements()) {
++				NetworkInterface nif = ifaces.nextElement();
++				if (!nif.isUp() || nif.isLoopback())
++					continue;
++				Enumeration<InetAddress> addrs = nif.getInetAddresses();
++				while (addrs.hasMoreElements()) {
++					InetAddress a = addrs.nextElement();
++					if (a instanceof Inet4Address && !a.isLoopbackAddress() && !a.isLinkLocalAddress())
++						return (Inet4Address)a;
++				}
++			}
++			InetAddress lh = InetAddress.getLocalHost();
++			if (lh instanceof Inet4Address)
++				return (Inet4Address)lh;
++		} catch (Exception ignored) {
++		}
++		try {
++			return (Inet4Address)InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
++		} catch (Exception e) {
++			return null;
++		}
++	}
++
++	private void ensureSocketLocked() throws IOException {
++		if (socket != null && !socket.isClosed())
++			return;
++		InetAddress grp = InetAddress.getByName(MDNS_GROUP);
++		MulticastSocket ms = new MulticastSocket(null);
++		ms.setReuseAddress(true);
++		try {
++			ms.bind(new InetSocketAddress(MDNS_PORT));
++		} catch (IOException bindErr) {
++			/* Fallback to ephemeral port if 5353 cannot be bound; still joins multicast group for outbound/unicast */
++			ms.bind(new InetSocketAddress(0));
++		}
++		ms.setTimeToLive(255);
++		try {
++			ms.setLoopbackMode(false);
++		} catch (Exception ignored) {
++		}
++		ms.joinGroup(grp);
++		this.groupAddr = grp;
++		this.socket = ms;
++		Thread t = new Thread(new Runnable() {
++			@Override
++			public void run() {
++				receiveLoop(ms);
++			}
++		}, "NeoDesk-mDNS");
++		t.setDaemon(true);
++		t.start();
++		this.readerThread = t;
++	}
++
++	private void maybeCloseSocketLocked() {
++		if (registrations.isEmpty() && discoveries.isEmpty() && socket != null) {
++			try {
++				if (groupAddr != null)
++					socket.leaveGroup(groupAddr);
++			} catch (Exception ignored) {
++			}
++			socket.close();
++			socket = null;
++			readerThread = null;
++		}
++	}
++
++	private void sendMdns(byte[] payload) throws IOException {
++		synchronized (socketLock) {
++			ensureSocketLocked();
++			DatagramPacket pkt = new DatagramPacket(payload, payload.length, groupAddr, MDNS_PORT);
++			socket.send(pkt);
++		}
++	}
++
++	private static void writeU16(ByteArrayOutputStream out, int v) {
++		out.write((v >> 8) & 0xff);
++		out.write(v & 0xff);
++	}
++
++	private static void writeU32(ByteArrayOutputStream out, int v) {
++		out.write((v >> 24) & 0xff);
++		out.write((v >> 16) & 0xff);
++		out.write((v >> 8) & 0xff);
++		out.write(v & 0xff);
++	}
++
++	private static void writeDnsName(ByteArrayOutputStream out, String fqdn) {
++		String[] parts = fqdn.split("\\.");
++		for (String part : parts) {
++			if (part.isEmpty())
++				continue;
++			byte[] b = part.getBytes(StandardCharsets.UTF_8);
++			int len = Math.min(b.length, 63);
++			out.write(len);
++			out.write(b, 0, len);
++		}
++		out.write(0);
++	}
++
++	private static byte[] buildQuery(String name, int qtype) {
++		ByteArrayOutputStream out = new ByteArrayOutputStream();
++		writeU16(out, 0);      /* ID */
++		writeU16(out, 0);      /* standard query */
++		writeU16(out, 1);      /* QDCOUNT = 1 */
++		writeU16(out, 0);      /* ANCOUNT */
++		writeU16(out, 0);      /* NSCOUNT */
++		writeU16(out, 0);      /* ARCOUNT */
++		writeDnsName(out, name);
++		writeU16(out, qtype);
++		writeU16(out, CLASS_IN);
++		return out.toByteArray();
++	}
++
++	private static byte[] buildServiceAnnouncement(RegisteredEntry entry, int ttl) {
++		ByteArrayOutputStream out = new ByteArrayOutputStream();
++		int ancount = entry.hostAddr != null ? 4 : 3;
++		writeU16(out, 0);       /* ID */
++		writeU16(out, 0x8400);  /* QR=1, AA=1 response */
++		writeU16(out, 0);       /* QDCOUNT */
++		writeU16(out, ancount); /* ANCOUNT */
++		writeU16(out, 0);       /* NSCOUNT */
++		writeU16(out, 0);       /* ARCOUNT */
++
++		/* 1. PTR: <serviceType>.local -> <instance>.<serviceType>.local */
++		ByteArrayOutputStream ptrData = new ByteArrayOutputStream();
++		writeDnsName(ptrData, entry.instanceFqdn);
++		writeDnsName(out, entry.fullType);
++		writeU16(out, TYPE_PTR);
++		writeU16(out, CLASS_IN);
++		writeU32(out, ttl);
++		writeU16(out, ptrData.size());
++		out.write(ptrData.toByteArray(), 0, ptrData.size());
++
++		/* 2. SRV: <instance>.<serviceType>.local -> host:port */
++		ByteArrayOutputStream srvData = new ByteArrayOutputStream();
++		writeU16(srvData, 0); /* priority */
++		writeU16(srvData, 0); /* weight */
++		writeU16(srvData, entry.info.getPort());
++		writeDnsName(srvData, entry.hostFqdn);
++		writeDnsName(out, entry.instanceFqdn);
++		writeU16(out, TYPE_SRV);
++		writeU16(out, CLASS_IN | 0x8000);
++		writeU32(out, ttl);
++		writeU16(out, srvData.size());
++		out.write(srvData.toByteArray(), 0, srvData.size());
++
++		/* 3. TXT */
++		ByteArrayOutputStream txtData = new ByteArrayOutputStream();
++		Map<String, byte[]> attrs = entry.info.getAttributes();
++		if (attrs.isEmpty()) {
++			txtData.write(0);
++		} else {
++			for (Map.Entry<String, byte[]> kv : attrs.entrySet()) {
++				byte[] k = kv.getKey().getBytes(StandardCharsets.UTF_8);
++				byte[] v = kv.getValue();
++				int total = k.length + (v != null ? 1 + v.length : 0);
++				if (total > 255)
++					continue;
++				txtData.write(total);
++				txtData.write(k, 0, k.length);
++				if (v != null) {
++					txtData.write('=');
++					txtData.write(v, 0, v.length);
++				}
++			}
++			if (txtData.size() == 0)
++				txtData.write(0);
++		}
++		writeDnsName(out, entry.instanceFqdn);
++		writeU16(out, TYPE_TXT);
++		writeU16(out, CLASS_IN | 0x8000);
++		writeU32(out, ttl);
++		writeU16(out, txtData.size());
++		out.write(txtData.toByteArray(), 0, txtData.size());
++
++		/* 4. A */
++		if (entry.hostAddr != null) {
++			byte[] ip = entry.hostAddr.getAddress();
++			writeDnsName(out, entry.hostFqdn);
++			writeU16(out, TYPE_A);
++			writeU16(out, CLASS_IN | 0x8000);
++			writeU32(out, ttl);
++			writeU16(out, ip.length);
++			out.write(ip, 0, ip.length);
++		}
++		return out.toByteArray();
++	}
++
++	private static int readU16(byte[] buf, int off) {
++		return ((buf[off] & 0xff) << 8) | (buf[off + 1] & 0xff);
++	}
++
++	private static long readU32(byte[] buf, int off) {
++		return ((long)(buf[off] & 0xff) << 24)
++		    | ((long)(buf[off + 1] & 0xff) << 16)
++		    | ((long)(buf[off + 2] & 0xff) << 8)
++		    | (long)(buf[off + 3] & 0xff);
++	}
++
++	private static int readDnsName(byte[] buf, int len, int offset, StringBuilder out) {
++		int pos = offset;
++		int endPos = -1;
++		int jumps = 0;
++		while (pos < len && jumps < 16) {
++			int labelLen = buf[pos] & 0xff;
++			if (labelLen == 0) {
++				pos++;
++				break;
++			}
++			if ((labelLen & 0xC0) == 0xC0) {
++				if (pos + 1 >= len)
++					return -1;
++				int ptr = ((labelLen & 0x3F) << 8) | (buf[pos + 1] & 0xff);
++				if (endPos < 0)
++					endPos = pos + 2;
++				pos = ptr;
++				jumps++;
++				continue;
++			}
++			pos++;
++			if (pos + labelLen > len)
++				return -1;
++			if (out.length() > 0)
++				out.append('.');
++			out.append(new String(buf, pos, labelLen, StandardCharsets.UTF_8));
++			pos += labelLen;
++		}
++		return endPos >= 0 ? endPos : pos;
++	}
++
++	private void receiveLoop(MulticastSocket ms) {
++		byte[] buf = new byte[4096];
++		while (!ms.isClosed()) {
++			try {
++				DatagramPacket pkt = new DatagramPacket(buf, buf.length);
++				ms.receive(pkt);
++				handleMdnsPacket(buf, pkt.getLength());
++			} catch (IOException e) {
++				if (ms.isClosed())
++					break;
++			}
++		}
++	}
++
++	private void handleMdnsPacket(byte[] buf, int len) {
++		if (len < 12)
++			return;
++		int flags = readU16(buf, 2);
++		int qdcount = readU16(buf, 4);
++		int ancount = readU16(buf, 6);
++		int nscount = readU16(buf, 8);
++		int arcount = readU16(buf, 10);
++		int pos = 12;
++
++		boolean isResponse = (flags & 0x8000) != 0;
++		List<String> queriedNames = new ArrayList<>();
++		for (int i = 0; i < qdcount && pos > 0 && pos < len; i++) {
++			StringBuilder qname = new StringBuilder();
++			pos = readDnsName(buf, len, pos, qname);
++			if (pos < 0 || pos + 4 > len)
++				return;
++			pos += 4; /* qtype + qclass */
++			if (!isResponse)
++				queriedNames.add(qname.toString().toLowerCase(Locale.ROOT));
++		}
++
++		/* Answer incoming queries for our registered services */
++		if (!queriedNames.isEmpty() && !registrations.isEmpty()) {
++			for (RegisteredEntry reg : registrations.values()) {
++				String ft = reg.fullType.toLowerCase(Locale.ROOT);
++				String inst = reg.instanceFqdn.toLowerCase(Locale.ROOT);
++				String host = reg.hostFqdn.toLowerCase(Locale.ROOT);
++				for (String q : queriedNames) {
++					if (q.equals(ft) || q.equals(inst) || q.equals(host)) {
++						try {
++							sendMdns(buildServiceAnnouncement(reg, DEFAULT_TTL));
++						} catch (IOException ignored) {
++						}
++						break;
++					}
++				}
++			}
++		}
++
++		int totalRrs = ancount + nscount + arcount;
++		for (int i = 0; i < totalRrs && pos > 0 && pos < len; i++) {
++			StringBuilder rrName = new StringBuilder();
++			pos = readDnsName(buf, len, pos, rrName);
++			if (pos < 0 || pos + 10 > len)
++				return;
++			int rtype = readU16(buf, pos);
++			long ttl = readU32(buf, pos + 4);
++			int rdlen = readU16(buf, pos + 8);
++			int rdataStart = pos + 10;
++			if (rdataStart + rdlen > len)
++				return;
++			pos = rdataStart + rdlen;
++
++			String owner = rrName.toString();
++			String ownerKey = owner.toLowerCase(Locale.ROOT);
++
++			if (rtype == TYPE_PTR) {
++				StringBuilder target = new StringBuilder();
++				if (readDnsName(buf, len, rdataStart, target) < 0)
++					continue;
++				String instanceFqdn = target.toString();
++				String suffix = "." + owner;
++				String serviceName = instanceFqdn;
++				if (instanceFqdn.toLowerCase(Locale.ROOT).endsWith(suffix.toLowerCase(Locale.ROOT))) {
++					serviceName = instanceFqdn.substring(0, instanceFqdn.length() - suffix.length());
++				}
++				for (DiscoveryEntry d : discoveries.values()) {
++					if (!d.fullType.equalsIgnoreCase(owner))
++						continue;
++					if (ttl == 0) {
++						NsdServiceInfo removed = d.seen.remove(instanceFqdn.toLowerCase(Locale.ROOT));
++						if (removed != null) {
++							try {
++								d.listener.onServiceLost(removed);
++							} catch (Throwable ignored) {
++							}
++						}
++					} else {
++						NsdServiceInfo info = new NsdServiceInfo();
++						info.setServiceName(serviceName);
++						info.setServiceType(d.requestedType);
++						if (d.seen.putIfAbsent(instanceFqdn.toLowerCase(Locale.ROOT), info) == null) {
++							try {
++								d.listener.onServiceFound(info);
++							} catch (Throwable ignored) {
++							}
++						}
++					}
++				}
++			} else if (rtype == TYPE_SRV && rdlen >= 6) {
++				int port = readU16(buf, rdataStart + 4);
++				StringBuilder targetHost = new StringBuilder();
++				if (readDnsName(buf, len, rdataStart + 6, targetHost) < 0)
++					continue;
++				ResolvedRecord rec = getOrCreateResolvedRecord(ownerKey);
++				synchronized (rec) {
++					rec.port = port;
++					rec.targetHost = targetHost.toString().toLowerCase(Locale.ROOT);
++					InetAddress cachedIp = hostCache.get(rec.targetHost);
++					if (cachedIp != null)
++						rec.address = cachedIp;
++					rec.notifyAll();
++				}
++			} else if (rtype == TYPE_TXT) {
++				ResolvedRecord rec = getOrCreateResolvedRecord(ownerKey);
++				synchronized (rec) {
++					int tpos = rdataStart;
++					int tend = rdataStart + rdlen;
++					while (tpos < tend) {
++						int slen = buf[tpos++] & 0xff;
++						if (slen == 0 || tpos + slen > tend)
++							break;
++						String kv = new String(buf, tpos, slen, StandardCharsets.UTF_8);
++						tpos += slen;
++						int eq = kv.indexOf('=');
++						if (eq > 0)
++							rec.txt.put(kv.substring(0, eq), kv.substring(eq + 1).getBytes(StandardCharsets.UTF_8));
++						else
++							rec.txt.put(kv, null);
++					}
++					rec.notifyAll();
++				}
++			} else if (rtype == TYPE_A && rdlen == 4) {
++				try {
++					byte[] ip = new byte[4];
++					System.arraycopy(buf, rdataStart, ip, 0, 4);
++					InetAddress addr = InetAddress.getByAddress(ip);
++					hostCache.put(ownerKey, addr);
++					for (ResolvedRecord rec : resolvedCache.values()) {
++						synchronized (rec) {
++							if (ownerKey.equals(rec.targetHost)) {
++								rec.address = addr;
++								rec.notifyAll();
++							}
++						}
++					}
++				} catch (Exception ignored) {
++				}
++			}
++		}
++	}
+ 
+ 	public void registerService(NsdServiceInfo serviceInfo, int protocolType, RegistrationListener listener) {
+-		if (listener != null) {
+-			listener.onServiceRegistered(serviceInfo);
++		if (listener == null)
++			return;
++		if (serviceInfo == null || protocolType != PROTOCOL_DNS_SD || serviceInfo.getPort() <= 0) {
++			listener.onRegistrationFailed(serviceInfo, FAILURE_INTERNAL_ERROR);
++			return;
++		}
++		String fullType = normalizeServiceType(serviceInfo.getServiceType());
++		String name = serviceInfo.getServiceName() != null ? serviceInfo.getServiceName().trim() : "";
++		if (fullType == null || name.isEmpty()) {
++			listener.onRegistrationFailed(serviceInfo, FAILURE_INTERNAL_ERROR);
++			return;
++		}
++		if (registrations.containsKey(listener)) {
++			listener.onRegistrationFailed(serviceInfo, FAILURE_ALREADY_ACTIVE);
++			return;
+ 		}
++		String hostLabel = sanitizeHostLabel(SystemProperties.get("ro.product.model", "neodesk"));
++		String hostFqdn = hostLabel + ".local";
++		String instanceFqdn = name + "." + fullType;
++		Inet4Address addr = resolveLocalIpv4();
++		RegisteredEntry entry = new RegisteredEntry(serviceInfo, fullType, instanceFqdn, hostFqdn, addr);
++		try {
++			sendMdns(buildServiceAnnouncement(entry, DEFAULT_TTL));
++		} catch (IOException e) {
++			listener.onRegistrationFailed(serviceInfo, FAILURE_INTERNAL_ERROR);
++			return;
++		}
++		registrations.put(listener, entry);
++		ResolvedRecord rec = getOrCreateResolvedRecord(instanceFqdn.toLowerCase(Locale.ROOT));
++		synchronized (rec) {
++			rec.port = serviceInfo.getPort();
++			rec.targetHost = hostFqdn.toLowerCase(Locale.ROOT);
++			rec.address = addr;
++			rec.txt.putAll(serviceInfo.getAttributes());
++			rec.notifyAll();
++		}
++		if (addr != null)
++			hostCache.put(hostFqdn.toLowerCase(Locale.ROOT), addr);
++		listener.onServiceRegistered(serviceInfo);
+ 	}
+ 
+-	public void unregisterService(RegistrationListener listener) {}
++	public void unregisterService(RegistrationListener listener) {
++		if (listener == null)
++			return;
++		RegisteredEntry entry = registrations.remove(listener);
++		if (entry == null) {
++			listener.onUnregistrationFailed(new NsdServiceInfo(), FAILURE_INTERNAL_ERROR);
++			return;
++		}
++		try {
++			sendMdns(buildServiceAnnouncement(entry, 0));
++		} catch (IOException ignored) {
++		}
++		synchronized (socketLock) {
++			maybeCloseSocketLocked();
++		}
++		listener.onServiceUnregistered(entry.info);
++	}
+ 
+-	public void resolveService(NsdServiceInfo serviceInfo, ResolveListener listener) {
+-		if (listener != null) {
++	public void discoverServices(String serviceType, int protocolType, DiscoveryListener listener) {
++		if (listener == null)
++			return;
++		String fullType = normalizeServiceType(serviceType);
++		if (fullType == null || protocolType != PROTOCOL_DNS_SD) {
++			listener.onStartDiscoveryFailed(serviceType, FAILURE_INTERNAL_ERROR);
++			return;
++		}
++		if (discoveries.containsKey(listener)) {
++			listener.onStartDiscoveryFailed(serviceType, FAILURE_ALREADY_ACTIVE);
++			return;
++		}
++		DiscoveryEntry entry = new DiscoveryEntry(serviceType, fullType, listener);
++		discoveries.put(listener, entry);
++		try {
++			sendMdns(buildQuery(fullType, TYPE_PTR));
++		} catch (IOException e) {
++			discoveries.remove(listener);
++			listener.onStartDiscoveryFailed(serviceType, FAILURE_INTERNAL_ERROR);
++			return;
++		}
++		listener.onDiscoveryStarted(serviceType);
++		/* Deliver any already-registered local services matching this type */
++		for (RegisteredEntry reg : registrations.values()) {
++			if (reg.fullType.equalsIgnoreCase(fullType)) {
++				NsdServiceInfo found = new NsdServiceInfo();
++				found.setServiceName(reg.info.getServiceName());
++				found.setServiceType(serviceType);
++				if (entry.seen.putIfAbsent(reg.instanceFqdn.toLowerCase(Locale.ROOT), found) == null) {
++					listener.onServiceFound(found);
++				}
++			}
++		}
++	}
++
++	public void stopServiceDiscovery(DiscoveryListener listener) {
++		if (listener == null)
++			return;
++		DiscoveryEntry entry = discoveries.remove(listener);
++		if (entry == null) {
++			listener.onStopDiscoveryFailed("", FAILURE_INTERNAL_ERROR);
++			return;
++		}
++		synchronized (socketLock) {
++			maybeCloseSocketLocked();
++		}
++		listener.onDiscoveryStopped(entry.requestedType);
++	}
++
++	public void resolveService(final NsdServiceInfo serviceInfo, final ResolveListener listener) {
++		if (listener == null)
++			return;
++		if (serviceInfo == null) {
+ 			listener.onResolveFailed(serviceInfo, FAILURE_INTERNAL_ERROR);
++			return;
+ 		}
++		final String fullType = normalizeServiceType(serviceInfo.getServiceType());
++		final String name = serviceInfo.getServiceName();
++		if (fullType == null || name == null || name.isEmpty()) {
++			listener.onResolveFailed(serviceInfo, FAILURE_INTERNAL_ERROR);
++			return;
++		}
++		final String instanceFqdn = name + "." + fullType;
++		final String key = instanceFqdn.toLowerCase(Locale.ROOT);
++
++		Thread resolver = new Thread(new Runnable() {
++			@Override
++			public void run() {
++				ResolvedRecord rec = getOrCreateResolvedRecord(key);
++				try {
++					sendMdns(buildQuery(instanceFqdn, TYPE_SRV));
++					sendMdns(buildQuery(instanceFqdn, TYPE_TXT));
++				} catch (IOException ignored) {
++				}
++				long deadline = System.currentTimeMillis() + 2500L;
++				InetAddress resolvedAddr = null;
++				int resolvedPort = 0;
++				Map<String, byte[]> resolvedTxt = new HashMap<>();
++				synchronized (rec) {
++					while (System.currentTimeMillis() < deadline) {
++						if (rec.port > 0 && rec.targetHost != null) {
++							if (rec.address == null) {
++								InetAddress cached = hostCache.get(rec.targetHost);
++								if (cached != null)
++									rec.address = cached;
++								else {
++									try {
++										sendMdns(buildQuery(rec.targetHost, TYPE_A));
++									} catch (IOException ignored) {
++									}
++								}
++							}
++							if (rec.address != null) {
++								resolvedAddr = rec.address;
++								resolvedPort = rec.port;
++								resolvedTxt.putAll(rec.txt);
++								break;
++							}
++						}
++						long rem = deadline - System.currentTimeMillis();
++						if (rem <= 0)
++							break;
++						try {
++							rec.wait(Math.min(rem, 300L));
++						} catch (InterruptedException e) {
++							break;
++						}
++					}
++				}
++				if (resolvedAddr != null && resolvedPort > 0) {
++					NsdServiceInfo out = new NsdServiceInfo();
++					out.setServiceName(name);
++					out.setServiceType(stripLocalSuffix(fullType));
++					out.setHost(resolvedAddr);
++					out.setPort(resolvedPort);
++					for (Map.Entry<String, byte[]> kv : resolvedTxt.entrySet()) {
++						out.setAttribute(kv.getKey(), kv.getValue() != null ? new String(kv.getValue(), StandardCharsets.UTF_8) : null);
++					}
++					listener.onServiceResolved(out);
++				} else {
++					listener.onResolveFailed(serviceInfo, FAILURE_INTERNAL_ERROR);
++				}
++			}
++		}, "NeoDesk-mDNS-Resolve");
++		resolver.setDaemon(true);
++		resolver.start();
+ 	}
+ }
+diff --git a/src/api-impl/android/opengl/GLES30.java b/src/api-impl/android/opengl/GLES30.java
+--- a/src/api-impl/android/opengl/GLES30.java	2026-12-30 01:34:48.974925118 +0000
++++ b/src/api-impl/android/opengl/GLES30.java	2026-12-30 01:38:42.272904228 +0000
+@@ -1,7 +1,6 @@
+ package android.opengl;
+ 
+ import java.nio.Buffer;
+-import java.nio.FloatBuffer;
+ import java.nio.IntBuffer;
+ 
+ public class GLES30 extends GLES20 {
+@@ -131,6 +130,9 @@
+ 	public static final int GL_UNSIGNED_INT_SAMPLER_3D = 0x8DD3;
+ 	public static final int GL_UNSIGNED_INT_SAMPLER_CUBE = 0x8DD4;
+ 	public static final int GL_UNSIGNED_INT_SAMPLER_2D_ARRAY = 0x8DD7;
++	public static final int GL_BUFFER_ACCESS_FLAGS = 0x911F;
++	public static final int GL_BUFFER_MAP_LENGTH = 0x9120;
++	public static final int GL_BUFFER_MAP_OFFSET = 0x9121;
+ 	public static final int GL_DEPTH_COMPONENT32F = 0x8CAC;
+ 	public static final int GL_DEPTH32F_STENCIL8 = 0x8CAD;
+ 	public static final int GL_FLOAT_32_UNSIGNED_INT_24_8_REV = 0x8DAD;
+@@ -158,8 +160,6 @@
+ 	public static final int GL_MAX_COLOR_ATTACHMENTS = 0x8CDF;
+ 	public static final int GL_COLOR_ATTACHMENT0 = 0x8CE0;
+ 	public static final int GL_COLOR_ATTACHMENT1 = 0x8CE1;
+-	public static final int GL_COLOR_ATTACHMENT2 = 0x8CE2;
+-	public static final int GL_COLOR_ATTACHMENT3 = 0x8CE3;
+ 	public static final int GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE = 0x8D56;
+ 	public static final int GL_MAX_SAMPLES = 0x8D57;
+ 	public static final int GL_HALF_FLOAT = 0x140B;
+@@ -200,14 +200,34 @@
+ 	public static final int GL_COPY_WRITE_BUFFER = 0x8F37;
+ 	public static final int GL_UNIFORM_BUFFER = 0x8A11;
+ 	public static final int GL_UNIFORM_BUFFER_BINDING = 0x8A28;
+-	public static final int GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT = 0x8A34;
++	public static final int GL_UNIFORM_BUFFER_START = 0x8A29;
++	public static final int GL_UNIFORM_BUFFER_SIZE = 0x8A2A;
+ 	public static final int GL_MAX_VERTEX_UNIFORM_BLOCKS = 0x8A2B;
+ 	public static final int GL_MAX_FRAGMENT_UNIFORM_BLOCKS = 0x8A2D;
+ 	public static final int GL_MAX_COMBINED_UNIFORM_BLOCKS = 0x8A2E;
+ 	public static final int GL_MAX_UNIFORM_BUFFER_BINDINGS = 0x8A2F;
+ 	public static final int GL_MAX_UNIFORM_BLOCK_SIZE = 0x8A30;
++	public static final int GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT = 0x8A34;
+ 	public static final int GL_INVALID_INDEX = -1;
+-	public static final int GL_MAX_SERVER_WAIT_TIMEOUT = 0x9111;
++	public static final int GL_VERTEX_ATTRIB_ARRAY_DIVISOR = 0x88FE;
++	public static final int GL_ANY_SAMPLES_PASSED = 0x8C2F;
++	public static final int GL_ANY_SAMPLES_PASSED_CONSERVATIVE = 0x8D6A;
++	public static final int GL_SAMPLER_BINDING = 0x8919;
++	public static final int GL_RGB10_A2UI = 0x906F;
++	public static final int GL_TEXTURE_SWIZZLE_R = 0x8E42;
++	public static final int GL_TEXTURE_SWIZZLE_G = 0x8E43;
++	public static final int GL_TEXTURE_SWIZZLE_B = 0x8E44;
++	public static final int GL_TEXTURE_SWIZZLE_A = 0x8E45;
++	public static final int GL_GREEN = 0x1904;
++	public static final int GL_BLUE = 0x1905;
++	public static final int GL_INT_2_10_10_10_REV = 0x8D9F;
++	public static final int GL_TRANSFORM_FEEDBACK = 0x8E22;
++	public static final int GL_TRANSFORM_FEEDBACK_PAUSED = 0x8E23;
++	public static final int GL_TRANSFORM_FEEDBACK_ACTIVE = 0x8E24;
++	public static final int GL_TRANSFORM_FEEDBACK_BINDING = 0x8E25;
++	public static final int GL_TEXTURE_IMMUTABLE_FORMAT = 0x912F;
++	public static final int GL_MAX_ELEMENT_INDEX = 0x8D6B;
++	public static final int GL_TEXTURE_IMMUTABLE_LEVELS = 0x82DF;
+ 	public static final int GL_OBJECT_TYPE = 0x9112;
+ 	public static final int GL_SYNC_CONDITION = 0x9113;
+ 	public static final int GL_SYNC_STATUS = 0x9114;
+@@ -222,72 +242,45 @@
+ 	public static final int GL_WAIT_FAILED = 0x911D;
+ 	public static final int GL_SYNC_FLUSH_COMMANDS_BIT = 0x00000001;
+ 	public static final long GL_TIMEOUT_IGNORED = -1L;
+-	public static final int GL_VERTEX_ATTRIB_ARRAY_DIVISOR = 0x88FE;
+-	public static final int GL_ANY_SAMPLES_PASSED = 0x8C2F;
+-	public static final int GL_ANY_SAMPLES_PASSED_CONSERVATIVE = 0x8D6A;
+-	public static final int GL_SAMPLER_BINDING = 0x8919;
+-	public static final int GL_RGB10_A2UI = 0x906F;
+-	public static final int GL_TEXTURE_SWIZZLE_R = 0x8E42;
+-	public static final int GL_TEXTURE_SWIZZLE_G = 0x8E43;
+-	public static final int GL_TEXTURE_SWIZZLE_B = 0x8E44;
+-	public static final int GL_TEXTURE_SWIZZLE_A = 0x8E45;
+-	public static final int GL_TEXTURE_IMMUTABLE_FORMAT = 0x912F;
+-	public static final int GL_MAX_ELEMENT_INDEX = 0x8D6B;
+ 
+-	public static void glReadBuffer(int mode) {}
+-	public static void glDrawBuffers(int n, int[] bufs, int offset) {}
+-	public static void glDrawBuffers(int n, IntBuffer bufs) {}
+-	public static void glClearBufferiv(int buffer, int drawbuffer, int[] value, int offset) {}
+-	public static void glClearBufferiv(int buffer, int drawbuffer, IntBuffer value) {}
+-	public static void glClearBufferfv(int buffer, int drawbuffer, float[] value, int offset) {}
+-	public static void glClearBufferfv(int buffer, int drawbuffer, FloatBuffer value) {}
+-	public static void glClearBufferfi(int buffer, int drawbuffer, float depth, int stencil) {}
+-	public static void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1, int dstY1, int mask, int filter) {}
+-	public static void glRenderbufferStorageMultisample(int target, int samples, int internalformat, int width, int height) {}
+-	public static void glFramebufferTextureLayer(int target, int attachment, int texture, int level, int layer) {}
+-	public static void glGenVertexArrays(int n, int[] arrays, int offset) {
+-		for (int i = 0; i < n; i++) arrays[offset + i] = i + 1;
+-	}
+-	public static void glGenVertexArrays(int n, IntBuffer arrays) {
+-		for (int i = 0; i < n; i++) arrays.put(arrays.position() + i, i + 1);
+-	}
+-	public static void glDeleteVertexArrays(int n, int[] arrays, int offset) {}
+-	public static void glDeleteVertexArrays(int n, IntBuffer arrays) {}
+-	public static void glBindVertexArray(int array) {}
+-	public static boolean glIsVertexArray(int array) { return array > 0; }
+-	public static void glDrawArraysInstanced(int mode, int first, int count, int instanceCount) {
+-		for (int i = 0; i < instanceCount; i++) glDrawArrays(mode, first, count);
+-	}
+-	public static void glDrawElementsInstanced(int mode, int count, int type, Buffer indices, int instanceCount) {
+-		for (int i = 0; i < instanceCount; i++) glDrawElements(mode, count, type, indices);
+-	}
+-	public static void glDrawElementsInstanced(int mode, int count, int type, int indicesOffset, int instanceCount) {
+-		for (int i = 0; i < instanceCount; i++) glDrawElements(mode, count, type, indicesOffset);
+-	}
+-	public static void glVertexAttribDivisor(int index, int divisor) {}
+-	public static void glVertexAttribIPointer(int index, int size, int type, int stride, int offset) {}
+-	public static void glVertexAttribIPointer(int index, int size, int type, int stride, Buffer pointer) {}
+-	public static void glTexStorage2D(int target, int levels, int internalformat, int width, int height) {}
+-	public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, Buffer pixels) {}
+-	public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, Buffer pixels) {}
+-	public static void glGenSamplers(int count, int[] samplers, int offset) {}
+-	public static void glGenSamplers(int count, IntBuffer samplers) {}
+-	public static void glDeleteSamplers(int count, int[] samplers, int offset) {}
+-	public static void glDeleteSamplers(int count, IntBuffer samplers) {}
+-	public static void glBindSampler(int unit, int sampler) {}
+-	public static void glSamplerParameteri(int sampler, int pname, int param) {}
+-	public static void glSamplerParameterf(int sampler, int pname, float param) {}
+-	public static void glInvalidateFramebuffer(int target, int numAttachments, int[] attachments, int offset) {}
+-	public static void glInvalidateFramebuffer(int target, int numAttachments, IntBuffer attachments) {}
+-	public static void glBindBufferBase(int target, int index, int buffer) {}
+-	public static void glBindBufferRange(int target, int index, int buffer, int offset, int size) {}
+-	public static int glGetUniformBlockIndex(int program, String uniformBlockName) { return GL_INVALID_INDEX; }
+-	public static void glUniformBlockBinding(int program, int uniformBlockIndex, int uniformBlockBinding) {}
+-	public static String glGetStringi(int name, int index) { return ""; }
+-	public static void glGetIntegeri_v(int target, int index, int[] data, int offset) {}
+-	public static void glGetIntegeri_v(int target, int index, IntBuffer data) {}
+-	public static Buffer glMapBufferRange(int target, int offset, int length, int access) { return null; }
+-	public static boolean glUnmapBuffer(int target) { return true; }
+-	public static void glFlushMappedBufferRange(int target, int offset, int length) {}
+-	public static void glCopyBufferSubData(int readTarget, int writeTarget, int readOffset, int writeOffset, int size) {}
++	public static native void glGenVertexArrays(int n, int[] arrays, int offset);
++	public static native void glGenVertexArrays(int n, IntBuffer arrays);
++	public static native void glBindVertexArray(int array);
++	public static native void glDeleteVertexArrays(int n, int[] arrays, int offset);
++	public static native void glDeleteVertexArrays(int n, IntBuffer arrays);
++	public static native boolean glIsVertexArray(int array);
++	public static native void glDrawArraysInstanced(int mode, int first, int count, int instanceCount);
++	public static native void glDrawElementsInstanced(int mode, int count, int type, Buffer indices, int instanceCount);
++	public static native void glDrawElementsInstanced(int mode, int count, int type, int indicesOffset, int instanceCount);
++	public static native void glVertexAttribDivisor(int index, int divisor);
++	public static native void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1, int dstY1, int mask, int filter);
++	public static native void glRenderbufferStorageMultisample(int target, int samples, int internalformat, int width, int height);
++	public static native void glDrawBuffers(int n, int[] bufs, int offset);
++	public static native void glDrawBuffers(int n, IntBuffer bufs);
++	public static native void glReadBuffer(int mode);
++	public static native void glVertexAttribIPointer(int index, int size, int type, int stride, int offset);
++	public static native void glVertexAttribIPointer(int index, int size, int type, int stride, Buffer pointer);
++	public static native void glTexStorage2D(int target, int levels, int internalformat, int width, int height);
++	public static native void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, Buffer pixels);
++	public static native void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, Buffer pixels);
++	public static native void glGenSamplers(int count, int[] samplers, int offset);
++	public static native void glGenSamplers(int count, IntBuffer samplers);
++	public static native void glDeleteSamplers(int count, int[] samplers, int offset);
++	public static native void glDeleteSamplers(int count, IntBuffer samplers);
++	public static native void glBindSampler(int unit, int sampler);
++	public static native void glSamplerParameteri(int sampler, int pname, int param);
++	public static native void glSamplerParameterf(int sampler, int pname, float param);
++	public static native void glInvalidateFramebuffer(int target, int numAttachments, int[] attachments, int offset);
++	public static native void glInvalidateFramebuffer(int target, int numAttachments, IntBuffer attachments);
++	public static native void glBindBufferBase(int target, int index, int buffer);
++	public static native void glBindBufferRange(int target, int index, int buffer, int offset, int size);
++	public static native int glGetUniformBlockIndex(int program, String uniformBlockName);
++	public static native void glUniformBlockBinding(int program, int uniformBlockIndex, int uniformBlockBinding);
++	public static native String glGetStringi(int name, int index);
++	public static native void glGetIntegeri_v(int target, int index, int[] data, int offset);
++	public static native void glGetIntegeri_v(int target, int index, IntBuffer data);
++	public static native Buffer glMapBufferRange(int target, int offset, int length, int access);
++	public static native boolean glUnmapBuffer(int target);
++	public static native void glFlushMappedBufferRange(int target, int offset, int length);
++	public static native void glCopyBufferSubData(int readTarget, int writeTarget, int readOffset, int writeOffset, int size);
+ }
+diff --git a/src/api-impl/android/security/keystore/AndroidKeyStore.java b/src/api-impl/android/security/keystore/AndroidKeyStore.java
+--- a/src/api-impl/android/security/keystore/AndroidKeyStore.java	2026-12-30 01:34:48.975145956 +0000
++++ b/src/api-impl/android/security/keystore/AndroidKeyStore.java	2026-12-30 01:39:39.914011325 +0000
+@@ -26,16 +26,26 @@
+ 
+ 	private static native void nativeSetKey(String package_name, String alias, byte[] encoded);
+ 	private static native byte[] nativeGetKey(String package_name, String alias);
++	private static native void nativeDeleteKey(String package_name, String alias);
++	private static native String[] nativeListAliases(String package_name);
++
++	private static String currentPackageName() {
++		return ATLLoadedApp.getPrimaryApplication().getApplication().getPackageName();
++	}
+ 
+ 	@Override
+ 	public Key engineGetKey(String alias, char[] password) throws NoSuchAlgorithmException, UnrecoverableKeyException {
+-		Slog.i(TAG, "engineGetKey alias=" + alias + " password=" + Arrays.toString(password));
+-
+-		byte[] data = nativeGetKey(ATLLoadedApp.getPrimaryApplication().getApplication().getPackageName(), alias);
+-		if (data == null)
++		Slog.i(TAG, "engineGetKey alias=" + alias);
++		if (alias == null)
++			return null;
++		byte[] data = nativeGetKey(currentPackageName(), alias);
++		if (data == null || data.length < 4)
+ 			return null;
+ 		ByteBuffer buffer = ByteBuffer.wrap(data);
+-		byte[] algorithmBytes = new byte[buffer.getInt()];
++		int algLen = buffer.getInt();
++		if (algLen < 0 || algLen > buffer.remaining())
++			return null;
++		byte[] algorithmBytes = new byte[algLen];
+ 		buffer.get(algorithmBytes);
+ 		byte[] keyBytes = new byte[buffer.remaining()];
+ 		buffer.get(keyBytes);
+@@ -44,69 +54,82 @@
+ 
+ 	@Override
+ 	public Certificate[] engineGetCertificateChain(String alias) {
+-		Slog.i(TAG, "engineGetCertificateChain(" + alias + ") called");
+ 		return new Certificate[0];
+ 	}
+ 
+ 	@Override
+ 	public Certificate engineGetCertificate(String alias) {
+-		Slog.i(TAG, "engineGetCertificate(" + alias + ") called");
+ 		return null;
+ 	}
+ 
+ 	@Override
+ 	public Date engineGetCreationDate(String alias) {
+-		// TODO Auto-generated method stub
+-		throw new UnsupportedOperationException("Unimplemented method 'engineGetCreationDate'");
++		return engineIsKeyEntry(alias) ? new Date(0) : null;
+ 	}
+ 
+ 	@Override
+ 	public void engineSetKeyEntry(String alias, Key key, char[] password, Certificate[] chain) {
++		if (alias == null || key == null)
++			return;
+ 		byte[] algorithm = key.getAlgorithm().getBytes(StandardCharsets.UTF_8);
+ 		byte[] encoded = key.getEncoded();
++		if (encoded == null)
++			return;
+ 		ByteBuffer buffer = ByteBuffer.allocate(4 + algorithm.length + encoded.length);
+ 		buffer.putInt(algorithm.length);
+ 		buffer.put(algorithm);
+ 		buffer.put(encoded);
+-		nativeSetKey(ATLLoadedApp.getPrimaryApplication().getApplication().getPackageName(), alias, buffer.array());
++		nativeSetKey(currentPackageName(), alias, buffer.array());
+ 	}
+ 
+ 	@Override
+ 	public void engineSetKeyEntry(String alias, byte[] key, Certificate[] chain) throws KeyStoreException {
+-		// TODO Auto-generated method stub
+-		throw new UnsupportedOperationException("Unimplemented method 'engineSetKeyEntry'");
++		if (alias == null || key == null)
++			throw new KeyStoreException("Alias and key bytes must be non-null");
++		byte[] algorithm = "RAW".getBytes(StandardCharsets.UTF_8);
++		ByteBuffer buffer = ByteBuffer.allocate(4 + algorithm.length + key.length);
++		buffer.putInt(algorithm.length);
++		buffer.put(algorithm);
++		buffer.put(key);
++		nativeSetKey(currentPackageName(), alias, buffer.array());
+ 	}
+ 
+ 	@Override
+ 	public void engineSetCertificateEntry(String alias, Certificate cert) throws KeyStoreException {
+-		// TODO Auto-generated method stub
+-		throw new UnsupportedOperationException("Unimplemented method 'engineSetCertificateEntry'");
++		throw new KeyStoreException("Certificate-only entries are not supported");
+ 	}
+ 
+ 	@Override
+ 	public void engineDeleteEntry(String alias) throws KeyStoreException {
++		if (alias == null)
++			return;
++		nativeDeleteKey(currentPackageName(), alias);
+ 	}
+ 
+ 	@Override
+ 	public Enumeration<String> engineAliases() {
+-		Slog.i(TAG, "engineAliases() called");
+-		return Collections.emptyEnumeration();
++		String[] aliases = nativeListAliases(currentPackageName());
++		if (aliases == null || aliases.length == 0)
++			return Collections.emptyEnumeration();
++		return Collections.enumeration(Arrays.asList(aliases));
+ 	}
+ 
+ 	@Override
+ 	public boolean engineContainsAlias(String alias) {
+-		Slog.i(TAG, "engineContainsAlias(" + alias + ") called");
+-		return engineIsKeyEntry(alias);
++		return alias != null && engineIsKeyEntry(alias);
+ 	}
+ 
+ 	@Override
+ 	public int engineSize() {
+-		return 0;
++		String[] aliases = nativeListAliases(currentPackageName());
++		return aliases != null ? aliases.length : 0;
+ 	}
+ 
+ 	@Override
+ 	public boolean engineIsKeyEntry(String alias) {
+-		byte[] data = nativeGetKey(ATLLoadedApp.getPrimaryApplication().getApplication().getPackageName(), alias);
++		if (alias == null)
++			return false;
++		byte[] data = nativeGetKey(currentPackageName(), alias);
+ 		return data != null;
+ 	}
+ 
+@@ -117,15 +140,13 @@
+ 
+ 	@Override
+ 	public String engineGetCertificateAlias(Certificate cert) {
+-		// TODO Auto-generated method stub
+-		throw new UnsupportedOperationException("Unimplemented method 'engineGetCertificateAlias'");
++		return null;
+ 	}
+ 
+ 	@Override
+ 	public void engineStore(OutputStream stream, char[] password)
+ 	    throws IOException, NoSuchAlgorithmException, CertificateException {
+-		// TODO Auto-generated method stub
+-		throw new UnsupportedOperationException("Unimplemented method 'engineStore'");
++		throw new UnsupportedOperationException("AndroidKeyStore cannot be exported to a stream");
+ 	}
+ 
+ 	@Override
+diff --git a/src/api-impl-jni/android_opengl_GLES30.c b/src/api-impl-jni/android_opengl_GLES30.c
+--- a/src/api-impl-jni/android_opengl_GLES30.c	1970-01-01 00:00:00.000000000 +0000
++++ b/src/api-impl-jni/android_opengl_GLES30.c	2026-12-30 01:38:42.272972073 +0000
+@@ -0,0 +1,463 @@
++#define GL_GLEXT_PROTOTYPES
++#include "defines.h"
++#include "util.h"
++#include <EGL/egl.h>
++#include <GLES3/gl3.h>
++#include <jni.h>
++#include <stdint.h>
++
++#include "generated_headers/android_opengl_GLES30.h"
++
++#define RESOLVE_GL(fn, pfn_type)                                            \
++	static pfn_type p_##fn = NULL;                                      \
++	if (!p_##fn)                                                        \
++		p_##fn = (pfn_type)eglGetProcAddress(#fn);
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenVertexArrays__I_3II(JNIEnv *env, jclass clazz, jint n, jintArray arrays_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glGenVertexArrays, PFNGLGENVERTEXARRAYSPROC);
++	if (!p_glGenVertexArrays || !arrays_ref || n <= 0)
++		return;
++	jint *arrays = (*env)->GetIntArrayElements(env, arrays_ref, NULL);
++	if (arrays) {
++		p_glGenVertexArrays((GLsizei)n, (GLuint *)(arrays + offset));
++		(*env)->ReleaseIntArrayElements(env, arrays_ref, arrays, 0);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenVertexArrays__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint n, jobject arrays_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glGenVertexArrays, PFNGLGENVERTEXARRAYSPROC);
++	if (!p_glGenVertexArrays || !arrays_buf || n <= 0)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	GLuint *arrays = get_nio_buffer(env, arrays_buf, &array_ref, &array);
++	if (arrays)
++		p_glGenVertexArrays((GLsizei)n, arrays);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindVertexArray(JNIEnv *env, jclass clazz, jint array)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glBindVertexArray, PFNGLBINDVERTEXARRAYPROC);
++	if (p_glBindVertexArray)
++		p_glBindVertexArray((GLuint)array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteVertexArrays__I_3II(JNIEnv *env, jclass clazz, jint n, jintArray arrays_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glDeleteVertexArrays, PFNGLDELETEVERTEXARRAYSPROC);
++	if (!p_glDeleteVertexArrays || !arrays_ref || n <= 0)
++		return;
++	jint *arrays = (*env)->GetIntArrayElements(env, arrays_ref, NULL);
++	if (arrays) {
++		p_glDeleteVertexArrays((GLsizei)n, (const GLuint *)(arrays + offset));
++		(*env)->ReleaseIntArrayElements(env, arrays_ref, arrays, JNI_ABORT);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteVertexArrays__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint n, jobject arrays_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glDeleteVertexArrays, PFNGLDELETEVERTEXARRAYSPROC);
++	if (!p_glDeleteVertexArrays || !arrays_buf || n <= 0)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	const GLuint *arrays = get_nio_buffer(env, arrays_buf, &array_ref, &array);
++	if (arrays)
++		p_glDeleteVertexArrays((GLsizei)n, arrays);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT jboolean JNICALL Java_android_opengl_GLES30_glIsVertexArray(JNIEnv *env, jclass clazz, jint array)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glIsVertexArray, PFNGLISVERTEXARRAYPROC);
++	return p_glIsVertexArray ? (jboolean)(p_glIsVertexArray((GLuint)array) == GL_TRUE) : JNI_FALSE;
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawArraysInstanced(JNIEnv *env, jclass clazz, jint mode, jint first, jint count, jint instanceCount)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glDrawArraysInstanced, PFNGLDRAWARRAYSINSTANCEDPROC);
++	if (p_glDrawArraysInstanced)
++		p_glDrawArraysInstanced((GLenum)mode, (GLint)first, (GLsizei)count, (GLsizei)instanceCount);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawElementsInstanced__IIILjava_nio_Buffer_2I(JNIEnv *env, jclass clazz, jint mode, jint count, jint type, jobject indices_buf, jint instanceCount)
++{
++	(void)clazz;
++	RESOLVE_GL(glDrawElementsInstanced, PFNGLDRAWELEMENTSINSTANCEDPROC);
++	if (!p_glDrawElementsInstanced)
++		return;
++	jarray array_ref = NULL;
++	jbyte *array = NULL;
++	void *indices = indices_buf ? get_nio_buffer(env, indices_buf, &array_ref, &array) : NULL;
++	p_glDrawElementsInstanced((GLenum)mode, (GLsizei)count, (GLenum)type, indices, (GLsizei)instanceCount);
++	if (indices_buf)
++		release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawElementsInstanced__IIIII(JNIEnv *env, jclass clazz, jint mode, jint count, jint type, jint indicesOffset, jint instanceCount)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glDrawElementsInstanced, PFNGLDRAWELEMENTSINSTANCEDPROC);
++	if (p_glDrawElementsInstanced)
++		p_glDrawElementsInstanced((GLenum)mode, (GLsizei)count, (GLenum)type, (const void *)(intptr_t)indicesOffset, (GLsizei)instanceCount);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribDivisor(JNIEnv *env, jclass clazz, jint index, jint divisor)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glVertexAttribDivisor, PFNGLVERTEXATTRIBDIVISORPROC);
++	if (p_glVertexAttribDivisor)
++		p_glVertexAttribDivisor((GLuint)index, (GLuint)divisor);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBlitFramebuffer(JNIEnv *env, jclass clazz, jint srcX0, jint srcY0, jint srcX1, jint srcY1, jint dstX0, jint dstY0, jint dstX1, jint dstY1, jint mask, jint filter)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glBlitFramebuffer, PFNGLBLITFRAMEBUFFERPROC);
++	if (p_glBlitFramebuffer)
++		p_glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, (GLbitfield)mask, (GLenum)filter);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glRenderbufferStorageMultisample(JNIEnv *env, jclass clazz, jint target, jint samples, jint internalformat, jint width, jint height)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glRenderbufferStorageMultisample, PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC);
++	if (p_glRenderbufferStorageMultisample)
++		p_glRenderbufferStorageMultisample((GLenum)target, (GLsizei)samples, (GLenum)internalformat, (GLsizei)width, (GLsizei)height);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawBuffers__I_3II(JNIEnv *env, jclass clazz, jint n, jintArray bufs_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glDrawBuffers, PFNGLDRAWBUFFERSPROC);
++	if (!p_glDrawBuffers || !bufs_ref || n <= 0)
++		return;
++	jint *bufs = (*env)->GetIntArrayElements(env, bufs_ref, NULL);
++	if (bufs) {
++		p_glDrawBuffers((GLsizei)n, (const GLenum *)(bufs + offset));
++		(*env)->ReleaseIntArrayElements(env, bufs_ref, bufs, JNI_ABORT);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawBuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint n, jobject bufs_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glDrawBuffers, PFNGLDRAWBUFFERSPROC);
++	if (!p_glDrawBuffers || !bufs_buf || n <= 0)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	const GLenum *bufs = get_nio_buffer(env, bufs_buf, &array_ref, &array);
++	if (bufs)
++		p_glDrawBuffers((GLsizei)n, bufs);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glReadBuffer(JNIEnv *env, jclass clazz, jint mode)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glReadBuffer, PFNGLREADBUFFERPROC);
++	if (p_glReadBuffer)
++		p_glReadBuffer((GLenum)mode);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribIPointer__IIIII(JNIEnv *env, jclass clazz, jint index, jint size, jint type, jint stride, jint offset)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glVertexAttribIPointer, PFNGLVERTEXATTRIBIPOINTERPROC);
++	if (p_glVertexAttribIPointer)
++		p_glVertexAttribIPointer((GLuint)index, (GLint)size, (GLenum)type, (GLsizei)stride, (const void *)(intptr_t)offset);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribIPointer__IIIILjava_nio_Buffer_2(JNIEnv *env, jclass clazz, jint index, jint size, jint type, jint stride, jobject pointer_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glVertexAttribIPointer, PFNGLVERTEXATTRIBIPOINTERPROC);
++	if (!p_glVertexAttribIPointer)
++		return;
++	jarray array_ref = NULL;
++	jbyte *array = NULL;
++	void *ptr = pointer_buf ? get_nio_buffer(env, pointer_buf, &array_ref, &array) : NULL;
++	p_glVertexAttribIPointer((GLuint)index, (GLint)size, (GLenum)type, (GLsizei)stride, ptr);
++	if (pointer_buf)
++		release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexStorage2D(JNIEnv *env, jclass clazz, jint target, jint levels, jint internalformat, jint width, jint height)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glTexStorage2D, PFNGLTEXSTORAGE2DPROC);
++	if (p_glTexStorage2D)
++		p_glTexStorage2D((GLenum)target, (GLsizei)levels, (GLenum)internalformat, (GLsizei)width, (GLsizei)height);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexImage3D(JNIEnv *env, jclass clazz, jint target, jint level, jint internalformat, jint width, jint height, jint depth, jint border, jint format, jint type, jobject pixels_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glTexImage3D, PFNGLTEXIMAGE3DPROC);
++	if (!p_glTexImage3D)
++		return;
++	jarray array_ref = NULL;
++	jbyte *array = NULL;
++	void *pixels = pixels_buf ? get_nio_buffer(env, pixels_buf, &array_ref, &array) : NULL;
++	p_glTexImage3D((GLenum)target, (GLint)level, (GLint)internalformat, (GLsizei)width, (GLsizei)height, (GLsizei)depth, (GLint)border, (GLenum)format, (GLenum)type, pixels);
++	if (pixels_buf)
++		release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexSubImage3D(JNIEnv *env, jclass clazz, jint target, jint level, jint xoffset, jint yoffset, jint zoffset, jint width, jint height, jint depth, jint format, jint type, jobject pixels_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glTexSubImage3D, PFNGLTEXSUBIMAGE3DPROC);
++	if (!p_glTexSubImage3D)
++		return;
++	jarray array_ref = NULL;
++	jbyte *array = NULL;
++	void *pixels = pixels_buf ? get_nio_buffer(env, pixels_buf, &array_ref, &array) : NULL;
++	p_glTexSubImage3D((GLenum)target, (GLint)level, (GLint)xoffset, (GLint)yoffset, (GLint)zoffset, (GLsizei)width, (GLsizei)height, (GLsizei)depth, (GLenum)format, (GLenum)type, pixels);
++	if (pixels_buf)
++		release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenSamplers__I_3II(JNIEnv *env, jclass clazz, jint count, jintArray samplers_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glGenSamplers, PFNGLGENSAMPLERSPROC);
++	if (!p_glGenSamplers || !samplers_ref || count <= 0)
++		return;
++	jint *samplers = (*env)->GetIntArrayElements(env, samplers_ref, NULL);
++	if (samplers) {
++		p_glGenSamplers((GLsizei)count, (GLuint *)(samplers + offset));
++		(*env)->ReleaseIntArrayElements(env, samplers_ref, samplers, 0);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenSamplers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint count, jobject samplers_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glGenSamplers, PFNGLGENSAMPLERSPROC);
++	if (!p_glGenSamplers || !samplers_buf || count <= 0)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	GLuint *samplers = get_nio_buffer(env, samplers_buf, &array_ref, &array);
++	if (samplers)
++		p_glGenSamplers((GLsizei)count, samplers);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteSamplers__I_3II(JNIEnv *env, jclass clazz, jint count, jintArray samplers_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glDeleteSamplers, PFNGLDELETESAMPLERSPROC);
++	if (!p_glDeleteSamplers || !samplers_ref || count <= 0)
++		return;
++	jint *samplers = (*env)->GetIntArrayElements(env, samplers_ref, NULL);
++	if (samplers) {
++		p_glDeleteSamplers((GLsizei)count, (const GLuint *)(samplers + offset));
++		(*env)->ReleaseIntArrayElements(env, samplers_ref, samplers, JNI_ABORT);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteSamplers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint count, jobject samplers_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glDeleteSamplers, PFNGLDELETESAMPLERSPROC);
++	if (!p_glDeleteSamplers || !samplers_buf || count <= 0)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	const GLuint *samplers = get_nio_buffer(env, samplers_buf, &array_ref, &array);
++	if (samplers)
++		p_glDeleteSamplers((GLsizei)count, samplers);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindSampler(JNIEnv *env, jclass clazz, jint unit, jint sampler)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glBindSampler, PFNGLBINDSAMPLERPROC);
++	if (p_glBindSampler)
++		p_glBindSampler((GLuint)unit, (GLuint)sampler);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glSamplerParameteri(JNIEnv *env, jclass clazz, jint sampler, jint pname, jint param)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glSamplerParameteri, PFNGLSAMPLERPARAMETERIPROC);
++	if (p_glSamplerParameteri)
++		p_glSamplerParameteri((GLuint)sampler, (GLenum)pname, (GLint)param);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glSamplerParameterf(JNIEnv *env, jclass clazz, jint sampler, jint pname, jfloat param)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glSamplerParameterf, PFNGLSAMPLERPARAMETERFPROC);
++	if (p_glSamplerParameterf)
++		p_glSamplerParameterf((GLuint)sampler, (GLenum)pname, (GLfloat)param);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glInvalidateFramebuffer__II_3II(JNIEnv *env, jclass clazz, jint target, jint numAttachments, jintArray attachments_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glInvalidateFramebuffer, PFNGLINVALIDATEFRAMEBUFFERPROC);
++	if (!p_glInvalidateFramebuffer || !attachments_ref || numAttachments <= 0)
++		return;
++	jint *att = (*env)->GetIntArrayElements(env, attachments_ref, NULL);
++	if (att) {
++		p_glInvalidateFramebuffer((GLenum)target, (GLsizei)numAttachments, (const GLenum *)(att + offset));
++		(*env)->ReleaseIntArrayElements(env, attachments_ref, att, JNI_ABORT);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glInvalidateFramebuffer__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint target, jint numAttachments, jobject attachments_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glInvalidateFramebuffer, PFNGLINVALIDATEFRAMEBUFFERPROC);
++	if (!p_glInvalidateFramebuffer || !attachments_buf || numAttachments <= 0)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	const GLenum *att = get_nio_buffer(env, attachments_buf, &array_ref, &array);
++	if (att)
++		p_glInvalidateFramebuffer((GLenum)target, (GLsizei)numAttachments, att);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindBufferBase(JNIEnv *env, jclass clazz, jint target, jint index, jint buffer)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glBindBufferBase, PFNGLBINDBUFFERBASEPROC);
++	if (p_glBindBufferBase)
++		p_glBindBufferBase((GLenum)target, (GLuint)index, (GLuint)buffer);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindBufferRange(JNIEnv *env, jclass clazz, jint target, jint index, jint buffer, jint offset, jint size)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glBindBufferRange, PFNGLBINDBUFFERRANGEPROC);
++	if (p_glBindBufferRange)
++		p_glBindBufferRange((GLenum)target, (GLuint)index, (GLuint)buffer, (GLintptr)offset, (GLsizeiptr)size);
++}
++
++JNIEXPORT jint JNICALL Java_android_opengl_GLES30_glGetUniformBlockIndex(JNIEnv *env, jclass clazz, jint program, jstring name_jstr)
++{
++	(void)clazz;
++	RESOLVE_GL(glGetUniformBlockIndex, PFNGLGETUNIFORMBLOCKINDEXPROC);
++	if (!p_glGetUniformBlockIndex || !name_jstr)
++		return (jint)GL_INVALID_INDEX;
++	const char *name = (*env)->GetStringUTFChars(env, name_jstr, NULL);
++	GLuint idx = name ? p_glGetUniformBlockIndex((GLuint)program, name) : GL_INVALID_INDEX;
++	if (name)
++		(*env)->ReleaseStringUTFChars(env, name_jstr, name);
++	return (jint)idx;
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glUniformBlockBinding(JNIEnv *env, jclass clazz, jint program, jint uniformBlockIndex, jint uniformBlockBinding)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glUniformBlockBinding, PFNGLUNIFORMBLOCKBINDINGPROC);
++	if (p_glUniformBlockBinding)
++		p_glUniformBlockBinding((GLuint)program, (GLuint)uniformBlockIndex, (GLuint)uniformBlockBinding);
++}
++
++JNIEXPORT jstring JNICALL Java_android_opengl_GLES30_glGetStringi(JNIEnv *env, jclass clazz, jint name, jint index)
++{
++	(void)clazz;
++	RESOLVE_GL(glGetStringi, PFNGLGETSTRINGIPROC);
++	if (!p_glGetStringi)
++		return NULL;
++	const char *s = (const char *)p_glGetStringi((GLenum)name, (GLuint)index);
++	return s ? _JSTRING(s) : NULL;
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetIntegeri_1v__II_3II(JNIEnv *env, jclass clazz, jint target, jint index, jintArray data_ref, jint offset)
++{
++	(void)clazz;
++	RESOLVE_GL(glGetIntegeri_v, PFNGLGETINTEGERI_VPROC);
++	if (!p_glGetIntegeri_v || !data_ref)
++		return;
++	jint *data = (*env)->GetIntArrayElements(env, data_ref, NULL);
++	if (data) {
++		p_glGetIntegeri_v((GLenum)target, (GLuint)index, (GLint *)(data + offset));
++		(*env)->ReleaseIntArrayElements(env, data_ref, data, 0);
++	}
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetIntegeri_1v__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint target, jint index, jobject data_buf)
++{
++	(void)clazz;
++	RESOLVE_GL(glGetIntegeri_v, PFNGLGETINTEGERI_VPROC);
++	if (!p_glGetIntegeri_v || !data_buf)
++		return;
++	jarray array_ref;
++	jbyte *array;
++	GLint *data = get_nio_buffer(env, data_buf, &array_ref, &array);
++	if (data)
++		p_glGetIntegeri_v((GLenum)target, (GLuint)index, data);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT jobject JNICALL Java_android_opengl_GLES30_glMapBufferRange(JNIEnv *env, jclass clazz, jint target, jint offset, jint length, jint access)
++{
++	(void)clazz;
++	RESOLVE_GL(glMapBufferRange, PFNGLMAPBUFFERRANGEPROC);
++	if (!p_glMapBufferRange || length <= 0)
++		return NULL;
++	void *ptr = p_glMapBufferRange((GLenum)target, (GLintptr)offset, (GLsizeiptr)length, (GLbitfield)access);
++	if (!ptr)
++		return NULL;
++	return (*env)->NewDirectByteBuffer(env, ptr, (jlong)length);
++}
++
++JNIEXPORT jboolean JNICALL Java_android_opengl_GLES30_glUnmapBuffer(JNIEnv *env, jclass clazz, jint target)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glUnmapBuffer, PFNGLUNMAPBUFFERPROC);
++	return p_glUnmapBuffer ? (jboolean)(p_glUnmapBuffer((GLenum)target) == GL_TRUE) : JNI_FALSE;
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glFlushMappedBufferRange(JNIEnv *env, jclass clazz, jint target, jint offset, jint length)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glFlushMappedBufferRange, PFNGLFLUSHMAPPEDBUFFERRANGEPROC);
++	if (p_glFlushMappedBufferRange)
++		p_glFlushMappedBufferRange((GLenum)target, (GLintptr)offset, (GLsizeiptr)length);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES30_glCopyBufferSubData(JNIEnv *env, jclass clazz, jint readTarget, jint writeTarget, jint readOffset, jint writeOffset, jint size)
++{
++	(void)env;
++	(void)clazz;
++	RESOLVE_GL(glCopyBufferSubData, PFNGLCOPYBUFFERSUBDATAPROC);
++	if (p_glCopyBufferSubData)
++		p_glCopyBufferSubData((GLenum)readTarget, (GLenum)writeTarget, (GLintptr)readOffset, (GLintptr)writeOffset, (GLsizeiptr)size);
++}
+diff --git a/src/api-impl-jni/net/android_net_ConnectivityManager.c b/src/api-impl-jni/net/android_net_ConnectivityManager.c
+--- a/src/api-impl-jni/net/android_net_ConnectivityManager.c	2026-12-30 01:34:48.959189178 +0000
++++ b/src/api-impl-jni/net/android_net_ConnectivityManager.c	2026-12-30 01:38:42.288972072 +0000
+@@ -1,10 +1,40 @@
+ #include <gio/gio.h>
++#include <glib.h>
+ 
+ #include "../defines.h"
+ #include "../util.h"
+ 
+ #include "../generated_headers/android_net_ConnectivityManager.h"
+ 
++typedef struct {
++	jobject manager;
++	jobject callback;
++	gulong handler_id;
++} CallbackSubscription;
++
++static GMutex sub_mutex;
++static GPtrArray *subscriptions = NULL;
++
++static void subscription_free(gpointer data)
++{
++	CallbackSubscription *sub = (CallbackSubscription *)data;
++	if (!sub)
++		return;
++	if (sub->handler_id) {
++		GNetworkMonitor *mon = g_network_monitor_get_default();
++		if (mon && g_signal_handler_is_connected(mon, sub->handler_id))
++			g_signal_handler_disconnect(mon, sub->handler_id);
++	}
++	JNIEnv *env = get_jni_env();
++	if (env) {
++		if (sub->manager)
++			_UNREF(sub->manager);
++		if (sub->callback)
++			_UNREF(sub->callback);
++	}
++	g_free(sub);
++}
++
+ JNIEXPORT jboolean JNICALL Java_android_net_ConnectivityManager_isActiveNetworkMetered(JNIEnv *env, jobject this)
+ {
+ 	(void)env;
+@@ -19,55 +49,61 @@
+ 	return g_network_monitor_get_network_available(g_network_monitor_get_default());
+ }
+ 
+-static jobject new_network_obj(JNIEnv *env)
+-{
+-	jclass cls = (*env)->FindClass(env, "android/net/Network");
+-	if (!cls) {
+-		(*env)->ExceptionClear(env);
+-		return NULL;
+-	}
+-	jmethodID ctor = (*env)->GetMethodID(env, cls, "<init>", "()V");
+-	if (!ctor) {
+-		(*env)->ExceptionClear(env);
+-		return NULL;
+-	}
+-	return (*env)->NewObject(env, cls, ctor);
+-}
+-
+-static void on_network_changed(GNetworkMonitor *self, gboolean network_available, jobject callback)
++static void on_network_changed(GNetworkMonitor *self, gboolean network_available, gpointer user_data)
+ {
+ 	(void)self;
++	CallbackSubscription *sub = (CallbackSubscription *)user_data;
++	if (!sub || !sub->manager || !sub->callback)
++		return;
+ 	JNIEnv *env = get_jni_env();
+-	jobject net = new_network_obj(env);
+-	if (!net)
++	if (!env)
+ 		return;
+-	if (network_available) {
+-		J__ConnectivityManager__NetworkCallback__onAvailable(env, callback, net);
+-	} else {
+-		J__ConnectivityManager__NetworkCallback__onLost(env, callback, net);
+-	}
++	J__ConnectivityManager__dispatchNetworkStateChanged(env, sub->manager, sub->callback, network_available ? JNI_TRUE : JNI_FALSE);
+ 	if ((*env)->ExceptionCheck(env)) {
+ 		(*env)->ExceptionDescribe(env);
+ 		(*env)->ExceptionClear(env);
+ 	}
+ }
+ 
+-JNIEXPORT void JNICALL Java_android_net_ConnectivityManager_registerNetworkCallback(JNIEnv *env, jobject this, jobject request, jobject callback)
++JNIEXPORT void JNICALL Java_android_net_ConnectivityManager_nativeRegisterNetworkCallback(JNIEnv *env, jobject this, jobject callback)
++{
++	if (!this || !callback)
++		return;
++	GNetworkMonitor *mon = g_network_monitor_get_default();
++	if (!mon)
++		return;
++	g_mutex_lock(&sub_mutex);
++	if (!subscriptions)
++		subscriptions = g_ptr_array_new_with_free_func(subscription_free);
++	for (guint i = 0; i < subscriptions->len; i++) {
++		CallbackSubscription *existing = g_ptr_array_index(subscriptions, i);
++		if ((*env)->IsSameObject(env, existing->callback, callback)) {
++			g_mutex_unlock(&sub_mutex);
++			return;
++		}
++	}
++	CallbackSubscription *sub = g_new0(CallbackSubscription, 1);
++	sub->manager = _REF(this);
++	sub->callback = _REF(callback);
++	sub->handler_id = g_signal_connect(mon, "network-changed", G_CALLBACK(on_network_changed), sub);
++	g_ptr_array_add(subscriptions, sub);
++	g_mutex_unlock(&sub_mutex);
++}
++
++JNIEXPORT void JNICALL Java_android_net_ConnectivityManager_nativeUnregisterNetworkCallback(JNIEnv *env, jobject this, jobject callback)
+ {
+ 	(void)this;
+-	(void)request;
+ 	if (!callback)
+ 		return;
+-	GNetworkMonitor *mon = g_network_monitor_get_default();
+-	g_signal_connect(mon, "network-changed", G_CALLBACK(on_network_changed), _REF(callback));
+-	if (g_network_monitor_get_network_available(mon)) {
+-		jobject net = new_network_obj(env);
+-		if (net) {
+-			J__ConnectivityManager__NetworkCallback__onAvailable(env, callback, net);
+-			if ((*env)->ExceptionCheck(env)) {
+-				(*env)->ExceptionDescribe(env);
+-				(*env)->ExceptionClear(env);
++	g_mutex_lock(&sub_mutex);
++	if (subscriptions) {
++		for (guint i = 0; i < subscriptions->len; i++) {
++			CallbackSubscription *existing = g_ptr_array_index(subscriptions, i);
++			if ((*env)->IsSameObject(env, existing->callback, callback)) {
++				g_ptr_array_remove_index_fast(subscriptions, i);
++				break;
+ 			}
+ 		}
+ 	}
++	g_mutex_unlock(&sub_mutex);
+ }
+diff --git a/src/api-impl-jni/security/android_security_keystore_AndroidKeyStore.c b/src/api-impl-jni/security/android_security_keystore_AndroidKeyStore.c
+--- a/src/api-impl-jni/security/android_security_keystore_AndroidKeyStore.c	2026-12-30 01:34:48.976492497 +0000
++++ b/src/api-impl-jni/security/android_security_keystore_AndroidKeyStore.c	2026-12-30 01:38:42.272041132 +0000
+@@ -11,45 +11,65 @@
+ extern GtkWindow *window;
+ extern char *get_app_data_dir(void);
+ 
+-static char *local_keystore_path(const char *alias)
++static char *local_keystore_dir(void)
+ {
+ 	const char *data_dir = get_app_data_dir();
+-	if (!data_dir || !*data_dir || !alias)
++	if (!data_dir || !*data_dir)
+ 		return NULL;
+ 	char *dir = g_build_filename(data_dir, ".neodesk-keystore", NULL);
+ 	g_mkdir_with_parents(dir, 0700);
++	return dir;
++}
++
++static char *local_keystore_path(const char *alias, const char *suffix)
++{
++	if (!alias)
++		return NULL;
++	char *dir = local_keystore_dir();
++	if (!dir)
++		return NULL;
+ 	char *hex = g_compute_checksum_for_string(G_CHECKSUM_SHA256, alias, -1);
+-	char *path = g_build_filename(dir, hex, NULL);
++	char *fname = suffix ? g_strconcat(hex, suffix, NULL) : g_strdup(hex);
++	char *path = g_build_filename(dir, fname, NULL);
++	g_free(fname);
+ 	g_free(hex);
+ 	g_free(dir);
+ 	return path;
+ }
+ 
+-static void local_keystore_write(const char *alias, const char *data, gsize len)
++static void write_file_0600(const char *path, const char *data, gsize len)
+ {
+-	char *path = local_keystore_path(alias);
+ 	if (!path)
+ 		return;
+ 	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+-	if (fd >= 0) {
+-		gsize written = 0;
+-		while (written < len) {
+-			ssize_t n = write(fd, data + written, len - written);
+-			if (n <= 0) {
+-				if (n < 0 && errno == EINTR)
+-					continue;
+-				break;
+-			}
+-			written += (gsize)n;
++	if (fd < 0)
++		return;
++	gsize written = 0;
++	while (written < len) {
++		ssize_t n = write(fd, data + written, len - written);
++		if (n <= 0) {
++			if (n < 0 && errno == EINTR)
++				continue;
++			break;
+ 		}
+-		close(fd);
++		written += (gsize)n;
+ 	}
+-	g_free(path);
++	close(fd);
++}
++
++static void local_keystore_write(const char *alias, const char *data, gsize len)
++{
++	char *key_path = local_keystore_path(alias, NULL);
++	char *alias_path = local_keystore_path(alias, ".alias");
++	write_file_0600(key_path, data, len);
++	write_file_0600(alias_path, alias, strlen(alias));
++	g_free(alias_path);
++	g_free(key_path);
+ }
+ 
+ static gchar *local_keystore_read(const char *alias, gsize *out_len)
+ {
+-	char *path = local_keystore_path(alias);
++	char *path = local_keystore_path(alias, NULL);
+ 	if (!path)
+ 		return NULL;
+ 	gchar *contents = NULL;
+@@ -61,6 +81,18 @@
+ 	return contents;
+ }
+ 
++static void local_keystore_delete(const char *alias)
++{
++	char *key_path = local_keystore_path(alias, NULL);
++	char *alias_path = local_keystore_path(alias, ".alias");
++	if (key_path)
++		unlink(key_path);
++	if (alias_path)
++		unlink(alias_path);
++	g_free(alias_path);
++	g_free(key_path);
++}
++
+ static const char *resolve_app_id(JNIEnv *env, jstring package_name_jstr, const char **package_name_out)
+ {
+ 	*package_name_out = NULL;
+@@ -78,6 +110,7 @@
+ 
+ JNIEXPORT void JNICALL Java_android_security_keystore_AndroidKeyStore_nativeSetKey(JNIEnv *env, jclass clazz, jstring package_name_jstr, jstring alias_jstr, jbyteArray key_jobj)
+ {
++	(void)clazz;
+ 	const char *package_name = NULL;
+ 	const char *app_id = resolve_app_id(env, package_name_jstr, &package_name);
+ 	const char *alias = (*env)->GetStringUTFChars(env, alias_jstr, NULL);
+@@ -98,16 +131,20 @@
+ 		if (err)
+ 			g_error_free(err);
+ 		local_keystore_write(alias, (const char *)key, (gsize)key_len);
++	} else {
++		/* Avoid stale local fallback shadowing a newly stored libsecret entry. */
++		local_keystore_delete(alias);
+ 	}
+ 
+ 	if (package_name)
+ 		(*env)->ReleaseStringUTFChars(env, package_name_jstr, package_name);
+ 	(*env)->ReleaseStringUTFChars(env, alias_jstr, alias);
+-	(*env)->ReleaseByteArrayElements(env, key_jobj, key, 0);
++	(*env)->ReleaseByteArrayElements(env, key_jobj, key, JNI_ABORT);
+ }
+ 
+ JNIEXPORT jbyteArray JNICALL Java_android_security_keystore_AndroidKeyStore_nativeGetKey(JNIEnv *env, jclass clazz, jstring package_name_jstr, jstring alias_jstr)
+ {
++	(void)clazz;
+ 	const char *package_name = NULL;
+ 	const char *app_id = resolve_app_id(env, package_name_jstr, &package_name);
+ 	const char *alias = (*env)->GetStringUTFChars(env, alias_jstr, NULL);
+@@ -118,13 +155,16 @@
+ 		{{"alias", SECRET_SCHEMA_ATTRIBUTE_STRING},
+ 	          {NULL, 0}}
+ 	};
+-	SecretValue *value = secret_password_lookup_binary_sync(&schema, NULL, NULL, "alias", alias, NULL);
++	GError *err = NULL;
++	SecretValue *value = secret_password_lookup_binary_sync(&schema, NULL, &err, "alias", alias, NULL);
++	if (err)
++		g_error_free(err);
+ 	jbyteArray key_jobj = NULL;
+ 	if (value) {
+ 		gsize length;
+-		const gchar *encoded = secret_value_get(value, &length);
+-		key_jobj = (*env)->NewByteArray(env, length);
+-		(*env)->SetByteArrayRegion(env, key_jobj, 0, length, (jbyte *)encoded);
++		const gchar *key = secret_value_get(value, &length);
++		key_jobj = (*env)->NewByteArray(env, (jsize)length);
++		(*env)->SetByteArrayRegion(env, key_jobj, 0, (jsize)length, (jbyte *)key);
+ 		secret_value_unref(value);
+ 	} else {
+ 		gsize length = 0;
+@@ -140,3 +180,104 @@
+ 	(*env)->ReleaseStringUTFChars(env, alias_jstr, alias);
+ 	return key_jobj;
+ }
++
++JNIEXPORT void JNICALL Java_android_security_keystore_AndroidKeyStore_nativeDeleteKey(JNIEnv *env, jclass clazz, jstring package_name_jstr, jstring alias_jstr)
++{
++	(void)clazz;
++	const char *package_name = NULL;
++	const char *app_id = resolve_app_id(env, package_name_jstr, &package_name);
++	const char *alias = (*env)->GetStringUTFChars(env, alias_jstr, NULL);
++
++	SecretSchema schema = {
++		app_id,
++		SECRET_SCHEMA_NONE,
++		{{"alias", SECRET_SCHEMA_ATTRIBUTE_STRING},
++	          {NULL, 0}}
++	};
++	GError *err = NULL;
++	secret_password_clear_sync(&schema, NULL, &err, "alias", alias, NULL);
++	if (err)
++		g_error_free(err);
++	local_keystore_delete(alias);
++
++	if (package_name)
++		(*env)->ReleaseStringUTFChars(env, package_name_jstr, package_name);
++	(*env)->ReleaseStringUTFChars(env, alias_jstr, alias);
++}
++
++JNIEXPORT jobjectArray JNICALL Java_android_security_keystore_AndroidKeyStore_nativeListAliases(JNIEnv *env, jclass clazz, jstring package_name_jstr)
++{
++	(void)clazz;
++	const char *package_name = NULL;
++	const char *app_id = resolve_app_id(env, package_name_jstr, &package_name);
++
++	GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
++	SecretSchema schema = {
++		app_id,
++		SECRET_SCHEMA_NONE,
++		{{"alias", SECRET_SCHEMA_ATTRIBUTE_STRING},
++	          {NULL, 0}}
++	};
++	GError *err = NULL;
++	GHashTable *attrs = g_hash_table_new(g_str_hash, g_str_equal);
++	GList *items = secret_password_searchv_sync(&schema, attrs, SECRET_SEARCH_ALL, NULL, &err);
++	g_hash_table_unref(attrs);
++	if (err)
++		g_error_free(err);
++	for (GList *l = items; l != NULL; l = l->next) {
++		SecretRetrievable *item = SECRET_RETRIEVABLE(l->data);
++		GHashTable *item_attrs = secret_retrievable_get_attributes(item);
++		if (item_attrs) {
++			const char *a = g_hash_table_lookup(item_attrs, "alias");
++			if (a && *a)
++				g_hash_table_add(seen, g_strdup(a));
++			g_hash_table_unref(item_attrs);
++		}
++	}
++	g_list_free_full(items, g_object_unref);
++
++	char *dir = local_keystore_dir();
++	if (dir) {
++		GDir *d = g_dir_open(dir, 0, NULL);
++		if (d) {
++			const gchar *name;
++			while ((name = g_dir_read_name(d)) != NULL) {
++				if (!g_str_has_suffix(name, ".alias"))
++					continue;
++				char *alias_path = g_build_filename(dir, name, NULL);
++				char *base = g_strndup(name, strlen(name) - 6);
++				char *key_path = g_build_filename(dir, base, NULL);
++				g_free(base);
++				if (g_file_test(key_path, G_FILE_TEST_IS_REGULAR)) {
++					gchar *content = NULL;
++					gsize len = 0;
++					if (g_file_get_contents(alias_path, &content, &len, NULL) && content && len > 0) {
++						g_hash_table_add(seen, g_strndup(content, len));
++					}
++					g_free(content);
++				}
++				g_free(key_path);
++				g_free(alias_path);
++			}
++			g_dir_close(d);
++		}
++		g_free(dir);
++	}
++
++	jclass str_cls = (*env)->FindClass(env, "java/lang/String");
++	guint count = g_hash_table_size(seen);
++	jobjectArray arr = (*env)->NewObjectArray(env, (jsize)count, str_cls, NULL);
++	GHashTableIter iter;
++	gpointer k;
++	jsize idx = 0;
++	g_hash_table_iter_init(&iter, seen);
++	while (g_hash_table_iter_next(&iter, &k, NULL)) {
++		jstring s = (*env)->NewStringUTF(env, (const char *)k);
++		(*env)->SetObjectArrayElement(env, arr, idx++, s);
++		(*env)->DeleteLocalRef(env, s);
++	}
++	g_hash_table_destroy(seen);
++	if (package_name)
++		(*env)->ReleaseStringUTFChars(env, package_name_jstr, package_name);
++	return arr;
++}

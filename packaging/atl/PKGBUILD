@@ -10,7 +10,7 @@
 
 pkgname=android-translation-layer-neodesk
 pkgver=2026.12.28
-pkgrel=5
+pkgrel=6
 pkgdesc="Direct-on-Linux Android runtime (bionic, ART, OpenSL ES, GTK 4 / Wayland translation layer) for NeoDesk OS"
 arch=('x86_64')
 url="https://gitlab.com/android_translation_layer/android_translation_layer"
@@ -103,6 +103,7 @@ source=(
 	"03-neodesk-review-fixes.patch"
 	"04-neodesk-wave3-qa.patch"
 	"05-neodesk-wave4-qa.patch"
+	"06-neodesk-wave5-codex.patch"
 	"art-01-no-addr2line.patch"
 	"opensles-01-dummy-audio-fallback.patch"
 	"neodesk-getprop"
@@ -120,6 +121,7 @@ sha256sums=(
 	'c24d314d2011c1176465d5e8db308438857cdd4e013e68a118044e9f27815f90'
 	'7f580754dc057e66c195f25f95141adfe46655a77a32545cfeb4c517c11a070b'
 	'e34690d8d64e77ba0aaf03b76f4b6eff6d6621706efa444a3a29e5a8359c9142'
+	'ce3438f7708523d3b02b98dfa7b8bc87803b90db7889e14d462cdc989a8e48af'
 	'9b34519e691932919e0f4071a712e24ec08ae9cf4b121047b4eb63a232a4f902'
 	'807f8c3f1c5d0f7259b652dbc727fbd032a2019ed125efa96a53842564942580'
 	'bbf24ca51e54589b8416aa9445d97136c820c8ccf9bc0fcf3232d8d81500847e'
