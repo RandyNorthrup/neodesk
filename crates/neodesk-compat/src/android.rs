@@ -1404,8 +1404,8 @@ fn build_atl_sandbox_command(
     }
     if let Some(rt) = dirs.runtime_dir.as_deref() {
         let host_spd = rt.join("speech-dispatcher");
-        if host_spd.exists() {
-            cmd.arg("--bind").arg(&host_spd).arg(format!("{sandbox_runtime}/speech-dispatcher"));
+        if fs::symlink_metadata(&host_spd).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+            cmd.arg("--ro-bind").arg(&host_spd).arg(format!("{sandbox_runtime}/speech-dispatcher"));
         }
         if let Some(p) = portal {
             let doc_by_app = rt.join("doc/by-app").join(&p.portal_app_id);
@@ -2188,6 +2188,8 @@ mod tests {
         fs::write(&host_pulse, b"").expect("host pulse placeholder");
         let flatpak_doc = rt.join("doc/by-app").join(pkg);
         fs::create_dir_all(&flatpak_doc).expect("mkdir flatpak doc");
+        let host_spd = rt.join("speech-dispatcher");
+        fs::create_dir_all(&host_spd).expect("mkdir speech-dispatcher");
 
         // Corrupt / truncated non-ZIP APK must fail closed during portal identity resolution.
         assert!(resolve_android_portal_app_id(&dirs, pkg, &apk).is_err());
@@ -2276,6 +2278,16 @@ mod tests {
         assert!(
             !argv.iter().any(|a| a == &flatpak_doc.to_string_lossy()),
             "Flatpak doc/by-app/<pkg> directory must NEVER be bind-mounted into ATL sandbox"
+        );
+        assert!(
+            argv.windows(3).any(|w| w[0] == "--ro-bind"
+                && w[1] == host_spd.to_string_lossy()
+                && w[2].ends_with("/speech-dispatcher")),
+            "host speech-dispatcher runtime directory must be mounted read-only"
+        );
+        assert!(
+            !argv.windows(3).any(|w| w[0] == "--bind" && w[1] == host_spd.to_string_lossy()),
+            "host speech-dispatcher runtime directory must NEVER be writable from ATL sandbox"
         );
 
         // Without security-context/audio proxy sockets, WAYLAND_DISPLAY and PULSE_SERVER must be unset.
