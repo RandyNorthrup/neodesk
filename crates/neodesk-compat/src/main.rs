@@ -478,28 +478,46 @@ fn main() -> ExitCode {
             }
         }
         ["--launch-android", pkg, ..] => {
+            let has_display = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
             if policy.web_filter_active() {
-                write_stderr(
-                    "neodesk-compat: mobile apps are disabled while website filtering is active on this account.",
-                );
-                return ExitCode::FAILURE;
-            }
-            if let Err(err) =
+                let msg = "Mobile apps are disabled while website filtering is active on this account.";
+                write_stderr(&format!("neodesk-compat: {msg}"));
+                if has_display {
+                    window::OpenMode::ShowError {
+                        heading: "Application Restricted".to_owned(),
+                        message: msg.to_owned(),
+                        offer_store: false,
+                    }
+                } else {
+                    return ExitCode::FAILURE;
+                }
+            } else if let Err(err) =
                 check_compat_launch(&policy, &format!("neodesk-android-{pkg}"), pkg, "android-translation-layer", pkg)
             {
                 write_stderr(&format!("neodesk-compat: {err}"));
-                return ExitCode::FAILURE;
-            }
-            match neodesk_compat::android::launch_android_app_supervised(&dirs, pkg) {
-                Ok(()) => return ExitCode::SUCCESS,
-                Err(err) => {
-                    write_stderr(&format!("neodesk-compat: {err}"));
+                if has_display {
+                    window::OpenMode::ShowError {
+                        heading: "Application Restricted".to_owned(),
+                        message: err,
+                        offer_store: false,
+                    }
+                } else {
                     return ExitCode::FAILURE;
+                }
+            } else if has_display {
+                window::OpenMode::LaunchAndroid { package_name: (*pkg).to_owned() }
+            } else {
+                match neodesk_compat::android::launch_android_app_supervised(&dirs, pkg) {
+                    Ok(()) => return ExitCode::SUCCESS,
+                    Err(err) => {
+                        write_stderr(&format!("neodesk-compat: {err}"));
+                        return ExitCode::FAILURE;
+                    }
                 }
             }
         }
         ["--list-android" | "list-android"] => {
-            let _ = neodesk_compat::android::migrate_legacy_waydroid_apps(&dirs);
+            neodesk_compat::android::scrub_legacy_android_desktop_leaks(&dirs);
             let apps = neodesk_compat::android::list_installed_android_apps(&dirs);
             if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::android::installed_android_to_json(&apps)) {
                 write_stdout(&json);

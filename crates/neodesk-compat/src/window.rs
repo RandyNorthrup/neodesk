@@ -316,6 +316,20 @@ pub enum OpenMode {
     RunScript(PathBuf),
     /// Install a built-in 1-click PC Storefront invoked from App Store (`--install-storefront <SLUG>`).
     InstallStorefront(String),
+    /// Launch an installed mobile application with GUI crash/error feedback (`--launch-android <PKG>`).
+    LaunchAndroid {
+        /// Installed Android package ID.
+        package_name: String,
+    },
+    /// Present a standalone frosted-glass error dialog directly (e.g. policy denial on desktop launch).
+    ShowError {
+        /// Dialog title & heading.
+        heading: String,
+        /// Body explanation.
+        message: String,
+        /// Whether to include the "Open App Store" button.
+        offer_store: bool,
+    },
 }
 
 /// Dispatch the appropriate native window or Slide-Down Option Menu for `mode`.
@@ -357,7 +371,43 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
                 show_error_window(app, "Unknown Storefront", &format!("No built-in installer exists for '{slug}'."));
             }
         }
+        OpenMode::LaunchAndroid { package_name } => launch_android_with_error_ui(app, dirs, package_name),
+        OpenMode::ShowError { heading, message, offer_store } => {
+            show_error_dialog(app, &heading, &message, offer_store);
+        }
     }
+}
+
+fn android_error_heading(err: &str) -> &'static str {
+    if err.contains("closed unexpectedly") {
+        "Application Closed Unexpectedly"
+    } else if err.contains("restricted by your administrator") || err.contains("website filtering") {
+        "Application Restricted"
+    } else {
+        "Could Not Start Application"
+    }
+}
+
+fn launch_android_with_error_ui(app: &gtk::Application, dirs: XdgDirs, package_name: String) {
+    let app_clone = app.clone();
+    let hold_guard = std::rc::Rc::new(std::cell::RefCell::new(Some(app.hold())));
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    std::thread::spawn(move || {
+        let res = crate::android::launch_android_app_supervised(&dirs, &package_name);
+        let _ = tx.send(res);
+    });
+    glib::timeout_add_local(std::time::Duration::from_millis(80), move || match rx.try_recv() {
+        Ok(Err(err)) => {
+            show_error_dialog(&app_clone, android_error_heading(&err), &err, false);
+            hold_guard.borrow_mut().take();
+            glib::ControlFlow::Break
+        }
+        Ok(Ok(())) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            hold_guard.borrow_mut().take();
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+    });
 }
 
 /// Backwards-compatible helper preserved for external callers.
@@ -684,10 +734,15 @@ fn launch_rom_with_drawer(app: &gtk::Application, dirs: &XdgDirs, rom_info: &Rom
 }
 
 fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
+    show_error_dialog(app, heading, message, true);
+}
+
+fn show_error_dialog(app: &gtk::Application, heading: &str, message: &str, offer_store: bool) {
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(heading)
         .default_width(460)
+        .resizable(false)
         .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
@@ -704,15 +759,17 @@ fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
     card.append(&wrap_label(message, None));
     let actions =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
-    let store_btn = gtk::Button::with_label("Open App Store");
-    store_btn.connect_clicked(|_| {
-        let argv = vec!["neodesk".to_owned(), "store".to_owned()];
-        let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
-    });
+    if offer_store {
+        let store_btn = gtk::Button::with_label("Open App Store");
+        store_btn.connect_clicked(|_| {
+            let argv = vec!["neodesk".to_owned(), "store".to_owned()];
+            let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+        });
+        actions.append(&store_btn);
+    }
     let close_btn = gtk::Button::builder().label("Close").css_classes(["compat-primary"]).build();
     let win_close = window.clone();
     close_btn.connect_clicked(move |_| win_close.close());
-    actions.append(&store_btn);
     actions.append(&close_btn);
     card.append(&actions);
     root.append(&card);

@@ -22,10 +22,18 @@ const ZIP_CD_SIG: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
 const ZIP_LFH_SIG: [u8; 4] = [0x50, 0x4b, 0x03, 0x04];
 
 const RES_STRING_POOL_TYPE: u16 = 0x0001;
+const RES_TABLE_TYPE: u16 = 0x0002;
 const RES_XML_TYPE: u16 = 0x0003;
 const RES_XML_RESOURCE_MAP_TYPE: u16 = 0x0180;
 const RES_XML_START_ELEMENT_TYPE: u16 = 0x0102;
+const RES_TABLE_PACKAGE_TYPE: u16 = 0x0200;
+const RES_TABLE_TYPE_TYPE: u16 = 0x0201;
+const RES_TABLE_TYPE_FLAG_SPARSE: u8 = 0x01;
+const RES_TABLE_TYPE_FLAG_OFFSET16: u8 = 0x02;
+const RES_ENTRY_FLAG_COMPLEX: u16 = 0x0001;
+const RES_ENTRY_FLAG_COMPACT: u16 = 0x0008;
 const STRING_POOL_UTF8_FLAG: u32 = 1 << 8;
+const TYPE_REFERENCE: u8 = 0x01;
 const TYPE_STRING: u8 = 0x03;
 const TYPE_INT_DEC: u8 = 0x10;
 const TYPE_INT_HEX: u8 = 0x11;
@@ -156,8 +164,10 @@ pub struct AxmlManifest {
     pub min_sdk: Option<u32>,
     /// `uses-sdk/@android:targetSdkVersion`.
     pub target_sdk: Option<u32>,
-    /// `application/@android:label` when stored inline as a string (not an `@string/...` resource reference).
+    /// `application/@android:label` when stored inline as a string.
     pub label: Option<String>,
+    /// `application/@android:label` resource ID (`@string/...`) when stored as a `resources.arsc` reference.
+    pub label_res_id: Option<u32>,
     /// Declared `<uses-permission>` / `<uses-permission-sdk-23>` permission names.
     pub uses_permissions: Vec<String>,
 }
@@ -399,11 +409,14 @@ pub fn parse_axml(bytes: &[u8]) -> AxmlManifest {
                             }
                         }
                         "application" => {
-                            if (attr_res_id == ATTR_LABEL || attr_name == "label")
-                                && let Some(lbl) = str_val()
-                                && !lbl.trim().is_empty()
-                            {
-                                manifest.label = Some(lbl);
+                            if attr_res_id == ATTR_LABEL || attr_name == "label" {
+                                if let Some(lbl) = str_val()
+                                    && !lbl.trim().is_empty()
+                                {
+                                    manifest.label = Some(lbl);
+                                } else if val_type == TYPE_REFERENCE && val_data != 0 {
+                                    manifest.label_res_id = Some(val_data);
+                                }
                             }
                             let _ = ATTR_ICON; // icon resolved directly from highest-res mipmap/drawable PNGs
                         }
@@ -584,6 +597,197 @@ fn humanize_app_name(package_name: &str, path: &Path) -> String {
     )
 }
 
+/// Resolve a string resource ID (e.g. `0x7f11001b` for `@string/app_name`) from an APK's
+/// binary `resources.arsc` (`RES_TABLE_TYPE = 0x0002`) in pure Rust with zero external tools.
+///
+/// Prefers the default configuration (empty language/region), then English (`"en"`), then any
+/// non-empty fallback value, following up to 4 `TYPE_REFERENCE` hops.
+#[must_use]
+pub fn resolve_arsc_string(arsc: &[u8], res_id: u32) -> Option<String> {
+    if arsc.len() < 12 || read_u16_le(arsc, 0) != Some(RES_TABLE_TYPE) {
+        return None;
+    }
+    let header_size = usize::from(read_u16_le(arsc, 2).unwrap_or(12));
+    let mut pos = header_size;
+    let mut global_strings: Vec<String> = Vec::new();
+    let mut packages: Vec<&[u8]> = Vec::new();
+
+    while pos + 8 <= arsc.len() {
+        let chunk_type = read_u16_le(arsc, pos).unwrap_or(0);
+        let chunk_size = usize::try_from(read_u32_le(arsc, pos + 4).unwrap_or(0)).unwrap_or(0);
+        if chunk_size < 8 || pos.saturating_add(chunk_size) > arsc.len() {
+            break;
+        }
+        let chunk = &arsc[pos..pos + chunk_size];
+        match chunk_type {
+            RES_STRING_POOL_TYPE if global_strings.is_empty() => {
+                global_strings = parse_string_pool(chunk);
+            }
+            RES_TABLE_PACKAGE_TYPE => {
+                packages.push(chunk);
+            }
+            _ => {}
+        }
+        pos = pos.saturating_add(chunk_size);
+    }
+    if global_strings.is_empty() {
+        return None;
+    }
+
+    let mut target_id = res_id;
+    for _ in 0..4 {
+        let want_pkg = (target_id >> 24) & 0xff;
+        let want_type = u8::try_from((target_id >> 16) & 0xff).ok()?;
+        let want_entry = usize::try_from(target_id & 0xffff).ok()?;
+        if want_type == 0 {
+            return None;
+        }
+        let mut best: Option<(u8, u8, u32)> = None; // (priority, val_type, val_data)
+        for pkg in &packages {
+            if pkg.len() < 12 {
+                continue;
+            }
+            let pkg_id = read_u32_le(pkg, 8).unwrap_or(0);
+            if pkg_id != want_pkg {
+                continue;
+            }
+            let pkg_hdr = usize::from(read_u16_le(pkg, 2).unwrap_or(288));
+            let mut sub = pkg_hdr;
+            while sub + 8 <= pkg.len() {
+                let stype = read_u16_le(pkg, sub).unwrap_or(0);
+                let ssize = usize::try_from(read_u32_le(pkg, sub + 4).unwrap_or(0)).unwrap_or(0);
+                if ssize < 8 || sub.saturating_add(ssize) > pkg.len() {
+                    break;
+                }
+                if stype == RES_TABLE_TYPE_TYPE {
+                    let tchunk = &pkg[sub..sub + ssize];
+                    if let Some((prio, vtype, vdata)) = lookup_arsc_type_entry(tchunk, want_type, want_entry)
+                        && best.is_none_or(|(bp, _, _)| prio > bp)
+                    {
+                        best = Some((prio, vtype, vdata));
+                        if prio == 3 {
+                            break;
+                        }
+                    }
+                }
+                sub = sub.saturating_add(ssize);
+            }
+        }
+        let (_, vtype, vdata) = best?;
+        if vtype == TYPE_STRING {
+            let s = global_strings.get(usize::try_from(vdata).ok()?)?.trim();
+            if !s.is_empty() {
+                return Some(s.to_owned());
+            }
+            return None;
+        }
+        if vtype == TYPE_REFERENCE && vdata != 0 && vdata != target_id {
+            target_id = vdata;
+            continue;
+        }
+        return None;
+    }
+    None
+}
+
+fn lookup_arsc_type_entry(chunk: &[u8], want_type: u8, want_entry: usize) -> Option<(u8, u8, u32)> {
+    // ResTable_type: header(8) + id(1) + flags(1) + reserved(2) + entryCount(4) + entriesStart(4) + config(...)
+    if chunk.len() < 28 {
+        return None;
+    }
+    let header_size = usize::from(read_u16_le(chunk, 2)?);
+    if header_size > chunk.len() || header_size < 20 {
+        return None;
+    }
+    let type_id = *chunk.get(8)?;
+    if type_id != want_type {
+        return None;
+    }
+    let flags = *chunk.get(9)?;
+    let entry_count = usize::try_from(read_u32_le(chunk, 12)?).ok()?;
+    let entries_start = usize::try_from(read_u32_le(chunk, 16)?).ok()?;
+    if entries_start > chunk.len() {
+        return None;
+    }
+
+    // Config language sits at ResTable_config offset +8 (chunk offset 20 + 8 = 28) when config size >= 12.
+    let cfg_size = usize::try_from(read_u32_le(chunk, 20).unwrap_or(0)).unwrap_or(0);
+    let prio = if cfg_size >= 12 && chunk.len() >= 32 {
+        let lang = [chunk[28], chunk[29]];
+        let country = [chunk[30], chunk[31]];
+        if lang == [0, 0] && country == [0, 0] {
+            3 // default (unqualified) config
+        } else if lang == *b"en" {
+            2 // English locale
+        } else {
+            1 // other locale fallback
+        }
+    } else {
+        2
+    };
+
+    let entry_rel: usize = if (flags & RES_TABLE_TYPE_FLAG_SPARSE) != 0 {
+        // Sorted (u16 idx, u16 offset_div4) entries starting at header_size.
+        let mut found = None;
+        for i in 0..entry_count {
+            let p = header_size.checked_add(i.checked_mul(4)?)?;
+            if p + 4 > entries_start {
+                break;
+            }
+            let idx = usize::from(read_u16_le(chunk, p)?);
+            if idx == want_entry {
+                let off16 = usize::from(read_u16_le(chunk, p + 2)?);
+                if off16 == 0xffff {
+                    return None;
+                }
+                found = Some(off16 * 4);
+                break;
+            }
+        }
+        found?
+    } else if (flags & RES_TABLE_TYPE_FLAG_OFFSET16) != 0 {
+        if want_entry >= entry_count {
+            return None;
+        }
+        let p = header_size.checked_add(want_entry.checked_mul(2)?)?;
+        let off16 = usize::from(read_u16_le(chunk, p)?);
+        if off16 == 0xffff {
+            return None;
+        }
+        off16 * 4
+    } else {
+        if want_entry >= entry_count {
+            return None;
+        }
+        let p = header_size.checked_add(want_entry.checked_mul(4)?)?;
+        let off = read_u32_le(chunk, p)?;
+        if off == u32::MAX {
+            return None;
+        }
+        usize::try_from(off).ok()?
+    };
+
+    let epos = entries_start.checked_add(entry_rel)?;
+    let entry_hdr_size = usize::from(read_u16_le(chunk, epos)?);
+    let entry_flags = read_u16_le(chunk, epos + 2)?;
+    if (entry_flags & RES_ENTRY_FLAG_COMPLEX) != 0 {
+        return None;
+    }
+    if (entry_flags & RES_ENTRY_FLAG_COMPACT) != 0 {
+        // Compact 8-byte entry: key_idx(2), flags(2) with dataType in high byte, data(4).
+        let vtype = u8::try_from((entry_flags >> 8) & 0xff).ok()?;
+        let vdata = read_u32_le(chunk, epos + 4)?;
+        return matches!(vtype, TYPE_STRING | TYPE_REFERENCE).then_some((prio, vtype, vdata));
+    }
+    let val_off = epos.checked_add(entry_hdr_size)?;
+    if val_off + 8 > chunk.len() {
+        return None;
+    }
+    let vtype = *chunk.get(val_off + 3)?;
+    let vdata = read_u32_le(chunk, val_off + 4)?;
+    matches!(vtype, TYPE_STRING | TYPE_REFERENCE).then_some((prio, vtype, vdata))
+}
+
 /// Inspect an `.apk`, `.xapk`, `.apkm`, or `.apks` file in pure Rust without requiring external `aapt`.
 ///
 /// # Errors
@@ -614,13 +818,21 @@ pub fn inspect_package(path: &Path) -> Result<AndroidPackageInfo, String> {
     let mut uses_permissions = Vec::new();
     let icon_entry = pick_best_icon_entry(&entries);
 
-    // 1. Standard APK: parse AndroidManifest.xml directly via pure-Rust AXML parser.
+    // 1. Standard APK: parse AndroidManifest.xml directly via pure-Rust AXML parser, and
+    // resolve `@string/...` `application/@android:label` references from `resources.arsc`.
     if let Some(manifest_entry) = entries.iter().find(|e| e.name == "AndroidManifest.xml")
         && let Some(raw) = read_zip_entry_bytes(path, manifest_entry, 4 * 1024 * 1024)
     {
         let axml = parse_axml(&raw);
         package_name = axml.package_name;
         app_name = axml.label;
+        if app_name.is_none()
+            && let Some(label_id) = axml.label_res_id
+            && let Some(arsc_entry) = entries.iter().find(|e| e.name == "resources.arsc")
+            && let Some(arsc_raw) = read_zip_entry_bytes(path, arsc_entry, 32 * 1024 * 1024)
+        {
+            app_name = resolve_arsc_string(&arsc_raw, label_id);
+        }
         version_name = axml.version_name;
         version_code = axml.version_code;
         min_sdk = axml.min_sdk;
@@ -1013,5 +1225,92 @@ mod tests {
 
         assert!(inspect_package(&tmp.path().join("readme.txt")).is_err());
         assert_eq!(humanize_app_name("com.example.cool", Path::new("123.apk")), "Cool");
+    }
+
+    #[test]
+    fn resolves_arsc_string_resource_for_application_label() {
+        // Build a minimal RES_TABLE_TYPE (`resources.arsc`) with string pool ["ignored", "Tasks"]
+        // and package 0x7f, type 0x0b, entry 1 pointing to global string 1 ("Tasks").
+        let strings = ["ignored", "Tasks"];
+        let mut pool_data = Vec::new();
+        let mut offsets = Vec::new();
+        for s in strings {
+            offsets.push(u32::try_from(pool_data.len()).unwrap());
+            let b = s.as_bytes();
+            pool_data.push(u8::try_from(b.len()).unwrap());
+            pool_data.push(u8::try_from(b.len()).unwrap());
+            pool_data.extend_from_slice(b);
+            pool_data.push(0);
+        }
+        while !pool_data.len().is_multiple_of(4) {
+            pool_data.push(0);
+        }
+        let strings_start = 28 + offsets.len() * 4;
+        let pool_size = strings_start + pool_data.len();
+        let mut pool = Vec::new();
+        pool.extend_from_slice(&RES_STRING_POOL_TYPE.to_le_bytes());
+        pool.extend_from_slice(&28_u16.to_le_bytes());
+        pool.extend_from_slice(&u32::try_from(pool_size).unwrap().to_le_bytes());
+        pool.extend_from_slice(&u32::try_from(strings.len()).unwrap().to_le_bytes());
+        pool.extend_from_slice(&0_u32.to_le_bytes());
+        pool.extend_from_slice(&STRING_POOL_UTF8_FLAG.to_le_bytes());
+        pool.extend_from_slice(&u32::try_from(strings_start).unwrap().to_le_bytes());
+        pool.extend_from_slice(&0_u32.to_le_bytes());
+        for o in offsets {
+            pool.extend_from_slice(&o.to_le_bytes());
+        }
+        pool.extend_from_slice(&pool_data);
+
+        // ResTable_type chunk: header(20) + config(16) = 36, 2 entry offsets (8), 1 entry (16).
+        let mut tchunk = Vec::new();
+        let thdr: u16 = 36;
+        let entries_start: u32 = u32::from(thdr) + 8;
+        let tsize: u32 = entries_start + 16;
+        tchunk.extend_from_slice(&RES_TABLE_TYPE_TYPE.to_le_bytes());
+        tchunk.extend_from_slice(&thdr.to_le_bytes());
+        tchunk.extend_from_slice(&tsize.to_le_bytes());
+        tchunk.push(0x0b); // type id
+        tchunk.push(0); // standard flags
+        tchunk.extend_from_slice(&0_u16.to_le_bytes());
+        tchunk.extend_from_slice(&2_u32.to_le_bytes()); // entryCount
+        tchunk.extend_from_slice(&entries_start.to_le_bytes());
+        // ResTable_config (16 bytes, all zero = default config)
+        tchunk.extend_from_slice(&16_u32.to_le_bytes());
+        tchunk.extend_from_slice(&[0_u8; 12]);
+        // Offsets: entry 0 = NO_ENTRY, entry 1 = 0
+        tchunk.extend_from_slice(&u32::MAX.to_le_bytes());
+        tchunk.extend_from_slice(&0_u32.to_le_bytes());
+        // Entry 1: ResTable_entry (size=8, flags=0, key=0) + Res_value (size=8, 0, TYPE_STRING, data=1)
+        tchunk.extend_from_slice(&8_u16.to_le_bytes());
+        tchunk.extend_from_slice(&0_u16.to_le_bytes());
+        tchunk.extend_from_slice(&0_u32.to_le_bytes());
+        tchunk.extend_from_slice(&8_u16.to_le_bytes());
+        tchunk.push(0);
+        tchunk.push(TYPE_STRING);
+        tchunk.extend_from_slice(&1_u32.to_le_bytes());
+
+        // ResTable_package header (288 bytes) + tchunk
+        let pkg_hdr: u16 = 288;
+        let pkg_size: u32 = u32::from(pkg_hdr) + u32::try_from(tchunk.len()).unwrap();
+        let mut pkg = Vec::new();
+        pkg.extend_from_slice(&RES_TABLE_PACKAGE_TYPE.to_le_bytes());
+        pkg.extend_from_slice(&pkg_hdr.to_le_bytes());
+        pkg.extend_from_slice(&pkg_size.to_le_bytes());
+        pkg.extend_from_slice(&0x7f_u32.to_le_bytes());
+        pkg.resize(usize::from(pkg_hdr), 0);
+        pkg.extend_from_slice(&tchunk);
+
+        // ResTable_header (12 bytes) + pool + pkg
+        let total = 12 + pool.len() + pkg.len();
+        let mut arsc = Vec::with_capacity(total);
+        arsc.extend_from_slice(&RES_TABLE_TYPE.to_le_bytes());
+        arsc.extend_from_slice(&12_u16.to_le_bytes());
+        arsc.extend_from_slice(&u32::try_from(total).unwrap().to_le_bytes());
+        arsc.extend_from_slice(&1_u32.to_le_bytes());
+        arsc.extend_from_slice(&pool);
+        arsc.extend_from_slice(&pkg);
+
+        assert_eq!(resolve_arsc_string(&arsc, 0x7f0b_0001).as_deref(), Some("Tasks"));
+        assert_eq!(resolve_arsc_string(&arsc, 0x7f0b_0000), None);
     }
 }

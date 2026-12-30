@@ -47,13 +47,17 @@ static INSTANCE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Read-only host `/etc` entries required for TLS, DNS, fonts, locales, and GPU/GTK drivers
 /// inside the per-app Android sandbox (never exposing host `$HOME` or NetworkManager secrets).
+///
+/// Note: `/etc/localtime` is mounted separately via [`bind_host_timezone`] so its symlink target
+/// under `/usr/share/zoneinfo/` is preserved for Android's `TimeZone.getDefault()` lookup.
 const SANDBOX_RO_ETC_PATHS: &[&str] = &[
     "/etc/resolv.conf",
     "/etc/hosts",
     "/etc/nsswitch.conf",
     "/etc/passwd",
     "/etc/group",
-    "/etc/localtime",
+    "/etc/hostname",
+    "/etc/timezone",
     "/etc/ssl",
     "/etc/ca-certificates",
     "/etc/fonts",
@@ -197,73 +201,52 @@ pub fn scrub_legacy_android_desktop_leaks(dirs: &XdgDirs) {
     }
 }
 
-/// Migrate user-installed APKs from a legacy `0.2.11` `$XDG_DATA_HOME/waydroid/data/app` tree
-/// into the direct-on-Linux runtime once on first run, then reclaim the legacy data directory
-/// (`~0.6 GB`) and notify the user cleanly (`#182`, Rule R8).
-#[must_use]
-pub fn migrate_legacy_waydroid_apps(dirs: &XdgDirs) -> usize {
-    let marker = dirs.data_home.join("neodesk/android-legacy-migrated");
-    if marker.is_file() {
-        return 0;
+/// Extract an IANA timezone name (e.g. `America/Los_Angeles`) from a `/etc/localtime` symlink target.
+fn iana_zone_from_localtime_target(target: &Path) -> Option<String> {
+    let s = target.to_str()?;
+    let zone = s.split("zoneinfo/").nth(1)?.trim().trim_matches('/');
+    if zone.is_empty() || zone.contains("..") { None } else { Some(zone.to_owned()) }
+}
+
+/// Preserve `/etc/localtime` as a symlink into `/usr/share/zoneinfo/...` inside the `bwrap` sandbox
+/// (instead of dereferencing it into a regular file) so ART's `TimeZone.getDefault()` resolves the
+/// real host timezone rather than falling back to UTC (`#182`).
+fn bind_host_timezone(cmd: &mut Command) {
+    let localtime = Path::new("/etc/localtime");
+    let mut detected_tz = std::env::var("TZ").ok().filter(|v| !v.trim().is_empty());
+    if let Ok(target) = fs::read_link(localtime) {
+        if detected_tz.is_none() {
+            detected_tz = iana_zone_from_localtime_target(&target);
+        }
+        cmd.arg("--symlink").arg(&target).arg("/etc/localtime");
+    } else if localtime.exists() {
+        cmd.args(["--ro-bind-try", "/etc/localtime", "/etc/localtime"]);
     }
-    let legacy_root = dirs.data_home.join("waydroid");
-    if !legacy_root.is_dir() {
-        return 0;
+    if detected_tz.is_none()
+        && let Ok(tz_file) = fs::read_to_string("/etc/timezone")
+    {
+        let trimmed = tz_file.trim();
+        if !trimmed.is_empty() && !trimmed.contains('\n') {
+            detected_tz = Some(trimmed.to_owned());
+        }
     }
-    let legacy_apps_dir = legacy_root.join("data/app");
-    let mut migrated = 0_usize;
-    if legacy_apps_dir.is_dir() {
-        let mut apks = Vec::new();
-        collect_files_with_ext(&legacy_apps_dir, "apk", &mut apks);
-        let mut base_apks: Vec<PathBuf> = apks
-            .into_iter()
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("base.apk")))
-            .collect();
-        base_apks.sort();
-        for base_apk in base_apks {
-            let Ok(info) = inspect_package(&base_apk) else {
-                continue;
-            };
-            if !is_valid_package_name(&info.package_name) || installed_apk_path(dirs, &info.package_name).is_file() {
-                continue;
-            }
-            if install_android_package_only(dirs, &base_apk, &|_| {}).is_ok() {
-                // Also copy any sibling split APKs from the legacy package directory.
-                if let Some(parent) = base_apk.parent()
-                    && let Ok(entries) = fs::read_dir(parent)
-                {
-                    let splits_dir = installed_splits_dir(dirs, &info.package_name);
-                    for entry in entries.flatten() {
-                        let p = entry.path();
-                        if p != base_apk
-                            && p.is_file()
-                            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("apk"))
-                            && let Some(fname) = p.file_name()
-                            && fs::create_dir_all(&splits_dir).is_ok()
-                        {
-                            let _ = fs::copy(&p, splits_dir.join(fname));
-                        }
-                    }
-                }
-                migrated += 1;
+    if let Some(tz) = detected_tz {
+        cmd.args(["--setenv", "TZ", &tz]);
+    }
+}
+
+/// Resolve a clean human device name (computer hostname) so Android apps like KDE Connect display
+/// the computer's name instead of `"unknown"`.
+fn resolve_device_name() -> String {
+    for path in ["/proc/sys/kernel/hostname", "/etc/hostname"] {
+        if let Ok(raw) = fs::read_to_string(path) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && trimmed != "localhost" && trimmed != "(none)" {
+                return trimmed.to_owned();
             }
         }
     }
-    let _ = fs::remove_dir_all(&legacy_root);
-    if let Some(parent) = marker.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(&marker, format!("migrated={migrated}\n"));
-    scrub_legacy_android_desktop_leaks(dirs);
-    if migrated > 0 {
-        let summary = if migrated == 1 {
-            "1 mobile app was moved to the updated runtime.".to_owned()
-        } else {
-            format!("{migrated} mobile apps were moved to the updated runtime.")
-        };
-        send_desktop_notification("Mobile Apps Updated", &summary);
-    }
-    migrated
+    "NeoDesk".to_owned()
 }
 
 fn send_desktop_notification(title: &str, body: &str) {
@@ -769,6 +752,9 @@ fn build_atl_sandbox_command(
     for etc_path in SANDBOX_RO_ETC_PATHS {
         cmd.args(["--ro-bind-try", etc_path, etc_path]);
     }
+    bind_host_timezone(&mut cmd);
+    let device_name = resolve_device_name();
+    cmd.args(["--setenv", "NEODESK_DEVICE_NAME", &device_name]);
 
     // Isolated per-app home, ART dalvik-cache, and persistent app data directory (never exposes
     // host `$HOME` or sibling Android apps).
@@ -980,11 +966,12 @@ fn resolve_display_name(dirs: &XdgDirs, package_name: &str) -> String {
 pub fn launch_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
     check_android_web_filter_allowed()?;
     if !is_valid_package_name(package_name) {
-        return Err(format!("Invalid package identifier '{package_name}'."));
+        return Err("Invalid application identifier.".to_owned());
     }
     ensure_android_runtime_available(&|_| {})?;
     if !installed_apk_path(dirs, package_name).is_file() {
-        return Err(format!("Application '{package_name}' is not installed."));
+        let app_name = resolve_display_name(dirs, package_name);
+        return Err(format!("{app_name} is not installed."));
     }
     if try_focus_running_android_window(package_name) {
         return Ok(());
@@ -1009,12 +996,13 @@ pub fn launch_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), Stri
 pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Result<(), String> {
     check_android_web_filter_allowed()?;
     if !is_valid_package_name(package_name) {
-        return Err(format!("Invalid package identifier '{package_name}'."));
+        return Err("Invalid application identifier.".to_owned());
     }
     ensure_android_runtime_available(&|_| {})?;
     let apk_path = installed_apk_path(dirs, package_name);
     if !apk_path.is_file() {
-        return Err(format!("Application '{package_name}' is not installed."));
+        let app_name = resolve_display_name(dirs, package_name);
+        return Err(format!("{app_name} is not installed."));
     }
 
     // Single-instance guard: never run two processes concurrently against the same writable data dir.
@@ -1064,7 +1052,11 @@ pub fn launch_android_app_supervised(dirs: &XdgDirs, package_name: &str) -> Resu
         let killed_by_term = matches!(st.signal(), Some(libc_sig) if libc_sig == 15 || libc_sig == 2);
         if !st.success() && !killed_by_term {
             let app_name = resolve_display_name(dirs, package_name);
-            send_desktop_notification(&app_name, &format!("{app_name} closed unexpectedly."));
+            let msg = format!("{app_name} closed unexpectedly.");
+            if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+                send_desktop_notification(&app_name, &msg);
+            }
+            return Err(msg);
         }
     }
     Ok(())
@@ -1361,6 +1353,17 @@ mod tests {
         assert!(argv.contains(&"DISPLAY".to_owned()));
         assert!(argv.contains(&format!("{SANDBOX_DATA_HOME}/android_translation_layer/{pkg}.apk_")));
         assert!(argv.contains(&format!("{SANDBOX_HOME}/.cache/art")));
+        assert!(argv.contains(&"NEODESK_DEVICE_NAME".to_owned()));
+        if fs::read_link("/etc/localtime").is_ok() {
+            assert!(
+                argv.windows(3).any(|w| w[0] == "--symlink" && w[2] == "/etc/localtime"),
+                "sandbox must preserve /etc/localtime as a symlink so Android resolves the host timezone"
+            );
+            assert!(
+                !argv.windows(3).any(|w| w[0] == "--ro-bind-try" && w[1] == "/etc/localtime"),
+                "/etc/localtime must not be dereferenced via --ro-bind-try"
+            );
+        }
         assert!(app_art_cache_dir(&dirs, pkg).is_dir());
         assert!(
             !argv.iter().any(|a| a == &dirs.home.to_string_lossy()),
@@ -1385,39 +1388,15 @@ mod tests {
     }
 
     #[test]
-    fn migrate_legacy_waydroid_apps_installs_user_apks_and_reclaims_dir() {
-        let dirs = temp_dirs("migrate-legacy");
-        let legacy_app_dir = dirs.data_home.join("waydroid/data/app/org.example.migrated-1");
-        fs::create_dir_all(&legacy_app_dir).expect("mkdir legacy");
-        let tmp_src = dirs.home.join("src-mig");
-        fs::create_dir_all(tmp_src.join("res/mipmap-xxxhdpi")).expect("mkdir res");
-        let png: &[u8] = &[
-            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R', 0x00, 0x00,
-            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
-            0x0A, b'I', b'D', b'A', b'T', 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D,
-            0xB4, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82,
-        ];
-        fs::write(tmp_src.join("res/mipmap-xxxhdpi/ic_launcher.png"), png).expect("png");
-        let base_apk = legacy_app_dir.join("base.apk");
-        let st = Command::new(BSDTAR)
-            .args(["--format", "zip", "-cf"])
-            .arg(&base_apk)
-            .args(["-C"])
-            .arg(&tmp_src)
-            .arg("res")
-            .status()
-            .expect("zip apk");
-        assert!(st.success());
-        fs::write(legacy_app_dir.join("split_config.x86_64.apk"), b"PK\x03\x04split").expect("split");
-
-        let count = migrate_legacy_waydroid_apps(&dirs);
-        assert_eq!(count, 1);
-        assert!(!dirs.data_home.join("waydroid").exists(), "legacy waydroid dir must be reclaimed");
-        assert!(dirs.data_home.join("neodesk/android-legacy-migrated").is_file());
-        assert_eq!(list_installed_android_apps(&dirs).len(), 1);
-        // Second call is an idempotent no-op.
-        assert_eq!(migrate_legacy_waydroid_apps(&dirs), 0);
-
-        let _ = fs::remove_dir_all(&dirs.home);
+    fn iana_zone_parser_handles_relative_and_absolute_localtime_targets() {
+        assert_eq!(
+            iana_zone_from_localtime_target(Path::new("../usr/share/zoneinfo/America/Los_Angeles")).as_deref(),
+            Some("America/Los_Angeles")
+        );
+        assert_eq!(
+            iana_zone_from_localtime_target(Path::new("/usr/share/zoneinfo/Europe/Berlin")).as_deref(),
+            Some("Europe/Berlin")
+        );
+        assert_eq!(iana_zone_from_localtime_target(Path::new("/etc/other")), None);
     }
 }
