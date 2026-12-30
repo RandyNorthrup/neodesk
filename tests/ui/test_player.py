@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import wave
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,35 @@ def test_player_demo_opens_toggles_playback_and_exits_cleanly(tmp_path: Path) ->
         assert shell.process.returncode == 0
         complaints = [line for line in shell.output().splitlines() if COMPLAINT.search(line)]
         assert not complaints, "GTK/GLib warnings from neodesk-player:\n" + "\n".join(complaints)
+
+
+def _write_silence(path: Path, seconds: float) -> None:
+    rate = 8000
+    with wave.open(str(path), "wb") as song:
+        song.setnchannels(1)
+        song.setsampwidth(2)
+        song.setframerate(rate)
+        song.writeframes(bytes(round(rate * seconds) * 2))
+
+
+def test_player_plays_several_files_one_after_the_other(tmp_path: Path) -> None:
+    """Files that are opened together play in one window, in their order, without the others of the folder."""
+    names = ["third.wav", "first.wav", "broken.wav", "second.wav"]
+    for name in [*names, "other.wav"]:
+        _write_silence(tmp_path / name, 60 if name == "second.wav" else 1)
+    (tmp_path / "broken.wav").write_bytes(b"not a song")
+    with shell_driver.running(
+        tmp_path,
+        command=[str(BINARY), *(str(tmp_path / name) for name in names)],
+        ready_line="\0never\0",
+        wait=False,
+        extra_env={"XDG_DATA_DIRS": "/usr/share"},
+    ) as shell:
+        assert wait_for(lambda: "second.wav" in _visible_names(shell)), f"stopped at {_visible_names(shell)}"
+        assert any(name.startswith("4 of 4") for name in _visible_names(shell))
+        assert sum(node.get("role") == "frame" for node in shell.tree()) == 1, "one window for all files"
+        shell.key("Escape")
+        assert wait_for(lambda: shell.process.poll() is not None)
 
 
 @pytest.mark.parametrize(

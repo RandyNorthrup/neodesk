@@ -143,6 +143,9 @@ fn binary_plist_url(bytes: &[u8]) -> Option<String> {
     string(entry(count.checked_add(key)?)?)
 }
 
+/// Schemes that hold a program or a whole page instead of saying where one is. A file of the computer isn't a page either.
+const NO_PLACE: [&str; 4] = ["file", "javascript", "vbscript", "data"];
+
 /// `found` as an address to open. One without a scheme is one of the web, as Windows takes it.
 fn web_address(found: &str) -> Option<String> {
     let found = found.trim();
@@ -160,7 +163,7 @@ fn web_address(found: &str) -> Option<String> {
     });
     match scheme {
         // `C:\…` too: a drive of the computer that the shortcut comes from
-        Some((scheme, _)) if scheme.len() == 1 || scheme.eq_ignore_ascii_case("file") => None,
+        Some((scheme, _)) if scheme.len() == 1 || NO_PLACE.iter().any(|no| scheme.eq_ignore_ascii_case(no)) => None,
         Some(_) => Some(found.replace(' ', "%20")),
         None if found.starts_with(['/', '\\', '.']) || found.contains(' ') => None,
         None => Some(format!("http://{found}")),
@@ -259,6 +262,11 @@ mod tests {
             ("tel:5551234", Some("tel:5551234")),
             ("file:///usr/bin/true", None),
             ("FILE:///usr/bin/true", None),
+            ("javascript:alert(1)", None),
+            ("JavaScript:alert(1)", None),
+            ("vbscript:MsgBox(1)", None),
+            ("data:text/html,<script>alert(1)</script>", None),
+            ("java\tscript:alert(1)", None),
             ("C:\\Windows\\win.ini", None),
             ("\\\\server\\share\\a.txt", None),
             ("/etc/passwd", None),

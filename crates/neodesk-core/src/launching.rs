@@ -562,8 +562,31 @@ fn open_shortcut_with_policy(
         ));
     }
     let address = web_shortcut::address(file)?;
+    check_site(policy, &address)?;
     lookup(&address)?;
     run(&strings(&["gio", "open", &address]))
+}
+
+/// Refuse the address of a website that this account may not open. The web filter would stop the browser, too, but nobody
+/// would be told why.
+fn check_site(policy: &crate::restrictions::AccountRestrictions, address: &str) -> io::Result<()> {
+    let is_web = address
+        .split_once(':')
+        .is_some_and(|(scheme, _)| ["http", "https"].iter().any(|web| scheme.eq_ignore_ascii_case(web)));
+    if !policy.web_filter_active() || !is_web {
+        return Ok(());
+    }
+    // browsers take a backslash for a slash
+    let address = address.replace('\\', "/");
+    let host = glib::Uri::parse(&address, glib::UriFlags::NONE).ok().and_then(|uri| uri.host()).unwrap_or_default();
+    if !host.is_empty() && policy.is_domain_allowed(&host) {
+        return Ok(());
+    }
+    let site = if host.is_empty() { &address } else { host.as_str() };
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("Access to '{site}' is restricted by your administrator."),
+    ))
 }
 
 fn open_target_with_policy(
@@ -585,6 +608,7 @@ fn open_target_with_policy(
     if let Some(path) = gio::File::for_commandline_arg(target).path().filter(|path| web_shortcut::is_shortcut(path)) {
         return open_shortcut_with_policy(policy, &path, lookup, run);
     }
+    check_site(policy, target)?;
     lookup(target)?;
     run(&strings(&["gio", "open", target]))
 }
@@ -958,6 +982,45 @@ mod tests {
             resolve_trusted_system_binary("mytool", path_env, &trusted_dirs, false).expect("trusted tool");
         assert_eq!(entry_name, "mytool");
         assert_eq!(canon, std::fs::canonicalize(&real_bin).expect("canon"));
+    }
+
+    #[test]
+    fn a_website_that_the_account_may_not_open_is_refused() {
+        use crate::restrictions::{AccountRestrictions, WebRestrictionMode};
+
+        let any = |_: &str| Ok(());
+        let filtered = AccountRestrictions {
+            enabled: true,
+            web_mode: WebRestrictionMode::Blocklist,
+            blocked_domains: vec!["blocked.example".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        let folder = tempfile::tempdir().expect("tempdir");
+        let shortcut = folder.path().join("page.url");
+        let mut run = |_: &[String]| Ok(());
+        for (address, allowed) in [
+            ("https://example.com/blocked.example", true),
+            ("mailto:a@blocked.example", true),
+            ("https://blocked.example", false),
+            ("HTTP://WWW.Blocked.Example:8080/a", false),
+            ("https://example.com@blocked.example/", false),
+            ("https://blocked.example\\@example.com/", false),
+            ("https:///no-host", false),
+        ] {
+            std::fs::write(&shortcut, format!("[InternetShortcut]\r\nURL={address}\r\n")).expect("shortcut");
+            let results = [
+                open_target_with_policy(&filtered, address, &any, &mut run),
+                open_shortcut_with_policy(&filtered, &shortcut, &any, &mut run),
+            ];
+            for result in results {
+                assert_eq!(
+                    result.map_err(|err| err.kind()).err(),
+                    (!allowed).then_some(io::ErrorKind::PermissionDenied),
+                    "{address}"
+                );
+            }
+        }
     }
 
     #[test]
