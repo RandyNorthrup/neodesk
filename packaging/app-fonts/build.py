@@ -14,15 +14,16 @@ from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from common import ENGLISH, HEAD, OUT, PANOSE, VERSION, Builder, Font, Point, fields, glyph, line_heights, notice, save
+from common import ENGLISH, HEAD, OUT, PANOSE, VERSION, Builder, Font, Point, fields, glyph, notice, save
 from features import Glyphs, Origin, add_kerning, compose_feature, ligatures, marks_feature
 from fit import LATIN, Fit, fit_axes, gap, grow
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
 from fontTools.ttLib import TTFont, newTable
+from sizes import write_sizes
 from source import Source
 from styles import STYLES, Style
-from target import Target
+from target import Target, write_numbers
 from ttfautohint import ttfautohint
 
 # Characters that look the same: a font with one of them has both
@@ -46,7 +47,7 @@ SHAPED = (
     range(0x3000, 0xA000),
     range(0xAC00, 0xD800),
 )
-CYRILLIC, DIGITS, PRINTABLE = range(0x400, 0x530), range(0x30, 0x3A), range(0x21, 0x7F)
+CYRILLIC, DIGITS = range(0x400, 0x530), range(0x30, 0x3A)
 # GDI answers which character sets a font has from flags. This is the character to look for, by the number of the flag.
 CHARACTER_SETS = {
     0: 0x41,
@@ -69,9 +70,6 @@ SYMBOL_SET = 31
 PURPOSE = "Free font with the widths and line heights that Windows apps expect"
 # Fonts with a smaller em get this one
 LEAST_EM, USUAL_EM = 1000, 2048
-# Sizes in pixels at which programs still notice a difference of one pixel in a width
-SIZES = range(6, 65)
-WIDEST = 255
 
 
 def is_old_style(zero: float, x: float, capital: float) -> bool:
@@ -207,13 +205,12 @@ def assemble(job: Style, target: Target, glyphs: Glyphs, em: int) -> Builder:
     font = TTFont(sfntVersion="\0\1\0\0")
     font.setGlyphOrder(glyphs.order)
     builder = fields(FontBuilder(font=font), unitsPerEm=em, isTTF=True)
-    bold, italic = job.style.startswith("Bold"), job.style.endswith("Italic")
-    builder.setupHead(unitsPerEm=em, **HEAD, macStyle=bold | italic << 1, flags=0b11001)
+    builder.setupHead(unitsPerEm=em, **HEAD)
     builder.setupCharacterMap(glyphs.cmap)
     builder.setupGlyf(glyphs.outlines)
     lefts = {name: getattr(outline, "xMin", 0) for name, outline in glyphs.outlines.items()}
     builder.setupHorizontalMetrics({name: (glyphs.advances[name], lefts[name]) for name in glyphs.order})
-    builder.setupHorizontalHeader(ascent=round(target.mac[0] * scale), descent=round(target.mac[1] * scale), lineGap=0)
+    builder.setupHorizontalHeader(ascent=round(target.mac[0] * scale), descent=round(target.mac[1] * scale))
     builder.setupNameTable({}, mac=False)
     builder.setupOS2(
         version=4,
@@ -228,9 +225,6 @@ def assemble(job: Style, target: Target, glyphs: Glyphs, em: int) -> Builder:
         usWinDescent=round(target.win[1] * scale),
         yStrikeoutSize=round(target.strike[0] * scale),
         yStrikeoutPosition=round(target.strike[1] * scale),
-        sxHeight=round(target.top("x") * scale),
-        sCapHeight=round(target.top("H") * scale),
-        fsSelection=(italic | bold << 5) or 0x40,
         achVendID="NEOD",
         ulCodePageRange1=target.character_sets[0],
         ulCodePageRange2=target.character_sets[1],
@@ -241,15 +235,13 @@ def assemble(job: Style, target: Target, glyphs: Glyphs, em: int) -> Builder:
     fields(font["OS/2"].panose, **dict(zip(PANOSE, target.panose, strict=True)))
     font["OS/2"].recalcUnicodeRanges(font)
     fields(font["OS/2"], ulCodePageRange1=character_sets(target, glyphs.cmap))
-    widths = {glyphs.advances[glyphs.cmap[code]] for code in PRINTABLE if code in glyphs.cmap}
     builder.setupPost(
         keepGlyphNames=False,
-        italicAngle=target.angle,
         underlinePosition=round(target.under[1] * scale),
         underlineThickness=round(target.under[0] * scale),
-        isFixedPitch=int(len(widths) == 1),
     )
     builder.setupMaxp()
+    write_numbers(font, target, scale)
     return builder
 
 
@@ -287,36 +279,13 @@ def finish(path: Path, target: Target, scale: float) -> None:
     """Add the tables that belong to the finished outlines."""
     hint(path, symbol=is_symbol(target))
     font = TTFont(path)
-    font["VDMX"] = line_heights(target.heights)
     font["gasp"] = fields(newTable("gasp"), version=1, gaspRange={0xFFFF: 15})
-    add_sizes(font, target)
+    write_sizes(font, target)
     # GDI reports the width of this box as the largest character width. It may be wider than the letters, not narrower.
     fields(font, recalcBBoxes=False)
     head = font["head"]
     fields(head, xMax=max(head.xMax, head.xMin + round(target.largest * scale)))
     save(font, path)
-
-
-def add_sizes(font: Font, target: Target) -> None:
-    """Add the widths in whole pixels at the sizes at which rounding the design widths gives others."""
-    order, em, cmap, table = font.getGlyphOrder(), font["head"].unitsPerEm, font.getBestCmap(), {}
-    drawn = {code: font["hmtx"][name][0] for code, name in cmap.items()}
-    for size in SIZES:
-        scale, odd = ((size << 22) + em // 2) // em, target.sizes.get(size, {})
-        # what FreeType makes of the design width
-        plain = {code: ((width * scale + 0x8000 >> 16) + 32) >> 6 for code, width in drawn.items()}
-        want = {
-            code: odd.get(code, (2 * target.widths[code] * size + target.em) // (2 * target.em))
-            for code in cmap
-            if code in target.widths
-        }
-        if any(plain[code] != width for code, width in want.items()):
-            mine = {cmap[code]: width for code, width in (plain | want).items()}
-            table[size] = {
-                name: min(WIDEST, mine.get(name, int(font["hmtx"][name][0] * size / em + 0.5))) for name in order
-            }
-    if table:
-        font["hdmx"] = fields(newTable("hdmx"), hdmx=table)
 
 
 def hint(path: Path, *, symbol: bool) -> None:

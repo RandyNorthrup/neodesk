@@ -4,9 +4,9 @@ Windows apps ask for the fonts of Windows by name, and lay out their windows by 
 
 | What a stand-in shares with the Windows font | Checked by `check.py` |
 |---|---|
-| the width of every character, at every size | A to Z, digits, and signs |
-| line height at every size from 1 to 255 pixels | all |
-| underline and strikeout, x-height, average and largest width, character sets | |
+| the width of every character, at every size | all up to 254 pixels |
+| line height at every size from 1 to 255 pixels, and the size of the letters for a line of a given height | all, and at which sizes the font has a table for it |
+| line height for browsers, superscript and subscript, slope of italics, underline and strikeout, x-height, average width, character sets | all but the last two |
 | kerning pairs and joined letters (`fi`, `ffl`) | |
 | the box for a character that the font doesn't have | all |
 | thickness of the strokes, as far as the free font allows | |
@@ -26,7 +26,7 @@ The maker's mark `NEOD` in the files tells NeoDesk and Wine that they are stand-
 | | |
 |---|---|
 | `styles.py` | which free font stands in for which Windows font |
-| `build.py` | makes the text fonts, with `target.py` (what Windows reports about a font), `source.py` (the outlines of a free font), `fit.py` (brings them to the sizes of the Windows font), and `features.py` (marks, joined letters, kerning) |
+| `build.py` | makes the text fonts, with `target.py` (what Windows reports about a font), `source.py` (the outlines of a free font), `fit.py` (brings them to the sizes of the Windows font), and `features.py` (marks, joined letters, kerning), and `sizes.py` (line heights and widths at single sizes) |
 | `dings.py` | makes the picture fonts: Wingdings 1 to 3, Webdings, the two icon fonts with `icons.py`, and the emoji for text; it fails if an icon that Microsoft documents has no picture |
 | `emoji.py` | puts the color emoji into the font for Segoe UI Emoji, from the pictures of Microsoft's Fluent Emoji; couples, families, and handshakes are put together from single persons and hands; country flags are two letters, as on Windows |
 | `check.py` | compares the finished fonts with Windows; the package isn't built if one differs |
@@ -34,7 +34,7 @@ The maker's mark `NEOD` in the files tells NeoDesk and Wine that they are stand-
 | `notices.py` | writes the list of the free fonts with their copyright and license |
 | `common.py` | what the scripts share |
 | `measured/` | what Windows 11 reported |
-| `measure/` | the programs that asked it, one for each file in `measured/` (`emoji.html` adds the last column to what `emoji.c` writes) |
+| `measure/` | the programs that asked it, one for each file in `measured/` (`emoji.html` adds the last column to what `emoji.c` writes, and `lines.py` works out from what `lines.c` writes how a font gets its line heights and widths) |
 | `map/` | which picture belongs to which character, and the names and files of the fonts on Windows (`fontnames.txt` is from `measure/names.c`: full name, PostScript name, typographic family and style; the last two, DirectWrite's family and style, are only there for the styles that it doesn't recognize) |
 
 ## Changes

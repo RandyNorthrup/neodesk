@@ -1,9 +1,11 @@
 """What GDI reports about the fonts of Windows (measured/, by the programs in measure/)."""
 
+import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 
-from common import GlyphOutline, glyph, measured
+from common import Font, GlyphOutline, fields, glyph, measured
 
 # Name, weight, and 1 for italic, as a program asks GDI for it
 type Style = tuple[str, int, int]
@@ -13,6 +15,9 @@ LETTER_FIELDS = 17
 JOINED = ("fi", "fl", "ff", "ffi", "ffl", "tt", "ti", "ft", "Th")
 # An italic frame that is this much wider than the upright one leans
 LEANS = 1.02
+# The flags in the OS/2 table for italic and bold, and how many parts of a degree an angle can have
+ITALIC, BOLD, FIXED_POINT = 1, 0x20, 1 << 16
+SCRIPT_FIELDS = ("XSize", "YSize", "XOffset", "YOffset")
 
 
 @dataclass(frozen=True)
@@ -21,6 +26,8 @@ class Measurements:
 
     metrics: dict[Style, list[str]]
     letters: dict[Style, list[str]]
+    numbers: dict[Style, list[str]]
+    lines: dict[Style, list[str]]
     pairs: dict[Style, dict[tuple[int, int], int]]
     joined: dict[Style, set[str]]
     strokes: dict[Style, dict[str, list[float]]]
@@ -38,6 +45,12 @@ def numbers(text: str) -> list[int]:
     return [int(number) for number in text.split()]
 
 
+def sizes_in(span: str) -> range:
+    """Read a range of sizes such as 8-254."""
+    first, last = map(int, span.split("-"))
+    return range(first, last + 1)
+
+
 def by_character(text: str) -> dict[int, int]:
     """Read pairs of a character (hexadecimal) and a number."""
     return {int(code, 16): int(value) for code, value in (pair.split(":") for pair in text.split())}
@@ -48,7 +61,7 @@ def measurements() -> Measurements:
     """Read all lists."""
     lines = {
         name: [line.split("|", LETTER_FIELDS - 1) for line in measured(name)]
-        for name in ("metrics", "letters", "kerning", "joined", "strokes", "sizes", "missing")
+        for name in ("metrics", "letters", "numbers", "lines", "kerning", "joined", "strokes", "sizes", "missing")
     }
     sizes: dict[Style, dict[int, dict[int, int]]] = {}
     for parts in lines["sizes"]:
@@ -72,6 +85,8 @@ def measurements() -> Measurements:
     return Measurements(
         metrics={style(parts): parts for parts in lines["metrics"]},
         letters={style(parts): parts for parts in lines["letters"] if len(parts) == LETTER_FIELDS},
+        numbers={style(parts): parts for parts in lines["numbers"]},
+        lines={style(parts): parts for parts in lines["lines"]},
         pairs=pairs,
         joined=joined,
         strokes=strokes,
@@ -100,6 +115,22 @@ class Target:
         self.average, self.largest = int(letters[5]), int(letters[6])
         self.panose = numbers(letters[13])
         self.character_sets = [int(part, 16) for part in letters[15].split()]
+        more = lists.numbers[asked]
+        self.flags, self.slope, self.smallest, self.gap = int(more[4], 16), numbers(more[5]), int(more[6]), int(more[7])
+        # width, height, and place of small letters below and above the line
+        self.subscript, self.superscript = numbers(f"{more[8]} {more[9]}"), numbers(f"{more[10]} {more[11]}")
+        # of capital and small letters
+        self.capitals, self.small = numbers(more[12])
+        self.same_width, self.caret = int(more[13]), int(more[14])
+        spans, kind, *mixed = lists.lines[asked][3:]
+        listed = [size for span in spans.split() for size in sizes_in(span)]
+        # the sizes in the table with the line heights; the height of others is scaled
+        self.lines = {size: self.heights[size - 1] for size in listed}
+        # whether the widths follow the height of a line exactly, or are those of the whole letter size
+        self.scaled = kind == "scaled"
+        # if small letters are whole and larger ones scaled: the sizes at which all are whole, and where scaling starts
+        self.whole = set(numbers(mixed[0])) if mixed else set()
+        self.starts = by_character(mixed[1]) if mixed else {}
         # what it shows for a character that it doesn't have: advance, left and upper edge, width, height
         self.absent = lists.missing[asked]
         # left and upper edge, width, and height of some letters
@@ -108,6 +139,11 @@ class Target:
             for letter in letters[16].split(" ")
             if len(letter) > len("x=")
         }
+
+    def at(self, size: int, codes: Iterable[int]) -> dict[int, int]:
+        """Return the widths of characters in pixels at a size."""
+        odd = self.sizes.get(size, {})
+        return {code: odd.get(code, (2 * self.widths[code] * size + self.em) // (2 * self.em)) for code in codes}
 
     def top(self, letter: str) -> int:
         """Return the upper edge of a letter."""
@@ -130,3 +166,22 @@ class Target:
         corners += [(edge, edge), (right - edge, edge), (right - edge, high - edge), (edge, high - edge)]
         points = [(x + a + lean * b / high, y - high + b) for a, b in corners]
         return glyph(points, [1] * len(points), [3, 7]), round(advance)
+
+
+def write_numbers(font: Font, target: Target, scale: float) -> None:
+    """Write what the font says about itself: flags, slope, smallest size, line gap, and the place of small letters."""
+    bold, italic = bool(target.flags & BOLD), bool(target.flags & ITALIC)
+    small = {
+        f"y{name}{field}": round(value * scale)
+        for name, values in (("Subscript", target.subscript), ("Superscript", target.superscript))
+        for field, value in zip(SCRIPT_FIELDS, values, strict=True)
+    }
+    heights = {"sCapHeight": round(target.capitals * scale), "sxHeight": round(target.small * scale)}
+    fields(font["OS/2"], fsSelection=target.flags, **heights, **small)
+    fields(font["head"], macStyle=bold | italic << 1, lowestRecPPEM=target.smallest)
+    fields(font["hhea"], lineGap=round(target.gap * scale))
+    fields(font["hhea"], caretSlopeRise=target.slope[0], caretSlopeRun=target.slope[1])
+    fields(font["hhea"], caretOffset=round(target.caret * scale))
+    # Windows rounds the angle down to a tenth of a degree, so it can't be any lower
+    angle = math.ceil(target.angle * FIXED_POINT) / FIXED_POINT
+    fields(font["post"], italicAngle=angle, isFixedPitch=target.same_width)

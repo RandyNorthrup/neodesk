@@ -1,0 +1,140 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 21:00:00 -0800
+Subject: [PATCH] win32u: Report the numbers of a font as Windows does.
+
+Programs ask with GetOutlineTextMetrics for the slope, the smallest useful
+size, the line height for other systems, and the height of capital and small
+letters. Wine left out the smallest size and the angle of the slope, gave the
+line height for Windows also as the one for other systems, and took the
+height of letters from the font, where Windows says half and a quarter of the
+letter size. It called fonts fixed that Windows doesn't, and kept the flag
+for a regular style in one that it makes bold or slanted.
+
+The rules come from comparing 150 fonts with random numbers and the 272
+styles of Windows' own fonts. Nine tests that Wine had marked as failing
+succeed now.
+
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+index 86dea9a..9de46b3 100644
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -38,6 +38,7 @@
+ #include <dirent.h>
+ #include <stdio.h>
+ #include <assert.h>
++#include <math.h>
+ #include <unistd.h>
+ 
+ #ifdef __APPLE__
+@@ -3795,6 +3796,14 @@ static BOOL face_has_symbol_charmap(FT_Face ft_face)
+     return FALSE;
+ }
+ 
++/* The angle in tenths of a degree. Windows rounds the one in the font down. If there is none, it takes the slope of the
++ * caret, and rounds that to the nearest tenth. */
++static INT get_italic_angle( const TT_Postscript *post, const TT_HoriHeader *hori )
++{
++    if (post && post->italicAngle) return floor( post->italicAngle * 10 / 65536.0 );
++    return -lround( atan2( hori->caret_Slope_Run, hori->caret_Slope_Rise ) * 1800 / M_PI );
++}
++
+ /*************************************************************
+  * freetype_set_outline_text_metrics
+  */
+@@ -3805,6 +3814,7 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+     TT_OS2 *pOS2;
+     TT_HoriHeader *pHori;
+     TT_Postscript *pPost;
++    TT_Header *pHead;
+     FT_Fixed em_scale;
+     INT ascent, descent;
+     USHORT windescent;
+@@ -3842,6 +3852,7 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+     }
+ 
+     pPost = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_post); /* we can live with this failing */
++    pHead = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_head); /* and with this */
+ 
+     TRACE("OS/2 winA = %u winD = %u typoA = %d typoD = %d typoLG = %d avgW %d FT_Face a = %d, d = %d, h = %d: HORZ a = %d, d = %d lg = %d maxY = %ld minY = %ld\n",
+ 	  pOS2->usWinAscent, pOS2->usWinDescent,
+@@ -3872,14 +3883,13 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+     if(font->yMax) {
+ 	TM.tmAscent = font->yMax;
+ 	TM.tmDescent = -font->yMin;
+-	TM.tmInternalLeading = (TM.tmAscent + TM.tmDescent) - ft_face->size->metrics.y_ppem;
+     } else {
+ 	TM.tmAscent = SCALE_Y(ascent);
+ 	TM.tmDescent = SCALE_Y(descent);
+-	TM.tmInternalLeading = SCALE_Y(ascent + descent - ft_face->units_per_EM);
+     }
+ 
+     TM.tmHeight = TM.tmAscent + TM.tmDescent;
++    TM.tmInternalLeading = TM.tmHeight - font->ppem;
+ 
+     /* MSDN says:
+      el = MAX(0, LineGap - ((WinAscent + WinDescent) - (Ascender - Descender)))
+@@ -3940,10 +3950,8 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+     TM.tmUnderlined = font->lf.lfUnderline ? 255 : 0;
+     TM.tmStruckOut = font->lf.lfStrikeOut ? 255 : 0;
+ 
+-    /* Yes TPMF_FIXED_PITCH is correct; braindead api */
+-    if(!FT_IS_FIXED_WIDTH(ft_face) &&
+-       (pOS2->version == 0xFFFFU || 
+-        pOS2->panose[PAN_PROPORTION_INDEX] != PAN_PROP_MONOSPACED))
++    /* Yes TPMF_FIXED_PITCH is correct; braindead api. Windows asks only the "post" table for it, not PANOSE. */
++    if(!FT_IS_FIXED_WIDTH(ft_face))
+         TM.tmPitchAndFamily = TMPF_FIXED_PITCH;
+     else
+         TM.tmPitchAndFamily = 0;
+@@ -3964,9 +3972,8 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+     case PAN_FAMILY_PICTORIAL: /* symbol fonts get treated as if they were text */
+                                /* which is clearly not what the panose spec says. */
+     default:
+-        if(TM.tmPitchAndFamily == 0 || /* fixed */
+-           pOS2->panose[PAN_PROPORTION_INDEX] == PAN_PROP_MONOSPACED)
+-	    TM.tmPitchAndFamily = FF_MODERN;
++        if(pOS2->panose[PAN_PROPORTION_INDEX] == PAN_PROP_MONOSPACED)
++	    TM.tmPitchAndFamily |= FF_MODERN;
+         else
+         {
+             switch(pOS2->panose[PAN_SERIFSTYLE_INDEX])
+@@ -4017,28 +4024,31 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+     font->otm.otmFiller = 0;
+     memcpy(&font->otm.otmPanoseNumber, pOS2->panose, PANOSE_COUNT);
+     font->otm.otmfsSelection = pOS2->fsSelection;
++    if (font->fake_italic || font->fake_bold)
++        font->otm.otmfsSelection &= ~(1 << 6); /* not regular any more */
+     if (font->fake_italic)
+         font->otm.otmfsSelection |= 1;
+     if (font->fake_bold)
+         font->otm.otmfsSelection |= 1 << 5;
+-    /* Only return valid bits that define embedding and subsetting restrictions */
+-    font->otm.otmfsType = pOS2->fsType & 0x30e;
++    /* Windows returns the bits that restrict embedding, but not those for subsets and bitmaps */
++    font->otm.otmfsType = pOS2->fsType & 0xe;
+     font->otm.otmsCharSlopeRise = pHori->caret_Slope_Rise;
+     font->otm.otmsCharSlopeRun = pHori->caret_Slope_Run;
+-    font->otm.otmItalicAngle = 0; /* POST table */
++    font->otm.otmItalicAngle = get_italic_angle( pPost, pHori );
+     font->otm.otmAscent = SCALE_Y(pOS2->sTypoAscender);
+     font->otm.otmDescent = SCALE_Y(pOS2->sTypoDescender);
+     font->otm.otmLineGap = SCALE_Y(pOS2->sTypoLineGap);
+-    font->otm.otmsCapEmHeight = SCALE_Y(pOS2->sCapHeight);
+-    font->otm.otmsXHeight = SCALE_Y(pOS2->sxHeight);
++    /* Windows doesn't look at the letters or the OS/2 table for these two */
++    font->otm.otmsCapEmHeight = SCALE_Y(ft_face->units_per_EM / 2);
++    font->otm.otmsXHeight = SCALE_Y(ft_face->units_per_EM / 4);
+     font->otm.otmrcFontBox.left = SCALE_X(ft_face->bbox.xMin);
+     font->otm.otmrcFontBox.right = SCALE_X(ft_face->bbox.xMax);
+     font->otm.otmrcFontBox.top = SCALE_Y(ft_face->bbox.yMax);
+     font->otm.otmrcFontBox.bottom = SCALE_Y(ft_face->bbox.yMin);
+-    font->otm.otmMacAscent = TM.tmAscent;
+-    font->otm.otmMacDescent = -TM.tmDescent;
++    font->otm.otmMacAscent = SCALE_Y(pHori->Ascender);
++    font->otm.otmMacDescent = SCALE_Y(pHori->Descender);
+     font->otm.otmMacLineGap = SCALE_Y(pHori->Line_Gap);
+-    font->otm.otmusMinimumPPEM = 0; /* TT Header */
++    font->otm.otmusMinimumPPEM = pHead ? pHead->Lowest_Rec_PPEM : 0;
+     font->otm.otmptSubscriptSize.x = SCALE_X(pOS2->ySubscriptXSize);
+     font->otm.otmptSubscriptSize.y = SCALE_Y(pOS2->ySubscriptYSize);
+     font->otm.otmptSubscriptOffset.x = SCALE_X(pOS2->ySubscriptXOffset);

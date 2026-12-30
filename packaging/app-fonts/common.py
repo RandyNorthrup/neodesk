@@ -6,7 +6,6 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from fontTools.ttLib import newTable
 from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
 from fontTools.ttLib.tables.ttProgram import Program
 
@@ -17,6 +16,11 @@ type GlyphOutline = Any
 type Builder = Any
 
 type Point = tuple[float, float]
+
+# A scale of 1. Windows has 16 bits for the part of a scale behind the point.
+ONE = 1 << 16
+# The number of the subtable with the characters of a symbol font
+SYMBOL_TABLE = 0
 
 HERE = Path(__file__).resolve().parent
 # Where to read the free fonts from and where to put the new ones
@@ -52,6 +56,16 @@ def measured(name: str) -> Iterator[str]:
     with lzma.open(HERE / "measured" / f"{name}.txt.xz", "rt", encoding="utf-8", newline="\n") as lines:
         for line in lines:
             yield line.rstrip("\n")
+
+
+def divided(number: int, by: int) -> int:
+    """Divide and round, as Windows does it."""
+    return (number + by // 2) // by
+
+
+def scaled(number: int, scale: int) -> int:
+    """Multiply by a scale in parts of 65536 and round, as Windows does it."""
+    return (number * scale + ONE // 2) // ONE
 
 
 def save(font: Font, path: Path) -> None:
@@ -90,16 +104,4 @@ def glyph(points: Sequence[Point], flags: Sequence[int], ends: Sequence[int]) ->
         flags=bytearray(flags),
         coordinates=GlyphCoordinates([(round(x), round(y)) for x, y in points]),
         program=program,
-    )
-
-
-def line_heights(heights: Sequence[tuple[int, int]]) -> Table:
-    """Make the table with the part of a line above and below the base line for each size from 1 pixel."""
-    return fields(
-        newTable("VDMX"),
-        version=1,
-        numRatios=1,
-        numRecs=1,
-        ratRanges=[{"bCharSet": 1, "xRatio": 0, "yStartRatio": 0, "yEndRatio": 0, "groupIndex": 0}],
-        groups=[{size: (up, -down) for size, (up, down) in enumerate(heights, 1)}],
     )

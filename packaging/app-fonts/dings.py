@@ -17,12 +17,12 @@ from common import (
     HERE,
     OUT,
     PANOSE,
+    SYMBOL_TABLE,
     VERSION,
     Builder,
     GlyphOutline,
     fields,
     glyph,
-    line_heights,
     measured,
     save,
 )
@@ -30,12 +30,13 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 from icons import Icons, Shape, character
+from sizes import write_sizes
 from source import bounds
-from target import Target
+from target import Target, write_numbers
 
 # Characters of a symbol font are here, and in the subtable for symbols
 PRIVATE = 0xF000
-UNICODE_TABLE, SYMBOL_TABLE = (3, 1), 0
+UNICODE_TABLE = (3, 1)
 SPACE = 0x20
 # How much more a picture is stretched in one direction than in the other, to fill its place
 MOST_STRETCH = 1.15
@@ -126,11 +127,11 @@ def make(font: PictureFont, places: dict[int, Place], draw: Callable[[int], Shap
     builder.setupGlyf(glyphs)
     lefts = {name: getattr(drawn, "xMin", 0) for name, drawn in glyphs.items()}
     builder.setupHorizontalMetrics({name: (advances[name], lefts[name]) for name in order})
-    builder.setupHorizontalHeader(ascent=target.mac[0], descent=target.mac[1], lineGap=0)
+    builder.setupHorizontalHeader(ascent=target.mac[0], descent=target.mac[1])
     describe(builder, font, target)
+    write_sizes(builder.font, target)
     if font.symbol:
         use_symbol_table(builder)
-    builder.font["VDMX"] = line_heights(target.heights)
     path = OUT / f"{font.file}.ttf"
     save(builder.font, path)
     lost = " ".join(f"{code:X}" for code in missing[:60])
@@ -167,7 +168,6 @@ def describe(builder: Builder, font: PictureFont, target: Target) -> None:
         usWinDescent=target.win[1],
         yStrikeoutSize=target.strike[0],
         yStrikeoutPosition=target.strike[1],
-        fsSelection=0x40,
         achVendID="NEOD",
         ulCodePageRange1=0x80000000 if font.symbol else target.character_sets[0],
         ulCodePageRange2=0,
@@ -179,6 +179,7 @@ def describe(builder: Builder, font: PictureFont, target: Target) -> None:
     fields(builder.font["OS/2"].panose, **dict(zip(PANOSE, target.panose, strict=True)))
     fields(builder.font["OS/2"], usFirstCharIndex=min(codes), usLastCharIndex=max(codes))
     builder.setupPost(keepGlyphNames=False, underlinePosition=target.under[1], underlineThickness=target.under[0])
+    write_numbers(builder.font, target, 1)
 
 
 def use_symbol_table(builder: Builder) -> None:

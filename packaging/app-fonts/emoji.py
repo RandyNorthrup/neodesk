@@ -159,7 +159,7 @@ class Maker:
         """Take a font."""
         self.font = font
         font["glyf"].ensureDecompiled()
-        self.sizes = {size: dict(line) for size, line in font["hdmx"].hdmx.items()}
+        self.sizes = {size: dict(line) for size, line in font["hdmx"].hdmx.items()} if "hdmx" in font else {}
         self.order: list[str] = list(font.getGlyphOrder())
         self.cmap: dict[int, str] = dict(font.getBestCmap())
         self.shapes: dict[Layer, str] = {}
@@ -201,7 +201,8 @@ class Maker:
         for size, line in self.sizes.items():
             for name in self.order:
                 line.setdefault(name, min(WIDEST, int(widths[name][0] * size / em + 0.5)))
-        fields(font["hdmx"], hdmx=self.sizes)
+        if self.sizes:
+            fields(font["hdmx"], hdmx=self.sizes)
         widest, farthest = max(widths[name][0] for name in self.order), font["head"].xMax
         font["maxp"].recalc(font)
         fields(font["head"], xMax=max(font["head"].xMax, farthest))
