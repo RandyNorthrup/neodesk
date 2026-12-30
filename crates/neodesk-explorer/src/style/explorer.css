@@ -926,6 +926,28 @@ window.explorer-dialog {
   background: var(--SubtleFillColorSecondaryBrush);
 }
 
+/* The apps to open a file with, as WinUI's ListView has its items: the selected one has the accent line. */
+.explorer-app-list {
+  background: transparent;
+}
+
+window.explorer-dialog list.explorer-app-list > row {
+  border-radius: var(--ControlCornerRadius);
+  padding: 0 12px;
+}
+
+window.explorer-dialog list.explorer-app-list > row:hover {
+  background: var(--SubtleFillColorSecondaryBrush);
+}
+
+window.explorer-dialog list.explorer-app-list > row:selected {
+  background-color: var(--SubtleFillColorSecondaryBrush);
+  background-image: linear-gradient(var(--sidebar-item-indicator-colour), var(--sidebar-item-indicator-colour));
+  background-size: 3px 16px;
+  background-repeat: no-repeat;
+  background-position: left center;
+}
+
 /* GetFor_CreateItemDialog's TextBox: WinUI's TextBox (fill, corner, elevation border; the accent line with the
    keyboard). */
 window.explorer-dialog entry.explorer-dialog-text {

@@ -14,14 +14,25 @@ import pytest
 
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import focused, select, wait_title
+from tests.ui.test_explorer_properties import node
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
 
 READER = "[Desktop Entry]\nType=Application\nName=Reader\nExec=/usr/bin/true %U\n"
 MODELER = "[Desktop Entry]\nType=Application\nName=Modeler\nExec=/usr/bin/true %f\n"
+PLOTTER = "[Desktop Entry]\nType=Application\nName=plotter\nExec=/usr/bin/true %f\n"
+GAME = "[Desktop Entry]\nType=Application\nName=Game\nExec=/usr/bin/true\n"
+SHOP = "[Desktop Entry]\nType=Application\nName=Shop\nExec=/usr/bin/true %U\nMimeType=x-scheme-handler/shop;\n"
 LISTED = "[Default Applications]\ntext/plain=reader.desktop\nx-scheme-handler/https=reader.desktop\n"
-APPS = {"reader.desktop": READER, "modeler.desktop": MODELER, "mimeapps.list": LISTED}
+APPS = {
+    "reader.desktop": READER,
+    "modeler.desktop": MODELER,
+    "plotter.desktop": PLOTTER,
+    "game.desktop": GAME,
+    "shop.desktop": SHOP,
+    "mimeapps.list": LISTED,
+}
 PAGE = "https://example.org/page?a=1&b=2"
 
 
@@ -63,9 +74,15 @@ def test_a_file_that_no_app_opens_asks_for_one(tmp_path: Path) -> None:
 
         open_item(explorer, "clip")
         assert explorer.wait(lambda: explorer.has(title, "label"))
-        assert explorer.wait(lambda: focused(explorer) == ("button", "OK"))
-        explorer.key("Tab")
-        assert focused(explorer)[0] == "list item"
+        # none of the apps is for it, so none is chosen yet: a second Enter must not open the file with any of them
+        assert explorer.wait(lambda: focused(explorer)[0] == "list item")
+        assert not node(explorer, "OK", "button")["sensitive"]
+        apps = [str(n["name"]) for n in explorer.shell.tree() if n["role"] == "list item" and n["showing"]]
+        assert [name for name in apps if name in {"Modeler", "plotter", "Reader"}] == ["Modeler", "plotter", "Reader"]
+        assert not {"Game", "Shop"} & set(apps), "only apps that open files"
+        explorer.key("Return")
+        assert started(explorer) == []
+        assert explorer.wait(lambda: node(explorer, "OK", "button")["sensitive"])
         explorer.key("Tab")  # the list of apps is one stop, however many there are
         assert focused(explorer) == ("check box", "Always use this app")
         explorer.key("space")
@@ -95,10 +112,34 @@ def test_files_of_one_type_ask_once(tmp_path: Path) -> None:
         explorer.key("Return")
         title = "Select an app to open these 2 files"
         assert explorer.wait(lambda: explorer.has(title, "label"))
-        assert explorer.act("OK", "button")
+        explorer.key("Down")
+        assert explorer.wait(lambda: node(explorer, "OK", "button")["sensitive"])
+        explorer.key("Return")  # on the chosen app: the same as OK
         assert explorer.wait(lambda: len(started(explorer)) == 1)
         assert started(explorer)[0][-2:] == [(videos / name).as_uri() for name in ("one.avi", "two.avi")]
         assert not explorer.has("Open App Store", "button"), "one dialog for both"
+
+
+def test_an_app_gets_all_of_its_files_at_once_and_in_order(tmp_path: Path) -> None:
+    def four(home: Path) -> None:
+        for name in ("one.txt", "three.txt", "two.txt"):
+            (home / "Music" / name).parent.mkdir(exist_ok=True)
+            (home / "Music" / name).write_text(name, encoding="utf-8")
+        (home / "Music" / "page.url").write_text(f"[InternetShortcut]\r\nURL={PAGE}\r\n", encoding="utf-8")
+
+    with running(tmp_path, prepare=four, apps=APPS) as explorer:
+        music = explorer.home / "Music"
+        explorer.go(music)
+        wait_title(explorer, "Music")
+        select(explorer, "one")
+        explorer.key("a", "ctrl")
+        explorer.key("Return")
+        assert explorer.wait(lambda: len(started(explorer)) == 2)
+        together, shortcut = started(explorer)
+        assert together[:2] == ["gio", "launch"]
+        assert Path(together[2]).name == "reader.desktop"
+        assert together[3:] == [(music / name).as_uri() for name in ("one.txt", "three.txt", "two.txt")]
+        assert shortcut == ["gio", "open", PAGE], "a shortcut opens its page"
 
 
 def test_the_app_store_can_have_an_app_for_it(tmp_path: Path) -> None:

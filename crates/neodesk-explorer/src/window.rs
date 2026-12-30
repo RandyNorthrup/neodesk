@@ -1347,8 +1347,29 @@ impl Window {
                 self.add_tab(place, false);
             }
         }
-        let files = items.iter().filter(|i| !i.is_dir).map(|i| i.uri.as_str());
-        self.select_app(&files.filter(|uri| !self.open_known(uri)).collect::<Vec<_>>());
+        let files: Vec<&str> = items.iter().filter(|i| !i.is_dir).map(|i| i.uri.as_str()).collect();
+        self.open_files(&files);
+    }
+
+    /// Open `uris`. An app gets all of its files at once and in this order: started once for each, it would take them
+    /// in the order in which its copies happen to come up.
+    fn open_files(&self, uris: &[&str]) {
+        let policy = AccountRestrictions::load_current_user();
+        let mut together: Vec<(gio::AppInfo, Vec<String>)> = Vec::new();
+        let mut others = Vec::new();
+        for &uri in uris {
+            match app_of(uri, &policy) {
+                Some(app) if uris.len() > 1 => match together.iter_mut().find(|(known, _)| known.equal(&app)) {
+                    Some((_, files)) => files.push(uri.to_owned()),
+                    None => together.push((app, vec![uri.to_owned()])),
+                },
+                _ => others.push(uri),
+            }
+        }
+        for (app, files) in together {
+            self.open_with(&app, &files);
+        }
+        self.select_app(&others.into_iter().filter(|uri| !self.open_known(uri)).collect::<Vec<_>>());
     }
 
     /// Open a file, or ask for an app when none is installed for it.
@@ -1393,10 +1414,7 @@ impl Window {
             // no office suite or e-book reader is installed yet, offer the App Store instead of looping (#123).
             if path.is_file() {
                 let (ctype, _) = gio::content_type_guess(Some(&path), None);
-                if gio::AppInfo::default_for_type(&ctype, false)
-                    .and_then(|app| app.id())
-                    .is_some_and(|id| id == "org.neodesk.FileExplorer.desktop")
-                {
+                if gio::AppInfo::default_for_type(&ctype, false).is_some_and(|app| is_this_app(&app)) {
                     return false;
                 }
             }
@@ -4001,6 +4019,23 @@ const NOT_COPYABLE: [&str; 3] = [TRASH_URI, "network:///", "computer:///"];
 fn copyable(uri: &str) -> bool {
     let file = gio::File::for_uri(uri);
     !NOT_COPYABLE.iter().any(|place| gio::File::for_uri(place).equal(&file))
+}
+
+fn is_this_app(app: &gio::AppInfo) -> bool {
+    app.id().is_some_and(|id| id == "org.neodesk.FileExplorer.desktop")
+}
+
+/// The app that opens the file at `uri`, if opening it is nothing more than starting its default app.
+fn app_of(uri: &str, policy: &AccountRestrictions) -> Option<gio::AppInfo> {
+    let file = gio::File::for_uri(uri);
+    let path = file.path().filter(|path| path.is_file())?;
+    let does_more = !is_path_permitted(policy, &path)
+        || neodesk_core::drives::is_mountable_disk_image(&path)
+        || archive::is_archive(&path)
+        || web_shortcut::is_shortcut(&path)
+        || program_kind(&file).is_some();
+    let app = (!does_more).then(|| file.query_default_handler(gio::Cancellable::NONE).ok()).flatten()?;
+    (!is_this_app(&app)).then_some(app)
 }
 
 /// The type that `file` is opened as, by what it holds. A listing goes by the names, which is quicker but not enough

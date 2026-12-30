@@ -630,50 +630,126 @@ pub enum Chosen {
     Store,
 }
 
+/// Whether `app` can be given a file: one that opens only addresses of its own (`steam:`), or nothing, can't.
+fn opens_files(app: &gio::AppInfo) -> bool {
+    let types = app.supported_types();
+    let own_addresses_only = !types.is_empty() && types.iter().all(|t| t.starts_with("x-scheme-handler/"));
+    (app.supports_files() || app.supports_uris()) && !own_addresses_only
+}
+
+/// The apps to choose from: the ones for `content_type` first, then all others that open files, by name. Also how many
+/// are for the type.
+fn apps_for(content_type: &str) -> (Vec<gio::AppInfo>, usize) {
+    let mut apps = gio::AppInfo::recommended_for_type(content_type);
+    let fitting = apps.len();
+    let mut others: Vec<gio::AppInfo> = gio::AppInfo::all()
+        .into_iter()
+        .filter(|app| app.should_show() && opens_files(app) && !apps.iter().any(|a| a.equal(app)))
+        .collect();
+    others.sort_by_cached_key(|app| app.display_name().to_lowercase());
+    apps.extend(others);
+    (apps, fitting)
+}
+
+/// An app in the list of [`choose_app`].
+fn app_row(app: &gio::AppInfo) -> gtk::ListBoxRow {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, APP_ICON_GAP);
+    let icon = app.icon().unwrap_or_else(|| gio::ThemedIcon::new("application-x-executable").upcast());
+    let image = gtk::Image::from_gicon(&icon);
+    image.set_pixel_size(ADD_ICON);
+    line.append(&image);
+    let name = gtk::Label::new(Some(&app.display_name()));
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    line.append(&name);
+    let row = gtk::ListBoxRow::builder().child(&line).height_request(APP_ROW_HEIGHT).build();
+    row.update_property(&[gtk::accessible::Property::Label(&app.display_name())]);
+    row
+}
+
+const APP_ROW_HEIGHT: i32 = 40;
+const APP_ICON_GAP: i32 = 12;
+/// Seven rows.
+const APP_LIST_HEIGHT: i32 = 280;
+
 /// Choose an app (OPS-19): every one for `content_type`, then all others, and "Always use this app". A file that none
 /// is installed for (`store`) can also go to the App Store, as Windows' picker offers.
+///
+/// The first app is selected only when it is one for the type; else OK waits until one is chosen, as in Windows.
 pub fn choose_app(parent: &gtk::Window, title: &str, content_type: &str, store: bool, done: impl Fn(Chosen) + 'static) {
-    let mut apps = gio::AppInfo::recommended_for_type(content_type);
-    for app in gio::AppInfo::all() {
-        if app.should_show() && !apps.iter().any(|a| a.equal(&app)) {
-            apps.push(app);
-        }
-    }
+    let (apps, fitting) = apps_for(content_type);
     let list = gtk::ListBox::new();
+    list.add_css_class("explorer-app-list");
     list.set_tab_behavior(gtk::ListTabBehavior::Item); // Tab goes on to the check box; the arrows move in the list
     for app in &apps {
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        if let Some(icon) = app.icon() {
-            line.append(&gtk::Image::from_gicon(&icon));
-        }
-        line.append(&gtk::Label::new(Some(&app.display_name())));
-        let row = gtk::ListBoxRow::builder().child(&line).build();
-        row.update_property(&[gtk::accessible::Property::Label(&app.display_name())]);
-        list.append(&row);
+        list.append(&app_row(app));
     }
-    if let Some(first) = list.row_at_index(0) {
-        list.select_row(Some(&first));
+    let first_row = list.row_at_index(0);
+    if fitting > 0 {
+        list.select_row(first_row.as_ref());
     }
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
     body.add_css_class("explorer-dialog-body");
-    body.append(&gtk::ScrolledWindow::builder().child(&list).min_content_height(LIST_HEIGHT).build());
+    body.append(&gtk::ScrolledWindow::builder().child(&list).min_content_height(APP_LIST_HEIGHT).build());
     let always = gtk::CheckButton::with_label(strings::ALWAYS_USE);
     // a file of an unknown type has nothing that others of its kind can be told by: "always" would mean all of them
     always.set_visible(!gio::content_type_is_unknown(content_type));
     body.append(&always);
     let buttons = [(strings::OPEN_APP_STORE, false), (strings::CANCEL, false), (strings::OK, true)];
     let first = usize::from(!store);
-    dialog(parent, title, body.upcast_ref(), &buttons[first..], move |pressed| match pressed.map(|at| at + first) {
-        Some(0) => done(Chosen::Store),
-        Some(2) => {
-            if let Some(row) = list.selected_row()
-                && let Some(app) = usize::try_from(row.index()).ok().and_then(|i| apps.get(i))
-            {
-                done(Chosen::App { app: app.clone(), always: always.is_active() });
+    let chosen = list.clone();
+    let window = dialog(parent, title, body.upcast_ref(), &buttons[first..], move |pressed| {
+        match pressed.map(|at| at + first) {
+            Some(0) => done(Chosen::Store),
+            Some(2) => {
+                if let Some(row) = chosen.selected_row()
+                    && let Some(app) = usize::try_from(row.index()).ok().and_then(|i| apps.get(i))
+                {
+                    done(Chosen::App { app: app.clone(), always: always.is_active() });
+                }
             }
+            _ => {}
         }
-        _ => {}
     });
+    let Some(ok) = button_labelled(&window, strings::OK) else { return };
+    if fitting == 0 {
+        ok.set_sensitive(false);
+        if let Some(row) = first_row {
+            row.grab_focus();
+        }
+    }
+    let waiting = ok.downgrade();
+    list.connect_row_selected(move |_, row| {
+        if let Some(ok) = waiting.upgrade() {
+            ok.set_sensitive(row.is_some());
+        }
+    });
+    // A double-click on an app, and Enter on the selected one, are OK. Enter and Space on another one select it.
+    list.set_activate_on_single_click(false);
+    let answer = ok.downgrade();
+    list.connect_row_activated(move |_, _| {
+        if let Some(ok) = answer.upgrade() {
+            ok.emit_clicked();
+        }
+    });
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let of_list = list.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        let enter = matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter);
+        let Some(list) = of_list.upgrade().filter(|_| enter || key == gtk::gdk::Key::space) else {
+            return glib::Propagation::Proceed;
+        };
+        let here = list.focus_child().and_downcast::<gtk::ListBoxRow>();
+        if here.as_ref().is_some_and(gtk::ListBoxRow::is_selected) {
+            if enter {
+                ok.emit_clicked();
+            }
+        } else {
+            list.select_row(here.as_ref());
+        }
+        glib::Propagation::Stop
+    });
+    list.add_controller(keys);
 }
 
 #[cfg(test)]
