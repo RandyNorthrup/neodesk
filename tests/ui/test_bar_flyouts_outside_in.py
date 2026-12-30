@@ -468,7 +468,12 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
     wifi = network_setup()
     results: list[str] = []
     fakes = ("neodesk", "gio")  # started as fallback when the resident shell is absent, recorded, and doing nothing
-    with running_bar(implementation, tmp_path, env=mocked_nm, fakes=fakes) as drive:
+    apps = tmp_path / "data" / "applications"  # a browser: without one, the login page is not opened
+    apps.mkdir(parents=True)
+    (apps / "web.desktop").write_text("[Desktop Entry]\nType=Application\nName=Web\nExec=true %U\n", encoding="utf-8")
+    (apps / "mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/http=web.desktop\n", encoding="utf-8")
+    env = mocked_nm | {"XDG_DATA_HOME": str(apps.parent)}
+    with running_bar(implementation, tmp_path, env=env, fakes=fakes) as drive:
         assert wait(lambda: drive.item("BT ") is not None)
         item = network_item(drive)
         reopen(drive, item)

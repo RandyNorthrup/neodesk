@@ -617,8 +617,22 @@ fn message_body(message: &str) -> gtk::Label {
     body
 }
 
-/// "Choose another app" (OPS-19): every app for `content_type`, and "Always use this app".
-pub fn choose_app(parent: &gtk::Window, content_type: &str, done: impl Fn(gio::AppInfo, bool) + 'static) {
+/// What was chosen to open a file with.
+pub enum Chosen {
+    /// This app, and for all files of the type from now on if `always`.
+    App {
+        /// The app.
+        app: gio::AppInfo,
+        /// "Always use this app" was checked.
+        always: bool,
+    },
+    /// None of them: the App Store may have one.
+    Store,
+}
+
+/// Choose an app (OPS-19): every one for `content_type`, then all others, and "Always use this app". A file that none
+/// is installed for (`store`) can also go to the App Store, as Windows' picker offers.
+pub fn choose_app(parent: &gtk::Window, title: &str, content_type: &str, store: bool, done: impl Fn(Chosen) + 'static) {
     let mut apps = gio::AppInfo::recommended_for_type(content_type);
     for app in gio::AppInfo::all() {
         if app.should_show() && !apps.iter().any(|a| a.equal(&app)) {
@@ -643,21 +657,22 @@ pub fn choose_app(parent: &gtk::Window, content_type: &str, done: impl Fn(gio::A
     body.add_css_class("explorer-dialog-body");
     body.append(&gtk::ScrolledWindow::builder().child(&list).min_content_height(LIST_HEIGHT).build());
     let always = gtk::CheckButton::with_label(strings::ALWAYS_USE);
+    // a file of an unknown type has nothing that others of its kind can be told by: "always" would mean all of them
+    always.set_visible(!gio::content_type_is_unknown(content_type));
     body.append(&always);
-    dialog(
-        parent,
-        strings::CHOOSE_ANOTHER_APP,
-        body.upcast_ref(),
-        &[(strings::CANCEL, false), (strings::OK, true)],
-        move |pressed| {
-            if pressed == Some(1)
-                && let Some(row) = list.selected_row()
+    let buttons = [(strings::OPEN_APP_STORE, false), (strings::CANCEL, false), (strings::OK, true)];
+    let first = usize::from(!store);
+    dialog(parent, title, body.upcast_ref(), &buttons[first..], move |pressed| match pressed.map(|at| at + first) {
+        Some(0) => done(Chosen::Store),
+        Some(2) => {
+            if let Some(row) = list.selected_row()
                 && let Some(app) = usize::try_from(row.index()).ok().and_then(|i| apps.get(i))
             {
-                done(app.clone(), always.is_active());
+                done(Chosen::App { app: app.clone(), always: always.is_active() });
             }
-        },
-    );
+        }
+        _ => {}
+    });
 }
 
 #[cfg(test)]

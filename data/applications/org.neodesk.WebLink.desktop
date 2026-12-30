@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Web Browser
+GenericName=Web Links
+Comment=Opens the web page of an Internet shortcut in the default browser
+Exec=neodesk open-link %F
+Icon=internet-web-browser
+Terminal=false
+NoDisplay=true
+Categories=Network;
+MimeType=application/x-mswinurl;application/x-webloc;

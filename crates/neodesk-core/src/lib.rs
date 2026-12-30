@@ -36,3 +36,4 @@ pub mod restrictions;
 pub mod shortcuts;
 pub mod text;
 pub mod theme;
+pub mod web_shortcut;

@@ -20,6 +20,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gio::prelude::*;
+use neodesk_core::media::{self, MediaKind};
 
 use crate::item::Item;
 use crate::listing;
@@ -34,9 +35,8 @@ const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * 1024 * 1024;
 
-const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif", "heic", "tif", "tiff", "ico"];
-const VIDEO_EXTS: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "flv", "ts", "ogv"];
-const AUDIO_EXTS: &[&str] = &["mp3", "flac", "ogg", "opus", "wav", "m4a", "aac", "wma", "aiff"];
+/// Pictures that are not photos, beside [`media::PICTURES`].
+const DRAWING_EXTS: &[&str] = &["svg", "ico"];
 const ARCHIVE_EXTS: &[&str] = &["zip", "tar", "gz", "tgz", "zst", "tzst", "xz", "txz", "bz2", "tbz2", "7z", "rar"];
 const DOCUMENT_EXTS: &[&str] =
     &["pdf", "txt", "md", "markdown", "doc", "docx", "odt", "rtf", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp"];
@@ -78,9 +78,12 @@ impl FileKind {
         match self {
             Self::Folder => is_dir,
             Self::File => !is_dir,
-            Self::Image => !is_dir && has_extension_in(name, IMAGE_EXTS),
-            Self::Video => !is_dir && has_extension_in(name, VIDEO_EXTS),
-            Self::Audio => !is_dir && has_extension_in(name, AUDIO_EXTS),
+            Self::Image => {
+                let is_picture = media::kind_of(Path::new(name)) == Some(MediaKind::Picture);
+                !is_dir && (is_picture || has_extension_in(name, DRAWING_EXTS))
+            }
+            Self::Video => !is_dir && media::kind_of(Path::new(name)) == Some(MediaKind::Video),
+            Self::Audio => !is_dir && media::kind_of(Path::new(name)) == Some(MediaKind::Audio),
             Self::Archive => !is_dir && has_extension_in(name, ARCHIVE_EXTS),
             Self::Document => !is_dir && has_extension_in(name, DOCUMENT_EXTS),
         }
@@ -280,6 +283,14 @@ impl ParsedQuery {
     }
 }
 
+impl ParsedQuery {
+    /// Whether `item`, which [`Self::matches_item`], holds what its name says: `kind:video` finds no TypeScript.
+    fn matches_content(&self, item: &Item) -> bool {
+        self.kind != Some(FileKind::Video)
+            || gio::File::for_uri(&item.uri).path().is_none_or(|path| media::kind_of_file(&path).is_some())
+    }
+}
+
 /// Where a result came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -394,6 +405,7 @@ impl Search {
                 seen.insert(path);
                 if item.visible(self.show_hidden, self.show_dot_files)
                     && parsed.matches_item(&item.name, item.is_dir, item.size)
+                    && parsed.matches_content(&item)
                 {
                     batch.push(item);
                 }
@@ -455,6 +467,7 @@ impl Search {
                 if let Ok(item) = listing::item_at(&child)
                     && item.visible(self.show_hidden, self.show_dot_files)
                     && parsed.matches_item(&item.name, item.is_dir, item.size)
+                    && parsed.matches_content(&item)
                 {
                     batch.push(item);
                 }
@@ -559,6 +572,10 @@ mod tests {
         assert!(img.matches_item("photo.WEBP", false, MIB));
         assert!(!img.matches_item("clip.mp4", false, MIB));
         assert!(!img.matches_item("huge.png", false, 3 * MIB));
+
+        let video = ParsedQuery::parse("kind:video");
+        assert!(video.matches_item("00001.mts", false, MIB) && video.matches_item("old.wmv", false, MIB));
+        assert!(!video.matches_item("song.wma", false, MIB) && !video.matches_item("notes.txt", false, MIB));
 
         let dirs = ParsedQuery::parse("kind:folder");
         assert!(dirs.matches_item("Projects", true, 0));

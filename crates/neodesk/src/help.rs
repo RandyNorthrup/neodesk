@@ -39,6 +39,7 @@ commands:
   cluster         open Thunderbolt Supercomputer Cluster (pool multi-device CPU/RAM/GPU)
   snap            open Window Snap Zones or snap active window to a zone
   explorer        open File Explorer windows
+  open-link       open the web page of a shortcut file (.url, .webloc)
   view            open Image & PDF Preview Viewer (--markup opens inline editor)
   play            open native Video & Audio Media Player
   notes           open NeoDesk Notes
@@ -139,6 +140,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "explorer" => {
             "usage: neodesk explorer [-h] [PATH...]\n\nOpen native File Explorer (Home when no paths are given)."
+        }
+        "open-link" => {
+            "usage: neodesk open-link [-h] FILE...\n\nOpen the web page that an Internet shortcut (.url) or a web location (.webloc) leads to."
         }
         "view" => {
             "usage: neodesk view [-h] [--markup] [FILE...]\n\nOpen native Image & PDF Preview Viewer (pass --markup to expand the inline Markup & Crop toolbar)."

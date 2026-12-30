@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
+"""Opening a file (OPS-18, OPS-19): with its app, or by choosing one when none is installed for it.
+
+`gio open` was started for every file and failed where nobody saw it, so a double click did nothing (#224). A link to a
+web page (`.url`, `.webloc`) opens the page itself (#226).
+"""
+
+import plistlib
+from pathlib import Path
+
+import pytest
+
+from tests.ui.explorer_driver import Explorer, explorer_built, running
+from tests.ui.test_explorer import select, wait_title
+
+pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
+__all__ = ["explorer_built"]
+
+READER = "[Desktop Entry]\nType=Application\nName=Reader\nExec=/usr/bin/true %U\n"
+MODELER = "[Desktop Entry]\nType=Application\nName=Modeler\nExec=/usr/bin/true %f\n"
+LISTED = "[Default Applications]\ntext/plain=reader.desktop\nx-scheme-handler/https=reader.desktop\n"
+APPS = {"reader.desktop": READER, "modeler.desktop": MODELER, "mimeapps.list": LISTED}
+PAGE = "https://example.org/page?a=1&b=2"
+
+
+def files(home: Path) -> None:
+    documents = home / "Documents"
+    (documents / "clip.avi").write_bytes(b"RIFF\x00\x00\x00\x00AVI LIST")
+    (documents / "windows.url").write_text(f"[InternetShortcut]\r\nURL={PAGE}\r\n", encoding="utf-8")
+    (documents / "mac.webloc").write_bytes(plistlib.dumps({"URL": PAGE}, fmt=plistlib.FMT_BINARY))
+    (documents / "local.url").write_text("[InternetShortcut]\r\nURL=file:///usr/bin/true\r\n", encoding="utf-8")
+
+
+def open_item(explorer: Explorer, stem: str) -> None:
+    select(explorer, stem)
+    explorer.key("Return")
+
+
+def started(explorer: Explorer) -> list[list[str]]:
+    """What was started, without the systemd scope around it."""
+    return [command[command.index("--") + 1 :] if "--" in command else command for command in explorer.shell.launches()]
+
+
+def documents_shown(explorer: Explorer) -> Path:
+    documents = explorer.home / "Documents"
+    explorer.go(documents)
+    wait_title(explorer, "Documents")
+    return documents
+
+
+def test_a_file_that_no_app_opens_asks_for_one(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=files, apps=APPS) as explorer:
+        documents = documents_shown(explorer)
+        open_item(explorer, "clip")
+        title = "Select an app to open this .avi file"
+        assert explorer.wait(lambda: explorer.has(title, "label")), "it says that an app is missing"
+        assert explorer.has("Open App Store", "button")
+        assert started(explorer) == [], "nothing is started that would fail unseen"
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not explorer.has(title, "label"))
+
+        open_item(explorer, "clip")
+        assert explorer.wait(lambda: explorer.has(title, "label"))
+        assert explorer.act("Always use this app", "check box")
+        assert explorer.act("OK", "button")
+        assert explorer.wait(lambda: len(started(explorer)) == 1)
+        chosen = started(explorer)[0]
+        assert chosen[:2] == ["gio", "launch"], chosen
+        assert chosen[-1] == (documents / "clip.avi").as_uri(), chosen
+
+        open_item(explorer, "clip")  # it has an app from now on
+        assert explorer.wait(lambda: len(started(explorer)) == 2)
+        assert started(explorer)[1] == ["gio", "open", (documents / "clip.avi").as_uri()]
+
+
+def test_files_of_one_type_ask_once(tmp_path: Path) -> None:
+    def two(home: Path) -> None:
+        for name in ("one.avi", "two.avi"):
+            (home / "Videos" / name).parent.mkdir(exist_ok=True)
+            (home / "Videos" / name).write_bytes(b"RIFF\x00\x00\x00\x00AVI LIST")
+
+    with running(tmp_path, prepare=two, apps=APPS) as explorer:
+        videos = explorer.home / "Videos"
+        explorer.go(videos)
+        wait_title(explorer, "Videos")
+        select(explorer, "one")
+        explorer.key("a", "ctrl")
+        explorer.key("Return")
+        title = "Select an app to open these 2 files"
+        assert explorer.wait(lambda: explorer.has(title, "label"))
+        assert explorer.act("OK", "button")
+        assert explorer.wait(lambda: len(started(explorer)) == 1)
+        assert started(explorer)[0][-2:] == [(videos / name).as_uri() for name in ("one.avi", "two.avi")]
+        assert not explorer.has("Open App Store", "button"), "one dialog for both"
+
+
+def test_the_app_store_can_have_an_app_for_it(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=files, apps=APPS) as explorer:
+        documents_shown(explorer)
+        open_item(explorer, "clip")
+        assert explorer.wait(lambda: explorer.has("Open App Store", "button"))
+        assert explorer.act("Open App Store", "button")
+        assert explorer.wait(lambda: started(explorer) == [["neodesk-store"]]), started(explorer)
+
+
+def test_a_link_file_opens_its_page_and_nothing_on_this_computer(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=files, apps=APPS) as explorer:
+        documents_shown(explorer)
+        for count, stem in enumerate(("windows", "mac"), start=1):
+            open_item(explorer, stem)
+            assert explorer.wait(lambda count=count: len(started(explorer)) == count), started(explorer)  # type: ignore[misc]
+            assert started(explorer)[-1] == ["gio", "open", PAGE]
+        open_item(explorer, "local")
+        assert explorer.wait(lambda: explorer.has("\u201clocal.url\u201d does not contain a web address."))
+        assert len(started(explorer)) == 2, "nothing is started"
