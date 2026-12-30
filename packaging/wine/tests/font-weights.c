@@ -4,6 +4,7 @@
  * Tells which style of a font a program gets for each weight, and when Windows makes the letters bolder itself.
  * Used by windows-answers.py. The fonts are copies of Tahoma with other names, in a folder for temporary files.
  */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,34 +112,44 @@ static void print_style(const struct style *style)
     printf("%d%s%s", style->weight, style->bold ? "b" : "", style->italic ? "i" : "");
 }
 
-/* For each weight from which on it changes: which font it is, and the weight that the program is told. */
-static void show(const struct style *family, BOOL italic)
+/* Ask for a font and print which one it is, and the weight that the program is told, if that is not the last one. */
+static void show(HDC dc, const struct style *family, int weight, BOOL italic, int *last)
 {
-    HDC dc = CreateCompatibleDC(NULL);
-    int weight, last = -1;
+    HGDIOBJ old;
+    BYTE head[8] = {0};
+    TEXTMETRICW metrics;
     WCHAR name[8];
+    int found;
 
     swprintf(name, ARRAYSIZE(name), L"%hs", NAME);
-    printf(italic ? "  italic " : "  upright");
-    for (weight = 1; weight <= 1100; weight++) {
-        HFONT font = CreateFontW(-20, 0, 0, 0, weight, italic, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, name);
-        HGDIOBJ old = SelectObject(dc, font);
-        BYTE head[8] = {0};
-        TEXTMETRICW metrics;
-        int found;
-
-        GetTextMetricsW(dc, &metrics);
-        GetFontData(dc, 0x64616568, 0, head, sizeof(head)); /* "head" */
-        found = head[5] << 16 | metrics.tmWeight << 1 | !!metrics.tmItalic;
-        if (found != last && head[5] < 4) {
-            printf(" %d:", weight);
-            print_style(&family[head[5]]);
-            printf("/%ld%s", metrics.tmWeight, metrics.tmItalic ? "i" : "");
-        }
-        last = found;
-        SelectObject(dc, old);
-        DeleteObject(font);
+    old = SelectObject(dc, CreateFontW(-20, 0, 0, 0, weight, italic, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, name));
+    GetTextMetricsW(dc, &metrics);
+    GetFontData(dc, 0x64616568, 0, head, sizeof(head)); /* "head" */
+    found = head[5] << 16 | metrics.tmWeight << 1 | !!metrics.tmItalic;
+    if (found != *last && head[5] < 4) {
+        printf(" %d:", weight);
+        print_style(&family[head[5]]);
+        printf("/%ld%s", metrics.tmWeight, metrics.tmItalic ? "i" : "");
     }
+    *last = found;
+    DeleteObject(SelectObject(dc, old));
+}
+
+/* The weights from which on the font changes, and weights that no program should ask for. */
+static void show_weights(const struct style *family)
+{
+    static const int unusual[] = {0, -1, -1000, INT_MIN, 2000, 29500000, INT_MAX};
+    HDC dc = CreateCompatibleDC(NULL);
+    int weight, italic, last;
+    size_t i;
+
+    for (italic = 0; italic < 2; italic++) {
+        printf(italic ? "  italic " : "  upright");
+        for (last = -1, weight = 1; weight <= 1100; weight++) show(dc, family, weight, italic, &last);
+        printf("\n");
+    }
+    printf("  unusual");
+    for (last = -1, i = 0; i < ARRAYSIZE(unusual); i++) show(dc, family, unusual[i], FALSE, &last);
     printf("\n");
     DeleteDC(dc);
 }
@@ -173,8 +184,7 @@ int main(void)
             print_style(&family[j]);
             printf(j < 3 && family[j + 1].weight ? " " : "\n");
         }
-        show(family, FALSE);
-        show(family, TRUE);
+        show_weights(family);
         while (j--) {
             RemoveFontResourceExW(paths[j], FR_PRIVATE, NULL);
             DeleteFileW(paths[j]);
