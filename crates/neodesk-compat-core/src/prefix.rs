@@ -14,6 +14,7 @@ use neodesk_core::paths::{self, XdgDirs};
 use neodesk_core::theme::model as theme_model;
 use serde::{Deserialize, Serialize};
 
+use crate::file_types::entry_with_types;
 use crate::lnk;
 
 /// Relative subfolder under `$XDG_DATA_HOME/neodesk/` storing isolated Windows prefixes.
@@ -176,7 +177,7 @@ pub struct AppManifest {
     /// Additional extracted icons created by multi-app installers (cleaned up atomically).
     #[serde(default)]
     pub extra_icons: Vec<PathBuf>,
-    /// Optional Freedesktop MIME types / URI schemes (e.g. `x-scheme-handler/tel`).
+    /// The MIME types and link types (`x-scheme-handler/tel`) that the app registered.
     #[serde(default)]
     pub mime_types: Vec<String>,
 }
@@ -1597,19 +1598,15 @@ pub fn render_desktop_entry(manifest: &AppManifest) -> String {
     let wm_class_raw = Path::new(&manifest.executable).file_name().and_then(|n| n.to_str()).unwrap_or(&manifest.app_id);
     let wm_class = sanitize_desktop_val(wm_class_raw);
     let categories = if manifest.is_game { "Game;" } else { "Utility;" };
-    let (exec_suffix, mime_line) = if manifest.mime_types.is_empty() {
-        (String::new(), String::new())
-    } else {
-        let mut joined = manifest.mime_types.join(";");
-        if !joined.ends_with(';') {
-            joined.push(';');
-        }
-        (" %u".to_owned(), format!("MimeType={joined}\n"))
-    };
-    format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk compat launch {}{}\nIcon={}\nCategories={}\n{}StartupWMClass={}\nX-NeoDesk-Compat=windows\n",
-        clean_name, manifest.app_id, exec_suffix, icon_line, categories, mime_line, wm_class
-    )
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk compat launch {}\nIcon={}\nCategories={}\nStartupWMClass={}\nX-NeoDesk-Compat=windows\n",
+        clean_name, manifest.app_id, icon_line, categories, wm_class
+    );
+    // any app can be chosen for a file, as on Windows, but a game only for what it registered
+    if manifest.is_game && manifest.mime_types.is_empty() {
+        return entry;
+    }
+    entry_with_types(&entry, &manifest.mime_types.iter().cloned().collect())
 }
 
 /// Atomically persist `manifest.toml` inside `prefix_path`.
@@ -1885,6 +1882,7 @@ mod tests {
         assert!(core_reg.contains("\"Courier New\"=-"));
 
         let entry = render_desktop_entry(&manifest);
+        assert_eq!(entry.contains("--files %U"), !manifest.is_game, "any app can be chosen for a file, no game");
         assert!(entry.contains("Exec=neodesk compat launch demo"));
         assert!(entry.contains("StartupWMClass=demo.exe"));
 
@@ -2055,7 +2053,7 @@ mod tests {
 
         let desktop_text = render_desktop_entry(&manifest);
         assert!(desktop_text.contains("MimeType=application/pdf;text/plain;"));
-        assert!(desktop_text.contains("Exec=neodesk compat launch demo-app %u"));
+        assert!(desktop_text.contains("Exec=neodesk compat launch demo-app --files %U\n"));
         assert!(desktop_text.contains("StartupWMClass=Demo_Studio.exe"));
 
         save_manifest(&pfx, &manifest).expect("save manifest");

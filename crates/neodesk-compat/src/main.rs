@@ -9,10 +9,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use gio::prelude::*;
+use neodesk_compat::open_files::{REFRESH_OPTION, file_of};
 use neodesk_compat::{
     discover_games, extract_exe_thumbnail, inspect_file, inspection_to_json, launch_installed_app_with_args,
     list_installed_apps, uninstall_installed_app, window,
 };
+use neodesk_compat_core::file_types::FILES_OPTION;
 use neodesk_compat_core::games::GameModeCapabilities;
 use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{self, CONSOLE_SYSTEMS};
@@ -75,6 +77,16 @@ fn check_compat_launch(
     } else {
         Err(format!("launching '{display_name}' is restricted by your administrator."))
     }
+}
+
+/// The files and links after [`FILES_OPTION`], None if the app is started without any.
+fn files_to_open(policy: &AccountRestrictions, arguments: &[&str]) -> Result<Option<Vec<String>>, String> {
+    let Some((&FILES_OPTION, files)) = arguments.split_first() else { return Ok(None) };
+    let is_permitted = |target: &&str| file_of(target).is_none_or(|file| is_path_permitted(policy, &file));
+    if let Some(target) = files.iter().find(|target| !is_permitted(target)) {
+        return Err(format!("access to '{target}' is restricted by your administrator."));
+    }
+    Ok((!files.is_empty()).then(|| files.iter().map(|target| (*target).to_owned()).collect()))
 }
 
 fn check_file_launch(policy: &AccountRestrictions, path: &Path) -> Result<(), String> {
@@ -152,7 +164,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--version | --configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --warm-base-prefix | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--version | --configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --warm-base-prefix | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID [ARGS...|--files FILES...] | --launch-in APP_ID EXE [ARGS...|--files FILES...] | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -844,11 +856,34 @@ fn main() -> ExitCode {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
             }
-            window::OpenMode::LaunchInPrefix {
-                app_id: (*app_id).to_owned(),
-                executable: PathBuf::from(exe),
-                args: rest.iter().map(|s| (*s).to_owned()).collect(),
+            let files = match files_to_open(&policy, rest) {
+                Ok(files) => files,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            match files {
+                Some(files) => window::OpenMode::OpenFiles {
+                    app_id: (*app_id).to_owned(),
+                    program: Some(PathBuf::from(exe)),
+                    files,
+                },
+                None => window::OpenMode::LaunchInPrefix {
+                    app_id: (*app_id).to_owned(),
+                    executable: PathBuf::from(exe),
+                    args: rest.iter().filter(|arg| **arg != FILES_OPTION).map(|s| (*s).to_owned()).collect(),
+                },
             }
+        }
+        [REFRESH_OPTION, app_id] => {
+            return match neodesk_compat::open_files::refresh_when_saved(&dirs, app_id) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    ExitCode::FAILURE
+                }
+            };
         }
         ["--launch" | "launch", app_id, rest @ ..] => {
             let exec = installed_exec_for(&dirs, app_id);
@@ -856,9 +891,19 @@ fn main() -> ExitCode {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
             }
-            window::OpenMode::LaunchInstalled {
-                app_id: (*app_id).to_owned(),
-                extra_args: rest.iter().map(|s| (*s).to_owned()).collect(),
+            let files = match files_to_open(&policy, rest) {
+                Ok(files) => files,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            match files {
+                Some(files) => window::OpenMode::OpenFiles { app_id: (*app_id).to_owned(), program: None, files },
+                None => window::OpenMode::LaunchInstalled {
+                    app_id: (*app_id).to_owned(),
+                    extra_args: rest.iter().filter(|arg| **arg != FILES_OPTION).map(|s| (*s).to_owned()).collect(),
+                },
             }
         }
         ["--uninstall" | "uninstall", app_id] => match uninstall_installed_app(&dirs, app_id) {
@@ -989,6 +1034,13 @@ mod tests {
         .sanitized();
 
         assert!(check_compat_launch(&allowlist, "neodesk-win-calc", "calc", "calc.exe", "calc").is_ok());
+        let both = ["/home/kid/one.txt", "https://example.com/"];
+        assert_eq!(
+            files_to_open(&allowlist, &[FILES_OPTION, both[0], both[1]]),
+            Ok(Some(both.map(str::to_owned).into()))
+        );
+        assert!(files_to_open(&allowlist, &[FILES_OPTION, both[0], "file:///home/admin/a%20b.txt"]).is_err());
+        assert_eq!(files_to_open(&allowlist, &[FILES_OPTION]), Ok(None));
         assert!(check_compat_launch(&allowlist, "neodesk-win-steam", "steam", "steam.exe", "steam").is_err());
         assert!(
             check_compat_launch(

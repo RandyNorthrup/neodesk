@@ -17,6 +17,7 @@ pub mod clickonce;
 pub mod hub;
 pub mod msstore;
 pub mod office_c2r;
+pub mod open_files;
 pub mod pkgmgr;
 pub mod provision;
 pub mod runners;
@@ -785,8 +786,7 @@ pub fn resolve_enclosing_prefix_manifest(
     if let Some(stem) = exe_path.file_stem().and_then(|s| s.to_str()) {
         stem.clone_into(&mut manifest.name);
     }
-    manifest.args =
-        extra_args.iter().map(|a| if Path::new(a).is_file() { unix_to_wine_path(a) } else { a.clone() }).collect();
+    manifest.args = open_files::windows_arguments(&pfx, extra_args);
     Some(manifest)
 }
 
@@ -812,8 +812,7 @@ pub fn manifest_for_exe_in_prefix(
     } else if let Some(stem) = exe_path.file_stem().and_then(|s| s.to_str()) {
         stem.clone_into(&mut manifest.name);
     }
-    manifest.args =
-        extra_args.iter().map(|a| if Path::new(a).is_file() { unix_to_wine_path(a) } else { a.clone() }).collect();
+    manifest.args = open_files::windows_arguments(&pfx, extra_args);
     Ok(manifest)
 }
 
@@ -1764,10 +1763,11 @@ pub fn run_installer_and_register_with_progress(
                 .or(manifest.icon_path.as_ref())
                 .map_or_else(|| "application-x-ms-dos-executable".to_owned(), |p| p.to_string_lossy().into_owned());
             let wm_class = extra.executable.file_name().and_then(|n| n.to_str()).unwrap_or(&extra_slug);
-            let escaped_exe = extra.executable.to_string_lossy().replace('"', "\\\"");
+            let escaped_exe = extra.executable.to_string_lossy().replace('"', "\\\"").replace('%', "%%");
             let desktop_text = format!(
-                "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk-compat \"{}\"\nIcon={}\nCategories={}\nStartupWMClass={}\nX-NeoDesk-Compat=windows\n",
+                "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk-compat --launch-in {} \"{}\"\nIcon={}\nCategories={}\nStartupWMClass={}\nX-NeoDesk-Compat=windows\n",
                 extra.name,
+                manifest.app_id,
                 escaped_exe,
                 icon_line,
                 if manifest.is_game { "Game;" } else { "Utility;" },
@@ -1779,6 +1779,7 @@ pub fn run_installer_and_register_with_progress(
             }
         }
         save_manifest(&pfx, &manifest).map_err(|err| format!("update manifest after install: {err}"))?;
+        open_files::refresh_later(&manifest.app_id);
     }
 
     Ok(manifest)
@@ -1901,7 +1902,8 @@ pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: 
         argv.push("--nosplash".to_owned());
     }
     argv.extend(manifest.args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
-    argv.extend(extra_args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
+    let extra_args = open_files::windows_arguments(&pfx, extra_args);
+    argv.extend(extra_args.into_iter().filter(|a| !a.is_empty() && !a.contains('\0')));
     if !runner.is_umu {
         warm_wineserver_keepalive(&pfx, &env);
     }
@@ -2018,23 +2020,18 @@ pub fn update_all_adobe_prefixes(dirs: &XdgDirs, quiet: bool) -> Vec<(String, St
 }
 
 pub(crate) fn any_wine_process_in_prefix(wine_pfx: &Path) -> bool {
-    let target_pfx = wine_pfx.to_string_lossy();
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !name.to_str().is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit())) {
-            continue;
-        }
-        if let Ok(env_bytes) = fs::read(entry.path().join("environ")) {
-            let env_str = String::from_utf8_lossy(&env_bytes);
-            if env_str.split('\0').any(|kv| kv.strip_prefix("WINEPREFIX=").is_some_and(|v| v == target_pfx.as_ref())) {
-                return true;
-            }
-        }
-    }
-    false
+    let Ok(entries) = fs::read_dir("/proc") else { return false };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .any(|pid| is_wine_process_in_prefix(pid, wine_pfx))
+}
+
+pub(crate) fn is_wine_process_in_prefix(pid: u32, wine_pfx: &Path) -> bool {
+    let wine_pfx = wine_pfx.to_string_lossy();
+    fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| {
+        String::from_utf8_lossy(&env).split('\0').any(|kv| kv.strip_prefix("WINEPREFIX=") == Some(wine_pfx.as_ref()))
+    })
 }
 
 /// Keep `office_c2r.reg`'s `LogPixels` and `FontSmoothingType` in sync with `effective_dpi` while
@@ -2759,6 +2756,7 @@ pub fn uninstall_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), Strin
     {
         let _ = writeln!(std::io::stderr(), "neodesk-compat: save package ledger during uninstall: {err}");
     }
+    open_files::remove(dirs, app_id);
     let _ = prune_orphaned_windows_launchers(dirs);
     res
 }

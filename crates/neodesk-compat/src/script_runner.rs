@@ -467,6 +467,7 @@ pub fn execute_install_script<S: std::hash::BuildHasher>(
     manifest.desktop_entry = Some(desktop_path.clone());
     let _ = fs::write(&desktop_path, render_desktop_entry(&manifest));
     save_manifest(&pfx_root, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
+    crate::open_files::refresh_later(&manifest.app_id);
     let _ = fs::remove_dir_all(&cache_dir);
     Ok(manifest)
 }

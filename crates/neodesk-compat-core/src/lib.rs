@@ -9,6 +9,7 @@
 //! - [`lnk`]: Pure-Rust Windows `.lnk` (`MS-SHLLINK`) Shell Link parser replacing `winemenubuilder.exe`.
 //! - [`prefix`]: Isolated per-app Wine 11 (`winewayland.drv`) / GE-Proton (`umu-run`) prefix lifecycle,
 //!   `HiDPI` & user-folder sync, theme palette sync, Start Menu `.lnk` discovery, and atomic 1-click uninstall.
+//! - [`registry`] and [`file_types`]: the file and link types that an app registered, so that it opens them here too.
 //! - [`rom`]: Native 1-click console ROM engine covering 43 systems with header fingerprinting,
 //!   optional firmware vault + legal setup guides, per-ROM settings, and live slide-down menu control.
 //! - [`games`]: Unified multi-drive Steam, Epic, GOG, Amazon, native Linux, standalone, and ROM library indexer
@@ -20,6 +21,7 @@
 pub mod android;
 pub mod ble_hci;
 pub mod clickonce;
+pub mod file_types;
 pub mod games;
 pub mod installer_script;
 pub mod lnk;
@@ -29,4 +31,5 @@ pub mod pe;
 pub mod pkgmgr;
 pub mod prefix;
 pub mod recipes;
+pub mod registry;
 pub mod rom;
