@@ -18,7 +18,7 @@ use neodesk_explorer_core::{names, natural};
 use serde_json::Value;
 
 fn cases(name: &str) -> Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance").join(name);
+    let file = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/conformance").join(name);
     let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
 }

@@ -493,7 +493,8 @@ impl BluetoothService for FakeBluetooth {
 /// It cannot be read (a test's failure).
 #[must_use]
 pub fn pipewire_dump() -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/pipewire/dump.json");
+    let path =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/fixtures/pipewire/dump.json");
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 

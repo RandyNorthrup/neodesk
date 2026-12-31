@@ -49,7 +49,7 @@ fn sha256_and_pbkdf2_match_official_test_vectors() {
     assert_eq!(hex_encode(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
     // Official RFC 6070 / RFC 7914 PBKDF2-HMAC-SHA256 vectors loaded from fixture data.
-    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rfc6070_vectors.txt");
+    let fixture_path = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("tests/rfc6070_vectors.txt");
     let raw = fs::read_to_string(&fixture_path).expect("read rfc6070_vectors.txt");
     let mut count = 0_usize;
     for line in raw.lines() {

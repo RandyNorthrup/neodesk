@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn units_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/systemd")
+    Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../data/systemd")
 }
 
 fn parse_unit(path: &Path) -> BTreeMap<(String, String), String> {
@@ -192,7 +192,7 @@ fn systemd_analyze_accepts_every_packaged_unit() {
 
 #[test]
 fn every_packaged_systemd_unit_is_installed_by_pkgbuild() {
-    let pkgbuild_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/arch/PKGBUILD");
+    let pkgbuild_path = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../packaging/arch/PKGBUILD");
     let pkgbuild = fs::read_to_string(&pkgbuild_path).expect("read packaging/arch/PKGBUILD");
     for entry in fs::read_dir(units_dir()).expect("read data/systemd") {
         let path = entry.expect("entry").path();
@@ -208,7 +208,7 @@ fn every_packaged_systemd_unit_is_installed_by_pkgbuild() {
 
 #[test]
 fn greetd_silent_handoff_never_deadlocks_on_plymouth_quit_wait() {
-    let greetd_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/greetd");
+    let greetd_dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../data/greetd");
     let silent = parse_unit(&greetd_dir.join("greetd-silent.conf"));
     assert!(
         !get(&silent, "Unit", "After").contains("plymouth-quit-wait.service"),

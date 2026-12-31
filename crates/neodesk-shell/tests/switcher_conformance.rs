@@ -18,7 +18,8 @@ use neodesk_shell::switcher::model::{self, Area, Entry};
 use serde_json::{Value, json};
 
 fn cases() -> Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/switcher_cases.json");
+    let file =
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/conformance/switcher_cases.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
 }
 

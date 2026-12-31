@@ -17,7 +17,8 @@ use neodesk_core::{paths, pyrepr};
 use serde_json::Value;
 
 fn cases() -> Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/theme_cases.json");
+    let file =
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/conformance/theme_cases.json");
     let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
 }

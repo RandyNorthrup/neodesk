@@ -18,7 +18,8 @@ use neodesk_services::players::{Bus, Players};
 use serde_json::{Value, json};
 
 fn cases() -> Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/services_cases.json");
+    let file =
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/conformance/services_cases.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
 }
 
