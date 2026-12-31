@@ -3194,7 +3194,7 @@ index 3c61802..ba62403 100644
                                 int *needs_close, enum server_fd_type *type, unsigned int *options );
  extern int wine_server_receive_fd( obj_handle_t *handle );
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..150f200 100644
+index b9e8bac..49cddcb 100644
 --- a/server/fd.c
 +++ b/server/fd.c
 @@ -100,6 +100,7 @@
@@ -3695,7 +3695,7 @@ index b9e8bac..150f200 100644
      if (!(base_name = mem_alloc( len )))
          return;
      memcpy( base_name, fd->unix_name, len - 1 );
-@@ -3513,6 +3845,539 @@ DECL_HANDLER(set_fd_name_info)
+@@ -3513,6 +3845,533 @@ DECL_HANDLER(set_fd_name_info)
      if (root_fd) release_object( root_fd );
  }
  
@@ -3953,13 +3953,7 @@ index b9e8bac..150f200 100644
 +        !normalize_abs_unix_path( client_abs, norm_client, sizeof(norm_client) ))
 +        return 0;
 +
-+    if (!strcmp( norm_raw, norm_client )) return 1;
-+    {
-+        char rr[4096], rc[4096];
-+        if (realpath( norm_raw, rr ) && realpath( norm_client, rc ) && !strcmp( rr, rc ))
-+            return 1;
-+    }
-+    return 0;
++    return !strcmp( norm_raw, norm_client );
 +}
 +
 +/* replace a file or empty directory with a unix symbolic link (or materialize a link placeholder) */
