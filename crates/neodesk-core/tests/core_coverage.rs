@@ -265,19 +265,16 @@ fn theme_apply_adopts_applies_reloads_and_restores_all_surfaces_byte_for_byte() 
     assert!(!dirs.data_home.join("themes/NeoDesk").exists());
     assert!(apply::load_state(&dirs).expect("empty after restore").is_empty());
 
-    // 4. Error branches: missing papirus, missing hyprland.lua, failing sddm helper, corrupt state JSON.
+    // 4. Error branches: missing papirus, failing sddm helper, absent hyprland.lua skipped cleanly (#369), corrupt state JSON.
     let mut err_ctx = Context::new(dirs.clone(), apply::State::new());
     err_ctx.icon_source = tmp.path().join("no-such-papirus");
     err_ctx.runner = Some(Box::new(|_, _| CommandResult { code: 1, out: "denied".to_owned() }));
     fs::remove_file(&hypr_path).expect("rm hypr");
-    let err_report = apply::apply_theme(
-        &slate,
-        &["icons".to_owned(), "hyprland".to_owned(), "sddm".to_owned()],
-        &mut err_ctx,
-        &rose,
-    )
-    .expect("err_report");
-    assert_eq!(err_report.failed.len(), 3);
+    let targets = ["icons".to_owned(), "hyprland".to_owned(), "sddm".to_owned()];
+    let err_report = apply::apply_theme(&slate, &targets, &mut err_ctx, &rose).expect("err_report");
+    assert_eq!(err_report.failed.len(), 2);
+    assert_eq!(err_report.done, Vec::<String>::new());
+    assert!(!dirs.config_home.join("neodesk/generated/hyprland-colors.lua").exists());
 
     fs::write(dirs.state_dir().join(apply::STATE_FILE), "not-json").expect("corrupt");
     assert!(apply::load_state(&dirs).is_err());
