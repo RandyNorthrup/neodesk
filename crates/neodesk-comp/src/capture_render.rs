@@ -45,7 +45,7 @@ use smithay::wayland::shm::with_buffer_contents_mut;
 use wayland_protocols::ext::image_copy_capture::v1::server::ext_image_copy_capture_frame_v1::FailureReason;
 use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::Flags as ScreencopyFlags;
 
-use crate::backend::surface_cursor_hotspot;
+use crate::backend::{LayerPart, surface_cursor_hotspot};
 use crate::blur::{BlurElement, BlurMarker, BlurShaders, layer_uses_fullscreen_glass_blur};
 use crate::cursor::CursorThemeCache;
 use crate::protocols::{PendingCapture, PendingScreencopy};
@@ -314,6 +314,14 @@ fn build_capture_output_elements(
         push_capture_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut elements, &mut markers);
     }
 
+    for (popup, location) in crate::backend::window_popups_front_to_back(state, &render_output) {
+        let location = (location - out_geo.loc).to_physical_precise_round(scale);
+        elements.extend(
+            render_elements_from_surface_tree(renderer, popup.wl_surface(), location, scale, 1.0, Kind::Unspecified)
+                .into_iter()
+                .map(CaptureOutputElement::Surface),
+        );
+    }
     let now = std::time::Instant::now();
     for window in state.space.elements().rev() {
         if !state.window_belongs_to_output(window, &render_output) {
@@ -328,7 +336,7 @@ fn build_capture_output_elements(
             .find(|m| m.window == *window)
             .and_then(|m| m.active_visual_rect(now))
             .map_or(win_loc, |r| r.loc);
-        let mut bbox = window.bbox_with_popups();
+        let mut bbox = window.bbox();
         let geom_loc = window.geometry().loc;
         bbox.loc += visual_loc - geom_loc;
         if !out_geo.overlaps(bbox) {
@@ -336,22 +344,6 @@ fn build_capture_output_elements(
         }
         let Some(surface) = window.wl_surface() else { continue };
         let render_loc: Point<i32, Physical> = (visual_loc - geom_loc - out_geo.loc).to_physical_precise_round(scale);
-        for (popup, popup_offset) in PopupManager::popups_for_surface(&surface) {
-            let popup_loc: Point<i32, Physical> =
-                (visual_loc + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
-            elements.extend(
-                render_elements_from_surface_tree(
-                    renderer,
-                    popup.wl_surface(),
-                    popup_loc,
-                    scale,
-                    1.0,
-                    Kind::Unspecified,
-                )
-                .into_iter()
-                .map(CaptureOutputElement::Surface),
-            );
-        }
         elements.extend(
             render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, Kind::Unspecified)
                 .into_iter()
@@ -409,19 +401,22 @@ fn push_capture_layer_elements(
     out: &mut Vec<CaptureOutputElement>,
     markers: &mut Vec<BlurMarker>,
 ) {
-    for layer in crate::backend::ordered_layers_front_to_back(layer_map, target) {
+    for (layer, part) in crate::backend::layer_parts_front_to_back(layer_map, target) {
         let Some(geo) = layer_map.layer_geometry(layer) else { continue };
         let origin: Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
         let surface = layer.wl_surface();
-        let fullscreen_blur = layer_uses_fullscreen_glass_blur(layer.namespace());
-        for (popup, popup_offset) in PopupManager::popups_for_surface(surface) {
-            let offset: Point<i32, Physical> = (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
-            push_capture_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
+        if part == LayerPart::Popups {
+            for (popup, popup_offset) in PopupManager::popups_for_surface(surface) {
+                let offset: Point<i32, Physical> =
+                    (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
+                push_capture_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
+            }
+            continue;
         }
         let before = markers.len();
         let surf_start = out.len();
         push_capture_surface_tree(surface, origin, scale, renderer, out, markers);
-        if fullscreen_blur {
+        if layer_uses_fullscreen_glass_blur(layer.namespace()) {
             if let Some(m) = markers.get_mut(before) {
                 m.masked = false;
             } else {

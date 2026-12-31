@@ -26,7 +26,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent};
 use smithay::desktop::space::render_output;
 use smithay::desktop::utils::under_from_surface_tree;
-use smithay::desktop::{PopupManager, WindowSurfaceType, layer_map_for_output};
+use smithay::desktop::{PopupKind, PopupManager, WindowSurfaceType, layer_map_for_output};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorImageSurfaceData, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
     GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
@@ -687,6 +687,28 @@ pub(crate) fn window_popup_under_on_output(
     None
 }
 
+/// The popups (menus, tooltips) of all windows on `output` and where their surfaces are, the front ones first. A window
+/// that is moving to its place takes them along.
+pub(crate) fn window_popups_front_to_back(
+    state: &NeoDeskComp,
+    output: &Output,
+) -> Vec<(PopupKind, Point<i32, Logical>)> {
+    let now = std::time::Instant::now();
+    let mut popups = Vec::new();
+    for window in state.space.elements().rev().filter(|window| state.window_belongs_to_output(window, output)) {
+        let (Some(location), Some(surface)) = (state.space.element_location(window), window.wl_surface()) else {
+            continue;
+        };
+        let managed = state.windows.iter().find(|managed| managed.window == *window && !managed.fullscreen);
+        let origin = managed.and_then(|managed| managed.active_visual_rect(now)).map_or(location, |rect| rect.loc);
+        popups.extend(PopupManager::popups_for_surface(&surface).map(|(popup, offset)| {
+            let location = origin + offset - popup.geometry().loc;
+            (popup, location)
+        }));
+    }
+    popups
+}
+
 /// Layer namespace for the NeoDesk Polkit administrator authentication modal, which must always
 /// stack above Settings and other `Layer::Overlay` sheets for rendering, pointer hits, and keyboard focus.
 const POLKIT_LAYER_NAMESPACE: &str = "neodesk-polkit";
@@ -706,14 +728,43 @@ pub(crate) fn ordered_layers_front_to_back(
     target: Layer,
 ) -> Vec<&smithay::desktop::LayerSurface> {
     let mut ordered: Vec<&smithay::desktop::LayerSurface> = map.layers_on(target).rev().collect();
-    if target == Layer::Overlay {
-        ordered.sort_by_key(|layer| match layer.namespace() {
-            KEYBOARD_LAYER_NAMESPACE => 0,
-            POLKIT_LAYER_NAMESPACE => 1,
-            _ => 2,
-        });
-    }
+    ordered.sort_by_key(|layer| layer_rank(target, layer));
     ordered
+}
+
+/// The rank of `layer` among the surfaces on `target`; the lowest is in front.
+fn layer_rank(target: Layer, layer: &smithay::desktop::LayerSurface) -> u8 {
+    match (target, layer.namespace()) {
+        (Layer::Overlay, KEYBOARD_LAYER_NAMESPACE) => 0,
+        (Layer::Overlay, POLKIT_LAYER_NAMESPACE) => 1,
+        _ => 2,
+    }
+}
+
+/// What a layer surface brings to the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayerPart {
+    /// Its popups: menus and tooltips.
+    Popups,
+    /// The bar or panel itself.
+    Surface,
+}
+
+/// Everything on `target`, strictly front-to-back: the popups of all surfaces of one rank, then these surfaces. So a
+/// tooltip of the bar is in front of the strip below the bar, but nothing gets in front of the password prompt.
+///
+/// Drawing, clicks and the keyboard focus all follow this one order.
+pub(crate) fn layer_parts_front_to_back(
+    map: &smithay::desktop::LayerMap,
+    target: Layer,
+) -> Vec<(&smithay::desktop::LayerSurface, LayerPart)> {
+    ordered_layers_front_to_back(map, target)
+        .chunk_by(|a, b| layer_rank(target, a) == layer_rank(target, b))
+        .flat_map(|rank| {
+            let part = |part| rank.iter().map(move |layer| (*layer, part));
+            part(LayerPart::Popups).chain(part(LayerPart::Surface))
+        })
+        .collect()
 }
 
 /// Return the single highest-priority mapped (`has_buffer`) layer surface requesting exclusive
@@ -739,6 +790,23 @@ pub(crate) fn topmost_exclusive_layer(state: &NeoDeskComp) -> Option<WlSurface> 
     None
 }
 
+/// The surface of this part of `layer` under `pos`, and its global origin.
+fn layer_part_under(
+    layer: &smithay::desktop::LayerSurface,
+    part: LayerPart,
+    layer_origin: Point<i32, Logical>,
+    pos: Point<f64, Logical>,
+) -> Option<(WlSurface, Point<f64, Logical>)> {
+    match part {
+        LayerPart::Popups => popup_surface_under(layer.wl_surface(), layer_origin, pos),
+        LayerPart::Surface => {
+            let types = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
+            let (surface, at) = layer.surface_under(pos - layer_origin.to_f64(), types)?;
+            Some((surface, (layer_origin + at).to_f64()))
+        }
+    }
+}
+
 /// Hit-test a `wlr-layer-shell` layer (and its `xdg_popup`s) on the output containing `pos`, respecting
 /// each surface's input region in strict front-to-back stacking order.
 pub(crate) fn layer_surface_under(
@@ -754,23 +822,12 @@ pub(crate) fn layer_surface_under(
             continue;
         }
         let map = layer_map_for_output(output);
-        let ordered = ordered_layers_front_to_back(&map, target_layer);
-        // Check layer popups first so a dropdown extending beyond the bar/panel still receives input.
-        for layer in &ordered {
-            if let Some(layer_geo) = map.layer_geometry(layer) {
-                let layer_origin = out_geo.loc + layer_geo.loc;
-                if let Some(hit) = popup_surface_under(layer.wl_surface(), layer_origin, pos) {
-                    return Some(hit);
-                }
-            }
-        }
-        for layer in &ordered {
+        for (layer, part) in layer_parts_front_to_back(&map, target_layer) {
             let Some(layer_geo) = map.layer_geometry(layer) else {
                 continue;
             };
-            let layer_origin = out_geo.loc + layer_geo.loc;
-            if let Some((surf, surf_loc)) = layer.surface_under(pos - layer_origin.to_f64(), WindowSurfaceType::ALL) {
-                return Some((surf, (layer_origin + surf_loc).to_f64()));
+            if let Some(hit) = layer_part_under(layer, part, out_geo.loc + layer_geo.loc, pos) {
+                return Some(hit);
             }
         }
     }
@@ -792,21 +849,11 @@ pub(crate) fn layer_focus_under(
             continue;
         }
         let map = layer_map_for_output(output);
-        let ordered = ordered_layers_front_to_back(&map, target_layer);
-        for layer in &ordered {
-            if let Some(layer_geo) = map.layer_geometry(layer) {
-                let layer_origin = out_geo.loc + layer_geo.loc;
-                if popup_surface_under(layer.wl_surface(), layer_origin, pos).is_some() {
-                    return Some((layer.wl_surface().clone(), layer.cached_state().keyboard_interactivity));
-                }
-            }
-        }
-        for layer in &ordered {
+        for (layer, part) in layer_parts_front_to_back(&map, target_layer) {
             let Some(layer_geo) = map.layer_geometry(layer) else {
                 continue;
             };
-            let layer_origin = out_geo.loc + layer_geo.loc;
-            if layer.surface_under(pos - layer_origin.to_f64(), WindowSurfaceType::ALL).is_some() {
+            if layer_part_under(layer, part, out_geo.loc + layer_geo.loc, pos).is_some() {
                 return Some((layer.wl_surface().clone(), layer.cached_state().keyboard_interactivity));
             }
         }
@@ -1047,6 +1094,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             }
             if bstate == ButtonState::Pressed {
                 let pos = state.pointer_location;
+                state.close_menus_for_press(pos);
                 if state.try_begin_pointer_grab(button) {
                     return;
                 }

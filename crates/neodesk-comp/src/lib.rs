@@ -22,6 +22,7 @@ pub mod handlers;
 pub mod input_prefs;
 pub mod ipc;
 pub mod layout;
+mod menus;
 pub mod protocols;
 pub mod smooth_scroll;
 pub mod state;
