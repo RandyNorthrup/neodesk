@@ -1072,11 +1072,11 @@ DRILLS = [
         "Settings error banners clear when closing or switching pages and notices auto-dismiss (#363)",
         "crates/neodesk-shell/src/settings/page.rs",
         (
-            "            // Clear any banner and held-key state when closing Settings or switching to another page"
-            " (`#363`).\n"
+            "            self.clear_highlight();\n"
             "            self.show_message(None);\n"
+            "            self.inner.keys_held.borrow_mut().clear();\n"
         ),
-        "            // drill: leave banner visible\n",
+        ("            self.clear_highlight();\n            self.inner.keys_held.borrow_mut().clear();\n"),
         _pytest("tests/ui/test_shell_settings.py", "-k", "messages_clear_and_saved_text_field_updates_while_focused"),
         r"error survived switching|error came back after closing",
     ),

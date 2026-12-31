@@ -10,7 +10,7 @@
 //! prompt, a slow tool) holds up only Settings, never the desktop's other surfaces or its socket.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use futures_channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -80,8 +80,13 @@ struct LiveRows {
     title_counts: HashMap<String, usize>,
 }
 
-/// Key identifying a dynamic group child across readings: `(control_label, label_occurrence)`.
-type GroupKey = (String, usize);
+/// Identity of a dynamic group child across readings: backend [`Control::key`] when supplied (preventing renumbered
+/// labels like `"Firefox 1"`/`"Firefox 2"` from inheriting a vanished stream's [`ControlId`]), otherwise its label.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum GroupKey {
+    Identity(String),
+    Label(String),
+}
 
 /// One live child inside a Group control.
 struct LiveGroupChild {
@@ -93,7 +98,7 @@ struct LiveGroupChild {
 struct LiveGroup {
     by_key: HashMap<GroupKey, LiveGroupChild>,
     children: Vec<ControlId>,
-    label_counts: HashMap<String, usize>,
+    key_counts: HashMap<GroupKey, usize>,
 }
 
 /// A built section's control list, kept so live refreshes can rebuild search items (`#314`).
@@ -164,10 +169,8 @@ impl Built {
                 Kind::Meter { level: c.level.clone() }
             }
             Control::Group(c) => {
-                self.groups.insert(
-                    id,
-                    LiveGroup { by_key: HashMap::new(), children: Vec::new(), label_counts: HashMap::new() },
-                );
+                self.groups
+                    .insert(id, LiveGroup { by_key: HashMap::new(), children: Vec::new(), key_counts: HashMap::new() });
                 Kind::Group { empty: c.empty.clone() }
             }
             Control::Arrangement(_) => Kind::Arrangement,
@@ -272,7 +275,7 @@ fn search_items(spec: &PageSpec, basic: &[Section], advanced: &[Section]) -> Vec
     items
 }
 
-fn collect_hidden_ids(readings: &[Reading], hidden: &mut std::collections::HashSet<ControlId>) {
+fn collect_hidden_ids(readings: &[Reading], hidden: &mut HashSet<ControlId>) {
     for (id, reading) in readings {
         match reading {
             Ok(Value::Hidden) => {
@@ -290,11 +293,7 @@ fn collect_hidden_ids(readings: &[Reading], hidden: &mut std::collections::HashS
     }
 }
 
-fn built_search_items(
-    spec: &PageSpec,
-    built: &Built,
-    hidden: &std::collections::HashSet<ControlId>,
-) -> Vec<SearchItem> {
+fn built_search_items(spec: &PageSpec, built: &Built, hidden: &HashSet<ControlId>) -> Vec<SearchItem> {
     let mut items = Vec::new();
     for section in &built.sections {
         for &id in &section.controls {
@@ -310,7 +309,7 @@ fn push_built_control_search_items(
     section_title: &str,
     advanced: bool,
     id: ControlId,
-    hidden: &std::collections::HashSet<ControlId>,
+    hidden: &HashSet<ControlId>,
     items: &mut Vec<SearchItem>,
 ) {
     if hidden.contains(&id) {
@@ -471,7 +470,7 @@ impl Registry {
         };
         let readings: Vec<Reading> = order.into_iter().map(|id| (id, self.read(page, id, editing))).collect();
         let updated_items = if let Some(spec) = self.specs.iter().find(|s| s.id == page) {
-            let mut hidden = std::collections::HashSet::new();
+            let mut hidden = HashSet::new();
             collect_hidden_ids(&readings, &mut hidden);
             let mut built_map = self.built.borrow_mut();
             built_map.get_mut(page).and_then(|built| {
@@ -587,9 +586,10 @@ impl Registry {
         views
     }
 
-    /// A Group's reading: keeps the [`ControlId`] of every child that stayed (same label, description, and control
-    /// shape, with unchanged label multiplicity) while replacing its underlying [`Control`] closure so recreated
-    /// backend streams (e.g. App volumes) are never driven through stale closures (`#362`).
+    /// A Group's reading: keeps the [`ControlId`] of every child that stayed (same unique identity/label, description,
+    /// and control shape) while replacing its underlying [`Control`] closure so recreated backend streams (e.g. App
+    /// volumes) are never driven through stale closures, and renumbered or duplicate-label siblings never inherit a
+    /// vanished sibling's [`ControlId`] (`#362`).
     fn group(&self, page: &str, id: ControlId, controls: Vec<Control>, editing: &[ControlId]) -> Value {
         let (rebuilt, children) = {
             let mut built = self.built.borrow_mut();
@@ -599,28 +599,26 @@ impl Registry {
             let prev = built.groups.remove(&id).unwrap_or(LiveGroup {
                 by_key: HashMap::new(),
                 children: Vec::new(),
-                label_counts: HashMap::new(),
+                key_counts: HashMap::new(),
             });
             let mut old_by_key = prev.by_key;
             let old_children = prev.children;
-            let prev_label_counts = prev.label_counts;
-            let mut new_label_counts: HashMap<String, usize> = HashMap::new();
+            let prev_key_counts = prev.key_counts;
+            let mut new_key_counts: HashMap<GroupKey, usize> = HashMap::new();
             for control in &controls {
-                *new_label_counts.entry(control.label().to_owned()).or_insert(0) += 1;
+                *new_key_counts.entry(group_key(control)).or_insert(0) += 1;
             }
 
-            let mut seen_labels: HashMap<String, usize> = HashMap::new();
             let mut new_by_key: HashMap<GroupKey, LiveGroupChild> = HashMap::new();
             let mut views: Vec<ControlView> = Vec::with_capacity(controls.len());
             let mut new_children: Vec<ControlId> = Vec::with_capacity(controls.len());
+            let mut reused_ids: HashSet<ControlId> = HashSet::new();
             let mut structure_changed = false;
 
             for control in controls {
-                let label = control.label().to_owned();
-                let occ = *seen_labels.entry(label.clone()).and_modify(|n| *n += 1).or_insert(0);
-                let unique_stable = prev_label_counts.get(&label).copied() == Some(1)
-                    && new_label_counts.get(&label).copied() == Some(1);
-                let key = (label, occ);
+                let key = group_key(&control);
+                let unique_stable =
+                    prev_key_counts.get(&key).copied() == Some(1) && new_key_counts.get(&key).copied() == Some(1);
                 let reusable = unique_stable
                     && old_by_key.get(&key).is_some_and(|existing| {
                         built
@@ -630,6 +628,7 @@ impl Registry {
                     });
                 let (child_id, view) = if reusable && let Some(existing) = old_by_key.remove(&key) {
                     built.controls.insert(existing.id, control);
+                    reused_ids.insert(existing.id);
                     (existing.id, existing.view)
                 } else {
                     structure_changed = true;
@@ -637,13 +636,17 @@ impl Registry {
                     (view.id, view)
                 };
                 new_children.push(child_id);
-                new_by_key.insert(key, LiveGroupChild { id: child_id, view: view.clone() });
+                if new_key_counts.get(&key).copied() == Some(1) {
+                    new_by_key.insert(key, LiveGroupChild { id: child_id, view: view.clone() });
+                }
                 views.push(view);
             }
 
-            for removed in old_by_key.into_values() {
-                structure_changed = true;
-                built.remove(removed.id);
+            for old_id in &old_children {
+                if !reused_ids.contains(old_id) {
+                    structure_changed = true;
+                    built.remove(*old_id);
+                }
             }
 
             if new_children != old_children {
@@ -651,7 +654,7 @@ impl Registry {
             }
             built.groups.insert(
                 id,
-                LiveGroup { by_key: new_by_key, children: new_children.clone(), label_counts: new_label_counts },
+                LiveGroup { by_key: new_by_key, children: new_children.clone(), key_counts: new_key_counts },
             );
             (structure_changed.then_some(views), new_children)
         };
@@ -671,6 +674,14 @@ impl Registry {
             }
         }
         Value::Group { rebuilt, children: read, problem }
+    }
+}
+
+/// Stable reconciliation key for a dynamic [`Control::Group`] child.
+fn group_key(control: &Control) -> GroupKey {
+    match control.key() {
+        Some(key) => GroupKey::Identity(key.to_owned()),
+        None => GroupKey::Label(control.label().to_owned()),
     }
 }
 
@@ -1240,6 +1251,96 @@ mod tests {
         });
         let _ = drain(&mut rx);
         assert_eq!(written.borrow().as_slice(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn renumbered_stream_controls_retire_vanished_control_id() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let desktop = Desktop::new(test_dirs("renumbered-streams"), out.clone());
+        let streams: Rc<RefCell<Vec<i64>>> = Rc::new(RefCell::new(vec![10, 20, 30]));
+        let written: Rc<RefCell<Vec<i64>>> = Rc::new(RefCell::new(Vec::new()));
+        let (streams_ref, written_ref) = (Rc::clone(&streams), Rc::clone(&written));
+        let spec = PageSpec {
+            id: "sound".to_owned(),
+            title: "Sound".to_owned(),
+            icon: "audio-speakers-symbolic".to_owned(),
+            basic: Rc::new(move || {
+                let (streams, written) = (Rc::clone(&streams_ref), Rc::clone(&written_ref));
+                vec![Section::new(
+                    "Apps",
+                    vec![build::group(
+                        "App volumes",
+                        Rc::new(move || {
+                            let current = streams.borrow().clone();
+                            let controls = current
+                                .into_iter()
+                                .enumerate()
+                                .map(|(idx, stream_id)| {
+                                    let written_c = Rc::clone(&written);
+                                    let label = format!("Firefox {}", idx + 1);
+                                    build::slider(
+                                        &label,
+                                        0.0,
+                                        100.0,
+                                        1.0,
+                                        Rc::new(|| Ok(50.0)),
+                                        Rc::new(move |_| {
+                                            written_c.borrow_mut().push(stream_id);
+                                            Ok(())
+                                        }),
+                                        " %",
+                                        "",
+                                    )
+                                    .with_key(format!("stream:{stream_id}:volume"))
+                                })
+                                .collect();
+                            Ok(controls)
+                        }),
+                        "No app is playing sound",
+                        "",
+                    )],
+                )]
+            }),
+            advanced: Rc::new(Vec::new),
+        };
+        let registry = Registry::new(desktop, vec![spec], out);
+        let extract_ids = |effects: Vec<Effect>| {
+            effects
+                .into_iter()
+                .find_map(|e| match e {
+                    Effect::Readings { readings, .. } => readings.into_iter().find_map(|(_, r)| match r {
+                        Ok(Value::Group { rebuilt, .. }) => {
+                            rebuilt.map(|views| views.into_iter().map(|v| v.id).collect::<Vec<_>>())
+                        }
+                        _ => None,
+                    }),
+                    _ => None,
+                })
+                .expect("group views")
+        };
+
+        registry.handle(Command::Build("sound".to_owned()));
+        let ids1 = extract_ids(drain(&mut rx));
+        assert_eq!(ids1.len(), 3);
+
+        // Stream 10 vanishes; streams 20 and 30 renumber from "Firefox 2"/"Firefox 3" to "Firefox 1"/"Firefox 2".
+        // Stream 10's old ControlId must retire rather than inheriting stream 20's setter.
+        streams.borrow_mut().remove(0);
+        registry.handle(Command::Refresh { page: "sound".to_owned(), editing: Vec::new() });
+        let ids2 = extract_ids(drain(&mut rx));
+        assert_eq!(ids2.len(), 2);
+        assert!(!ids2.contains(&ids1[0]));
+
+        // A queued Set targeting vanished stream 10's old ControlId must be dropped, never mutating stream 20.
+        registry.handle(Command::Set {
+            page: "sound".to_owned(),
+            control: ids1[0],
+            input: Input::Number(25.0),
+            editing: Vec::new(),
+        });
+        let _ = drain(&mut rx);
+        assert_eq!(written.borrow().as_slice(), Vec::<i64>::new());
     }
 
     #[test]
