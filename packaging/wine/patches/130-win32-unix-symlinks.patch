@@ -31,10 +31,10 @@ Volume GUID mounts, invalid syntax, wrong-kind existing targets, and other
 reparse tags stay on the existing user.WINEREPARSE fallback.
 
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..35f0296 100644
+index 9cd9044..8d0b433 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
-@@ -7343,6 +7343,386 @@ out:
+@@ -7343,6 +7343,438 @@ out:
      CloseHandle( temp_dir );
  }
  
@@ -401,7 +401,59 @@ index 9cd9044..35f0296 100644
 +        RtlFreeUnicodeString( &ustr );
 +    }
 +
-+    ok( RemoveDirectoryW( sym ), "RemoveDirectoryW(dangling sym) failed: %lu\n", GetLastError() );
++    /* Security: read-only handle cannot retarget an existing symlink via FSCTL_SET_REPARSE_POINT */
++    {
++        HANDLE ro;
++        REPARSE_DATA_BUFFER *ro_data;
++        DWORD ro_size;
++
++        ro = CreateFileW( flnk, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        ok( ro != INVALID_HANDLE_VALUE, "open dangling flnk read-only failed: %lu\n", GetLastError() );
++        ro_size = init_reparse_symlink( &ro_data, L"folder2\\other.txt", SYMLINK_FLAG_RELATIVE );
++        status = NtFsControlFile( ro, NULL, NULL, NULL, &io, FSCTL_SET_REPARSE_POINT, ro_data, ro_size, NULL, 0 );
++        ok( status == STATUS_ACCESS_DENIED, "read-only retarget expected STATUS_ACCESS_DENIED, got %#lx\n", status );
++        free( ro_data );
++        CloseHandle( ro );
++
++        ro = CreateFileW( sym, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        ok( ro != INVALID_HANDLE_VALUE, "open dangling sym GENERIC_READ failed: %lu\n", GetLastError() );
++        ro_size = init_reparse_symlink( &ro_data, L"folder2", SYMLINK_FLAG_RELATIVE );
++        status = NtFsControlFile( ro, NULL, NULL, NULL, &io, FSCTL_SET_REPARSE_POINT, ro_data, ro_size, NULL, 0 );
++        ok( status == STATUS_ACCESS_DENIED, "GENERIC_READ dir retarget expected STATUS_ACCESS_DENIED, got %#lx\n", status );
++        free( ro_data );
++        CloseHandle( ro );
++    }
++
++    /* ENOTDIR: directory symlink whose target folder was replaced by a regular file stays inspectable and removable */
++    {
++        HANDLE fh, lh;
++        DWORD nw, enotdir_attr;
++
++        fh = CreateFileW( folder, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++        ok( fh != INVALID_HANDLE_VALUE, "replace removed folder with file failed: %lu\n", GetLastError() );
++        WriteFile( fh, "notadir", 7, &nw, NULL );
++        CloseHandle( fh );
++
++        enotdir_attr = GetFileAttributesW( sym );
++        ok( enotdir_attr != INVALID_FILE_ATTRIBUTES &&
++            (enotdir_attr & FILE_ATTRIBUTE_DIRECTORY) && (enotdir_attr & FILE_ATTRIBUTE_REPARSE_POINT),
++            "ENOTDIR dir symlink attrs %#lx (err %lu)\n", enotdir_attr, GetLastError() );
++
++        lh = CreateFileW( sym, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        ok( lh != INVALID_HANDLE_VALUE, "open ENOTDIR dir symlink failed: %lu\n", GetLastError() );
++        memset( rbuf, 0, sizeof(rbuf) );
++        status = NtFsControlFile( lh, NULL, NULL, NULL, &io, FSCTL_GET_REPARSE_POINT, NULL, 0, rbuf, sizeof(rbuf) );
++        ok( !status && out->ReparseTag == IO_REPARSE_TAG_SYMLINK,
++            "GET_REPARSE_POINT on ENOTDIR dir symlink status %#lx tag %#lx\n", status, out->ReparseTag );
++        CloseHandle( lh );
++
++        ok( RemoveDirectoryW( sym ), "RemoveDirectoryW(ENOTDIR sym) failed: %lu\n", GetLastError() );
++        ok( DeleteFileW( folder ), "cleanup replacement file failed: %lu\n", GetLastError() );
++    }
++
 +    ok( RemoveDirectoryW( abs_sym ), "RemoveDirectoryW(dangling abs_sym) failed: %lu\n", GetLastError() );
 +    ok( DeleteFileW( flnk ), "DeleteFileW(dangling flnk) failed: %lu\n", GetLastError() );
 +    ok( DeleteFileW( abs_flnk ), "DeleteFileW(dangling abs_flnk) failed: %lu\n", GetLastError() );
@@ -421,7 +473,7 @@ index 9cd9044..35f0296 100644
  static void test_set_io_completion_ex(void)
  {
      HANDLE completion, completion_reserve, apc_reserve;
-@@ -7538,5 +7918,6 @@ START_TEST(file)
+@@ -7538,5 +7970,6 @@ START_TEST(file)
      test_flush_buffers_file();
      test_mailslot_name();
      test_reparse_points();
@@ -429,7 +481,7 @@ index 9cd9044..35f0296 100644
      test_file_map_large_size();
  }
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index a818b15..9602f40 100644
+index a818b15..d97079f 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
 @@ -1679,31 +1679,103 @@ static BOOL fd_is_mount_point( int fd, const struct stat *st )
@@ -614,8 +666,8 @@ index a818b15..9602f40 100644
          {
 -            *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
 -            if (reparse_tag) *reparse_tag = IO_REPARSE_TAG_SYMLINK;
-+            if (is_drive || errno != ENOENT) return ret;
-+            /* dangling symbolic link: still report as a reparse point with preserved kind */
++            if (is_drive || (errno != ENOENT && errno != ENOTDIR && errno != EACCES && errno != ELOOP)) return ret;
++            /* dangling or unresolved symbolic link: still report as a reparse point with preserved kind */
 +            *st = link_st;
 +            if (symlink_is_dir_link( path ))
 +            {
@@ -1665,7 +1717,7 @@ index 3c61802..d16f652 100644
                                 int *needs_close, enum server_fd_type *type, unsigned int *options );
  extern int wine_server_receive_fd( obj_handle_t *handle );
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..2ea89b7 100644
+index b9e8bac..6b6ae3e 100644
 --- a/server/fd.c
 +++ b/server/fd.c
 @@ -1145,6 +1145,35 @@ static int is_link_name( const char *name )
@@ -1759,7 +1811,7 @@ index b9e8bac..2ea89b7 100644
  
 +#if defined(O_PATH) && defined(O_NOFOLLOW)
 +        /* allow opening a dangling or unreadable-target symbolic link when the link itself was requested */
-+        if (fd->unix_fd == -1 && (errno == ENOENT || errno == EACCES || errno == ELOOP) &&
++        if (fd->unix_fd == -1 && (errno == ENOENT || errno == ENOTDIR || errno == EACCES || errno == ELOOP) &&
 +            (options & FILE_OPEN_REPARSE_POINT) && is_link_name( name ) && !is_drive_name( name ))
 +        {
 +            fd->unix_fd = open( name, O_PATH | O_NOFOLLOW );
@@ -1978,7 +2030,7 @@ index b9e8bac..2ea89b7 100644
      if (!(base_name = mem_alloc( len )))
          return;
      memcpy( base_name, fd->unix_name, len - 1 );
-@@ -3513,6 +3699,202 @@ DECL_HANDLER(set_fd_name_info)
+@@ -3513,6 +3699,204 @@ DECL_HANDLER(set_fd_name_info)
      if (root_fd) release_object( root_fd );
  }
  
@@ -1998,7 +2050,7 @@ index b9e8bac..2ea89b7 100644
 +        set_error( STATUS_INVALID_PARAMETER );
 +        return;
 +    }
-+    if (!(fd = get_handle_fd_obj( current->process, req->handle, 0 ))) return;
++    if (!(fd = get_handle_fd_obj( current->process, req->handle, FILE_WRITE_ATTRIBUTES ))) return;
 +    if (!fd->unix_name || !fd->inode || !fd->closed || is_drive_name( fd->unix_name ))
 +    {
 +        set_error( STATUS_OBJECT_TYPE_MISMATCH );
@@ -2154,7 +2206,7 @@ index b9e8bac..2ea89b7 100644
 +
 +    new_fd = open( link_path, O_RDONLY );
 +#if defined(O_PATH) && defined(O_NOFOLLOW)
-+    if (new_fd == -1 && (errno == ENOENT || errno == EACCES || errno == ELOOP))
++    if (new_fd == -1 && (errno == ENOENT || errno == ENOTDIR || errno == EACCES || errno == ELOOP))
 +        new_fd = open( link_path, O_PATH | O_NOFOLLOW );
 +#endif
 +    if (new_fd == -1 || fstat( new_fd, &new_st ) == -1)
@@ -2164,10 +2216,12 @@ index b9e8bac..2ea89b7 100644
 +        goto fail;
 +    }
 +
-+    if (fd_rebind( fd, new_fd, &new_st, link_path ))
 +    {
-+        fd->options |= FILE_OPEN_REPARSE_POINT;
++        char *rebind_name = link_path;
 +        link_path = NULL;
++        /* fd_rebind takes ownership of rebind_name and frees it on failure */
++        if (fd_rebind( fd, new_fd, &new_st, rebind_name ))
++            fd->options |= FILE_OPEN_REPARSE_POINT;
 +    }
 +
 +fail:
