@@ -872,11 +872,14 @@ impl Page {
                 }
                 _ => {
                     let (row, focus_target) = self.build_row(control);
-                    if matches!(control.kind, Kind::Group { .. }) {
+                    if let Kind::Group { empty } = &control.kind {
                         self.inner
                             .group_meta
                             .borrow_mut()
                             .insert(control.id, GroupMeta { section: section.title.clone(), advanced, pinned: false });
+                        if empty.is_empty() {
+                            row.set_visible(false);
+                        }
                     }
                     self.inner.anchors.borrow_mut().push(RowAnchor {
                         section: section.title.clone(),
@@ -894,26 +897,16 @@ impl Page {
         if scrolling_rows.is_empty() {
             return None;
         }
-        let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let title = gtk::Label::builder().label(section.title.to_uppercase().as_str()).xalign(0.0).build();
-        title.add_css_class("accent-text");
-        title.add_css_class("settings-section");
-        holder.append(&title);
+        Some(build_section_card(&section.title, scrolling_rows))
+    }
 
-        let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        card.add_css_class("settings-section-card");
-        card.set_overflow(gtk::Overflow::Hidden);
-        attach_temporary_focus_reset(card.upcast_ref());
-        for (idx, row) in scrolling_rows.into_iter().enumerate() {
-            if idx > 0 {
-                let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
-                sep.add_css_class("settings-row-sep");
-                card.append(&sep);
-            }
-            card.append(&row);
-        }
-        holder.append(&card);
-        Some(holder)
+    /// Return `(control_label, displayed_text)` for every mapped `GtkDropDown` on this page whose button label is
+    /// ellipsized by Pango at the current allocation.
+    #[must_use]
+    pub fn ellipsized_dropdowns(&self) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        collect_ellipsized_dropdowns(self.inner.root.upcast_ref(), &mut found);
+        found
     }
 
     fn build_row(&self, control: &ControlView) -> (gtk::Box, gtk::Widget) {
@@ -996,6 +989,7 @@ impl Page {
             Kind::Choice => {
                 let menu =
                     gtk::DropDown::builder().valign(gtk::Align::Center).hexpand(self.inner.compact.get()).build();
+                menu.set_widget_name(&control.label);
                 menu.add_css_class("settings-dropdown");
                 // A long option (a date format, a time zone) widened the whole sheet, and with it every page: the
                 // menu shows the chosen option ending in "…" when it does not fit, and its list shows every option
@@ -1730,12 +1724,12 @@ impl Page {
 
         let (desired, next_empty_label): (Vec<gtk::Widget>, Option<gtk::Label>) = if !new_live.is_empty() {
             if let Some(row) = holder.parent() {
-                row.set_visible(true);
+                set_row_visible(&row, true);
             }
             (new_live.iter().map(|(_, r, _)| r.clone().upcast()).collect(), None)
         } else if !empty.is_empty() {
             if let Some(row) = holder.parent() {
-                row.set_visible(true);
+                set_row_visible(&row, true);
             }
             let lbl = empty_label.unwrap_or_else(|| {
                 let lbl = gtk::Label::builder().label(empty.as_str()).xalign(0.0).wrap(true).build();
@@ -1779,7 +1773,7 @@ impl Page {
             && empty.is_empty()
             && let Some(row) = holder.parent()
         {
-            row.set_visible(false);
+            set_row_visible(&row, false);
         }
 
         if let Some(Widget::Group { live_children, empty_label, .. }) = self.inner.widgets.borrow().get(&id) {
@@ -2307,6 +2301,101 @@ const fn entry_width_chars(compact: bool, has_file_picker: bool) -> i32 {
         (true, true) => 8,
         (true, false) => 12,
         (false, _) => TEXT_WIDTH_CHARS,
+    }
+}
+
+fn build_section_card(section_title: &str, scrolling_rows: Vec<gtk::Box>) -> gtk::Box {
+    let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let title = gtk::Label::builder().label(section_title.to_uppercase().as_str()).xalign(0.0).build();
+    title.add_css_class("accent-text");
+    title.add_css_class("settings-section");
+    holder.append(&title);
+
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    card.add_css_class("settings-section-card");
+    card.set_overflow(gtk::Overflow::Hidden);
+    attach_temporary_focus_reset(card.upcast_ref());
+    for (idx, row) in scrolling_rows.into_iter().enumerate() {
+        if idx > 0 {
+            let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+            sep.add_css_class("settings-row-sep");
+            card.append(&sep);
+        }
+        card.append(&row);
+    }
+    sync_card_separators(&card);
+    holder.append(&card);
+    holder
+}
+
+fn set_row_visible(row: &gtk::Widget, visible: bool) {
+    row.set_visible(visible);
+    if let Some(card) = row.parent().and_downcast::<gtk::Box>() {
+        sync_card_separators(&card);
+    }
+}
+
+fn sync_card_separators(card: &gtk::Box) {
+    let mut seen_visible_row = false;
+    let mut pending_sep: Option<gtk::Widget> = None;
+    let mut child = card.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if widget.has_css_class("settings-row-sep") {
+            widget.set_visible(false);
+            pending_sep = Some(widget);
+        } else if widget.is_visible() {
+            if seen_visible_row && let Some(sep) = pending_sep.take() {
+                sep.set_visible(true);
+            }
+            seen_visible_row = true;
+            pending_sep = None;
+        }
+        child = next;
+    }
+}
+
+fn find_first_label(widget: &gtk::Widget) -> Option<gtk::Label> {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+        return Some(label.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        if let Some(found) = find_first_label(&next) {
+            return Some(found);
+        }
+        child = next.next_sibling();
+    }
+    None
+}
+
+fn dropdown_button_label(dropdown: &gtk::DropDown) -> Option<gtk::Label> {
+    let mut child = dropdown.first_child();
+    while let Some(widget) = child {
+        if let Some(button) = widget.downcast_ref::<gtk::ToggleButton>() {
+            return find_first_label(button.upcast_ref());
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
+fn collect_ellipsized_dropdowns(widget: &gtk::Widget, out: &mut Vec<(String, String)>) {
+    if !widget.is_mapped() {
+        return;
+    }
+    if let Some(dropdown) = widget.downcast_ref::<gtk::DropDown>() {
+        if let Some(label) = dropdown_button_label(dropdown)
+            && label.layout().is_ellipsized()
+        {
+            out.push((dropdown.widget_name().to_string(), label.text().to_string()));
+        }
+        return;
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        collect_ellipsized_dropdowns(&next, out);
+        child = next.next_sibling();
     }
 }
 

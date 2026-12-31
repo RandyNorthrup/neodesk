@@ -36,7 +36,7 @@ pub const IMPORT_TYPES: [(&str, &str); 3] = [(".ovpn", "openvpn"), (".conf", "wi
 
 /// Manual VPN setup choices shown in Settings → Network → VPN (`(key, label)`).
 pub const VPN_SETUP_KINDS: [(&str, &str); 11] = [
-    ("", "Choose a VPN type to set up manually"),
+    ("", "Choose a VPN type"),
     ("wireguard", "WireGuard (modern, fast)"),
     ("openvpn", "OpenVPN"),
     ("ikev2", "IKEv2 / IPsec (strongSwan)"),
@@ -58,18 +58,12 @@ pub const OPENVPN_PROTO_PORTS: [(&str, &str); 4] = [
 ];
 
 /// Privacy & access-level presets for Internet Connection Sharing (`(key, label)`).
-pub const SHARE_ACCESS_LEVELS: [(&str, &str); 3] = [
-    ("isolated", "Internet only (Isolated — blocks SSH, files & local services)"),
-    ("lan", "Internet + Local Devices (Home — allows printers, files & SSH)"),
-    ("trusted", "Full Access (Trusted — unrestricted local network access)"),
-];
+pub const SHARE_ACCESS_LEVELS: [(&str, &str); 3] =
+    [("isolated", "Internet only"), ("lan", "Internet and local devices"), ("trusted", "Full local access")];
 
 /// Wi-Fi hotspot security modes (`(key, label)`).
-pub const SHARE_WIFI_SECURITY: [(&str, &str); 3] = [
-    ("wpa2", "WPA2 Personal (Most compatible — Recommended)"),
-    ("wpa3", "WPA3 Personal (Strongest encryption)"),
-    ("open", "Open (Public — no password)"),
-];
+pub const SHARE_WIFI_SECURITY: [(&str, &str); 3] =
+    [("wpa2", "WPA2 Personal (Recommended)"), ("wpa3", "WPA3 Personal"), ("open", "Open (no password)")];
 
 /// Wi-Fi hotspot radio bands (`(key, label)`).
 pub const SHARE_WIFI_BANDS: [(&str, &str); 3] =
