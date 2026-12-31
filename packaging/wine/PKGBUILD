@@ -21,7 +21,7 @@ pkgname=wine-neodesk
 _neutron_ver=11.10-272
 _wineasio_ver=1.3.0
 pkgver=11.10.272
-pkgrel=4
+pkgrel=5
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -306,7 +306,12 @@ PY
 		118-winewayland-minimized-windows.patch \
 		119-dwrite-all-font-names.patch \
 		120-win32u-fonts-for-character-sets.patch \
-		123-file-attributes.patch; do
+		123-file-attributes.patch \
+		124-robocopy.patch \
+		125-deleted-names.patch \
+		126-msi-admin-install.patch \
+		127-msi-feature-selection.patch \
+		129-msi-installed-folders.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
