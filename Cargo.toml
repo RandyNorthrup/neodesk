@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["third-party"]
 
 [workspace.package]
 version = "0.2.11"
@@ -82,6 +83,10 @@ smithay = { version = "0.7.0", default-features = false, features = [
     "xwayland",
     "use_system_lib",
 ] }
+
+# See third-party/README.md.
+[patch.crates-io]
+wayland-backend = { path = "third-party/wayland-backend" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

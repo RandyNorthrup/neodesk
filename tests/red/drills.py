@@ -3455,6 +3455,29 @@ DRILLS = [
         r"atomic_session_lock_stays_locked_if_lock_client_crashes_without_unlocking",
     ),
     Drill(
+        "neodesk-comp-app-ends-with-keyboard",
+        "neodesk-comp goes on when an app ends while the desktop is still telling it about its windows (#345)",
+        "third-party/wayland-backend/src/sys/server_impl/mod.rs",
+        """                        let (Ok(sender), Ok(object)) =
+                            (self.get_client(id.clone()), self.get_client(o.id.clone()))
+                        else {
+                            unsafe { free_arrays(message_desc.signature, &argument_list) };
+                            return Err(InvalidId);
+                        };
+                        if sender.id.ptr != object.id.ptr {
+                            panic!("Attempting to send an event with objects from wrong client.");
+                        }
+                        if !same_interface(next_interface, o.id.interface) {""",
+        """                        let (sender, object) =
+                            (self.get_client(id.clone()).unwrap(), self.get_client(o.id.clone()).unwrap());
+                        if sender.id.ptr != object.id.ptr {
+                            panic!("Attempting to send an event with objects from wrong client.");
+                        }
+                        if !same_interface(next_interface, o.id.interface) {""",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "an_app_that_ends"),
+        r"the desktop goes on when an app ends",
+    ),
+    Drill(
         "neodesk-comp-drm-preferred-mode",
         "neodesk-comp bare-metal DRM/KMS selects EDID preferred mode before higher-pixel non-preferred modes",
         "crates/neodesk-comp/src/drm.rs",
