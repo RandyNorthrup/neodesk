@@ -115,6 +115,7 @@ struct Built {
     order: Vec<ControlId>,
     sections: Vec<BuiltSection>,
     last_search_items: Vec<SearchItem>,
+    /// The groups that were read at least once.
     groups: HashMap<ControlId, LiveGroup>,
     rows: HashMap<ControlId, LiveRows>,
     actions: HashMap<ActionId, RowRun>,
@@ -168,11 +169,7 @@ impl Built {
                 self.meters.push(id);
                 Kind::Meter { level: c.level.clone() }
             }
-            Control::Group(c) => {
-                self.groups
-                    .insert(id, LiveGroup { by_key: HashMap::new(), children: Vec::new(), key_counts: HashMap::new() });
-                Kind::Group { empty: c.empty.clone() }
-            }
+            Control::Group(c) => Kind::Group { empty: c.empty.clone() },
             Control::Arrangement(_) => Kind::Arrangement,
             Control::Gallery(_) => Kind::Gallery,
         };
@@ -596,11 +593,12 @@ impl Registry {
             let Some(built) = built.get_mut(page) else {
                 return Value::Group { rebuilt: None, children: Vec::new(), problem: None };
             };
-            let prev = built.groups.remove(&id).unwrap_or(LiveGroup {
-                by_key: HashMap::new(),
-                children: Vec::new(),
-                key_counts: HashMap::new(),
-            });
+            let prev = built.groups.remove(&id);
+            // The page shows a group's text for "nothing here" when it hears of the group, so the first reading always
+            // counts as a change, also when it is empty.
+            let mut structure_changed = prev.is_none();
+            let prev =
+                prev.unwrap_or(LiveGroup { by_key: HashMap::new(), children: Vec::new(), key_counts: HashMap::new() });
             let mut old_by_key = prev.by_key;
             let old_children = prev.children;
             let prev_key_counts = prev.key_counts;
@@ -613,7 +611,6 @@ impl Registry {
             let mut views: Vec<ControlView> = Vec::with_capacity(controls.len());
             let mut new_children: Vec<ControlId> = Vec::with_capacity(controls.len());
             let mut reused_ids: HashSet<ControlId> = HashSet::new();
-            let mut structure_changed = false;
 
             for control in controls {
                 let key = group_key(&control);
@@ -1013,6 +1010,40 @@ mod tests {
         assert_eq!(views3.len(), 2);
         assert_eq!(views3[0].id, firefox_id);
         assert_ne!(views3[1].id, firefox_id);
+    }
+
+    #[test]
+    fn an_empty_group_is_told_with_its_first_reading() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let desktop = Desktop::new(test_dirs("empty-group"), out.clone());
+        let spec = PageSpec {
+            id: "sound".to_owned(),
+            title: "Sound".to_owned(),
+            icon: "audio-volume-high-symbolic".to_owned(),
+            basic: Rc::new(|| {
+                vec![Section::new(
+                    "Apps",
+                    vec![build::group("App volumes", Rc::new(|| Ok(Vec::new())), "No app is playing sound", "")],
+                )]
+            }),
+            advanced: Rc::new(Vec::new),
+        };
+        let registry = Registry::new(desktop, vec![spec], out);
+        let mut told = || {
+            drain(&mut rx).into_iter().find_map(|effect| match effect {
+                Effect::Readings { readings, .. } => readings.into_iter().find_map(|(_, reading)| match reading {
+                    Ok(Value::Group { rebuilt, .. }) => Some(rebuilt.map(|views| views.len())),
+                    _ => None,
+                }),
+                _ => None,
+            })
+        };
+
+        registry.handle(Command::Build("sound".to_owned()));
+        assert_eq!(told(), Some(Some(0)), "the page needs to hear of the empty group to show its text");
+        registry.handle(Command::Refresh { page: "sound".to_owned(), editing: Vec::new() });
+        assert_eq!(told(), Some(None), "and nothing changes with the next reading");
     }
 
     #[test]

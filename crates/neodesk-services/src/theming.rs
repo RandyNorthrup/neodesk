@@ -323,6 +323,7 @@ window.dropdown separator.horizontal { margin: 8px 4px 0 4px; }
 window.dropdown .columns { color: rgba(224, 191, 184, 0.5); font-size: 8.5pt; padding: 4px 10px 2px 10px; }
 window.dropdown row { padding: 6px 10px; border-radius: 10px; color: #e0bfb8; outline: none; background: transparent; }
 window.dropdown row:hover { background: rgba(224, 191, 184, 0.08); }
+window.dropdown dropdown > button row:hover { background: transparent; }
 window.dropdown row:selected, window.dropdown row:focus { background: rgba(183, 110, 121, 0.28); color: #ffffff;
                           box-shadow: inset 0 0 0 1px rgba(224, 191, 184, 0.22); }
 window.dropdown row:disabled { color: rgba(224, 191, 184, 0.5); }

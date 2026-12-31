@@ -140,6 +140,7 @@ window {{
 .neodesk-glass viewport {{ background: transparent; color: inherit; }}
 .neodesk-glass row {{ background: transparent; }}
 .neodesk-glass row:hover {{ background: {hover}; }}
+.neodesk-glass dropdown > button row:hover {{ background: transparent; }}  /* the text in a drop-down's button is a row */
 .neodesk-glass row:selected {{ background: {selected}; color: {hi}; }}
 .neodesk-glass button {{
   background: {control}; border: 1px solid {control_rim};
@@ -165,7 +166,8 @@ window {{
 .neodesk-glass scale trough, .neodesk-glass progressbar trough, .neodesk-glass levelbar trough {{
   background: {track}; border-color: transparent;
 }}
-.neodesk-glass levelbar block.empty {{ background: transparent; }}
+.neodesk-glass levelbar trough {{ border-radius: 5px; }}  /* as GTK's blocks inside it */
+.neodesk-glass levelbar block.empty {{ background: transparent; border-color: transparent; }}
 .neodesk-glass scale slider {{  /* GTK sizes the track from the knob: keep its border, only hide it */
   background: {hi}; border-color: transparent; box-shadow: none;
 }}

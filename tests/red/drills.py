@@ -1107,6 +1107,23 @@ DRILLS = [
         r"set_rereads_focused_text_field_when_saved_and_preserves_when_refused.*FAILED",
     ),
     Drill(
+        "settings-empty-group-shows-its-text",
+        "a Settings group without content says so from the start (No app is playing sound)",
+        "crates/neodesk-shell/src/settings/service.rs",
+        "            let mut structure_changed = prev.is_none();\n",
+        "            let mut structure_changed = false;\n",
+        (
+            CARGO,
+            "test",
+            "--locked",
+            "-p",
+            "neodesk-shell",
+            "--lib",
+            "settings::service::tests::an_empty_group_is_told_with_its_first_reading",
+        ),
+        r"an_empty_group_is_told_with_its_first_reading",
+    ),
+    Drill(
         "settings-group-refreshes-stream-closures",
         "dynamic Settings groups refresh underlying closures under kept ControlIds when labels match (#362)",
         "crates/neodesk-shell/src/settings/service.rs",

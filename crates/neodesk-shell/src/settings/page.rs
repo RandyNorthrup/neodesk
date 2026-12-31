@@ -724,7 +724,7 @@ impl Page {
             return;
         }
         if let Some(row) = self.inner.slider_rows.borrow().get(&id) {
-            row.set_visible(!matches!(value, Value::Hidden));
+            set_row_visible(row.upcast_ref(), !matches!(value, Value::Hidden));
         }
         let changing = self.changing(id);
         let widgets = self.inner.widgets.borrow();
@@ -2335,6 +2335,10 @@ fn set_row_visible(row: &gtk::Widget, visible: bool) {
     }
 }
 
+/// One line between each two rows that are shown, and none before the first or after the last.
+///
+/// It asks each row itself (`get_visible`), not whether it is on the screen (`is_visible`): the first values come while
+/// Settings is still closed.
 fn sync_card_separators(card: &gtk::Box) {
     let mut seen_visible_row = false;
     let mut pending_sep: Option<gtk::Widget> = None;
@@ -2344,7 +2348,7 @@ fn sync_card_separators(card: &gtk::Box) {
         if widget.has_css_class("settings-row-sep") {
             widget.set_visible(false);
             pending_sep = Some(widget);
-        } else if widget.is_visible() {
+        } else if widget.get_visible() {
             if seen_visible_row && let Some(sep) = pending_sep.take() {
                 sep.set_visible(true);
             }

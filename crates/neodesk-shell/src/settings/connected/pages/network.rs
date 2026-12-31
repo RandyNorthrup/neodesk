@@ -482,7 +482,7 @@ impl NetworkPage {
                         s_pw.vpn_draft.borrow_mut().password = v;
                         Ok(())
                     }),
-                    "Leave blank to be asked each time you connect",
+                    "Leave blank to be asked",
                     "",
                 ));
                 let (g_ca, s_ca) = (p(), p());
