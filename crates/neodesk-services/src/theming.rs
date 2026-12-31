@@ -103,7 +103,7 @@ pub fn follow_gsettings_interface(display: &gdk::Display, sync_icon_theme: bool)
 }
 
 fn sync_color_scheme(display: &gdk::Display, theme: Option<&Theme>) {
-    let is_light = theme.is_some_and(|t| t.bg.luminance() > 0.4);
+    let is_light = theme.is_some_and(Theme::is_light);
     let scheme = if is_light { gtk::InterfaceColorScheme::Light } else { gtk::InterfaceColorScheme::Dark };
     gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
 }

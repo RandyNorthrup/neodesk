@@ -3736,6 +3736,15 @@ DRILLS = [
         r"a_dialog_stays_on_its_window_when_the_tiles_change",
     ),
     Drill(
+        "neodesk-explorer-portal-light-theme",
+        "apps are told that a light theme is light (#412)",
+        "crates/neodesk-explorer/src/portal_extras.rs",
+        "if theme.is_some_and(theme_model::Theme::is_light) { PREFER_LIGHT }",
+        "if theme.is_none() { PREFER_LIGHT }",
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "apps_are_told"),
+        r"apps_are_told_whether_the_theme_is_dark_or_light",
+    ),
+    Drill(
         "neodesk-core-remove-read-only-tree",
         "folders that an archive made read-only are deleted too (#410)",
         "crates/neodesk-core/src/paths.rs",

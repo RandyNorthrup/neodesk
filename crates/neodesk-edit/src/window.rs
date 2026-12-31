@@ -44,6 +44,7 @@ window.neodesk-edit notebook header {
 window.neodesk-edit notebook tab {
   padding: 4px 10px;
   color: rgba(224, 191, 184, 0.72);
+  box-shadow: none;
 }
 window.neodesk-edit notebook tab:checked {
   color: #f8ebe8;

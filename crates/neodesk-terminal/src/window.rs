@@ -221,7 +221,7 @@ fn recoloured_css(theme_name: &str) -> String {
 }
 
 fn sync_color_scheme(display: &gdk::Display, theme_name: &str) {
-    let is_light = theme_model::builtin(theme_name).is_ok_and(|t| t.bg.luminance() > 0.4);
+    let is_light = theme_model::builtin(theme_name).is_ok_and(|t| t.is_light());
     let scheme = if is_light { gtk::InterfaceColorScheme::Light } else { gtk::InterfaceColorScheme::Dark };
     gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
 }

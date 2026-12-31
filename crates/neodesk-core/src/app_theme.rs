@@ -49,7 +49,7 @@ fn resolve_theme(theme_name: &str, fallback_theme: &str) -> Option<Theme> {
 }
 
 fn sync_color_scheme(display: &gdk::Display, theme: Option<&Theme>) {
-    let scheme = if theme.is_some_and(|t| t.bg.luminance() > 0.4) {
+    let scheme = if theme.is_some_and(Theme::is_light) {
         gtk::InterfaceColorScheme::Light
     } else {
         gtk::InterfaceColorScheme::Dark

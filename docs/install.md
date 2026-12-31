@@ -166,7 +166,7 @@ Customize the greeter's theme, wallpaper, default session, or clock format in `/
 
 ## XDG FileChooser Portal
 
-The package installs `/usr/share/xdg-desktop-portal/portals/neodesk.portal`, `/usr/share/xdg-desktop-portal/neodesk-portals.conf`, and its D-Bus activation file so GTK, Qt, Firefox, and Electron apps open NeoDesk's File Explorer for Open/Save dialogs automatically under `neodesk-comp` with zero manual configuration.
+The package installs `/usr/share/xdg-desktop-portal/portals/neodesk.portal`, `/usr/share/xdg-desktop-portal/neodesk-portals.conf`, and its D-Bus activation file so GTK, Qt, Firefox, and Electron apps open NeoDesk's File Explorer for Open/Save dialogs automatically under `neodesk-comp` with zero manual configuration. The same portal tells them NeoDesk's look: dark or light, the accent color, and less motion when NeoDesk's animations are reduced or off.
 
 ---
 

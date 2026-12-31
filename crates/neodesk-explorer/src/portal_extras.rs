@@ -34,6 +34,8 @@ pub const SCREENSHOT_INTERFACE: &str = "org.freedesktop.impl.portal.Screenshot";
 pub const APPEARANCE_NS: &str = "org.freedesktop.appearance";
 
 const SETTINGS_VERSION: u32 = 2;
+const PREFER_DARK: u32 = 1;
+const PREFER_LIGHT: u32 = 2;
 /// How often the screenshot status is polled while a capture runs.
 const SCREENSHOT_POLL: Duration = Duration::from_millis(100);
 const INHIBIT_VERSION: u32 = 3;
@@ -105,7 +107,7 @@ const SCREENSHOT_XML: &str = r#"<node>
 /// Snapshot of appearance portal values derived from NeoDesk's `config.toml`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppearanceSnapshot {
-    /// `1` = prefer dark (NeoDesk's frosted-glass dark palette).
+    /// `1` = prefer dark, `2` = prefer light, as the theme is.
     pub color_scheme: u32,
     /// Accent RGB in `0.0..=1.0`.
     pub accent_color: (f64, f64, f64),
@@ -119,11 +121,16 @@ impl AppearanceSnapshot {
     /// Compute portal appearance values from a validated NeoDesk [`config::Config`].
     #[must_use]
     pub fn from_config(cfg: &config::Config) -> Self {
-        let accent = theme_model::builtin(&cfg.appearance.theme).map_or((0.718, 0.431, 0.475), |t| {
+        Self::of(theme_model::builtin(&cfg.appearance.theme).ok().as_ref(), &cfg.appearance.animations)
+    }
+
+    fn of(theme: Option<&theme_model::Theme>, animations: &str) -> Self {
+        let accent = theme.map_or((0.718, 0.431, 0.475), |t| {
             (f64::from(t.accent.r) / 255.0, f64::from(t.accent.g) / 255.0, f64::from(t.accent.b) / 255.0)
         });
-        let reduced_motion = u32::from(cfg.appearance.animations != "full");
-        Self { color_scheme: 1, accent_color: accent, contrast: 0, reduced_motion }
+        let color_scheme = if theme.is_some_and(theme_model::Theme::is_light) { PREFER_LIGHT } else { PREFER_DARK };
+        let reduced_motion = u32::from(animations != "full");
+        Self { color_scheme, accent_color: accent, contrast: 0, reduced_motion }
     }
 
     /// Load the active appearance values from `$XDG_CONFIG_HOME/neodesk/config.toml` (falling back to defaults).
@@ -454,10 +461,18 @@ mod tests {
         cfg.appearance.theme = "powder-blue".to_owned();
         cfg.appearance.animations = "reduced".to_owned();
         let snap = AppearanceSnapshot::from_config(&cfg);
-        assert_eq!(snap.color_scheme, 1);
+        assert_eq!(snap.color_scheme, PREFER_DARK);
         assert_eq!(snap.reduced_motion, 1);
         assert!(snap.accent_color.2 > snap.accent_color.0, "powder-blue accent should be blue-dominant");
         assert!(snap.value_for_key("accent-color").is_some());
         assert!(snap.value_for_key("unknown").is_none());
+    }
+
+    #[test]
+    fn apps_are_told_whether_the_theme_is_dark_or_light() {
+        let mut theme = theme_model::builtin("sand").expect("a built-in theme");
+        assert_eq!(AppearanceSnapshot::of(Some(&theme), "full").color_scheme, PREFER_DARK);
+        theme.bg = theme_model::Rgb { r: 0xf7, g: 0xf3, b: 0xec };
+        assert_eq!(AppearanceSnapshot::of(Some(&theme), "full").color_scheme, PREFER_LIGHT);
     }
 }
