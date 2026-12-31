@@ -39,9 +39,21 @@ def drawn(node: Gsk.TextNode) -> tuple[int, int, int, int] | None:
     return columns[0] - ROOM, rows[0] - ROOM, columns[-1] + 1 - ROOM, rows[-1] + 1 - ROOM
 
 
+def outside_area(run: Pango.GlyphItem, at: Graphene.Point) -> tuple[bool, str]:
+    """Whether the text draws anything at all, and what it draws outside of its area."""
+    node = Gsk.TextNode.new(run.item.analysis.font, run.glyphs, Gdk.RGBA(1, 1, 1, 1), at)
+    box = drawn(node) if node else None
+    if not node or not box:
+        return False, ""
+    area = node.get_bounds()
+    left, top = math.floor(area.origin.x), math.floor(area.origin.y)
+    right, bottom = math.ceil(area.origin.x + area.size.width), math.ceil(area.origin.y + area.size.height)
+    inside = box[0] >= left and box[1] >= top and box[2] <= right and box[3] <= bottom
+    return True, "" if inside else f"drew {box}, area {(left, top, right, bottom)}"
+
+
 def main() -> int:
     """Look at every combination; 1 when one draws outside its area."""
-    white = Gdk.RGBA(1, 1, 1, 1)
     looked, outside = 0, []
     for hinting in HINTING:
         options = cairo.FontOptions()
@@ -56,20 +68,15 @@ def main() -> int:
                 layout.set_font_description(Pango.FontDescription.from_string(f"{family} {points}"))
                 for text in TEXTS:
                     layout.set_text(text, -1)
-                    run = layout.get_line_readonly(0).runs[0]
+                    line = layout.get_line_readonly(0)
+                    if not line:
+                        continue
                     for x, y in PLACES:
                         at = Graphene.Point().init(x, layout.get_baseline() / Pango.SCALE + y)
-                        node = Gsk.TextNode.new(run.item.analysis.font, run.glyphs, white, at)
-                        area, box = node.get_bounds(), drawn(node)
-                        if box is None:
-                            continue
-                        looked += 1
-                        left, top = math.floor(area.origin.x), math.floor(area.origin.y)
-                        right = math.ceil(area.origin.x + area.size.width)
-                        bottom = math.ceil(area.origin.y + area.size.height)
-                        if box[0] < left or box[1] < top or box[2] > right or box[3] > bottom:
-                            area_px = (left, top, right, bottom)
-                            outside.append(f"{family} {points} {text!r} {hinting}: drew {box}, area {area_px}")
+                        draws, problem = outside_area(line.runs[0], at)
+                        looked += draws
+                        if problem:
+                            outside.append(f"{family} {points} {text!r} {hinting}: {problem}")
     summary = f"{len(outside)} of {looked} texts draw outside their area"
     sys.stdout.write("\n".join([summary, *outside[:10]]) + "\n")
     return 1 if outside or not looked else 0
