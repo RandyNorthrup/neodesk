@@ -1774,6 +1774,7 @@ Name: Play Store\npackageName: com.android.vending\ncategories:\nName: YouTube\n
             initial_class: class.to_owned(),
             title: "Play Store".to_owned(),
             workspace: "1".to_owned(),
+            blocked: false,
             pid: Some(1234),
             monitor: "eDP-1".to_owned(),
             x: 0,

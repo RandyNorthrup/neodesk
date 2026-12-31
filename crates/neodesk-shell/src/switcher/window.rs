@@ -951,6 +951,7 @@ impl Switcher {
             initial_class: String::new(),
             title: "Window 0123456789".to_owned(),
             workspace: "1".to_owned(),
+            blocked: false,
         };
         let entry = Entry {
             window,

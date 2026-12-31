@@ -412,12 +412,19 @@ impl ManagedWindow {
         false
     }
 
+    /// Whether the app says that the window this dialog belongs to can't be used before the dialog is answered
+    /// (`xdg_dialog_v1::set_modal`, X11 `_NET_WM_STATE_MODAL`).
+    #[must_use]
+    pub fn is_modal(&self) -> bool {
+        self.modal_dialog || self.window.x11_surface().is_some_and(X11Surface::is_modal)
+    }
+
     /// True when this window is explicitly declared as a child, transient, modal dialog, file picker,
     /// splash, or popup window (`xdg_toplevel::set_parent`, `xdg_dialog_v1::set_modal`, X11
     /// `WM_TRANSIENT_FOR`, X11 dialog/utility/splash/popup types, portal/auth pickers, or user-floated).
     #[must_use]
     pub fn is_floating_child(&self) -> bool {
-        if self.modal_dialog || self.user_floating {
+        if self.is_modal() || self.user_floating {
             return true;
         }
         if let Some(toplevel) = self.window.toplevel()
@@ -531,6 +538,7 @@ impl ManagedWindow {
             height,
             floating: self.is_floating_child(),
             fullscreen: self.fullscreen,
+            blocked: false,
         }
     }
 }
@@ -3646,6 +3654,7 @@ impl NeoDeskComp {
         let monitor = self.monitor_of_workspace(&m.workspace);
         let mut wire = m.to_wire(pid, monitor, frame);
         wire.floating = floating;
+        wire.blocked = self.modal_dialog_of(m).is_some_and(|dialog| self.windows[dialog].is_visible());
         wire
     }
 
@@ -3848,15 +3857,25 @@ impl NeoDeskComp {
             }
         }
         self.clear_workspace_urgent(&target_ws);
-        let rank = self.bump_focus_rank();
-        self.windows[idx].focus_rank = rank;
-        let window = self.windows[idx].window.clone();
-        if self.space.element_location(&window).is_some() {
-            self.space.raise_element(&window, true);
-        } else {
-            let back = self.windows[idx].last_frame.map_or_else(Point::default, |frame| frame.loc);
-            self.space.map_element(window.clone(), back, true);
+        let front = self.with_modal_dialogs(idx);
+        for &idx in &front {
+            if self.windows[idx].minimised {
+                self.bring_back_minimised(idx);
+            }
         }
+        idx = front.last().copied().unwrap_or(idx);
+        for shown in front {
+            let rank = self.bump_focus_rank();
+            self.windows[shown].focus_rank = rank;
+            let window = self.windows[shown].window.clone();
+            if self.space.element_location(&window).is_some() {
+                self.space.raise_element(&window, shown == idx);
+            } else {
+                let back = self.windows[shown].last_frame.map_or_else(Point::default, |frame| frame.loc);
+                self.space.map_element(window, back, shown == idx);
+            }
+        }
+        let window = self.windows[idx].window.clone();
         self.relayout_workspace();
         let wire = self.wire_window_for(&self.windows[idx]);
         self.apply_window_keyboard_focus(&window, give_keyboard);
@@ -3921,6 +3940,28 @@ impl NeoDeskComp {
             next += 1;
         }
         family
+    }
+
+    /// The modal dialog that has to be answered before `managed` can be used; the one used last if there are more.
+    fn modal_dialog_of(&self, managed: &ManagedWindow) -> Option<usize> {
+        let dialogs = self.windows.iter().enumerate().filter(|(_, m)| {
+            m.is_modal()
+                && !m.is_unmapped()
+                && self.parent_address_for_window(&m.window).as_ref() == Some(&managed.address)
+        });
+        dialogs.max_by_key(|(_, m)| m.focus_rank).map(|(dialog, _)| dialog)
+    }
+
+    /// The window at `idx`, the modal dialog that blocks it, the one that blocks that dialog, and so on: whoever goes to
+    /// the first of them gets the last one.
+    fn with_modal_dialogs(&self, idx: usize) -> Vec<usize> {
+        let mut front = vec![idx];
+        let mut last = idx;
+        while let Some(dialog) = self.modal_dialog_of(&self.windows[last]).filter(|dialog| !front.contains(dialog)) {
+            front.push(dialog);
+            last = dialog;
+        }
+        front
     }
 
     /// Hide a window and its dialogs without closing them. The dock brings them back.
@@ -5357,22 +5398,28 @@ impl NeoDeskComp {
         self.update_border_hover_cursor();
     }
 
-    /// Focus the most recently focused visible window on the active workspace (or clear focus if none).
+    /// Focus the most recently focused visible window on the active workspace, or the modal dialog that blocks it (or
+    /// clear focus if there is none).
     pub fn focus_top_on_active_workspace(&mut self) {
-        let next = self
-            .windows
-            .iter()
-            .filter(|m| m.is_visible() && !m.is_auxiliary_tiny() && m.workspace == self.active_workspace)
-            .max_by_key(|m| m.focus_rank)
-            .or_else(|| {
-                self.windows
-                    .iter()
-                    .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
-                    .max_by_key(|m| m.focus_rank)
-            })
-            .map(|m| (m.address.clone(), m.window.clone(), self.wire_window_for(m)));
+        let shown = |m: &ManagedWindow| m.is_visible() && m.workspace == self.active_workspace;
+        let last_used = |tiny: bool| {
+            let windows = self.windows.iter().enumerate();
+            let windows = windows.filter(|(_, m)| shown(m) && (tiny || !m.is_auxiliary_tiny()));
+            windows.max_by_key(|(_, m)| m.focus_rank).map(|(idx, _)| idx)
+        };
+        let next = last_used(false).or_else(|| last_used(true)).map(|top| {
+            let front = self.with_modal_dialogs(top);
+            (top, front.into_iter().rfind(|idx| shown(&self.windows[*idx])).unwrap_or(top))
+        });
+        if let Some((top, dialog)) = next
+            && top != dialog
+        {
+            let rank = self.bump_focus_rank();
+            self.windows[dialog].focus_rank = rank;
+        }
+        let next = next.map(|(_, idx)| (self.windows[idx].window.clone(), self.wire_window_for(&self.windows[idx])));
         let give_keyboard = !self.layer_keeps_keyboard();
-        if let Some((_, window, wire)) = next {
+        if let Some((window, wire)) = next {
             self.apply_window_keyboard_focus(&window, give_keyboard);
             self.emit_event(&Event::ActiveWindowChanged {
                 address: Some(wire.address),

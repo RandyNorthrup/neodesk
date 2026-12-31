@@ -180,6 +180,7 @@ mod tests {
             initial_class: class.to_owned(),
             title: format!("{class} window"),
             workspace: workspace.to_owned(),
+            blocked: false,
         }
     }
 

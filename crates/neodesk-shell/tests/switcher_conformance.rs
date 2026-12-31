@@ -51,6 +51,7 @@ fn window(fields: &Value) -> Window {
         initial_class: f[3].clone(),
         title: f[4].clone(),
         workspace: f[5].clone(),
+        blocked: false,
     }
 }
 

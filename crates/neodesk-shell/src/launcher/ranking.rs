@@ -685,6 +685,7 @@ mod tests {
                 initial_class: "kitty".to_owned(),
                 title: "NeoDesk Architecture Notes — Kitty".to_owned(),
                 workspace: "2".to_owned(),
+                blocked: false,
             },
             CompositorWindow {
                 address: "0xsecret".to_owned(),
@@ -693,6 +694,7 @@ mod tests {
                 initial_class: "scratch".to_owned(),
                 title: "Hidden Scratchpad Architecture".to_owned(),
                 workspace: "special:overlay".to_owned(),
+                blocked: false,
             },
         ];
 

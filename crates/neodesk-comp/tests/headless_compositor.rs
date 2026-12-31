@@ -23,9 +23,11 @@ use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
 use neodesk_core::compositor::{Backend, Mode, MonitorConfig};
 use smithay::reexports::x11rb::connection::Connection as _;
 use smithay::reexports::x11rb::protocol::xproto::{
-    ChangeGCAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, Rectangle as X11Rectangle, WindowClass,
+    AtomEnum, ChangeGCAux, ClientMessageEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, PropMode,
+    Rectangle as X11Rectangle, WindowClass,
 };
 use smithay::reexports::x11rb::rust_connection::RustConnection;
+use smithay::reexports::x11rb::wrapper::ConnectionExt as _;
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
     wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
@@ -51,6 +53,7 @@ use wayland_protocols::wp::fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::wp::security_context::v1::client::{wp_security_context_manager_v1, wp_security_context_v1};
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
+use wayland_protocols::xdg::dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1, xdg_toplevel_icon_v1};
@@ -238,6 +241,7 @@ fn headless_compositor_serves_backend_events_shortcuts_and_cleans_up_sockets() -
         initial_class: String::new(),
         title: String::new(),
         workspace: "1".to_owned(),
+        blocked: false,
     };
     assert!(client.focus_window(&missing_win).is_err());
     assert!(client.minimise_window(&missing_win).is_err());
@@ -259,6 +263,7 @@ struct ProtoClient {
     seat: Option<wl_seat::WlSeat>,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
+    dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     fifo_mgr: Option<wp_fifo_manager_v1::WpFifoManagerV1>,
     alpha_mgr: Option<wp_alpha_modifier_v1::WpAlphaModifierV1>,
@@ -318,6 +323,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
                 "xdg_activation_v1" => state.activation = Some(registry.bind(name, 1, qh, ())),
+                "xdg_wm_dialog_v1" => state.dialogs = Some(registry.bind(name, 1, qh, ())),
                 "ext_session_lock_manager_v1" => state.lock_mgr = Some(registry.bind(name, 1, qh, ())),
                 "wp_fifo_manager_v1" => state.fifo_mgr = Some(registry.bind(name, 1, qh, ())),
                 "wp_alpha_modifier_v1" => state.alpha_mgr = Some(registry.bind(name, 1, qh, ())),
@@ -766,6 +772,8 @@ fn map_test_surface(
 }
 
 wayland_client::delegate_noop!(ProtoClient: ignore wl_region::WlRegion);
+wayland_client::delegate_noop!(ProtoClient: ignore xdg_wm_dialog_v1::XdgWmDialogV1);
+wayland_client::delegate_noop!(ProtoClient: ignore xdg_dialog_v1::XdgDialogV1);
 
 /// An app that ends while it has the keyboard, with its window destroyed before its surface and its keyboard (`#345`).
 ///
@@ -6916,6 +6924,99 @@ fn dialogs_open_beside_each_other_and_stay_there() -> TestResult {
     Ok(())
 }
 
+/// Whoever goes to a window that a modal dialog blocks gets the dialog (#409).
+#[test]
+fn a_modal_dialog_gets_the_keyboard_of_the_window_it_blocks() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-modal";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _reg = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+    let _keyboard = proto.seat.as_ref().ok_or("missing wl_seat")?.get_keyboard(&qh, ());
+    let modal = proto.dialogs.clone().ok_or("missing xdg_wm_dialog_v1")?;
+
+    let editor = map_test_window(&mut proto, &mut queue, &qh, "editor")?;
+    let other = map_test_window(&mut proto, &mut queue, &qh, "other")?;
+    let question = map_test_window(&mut proto, &mut queue, &qh, "question")?;
+    question.toplevel.set_parent(Some(&editor.toplevel));
+    let hint = modal.get_xdg_dialog(&question.toplevel, &qh, ());
+    queue.roundtrip(&mut proto)?;
+
+    let go_to = |title: &str| -> TestResult {
+        let window = client.windows()?.into_iter().find(|w| w.title == title).ok_or("no such window")?;
+        Ok(client.focus_window(&window)?)
+    };
+    let blocked = || -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(client.windows()?.into_iter().filter(|w| w.blocked).map(|w| w.title).collect())
+    };
+    let active = || -> Result<Option<String>, Box<dyn Error>> { Ok(client.active_window()?.map(|w| w.title)) };
+
+    // A dialog that is not modal leaves its window usable.
+    go_to("editor")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?.len()), (Some("editor"), 0));
+    assert_eq!(proto.keyboard_focus, Some(editor.surface.id()));
+
+    // Back on the workspace where a dialog became modal meanwhile.
+    client.switch_workspace("2")?;
+    hint.set_modal();
+    queue.roundtrip(&mut proto)?;
+    client.switch_workspace("1")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?), (Some("question"), vec!["editor".to_owned()]));
+    assert_eq!(proto.keyboard_focus, Some(question.surface.id()));
+
+    // From another window to the blocked one.
+    go_to("other")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.keyboard_focus, Some(other.surface.id()));
+    go_to("editor")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(active()?.as_deref(), Some("question"));
+    assert_eq!(proto.keyboard_focus, Some(question.surface.id()));
+
+    // A dialog that was minimised alone comes back, or nobody could answer it.
+    let dialog = client.windows()?.into_iter().find(|w| w.title == "question").ok_or("no question")?;
+    client.minimise_window(&dialog)?;
+    assert!(blocked()?.is_empty(), "the switcher shows the editor, there is no dialog on the screen");
+    go_to("editor")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?.len()), (Some("question"), 1));
+    assert_eq!(proto.keyboard_focus, Some(question.surface.id()));
+
+    // A question about the question.
+    let sure = map_test_window(&mut proto, &mut queue, &qh, "sure")?;
+    sure.toplevel.set_parent(Some(&question.toplevel));
+    modal.get_xdg_dialog(&sure.toplevel, &qh, ()).set_modal();
+    queue.roundtrip(&mut proto)?;
+    go_to("other")?;
+    go_to("editor")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?), (Some("sure"), vec!["question".to_owned(), "editor".to_owned()]));
+
+    // Answered.
+    for window in [sure, question] {
+        window.toplevel.destroy();
+        window.xdg_surface.destroy();
+        window.surface.destroy();
+    }
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?.len()), (Some("editor"), 0));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.keyboard_focus, Some(editor.surface.id()));
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
 #[test]
 fn standalone_small_dialogs_float_centered_without_splitting_tiled_windows() -> TestResult {
     use std::os::fd::AsFd;
@@ -7190,6 +7291,91 @@ fn own_memory(process: u32) -> Result<u64, Box<dyn Error>> {
     let status = std::fs::read_to_string(format!("/proc/{process}/status"))?;
     let amount = status.lines().find_map(|line| line.strip_prefix("RssAnon:")).ok_or("no RssAnon")?;
     Ok(amount.trim().trim_end_matches("kB").trim().parse()?)
+}
+
+/// The dialogs of X11 apps block their window too, those that become modal while they are open as well (#409).
+#[test]
+fn a_modal_x11_dialog_gets_the_focus_of_the_window_it_blocks() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let (guard, control_sock, _) = spawn_headless_in(
+        &root.join("runtime"),
+        &root.join("config"),
+        &root.join("state"),
+        "neodesk-comp-x11-modal",
+        "1.0",
+        &[],
+        &[("NEODESK_HEADLESS_XWAYLAND", "1")],
+    )?;
+    let client = NeoDeskComp::new(&control_sock);
+    let (x11, screen) = connect_x11(guard.child.id())?;
+    let screen = &x11.setup().roots[screen];
+    let atom =
+        |name: &str| -> Result<u32, Box<dyn Error>> { Ok(x11.intern_atom(false, name.as_bytes())?.reply()?.atom) };
+    let (net_state, modal) = (atom("_NET_WM_STATE")?, atom("_NET_WM_STATE_MODAL")?);
+    let open = |title: &str, owner: Option<u32>, is_modal: bool| -> Result<u32, Box<dyn Error>> {
+        let window = x11.generate_id()?;
+        let look = CreateWindowAux::new().background_pixel(screen.white_pixel);
+        let class = WindowClass::INPUT_OUTPUT;
+        x11.create_window(0, window, screen.root, 0, 0, 300, 200, 0, class, screen.root_visual, &look)?;
+        x11.change_property8(PropMode::REPLACE, window, AtomEnum::WM_NAME, AtomEnum::STRING, title.as_bytes())?;
+        if let Some(owner) = owner {
+            x11.change_property32(PropMode::REPLACE, window, AtomEnum::WM_TRANSIENT_FOR, AtomEnum::WINDOW, &[owner])?;
+        }
+        if is_modal {
+            x11.change_property32(PropMode::REPLACE, window, net_state, AtomEnum::ATOM, &[modal])?;
+        }
+        x11.map_window(window)?;
+        x11.flush()?;
+        Ok(window)
+    };
+    let becomes = |wanted: (&str, &[&str])| -> TestResult {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let windows = client.windows()?;
+            let active = client.active_window()?.map_or_default(|w| w.title);
+            let mut blocked: Vec<&str> = windows.iter().filter(|w| w.blocked).map(|w| w.title.as_str()).collect();
+            blocked.sort_unstable();
+            if (active.as_str(), blocked.as_slice()) == wanted {
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                return Err(format!("{active} is active and {blocked:?} blocked instead of {wanted:?}").into());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let go_to = |title: &str| -> TestResult {
+        let window = client.windows()?.into_iter().find(|w| w.title == title).ok_or("no such window")?;
+        Ok(client.focus_window(&window)?)
+    };
+
+    let editor = open("editor", None, false)?;
+    becomes(("editor", &[]))?;
+    open("question", Some(editor), true)?;
+    becomes(("question", &["editor"]))?;
+    go_to("editor")?;
+    becomes(("question", &["editor"]))?;
+
+    let other = open("other", None, false)?;
+    becomes(("other", &["editor"]))?;
+    let tools = open("tools", Some(other), false)?;
+    becomes(("tools", &["editor"]))?;
+    go_to("other")?;
+    becomes(("other", &["editor"]))?;
+    let add = ClientMessageEvent::new(32, tools, net_state, [1, modal, 0, 1, 0]);
+    x11.send_event(false, screen.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, add)?;
+    x11.flush()?;
+    becomes(("other", &["editor", "other"]))?;
+    go_to("other")?;
+    becomes(("tools", &["editor", "other"]))?;
+    let remove = ClientMessageEvent::new(32, tools, net_state, [0, modal, 0, 1, 0]);
+    x11.send_event(false, screen.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, remove)?;
+    x11.flush()?;
+    becomes(("tools", &["editor"]))?;
+    go_to("other")?;
+    becomes(("other", &["editor"]))?;
+    Ok(())
 }
 
 /// Every closed X11 window left its surface and its pictures behind, until the session ran out of memory (#399).

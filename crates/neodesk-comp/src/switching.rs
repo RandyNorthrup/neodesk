@@ -17,8 +17,8 @@
 
 use std::time::{Duration, Instant};
 
+use neodesk_core::compositor::is_switched_to;
 use neodesk_core::compositor::neodesk::{Event, WindowSwitching};
-use neodesk_core::compositor::{is_hidden_away, is_minimised};
 use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::input::{InputTime, KeyState};
 use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
@@ -123,7 +123,7 @@ impl NeoDeskComp {
             .wire_windows()
             .into_iter()
             .map(neodesk_core::compositor::Window::from)
-            .filter(|w| !is_minimised(w) && !is_hidden_away(w)) // as the switcher shows them
+            .filter(is_switched_to)
             .map(|w| w.address)
             .collect();
         self.switching = match self.switching.take() {

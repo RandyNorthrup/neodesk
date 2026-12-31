@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::Path;
 
-use neodesk_core::compositor::{Monitor, Window, is_hidden_away, is_minimised};
+use neodesk_core::compositor::{Monitor, Window, is_switched_to};
 use neodesk_core::desktop_entries::WindowApp;
 
 /// Between cards and rows.
@@ -137,11 +137,10 @@ pub fn entry_of<S: BuildHasher>(window: &Window, apps: &HashMap<String, WindowAp
     Entry { window: window.clone(), app_name: app.name, icon: app.icon, workspace, special, search }
 }
 
-/// The windows the switcher shows, labelled, in the compositor's order: every window but the minimised ones, which
-/// wait in the dock, and those kept on a special workspace (hidden scratchpads), which are shown as open nowhere.
+/// The windows the switcher shows, labelled, in the compositor's order: those that [`is_switched_to`] picks.
 #[must_use]
 pub fn entries_of<S: BuildHasher>(windows: &[Window], apps: &HashMap<String, WindowApp, S>) -> Vec<Entry> {
-    windows.iter().filter(|w| !is_minimised(w) && !is_hidden_away(w)).map(|w| entry_of(w, apps)).collect()
+    windows.iter().filter(|w| is_switched_to(w)).map(|w| entry_of(w, apps)).collect()
 }
 
 /// The window you were on before (the second most recent), so opening and pressing Enter switches back.
@@ -332,6 +331,7 @@ mod tests {
             initial_class: "app".to_owned(),
             title: address.to_owned(),
             workspace: workspace.to_owned(),
+            blocked: false,
         }
     }
 

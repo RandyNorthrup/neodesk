@@ -303,6 +303,16 @@ impl XwmHandler for NeoDeskComp {
         self.relayout_workspace();
     }
 
+    fn modal_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        let _ = surface.set_modal(true);
+        self.relayout_workspace();
+    }
+
+    fn unmodal_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        let _ = surface.set_modal(false);
+        self.relayout_workspace();
+    }
+
     fn minimize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
         self.minimise_for_app(|window| window.x11_surface() == Some(&surface));
     }

@@ -176,6 +176,9 @@ pub struct WireWindow {
     /// Whether the window is fullscreen.
     #[serde(default)]
     pub fullscreen: bool,
+    /// Whether a modal dialog on the screen has to be answered before this window can be used.
+    #[serde(default)]
+    pub blocked: bool,
 }
 
 /// Wire representation of one compositor workspace.
@@ -205,6 +208,7 @@ impl From<WireWindow> for Window {
             initial_class: w.initial_class,
             title: w.title,
             workspace: w.workspace,
+            blocked: w.blocked,
         }
     }
 }
@@ -226,6 +230,7 @@ impl From<Window> for WireWindow {
             height: 0,
             floating: false,
             fullscreen: false,
+            blocked: w.blocked,
         }
     }
 }
@@ -957,6 +962,7 @@ mod tests {
             initial_class: "org.neodesk.App".into(),
             title: "App".into(),
             workspace: "1".into(),
+            blocked: true,
         };
         let wwin = WireWindow::from(window.clone());
         assert_eq!(Window::from(wwin), window);
@@ -1000,6 +1006,7 @@ mod tests {
             initial_class: "org.neodesk.Terminal".into(),
             title: "Terminal".into(),
             workspace: "1".into(),
+            blocked: false,
             pid: Some(1234),
             monitor: "HEADLESS-1".into(),
             x: 0,
