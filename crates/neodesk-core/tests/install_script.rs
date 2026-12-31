@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/arch/neodesk.install")
+    // Asked while the test runs: a red drill runs a copy of the repository, and Cargo reuses this program there.
+    Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../packaging/arch/neodesk.install")
 }
 
 /// Run `find_network_devices` with a `firewall-offline-cmd` that ends with `code`. Returns what it was asked so far.
