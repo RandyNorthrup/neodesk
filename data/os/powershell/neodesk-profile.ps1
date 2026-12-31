@@ -12,6 +12,17 @@ if ((Test-Path -LiteralPath $__ndCompatBin) -and -not (($env:PATH -split ':') -c
     $env:PATH = "${env:PATH}:${__ndCompatBin}"
 }
 
+# Expose Homebrew with analytics disabled and bin/sbin appended at the END of PATH (#186).
+$env:HOMEBREW_NO_ANALYTICS = '1'
+$env:HOMEBREW_PREFIX = '/home/linuxbrew/.linuxbrew'
+$env:HOMEBREW_CELLAR = '/home/linuxbrew/.linuxbrew/Cellar'
+$env:HOMEBREW_REPOSITORY = '/home/linuxbrew/.linuxbrew/Homebrew'
+foreach ($__ndBrewBin in @('/home/linuxbrew/.linuxbrew/bin', '/home/linuxbrew/.linuxbrew/sbin', '/usr/lib/neodesk/bin')) {
+    if (-not (($env:PATH -split ':') -contains $__ndBrewBin)) {
+        $env:PATH = "${env:PATH}:${__ndBrewBin}"
+    }
+}
+
 function Sync-NeoDeskDrives {
     <#
     .SYNOPSIS

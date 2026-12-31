@@ -33,24 +33,32 @@ pub enum PkgSource {
     Winget,
     /// Chocolatey Community Repository (`choco`).
     Choco,
+    /// Scoop Windows CLI & GUI package buckets (`scoop`).
+    Scoop,
+    /// F-Droid & `IzzyOnDroid` signed Android repositories (`fdroid`).
+    Fdroid,
 }
 
 impl PkgSource {
-    /// Canonical lowercase identifier (`"winget"` or `"choco"`).
+    /// Canonical lowercase identifier (`"winget"`, `"choco"`, `"scoop"`, or `"fdroid"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Winget => "winget",
             Self::Choco => "choco",
+            Self::Scoop => "scoop",
+            Self::Fdroid => "fdroid",
         }
     }
 
-    /// Short isolated-prefix slug prefix (`"wg"` or `"ch"`) preventing collisions across sources.
+    /// Short isolated-prefix slug prefix preventing collisions across sources.
     #[must_use]
     pub const fn prefix_tag(self) -> &'static str {
         match self {
             Self::Winget => "wg",
             Self::Choco => "ch",
+            Self::Scoop => "sc",
+            Self::Fdroid => "fd",
         }
     }
 }
@@ -1205,6 +1213,15 @@ pub struct InstalledPackage {
     /// Optional upstream download URL recorded for provenance.
     #[serde(default)]
     pub source_url: Option<String>,
+    /// Originating Scoop bucket or F-Droid repository ID so upgrades remain pinned to the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bucket: Option<String>,
+    /// Monotonic Android `versionCode` (used by `fdroid upgrade` to prevent downgrades).
+    #[serde(default)]
+    pub version_code: i64,
+    /// Verified APK signing certificate SHA-256 fingerprint (used for signer continuity on upgrade).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_sha256: Option<String>,
 }
 
 /// Persistent ledger stored at `$XDG_DATA_HOME/neodesk/compat/packages.toml`.
@@ -1480,6 +1497,9 @@ Installers:
             installed_epoch: 1_700_000_000,
             checksum_verified: true,
             source_url: Some("https://example.com/jq.exe".to_owned()),
+            bucket: None,
+            version_code: 0,
+            signer_sha256: None,
         });
         ledger.save(&path).expect("save");
 

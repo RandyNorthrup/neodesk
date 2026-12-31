@@ -1,0 +1,7 @@
+[Unit]
+Description=Reclaim NeoDesk Homebrew prefix ownership strictly for current wheel administrators
+ConditionPathIsDirectory=/home/linuxbrew/.linuxbrew
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/neodesk/neodesk-helper brew-reconcile

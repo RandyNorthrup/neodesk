@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# NeoDesk OS Homebrew lazy first-use bootstrapper (`/usr/lib/neodesk/bin/brew`, #186).
+#
+# Placed on PATH immediately AFTER `/home/linuxbrew/.linuxbrew/bin` (at the END of PATH,
+# so system binaries like `/usr/bin/ffmpeg` always keep priority AND once Homebrew is
+# downloaded, `/home/linuxbrew/.linuxbrew/bin/brew` is invoked directly with zero shadowing
+# so `brew doctor` reports "Your system is ready to brew.").
+
+set -euo pipefail
+
+BREW_PREFIX="/home/linuxbrew/.linuxbrew"
+BREW_REPO="${BREW_PREFIX}/Homebrew"
+BREW_BIN="${BREW_PREFIX}/bin/brew"
+
+export HOMEBREW_NO_ANALYTICS=1
+export HOMEBREW_PREFIX="${BREW_PREFIX}"
+export HOMEBREW_CELLAR="${BREW_PREFIX}/Cellar"
+export HOMEBREW_REPOSITORY="${BREW_REPO}"
+
+if [ "$(id -u)" -eq 0 ]; then
+	echo "Error: Running Homebrew as root is extremely dangerous and no longer supported." >&2
+	exit 1
+fi
+
+umask 0002
+
+ensure_prefix_writable() {
+	if [ -d "${BREW_PREFIX}" ] && [ -w "${BREW_PREFIX}" ]; then
+		return 0
+	fi
+	if ! id -nG 2>/dev/null | tr ' ' '\n' | grep -qx 'wheel'; then
+		echo "brew: only administrators can set up or install Homebrew packages. Ask an administrator to run 'brew' first." >&2
+		return 1
+	fi
+	if [ -x /usr/lib/neodesk/neodesk-helper ] && command -v pkexec >/dev/null 2>&1; then
+		pkexec /usr/lib/neodesk/neodesk-helper brew-init
+		if [ -w "${BREW_PREFIX}" ]; then
+			return 0
+		fi
+	fi
+	echo "brew: ${BREW_PREFIX} is only writable by administrators (wheel). Ask an administrator to install packages with 'brew'." >&2
+	return 1
+}
+
+bootstrap_homebrew() {
+	mkdir -p "${BREW_PREFIX}"
+	local lock_file="${BREW_PREFIX}/.neodesk-bootstrap.lock"
+	(
+		flock -x 9
+		if [ -x "${BREW_BIN}" ]; then
+			exit 0
+		fi
+		echo "==> Downloading official Homebrew into ${BREW_PREFIX} (first-time setup, analytics disabled)..." >&2
+		mkdir -p \
+			"${BREW_PREFIX}/bin" \
+			"${BREW_PREFIX}/sbin" \
+			"${BREW_PREFIX}/Cellar" \
+			"${BREW_PREFIX}/Caskroom" \
+			"${BREW_PREFIX}/etc" \
+			"${BREW_PREFIX}/Frameworks" \
+			"${BREW_PREFIX}/include" \
+			"${BREW_PREFIX}/lib" \
+			"${BREW_PREFIX}/opt" \
+			"${BREW_PREFIX}/share" \
+			"${BREW_PREFIX}/var/homebrew/linked"
+		if [ ! -d "${BREW_REPO}/.git" ]; then
+			rm -rf "${BREW_REPO}"
+			git clone --filter=blob:none https://github.com/Homebrew/brew "${BREW_REPO}"
+		fi
+		ln -sfn ../Homebrew/bin/brew "${BREW_BIN}"
+		HOMEBREW_NO_ANALYTICS=1 "${BREW_BIN}" analytics off >/dev/null 2>&1 || true
+		chmod -R g+rwX "${BREW_PREFIX}" 2>/dev/null || true
+	) 9>"${lock_file}"
+}
+
+if [ ! -x "${BREW_BIN}" ]; then
+	ensure_prefix_writable
+	bootstrap_homebrew
+fi
+
+exec "${BREW_BIN}" "$@"

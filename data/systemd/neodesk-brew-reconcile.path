@@ -1,0 +1,9 @@
+[Unit]
+Description=Reconcile NeoDesk Homebrew prefix ownership whenever administrator groups change
+
+[Path]
+PathModified=/etc/group
+Unit=neodesk-brew-reconcile.service
+
+[Install]
+WantedBy=multi-user.target

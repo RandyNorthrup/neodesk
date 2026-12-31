@@ -72,6 +72,14 @@ mkdir -p "$work/ggml-rpc"
 cp "$root/packaging/ggml-rpc/PKGBUILD" "$work/ggml-rpc/"
 (cd "$work/ggml-rpc" && makepkg --syncdeps --noconfirm)
 
+echo "==> Building paru Arch package (AUR helper, #186)..."
+mkdir -p "$work/paru"
+cp "$root/packaging/paru/PKGBUILD" "$work/paru/"
+(
+	cd "$work/paru"
+	CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm
+)
+
 if [ -f "$root/packaging/repo/neodesk-keyring/neodesk.gpg" ] || [ -n "${NEODESK_GPG_KEY:-}" ]; then
 	echo "==> Building neodesk-keyring Arch package..."
 	mkdir -p "$work/neodesk-keyring"
@@ -210,6 +218,7 @@ cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/powershell/powershell-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/plangothic/plangothic-fonts-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/ggml-rpc/ggml-rpc-neodesk-*.pkg.tar.zst "$out_dir/"
+cp "$work"/paru/paru-[0-9]*.pkg.tar.zst "$out_dir/"
 if [ -d "$work/neodesk-keyring" ]; then
 	cp "$work"/neodesk-keyring/neodesk-keyring-*.pkg.tar.zst "$out_dir/"
 fi

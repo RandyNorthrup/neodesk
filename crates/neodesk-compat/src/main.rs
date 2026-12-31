@@ -101,6 +101,13 @@ fn installed_exec_for(dirs: &paths::XdgDirs, app_id: &str) -> String {
         .unwrap_or_else(|| app_id.to_owned())
 }
 
+enum CliPkgMgr {
+    Winget,
+    Choco,
+    Scoop,
+    Fdroid,
+}
+
 #[allow(clippy::too_many_lines)] // top-level CLI subcommand dispatch
 fn main() -> ExitCode {
     let _ = neodesk_core::memory::return_large_buffers();
@@ -108,27 +115,47 @@ fn main() -> ExitCode {
     let argv0_name = Path::new(&argv0).file_name().and_then(|n| n.to_str()).unwrap_or("");
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    // Native multicall dispatch for `/usr/bin/winget`, `/usr/bin/choco`, and explicit
-    // `neodesk-compat --winget ...` / `neodesk-compat --choco ...`.
+    // Native multicall dispatch for `/usr/bin/{winget,choco,scoop,fdroid}` and explicit
+    // `neodesk-compat --{winget,choco,scoop,fdroid} ...`.
     let pkgmgr_mode = if argv0_name.eq_ignore_ascii_case("winget") || argv0_name.eq_ignore_ascii_case("winget.exe") {
-        Some((true, args.as_slice()))
+        Some((CliPkgMgr::Winget, args.as_slice()))
     } else if argv0_name.eq_ignore_ascii_case("choco")
         || argv0_name.eq_ignore_ascii_case("choco.exe")
         || argv0_name.eq_ignore_ascii_case("chocolatey")
     {
-        Some((false, args.as_slice()))
+        Some((CliPkgMgr::Choco, args.as_slice()))
+    } else if argv0_name.eq_ignore_ascii_case("scoop") || argv0_name.eq_ignore_ascii_case("scoop.exe") {
+        Some((CliPkgMgr::Scoop, args.as_slice()))
+    } else if argv0_name.eq_ignore_ascii_case("fdroid") {
+        Some((CliPkgMgr::Fdroid, args.as_slice()))
     } else if args.first().is_some_and(|a| a == "--winget") {
-        Some((true, &args[1..]))
+        Some((CliPkgMgr::Winget, &args[1..]))
     } else if args.first().is_some_and(|a| a == "--choco") {
-        Some((false, &args[1..]))
+        Some((CliPkgMgr::Choco, &args[1..]))
+    } else if args.first().is_some_and(|a| a == "--scoop") {
+        Some((CliPkgMgr::Scoop, &args[1..]))
+    } else if args.first().is_some_and(|a| a == "--fdroid") {
+        Some((CliPkgMgr::Fdroid, &args[1..]))
     } else {
         None
     };
-    if let Some((is_winget, sub_args)) = pkgmgr_mode {
+    if let Some((mode, sub_args)) = pkgmgr_mode {
         let policy = AccountRestrictions::load_current_user();
-        let tool_name = if is_winget { "winget" } else { "choco" };
+        let tool_name = match mode {
+            CliPkgMgr::Winget => "winget",
+            CliPkgMgr::Choco => "choco",
+            CliPkgMgr::Scoop => "scoop",
+            CliPkgMgr::Fdroid => "fdroid",
+        };
         if let Err(err) = check_compat_launch(&policy, tool_name, tool_name, tool_name, tool_name) {
             write_stderr(&format!("neodesk-compat: {err}"));
+            return ExitCode::FAILURE;
+        }
+        if matches!(mode, CliPkgMgr::Fdroid)
+            && sub_args.first().is_some_and(|c| matches!(c.as_str(), "install" | "upgrade"))
+            && policy.web_filter_active()
+        {
+            write_stderr("neodesk-compat: mobile apps are disabled while website filtering is active on this account.");
             return ExitCode::FAILURE;
         }
         let dirs = match paths::resolve() {
@@ -138,10 +165,11 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        return if is_winget {
-            neodesk_compat::pkgmgr::run_winget_cli(&dirs, sub_args)
-        } else {
-            neodesk_compat::pkgmgr::run_choco_cli(&dirs, sub_args)
+        return match mode {
+            CliPkgMgr::Winget => neodesk_compat::pkgmgr::run_winget_cli(&dirs, sub_args),
+            CliPkgMgr::Choco => neodesk_compat::pkgmgr::run_choco_cli(&dirs, sub_args),
+            CliPkgMgr::Scoop => neodesk_compat::scoop::run_scoop_cli(&dirs, sub_args),
+            CliPkgMgr::Fdroid => neodesk_compat::fdroid::run_fdroid_cli(&dirs, sub_args),
         };
     }
 

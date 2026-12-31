@@ -20,6 +20,7 @@
 pub mod android;
 pub mod ble_hci;
 pub mod clickonce;
+pub mod fdroid;
 pub mod games;
 pub mod installer_script;
 pub mod lnk;
@@ -30,3 +31,4 @@ pub mod pkgmgr;
 pub mod prefix;
 pub mod recipes;
 pub mod rom;
+pub mod scoop;

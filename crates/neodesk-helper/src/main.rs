@@ -7,6 +7,7 @@
 //! Exit codes: `0` = success, `1` = action failed, `2` = invalid request refused (nothing done).
 
 mod android_ops;
+mod brew_ops;
 mod cluster_ops;
 mod device_ops;
 mod disk_ops;
@@ -1493,6 +1494,14 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
         }
         ["restrictions-proxy"] => {
             restrictions_ops::restrictions_proxy(env)?;
+            Ok(EXIT_OK)
+        }
+        ["brew-init"] => {
+            brew_ops::brew_init(env)?;
+            Ok(EXIT_OK)
+        }
+        ["brew-reconcile"] => {
+            brew_ops::brew_reconcile(env)?;
             Ok(EXIT_OK)
         }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),

@@ -43,7 +43,7 @@ pub const CHOCO_VERSION: &str = "2.4.1-neodesk";
 
 const WINGET_INDEX_TTL_SECS: u64 = 24 * 60 * 60;
 const INSTALLER_TIMEOUT: Duration = Duration::from_secs(150);
-const PWSH_TIMEOUT: Duration = Duration::from_secs(180);
+pub(crate) const PWSH_TIMEOUT: Duration = Duration::from_secs(180);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const SYSTEM_CHOCO_HELPERS: &str = "/usr/share/neodesk/os/neodesk-choco-helpers.psm1";
 
@@ -68,12 +68,26 @@ fn winget_index_path(dirs: &XdgDirs) -> PathBuf {
 }
 
 pub(crate) fn pkgmgr_temp_dir(dirs: &XdgDirs, label: &str) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+
     let base = dirs.cache_home.join(paths::APP_NAME).join("pkgmgr-tmp");
+    fs::create_dir_all(&base).map_err(|err| format!("create temp base {}: {err}", base.display()))?;
+    let _ = fs::set_permissions(&base, fs::Permissions::from_mode(0o700));
     let clean = sanitize_app_id(label);
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-    let dir = base.join(format!("{clean}-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|err| format!("create temp dir {}: {err}", dir.display()))?;
-    Ok(dir)
+    let pid = std::process::id();
+    for attempt in 0_u32..32 {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let dir = base.join(format!("{clean}-{pid}-{nanos}-{attempt}"));
+        match fs::create_dir(&dir) {
+            Ok(()) => {
+                let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+                return Ok(dir);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(format!("create temp dir {}: {err}", dir.display())),
+        }
+    }
+    Err(format!("failed to allocate unique temp dir under {}", base.display()))
 }
 
 /// RAII temp directory cleanup so installer payloads never accumulate on disk.
@@ -295,6 +309,10 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
     let mut child = Command::new("/usr/bin/curl")
         .args([
             "-fSL",
+            "--proto",
+            "=https,http",
+            "--proto-redir",
+            "=https,http",
             "--retry",
             "4",
             "--retry-delay",
@@ -309,6 +327,7 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
             "-o",
         ])
         .arg(dest)
+        .arg("--")
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -355,7 +374,7 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
                     }
                 }
                 last_progress = Some(prog);
-            } else if trimmed.starts_with("curl:") {
+            } else if trimmed.starts_with("curl:") && error_lines.len() < 16 {
                 error_lines.push(trimmed.to_owned());
             }
         };
@@ -405,6 +424,7 @@ pub(crate) fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
 
 pub(crate) fn compute_sha256_hex(path: &Path) -> Result<String, String> {
     let out = Command::new("/usr/bin/sha256sum")
+        .arg("--")
         .arg(path)
         .stdin(Stdio::null())
         .output()
@@ -413,10 +433,18 @@ pub(crate) fn compute_sha256_hex(path: &Path) -> Result<String, String> {
         return Err(format!("sha256sum failed on {}", path.display()));
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    text.split_whitespace().next().map(str::to_ascii_lowercase).ok_or_else(|| "empty sha256sum output".to_owned())
+    let token = text
+        .split_whitespace()
+        .next()
+        .map(|s| s.trim_start_matches('\\').to_ascii_lowercase())
+        .ok_or_else(|| "empty sha256sum output".to_owned())?;
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("unexpected sha256sum output for {}", path.display()));
+    }
+    Ok(token)
 }
 
-fn extract_archive_into(archive: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn extract_archive_into(archive: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|err| format!("create extract dir {}: {err}", dest.display()))?;
     let is_7z = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z") || e.eq_ignore_ascii_case("exe"));
 
@@ -474,6 +502,48 @@ fn extract_archive_into(archive: &Path, dest: &Path) -> Result<(), String> {
         return Ok(());
     }
     Err(format!("could not extract archive {}", archive.display()))
+}
+
+pub(crate) fn extract_msi_into(msi: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|err| format!("create extract dir {}: {err}", dest.display()))?;
+    if Path::new("/usr/bin/msiextract").is_file()
+        && Command::new("/usr/bin/msiextract")
+            .arg("-C")
+            .arg(dest)
+            .arg("--")
+            .arg(msi)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
+    if Path::new("/usr/bin/wine").is_file() {
+        let msi_abs = fs::canonicalize(msi).unwrap_or_else(|_| msi.to_path_buf());
+        let dest_abs = fs::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
+        let msi_win = format!("Z:{}", msi_abs.to_string_lossy().replace('/', "\\"));
+        let dest_win = format!("Z:{}", dest_abs.to_string_lossy().replace('/', "\\"));
+        let tmp_prefix = dest_abs.parent().unwrap_or(&dest_abs).join(format!(".msi-wine-{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp_prefix);
+        let status = Command::new("/usr/bin/wine")
+            .args(["msiexec", "/a", &msi_win, "/qn", &format!("TARGETDIR={dest_win}")])
+            .env("WINEPREFIX", &tmp_prefix)
+            .env("WINEDEBUG", "-all")
+            .env("WINEDLLOVERRIDES", "mscoree,mshtml=")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = fs::remove_dir_all(&tmp_prefix);
+        if status.is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+    }
+    Err(format!("could not extract MSI package {} (install msitools)", msi.display()))
 }
 
 pub(crate) fn filename_from_url(url: &str, fallback: &str) -> String {
@@ -691,7 +761,7 @@ pub(crate) fn prepare_isolated_pkg_prefix(
     Ok((pfx, manifest, env))
 }
 
-fn snapshot_prefix_exes(pfx: &Path) -> BTreeMap<PathBuf, u64> {
+pub(crate) fn snapshot_prefix_exes(pfx: &Path) -> BTreeMap<PathBuf, u64> {
     let mut found = BTreeMap::new();
     let drive_c = pfx.join("pfx/drive_c");
     let mut roots = vec![
@@ -713,6 +783,12 @@ fn snapshot_prefix_exes(pfx: &Path) -> BTreeMap<PathBuf, u64> {
     for root in roots {
         walk_exes(&root, 0, 6, &mut found);
     }
+    found
+}
+
+pub(crate) fn walk_exes_in_dir(dir: &Path) -> BTreeMap<PathBuf, u64> {
+    let mut found = BTreeMap::new();
+    walk_exes(dir, 0, 6, &mut found);
     found
 }
 
@@ -779,13 +855,13 @@ fn is_ignored_by_choco(exe: &Path) -> bool {
 }
 
 #[derive(Debug, Clone)]
-struct DiscoveredCandidate {
-    path: PathBuf,
-    from_shortcut: bool,
-    from_explicit: bool,
+pub(crate) struct DiscoveredCandidate {
+    pub(crate) path: PathBuf,
+    pub(crate) from_shortcut: bool,
+    pub(crate) from_explicit: bool,
 }
 
-fn pick_primary_executable(
+pub(crate) fn pick_primary_executable(
     candidates: &[DiscoveredCandidate],
     pkg_id: &str,
     pkg_name: &str,
@@ -880,7 +956,7 @@ fn pick_primary_executable(
     best.map(|(_, p)| p)
 }
 
-fn wait_child_with_timeout(child: &mut std::process::Child, timeout: Duration) -> Result<i32, String> {
+pub(crate) fn wait_child_with_timeout(child: &mut std::process::Child, timeout: Duration) -> Result<i32, String> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -972,7 +1048,7 @@ impl Drop for EphemeralHeadlessDisplay {
     }
 }
 
-fn try_extract_inno_setup(installer_path: &Path, target_dir: &Path) -> bool {
+pub(crate) fn try_extract_inno_setup(installer_path: &Path, target_dir: &Path) -> bool {
     if !Path::new("/usr/bin/innoextract").is_file() {
         return false;
     }
@@ -1099,17 +1175,59 @@ fn sanitize_shim_name(raw: &str) -> Option<String> {
     if clean.is_empty() || clean.starts_with('.') { None } else { Some(clean) }
 }
 
-fn create_cli_shim(dirs: &XdgDirs, cmd_name: &str, pfx: &Path, exe_path: &Path, tag: &str) -> Option<String> {
+fn split_cli_default_args(raw: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for ch in raw.chars() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            None if ch == '\'' || ch == '"' => quote = Some(ch),
+            None if ch.is_whitespace() => {
+                if !cur.is_empty() {
+                    args.push(std::mem::take(&mut cur));
+                }
+            }
+            Some(_) | None => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        args.push(cur);
+    }
+    args
+}
+
+pub(crate) fn create_cli_shim(
+    dirs: &XdgDirs,
+    cmd_name: &str,
+    pfx: &Path,
+    exe_path: &Path,
+    default_args: Option<&str>,
+    tag: &str,
+) -> Option<String> {
     let clean = sanitize_shim_name(cmd_name)?;
     let bin_dir = compat_bin_dir(dirs);
     fs::create_dir_all(&bin_dir).ok()?;
     let shim_path = bin_dir.join(&clean);
     let wine_pfx = pfx.join("pfx");
     let escape_sq = |s: &str| s.replace('\'', "'\\''");
+    let mut extra = String::new();
+    if let Some(raw_args) = default_args {
+        for tok in split_cli_default_args(raw_args) {
+            extra.push_str(" '");
+            extra.push_str(&escape_sq(&tok));
+            extra.push('\'');
+        }
+    }
+    let is_batch = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let exec_line = if is_batch {
+        format!("exec /usr/bin/wine cmd /c '{}'{} \"$@\"\n", escape_sq(&exe_path.to_string_lossy()), extra)
+    } else {
+        format!("exec /usr/bin/wine '{}'{} \"$@\"\n", escape_sq(&exe_path.to_string_lossy()), extra)
+    };
     let script = format!(
-        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\nexec /usr/bin/wine '{}' \"$@\"\n",
+        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\n{exec_line}",
         escape_sq(&wine_pfx.to_string_lossy()),
-        escape_sq(&exe_path.to_string_lossy()),
     );
     fs::write(&shim_path, script).ok()?;
     #[cfg(unix)]
@@ -1134,7 +1252,7 @@ pub(crate) fn remove_cli_shims(dirs: &XdgDirs, commands: &[String]) {
     }
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|err| format!("create {}: {err}", dst.display()))?;
     let entries = fs::read_dir(src).map_err(|err| format!("read {}: {err}", src.display()))?;
     for entry in entries.flatten() {
@@ -1153,7 +1271,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finalize_pkg_registration(
+pub(crate) fn finalize_pkg_registration(
     dirs: &XdgDirs,
     source: PkgSource,
     pkg_id: &str,
@@ -1163,9 +1281,10 @@ fn finalize_pkg_registration(
     pfx: &Path,
     mut manifest: AppManifest,
     primary_exe: &Path,
-    explicit_bins: &[(String, PathBuf)],
+    explicit_bins: &[(String, PathBuf, Option<String>)],
     checksum_verified: bool,
     source_url: Option<String>,
+    bucket: Option<String>,
 ) -> Result<InstalledPackage, String> {
     let pe_info = pe::inspect_path(primary_exe).ok();
     let subsystem = match pe_info.as_ref().map(|p| p.subsystem) {
@@ -1211,16 +1330,17 @@ fn finalize_pkg_registration(
     // Install native CLI wrapper shims for declared commands and console executables.
     let tag = format!("{}:{pkg_id}", source.as_str());
     let mut created_cmds: BTreeSet<String> = BTreeSet::new();
-    for (cmd_name, bin_path) in explicit_bins {
+    for (cmd_name, bin_path, default_args) in explicit_bins {
         if bin_path.is_file()
-            && let Some(c) = create_cli_shim(dirs, cmd_name, pfx, bin_path, &tag)
+            && let Some(c) = create_cli_shim(dirs, cmd_name, pfx, bin_path, default_args.as_deref(), &tag)
         {
             created_cmds.insert(c);
         }
     }
     if subsystem == "console"
         && let Some(stem) = primary_exe.file_stem().and_then(|s| s.to_str())
-        && let Some(c) = create_cli_shim(dirs, stem, pfx, primary_exe, &tag)
+        && !created_cmds.contains(stem)
+        && let Some(c) = create_cli_shim(dirs, stem, pfx, primary_exe, None, &tag)
     {
         created_cmds.insert(c);
     }
@@ -1238,6 +1358,9 @@ fn finalize_pkg_registration(
         installed_epoch: epoch_now(),
         checksum_verified,
         source_url,
+        bucket,
+        version_code: 0,
+        signer_sha256: None,
     };
 
     let ledger_path = package_ledger_path(dirs);
@@ -1686,6 +1809,8 @@ pub(crate) fn install_winget_payload(
         }
     }
 
+    let explicit_with_args: Vec<(String, PathBuf, Option<String>)> =
+        explicit_bins.into_iter().map(|(name, path)| (name, path, None)).collect();
     finalize_pkg_registration(
         dirs,
         PkgSource::Winget,
@@ -1696,9 +1821,10 @@ pub(crate) fn install_winget_payload(
         pfx,
         app_manifest,
         &primary_exe,
-        &explicit_bins,
+        &explicit_with_args,
         checksum_verified,
         Some(resolved.installer_url.clone()),
+        None,
     )
 }
 
@@ -2251,6 +2377,8 @@ pub fn install_choco_package(
         return Err(format!("Chocolatey package '{}' completed but no Windows executable was found", info.id));
     };
 
+    let explicit_with_args: Vec<(String, PathBuf, Option<String>)> =
+        state.explicit_bins.into_iter().map(|(name, path)| (name, path, None)).collect();
     let inst_type = if state.installer_type.is_empty() { "portable" } else { state.installer_type.as_str() };
     let res = finalize_pkg_registration(
         dirs,
@@ -2262,9 +2390,10 @@ pub fn install_choco_package(
         &pfx,
         app_manifest,
         &primary_exe,
-        &state.explicit_bins,
+        &explicit_with_args,
         state.checksum_verified,
         state.source_url,
+        None,
     );
     if res.is_err() {
         let _ = uninstall_installed_app(dirs, &app_id);
@@ -2288,7 +2417,7 @@ pub fn uninstall_managed_package(dirs: &XdgDirs, source: PkgSource, query: &str)
     Ok(target)
 }
 
-fn truncate_col(s: &str, max: usize) -> String {
+pub(crate) fn truncate_col(s: &str, max: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
     if chars.len() <= max {
         s.to_owned()

@@ -14,12 +14,14 @@ pub mod barmenu;
 pub mod ble_bridge;
 pub mod browser_compat;
 pub mod clickonce;
+pub mod fdroid;
 pub mod hub;
 pub mod msstore;
 pub mod office_c2r;
 pub mod pkgmgr;
 pub mod provision;
 pub mod runners;
+pub mod scoop;
 pub mod script_runner;
 pub mod usbmux;
 pub mod vr;
@@ -2928,6 +2930,9 @@ mod tests {
             installed_epoch: 1_700_000_000,
             checksum_verified: true,
             source_url: None,
+            bucket: None,
+            version_code: 0,
+            signer_sha256: None,
         });
         ledger.save(&ledger_path).expect("save ledger");
         let shim_dir = neodesk_compat_core::pkgmgr::compat_bin_dir(&dirs);

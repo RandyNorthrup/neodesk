@@ -62,6 +62,7 @@ if flavor == "full":
         "displaylink",
         "ggml-rpc-neodesk",
         "opencl-mesa-neodesk",
+        "paru",
         "wine-neodesk",
     })
 

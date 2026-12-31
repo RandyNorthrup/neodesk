@@ -14,7 +14,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'polkit' 'noto-fonts' 'noto-fonts-cjk' 'noto-fonts-emoji' 'ttf-dejavu' 'ttf-cascadia-code'
          'libdrm' 'libinput' 'mesa' 'ocl-icd' 'opencl-mesa' 'unixodbc' 'xcb-util-cursor' 'seatd' 'libxkbcommon' 'systemd-libs'
          'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
-         'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
+         'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'msitools' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt5-wayland' 'qt6-wayland'
          'wl-clipboard' 'networkmanager' 'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-strongswan' 'networkmanager-l2tp' 'strongswan' 'networkmanager-vpnc' 'networkmanager-pptp' 'dnsmasq' 'samba' 'llama-cpp' 'ggml-vulkan' 'vulkan-tools' 'distcc' 'sccache' 'nvme-cli' 'moonlight-qt' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
          'power-profiles-daemon' 'upower' 'fprintd' 'orca' 'speech-dispatcher' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
@@ -43,6 +43,7 @@ optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packagi
             'powershell-neodesk: Microsoft PowerShell 7 shell & scripting engine (packaging/powershell)'
             'plangothic-fonts-neodesk: Plangothic P1 & P2 fallback fonts covering Unicode CJK Extensions B-I behind Noto (packaging/plangothic)'
             'ggml-rpc-neodesk: GGML distributed RPC backend & ggml-rpc-server for Thunderbolt Cluster LLMs (packaging/ggml-rpc)'
+            'paru: AUR helper for installing Arch User Repository packages from the terminal (packaging/paru)'
             'umu-launcher: GE-Proton unified launcher for Windows games (multilib)'
             'evdi-dkms: DisplayLink USB-C/USB3 dock DRM kernel module'
             'displaylink: DisplayLink USB-C/USB3 multi-monitor display driver'
@@ -109,6 +110,8 @@ package() {
 	install -Dm644 -t "$pkgdir/usr/share/backgrounds/neodesk" data/wallpapers/neodesk-*.png
 	install -Dm644 -t "$pkgdir/usr/share/neodesk/wallpapers" data/wallpapers/neodesk-*.png data/wallpapers/neodesk-*.svg
 	install -Dm644 data/systemd/scx_lavd.service "$pkgdir/usr/lib/systemd/system/scx_lavd.service"
+	install -Dm644 data/systemd/neodesk-brew-reconcile.path "$pkgdir/usr/lib/systemd/system/neodesk-brew-reconcile.path"
+	install -Dm644 data/systemd/neodesk-brew-reconcile.service "$pkgdir/usr/lib/systemd/system/neodesk-brew-reconcile.service"
 	install -Dm644 data/systemd/neodesk-davinci-fix.path "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.path"
 	install -Dm644 data/systemd/neodesk-davinci-fix.service "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.service"
 	install -Dm644 data/systemd/neodesk-gpu-driver.service "$pkgdir/usr/lib/systemd/system/neodesk-gpu-driver.service"
@@ -238,6 +241,8 @@ package() {
 	install -Dm755 target/release/neodesk-compat "$pkgdir/usr/bin/neodesk-compat"
 	ln -sf neodesk-compat "$pkgdir/usr/bin/winget"
 	ln -sf neodesk-compat "$pkgdir/usr/bin/choco"
+	ln -sf neodesk-compat "$pkgdir/usr/bin/scoop"
+	ln -sf neodesk-compat "$pkgdir/usr/bin/fdroid"
 	install -Dm755 target/android.hardware.bluetooth@1.1-service.neodesk \
 		"$pkgdir/usr/lib/neodesk/android.hardware.bluetooth@1.1-service.neodesk"
 	install -Dm644 data/applications/org.neodesk.Compat.desktop \
@@ -287,7 +292,10 @@ package() {
 	install -Dm644 data/os/systemd/waydroid-container-neodesk.conf \
 		"$pkgdir/usr/lib/systemd/system/waydroid-container.service.d/10-neodesk.conf"
 	install -Dm644 data/os/tmpfiles/99-neodesk-perf.conf "$pkgdir/usr/lib/tmpfiles.d/99-neodesk-perf.conf"
+	install -Dm644 data/os/tmpfiles/neodesk-brew.conf "$pkgdir/usr/lib/tmpfiles.d/neodesk-brew.conf"
 	install -Dm644 data/os/environment.d/90-neodesk-perf.conf "$pkgdir/usr/lib/environment.d/90-neodesk-perf.conf"
+	install -Dm644 data/os/environment.d/91-neodesk-brew.conf "$pkgdir/usr/lib/environment.d/91-neodesk-brew.conf"
+	install -Dm755 data/os/bin/brew "$pkgdir/usr/lib/neodesk/bin/brew"
 	install -Dm644 data/os/drirc/99-neodesk-vulkan.conf "$pkgdir/usr/share/drirc.d/99-neodesk-vulkan.conf"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
 	install -Dm644 data/os/udev/71-neodesk-rgb-peripherals.rules "$pkgdir/usr/lib/udev/rules.d/71-neodesk-rgb-peripherals.rules"
@@ -314,10 +322,13 @@ package() {
 	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-win/licenses" data/os/fonts/neodesk-win/licenses/*.txt
 	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/fonts" data/os/fonts/neodesk-win/licenses/*.txt
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"
+	install -Dm644 data/os/profile.d/neodesk-brew.sh "$pkgdir/etc/profile.d/neodesk-brew.sh"
 	install -Dm644 data/os/profile/neodesk-restrictions.sh "$pkgdir/etc/profile.d/neodesk-restrictions.sh"
 	install -Dm644 data/os/fish/neodesk-drives.fish "$pkgdir/etc/fish/conf.d/neodesk-drives.fish"
+	install -Dm644 data/os/fish/neodesk-brew.fish "$pkgdir/etc/fish/conf.d/neodesk-brew.fish"
 	install -Dm644 data/os/powershell/neodesk-profile.ps1 "$pkgdir/usr/share/neodesk/os/neodesk-profile.ps1"
 	install -Dm644 data/os/powershell/neodesk-choco-helpers.psm1 "$pkgdir/usr/share/neodesk/os/neodesk-choco-helpers.psm1"
+	install -Dm644 data/os/powershell/neodesk-scoop-helpers.psm1 "$pkgdir/usr/share/neodesk/os/neodesk-scoop-helpers.psm1"
 	install -Dm644 data/os/udisks2/mount_options.conf "$pkgdir/etc/udisks2/mount_options.conf"
 	install -Dm644 data/os/xdg/user-dirs.defaults "$pkgdir/usr/share/neodesk/os/user-dirs.defaults"
 	install -Dm644 data/os/skel/.config/gtk-3.0/settings.ini "$pkgdir/etc/skel/.config/gtk-3.0/settings.ini"

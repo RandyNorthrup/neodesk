@@ -1,5 +1,6 @@
 # NeoDesk OS complete live & offline install package manifest.
 base
+base-devel
 linux-zen
 linux-zen-headers
 linux-lts
@@ -175,6 +176,7 @@ umu-launcher
 qt5-wayland
 qt6-wayland
 innoextract
+msitools
 wine-neodesk
 wine-mono
 wine-gecko
@@ -189,6 +191,7 @@ neodesk
 neodesk-keyring
 win11-icon-theme-neodesk
 powershell-neodesk
+paru
 plangothic-fonts-neodesk
 orca
 speech-dispatcher

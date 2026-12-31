@@ -251,7 +251,7 @@ fn scrub_waydroid_desktop_leaks_with_sys_root(dirs: &XdgDirs, sys_apps_dir: &Pat
         }
     }
     if changed {
-        let _ = Command::new("update-desktop-database")
+        let _ = Command::new("/usr/bin/update-desktop-database")
             .arg(&apps_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -789,7 +789,7 @@ pub fn install_android_package_only(
     fs::write(&desktop_dst, desktop_text)
         .map_err(|err| format!("Could not write app launcher {}: {err}", desktop_dst.display()))?;
     scrub_waydroid_desktop_leaks(dirs);
-    let _ = Command::new("update-desktop-database").arg(dirs.data_home.join("applications")).status();
+    let _ = Command::new("/usr/bin/update-desktop-database").arg(dirs.data_home.join("applications")).status();
     Ok(info)
 }
 
@@ -861,6 +861,22 @@ pub fn launch_android_app_cancellable(
     check_android_web_filter_allowed()?;
     if !is_valid_package_name(package_name) {
         return Err(format!("Invalid package identifier '{package_name}'."));
+    }
+
+    // Direct-on-Linux ATL launch path when the APK is installed locally under ATL storage.
+    if let Ok(dirs) = neodesk_core::paths::resolve() {
+        let atl_bin = Path::new("/usr/bin/android-translation-layer");
+        let atl_apk = dirs.data_home.join(format!("android_translation_layer/_installed_apks_/{package_name}.apk"));
+        if atl_bin.is_file() && atl_apk.is_file() {
+            on_status(&format!("Opening {display_name}…"));
+            Command::new(atl_bin)
+                .arg("--gapplication-app-id")
+                .arg(package_name)
+                .arg(&atl_apk)
+                .spawn()
+                .map_err(|err| format!("Failed to start {display_name}: {err}"))?;
+            return Ok(());
+        }
     }
     if cancel.is_some_and(CancelHandle::is_cancelled) {
         return Err("Setup canceled.".to_owned());
@@ -1147,7 +1163,7 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
         let _ = fs::remove_file(&icon);
     }
     scrub_waydroid_desktop_leaks(dirs);
-    let _ = Command::new("update-desktop-database").arg(dirs.data_home.join("applications")).status();
+    let _ = Command::new("/usr/bin/update-desktop-database").arg(dirs.data_home.join("applications")).status();
     Ok(())
 }
 
@@ -1383,7 +1399,7 @@ pub fn sync_android_apps_once(dirs: &XdgDirs, notify: bool) -> Result<AndroidSyn
 
     scrub_waydroid_desktop_leaks(dirs);
     if !summary.added.is_empty() || !summary.removed.is_empty() {
-        let _ = Command::new("update-desktop-database")
+        let _ = Command::new("/usr/bin/update-desktop-database")
             .arg(&apps_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
