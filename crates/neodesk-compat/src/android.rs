@@ -93,8 +93,9 @@ static INSTANCE_SEQ: AtomicU64 = AtomicU64::new(1);
 /// NetworkManager secrets).
 ///
 /// Notes:
-/// - `/etc/localtime` is mounted separately via [`bind_host_timezone`] so its symlink target
-///   under `/usr/share/zoneinfo/` is preserved for Android's `TimeZone.getDefault()` lookup.
+/// - `/etc/localtime` and `/etc/timezone` are mounted separately via [`bind_host_timezone`] so both
+///   the `/usr/share/zoneinfo/` symlink target and `/etc/timezone` (which `core-oj-hostdex.jar`
+///   reads on Arch systems that omit `/etc/timezone`) resolve the host timezone (`#182`).
 /// - `/etc/machine-id` is bind-mounted read-only from a per-app, per-install random identifier
 ///   ([`app_machine_id_path`]) so `Settings.Secure.ANDROID_ID` cannot correlate across apps,
 ///   reinstalls, or host services.
@@ -105,7 +106,6 @@ const SANDBOX_RO_ETC_PATHS: &[&str] = &[
     "/etc/passwd",
     "/etc/group",
     "/etc/hostname",
-    "/etc/timezone",
     "/etc/ssl",
     "/etc/ca-certificates",
     "/etc/fonts",
@@ -824,12 +824,16 @@ fn iana_zone_from_localtime_target(target: &Path) -> Option<String> {
     if zone.is_empty() || zone.contains("..") { None } else { Some(zone.to_owned()) }
 }
 
-/// Preserve `/etc/localtime` as a symlink into `/usr/share/zoneinfo/...` inside the `bwrap` sandbox
-/// (instead of dereferencing it into a regular file) so ART's `TimeZone.getDefault()` resolves the
-/// real host timezone rather than falling back to UTC (`#182`).
-fn bind_host_timezone(cmd: &mut Command) {
+/// Preserve `/etc/localtime` as a symlink into `/usr/share/zoneinfo/...` and materialize a
+/// matching `/etc/timezone` inside the `bwrap` sandbox so ART's `TimeZone.getDefault()` (which
+/// reads `/etc/timezone` on Arch systems that omit it) resolves the real host timezone rather
+/// than falling back to UTC (`#182`).
+fn bind_host_timezone(cmd: &mut Command, dirs: &XdgDirs) {
     let localtime = Path::new("/etc/localtime");
-    let mut detected_tz = std::env::var("TZ").ok().filter(|v| !v.trim().is_empty());
+    let mut detected_tz = std::env::var("TZ")
+        .ok()
+        .map(|v| v.trim().trim_start_matches(':').to_owned())
+        .filter(|v| !v.is_empty() && !v.contains(['\n', '\r', '\0']));
     if let Ok(target) = fs::read_link(localtime) {
         if detected_tz.is_none() {
             detected_tz = iana_zone_from_localtime_target(&target);
@@ -847,7 +851,16 @@ fn bind_host_timezone(cmd: &mut Command) {
         }
     }
     if let Some(tz) = detected_tz {
+        let tz_path = dirs.cache_home.join("neodesk/android/timezone");
+        let payload = format!("{tz}\n");
+        if write_private_bytes_atomic(&tz_path, payload.as_bytes()).is_ok() {
+            cmd.arg("--ro-bind").arg(&tz_path).arg("/etc/timezone");
+        } else {
+            cmd.args(["--ro-bind-try", "/etc/timezone", "/etc/timezone"]);
+        }
         cmd.args(["--setenv", "TZ", &tz]);
+    } else {
+        cmd.args(["--ro-bind-try", "/etc/timezone", "/etc/timezone"]);
     }
 }
 
@@ -2846,7 +2859,7 @@ fn build_atl_sandbox_command_with_bins(
     if let Some(resolv_path) = sandbox_resolv_conf {
         cmd.arg("--ro-bind").arg(resolv_path).arg("/etc/resolv.conf");
     }
-    bind_host_timezone(&mut cmd);
+    bind_host_timezone(&mut cmd, dirs);
     let device_name = resolve_device_name();
     cmd.args(["--setenv", "NEODESK_DEVICE_NAME", &device_name]);
 
@@ -4795,6 +4808,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn atl_sandbox_isolates_home_and_passes_base_and_split_apks() {
         if !Path::new(BWRAP_BIN).is_file() {
             return;
@@ -4865,7 +4879,7 @@ mod tests {
         assert!(app_data_dir(&dirs, pkg).join("files").is_dir());
         assert!(argv.contains(&format!("{SANDBOX_HOME}/.cache/art")));
         assert!(argv.contains(&"NEODESK_DEVICE_NAME".to_owned()));
-        if fs::read_link("/etc/localtime").is_ok() {
+        if let Ok(target) = fs::read_link("/etc/localtime") {
             assert!(
                 argv.windows(3).any(|w| w[0] == "--symlink" && w[2] == "/etc/localtime"),
                 "sandbox must preserve /etc/localtime as a symlink so Android resolves the host timezone"
@@ -4874,6 +4888,20 @@ mod tests {
                 !argv.windows(3).any(|w| w[0] == "--ro-bind-try" && w[1] == "/etc/localtime"),
                 "/etc/localtime must not be dereferenced via --ro-bind-try"
             );
+            if let Some(expected_tz) = std::env::var("TZ")
+                .ok()
+                .map(|v| v.trim().trim_start_matches(':').to_owned())
+                .filter(|v| !v.is_empty() && !v.contains(['\n', '\r', '\0']))
+                .or_else(|| iana_zone_from_localtime_target(&target))
+            {
+                let tz_file = dirs.cache_home.join("neodesk/android/timezone");
+                assert!(
+                    argv.windows(3)
+                        .any(|w| w[0] == "--ro-bind" && w[1] == tz_file.to_string_lossy() && w[2] == "/etc/timezone"),
+                    "sandbox must bind generated /etc/timezone for core-oj TimeZone.getDefault()"
+                );
+                assert_eq!(fs::read_to_string(&tz_file).expect("generated /etc/timezone file").trim(), expected_tz);
+            }
         }
         assert!(app_art_cache_dir(&dirs, pkg).is_dir());
         assert!(

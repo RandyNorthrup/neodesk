@@ -1,0 +1,996 @@
+diff --git a/meson.build b/meson.build
+index c787c3c4..191b8a39 100644
+--- a/meson.build
++++ b/meson.build
+@@ -250,7 +250,7 @@ libtranslationlayer_so = shared_library('translation_layer_main', [
+                                                                         extra_deps,
+                                                                   	dependency('gtk4', version: '>=4.14'), dependency('gl'), dependency('egl'), dependency('wayland-client'), dependency('jni'),
+                                                                   	dependency('libportal'), dependency('sqlite3'), dependency('libavcodec', version: '>=59'), dependency('libdrm'),
+-                                                                  	dependency('gudev-1.0'), dependency('libswscale'), dependency('webkitgtk-6.0'), dependency('libsecret-1'), dependency('speech-dispatcher'), dependency('libwebp'),
++                                                                  	dependency('gudev-1.0'), dependency('libswscale'), dependency('webkitgtk-6.0'), dependency('libsecret-1'), dependency('speech-dispatcher'), dependency('libwebp'), dependency('glycin-2'),
+                                                                         libart_dep, wayland_protos_dep, upcalls_header
+                                                                   ],
+                                                                   link_with: [ libandroid_so ],
+diff --git a/src/api-impl-jni/graphics/android_atl_GskCanvas.c b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
+index 41a8b305..20347f71 100644
+--- a/src/api-impl-jni/graphics/android_atl_GskCanvas.c
++++ b/src/api-impl-jni/graphics/android_atl_GskCanvas.c
+@@ -254,6 +254,27 @@ JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipPath(JNIEnv *env,
+ 	gtk_snapshot_pop(snapshot);
+ }
+ 
++JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipOutRect(JNIEnv *env, jclass this_class, jlong snapshot_ptr, jfloat left, jfloat top, jfloat right, jfloat bottom)
++{
++	if (!snapshot_ptr || right <= left || bottom <= top)
++		return;
++	GdkSnapshot *snapshot = GTK_SNAPSHOT(_PTR(snapshot_ptr));
++	gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_INVERTED_ALPHA);
++	gtk_snapshot_append_color(snapshot, &(GdkRGBA){1, 1, 1, 1}, &GRAPHENE_RECT_INIT(left, top, right - left, bottom - top));
++	gtk_snapshot_pop(snapshot);
++}
++
++JNIEXPORT void JNICALL Java_android_atl_GskCanvas_native_1clipOutPath(JNIEnv *env, jclass this_class, jlong snapshot_ptr, jlong path_ptr, jint fill_rule)
++{
++	if (!snapshot_ptr || !path_ptr)
++		return;
++	GdkSnapshot *snapshot = GTK_SNAPSHOT(_PTR(snapshot_ptr));
++	GskPath *path = _PTR(path_ptr);
++	gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_INVERTED_ALPHA);
++	gtk_snapshot_append_fill(snapshot, path, fill_rule, &(GdkRGBA){1, 1, 1, 1});
++	gtk_snapshot_pop(snapshot);
++}
++
+ static inline float mesh_clampf(float v, float lo, float hi)
+ {
+ 	return v < lo ? lo : (v > hi ? hi : v);
+diff --git a/src/api-impl-jni/graphics/android_graphics_Path.c b/src/api-impl-jni/graphics/android_graphics_Path.c
+index 791cab1d..c6228562 100644
+--- a/src/api-impl-jni/graphics/android_graphics_Path.c
++++ b/src/api-impl-jni/graphics/android_graphics_Path.c
+@@ -1,9 +1,23 @@
++#include <math.h>
++#include <stdio.h>
+ #include <gsk/gsk.h>
+ 
+ #include "../defines.h"
+ 
+ #include "../generated_headers/android_graphics_Path.h"
+ 
++static int path_nonfinite_warn_count = 0;
++static inline gboolean path_point_finite(float x, float y, const char *op)
++{
++	if (isfinite(x) && isfinite(y))
++		return TRUE;
++	if (path_nonfinite_warn_count < 8) {
++		path_nonfinite_warn_count++;
++		fprintf(stderr, "ATL Path: ignoring non-finite coords in %s (x=%f, y=%f)\n", op, x, y);
++	}
++	return FALSE;
++}
++
+ JNIEXPORT jlong JNICALL Java_android_graphics_Path_native_1create_1builder(JNIEnv *env, jclass this, jlong path_ptr, jlong builder_ptr)
+ {
+ 	GskPathBuilder *builder = _PTR(builder_ptr);
+@@ -45,38 +59,47 @@ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1close(JNIEnv *env, jcl
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1move_1to(JNIEnv *env, jclass this, jlong builder_ptr, jfloat x, jfloat y)
+ {
++	if (!path_point_finite(x, y, "moveTo"))
++		return;
+ 	gsk_path_builder_move_to(_PTR(builder_ptr), x, y);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1line_1to(JNIEnv *env, jclass this, jlong builder_ptr, jfloat x, jfloat y)
+ {
++	if (!path_point_finite(x, y, "lineTo"))
++		return;
+ 	gsk_path_builder_line_to(_PTR(builder_ptr), x, y);
+ }
+ 
+-/* translated to gsk_path_builder_svg_arc_to, maybe there are more performant ways to implement this? */
++/* translated to gsk_path_builder_svg_arc_to; guards non-finite args and splits >=360 deg full circles */
+ void Java_android_graphics_Path_native_1arc_1to(JNIEnv *env, jclass this, jlong builder_ptr, jfloat left, jfloat top, jfloat right, jfloat bottom,
+                                                 jfloat start_angle_deg, jfloat sweep_angle_deg, jboolean force_move_to)
+ {
+ 	GskPathBuilder *builder = _PTR(builder_ptr);
++	if (!builder || !isfinite(left) || !isfinite(top) || !isfinite(right) || !isfinite(bottom) ||
++	    !isfinite(start_angle_deg) || !isfinite(sweep_angle_deg)) {
++		if (path_nonfinite_warn_count < 8) {
++			path_nonfinite_warn_count++;
++			fprintf(stderr, "ATL Path: ignoring non-finite arcTo (l=%f t=%f r=%f b=%f start=%f sweep=%f)\n",
++			        left, top, right, bottom, start_angle_deg, sweep_angle_deg);
++		}
++		return;
++	}
+ 
+ 	/* compute ellipse center and radii */
+-	const graphene_point_t center = GRAPHENE_POINT_INIT((left + right) / 2.0,
+-	                                                    (top + bottom) / 2.0);
+-	const double rx = fabs(right - left) / 2.0;
+-	const double ry = fabs(bottom - top) / 2.0;
+-
+-	/* compute points on the ellipse from angles */
+-	const double start_angle = DEG2RAD(start_angle_deg);
+-	const double end_angle = DEG2RAD(start_angle_deg + sweep_angle_deg);
++	const double cx = ((double)left + (double)right) / 2.0;
++	const double cy = ((double)top + (double)bottom) / 2.0;
++	const double rx = fabs((double)right - (double)left) / 2.0;
++	const double ry = fabs((double)bottom - (double)top) / 2.0;
++	if (!isfinite(cx) || !isfinite(cy) || !isfinite(rx) || !isfinite(ry) || rx <= 0.0 || ry <= 0.0 || sweep_angle_deg == 0.0f)
++		return;
+ 
++	/* compute start point on the ellipse */
++	const double start_angle = DEG2RAD((double)start_angle_deg);
+ 	graphene_point_t p1;
+-	graphene_point_t p2;
+-	graphene_point_init(&p1,
+-	                    center.x + rx * cos(start_angle),
+-	                    center.y + ry * sin(start_angle));
+-	graphene_point_init(&p2,
+-	                    center.x + rx * cos(end_angle),
+-	                    center.y + ry * sin(end_angle));
++	graphene_point_init(&p1, (float)(cx + rx * cos(start_angle)), (float)(cy + ry * sin(start_angle)));
++	if (!isfinite(p1.x) || !isfinite(p1.y))
++		return;
+ 
+ 	/* handle force_move_to */
+ 	if (force_move_to)
+@@ -84,40 +107,69 @@ void Java_android_graphics_Path_native_1arc_1to(JNIEnv *env, jclass this, jlong
+ 	else if (!graphene_point_equal(gsk_path_builder_get_current_point(builder), &p1))
+ 		gsk_path_builder_line_to(builder, p1.x, p1.y);
+ 
+-	/* compute flags */
+-	const gboolean large_arc_flag = (fabs(sweep_angle_deg) >= 180.0);
+-	const gboolean sweep_flag = (sweep_angle_deg > 0.0);
++	const gboolean sweep_flag = (sweep_angle_deg > 0.0f);
+ 
+-	gsk_path_builder_svg_arc_to(builder, rx, ry, 0.0, large_arc_flag, sweep_flag, p2.x, p2.y);
++	/* SVG arc endpoints collapse when |sweep| >= 360 deg; split into two 180 deg half-arcs */
++	if (fabs((double)sweep_angle_deg) >= 360.0) {
++		const double mid_angle = DEG2RAD((double)start_angle_deg + (sweep_flag ? 180.0 : -180.0));
++		const float mx = (float)(cx + rx * cos(mid_angle));
++		const float my = (float)(cy + ry * sin(mid_angle));
++		if (isfinite(mx) && isfinite(my)) {
++			gsk_path_builder_svg_arc_to(builder, (float)rx, (float)ry, 0.0f, FALSE, sweep_flag, mx, my);
++			gsk_path_builder_svg_arc_to(builder, (float)rx, (float)ry, 0.0f, FALSE, sweep_flag, p1.x, p1.y);
++		}
++		return;
++	}
++
++	const double end_angle = DEG2RAD((double)start_angle_deg + (double)sweep_angle_deg);
++	graphene_point_t p2;
++	graphene_point_init(&p2, (float)(cx + rx * cos(end_angle)), (float)(cy + ry * sin(end_angle)));
++	if (!isfinite(p2.x) || !isfinite(p2.y))
++		return;
++
++	const gboolean large_arc_flag = (fabs((double)sweep_angle_deg) >= 180.0);
++	gsk_path_builder_svg_arc_to(builder, (float)rx, (float)ry, 0.0f, large_arc_flag, sweep_flag, p2.x, p2.y);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1cubic_1to(JNIEnv *env, jclass this, jlong builder_ptr, jfloat x1, jfloat y1, jfloat x2, jfloat y2, jfloat x3, jfloat y3)
+ {
++	if (!path_point_finite(x1, y1, "cubicTo") || !path_point_finite(x2, y2, "cubicTo") || !path_point_finite(x3, y3, "cubicTo"))
++		return;
+ 	gsk_path_builder_cubic_to(_PTR(builder_ptr), x1, y1, x2, y2, x3, y3);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1quad_1to(JNIEnv *env, jclass this, jlong builder_ptr, jfloat x1, jfloat y1, jfloat x2, jfloat y2)
+ {
++	if (!path_point_finite(x1, y1, "quadTo") || !path_point_finite(x2, y2, "quadTo"))
++		return;
+ 	gsk_path_builder_quad_to(_PTR(builder_ptr), x1, y1, x2, y2);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1rel_1move_1to(JNIEnv *env, jclass this, jlong builder_ptr, jfloat x, jfloat y)
+ {
++	if (!path_point_finite(x, y, "rMoveTo"))
++		return;
+ 	gsk_path_builder_rel_move_to(_PTR(builder_ptr), x, y);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1rel_1line_1to(JNIEnv *env, jclass this, jlong builder_ptr, jfloat x, jfloat y)
+ {
++	if (!path_point_finite(x, y, "rLineTo"))
++		return;
+ 	gsk_path_builder_rel_line_to(_PTR(builder_ptr), x, y);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1rel_1cubic_1to(JNIEnv *env, jclass this, jlong builder_ptr, jfloat x1, jfloat y1, jfloat x2, jfloat y2, jfloat x3, jfloat y3)
+ {
++	if (!path_point_finite(x1, y1, "rCubicTo") || !path_point_finite(x2, y2, "rCubicTo") || !path_point_finite(x3, y3, "rCubicTo"))
++		return;
+ 	gsk_path_builder_rel_cubic_to(_PTR(builder_ptr), x1, y1, x2, y2, x3, y3);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1rel_1quad_1to(JNIEnv *env, jclass this, jlong builder_ptr, jfloat x1, jfloat y1, jfloat x2, jfloat y2)
+ {
++	if (!path_point_finite(x1, y1, "rQuadTo") || !path_point_finite(x2, y2, "rQuadTo"))
++		return;
+ 	gsk_path_builder_rel_quad_to(_PTR(builder_ptr), x1, y1, x2, y2);
+ }
+ 
+@@ -163,7 +215,10 @@ void Java_android_graphics_Path_native_1add_1arc(JNIEnv *env, jclass this, jlong
+ 	GskPathBuilder *arc_builder = gsk_path_builder_new();
+ 	Java_android_graphics_Path_native_1arc_1to(env, this, _INTPTR(arc_builder), left, top, right, bottom, start_angle_deg, sweep_angle_deg, true);
+ 	path = gsk_path_builder_free_to_path(arc_builder);
+-	gsk_path_builder_add_path(builder, path);
++	if (path) {
++		gsk_path_builder_add_path(builder, path);
++		gsk_path_unref(path);
++	}
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1add_1path(JNIEnv *env, jclass this, jlong builder_ptr, jlong path_ptr, jlong matrix_ptr)
+diff --git a/src/api-impl-jni/util.c b/src/api-impl-jni/util.c
+index 21918a91..14f0fcbf 100644
+--- a/src/api-impl-jni/util.c
++++ b/src/api-impl-jni/util.c
+@@ -1,4 +1,5 @@
+ #include <webp/decode.h>
++#include <glycin.h>
+ #include <dlfcn.h>
+ #include <pthread.h>
+ #include <stdint.h>
+@@ -172,12 +173,18 @@ static gboolean queue_set_text(GtkWidget *label, GdkFrameClock *frame_clock, gpo
+ 
+ static gboolean queue_queue_allocate(GtkWidget *widget, GdkFrameClock *frame_clock, gpointer user_data)
+ {
++	(void)frame_clock;
++	(void)user_data;
++	g_object_set_data(G_OBJECT(widget), "atl-alloc-queued", NULL);
+ 	gtk_widget_queue_allocate(widget);
+ 	return G_SOURCE_REMOVE;
+ }
+ 
+ static gboolean queue_queue_resize(GtkWidget *widget, GdkFrameClock *frame_clock, gpointer user_data)
+ {
++	(void)frame_clock;
++	(void)user_data;
++	g_object_set_data(G_OBJECT(widget), "atl-resize-queued", NULL);
+ 	gtk_widget_queue_resize(widget);
+ 	return G_SOURCE_REMOVE;
+ }
+@@ -186,6 +193,7 @@ static gboolean queue_queue_resize(GtkWidget *widget, GdkFrameClock *frame_clock
+  * To prevent that from breaking the snapshotting process, when called at the wrong time,
+  * we have to follow those functions with this pile of hacks that will unset the problematic flags. */
+ extern int snapshot_in_progress;
++extern int layout_in_progress;
+ void atl_ensure_widget_snapshotability(GtkWidget *widget)
+ {
+ 	if (snapshot_in_progress) {
+@@ -228,18 +236,20 @@ void atl_safe_gtk_widget_set_visible(GtkWidget *widget, gboolean visible)
+ 
+ void atl_safe_gtk_widget_queue_allocate(GtkWidget *widget)
+ {
+-	if (!snapshot_in_progress) {
++	if (!snapshot_in_progress && !layout_in_progress) {
+ 		gtk_widget_queue_allocate(widget);
+-	} else {
++	} else if (!g_object_get_data(G_OBJECT(widget), "atl-alloc-queued")) {
++		g_object_set_data(G_OBJECT(widget), "atl-alloc-queued", GINT_TO_POINTER(1));
+ 		gtk_widget_add_tick_callback(widget, queue_queue_allocate, NULL, NULL);
+ 	}
+ }
+ 
+ void atl_safe_gtk_widget_queue_resize(GtkWidget *widget)
+ {
+-	if (!snapshot_in_progress) {
++	if (!snapshot_in_progress && !layout_in_progress) {
+ 		gtk_widget_queue_resize(widget);
+-	} else {
++	} else if (!g_object_get_data(G_OBJECT(widget), "atl-resize-queued")) {
++		g_object_set_data(G_OBJECT(widget), "atl-resize-queued", GINT_TO_POINTER(1));
+ 		gtk_widget_add_tick_callback(widget, queue_queue_resize, NULL, NULL);
+ 	}
+ }
+@@ -387,9 +397,76 @@ GdkTexture *atl_decode_image_bytes(const uint8_t *data, size_t len, GError **err
+ 	}
+ 	/* GTK 4 gdk_texture_new_from_bytes decodes PNG, JPEG, and TIFF natively in-process without glycin. */
+ 	GBytes *gb = g_bytes_new(data, len);
+-	GdkTexture *tex = gdk_texture_new_from_bytes(gb, error);
++	GError *gtk_err = NULL;
++	GdkTexture *tex = gdk_texture_new_from_bytes(gb, &gtk_err);
++	if (tex) {
++		g_clear_error(&gtk_err);
++		g_bytes_unref(gb);
++		return tex;
++	}
++
++	/* Fallback to libglycin with GLY_SANDBOX_SELECTOR_NOT_SANDBOXED for ICO/BMP/GIF/HEIF/AVIF/SVG
++	 * because our Android process already runs inside NeoDesk's bwrap sandbox with /.flatpak-info
++	 * (where GTK's default gdk-pixbuf glycin path tries to exec nonexistent flatpak-spawn). */
++	GlyLoader *loader = gly_loader_new_for_bytes(gb);
++	if (loader) {
++		gly_loader_set_sandbox_selector(loader, GLY_SANDBOX_SELECTOR_NOT_SANDBOXED);
++		gly_loader_set_accepted_memory_formats(
++		    loader,
++		    GLY_MEMORY_SELECTION_R8G8B8A8 |
++		        GLY_MEMORY_SELECTION_R8G8B8A8_PREMULTIPLIED |
++		        GLY_MEMORY_SELECTION_B8G8R8A8 |
++		        GLY_MEMORY_SELECTION_B8G8R8A8_PREMULTIPLIED |
++		        GLY_MEMORY_SELECTION_R8G8B8);
++		GError *gly_err = NULL;
++		GlyImage *img = gly_loader_load(loader, &gly_err);
++		if (img) {
++			GlyFrame *frame = gly_image_next_frame(img, &gly_err);
++			if (frame) {
++				GdkMemoryFormat gdk_fmt = GDK_MEMORY_R8G8B8A8;
++				gboolean fmt_ok = TRUE;
++				switch (gly_frame_get_memory_format(frame)) {
++					case GLY_MEMORY_R8G8B8A8: gdk_fmt = GDK_MEMORY_R8G8B8A8; break;
++					case GLY_MEMORY_R8G8B8A8_PREMULTIPLIED: gdk_fmt = GDK_MEMORY_R8G8B8A8_PREMULTIPLIED; break;
++					case GLY_MEMORY_B8G8R8A8: gdk_fmt = GDK_MEMORY_B8G8R8A8; break;
++					case GLY_MEMORY_B8G8R8A8_PREMULTIPLIED: gdk_fmt = GDK_MEMORY_B8G8R8A8_PREMULTIPLIED; break;
++					case GLY_MEMORY_R8G8B8: gdk_fmt = GDK_MEMORY_R8G8B8; break;
++					default: fmt_ok = FALSE; break;
++				}
++				uint32_t fw = gly_frame_get_width(frame);
++				uint32_t fh = gly_frame_get_height(frame);
++				uint32_t fstride = gly_frame_get_stride(frame);
++				GBytes *fbytes = gly_frame_get_buf_bytes(frame);
++				if (fmt_ok && fw > 0 && fh > 0 && fstride > 0 && fbytes) {
++					tex = gdk_memory_texture_new((int)fw, (int)fh, gdk_fmt, fbytes, (gsize)fstride);
++				}
++				g_object_unref(frame);
++			}
++			g_object_unref(img);
++		}
++		g_object_unref(loader);
++		if (tex) {
++			g_clear_error(&gly_err);
++			g_clear_error(&gtk_err);
++			g_bytes_unref(gb);
++			return tex;
++		}
++		if (gly_err) {
++			g_clear_error(&gtk_err);
++			if (error)
++				*error = gly_err;
++			else
++				g_error_free(gly_err);
++			g_bytes_unref(gb);
++			return NULL;
++		}
++	}
++	if (error && gtk_err)
++		*error = gtk_err;
++	else
++		g_clear_error(&gtk_err);
+ 	g_bytes_unref(gb);
+-	return tex;
++	return NULL;
+ }
+ 
+ GdkTexture *atl_decode_image_file(const char *path, GError **error)
+diff --git a/src/api-impl-jni/views/AndroidLayout.c b/src/api-impl-jni/views/AndroidLayout.c
+index 97746943..aa2080f2 100644
+--- a/src/api-impl-jni/views/AndroidLayout.c
++++ b/src/api-impl-jni/views/AndroidLayout.c
+@@ -19,6 +19,7 @@ static int make_measure_spec(int layout_size, int for_size)
+ }
+ 
+ extern int snapshot_in_progress;
++extern int layout_in_progress;
+ 
+ static void android_layout_measure(GtkLayoutManager *layout_manager, GtkWidget *widget, GtkOrientation orientation, int for_size, int *minimum, int *natural, int *minimum_baseline, int *natural_baseline)
+ {
+@@ -79,7 +80,9 @@ static void android_layout_allocate(GtkLayoutManager *layout_manager, GtkWidget
+ 		height = layout->real_height;
+ 	}
+ 
++	layout_in_progress++;
+ 	J__View__layoutInternal(env, layout->view, width, height);
++	layout_in_progress--;
+ 	if ((*env)->ExceptionCheck(env))
+ 		(*env)->ExceptionDescribe(env);
+ }
+diff --git a/src/api-impl-jni/views/android_view_View.c b/src/api-impl-jni/views/android_view_View.c
+index bbccf153..3d2438d4 100644
+--- a/src/api-impl-jni/views/android_view_View.c
++++ b/src/api-impl-jni/views/android_view_View.c
+@@ -691,7 +691,7 @@ JNIEXPORT void JNICALL Java_android_view_View_native_1layout(JNIEnv *env, jobjec
+ 		wrapper->real_width = width;
+ 		wrapper->real_height = height;
+ 		if (!wrapper->needs_allocation)
+-			gtk_widget_queue_allocate(widget);
++			atl_safe_gtk_widget_queue_allocate(widget);
+ 	}
+ 	if (wrapper->needs_allocation) {
+ 		allocation.width = width;
+diff --git a/src/api-impl-jni/views/android_view_ViewTreeObserver.c b/src/api-impl-jni/views/android_view_ViewTreeObserver.c
+index b0a23688..d7922cdc 100644
+--- a/src/api-impl-jni/views/android_view_ViewTreeObserver.c
++++ b/src/api-impl-jni/views/android_view_ViewTreeObserver.c
+@@ -4,10 +4,14 @@
+ #include "../util.h"
+ #include "../generated_headers/android_view_ViewTreeObserver.h"
+ 
++extern int layout_in_progress;
++
+ static void on_global_layout_callback(GdkFrameClock *clock, jobject view_tree_observer)
+ {
+ 	JNIEnv *env = get_jni_env();
++	layout_in_progress++;
+ 	J__ViewTreeObserver__dispatchOnGlobalLayout(env, view_tree_observer);
++	layout_in_progress--;
+ 	if ((*env)->ExceptionCheck(env)) {
+ 		(*env)->ExceptionDescribe(env);
+ 		(*env)->ExceptionClear(env);
+diff --git a/src/api-impl-jni/widgets/WrapperWidget.c b/src/api-impl-jni/widgets/WrapperWidget.c
+index 66d5fcbe..228c386d 100644
+--- a/src/api-impl-jni/widgets/WrapperWidget.c
++++ b/src/api-impl-jni/widgets/WrapperWidget.c
+@@ -132,8 +132,11 @@ void wrapper_widget_measure(GtkWidget *widget, GtkOrientation orientation, int f
+ 	}
+ }
+ 
++int layout_in_progress = 0;
++
+ void wrapper_widget_allocate(GtkWidget *widget, int width, int height, int baseline)
+ {
++	layout_in_progress++;
+ 	WrapperWidget *wrapper = WRAPPER_WIDGET(widget);
+ 	if (!width && !height) {
+ 		width = wrapper->real_width;
+@@ -177,6 +180,7 @@ void wrapper_widget_allocate(GtkWidget *widget, int width, int height, int basel
+ 	}
+ 	if (wrapper->background)
+ 		gtk_widget_size_allocate(wrapper->background, &allocation, baseline);
++	layout_in_progress--;
+ }
+ 
+ /* this is used to avoid queing layout changes in the middle of snapshotting */
+diff --git a/src/api-impl-jni/widgets/android_view_SurfaceView.c b/src/api-impl-jni/widgets/android_view_SurfaceView.c
+index 11b65646..b550d00a 100644
+--- a/src/api-impl-jni/widgets/android_view_SurfaceView.c
++++ b/src/api-impl-jni/widgets/android_view_SurfaceView.c
+@@ -117,26 +117,52 @@ struct jni_callback_data {
+ 	jobject this;
+ 	gint resize_width;
+ 	gint resize_height;
++	guint resize_idle_id;
++	gboolean disposed;
+ };
+ 
+ static gboolean on_resize_delayed(struct jni_callback_data *d)
+ {
+-	JNIEnv *env;
+-	(*d->jvm)->GetEnv(d->jvm, (void **)&env, JNI_VERSION_1_6);
++	d->resize_idle_id = 0;
++	if (d->disposed || d->resize_width <= 0 || d->resize_height <= 0)
++		return G_SOURCE_REMOVE;
++
++	JNIEnv *env = NULL;
++	if ((*d->jvm)->GetEnv(d->jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || !env)
++		return G_SOURCE_REMOVE;
+ 
+-	// TODO: are there cases where returning RGBA_8888 is a bad idea?
+ 	// NOTE: we want to call the private method of android.view.SurfaceView, not the related method with this name in the API
+ 	J__SurfaceView__surfaceChanged(env, d->this, 1 /*RGBA_8888*/, d->resize_width, d->resize_height);
++	if ((*env)->ExceptionCheck(env)) {
++		(*env)->ExceptionDescribe(env);
++		(*env)->ExceptionClear(env);
++	}
+ 
+ 	return G_SOURCE_REMOVE;
+ }
+ 
+ static void on_resize(GtkWidget *self, gint width, gint height, struct jni_callback_data *d)
+ {
++	(void)self;
++	if (d->disposed || width <= 0 || height <= 0)
++		return;
++	if (d->resize_width == width && d->resize_height == height)
++		return;
+ 	d->resize_width = width;
+ 	d->resize_height = height;
+ 
+-	g_idle_add_full(G_PRIORITY_HIGH_IDLE + 20, G_SOURCE_FUNC(on_resize_delayed), d, NULL);
++	if (d->resize_idle_id == 0)
++		d->resize_idle_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 20, G_SOURCE_FUNC(on_resize_delayed), d, NULL);
++}
++
++static void on_surface_destroy(GtkWidget *self, struct jni_callback_data *d)
++{
++	(void)self;
++	d->disposed = TRUE;
++	if (d->resize_idle_id != 0) {
++		g_source_remove(d->resize_idle_id);
++		d->resize_idle_id = 0;
++	}
+ }
+ 
+ static gboolean on_realize_delayed(struct jni_callback_data *d)
+@@ -170,12 +196,13 @@ JNIEXPORT jlong JNICALL Java_android_view_SurfaceView_native_1constructor(JNIEnv
+ 	JavaVM *jvm;
+ 	(*env)->GetJavaVM(env, &jvm);
+ 
+-	struct jni_callback_data *callback_data = malloc(sizeof(struct jni_callback_data));
++	struct jni_callback_data *callback_data = calloc(1, sizeof(struct jni_callback_data));
+ 	callback_data->jvm = jvm;
+ 	callback_data->this = _REF(this);
+ 
+ 	g_signal_connect(dummy, "resize", G_CALLBACK(on_resize), callback_data);
+ 	g_signal_connect(dummy, "realize", G_CALLBACK(on_realize), callback_data);
++	g_signal_connect(dummy, "destroy", G_CALLBACK(on_surface_destroy), callback_data);
+ 
+ 	return _INTPTR(graphics_offload);
+ }
+diff --git a/src/api-impl-jni/widgets/android_widget_Button.c b/src/api-impl-jni/widgets/android_widget_Button.c
+index 07c76053..26324888 100644
+--- a/src/api-impl-jni/widgets/android_widget_Button.c
++++ b/src/api-impl-jni/widgets/android_widget_Button.c
+@@ -21,7 +21,9 @@ JNIEXPORT jlong JNICALL Java_android_widget_Button_native_1constructor(JNIEnv *e
+ 
+ 	GtkWidget *wrapper = g_object_ref(wrapper_widget_new());
+ 	GtkWidget *button = gtk_button_new();
+-	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
++	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
++	gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
++	gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+ 	gtk_button_set_child(GTK_BUTTON(button), box);
+ 	gtk_box_append(GTK_BOX(box), gtk_label_new(text));
+ 	wrapper_widget_set_child(WRAPPER_WIDGET(wrapper), button);
+@@ -76,6 +78,11 @@ JNIEXPORT void JNICALL Java_android_widget_Button_native_1setCompoundDrawables(J
+ 		gtk_picture_set_paintable(GTK_PICTURE(picture), paintable);
+ 	} else if (paintable) {
+ 		picture = gtk_picture_new_for_paintable(paintable);
++		gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
++		gtk_widget_set_hexpand(picture, FALSE);
++		gtk_widget_set_vexpand(picture, FALSE);
++		gtk_widget_set_halign(picture, GTK_ALIGN_CENTER);
++		gtk_widget_set_valign(picture, GTK_ALIGN_CENTER);
+ 		gtk_widget_insert_after(picture, box, NULL);
+ 	}
+ }
+diff --git a/src/api-impl-jni/widgets/android_widget_ImageButton.c b/src/api-impl-jni/widgets/android_widget_ImageButton.c
+index de0b6ea8..b747c4ea 100644
+--- a/src/api-impl-jni/widgets/android_widget_ImageButton.c
++++ b/src/api-impl-jni/widgets/android_widget_ImageButton.c
+@@ -12,6 +12,8 @@ JNIEXPORT jlong JNICALL Java_android_widget_ImageButton_native_1constructor(JNIE
+ 	GtkWidget *wrapper = g_object_ref(wrapper_widget_new());
+ 	GtkWidget *button = gtk_button_new();
+ 	GtkWidget *image = gtk_picture_new_for_resource("/org/gtk/libgtk/icons/16x16/status/image-missing.png"); // show "broken image" icon
++	/* Android ImageButton defaults to scaleType=CENTER (never upscale 24dp icons to fill a 56dp toolbar button). */
++	gtk_picture_set_content_fit(GTK_PICTURE(image), GTK_CONTENT_FIT_SCALE_DOWN);
+ 	gtk_button_set_child(GTK_BUTTON(button), image);
+ 	wrapper_widget_set_child(WRAPPER_WIDGET(wrapper), button);
+ 	wrapper_widget_set_jobject(WRAPPER_WIDGET(wrapper), env, this);
+@@ -50,3 +52,33 @@ JNIEXPORT void JNICALL Java_android_widget_ImageButton_native_1setDrawable(JNIEn
+ 
+ 	gtk_widget_add_css_class(GTK_WIDGET(button), "ATL-no-border");
+ }
++
++JNIEXPORT void JNICALL Java_android_widget_ImageButton_native_1setScaleType(JNIEnv *env, jobject this, jlong widget_ptr, jint scale_type)
++{
++	(void)env;
++	(void)this;
++	GtkButton *button = _PTR(widget_ptr);
++	if (!button)
++		return;
++	GtkPicture *picture = GTK_PICTURE(gtk_button_get_child(GTK_BUTTON(button)));
++	if (!picture)
++		return;
++	switch (scale_type) {
++		case 1: /* FIT_XY */
++			gtk_picture_set_content_fit(picture, GTK_CONTENT_FIT_FILL);
++			break;
++		case 3: /* FIT_CENTER */
++		case 2: /* FIT_START */
++		case 4: /* FIT_END */
++			gtk_picture_set_content_fit(picture, GTK_CONTENT_FIT_CONTAIN);
++			break;
++		case 6: /* CENTER_CROP */
++			gtk_picture_set_content_fit(picture, GTK_CONTENT_FIT_COVER);
++			break;
++		case 5: /* CENTER */
++		case 7: /* CENTER_INSIDE */
++		default:
++			gtk_picture_set_content_fit(picture, GTK_CONTENT_FIT_SCALE_DOWN);
++			break;
++	}
++}
+diff --git a/src/api-impl-jni/widgets/android_widget_ImageView.c b/src/api-impl-jni/widgets/android_widget_ImageView.c
+index 93753b90..e2b1af87 100644
+--- a/src/api-impl-jni/widgets/android_widget_ImageView.c
++++ b/src/api-impl-jni/widgets/android_widget_ImageView.c
+@@ -48,7 +48,7 @@ JNIEXPORT void JNICALL Java_android_widget_ImageView_native_1setScaleType(JNIEnv
+ 			gtk_picture_set_content_fit(picture, GTK_CONTENT_FIT_COVER);
+ 			break;
+ 		case SCALE_TYPE_CENTER_INSIDE:
+-			gtk_picture_set_content_fit(picture, GTK_CONTENT_FIT_CONTAIN);
++			gtk_picture_set_content_fit(picture, GTK_CONTENT_FIT_SCALE_DOWN);
+ 			break;
+ 	}
+ }
+diff --git a/src/api-impl-jni/widgets/android_widget_TextView.c b/src/api-impl-jni/widgets/android_widget_TextView.c
+index 4c6513cd..7e7b61a6 100644
+--- a/src/api-impl-jni/widgets/android_widget_TextView.c
++++ b/src/api-impl-jni/widgets/android_widget_TextView.c
+@@ -132,6 +132,11 @@ JNIEXPORT void JNICALL Java_android_widget_TextView_native_1setCompoundDrawables
+ 		gtk_picture_set_paintable(GTK_PICTURE(picture), paintable);
+ 	} else if (paintable) {
+ 		picture = gtk_picture_new_for_paintable(paintable);
++		gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
++		gtk_widget_set_hexpand(picture, FALSE);
++		gtk_widget_set_vexpand(picture, FALSE);
++		gtk_widget_set_halign(picture, GTK_ALIGN_CENTER);
++		gtk_widget_set_valign(picture, GTK_ALIGN_CENTER);
+ 		gtk_widget_insert_after(picture, box, NULL);
+ 	}
+ 
+@@ -141,6 +146,11 @@ JNIEXPORT void JNICALL Java_android_widget_TextView_native_1setCompoundDrawables
+ 		gtk_picture_set_paintable(GTK_PICTURE(picture), paintable);
+ 	} else if (paintable) {
+ 		picture = gtk_picture_new_for_paintable(paintable);
++		gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
++		gtk_widget_set_hexpand(picture, FALSE);
++		gtk_widget_set_vexpand(picture, FALSE);
++		gtk_widget_set_halign(picture, GTK_ALIGN_CENTER);
++		gtk_widget_set_valign(picture, GTK_ALIGN_CENTER);
+ 		gtk_widget_insert_before(picture, box, NULL);
+ 	}
+ }
+diff --git a/src/api-impl/android/atl/GskCanvas.java b/src/api-impl/android/atl/GskCanvas.java
+index b0e007f0..992f43c0 100644
+--- a/src/api-impl/android/atl/GskCanvas.java
++++ b/src/api-impl/android/atl/GskCanvas.java
+@@ -180,6 +180,24 @@ public class GskCanvas extends DisplayListCanvas {
+ 		return !bounds.isEmpty();
+ 	}
+ 
++	@Override
++	public boolean clipOutRect(float left, float top, float right, float bottom) {
++		if (snapshot == 0 || right <= left || bottom <= top)
++			return true;
++		native_clipOutRect(snapshot, left, top, right, bottom);
++		recordPush(1);
++		return true;
++	}
++
++	@Override
++	public boolean clipOutPath(Path path) {
++		if (snapshot == 0 || path == null)
++			return true;
++		native_clipOutPath(snapshot, path.getGskPath(), path.getFillType().fill_rule);
++		recordPush(1);
++		return true;
++	}
++
+ 	@Override
+ 	public void drawBitmap(Bitmap bitmap, Rect src, Rect dst, Paint paint) {
+ 		if (src == null)
+@@ -297,6 +315,8 @@ public class GskCanvas extends DisplayListCanvas {
+ 	protected native void native_concat(long snapshot, long matrix);
+ 	protected native void native_clipRect(long snapshot, float left, float top, float right, float bottom);
+ 	protected native void native_clipPath(long snapshot, long path, int fill_rule);
++	protected native void native_clipOutRect(long snapshot, float left, float top, float right, float bottom);
++	protected native void native_clipOutPath(long snapshot, long path, int fill_rule);
+ 	protected native void native_pop(long snapshot, int pop_count);
+ 	protected native void native_pushOpacity(long snapshot, float opacity);
+ 	protected native boolean native_pushColorFilter(long snapshot, long paint);
+diff --git a/src/api-impl/android/graphics/Canvas.java b/src/api-impl/android/graphics/Canvas.java
+index e933f354..1a4b5865 100644
+--- a/src/api-impl/android/graphics/Canvas.java
++++ b/src/api-impl/android/graphics/Canvas.java
+@@ -594,8 +594,34 @@ public class Canvas {
+ 		return clipRect((float)rect.left, rect.top, rect.right, rect.bottom);
+ 	}
+ 
++	public boolean clipOutRect(float left, float top, float right, float bottom) {
++		synchronized (bitmap) {
++			gsk_canvas.snapshot = bitmap.getSnapshot();
++			return gsk_canvas.clipOutRect(left, top, right, bottom);
++		}
++	}
++
++	public boolean clipOutRect(int left, int top, int right, int bottom) {
++		return clipOutRect((float)left, top, right, bottom);
++	}
++
++	public boolean clipOutRect(Rect rect) {
++		return clipOutRect((float)rect.left, rect.top, rect.right, rect.bottom);
++	}
++
++	public boolean clipOutRect(RectF rect) {
++		return clipOutRect(rect.left, rect.top, rect.right, rect.bottom);
++	}
++
++	public boolean clipOutPath(Path path) {
++		synchronized (bitmap) {
++			gsk_canvas.snapshot = bitmap.getSnapshot();
++			return gsk_canvas.clipOutPath(path);
++		}
++	}
++
+ 	public boolean clipRect(Rect rect, Region.Op op) {
+-		return clipRect((float)rect.left, rect.top, rect.right, rect.bottom);
++		return clipRect((float)rect.left, rect.top, rect.right, rect.bottom, op);
+ 	}
+ 
+ 	public boolean clipPath(Path path) {
+@@ -606,6 +632,8 @@ public class Canvas {
+ 	}
+ 
+ 	public boolean clipPath(Path path, Region.Op op) {
++		if (op == Region.Op.DIFFERENCE)
++			return clipOutPath(path);
+ 		return clipPath(path);
+ 	}
+ 
+@@ -618,11 +646,13 @@ public class Canvas {
+ 	}
+ 
+ 	public boolean clipRect(float left, float top, float right, float bottom, Region.Op op) {
++		if (op == Region.Op.DIFFERENCE)
++			return clipOutRect(left, top, right, bottom);
+ 		return clipRect(left, top, right, bottom);
+ 	}
+ 
+ 	public boolean clipRect(RectF rect, Region.Op op) {
+-		return clipRect(rect.left, rect.top, rect.right, rect.bottom);
++		return clipRect(rect.left, rect.top, rect.right, rect.bottom, op);
+ 	}
+ 
+ 	public void drawArc(float left, float top, float right, float bottom, float startAngle, float sweepAngle, boolean includeCenter, Paint paint) {
+diff --git a/src/api-impl/android/graphics/drawable/VectorDrawable.java b/src/api-impl/android/graphics/drawable/VectorDrawable.java
+index 41b75fd5..2760d2e0 100644
+--- a/src/api-impl/android/graphics/drawable/VectorDrawable.java
++++ b/src/api-impl/android/graphics/drawable/VectorDrawable.java
+@@ -942,7 +942,7 @@ public class VectorDrawable extends Drawable {
+ 		mTmpBounds.offsetTo(0, 0);
+ 
+ 		if (direct_draw_override) {
+-			mVectorState.mVPathRenderer.draw(canvas, scaledWidth, scaledHeight, null);
++			mVectorState.mVPathRenderer.draw(canvas, scaledWidth, scaledHeight, colorFilter);
+ 		} else {
+ 			mVectorState.createCachedBitmapIfNeeded(scaledWidth, scaledHeight);
+ 			if (!mAllowCaching) {
+@@ -1735,6 +1735,7 @@ public class VectorDrawable extends Drawable {
+ 					}
+ 
+ 					final Paint fillPaint = mFillPaint;
++					mRenderPath.setFillType(fullPath.mFillRule == 0 ? Path.FillType.WINDING : Path.FillType.EVEN_ODD);
+ 					fillPaint.setColor(applyAlpha(fullPath.mFillColor, fullPath.mFillAlpha));
+ 					fillPaint.setColorFilter(filter);
+ 					canvas.drawPath(mRenderPath, fillPaint);
+@@ -2242,6 +2243,7 @@ public class VectorDrawable extends Drawable {
+ 			    R.styleable.VectorDrawablePath_trimPathOffset, mTrimPathOffset);
+ 			mTrimPathStart = a.getFloat(
+ 			    R.styleable.VectorDrawablePath_trimPathStart, mTrimPathStart);
++			mFillRule = a.getInt(R.styleable.VectorDrawablePath_fillType, mFillRule);
+ 		}
+ 
+ 		@Override
+diff --git a/src/api-impl/android/view/autofill/AutofillManager.java b/src/api-impl/android/view/autofill/AutofillManager.java
+index 50d64529..18100811 100644
+--- a/src/api-impl/android/view/autofill/AutofillManager.java
++++ b/src/api-impl/android/view/autofill/AutofillManager.java
+@@ -30,4 +30,6 @@ public class AutofillManager {
+ 	public boolean isEnabled() { return false; }
+ 
+ 	public boolean isAutofillSupported() { return false; }
++
++	public boolean hasEnabledAutofillServices() { return false; }
+ }
+diff --git a/src/api-impl/android/widget/ImageButton.java b/src/api-impl/android/widget/ImageButton.java
+index 6156f4df..7e52a491 100644
+--- a/src/api-impl/android/widget/ImageButton.java
++++ b/src/api-impl/android/widget/ImageButton.java
+@@ -24,5 +24,5 @@ public class ImageButton extends ImageView {
+ 	@Override
+ 	protected native void nativeSetOnClickListener(long widget);
+ 	@Override
+-	protected void native_setScaleType(long widget, int scale_type) {}
++	protected native void native_setScaleType(long widget, int scale_type);
+ }
+diff --git a/src/libandroid/egl.c b/src/libandroid/egl.c
+index 0d344261..04d9a34d 100644
+--- a/src/libandroid/egl.c
++++ b/src/libandroid/egl.c
+@@ -220,16 +220,25 @@ static void atl_surface_dispose(GObject *object)
+ {
+ 	ATLSurface *atl_surface = ATL_SURFACE(object);
+ 	if (atl_surface->surface_view_widget) {
+-		GdkGLContext *gtk_gl_context = gdk_surface_create_gl_context(gtk_native_get_surface(gtk_widget_get_native(GTK_WIDGET(atl_surface->surface_view_widget))), NULL);
+-		gdk_gl_context_make_current(gtk_gl_context);
++		GtkNative *native = gtk_widget_get_native(GTK_WIDGET(atl_surface->surface_view_widget));
++		GdkSurface *gsurf = native ? gtk_native_get_surface(native) : NULL;
++		GdkGLContext *gtk_gl_context = gsurf ? gdk_surface_create_gl_context(gsurf, NULL) : NULL;
++		if (gtk_gl_context)
++			gdk_gl_context_make_current(gtk_gl_context);
+ 		for (int i = 0; i < NUM_BUFFERS; i++) {
+ 			if (atl_surface->buffers[i].texture_builder) {
+-				GLuint texture_id = gdk_gl_texture_builder_get_id(atl_surface->buffers[i].texture_builder);
+-				glDeleteTextures(1, &texture_id);
++				if (gtk_gl_context) {
++					GLuint texture_id = gdk_gl_texture_builder_get_id(atl_surface->buffers[i].texture_builder);
++					glDeleteTextures(1, &texture_id);
++				}
+ 				g_object_unref(atl_surface->buffers[i].texture_builder);
+ 				atl_surface->buffers[i].texture_builder = NULL;
+ 			}
+ 		}
++		if (gtk_gl_context) {
++			gdk_gl_context_clear_current();
++			g_object_unref(gtk_gl_context);
++		}
+ 		g_object_unref(atl_surface->surface_view_widget);
+ 		atl_surface->surface_view_widget = NULL;
+ 	}
+@@ -241,6 +250,9 @@ static void atl_surface_dispose(GObject *object)
+ 		g_async_queue_unref(atl_surface->vsync);
+ 		atl_surface->vsync = NULL;
+ 	}
++	GObjectClass *parent_class = G_OBJECT_CLASS(g_type_class_peek_parent(G_OBJECT_GET_CLASS(object)));
++	if (parent_class && parent_class->dispose)
++		parent_class->dispose(object);
+ }
+ static void atl_surface_class_init(ATLSurfaceClass *class)
+ {
+@@ -432,27 +444,48 @@ static void frame_callback(SurfaceViewWidget *surface_view_widget)
+ 	g_async_queue_push(surface_view_widget->frame_callback_data, GINT_TO_POINTER(1));
+ }
+ 
++struct queue_texture_req {
++	ATLSurface *atl_surface;
++	struct atl_surface_buffer *buffer;
++};
++
+ static gboolean queue_texture(gpointer data)
+ {
+ 	static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC glEGLImageTargetTexture2DOES = NULL;
+-	ATLSurface *atl_surface = data;
+-	if (atl_surface->destroyed) {
++	struct queue_texture_req *req = data;
++	ATLSurface *atl_surface = req->atl_surface;
++	struct atl_surface_buffer *buffer = req->buffer;
++	free(req);
++
++	if (atl_surface->destroyed || !atl_surface->surface_view_widget) {
++		if (atl_surface->unused_buffers)
++			g_async_queue_push(atl_surface->unused_buffers, buffer);
+ 		g_object_unref(atl_surface);
+ 		return G_SOURCE_REMOVE;
+ 	}
+-	struct atl_surface_buffer *buffer = atl_surface->front_buffer;
++
+ 	if (!buffer->texture_builder) {
+-		GLuint texture_id;
+-		GdkGLContext *gtk_gl_context = gdk_surface_create_gl_context(gtk_native_get_surface(gtk_widget_get_native(GTK_WIDGET(atl_surface->surface_view_widget))), NULL);
++		GtkNative *native = gtk_widget_get_native(GTK_WIDGET(atl_surface->surface_view_widget));
++		GdkSurface *gsurf = native ? gtk_native_get_surface(native) : NULL;
++		GdkGLContext *gtk_gl_context = gsurf ? gdk_surface_create_gl_context(gsurf, NULL) : NULL;
++		if (!gtk_gl_context) {
++			g_async_queue_push(atl_surface->unused_buffers, buffer);
++			g_object_unref(atl_surface);
++			return G_SOURCE_REMOVE;
++		}
++		GLuint texture_id = 0;
+ 		gdk_gl_context_make_current(gtk_gl_context);
+ 		glGenTextures(1, &texture_id);
+ 		glBindTexture(GL_TEXTURE_2D, texture_id);
+ 		if (!glEGLImageTargetTexture2DOES)
+ 			glEGLImageTargetTexture2DOES = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+-		glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, buffer->egl_image);
++		if (glEGLImageTargetTexture2DOES && buffer->egl_image)
++			glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, buffer->egl_image);
+ 		glBindTexture(GL_TEXTURE_2D, 0);
+-		eglDestroyImage(eglGetCurrentDisplay(), buffer->egl_image);
+-		buffer->egl_image = NULL;
++		if (buffer->egl_image) {
++			eglDestroyImage(eglGetCurrentDisplay(), buffer->egl_image);
++			buffer->egl_image = NULL;
++		}
+ 		buffer->texture_builder = gdk_gl_texture_builder_new();
+ 		gdk_gl_texture_builder_set_context(buffer->texture_builder, gtk_gl_context);
+ 		gdk_gl_texture_builder_set_id(buffer->texture_builder, texture_id);
+@@ -461,7 +494,9 @@ static gboolean queue_texture(gpointer data)
+ 		gdk_gl_texture_builder_set_width(buffer->texture_builder, atl_surface->width);
+ 		gdk_gl_texture_builder_set_height(buffer->texture_builder, atl_surface->height);
+ 		gdk_gl_context_clear_current();
++		g_object_unref(gtk_gl_context);
+ 	}
++	atl_surface->front_buffer = buffer;
+ 	atl_surface->surface_view_widget->frame_callback_data = atl_surface->vsync;
+ 	atl_surface->surface_view_widget->frame_callback = frame_callback;
+ 	surface_view_widget_set_texture(atl_surface->surface_view_widget, gdk_gl_texture_builder_build(buffer->texture_builder, destroy_texture, buffer), TRUE);
+@@ -578,13 +613,21 @@ EGLBoolean bionic_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
+ 		return EGL_TRUE;
+ 	}
+ 	glFlush();
++	if (atl_surface->destroyed)
++		return EGL_TRUE;
+ 	if (atl_surface->back_buffer && atl_surface->surface_view_widget) {
+ 		g_async_queue_timeout_pop(atl_surface->vsync, 50000); // 50ms
+-		atl_surface->front_buffer = atl_surface->back_buffer;
+-		atl_surface->back_buffer = NULL;
+-		g_idle_add_full(G_PRIORITY_HIGH_IDLE + 20, queue_texture, g_object_ref(atl_surface), NULL);
++		struct queue_texture_req *req = malloc(sizeof(struct queue_texture_req));
++		if (req) {
++			req->atl_surface = g_object_ref(atl_surface);
++			req->buffer = atl_surface->back_buffer;
++			atl_surface->back_buffer = NULL;
++			g_idle_add_full(G_PRIORITY_HIGH_IDLE + 20, queue_texture, req, NULL);
++		}
++	}
++	if (!atl_surface->back_buffer) {
++		atl_surface->back_buffer = g_async_queue_timeout_pop(atl_surface->unused_buffers, 100000); // 100ms
+ 	}
+-	atl_surface->back_buffer = g_async_queue_timeout_pop(atl_surface->unused_buffers, 100000); // 100ms
+ 	if (atl_surface->back_buffer)
+ 		glBindFramebuffer(GL_FRAMEBUFFER, atl_surface->back_buffer->gl_framebuffer);
+ 	else
+diff --git a/src/main-executable/main.c b/src/main-executable/main.c
+index 1d5969ac..670a1be6 100644
+--- a/src/main-executable/main.c
++++ b/src/main-executable/main.c
+@@ -44,9 +44,30 @@ char *apk_path;
+ 
+ // standard Gtk Application stuff, more or less
+ 
+-gboolean app_exit(GtkWindow *self, JNIEnv *env) // TODO: do more cleanup?
++#include <pthread.h>
++
++static void *force_exit_watchdog_thread(void *arg)
++{
++	(void)arg;
++	sleep(3);
++	_exit(0);
++	return NULL;
++}
++
++gboolean app_exit(GtkWindow *self, JNIEnv *env)
+ {
++	(void)env;
++	/* Arm an OS-thread 3s failsafe watchdog BEFORE activity_close_all() so even if an app's
++	 * onStop/onDestroy blocks the main thread waiting on a native/EGL thread (e.g. SuperTuxKart),
++	 * the process always exits cleanly instead of hanging in the background. */
++	pthread_t wd;
++	if (pthread_create(&wd, NULL, force_exit_watchdog_thread, NULL) == 0)
++		pthread_detach(wd);
+ 	activity_close_all();
++	GApplication *gapp = g_application_get_default();
++	if (gapp)
++		g_application_quit(gapp);
++	(void)self;
+ 	return false;
+ }
+ 
+@@ -781,11 +802,16 @@ static void open(GtkApplication *app, GFile **files, gint nfiles, const gchar *h
+ 		if (disp) {
+ 			GtkSettings *gtk_settings = gtk_settings_get_for_display(disp);
+ 			if (gtk_settings) {
+-				g_object_set(gtk_settings, "gtk-application-prefer-dark-theme", TRUE, NULL);
++#if GTK_CHECK_VERSION(4, 20, 0)
++				g_object_set(gtk_settings, "gtk-interface-color-scheme", GTK_INTERFACE_COLOR_SCHEME_LIGHT, NULL);
++#else
++				g_object_set(gtk_settings, "gtk-application-prefer-dark-theme", FALSE, NULL);
++#endif
+ 				g_object_set(gtk_settings, "gtk-decoration-layout", "icon:minimize,maximize,close", NULL);
+ 			}
++			/* Style only the 32px NeoDesk titlebar and popup frame so Android app content canvases
++			 * stay aligned with Android Configuration.uiMode (never painting dark-on-dark light apps). */
+ 			char *chrome_css = g_strdup_printf(
+-				"window.neodesk-app { background: %s; color: %s; }\n"
+ 				"window.neodesk-app headerbar {\n"
+ 				"  background: linear-gradient(180deg, %s 0%%, %s 100%%);\n"
+ 				"  color: %s;\n"
+@@ -808,7 +834,7 @@ static void open(GtkApplication *app, GFile **files, gint nfiles, const gchar *h
+ 				"  padding: 0; border: none; background: transparent; border-radius: 8px;\n"
+ 				"  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);\n"
+ 				"}\n",
+-				bg, light, deep, bg, light, acc, bg, light, hi, light, acc, hi);
++				deep, bg, light, acc, bg, light, hi, light, acc, hi);
+ 			GtkCssProvider *chrome_provider = gtk_css_provider_new();
+ 			gtk_css_provider_load_from_string(chrome_provider, chrome_css);
+ 			gtk_style_context_add_provider_for_display(disp, GTK_STYLE_PROVIDER(chrome_provider),
+@@ -1033,7 +1059,7 @@ int main(int argc, char **argv)
+ 		JNIEnv *env = get_jni_env();
+ 		J__System__exit(env, status);
+ 	}
+-
++	_exit(status);
+ 	return status;
+ }
+ 
