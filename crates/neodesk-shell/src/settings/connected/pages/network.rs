@@ -33,12 +33,10 @@ pub const IP6_METHODS: [(&str, &str); 3] = [("auto", "Automatic"), ("manual", "F
 /// The Metered menu.
 pub const METERED_LABELS: [(&str, &str); 3] =
     [("unknown", "Decide automatically"), ("yes", "Metered"), ("no", "Not metered")];
-/// Network profile (firewall zone) choices for the active connection (Basic tab).
-pub const ACTIVE_PROFILE_LABELS: [(&str, &str); 2] =
-    [("public", "Public (Untrusted — hides shared files)"), ("home", "Private (Home / Work — trusted LAN)")];
-/// Network profile (firewall zone) choices for any saved connection (Advanced tab).
-pub const ZONE_LABELS: [(&str, &str); 3] =
-    [("", "Default (Public)"), ("public", "Public (Untrusted)"), ("home", "Private (Home / Work)")];
+/// Network profile choices for the active connection (Basic tab).
+pub const ACTIVE_PROFILE_LABELS: [(&str, &str); 2] = [("public", "Public"), ("home", "Private")];
+/// Network profile choices for any saved connection (Advanced tab).
+pub const ZONE_LABELS: [(&str, &str); 3] = [("", "Default (Public)"), ("public", "Public"), ("home", "Private")];
 /// The hardware address menu.
 pub const MAC_LABELS: [(&str, &str); 4] = [
     ("", "NetworkManager's default"),
@@ -1056,7 +1054,7 @@ impl NetworkPage {
     /// # Errors
     /// NetworkManager is not running.
     pub fn share_adapter_options(&self) -> Res<Options> {
-        let mut found = options(&[("", "Choose an adapter to share Internet")]);
+        let mut found = options(&[("", "Choose an adapter")]);
         for adapter in self.service()?.share_adapters() {
             found.push((adapter.key, adapter.label));
         }
@@ -1119,7 +1117,7 @@ impl NetworkPage {
     /// NetworkManager is not running.
     pub fn hotspot_profile_options(&self) -> Res<Options> {
         let store = self.service()?.hotspot_profiles();
-        let mut out = options(&[("", "Choose a hotspot profile to edit or start")]);
+        let mut out = options(&[("", "Choose a profile")]);
         for p in &store.profiles {
             out.push((p.id.clone(), format!("{} — {}", p.name, p.summary())));
         }
@@ -1460,7 +1458,7 @@ impl NetworkPage {
                 write_access.share_draft.borrow_mut().access_level = v;
                 Ok(())
             }),
-            "Controls the enforced firewalld zone for devices sharing this connection",
+            "Internet only blocks shared files and local services; Internet and local devices allows printers and files; Full local access allows all local traffic",
         ));
 
         if !is_wifi {
@@ -1520,7 +1518,7 @@ impl NetworkPage {
                 get(|| Ok(options(&ACTIVE_PROFILE_LABELS))),
                 get(move || prof_get.active_profile_zone()),
                 set(move |v: String| prof_set.set_active_profile_zone(&v)),
-                "Controls firewalld zone: Public finds printers and hides shared files; Private allows home sharing",
+                "Public: finds printers and hides shared files. Private: allows file and home sharing",
             ),
         ];
         if has_wifi {
@@ -1617,12 +1615,7 @@ impl NetworkPage {
                         }),
                         "Guided setup for WireGuard, OpenVPN, IKEv2, L2TP/IPsec, Cisco AnyConnect, GlobalProtect, Pulse, Fortinet, VPNC & PPTP",
                     ),
-                    group(
-                        "VPN setup",
-                        get(move || Ok(vpn_form.vpn_setup_controls())),
-                        "Pick a VPN type above or import a profile file to get started",
-                        "",
-                    ),
+                    group("VPN setup", get(move || Ok(vpn_form.vpn_setup_controls())), "", ""),
                 ],
             ),
             Section::new(
@@ -1644,12 +1637,7 @@ impl NetworkPage {
                         }),
                         "Share your active Internet connection via another Wi-Fi card, Thunderbolt PC-to-PC cable, USB / USB-C adapter, Ethernet NIC, or Bluetooth tethering",
                     ),
-                    group(
-                        "Sharing options",
-                        get(move || Ok(share_form.share_setup_controls())),
-                        "Choose an adapter above to set security, privacy & access levels and start sharing",
-                        "",
-                    ),
+                    group("Sharing options", get(move || Ok(share_form.share_setup_controls())), "", ""),
                     choice(
                         "Hotspot profiles",
                         get(move || hp_opts.hotspot_profile_options()),
@@ -1660,7 +1648,7 @@ impl NetworkPage {
                     group(
                         "Hotspot profile settings",
                         get(move || Ok(hp_form.hotspot_profile_controls())),
-                        "Select Guest, Private, or + Create new hotspot profile… above to customize limits & thresholds",
+                        "",
                         "",
                     ),
                 ],
@@ -1750,7 +1738,7 @@ impl NetworkPage {
                         get(|| Ok(options(&ZONE_LABELS))),
                         get(move || Ok(zone.details()?.zone)),
                         set(move |v: String| set_zone.service()?.set_zone(&set_zone.uuid()?, &v)),
-                        "Assigns a firewalld zone whenever this network connects",
+                        "Public: finds printers and hides shared files. Private: allows file and home sharing",
                     ),
                     choice(
                         "Wi-Fi hardware address",

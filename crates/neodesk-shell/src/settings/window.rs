@@ -1048,6 +1048,17 @@ impl Settings {
         }
     }
 
+    /// Return `(control_label, displayed_text)` for every mapped `GtkDropDown` on the currently displayed page
+    /// whose button label is ellipsized by Pango.
+    #[must_use]
+    pub fn ellipsized_dropdowns(&self) -> Vec<(String, String)> {
+        if !self.is_open() {
+            return Vec::new();
+        }
+        let current = self.current();
+        self.inner.pages.borrow().get(&current).map_or_else(Vec::new, Page::ellipsized_dropdowns)
+    }
+
     /// Re-read the page on show (the system changed under it).
     fn refresh_current(&self) {
         if self.is_open()

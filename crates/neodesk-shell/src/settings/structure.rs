@@ -154,6 +154,7 @@ mod tests {
             "aur or local",
             "drm/kms",
             "hyprland.lua",
+            "firewalld",
         ];
         for page in crate::settings::PAGES {
             let title = page.title.to_ascii_lowercase();

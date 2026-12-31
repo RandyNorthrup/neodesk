@@ -875,19 +875,8 @@ impl Surfaces {
                 |s| s.switcher.window().clone(),
             ),
         );
-        let surfaces = Rc::clone(self);
-        handlers.insert(
-            "settings".to_owned(),
-            Box::new(move |args| {
-                let page = text_arg(args, "page");
-                let settings = surfaces.settings().ok_or_else(|| "Settings is not available".to_owned())?;
-                // Timed to the frame that shows the page with its values (it may still be being read: then later).
-                let (latency, window, started) =
-                    (surfaces.latency.clone(), settings.window().clone(), latency::started_of(args));
-                let watch = Box::new(move || latency.watch("settings", &window, started));
-                Ok(json!({"open": settings.toggle((!page.is_empty()).then_some(page.as_str()), watch)?}))
-            }),
-        );
+        let (settings_name, settings_handler) = self.settings_handler();
+        handlers.insert(settings_name, settings_handler);
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
         handlers.insert(self.devices_handler().0, self.devices_handler().1);
         handlers.insert(self.overview_handler().0, self.overview_handler().1);
@@ -1202,6 +1191,28 @@ impl Surfaces {
                 _ => {}
             }
         }));
+    }
+
+    fn settings_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| {
+            let settings = surfaces.settings().ok_or_else(|| "Settings is not available".to_owned())?;
+            if text_arg(args, "action") == "ellipsized-dropdowns" {
+                let found: Vec<Value> = settings
+                    .ellipsized_dropdowns()
+                    .into_iter()
+                    .map(|(control, text)| json!({"control": control, "text": text}))
+                    .collect();
+                return Ok(json!({"ellipsized": found}));
+            }
+            let page = text_arg(args, "page");
+            // Timed to the frame that shows the page with its values (it may still be being read: then later).
+            let (latency, window, started) =
+                (surfaces.latency.clone(), settings.window().clone(), latency::started_of(args));
+            let watch = Box::new(move || latency.watch("settings", &window, started));
+            Ok(json!({"open": settings.toggle((!page.is_empty()).then_some(page.as_str()), watch)?}))
+        });
+        ("settings".to_owned(), handler)
     }
 
     /// The `screenshot` request (None without screenshots). It times itself: its surfaces show once the screen is
