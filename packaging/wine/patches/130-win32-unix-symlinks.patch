@@ -14,21 +14,24 @@ to an existing Unix file or directory of matching kind on a Wine drive or
 relative path, replace the placeholder with a real Unix symbolic link via a
 new set_fd_symlink server request and rebind the open handle cleanly.
 
-Junctions are encoded with a trailing "/" (or "/." for "/") so Linux follows
-them transparently while Wine distinguishes IO_REPARSE_TAG_MOUNT_POINT from
-IO_REPARSE_TAG_SYMLINK; relative symlinks within the drive stay relative and
-round-trip with SYMLINK_FLAG_RELATIVE. Extended get_file_info, fd_get_file_info,
-get_symlink_reparse_data, open_fd, check_sharing, unlink_closed_fd,
-set_reparse_point, and delete_reparse_point to support file symlinks,
-junctions, dangling symlinks (via O_PATH | O_NOFOLLOW), and target-safe
+Directory symlinks are encoded with a trailing "/" and junctions with a
+trailing "/." so Linux follows them transparently while Wine preserves link
+kind (directory vs file) and distinguishes IO_REPARSE_TAG_MOUNT_POINT from
+IO_REPARSE_TAG_SYMLINK even when dangling; relative symlinks within the drive
+stay relative and round-trip with SYMLINK_FLAG_RELATIVE. Extended
+get_file_info, fd_get_file_info, get_symlink_reparse_data, open_fd,
+check_sharing, unlink_closed_fd, set_reparse_point, delete_reparse_point, and
+NtSetInformationFile(FileBasicInformation) to support file symlinks,
+junctions, dangling/unreadable-target symlinks (via O_PATH | O_NOFOLLOW),
+link-local timestamps (utimensat AT_SYMLINK_NOFOLLOW), and target-safe
 attribute/sharing isolation. Non-existent targets, volume GUID mounts, and
 other reparse tags stay on the existing user.WINEREPARSE fallback.
 
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..b37195b 100644
+index 9cd9044..969a375 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
-@@ -7343,6 +7343,288 @@ out:
+@@ -7343,6 +7343,353 @@ out:
      CloseHandle( temp_dir );
  }
  
@@ -278,6 +281,44 @@ index 9cd9044..b37195b 100644
 +        DeleteFileW( file2 );
 +    }
 +
++    /* Setting timestamps on a symlink handle updates the link itself without altering the target */
++    {
++        FILETIME tgt_before, tgt_after, link_new, link_after;
++        HANDLE ht, hl;
++
++        ht = CreateFileW( file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, 0, NULL );
++        ok( ht != INVALID_HANDLE_VALUE && GetFileTime( ht, NULL, NULL, &tgt_before ),
++            "query target time failed: %lu\n", GetLastError() );
++        CloseHandle( ht );
++
++        /* 2024-01-02T03:04:05Z */
++        link_new.dwLowDateTime = 0x2a69c000;
++        link_new.dwHighDateTime = 0x01da3d24;
++        hl = CreateFileW( flnk, FILE_WRITE_ATTRIBUTES | FILE_READ_ATTRIBUTES,
++                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        ok( hl != INVALID_HANDLE_VALUE, "open flnk for time update failed: %lu\n", GetLastError() );
++        ok( SetFileTime( hl, NULL, NULL, &link_new ), "SetFileTime(flnk) failed: %lu\n", GetLastError() );
++        memset( &link_after, 0, sizeof(link_after) );
++        ok( GetFileTime( hl, NULL, NULL, &link_after ), "GetFileTime(flnk) failed: %lu\n", GetLastError() );
++        CloseHandle( hl );
++        ok( link_after.dwHighDateTime == link_new.dwHighDateTime &&
++            link_after.dwLowDateTime == link_new.dwLowDateTime,
++            "symlink mtime did not update: got %08lx:%08lx expected %08lx:%08lx\n",
++            link_after.dwHighDateTime, link_after.dwLowDateTime,
++            link_new.dwHighDateTime, link_new.dwLowDateTime );
++
++        ht = CreateFileW( file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, 0, NULL );
++        ok( ht != INVALID_HANDLE_VALUE && GetFileTime( ht, NULL, NULL, &tgt_after ),
++            "re-query target time failed: %lu\n", GetLastError() );
++        CloseHandle( ht );
++        ok( tgt_after.dwHighDateTime == tgt_before.dwHighDateTime &&
++            tgt_after.dwLowDateTime == tgt_before.dwLowDateTime,
++            "SetFileTime on symlink altered target mtime!\n" );
++    }
++
 +    /* Delete targets first to verify dangling links preserve dir/file kind and can be queried & deleted */
 +    ok( DeleteFileW( file ), "DeleteFileW(file) failed: %lu\n", GetLastError() );
 +    ok( RemoveDirectoryW( folder ), "RemoveDirectoryW(folder) failed: %lu\n", GetLastError() );
@@ -297,6 +338,33 @@ index 9cd9044..b37195b 100644
 +    ok( attr != INVALID_FILE_ATTRIBUTES &&
 +        (attr & FILE_ATTRIBUTE_REPARSE_POINT) && !(attr & FILE_ATTRIBUTE_DIRECTORY),
 +        "dangling file sym attr %#lx\n", attr );
++    /* Dangling symlinks must enforce FILE_DIRECTORY_FILE / FILE_NON_DIRECTORY_FILE by stored link kind */
++    {
++        UNICODE_STRING ustr;
++        OBJECT_ATTRIBUTES oa;
++        HANDLE dh;
++
++        ok( RtlDosPathNameToNtPathName_U( flnk, &ustr, NULL, NULL ), "nt path for flnk\n" );
++        InitializeObjectAttributes( &oa, &ustr, OBJ_CASE_INSENSITIVE, NULL, NULL );
++        dh = INVALID_HANDLE_VALUE;
++        status = pNtOpenFile( &dh, FILE_READ_ATTRIBUTES, &oa, &io,
++                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                              FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT );
++        ok( status == STATUS_NOT_A_DIRECTORY, "dangling file link with FILE_DIRECTORY_FILE got %#lx\n", status );
++        if (!status) CloseHandle( dh );
++        RtlFreeUnicodeString( &ustr );
++
++        ok( RtlDosPathNameToNtPathName_U( sym, &ustr, NULL, NULL ), "nt path for sym\n" );
++        InitializeObjectAttributes( &oa, &ustr, OBJ_CASE_INSENSITIVE, NULL, NULL );
++        dh = INVALID_HANDLE_VALUE;
++        status = pNtOpenFile( &dh, FILE_READ_ATTRIBUTES, &oa, &io,
++                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                              FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT );
++        ok( status == STATUS_FILE_IS_A_DIRECTORY, "dangling dir link with FILE_NON_DIRECTORY_FILE got %#lx\n", status );
++        if (!status) CloseHandle( dh );
++        RtlFreeUnicodeString( &ustr );
++    }
++
 +    ok( RemoveDirectoryW( sym ), "RemoveDirectoryW(dangling sym) failed: %lu\n", GetLastError() );
 +    ok( RemoveDirectoryW( abs_sym ), "RemoveDirectoryW(dangling abs_sym) failed: %lu\n", GetLastError() );
 +    ok( DeleteFileW( flnk ), "DeleteFileW(dangling flnk) failed: %lu\n", GetLastError() );
@@ -317,7 +385,7 @@ index 9cd9044..b37195b 100644
  static void test_set_io_completion_ex(void)
  {
      HANDLE completion, completion_reserve, apc_reserve;
-@@ -7538,5 +7820,6 @@ START_TEST(file)
+@@ -7538,5 +7885,6 @@ START_TEST(file)
      test_flush_buffers_file();
      test_mailslot_name();
      test_reparse_points();
@@ -325,10 +393,10 @@ index 9cd9044..b37195b 100644
      test_file_map_large_size();
  }
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index a818b15..9a0d1b3 100644
+index a818b15..1e59e7b 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -1679,24 +1679,70 @@ static BOOL fd_is_mount_point( int fd, const struct stat *st )
+@@ -1679,31 +1679,103 @@ static BOOL fd_is_mount_point( int fd, const struct stat *st )
  static unsigned int server_get_unix_name( HANDLE handle, char **unix_name );
  
  
@@ -403,8 +471,33 @@ index a818b15..9a0d1b3 100644
 +
  
  /* get the stat info and file attributes for a file (by file descriptor) */
++static inline void copy_stat_times( struct stat *dst, const struct stat *src )
++{
++#ifdef HAVE_STRUCT_STAT_ST_MTIM
++    dst->st_mtim = src->st_mtim;
++#elif defined(HAVE_STRUCT_STAT_ST_MTIMESPEC)
++    dst->st_mtimespec = src->st_mtimespec;
++#else
++    dst->st_mtime = src->st_mtime;
++#endif
++#ifdef HAVE_STRUCT_STAT_ST_CTIM
++    dst->st_ctim = src->st_ctim;
++#elif defined(HAVE_STRUCT_STAT_ST_CTIMESPEC)
++    dst->st_ctimespec = src->st_ctimespec;
++#else
++    dst->st_ctime = src->st_ctime;
++#endif
++#ifdef HAVE_STRUCT_STAT_ST_ATIM
++    dst->st_atim = src->st_atim;
++#elif defined(HAVE_STRUCT_STAT_ST_ATIMESPEC)
++    dst->st_atimespec = src->st_atimespec;
++#else
++    dst->st_atime = src->st_atime;
++#endif
++}
++
  static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
-@@ -1704,6 +1750,7 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
+                              struct stat *st, ULONG *attr, ULONG *reparse_tag )
  {
      char buffer[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
      char attr_data[65];
@@ -412,7 +505,7 @@ index a818b15..9a0d1b3 100644
      int attr_len, ret;
  
      *attr = 0;
-@@ -1711,18 +1758,49 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
+@@ -1711,18 +1783,50 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
      if (ret == -1) return ret;
      *attr |= get_file_attributes( st );
      if (reparse_tag) *reparse_tag = 0;
@@ -452,6 +545,7 @@ index a818b15..9a0d1b3 100644
 +                st->st_ino = link_st.st_ino;
 +                st->st_dev = link_st.st_dev;
 +                st->st_nlink = link_st.st_nlink;
++                copy_stat_times( st, &link_st );
 +                st->st_size = 0;
 +                st->st_blocks = 0;
 +            }
@@ -468,7 +562,7 @@ index a818b15..9a0d1b3 100644
          }
      }
  
-@@ -1867,13 +1945,44 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
+@@ -1867,13 +1971,45 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
      if (reparse_tag) *reparse_tag = 0;
      if (S_ISLNK( st->st_mode ))
      {
@@ -511,6 +605,7 @@ index a818b15..9a0d1b3 100644
 +            st->st_ino = link_st.st_ino;
 +            st->st_dev = link_st.st_dev;
 +            st->st_nlink = link_st.st_nlink;
++            copy_stat_times( st, &link_st );
 +            st->st_size = 0;
 +            st->st_blocks = 0;
 +            if (is_hidden_file( path )) *attr |= FILE_ATTRIBUTE_HIDDEN;
@@ -518,7 +613,38 @@ index a818b15..9a0d1b3 100644
          }
      }
      else if (S_ISDIR( st->st_mode ) && (parent_path = malloc( len + 4 )))
-@@ -4232,7 +4341,8 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
+@@ -1964,6 +2100,30 @@ static BOOL set_file_times_precise( int fd, const LARGE_INTEGER *mtime,
+ }
+ 
+ 
++static NTSTATUS set_symlink_times( const char *link_name, const LARGE_INTEGER *mtime,
++                                   const LARGE_INTEGER *atime )
++{
++#if defined(HAVE_FUTIMENS) && defined(AT_SYMLINK_NOFOLLOW)
++    struct timespec tv[2];
++
++    tv[0].tv_sec = tv[1].tv_sec = 0;
++    tv[0].tv_nsec = tv[1].tv_nsec = UTIME_OMIT;
++    if (atime->QuadPart)
++    {
++        tv[0].tv_sec = atime->QuadPart / 10000000 - SECS_1601_TO_1970;
++        tv[0].tv_nsec = (atime->QuadPart % 10000000) * 100;
++    }
++    if (mtime->QuadPart)
++    {
++        tv[1].tv_sec = mtime->QuadPart / 10000000 - SECS_1601_TO_1970;
++        tv[1].tv_nsec = (mtime->QuadPart % 10000000) * 100;
++    }
++    if (utimensat( AT_FDCWD, link_name, tv, AT_SYMLINK_NOFOLLOW ) == -1)
++        return errno_to_status( errno );
++#endif
++    return STATUS_SUCCESS;
++}
++
+ static NTSTATUS set_file_times( int fd, const LARGE_INTEGER *mtime, const LARGE_INTEGER *atime )
+ {
+     NTSTATUS status = STATUS_SUCCESS;
+@@ -4232,7 +4392,8 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
          char *p;
          unix_name[pos + 1 + ret] = 0;
          for (p = unix_name + pos ; *p; p++) if (*p == '\\') *p = '/';
@@ -528,7 +654,7 @@ index a818b15..9a0d1b3 100644
          {
              if (disposition == FILE_CREATE) return STATUS_OBJECT_NAME_COLLISION;
              return STATUS_SUCCESS;
-@@ -4977,18 +5087,70 @@ static NTSTATUS resolve_reparse_point( int fd, int root_fd, OBJECT_ATTRIBUTES *a
+@@ -4977,18 +5138,70 @@ static NTSTATUS resolve_reparse_point( int fd, int root_fd, OBJECT_ATTRIBUTES *a
  }
  
  
@@ -601,7 +727,7 @@ index a818b15..9a0d1b3 100644
      NTSTATUS status;
      ssize_t len;
  
-@@ -5003,7 +5165,50 @@ static NTSTATUS get_symlink_reparse_data( const char *unix_name, void *buffer, U
+@@ -5003,7 +5216,50 @@ static NTSTATUS get_symlink_reparse_data( const char *unix_name, void *buffer, U
      }
      target[len] = 0;
  
@@ -653,7 +779,7 @@ index a818b15..9a0d1b3 100644
      {
          size_t dir_len = dir_end + 1 - unix_name;
  
-@@ -5016,28 +5221,54 @@ static NTSTATUS get_symlink_reparse_data( const char *unix_name, void *buffer, U
+@@ -5016,28 +5272,54 @@ static NTSTATUS get_symlink_reparse_data( const char *unix_name, void *buffer, U
          if (!(target = path)) return STATUS_NO_MEMORY;
      }
  
@@ -723,7 +849,7 @@ index a818b15..9a0d1b3 100644
      free( nt_name );
  
      *ret_size = min( size, data_size );
-@@ -5046,6 +5277,421 @@ static NTSTATUS get_symlink_reparse_data( const char *unix_name, void *buffer, U
+@@ -5046,6 +5328,421 @@ static NTSTATUS get_symlink_reparse_data( const char *unix_name, void *buffer, U
      return size < data_size ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
  }
  
@@ -1145,7 +1271,7 @@ index a818b15..9a0d1b3 100644
  
  /***********************************************************************
   *           find_drive_nt_root
-@@ -6089,11 +6735,18 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+@@ -6089,11 +6786,25 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
          {
              const FILE_BASIC_INFORMATION *info = ptr;
              LARGE_INTEGER mtime, atime;
@@ -1156,8 +1282,15 @@ index a818b15..9a0d1b3 100644
 +            if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options )))
                  return io->Status = status;
  
-+            if (is_symlink( handle, fd, options, NULL ))
++            if (is_symlink( handle, fd, options, &unix_name ))
 +            {
++                /* Update the symlink timestamps via AT_SYMLINK_NOFOLLOW without modifying the target;
++                 * Linux VFS forbids user.* xattrs and lchmod on S_ISLNK, so DOS bits cannot be stored on the link. */
++                mtime.QuadPart = info->LastWriteTime.QuadPart == -1 ? 0 : info->LastWriteTime.QuadPart;
++                atime.QuadPart = info->LastAccessTime.QuadPart == -1 ? 0 : info->LastAccessTime.QuadPart;
++                if (atime.QuadPart || mtime.QuadPart)
++                    status = set_symlink_times( unix_name, &mtime, &atime );
++                free( unix_name );
 +                if (needs_close) close( fd );
 +                break;
 +            }
@@ -1165,7 +1298,7 @@ index a818b15..9a0d1b3 100644
              if (server_get_unix_name( handle, &unix_name )) unix_name = NULL;
  
              mtime.QuadPart = info->LastWriteTime.QuadPart == -1 ? 0 : info->LastWriteTime.QuadPart;
-@@ -7553,6 +8206,12 @@ NTSTATUS WINAPI NtDeviceIoControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUT
+@@ -7553,6 +8264,12 @@ NTSTATUS WINAPI NtDeviceIoControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUT
          status = tape_DeviceIoControl( handle, event, apc, apc_context, io, code,
                                         in_buffer, in_size, out_buffer, out_size );
          break;
@@ -1178,7 +1311,7 @@ index a818b15..9a0d1b3 100644
      }
  
      if (status == STATUS_NOT_SUPPORTED || status == STATUS_BAD_DEVICE_TYPE)
-@@ -7620,7 +8279,18 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7620,7 +8337,18 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
      status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options );
      if (status && status != STATUS_BAD_DEVICE_TYPE)
          return status;
@@ -1198,7 +1331,7 @@ index a818b15..9a0d1b3 100644
      if (needs_close) close( fd );
  
      ignore_server_ioctl_struct_holes( code, in_buffer, in_size );
-@@ -7697,6 +8367,13 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7697,6 +8425,13 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
          free( link_name );
          break;
  
@@ -1251,7 +1384,7 @@ index 3c61802..d16f652 100644
                                 int *needs_close, enum server_fd_type *type, unsigned int *options );
  extern int wine_server_receive_fd( obj_handle_t *handle );
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..0bfd04c 100644
+index b9e8bac..b754083 100644
 --- a/server/fd.c
 +++ b/server/fd.c
 @@ -1145,6 +1145,35 @@ static int is_link_name( const char *name )
@@ -1344,9 +1477,9 @@ index b9e8bac..0bfd04c 100644
          }
  
 +#if defined(O_PATH) && defined(O_NOFOLLOW)
-+        /* allow opening a dangling symbolic link when the link itself was requested */
-+        if (fd->unix_fd == -1 && errno == ENOENT && (options & FILE_OPEN_REPARSE_POINT) &&
-+            is_link_name( name ) && !is_drive_name( name ))
++        /* allow opening a dangling or unreadable-target symbolic link when the link itself was requested */
++        if (fd->unix_fd == -1 && (errno == ENOENT || errno == EACCES || errno == ELOOP) &&
++            (options & FILE_OPEN_REPARSE_POINT) && is_link_name( name ) && !is_drive_name( name ))
 +        {
 +            fd->unix_fd = open( name, O_PATH | O_NOFOLLOW );
 +        }
@@ -1366,18 +1499,26 @@ index b9e8bac..0bfd04c 100644
      {
          unsigned int err;
          struct inode *inode = get_inode( st.st_dev, st.st_ino, fd->unix_fd );
-@@ -2195,8 +2248,8 @@ skip_open_fail:
+@@ -2195,13 +2248,15 @@ skip_open_fail:
          list_add_head( &inode->open, &fd->inode_entry );
          closed_fd = NULL;
  
 -        /* check directory options */
 -        if ((options & FILE_DIRECTORY_FILE) && !S_ISDIR(st.st_mode))
-+        /* check directory options (dangling symlinks opened via O_PATH may be either kind) */
-+        if ((options & FILE_DIRECTORY_FILE) && !S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode))
++        /* check directory options (O_PATH symlinks preserve target kind via trailing "/" or "/.") */
++        if ((options & FILE_DIRECTORY_FILE) && !S_ISDIR(st.st_mode) &&
++            !(S_ISLNK(st.st_mode) && symlink_is_dir_target( fd->unix_name )))
          {
              set_error( STATUS_NOT_A_DIRECTORY );
              goto error;
-@@ -2632,6 +2685,37 @@ static int xattr_fremove( int filedes, const char *name )
+         }
+-        if ((options & FILE_NON_DIRECTORY_FILE) && S_ISDIR(st.st_mode))
++        if ((options & FILE_NON_DIRECTORY_FILE) &&
++            (S_ISDIR(st.st_mode) || (S_ISLNK(st.st_mode) && symlink_is_dir_target( fd->unix_name ))))
+         {
+             set_error( STATUS_FILE_IS_A_DIRECTORY );
+             goto error;
+@@ -2632,6 +2687,37 @@ static int xattr_fremove( int filedes, const char *name )
  #endif
  }
  
@@ -1415,7 +1556,7 @@ index b9e8bac..0bfd04c 100644
  static void set_reparse_point( struct fd *fd, struct async *async )
  {
      const REPARSE_DATA_BUFFER *data = get_req_data();
-@@ -2651,10 +2735,59 @@ static void set_reparse_point( struct fd *fd, struct async *async )
+@@ -2651,10 +2737,59 @@ static void set_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -1477,7 +1618,7 @@ index b9e8bac..0bfd04c 100644
          return;
      }
  
-@@ -2754,13 +2887,6 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
+@@ -2754,13 +2889,6 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -1491,7 +1632,7 @@ index b9e8bac..0bfd04c 100644
      if (get_req_data_size() != sizeof(REPARSE_DATA_BUFFER) || data->ReparseDataLength)
      {
          set_error( STATUS_IO_REPARSE_DATA_INVALID );
-@@ -2773,6 +2899,64 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
+@@ -2773,6 +2901,64 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -1556,7 +1697,7 @@ index b9e8bac..0bfd04c 100644
      if (!(base_name = mem_alloc( len )))
          return;
      memcpy( base_name, fd->unix_name, len - 1 );
-@@ -3513,6 +3697,219 @@ DECL_HANDLER(set_fd_name_info)
+@@ -3513,6 +3699,219 @@ DECL_HANDLER(set_fd_name_info)
      if (root_fd) release_object( root_fd );
  }
  
@@ -1749,7 +1890,7 @@ index b9e8bac..0bfd04c 100644
 +
 +    new_fd = open( link_path, O_RDONLY );
 +#if defined(O_PATH) && defined(O_NOFOLLOW)
-+    if (new_fd == -1 && errno == ENOENT)
++    if (new_fd == -1 && (errno == ENOENT || errno == EACCES || errno == ELOOP))
 +        new_fd = open( link_path, O_PATH | O_NOFOLLOW );
 +#endif
 +    if (new_fd == -1 || fstat( new_fd, &new_st ) == -1)
