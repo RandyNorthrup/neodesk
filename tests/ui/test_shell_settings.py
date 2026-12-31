@@ -594,19 +594,31 @@ def test_list_refresh_keeps_password_focus_and_scroll_position(tmp_path: Path) -
 
 
 def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Path) -> None:
-    """Holding Return on Uninstall switches focus to Really uninstall without confirming by key repeat (#362, #363)."""
+    """Holding Return or double-clicking Uninstall never auto-confirms Really uninstall (#362, #363)."""
     home = tmp_path / "home"
     prepare_home(home)
     uninstall_log = tmp_path / "compat-uninstall.log"
-    fake_compat = f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{uninstall_log}"\nexit 0\n'
+    fake_compat = (
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{uninstall_log}"\n'
+        'for arg in "$@"; do\n'
+        '  case "$arg" in\n'
+        '    *.viewer) rm -f "$XDG_DATA_HOME/applications/neodesk-android-$arg.desktop" ;;\n'
+        "  esac\n"
+        "done\n"
+        "exit 0\n"
+    )
     demo_desktop = "[Desktop Entry]\nType=Application\nName=Demo Viewer\nExec=/bin/true\n"
+    second_desktop = "[Desktop Entry]\nType=Application\nName=Second Viewer\nExec=/bin/true\n"
     with (
         scenery(tmp_path) as world,
         running(
             tmp_path,
             CONFIG,
             extra_env=world.env(),
-            apps={"neodesk-android-demo.viewer.desktop": demo_desktop},
+            apps={
+                "neodesk-android-demo.viewer.desktop": demo_desktop,
+                "neodesk-android-second.viewer.desktop": second_desktop,
+            },
             programs=programs() | {"neodesk-compat": fake_compat},
             prepare=world.prepare,
         ) as shell,
@@ -615,9 +627,10 @@ def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Pat
         assert wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
         open_page(shell, "installed-apps", "Search apps")
         assert wait_for(lambda: node(shell, "Demo Viewer", ("label",)) is not None)
+        assert wait_for(lambda: node(shell, "Second Viewer", ("label",)) is not None)
         tab_to(shell, "Uninstall", ("button",))
 
-        # Hold Return down past Sway's 600 ms key-repeat delay: repeat events must NOT confirm Really uninstall.
+        # 1. Hold Return down past Sway's 600 ms key-repeat delay: repeat events must NOT confirm Really uninstall.
         shell.key_down("Return")
         try:
             assert wait_for(lambda: node(shell, "Really uninstall", ("button",)) is not None), (
@@ -631,18 +644,56 @@ def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Pat
         cur = focused_node(shell)
         assert cur is not None, "Really uninstall cleared keyboard focus"
         assert cur["name"] == "Really uninstall", f"Really uninstall lost keyboard focus: {cur!r}"
-        # Success/info banner shows and dismisses itself after ~4 s (#363).
-        assert wait_for(lambda: node(shell, "Press Really uninstall to remove Demo Viewer", ("label",)) is not None)
+        # Success/info banner shows and dismisses itself after ~4.3 s (#363).
+        # Backward Tab reaches the last row ("Second Viewer") first.
+        assert wait_for(lambda: node(shell, "Press Really uninstall to remove Second Viewer", ("label",)) is not None)
         assert wait_for(
-            lambda: node(shell, "Press Really uninstall to remove Demo Viewer", ("label",)) is None,
+            lambda: node(shell, "Press Really uninstall to remove Second Viewer", ("label",)) is None,
             timeout=8.0,
         ), "informational banner did not auto-dismiss (#363)"
 
         # A fresh Return press after release confirms the uninstall.
         shell.key("Return")
         assert wait_for(
-            lambda: uninstall_log.exists() and "demo.viewer" in uninstall_log.read_text(encoding="utf-8")
+            lambda: uninstall_log.exists() and "second.viewer" in uninstall_log.read_text(encoding="utf-8")
         ), "fresh Return press did not confirm Really uninstall"
+        assert wait_for(lambda: node(shell, "Second Viewer", ("label",)) is None), (
+            "Second Viewer row left after uninstall"
+        )
+
+        # 2. Double-clicking Uninstall (two follow-up clicks at 80 ms and 180 ms with 1 px pointer jitter so GTK4
+        # immediately re-picks the newly inserted Really uninstall button, well within GTK's 400 ms
+        # gtk-double-click-time) must NOT confirm Really uninstall; a deliberate click after the window confirms it.
+        time.sleep(0.55)
+        shot = shell.screen()
+        red_pts = [
+            (x, y)
+            for y in range(120, 740, 2)
+            for x in range(380, 1140, 2)
+            if (px := shot.at(x, y))[0] > 180 and px[0] - px[1] > 50 and px[0] - px[2] > 50
+        ]
+        assert red_pts, "Demo Viewer red Uninstall button pixels were not found on screen"
+        bx0, bx1 = min(x for x, _ in red_pts), max(x for x, _ in red_pts)
+        by0, by1 = min(y for _, y in red_pts), max(y for _, y in red_pts)
+        cx, cy = (bx0 + bx1) / 2, (by0 + by1) / 2
+
+        shell.click(cx, cy)
+        time.sleep(0.08)
+        shell.click(cx + 1, cy)
+        time.sleep(0.10)
+        shell.click(cx + 2, cy)
+        time.sleep(0.25)
+        assert "demo.viewer" not in uninstall_log.read_text(encoding="utf-8"), (
+            f"double-click auto-confirmed uninstall: {uninstall_log.read_text(encoding='utf-8')!r}"
+        )
+        assert wait_for(lambda: node(shell, "Really uninstall", ("button",)) is not None), (
+            "double-click cleared Really uninstall"
+        )
+        time.sleep(0.45)
+        shell.click(cx + 2, cy)
+        assert wait_for(lambda: "demo.viewer" in uninstall_log.read_text(encoding="utf-8")), (
+            "deliberate click after double-click window did not confirm Really uninstall"
+        )
 
 
 def test_messages_clear_and_saved_text_field_updates_while_focused(tmp_path: Path) -> None:

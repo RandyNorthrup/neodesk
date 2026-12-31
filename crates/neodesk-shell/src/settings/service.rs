@@ -73,9 +73,11 @@ fn run(dirs: XdgDirs, out: Outbox, pages: Pages, mut received: UnboundedReceiver
 /// Key identifying a row action across readings: `(row_title, row_occurrence, action_label, action_occurrence)`.
 type ActionKey = (String, usize, String, usize);
 
-/// A Rows control's live actions, keyed stably so unchanged buttons keep their [`ActionId`] across readings (`#362`).
+/// A Rows control's live actions, keyed stably so unchanged unique-title rows keep their [`ActionId`] across
+/// readings while duplicate-title rows retire old IDs on every refresh (`#362`).
 struct LiveRows {
     actions: HashMap<ActionKey, ActionId>,
+    title_counts: HashMap<String, usize>,
 }
 
 /// Key identifying a dynamic group child across readings: `(control_label, label_occurrence)`.
@@ -91,6 +93,7 @@ struct LiveGroupChild {
 struct LiveGroup {
     by_key: HashMap<GroupKey, LiveGroupChild>,
     children: Vec<ControlId>,
+    label_counts: HashMap<String, usize>,
 }
 
 /// One built page's controls.
@@ -150,7 +153,10 @@ impl Built {
                 Kind::Meter { level: c.level.clone() }
             }
             Control::Group(c) => {
-                self.groups.insert(id, LiveGroup { by_key: HashMap::new(), children: Vec::new() });
+                self.groups.insert(
+                    id,
+                    LiveGroup { by_key: HashMap::new(), children: Vec::new(), label_counts: HashMap::new() },
+                );
                 Kind::Group { empty: c.empty.clone() }
             }
             Control::Arrangement(_) => Kind::Arrangement,
@@ -368,18 +374,27 @@ impl Registry {
         })
     }
 
-    /// A Rows control's rows, keeping the [`ActionId`] of every action that is still present (same row title and
-    /// action label, counted per duplicate) and replacing only its closure (`#362`).
+    /// A Rows control's rows, keeping the [`ActionId`] of every action whose row has a unique title in both the
+    /// previous and current readings (replacing only its closure) and minting fresh IDs whenever a title is
+    /// duplicated or its row count changes so a queued click can never hit a shifted or reordered sibling (`#362`).
     fn rows(&self, page: &str, id: ControlId, rows: Vec<super::controls::Row>) -> Vec<RowView> {
         let mut built = self.built.borrow_mut();
         let Some(built) = built.get_mut(page) else { return Vec::new() };
-        let mut old = built.rows.remove(&id).map_or_default(|l| l.actions);
+        let prev = built.rows.remove(&id);
+        let mut old = prev.as_ref().map_or_default(|l| l.actions.clone());
+        let prev_title_counts = prev.map_or_default(|l| l.title_counts);
+        let mut new_title_counts: HashMap<String, usize> = HashMap::new();
+        for row in &rows {
+            *new_title_counts.entry(row.title.clone()).or_insert(0) += 1;
+        }
         let mut kept = HashMap::new();
-        let mut title_counts: HashMap<String, usize> = HashMap::new();
+        let mut seen_titles: HashMap<String, usize> = HashMap::new();
         let views = rows
             .into_iter()
             .map(|row| {
-                let row_occ = *title_counts.entry(row.title.clone()).and_modify(|n| *n += 1).or_insert(0);
+                let row_occ = *seen_titles.entry(row.title.clone()).and_modify(|n| *n += 1).or_insert(0);
+                let unique_stable = prev_title_counts.get(&row.title).copied() == Some(1)
+                    && new_title_counts.get(&row.title).copied() == Some(1);
                 let mut action_counts: HashMap<String, usize> = HashMap::new();
                 let actions = row
                     .actions
@@ -387,7 +402,11 @@ impl Registry {
                     .map(|action| {
                         let act_occ = *action_counts.entry(action.label.clone()).and_modify(|n| *n += 1).or_insert(0);
                         let key = (row.title.clone(), row_occ, action.label.clone(), act_occ);
-                        let number = old.remove(&key).unwrap_or_else(|| built.number());
+                        let number = if unique_stable {
+                            old.remove(&key).unwrap_or_else(|| built.number())
+                        } else {
+                            built.number()
+                        };
                         built.actions.insert(number, action.run);
                         kept.insert(key, number);
                         RowActionView {
@@ -405,24 +424,33 @@ impl Registry {
         for removed in old.into_values() {
             built.actions.remove(&removed);
         }
-        built.rows.insert(id, LiveRows { actions: kept });
+        built.rows.insert(id, LiveRows { actions: kept, title_counts: new_title_counts });
         views
     }
 
     /// A Group's reading: keeps the [`ControlId`] of every child that stayed (same label, description, and control
-    /// shape) while replacing its underlying [`Control`] closure so recreated backend streams (e.g. App volumes)
-    /// are never driven through stale closures (`#362`).
+    /// shape, with unchanged label multiplicity) while replacing its underlying [`Control`] closure so recreated
+    /// backend streams (e.g. App volumes) are never driven through stale closures (`#362`).
     fn group(&self, page: &str, id: ControlId, controls: Vec<Control>, editing: &[ControlId]) -> Value {
         let (rebuilt, children) = {
             let mut built = self.built.borrow_mut();
             let Some(built) = built.get_mut(page) else {
                 return Value::Group { rebuilt: None, children: Vec::new(), problem: None };
             };
-            let prev = built.groups.remove(&id).unwrap_or(LiveGroup { by_key: HashMap::new(), children: Vec::new() });
+            let prev = built.groups.remove(&id).unwrap_or(LiveGroup {
+                by_key: HashMap::new(),
+                children: Vec::new(),
+                label_counts: HashMap::new(),
+            });
             let mut old_by_key = prev.by_key;
             let old_children = prev.children;
+            let prev_label_counts = prev.label_counts;
+            let mut new_label_counts: HashMap<String, usize> = HashMap::new();
+            for control in &controls {
+                *new_label_counts.entry(control.label().to_owned()).or_insert(0) += 1;
+            }
 
-            let mut label_counts: HashMap<String, usize> = HashMap::new();
+            let mut seen_labels: HashMap<String, usize> = HashMap::new();
             let mut new_by_key: HashMap<GroupKey, LiveGroupChild> = HashMap::new();
             let mut views: Vec<ControlView> = Vec::with_capacity(controls.len());
             let mut new_children: Vec<ControlId> = Vec::with_capacity(controls.len());
@@ -430,11 +458,16 @@ impl Registry {
 
             for control in controls {
                 let label = control.label().to_owned();
-                let occ = *label_counts.entry(label.clone()).and_modify(|n| *n += 1).or_insert(0);
+                let occ = *seen_labels.entry(label.clone()).and_modify(|n| *n += 1).or_insert(0);
+                let same_label_count = prev_label_counts.get(&label).copied() == new_label_counts.get(&label).copied();
                 let key = (label, occ);
-                let reusable = old_by_key.get(&key).is_some_and(|existing| {
-                    built.controls.get(&existing.id).is_some_and(|prev_ctrl| same_control_shape(prev_ctrl, &control))
-                });
+                let reusable = same_label_count
+                    && old_by_key.get(&key).is_some_and(|existing| {
+                        built
+                            .controls
+                            .get(&existing.id)
+                            .is_some_and(|prev_ctrl| same_control_shape(prev_ctrl, &control))
+                    });
                 let (child_id, view) = if reusable && let Some(existing) = old_by_key.remove(&key) {
                     built.controls.insert(existing.id, control);
                     (existing.id, existing.view)
@@ -456,7 +489,10 @@ impl Registry {
             if new_children != old_children {
                 structure_changed = true;
             }
-            built.groups.insert(id, LiveGroup { by_key: new_by_key, children: new_children.clone() });
+            built.groups.insert(
+                id,
+                LiveGroup { by_key: new_by_key, children: new_children.clone(), label_counts: new_label_counts },
+            );
             (structure_changed.then_some(views), new_children)
         };
         let mut read = Vec::new();
@@ -621,7 +657,7 @@ mod tests {
                             let (inv1, inv2, inv3) = (Rc::clone(&inv), Rc::clone(&inv), Rc::clone(&inv));
                             Ok(vec![
                                 Row::new(
-                                    "Duplicate",
+                                    "Demo App",
                                     "first",
                                     vec![RowAction::new(label, move || {
                                         inv1.borrow_mut().push(format!("first-{cur}-{label}"));
@@ -630,7 +666,7 @@ mod tests {
                                     "",
                                 ),
                                 Row::new(
-                                    "Duplicate",
+                                    "Helper App",
                                     "second",
                                     vec![RowAction::new("Open", move || {
                                         inv2.borrow_mut().push(format!("second-{cur}"));
@@ -882,5 +918,81 @@ mod tests {
             _ => None,
         });
         assert_eq!(saved_val, Some(Some(String::new())));
+    }
+
+    #[test]
+    fn duplicate_title_rows_retire_old_action_ids_on_removal_and_reorder() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let desktop = Desktop::new(test_dirs("dup-rows"), out.clone());
+        let items: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(vec!["A", "B"]));
+        let removed: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
+        let items_ref = Rc::clone(&items);
+        let removed_ref = Rc::clone(&removed);
+        let spec = PageSpec {
+            id: "vpn".to_owned(),
+            title: "VPN".to_owned(),
+            icon: "network-vpn-symbolic".to_owned(),
+            basic: Rc::new(move || {
+                let (items, removed) = (Rc::clone(&items_ref), Rc::clone(&removed_ref));
+                vec![Section::new(
+                    "VPNs",
+                    vec![build::rows(
+                        "VPNs",
+                        Rc::new(move || {
+                            let list = items.borrow().clone();
+                            let mut out = Vec::new();
+                            for id in list {
+                                let (items_c, rem_c) = (Rc::clone(&items), Rc::clone(&removed));
+                                out.push(Row::new(
+                                    "Backup",
+                                    "",
+                                    vec![RowAction::new("Remove", move || {
+                                        items_c.borrow_mut().retain(|x| *x != id);
+                                        rem_c.borrow_mut().push(id);
+                                        Ok(String::new())
+                                    })],
+                                    "",
+                                ));
+                            }
+                            Ok(out)
+                        }),
+                        "None",
+                        "",
+                    )],
+                )]
+            }),
+            advanced: Rc::new(Vec::new),
+        };
+        let registry = Registry::new(desktop, vec![spec], out);
+        registry.handle(Command::Build("vpn".to_owned()));
+        let rows1 = extract_rows(drain(&mut rx));
+        let first_remove_id = rows1[0].actions[0].id;
+        let second_remove_id = rows1[1].actions[0].id;
+        assert_ne!(first_remove_id, second_remove_id);
+
+        // First press removes A; surviving "Backup" (B) MUST get a brand-new ActionId so a stale second press on
+        // `first_remove_id` is retired instead of deleting B.
+        registry.handle(Command::RowAction {
+            page: "vpn".to_owned(),
+            action: first_remove_id,
+            text: String::new(),
+            editing: Vec::new(),
+        });
+        let rows2 = extract_rows(drain(&mut rx));
+        assert_eq!(rows2.len(), 1);
+        assert_ne!(rows2[0].actions[0].id, first_remove_id);
+        assert_ne!(rows2[0].actions[0].id, second_remove_id);
+
+        // Stale second press on `first_remove_id` is dropped cleanly; B stays intact.
+        registry.handle(Command::RowAction {
+            page: "vpn".to_owned(),
+            action: first_remove_id,
+            text: String::new(),
+            editing: Vec::new(),
+        });
+        let _ = drain(&mut rx);
+        assert_eq!(removed.borrow().as_slice(), ["A"]);
+        assert_eq!(items.borrow().as_slice(), ["B"]);
     }
 }

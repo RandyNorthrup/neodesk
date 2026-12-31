@@ -31,8 +31,14 @@ pub const SLIDER_WIDTH_PX: i32 = 220;
 pub const COMPACT_SLIDER_WIDTH_PX: i32 = 110;
 /// How often a meter reads its level.
 pub const METER_INTERVAL_MS: u64 = 100;
-/// How long an informational/success status banner stays before dismissing itself (`#363`).
-pub const MESSAGE_DISMISS_MS: u64 = 4_000;
+/// Minimum time an informational/success status banner stays before dismissing itself (`#363`).
+pub const MESSAGE_DISMISS_BASE_MS: u64 = 4_000;
+/// Character threshold above which extra reading time is added to a status banner (`#363`).
+pub const MESSAGE_DISMISS_BASE_CHARS: usize = 40;
+/// Extra reading time per character beyond [`MESSAGE_DISMISS_BASE_CHARS`] (`#363`).
+pub const MESSAGE_DISMISS_EXTRA_MS_PER_CHAR: u64 = 60;
+/// Fallback double-click guard window when GTK reports an invalid `gtk-double-click-time`.
+const DEFAULT_DOUBLE_CLICK_MS: u64 = 400;
 /// An app icon's size in a row.
 pub const APP_ICON_PX: i32 = 32;
 /// A text field's width: a path or a font name read whole (GTK's default shows ~20 characters).
@@ -63,6 +69,7 @@ struct ItemRowWidgets {
 /// Live GTK widgets of one action button (and optional inline text/password field) in a [`Kind::Rows`] line.
 struct RowActionWidgets {
     view: RowActionView,
+    action_id: Rc<Cell<ActionIdOf>>,
     widget: gtk::Widget,
     button: gtk::Button,
     entry: Option<gtk::Widget>,
@@ -154,6 +161,9 @@ struct Inner {
     body: gtk::Box,
     message: gtk::Label,
     message_timer: RefCell<Option<glib::SourceId>>,
+    message_dismiss_ms: Cell<Option<u64>>,
+    message_hovered: Cell<bool>,
+    message_focused: Cell<bool>,
     send: Send,
     widgets: RefCell<HashMap<ControlId, Widget>>,
     /// The sliders' rows, shown or hidden by what each reads ([`Value::Hidden`]).
@@ -208,13 +218,13 @@ impl Page {
         let message = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
+            .selectable(true)
             .visible(false)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::End)
             .margin_bottom(14)
             .margin_start(24)
             .margin_end(24)
-            .can_target(false)
             .build();
         message.add_css_class("settings-message");
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).hexpand(true).build();
@@ -239,8 +249,11 @@ impl Page {
                 root: root.clone(),
                 pinned,
                 body,
-                message,
+                message: message.clone(),
                 message_timer: RefCell::new(None),
+                message_dismiss_ms: Cell::new(None),
+                message_hovered: Cell::new(false),
+                message_focused: Cell::new(false),
                 send,
                 widgets: RefCell::new(HashMap::new()),
                 slider_rows: RefCell::new(HashMap::new()),
@@ -260,11 +273,18 @@ impl Page {
                 has_pinned: Cell::new(false),
             }),
         };
+        page.wire_controllers(&root, &message);
+        page.inner.expected.borrow_mut().push_back(PendingCommand::Refresh); // the build's first refresh
+        (page.inner.send)(Command::Build(id.to_owned()));
+        page
+    }
+
+    fn wire_controllers(&self, root: &gtk::Box, message: &gtk::Label) {
         // Track held hardware keycodes at the page root (Capture runs outer-to-inner before button controllers)
         // so auto-repeated Enter/Space presses can never accidentally confirm a destructive button (`#362`).
         let root_keys = gtk::EventControllerKey::new();
         root_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak_press = Rc::downgrade(&page.inner);
+        let weak_press = Rc::downgrade(&self.inner);
         root_keys.connect_key_pressed(move |_, _, keycode, _| {
             if let Some(inner) = weak_press.upgrade() {
                 let repeated = !inner.keys_held.borrow_mut().insert(keycode);
@@ -272,7 +292,7 @@ impl Page {
             }
             glib::Propagation::Proceed
         });
-        let weak_release = Rc::downgrade(&page.inner);
+        let weak_release = Rc::downgrade(&self.inner);
         root_keys.connect_key_released(move |_, _, keycode, _| {
             if let Some(inner) = weak_release.upgrade() {
                 inner.keys_held.borrow_mut().remove(&keycode);
@@ -281,7 +301,7 @@ impl Page {
         });
         root.add_controller(root_keys);
         let root_focus = gtk::EventControllerFocus::new();
-        let weak_leave = Rc::downgrade(&page.inner);
+        let weak_leave = Rc::downgrade(&self.inner);
         root_focus.connect_leave(move |_| {
             if let Some(inner) = weak_leave.upgrade() {
                 inner.keys_held.borrow_mut().clear();
@@ -289,9 +309,39 @@ impl Page {
             }
         });
         root.add_controller(root_focus);
-        page.inner.expected.borrow_mut().push_back(PendingCommand::Refresh); // the build's first refresh
-        (page.inner.send)(Command::Build(id.to_owned()));
-        page
+        // Pause auto-dismiss while the pointer or keyboard focus rests on the status banner (`#363`).
+        let banner_motion = gtk::EventControllerMotion::new();
+        let weak_enter = Rc::downgrade(&self.inner);
+        banner_motion.connect_enter(move |_, _, _| {
+            if let Some(inner) = weak_enter.upgrade() {
+                inner.message_hovered.set(true);
+                cancel_inner_message_timer(&inner);
+            }
+        });
+        let weak_leave_ptr = Rc::downgrade(&self.inner);
+        banner_motion.connect_leave(move |_| {
+            if let Some(inner) = weak_leave_ptr.upgrade() {
+                inner.message_hovered.set(false);
+                arm_inner_message_timer(&inner);
+            }
+        });
+        message.add_controller(banner_motion);
+        let banner_focus = gtk::EventControllerFocus::new();
+        let weak_f_enter = Rc::downgrade(&self.inner);
+        banner_focus.connect_enter(move |_| {
+            if let Some(inner) = weak_f_enter.upgrade() {
+                inner.message_focused.set(true);
+                cancel_inner_message_timer(&inner);
+            }
+        });
+        let weak_f_leave = Rc::downgrade(&self.inner);
+        banner_focus.connect_leave(move |_| {
+            if let Some(inner) = weak_f_leave.upgrade() {
+                inner.message_focused.set(false);
+                arm_inner_message_timer(&inner);
+            }
+        });
+        message.add_controller(banner_focus);
     }
 
     /// The page's root widget.
@@ -458,46 +508,32 @@ impl Page {
         }
     }
 
-    fn cancel_message_timer(&self) {
-        if let Some(source) = self.inner.message_timer.borrow_mut().take() {
-            source.remove();
-        }
-    }
-
     /// Show (or hide) the page's status banner, styling errors distinctly from neutral/success notices (`#124`, `#363`).
     ///
-    /// Success notices dismiss themselves after [`MESSAGE_DISMISS_MS`]; errors stay until the next change or until
-    /// Settings closes or switches to another page.
+    /// Short neutral notices dismiss themselves after [`banner_dismiss_ms`] (paused while hovered or focused);
+    /// errors and notices carrying a generated passphrase stay until the next change, page switch, or close.
     pub fn show_message(&self, msg: Option<&StatusMessage>) {
-        self.cancel_message_timer();
+        cancel_inner_message_timer(&self.inner);
         // Do not leave a late message sitting on a page that is already hidden/closed.
         if msg.is_some() && !self.inner.shown.get() && self.inner.ready.get() {
-            self.inner.message.set_label("");
-            self.inner.message.remove_css_class("settings-message-error");
-            self.inner.message.set_visible(false);
+            hide_inner_message(&self.inner);
             return;
         }
         let text = msg.map_or("", |m| m.text.as_str());
         let is_error = msg.is_some_and(|m| m.is_error);
+        if text.is_empty() {
+            hide_inner_message(&self.inner);
+            return;
+        }
         self.inner.message.set_label(text);
         if is_error {
             self.inner.message.add_css_class("settings-message-error");
         } else {
             self.inner.message.remove_css_class("settings-message-error");
         }
-        self.inner.message.set_visible(!text.is_empty());
-        if !text.is_empty() && !is_error {
-            let weak = Rc::downgrade(&self.inner);
-            let timer = glib::timeout_add_local_once(std::time::Duration::from_millis(MESSAGE_DISMISS_MS), move || {
-                if let Some(inner) = weak.upgrade() {
-                    inner.message_timer.replace(None);
-                    inner.message.set_label("");
-                    inner.message.remove_css_class("settings-message-error");
-                    inner.message.set_visible(false);
-                }
-            });
-            self.inner.message_timer.replace(Some(timer));
-        }
+        self.inner.message.set_visible(true);
+        self.inner.message_dismiss_ms.set(if is_error { None } else { banner_dismiss_ms(text) });
+        arm_inner_message_timer(&self.inner);
     }
 
     /// Apply what the controls read (after showing or hiding `message`); the first problem is shown.
@@ -513,10 +549,7 @@ impl Page {
             _ => None,
         };
         let action_succeeded = match (&pending, &message) {
-            (Some(PendingCommand::RowAction(action_id)), Status::Set(Some(StatusMessage { is_error: true, .. }))) => {
-                let _ = action_id;
-                None
-            }
+            (Some(PendingCommand::RowAction(_)), Status::Set(Some(StatusMessage { is_error: true, .. }))) => None,
             (Some(PendingCommand::RowAction(action_id)), _) => Some(*action_id),
             _ => None,
         };
@@ -550,7 +583,7 @@ impl Page {
             if let Widget::Rows { live_rows, .. } = widget {
                 for (_, row) in live_rows.borrow().iter() {
                     for action in &row.actions {
-                        if action.view.id == action_id
+                        if action.action_id.get() == action_id
                             && let Some(entry) = &action.entry
                         {
                             let had_focus = entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
@@ -922,12 +955,17 @@ impl Page {
             Kind::Action { destructive } => {
                 let button = gtk::Button::with_label(&control.label);
                 button.set_valign(gtk::Align::Center);
-                if *destructive {
+                let click_blocked = if *destructive {
                     button.add_css_class("settings-danger");
-                    self.guard_destructive_button(&button);
-                }
+                    Some(self.guard_destructive_button(&button))
+                } else {
+                    None
+                };
                 let page = self.clone();
                 button.connect_clicked(move |_| {
+                    if click_blocked.as_ref().is_some_and(|b| b.replace(false)) {
+                        return;
+                    }
                     (page.inner.send)(Command::Press { page: page.inner.id.clone(), control: id });
                 });
                 (button.upcast(), Widget::Button)
@@ -1360,16 +1398,27 @@ impl Page {
     }
 
     fn row_action(&self, action: ActionIdOf, text: String) {
+        // Ignore repeated clicks/presses while the exact same row action is still running so "Back up now",
+        // "Repair", or "Remove" cannot queue duplicate executions (`#362`).
+        if self.inner.expected.borrow().iter().any(|p| matches!(p, PendingCommand::RowAction(id) if *id == action)) {
+            return;
+        }
         self.inner.expected.borrow_mut().push_back(PendingCommand::RowAction(action));
         (self.inner.send)(Command::RowAction { page: self.inner.id.clone(), action, text, editing: self.editing() });
     }
 
-    /// Block auto-repeated Enter/Space presses from activating a destructive button (`#362`).
-    fn guard_destructive_button(&self, button: &gtk::Button) {
+    /// Block auto-repeated Enter/Space presses AND pointer clicks within `gtk-double-click-time` of appearance from
+    /// accidentally confirming a newly armed destructive button like `Really uninstall` (`#362`).
+    ///
+    /// Returns a flag set when a pointer click within `gtk-double-click-time` was intercepted so `connect_clicked`
+    /// drops it regardless of GTK4's internal `GtkButton` gesture ordering.
+    fn guard_destructive_button(&self, button: &gtk::Button) -> Rc<Cell<bool>> {
+        let click_blocked = Rc::new(Cell::new(false));
         let controller = gtk::EventControllerKey::new();
         controller.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(&self.inner);
+        let (weak, blocked_key) = (Rc::downgrade(&self.inner), Rc::clone(&click_blocked));
         controller.connect_key_pressed(move |_, key, _, _| {
+            blocked_key.set(false);
             let activates = matches!(
                 key,
                 gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter | gtk::gdk::Key::ISO_Enter | gtk::gdk::Key::space
@@ -1380,6 +1429,26 @@ impl Page {
             glib::Propagation::Proceed
         });
         button.add_controller(controller);
+
+        let click_guard = gtk::GestureClick::new();
+        click_guard.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let armed_at = std::time::Instant::now();
+        let (btn_weak, blocked_ptr) = (button.downgrade(), Rc::clone(&click_blocked));
+        click_guard.connect_pressed(move |gesture, _, _, _| {
+            let double_click_ms = btn_weak
+                .upgrade()
+                .and_then(|btn| u64::try_from(btn.settings().gtk_double_click_time()).ok())
+                .filter(|&ms| ms > 0)
+                .unwrap_or(DEFAULT_DOUBLE_CLICK_MS);
+            if armed_at.elapsed() < std::time::Duration::from_millis(double_click_ms) {
+                blocked_ptr.set(true);
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            } else {
+                blocked_ptr.set(false);
+            }
+        });
+        button.add_controller(click_guard);
+        click_blocked
     }
 
     /// Drop every map entry belonging to a removed dynamic control (and any nested group children).
@@ -1602,9 +1671,12 @@ impl Page {
         }
         let remove = gtk::Button::from_icon_name("list-remove-symbolic");
         a11y::name(&remove, &format!("Remove {described}"), None);
-        self.guard_destructive_button(&remove);
+        let click_blocked = self.guard_destructive_button(&remove);
         let (page, all_ref, idx_ref) = (self.clone(), Rc::clone(all), Rc::clone(&index_cell));
         remove.connect_clicked(move |_| {
+            if click_blocked.replace(false) {
+                return;
+            }
             let mut next = all_ref.borrow().clone();
             let pos = idx_ref.get();
             if pos < next.len() {
@@ -1812,14 +1884,29 @@ impl Page {
             a11y::name(&existing.line, &name, None);
         }
 
-        let old_actions = std::mem::take(&mut existing.actions);
-        let mut old_by_id: HashMap<ActionIdOf, RowActionWidgets> =
-            old_actions.into_iter().map(|a| (a.view.id, a)).collect();
+        let mut old_actions = std::mem::take(&mut existing.actions);
         let mut new_actions: Vec<RowActionWidgets> = Vec::with_capacity(row.actions.len());
         for action in &row.actions {
-            let built = match old_by_id.remove(&action.id) {
-                Some(kept) if kept.view == *action => kept,
-                _ => self.row_button(row, action),
+            let pos = old_actions.iter().position(|a| a.view == *action).or_else(|| {
+                // For non-destructive actions whose ID rotated (duplicate-title rows), keep the widget and any
+                // open inline password entry alive while updating the dispatched ActionId in place. Destructive
+                // buttons whose ID changed are rebuilt so they get a fresh double-click guard.
+                (!action.destructive).then(|| {
+                    old_actions.iter().position(|a| {
+                        a.view.label == action.label
+                            && a.view.text_hint == action.text_hint
+                            && a.view.secret == action.secret
+                            && a.view.destructive == action.destructive
+                    })
+                })?
+            });
+            let built = if let Some(idx) = pos {
+                let mut kept = old_actions.remove(idx);
+                kept.action_id.set(action.id);
+                kept.view = action.clone();
+                kept
+            } else {
+                self.row_button(row, action)
             };
             new_actions.push(built);
         }
@@ -1833,19 +1920,32 @@ impl Page {
     fn row_button(&self, row: &RowView, action: &RowActionView) -> RowActionWidgets {
         let button = gtk::Button::with_label(&action.label);
         a11y::name(&button, &format!("{} {}", action.label, row.title), None);
-        if action.destructive {
+        let click_blocked = if action.destructive {
             button.add_css_class("settings-danger");
-            self.guard_destructive_button(&button);
             if matches!(action.label.as_str(), "Uninstall" | "Really uninstall") {
                 // Keep Uninstall / Really uninstall identical width so Modify never shifts left on click (#124).
                 button.set_width_request(124);
             }
-        }
-        let number = action.id;
+            Some(self.guard_destructive_button(&button))
+        } else {
+            None
+        };
+        let action_id = Rc::new(Cell::new(action.id));
         let Some(hint) = &action.text_hint else {
-            let page = self.clone();
-            button.connect_clicked(move |_| page.row_action(number, String::new()));
-            return RowActionWidgets { view: action.clone(), widget: button.clone().upcast(), button, entry: None };
+            let (page, id_cell) = (self.clone(), Rc::clone(&action_id));
+            button.connect_clicked(move |_| {
+                if click_blocked.as_ref().is_some_and(|b| b.replace(false)) {
+                    return;
+                }
+                page.row_action(id_cell.get(), String::new());
+            });
+            return RowActionWidgets {
+                view: action.clone(),
+                action_id,
+                widget: button.clone().upcast(),
+                button,
+                entry: None,
+            };
         };
         let holder = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let entry: gtk::Widget = if action.secret {
@@ -1857,17 +1957,20 @@ impl Page {
         entry.set_property("placeholder-text", hint.as_str());
         a11y::name(&entry, &format!("{hint} for {}", row.title), None);
         let text_of = |entry: &gtk::Widget| entry.property::<glib::GString>("text").to_string();
-        let (page, field) = (self.clone(), entry.clone());
+        let (page, field, id_cell) = (self.clone(), entry.clone(), Rc::clone(&action_id));
         button.connect_clicked(move |_| {
+            if click_blocked.as_ref().is_some_and(|b| b.replace(false)) {
+                return;
+            }
             if !field.is_visible() {
                 field.set_visible(true);
                 field.grab_focus();
                 return;
             }
-            page.row_action(number, text_of(&field));
+            page.row_action(id_cell.get(), text_of(&field));
         });
-        let page = self.clone();
-        let activated = move |field: &gtk::Widget| page.row_action(number, text_of(field));
+        let (page, id_cell) = (self.clone(), Rc::clone(&action_id));
+        let activated = move |field: &gtk::Widget| page.row_action(id_cell.get(), text_of(field));
         if let Some(password) = entry.downcast_ref::<gtk::PasswordEntry>() {
             password.connect_activate(move |field| activated(field.upcast_ref()));
         } else if let Some(plain) = entry.downcast_ref::<gtk::Entry>() {
@@ -1875,7 +1978,7 @@ impl Page {
         }
         holder.append(&entry);
         holder.append(&button);
-        RowActionWidgets { view: action.clone(), widget: holder.upcast(), button, entry: Some(entry) }
+        RowActionWidgets { view: action.clone(), action_id, widget: holder.upcast(), button, entry: Some(entry) }
     }
 }
 
@@ -1997,6 +2100,53 @@ fn load_thumbnail_async(picture: gtk::Picture, path: String, max_w: i32, max_h: 
     });
 }
 
+fn cancel_inner_message_timer(inner: &Inner) {
+    if let Some(source) = inner.message_timer.borrow_mut().take() {
+        source.remove();
+    }
+}
+
+fn hide_inner_message(inner: &Inner) {
+    cancel_inner_message_timer(inner);
+    inner.message_dismiss_ms.set(None);
+    inner.message_hovered.set(false);
+    inner.message_focused.set(false);
+    inner.message.set_label("");
+    inner.message.remove_css_class("settings-message-error");
+    inner.message.set_visible(false);
+}
+
+fn arm_inner_message_timer(inner: &Rc<Inner>) {
+    cancel_inner_message_timer(inner);
+    if inner.message_hovered.get() || inner.message_focused.get() {
+        return;
+    }
+    let Some(ms) = inner.message_dismiss_ms.get() else { return };
+    let weak = Rc::downgrade(inner);
+    let timer = glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+        if let Some(inner) = weak.upgrade() {
+            inner.message_timer.replace(None);
+            hide_inner_message(&inner);
+        }
+    });
+    inner.message_timer.replace(Some(timer));
+}
+
+/// Reading-length-scaled auto-dismiss duration for non-error status banners (`None` when the banner carries a
+/// generated passphrase or other persistent secret that must remain visible until closed or navigated away, `#363`).
+#[must_use]
+fn banner_dismiss_ms(text: &str) -> Option<u64> {
+    if text.is_empty() || is_persistent_notice(text) {
+        return None;
+    }
+    let extra = text.chars().count().saturating_sub(MESSAGE_DISMISS_BASE_CHARS) as u64;
+    Some(MESSAGE_DISMISS_BASE_MS.saturating_add(extra.saturating_mul(MESSAGE_DISMISS_EXTRA_MS_PER_CHAR)))
+}
+
+fn is_persistent_notice(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("passphrase:")
+}
+
 /// `items` with the item at `index` swapped with its neighbour `step` away (unchanged at either end).
 #[must_use]
 pub fn moved(items: &[String], index: usize, step: isize) -> Vec<String> {
@@ -2008,7 +2158,7 @@ pub fn moved(items: &[String], index: usize, step: isize) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::moved;
+    use super::{MESSAGE_DISMISS_BASE_MS, banner_dismiss_ms, moved};
 
     fn list(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
@@ -2021,5 +2171,18 @@ mod tests {
         assert_eq!(moved(&items, 1, 1), list(&["a", "c", "b"]));
         assert_eq!(moved(&items, 0, -1), items);
         assert_eq!(moved(&items, 2, 1), items);
+    }
+
+    #[test]
+    fn banner_dismiss_scales_with_length_and_keeps_passphrases() {
+        assert_eq!(banner_dismiss_ms(""), None);
+        assert_eq!(banner_dismiss_ms("Saved"), Some(MESSAGE_DISMISS_BASE_MS));
+        let long = "Not active on ext4 — Btrfs installs enable automatic bootable snapshots before updates";
+        assert!(banner_dismiss_ms(long).unwrap() > MESSAGE_DISMISS_BASE_MS + 2_000);
+        assert_eq!(
+            banner_dismiss_ms("Sharing Internet over Wi-Fi (NeoDesk) · passphrase: apple-mango-cedar"),
+            None,
+            "generated Wi-Fi sharing passphrase must stay visible until dismissed or page changes"
+        );
     }
 }

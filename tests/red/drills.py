@@ -1065,6 +1065,45 @@ DRILLS = [
         ),
         r"group_keeps_control_ids_and_replaces_stale_stream_closures.*FAILED",
     ),
+    Drill(
+        "settings-duplicate-title-retires-action-ids",
+        "rows with duplicate titles retire old ActionIds so a queued press cannot delete a surviving sibling (#362)",
+        "crates/neodesk-shell/src/settings/service.rs",
+        (
+            "                let unique_stable = prev_title_counts.get(&row.title).copied() == Some(1)\n"
+            "                    && new_title_counts.get(&row.title).copied() == Some(1);\n"
+        ),
+        "                let unique_stable = true;\n",
+        (
+            CARGO,
+            "test",
+            "--locked",
+            "-p",
+            "neodesk-shell",
+            "--lib",
+            "settings::service::tests::duplicate_title_rows_retire_old_action_ids_on_removal_and_reorder",
+        ),
+        r"duplicate_title_rows_retire_old_action_ids_on_removal_and_reorder.*FAILED",
+    ),
+    Drill(
+        "settings-double-click-never-confirms-uninstall",
+        "double-clicking Uninstall does not confirm Really uninstall within gtk-double-click-time (#362)",
+        "crates/neodesk-shell/src/settings/page.rs",
+        (
+            "            if armed_at.elapsed() < std::time::Duration::from_millis(double_click_ms) {\n"
+            "                blocked_ptr.set(true);\n"
+            "                gesture.set_state(gtk::EventSequenceState::Claimed);\n"
+            "            } else {\n"
+        ),
+        (
+            "            if armed_at.elapsed() < std::time::Duration::from_millis(0) {\n"
+            "                let _ = (gesture, double_click_ms);\n"
+            "                blocked_ptr.set(true);\n"
+            "            } else {\n"
+        ),
+        _pytest("tests/ui/test_shell_settings.py", "-k", "held_enter_on_uninstall_does_not_confirm_really_uninstall"),
+        r"double-click auto-confirmed uninstall",
+    ),
     # Glass over a light wallpaper (the owner's report of 2026-11-23): tests/ui/test_glass.py on a nested Hyprland.
     Drill(
         "glass-power-menu-frost",
