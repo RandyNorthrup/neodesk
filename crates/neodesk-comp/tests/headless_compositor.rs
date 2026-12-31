@@ -238,6 +238,8 @@ struct ProtoClient {
     shm: Option<wl_shm::WlShm>,
     output: Option<wl_output::WlOutput>,
     seat: Option<wl_seat::WlSeat>,
+    vptr_mgr: Option<ZwlrVirtualPointerManagerV1>,
+    pointer_presses: u32,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
@@ -277,6 +279,48 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for ProtoClient {
     }
 }
 
+impl Dispatch<wl_pointer::WlPointer, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_pointer::Event::Button {
+            state: wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed), ..
+        } = event
+        {
+            state.pointer_presses += 1;
+        }
+    }
+}
+
+impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerManagerV1,
+        _: wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwlrVirtualPointerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerV1,
+        _: wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
 impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
     fn event(
         state: &mut Self,
@@ -292,6 +336,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
                 "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
                 "wl_output" => state.output = Some(registry.bind(name, version.min(4), qh, ())),
                 "wl_seat" => state.seat = Some(registry.bind(name, version.min(7), qh, ())),
+                "zwlr_virtual_pointer_manager_v1" => {
+                    state.vptr_mgr = Some(registry.bind(name, version.min(2), qh, ()));
+                }
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
                 "xdg_activation_v1" => state.activation = Some(registry.bind(name, 1, qh, ())),
@@ -4410,6 +4457,7 @@ fn connect_proto(sock: &Path) -> Result<ConnectedProto, Box<dyn Error>> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn maximize_covers_work_area_and_restores_on_unmaximize_or_sibling_focus() -> TestResult {
     let dir = tempfile::tempdir()?;
     let runtime = dir.path().join("run");
@@ -4455,7 +4503,10 @@ fn maximize_covers_work_area_and_restores_on_unmaximize_or_sibling_focus() -> Te
     let tiled_frame_a = frame_of(&client, "Editor")?;
     assert!(tiled_frame_a.2 < 1268, "Editor should share the workspace with Terminal: {tiled_frame_a:?}");
 
-    // 1. Maximize Editor: covers the full 1280x800 work area without gaps and receives Maximized state.
+    // 1. Unfocused Editor requests maximize while Terminal has focus: fills full 1280x800 work area
+    //    without gaps, receives Maximized + Activated, and moves active focus to Editor (no desync).
+    let activated_state = xdg_toplevel::State::Activated as u32;
+    assert_eq!(client.active_window()?.map(|w| w.title), Some("Terminal".to_owned()));
     let before_count = a.st.configure_count;
     top_a.set_maximized();
     a.queue.roundtrip(&mut a.st)?;
@@ -4466,8 +4517,34 @@ fn maximize_covers_work_area_and_restores_on_unmaximize_or_sibling_focus() -> Te
         "missing Maximized state: {:?}",
         a.st.last_configure_states
     );
+    assert!(
+        a.st.last_configure_states.contains(&activated_state),
+        "maximizing an unfocused window must also activate it: {:?}",
+        a.st.last_configure_states
+    );
+    assert_eq!(client.active_window()?.map(|w| w.title), Some("Editor".to_owned()));
     let _buf_max = commit_shm_buffer(&surf_a, &a.shm, &qh, 1280, 800)?;
     a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(frame_of(&client, "Editor")?, (0, 0, 1280, 800));
+
+    // Clicking on the old split seam (x=640, y=400) while Editor is maximized must reach Editor
+    // instead of starting a hidden tiled split-border resize beneath it (`#304`).
+    let _ptr_a = a.st.seat.as_ref().ok_or("missing wl_seat")?.get_pointer(&qh, ());
+    let vptr =
+        a.st.vptr_mgr.as_ref().ok_or("missing zwlr_virtual_pointer_manager_v1")?.create_virtual_pointer(None, &qh, ());
+    a.queue.roundtrip(&mut a.st)?;
+    let presses_before = a.st.pointer_presses;
+    vptr.motion_absolute(10, 640, 400, 1280, 800);
+    vptr.frame();
+    vptr.button(20, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    vptr.button(30, 0x110, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(
+        a.st.pointer_presses > presses_before,
+        "maximized window must receive clicks on the old tiled seam instead of hidden SplitResize"
+    );
     assert_eq!(frame_of(&client, "Editor")?, (0, 0, 1280, 800));
 
     // 2. Unmaximize Editor: restores to its tiled cell with TILED_* and without Maximized.
@@ -4480,7 +4557,23 @@ fn maximize_covers_work_area_and_restores_on_unmaximize_or_sibling_focus() -> Te
     a.queue.roundtrip(&mut a.st)?;
     assert_eq!(frame_of(&client, "Editor")?, tiled_frame_a);
 
-    // 3. Maximize Editor again, open a modal dialog parented to Editor -> Editor stays maximized.
+    // Once unmaximized, clicking the exact same seam (x=640, y=400) hits the tiled border again (not Editor).
+    let presses_unmax = a.st.pointer_presses;
+    vptr.motion_absolute(40, 640, 400, 1280, 800);
+    vptr.frame();
+    vptr.button(50, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    vptr.button(60, 0x110, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(
+        a.st.pointer_presses, presses_unmax,
+        "unmaximized tiled split seam at (640, 400) should still intercept SplitResize clicks"
+    );
+    vptr.destroy();
+
+    // 3. Maximize Editor again, open a modal dialog where get_toplevel arrives BEFORE set_parent
+    //    (real Wayland sequence: roundtrip after get_toplevel before setting parent) -> Editor stays maximized.
     top_a.set_maximized();
     a.queue.roundtrip(&mut a.st)?;
     assert!(a.st.last_configure_states.contains(&max_state));
@@ -4488,6 +4581,8 @@ fn maximize_covers_work_area_and_restores_on_unmaximize_or_sibling_focus() -> Te
     let surf_dlg = a.comp.create_surface(&qh, ());
     let xdg_dlg = a.wm.get_xdg_surface(&surf_dlg, &qh, ());
     let top_dlg = xdg_dlg.get_toplevel(&qh, ());
+    // Roundtrip BEFORE set_parent to match real clients where new_toplevel runs before parent_changed.
+    a.queue.roundtrip(&mut a.st)?;
     top_dlg.set_title("Save Changes".to_owned());
     top_dlg.set_parent(Some(&top_a));
     top_dlg.set_min_size(320, 180);

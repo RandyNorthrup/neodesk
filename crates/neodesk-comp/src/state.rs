@@ -2289,7 +2289,12 @@ impl NeoDeskComp {
                 // First non-null buffer commit (`#120`): the window is now ready to paint at its
                 // provisional tile size, so bring it on top and run normal dwindle layout now
                 // (never shrinking neighbors earlier while it still had no picture).
+                // Now that any pre-commit `xdg_toplevel.set_parent` has been processed, unmaximize
+                // an unrelated window on this workspace while keeping a maximized ancestor intact (`#304`).
                 self.windows[idx].mapping = SurfaceMappingState::Mapped;
+                let ws = self.windows[idx].workspace.clone();
+                let addr = self.windows[idx].address.clone();
+                self.clear_maximized_on_workspace(&ws, Some(&addr));
                 let win = self.windows[idx].window.clone();
                 self.space.raise_element(&win, false);
                 self.relayout_workspace();
@@ -2415,13 +2420,13 @@ impl NeoDeskComp {
                 .windows
                 .iter()
                 .find(|m| m.window == win)
-                .is_some_and(|m| m.fullscreen || self.window_is_floating_child(m))
+                .is_some_and(|m| m.fullscreen || m.maximized || self.window_is_floating_child(m))
         {
             return None;
         }
         let output = self.output_at(pos)?;
         let workspace = self.output_workspaces.get(&output.name())?.clone();
-        if self.windows.iter().any(|m| m.is_visible() && m.workspace == workspace && m.fullscreen) {
+        if self.windows.iter().any(|m| m.is_visible() && m.workspace == workspace && (m.fullscreen || m.maximized)) {
             return None;
         }
         let tree = self.dwindle.get(&workspace).and_then(Option::as_ref)?;
@@ -3771,16 +3776,9 @@ impl NeoDeskComp {
             let address = self.windows[idx].address.clone();
             self.clear_maximized_on_workspace(&workspace, Some(&address));
             self.windows[idx].maximized = true;
-            let rank = self.bump_focus_rank();
-            self.windows[idx].focus_rank = rank;
-            let window = self.windows[idx].window.clone();
-            if self.space.element_location(&window).is_some() {
-                self.space.raise_element(&window, false);
-            }
-            if let Some(x11) = window.x11_surface()
-                && let Some(xwm) = &mut self.xwm
-            {
-                let _ = xwm.raise_window(x11);
+            if workspace == self.active_workspace {
+                self.focus_window_for_app(&address);
+                return true;
             }
         } else {
             self.windows[idx].maximized = false;
@@ -3805,7 +3803,9 @@ impl NeoDeskComp {
         }
         let active_ws = self.windows[idx].workspace.clone();
         let active_addr = self.windows[idx].address.clone();
-        self.clear_maximized_on_workspace(&active_ws, Some(&active_addr));
+        if self.windows[idx].mapping != SurfaceMappingState::PendingInitialBuffer {
+            self.clear_maximized_on_workspace(&active_ws, Some(&active_addr));
+        }
         self.clear_workspace_urgent(&target_ws);
         let rank = self.bump_focus_rank();
         self.windows[idx].focus_rank = rank;
