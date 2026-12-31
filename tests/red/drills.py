@@ -3455,6 +3455,15 @@ DRILLS = [
         r"atomic_session_lock_stays_locked_if_lock_client_crashes_without_unlocking",
     ),
     Drill(
+        "firewall-finds-network-devices",
+        "the package lets the answers of printers and computers on the network through the firewall, once",
+        "packaging/arch/neodesk.install",
+        "	if firewall-offline-cmd --zone=public --add-service=mdns >/dev/null 2>&1 &&",
+        "	if firewall-offline-cmd --zone=public --add-service=ssh >/dev/null 2>&1 &&",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--test", "install_script"),
+        r"the_firewall_lets_printers_answer_and_an_administrator_can_close_it_again",
+    ),
+    Drill(
         "neodesk-comp-drm-preferred-mode",
         "neodesk-comp bare-metal DRM/KMS selects EDID preferred mode before higher-pixel non-preferred modes",
         "crates/neodesk-comp/src/drm.rs",

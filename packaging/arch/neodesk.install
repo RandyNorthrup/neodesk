@@ -1,3 +1,16 @@
+# Printers, scanners, NAS boxes and other computers answer to the port of mDNS, or from the port of WS-Discovery, so the
+# firewall does not know that these are answers. As on Windows, public networks let mDNS in and hide shared files, and
+# private ones find Windows computers too. It is done once: an administrator can close it again.
+find_network_devices() {
+	if [ -e "$1/firewall-finds-devices" ] || ! command -v firewall-offline-cmd >/dev/null 2>&1; then
+		return 0
+	fi
+	if firewall-offline-cmd --zone=public --add-service=mdns >/dev/null 2>&1 &&
+		firewall-offline-cmd --zone=home --add-service=mdns --add-service=ws-discovery-client >/dev/null 2>&1; then
+		install -d -m 755 "$1" && : >"$1/firewall-finds-devices"
+	fi
+}
+
 post_install() {
 	if [ -d /run/systemd/system ]; then
 		# Clean legacy default.target.wants symlinks before enabling under graphical-session.target (#134).
@@ -88,6 +101,7 @@ post_install() {
 		if command -v firewall-offline-cmd >/dev/null 2>&1; then
 			firewall-offline-cmd --add-service=neodesk-pcvr >/dev/null 2>&1 || true
 		fi
+		find_network_devices /var/lib/neodesk || true
 		if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld.service 2>/dev/null; then
 			firewall-cmd --reload >/dev/null 2>&1 || true
 		fi

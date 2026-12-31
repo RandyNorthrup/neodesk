@@ -34,7 +34,7 @@ pub const METERED_LABELS: [(&str, &str); 3] =
     [("unknown", "Decide automatically"), ("yes", "Metered"), ("no", "Not metered")];
 /// Network profile (firewall zone) choices for the active connection (Basic tab).
 pub const ACTIVE_PROFILE_LABELS: [(&str, &str); 2] =
-    [("public", "Public (Untrusted — blocks LAN discovery)"), ("home", "Private (Home / Work — trusted LAN)")];
+    [("public", "Public (Untrusted — hides shared files)"), ("home", "Private (Home / Work — trusted LAN)")];
 /// Network profile (firewall zone) choices for any saved connection (Advanced tab).
 pub const ZONE_LABELS: [(&str, &str); 3] =
     [("", "Default (Public)"), ("public", "Public (Untrusted)"), ("home", "Private (Home / Work)")];
@@ -1454,7 +1454,7 @@ impl NetworkPage {
                 get(|| Ok(options(&ACTIVE_PROFILE_LABELS))),
                 get(move || prof_get.active_profile_zone()),
                 set(move |v: String| prof_set.set_active_profile_zone(&v)),
-                "Controls firewalld zone: Public blocks inbound LAN traffic; Private allows home sharing & printers",
+                "Controls firewalld zone: Public finds printers and hides shared files; Private allows home sharing",
             ),
         ];
         if has_wifi {

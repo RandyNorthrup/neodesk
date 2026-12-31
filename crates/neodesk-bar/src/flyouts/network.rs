@@ -2295,7 +2295,7 @@ impl NetworkFlyout {
                 if priv_mode {
                     "Private (Home / Work): allows LAN discovery, printers & file sharing"
                 } else {
-                    "Public (Untrusted): hides this device and blocks inbound LAN traffic"
+                    "Public (Untrusted): finds printers, hides shared files & blocks other inbound LAN traffic"
                 }
             };
             let zone_hint = gtk4::Label::builder().label(zone_desc(is_private)).xalign(0.0).wrap(true).build();
