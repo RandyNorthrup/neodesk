@@ -1,0 +1,1772 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 09:25:00 -0800
+Subject: [PATCH] gdi32: Measure and draw text of several fonts as Windows does.
+
+Text that the selected font doesn't have completely was shaped with one
+other font for the whole item, so that a bold letter next to an emoji was
+a box (#242), and spaces and digits were as wide as those of a Chinese
+font. The font also depended on the texts before it (#244). Split the item
+into parts now: every letter with its marks comes from the first font of
+the list that has it, and in the 19 scripts for which Windows does so, one
+font is used for the whole item. The characters of each font are read
+once from its cmap table.
+
+Draw the parts as one text: aligned together, with one background as high
+as the line, and one underline (#243), which was in pieces at different
+heights. ScriptStringOut() drew the background and the bar of a
+selection as high as the highest font, over the lines above and below,
+and ignored the clip rectangle and the alignment (#245).
+
+A mirrored device context turns the direction of a paragraph around, and
+the parts of a text were in the wrong order there. As in Windows, only
+SSA_RTL tells the direction. ScriptStringGetOrder() returned the logical
+order (#248).
+
+Widths in metafiles were those of the separate letters, so that joined
+letters and emoji were too wide there, and in print (#250).
+
+The width of the last letter of a text didn't count all of its glyphs in
+Hindi, Bengali, and Tamil (#251).
+
+diff --git a/dlls/gdi32/emfdc.c b/dlls/gdi32/emfdc.c
+index 1633d61..e4e9e5f 100644
+--- a/dlls/gdi32/emfdc.c
++++ b/dlls/gdi32/emfdc.c
+@@ -1451,15 +1451,18 @@ BOOL EMFDC_ExtTextOut( DC_ATTR *dc_attr, INT x, INT y, UINT flags, const RECT *r
+     {
+         UINT i;
+         INT *emf_dx = (INT *)((char*)emr + emr->emrtext.offDx);
+-        SIZE charSize;
+-        for (i = 0; i < count; i++)
++        SIZE str_size;
++
++        /* the widths of the letters in this text: they can be joined, or have several characters */
++        if (flags & ETO_GLYPH_INDEX)
++            ret = GetTextExtentExPointI( hdc, str, count, -1, NULL, emf_dx, &str_size );
++        else
++            ret = GetTextExtentExPointW( hdc, str, count, -1, NULL, emf_dx, &str_size );
++        if (ret && count)
+         {
+-            if (GetTextExtentPoint32W( hdc, str + i, 1, &charSize ))
+-            {
+-                emf_dx[i] = charSize.cx;
+-                text_width += charSize.cx;
+-                text_height = max( text_height, charSize.cy );
+-            }
++            text_width = emf_dx[count - 1];
++            text_height = str_size.cy;
++            for (i = count - 1; i > 0; i--) emf_dx[i] -= emf_dx[i - 1];
+         }
+     }
+ 
+diff --git a/dlls/gdi32/text.c b/dlls/gdi32/text.c
+index 866361d..5ea0f0f 100644
+--- a/dlls/gdi32/text.c
++++ b/dlls/gdi32/text.c
+@@ -977,7 +977,9 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
+ 
+     if (!(flags & (ETO_GLYPH_INDEX | ETO_IGNORELANGUAGE)) && count > 0)
+     {
+-        const BOOL rtl = (dc_attr->text_align & TA_RTLREADING) || (flags & ETO_RTLREADING);
++        /* a mirrored device context turns the direction around */
++        const BOOL rtl = ((dc_attr->text_align & TA_RTLREADING) || (flags & ETO_RTLREADING)) !=
++                         ((dc_attr->layout & LAYOUT_RTL) != 0);
+         int glyphs_count;
+         BOOL did_reorder = FALSE;
+ 
+@@ -1421,7 +1423,7 @@ BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max
+ 
+     if (nfit) *nfit = 0;
+ 
+-    rtl = (dc_attr->text_align & TA_RTLREADING) != 0;
++    rtl = ((dc_attr->text_align & TA_RTLREADING) != 0) != ((dc_attr->layout & LAYOUT_RTL) != 0);
+     if (count && (rtl || text_needs_shaping( str, count )))
+     {
+         UINT64 emf = dc_attr->emf;
+diff --git a/dlls/gdi32/uniscribe/breaking.c b/dlls/gdi32/uniscribe/breaking.c
+index 614b1f0..020136c 100644
+--- a/dlls/gdi32/uniscribe/breaking.c
++++ b/dlls/gdi32/uniscribe/breaking.c
+@@ -73,17 +73,12 @@ static inline void else_break(short* before, short class)
+     if (*before == 0)  *before = class;
+ }
+ 
+-struct char_range
+-{
+-    UINT first, last;
+-};
+-
+ #define RANGE(first, last) { first, last },
+ static const struct char_range mark_ranges[] = { MARK_RANGES };
+ static const struct char_range pictographic_ranges[] = { PICTOGRAPHIC_RANGES };
+ #undef RANGE
+ 
+-static BOOL is_in_ranges( UINT ch, const struct char_range *ranges, int count )
++BOOL is_in_ranges( UINT ch, const struct char_range *ranges, int count )
+ {
+     int min = 0, max = count - 1;
+ 
+@@ -154,7 +149,7 @@ static UINT previous_char( const WCHAR *chars, int *index )
+ 
+ /* Does the character belong to the letter before, so that the cursor does not stop between them? These are the rules
+  * of Windows, but the parts of an emoji stay together, too (UAX #29, GB11 to GB13). */
+-static BOOL joins_previous( const WCHAR *chars, int count, int index )
++BOOL joins_previous( const WCHAR *chars, int count, int index )
+ {
+     UINT ch = chars[index], prev, before;
+     int pos = index;
+diff --git a/dlls/gdi32/uniscribe/opentype.c b/dlls/gdi32/uniscribe/opentype.c
+index 17dd3cf..c58e8ab 100644
+--- a/dlls/gdi32/uniscribe/opentype.c
++++ b/dlls/gdi32/uniscribe/opentype.c
+@@ -720,6 +720,126 @@ DWORD OpenType_CMAP_GetGlyphIndex(HDC hdc, ScriptCache *psc, DWORD utf32c, WORD
+     return 0;
+ }
+ 
++struct range_list
++{
++    struct char_range *ranges;
++    unsigned int count, size;
++};
++
++/* characters must be added in ascending order */
++static BOOL add_char_range(struct range_list *list, UINT first, UINT last)
++{
++    if (list->count && first <= list->ranges[list->count - 1].last) return TRUE; /* the font is damaged */
++    if (list->count && first == list->ranges[list->count - 1].last + 1)
++    {
++        list->ranges[list->count - 1].last = last;
++        return TRUE;
++    }
++    if (list->count == list->size)
++    {
++        unsigned int size = max(32, list->size * 2);
++        struct char_range *ranges = realloc(list->ranges, size * sizeof(*ranges));
++
++        if (!ranges) return FALSE;
++        list->ranges = ranges;
++        list->size = size;
++    }
++    list->ranges[list->count].first = first;
++    list->ranges[list->count++].last = last;
++    return TRUE;
++}
++
++static const void *find_cmap_table(const BYTE *cmap, DWORD size, WORD encoding, WORD format, DWORD *length)
++{
++    const CMAP_Header *header = (const CMAP_Header *)cmap;
++    unsigned int i;
++
++    if (size < sizeof(*header)) return NULL;
++    for (i = 0; i < GET_BE_WORD(header->numTables); i++)
++    {
++        DWORD offset;
++
++        if ((const BYTE *)&header->tables[i + 1] > cmap + size) return NULL;
++        if (GET_BE_WORD(header->tables[i].platformID) != 3 || GET_BE_WORD(header->tables[i].encodingID) != encoding) continue;
++        offset = GET_BE_DWORD(header->tables[i].offset);
++        if (offset >= size || size - offset < sizeof(CMAP_SegmentedCoverage)) continue;
++        *length = size - offset;
++        if (GET_BE_WORD(*(const WORD *)(cmap + offset)) == format) return cmap + offset;
++    }
++    return NULL;
++}
++
++static void add_format12_ranges(struct range_list *list, const CMAP_SegmentedCoverage *table, DWORD length)
++{
++    DWORD i, count = GET_BE_DWORD(table->nGroups);
++
++    count = min(count, (length - offsetof(CMAP_SegmentedCoverage, groups)) / sizeof(table->groups[0]));
++    for (i = 0; i < count; i++)
++    {
++        UINT first = GET_BE_DWORD(table->groups[i].startCharCode), last = GET_BE_DWORD(table->groups[i].endCharCode);
++
++        if (first > last || last > 0x10ffff) continue;
++        if (!table->groups[i].startGlyphID) first++; /* glyph 0 is the box of the font */
++        if (first <= last && !add_char_range(list, first, last)) return;
++    }
++}
++
++static void add_format4_ranges(struct range_list *list, const WORD *table, DWORD length)
++{
++    const DWORD words = length / sizeof(WORD), segments = GET_BE_WORD(table[3]) / 2;
++    const WORD *last = table + 7, *first = last + segments + 1, *delta = first + segments, *offset = delta + segments;
++    DWORD i, ch, pos;
++
++    if (8 + 4 * segments > words) return;
++    for (i = 0; i < segments; i++)
++    {
++        const DWORD end = GET_BE_WORD(last[i]);
++
++        for (ch = GET_BE_WORD(first[i]); ch <= end && ch < 0xffff; ch++)
++        {
++            WORD glyph = ch;
++
++            if (offset[i])
++            {
++                pos = (offset + i - table) + GET_BE_WORD(offset[i]) / 2 + ch - GET_BE_WORD(first[i]);
++                if (pos >= words || !(glyph = GET_BE_WORD(table[pos]))) continue;
++            }
++            if ((WORD)(glyph + GET_BE_WORD(delta[i])) && !add_char_range(list, ch, ch)) return;
++        }
++    }
++}
++
++/* Get all characters of the selected font, sorted. They are those that OpenType_CMAP_GetGlyphIndex() finds. */
++struct char_range *OpenType_CMAP_GetRanges(HDC hdc, unsigned int *count)
++{
++    const DWORD size = NtGdiGetFontData(hdc, CMAP_TAG, 0, NULL, 0);
++    struct range_list list = { 0 };
++    BYTE *cmap = NULL;
++    const void *table;
++    DWORD i, length;
++    WORD *glyphs;
++    WCHAR *chars;
++
++    if (size != GDI_ERROR && (cmap = malloc(size)) && NtGdiGetFontData(hdc, CMAP_TAG, 0, cmap, size) == size)
++    {
++        if ((table = find_cmap_table(cmap, size, 10, 12, &length))) add_format12_ranges(&list, table, length);
++        else if ((table = find_cmap_table(cmap, size, 1, 4, &length))) add_format4_ranges(&list, table, length);
++    }
++    free(cmap);
++
++    if (!list.count && (chars = malloc(0xffff * (sizeof(*chars) + sizeof(*glyphs)))))
++    {
++        /* a font with other tables: ask for every character */
++        glyphs = chars + 0xffff;
++        for (i = 0; i < 0xffff; i++) chars[i] = i;
++        if (NtGdiGetGlyphIndicesW(hdc, chars, 0xffff, glyphs, GGI_MARK_NONEXISTING_GLYPHS) != GDI_ERROR)
++            for (i = 0; i < 0xffff; i++) if (glyphs[i] && glyphs[i] != 0xffff && !add_char_range(&list, i, i)) break;
++        free(chars);
++    }
++    *count = list.count;
++    return list.ranges;
++}
++
+ /**********
+  * GDEF
+  **********/
+diff --git a/dlls/gdi32/uniscribe/shape.c b/dlls/gdi32/uniscribe/shape.c
+index bc3c6bd..048caab 100644
+--- a/dlls/gdi32/uniscribe/shape.c
++++ b/dlls/gdi32/uniscribe/shape.c
+@@ -578,17 +578,17 @@ static int GSUB_apply_feature_all_lookups(const void *header, LoadedFeature *fea
+ }
+ 
+ static OPENTYPE_TAG get_opentype_script(HDC hdc, const SCRIPT_ANALYSIS *psa,
+-        const ScriptCache *script_cache, BOOL try_new)
++        OPENTYPE_TAG user_script, BOOL try_new)
+ {
+     UINT charset;
+ 
+-    if (script_cache->userScript)
++    if (user_script)
+     {
+         if (try_new && get_shaping_data(psa->eScript)->newOtTag
+-                && script_cache->userScript == scriptInformation[psa->eScript].scriptTag)
++                && user_script == scriptInformation[psa->eScript].scriptTag)
+             return get_shaping_data(psa->eScript)->newOtTag;
+ 
+-        return script_cache->userScript;
++        return user_script;
+     }
+ 
+     if (try_new && get_shaping_data(psa->eScript)->newOtTag)
+@@ -622,7 +622,8 @@ static OPENTYPE_TAG get_opentype_script(HDC hdc, const SCRIPT_ANALYSIS *psa,
+     }
+ }
+ 
+-static LoadedFeature* load_OT_feature(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc, char tableType, const char* feat)
++static LoadedFeature *load_script_feature(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc, OPENTYPE_TAG user_script,
++                                          OPENTYPE_TAG user_lang, char tableType, const char *feat)
+ {
+     LoadedFeature *feature = NULL;
+ 
+@@ -636,9 +637,9 @@ static LoadedFeature* load_OT_feature(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache
+ 
+         do
+         {
+-            script = get_opentype_script(hdc,psa,psc,(attempt==2));
+-            if (psc->userLang != 0)
+-                language = psc->userLang;
++            script = get_opentype_script(hdc,psa,user_script,(attempt==2));
++            if (user_lang != 0)
++                language = user_lang;
+             else
+                 language = MS_MAKE_TAG('d','f','l','t');
+             attempt--;
+@@ -660,6 +661,11 @@ static LoadedFeature* load_OT_feature(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache
+     return feature;
+ }
+ 
++static LoadedFeature* load_OT_feature(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc, char tableType, const char* feat)
++{
++    return load_script_feature(hdc, psa, psc, psc->userScript, psc->userLang, tableType, feat);
++}
++
+ static INT apply_GSUB_feature_to_glyph(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache* psc, WORD *glyphs, INT index, INT write_dir, INT* glyph_count, const char* feat)
+ {
+     LoadedFeature *feature;
+@@ -974,6 +980,21 @@ static inline BOOL left_join_causing(CHAR joining_type)
+     return joining_type == jtR || joining_type == jtD;
+ }
+ 
++/* Is the letter at index connected with the one before it? */
++BOOL SHAPE_letters_connect(const WCHAR *chars, int index, int count)
++{
++    int prev = index - 1;
++
++    while (prev >= 0 && get_table_entry_16( wine_shaping_table, chars[prev] ) == jtT) prev--;
++    while (index < count && get_table_entry_16( wine_shaping_table, chars[index] ) == jtT) index++;
++    if (prev < 0 || index >= count || !right_join_causing( get_table_entry_16( wine_shaping_table, chars[prev] ))) return FALSE;
++    switch (get_table_entry_16( wine_shaping_table, chars[index] ))
++    {
++    case jtR: case jtD: case jgALAPH: case jgDALATH_RISH: return TRUE;
++    default: return FALSE;
++    }
++}
++
+ static inline BOOL word_break_causing(WCHAR chr)
+ {
+     /* we are working within a string of characters already guaranteed to
+@@ -3447,7 +3468,8 @@ void SHAPE_ApplyOpenTypePositions(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *ps
+     }
+ }
+ 
+-HRESULT SHAPE_CheckFontForRequiredFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa)
++static HRESULT check_required_features(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, OPENTYPE_TAG user_script,
++                                       OPENTYPE_TAG user_lang)
+ {
+     LoadedFeature *feature;
+     int i;
+@@ -3461,7 +3483,8 @@ HRESULT SHAPE_CheckFontForRequiredFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANA
+     i = 0;
+     while (get_shaping_data(psa->eScript)->requiredFeatures[i])
+     {
+-        feature = load_OT_feature(hdc, psa, psc, FEATURE_ALL_TABLES, get_shaping_data(psa->eScript)->requiredFeatures[i]);
++        feature = load_script_feature(hdc, psa, psc, user_script, user_lang, FEATURE_ALL_TABLES,
++                                      get_shaping_data(psa->eScript)->requiredFeatures[i]);
+         if (feature)
+             return S_OK;
+         i++;
+@@ -3470,6 +3493,18 @@ HRESULT SHAPE_CheckFontForRequiredFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANA
+     return USP_E_SCRIPT_NOT_IN_FONT;
+ }
+ 
++/* for a text that is being shaped, with the script and the language that the program wants */
++HRESULT SHAPE_CheckFontForRequiredFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa)
++{
++    return check_required_features(hdc, psc, psa, psc->userScript, psc->userLang);
++}
++
++/* for a text that isn't being shaped yet: the script in the cache is that of another text */
++HRESULT SHAPE_CheckFontForScript(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa)
++{
++    return check_required_features(hdc, psc, psa, scriptInformation[psa->eScript].scriptTag, 0);
++}
++
+ HRESULT SHAPE_GetFontScriptTags( HDC hdc, ScriptCache *psc,
+                                  SCRIPT_ANALYSIS *psa, int cMaxTags,
+                                  OPENTYPE_TAG *pScriptTags, int *pcTags)
+diff --git a/dlls/gdi32/uniscribe/usp10.c b/dlls/gdi32/uniscribe/usp10.c
+index 591c8da..339b6cf 100644
+--- a/dlls/gdi32/uniscribe/usp10.c
++++ b/dlls/gdi32/uniscribe/usp10.c
+@@ -1972,10 +1972,12 @@ static inline int getGivenTabWidth(ScriptCache *psc, SCRIPT_TABDEF *pTabdef, int
+  * Font fallback
+  *
+  * Text that needs shaping can't be drawn character by character from the
+- * linked fonts, so a run that the selected font doesn't have is shaped and
+- * drawn completely with another one: the first font of the SystemLink list
+- * that has all its characters. The same list is used by win32u for the
+- * characters that don't need shaping.
++ * linked fonts, so an item with characters that the selected font doesn't
++ * have is split into parts, each shaped and drawn completely with one font:
++ * the selected one or one of the SystemLink list. As in Windows, every letter
++ * comes from the first font that has it, but in some scripts one font is
++ * used for as much of the text as possible. The same list is used by win32u
++ * for the characters that don't need shaping.
+  */
+ #define MAX_LINKED_FONTS 256
+ 
+@@ -2022,7 +2024,7 @@ static BOOL requires_fallback(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa,
+     if ((flags & SSA_LINK) && !needs_shaping(psa, pwcInChars, cChars)) return FALSE;
+     if (init_script_cache(hdc, psc) != S_OK) return FALSE;
+ 
+-    if (SHAPE_CheckFontForRequiredFeatures(hdc, (ScriptCache *)*psc, psa) != S_OK) return TRUE;
++    if (SHAPE_CheckFontForScript(hdc, (ScriptCache *)*psc, psa) != S_OK) return TRUE;
+     return count_missing_chars(hdc, psc, pwcInChars, cChars) != 0;
+ }
+ 
+@@ -2063,13 +2065,23 @@ struct fallback_font
+     SCRIPT_CACHE sc;
+ };
+ 
+-/* the last results, so that the list is searched only once for each kind of text */
+-struct fallback_name
++/* the characters of a font of the list, read once */
++struct linked_font
+ {
+-    enum usp10_script script;
+-    ULONGLONG key;              /* block of characters, or hash of a text that no font has completely */
+-    WCHAR base[LF_FACESIZE];
+-    WCHAR font[LF_FACESIZE];    /* empty if there is none */
++    struct list entry;
++    LOGFONTW lf;                /* the height is that of the first use, it doesn't matter */
++    BOOL loaded;
++    unsigned int count;
++    struct char_range *ranges;
++};
++
++/* the list for a font that a program selects */
++struct font_links
++{
++    struct list entry;
++    LOGFONTW base;
++    unsigned int count;
++    struct linked_font *fonts[MAX_LINKED_FONTS];
+ };
+ 
+ static CRITICAL_SECTION cs_fallback;
+@@ -2082,10 +2094,16 @@ static CRITICAL_SECTION_DEBUG cs_fallback_dbg =
+ static CRITICAL_SECTION cs_fallback = { &cs_fallback_dbg, -1, 0, 0, 0, 0 };
+ static struct list fallback_fonts = LIST_INIT(fallback_fonts);
+ static unsigned int fallback_fonts_unused;
+-static struct fallback_name fallback_names[128];
+-static unsigned int fallback_names_count;
++static struct list linked_fonts = LIST_INIT(linked_fonts);
++static struct list font_links = LIST_INIT(font_links);
+ static unsigned int fonts_generation;
+ 
++static struct script_font
++{
++    BOOL read;
++    WCHAR name[LF_FACESIZE];
++} script_fonts[ARRAY_SIZE(scriptInformation)];
++
+ static struct fallback_font *get_fallback_font(HDC hdc, const LOGFONTW *base, const WCHAR *name)
+ {
+     struct fallback_font *ret, *font;
+@@ -2093,6 +2111,7 @@ static struct fallback_font *get_fallback_font(HDC hdc, const LOGFONTW *base, co
+     HFONT old;
+ 
+     lf.lfCharSet = DEFAULT_CHARSET;
++    lf.lfUnderline = lf.lfStrikeOut = FALSE; /* the lines are those of the selected font */
+     memset(lf.lfFaceName, 0, sizeof(lf.lfFaceName));
+     lstrcpyW(lf.lfFaceName, name);
+ 
+@@ -2155,176 +2174,430 @@ static void release_fallback_font(struct fallback_font *font)
+     if (old) free_fallback_font(old);
+ }
+ 
+-static BOOL find_fallback_name(enum usp10_script script, ULONGLONG key, const WCHAR *base, WCHAR *name)
++/* must be called with the lock */
++static struct linked_font *get_linked_font(const LOGFONTW *base, const WCHAR *name)
+ {
+-    unsigned int i;
+-    BOOL ret = FALSE;
++    struct linked_font *font;
++
++    LIST_FOR_EACH_ENTRY(font, &linked_fonts, struct linked_font, entry)
++        if (font->lf.lfWeight == base->lfWeight && font->lf.lfItalic == base->lfItalic &&
++            !wcsicmp(font->lf.lfFaceName, name)) return font;
++
++    if (!(font = calloc(1, sizeof(*font)))) return NULL;
++    font->lf.lfHeight = base->lfHeight;
++    font->lf.lfWeight = base->lfWeight;
++    font->lf.lfItalic = base->lfItalic;
++    font->lf.lfCharSet = DEFAULT_CHARSET;
++    lstrcpyW(font->lf.lfFaceName, name);
++    list_add_tail(&linked_fonts, &font->entry);
++    return font;
++}
+ 
+-    EnterCriticalSection(&cs_fallback);
+-    for (i = 0; i < min(fallback_names_count, ARRAY_SIZE(fallback_names)) && !ret; i++)
++/* must be called with the lock */
++static void load_linked_font(struct linked_font *font)
++{
++    HDC hdc = NtGdiCreateCompatibleDC(0);
++    HFONT handle = CreateFontIndirectW(&font->lf), old;
++
++    if (hdc && handle)
+     {
+-        if (fallback_names[i].script != script || fallback_names[i].key != key ||
+-            wcsicmp(fallback_names[i].base, base)) continue;
+-        lstrcpyW(name, fallback_names[i].font);
+-        ret = TRUE;
++        old = SelectObject(hdc, handle);
++        font->ranges = OpenType_CMAP_GetRanges(hdc, &font->count);
++        SelectObject(hdc, old);
+     }
+-    LeaveCriticalSection(&cs_fallback);
+-    return ret;
++    DeleteObject(handle);
++    DeleteDC(hdc);
++    font->loaded = TRUE;
+ }
+ 
+-static void add_fallback_name(enum usp10_script script, ULONGLONG key, const WCHAR *base, const WCHAR *name)
++/* must be called with the lock */
++static struct font_links *get_font_links(const LOGFONTW *base)
+ {
+-    struct fallback_name *entry = NULL;
+-    unsigned int i;
++    WCHAR (*names)[LF_FACESIZE];
++    struct linked_font *font;
++    struct font_links *links;
++    unsigned int i, j, count = 0;
++    HKEY hkey;
++
++    LIST_FOR_EACH_ENTRY(links, &font_links, struct font_links, entry)
++        if (links->base.lfWeight == base->lfWeight && links->base.lfItalic == base->lfItalic &&
++            !wcsicmp(links->base.lfFaceName, base->lfFaceName)) return links;
++
++    if (!(links = calloc(1, sizeof(*links)))) return NULL;
++    links->base = *base;
++    if ((names = malloc(MAX_LINKED_FONTS * sizeof(*names))))
++    {
++        if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink",
++                           0, KEY_READ, &hkey))
++        {
++            count = add_linked_fonts(hkey, base->lfFaceName, names, count);
++            count = add_linked_fonts(hkey, L"Microsoft Sans Serif", names, count);
++            count = add_linked_fonts(hkey, L"Tahoma", names, count);
++            RegCloseKey(hkey);
++        }
++        for (i = 0; i < count; i++)
++        {
++            if (!(font = get_linked_font(base, names[i]))) continue;
++            for (j = 0; j < links->count && links->fonts[j] != font; j++) ;
++            if (j == links->count) links->fonts[links->count++] = font;
++        }
++        free(names);
++    }
++    list_add_tail(&font_links, &links->entry);
++    return links;
++}
++
++/* must be called with the lock */
++static void forget_linked_fonts(void)
++{
++    struct font_links *links, *next_links;
++    struct linked_font *font, *next_font;
++
++    LIST_FOR_EACH_ENTRY_SAFE(links, next_links, &font_links, struct font_links, entry) free(links);
++    list_init(&font_links);
++    LIST_FOR_EACH_ENTRY_SAFE(font, next_font, &linked_fonts, struct linked_font, entry)
++    {
++        free(font->ranges);
++        free(font);
++    }
++    list_init(&linked_fonts);
++    memset(script_fonts, 0, sizeof(script_fonts));
++}
++
++/* the font that the user has set for a script, if any */
++static BOOL get_script_font(enum usp10_script script, WCHAR *name)
++{
++    struct script_font *font = &script_fonts[script];
+ 
+     EnterCriticalSection(&cs_fallback);
+-    for (i = 0; i < min(fallback_names_count, ARRAY_SIZE(fallback_names)) && !entry; i++)
+-        if (fallback_names[i].script == script && fallback_names[i].key == key && !wcsicmp(fallback_names[i].base, base))
+-            entry = &fallback_names[i];
+-    if (!entry) entry = &fallback_names[fallback_names_count++ % ARRAY_SIZE(fallback_names)];
+-    entry->script = script;
+-    entry->key = key;
+-    lstrcpyW(entry->base, base);
+-    lstrcpyW(entry->font, name);
++    if (!font->read)
++    {
++        DWORD type, size = sizeof(font->name) - sizeof(WCHAR);
++        WCHAR value[10];
++        HKEY hkey;
++
++        if (!RegOpenKeyA(HKEY_CURRENT_USER, "Software\\Wine\\Uniscribe\\Fallback", &hkey))
++        {
++            swprintf(value, ARRAY_SIZE(value), L"%x", scriptInformation[script].scriptTag);
++            if (RegQueryValueExW(hkey, value, 0, &type, (BYTE *)font->name, &size) || type != REG_SZ)
++                memset(font->name, 0, sizeof(font->name));
++            RegCloseKey(hkey);
++        }
++        font->read = TRUE;
++    }
++    lstrcpyW(name, font->name);
+     LeaveCriticalSection(&cs_fallback);
++    return name[0] != 0;
+ }
+ 
+-/* number of characters that the font doesn't have, or INT_MAX when it can't be used for the script */
+-static int check_fallback_font(HDC hdc, struct fallback_font *font, SCRIPT_ANALYSIS *psa, const WCHAR *str, int count)
++enum font_rule
+ {
+-    int missing = INT_MAX;
+-    HFONT old;
++    ONE_FONT_FOR_ITEM,
++    ONE_FONT_FOR_WORD,
++    ONE_FONT_FOR_LETTER,
++};
+ 
+-    if (!font->sc || !((ScriptCache *)font->sc)->sfnt) return INT_MAX;
+-    old = SelectObject(hdc, font->font);
+-    if (SHAPE_CheckFontForRequiredFeatures(hdc, (ScriptCache *)font->sc, psa) == S_OK)
+-        missing = count_missing_chars(hdc, &font->sc, str, count);
+-    SelectObject(hdc, old);
+-    return missing;
++static enum font_rule get_font_rule(enum usp10_script script)
++{
++    switch (script)
++    {
++    /* Windows uses one font for these scripts, for the spaces and the punctuation, too. In all others these are from
++     * the selected font. */
++    case Script_Arabic:
++    case Script_Bengali:
++    case Script_Devanagari:
++    case Script_Gujarati:
++    case Script_Gurmukhi:
++    case Script_Hebrew:
++    case Script_Kannada:
++    case Script_Khmer:
++    case Script_Malayalam:
++    case Script_Mongolian:
++    case Script_Oriya:
++    case Script_Persian:
++    case Script_Phags_pa:
++    case Script_Sinhala:
++    case Script_Syriac:
++    case Script_Tamil:
++    case Script_Telugu:
++    case Script_Thaana:
++    case Script_Thai:
++    case Script_Tibetan:
++        return ONE_FONT_FOR_ITEM;
++    /* emoji, symbols, and whatever has no script of its own; Latin and similar letters with separate marks */
++    case Script_Diacritical:
++    case Script_Surrogates:
++    case Script_Private:
++        return ONE_FONT_FOR_LETTER;
++    default:
++        return scriptInformation[script].props.fComplex ? ONE_FONT_FOR_WORD : ONE_FONT_FOR_LETTER;
++    }
+ }
+ 
+-/* fast test, without loading the tables of the font */
+-static BOOL font_has_char(HDC hdc, const LOGFONTW *base, const WCHAR *name, DWORD ch)
++/* a search for the fonts of an item */
++struct font_search
+ {
+-    WCHAR wch = ch;
+-    WORD glyph = 0xffff;
+-    LOGFONTW lf = *base;
+-    HFONT font, old;
++    HDC hdc;
++    SCRIPT_CACHE *psc;          /* of the selected font */
++    BOOL usable;                /* the selected font can shape the script */
++    struct font_links *links;
++    struct linked_font *extra;  /* the font for the script, behind those of the list */
++    BYTE rejected[MAX_LINKED_FONTS + 1];
++};
+ 
+-    if (ch >= 0x10000) return TRUE;
+-    lf.lfCharSet = DEFAULT_CHARSET;
+-    lstrcpyW(lf.lfFaceName, name);
+-    if (!(font = CreateFontIndirectW(&lf))) return FALSE;
+-    old = SelectObject(hdc, font);
+-    if (NtGdiGetGlyphIndicesW(hdc, &wch, 1, &glyph, GGI_MARK_NONEXISTING_GLYPHS) == GDI_ERROR) glyph = 0xffff;
+-    SelectObject(hdc, old);
+-    DeleteObject(font);
+-    return glyph != 0xffff;
++#define SELECTED_FONT (-1)
++
++static struct linked_font *get_search_font(const struct font_search *search, int index)
++{
++    struct linked_font *font = index < search->links->count ? search->links->fonts[index] : search->extra;
++
++    if (!font || search->rejected[index]) return NULL;
++    if (!font->loaded) load_linked_font(font);
++    return font;
+ }
+ 
+-/***********************************************************************
+- * Helper function for ScriptStringAnalyse
+- *
+- * Returns a font that can draw more of the text than the selected one, or NULL.
+- */
+-static struct fallback_font *find_fallback_font(HDC hdc, SCRIPT_ANALYSIS *psa, const WCHAR *str, int count)
++/* number of characters that must be in a font; the others are not visible */
++static int count_visible_chars(const WCHAR *str, int count)
+ {
+-    WCHAR (*fonts)[LF_FACESIZE], base[LF_FACESIZE], name[LF_FACESIZE];
+-    struct fallback_font *font, *best = NULL;
+-    int i, missing, best_missing, total = 0;
+-    ULONGLONG text_key = 14695981039346656037ull;
+-    unsigned int n = 0, j;
+-    SCRIPT_CACHE sc = NULL;
+-    TEXTMETRICW tm;
+-    LOGFONTW lf;
+-    DWORD first = 0;
+-    HKEY hkey;
++    int i, visible = 0;
+ 
+-    if (!GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf) || !GetTextMetricsW(hdc, &tm)) return NULL;
+-    lstrcpyW(base, lf.lfFaceName);
+-    /* the same size of the letters, not of the line */
+-    lf.lfHeight = -(tm.tmHeight - tm.tmInternalLeading);
+-    lf.lfWidth = 0;
++    for (i = 0; i < count; i++)
++    {
++        DWORD ch = decode_surrogate_pair(str, i, count);
++
++        if (ch) i++;
++        else ch = str[i];
++        if (!is_ignorable_char(ch)) visible++;
++    }
++    return visible;
++}
+ 
++/* number of characters that a font doesn't have */
++static int count_unlinked_chars(const struct font_search *search, int index, const WCHAR *str, int count)
++{
++    const struct linked_font *font;
++    int i, missing = 0;
++
++    if (index == SELECTED_FONT)
++        return search->usable ? count_missing_chars(search->hdc, search->psc, str, count) : count_visible_chars(str, count);
++
++    if (!(font = get_search_font(search, index))) return count_visible_chars(str, count);
+     for (i = 0; i < count; i++)
+     {
+         DWORD ch = decode_surrogate_pair(str, i, count);
+ 
+         if (ch) i++;
+         else ch = str[i];
+-        if (is_ignorable_char(ch)) continue;
+-        if (!total++) first = ch;
+-        text_key = (text_key ^ ch) * 1099511628211ull;
++        if (!is_ignorable_char(ch) && !is_in_ranges(ch, font->ranges, font->count)) missing++;
+     }
+-    if (!total) return NULL;
+-    text_key |= 1ull << 63;
++    return missing;
++}
+ 
+-    if (find_fallback_name(psa->eScript, first >> 7, base, name) && (font = get_fallback_font(hdc, &lf, name)))
++/* length of the letter at a position, with the marks and signs that belong to it */
++static int get_letter_length(const WCHAR *str, int start, int count)
++{
++    int end = start + 1;
++
++    while (end < count && (joins_previous(str, count, end) ||
++                           (str[end] >= 0x200b && str[end] <= 0x200f) || (str[end] >= 0x202a && str[end] <= 0x202e) ||
++                           (str[end] >= 0x2060 && str[end] <= 0x206f) || str[end] == 0xfeff)) end++;
++    return end - start;
++}
++
++/* the first font that has the letter, or else the most of its characters */
++static int find_letter_font(const struct font_search *search, const WCHAR *str, int count, int *missing)
++{
++    int i, m, best = SELECTED_FONT;
++
++    *missing = count_unlinked_chars(search, SELECTED_FONT, str, count);
++    for (i = 0; i <= search->links->count && *missing; i++)
+     {
+-        if (!check_fallback_font(hdc, font, psa, str, count)) return font;
+-        release_fallback_font(font);
++        if ((m = count_unlinked_chars(search, i, str, count)) >= *missing) continue;
++        *missing = m;
++        best = i;
+     }
+-    if (find_fallback_name(psa->eScript, text_key, base, name))
+-        return name[0] ? get_fallback_font(hdc, &lf, name) : NULL;
++    return best;
++}
+ 
+-    /* user setting for a script */
+-    if (!RegOpenKeyA(HKEY_CURRENT_USER, "Software\\Wine\\Uniscribe\\Fallback", &hkey))
++/* length of the text up to the first letter that the font doesn't have */
++static int get_covered_length(const struct font_search *search, int index, const WCHAR *str, int count)
++{
++    int pos, length;
++
++    for (pos = 0; pos < count; pos += length)
+     {
+-        WCHAR value[10];
+-        DWORD type, size = sizeof(name) - sizeof(WCHAR);
+-
+-        swprintf(value, ARRAY_SIZE(value), L"%x", scriptInformation[psa->eScript].scriptTag);
+-        memset(name, 0, sizeof(name));
+-        if (!RegQueryValueExW(hkey, value, 0, &type, (BYTE *)name, &size) && type == REG_SZ && name[0])
+-            best = get_fallback_font(hdc, &lf, name);
+-        RegCloseKey(hkey);
+-        if (best)
++        length = get_letter_length(str, pos, count);
++        if (count_unlinked_chars(search, index, &str[pos], length)) break;
++    }
++    return count_visible_chars(str, pos) ? pos : 0;
++}
++
++static BOOL is_space_or_ascii(WCHAR ch)
++{
++    return ch < 0x80 || ch == 0xa0;
++}
++
++/* the font for the start of a text, and how much of the text it is for */
++static int find_font(const struct font_search *search, const WCHAR *str, int count, enum font_rule rule, int *length)
++{
++    int i, len, missing, best = SELECTED_FONT;
++
++    if (rule == ONE_FONT_FOR_WORD)
++    {
++        const BOOL word = !is_space_or_ascii(str[0]);
++
++        len = get_letter_length(str, 0, count);
++        while (len < count && word == !is_space_or_ascii(str[len])) len += get_letter_length(str, len, count);
++        count = len;
++        if (!word) rule = ONE_FONT_FOR_LETTER;
++    }
++    if (rule != ONE_FONT_FOR_LETTER)
++    {
++        /* the letters are connected or depend on each other, so the fewer parts, the better */
++        *length = get_covered_length(search, SELECTED_FONT, str, count);
++        for (i = 0; i <= search->links->count && *length < count; i++)
+         {
+-            add_fallback_name(psa->eScript, text_key, base, name);
+-            return best;
++            if ((len = get_covered_length(search, i, str, count)) <= *length) continue;
++            *length = len;
++            best = i;
+         }
++        if (*length) return best;
+     }
+ 
+-    if (!(fonts = malloc(MAX_LINKED_FONTS * sizeof(*fonts)))) return NULL;
+-    if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink",
+-                       0, KEY_READ, &hkey))
++    *length = get_letter_length(str, 0, count);
++    best = find_letter_font(search, str, *length, &missing);
++    while (*length < count)
+     {
+-        n = add_linked_fonts(hkey, base, fonts, n);
+-        n = add_linked_fonts(hkey, L"Microsoft Sans Serif", fonts, n);
+-        n = add_linked_fonts(hkey, L"Tahoma", fonts, n);
+-        RegCloseKey(hkey);
++        len = get_letter_length(str, *length, count);
++        if (find_letter_font(search, &str[*length], len, &missing) != best) break;
++        if (rule != ONE_FONT_FOR_LETTER && !missing && count_visible_chars(&str[*length], len)) break;
++        *length += len;
+     }
+-    if (n < MAX_LINKED_FONTS && scriptInformation[psa->eScript].fallbackFont[0])
+-        lstrcpyW(fonts[n++], scriptInformation[psa->eScript].fallbackFont);
++    return best;
++}
+ 
+-    /* the selected font only counts when it can shape the script */
+-    best_missing = total;
+-    if (init_script_cache(hdc, &sc) == S_OK && SHAPE_CheckFontForRequiredFeatures(hdc, (ScriptCache *)sc, psa) == S_OK)
+-        best_missing = count_missing_chars(hdc, &sc, str, count);
+-    ScriptFreeCache(&sc);
++/* Get the font for the start of a text that the selected font doesn't have completely, or NULL for the selected one.
++ * length is how much of the text it is for. */
++static struct fallback_font *find_fallback_font(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa, const WCHAR *str,
++                                                int count, int *length)
++{
++    struct font_search search = { .hdc = hdc, .psc = psc };
++    const scriptData *script = &scriptInformation[psa->eScript];
++    unsigned int generation = 0;
++    WCHAR name[LF_FACESIZE];
++    struct fallback_font *font;
++    TEXTMETRICW tm;
++    LOGFONTW lf;
++    HFONT old;
++    int index;
++    BOOL ok;
+ 
+-    name[0] = 0;
+-    for (j = 0; j < n && best_missing; j++)
++    *length = count;
++    if (!GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf) || !GetTextMetricsW(hdc, &tm)) return NULL;
++    /* the same size of the letters, not of the line */
++    lf.lfHeight = -(tm.tmHeight - tm.tmInternalLeading);
++    lf.lfWidth = 0;
++
++    if (get_script_font(psa->eScript, name)) return get_fallback_font(hdc, &lf, name);
++
++    search.usable = SHAPE_CheckFontForScript(hdc, (ScriptCache *)*psc, psa) == S_OK;
++    for (;;)
+     {
+-        /* most fonts of the list don't have the script at all */
+-        if (total == 1 || best_missing == total)
+-            if (!font_has_char(hdc, &lf, fonts[j], first)) continue;
+-        if (!(font = get_fallback_font(hdc, &lf, fonts[j]))) continue;
+-        if ((missing = check_fallback_font(hdc, font, psa, str, count)) < best_missing)
++        EnterCriticalSection(&cs_fallback);
++        if (generation != fonts_generation) memset(search.rejected, 0, sizeof(search.rejected));
++        generation = fonts_generation;
++        if (!(search.links = get_font_links(&lf)))
++        {
++            LeaveCriticalSection(&cs_fallback);
++            return NULL;
++        }
++        search.extra = script->fallbackFont[0] ? get_linked_font(&lf, script->fallbackFont) : NULL;
++        index = find_font(&search, str, count, get_font_rule(psa->eScript), length);
++        if (index != SELECTED_FONT) lstrcpyW(name, get_search_font(&search, index)->lf.lfFaceName);
++        LeaveCriticalSection(&cs_fallback);
++
++        if (index == SELECTED_FONT)
++        {
++            TRACE("script %u, %s: selected font\n", psa->eScript, debugstr_wn(str, *length));
++            return NULL;
++        }
++        if ((font = get_fallback_font(hdc, &lf, name)))
+         {
+-            if (best) release_fallback_font(best);
+-            best = font;
+-            best_missing = missing;
+-            lstrcpyW(name, fonts[j]);
++            old = SelectObject(hdc, font->font);
++            ok = font->sc && ((ScriptCache *)font->sc)->sfnt &&
++                 SHAPE_CheckFontForScript(hdc, (ScriptCache *)font->sc, psa) == S_OK;
++            SelectObject(hdc, old);
++            if (ok)
++            {
++                TRACE("script %u, %s: %s\n", psa->eScript, debugstr_wn(str, *length), debugstr_w(name));
++                return font;
++            }
++            release_fallback_font(font);
+         }
+-        else release_fallback_font(font);
++        search.rejected[index] = TRUE;
+     }
+-    TRACE("script %u, U+%04lx: %s, %d of %d missing\n", psa->eScript, first, debugstr_w(name), best_missing, total);
+-    add_fallback_name(psa->eScript, best && !best_missing ? first >> 7 : text_key, base, name);
+-    free(fonts);
+-    return best;
+ }
+ 
++/* Make room for the glyphs of the items. An item is split when its text needs several fonts. */
++static HRESULT choose_item_fonts(HDC hdc, StringAnalysis *analysis, const WCHAR *str, DWORD flags)
++{
++    int i, end, length, count = 0, size = analysis->numItems;
++    SCRIPT_CACHE sc = NULL;
++    StringGlyphs *glyphs;
++    SCRIPT_ITEM *items;
++    HRESULT hr = S_OK;
++    BOOL fallback;
++
++    if (!(analysis->glyphs = calloc(size, sizeof(*analysis->glyphs)))) return E_OUTOFMEMORY;
++    if (!(flags & SSA_FALLBACK)) return S_OK;
++    if (!(items = malloc((size + 1) * sizeof(*items)))) return E_OUTOFMEMORY;
++
++    for (i = 0; i < analysis->numItems && hr == S_OK; i++)
++    {
++        SCRIPT_ITEM item = analysis->pItem[i];
++
++        end = analysis->pItem[i + 1].iCharPos;
++        fallback = requires_fallback(hdc, &sc, &item.a, &str[item.iCharPos], end - item.iCharPos, flags);
++        for (; item.iCharPos < end; item.iCharPos += length)
++        {
++            if (count == size)
++            {
++                void *new_items = realloc(items, (2 * size + 1) * sizeof(*items));
++                if (new_items) items = new_items;
++                if (!new_items || !(glyphs = realloc(analysis->glyphs, 2 * size * sizeof(*glyphs))))
++                {
++                    hr = E_OUTOFMEMORY;
++                    break;
++                }
++                memset(&glyphs[size], 0, size * sizeof(*glyphs));
++                analysis->glyphs = glyphs;
++                size *= 2;
++            }
++
++            length = end - item.iCharPos;
++            if (fallback)
++                analysis->glyphs[count].fallback = find_fallback_font(hdc, &sc, &item.a, &str[item.iCharPos], length, &length);
++
++            items[count] = item;
++            item.a.fLinkBefore = FALSE;
++            if (item.iCharPos + length < end && SHAPE_letters_connect(str, item.iCharPos + length, end))
++                items[count].a.fLinkAfter = item.a.fLinkBefore = TRUE;
++            count++;
++        }
++    }
++    items[count] = analysis->pItem[analysis->numItems];
++    ScriptFreeCache(&sc);
++    free(analysis->pItem);
++    analysis->pItem = items;
++    analysis->numItems = count;
++    return hr;
++}
++
++static BOOL is_mirrored(HDC hdc)
++{
++    DWORD layout = GetLayout(hdc);
++    return layout != GDI_ERROR && (layout & LAYOUT_RTL);
++}
+ /***********************************************************************
+  *      ScriptStringAnalyse (USP10.@)
+  *
+@@ -2377,6 +2650,9 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
+     else
+         memset(&sControl, 0, sizeof(SCRIPT_CONTROL));
+ 
++    /* As in Windows, only the flag tells the direction, and a mirrored device context turns it around. */
++    sState.uBidiLevel = ((dwFlags & SSA_LAYOUTRTL) || is_mirrored(hdc)) != ((dwFlags & SSA_RTL) != 0);
++
+     if (dwFlags & SSA_PASSWORD)
+     {
+         if (!(iString = calloc(cString, sizeof(*iString))))
+@@ -2412,6 +2688,12 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
+                     &analysis->pItem[i].a, &analysis->logattrs[analysis->pItem[i].iCharPos]);
+     }
+ 
++    if (dwFlags & SSA_GLYPHS)
++    {
++        if (FAILED(hr = choose_item_fonts(hdc, analysis, pString, dwFlags))) goto error;
++        hr = E_OUTOFMEMORY;
++    }
++
+     if (!(analysis->logical2visual = calloc(analysis->numItems, sizeof(*analysis->logical2visual))))
+         goto error;
+     if (!(BidiLevel = calloc(analysis->numItems, sizeof(*BidiLevel))))
+@@ -2422,9 +2704,6 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
+         int tab_x = 0;
+ 
+         GetTextMetricsW(hdc, &analysis->tm);
+-        if (!(analysis->glyphs = calloc(analysis->numItems, sizeof(*analysis->glyphs))))
+-            goto error;
+-
+         for (i = 0; i < analysis->numItems; i++)
+         {
+             SCRIPT_CACHE *sc = (SCRIPT_CACHE*)&analysis->glyphs[i].sc;
+@@ -2441,7 +2720,6 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
+ 
+             /* FIXME: non unicode strings */
+             const WCHAR* pStr = (const WCHAR*)pString;
+-            analysis->glyphs[i].fallback = NULL;
+ 
+             if (!pwLogClust)
+             {
+@@ -2449,17 +2727,8 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
+                 goto error;
+             }
+ 
+-            if ((dwFlags & SSA_FALLBACK) &&
+-                requires_fallback(hdc, sc, &analysis->pItem[i].a, &pStr[analysis->pItem[i].iCharPos], cChar, dwFlags))
+-            {
+-                analysis->glyphs[i].fallback = find_fallback_font(hdc, &analysis->pItem[i].a,
+-                                                                      &pStr[analysis->pItem[i].iCharPos], cChar);
+-                if (analysis->glyphs[i].fallback)
+-                {
+-                    ScriptFreeCache(sc);
+-                    originalFont = SelectObject(hdc, analysis->glyphs[i].fallback->font);
+-                }
+-            }
++            if (analysis->glyphs[i].fallback)
++                originalFont = SelectObject(hdc, analysis->glyphs[i].fallback->font);
+ 
+             /* FIXME: When we properly shape Hangul remove this check */
+             if ((dwFlags & SSA_LINK) && !analysis->glyphs[i].fallback && analysis->pItem[i].a.eScript == Script_Hangul)
+@@ -2563,191 +2832,137 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
+ error:
+     free(iString);
+     free(BidiLevel);
+-    free(analysis->glyphs);
+-    free(analysis->logattrs);
+-    free(analysis->pItem);
+-    free(analysis->logical2visual);
+-    free(analysis);
++    ScriptStringFree((SCRIPT_STRING_ANALYSIS *)&analysis);
+     return hr;
+ }
+ 
+-static inline BOOL does_glyph_start_cluster(const SCRIPT_VISATTR *pva, const WORD *pwLogClust, int cChars, int glyph, int direction)
++static int get_item_width(const StringAnalysis *analysis, int item, int extra)
+ {
+-    if (pva[glyph].fClusterStart)
+-        return TRUE;
+-    if (USP10_FindGlyphInLogClust(pwLogClust, cChars, glyph) >= 0)
+-        return TRUE;
++    int i, width = 0;
+ 
+-    return FALSE;
++    for (i = 0; i < analysis->glyphs[item].numGlyphs; i++) width += analysis->glyphs[item].piAdvance[i] + extra;
++    return width;
+ }
+ 
+-static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
+-                           int iX,
+-                           int iY,
+-                           int iItem,
+-                           int cStart,
+-                           int cEnd,
+-                           UINT uOptions,
+-                           const RECT *prc,
+-                           BOOL fSelected,
+-                           BOOL fDisabled)
++/* Draw the whole string: aligned as one text, with one background as high as the line and not as the fonts of its parts,
++ * and with the underline and the strikeout line of the selected font. */
++static void draw_string(HDC hdc, const StringAnalysis *analysis, int x, int y, UINT flags, const RECT *rect)
+ {
+-    StringAnalysis *analysis;
+-    int off_x = 0;
+-    HRESULT hr;
+-    COLORREF BkColor = 0x0;
+-    COLORREF TextColor = 0x0;
+-    INT BkMode = 0;
+-    INT runStart, runEnd;
+-    INT iGlyph, cGlyphs;
+-    HFONT oldFont = 0x0;
+-    RECT  crc;
+-    int i;
+-
+-    TRACE("(%p,%d,%d,%d,%d,%d, 0x%1x, %d, %d)\n",
+-         ssa, iX, iY, iItem, cStart, cEnd, uOptions, fSelected, fDisabled);
+-
+-    if (!(analysis = ssa)) return E_INVALIDARG;
+-
+-    if ((cStart >= 0 && analysis->pItem[iItem+1].iCharPos <= cStart) ||
+-         (cEnd >= 0 && analysis->pItem[iItem].iCharPos >= cEnd))
+-            return S_OK;
+-
+-    if (prc)
+-        memcpy(&crc, prc, sizeof(crc));
+-    if (fSelected)
+-    {
+-        BkMode = GetBkMode(analysis->hdc);
+-        SetBkMode( analysis->hdc, OPAQUE);
+-        BkColor = GetBkColor(analysis->hdc);
+-        SetBkColor(analysis->hdc, NtUserGetSysColor(COLOR_HIGHLIGHT));
+-        if (!fDisabled)
+-        {
+-            TextColor = GetTextColor(analysis->hdc);
+-            SetTextColor(analysis->hdc, NtUserGetSysColor(COLOR_HIGHLIGHTTEXT));
+-        }
+-    }
+-    if (analysis->glyphs[iItem].fallback)
+-        oldFont = SelectObject(analysis->hdc, analysis->glyphs[iItem].fallback->font);
++    UINT align = GetTextAlign(hdc), clip = flags & ETO_CLIPPED;
++    int i, line, width = 0, extra = GetTextCharacterExtra(hdc), mode = GetBkMode(hdc);
++    double cos_a = 1.0, sin_a = 0.0, start = 0.0, base_x, base_y;
++    const BOOL mirrored = is_mirrored(hdc);
++    LOGFONTW lf;
++    POINT pt[2];
++    int down, left = 0;
+ 
+-    if (cStart >= 0 && analysis->pItem[iItem+1].iCharPos > cStart && analysis->pItem[iItem].iCharPos <= cStart)
+-        runStart = cStart - analysis->pItem[iItem].iCharPos;
+-    else
+-        runStart =  0;
+-    if (cEnd >= 0 && analysis->pItem[iItem+1].iCharPos > cEnd && analysis->pItem[iItem].iCharPos <= cEnd)
+-        runEnd = (cEnd-1) - analysis->pItem[iItem].iCharPos;
+-    else
+-        runEnd = (analysis->pItem[iItem+1].iCharPos - analysis->pItem[iItem].iCharPos) - 1;
++    for (i = 0; i < analysis->numItems; i++) width += get_item_width(analysis, i, extra);
+ 
+-    if (analysis->pItem[iItem].a.fRTL)
++    if (align & TA_UPDATECP)
+     {
+-        if (cEnd >= 0 && cEnd < analysis->pItem[iItem+1].iCharPos)
+-            ScriptStringCPtoX(ssa, cEnd, FALSE, &off_x);
+-        else
+-            ScriptStringCPtoX(ssa, analysis->pItem[iItem+1].iCharPos-1, TRUE, &off_x);
+-        crc.left = iX + off_x;
++        GetCurrentPositionEx(hdc, pt);
++        x = pt[0].x;
++        y = pt[0].y;
+     }
+-    else
++    /* direction of the y axis */
++    pt[0].x = pt[0].y = pt[1].x = 0;
++    pt[1].y = 1000;
++    LPtoDP(hdc, pt, 2);
++    down = pt[1].y < pt[0].y ? -1 : 1;
++    if (GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf) && lf.lfEscapement)
+     {
+-        if (cStart >=0 && runStart)
+-            ScriptStringCPtoX(ssa, cStart, FALSE, &off_x);
+-        else
+-            ScriptStringCPtoX(ssa, analysis->pItem[iItem].iCharPos, FALSE, &off_x);
+-        crc.left = iX + off_x;
++        double angle = lf.lfEscapement * 3.14159265358979323846 / 1800.0;
++        cos_a = cos(angle);
++        sin_a = sin(angle);
+     }
+ 
+-    if (analysis->pItem[iItem].a.fRTL && !analysis->pItem[iItem].a.fLogicalOrder)
++    if (flags & ETO_OPAQUE) ExtTextOutW(hdc, 0, 0, flags, rect, NULL, 0, NULL);
++
++    base_x = x;
++    base_y = y;
++    if ((align & TA_CENTER) == TA_CENTER) start = -(width + 1) / 2;
++    else if ((align & TA_CENTER) == TA_RIGHT) start = -width;
++    if ((align & TA_BASELINE) != TA_BASELINE)
+     {
+-        /* The glyphs are in visual order: a cluster ends with the glyph in the cluster map
+-         * and starts, with its marks, behind the one of the next cluster. */
+-        const WORD *clust = analysis->glyphs[iItem].pwLogClust;
+-        int last = runEnd, len = analysis->pItem[iItem+1].iCharPos - analysis->pItem[iItem].iCharPos;
+-
+-        while (last + 1 < len && clust[last + 1] == clust[runEnd]) last++;
+-        iGlyph = last + 1 < len ? clust[last + 1] + 1 : 0;
+-        cGlyphs = (runStart ? clust[runStart] : analysis->glyphs[iItem].numGlyphs - 1) - iGlyph + 1;
+-        ScriptStringCPtoX(ssa, analysis->pItem[iItem].iCharPos + last, TRUE, &off_x);
+-        goto draw;
++        int to_baseline = (align & TA_BOTTOM) ? -analysis->tm.tmDescent : analysis->tm.tmAscent;
++        base_x += to_baseline * sin_a;
++        base_y += to_baseline * cos_a * down;
+     }
++    SetTextAlign(hdc, TA_LEFT | TA_BASELINE);
+ 
+-    if (analysis->pItem[iItem].a.fRTL)
+-        iGlyph = analysis->glyphs[iItem].pwLogClust[runEnd];
+-    else
+-        iGlyph = analysis->glyphs[iItem].pwLogClust[runStart];
+-
+-    if (analysis->pItem[iItem].a.fRTL)
+-        cGlyphs = analysis->glyphs[iItem].pwLogClust[runStart] - iGlyph;
+-    else
+-        cGlyphs = analysis->glyphs[iItem].pwLogClust[runEnd] - iGlyph;
+-
+-    cGlyphs++;
+-
+-    /* adjust for cluster glyphs when starting */
+-    if (analysis->pItem[iItem].a.fRTL)
+-        i = analysis->pItem[iItem+1].iCharPos - 1;
+-    else
+-        i = analysis->pItem[iItem].iCharPos;
+-
+-    for (; i >=analysis->pItem[iItem].iCharPos && i < analysis->pItem[iItem+1].iCharPos; (analysis->pItem[iItem].a.fRTL)?i--:i++)
++    line = width - extra;
++    if (line > 0 && (mode == OPAQUE || analysis->tm.tmUnderlined || analysis->tm.tmStruckOut))
+     {
+-        if (analysis->glyphs[iItem].pwLogClust[i - analysis->pItem[iItem].iCharPos] == iGlyph)
+-        {
+-            if (analysis->pItem[iItem].a.fRTL)
+-                ScriptStringCPtoX(ssa, i, TRUE, &off_x);
+-            else
+-                ScriptStringCPtoX(ssa, i, FALSE, &off_x);
+-            break;
+-        }
++        /* the background and the lines come with a character that is not visible, as wide as the text;
++         * ETO_IGNORELANGUAGE because in a mirrored device context it would come here again and again */
++        ExtTextOutW(hdc, floor(base_x + start * cos_a + 0.5), floor(base_y - start * sin_a * down + 0.5),
++                    clip | ETO_IGNORELANGUAGE, rect, L"\x00a0", 1, &line);
+     }
++    SetBkMode(hdc, TRANSPARENT);
+ 
+-    if (cEnd < 0 || scriptInformation[analysis->pItem[iItem].a.eScript].props.fNeedsCaretInfo)
++    for (i = 0; i < analysis->numItems; i++)
+     {
+-        INT direction;
+-        INT clust_glyph;
+-
+-        clust_glyph = iGlyph + cGlyphs;
+-        if (analysis->pItem[iItem].a.fRTL)
+-            direction = -1;
+-        else
+-            direction = 1;
++        int item = analysis->logical2visual[i];
++        StringGlyphs *g = &analysis->glyphs[item];
++        int item_width = get_item_width(analysis, item, extra);
++        /* only the coordinates are mirrored, the text still goes from the left to the right */
++        double pos = start + (mirrored ? width - left - item_width : left);
++        HFONT old_font = 0;
+ 
+-        while(clust_glyph < analysis->glyphs[iItem].numGlyphs &&
+-              !does_glyph_start_cluster(analysis->glyphs[iItem].psva, analysis->glyphs[iItem].pwLogClust, (analysis->pItem[iItem+1].iCharPos - analysis->pItem[iItem].iCharPos), clust_glyph, direction))
+-        {
+-            cGlyphs++;
+-            clust_glyph++;
+-        }
++        if (g->fallback) old_font = SelectObject(hdc, g->fallback->font);
++        ScriptTextOut(hdc, (SCRIPT_CACHE *)&g->sc, floor(base_x + pos * cos_a + 0.5),
++                      floor(base_y - pos * sin_a * down + 0.5), clip, rect, &analysis->pItem[item].a,
++                      NULL, 0, g->glyphs, g->numGlyphs, g->piAdvance, NULL, g->pGoffset);
++        if (old_font) SelectObject(hdc, old_font);
++        left += item_width;
+     }
+ 
+-draw:
+-    if (analysis->glyphs[iItem].fallback && (GetTextAlign(analysis->hdc) & TA_BASELINE) != TA_BASELINE)
++    SetTextAlign(hdc, align);
++    SetBkMode(hdc, mode);
++    if (align & TA_UPDATECP)
+     {
+-        /* all parts of the line stand on the same baseline */
+-        const TEXTMETRICW *tm = &analysis->glyphs[iItem].sc->tm;
+-        if (GetTextAlign(analysis->hdc) & TA_BOTTOM) iY += tm->tmDescent - analysis->tm.tmDescent;
+-        else iY += analysis->tm.tmAscent - tm->tmAscent;
++        int move = (align & TA_CENTER) == TA_CENTER ? 0 : (align & TA_CENTER) == TA_RIGHT ? -width : width;
++        MoveToEx(hdc, floor(x + move * cos_a + 0.5), floor(y - move * sin_a * down + 0.5), NULL);
+     }
++}
+ 
+-    hr = ScriptTextOut(analysis->hdc,
+-                       (SCRIPT_CACHE *)&analysis->glyphs[iItem].sc, iX + off_x,
+-                       iY, uOptions, &crc, &analysis->pItem[iItem].a, NULL, 0,
+-                       &analysis->glyphs[iItem].glyphs[iGlyph], cGlyphs,
+-                       &analysis->glyphs[iItem].piAdvance[iGlyph], NULL,
+-                       &analysis->glyphs[iItem].pGoffset[iGlyph]);
++/* the sides of the selected part of an item, from its left side on */
++static BOOL get_selected_part(const StringAnalysis *analysis, int item, int start, int end, int *left, int *right)
++{
++    const StringGlyphs *g = &analysis->glyphs[item];
++    const SCRIPT_ANALYSIS *psa = &analysis->pItem[item].a;
++    int first = analysis->pItem[item].iCharPos, count = analysis->pItem[item + 1].iCharPos - first, from, to;
++
++    start = max(start - first, 0);
++    end = min(end - first, count);
++    if (start >= end) return FALSE;
++    ScriptCPtoX(start, FALSE, count, g->numGlyphs, g->pwLogClust, g->psva, g->piAdvance, psa, &from);
++    ScriptCPtoX(end - 1, TRUE, count, g->numGlyphs, g->pwLogClust, g->psva, g->piAdvance, psa, &to);
++    *left = min(from, to);
++    *right = max(from, to);
++    return TRUE;
++}
+ 
+-    TRACE("ScriptTextOut hr=%08lx\n", hr);
++/* draw a selected part of a string; the sides of the bar are distances from the left side of the text */
++static void draw_bar(const StringAnalysis *analysis, int x, int y, UINT flags, const RECT *clip, const RECT *bar)
++{
++    RECT rect = *bar;
++    int i, width = 0;
+ 
+-    if (fSelected)
++    if (is_mirrored(analysis->hdc))
+     {
+-        SetBkColor(analysis->hdc, BkColor);
+-        SetBkMode( analysis->hdc, BkMode);
+-        if (!fDisabled)
+-            SetTextColor(analysis->hdc, TextColor);
++        for (i = 0; i < analysis->numItems; i++) width += get_item_width(analysis, i, 0);
++        rect.left = width - bar->right;
++        rect.right = width - bar->left;
+     }
+-    if (analysis->glyphs[iItem].fallback)
+-        SelectObject(analysis->hdc, oldFont);
+-
+-    return hr;
++    rect.left += x;
++    rect.right += x;
++    if (flags & ETO_CLIPPED)
++    {
++        rect.left = max(rect.left, min(clip->left, clip->right));
++        rect.right = min(rect.right, max(clip->left, clip->right));
++    }
++    if (rect.left < rect.right) draw_string(analysis->hdc, analysis, x, y, ETO_CLIPPED | ETO_OPAQUE, &rect);
+ }
+ 
+ /***********************************************************************
+@@ -2781,34 +2996,68 @@ HRESULT WINAPI ScriptStringOut(SCRIPT_STRING_ANALYSIS ssa,
+                                BOOL fDisabled)
+ {
+     StringAnalysis *analysis;
+-    int   item;
+-    HRESULT hr;
++    COLORREF text_color, back_color;
++    UINT align;
++    RECT bar;
++    int i, mode, pos = 0;
+ 
+     TRACE("(%p,%d,%d,0x%08x,%s,%d,%d,%d)\n",
+          ssa, iX, iY, uOptions, wine_dbgstr_rect(prc), iMinSel, iMaxSel, fDisabled);
+ 
+     if (!(analysis = ssa)) return E_INVALIDARG;
+     if (!(analysis->ssa_flags & SSA_GLYPHS)) return E_INVALIDARG;
++    if ((uOptions & ETO_CLIPPED) && !prc) return E_INVALIDARG;
+ 
+-    for (item = 0; item < analysis->numItems; item++)
++    uOptions &= prc ? ETO_CLIPPED | ETO_OPAQUE : 0;
++    align = GetTextAlign(analysis->hdc);
++    if (align & TA_UPDATECP)
+     {
+-        hr = SS_ItemOut( ssa, iX, iY, analysis->logical2visual[item], -1, -1, uOptions, prc, FALSE, fDisabled);
+-        if (FAILED(hr))
+-            return hr;
++        POINT pt;
++        GetCurrentPositionEx(analysis->hdc, &pt);
++        iX = pt.x;
++        iY = pt.y;
+     }
+-
+-    if (iMinSel < iMaxSel && (iMinSel > 0 || iMaxSel > 0))
++    draw_string(analysis->hdc, analysis, iX, iY, uOptions, prc);
++
++    iMinSel = max(iMinSel, 0);
++    iMaxSel = min(iMaxSel, analysis->pItem[analysis->numItems].iCharPos);
++    if (iMinSel >= iMaxSel) return S_OK;
++
++    /* The selection is the same text again, in other colors and only inside of a bar. */
++    text_color = GetTextColor(analysis->hdc);
++    if (!fDisabled) SetTextColor(analysis->hdc, NtUserGetSysColor(COLOR_HIGHLIGHTTEXT));
++    back_color = SetBkColor(analysis->hdc, NtUserGetSysColor(COLOR_HIGHLIGHT));
++    mode = SetBkMode(analysis->hdc, TRANSPARENT);
++    SetTextAlign(analysis->hdc, align & ~TA_UPDATECP);
++
++    /* as high as the line or the clip rectangle, however high the fonts of the parts are */
++    SetRect(&bar, 0, iY, 0, iY + analysis->tm.tmHeight);
++    if (uOptions & ETO_CLIPPED)
+     {
+-        if (iMaxSel > 0 &&  iMinSel < 0)
+-            iMinSel = 0;
+-        for (item = 0; item < analysis->numItems; item++)
++        bar.top = prc->top;
++        bar.bottom = prc->bottom;
++    }
++    for (i = 0; i < analysis->numItems; i++)
++    {
++        int left, right, item = analysis->logical2visual[i];
++
++        if (get_selected_part(analysis, item, iMinSel, iMaxSel, &left, &right))
+         {
+-            hr = SS_ItemOut( ssa, iX, iY, analysis->logical2visual[item], iMinSel, iMaxSel, uOptions, prc, TRUE, fDisabled);
+-            if (FAILED(hr))
+-                return hr;
++            if (bar.right != pos + left) /* text of the other direction is between the two parts */
++            {
++                draw_bar(analysis, iX, iY, uOptions, prc, &bar);
++                bar.left = pos + left;
++            }
++            bar.right = pos + right;
+         }
++        pos += get_item_width(analysis, item, 0);
+     }
++    draw_bar(analysis, iX, iY, uOptions, prc, &bar);
+ 
++    SetTextAlign(analysis->hdc, align);
++    SetBkMode(analysis->hdc, mode);
++    SetBkColor(analysis->hdc, back_color);
++    SetTextColor(analysis->hdc, text_color);
+     return S_OK;
+ }
+ 
+@@ -2841,6 +3090,7 @@ static void free_shaped_text(struct shaped_text *text)
+ /* the caller owns the result until release_shaped_text() */
+ static struct shaped_text *get_shaped_text(HDC hdc, const WCHAR *str, int count, BOOL rtl)
+ {
++    DWORD flags = SSA_GLYPHS | SSA_FALLBACK | SSA_LINK;
+     SCRIPT_CONTROL control = { 0 };
+     SCRIPT_STATE state = { 0 };
+     struct shaped_text *text;
+@@ -2869,9 +3119,9 @@ static struct shaped_text *get_shaped_text(HDC hdc, const WCHAR *str, int count,
+     text->rtl = rtl;
+     text->count = count;
+     memcpy(text->str, str, count * sizeof(WCHAR));
+-    state.uBidiLevel = rtl;
+-    if (SUCCEEDED(ScriptStringAnalyse(hdc, str, count, 2 * count + 16, -1, SSA_GLYPHS | SSA_FALLBACK | SSA_LINK, 0,
+-                                      &control, &state, NULL, NULL, NULL, &text->ssa))) return text;
++    if (rtl != is_mirrored(hdc)) flags |= SSA_RTL;
++    if (SUCCEEDED(ScriptStringAnalyse(hdc, str, count, 2 * count + 16, -1, flags, 0, &control, &state, NULL, NULL, NULL,
++                                      &text->ssa))) return text;
+     free(text);
+     return NULL;
+ }
+@@ -2910,7 +3160,6 @@ void fonts_changed(void)
+     fonts_generation++;
+     list_move_tail(&texts, &shaped_texts);
+     shaped_texts_count = 0;
+-    fallback_names_count = 0;
+     LIST_FOR_EACH_ENTRY_SAFE(font, next_font, &fallback_fonts, struct fallback_font, entry)
+     {
+         list_remove(&font->entry);
+@@ -2918,6 +3167,7 @@ void fonts_changed(void)
+         if (!font->ref) list_add_tail(&fonts, &font->entry);
+     }
+     fallback_fonts_unused = 0;
++    forget_linked_fonts();
+     LeaveCriticalSection(&cs_fallback);
+ 
+     LIST_FOR_EACH_ENTRY_SAFE(text, next_text, &texts, struct shaped_text, entry) free_shaped_text(text);
+@@ -2957,14 +3207,6 @@ static void apply_text_widths(StringAnalysis *analysis, const INT *dx, UINT flag
+     analysis->flags &= ~SCRIPT_STRING_ANALYSIS_FLAGS_SIZE;
+ }
+ 
+-static int get_item_width(const StringAnalysis *analysis, int item, int extra)
+-{
+-    int i, width = 0;
+-
+-    for (i = 0; i < analysis->glyphs[item].numGlyphs; i++) width += analysis->glyphs[item].piAdvance[i] + extra;
+-    return width;
+-}
+-
+ /* Can the text only be shown right with ScriptShape() and ScriptPlace()? */
+ BOOL text_needs_shaping(const WCHAR *str, INT count)
+ {
+@@ -2988,95 +3230,11 @@ BOOL text_needs_shaping(const WCHAR *str, INT count)
+ BOOL text_out_with_fallback(HDC hdc, INT x, INT y, UINT flags, const RECT *rect, const WCHAR *str, INT count,
+                             const INT *dx, BOOL rtl)
+ {
+-    UINT align = GetTextAlign(hdc);
+-    int i, width = 0, extra = GetTextCharacterExtra(hdc), old_mode = 0;
+     struct shaped_text *text;
+-    StringAnalysis *analysis;
+-    double cos_a = 1.0, sin_a = 0.0, pos = 0.0, base_x, base_y;
+-    LOGFONTW lf;
+-    POINT pt[2];
+-    int down;
+ 
+-    if (!GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf)) return FALSE;
+     if (!(text = get_shaped_text(hdc, str, count, rtl))) return FALSE;
+-    analysis = text->ssa;
+-    if (dx) apply_text_widths(analysis, dx, flags);
+-    for (i = 0; i < analysis->numItems; i++) width += get_item_width(analysis, i, extra);
+-
+-    if (align & TA_UPDATECP)
+-    {
+-        GetCurrentPositionEx(hdc, pt);
+-        x = pt[0].x;
+-        y = pt[0].y;
+-    }
+-    /* direction of the y axis */
+-    pt[0].x = pt[0].y = pt[1].x = 0;
+-    pt[1].y = 1000;
+-    LPtoDP(hdc, pt, 2);
+-    down = pt[1].y < pt[0].y ? -1 : 1;
+-    if (lf.lfEscapement)
+-    {
+-        double angle = lf.lfEscapement * 3.14159265358979323846 / 1800.0;
+-        cos_a = cos(angle);
+-        sin_a = sin(angle);
+-    }
+-
+-    if (flags & ETO_OPAQUE) ExtTextOutW(hdc, 0, 0, flags & (ETO_OPAQUE | ETO_CLIPPED), rect, NULL, 0, NULL);
+-
+-    base_x = x;
+-    base_y = y;
+-    if ((align & TA_CENTER) == TA_CENTER) pos = -(width + 1) / 2;
+-    else if ((align & TA_CENTER) == TA_RIGHT) pos = -width;
+-    if ((align & TA_BASELINE) != TA_BASELINE)
+-    {
+-        int to_baseline = (align & TA_BOTTOM) ? -analysis->tm.tmDescent : analysis->tm.tmAscent;
+-        base_x += to_baseline * sin_a;
+-        base_y += to_baseline * cos_a * down;
+-    }
+-
+-    if (GetBkMode(hdc) == OPAQUE)
+-    {
+-        /* one background as high as the line, not as the fonts of the parts */
+-        if (!lf.lfEscapement && !(flags & ETO_OPAQUE))
+-        {
+-            RECT back, r;
+-            SetRect(&back, x + pos, base_y - analysis->tm.tmAscent * down, x + pos + width,
+-                    base_y + analysis->tm.tmDescent * down);
+-            if (!(flags & ETO_CLIPPED) || !rect) r = back;
+-            else
+-            {
+-                r.left = max(back.left, rect->left);
+-                r.right = min(back.right, rect->right);
+-                r.top = down > 0 ? max(back.top, rect->top) : min(back.top, rect->top);
+-                r.bottom = down > 0 ? min(back.bottom, rect->bottom) : max(back.bottom, rect->bottom);
+-            }
+-            if (r.left < r.right && (r.bottom - r.top) * down > 0) ExtTextOutW(hdc, 0, 0, ETO_OPAQUE, &r, NULL, 0, NULL);
+-        }
+-        old_mode = SetBkMode(hdc, TRANSPARENT);
+-    }
+-    SetTextAlign(hdc, TA_LEFT | TA_BASELINE);
+-
+-    for (i = 0; i < analysis->numItems; i++)
+-    {
+-        int item = analysis->logical2visual[i];
+-        StringGlyphs *g = &analysis->glyphs[item];
+-        HFONT old_font = 0;
+-
+-        if (g->fallback) old_font = SelectObject(hdc, g->fallback->font);
+-        ScriptTextOut(hdc, (SCRIPT_CACHE *)&g->sc, floor(base_x + pos * cos_a + 0.5),
+-                      floor(base_y - pos * sin_a * down + 0.5), flags & ETO_CLIPPED, rect, &analysis->pItem[item].a,
+-                      NULL, 0, g->glyphs, g->numGlyphs, g->piAdvance, NULL, g->pGoffset);
+-        if (old_font) SelectObject(hdc, old_font);
+-        pos += get_item_width(analysis, item, extra);
+-    }
+-
+-    SetTextAlign(hdc, align);
+-    if (old_mode) SetBkMode(hdc, old_mode);
+-    if (align & TA_UPDATECP)
+-    {
+-        int move = (align & TA_CENTER) == TA_CENTER ? 0 : (align & TA_CENTER) == TA_RIGHT ? -width : width;
+-        MoveToEx(hdc, floor(x + move * cos_a + 0.5), floor(y - move * sin_a * down + 0.5), NULL);
+-    }
++    if (dx) apply_text_widths(text->ssa, dx, flags);
++    draw_string(hdc, text->ssa, x, y, rect ? flags & (ETO_CLIPPED | ETO_OPAQUE) : 0, rect);
+     release_shaped_text(text, !dx);
+     return TRUE;
+ }
+@@ -3350,27 +3508,13 @@ static inline int get_char_part(int advance, int clust_size, int index)
+     return advance / clust_size + (index >= clust_size - rest);
+ }
+ 
+-static inline int get_glyph_cluster_advance(const int* piAdvance, const SCRIPT_VISATTR *pva, const WORD *pwLogClust, int cGlyphs, int cChars, int glyph, int direction)
++static inline int get_glyph_cluster_advance(const int *piAdvance, const SCRIPT_VISATTR *pva, int cGlyphs, int glyph, int direction)
+ {
+-    int advance;
+-    int log_clust_max;
+-
+-    advance = piAdvance[glyph];
+-
+-    if (pwLogClust[0] > pwLogClust[cChars-1])
+-        log_clust_max = pwLogClust[0];
+-    else
+-        log_clust_max = pwLogClust[cChars-1];
+-
+-    if (glyph > log_clust_max)
+-        return advance;
++    int advance = piAdvance[glyph];
+ 
+-    for (glyph+=direction; glyph < cGlyphs && glyph >= 0; glyph +=direction)
++    for (glyph += direction; glyph < cGlyphs && glyph >= 0; glyph += direction)
+     {
+-
+-        if (does_glyph_start_cluster(pva, pwLogClust, cChars, glyph, direction))
+-            break;
+-        if (glyph > log_clust_max)
++        if (pva[glyph].fClusterStart)
+             break;
+         advance += piAdvance[glyph];
+     }
+@@ -4393,7 +4537,7 @@ HRESULT WINAPI ScriptStringGetLogicalWidths(SCRIPT_STRING_ANALYSIS ssa, int *piD
+             int glyph = analysis->glyphs[i].pwLogClust[j];
+             int clust_size = get_cluster_size(analysis->glyphs[i].pwLogClust,
+                                               cChar, j, 1, NULL, NULL);
+-            int advance = get_glyph_cluster_advance(analysis->glyphs[i].piAdvance, analysis->glyphs[i].psva, analysis->glyphs[i].pwLogClust, analysis->glyphs[i].numGlyphs, cChar, glyph, direction);
++            int advance = get_glyph_cluster_advance(analysis->glyphs[i].piAdvance, analysis->glyphs[i].psva, analysis->glyphs[i].numGlyphs, glyph, direction);
+ 
+             for (k = 0; k < clust_size; k++)
+             {
+@@ -4453,13 +4597,11 @@ const SIZE * WINAPI ScriptString_pSize(SCRIPT_STRING_ANALYSIS ssa)
+ 
+     if (!(analysis->flags & SCRIPT_STRING_ANALYSIS_FLAGS_SIZE))
+     {
+-        analysis->sz.cy = analysis->glyphs[0].sc->tm.tmHeight;
++        analysis->sz.cy = analysis->tm.tmHeight; /* also with letters from higher fonts */
+ 
+         analysis->sz.cx = 0;
+         for (i = 0; i < analysis->numItems; i++)
+         {
+-            if (analysis->glyphs[i].sc->tm.tmHeight > analysis->sz.cy)
+-                analysis->sz.cy = analysis->glyphs[i].sc->tm.tmHeight;
+             for (j = 0; j < analysis->glyphs[i].numGlyphs; j++)
+                 analysis->sz.cx += analysis->glyphs[i].piAdvance[j];
+         }
+@@ -4528,19 +4670,30 @@ const int * WINAPI ScriptString_pcOutChars(SCRIPT_STRING_ANALYSIS ssa)
+  */
+ HRESULT WINAPI ScriptStringGetOrder(SCRIPT_STRING_ANALYSIS ssa, UINT *order)
+ {
+-    int i, j;
+-    unsigned int k;
+     StringAnalysis *analysis = ssa;
++    int i, j, left = 0;
+ 
+     TRACE("(%p)\n", ssa);
+ 
+     if (!analysis) return S_FALSE;
+     if (!(analysis->ssa_flags & SSA_GLYPHS)) return S_FALSE;
+ 
+-    /* FIXME: handle RTL scripts */
+-    for (i = 0, k = 0; i < analysis->numItems; i++)
+-        for (j = 0; j < analysis->glyphs[i].numGlyphs; j++, k++)
+-            order[k] = k;
++    /* the glyph of every character, counted from the left side of the string */
++    for (i = 0; i < analysis->numItems; i++)
++    {
++        int item = analysis->logical2visual[i];
++        const StringGlyphs *g = &analysis->glyphs[item];
++        const SCRIPT_ANALYSIS *psa = &analysis->pItem[item].a;
++        int first = analysis->pItem[item].iCharPos, count = analysis->pItem[item + 1].iCharPos - first;
++
++        for (j = 0; j < count; j++)
++        {
++            int glyph = g->pwLogClust[j];
++            if (psa->fRTL && psa->fLogicalOrder) glyph = g->numGlyphs - 1 - glyph;
++            order[first + j] = left + glyph;
++        }
++        left += g->numGlyphs;
++    }
+ 
+     return S_OK;
+ }
+@@ -4580,7 +4733,7 @@ HRESULT WINAPI ScriptGetLogicalWidths(const SCRIPT_ANALYSIS *sa, int nbchars, in
+     for (i = 0; i < nbchars; i++)
+     {
+         int clust_size = get_cluster_size(log_clust, nbchars, i, 1, NULL, NULL);
+-        int advance = get_glyph_cluster_advance(advances, sva, log_clust, nbglyphs, nbchars, log_clust[i], direction);
++        int advance = get_glyph_cluster_advance(advances, sva, nbglyphs, log_clust[i], direction);
+         int j;
+ 
+         for (j = 0; j < clust_size; j++)
+diff --git a/dlls/gdi32/uniscribe/usp10_internal.h b/dlls/gdi32/uniscribe/usp10_internal.h
+index a3aa12f..9eec9a8 100644
+--- a/dlls/gdi32/uniscribe/usp10_internal.h
++++ b/dlls/gdi32/uniscribe/usp10_internal.h
+@@ -279,6 +279,7 @@ void SHAPE_ApplyDefaultOpentypeFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYS
+ void SHAPE_ApplyOpenTypePositions(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
+                                   const WORD *glyphs, INT cGlyphs, int *piAdvance, GOFFSET *goffset );
+ HRESULT SHAPE_CheckFontForRequiredFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa);
++HRESULT SHAPE_CheckFontForScript(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa);
+ void SHAPE_CharGlyphProp(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR *pwcChars,
+                          const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust,
+                          SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp);
+@@ -303,6 +304,8 @@ HRESULT SHAPE_GetFontFeatureTags(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa
+                                  OPENTYPE_TAG tagScript, OPENTYPE_TAG tagLangSys,
+                                  int cMaxTags, OPENTYPE_TAG *pFeatureTags, int *pcTags);
+ 
++BOOL SHAPE_letters_connect(const WCHAR *chars, int index, int count);
++
+ void Indic_ReorderCharacters(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc, WCHAR *input,
+                              unsigned int cChars, IndicSyllable **syllables, int *syllable_count,
+                              lexical_function lexical_f, reorder_function reorder_f, BOOL modern);
+@@ -310,11 +313,19 @@ void Indic_ParseSyllables(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc, const
+                           unsigned int cChar, IndicSyllable **syllables, int *syllable_count,
+                           lexical_function lex, BOOL modern);
+ 
++struct char_range
++{
++    UINT first, last;
++};
++
++BOOL is_in_ranges(UINT ch, const struct char_range *ranges, int count);
+ BOOL is_mark(UINT ch);
++BOOL joins_previous(const WCHAR *chars, int count, int index);
+ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la);
+ 
+ BOOL OpenType_LoadTable(HDC hdc, DWORD tag, void **table);
+ DWORD OpenType_CMAP_GetGlyphIndex(HDC hdc, ScriptCache *psc, DWORD utf32c, LPWORD pgi, DWORD flags);
++struct char_range *OpenType_CMAP_GetRanges(HDC hdc, unsigned int *count);
+ void OpenType_GDEF_UpdateGlyphProps(ScriptCache *psc, const WORD *pwGlyphs, const WORD cGlyphs,
+                                     WORD *pwLogClust, const WORD cChars, SCRIPT_GLYPHPROP *pGlyphProp);
+ int OpenType_apply_GSUB_lookup(const void *table, unsigned int lookup_index, WORD *glyphs,
+diff --git a/dlls/usp10/tests/usp10.c b/dlls/usp10/tests/usp10.c
+index 5395768..eaade34 100644
+--- a/dlls/usp10/tests/usp10.c
++++ b/dlls/usp10/tests/usp10.c
+@@ -3947,7 +3947,6 @@ struct logical_width_test
+     BOOL clusterstart[3];
+     BOOL diacritic[3];
+     BOOL zerowidth[3];
+-    BOOL todo;
+ };
+ 
+ static const struct logical_width_test logical_width_tests[] =
+@@ -3955,9 +3954,9 @@ static const struct logical_width_test logical_width_tests[] =
+     { 3, 3, { 6, 9, 12 }, { 0, 1, 2 }, {  6,  9, 12 }, { 1, 1, 1 } },
+     { 3, 3, { 6, 9, 12 }, { 0, 1, 2 }, {  6,  9, 12 }, { 1, 1, 1 }, { 1, 0, 0 } },
+     { 3, 3, { 6, 9, 12 }, { 0, 1, 2 }, {  6,  9, 12 }, { 1, 1, 1 }, { 0 }, { 1, 1, 1 } },
+-    { 3, 3, { 6, 9, 12 }, { 0, 1, 2 }, { 27, 21, 12 }, { 0, 0, 0 }, { 0 }, { 0 }, TRUE },
+-    { 3, 3, { 6, 9, 12 }, { 0, 1, 2 }, {  6, 21, 12 }, { 0, 1, 0 }, { 0 }, { 0 }, TRUE },
+-    { 3, 3, { 6, 9, 12 }, { 0, 1, 2 }, {  6, 21, 12 }, { 1, 1, 0 }, { 0 }, { 0 }, TRUE },
++    { 3, 3, { 6, 9, 12 }, { 0, 1, 2 }, { 27, 21, 12 }, { 0, 0, 0 } },
++    { 3, 3, { 6, 9, 12 }, { 0, 1, 2 }, {  6, 21, 12 }, { 0, 1, 0 } },
++    { 3, 3, { 6, 9, 12 }, { 0, 1, 2 }, {  6, 21, 12 }, { 1, 1, 0 } },
+     { 3, 3, { 6, 9, 12 }, { 0, 2, 2 }, { 15,  6,  6 }, { 1, 0, 1 } },
+ };
+ 
+@@ -3984,8 +3983,7 @@ static void test_ScriptGetLogicalWidths(void)
+         hr = ScriptGetLogicalWidths(&sa, ptr->char_count, ptr->glyph_count, ptr->advances, ptr->map, attrs, widths);
+         ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+ 
+-        todo_wine_if(ptr->todo)
+-            ok(!memcmp(ptr->widths, widths, sizeof(widths)), "test %u: got wrong widths\n", i);
++        ok(!memcmp(ptr->widths, widths, sizeof(widths)), "test %u: got wrong widths\n", i);
+     }
+ }
+ 

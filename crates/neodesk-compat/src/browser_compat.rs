@@ -354,7 +354,8 @@ mod tests {
 
     #[test]
     fn packs_valid_crx3_and_installs_browser_policies_pure_rust() {
-        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/browser/windows-download-compat");
+        let src = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+            .join("../../data/browser/windows-download-compat");
         let tmp = tempfile::tempdir().expect("tempdir");
         let (ext_id, version) = install_browser_compat(&src, tmp.path()).expect("install_browser_compat");
         assert_eq!(ext_id.len(), 32);

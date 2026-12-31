@@ -195,7 +195,7 @@ python3 benchmarks/bench_compare.py
 
 ## Engineering for Gaming, Zero Overhead & Rapid Dev
 
-1. **Zero Interpreter Startup Cost & Lean Compositor Footprint:** All 20 packaged binaries compile with `[profile.release] lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`, and `panic = "abort"`. `neodesk-comp` starts in **`5.82 ms`** with **`7.18 MiB`** idle PSS (`12.02 MiB` RSS) and lazy offscreen capture renderer initialization (`HeadlessCaptureRenderer`).
+1. **Zero Interpreter Startup Cost & Lean Compositor Footprint:** All 21 packaged binaries compile with `[profile.release] lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`, and `panic = "abort"`. `neodesk-comp` starts in **`5.82 ms`** with **`7.18 MiB`** idle PSS (`12.02 MiB` RSS) and lazy offscreen capture renderer initialization (`HeadlessCaptureRenderer`).
 2. **Event-Driven Idle & Automatic Gaming Yield:**
    - Bare-metal DRM `neodesk-comp` sleeps in true event-driven `epoll` (`None` timeout) when idle instead of 60 Hz polling, and ignores non-damage Wayland traffic for redraws.
    - Resting Arc Burst orb enters automatic 30 s deep-sleep (`0.00%` CPU, 60 fps wake).

@@ -2091,7 +2091,8 @@ mod tests {
             assert!(!family.is_empty() && !family.contains(',') && family.trim() == family, "{entry}");
             assert!(seen.insert(entry), "{entry} is listed twice");
         }
-        let emoji = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/os/fonts/neodesk-win/wine/NeoDeskEmoji.ttf");
+        let emoji = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+            .join("../../data/os/fonts/neodesk-win/wine/NeoDeskEmoji.ttf");
         assert!(emoji.is_file());
         let noto_cjk =
             LINKED_FONTS.iter().position(|e| e.starts_with("NotoSansCJK-Regular.ttc,")).expect("Noto Sans CJK entry");

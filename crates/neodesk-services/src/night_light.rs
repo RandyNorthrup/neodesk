@@ -784,14 +784,15 @@ mod tests {
         Ok((obj, opcode, body))
     }
 
+    /// The compositor's side: two outputs, on the registry it tells the test, which removes one there.
     fn serve_output_hotplug(
         mut server_sock: UnixStream,
         advertised_version: u32,
+        registry: &std::sync::mpsc::Sender<u32>,
     ) -> Result<(Vec<(u32, u32)>, usize), String> {
         let mut registry_id = 0u32;
         let mut bound_outputs: Vec<(u32, u32)> = Vec::new();
         let mut released = 0usize;
-        let mut removed_sent = false;
 
         loop {
             let (obj, opcode, body) = match read_wl_msg(&mut server_sock) {
@@ -810,6 +811,7 @@ mod tests {
             };
             if obj == 1 && opcode == 1 {
                 registry_id = u32::from_ne_bytes([body[0], body[1], body[2], body[3]]);
+                let _ = registry.send(registry_id);
                 for global_name in [10u32, 11u32] {
                     let mut payload = Vec::new();
                     payload.extend_from_slice(&global_name.to_ne_bytes());
@@ -829,10 +831,6 @@ mod tests {
                 let new_id =
                     u32::from_ne_bytes([body[ver_off + 4], body[ver_off + 5], body[ver_off + 6], body[ver_off + 7]]);
                 bound_outputs.push((new_id, bound_ver));
-                if bound_outputs.len() == 2 && !removed_sent {
-                    removed_sent = true;
-                    server_sock.write_all(&wl_msg(registry_id, 1, &11u32.to_ne_bytes())).map_err(|e| e.to_string())?;
-                }
             } else if let Some(&(_, bound_ver)) = bound_outputs.iter().find(|(id, _)| *id == obj)
                 && opcode == 0
             {
@@ -858,12 +856,18 @@ mod tests {
         for advertised_version in [4u32, 1u32] {
             let (client_sock, server_sock) = UnixStream::pair().expect("socketpair");
             server_sock.set_read_timeout(Some(std::time::Duration::from_secs(3))).expect("timeout");
-            let server = std::thread::spawn(move || serve_output_hotplug(server_sock, advertised_version));
+            let mut remover = server_sock.try_clone().expect("the server's socket");
+            let (registry, registry_id) = std::sync::mpsc::channel();
+            let server = std::thread::spawn(move || serve_output_hotplug(server_sock, advertised_version, &registry));
 
             let ctx = glib::MainContext::default();
             let gamma = WaylandGamma::connect_to_socket(client_sock);
             assert!(gamma.is_connected(), "connected on v{advertised_version}");
             assert_eq!(gamma.output_count(), 2, "two outputs bound initially on v{advertised_version}");
+            // only now: sent with the second bind, it could arrive before the outputs were counted
+            let registry_id = registry_id.recv().expect("the registry was asked for");
+            remover.write_all(&wl_msg(registry_id, 1, &11u32.to_ne_bytes())).expect("the output is removed");
+            drop(remover);
 
             gamma.set_temperature(None);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);

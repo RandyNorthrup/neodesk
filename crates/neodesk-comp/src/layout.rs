@@ -909,6 +909,17 @@ pub fn reconcile_with_min_sizes(
     LayoutResult { cells: cells.into_iter().map(|(a, cell)| (a, content_rect(cell, gaps))).collect(), unplaced }
 }
 
+/// The part of the screen that a window at `win_loc` may draw on: its `tile`, which goes along while the user drags the
+/// window.
+#[must_use]
+pub fn tile_on_screen(
+    tile: Rectangle<i32, Logical>,
+    win_loc: Point<i32, Logical>,
+    dragged: bool,
+) -> Rectangle<i32, Logical> {
+    if dragged { Rectangle::new(win_loc, tile.size) } else { tile }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -920,6 +931,14 @@ mod tests {
 
     fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
         Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    #[test]
+    fn a_dragged_window_takes_its_tile_along() {
+        let tile = rect(6, 36, 630, 758);
+        assert_eq!(tile_on_screen(tile, (306, 90).into(), true), rect(306, 90, 630, 758));
+        // An app that is larger than its tile, or not there yet, stays out of its neighbors.
+        assert_eq!(tile_on_screen(tile, (0, 30).into(), false), tile);
     }
 
     #[test]

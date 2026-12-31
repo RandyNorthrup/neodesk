@@ -786,7 +786,7 @@ fn build_footer(request: &ChooserRequest) -> FooterWidgets {
         let names: Vec<&str> = request.filters.iter().map(|f| f.name.as_str()).collect();
         let drop_down = gtk::DropDown::from_strings(&names);
         drop_down.add_css_class("explorer-chooser-filter");
-        drop_down.update_property(&[gtk::accessible::Property::Label("File filter")]);
+        neodesk_core::a11y::label_dropdown(&drop_down, "File filter", None);
         if let Some(idx) = request.current_filter.and_then(|i| u32::try_from(i).ok()) {
             drop_down.set_selected(idx);
         }
@@ -831,6 +831,7 @@ fn build_choices_row(bar: &gtk::Box, choices: &[ChoiceOption]) -> Vec<ChoiceCont
             let labels: Vec<&str> = choice.options.iter().map(|(_, l)| l.as_str()).collect();
             let ids: Vec<String> = choice.options.iter().map(|(id, _)| id.clone()).collect();
             let dd = gtk::DropDown::from_strings(&labels);
+            neodesk_core::a11y::label_dropdown_with(&dd, &lbl, None);
             if let Some(pos) = ids.iter().position(|id| id == &choice.initial).and_then(|i| u32::try_from(i).ok()) {
                 dd.set_selected(pos);
             }

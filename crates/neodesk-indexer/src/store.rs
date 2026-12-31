@@ -3,19 +3,20 @@
 
 //! The file index: an SQLite database (WAL, so searches read while the indexer writes) and its ranked search.
 //!
-//! The file is the Python implementation's, byte for byte: the same path, schema text, pragmas, rows and
-//! statements in the same order, through the same system SQLite, so the Python launcher reads what this writes.
+//! Every write costs what it changes, not what the index holds: a path is found through the index on `path`, and a
+//! row that is already right is not written again.
 //!
 //! A missing or corrupt database is rebuilt: [`Store::open`] moves a damaged file aside and starts empty, and the
 //! index reports `building` until the first full scan finishes, so the launcher can say file search is not ready
 //! instead of showing an empty result as if nothing matched.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::walker::Entry;
 
@@ -43,7 +44,10 @@ const DAMAGED_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
 const CORRUPT_SUFFIX: &str = ".corrupt";
 const QUICK_CHECK_OK: &str = "ok";
 
-/// The schema, as the Python implementation writes it (SQLite keeps the text in the file).
+/// How much of the write-ahead log is kept on the disk: the first scan writes the whole index through it.
+const LOG_KEPT_BYTES: i64 = 4 * 1024 * 1024;
+
+/// The schema.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS entries (
     path   TEXT PRIMARY KEY,
@@ -55,7 +59,16 @@ CREATE TABLE IF NOT EXISTS entries (
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
-const INSERT: &str = "INSERT OR REPLACE INTO entries VALUES (?, ?, ?, ?, ?, ?)";
+/// Adds a row, or changes the one with its path where it is different.
+const PUT: &str = "INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET \
+     name = excluded.name, lname = excluded.lname, is_dir = excluded.is_dir, mtime = excluded.mtime, \
+     depth = excluded.depth \
+     WHERE lname <> excluded.lname OR is_dir <> excluded.is_dir OR mtime <> excluded.mtime OR depth <> excluded.depth";
+const FIND: &str = "SELECT rowid FROM entries WHERE path = ?";
+const REMOVE: &str = "DELETE FROM entries WHERE path = ?";
+/// Removes everything below a folder: the paths between its first and its last possible one ([`below`]). A function
+/// of `path` would have to look at every row.
+const REMOVE_BELOW: &str = "DELETE FROM entries WHERE path > ? AND path < ?";
 
 /// Whether the index can answer searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +181,7 @@ impl Store {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
         conn.execute_batch("PRAGMA synchronous=NORMAL")?;
+        conn.query_row(&format!("PRAGMA journal_size_limit={LOG_KEPT_BYTES}"), [], |_| Ok(()))?;
         conn.execute_batch(SCHEMA)?;
         let verdict: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
         if verdict == QUICK_CHECK_OK { Ok(()) } else { Err(rusqlite::Error::QueryReturnedNoRows) }
@@ -183,19 +197,28 @@ impl Store {
         tx.commit()
     }
 
-    /// Replace the whole index with `entries` in one transaction; returns how many were written.
+    /// Make the index hold exactly `entries`, in one transaction; returns how many there are. Only what is different
+    /// is written.
     ///
     /// # Errors
     /// The database cannot be written (nothing is changed).
     pub fn replace_all(&mut self, entries: impl Iterator<Item = Entry>) -> rusqlite::Result<usize> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM entries", [])?;
         let mut count = 0;
         {
-            let mut insert = tx.prepare(INSERT)?;
+            let mut gone: HashSet<i64> =
+                tx.prepare("SELECT rowid FROM entries")?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+            let (mut find, mut put) = (tx.prepare(FIND)?, tx.prepare(PUT)?);
             for entry in entries {
-                insert_entry(&mut insert, &entry)?;
+                if let Some(row) = find.query_row([&entry.path], |row| row.get(0)).optional()? {
+                    gone.remove(&row);
+                }
+                put_entry(&mut put, &entry)?;
                 count += 1;
+            }
+            let mut remove = tx.prepare("DELETE FROM entries WHERE rowid = ?")?;
+            for row in gone {
+                remove.execute([row])?;
             }
         }
         tx.commit()?;
@@ -216,22 +239,18 @@ impl Store {
         removals_below: impl Iterator<Item = &'a String>,
     ) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
-        for path in removals {
-            tx.execute(
-                "DELETE FROM entries WHERE path = ? OR substr(path, 1, ?) = ?",
-                params![path, char_len(path) + 1, format!("{path}/")],
-            )?;
-        }
-        for folder in removals_below {
-            tx.execute(
-                "DELETE FROM entries WHERE substr(path, 1, ?) = ?",
-                params![char_len(folder) + 1, format!("{folder}/")],
-            )?;
-        }
         {
-            let mut insert = tx.prepare(INSERT)?;
+            let (mut remove, mut remove_below) = (tx.prepare(REMOVE)?, tx.prepare(REMOVE_BELOW)?);
+            for path in removals {
+                remove.execute([path])?;
+                remove_below.execute(below(path))?;
+            }
+            for folder in removals_below {
+                remove_below.execute(below(folder))?;
+            }
+            let mut put = tx.prepare(PUT)?;
             for entry in upserts {
-                insert_entry(&mut insert, entry)?;
+                put_entry(&mut put, entry)?;
             }
         }
         tx.commit()
@@ -249,13 +268,14 @@ impl Store {
     }
 }
 
-/// Python's `len(text)` (code points), which `substr` counts in.
-fn char_len(text: &str) -> i64 {
-    i64::try_from(text.chars().count()).unwrap_or(i64::MAX)
+/// What every path below `folder` is between: SQLite compares text byte by byte, and `0` comes right after `/`.
+fn below(folder: &str) -> [String; 2] {
+    let folder = folder.trim_end_matches('/');
+    [format!("{folder}/"), format!("{folder}0")]
 }
 
-fn insert_entry(insert: &mut rusqlite::Statement<'_>, entry: &Entry) -> rusqlite::Result<()> {
-    insert.execute(params![
+fn put_entry(put: &mut rusqlite::Statement<'_>, entry: &Entry) -> rusqlite::Result<()> {
+    put.execute(params![
         entry.path,
         entry.name,
         lower(&entry.name),
@@ -505,6 +525,69 @@ mod tests {
         assert!(!found.contains(&"q1.xlsx".to_owned()));
         assert!(found.contains(&"Reports".to_owned()));
         assert_eq!(store.counts().unwrap(), (7, 1));
+    }
+
+    fn paths(store: &Store) -> Vec<String> {
+        let mut statement = store.conn.prepare("SELECT path FROM entries ORDER BY path").unwrap();
+        statement.query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+    }
+
+    #[test]
+    fn a_removed_folder_takes_only_what_is_below_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("index.db")).unwrap();
+        let near = ["/h", "/h/a-b", "/h/a.txt", "/h/a0", "/h/aa/x", "/h/A/x"];
+        let inside = ["/h/a/!", "/h/a/b", "/h/a/b/c", "/h/a/é", "/h/a/\u{10ffff}"];
+        let all = || ["/h/a"].iter().chain(&near).chain(&inside).map(|path| entry(path, false, 1.0, 0));
+        let mut sorted = near.map(str::to_owned);
+        sorted.sort_unstable();
+
+        store.replace_all(all()).unwrap();
+        store.apply([].iter(), ["/h/a".to_owned()].iter(), [].iter()).unwrap();
+        assert_eq!(paths(&store), sorted);
+        store.replace_all(all()).unwrap();
+        store.apply([].iter(), [].iter(), ["/h/a".to_owned()].iter()).unwrap();
+        let mut with_folder = [sorted.as_slice(), &["/h/a".to_owned()]].concat();
+        with_folder.sort_unstable();
+        assert_eq!(paths(&store), with_folder);
+        store.apply([].iter(), [].iter(), ["/".to_owned()].iter()).unwrap();
+        assert_eq!(paths(&store), [""; 0], "everything is below the root folder");
+    }
+
+    #[test]
+    fn a_change_does_not_read_the_whole_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("index.db")).unwrap();
+        for sql in [FIND, REMOVE, REMOVE_BELOW] {
+            let mut statement = store.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let values = vec!["x"; statement.parameter_count()];
+            let steps: Vec<String> = statement
+                .query_map(rusqlite::params_from_iter(values), |row| row.get("detail"))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(steps.iter().all(|step| step.starts_with("SEARCH")), "{sql}: {steps:?}");
+        }
+    }
+
+    #[test]
+    fn a_scan_writes_only_what_is_different() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("index.db")).unwrap();
+        let first = [entry("/h/a", true, 5.0, 0), entry("/h/a/b.txt", false, 5.0, 1), entry("/h/c.txt", false, 5.0, 0)];
+        assert_eq!(store.replace_all(first.clone().into_iter()).unwrap(), 3);
+        let written = store.conn.total_changes();
+        assert_eq!(store.replace_all(first.clone().into_iter()).unwrap(), 3);
+        store.apply(first.iter(), [].iter(), [].iter()).unwrap();
+        assert_eq!(store.conn.total_changes(), written, "nothing changed");
+
+        let second = [first[0].clone(), entry("/h/c.txt", false, 1.0, 0), entry("/h/d.txt", false, 5.0, 0)];
+        assert_eq!(store.replace_all(second.into_iter()).unwrap(), 3);
+        assert_eq!(store.conn.total_changes(), written + 3, "one changed, one new, one gone");
+        assert_eq!(paths(&store), ["/h/a", "/h/c.txt", "/h/d.txt"]);
+        let mtime: f64 =
+            store.conn.query_row("SELECT mtime FROM entries WHERE path = '/h/c.txt'", [], |row| row.get(0)).unwrap();
+        assert!((mtime - (NOW - SECONDS_PER_DAY)).abs() < f64::EPSILON);
     }
 
     #[test]

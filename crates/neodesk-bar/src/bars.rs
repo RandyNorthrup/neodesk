@@ -215,7 +215,7 @@ impl Bars {
         let Feeds { neodesk_comp, hyprland, network, system_bus, session_bus } = feeds;
         let bluez = BlueZ::new(system_bus.clone(), session_bus.clone());
         let timedate = TimeDate::new(system_bus.clone());
-        let network_notify = Notifier::new(session_bus.clone(), "networkmanager-dmenu", ""); // as its notify-send did
+        let network_notify = Notifier::new(session_bus.clone(), "Network", "network-wireless-symbolic");
         window::install_css(display);
         let workspaces = if let Some(comp) = neodesk_comp.as_ref() {
             read_neodesk_workspaces(comp, &Workspaces::default())

@@ -30,7 +30,8 @@ use neodesk_shell::{latency, wallpaper};
 use serde_json::{Value, json};
 
 fn cases() -> Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/shell_cases.json");
+    let file =
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/conformance/shell_cases.json");
     let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
 }

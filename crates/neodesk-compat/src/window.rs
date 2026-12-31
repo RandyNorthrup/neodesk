@@ -1200,12 +1200,16 @@ fn build_installer_view(
 
     let advanced_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(6).build();
     let engine_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    engine_row.append(&gtk::Label::builder().label("Performance Mode").halign(gtk::Align::Start).hexpand(true).build());
+    let engine_lbl = gtk::Label::builder().label("Performance Mode").halign(gtk::Align::Start).hexpand(true).build();
+    neodesk_core::a11y::label_dropdown_with(&engine_dd, &engine_lbl, None);
+    engine_row.append(&engine_lbl);
     engine_row.append(&engine_dd);
     advanced_box.append(&engine_row);
 
     let drv_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    drv_row.append(&gtk::Label::builder().label("Display Pipeline").halign(gtk::Align::Start).hexpand(true).build());
+    let drv_lbl = gtk::Label::builder().label("Display Pipeline").halign(gtk::Align::Start).hexpand(true).build();
+    neodesk_core::a11y::label_dropdown_with(&drv_dd, &drv_lbl, None);
+    drv_row.append(&drv_lbl);
     drv_row.append(&drv_dd);
     advanced_box.append(&drv_row);
 

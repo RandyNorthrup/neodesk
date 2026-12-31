@@ -6,6 +6,7 @@
 //! Accepts a fixed set of actions and validates every argument before acting; no shell is ever used.
 //! Exit codes: `0` = success, `1` = action failed, `2` = invalid request refused (nothing done).
 
+mod adblock_ops;
 mod android_ops;
 mod cluster_ops;
 mod device_ops;
@@ -175,6 +176,7 @@ struct Environment<'a> {
     btrfs_bin: PathBuf,
     resolved_dropin_dir: PathBuf,
     nm_conf_dir: PathBuf,
+    adblock_files: neodesk_core::adblock::Files,
     drive_share_root: PathBuf,
     #[cfg(test)]
     use_mock_stdin_exec: bool,
@@ -247,6 +249,7 @@ impl<'a> Environment<'a> {
             btrfs_bin: PathBuf::from("/usr/bin/btrfs"),
             resolved_dropin_dir: PathBuf::from("/etc/systemd/resolved.conf.d"),
             nm_conf_dir: PathBuf::from("/etc/NetworkManager/conf.d"),
+            adblock_files: neodesk_core::adblock::Files::default(),
             drive_share_root: PathBuf::from(neodesk_core::drive_share::RUNTIME_DIR),
             #[cfg(test)]
             use_mock_stdin_exec: false,
@@ -1350,6 +1353,18 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             security_ops::dns_mode(mode, env)?;
             Ok(EXIT_OK)
         }
+        ["adblock", mode] => {
+            adblock_ops::adblock(mode, env)?;
+            Ok(EXIT_OK)
+        }
+        ["adblock-allow", name] => {
+            adblock_ops::set_allowed(name, true, env)?;
+            Ok(EXIT_OK)
+        }
+        ["adblock-disallow", name] => {
+            adblock_ops::set_allowed(name, false, env)?;
+            Ok(EXIT_OK)
+        }
         ["sshd-toggle", mode] => {
             security_ops::sshd_toggle(mode, env)?;
             Ok(EXIT_OK)
@@ -1676,6 +1691,7 @@ mod tests {
             btrfs_bin: PathBuf::from("/usr/bin/btrfs"),
             resolved_dropin_dir: root.join("etc/systemd/resolved.conf.d"),
             nm_conf_dir: root.join("etc/NetworkManager/conf.d"),
+            adblock_files: neodesk_core::adblock::Files::below(root),
             drive_share_root: root.join("run-drive-share"),
             use_mock_stdin_exec: true,
             run,
@@ -2171,13 +2187,12 @@ mod tests {
     #[test]
     fn keyring_seal_and_unlock_verify_password_seal_cred_and_speak_gkd_control() {
         use std::io::Read as _;
-        use std::os::unix::fs::PermissionsExt as _;
         use std::os::unix::net::UnixListener;
 
         let dir = tempfile::tempdir().expect("tempdir");
         let mock_creds = dir.path().join("bin/mock-systemd-creds");
         fs::create_dir_all(mock_creds.parent().expect("parent")).expect("mkdir bin");
-        fs::write(
+        neodesk_test_program::write_program(
             &mock_creds,
             "#!/bin/sh\n\
              mode=\"$1\"\n\
@@ -2198,7 +2213,6 @@ mod tests {
              exit 2\n",
         )
         .expect("write mock creds");
-        fs::set_permissions(&mock_creds, fs::Permissions::from_mode(0o755)).expect("chmod mock");
 
         let mut run = |_argv: &[&str]| 0;
         let mut env = test_env(dir.path(), &mut run);

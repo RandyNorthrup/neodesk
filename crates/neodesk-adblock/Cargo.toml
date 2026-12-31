@@ -1,0 +1,21 @@
+[package]
+name = "neodesk-adblock"
+description = "NeoDesk's ad blocker: answers systemd-resolved before every name lookup, and keeps the block list up to date"
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neodesk-core = { path = "../neodesk-core" }
+serde.workspace = true
+serde_json.workspace = true
+nix = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

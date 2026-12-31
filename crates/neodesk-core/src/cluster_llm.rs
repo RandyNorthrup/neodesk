@@ -6351,8 +6351,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 "#;
-        fs::write(&fake_bin, py_script).unwrap();
-        fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o700)).unwrap();
+        neodesk_test_program::write_program(&fake_bin, py_script).unwrap();
         mgr.inner.lock().unwrap().server_bin_override = Some(fake_bin);
 
         let ready = mgr.serve_start(owner, &full_sha, Some(&draft_sha), 2048, 2, DEFAULT_CONTROL_PORT).unwrap();

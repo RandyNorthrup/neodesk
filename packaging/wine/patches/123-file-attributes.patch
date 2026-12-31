@@ -1,0 +1,307 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Wed, 30 Dec 2026 22:30:00 -0800
+Subject: [PATCH] ntdll, server, kernelbase: Keep the attributes of files as Windows does.
+
+HIDDEN and SYSTEM are stored in the extended attribute user.DOSATTRIB, and
+Linux does not let anyone change that for a file without write permission.
+fd_set_file_info() and NtCreateFile() took the permission away for READONLY
+first, so HIDDEN and SYSTEM were neither stored nor removed.
+
+NtSetInformationFile(FileBasicInformation) also removed all attributes when
+the caller did not pass any, which only means that they stay as they are.
+SetFileTime() and CopyFile() do that, so changing the time of a file made it
+visible and writable, and the copy of a hidden file was visible.
+
+Also apply the attributes that are passed when a file is overwritten or
+superseded, and let a program change the attributes and times of a file that
+it may not write to.
+
+diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+index 7fd06da..9e66fcf 100644
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -656,12 +656,13 @@ static BOOL copy_file( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTENDE
+     }
+     ret = TRUE;
+ done:
+-    /* Maintain the timestamp of source file to destination file and read-only attribute */
++    /* Maintain the timestamp of source file to destination file and the attributes */
+     basic_info.CreationTime = info.CreationTime;
+     basic_info.LastAccessTime = info.LastAccessTime;
+     basic_info.LastWriteTime = info.LastWriteTime;
+     basic_info.ChangeTime = info.ChangeTime;
+-    basic_info.FileAttributes = info.FileAttributes & FILE_ATTRIBUTE_READONLY;
++    basic_info.FileAttributes = info.FileAttributes &
++                                (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+     NtSetInformationFile( h2, &io, &basic_info, sizeof(basic_info), FileBasicInformation );
+     HeapFree( GetProcessHeap(), 0, buffer );
+     CloseHandle( h1 );
+diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
+index cdb1981..9cd9044 100644
+--- a/dlls/ntdll/tests/file.c
++++ b/dlls/ntdll/tests/file.c
+@@ -3485,11 +3485,9 @@ static void test_file_disposition_information(void)
+     ok( handle != INVALID_HANDLE_VALUE, "failed to create temp file\n" );
+     fdi.DoDeleteFile = TRUE;
+     res = pNtSetInformationFile( handle, &io, &fdi, sizeof fdi, FileDispositionInformation );
+-    todo_wine
+     ok( res == STATUS_CANNOT_DELETE, "unexpected FileDispositionInformation result (expected STATUS_CANNOT_DELETE, got %lx)\n", res );
+     CloseHandle( handle );
+     fileDeleted = GetFileAttributesA( buffer ) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
+-    todo_wine
+     ok( !fileDeleted, "File shouldn't have been deleted\n" );
+     SetFileAttributesA( buffer, FILE_ATTRIBUTE_NORMAL );
+     DeleteFileA( buffer );
+@@ -4928,7 +4926,15 @@ static void test_NtCreateFile(void)
+     /*15*/{ FILE_OVERWRITE_IF, FILE_ATTRIBUTE_READONLY, 0, FILE_OVERWRITTEN, FILE_ATTRIBUTE_ARCHIVE|FILE_ATTRIBUTE_READONLY, FALSE },
+     /*16*/{ FILE_SUPERSEDE, 0, 0, FILE_SUPERSEDED, FILE_ATTRIBUTE_ARCHIVE, FALSE },
+     /*17*/{ FILE_SUPERSEDE, FILE_ATTRIBUTE_READONLY, 0, FILE_SUPERSEDED, FILE_ATTRIBUTE_ARCHIVE|FILE_ATTRIBUTE_READONLY, TRUE },
+-    /*18*/{ FILE_SUPERSEDE, 0, 0, FILE_CREATED, FILE_ATTRIBUTE_ARCHIVE, TRUE }
++    /*18*/{ FILE_SUPERSEDE, 0, 0, FILE_CREATED, FILE_ATTRIBUTE_ARCHIVE, TRUE },
++    /*19*/{ FILE_CREATE, FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_HIDDEN, 0, FILE_CREATED,
++            FILE_ATTRIBUTE_ARCHIVE|FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_HIDDEN, TRUE },
++    /*20*/{ FILE_CREATE, FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_SYSTEM, 0, FILE_CREATED,
++            FILE_ATTRIBUTE_ARCHIVE|FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_SYSTEM, TRUE },
++    /*21*/{ FILE_CREATE, 0, 0, FILE_CREATED, FILE_ATTRIBUTE_ARCHIVE, FALSE },
++    /*22*/{ FILE_OVERWRITE, FILE_ATTRIBUTE_HIDDEN, 0, FILE_OVERWRITTEN, FILE_ATTRIBUTE_ARCHIVE|FILE_ATTRIBUTE_HIDDEN, FALSE },
++    /*23*/{ FILE_OVERWRITE_IF, FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM, 0, FILE_OVERWRITTEN,
++            FILE_ATTRIBUTE_ARCHIVE|FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM, TRUE },
+     };
+     static const WCHAR fooW[] = {'f','o','o',0};
+     NTSTATUS status;
+@@ -4959,15 +4965,7 @@ static void test_NtCreateFile(void)
+ 
+             ret = GetFileAttributesW(path);
+             ret &= ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+-            /* FIXME: leave only 'else' case below once Wine is fixed */
+-            if (ret != td[i].attrib_out)
+-            {
+-                todo_wine
+-                ok(ret == td[i].attrib_out, "%ld: expected %#lx got %#lx\n", i, td[i].attrib_out, ret);
+-                SetFileAttributesW(path, td[i].attrib_out);
+-            }
+-            else
+-                ok(ret == td[i].attrib_out, "%ld: expected %#lx got %#lx\n", i, td[i].attrib_out, ret);
++            ok(ret == td[i].attrib_out, "%ld: expected %#lx got %#lx\n", i, td[i].attrib_out, ret);
+ 
+             CloseHandle(handle);
+         }
+@@ -4998,6 +4996,77 @@ static void test_NtCreateFile(void)
+     RemoveDirectoryW( path );
+ }
+ 
++static void test_readonly_file_attributes(void)
++{
++    static const DWORD attrs[] =
++    {
++        FILE_ATTRIBUTE_READONLY,
++        FILE_ATTRIBUTE_HIDDEN,
++        FILE_ATTRIBUTE_SYSTEM,
++        FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN,
++        FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM,
++        FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM,
++        FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM,
++    };
++    const DWORD mask = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
++    const FILETIME time = { 0, 0x01d90000 };
++    FILE_BASIC_INFORMATION info;
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++    HANDLE file;
++    WCHAR temp[MAX_PATH], path[MAX_PATH], copy[MAX_PATH];
++    unsigned int i, j;
++    DWORD ret;
++
++    GetTempPathW( MAX_PATH, temp );
++    GetTempFileNameW( temp, L"foo", 0, path );
++    GetTempFileNameW( temp, L"foo", 0, copy );
++    DeleteFileW( copy );
++
++    for (i = 0; i < ARRAY_SIZE(attrs); i++)
++    {
++        for (j = 0; j < ARRAY_SIZE(attrs); j++)
++        {
++            winetest_push_context( "%#lx -> %#lx", attrs[i], attrs[j] );
++            ret = SetFileAttributesW( path, attrs[i] );
++            ok( ret, "got error %lu\n", GetLastError() );
++            ret = GetFileAttributesW( path );
++            ok( (ret & mask) == attrs[i], "got attributes %#lx\n", ret );
++            ret = SetFileAttributesW( path, attrs[j] );
++            ok( ret, "got error %lu\n", GetLastError() );
++            ret = GetFileAttributesW( path );
++            ok( (ret & mask) == attrs[j], "got attributes %#lx\n", ret );
++            winetest_pop_context();
++        }
++
++        ret = SetFileAttributesW( path, attrs[i] );
++        ok( ret, "got error %lu\n", GetLastError() );
++        file = CreateFileW( path, FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL );
++        ok( file != INVALID_HANDLE_VALUE, "%#lx: got error %lu\n", attrs[i], GetLastError() );
++        ret = SetFileTime( file, NULL, NULL, &time );
++        ok( ret, "%#lx: got error %lu\n", attrs[i], GetLastError() );
++        memset( &info, 0, sizeof(info) );
++        status = pNtSetInformationFile( file, &io, &info, sizeof(info), FileBasicInformation );
++        ok( !status, "%#lx: got %#lx\n", attrs[i], status );
++        CloseHandle( file );
++        ret = GetFileAttributesW( path );
++        ok( (ret & mask) == attrs[i], "%#lx: got attributes %#lx\n", attrs[i], ret );
++
++        ret = CopyFileW( path, copy, TRUE );
++        ok( ret, "got error %lu\n", GetLastError() );
++        ret = GetFileAttributesW( copy );
++        ok( (ret & mask) == attrs[i], "%#lx: got attributes %#lx\n", attrs[i], ret );
++        SetFileAttributesW( copy, FILE_ATTRIBUTE_NORMAL );
++        ret = GetFileAttributesW( copy );
++        ok( !(ret & mask), "%#lx: got attributes %#lx\n", attrs[i], ret );
++        ret = DeleteFileW( copy );
++        ok( ret, "got error %lu\n", GetLastError() );
++    }
++
++    SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++    DeleteFileW( path );
++}
++
+ static void test_read_write(void)
+ {
+     static const char contents[14] = "1234567890abcd";
+@@ -7459,6 +7528,7 @@ START_TEST(file)
+     test_file_attribute_tag_information();
+     test_file_stat_information();
+     test_dotfile_file_attributes();
++    test_readonly_file_attributes();
+     test_file_mode();
+     test_file_readonly_access();
+     test_query_volume_information_file();
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index b0f0b64..a818b15 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1769,6 +1769,35 @@ static int fd_set_dos_attrib( int fd, UINT attr, BOOL force_set )
+ }
+ 
+ 
++/* check whether the stored DOS attributes of a file are already the wanted ones */
++static BOOL fd_has_dos_attrib( int fd, UINT attr, BOOL force_set )
++{
++    char data[65];
++    int len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
++
++    attr &= XATTR_ATTRIBS_MASK;
++    if (len == -1) return !force_set && !attr;
++    return parse_samba_dos_attrib_data( data, len ) == attr;
++}
++
++
++/* store the DOS attributes of a file that has the given permissions */
++static void fd_store_dos_attrib( int fd, mode_t mode, UINT attr, BOOL force_set )
++{
++    /* extended attributes of a file that its owner may not write to cannot be changed */
++    BOOL locked = !S_ISDIR( mode ) && !(mode & S_IWUSR);
++
++    if (fd_has_dos_attrib( fd, attr, force_set )) return;
++
++    if (locked && fchmod( fd, mode | S_IWUSR ) == -1) locked = FALSE;
++    if (fd_set_dos_attrib( fd, attr, force_set ) == -1 && errno != ENOTSUP)
++        WARN( "Failed to set extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)\n",
++              errno, strerror( errno ) );
++    if (locked && fchmod( fd, mode ) == -1)
++        ERR( "Failed to restore the permissions. errno %d (%s)\n", errno, strerror( errno ) );
++}
++
++
+ /* set the stat info and file attributes for a file (by file descriptor) */
+ static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
+ {
+@@ -1793,14 +1822,36 @@ static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
+        set the extended attribute, since any of the names could start with a dot */
+     force_set_xattr = force_set_xattr || st.st_nlink > 1;
+ 
+-    if (fd_set_dos_attrib( fd, attr, force_set_xattr ) == -1 && errno != ENOTSUP)
+-        WARN( "Failed to set extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)\n",
+-              errno, strerror( errno ) );
+-
++    fd_store_dos_attrib( fd, st.st_mode, attr, force_set_xattr );
+     return STATUS_SUCCESS;
+ }
+ 
+ 
++/* set the attributes that were passed for a file that has just been created or overwritten */
++static void fd_set_create_attributes( int fd, UINT attr, ULONG_PTR result, BOOL name_hidden )
++{
++    char data[65];
++    struct stat st;
++    int len;
++
++    if (fstat( fd, &st ) == -1) return;
++    if (result == FILE_CREATED)
++    {
++        /* the server has already set the permissions */
++        if ((attr & XATTR_ATTRIBS_MASK) || name_hidden) fd_store_dos_attrib( fd, st.st_mode, attr, TRUE );
++        return;
++    }
++
++    /* only a superseded file can have been read-only */
++    if (!(attr & (XATTR_ATTRIBS_MASK | FILE_ATTRIBUTE_READONLY)) && (st.st_mode & S_IWUSR)) return;
++
++    /* do not take HIDDEN and SYSTEM away: Windows refuses to overwrite the file without them */
++    len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
++    if (len != -1) attr |= parse_samba_dos_attrib_data( data, len );
++    fd_set_file_info( fd, attr, len != -1 );
++}
++
++
+ /* get the stat info and file attributes for a file (by name) */
+ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG *reparse_tag )
+ {
+@@ -5483,17 +5534,15 @@ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBU
+             break;
+         }
+ 
+-        if (io->Information == FILE_CREATED &&
+-            ((attributes & XATTR_ATTRIBS_MASK) || name_hidden))
++        if (io->Information == FILE_SUPERSEDED ||
++            (io->Information != FILE_OPENED &&
++             ((attributes & (XATTR_ATTRIBS_MASK | FILE_ATTRIBUTE_READONLY)) || name_hidden)))
+         {
+             int fd, needs_close;
+ 
+-            /* set any DOS extended attributes */
+             if (!server_get_unix_fd( *handle, 0, &fd, &needs_close, NULL, NULL ))
+             {
+-                if (fd_set_dos_attrib( fd, attributes, TRUE ) == -1 && errno != ENOTSUP)
+-                    WARN( "Failed to set extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)",
+-                          errno, strerror( errno ) );
++                fd_set_create_attributes( fd, attributes, io->Information, name_hidden );
+                 if (needs_close) close( fd );
+             }
+         }
+@@ -6053,7 +6102,8 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+             if (atime.QuadPart || mtime.QuadPart)
+                 status = set_file_times( fd, &mtime, &atime );
+ 
+-            if (status == STATUS_SUCCESS)
++            /* without attributes, the file keeps those that it has */
++            if (status == STATUS_SUCCESS && info->FileAttributes)
+                 status = fd_set_file_info( fd, info->FileAttributes,
+                                            unix_name && is_hidden_file( unix_name ));
+ 
+diff --git a/server/fd.c b/server/fd.c
+index 46b284b..b9e8bac 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -2116,6 +2116,15 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+                 fd->unix_fd = open( name, O_RDONLY | (flags & ~(O_TRUNC | O_CREAT | O_EXCL)), *mode );
+         }
+ 
++        /* the attributes and times of a file can be changed without permission to write to it */
++        if ((errno == EACCES || errno == ETXTBSY) && !(flags & (O_TRUNC | O_EXCL)) &&
++            (access & FILE_WRITE_ATTRIBUTES) && !(access & (FILE_UNIX_WRITE_ACCESS & ~FILE_WRITE_ATTRIBUTES)))
++        {
++            int err = errno;
++            /* a file that does not exist could not be created: that is the error to report */
++            if ((fd->unix_fd = open( name, O_RDONLY | (flags & ~O_CREAT), *mode )) == -1) errno = err;
++        }
++
+         /* POSIX requires that open(2) throws EOPNOTSUPP when `path` is a Unix
+          * socket. *BSD throws EOPNOTSUPP in this case and the additional case of
+          * O_SHLOCK or O_EXLOCK being passed when `path` resides on a filesystem

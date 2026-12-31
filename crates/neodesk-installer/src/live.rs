@@ -2930,7 +2930,7 @@ mod tests {
 
     #[test]
     fn online_completion_packages_cover_every_pkgbuild_dependency() {
-        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let repo_root = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
         let pk_path = repo_root.join("packaging/arch/PKGBUILD");
         let live_pk_path = repo_root.join("packaging/repo/neodesk-live/PKGBUILD");
         let online_iso_path = repo_root.join("packaging/iso/packages.online.x86_64");

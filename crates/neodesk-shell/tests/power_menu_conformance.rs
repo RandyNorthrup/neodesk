@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 fn cases() -> &'static Value {
     static CASES: OnceLock<Value> = OnceLock::new();
     CASES.get_or_init(|| {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/power_menu_cases.json");
+        let file = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+            .join("../../tests/conformance/power_menu_cases.json");
         serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
     })
 }

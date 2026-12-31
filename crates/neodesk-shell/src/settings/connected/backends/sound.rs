@@ -652,15 +652,13 @@ impl Drop for Watch {
 mod tests {
     use super::*;
     use crate::settings::connected::fakes::{Recorder, pipewire_dump};
-    use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 
     const WAIT: Duration = Duration::from_secs(5);
 
     fn tool(folder: &Path, name: &str, script: &str) -> String {
         let path = folder.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(&path, &format!("#!/bin/sh\n{script}\n")).unwrap();
         path.display().to_string()
     }
 

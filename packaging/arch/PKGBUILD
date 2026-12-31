@@ -36,7 +36,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
 depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks' 'lib32-ocl-icd' 'lib32-opencl-mesa')
 install=neodesk.install
 backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check'
-        'etc/udisks2/mount_options.conf'
+        'etc/udisks2/mount_options.conf' 'etc/firefox/defaults/pref/neodesk.js'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
 # Only non-official AUR packages or optional third-party editors remain here.
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
@@ -117,6 +117,16 @@ package() {
 	install -Dm644 data/systemd/neodesk-restrictions.service "$pkgdir/usr/lib/systemd/system/neodesk-restrictions.service"
 	install -Dm644 data/systemd/neodesk-restrictions-time.service "$pkgdir/usr/lib/systemd/system/neodesk-restrictions-time.service"
 	install -Dm644 data/systemd/neodesk-restrictions-time.timer "$pkgdir/usr/lib/systemd/system/neodesk-restrictions-time.timer"
+	# Ad blocker: its service answers systemd-resolved before every lookup; off until it is switched on.
+	install -Dm755 target/release/neodesk-adblock "$pkgdir/usr/lib/neodesk/neodesk-adblock"
+	install -Dm644 -t "$pkgdir/usr/lib/systemd/system" data/systemd/neodesk-adblock.socket \
+		data/systemd/neodesk-adblock.service data/systemd/neodesk-adblock-update.service data/systemd/neodesk-adblock-update.timer
+	install -Dm644 data/os/sysusers/neodesk-adblock.conf "$pkgdir/usr/lib/sysusers.d/neodesk-adblock.conf"
+	install -Dm644 data/os/resolved/05-neodesk.conf "$pkgdir/usr/lib/systemd/resolved.conf.d/05-neodesk.conf"
+	install -Dm644 data/os/firefox/neodesk.js "$pkgdir/etc/firefox/defaults/pref/neodesk.js"
+	install -Dm644 data/adblock/blocked "$pkgdir/usr/share/neodesk/adblock/blocked"
+	install -Dm644 data/adblock/README.md "$pkgdir/usr/share/neodesk/adblock/README.md"
+	install -Dm644 data/adblock/LICENSE "$pkgdir/usr/share/licenses/$pkgname/adblock/LICENSE"
 	install -Dm644 data/systemd/neodesk-session.target "$pkgdir/usr/lib/systemd/user/neodesk-session.target"
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"

@@ -156,14 +156,38 @@ def test_calculator_centered_and_responsive(
             right_margin = logical_w - (ex + ew)
             assert left_margin > 300, f"calculator is left-aligned instead of centered (left={left_margin})"
             assert right_margin > 300, f"calculator is right-aligned instead of centered (right={right_margin})"
-            keypad_mid = (px + ex + ew) / 2.0
             mode_btn = btns.get("Calculator mode")
-            if mode_btn is not None:
-                mx, _my, mw, _mh = _extents(mode_btn)
-                header_mid = mx + mw / 2.0
-                assert abs(keypad_mid - header_mid) <= 12, (
-                    f"calculator keypad off-center vs header: keypad_mid={keypad_mid}, header_mid={header_mid}"
-                )
+            assert mode_btn is not None, "Calculator mode dropdown missing accessible name"
+            mx, _my, mw, _mh = _extents(mode_btn)
+            header_mid = mx + mw / 2.0
+            # GTK 4's Atspi.Component.get_extents(WINDOW) omits ancestor CSS padding/border (19 px across
+            # .calc-stage/.calc-card/.calc-grid vs 6 px on headerbar), shifting AT-SPI keypad extents left
+            # relative to the headerbar. Check the headerbar's own AT-SPI center AND the actual rendered
+            # pixels of the calculator card on screen so centering is verified without that 13 px artifact.
+            header_bars = [
+                _extents(n)
+                for n in _showing_nodes(shell)
+                if n.get("role") == "panel"
+                and _extents(n)[1] == 0
+                and _extents(n)[2] >= logical_w - 40
+                and 16 <= _extents(n)[3] <= 64
+            ]
+            assert header_bars, "calculator header bar missing from accessibility tree"
+            hx, _hy, hw, _hh = min(header_bars, key=lambda b: b[2])
+            header_bar_mid = hx + hw / 2.0
+            assert abs(header_mid - header_bar_mid) <= 6, (
+                f"calculator mode picker off-center in header: mode_mid={header_mid}, header_bar_mid={header_bar_mid}"
+            )
+            shot = shell.screen()
+            mid_y = logical_h // 2
+            bg = shot.at(20, mid_y)
+            card_xs = [x for x in range(20, logical_w - 20) if shot.at(x, mid_y) != bg]
+            assert card_xs, "calculator card not visible in rendered screenshot"
+            rendered_card_mid = (min(card_xs) + max(card_xs)) / 2.0
+            screen_mid = logical_w / 2.0
+            assert abs(rendered_card_mid - screen_mid) <= 6, (
+                f"calculator card off-center on screen: rendered_card_mid={rendered_card_mid}, screen_mid={screen_mid}"
+            )
         _assert_no_gtk_complaints(shell)
 
 

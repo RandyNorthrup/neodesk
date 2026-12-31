@@ -1,0 +1,15 @@
+[package]
+name = "neodesk-test-program"
+description = "Programs that the tests write and then run; for the tests only: nothing of it is packaged"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
