@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_listed_name_and_everything_below_it_is_blocked() {
-        let lists = Lists::read("# date: 2026-12-30\nads.example\ntrack.shop.example\n", "");
+        let lists = Lists::read("# date: 2026-12-30T12:00:00Z\nads.example\ntrack.shop.example\n", "");
         for name in ["ads.example", "ADS.example.", "a.b.ads.example", "track.shop.example", "x.track.shop.example"] {
             assert!(lists.blocks(name), "{name}");
         }
@@ -192,7 +192,9 @@ mod tests {
         let files = Files::below(dir.path());
         assert!(Lists::load(&files).is_err());
         let [updated, packaged] = files.blocked();
-        for (path, text) in [(&updated, "# date: 2027-01-01\n"), (&packaged, "# date: 2026-12-30\nads.example\n")] {
+        for (path, text) in
+            [(&updated, "# date: 2027-01-01T12:00:00Z\n"), (&packaged, "# date: 2026-12-30T12:00:00Z\nads.example\n")]
+        {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }

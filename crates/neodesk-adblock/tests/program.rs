@@ -109,7 +109,7 @@ fn write(path: &Path, text: &str) -> TestResult {
 fn the_service_answers_reloads_and_stops() -> TestResult {
     let dir = tempfile::tempdir()?;
     let files = Files::below(dir.path());
-    write(&files.updated(), "# date: 2026-12-30\nads.example\ntrack.example\n")?;
+    write(&files.updated(), "# date: 2026-12-30T12:00:00Z\nads.example\ntrack.example\n")?;
     let mut service = Service::start(dir.path())?;
     assert!(service.told("READY=1")?.contains("2 names"));
     service.told("WATCHDOG=1")?;
@@ -168,9 +168,10 @@ fn an_update_replaces_the_list_only_with_a_good_one() -> TestResult {
     let names = (0..60_000).map(|n| format!("||ads{n}.example^\n")).collect::<Vec<_>>().concat();
 
     assert!(!update()?, "nothing to download");
-    fs::write(&filter, format!("! Last modified: 2026-12-30T01:02:03Z\n{names}"))?;
+    fs::write(&filter, format!("! Last modified: 2026-12-30T12:00:00Z\n{names}"))?;
     assert!(update()?);
-    assert_eq!(files.status().list_date.as_deref(), Some("2026-12-30"));
+    assert!(fs::read_to_string(files.updated())?.starts_with("# date: 2026-12-30T12:00:00Z\n"));
+    assert!(files.status().list_date.is_some());
     let good = fs::read(files.updated())?;
 
     fs::write(&filter, "! Last modified: 2027-01-06T01:02:03Z\n||ads.example^\n")?;

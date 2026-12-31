@@ -17,6 +17,7 @@ use crate::{Environment, HelperError, SYSTEMCTL};
 const FIREWALL_CMD: &str = "/usr/bin/firewall-cmd";
 const DNS_DROPIN_NAME: &str = "10-neodesk-dns.conf";
 const NM_DNS_DROPIN_NAME: &str = "20-neodesk-dns.conf";
+const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
 const RESOLVED: &str = "systemd-resolved.service";
 /// The line in that file which says to stop `systemd-resolved` when it isn't needed any more.
 const RESOLVED_WAS_OFF: &str = "# systemd-resolved was off before.\n";
@@ -103,21 +104,35 @@ pub(crate) fn private_dns_is_on(env: &Environment<'_>) -> bool {
     env.resolved_dropin_dir.join(DNS_DROPIN_NAME).exists()
 }
 
+/// Run systemctl without its remarks about links it makes and units it should read again. The user sees them otherwise,
+/// in front of the reason why something failed.
+pub(crate) fn quiet_systemctl(env: &mut Environment<'_>, args: &[&str]) -> i32 {
+    let command: Vec<&str> =
+        std::iter::once(SYSTEMCTL).chain(args.iter().copied()).chain(["--quiet", "--no-warn"]).collect();
+    (env.run)(&command)
+}
+
+/// Let systemd read its units again without waiting for it: that takes up to a second, and nothing that was started or
+/// stopped before depends on it.
+pub(crate) fn reload_units_later(env: &mut Environment<'_>) {
+    let _ = (env.run)(&[SYSTEMD_RUN, "--quiet", "--no-block", "--collect", SYSTEMCTL, "daemon-reload"]);
+}
+
 /// Send every lookup through `systemd-resolved`, which encrypted DNS and the ad blocker need. The network's own DNS
 /// servers stay in use.
 pub(crate) fn use_resolved(env: &mut Environment<'_>) -> Result<(), HelperError> {
     if !env.nm_conf_dir.join(NM_DNS_DROPIN_NAME).exists() {
-        let ran_before = (env.run)(&[SYSTEMCTL, "is-enabled", "--quiet", RESOLVED]) == 0;
+        let ran_before = quiet_systemctl(env, &["is-enabled", RESOLVED]) == 0;
         let note = if ran_before { "" } else { RESOLVED_WAS_OFF };
         let body =
             format!("# Managed by NeoDesk Settings (encrypted DNS, ad blocker).\n{note}[main]\ndns=systemd-resolved\n");
         write_conf(&env.nm_conf_dir, NM_DNS_DROPIN_NAME, &body)?;
     }
-    let code = (env.run)(&[SYSTEMCTL, "enable", "--now", RESOLVED]);
+    let code = quiet_systemctl(env, &["enable", "--now", "--no-reload", RESOLVED]);
     if code != 0 {
         return Err(HelperError::Failed(format!("systemd-resolved failed to start (exit {code})")));
     }
-    let _ = (env.run)(&[SYSTEMCTL, "try-reload-or-restart", "NetworkManager.service"]);
+    let _ = quiet_systemctl(env, &["try-reload-or-restart", "NetworkManager.service"]);
     Ok(())
 }
 
@@ -126,11 +141,11 @@ pub(crate) fn release_resolved(env: &mut Environment<'_>) -> Result<(), HelperEr
     let conf = env.nm_conf_dir.join(NM_DNS_DROPIN_NAME);
     let Ok(body) = fs::read_to_string(&conf) else { return Ok(()) };
     fs::remove_file(&conf)?;
-    let _ = (env.run)(&[SYSTEMCTL, "try-reload-or-restart", "NetworkManager.service"]);
+    let _ = quiet_systemctl(env, &["try-reload-or-restart", "NetworkManager.service"]);
     if body.contains(RESOLVED_WAS_OFF) {
         // Its sockets would start it again at the next lookup.
-        let _ = (env.run)(&[SYSTEMCTL, "stop", "systemd-resolved*.socket"]);
-        let _ = (env.run)(&[SYSTEMCTL, "disable", "--now", RESOLVED]);
+        let _ = quiet_systemctl(env, &["stop", "systemd-resolved*.socket"]);
+        let _ = quiet_systemctl(env, &["disable", "--now", "--no-reload", RESOLVED]);
     }
     Ok(())
 }
@@ -142,8 +157,12 @@ pub(crate) fn dns_mode(mode: &str, env: &mut Environment<'_>) -> Result<(), Help
     }
     if let Some(body) = dns_dropin_body(mode) {
         write_conf(&env.resolved_dropin_dir, DNS_DROPIN_NAME, body)?;
-        use_resolved(env)?;
-        let _ = (env.run)(&[SYSTEMCTL, "restart", RESOLVED]);
+        let used = use_resolved(env);
+        if used.is_ok() {
+            let _ = quiet_systemctl(env, &["restart", RESOLVED]);
+        }
+        reload_units_later(env);
+        used?;
         let _ = writeln!(std::io::stdout(), "Encrypted Private DNS ({mode} DNS-over-TLS) enabled.");
     } else {
         if private_dns_is_on(env) {
@@ -152,7 +171,8 @@ pub(crate) fn dns_mode(mode: &str, env: &mut Environment<'_>) -> Result<(), Help
         if !env.adblock_files.status().on {
             release_resolved(env)?;
         }
-        let _ = (env.run)(&[SYSTEMCTL, "try-restart", RESOLVED]);
+        let _ = quiet_systemctl(env, &["try-restart", RESOLVED]);
+        reload_units_later(env);
         let _ = writeln!(std::io::stdout(), "DNS restored to automatic (network / DHCP default).");
     }
     Ok(())
