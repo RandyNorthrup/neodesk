@@ -1139,10 +1139,9 @@ impl NetworkFlyout {
                 updating_done.set(false);
                 sw_done.set_sensitive(true);
                 status_done.set_label(if actual { "On" } else { "Off" });
+                // The switch shows that it worked; a notification would only cover the flyout.
                 if let Some(msg) = error_msg {
                     flyout.say("Ad blocker", &msg, true);
-                } else {
-                    flyout.say(if actual { "Ad blocker on" } else { "Ad blocker off" }, "", false);
                 }
             });
             glib::Propagation::Stop
