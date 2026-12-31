@@ -42,7 +42,7 @@ index b311565..d90d957 100644
  		actctx.cbSize = sizeof(actctx);
  		actctx.hModule = COMDLG32_hInstance;
 diff --git a/dlls/comdlg32/filedlg.c b/dlls/comdlg32/filedlg.c
-index de7e938..120b746 100644
+index de7e938..757b310 100644
 --- a/dlls/comdlg32/filedlg.c
 +++ b/dlls/comdlg32/filedlg.c
 @@ -62,6 +62,7 @@
@@ -53,7 +53,7 @@ index de7e938..120b746 100644
  #include "cderr.h"
  #include "shellapi.h"
  #include "shlobj.h"
-@@ -532,6 +533,334 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
+@@ -532,6 +533,369 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
   *
   * Call GetFileName95 with this structure and clean the memory.
   */
@@ -86,6 +86,9 @@ index de7e938..120b746 100644
 +    if (flags & (OFN_ENABLEHOOK | OFN_ENABLETEMPLATE | OFN_ENABLETEMPLATEHANDLE))
 +        return FALSE;
 +    if (dlg_type == OPEN_DIALOG && (!(flags & OFN_FILEMUSTEXIST) || (flags & OFN_CREATEPROMPT)))
++        return FALSE;
++    /* Legacy Win3.1 space-delimited multiselect requires 8.3 short paths; keep built-in dialog. */
++    if ((flags & OFN_ALLOWMULTISELECT) && !(flags & OFN_EXPLORER))
 +        return FALSE;
 +
 +    memset(&req, 0, sizeof(req));
@@ -144,9 +147,23 @@ index de7e938..120b746 100644
 +                {
 +                    UINT ncap = filter_cap ? filter_cap * 2 : 8;
 +                    struct neodesk_chooser_filter *nf = realloc(filters, ncap * sizeof(*nf));
-+                    WCHAR **ns = realloc(owned_filter_strs, ncap * 2 * sizeof(WCHAR *));
-+                    if (!nf || !ns) break;
++                    WCHAR **ns;
++                    if (!nf)
++                    {
++                        free(title_w); free(init_dir_w); free(init_file_w); free(def_ext_w);
++                        for (i = 0; i < owned_str_count; i++) free(owned_filter_strs[i]);
++                        free(owned_filter_strs); free(filters);
++                        return FALSE;
++                    }
 +                    filters = nf;
++                    ns = realloc(owned_filter_strs, ncap * 2 * sizeof(WCHAR *));
++                    if (!ns)
++                    {
++                        free(title_w); free(init_dir_w); free(init_file_w); free(def_ext_w);
++                        for (i = 0; i < owned_str_count; i++) free(owned_filter_strs[i]);
++                        free(owned_filter_strs); free(filters);
++                        return FALSE;
++                    }
 +                    owned_filter_strs = ns;
 +                    filter_cap = ncap;
 +                }
@@ -172,9 +189,15 @@ index de7e938..120b746 100644
 +        {
 +            if (!init_dir_w)
 +            {
-+                *sep = 0;
-+                init_dir_w = wcsdup(init_file_w);
-+                *sep = '\\';
++                size_t dir_len = (size_t)(sep - init_file_w);
++                if (dir_len == 0 || (dir_len == 2 && init_file_w[1] == ':'))
++                    dir_len++; /* preserve trailing separator for "\" and drive roots like "C:\" */
++                init_dir_w = malloc((dir_len + 1) * sizeof(WCHAR));
++                if (init_dir_w)
++                {
++                    memcpy(init_dir_w, init_file_w, dir_len * sizeof(WCHAR));
++                    init_dir_w[dir_len] = 0;
++                }
 +            }
 +            req.initial_name = sep + 1;
 +        }
@@ -239,6 +262,18 @@ index de7e938..120b746 100644
 +                {
 +                    *ret_out = FALSE;
 +                    break;
++                }
++                if (req.is_save &&
++                    !neodesk_validate_save_parent(req.owner, req.title, single,
++                                                  (flags & OFN_PATHMUSTEXIST) != 0))
++                {
++                    const WCHAR *fname = PathFindFileNameW(single);
++                    free(retry_name);
++                    retry_name = (fname && *fname) ? wcsdup(fname) : NULL;
++                    if (retry_name) req.initial_name = retry_name;
++                    free(single);
++                    neodesk_free_chooser_result(&res);
++                    continue;
 +                }
 +                if (req.is_save &&
 +                    !neodesk_confirm_save_overwrite(req.owner, req.title, res.paths[0], single,
@@ -388,7 +423,7 @@ index de7e938..120b746 100644
  static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
  {
      WCHAR *current_dir = NULL;
-@@ -545,17 +874,20 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
+@@ -545,17 +909,20 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
          GetCurrentDirectoryW(MAX_PATH, current_dir);
      }
  
@@ -419,7 +454,7 @@ index de7e938..120b746 100644
      }
  
      /* set the lpstrFileTitle */
-@@ -3330,6 +3662,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
+@@ -3330,6 +3697,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
      {
        while (S_OK == IEnumIDList_Next(lpeRoot, 1, &pidlTmp, NULL))
        {
@@ -437,7 +472,7 @@ index de7e938..120b746 100644
  
  	/* If the unixfs extension is rooted, we don't expand the drives by default */
 diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
-index 632648f..1630cb0 100644
+index 632648f..5d71e7f 100644
 --- a/dlls/comdlg32/itemdlg.c
 +++ b/dlls/comdlg32/itemdlg.c
 @@ -32,6 +32,7 @@
@@ -493,10 +528,143 @@ index 632648f..1630cb0 100644
  static HRESULT events_OnOverwrite(FileDialogImpl *This, IShellItem *shellitem)
  {
      ULONG_PTR ctx_cookie = 0;
-@@ -3865,17 +3897,282 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
+@@ -764,11 +796,14 @@ static HRESULT on_default_action(FileDialogImpl *This)
+         break;
+ 
+     case ONOPEN_BROWSE:
+-        hr = IExplorerBrowser_BrowseToObject(This->peb, (IUnknown*)psf_parent, SBSP_DEFBROWSER);
+-        if(FAILED(hr))
+-            ERR("Failed to browse to directory: %08lx\n", hr);
+-
+-        IShellFolder_Release(psf_parent);
++        if (This->peb)
++        {
++            hr = IExplorerBrowser_BrowseToObject(This->peb, (IUnknown*)psf_parent, SBSP_DEFBROWSER);
++            if(FAILED(hr))
++                ERR("Failed to browse to directory: %08lx\n", hr);
++        }
++        if (psf_parent)
++            IShellFolder_Release(psf_parent);
+         break;
+ 
+     case ONOPEN_OPEN:
+@@ -3865,17 +3900,469 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
      return FALSE;
  }
  
++static const WCHAR neodesk_proxy_classW[] = L"NeodeskFileDlgProxy";
++
++static LRESULT CALLBACK neodesk_itemdlg_proxy_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
++{
++    FileDialogImpl *This = (FileDialogImpl *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
++
++    switch (msg)
++    {
++    case WM_CREATE:
++    {
++        CREATESTRUCTW *cs = (CREATESTRUCTW *)lparam;
++        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
++        return 0;
++    }
++    case WM_COMMAND:
++        if (!This || !This->native_cancel) break;
++        if (LOWORD(wparam) == IDC_FILETYPE && HIWORD(wparam) == CBN_SELCHANGE)
++        {
++            HWND combo = (HWND)lparam;
++            LRESULT sel = SendMessageW(combo, CB_GETCURSEL, 0, 0);
++            if (sel >= 0 && (UINT)sel < This->filterspec_count && (UINT)sel != This->filetypeindex)
++            {
++                This->filetypeindex = (UINT)sel;
++                if (This->filterspecs && This->filterspecs[This->filetypeindex].pszSpec)
++                    set_current_filter(This, This->filterspecs[This->filetypeindex].pszSpec);
++                events_OnTypeChange(This);
++            }
++            return 0;
++        }
++        if (LOWORD(wparam) == IDCANCEL)
++        {
++            This->native_cancel->close_hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++            InterlockedExchange(&This->native_cancel->cancelled, 1);
++            if (This->native_cancel->wake_event) SetEvent(This->native_cancel->wake_event);
++            return 0;
++        }
++        if (LOWORD(wparam) == IDOK)
++        {
++            if (on_default_action(This) == S_OK)
++            {
++                This->native_cancel->close_hr = S_OK;
++                InterlockedExchange(&This->native_cancel->cancelled, 1);
++                if (This->native_cancel->wake_event) SetEvent(This->native_cancel->wake_event);
++            }
++            return 0;
++        }
++        break;
++    case WM_CLOSE:
++        if (This && This->native_cancel)
++        {
++            This->native_cancel->close_hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++            InterlockedExchange(&This->native_cancel->cancelled, 1);
++            if (This->native_cancel->wake_event) SetEvent(This->native_cancel->wake_event);
++        }
++        return 0;
++    }
++    return DefWindowProcW(hwnd, msg, wparam, lparam);
++}
++
++static HWND create_neodesk_proxy_window(FileDialogImpl *This, HWND parent)
++{
++    WNDCLASSW wc;
++    HWND hwnd;
++
++    if (!GetClassInfoW(COMDLG32_hInstance, neodesk_proxy_classW, &wc))
++    {
++        memset(&wc, 0, sizeof(wc));
++        wc.lpfnWndProc = neodesk_itemdlg_proxy_wndproc;
++        wc.hInstance = COMDLG32_hInstance;
++        wc.lpszClassName = neodesk_proxy_classW;
++        RegisterClassW(&wc);
++    }
++
++    hwnd = CreateWindowExW(0, neodesk_proxy_classW, This->custom_title ? This->custom_title : L"",
++                           WS_POPUP, 0, 0, 0, 0, parent, NULL, COMDLG32_hInstance, This);
++    if (hwnd && This->filterspec_count && This->filterspecs)
++    {
++        HWND combo = CreateWindowExW(0, L"COMBOBOX", NULL, WS_CHILD | CBS_DROPDOWNLIST,
++                                     0, 0, 100, 100, hwnd, (HMENU)IDC_FILETYPE, COMDLG32_hInstance, NULL);
++        if (combo)
++        {
++            UINT i;
++            for (i = 0; i < This->filterspec_count; i++)
++                SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)This->filterspecs[i].pszName);
++            SendMessageW(combo, CB_SETCURSEL, This->filetypeindex, 0);
++        }
++    }
++    return hwnd;
++}
++
++static void init_neodesk_initial_folder(FileDialogImpl *This)
++{
++    IShellItem *initial = This->psi_setfolder ? This->psi_setfolder :
++                          (This->psi_folder ? This->psi_folder : This->psi_defaultfolder);
++
++    if (initial)
++    {
++        if (This->psi_folder != initial)
++        {
++            if (This->psi_folder) IShellItem_Release(This->psi_folder);
++            This->psi_folder = initial;
++            IShellItem_AddRef(This->psi_folder);
++        }
++        return;
++    }
++
++    {
++        WCHAR cwd[MAX_PATH];
++        if (GetCurrentDirectoryW(ARRAY_SIZE(cwd), cwd) > 0)
++            SHCreateItemFromParsingName(cwd, NULL, &IID_IShellItem, (void **)&This->psi_folder);
++    }
++}
++
 +static HRESULT try_neodesk_item_dialog(FileDialogImpl *This, HWND parent)
 +{
 +    struct neodesk_chooser_request req;
@@ -505,9 +673,10 @@ index 632648f..1630cb0 100644
 +    struct neodesk_chooser_filter *filters = NULL;
 +    LPWSTR folder_path = NULL;
 +    WCHAR *retry_folder = NULL, *retry_name = NULL;
-+    IShellItem *init_folder;
-+    HRESULT hr;
++    HWND proxy_hwnd = NULL;
++    HRESULT hr = E_NOTIMPL;
 +    UINT i;
++    MSG msg;
 +
 +    /* Stay on Wine's dialog when the app added custom controls via IFileDialogCustomize
 +     * or asks for an Open dialog that allows nonexistent filenames / create prompt. */
@@ -516,9 +685,49 @@ index 632648f..1630cb0 100644
 +    if (This->dlg_type == ITEMDLG_TYPE_OPEN && !(This->options & FOS_PICKFOLDERS) &&
 +        (!(This->options & FOS_FILEMUSTEXIST) || (This->options & FOS_CREATEPROMPT)))
 +        return E_NOTIMPL;
++    if (!neodesk_portal_available())
++        return E_NOTIMPL;
++
++    init_neodesk_initial_folder(This);
++    if (!This->current_filter && This->filterspec_count && This->filterspecs)
++    {
++        UINT idx = (This->filetypeindex < This->filterspec_count) ? This->filetypeindex : 0;
++        if (This->filterspecs[idx].pszSpec)
++            set_current_filter(This, This->filterspecs[idx].pszSpec);
++    }
 +
 +    memset(&req, 0, sizeof(req));
 +    memset(&cancel, 0, sizeof(cancel));
++    cancel.wake_event = CreateEventW(NULL, TRUE, FALSE, NULL);
++    proxy_hwnd = create_neodesk_proxy_window(This, parent);
++
++    This->dlg_hwnd = proxy_hwnd;
++    This->native_cancel = &cancel;
++
++    /* Deliver initial Windows lifecycle events before opening the native chooser. */
++    if (This->psi_folder)
++    {
++        events_OnFolderChanging(This, This->psi_folder);
++        events_OnFolderChange(This);
++    }
++    if (This->filterspec_count)
++        events_OnTypeChange(This);
++
++    if (proxy_hwnd)
++    {
++        while (PeekMessageW(&msg, proxy_hwnd, 0, 0, PM_REMOVE))
++        {
++            TranslateMessage(&msg);
++            DispatchMessageW(&msg);
++        }
++    }
++
++    if (InterlockedCompareExchange(&cancel.cancelled, 0, 0))
++    {
++        hr = cancel.close_hr;
++        goto cleanup;
++    }
++
 +    req.owner = parent;
 +    req.is_save = (This->dlg_type == ITEMDLG_TYPE_SAVE);
 +    req.multiple = !req.is_save && (This->options & FOS_ALLOWMULTISELECT) != 0;
@@ -528,9 +737,7 @@ index 632648f..1630cb0 100644
 +    req.initial_name = This->set_filename;
 +    req.cancel = &cancel;
 +
-+    init_folder = This->psi_setfolder ? This->psi_setfolder :
-+                  (This->psi_folder ? This->psi_folder : This->psi_defaultfolder);
-+    if (init_folder && SUCCEEDED(IShellItem_GetDisplayName(init_folder, SIGDN_FILESYSPATH, &folder_path)))
++    if (This->psi_folder && SUCCEEDED(IShellItem_GetDisplayName(This->psi_folder, SIGDN_FILESYSPATH, &folder_path)))
 +        req.initial_folder = folder_path;
 +
 +    if (This->filterspec_count && This->filterspecs)
@@ -552,7 +759,6 @@ index 632648f..1630cb0 100644
 +    else
 +        req.current_filter = (UINT)-1;
 +
-+    This->native_cancel = &cancel;
 +    for (;;)
 +    {
 +        BOOL retry_save = FALSE;
@@ -568,6 +774,8 @@ index 632648f..1630cb0 100644
 +            if (This->filetypeindex != new_idx)
 +            {
 +                This->filetypeindex = new_idx;
++                if (This->filterspecs && This->filterspecs[new_idx].pszSpec)
++                    set_current_filter(This, This->filterspecs[new_idx].pszSpec);
 +                events_OnTypeChange(This);
 +                if (InterlockedCompareExchange(&cancel.cancelled, 0, 0))
 +                {
@@ -596,6 +804,17 @@ index 632648f..1630cb0 100644
 +                    neodesk_free_chooser_result(&res);
 +                    hr = E_OUTOFMEMORY;
 +                    break;
++                }
++                if (!neodesk_validate_save_parent(parent, This->custom_title, save_final,
++                                                  (This->options & FOS_PATHMUSTEXIST) != 0))
++                {
++                    const WCHAR *fname = PathFindFileNameW(save_final);
++                    free(retry_name);
++                    retry_name = (fname && *fname) ? wcsdup(fname) : NULL;
++                    if (retry_name) req.initial_name = retry_name;
++                    free(save_final);
++                    neodesk_free_chooser_result(&res);
++                    continue;
 +                }
 +                if (This->options & FOS_OVERWRITEPROMPT)
 +                {
@@ -706,18 +925,36 @@ index 632648f..1630cb0 100644
 +                    IShellItem *new_folder = NULL;
 +                    if (SUCCEEDED(SHCreateItemFromParsingName(dir_buf, NULL, &IID_IShellItem, (void **)&new_folder)))
 +                    {
++                        int order = 1;
++                        BOOL folder_changed = !This->psi_folder ||
++                            FAILED(IShellItem_Compare(new_folder, This->psi_folder, SICHINT_CANONICAL, &order)) ||
++                            order != 0;
++                        if (folder_changed)
++                            events_OnFolderChanging(This, new_folder);
 +                        if (This->psi_folder) IShellItem_Release(This->psi_folder);
 +                        This->psi_folder = new_folder;
++                        if (folder_changed)
++                            events_OnFolderChange(This);
 +                    }
 +                    if (!(This->options & FOS_NOCHANGEDIR))
 +                        SetCurrentDirectoryW(dir_buf);
 +                }
++                if (This->psia_selection) IShellItemArray_Release(This->psia_selection);
++                This->psia_selection = This->psia_results;
++                if (This->psia_selection) IShellItemArray_AddRef(This->psia_selection);
++                events_OnSelectionChange(This);
 +            }
 +            free(first_final);
 +        }
 +
 +        neodesk_free_chooser_result(&res);
 +        if (FAILED(hr)) break;
++
++        if (InterlockedCompareExchange(&cancel.cancelled, 0, 0))
++        {
++            hr = cancel.close_hr;
++            break;
++        }
 +
 +        if (events_OnFileOk(This) == S_FALSE)
 +        {
@@ -741,7 +978,12 @@ index 632648f..1630cb0 100644
 +        if (retry_save) continue;
 +        break;
 +    }
++
++cleanup:
 +    This->native_cancel = NULL;
++    This->dlg_hwnd = NULL;
++    if (proxy_hwnd) DestroyWindow(proxy_hwnd);
++    if (cancel.wake_event) CloseHandle(cancel.wake_event);
 +
 +    free(retry_folder);
 +    free(retry_name);
@@ -777,24 +1019,28 @@ index 632648f..1630cb0 100644
      if (COMDLG32_hActCtx != INVALID_HANDLE_VALUE)
          ActivateActCtx(COMDLG32_hActCtx, &ctx_cookie);
  
-@@ -4408,6 +4705,11 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
+@@ -4406,7 +4893,14 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
+     FileDialogImpl *This = impl_from_IFileDialog2(iface);
+     TRACE("%p (0x%08lx)\n", This, hr);
  
-     if(This->dlg_hwnd)
-         EndDialog(This->dlg_hwnd, hr);
-+    else if (This->native_cancel)
+-    if(This->dlg_hwnd)
++    if (This->native_cancel)
 +    {
 +        This->native_cancel->close_hr = hr;
 +        InterlockedExchange(&This->native_cancel->cancelled, 1);
++        if (This->native_cancel->wake_event)
++            SetEvent(This->native_cancel->wake_event);
 +    }
++    else if(This->dlg_hwnd)
+         EndDialog(This->dlg_hwnd, hr);
  
      return S_OK;
- }
 diff --git a/dlls/comdlg32/neodesk_chooser.c b/dlls/comdlg32/neodesk_chooser.c
 new file mode 100644
-index 0000000..3f4ee56
+index 0000000..4c5c557
 --- /dev/null
 +++ b/dlls/comdlg32/neodesk_chooser.c
-@@ -0,0 +1,630 @@
+@@ -0,0 +1,723 @@
 +/*
 + * Native NeoDesk File Explorer dialog bridge for comdlg32 (PE side)
 + *
@@ -1115,6 +1361,35 @@ index 0000000..3f4ee56
 +    }
 +}
 +
++BOOL neodesk_validate_save_parent(HWND owner, const WCHAR *title, const WCHAR *final_path,
++                                  BOOL path_must_exist)
++{
++    WCHAR *dir_copy;
++    DWORD attrs;
++    WCHAR msg[MAX_PATH + 128];
++
++    if (!path_must_exist || !final_path || !*final_path)
++        return TRUE;
++
++    dir_copy = wcsdup(final_path);
++    if (!dir_copy) return FALSE;
++    if (!PathRemoveFileSpecW(dir_copy) || !dir_copy[0])
++    {
++        free(dir_copy);
++        return TRUE;
++    }
++    attrs = GetFileAttributesW(dir_copy);
++    free(dir_copy);
++    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY))
++        return TRUE;
++
++    swprintf(msg, ARRAY_SIZE(msg),
++             L"%s\nPath does not exist.\nCheck the path and try again.",
++             final_path);
++    MessageBoxW(owner, msg, (title && *title) ? title : L"Save As", MB_OK | MB_ICONWARNING);
++    return FALSE;
++}
++
 +BOOL neodesk_confirm_save_overwrite(HWND owner, const WCHAR *title, const WCHAR *orig_path,
 +                                    const WCHAR *final_path, BOOL prompt_overwrite)
 +{
@@ -1216,6 +1491,32 @@ index 0000000..3f4ee56
 +    return out;
 +}
 +
++BOOL neodesk_portal_available(void)
++{
++    struct portal_avail_params avail = { 0, 0 };
++    if (COMDLG32_UNIX_CALL(portal_available, &avail) != STATUS_SUCCESS)
++        return FALSE;
++    return avail.available != 0;
++}
++
++struct portal_waiter_ctx
++{
++    UINT64 request_id;
++    HANDLE done_event;
++};
++
++static DWORD WINAPI neodesk_portal_waiter_proc(void *arg)
++{
++    struct portal_waiter_ctx *ctx = arg;
++    struct portal_wait_params wp;
++
++    wp.request_id = ctx->request_id;
++    COMDLG32_UNIX_CALL(portal_wait, &wp);
++    SetEvent(ctx->done_event);
++    free(ctx);
++    return 0;
++}
++
 +HRESULT neodesk_run_file_chooser(const struct neodesk_chooser_request *req,
 +                                 struct neodesk_chooser_result *res)
 +{
@@ -1227,6 +1528,8 @@ index 0000000..3f4ee56
 +    char *unix_folder = NULL;
 +    HWND root_owner = NULL;
 +    BOOL owner_was_enabled = FALSE;
++    HANDLE done_event = NULL, waiter_thread = NULL;
++    BOOL own_event = FALSE;
 +    char *out_buf = NULL;
 +    UINT32 out_cap = 4096;
 +    UINT i;
@@ -1300,6 +1603,28 @@ index 0000000..3f4ee56
 +        COMDLG32_UNIX_CALL(portal_cancel, &cp);
 +        hr = E_OUTOFMEMORY;
 +        goto cleanup_owner;
++    }
++
++    if (req->cancel && req->cancel->wake_event)
++    {
++        done_event = req->cancel->wake_event;
++        ResetEvent(done_event);
++    }
++    else
++    {
++        done_event = CreateEventW(NULL, TRUE, FALSE, NULL);
++        own_event = TRUE;
++    }
++    if (done_event)
++    {
++        struct portal_waiter_ctx *wctx = malloc(sizeof(*wctx));
++        if (wctx)
++        {
++            wctx->request_id = start.request_id;
++            wctx->done_event = done_event;
++            waiter_thread = CreateThread(NULL, 0, neodesk_portal_waiter_proc, wctx, 0, NULL);
++            if (!waiter_thread) free(wctx);
++        }
 +    }
 +
 +    for (;;)
@@ -1411,10 +1736,24 @@ index 0000000..3f4ee56
 +            TranslateMessage(&msg);
 +            DispatchMessageW(&msg);
 +        }
-+        MsgWaitForMultipleObjects(0, NULL, FALSE, 15, QS_ALLINPUT);
++        if (req->cancel && InterlockedCompareExchange(&req->cancel->cancelled, 0, 0))
++            continue;
++        if (done_event && waiter_thread)
++            MsgWaitForMultipleObjects(1, &done_event, FALSE, INFINITE, QS_ALLINPUT);
++        else
++            MsgWaitForMultipleObjects(0, NULL, FALSE, 15, QS_ALLINPUT);
 +    }
 +
 +done_loop:
++    if (waiter_thread)
++    {
++        struct portal_cancel_params cp = { start.request_id };
++        COMDLG32_UNIX_CALL(portal_cancel, &cp);
++        WaitForSingleObject(waiter_thread, 5000);
++        CloseHandle(waiter_thread);
++    }
++    if (own_event && done_event)
++        CloseHandle(done_event);
 +    free(out_buf);
 +
 +cleanup_owner:
@@ -1427,10 +1766,10 @@ index 0000000..3f4ee56
 +}
 diff --git a/dlls/comdlg32/neodesk_chooser.h b/dlls/comdlg32/neodesk_chooser.h
 new file mode 100644
-index 0000000..2f4ca12
+index 0000000..16ef20d
 --- /dev/null
 +++ b/dlls/comdlg32/neodesk_chooser.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,85 @@
 +/*
 + * Native NeoDesk File Explorer dialog bridge for comdlg32
 + *
@@ -1469,6 +1808,7 @@ index 0000000..2f4ca12
 +{
 +    LONG cancelled;
 +    HRESULT close_hr;
++    HANDLE wake_event;
 +};
 +
 +struct neodesk_chooser_request
@@ -1499,6 +1839,7 @@ index 0000000..2f4ca12
 + *   HRESULT_FROM_WIN32(ERROR_CANCELLED) -> user cancelled
 + *   E_NOTIMPL                      -> native portal unavailable, fall back to Wine dialog
 + */
++BOOL neodesk_portal_available(void);
 +HRESULT neodesk_run_file_chooser(const struct neodesk_chooser_request *req,
 +                                 struct neodesk_chooser_result *res);
 +void neodesk_free_chooser_result(struct neodesk_chooser_result *res);
@@ -1508,16 +1849,18 @@ index 0000000..2f4ca12
 +WCHAR *neodesk_apply_save_extension(const WCHAR *path, const WCHAR *default_ext, const WCHAR *active_spec);
 +
 +/* Prompt before overwriting when extension appending changed the path to an existing file. */
++BOOL neodesk_validate_save_parent(HWND owner, const WCHAR *title, const WCHAR *final_path,
++                                  BOOL path_must_exist);
 +BOOL neodesk_confirm_save_overwrite(HWND owner, const WCHAR *title, const WCHAR *orig_path,
 +                                    const WCHAR *final_path, BOOL prompt_overwrite);
 +
 +#endif /* __COMDLG32_NEODESK_CHOOSER_H */
 diff --git a/dlls/comdlg32/portal.c b/dlls/comdlg32/portal.c
 new file mode 100644
-index 0000000..1ecec17
+index 0000000..79bb03d
 --- /dev/null
 +++ b/dlls/comdlg32/portal.c
-@@ -0,0 +1,1232 @@
+@@ -0,0 +1,1359 @@
 +/*
 + * Native XDG FileChooser portal backend for comdlg32
 + *
@@ -2256,6 +2599,118 @@ index 0000000..1ecec17
 +    return TRUE;
 +}
 +
++static BOOL get_bus_connection_uint32(DBusConnection *conn, const char *method,
++                                      const char *unique_name, dbus_uint32_t *out_val)
++{
++    DBusMessage *msg, *reply;
++    DBusMessageIter args;
++    DBusError err;
++    dbus_uint32_t val = 0;
++
++    msg = p_dbus_message_new_method_call("org.freedesktop.DBus",
++                                         "/org/freedesktop/DBus",
++                                         "org.freedesktop.DBus",
++                                         method);
++    if (!msg) return FALSE;
++    p_dbus_message_iter_init_append(msg, &args);
++    if (!p_dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &unique_name))
++    {
++        p_dbus_message_unref(msg);
++        return FALSE;
++    }
++
++    p_dbus_error_init(&err);
++    reply = p_dbus_connection_send_with_reply_and_block(conn, msg, 5000, &err);
++    p_dbus_message_unref(msg);
++    if (!reply || p_dbus_error_is_set(&err))
++    {
++        p_dbus_error_free(&err);
++        if (reply) p_dbus_message_unref(reply);
++        return FALSE;
++    }
++    if (!p_dbus_message_iter_init(reply, &args) ||
++        p_dbus_message_iter_get_arg_type(&args) != DBUS_TYPE_UINT32)
++    {
++        p_dbus_message_unref(reply);
++        return FALSE;
++    }
++    p_dbus_message_iter_get_basic(&args, &val);
++    p_dbus_message_unref(reply);
++    *out_val = val;
++    return TRUE;
++}
++
++static BOOL verify_trusted_portal_owner(DBusConnection *conn, const char *owner)
++{
++    static const char *const allowed_paths[] = {
++        "/usr/lib/xdg-desktop-portal",
++        "/usr/libexec/xdg-desktop-portal",
++    };
++    dbus_uint32_t uid = 0, pid = 0;
++    char proc_exe[64], exe_path[PATH_MAX];
++    struct stat exe_st, path_st, dir_st;
++    ssize_t len;
++    int exe_fd;
++    size_t i;
++    const char *matched_dir = NULL;
++
++    if (!get_bus_connection_uint32(conn, "GetConnectionUnixUser", owner, &uid))
++        return FALSE;
++    if ((uid_t)uid != geteuid() && uid != 0)
++        return FALSE;
++
++    if (!get_bus_connection_uint32(conn, "GetConnectionUnixProcessID", owner, &pid) || !pid)
++        return FALSE;
++
++    snprintf(proc_exe, sizeof(proc_exe), "/proc/%u/exe", (unsigned int)pid);
++    exe_fd = open(proc_exe, O_RDONLY | O_CLOEXEC);
++    if (exe_fd < 0) return FALSE;
++    if (fstat(exe_fd, &exe_st) != 0)
++    {
++        close(exe_fd);
++        return FALSE;
++    }
++    len = readlink(proc_exe, exe_path, sizeof(exe_path) - 1);
++    close(exe_fd);
++    if (len <= 0) return FALSE;
++    exe_path[len] = 0;
++
++    if (!S_ISREG(exe_st.st_mode) || exe_st.st_uid != 0 || (exe_st.st_mode & (S_IWGRP | S_IWOTH)))
++        return FALSE;
++
++    for (i = 0; i < sizeof(allowed_paths) / sizeof(allowed_paths[0]); i++)
++    {
++        if (!strcmp(exe_path, allowed_paths[i]))
++        {
++            matched_dir = (i == 0) ? "/usr/lib" : "/usr/libexec";
++            break;
++        }
++    }
++    if (!matched_dir) return FALSE;
++
++    if (stat(exe_path, &path_st) != 0 ||
++        path_st.st_dev != exe_st.st_dev || path_st.st_ino != exe_st.st_ino)
++        return FALSE;
++
++    if (stat(matched_dir, &dir_st) != 0 ||
++        !S_ISDIR(dir_st.st_mode) || dir_st.st_uid != 0 || (dir_st.st_mode & (S_IWGRP | S_IWOTH)))
++        return FALSE;
++
++    return TRUE;
++}
++
++static BOOL get_trusted_portal_owner(DBusConnection *conn, char *out, size_t out_cap)
++{
++    if (!get_bus_name_owner(conn, "org.freedesktop.portal.Desktop", out, out_cap))
++        return FALSE;
++    if (!verify_trusted_portal_owner(conn, out))
++    {
++        out[0] = 0;
++        return FALSE;
++    }
++    return TRUE;
++}
++
 +static void generate_handle_token(char *buf, size_t cap, UINT64 req_id)
 +{
 +    unsigned char rnd[16];
@@ -2348,7 +2803,7 @@ index 0000000..1ecec17
 +        const char *returned_path = NULL;
 +        const char *reply_sender = NULL;
 +
-+        if (!get_bus_name_owner(conn, "org.freedesktop.portal.Desktop", portal_owner, sizeof(portal_owner)))
++        if (!get_trusted_portal_owner(conn, portal_owner, sizeof(portal_owner)))
 +            goto unavailable;
 +
 +        generate_handle_token(token, sizeof(token), req->id);
@@ -2534,12 +2989,9 @@ index 0000000..1ecec17
 +        return STATUS_SUCCESS;
 +    }
 +    p_dbus_connection_set_exit_on_disconnect(conn, FALSE);
-+    ok = p_dbus_bus_name_has_owner(conn, "org.freedesktop.portal.Desktop", &err);
-+    if (p_dbus_error_is_set(&err)) { p_dbus_error_free(&err); ok = FALSE; }
-+    if (!ok)
 +    {
-+        ok = p_dbus_bus_name_has_owner(conn, "org.freedesktop.impl.portal.desktop.neodesk", &err);
-+        if (p_dbus_error_is_set(&err)) { p_dbus_error_free(&err); ok = FALSE; }
++        char portal_owner[128];
++        ok = get_trusted_portal_owner(conn, portal_owner, sizeof(portal_owner));
 +    }
 +    p_dbus_connection_close(conn);
 +    p_dbus_connection_unref(conn);
@@ -2665,6 +3117,20 @@ index 0000000..1ecec17
 +    return STATUS_SUCCESS;
 +}
 +
++static NTSTATUS portal_wait(void *args)
++{
++    struct portal_wait_params *p = args;
++    struct portal_request *req = find_and_optionally_remove(p->request_id, FALSE);
++
++    if (!req) return STATUS_SUCCESS;
++    pthread_mutex_lock(&req->lock);
++    while (req->state == NEODESK_PORTAL_STATE_PENDING && !req->cancel_requested && !req->worker_done)
++        pthread_cond_wait(&req->done_cond, &req->lock);
++    pthread_mutex_unlock(&req->lock);
++    release_request(req);
++    return STATUS_SUCCESS;
++}
++
 +static NTSTATUS portal_cancel(void *args)
 +{
 +    struct portal_cancel_params *p = args;
@@ -2678,6 +3144,7 @@ index 0000000..1ecec17
 +
 +    pthread_mutex_lock(&req->lock);
 +    req->cancel_requested = TRUE;
++    pthread_cond_broadcast(&req->done_cond);
 +    while (!req->close_sent && !req->worker_done)
 +    {
 +        if (pthread_cond_timedwait(&req->done_cond, &req->lock, &ts) == ETIMEDOUT)
@@ -2699,6 +3166,7 @@ index 0000000..1ecec17
 +
 +static NTSTATUS portal_start(void *args) { return STATUS_NOT_SUPPORTED; }
 +static NTSTATUS portal_poll(void *args) { return STATUS_NOT_SUPPORTED; }
++static NTSTATUS portal_wait(void *args) { return STATUS_SUCCESS; }
 +static NTSTATUS portal_cancel(void *args) { return STATUS_SUCCESS; }
 +
 +#endif /* SONAME_LIBDBUS_1 */
@@ -2730,6 +3198,7 @@ index 0000000..1ecec17
 +    portal_available,
 +    portal_start,
 +    portal_poll,
++    portal_wait,
 +    portal_cancel,
 +    portal_realpath,
 +};
@@ -2743,6 +3212,7 @@ index 0000000..1ecec17
 +    portal_available,
 +    portal_start,
 +    portal_poll,
++    portal_wait,
 +    portal_cancel,
 +    portal_realpath,
 +};
@@ -2752,10 +3222,10 @@ index 0000000..1ecec17
 +#endif /* _WIN64 */
 diff --git a/dlls/comdlg32/unixlib.h b/dlls/comdlg32/unixlib.h
 new file mode 100644
-index 0000000..dea75c5
+index 0000000..478eecb
 --- /dev/null
 +++ b/dlls/comdlg32/unixlib.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,98 @@
 +/*
 + * Native desktop file dialog portal Unix library interface
 + *
@@ -2822,6 +3292,11 @@ index 0000000..dea75c5
 +    UINT32 selected_filter;
 +};
 +
++struct portal_wait_params
++{
++    UINT64 request_id;
++};
++
 +struct portal_cancel_params
 +{
 +    UINT64 request_id;
@@ -2840,6 +3315,7 @@ index 0000000..dea75c5
 +    unix_portal_available,
 +    unix_portal_start,
 +    unix_portal_poll,
++    unix_portal_wait,
 +    unix_portal_cancel,
 +    unix_portal_realpath,
 +    unix_funcs_count

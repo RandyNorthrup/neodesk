@@ -353,12 +353,8 @@ impl ChooserWindow {
                     &this.services.drives.borrow(),
                     &this.services.dirs.home,
                 );
-                if let Some(place) = resolved {
-                    match place {
-                        Place::Home => this.tab.navigate(Place::path(&this.services.dirs.home)),
-                        Place::Folder(_) | Place::Search { .. } => this.tab.navigate(place),
-                        Place::Settings | Place::Network(_) => {}
-                    }
+                if let Some(target) = resolved.and_then(|place| chooser_nav_target(place, &this.services.dirs.home)) {
+                    this.tab.navigate(target);
                 }
                 this.path_stack.set_visible_child_name("crumbs");
             }
@@ -570,7 +566,9 @@ impl ChooserWindow {
     fn on_activated(&self, item: &Rc<Item>) {
         if item.is_dir {
             let target = item.target_uri.clone().unwrap_or_else(|| item.uri.clone());
-            self.tab.navigate(Place::Folder(target));
+            if let Some(place) = chooser_nav_target(Place::Folder(target), &self.services.dirs.home) {
+                self.tab.navigate(place);
+            }
             return;
         }
         if self.request.kind == ChooserKind::OpenFile
@@ -642,7 +640,9 @@ impl ChooserWindow {
         }
         if selected.len() == 1 && selected[0].is_dir {
             let target = selected[0].target_uri.clone().unwrap_or_else(|| selected[0].uri.clone());
-            self.tab.navigate(Place::Folder(target));
+            if let Some(place) = chooser_nav_target(Place::Folder(target), &self.services.dirs.home) {
+                self.tab.navigate(place);
+            }
             return;
         }
         let typed = self.name_entry.text();
@@ -682,6 +682,20 @@ impl ChooserWindow {
     fn confirm_save_path(&self, candidate: PathBuf) {
         if candidate.is_dir() {
             self.tab.navigate(Place::path(&candidate));
+            return;
+        }
+        if !save_candidate_parent_exists(&candidate) {
+            let missing = candidate
+                .parent()
+                .map_or_else(|| candidate.to_string_lossy().into_owned(), |d| d.to_string_lossy().into_owned());
+            let body = gtk::Label::new(Some(&format!(
+                "The folder \"{missing}\" does not exist. Choose an existing folder and try again."
+            )));
+            body.set_wrap(true);
+            body.set_xalign(0.0);
+            dialogs::staying(self.window.upcast_ref(), "Folder not found", body.upcast_ref(), &[("OK", true)], |_| {
+                true
+            });
             return;
         }
         if candidate.exists() {
@@ -992,6 +1006,23 @@ fn resolve_save_candidate(
     candidate
 }
 
+fn is_local_dir_uri(uri: &str) -> bool {
+    gio::File::for_uri(uri).path().is_some_and(|path| path.is_dir())
+}
+
+fn chooser_nav_target(place: Place, home: &Path) -> Option<Place> {
+    match place {
+        Place::Home => home.is_dir().then(|| Place::path(home)),
+        Place::Folder(uri) => is_local_dir_uri(&uri).then_some(Place::Folder(uri)),
+        Place::Search { root, query } => is_local_dir_uri(&root).then_some(Place::Search { root, query }),
+        Place::Settings | Place::Network(_) => None,
+    }
+}
+
+fn save_candidate_parent_exists(candidate: &Path) -> bool {
+    candidate.parent().is_some_and(Path::is_dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1011,5 +1042,33 @@ mod tests {
         );
         assert_eq!(resolve_save_candidate(false, root, None, "draft", Some("md")), PathBuf::from("/tmp/docs/draft.md"));
         assert_eq!(resolve_save_candidate(false, root, None, "draft.", Some("md")), PathBuf::from("/tmp/docs/draft."));
+    }
+
+    #[test]
+    fn chooser_nav_target_rejects_nonlocal_and_missing_folders() {
+        let dir = std::env::temp_dir();
+        let valid_uri = gio::File::for_path(&dir).uri().to_string();
+
+        assert_eq!(chooser_nav_target(Place::Home, &dir), Some(Place::path(&dir)));
+        assert_eq!(chooser_nav_target(Place::Folder(valid_uri.clone()), &dir), Some(Place::Folder(valid_uri.clone())));
+        assert_eq!(
+            chooser_nav_target(Place::Search { root: valid_uri.clone(), query: "q".into() }, &dir),
+            Some(Place::Search { root: valid_uri, query: "q".into() })
+        );
+        assert_eq!(chooser_nav_target(Place::Folder("smb://server/share".into()), &dir), None);
+        assert_eq!(chooser_nav_target(Place::Folder("trash:///".into()), &dir), None);
+        assert_eq!(
+            chooser_nav_target(Place::Search { root: "smb://server/share".into(), query: "q".into() }, &dir),
+            None
+        );
+        assert_eq!(chooser_nav_target(Place::Folder("file:///nonexistent-neodesk-chooser-dir".into()), &dir), None);
+        assert_eq!(chooser_nav_target(Place::Settings, &dir), None);
+    }
+
+    #[test]
+    fn save_candidate_parent_exists_rejects_missing_parent_dirs() {
+        let dir = std::env::temp_dir();
+        assert!(save_candidate_parent_exists(&dir.join("report.txt")));
+        assert!(!save_candidate_parent_exists(&dir.join("nonexistent-neodesk-subdir/report.txt")));
     }
 }
