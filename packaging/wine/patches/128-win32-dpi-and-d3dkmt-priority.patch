@@ -1,58 +1,3 @@
-From: Randy Northrup <randy@neodesk.org>
-Subject: [PATCH] server, win32u, wow64win, user32, gdi32: Implement EnableNonClientDpiScaling, InheritWindowMonitor, and D3DKMT process scheduling priority APIs (#349)
-
-Implements the Win32 DPI and D3DKMT process scheduling priority APIs
-natively in Wine for both 64-bit and 32-bit WoW64 processes, backed by
-wineserver process-owned state and connected to host Vulkan queue global
-priority scheduling, matching Windows 11 (10.0.26300) measurements:
-
-- EnableNonClientDpiScaling (user32 -> NtUserEnableNonClientDpiScaling):
-  tracks WM_NCCREATE dispatch via WIN_IN_NCCREATE and returns TRUE (with
-  GetLastError unchanged) only inside WM_NCCREATE on a per-monitor DPI
-  aware thread, recording WIN_NC_DPI_SCALING for PMv1 non-client DPI
-  scaling; returns FALSE with ERROR_INVALID_WINDOW_HANDLE for NULL,
-  invalid, or destroyed handles, and FALSE with LastError unchanged
-  outside WM_NCCREATE, for non-PM-aware threads, desktop, or other-thread
-  windows.
-- InheritWindowMonitor (user32 -> NtUserInheritWindowMonitor):
-  validates hwnd (rejecting NULL/invalid with ERROR_INVALID_WINDOW_HANDLE
-  and desktop/other-process with FALSE and unchanged LastError) and
-  non-NULL inherit (rejecting invalid with ERROR_INVALID_WINDOW_HANDLE),
-  returning TRUE with no effect for child windows or non-per-monitor-aware
-  threads. For per-monitor top-level windows (visible, hidden, and popups),
-  immediately adopts the source window's effective DPI (chaining if the
-  source itself inherits) across GetDpiForWindow, AdjustWindowRectExForDpi,
-  and WS_CHILD descendants while leaving GetWindowRect, MonitorFromWindow,
-  maximize target, and owned popups unchanged; sends WM_GETDPISCALEDSIZE,
-  WM_DPICHANGED_BEFOREPARENT, WM_DPICHANGED (same top-left, scaled size),
-  and WM_DPICHANGED_AFTERPARENT for PMv2 and WM_DPICHANGED only for PMv1.
-  Keeps inherited DPI across moves/resizes/hide/show while the source stays
-  alive on its original monitor, reverts permanently on the next move or
-  resize after the source moves to another monitor or is destroyed, and
-  reverts immediately on InheritWindowMonitor(a, NULL) or (a, a).
-- WoW64 / Unix-PE message marshaling (dlls/win32u/message.c,
-  dlls/wow64win/user.c): registers WM_DPICHANGED (RECT *) and
-  WM_GETDPISCALEDSIZE (SIZE * in/out) in message_pointer_flags,
-  pack/unpack/reply/callback marshalers, and packed_result_32to64 so 32-bit
-  WoW64 apps receive the real suggested RECT and can return custom scaled
-  SIZE values.
-- D3DKMTSetProcessSchedulingPriorityClass / GetProcessSchedulingPriorityClass
-  (gdi32 -> win32u -> wineserver process->gpu_priority -> win32u Vulkan):
-  stores per-process GPU scheduling priority directly on struct process
-  in wineserver (initialized to NORMAL=2), with get_process_gpu_priority
-  and set_process_gpu_priority placed right after get_process_dpi_context
-  in server/protocol.def (cleanly stacking with patch 130 at --fuzz=0).
-  Enforces Windows 11 handle and access checks, supports full cross-process
-  set/get, preserves GetLastError, and applies non-default priorities to
-  host Vulkan device queues via VK_KHR_global_priority /
-  VK_EXT_global_priority in win32u_vkCreateDevice (with graceful fallback
-  on VK_ERROR_NOT_PERMITTED / VK_ERROR_INITIALIZATION_FAILED).
-- D3DKMTSetProcessSchedulingPriorityBand / GetProcessSchedulingPriorityBand
-  (gdi32 -> NtGdiDdDDISet/GetProcessSchedulingPriorityBand):
-  single pointer parameter (4 bytes on 32-bit stdcall) returning
-  STATUS_ACCESS_DENIED with GetLastError unchanged.
-
----
 diff --git a/dlls/gdi32/gdi32.spec b/dlls/gdi32/gdi32.spec
 index efe123b..cdb4ede 100644
 --- a/dlls/gdi32/gdi32.spec
@@ -413,10 +358,10 @@ index 819f3cd..a94b9d8 100644
  {
      pm_move_dpi = prev;
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index 2ff9385..c066404 100644
+index 2ff9385..32eeae4 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
-@@ -1176,6 +1176,158 @@ static void init_device_queues( struct vulkan_device *device, const VkDeviceQueu
+@@ -1176,6 +1176,173 @@ static void init_device_queues( struct vulkan_device *device, const VkDeviceQueu
      device->queue_count += create_info->queueCount;
  }
  
@@ -537,7 +482,22 @@ index 2ff9385..c066404 100644
 +    memcpy( queues, info->pQueueCreateInfos, info->queueCreateInfoCount * sizeof(*queues) );
 +    for (i = 0; i < info->queueCreateInfoCount; i++)
 +    {
-+        if (queue_has_global_priority( &queues[i] )) continue;
++        BOOL family_has_explicit = FALSE;
++        uint32_t j;
++
++        /* VUID-VkDeviceCreateInfo-pQueueCreateInfos-06654 requires all queue infos in the
++         * same family to share one global priority, so skip the entire family if any entry
++         * specifies an explicit priority. */
++        for (j = 0; j < info->queueCreateInfoCount; j++)
++        {
++            if (info->pQueueCreateInfos[j].queueFamilyIndex == queues[i].queueFamilyIndex &&
++                queue_has_global_priority( &info->pQueueCreateInfos[j] ))
++            {
++                family_has_explicit = TRUE;
++                break;
++            }
++        }
++        if (family_has_explicit) continue;
 +        if (!family_supports_global_priority( family_prios, family_count, queues[i].queueFamilyIndex, vk_prio ))
 +            continue;
 +        prio_infos[i].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO;
@@ -575,7 +535,7 @@ index 2ff9385..c066404 100644
  static VkResult win32u_vkCreateDevice( VkPhysicalDevice client_physical_device, const VkDeviceCreateInfo *client_create_info,
                                         const VkAllocationCallbacks *allocator, VkDevice *client_device_ptr )
  {
-@@ -1207,7 +1359,18 @@ static VkResult win32u_vkCreateDevice( VkPhysicalDevice client_physical_device,
+@@ -1207,7 +1374,18 @@ static VkResult win32u_vkCreateDevice( VkPhysicalDevice client_physical_device,
  
      if ((res = convert_device_create_info( physical_device, create_info, &pool, device ))) goto failed;
      neutron_pace_modes = neutron_pace_device( physical_device, device, create_info, &pool ); /* NEUTRON hidden-pace */
