@@ -1715,6 +1715,7 @@ dependencies = [
  "gio",
  "gio-unix",
  "glib",
+ "gtk4",
  "nix",
  "serde",
  "serde_json",

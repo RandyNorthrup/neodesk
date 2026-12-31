@@ -756,7 +756,11 @@ impl Page {
         row.append(&text);
         let widget = self.widget(control);
         let description = (!control.description.is_empty()).then_some(control.description.as_str());
-        a11y::name(&widget, &control.label, description);
+        if let Some(dropdown) = widget.downcast_ref::<gtk::DropDown>() {
+            a11y::dropdown_labelled_by(dropdown, &title, description);
+        } else {
+            a11y::name(&widget, &control.label, description);
+        }
         row.append(&widget);
         if matches!(control.kind, Kind::Slider { .. }) {
             self.inner.slider_rows.borrow_mut().insert(control.id, row.clone());

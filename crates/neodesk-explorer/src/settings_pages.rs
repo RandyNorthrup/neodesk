@@ -420,7 +420,7 @@ fn control_of(services: &Rc<Services>, control: Control, header: &str, refresher
             let names: Vec<&str> = choices.iter().map(|(_, name)| *name).collect();
             let choice = gtk::DropDown::from_strings(&names);
             choice.set_valign(gtk::Align::Center);
-            choice.update_property(&[gtk::accessible::Property::Label(header)]);
+            neodesk_core::a11y::label_dropdown(&choice, header, None);
             let index = move |services: &Services| {
                 let value = option(services, key);
                 choices.iter().position(|(v, _)| matches!(&value, Some(Value::Str(found)) if found == v))

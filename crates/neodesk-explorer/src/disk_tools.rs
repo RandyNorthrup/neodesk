@@ -54,7 +54,11 @@ fn field(body: &gtk::Box, name: &str, control: &(impl IsA<gtk::Widget> + IsA<gtk
     label.set_xalign(0.0);
     label.add_css_class("explorer-format-field");
     body.append(&label);
-    control.update_property(&[gtk::accessible::Property::Label(name)]);
+    if let Some(dropdown) = control.upcast_ref::<gtk::Widget>().dynamic_cast_ref::<gtk::DropDown>() {
+        neodesk_core::a11y::label_dropdown_with(dropdown, &label, None);
+    } else {
+        control.update_property(&[gtk::accessible::Property::Label(name)]);
+    }
     body.append(control);
 }
 
