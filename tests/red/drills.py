@@ -3935,6 +3935,15 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-compat-core", "--locked", "--lib", "recipes::tests"),
         r"auto_detects_ableton_davinci_quickbooks_office_photoshop_and_launchers",
     ),
+    Drill(
+        "app-chrome-includes-top-level-themed-tooltips",
+        "render_app_chrome emits top-level themed tooltip rules meeting AA contrast in every built-in theme (#389)",
+        "crates/neodesk-core/src/theme/render/neodesk_css.rs",
+        '{tooltip_css}"',
+        '"',
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "theme::render::neodesk_css::tests"),
+        r"tooltips_use_top_level_theme_rules_and_meet_aa_contrast_in_every_theme",
+    ),
 ]
 
 

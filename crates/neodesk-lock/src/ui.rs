@@ -14,6 +14,7 @@ use gtk::prelude::*;
 use gtk4_session_lock::SessionLockInstance;
 use neodesk_core::compositor::{PrimaryCandidate, choose_primary_monitor};
 use neodesk_core::theme::model::Theme;
+use neodesk_core::theme::render::neodesk_css;
 
 use crate::config::{Backdrop, ResolvedLock};
 use crate::fprint::{FprintVerifier, check_t2_sep_locked};
@@ -116,7 +117,7 @@ button.lock-key:hover { background: rgba(@ACCENT_RGB@, 0.32); }
 pub fn build_css(theme: &Theme, radius: i64, solid_bg: Option<&str>) -> String {
     let default_bg = theme.bg.hex();
     let bg = solid_bg.unwrap_or(&default_bg);
-    LOCK_CSS_TEMPLATE
+    let base = LOCK_CSS_TEMPLATE
         .replace("@BG@", bg)
         .replace("@BG_RGB@", &theme.bg.triplet())
         .replace("@SURFACE@", &theme.base.hex())
@@ -127,7 +128,8 @@ pub fn build_css(theme: &Theme, radius: i64, solid_bg: Option<&str>) -> String {
         .replace("@HI@", &theme.hi.hex())
         .replace("@RADIUS@", &radius.to_string())
         .replace("@CAPSLOCK@", CAPSLOCK_COLOR)
-        .replace("@FAIL@", FAIL_COLOR)
+        .replace("@FAIL@", FAIL_COLOR);
+    format!("{base}\n{}", neodesk_css::render_tooltip_css(theme))
 }
 
 /// Resolve the signed-in user's full display name from `/etc/passwd` GECOS, falling back to `username`.

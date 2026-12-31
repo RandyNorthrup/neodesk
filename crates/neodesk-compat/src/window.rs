@@ -20,11 +20,10 @@ use neodesk_compat_core::recipes::SupportTier;
 use neodesk_compat_core::rom::{
     self, CONSOLE_SYSTEMS, ConsoleSystemSpec, FirmwareRequirement, FirmwareStatus, RomInspection,
 };
+use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
-use neodesk_core::theme::{model as theme_model, recolour};
-use neodesk_core::{config, launching};
 
 use crate::barmenu::{self, BarMenuSession};
 use crate::open_files::{ComingUp, UP_AFTER};
@@ -176,19 +175,10 @@ window.neodesk-compat-win.density-compact menubutton.compat-primary > button {
 }
 ";
 
-fn load_theme_css(dirs: &XdgDirs) {
-    let combined = format!("{CSS}\n{}", crate::hub::HUB_CSS);
-    let theme_name = config::load(&dirs.config_file()).map_or_else(|_| "slate".to_owned(), |c| c.appearance.theme);
-    let theme = theme_model::builtin(&theme_name).or_else(|_| theme_model::builtin("slate")).ok();
-    let themed_css = theme.as_ref().and_then(|t| recolour::recolour(&combined, t).ok()).unwrap_or(combined);
+fn load_theme_css() {
     if let Some(display) = gdk::Display::default() {
-        if let Some(active) = theme {
-            neodesk_services::theming::use_theme(active);
-        }
-        neodesk_services::theming::install_app_chrome(&display);
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(&themed_css);
-        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        let combined = format!("{CSS}\n{}", crate::hub::HUB_CSS);
+        neodesk_core::app_theme::install(&display, &combined, "slate", "compat");
     }
 }
 
@@ -333,7 +323,7 @@ pub enum OpenMode {
 
 /// Dispatch the appropriate native window or Slide-Down Option Menu for `mode`.
 pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
-    load_theme_css(&dirs);
+    load_theme_css();
     match mode {
         OpenMode::Hub => crate::hub::open_games_hub_window(app, &dirs),
         OpenMode::VrHub => crate::hub::open_vr_hub_window(app, &dirs),
@@ -1633,7 +1623,7 @@ pub fn run_android_launch_window(
             existing.present();
             return;
         }
-        load_theme_css(&dirs);
+        load_theme_css();
 
         let first_time = !crate::android::is_container_initialized();
         let (window, progress, status_lbl, cancel_btn) =

@@ -10,12 +10,11 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use neodesk_core::app_theme;
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::helper;
 use neodesk_core::responsive::{self, WidthTier};
-use neodesk_core::theme::render::neodesk_css::{APP_CHROME_CLASS, render_app_chrome};
-use neodesk_core::theme::{model as theme_model, recolour};
-use neodesk_core::{config, paths};
+use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 
 use crate::catalog::{self, AppEntry, Category, PackageDetail, PackageSource, PendingUpdate, RepoIndex, msstore};
 use crate::odrs::{self, AppStorefrontMedia, OdrsRatingsIndex};
@@ -290,28 +289,7 @@ window.store-app.orient-portrait .store-detail-card { padding: 16px 16px; }
 
 /// Install the active NeoDesk theme-recoloured stylesheet on `display`.
 pub fn install_style(display: &gdk::Display) {
-    let theme_name = paths::resolve()
-        .ok()
-        .and_then(|dirs| config::load(&dirs.config_file()).ok())
-        .map_or_else(|| "rose-gold".to_owned(), |c| c.appearance.theme);
-    let theme = theme_model::builtin(&theme_name).or_else(|_| theme_model::builtin("rose-gold")).ok();
-    let is_light = theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4);
-    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(if is_light {
-        gtk::InterfaceColorScheme::Light
-    } else {
-        gtk::InterfaceColorScheme::Dark
-    });
-    let css = if let Some(active) = theme.as_ref() {
-        let chrome = gtk::CssProvider::new();
-        chrome.load_from_string(&render_app_chrome(active));
-        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-        recolour::recolour(CSS, active).unwrap_or_else(|_| CSS.to_owned())
-    } else {
-        CSS.to_owned()
-    };
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(&css);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    app_theme::install(display, CSS, "rose-gold", "neodesk-store");
 }
 
 enum WorkerEvent {

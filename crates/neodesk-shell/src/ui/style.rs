@@ -33,7 +33,11 @@ window.neodesk-surface { background: transparent; }
 pub fn css(theme: &Theme, look: &AppearanceConfig) -> String {
     let blur = u32::try_from(look.glass_blur).unwrap_or(0);
     let radius = u32::try_from(look.corner_radius).unwrap_or(0);
-    format!("{BASE_CSS}{}", neodesk_css::render(theme, look.glass_opacity, blur, radius))
+    format!(
+        "{BASE_CSS}{}\n{}",
+        neodesk_css::render(theme, look.glass_opacity, blur, radius),
+        neodesk_css::render_tooltip_css(theme)
+    )
 }
 
 /// Add `css` to the display at `priority` (above the theme stylesheet for a surface's own rules).

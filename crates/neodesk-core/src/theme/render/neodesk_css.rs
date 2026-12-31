@@ -14,6 +14,10 @@ use crate::theme::model::{BLACK, Rgb, Theme, WHITE, contrast};
 /// Kept high-contrast (`0.94–0.96`) alongside compositor Kawase blur so menus, flyouts, and overlays never
 /// let underlying window text bleed through into foreground labels.
 pub const GLASS_STOPS: [(&str, f64); 3] = [("glass", 0.94), ("deep", 0.94), ("bg", 0.96)];
+/// (token, opacity) stops of themed GTK 4 tooltips, matching the bar's tooltip glass palette (`#389`).
+pub const TOOLTIP_STOPS: [(&str, f64); 3] = [("glass", 0.94), ("deep", 0.95), ("bg", 0.97)];
+const TOOLTIP_BORDER_ALPHA: f64 = 0.36;
+const TOOLTIP_RADIUS_PX: u32 = 10;
 const OPACITY_SLIDER_MIN: f64 = 0.88;
 /// The default backdrop blur.
 pub const DEFAULT_BLUR_PX: u32 = 22;
@@ -182,6 +186,51 @@ window {{
     )
 }
 
+/// Top-level GTK 4 tooltip stylesheet for `theme`, matching the bar's themed tooltip look (`#389`).
+///
+/// GTK 4 renders tooltips inside a separate top-level `GtkTooltipWindow` (`tooltip.background.csd`), outside
+/// `window.neodesk-app`, so these rules are intentionally top-level and can be embedded both in
+/// [`render_app_chrome`] and in apps that supply their own window CSS (Settings, Terminal, Greeter, Installer).
+#[must_use]
+pub fn render_tooltip_css(theme: &Theme) -> String {
+    let tooltip_top = rgba(theme.glass, TOOLTIP_STOPS[0].1);
+    let tooltip_mid = rgba(theme.deep, TOOLTIP_STOPS[1].1);
+    let tooltip_bot = rgba(theme.bg, TOOLTIP_STOPS[2].1);
+    let tooltip_border = rgba(theme.light, TOOLTIP_BORDER_ALPHA);
+    let background = theme.deep.hex();
+    let backdrops = [WHITE, BLACK, Rgb { r: 128, g: 128, b: 128 }];
+    let mut surfaces = Vec::with_capacity(TOOLTIP_STOPS.len() * backdrops.len());
+    for (stop, alpha) in TOOLTIP_STOPS {
+        let base = theme.token(stop).unwrap_or(theme.deep);
+        for backdrop in backdrops {
+            surfaces.push(base.over(backdrop, alpha));
+        }
+    }
+    let foreground = best_contrast_fg(&surfaces, &[theme.light, theme.hi, BLACK, WHITE]).hex();
+    format!(
+        r"/* Tooltips (top-level GtkTooltipWindow, outside window.neodesk-app — #389) */
+tooltip,
+tooltip.background,
+tooltip.background.csd {{
+  background-color: {background};
+  background-image: linear-gradient({GLASS_ANGLE_DEG}deg, {tooltip_top} 0%, {tooltip_mid} 45%, {tooltip_bot} 100%);
+  color: {foreground};
+  border: 1px solid {tooltip_border};
+  border-radius: {TOOLTIP_RADIUS_PX}px;
+  padding: 6px 10px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  text-shadow: none;
+}}
+tooltip > box,
+tooltip label {{
+  background: transparent;
+  color: {foreground};
+  text-shadow: none;
+}}
+"
+    )
+}
+
 /// Unified first-party NeoDesk GTK 4 application chrome (`window.neodesk-app`), generated directly
 /// from `theme` tokens so every standalone app and shell tool shares one sleek `32px` compact
 /// titlebar, compact window controls, and theme-matched native controls (zero Adwaita blue bleed).
@@ -230,6 +279,7 @@ pub fn render_app_chrome(theme: &Theme) -> String {
         &[Rgb { r: 255, g: 214, b: 214 }, theme.hi, Rgb { r: 120, g: 16, b: 24 }, BLACK, WHITE],
     )
     .hex();
+    let tooltip_css = render_tooltip_css(theme);
     let name = &theme.name;
     format!(
         r"/* NeoDesk Unified First-Party App Chrome — {name} */
@@ -507,7 +557,8 @@ window.{APP_CHROME_CLASS} separator {{ background: {light_18}; }}
 window.{APP_CHROME_CLASS} selection {{ background: {accent_42}; color: {hi}; }}
 window.{APP_CHROME_CLASS} *:focus-visible {{ outline: 2px solid {accent_70}; outline-offset: 1px; }}
 window.{APP_CHROME_CLASS} .nd-surface {{ background: {base}; border: 1px solid {light_18}; border-radius: 12px; }}
-"
+
+{tooltip_css}"
     )
 }
 
@@ -629,6 +680,60 @@ mod tests {
             let pos = css.find(&flat_rule).expect("flat:checked rule present");
             let block = &css[pos..css.len().min(pos + 240)];
             assert!(block.contains(&format!("color: {};", flat_text.hex())), "{}: flat:checked missing fg", theme.key);
+        }
+    }
+
+    #[test]
+    fn tooltips_use_top_level_theme_rules_and_meet_aa_contrast_in_every_theme() {
+        let mut themes = model::all_builtin().unwrap_or_default();
+        assert!(!themes.is_empty(), "expected builtin themes");
+        let orb = themes.first().map_or([WHITE; 4], |t| t.orb);
+        themes.push(Theme {
+            key: "daylight".to_owned(),
+            name: "Daylight".to_owned(),
+            accent: Rgb { r: 42, g: 98, b: 168 },
+            accent_text: Rgb { r: 28, g: 76, b: 140 },
+            light: Rgb { r: 28, g: 34, b: 44 },
+            hi: Rgb { r: 10, g: 14, b: 22 },
+            deep: Rgb { r: 234, g: 238, b: 245 },
+            base: Rgb { r: 244, g: 247, b: 252 },
+            bg: Rgb { r: 248, g: 250, b: 253 },
+            glass: Rgb { r: 242, g: 246, b: 252 },
+            orb,
+        });
+        let backdrops = [WHITE, BLACK, Rgb { r: 128, g: 128, b: 128 }];
+        for theme in &themes {
+            let mut surfaces = Vec::new();
+            for (stop, alpha) in TOOLTIP_STOPS {
+                let base = theme.token(stop).unwrap_or(theme.deep);
+                for backdrop in backdrops {
+                    surfaces.push(base.over(backdrop, alpha));
+                }
+            }
+            let fg = best_contrast_fg(&surfaces, &[theme.light, theme.hi, BLACK, WHITE]);
+            for surface in &surfaces {
+                assert!(
+                    contrast(fg, *surface) >= AA_TEXT,
+                    "{}: tooltip contrast {:.2} < {AA_TEXT}",
+                    theme.key,
+                    contrast(fg, *surface)
+                );
+            }
+
+            let css = render_app_chrome(theme);
+            let tooltip_pos = css
+                .find("\ntooltip,\ntooltip.background,\ntooltip.background.csd {")
+                .unwrap_or_else(|| panic!("{}: top-level tooltip selector missing from render_app_chrome", theme.key));
+            let block = &css[tooltip_pos..];
+            assert!(
+                !block.contains("window.neodesk-app tooltip"),
+                "{}: tooltip must not be scoped under window.neodesk-app",
+                theme.key
+            );
+            assert!(block.contains(&format!("background-color: {};", theme.deep.hex())), "{}: tooltip bg", theme.key);
+            assert!(block.contains(&format!("color: {};", fg.hex())), "{}: tooltip fg", theme.key);
+            assert!(block.contains(&rgba(theme.light, TOOLTIP_BORDER_ALPHA)), "{}: tooltip border", theme.key);
+            assert!(block.contains(&format!("border-radius: {TOOLTIP_RADIUS_PX}px;")), "{}: tooltip radius", theme.key);
         }
     }
 }

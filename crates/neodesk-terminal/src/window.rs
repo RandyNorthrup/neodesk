@@ -18,6 +18,7 @@ use futures_util::StreamExt;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
+use neodesk_core::theme::render::neodesk_css;
 use neodesk_core::theme::{self, model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -208,9 +209,15 @@ fn load_config() -> config::Config {
 
 fn recoloured_css(theme_name: &str) -> String {
     theme_model::builtin(theme_name)
+        .or_else(|_| theme_model::builtin(&config::Config::default().appearance.theme))
         .ok()
-        .and_then(|t| recolour::recolour(CSS, &t).ok())
-        .unwrap_or_else(|| CSS.to_owned())
+        .map_or_else(
+            || CSS.to_owned(),
+            |t| {
+                let body = recolour::recolour(CSS, &t).unwrap_or_else(|_| CSS.to_owned());
+                format!("{body}\n{}", neodesk_css::render_tooltip_css(&t))
+            },
+        )
 }
 
 fn sync_color_scheme(display: &gdk::Display, theme_name: &str) {

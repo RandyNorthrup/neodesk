@@ -16,12 +16,12 @@ use futures_util::StreamExt;
 use gdk_pixbuf::{Pixbuf, PixbufRotation};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
+use neodesk_core::app_theme;
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::hyprland::Hyprland;
-use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
-use neodesk_core::theme::{model as theme_model, recolour};
-use neodesk_core::{config, launching, paths};
+use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
+use neodesk_core::{config, launching};
 
 use crate::editor::{self, Annotation, EditTool, EditorState, NormRect};
 use crate::editor_ui::{self, EditorBar, EditorHooks};
@@ -195,28 +195,7 @@ pub struct ViewerWindow {
 
 /// Install the unified NeoDesk app chrome, recoloured viewer CSS, and matching GTK colour scheme on `display`.
 pub fn install_style(display: &gdk::Display) {
-    let theme_name = paths::resolve()
-        .ok()
-        .and_then(|dirs| config::load(&dirs.config_file()).ok())
-        .map_or_else(|| config::Config::default().appearance.theme, |cfg| cfg.appearance.theme);
-    let theme = theme_model::builtin(&theme_name)
-        .or_else(|_| theme_model::builtin(&config::Config::default().appearance.theme))
-        .ok();
-    let scheme = if theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4) {
-        gtk::InterfaceColorScheme::Light
-    } else {
-        gtk::InterfaceColorScheme::Dark
-    };
-    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
-    if let Some(theme) = theme.as_ref() {
-        let chrome = gtk::CssProvider::new();
-        chrome.load_from_string(&neodesk_css::render_app_chrome(theme));
-        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-    let styled = theme.as_ref().and_then(|t| recolour::recolour(CSS, t).ok()).unwrap_or_else(|| CSS.to_owned());
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(&styled);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    app_theme::install(display, CSS, &config::Config::default().appearance.theme, "neodesk-view");
 }
 
 fn pixels_of(orig: &Pixbuf, turned: &Pixbuf) -> DecodedPixels {
