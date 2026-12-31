@@ -304,7 +304,7 @@ index 9cd9044..931b807 100644
      test_file_readonly_access();
      test_query_volume_information_file();
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index a818b15..a5c2014 100644
+index a818b15..c4ece9e 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
 @@ -182,7 +182,9 @@ typedef struct
@@ -611,12 +611,17 @@ index a818b15..a5c2014 100644
          {
              int fd, needs_close;
  
-@@ -6100,7 +6193,15 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+@@ -6100,7 +6193,20 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
              atime.QuadPart = info->LastAccessTime.QuadPart == -1 ? 0 : info->LastAccessTime.QuadPart;
  
              if (atime.QuadPart || mtime.QuadPart)
 +            {
 +                BOOL keep_noarchive = !info->FileAttributes && fd_is_noarchive_active( fd );
++                if (!keep_noarchive && !info->FileAttributes)
++                {
++                    struct stat st;
++                    if (!fstat( fd, &st )) fd_store_noarchive( fd, &st, FALSE );
++                }
                  status = set_file_times( fd, &mtime, &atime );
 +                if (status == STATUS_SUCCESS && keep_noarchive)
 +                {
@@ -627,7 +632,7 @@ index a818b15..a5c2014 100644
  
              /* without attributes, the file keeps those that it has */
              if (status == STATUS_SUCCESS && info->FileAttributes)
-@@ -7409,6 +7510,8 @@ done:
+@@ -7409,6 +7515,8 @@ done:
      send_completion = cvalue != 0;
  
  err:
@@ -636,7 +641,7 @@ index a818b15..a5c2014 100644
      if (needs_close) close( unix_handle );
  
      if (type == FD_TYPE_SERIAL && (status == STATUS_SUCCESS || status == STATUS_PENDING))
-@@ -7497,6 +7600,8 @@ NTSTATUS WINAPI NtWriteFileGather( HANDLE file, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7497,6 +7605,8 @@ NTSTATUS WINAPI NtWriteFileGather( HANDLE file, HANDLE event, PIO_APC_ROUTINE ap
      }
  
   done:
