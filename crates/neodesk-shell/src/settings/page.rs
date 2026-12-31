@@ -102,6 +102,13 @@ struct RowAnchor {
     focus_target: gtk::Widget,
     advanced: bool,
     pinned: bool,
+    group_id: Option<ControlId>,
+}
+
+struct GroupMeta {
+    section: String,
+    advanced: bool,
+    pinned: bool,
 }
 
 struct Inner {
@@ -117,6 +124,8 @@ struct Inner {
     slider_rows: RefCell<HashMap<ControlId, gtk::Box>>,
     /// Indexed row anchors for search result navigation (`#314`).
     anchors: RefCell<Vec<RowAnchor>>,
+    /// Section/advanced metadata for each `Widget::Group` so rebuilt child rows register anchors (`#314`).
+    group_meta: RefCell<HashMap<ControlId, GroupMeta>>,
     /// The `"Advanced"` expander, if this page has Advanced sections.
     advanced_expander: RefCell<Option<gtk::Expander>>,
     /// Currently highlighted row widget (if any) and its auto-clear timer.
@@ -205,6 +214,7 @@ impl Page {
                 widgets: RefCell::new(HashMap::new()),
                 slider_rows: RefCell::new(HashMap::new()),
                 anchors: RefCell::new(Vec::new()),
+                group_meta: RefCell::new(HashMap::new()),
                 advanced_expander: RefCell::new(None),
                 highlighted_row: RefCell::new(None),
                 highlight_timer: RefCell::new(None),
@@ -606,6 +616,7 @@ impl Page {
                         focus_target: canvas.clone(),
                         advanced,
                         pinned: true,
+                        group_id: None,
                     });
                     self.inner.pinned.append(&canvas);
                     *has_pinned = true;
@@ -629,6 +640,7 @@ impl Page {
                         focus_target: grid_widget,
                         advanced,
                         pinned: false,
+                        group_id: None,
                     });
                     scrolling_rows.push(row);
                 }
@@ -644,12 +656,19 @@ impl Page {
                         focus_target,
                         advanced,
                         pinned: true,
+                        group_id: None,
                     });
                     self.inner.pinned.append(&pinned_row);
                     *has_pinned = true;
                 }
                 _ => {
                     let (row, focus_target) = self.build_row(control);
+                    if matches!(control.kind, Kind::Group { .. }) {
+                        self.inner
+                            .group_meta
+                            .borrow_mut()
+                            .insert(control.id, GroupMeta { section: section.title.clone(), advanced, pinned: false });
+                    }
                     self.inner.anchors.borrow_mut().push(RowAnchor {
                         section: section.title.clone(),
                         label: control.label.clone(),
@@ -657,6 +676,7 @@ impl Page {
                         focus_target,
                         advanced,
                         pinned: false,
+                        group_id: None,
                     });
                     scrolling_rows.push(row);
                 }
@@ -684,10 +704,6 @@ impl Page {
         }
         holder.append(&card);
         Some(holder)
-    }
-
-    fn row(&self, control: &ControlView) -> gtk::Box {
-        self.build_row(control).0
     }
 
     fn build_row(&self, control: &ControlView) -> (gtk::Box, gtk::Widget) {
@@ -1292,8 +1308,24 @@ impl Page {
             holder.remove(&child);
         }
         self.inner.entries.borrow_mut().retain(|(_, entry)| entry.parent().is_some());
+        self.inner.anchors.borrow_mut().retain(|a| a.group_id != Some(id));
+        let meta = self.inner.group_meta.borrow().get(&id).map(|m| (m.section.clone(), m.advanced, m.pinned));
         for view in views {
-            holder.append(&self.row(view));
+            let (child_row, focus_target) = self.build_row(view);
+            if let Some((section, advanced, pinned)) = &meta
+                && !view.label.trim().is_empty()
+            {
+                self.inner.anchors.borrow_mut().push(RowAnchor {
+                    section: section.clone(),
+                    label: view.label.clone(),
+                    row: child_row.clone().upcast(),
+                    focus_target,
+                    advanced: *advanced,
+                    pinned: *pinned,
+                    group_id: Some(id),
+                });
+            }
+            holder.append(&child_row);
         }
         if views.is_empty() {
             if empty.is_empty() {

@@ -689,10 +689,13 @@ impl Settings {
         });
         let weak = Rc::downgrade(&self.inner);
         self.inner.search.connect_activate(move |_| {
-            if let Some(inner) = weak.upgrade()
-                && let Some(first) = inner.results_list.row_at_index(0)
-            {
-                Self { inner }.activate_search_result(&first);
+            if let Some(inner) = weak.upgrade() {
+                let win = Self { inner };
+                // Flush GTK SearchEntry's 150 ms debounce before activating the top hit.
+                win.refresh_search_results();
+                if let Some(first) = win.inner.results_list.row_at_index(0) {
+                    win.activate_search_result(&first);
+                }
             }
         });
         let search_keys = gtk::EventControllerKey::new();
@@ -724,15 +727,20 @@ impl Settings {
         }
     }
 
+    fn clear_search_results_list(&self) {
+        // Remove only ListBoxRow items so GTK's placeholder widget (`empty_search`) stays attached.
+        while let Some(row) = self.inner.results_list.row_at_index(0) {
+            self.inner.results_list.remove(&row);
+        }
+    }
+
     fn refresh_search_results(&self) {
         let raw = self.inner.search.text();
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             self.inner.empty_search.set_label("No matching settings");
             self.inner.search_results.borrow_mut().clear();
-            while let Some(child) = self.inner.results_list.first_child() {
-                self.inner.results_list.remove(&child);
-            }
+            self.clear_search_results_list();
             self.inner.sidebar_stack.set_visible_child_name("pages");
             return;
         }
@@ -742,9 +750,7 @@ impl Settings {
             let index = self.inner.search_index.borrow();
             search::search(trimmed, &index, &PAGES)
         };
-        while let Some(child) = self.inner.results_list.first_child() {
-            self.inner.results_list.remove(&child);
-        }
+        self.clear_search_results_list();
         for result in &results {
             self.inner.results_list.append(&search_result_row(result));
         }
