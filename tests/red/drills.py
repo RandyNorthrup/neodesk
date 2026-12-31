@@ -1065,7 +1065,7 @@ DRILLS = [
         ),
         "            let _ = (activates, &weak);\n",
         _pytest("tests/ui/test_shell_settings.py", "-k", "held_enter_on_uninstall_does_not_confirm_really_uninstall"),
-        r"held Return auto-confirmed uninstall",
+        r"held Return auto-confirmed uninstall|first press armed Really uninstall",
     ),
     Drill(
         "settings-messages-dismiss-and-clear",
