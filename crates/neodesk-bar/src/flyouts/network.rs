@@ -2138,8 +2138,7 @@ impl NetworkFlyout {
             copy_btn.add_css_class("pill");
             let pw_owned = password.to_owned();
             copy_btn.connect_clicked(move |btn| {
-                let _ = neodesk_core::launching::copy_text(&pw_owned);
-                btn.set_label("Copied");
+                btn.set_label(copy_result(&neodesk_core::launching::copy_secret(&pw_owned)));
             });
             buttons.append(&copy_btn);
         }
@@ -2375,8 +2374,7 @@ impl NetworkFlyout {
             copy_btn.add_css_class("pill");
             copy_btn.add_css_class("primary");
             copy_btn.connect_clicked(move |btn| {
-                let _ = neodesk_core::launching::copy_text(&pw_copy);
-                btn.set_label("Copied");
+                btn.set_label(copy_result(&neodesk_core::launching::copy_secret(&pw_copy)));
             });
             buttons.append(&copy_btn);
         }
@@ -2476,8 +2474,7 @@ impl NetworkFlyout {
         copy_btn.connect_clicked(move |btn| {
             let text = copy_summary.borrow().clone();
             if !text.is_empty() {
-                let _ = neodesk_core::launching::copy_text(&text);
-                btn.set_label("Copied");
+                btn.set_label(copy_result(&neodesk_core::launching::copy_text(&text)));
             }
         });
 
@@ -2663,6 +2660,11 @@ impl NetworkFlyout {
         self.0.follow_up.replace(Some(menu.clone()));
         menu.open();
     }
+}
+
+/// What a "Copy" button says after its click.
+fn copy_result(copied: &std::io::Result<()>) -> &'static str {
+    if copied.is_ok() { "Copied" } else { "Could not copy" }
 }
 
 fn build_wifi_qr_card(ssid: &str, password: Option<&str>, sec_text: &str) -> Option<gtk4::Box> {

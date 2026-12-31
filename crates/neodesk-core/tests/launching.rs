@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -64,15 +63,14 @@ fn fake_systemd_run(folder: &Path) -> PathBuf {
     fs::create_dir_all(&bin).unwrap();
     let record = folder.join("systemd-run.args");
     let script = bin.join("systemd-run");
-    fs::write(
+    neodesk_test_program::write_program(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\nwhile [ \"$1\" != \"--\" ]; do shift; done; shift\nexec \"$@\"\n",
             record.display()
         ),
     )
     .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     record
 }
 
@@ -301,34 +299,54 @@ fn reveal_opens_the_folder_when_the_file_manager_refuses_or_is_absent() {
 
 /// Run by the test below in a fresh process whose `PATH` has a recording wl-copy, or none.
 #[test]
-#[ignore = "runs only as the child process of text_is_copied_with_wl_copy_as_one_argument"]
+#[ignore = "runs only as the child process of text_is_given_to_wl_copy_out_of_sight_and_it_may_stay"]
 fn copy_for_the_parent() {
-    match launching::copy_text("it's -- \"text\"") {
+    let copy = if std::env::var_os("COPY_SECRET").is_some() { launching::copy_secret } else { launching::copy_text };
+    match copy("it's -- \"text\"") {
         Ok(()) => println!("copied"),
         Err(err) => println!("error: {err}"),
     }
 }
 
-fn copy_in(path: &str) -> String {
+fn copy_in(path: &str, secret: bool) -> String {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["copy_for_the_parent", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
         .env_clear()
         .env("PATH", path)
+        .envs(secret.then_some(("COPY_SECRET", "1")))
         .output()
         .unwrap();
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 #[test]
-fn text_is_copied_with_wl_copy_as_one_argument() {
+fn text_is_given_to_wl_copy_out_of_sight_and_it_may_stay() {
     let scratch = tempfile::tempdir().unwrap();
-    let record = scratch.path().join("wl-copy.args");
-    let script = scratch.path().join("wl-copy");
-    fs::write(&script, format!("#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\n", record.display())).unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(copy_in(&format!("{}:/usr/bin:/bin", scratch.path().display())).contains("copied"));
-    assert_eq!(recorded(&record), ["--", "it's -- \"text\"", ""]);
+    let [arguments, text] = ["wl-copy.args", "wl-copy.text"].map(|name| scratch.path().join(name));
+    let background = neodesk_test_program::Background::new(scratch.path());
+    // As the real one, it stays in the background to serve the clipboard and keeps its error output open.
+    neodesk_test_program::write_program(
+        &scratch.path().join("wl-copy"),
+        &format!(
+            "#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\ncat > {}\n{}\n",
+            arguments.display(),
+            text.display(),
+            background.leave("sleep 20 < /dev/null > /dev/null")
+        ),
+    )
+    .unwrap();
+    let path = format!("{}:/usr/bin:/bin", scratch.path().display());
+    for (secret, expected) in
+        [(false, &["--type", "text/plain", ""][..]), (true, &["--type", "text/plain", "--sensitive", ""])]
+    {
+        let start = Instant::now();
+        assert!(copy_in(&path, secret).contains("copied"));
+        assert!(start.elapsed() < Duration::from_secs(10), "it waited for wl-copy's background process");
+        assert_eq!(recorded(&arguments), expected);
+        assert_eq!(fs::read_to_string(&text).unwrap(), "it's -- \"text\"");
+    }
     let empty = scratch.path().join("empty");
     fs::create_dir(&empty).unwrap();
-    assert!(copy_in(&empty.to_string_lossy()).contains("error: wl-copy is not installed (pacman -S wl-clipboard)"));
+    let missing = copy_in(&empty.to_string_lossy(), false);
+    assert!(missing.contains("error: wl-copy is not installed (pacman -S wl-clipboard)"));
 }

@@ -227,8 +227,7 @@ fn write_mock_systemd_creds(dir: &Path, fail_auto: bool) -> PathBuf {
          fi\n\
          exit 2\n"
     );
-    fs::write(&script, body).unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    neodesk_test_program::write_program(&script, &body).unwrap();
     script
 }
 

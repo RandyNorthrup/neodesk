@@ -2171,13 +2171,12 @@ mod tests {
     #[test]
     fn keyring_seal_and_unlock_verify_password_seal_cred_and_speak_gkd_control() {
         use std::io::Read as _;
-        use std::os::unix::fs::PermissionsExt as _;
         use std::os::unix::net::UnixListener;
 
         let dir = tempfile::tempdir().expect("tempdir");
         let mock_creds = dir.path().join("bin/mock-systemd-creds");
         fs::create_dir_all(mock_creds.parent().expect("parent")).expect("mkdir bin");
-        fs::write(
+        neodesk_test_program::write_program(
             &mock_creds,
             "#!/bin/sh\n\
              mode=\"$1\"\n\
@@ -2198,7 +2197,6 @@ mod tests {
              exit 2\n",
         )
         .expect("write mock creds");
-        fs::set_permissions(&mock_creds, fs::Permissions::from_mode(0o755)).expect("chmod mock");
 
         let mut run = |_argv: &[&str]| 0;
         let mut env = test_env(dir.path(), &mut run);

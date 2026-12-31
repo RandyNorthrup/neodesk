@@ -249,8 +249,10 @@ impl NetworkPage {
         let (priv_key, pub_key) = self.service()?.generate_wireguard_keypair()?;
         self.vpn_draft.borrow_mut().wg_private_key = priv_key;
         self.wg_public_key.replace(pub_key.clone());
-        let _ = neodesk_core::launching::copy_text(&pub_key);
-        Ok(format!("Generated WireGuard keypair — public key copied: {pub_key}"))
+        Ok(match neodesk_core::launching::copy_text(&pub_key) {
+            Ok(()) => format!("Generated WireGuard keypair — public key copied: {pub_key}"),
+            Err(_) => format!("Generated WireGuard keypair — public key: {pub_key}"),
+        })
     }
 
     fn save_vpn_draft(&self) -> Res<String> {
@@ -849,7 +851,7 @@ impl NetworkPage {
         let uuid = self.uuid()?;
         match self.service()?.connection_password(&uuid)? {
             Some(password) => {
-                neodesk_core::launching::copy_text(&password)
+                neodesk_core::launching::copy_secret(&password)
                     .map_err(|err| SettingError(format!("could not copy password: {err}")))?;
                 Ok("Wi-Fi password copied to clipboard".to_owned())
             }
@@ -946,7 +948,7 @@ impl NetworkPage {
             .ok_or_else(|| SettingError::new("not connected to a Wi-Fi network"))?;
         match self.service()?.connection_password(&summary.uuid)? {
             Some(password) => {
-                neodesk_core::launching::copy_text(&password)
+                neodesk_core::launching::copy_secret(&password)
                     .map_err(|err| SettingError(format!("could not copy password: {err}")))?;
                 Ok("Wi-Fi password copied to clipboard".to_owned())
             }
