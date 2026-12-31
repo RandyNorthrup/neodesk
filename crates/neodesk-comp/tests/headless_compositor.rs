@@ -6864,6 +6864,58 @@ fn shared_border_drag_resizes_and_shift_drag_rearranges_adjacent_windows() -> Te
     Ok(())
 }
 
+/// Dialogs opened one after the other don't hide each other, and none of them moves later (`#407`).
+#[test]
+fn dialogs_open_beside_each_other_and_stay_there() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-cascade";
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _reg = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let at = |title: &str| -> Result<(i32, i32), Box<dyn Error>> {
+        let windows = client.wire_windows()?;
+        let window = windows.iter().find(|w| w.title == title).ok_or_else(|| format!("no window {title}"))?;
+        assert_eq!(window.floating, title != "editor");
+        Ok((window.x, window.y))
+    };
+    let editor = map_test_window(&mut proto, &mut queue, &qh, "editor")?;
+    let mut dialog = |title: &str, parent: &TestWindow| -> Result<TestWindow, Box<dyn Error>> {
+        let window = map_test_window(&mut proto, &mut queue, &qh, title)?;
+        window.toplevel.set_parent(Some(&parent.toplevel));
+        queue.roundtrip(&mut proto)?;
+        Ok(window)
+    };
+    let first = dialog("first", &editor)?;
+    let (x, y) = at("first")?;
+    let beside = |steps: i32| (x + steps * 32, y + steps * 32);
+    let second = dialog("second", &editor)?;
+    assert_eq!((at("first")?, at("second")?), (beside(0), beside(1)));
+    let third = dialog("third", &second)?;
+    assert_eq!(at("third")?, beside(2), "a dialog of a dialog goes beside that one");
+    assert_eq!((at("first")?, at("second")?), (beside(0), beside(1)));
+
+    first.toplevel.destroy();
+    first.xdg_surface.destroy();
+    first.surface.destroy();
+    let _fourth = dialog("fourth", &editor)?;
+    assert_eq!(at("fourth")?, beside(0), "the middle is free again");
+    assert_eq!((at("second")?, at("third")?), (beside(1), beside(2)), "nothing moves when a dialog closes");
+    drop(third);
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
 #[test]
 fn standalone_small_dialogs_float_centered_without_splitting_tiled_windows() -> TestResult {
     use std::os::fd::AsFd;

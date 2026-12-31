@@ -233,8 +233,19 @@ pub struct ManagedWindow {
     pub floating_pos: Option<Point<i32, Logical>>,
     /// User-resized logical size for a floating dialog/modal (`None` = natural client size).
     pub floating_size: Option<Size<i32, Logical>>,
+    /// The place that a centered dialog found beside the others (`None` = it has not looked for one yet).
+    pub cascade: Option<Cascade>,
     /// Active smooth geometry morph & GPU snapshot cross-dissolve transition (`H190`).
     pub transition: Option<WindowTransition>,
+}
+
+/// Where a centered dialog went so that it does not hide another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cascade {
+    /// The size that the dialog had when it looked for its place.
+    pub size: Size<i32, Logical>,
+    /// How many steps that is beside the center.
+    pub steps: i32,
 }
 
 impl ManagedWindow {
@@ -2312,6 +2323,7 @@ impl NeoDeskComp {
             user_tiled: false,
             floating_pos: None,
             floating_size: None,
+            cascade: None,
             transition: None,
         };
         managed.initial_class = managed.app_id();
@@ -3786,6 +3798,7 @@ impl NeoDeskComp {
                 self.windows[idx].floating_size = Some((w, h).into());
             }
             self.windows[idx].floating_pos = None; // center cleanly on toggle-to-float
+            self.windows[idx].cascade = None;
         }
         self.relayout_workspace();
         self.needs_redraw = true;
@@ -4291,6 +4304,7 @@ impl NeoDeskComp {
         self.remember_frames();
         workspace.clone_into(&mut self.windows[idx].workspace);
         self.windows[idx].minimised = false;
+        self.windows[idx].cascade = None;
         let child_addrs: Vec<String> = self
             .windows
             .iter()
@@ -4301,6 +4315,7 @@ impl NeoDeskComp {
             if let Some(child) = self.windows.iter_mut().find(|w| w.address == child_addr) {
                 workspace.clone_into(&mut child.workspace);
                 child.minimised = false;
+                child.cascade = None;
             }
         }
         self.sync_space();
@@ -4448,6 +4463,39 @@ impl NeoDeskComp {
         (place_loc, target_size, constrained)
     }
 
+    /// How many steps beside `center` the dialog `managed` goes, so that it does not cover the title of another one.
+    ///
+    /// It looks for a place when it opens, and again when it changes its size; after that it stays where it is, also when
+    /// the others close. `placed` has the dialogs that already got their place in this layout.
+    fn cascade_of(
+        &self,
+        managed: &ManagedWindow,
+        center: Point<i32, Logical>,
+        size: Size<i32, Logical>,
+        area: Rectangle<i32, Logical>,
+        placed: &[(String, Point<i32, Logical>)],
+    ) -> i32 {
+        if let Some(found) = managed.cascade.filter(|found| found.size == size) {
+            return found.steps;
+        }
+        let taken: Vec<Point<i32, Logical>> = self
+            .windows
+            .iter()
+            .filter(|m| m.address != managed.address && m.workspace == managed.workspace)
+            .filter(|m| m.cascade.is_some() || m.floating_pos.is_some() || placed.iter().any(|(a, _)| *a == m.address))
+            .filter(|m| !m.fullscreen && !m.is_unmapped() && self.window_is_floating_child(m))
+            .filter_map(|m| {
+                placed
+                    .iter()
+                    .find(|(a, _)| *a == m.address)
+                    .map(|(_, at)| *at)
+                    .or_else(|| self.space.element_location(&m.window))
+                    .or_else(|| m.last_frame.map(|frame| frame.loc))
+            })
+            .collect();
+        crate::layout::cascade_steps(center, size, area, &taken)
+    }
+
     /// Tile `workspace`'s non-minimised windows inside `area`; a fullscreen window covers `output_rect`,
     /// while child/transient/dialog windows float centered above their parent without splitting the grid.
     #[allow(clippy::too_many_lines)] // handles fullscreen, floating children, tiled Wayland/X11, and atomic configure->commit sync
@@ -4504,6 +4552,8 @@ impl NeoDeskComp {
         let mut pending_updates: Vec<(String, Option<PendingTileLocation>)> = Vec::new();
         let mut tile_rects: Vec<(String, Option<Rectangle<i32, Logical>>)> = Vec::new();
         let mut floating_children: Vec<(u64, Window)> = Vec::new();
+        let mut floating_places: Vec<(String, Point<i32, Logical>)> = Vec::new();
+        let mut cascades: Vec<(String, Cascade)> = Vec::new();
         let mut transition_updates: Vec<(String, Option<WindowTransition>)> = Vec::new();
         let mut geometry_events: Vec<(String, String, i32, i32)> = Vec::new();
         let mut waydroid_tiled: Vec<(String, i32, i32, bool)> = Vec::new();
@@ -4568,6 +4618,25 @@ impl NeoDeskComp {
                         })
                     })
                     .unwrap_or(area);
+                // The place the user gave the dialog, or the middle of its parent unless another dialog is there.
+                let mut place = |size: Size<i32, Logical>| {
+                    let at = if let Some(own) = managed.floating_pos {
+                        crate::layout::cascade_place(own, size, area, 0)
+                    } else {
+                        let center = Point::from((
+                            anchor.loc.x + (anchor.size.w - size.w) / 2,
+                            anchor.loc.y + (anchor.size.h - size.h) / 2,
+                        ));
+                        let mut steps = 0;
+                        if managed.mapping == SurfaceMappingState::Mapped {
+                            steps = self.cascade_of(managed, center, size, area, &floating_places);
+                            cascades.push((managed.address.clone(), Cascade { size, steps }));
+                        }
+                        crate::layout::cascade_place(center, size, area, steps)
+                    };
+                    floating_places.push((managed.address.clone(), at));
+                    at
+                };
                 if let Some(toplevel) = managed.window.toplevel() {
                     let (min_sz, max_sz) = managed.toplevel_size_bounds();
                     let initial_done = with_states(toplevel.wl_surface(), |states| {
@@ -4601,18 +4670,7 @@ impl NeoDeskComp {
                     let needs_clamp =
                         (nat_w > area.size.w && area.size.w > 0) || (nat_h > area.size.h && area.size.h > 0);
                     let place_loc = if clamped_w > 0 && clamped_h > 0 {
-                        let (raw_x, raw_y) = managed.floating_pos.map_or_else(
-                            || {
-                                (
-                                    anchor.loc.x + (anchor.size.w - clamped_w) / 2,
-                                    anchor.loc.y + (anchor.size.h - clamped_h) / 2,
-                                )
-                            },
-                            |p| (p.x, p.y),
-                        );
-                        let max_x = (area.loc.x + area.size.w - clamped_w).max(area.loc.x);
-                        let max_y = (area.loc.y + area.size.h - clamped_h).max(area.loc.y);
-                        Point::from((raw_x.clamp(area.loc.x, max_x), raw_y.clamp(area.loc.y, max_y)))
+                        place((clamped_w, clamped_h).into())
                     } else {
                         managed.floating_pos.unwrap_or_else(|| {
                             Point::from((anchor.loc.x + anchor.size.w / 4, anchor.loc.y + anchor.size.h / 4))
@@ -4639,16 +4697,7 @@ impl NeoDeskComp {
                         .unwrap_or_else(|| crate::xwayland::without_shadow(x11, x11.last_configure()).size);
                     let w = if cur.w > 0 { cur.w.min(area.size.w.max(1)) } else { (area.size.w / 2).max(1) };
                     let h = if cur.h > 0 { cur.h.min(area.size.h.max(1)) } else { (area.size.h / 2).max(1) };
-                    let (raw_x, raw_y) = managed.floating_pos.map_or_else(
-                        || (anchor.loc.x + (anchor.size.w - w) / 2, anchor.loc.y + (anchor.size.h - h) / 2),
-                        |p| (p.x, p.y),
-                    );
-                    let max_x = (area.loc.x + area.size.w - w).max(area.loc.x);
-                    let max_y = (area.loc.y + area.size.h - h).max(area.loc.y);
-                    let target_rect = Rectangle::new(
-                        Point::from((raw_x.clamp(area.loc.x, max_x), raw_y.clamp(area.loc.y, max_y))),
-                        (w, h).into(),
-                    );
+                    let target_rect = Rectangle::new(place((w, h).into()), (w, h).into());
                     self.space.map_element(managed.window.clone(), target_rect.loc, false);
                     let _ = x11.set_maximized(false);
                     crate::xwayland::place(x11, target_rect);
@@ -4871,6 +4920,11 @@ impl NeoDeskComp {
         for (addr, tile_rect) in tile_rects {
             if let Some(m) = self.windows.iter_mut().find(|w| w.address == addr) {
                 m.tile_rect = tile_rect;
+            }
+        }
+        for (addr, cascade) in cascades {
+            if let Some(m) = self.windows.iter_mut().find(|w| w.address == addr) {
+                m.cascade = Some(cascade);
             }
         }
         for (addr, transition) in transition_updates {

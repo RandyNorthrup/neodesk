@@ -3662,6 +3662,25 @@ DRILLS = [
         r"x11_windows_take_no_more_memory_while_they_draw",
     ),
     Drill(
+        "neodesk-comp-dialogs-beside-each-other",
+        "a dialog opens beside the others, so that none hides another one (#407)",
+        "crates/neodesk-comp/src/state.rs",
+        "                            steps = self.cascade_of(managed, center, size, area, &floating_places);\n",
+        "",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor"),
+        r"dialogs_open_beside_each_other_and_stay_there",
+    ),
+    Drill(
+        "neodesk-comp-dialogs-stay-in-place",
+        "a dialog stays where it is when another one closes (#407)",
+        "crates/neodesk-comp/src/state.rs",
+        "        if let Some(found) = managed.cascade.filter(|found| found.size == size) {\n"
+        "            return found.steps;\n        }\n",
+        "",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor"),
+        r"dialogs_open_beside_each_other_and_stay_there",
+    ),
+    Drill(
         "neodesk-comp-wheel-in-clicks",
         "a wheel that another program turns in clicks, as VNC servers do, scrolls",
         "crates/neodesk-comp/src/protocols.rs",

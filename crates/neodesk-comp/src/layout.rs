@@ -11,7 +11,7 @@
 //! cell so the border is drawn in the cell.
 
 use neodesk_core::shortcuts::Direction;
-use smithay::utils::{Logical, Point, Rectangle};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// Default gap between a window cell and its neighbours, per side (`[compositor] gaps_in`).
 pub const GAPS_IN: i32 = 2;
@@ -27,6 +27,9 @@ const MIN_CELL: i32 = 40;
 /// to splitting the largest cell in the workspace so opening many windows never crushes cells to tiny slivers
 /// or `0x0` Vulkan surfaces (`H209`).
 const MIN_SPLIT_SPAN: i32 = 360;
+/// How far a dialog moves right and down when another one is already at its place: the title of the one below stays
+/// readable.
+pub const CASCADE_STEP: i32 = 32;
 /// Share of a split given to its first child.
 const SPLIT_RATIO: f64 = 0.5;
 /// Smallest share an edge drag can give a split's first child.
@@ -700,6 +703,43 @@ pub fn tile_on_screen(
     if dragged { Rectangle::new(win_loc, tile.size) } else { tile }
 }
 
+/// The corner of a floating window of `size` that belongs at `center`, moved `steps` steps right and down, inside `area`.
+#[must_use]
+pub fn cascade_place(
+    center: Point<i32, Logical>,
+    size: Size<i32, Logical>,
+    area: Rectangle<i32, Logical>,
+    steps: i32,
+) -> Point<i32, Logical> {
+    let inside = |at: i32, start: i32, room: i32, span: i32| at.clamp(start, (start + room - span).max(start));
+    let shift = steps.saturating_mul(CASCADE_STEP);
+    Point::from((
+        inside(center.x.saturating_add(shift), area.loc.x, area.size.w, size.w),
+        inside(center.y.saturating_add(shift), area.loc.y, area.size.h, size.h),
+    ))
+}
+
+/// How many steps a new floating window moves from `center` until its title does not cover that of a window in `taken`
+/// (the corners of the others), or until it reaches the corner of `area`.
+#[must_use]
+pub fn cascade_steps(
+    center: Point<i32, Logical>,
+    size: Size<i32, Logical>,
+    area: Rectangle<i32, Logical>,
+    taken: &[Point<i32, Logical>],
+) -> i32 {
+    let mut steps = 0;
+    loop {
+        let place = cascade_place(center, size, area, steps);
+        let covers =
+            |other: &Point<i32, Logical>| (other.x - place.x).abs().max((other.y - place.y).abs()) < CASCADE_STEP / 2;
+        if !taken.iter().any(covers) || cascade_place(center, size, area, steps + 1) == place {
+            return steps;
+        }
+        steps += 1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -719,6 +759,38 @@ mod tests {
         assert_eq!(tile_on_screen(tile, (306, 90).into(), true), rect(306, 90, 630, 758));
         // An app that is larger than its tile, or not there yet, stays out of its neighbors.
         assert_eq!(tile_on_screen(tile, (0, 30).into(), false), tile);
+    }
+
+    #[test]
+    fn a_dialog_moves_aside_until_the_titles_of_the_others_can_be_read() {
+        let (center, size) = (Point::from((500, 300)), Size::from((280, 200)));
+        let at = |steps| cascade_place(center, size, area(), steps);
+        let steps = |taken: &[Point<i32, Logical>]| cascade_steps(center, size, area(), taken);
+        assert_eq!((at(0), at(2)), (center, (564, 364).into()));
+        assert_eq!(steps(&[]), 0);
+        assert_eq!(steps(&[at(0)]), 1);
+        assert_eq!(steps(&[at(1), at(0), at(2)]), 3);
+        assert_eq!(steps(&[at(0), at(2)]), 1, "a place that is free again is taken again");
+        assert_eq!(steps(&[(510, 310).into()]), 1, "the corner need not be exactly the same");
+        assert_eq!(steps(&[(500, 340).into(), (460, 300).into()]), 0, "these don't cover the title");
+    }
+
+    #[test]
+    fn dialogs_that_move_aside_stay_on_the_screen() {
+        let (center, size) = (Point::from((500, 300)), Size::from((280, 200)));
+        let last = Point::from((1000, 600));
+        let mut taken = Vec::new();
+        for _ in 0..40 {
+            taken.push(cascade_place(center, size, area(), cascade_steps(center, size, area(), &taken)));
+        }
+        assert!(taken.iter().all(|at| at.x <= last.x && at.y <= last.y));
+        assert_eq!(taken.last(), Some(&last), "no more room: they stay in the corner");
+        let whole = area().size;
+        assert_eq!(
+            cascade_steps(area().loc, whole, area(), &[area().loc]),
+            0,
+            "a dialog as big as the screen can't move"
+        );
     }
 
     #[test]
