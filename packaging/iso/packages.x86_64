@@ -158,6 +158,8 @@ vulkan-radeon
 lib32-vulkan-radeon
 vulkan-intel
 lib32-vulkan-intel
+vulkan-swrast
+lib32-vulkan-swrast
 intel-media-driver
 intel-compute-runtime
 nvidia-open-dkms

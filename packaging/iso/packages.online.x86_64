@@ -34,6 +34,7 @@ mesa
 vulkan-icd-loader
 vulkan-radeon
 vulkan-intel
+vulkan-swrast
 neodesk-live
 neodesk-keyring
 win11-icon-theme-neodesk
