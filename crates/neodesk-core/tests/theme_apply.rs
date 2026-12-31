@@ -449,3 +449,19 @@ fn the_login_screen_waits_for_the_password_prompt() {
     assert_eq!(r.timeouts, [helper, reload, reload, helper], "apply: sddm, mako; restore: mako, sddm");
     assert_eq!(apply::HELPER_TIMEOUT_S, 600, "the Python client's TIMEOUT_S");
 }
+
+#[test]
+fn hyprland_is_skipped_when_hyprland_lua_is_absent() {
+    // Over SSH / text console (no NEODESK_COMP_SOCKET) and without hyprland.lua, hyprland is skipped cleanly (#369).
+    let desktop = home();
+    let shared = recorder(0);
+    let mut ctx = context(&desktop, &shared, &desktop.icons);
+    let report =
+        apply::apply_theme(&theme("slate"), &names(&["hyprland", "mako"]), &mut ctx, &theme("rose-gold")).unwrap();
+    assert_eq!(report.failed, vec![]);
+    assert_eq!(report.done, ["mako"]);
+    assert!(!apply::load_state(&desktop.dirs).unwrap().contains_key("hyprland"));
+    assert!(!desktop.dirs.config_home.join("neodesk/generated/hyprland-colors.lua").exists());
+    let r = shared.lock().unwrap();
+    assert!(!r.calls.contains(&argv(&["hyprctl", "reload"])));
+}
