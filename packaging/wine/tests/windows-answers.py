@@ -4,9 +4,10 @@
 
 """Run small Windows programs with Wine and compare what they print with Windows 11.
 
-Usage: windows-answers.py [WINE]            on Linux: builds the programs and runs them with Wine
-       windows-answers.py --windows FOLDER  on Windows: runs the programs that were built before
-       windows-answers.py --build FOLDER    on Linux: only builds them
+Usage: windows-answers.py [WINE]                on Linux: builds the programs and runs them with Wine
+       windows-answers.py --two-outputs [WINE]  on Linux: only runs the two-output mixed-scale check
+       windows-answers.py --windows FOLDER      on Windows: runs the programs that were built before
+       windows-answers.py --build FOLDER        on Linux: only builds them
 """
 
 from __future__ import annotations
@@ -36,6 +37,53 @@ LIBRARIES = {
     "text-drawing": ["-lgdi32", "-lusp10"],
     "scaled-text": ["-lgdi32"],
     "attributes": ["-lntdll"],
+}
+TWO_OUTPUT_LIBRARIES: dict[str, list[str]] = {
+    "mixed-scale-monitors": [],
+}
+# Two outputs: 1600x900 at 0,0 (primary) and 1920x1080 at 1600,0 (second) in real pixels.
+# Measured on Windows 11 across five scale pairs (issue #401).
+TWO_OUTPUT_EXPECTED: dict[tuple[str, str], str] = {
+    ("1", "1"): """first: 0,0 1600x900
+second: 1600,0 1920x1080
+virtual screen: 0,0 3520x1080
+window at 1700,50: 1700,50 300x240, monitor 2, corner 2
+window at 2300,350: 2300,350 300x240, monitor 2, corner 2
+other process: 1700,50 300x240, origin 1700,50, monitor 2
+made on second: 1640,30 200x100, per monitor 1640,30 200x100
+""",
+    ("1", "1.5"): """first: 0,0 1600x900
+second: 1600,0 1280x720
+virtual screen: 0,0 2880x900
+window at 1700,50: 1667,33 200x160, monitor 2, corner 2
+window at 2300,350: 2067,233 200x160, monitor 2, corner 2
+other process: 1667,33 200x160, origin 1667,33, monitor 2
+made on second: 1640,30 200x100, per monitor 1660,45 300x150
+""",
+    ("1.5", "1"): """first: 0,0 1067x600
+second: 1600,0 1920x1080
+virtual screen: 0,0 3520x1080
+window at 1700,50: 1700,50 300x240, monitor 2, corner 2
+window at 2300,350: 2300,350 300x240, monitor 2, corner 2
+other process: 1700,50 300x240, origin 1700,50, monitor 2
+made on second: 1640,30 200x100, per monitor 1640,30 200x100
+""",
+    ("1.5", "1.5"): """first: 0,0 1067x600
+second: 1067,0 1280x720
+virtual screen: 0,0 2347x720
+window at 1700,50: 1134,33 200x160, monitor 2, corner 2
+window at 2300,350: 1534,233 200x160, monitor 2, corner 2
+other process: 1134,33 200x160, origin 1134,33, monitor 2
+made on second: 1107,30 200x100, per monitor 1660,45 300x150
+""",
+    ("1.25", "1.5"): """first: 0,0 1280x720
+second: 1280,0 1280x720
+virtual screen: 0,0 2560x720
+window at 1700,50: 1347,33 200x160, monitor 2, corner 2
+window at 2300,350: 1747,233 200x160, monitor 2, corner 2
+other process: 1347,33 200x160, origin 1347,33, monitor 2
+made on second: 1320,30 200x100, per monitor 1660,45 300x150
+""",
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
@@ -265,17 +313,31 @@ ARCHITECTURES = ("x86_64", "i686")
 SECONDS = 20
 
 
-def build(folder: Path) -> None:
-    """Build every program into this folder, for 64-bit and 32-bit Windows."""
+def build_programs(folder: Path, programs: dict[str, list[str]]) -> None:
+    """Build the named programs into this folder, for 64-bit and 32-bit Windows."""
     for architecture in ARCHITECTURES:
         compiler = shutil.which(f"{architecture}-w64-mingw32-gcc")
         if compiler is None:
             sys.exit(f"windows-answers.py needs {architecture}-w64-mingw32-gcc")
-        for name, libraries in LIBRARIES.items():
+        for name, libraries in programs.items():
             source = PROBES / f"{name}.c"
             program = folder / f"{name}-{architecture}.exe"
             command = [compiler, "-Wall", "-Wextra", "-Werror", str(source), *libraries, "-o", str(program)]
             subprocess.run(command, check=True)  # noqa: S603
+
+
+def build(folder: Path) -> None:
+    """Build every program into this folder, for 64-bit and 32-bit Windows."""
+    build_programs(folder, {**LIBRARIES, **TWO_OUTPUT_LIBRARIES})
+
+
+def wineserver_for(wine: str) -> Path:
+    """Return the wineserver matching this wine binary (installed or build tree)."""
+    sibling = Path(wine).with_name("wineserver")
+    if sibling.exists():
+        return sibling
+    build_server = Path(wine).with_name("server") / "wineserver"
+    return build_server if build_server.exists() else sibling
 
 
 def lay_out_links(folder: Path) -> None:
@@ -304,16 +366,20 @@ def answers(before: list[str], folder: Path) -> dict[str, str]:
     """Run every program in this folder at the same time and return what each one printed."""
     lay_out_links(folder)
     running = {}
-    for program in sorted(folder.glob("*.exe")):
-        # A file, because a pipe stays open as long as a program that the ended one has started.
-        with program.with_suffix(".txt").open("wb") as output:
-            running[program] = subprocess.Popen(  # noqa: S603
-                [*before, str(program)],
-                cwd=folder,
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.DEVNULL,
-            )
+    for name in sorted(LIBRARIES):
+        for architecture in ARCHITECTURES:
+            program = folder / f"{name}-{architecture}.exe"
+            if not program.exists():
+                continue
+            # A file, because a pipe stays open as long as a program that the ended one has started.
+            with program.with_suffix(".txt").open("wb") as output:
+                running[program] = subprocess.Popen(  # noqa: S603
+                    [*before, str(program)],
+                    cwd=folder,
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=subprocess.DEVNULL,
+                )
     end = time.monotonic() + SECONDS
     printed = {}
     for program, run in running.items():
@@ -361,7 +427,136 @@ def with_wine(wine: str, folder: Path) -> dict[str, str]:
             shutil.copy(program, drive)
         return answers([wine], drive)
     finally:
-        subprocess.run([Path(wine).with_name("wineserver"), "-k"], check=False)  # noqa: S603
+        subprocess.run([wineserver_for(wine), "-k"], check=False)  # noqa: S603
+
+
+def start_headless_sway(sway_bin: str, folder: Path, env: dict[str, str]) -> subprocess.Popen[bytes]:
+    """Start headless sway with two outputs and populate WAYLAND_DISPLAY in env."""
+    runtime = folder / "sway-runtime"
+    runtime.mkdir(mode=0o700)
+    sway_config = folder / "sway.cfg"
+    sway_config.write_text("xwayland disable\n", encoding="utf-8")
+    env.update(
+        {
+            "XDG_RUNTIME_DIR": str(runtime),
+            "WLR_BACKENDS": "headless",
+            "WLR_LIBINPUT_NO_DEVICES": "1",
+            "WLR_HEADLESS_OUTPUTS": "2",
+            "SWAYSOCK": str(runtime / "sway.sock"),
+        }
+    )
+    sway = subprocess.Popen(  # noqa: S603
+        [sway_bin, "-c", str(sway_config)],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        if (runtime / "sway.sock").exists():
+            displays = [p.name for p in runtime.glob("wayland-*") if p.suffix != ".lock"]
+            if displays:
+                env["WAYLAND_DISPLAY"] = displays[0]
+                return sway
+        time.sleep(0.1)
+    sway.terminate()
+    sway.wait(timeout=5)
+    sys.exit("headless sway did not expose a Wayland display")
+
+
+def run_two_output_pair(
+    wine: str,
+    swaymsg_bin: str,
+    folder: Path,
+    env: dict[str, str],
+    scales: tuple[str, str],
+) -> dict[str, str]:
+    """Configure the two headless outputs to scales and run the probe for both architectures."""
+    scale1, scale2 = scales
+    server = wineserver_for(wine)
+    second_x = str(round(1600 / float(scale1)))
+    for args in (
+        ["output", "HEADLESS-1", "resolution", "1600x900", "position", "0", "0", "scale", scale1],
+        ["output", "HEADLESS-2", "resolution", "1920x1080", "position", second_x, "0", "scale", scale2],
+    ):
+        subprocess.run(  # noqa: S603
+            [swaymsg_bin, "-s", env["SWAYSOCK"], *args],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
+    time.sleep(0.2)
+
+    printed: dict[str, str] = {}
+    for architecture in ARCHITECTURES:
+        program = folder / f"mixed-scale-monitors-{architecture}.exe"
+        key = f"mixed-scale-monitors ({scale1}/{scale2})-{architecture}"
+        try:
+            run = subprocess.run(  # noqa: S603
+                [wine, str(program)],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=SECONDS,
+                check=False,
+            )
+            printed[key] = run.stdout
+        except subprocess.TimeoutExpired:
+            printed[key] = f"still running after {SECONDS} seconds\n"
+        finally:
+            subprocess.run([server, "-k"], env=env, check=False)  # noqa: S603
+    return printed
+
+
+def with_wine_two_outputs(wine: str, folder: Path) -> dict[str, str]:
+    """Run mixed-scale-monitors across all five scale pairs on a headless two-output Wayland compositor."""
+    sway_bin = shutil.which("sway")
+    swaymsg_bin = shutil.which("swaymsg")
+    if sway_bin is None or swaymsg_bin is None:
+        sys.exit("windows-answers.py needs sway and swaymsg for two-output checks")
+
+    build_programs(folder, TWO_OUTPUT_LIBRARIES)
+    env = os.environ.copy()
+    env.update({"WINEPREFIX": str(folder / "prefix-two-outputs"), "WINEDEBUG": "-all", "DISPLAY": ""})
+    sway = start_headless_sway(sway_bin, folder, env)
+    server = wineserver_for(wine)
+    printed: dict[str, str] = {}
+    try:
+        for command in (
+            ["wineboot", "--init"],
+            ["reg", "add", r"HKCU\Software\Wine\Drivers", "/v", "Graphics", "/d", "wayland", "/f"],
+        ):
+            subprocess.run(  # noqa: S603
+                [wine, *command], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True
+            )
+        subprocess.run([server, "-k"], env=env, check=False)  # noqa: S603
+        for scales in TWO_OUTPUT_EXPECTED:
+            printed.update(run_two_output_pair(wine, swaymsg_bin, folder, env, scales))
+        return printed
+    finally:
+        subprocess.run([server, "-k"], env=env, check=False)  # noqa: S603
+        sway.terminate()
+        try:
+            sway.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            sway.kill()
+            sway.wait()
+
+
+def compare_two_outputs(printed: dict[str, str]) -> int:
+    """Print every mixed-scale pair with its result, and return how many differ from Windows."""
+    wrong = 0
+    for (scale1, scale2), expected in TWO_OUTPUT_EXPECTED.items():
+        label = f"mixed-scale-monitors ({scale1}/{scale2})"
+        for architecture in ARCHITECTURES:
+            here = printed.get(f"{label}-{architecture}", "no such program\n")
+            wrong += here != expected
+            sys.stdout.write(f"{'ok   ' if here == expected else 'WRONG'} {label} {architecture}\n")
+            if here != expected:
+                sys.stdout.write(f"--- Windows 11\n{expected}--- here\n{here}\n")
+    return wrong
 
 
 def compare(printed: dict[str, str]) -> int:
@@ -389,8 +584,16 @@ def main() -> int:
         return int(compare(answers([], Path(sys.argv[2]))) > 0)
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     cache.mkdir(parents=True, exist_ok=True)
+    if sys.argv[1:2] == ["--two-outputs"]:
+        wine = (sys.argv[2:3] or ["/usr/bin/wine"])[0]
+        with tempfile.TemporaryDirectory(dir=cache, prefix="windows-answers.") as name:
+            return int(compare_two_outputs(with_wine_two_outputs(wine, Path(name))) > 0)
+    wine = (sys.argv[1:2] or ["/usr/bin/wine"])[0]
     with tempfile.TemporaryDirectory(dir=cache, prefix="windows-answers.") as name:
-        return int(compare(with_wine(sys.argv[1] if len(sys.argv) > 1 else "/usr/bin/wine", Path(name))) > 0)
+        folder = Path(name)
+        wrong = compare(with_wine(wine, folder))
+        wrong += compare_two_outputs(with_wine_two_outputs(wine, folder))
+        return int(wrong > 0)
 
 
 if __name__ == "__main__":
