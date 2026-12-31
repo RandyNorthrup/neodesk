@@ -1,5 +1,5 @@
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..f0274d8 100644
+index 9cd9044..4551a0c 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
 @@ -6973,7 +6973,7 @@ static void test_reparse_points(void)
@@ -11,7 +11,7 @@ index 9cd9044..f0274d8 100644
      ok( !std_info.EndOfFile.QuadPart, "got eof %#I64x\n", std_info.EndOfFile.QuadPart );
      ok( std_info.NumberOfLinks == 2, "got %lu links\n", std_info.NumberOfLinks );
      ok( !std_info.Directory, "got directory %u\n", std_info.Directory );
-@@ -7343,6 +7343,1275 @@ out:
+@@ -7343,6 +7343,1331 @@ out:
      CloseHandle( temp_dir );
  }
  
@@ -1180,6 +1180,62 @@ index 9cd9044..f0274d8 100644
 +        DeleteFileW( short_t );
 +    }
 +
++    /* Relative file symlink with leading ".\\" must preserve exact SubstituteName and PrintName */
++    {
++        WCHAR dot_link[MAX_PATH], dot_target_file[MAX_PATH];
++        const WCHAR dot_rel[] = L".\\dot_ok.txt";
++        char rbuf[MAXIMUM_REPARSE_DATA_BUFFER_SIZE], fbuf[16];
++        REPARSE_DATA_BUFFER *rb = (REPARSE_DATA_BUFFER *)rbuf, *srb = NULL;
++        DWORD rlen = 0, got_len = 0, rd = 0;
++        HANDLE hdot, htgt;
++
++        swprintf( dot_target_file, ARRAY_SIZE(dot_target_file), L"%s\\dot_ok.txt", base );
++        swprintf( dot_link, ARRAY_SIZE(dot_link), L"%s\\dot_link.txt", base );
++        DeleteFileW( dot_link );
++        DeleteFileW( dot_target_file );
++        htgt = CreateFileW( dot_target_file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++        ok( htgt != INVALID_HANDLE_VALUE, "create dot_ok.txt failed: %lu\n", GetLastError() );
++        WriteFile( htgt, "dotok", 5, &rd, NULL );
++        CloseHandle( htgt );
++
++        hdot = CreateFileW( dot_link, GENERIC_WRITE | DELETE, 0, NULL, CREATE_ALWAYS,
++                            FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        ok( hdot != INVALID_HANDLE_VALUE, "create dot_link failed: %lu\n", GetLastError() );
++        rlen = (DWORD)init_reparse_symlink_exact( &srb, dot_rel, SYMLINK_FLAG_RELATIVE );
++        ret = DeviceIoControl( hdot, FSCTL_SET_REPARSE_POINT, srb, rlen, NULL, 0, &got_len, NULL );
++        free( srb );
++        ok( ret, "FSCTL_SET_REPARSE_POINT(.\\dot_ok.txt) failed: %lu\n", GetLastError() );
++        memset( rbuf, 0, sizeof(rbuf) );
++        ret = DeviceIoControl( hdot, FSCTL_GET_REPARSE_POINT, NULL, 0, rb, sizeof(rbuf), &got_len, NULL );
++        ok( ret, "FSCTL_GET_REPARSE_POINT(.\\dot_ok.txt) failed: %lu\n", GetLastError() );
++        if (ret)
++        {
++            const WCHAR *sub = rb->SymbolicLinkReparseBuffer.PathBuffer +
++                               rb->SymbolicLinkReparseBuffer.SubstituteNameOffset / sizeof(WCHAR);
++            const WCHAR *prt = rb->SymbolicLinkReparseBuffer.PathBuffer +
++                               rb->SymbolicLinkReparseBuffer.PrintNameOffset / sizeof(WCHAR);
++            ok( rb->SymbolicLinkReparseBuffer.SubstituteNameLength == wcslen( dot_rel ) * sizeof(WCHAR) &&
++                !memcmp( sub, dot_rel, rb->SymbolicLinkReparseBuffer.SubstituteNameLength ),
++                "SubstituteName changed: len=%u '%.*ls'\n",
++                rb->SymbolicLinkReparseBuffer.SubstituteNameLength,
++                (int)(rb->SymbolicLinkReparseBuffer.SubstituteNameLength / sizeof(WCHAR)), sub );
++            ok( rb->SymbolicLinkReparseBuffer.PrintNameLength == wcslen( dot_rel ) * sizeof(WCHAR) &&
++                !memcmp( prt, dot_rel, rb->SymbolicLinkReparseBuffer.PrintNameLength ),
++                "PrintName changed: len=%u '%.*ls'\n",
++                rb->SymbolicLinkReparseBuffer.PrintNameLength,
++                (int)(rb->SymbolicLinkReparseBuffer.PrintNameLength / sizeof(WCHAR)), prt );
++        }
++        CloseHandle( hdot );
++
++        rd = 0;
++        htgt = CreateFileW( dot_link, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++        ok( htgt != INVALID_HANDLE_VALUE && ReadFile( htgt, fbuf, sizeof(fbuf), &rd, NULL ) && rd == 5 && !memcmp( fbuf, "dotok", 5 ),
++            "opening .\\dot_ok.txt symlink failed (h=%p err=%lu rd=%lu)\n", htgt, GetLastError(), rd );
++        if (htgt != INVALID_HANDLE_VALUE) CloseHandle( htgt );
++        DeleteFileW( dot_link );
++        DeleteFileW( dot_target_file );
++    }
++
 +    /* Relative symlink with parent traversal after missing component (missing\..\file.txt) must follow Windows lexical collapse */
 +    {
 +        WCHAR lex_link[MAX_PATH], lex_target[MAX_PATH];
@@ -1287,7 +1343,7 @@ index 9cd9044..f0274d8 100644
  static void test_set_io_completion_ex(void)
  {
      HANDLE completion, completion_reserve, apc_reserve;
-@@ -7538,5 +8807,6 @@ START_TEST(file)
+@@ -7538,5 +8863,6 @@ START_TEST(file)
      test_flush_buffers_file();
      test_mailslot_name();
      test_reparse_points();
@@ -1295,7 +1351,7 @@ index 9cd9044..f0274d8 100644
      test_file_map_large_size();
  }
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index a818b15..4dcc38e 100644
+index a818b15..ae6a9dc 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
 @@ -1679,31 +1679,129 @@ static BOOL fd_is_mount_point( int fd, const struct stat *st )
@@ -1639,7 +1695,7 @@ index a818b15..4dcc38e 100644
      }
  
      if (!name_len)  /* empty name -> drive root doesn't exist */
-@@ -4859,191 +5089,990 @@ static NTSTATUS resolve_reparse_point( int fd, int root_fd, OBJECT_ATTRIBUTES *a
+@@ -4859,191 +5089,989 @@ static NTSTATUS resolve_reparse_point( int fd, int root_fd, OBJECT_ATTRIBUTES *a
          return STATUS_REPARSE_POINT_NOT_RESOLVED;
      }
  
@@ -2096,13 +2152,12 @@ index a818b15..4dcc38e 100644
 +        if (!clen) goto fail;
 +        if (clen == 1 && target[pos] == '.')
 +        {
-+            if (pos != 0 || is_last) goto fail;
-+            if (want_dir)
-+            {
-+                if (rel_len + 2 >= rel_cap) goto fail;
-+                rel_buf[rel_len++] = '.';
-+                rel_buf[rel_len] = 0;
-+            }
++            /* File symlinks use "././" as the file-kind marker, so leading ".\" cannot
++             * round-trip losslessly via a plain Unix symlink; keep on the xattr fallback. */
++            if (pos != 0 || is_last || !want_dir) goto fail;
++            if (rel_len + 2 >= rel_cap) goto fail;
++            rel_buf[rel_len++] = '.';
++            rel_buf[rel_len] = 0;
 +            pos = end + 1;
 +            continue;
 +        }
@@ -2770,7 +2825,7 @@ index a818b15..4dcc38e 100644
  }
  
  
-@@ -6089,11 +7118,33 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+@@ -6089,11 +7117,33 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
          {
              const FILE_BASIC_INFORMATION *info = ptr;
              LARGE_INTEGER mtime, atime;
@@ -2805,7 +2860,7 @@ index a818b15..4dcc38e 100644
              if (server_get_unix_name( handle, &unix_name )) unix_name = NULL;
  
              mtime.QuadPart = info->LastWriteTime.QuadPart == -1 ? 0 : info->LastWriteTime.QuadPart;
-@@ -7553,6 +8604,12 @@ NTSTATUS WINAPI NtDeviceIoControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUT
+@@ -7553,6 +8603,12 @@ NTSTATUS WINAPI NtDeviceIoControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUT
          status = tape_DeviceIoControl( handle, event, apc, apc_context, io, code,
                                         in_buffer, in_size, out_buffer, out_size );
          break;
@@ -2818,7 +2873,7 @@ index a818b15..4dcc38e 100644
      }
  
      if (status == STATUS_NOT_SUPPORTED || status == STATUS_BAD_DEVICE_TYPE)
-@@ -7620,7 +8677,18 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7620,7 +8676,18 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
      status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options );
      if (status && status != STATUS_BAD_DEVICE_TYPE)
          return status;
@@ -2838,7 +2893,7 @@ index a818b15..4dcc38e 100644
      if (needs_close) close( fd );
  
      ignore_server_ioctl_struct_holes( code, in_buffer, in_size );
-@@ -7697,6 +8765,13 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7697,6 +8764,13 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
          free( link_name );
          break;
  
@@ -2852,7 +2907,7 @@ index a818b15..4dcc38e 100644
      case FSCTL_SET_SPARSE:
          TRACE("FSCTL_SET_SPARSE: Ignoring request\n");
          status = STATUS_SUCCESS;
-@@ -8601,6 +9676,120 @@ static void *put_object_type_info( OBJECT_TYPE_INFORMATION *p, struct object_typ
+@@ -8601,6 +9675,120 @@ static void *put_object_type_info( OBJECT_TYPE_INFORMATION *p, struct object_typ
  /**************************************************************************
   *           NtQueryObject   (NTDLL.@)
   */
@@ -2973,7 +3028,7 @@ index a818b15..4dcc38e 100644
  NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_class,
                                 void *ptr, ULONG len, ULONG *used_len )
  {
-@@ -8638,6 +9827,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+@@ -8638,6 +9826,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
      case ObjectNameInformation:
      {
          OBJECT_NAME_INFORMATION *p = ptr;
@@ -2981,7 +3036,7 @@ index a818b15..4dcc38e 100644
  
          SERVER_START_REQ( get_object_name )
          {
-@@ -8645,6 +9835,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+@@ -8645,6 +9834,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
              if (len > sizeof(*p) + sizeof(WCHAR))
                  wine_server_set_reply( req, p + 1, len - sizeof(*p) - sizeof(WCHAR) );
              status = wine_server_call( req );
@@ -2989,7 +3044,7 @@ index a818b15..4dcc38e 100644
              if (status == STATUS_SUCCESS)
              {
                  if (!reply->total)  /* no name */
-@@ -8670,6 +9861,87 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+@@ -8670,6 +9860,87 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
              }
          }
          SERVER_END_REQ;
