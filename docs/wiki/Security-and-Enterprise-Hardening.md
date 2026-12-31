@@ -53,7 +53,7 @@ NeoDesk blocks ads and trackers by name for the whole system: browsers, Linux ap
 - **How it works:** `neodesk-adblock.service` answers `systemd-resolved` before every lookup. A name on the block list does not resolve; every other name goes to the network's own DNS servers, or to the encrypted DNS provider chosen in Settings, as before. `systemd-resolved`'s own fallback servers (Quad9, Cloudflare, Google) and LLMNR are off.
 - **It cannot take the network down:** the service runs without rights and without network access. If it stops or hangs, it is started again, and lookups go on without it in the meantime.
 - **The block list** is [AdGuard's DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter) (GPL-3.0). NeoDesk comes with a copy, so it works from the first start, and `neodesk-adblock-update.timer` fetches a new one every week while the ad blocker is on. A list that is broken, much shorter, or that blocks names people need is refused.
-- **Allowed sites:** a site that does not work with the ad blocker can be allowed in Settings, with everything below its name. The names are in `/etc/neodesk/adblock-allowed`.
+- **Allowed sites:** a site that does not work with the ad blocker can be allowed in Settings, with everything below its name (`www.` in front of a site's name is left out). The names are in `/etc/neodesk/adblock-allowed`.
 - **What it cannot block:** ads that come from the same name as the content, such as YouTube's video ads, and apps that bring their own encrypted DNS. Firefox brings its own in some countries, but uses the computer's DNS in NeoDesk (`/etc/firefox/defaults/pref/neodesk.js`), unless a provider is chosen in Firefox's settings.
 
 From a terminal:

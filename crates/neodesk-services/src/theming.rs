@@ -280,6 +280,8 @@ window.dropdown entry image, window.dropdown passwordentry image { color: #b76e7
 window.dropdown scrolledwindow, window.dropdown list { background: transparent; }
 window.dropdown .section { color: #b76e79; font-weight: bold; font-size: 9pt; letter-spacing: 1px;
            margin: 14px 4px 4px 4px; padding-bottom: 4px; border-bottom: 1px solid rgba(183, 110, 121, 0.35); }
+window.dropdown separator { background: rgba(183, 110, 121, 0.35); min-width: 1px; min-height: 1px; }
+window.dropdown separator.horizontal { margin: 8px 4px 0 4px; }
 window.dropdown .columns { color: rgba(224, 191, 184, 0.5); font-size: 8.5pt; padding: 4px 10px 2px 10px; }
 window.dropdown row { padding: 6px 10px; border-radius: 10px; color: #e0bfb8; outline: none; background: transparent; }
 window.dropdown row:hover { background: rgba(224, 191, 184, 0.08); }

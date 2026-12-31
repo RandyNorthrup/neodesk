@@ -155,16 +155,18 @@ pub fn host_name(raw: &str) -> Option<String> {
         .then(|| name.to_ascii_lowercase())
 }
 
-/// The host name in what a user typed or pasted: a name or a web address (`https://www.example.com/page?x=1`), also
-/// with letters outside ASCII (`müller.example`).
+/// The site in what a user typed or pasted: a name or a web address (`https://www.example.com/page?x=1`), also with
+/// letters outside ASCII (`müller.example`). A `www.` in front is left out, as the page of `www.example.com` also needs
+/// `example.com` and its other names.
 #[must_use]
-pub fn typed_host_name(raw: &str) -> Option<String> {
+pub fn typed_site(raw: &str) -> Option<String> {
     let rest = raw.trim();
     let rest = rest.split_once("://").map_or(rest, |(_, rest)| rest);
     let host = rest.split(['/', '?', '#']).next()?;
     let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
     let host = host.split_once(':').map_or(host, |(host, _)| host);
-    if host.is_ascii() { host_name(host) } else { host_name(&glib::hostname_to_ascii(host)?) }
+    let name = if host.is_ascii() { host_name(host)? } else { host_name(&glib::hostname_to_ascii(host)?)? };
+    Some(name.strip_prefix("www.").and_then(host_name).unwrap_or(name))
 }
 
 /// Switch the ad blocker on or off. This takes some tenths of a second, and asks for the password of an administrator
@@ -183,7 +185,7 @@ pub fn switch(on: bool, run: StatusRunner<'_>) -> Result<(), HelperError> {
 /// # Errors
 /// `typed` has no host name, or the list wasn't changed.
 pub fn allow(typed: &str, run: StatusRunner<'_>) -> Result<String, HelperError> {
-    let name = typed_host_name(typed)
+    let name = typed_site(typed)
         .ok_or_else(|| HelperError(format!("{:?} is not a web address, such as shop.example.com", typed.trim())))?;
     helper::ask(&["adblock-allow", &name], "The site was not allowed", run)?;
     Ok(name)
@@ -219,15 +221,20 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_web_address_gives_its_host_name() {
-        for typed in
-            ["shop.example", "https://shop.example/a?b#c", "http://me:pw@SHOP.example:8080/", "shop.example/a:b@c"]
-        {
-            assert_eq!(typed_host_name(typed), Some("shop.example".to_owned()), "{typed}");
+    fn a_typed_web_address_gives_its_site() {
+        for typed in [
+            "shop.example",
+            "https://shop.example/a?b#c",
+            "http://me:pw@SHOP.example:8080/",
+            "shop.example/a:b@c",
+            "https://WWW.shop.example/a",
+        ] {
+            assert_eq!(typed_site(typed), Some("shop.example".to_owned()), "{typed}");
         }
-        assert_eq!(typed_host_name("https://bücher.example/"), Some("xn--bcher-kva.example".to_owned()));
+        assert_eq!(typed_site("https://bücher.example/"), Some("xn--bcher-kva.example".to_owned()));
+        assert_eq!(typed_site("www.example"), Some("www.example".to_owned()));
         for bad in ["", "https://", "shop", "192.168.1.1", "[::1]:80", "a b.example"] {
-            assert_eq!(typed_host_name(bad), None, "{bad:?}");
+            assert_eq!(typed_site(bad), None, "{bad:?}");
         }
     }
 

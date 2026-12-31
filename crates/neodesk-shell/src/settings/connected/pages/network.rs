@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use neodesk_core::adblock;
 use neodesk_core::config::Value as ConfigValue;
 use neodesk_core::hotspot::HotspotProfile;
 
@@ -51,6 +52,13 @@ const ICON: &str = "network-wireless-symbolic";
 
 /// Opens a page in the browser (`launching.open_target`; tests record).
 pub type Opener = Rc<dyn Fn(&str) -> std::io::Result<()>>;
+
+/// Runs `neodesk-helper` for the built-in ad blocker (`helper::run_status`; tests record).
+pub type AdblockRunner = Rc<dyn Fn(&[String]) -> Result<(i32, String), String>>;
+
+fn default_adblock_runner() -> AdblockRunner {
+    Rc::new(neodesk_core::helper::run_status)
+}
 
 /// The real opener: `gio open` in a scope of its own.
 #[must_use]
@@ -106,37 +114,47 @@ pub struct NetworkPage {
     share_draft: RefCell<ShareSpec>,
     hotspot_profile_sel: RefCell<String>,
     hotspot_draft: RefCell<HotspotProfile>,
+    adblock_files: adblock::Files,
+    adblock_run: AdblockRunner,
 }
 
 impl NetworkPage {
     /// Bind the page; `open` opens the login page.
     #[must_use]
     pub fn new(backend: Option<Rc<dyn NetworkService>>, open: Opener) -> Rc<Self> {
-        let initial_selected = backend.as_ref().and_then(|b| b.active_summary().map(|s| s.uuid)).unwrap_or_default();
-        Rc::new(Self {
-            backend,
-            open,
-            desktop: None,
-            selected: RefCell::new(initial_selected),
-            hidden_ssid: RefCell::new(String::new()),
-            revealed_password: RefCell::new(None),
-            speed_status: Rc::new(RefCell::new("Not tested yet".to_owned())),
-            vpn_draft: RefCell::new(VpnSetupSpec::default()),
-            wg_public_key: RefCell::new(String::new()),
-            share_draft: RefCell::new(ShareSpec::default()),
-            hotspot_profile_sel: RefCell::new(String::new()),
-            hotspot_draft: RefCell::new(HotspotProfile::default()),
-        })
+        Self::build(backend, open, None, adblock::Files::default(), default_adblock_runner())
     }
 
     /// Bind the page with `desktop` so `[network] default_wifi_interface` can be read and saved.
     #[must_use]
     pub fn with_desktop(backend: Option<Rc<dyn NetworkService>>, open: Opener, desktop: Rc<Desktop>) -> Rc<Self> {
+        Self::build(backend, open, Some(desktop), adblock::Files::default(), default_adblock_runner())
+    }
+
+    /// Bind the page with custom ad-blocker storage and helper runner (for hermetic tests).
+    #[must_use]
+    pub fn with_adblock(
+        backend: Option<Rc<dyn NetworkService>>,
+        open: Opener,
+        desktop: Option<Rc<Desktop>>,
+        adblock_files: adblock::Files,
+        adblock_run: AdblockRunner,
+    ) -> Rc<Self> {
+        Self::build(backend, open, desktop, adblock_files, adblock_run)
+    }
+
+    fn build(
+        backend: Option<Rc<dyn NetworkService>>,
+        open: Opener,
+        desktop: Option<Rc<Desktop>>,
+        adblock_files: adblock::Files,
+        adblock_run: AdblockRunner,
+    ) -> Rc<Self> {
         let initial_selected = backend.as_ref().and_then(|b| b.active_summary().map(|s| s.uuid)).unwrap_or_default();
         Rc::new(Self {
             backend,
             open,
-            desktop: Some(desktop),
+            desktop,
             selected: RefCell::new(initial_selected),
             hidden_ssid: RefCell::new(String::new()),
             revealed_password: RefCell::new(None),
@@ -146,7 +164,52 @@ impl NetworkPage {
             share_draft: RefCell::new(ShareSpec::default()),
             hotspot_profile_sel: RefCell::new(String::new()),
             hotspot_draft: RefCell::new(HotspotProfile::default()),
+            adblock_files,
+            adblock_run,
         })
+    }
+
+    fn adblock_enabled(&self) -> bool {
+        self.adblock_files.status().on
+    }
+
+    fn set_adblock_enabled(&self, on: bool) -> Res<()> {
+        adblock::switch(on, self.adblock_run.as_ref()).map_err(|err| SettingError::new(err.0))
+    }
+
+    fn adblock_updated_text(&self) -> String {
+        self.adblock_files.status().list_date.unwrap_or_else(|| "Not available".to_owned())
+    }
+
+    fn allow_adblock_site(&self, typed: &str) -> Res<()> {
+        if typed.trim().is_empty() {
+            return Ok(());
+        }
+        adblock::allow(typed, self.adblock_run.as_ref()).map_err(|err| SettingError::new(err.0))?;
+        Ok(())
+    }
+
+    fn adblock_allowed_rows(self: &Rc<Self>) -> Vec<Row> {
+        let sites = self.adblock_files.status().allowed;
+        sites
+            .into_iter()
+            .map(|site| {
+                let p = Rc::clone(self);
+                let name = site.clone();
+                Row::new(
+                    &site,
+                    "Never blocked (including subdomains)",
+                    vec![
+                        RowAction::new("Remove", move || {
+                            adblock::disallow(&name, p.adblock_run.as_ref()).map_err(|err| SettingError::new(err.0))?;
+                            Ok(format!("Removed {name} from allowed sites"))
+                        })
+                        .destructive(),
+                    ],
+                    "web-browser-symbolic",
+                )
+            })
+            .collect()
     }
 
     /// The backend (the full page is only built when it exists).
@@ -1447,6 +1510,7 @@ impl NetworkPage {
         let (vpn_import, vpn_kind_get, vpn_kind_set, vpn_form) = (p(), p(), p(), p());
         let (share_active, share_opts, share_get, share_set, share_form) = (p(), p(), p(), p(), p());
         let (hp_opts, hp_get, hp_set, hp_form) = (p(), p(), p(), p());
+        let (ab_get, ab_set, ab_updated, ab_allow, ab_rows) = (p(), p(), p(), p(), p());
         let has_wifi = self.service().is_ok_and(|s| !s.wifi_adapters().is_empty() || !s.networks().is_empty());
         let mut current_controls = vec![
             info("Active network", get(move || active_net.active_network_text())),
@@ -1481,7 +1545,29 @@ impl NetworkPage {
             "Measures download, upload, ping and jitter over your active connection",
             false,
         ));
-        let mut sections = vec![Section::new("Current connection", current_controls)];
+        let mut sections = vec![
+            Section::new("Current connection", current_controls),
+            Section::new(
+                "Ad blocker",
+                vec![
+                    toggle(
+                        "Ad blocker",
+                        get(move || Ok(ab_get.adblock_enabled())),
+                        set(move |enabled| ab_set.set_adblock_enabled(enabled)),
+                        "Blocks ads and trackers across every app and on hotspot devices",
+                    ),
+                    info("Block list updated", get(move || Ok(ab_updated.adblock_updated_text()))),
+                    text(
+                        "Allow a site",
+                        get(|| Ok(String::new())),
+                        set(move |site: String| ab_allow.allow_adblock_site(&site)),
+                        "shop.example.com",
+                        "Enter a site name or web address so it is never blocked",
+                    ),
+                    rows("Allowed sites", get(move || Ok(ab_rows.adblock_allowed_rows())), "No allowed sites", ""),
+                ],
+            ),
+        ];
         if has_wifi {
             sections.push(Section::new(
                 "Wi-Fi",
@@ -1765,7 +1851,14 @@ mod tests {
     fn page() -> (Rc<NetworkPage>, Rc<FakeNetwork>, Rc<RefCell<Vec<String>>>) {
         let network = Rc::new(FakeNetwork::default());
         let (open, opened) = recording();
-        (NetworkPage::new(Some(Rc::clone(&network) as Rc<dyn NetworkService>), open), network, opened)
+        let page = NetworkPage::with_adblock(
+            Some(Rc::clone(&network) as Rc<dyn NetworkService>),
+            open,
+            None,
+            adblock::Files::below(std::path::Path::new("/nonexistent/neodesk-adblock-test")),
+            Rc::new(|_| Ok((0, String::new()))),
+        );
+        (page, network, opened)
     }
 
     fn row(spec: &PageSpec, list: &str, title: &str) -> Row {
@@ -2189,6 +2282,88 @@ mod tests {
         assert_eq!(
             press(&control(&spec, "Copy saved Wi-Fi password")),
             Ok("No saved Wi-Fi password for this connection".to_owned())
+        );
+    }
+
+    #[test]
+    fn ad_blocker_switch_updated_date_and_allowed_sites_reach_adblock_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let files = adblock::Files::below(&root);
+        let calls: Rc<RefCell<Vec<Vec<String>>>> = Rc::new(RefCell::new(Vec::new()));
+        let calls_run = Rc::clone(&calls);
+        let root_run = root.clone();
+        let runner: AdblockRunner = Rc::new(move |argv: &[String]| {
+            let tail: Vec<String> = argv.iter().skip(argv.len().saturating_sub(2)).cloned().collect();
+            calls_run.borrow_mut().push(tail.clone());
+            let enabled_link = root_run.join("etc/systemd/system/sockets.target.wants/neodesk-adblock.socket");
+            let allowed_file = adblock::Files::below(&root_run).allowed();
+            match tail.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                ["adblock", "on"] => {
+                    std::fs::create_dir_all(enabled_link.parent().unwrap()).unwrap();
+                    std::fs::write(&enabled_link, "").unwrap();
+                }
+                ["adblock", "off"] => {
+                    let _ = std::fs::remove_file(&enabled_link);
+                }
+                ["adblock-allow", site] => {
+                    std::fs::create_dir_all(allowed_file.parent().unwrap()).unwrap();
+                    let mut cur = std::fs::read_to_string(&allowed_file).unwrap_or_default();
+                    cur.push_str(site);
+                    cur.push('\n');
+                    std::fs::write(&allowed_file, cur).unwrap();
+                }
+                ["adblock-disallow", site] => {
+                    let cur = std::fs::read_to_string(&allowed_file).unwrap_or_default();
+                    let next = cur.lines().filter(|l| l.trim() != *site).collect::<Vec<_>>().join("\n");
+                    std::fs::write(&allowed_file, next).unwrap();
+                }
+                _ => {}
+            }
+            Ok((0, String::new()))
+        });
+        let network = Rc::new(FakeNetwork::default());
+        let (open, _) = recording();
+        let page = NetworkPage::with_adblock(Some(network as Rc<dyn NetworkService>), open, None, files, runner);
+        let spec = page.spec();
+
+        assert_eq!(read(&control(&spec, "Ad blocker")), Ok("false".to_owned()));
+        assert_eq!(read(&control(&spec, "Block list updated")), Ok("Not available".to_owned()));
+        assert!(rows_of(&control(&spec, "Allowed sites")).is_empty());
+
+        let packaged = root.join("usr/share/neodesk/adblock/blocked");
+        std::fs::create_dir_all(packaged.parent().unwrap()).unwrap();
+        std::fs::write(&packaged, "# date: 2026-12-30T12:00:00Z\nads.example\n").unwrap();
+        let made = adblock::Files::below(&root).status().list_date.unwrap();
+        assert_eq!(read(&control(&spec, "Block list updated")), Ok(made));
+
+        change(&control(&spec, "Ad blocker"), "true").unwrap();
+        assert_eq!(read(&control(&spec, "Ad blocker")), Ok("true".to_owned()));
+        change(&control(&spec, "Ad blocker"), "false").unwrap();
+        assert_eq!(read(&control(&spec, "Ad blocker")), Ok("false".to_owned()));
+
+        // Empty text is a no-op; invalid host reports user-friendly validation error without calling helper.
+        change(&control(&spec, "Allow a site"), "   ").unwrap();
+        let err = change(&control(&spec, "Allow a site"), "not a site").unwrap_err();
+        assert!(err.0.contains("not a web address"), "{err:?}");
+
+        change(&control(&spec, "Allow a site"), "https://Shop.Example.COM/cart").unwrap();
+        let allowed_rows = rows_of(&control(&spec, "Allowed sites"));
+        assert_eq!(allowed_rows.len(), 1);
+        assert_eq!(allowed_rows[0].title, "shop.example.com");
+        let rm = action_of(&allowed_rows[0], "Remove");
+        assert!(rm.destructive);
+        assert_eq!(run(&rm, ""), "Removed shop.example.com from allowed sites");
+        assert!(rows_of(&control(&spec, "Allowed sites")).is_empty());
+
+        assert_eq!(
+            *calls.borrow(),
+            vec![
+                vec!["adblock".to_owned(), "on".to_owned()],
+                vec!["adblock".to_owned(), "off".to_owned()],
+                vec!["adblock-allow".to_owned(), "shop.example.com".to_owned()],
+                vec!["adblock-disallow".to_owned(), "shop.example.com".to_owned()],
+            ]
         );
     }
 }

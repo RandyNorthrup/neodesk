@@ -11,6 +11,11 @@ BASIC
   Action 'Copy Wi-Fi password' — Copies the current Wi-Fi network's passphrase to the clipboard destructive=False
   Info 'Internet speed'
   Action 'Run Internet speed test' — Measures download, upload, ping and jitter over your active connection destructive=False
+ Ad blocker
+  Toggle 'Ad blocker' — Blocks ads and trackers across every app and on hotspot devices
+  Info 'Block list updated'
+  Text 'Allow a site' — Enter a site name or web address so it is never blocked placeholder='shop.example.com'
+  Rows 'Allowed sites' empty='No allowed sites'
  Wi-Fi
   Toggle 'Wi-Fi'
   Info 'Wi-Fi Hotspot'

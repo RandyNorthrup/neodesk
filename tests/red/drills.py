@@ -3545,6 +3545,15 @@ DRILLS = [
         r"encrypted_dns_and_the_ad_blocker_leave_each_other_running",
     ),
     Drill(
+        "settings-network-adblock",
+        "Settings > Network wires the Ad blocker switch, updated date, and allowed sites to neodesk_core::adblock (#344)",
+        "crates/neodesk-shell/src/settings/connected/pages/network.rs",
+        "        adblock::switch(on, self.adblock_run.as_ref()).map_err(|err| SettingError::new(err.0))",
+        "        let _ = on;\n        Ok(())",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::connected::pages::network::tests"),
+        r"ad_blocker_switch_updated_date_and_allowed_sites_reach_adblock_core",
+    ),
+    Drill(
         "neodesk-comp-drm-preferred-mode",
         "neodesk-comp bare-metal DRM/KMS selects EDID preferred mode before higher-pixel non-preferred modes",
         "crates/neodesk-comp/src/drm.rs",
