@@ -4,6 +4,7 @@
 //! NeoDesk's shared core: the config file, XDG paths, the request protocol between NeoDesk's processes, themes,
 //! desktop entries, launching and the compositor. Every NeoDesk binary builds on it.
 
+pub mod adblock;
 pub mod appmenu;
 pub mod biometric;
 pub mod cluster;

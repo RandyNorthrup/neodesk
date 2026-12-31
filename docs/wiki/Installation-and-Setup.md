@@ -1,6 +1,6 @@
 # Installation & Setup
 
-NeoDesk is available **both** as a **bootable standalone Arch-based OS ISO (NeoDesk OS)** and as a **single-command turnkey install** on existing Arch Linux systems—with the core desktop compiled from a 29-crate Rust workspace (20 binaries; packaged OS dependencies still pull Python for `waydroid` — scheduled for removal in `#182` — and `python-pyclip`).
+NeoDesk is available **both** as a **bootable standalone Arch-based OS ISO (NeoDesk OS)** and as a **single-command turnkey install** on existing Arch Linux systems—with the core desktop compiled from a 30-crate Rust workspace (21 binaries; packaged OS dependencies still pull Python for `waydroid` — scheduled for removal in `#182` — and `python-pyclip`).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-installer.png" alt="NeoDesk OS Centered Sand Frosted-Glass Installer" width="88%">
@@ -60,7 +60,7 @@ cd neodesk
 ./install.sh
 ```
 
-`install.sh` automatically builds and installs all **20 native binaries**, `pam_neodesk_pin.so`, all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, audio/network/biometrics/sandboxing), **5 theme-matched Arc Burst Eclipse Plymouth themes**, **20** bespoke Fluent app icons + Win11 icon theme, silent `greetd` + `neodesk-comp --greeter --quiet`, systemd user presets, kernel `ntsync` + `binfmt_misc`, pro-audio realtime limits (`/etc/security/limits.d/98-neodesk-audio.conf`), and launches **First-Run Setup** (`neodesk setup`).
+`install.sh` automatically builds and installs all **21 native binaries**, `pam_neodesk_pin.so`, all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, audio/network/biometrics/sandboxing), **5 theme-matched Arc Burst Eclipse Plymouth themes**, **20** bespoke Fluent app icons + Win11 icon theme, silent `greetd` + `neodesk-comp --greeter --quiet`, systemd user presets, kernel `ntsync` + `binfmt_misc`, pro-audio realtime limits (`/etc/security/limits.d/98-neodesk-audio.conf`), and launches **First-Run Setup** (`neodesk setup`).
 
 ---
 
