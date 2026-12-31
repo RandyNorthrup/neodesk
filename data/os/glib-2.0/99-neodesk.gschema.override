@@ -2,3 +2,6 @@
 font-rendering='manual'
 icon-theme='Win11-dark'
 font-name='Selawik 10'
+
+[org.gnome.desktop.wm.preferences]
+button-layout='appmenu:minimize,maximize,close'

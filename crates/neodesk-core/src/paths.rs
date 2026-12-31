@@ -239,21 +239,24 @@ XDG_PICTURES_DIR=\"$HOME/Pictures\"
 XDG_VIDEOS_DIR=\"$HOME/Videos\"
 ";
 
-/// Ensure `~/.config/gtk-4.0/settings.ini` sets `gtk-font-rendering=manual` (without overriding an
-/// explicit user preference) so small GTK 4 text never clips its top pixel row at 100% scale (`#159`).
-pub fn ensure_gtk4_font_rendering_setting(config_home: &Path) {
-    let ini_path = config_home.join("gtk-4.0/settings.ini");
-    if let Ok(existing) = fs::read_to_string(&ini_path) {
-        if existing.lines().any(|line| line.trim_start().starts_with("gtk-font-rendering")) {
+fn ensure_ini_key(ini_path: &Path, key: &str, value: &str, default_ini: &str) {
+    if let Ok(existing) = fs::read_to_string(ini_path) {
+        if existing
+            .lines()
+            .any(|line| line.trim_start().strip_prefix(key).is_some_and(|rest| rest.trim_start().starts_with('=')))
+        {
             return;
         }
-        let mut updated = String::with_capacity(existing.len() + 48);
+        let mut updated = String::with_capacity(existing.len() + key.len() + value.len() + 24);
         let mut inserted = false;
         for line in existing.lines() {
             updated.push_str(line);
             updated.push('\n');
             if !inserted && line.trim() == "[Settings]" {
-                updated.push_str("gtk-font-rendering=manual\n");
+                updated.push_str(key);
+                updated.push('=');
+                updated.push_str(value);
+                updated.push('\n');
                 inserted = true;
             }
         }
@@ -261,13 +264,29 @@ pub fn ensure_gtk4_font_rendering_setting(config_home: &Path) {
             if !updated.is_empty() && !updated.ends_with("\n\n") {
                 updated.push('\n');
             }
-            updated.push_str("[Settings]\ngtk-font-rendering=manual\n");
+            updated.push_str("[Settings]\n");
+            updated.push_str(key);
+            updated.push('=');
+            updated.push_str(value);
+            updated.push('\n');
         }
-        let _ = write_atomic(&ini_path, &updated);
+        let _ = write_atomic(ini_path, &updated);
     } else {
-        let default_ini = "[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-icon-theme-name=Win11-dark\ngtk-font-name=Selawik 10\ngtk-font-rendering=manual\ngtk-hint-font-metrics=1\n";
-        let _ = write_atomic(&ini_path, default_ini);
+        let _ = write_atomic(ini_path, default_ini);
     }
+}
+
+/// Ensure `~/.config/gtk-4.0/settings.ini` sets `gtk-font-rendering=manual` (`#159`) and
+/// `gtk-decoration-layout=appmenu:minimize,maximize,close` (`#304`) without overriding explicit
+/// user preferences, plus `gtk-3.0/settings.ini` decoration layout.
+pub fn ensure_gtk4_font_rendering_setting(config_home: &Path) {
+    let default_gtk4 = "[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-icon-theme-name=Win11-dark\ngtk-font-name=Selawik 10\ngtk-font-rendering=manual\ngtk-hint-font-metrics=1\ngtk-decoration-layout=appmenu:minimize,maximize,close\n";
+    let gtk4_ini = config_home.join("gtk-4.0/settings.ini");
+    ensure_ini_key(&gtk4_ini, "gtk-font-rendering", "manual", default_gtk4);
+    ensure_ini_key(&gtk4_ini, "gtk-decoration-layout", "appmenu:minimize,maximize,close", default_gtk4);
+    let default_gtk3 = "[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-icon-theme-name=Win11-dark\ngtk-font-name=Selawik 10\ngtk-decoration-layout=appmenu:minimize,maximize,close\n";
+    let gtk3_ini = config_home.join("gtk-3.0/settings.ini");
+    ensure_ini_key(&gtk3_ini, "gtk-decoration-layout", "appmenu:minimize,maximize,close", default_gtk3);
 }
 
 /// Ensure all standard NeoDesk user folders (`Desktop`, `Documents`, `Downloads`, `Music`,
@@ -375,16 +394,30 @@ mod tests {
         ensure_standard_user_dirs(scratch.path());
         assert_eq!(fs::read_to_string(&cfg).unwrap_or_default(), "XDG_DESKTOP_DIR=\"$HOME/Desk\"\n");
 
-        // GTK 4 manual font rendering is seeded cleanly without clobbering existing settings (#159).
+        // GTK 4 manual font rendering (#159) and window button layout (#304) are seeded cleanly
+        // without clobbering existing settings.
         let gtk4_ini = scratch.path().join(".config/gtk-4.0/settings.ini");
-        assert!(fs::read_to_string(&gtk4_ini).unwrap_or_default().contains("gtk-font-rendering=manual"));
+        let seeded = fs::read_to_string(&gtk4_ini).unwrap_or_default();
+        assert!(seeded.contains("gtk-font-rendering=manual"));
+        assert!(seeded.contains("gtk-decoration-layout=appmenu:minimize,maximize,close"));
+        let gtk3_ini = scratch.path().join(".config/gtk-3.0/settings.ini");
+        assert!(
+            fs::read_to_string(&gtk3_ini)
+                .unwrap_or_default()
+                .contains("gtk-decoration-layout=appmenu:minimize,maximize,close")
+        );
         fs::write(&gtk4_ini, "[Settings]\ngtk-font-name=Selawik 10\n").unwrap_or_else(|e| unreachable!("{e}"));
         ensure_gtk4_font_rendering_setting(&scratch.path().join(".config"));
         let migrated = fs::read_to_string(&gtk4_ini).unwrap_or_default();
         assert!(migrated.contains("gtk-font-rendering=manual"));
+        assert!(migrated.contains("gtk-decoration-layout=appmenu:minimize,maximize,close"));
         assert!(migrated.contains("gtk-font-name=Selawik 10"));
-        fs::write(&gtk4_ini, "[Settings]\ngtk-font-rendering=automatic\n").unwrap_or_else(|e| unreachable!("{e}"));
+        fs::write(&gtk4_ini, "[Settings]\ngtk-font-rendering=automatic\ngtk-decoration-layout=:close\n")
+            .unwrap_or_else(|e| unreachable!("{e}"));
         ensure_gtk4_font_rendering_setting(&scratch.path().join(".config"));
-        assert_eq!(fs::read_to_string(&gtk4_ini).unwrap_or_default(), "[Settings]\ngtk-font-rendering=automatic\n");
+        assert_eq!(
+            fs::read_to_string(&gtk4_ini).unwrap_or_default(),
+            "[Settings]\ngtk-font-rendering=automatic\ngtk-decoration-layout=:close\n"
+        );
     }
 }

@@ -117,25 +117,39 @@ post_install() {
 	if command -v glib-compile-schemas >/dev/null 2>&1 && [ -d /usr/share/glib-2.0/schemas ]; then
 		glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 	fi
-	# Ensure existing user accounts and greeter have gtk-font-rendering=manual so small GTK 4 text
-	# is never clipped at the top row of pixels at 100% display scale (#159).
+	# Ensure existing user accounts and greeter have gtk-font-rendering=manual (#159) and
+	# gtk-decoration-layout=appmenu:minimize,maximize,close (#304) without clobbering user edits.
 	for _gtk4_home in /home/* /var/lib/greeter; do
 		[ -d "$_gtk4_home" ] || continue
 		_gtk4_dir="$_gtk4_home/.config/gtk-4.0"
 		_gtk4_ini="$_gtk4_dir/settings.ini"
 		if [ -f "$_gtk4_ini" ]; then
-			if ! grep -q '^gtk-font-rendering=' "$_gtk4_ini" 2>/dev/null; then
-				if grep -q '^\[Settings\]' "$_gtk4_ini" 2>/dev/null; then
-					sed -i '/^\[Settings\]/a gtk-font-rendering=manual' "$_gtk4_ini" >/dev/null 2>&1 || true
-				else
-					printf '\n[Settings]\ngtk-font-rendering=manual\n' >>"$_gtk4_ini" 2>/dev/null || true
+			for _gtk4_kv in \
+				"gtk-font-rendering=manual" \
+				"gtk-decoration-layout=appmenu:minimize,maximize,close"; do
+				_gtk4_key="${_gtk4_kv%%=*}"
+				if ! grep -q "^${_gtk4_key}=" "$_gtk4_ini" 2>/dev/null; then
+					if grep -q '^\[Settings\]' "$_gtk4_ini" 2>/dev/null; then
+						sed -i "/^\\[Settings\\]/a ${_gtk4_kv}" "$_gtk4_ini" >/dev/null 2>&1 || true
+					else
+						printf '\n[Settings]\n%s\n' "$_gtk4_kv" >>"$_gtk4_ini" 2>/dev/null || true
+					fi
 				fi
-			fi
+			done
 		elif [ -f /etc/skel/.config/gtk-4.0/settings.ini ]; then
 			_owner="$(stat -c '%u:%g' "$_gtk4_home" 2>/dev/null || true)"
 			if [ -n "$_owner" ]; then
 				install -d -m 0755 -o "${_owner%:*}" -g "${_owner#*:}" "$_gtk4_home/.config" "$_gtk4_dir" >/dev/null 2>&1 || true
 				install -m 0644 -o "${_owner%:*}" -g "${_owner#*:}" /etc/skel/.config/gtk-4.0/settings.ini "$_gtk4_ini" >/dev/null 2>&1 || true
+			fi
+		fi
+		_gtk3_dir="$_gtk4_home/.config/gtk-3.0"
+		_gtk3_ini="$_gtk3_dir/settings.ini"
+		if [ -f "$_gtk3_ini" ] && ! grep -q '^gtk-decoration-layout=' "$_gtk3_ini" 2>/dev/null; then
+			if grep -q '^\[Settings\]' "$_gtk3_ini" 2>/dev/null; then
+				sed -i '/^\[Settings\]/a gtk-decoration-layout=appmenu:minimize,maximize,close' "$_gtk3_ini" >/dev/null 2>&1 || true
+			else
+				printf '\n[Settings]\ngtk-decoration-layout=appmenu:minimize,maximize,close\n' >>"$_gtk3_ini" 2>/dev/null || true
 			fi
 		fi
 	done

@@ -193,6 +193,8 @@ pub struct ManagedWindow {
     pub workspace: String,
     /// Real native minimised state (no hidden workspace hack needed internally).
     pub minimised: bool,
+    /// Maximised state: covers the full usable work area without gaps, in front of tiled siblings (`#304`).
+    pub maximized: bool,
     /// Fullscreen state.
     pub fullscreen: bool,
     /// Monotonic focus counter (higher = more recently focused).
@@ -2201,6 +2203,7 @@ impl NeoDeskComp {
             window: window.clone(),
             workspace,
             minimised: false,
+            maximized: false,
             fullscreen: false,
             focus_rank: rank,
             initial_class: String::new(),
@@ -2231,7 +2234,11 @@ impl NeoDeskComp {
         // Capture looks windows up by the foreign-toplevel identifier, so the IPC stable id must be that value.
         managed.stable_id = handle.identifier();
         managed.foreign_handle = Some(handle);
+        let idx = self.windows.len();
         self.windows.push(managed);
+        if window.x11_surface().is_some_and(X11Surface::is_maximized) && self.can_maximize_window(idx) {
+            self.windows[idx].maximized = true;
+        }
         self.space.map_element(window, (0, 0), true);
         self.sync_space();
         let wire = self.windows.iter().find(|w| w.address == address).map(|m| self.wire_window_for(m));
@@ -2405,19 +2412,19 @@ impl NeoDeskComp {
         if crate::backend::window_popup_under_on_output(self, pos).is_some() {
             return None;
         }
-        // Never intercept clicks over floating child modals/dialogs sitting above tiled panes.
+        // Never intercept clicks over floating child modals/dialogs or currently displayed maximized/fullscreen windows.
         if let Some((win, _)) = self.window_under_on_output(pos)
-            && self
-                .windows
-                .iter()
-                .find(|m| m.window == win)
-                .is_some_and(|m| m.fullscreen || self.window_is_floating_child(m))
+            && self.windows.iter().find(|m| m.window == win).is_some_and(|m| {
+                m.fullscreen || self.is_window_displayed_maximized(&m.address) || self.window_is_floating_child(m)
+            })
         {
             return None;
         }
         let output = self.output_at(pos)?;
         let workspace = self.output_workspaces.get(&output.name())?.clone();
-        if self.windows.iter().any(|m| m.is_visible() && m.workspace == workspace && m.fullscreen) {
+        if self.windows.iter().any(|m| m.is_visible() && m.workspace == workspace && m.fullscreen)
+            || self.displayed_maximized_on_workspace(&workspace).is_some()
+        {
             return None;
         }
         let tree = self.dwindle.get(&workspace).and_then(Option::as_ref)?;
@@ -3572,6 +3579,7 @@ impl NeoDeskComp {
             return false;
         };
         self.windows[idx].fullscreen = false;
+        self.windows[idx].maximized = false;
         let workspace = self.windows[idx].workspace.clone();
         if workspace != self.active_workspace {
             self.switch_workspace(&workspace);
@@ -3639,6 +3647,7 @@ impl NeoDeskComp {
         if self.windows[idx].fullscreen {
             return false;
         }
+        self.windows[idx].maximized = false;
         let currently_floating = self.window_is_floating_child(&self.windows[idx]);
         let next = !currently_floating;
         self.windows[idx].user_floating = next;
@@ -3687,6 +3696,106 @@ impl NeoDeskComp {
                 SERIAL_COUNTER.next_serial(),
             );
         }
+        true
+    }
+
+    /// Place `window` at `location` in `self.space`, preserving its Z-order when it is already mapped (`#304`).
+    pub(crate) fn place_window_in_space(&mut self, window: &Window, location: Point<i32, Logical>) {
+        Self::place_in_space(&mut self.space, window, location);
+    }
+
+    fn place_in_space(space: &mut Space<Window>, window: &Window, location: Point<i32, Logical>) {
+        if space.element_location(window).is_some() {
+            space.relocate_element(window, location);
+        } else {
+            space.map_element(window.clone(), location, false);
+        }
+    }
+
+    /// Whether `self.windows[idx]` is eligible to maximize (not a fixed-size dialog or floating child).
+    pub(crate) fn can_maximize_window(&self, idx: usize) -> bool {
+        let fixed_x11 = self.windows[idx].window.x11_surface().and_then(X11Surface::size_hints).is_some_and(|hints| {
+            match (hints.min_size, hints.max_size) {
+                (Some((min_w, min_h)), Some((max_w, max_h))) => {
+                    min_w == max_w && min_h == max_h && min_w > 0 && min_h > 0
+                }
+                _ => false,
+            }
+        });
+        !(self.windows[idx].is_auxiliary_tiny()
+            || self.window_is_floating_child(&self.windows[idx])
+            || self.windows[idx].is_fixed_size()
+            || fixed_x11)
+    }
+
+    /// If the most recently focused visible window on `workspace` (or an ancestor of a floating modal/dialog
+    /// above it) carries the `maximized` flag, return its address (`#304`).
+    ///
+    /// Keeping `maximized` per window lets Alt+Tab switch cleanly between two maximized windows and keeps
+    /// minimized maximized windows maximized when restored, while focusing a non-maximized window shows the
+    /// workspace's tiles without discarding the other windows' `maximized` flags.
+    #[must_use]
+    pub(crate) fn displayed_maximized_on_workspace(&self, workspace: &str) -> Option<String> {
+        let top = self
+            .windows
+            .iter()
+            .filter(|m| m.is_visible() && m.mapping == SurfaceMappingState::Mapped && m.workspace == workspace)
+            .max_by_key(|m| m.focus_rank)?;
+        if top.maximized && !top.fullscreen {
+            return Some(top.address.clone());
+        }
+        if self.window_is_floating_child(top) {
+            let mut cursor_win = top.window.clone();
+            for _ in 0..16 {
+                let Some(parent_addr) = self.parent_address_for_window(&cursor_win) else {
+                    break;
+                };
+                let Some(parent) = self.windows.iter().find(|m| m.address == parent_addr) else {
+                    break;
+                };
+                if parent.is_visible() && parent.workspace == workspace && parent.maximized && !parent.fullscreen {
+                    return Some(parent.address.clone());
+                }
+                cursor_win = parent.window.clone();
+            }
+        }
+        None
+    }
+
+    /// Whether `address` is currently displayed in maximized geometry on its workspace (`#304`).
+    #[must_use]
+    pub(crate) fn is_window_displayed_maximized(&self, address: &str) -> bool {
+        self.windows.iter().find(|m| m.address == address).is_some_and(|m| {
+            m.maximized
+                && !m.fullscreen
+                && (m.mapping == SurfaceMappingState::PendingInitialBuffer
+                    || self.displayed_maximized_on_workspace(&m.workspace).is_some())
+        })
+    }
+
+    /// Maximize or unmaximize the window matching `is_it` (`#304`).
+    ///
+    /// Returns `true` when the request was accepted (or already in the requested state) and `false` when the
+    /// window is a fixed-size dialog or floating child that should stay at its natural size.
+    pub(crate) fn set_window_maximized(&mut self, is_it: impl Fn(&Window) -> bool, maximized: bool) -> bool {
+        let Some(idx) = self.windows.iter().position(|m| is_it(&m.window)) else {
+            return false;
+        };
+        if maximized {
+            if !self.can_maximize_window(idx) {
+                return false;
+            }
+            let workspace = self.windows[idx].workspace.clone();
+            let address = self.windows[idx].address.clone();
+            self.windows[idx].maximized = true;
+            if workspace == self.active_workspace {
+                self.focus_window_for_app(&address);
+                return true;
+            }
+        } else {
+            self.windows[idx].maximized = false;
+        }
+        self.relayout_workspace();
         true
     }
 
@@ -4360,10 +4469,12 @@ impl NeoDeskComp {
         };
         let mut pending_updates: Vec<(String, Option<PendingTileLocation>)> = Vec::new();
         let mut tile_rects: Vec<(String, Option<Rectangle<i32, Logical>>)> = Vec::new();
+        let mut maximized_windows: Vec<(u64, Window)> = Vec::new();
         let mut floating_children: Vec<(u64, Window)> = Vec::new();
         let mut transition_updates: Vec<(String, Option<WindowTransition>)> = Vec::new();
         let mut geometry_events: Vec<(String, String, i32, i32)> = Vec::new();
         let mut waydroid_tiled: Vec<(String, i32, i32, bool)> = Vec::new();
+        let displayed_max = self.displayed_maximized_on_workspace(workspace);
         let now = Instant::now();
         let active_resize_on_ws = self.active_grab.as_ref().is_some_and(|g| match &g.mode {
             GrabMode::SplitResize { workspace: ws, .. } => ws == workspace,
@@ -4416,6 +4527,11 @@ impl NeoDeskComp {
                 let anchor = self
                     .parent_address_for_window(&managed.window)
                     .and_then(|parent_addr| {
+                        if displayed_max.is_some()
+                            && self.windows.iter().any(|p| p.address == parent_addr && p.maximized && !p.fullscreen)
+                        {
+                            return Some(area);
+                        }
                         cells.iter().find(|(a, _)| *a == parent_addr).map(|(_, r)| *r).or_else(|| {
                             self.windows.iter().find(|p| p.address == parent_addr).and_then(|p| {
                                 let loc = self.space.element_location(&p.window)?;
@@ -4489,7 +4605,7 @@ impl NeoDeskComp {
                     if initial_done {
                         toplevel.send_pending_configure();
                     }
-                    self.space.map_element(managed.window.clone(), place_loc, false);
+                    Self::place_in_space(&mut self.space, &managed.window, place_loc);
                 } else if let Some(x11) = managed.window.x11_surface() {
                     let cur = managed
                         .floating_size
@@ -4506,7 +4622,7 @@ impl NeoDeskComp {
                         Point::from((raw_x.clamp(area.loc.x, max_x), raw_y.clamp(area.loc.y, max_y))),
                         (w, h).into(),
                     );
-                    self.space.map_element(managed.window.clone(), target_rect.loc, false);
+                    Self::place_in_space(&mut self.space, &managed.window, target_rect.loc);
                     let _ = x11.set_maximized(false);
                     crate::xwayland::place(x11, target_rect);
                 }
@@ -4516,15 +4632,19 @@ impl NeoDeskComp {
                 continue;
             }
             let is_pending_initial = managed.mapping == SurfaceMappingState::PendingInitialBuffer;
+            let show_maximized =
+                managed.maximized && !managed.fullscreen && (displayed_max.is_some() || is_pending_initial);
             let placed = if managed.fullscreen {
                 Some((output_rect, false))
+            } else if show_maximized {
+                Some((area, false))
             } else if is_pending_initial {
                 provisional_cells.iter().find(|(a, _)| *a == managed.address).map(|(_, rect)| (*rect, true))
             } else {
                 cells.iter().find(|(a, _)| *a == managed.address).map(|(_, rect)| (*rect, true))
             };
             let Some((rect, tiled_state)) = placed else {
-                self.space.map_element(managed.window.clone(), area.loc, false);
+                Self::place_in_space(&mut self.space, &managed.window, area.loc);
                 pending_updates.push((managed.address.clone(), None));
                 tile_rects.push((managed.address.clone(), None));
                 if let Some(toplevel) = managed.window.toplevel() {
@@ -4572,13 +4692,17 @@ impl NeoDeskComp {
                     && current_size.w > 0
                     && current_size.h > 0
                     && current_size != target_size;
-                // Tiled windows carry `TILED_*` (never `Maximized`) with the exact tile dimensions so
-                // native Wayland and Wine/Win32 apps size strictly inside their tile cell without
-                // entering `WS_MAXIMIZE` border-overhang mode or spilling past the screen edges.
+                // Tiled windows carry `TILED_*` with their gapped cell dimensions; maximised windows carry
+                // `Maximized` and fill the full usable work area without gaps (`#304`).
+                let want_maximized = show_maximized && !constrained;
                 toplevel.with_pending_state(|state| {
                     state.size = Some(target_size);
                     state.bounds = Some(area.size);
-                    state.states.unset(xdg_toplevel::State::Maximized);
+                    if want_maximized {
+                        state.states.set(xdg_toplevel::State::Maximized);
+                    } else {
+                        state.states.unset(xdg_toplevel::State::Maximized);
+                    }
                     for edge in TILED_STATES {
                         if tiled_state && !constrained {
                             state.states.set(edge);
@@ -4587,6 +4711,9 @@ impl NeoDeskComp {
                         }
                     }
                 });
+                if want_maximized {
+                    maximized_windows.push((managed.focus_rank, managed.window.clone()));
+                }
                 let configured_serial = if initial_done { toplevel.send_pending_configure() } else { None };
                 let target_rect = Rectangle::new(place_loc, target_size);
                 let prev_target_size =
@@ -4646,7 +4773,7 @@ impl NeoDeskComp {
                     // size-only sibling splits never clip prematurely or warp pixels (`H190`, `H254`).
                     pending_updates.push((managed.address.clone(), Some(pending)));
                 } else {
-                    self.space.map_element(managed.window.clone(), place_loc, false);
+                    Self::place_in_space(&mut self.space, &managed.window, place_loc);
                     pending_updates.push((managed.address.clone(), None));
                     // Do not draw a focus border or tile clip for a window that has not committed its
                     // first buffer yet (`#120`).
@@ -4676,7 +4803,7 @@ impl NeoDeskComp {
                 if transition.is_some() || clear_stale_transition {
                     transition_updates.push((managed.address.clone(), transition));
                 }
-                self.space.map_element(managed.window.clone(), target_rect.loc, false);
+                Self::place_in_space(&mut self.space, &managed.window, target_rect.loc);
                 pending_updates.push((managed.address.clone(), None));
                 tile_rects.push((managed.address.clone(), Some(target_rect)));
                 if managed.tile_rect.map(|r| r.size) != Some(target_rect.size)
@@ -4690,8 +4817,12 @@ impl NeoDeskComp {
                         target_rect.size.h,
                     ));
                 }
-                let _ = x11.set_maximized(false);
+                let want_maximized = show_maximized;
+                let _ = x11.set_maximized(want_maximized);
                 crate::xwayland::place(x11, target_rect);
+                if want_maximized {
+                    maximized_windows.push((managed.focus_rank, managed.window.clone()));
+                }
             }
         }
         // Waydroid shares one Android Display 0 across multi-window toplevels and hotplugs it to
@@ -4711,6 +4842,15 @@ impl NeoDeskComp {
             toplevel.send_configure();
         }
         self.transition_generation = next_gen;
+        maximized_windows.sort_by_key(|(rank, _)| *rank);
+        for (_, max_win) in maximized_windows {
+            self.space.raise_element(&max_win, false);
+            if let Some(x11) = max_win.x11_surface()
+                && let Some(xwm) = &mut self.xwm
+            {
+                let _ = xwm.raise_window(x11);
+            }
+        }
         floating_children.sort_by_key(|(rank, _)| *rank);
         for (_, child_win) in floating_children {
             self.space.raise_element(&child_win, false);
@@ -4792,19 +4932,31 @@ impl NeoDeskComp {
         let Some(pending) = self.windows[idx].pending_tile_loc else {
             return;
         };
+        let configure_acked = self.windows[idx].window.toplevel().is_some_and(|t| {
+            with_states(t.wl_surface(), |states| {
+                states
+                    .data_map
+                    .get::<XdgToplevelSurfaceData>()
+                    .and_then(|d| d.lock().ok())
+                    .and_then(|d| d.last_acked.as_ref().map(|c| c.serial))
+                    .is_some_and(|acked| u32::from(acked).wrapping_sub(u32::from(pending.serial)) < 0x8000_0000)
+            })
+        });
         let size_matches = self.windows[idx].window.geometry().size == pending.size;
-        if size_matches || pending.queued_at.elapsed() >= PENDING_TILE_SYNC_TIMEOUT {
+        if configure_acked || size_matches || pending.queued_at.elapsed() >= PENDING_TILE_SYNC_TIMEOUT {
             let window = self.windows[idx].window.clone();
             self.windows[idx].pending_tile_loc = None;
             if pending.tile_rect.is_some() {
                 self.windows[idx].tile_rect = pending.tile_rect;
             }
-            if size_matches && let Some(tr) = self.windows[idx].transition.as_mut() {
+            if (configure_acked || size_matches)
+                && let Some(tr) = self.windows[idx].transition.as_mut()
+            {
                 tr.mark_new_buffer(Instant::now());
             }
             let workspace = self.windows[idx].workspace.clone();
             if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
-                self.space.map_element(window, pending.location, false);
+                self.place_window_in_space(&window, pending.location);
                 self.needs_redraw = true;
             }
         }
@@ -4882,7 +5034,7 @@ impl NeoDeskComp {
             }
             let workspace = self.windows[idx].workspace.clone();
             if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
-                self.space.map_element(window, pending.location, false);
+                self.place_window_in_space(&window, pending.location);
                 self.needs_redraw = true;
             }
         }
@@ -4896,14 +5048,58 @@ impl NeoDeskComp {
         if self.windows[idx].fullscreen {
             return false;
         }
+        let mut drag_unmaximized: Option<(f64, f64)> = None;
+        if matches!(mode, GrabMode::Move) && self.windows[idx].maximized {
+            let pre_rect = self.windows[idx]
+                .tile_rect
+                .or_else(|| self.space.element_geometry(&self.windows[idx].window))
+                .unwrap_or_else(|| self.workspace_area(&self.windows[idx].workspace));
+            let frac_x = if pre_rect.size.w > 0 {
+                ((self.pointer_location.x - f64::from(pre_rect.loc.x)) / f64::from(pre_rect.size.w)).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let rel_y = (self.pointer_location.y - f64::from(pre_rect.loc.y)).clamp(0.0, 48.0);
+            drag_unmaximized = Some((frac_x, rel_y));
+            self.windows[idx].maximized = false;
+            self.relayout_workspace();
+        }
         let window = self.windows[idx].window.clone();
-        let initial_loc = self.space.element_location(&window).unwrap_or_else(|| Point::from((0, 0)));
+        let mut initial_loc = self.space.element_location(&window).unwrap_or_else(|| Point::from((0, 0)));
+        let mut initial_size_override: Option<Size<i32, Logical>> = None;
+        if let Some((frac_x, rel_y)) = drag_unmaximized {
+            // Clear any deferred tile sync so the resized commit never yanks the window back to its tile
+            // mid-drag, and place the restored window directly under the pointer keeping relative title-bar grab (`#304`).
+            let restored_size = self.windows[idx]
+                .pending_tile_loc
+                .take()
+                .map(|p| p.size)
+                .or_else(|| self.windows[idx].tile_rect.map(|r| r.size))
+                .unwrap_or_else(|| window.geometry().size);
+            if restored_size.w > 0 && restored_size.h > 0 {
+                let area = self.workspace_area(&self.windows[idx].workspace);
+                #[allow(clippy::cast_possible_truncation)] // logical coordinates fit in i32
+                let raw_x = (self.pointer_location.x - frac_x * f64::from(restored_size.w)).round() as i32;
+                #[allow(clippy::cast_possible_truncation)] // logical coordinates fit in i32
+                let raw_y = (self.pointer_location.y - rel_y).round() as i32;
+                let target_loc = Point::from((raw_x, raw_y.max(area.loc.y)));
+                self.place_window_in_space(&window, target_loc);
+                self.windows[idx].tile_rect = Some(Rectangle::new(target_loc, restored_size));
+                if let Some(x11) = window.x11_surface() {
+                    crate::xwayland::place(x11, Rectangle::new(target_loc, restored_size));
+                }
+                initial_loc = target_loc;
+                initial_size_override = Some(restored_size);
+            }
+        }
         let geom_sz = window.geometry().size;
-        let initial_size = if geom_sz.w > 0 && geom_sz.h > 0 {
-            geom_sz
-        } else {
-            self.space.element_bbox(&window).map_or_else(|| Size::from((640, 480)), |b| b.size)
-        };
+        let initial_size = initial_size_override.unwrap_or_else(|| {
+            if geom_sz.w > 0 && geom_sz.h > 0 {
+                geom_sz
+            } else {
+                self.space.element_bbox(&window).map_or_else(|| Size::from((640, 480)), |b| b.size)
+            }
+        });
         if let Some(pointer) = self.seat.get_pointer() {
             pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), InputTime::now());
         }
@@ -4955,7 +5151,7 @@ impl NeoDeskComp {
                         m.floating_pos = Some(next_loc);
                     }
                 }
-                self.space.map_element(window, next_loc, false);
+                self.place_window_in_space(&window, next_loc);
             }
             GrabMode::Resize { top, bottom, left, right } => {
                 let area = self.workspace_area(&workspace);

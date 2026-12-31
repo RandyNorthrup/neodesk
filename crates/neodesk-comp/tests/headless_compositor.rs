@@ -238,6 +238,9 @@ struct ProtoClient {
     shm: Option<wl_shm::WlShm>,
     output: Option<wl_output::WlOutput>,
     seat: Option<wl_seat::WlSeat>,
+    vptr_mgr: Option<ZwlrVirtualPointerManagerV1>,
+    pointer_presses: u32,
+    last_pointer_serial: u32,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
@@ -277,6 +280,51 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for ProtoClient {
     }
 }
 
+impl Dispatch<wl_pointer::WlPointer, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_pointer::Event::Button {
+            serial,
+            state: wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed),
+            ..
+        } = event
+        {
+            state.pointer_presses += 1;
+            state.last_pointer_serial = serial;
+        }
+    }
+}
+
+impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerManagerV1,
+        _: wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwlrVirtualPointerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerV1,
+        _: wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
 impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
     fn event(
         state: &mut Self,
@@ -292,6 +340,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
                 "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
                 "wl_output" => state.output = Some(registry.bind(name, version.min(4), qh, ())),
                 "wl_seat" => state.seat = Some(registry.bind(name, version.min(7), qh, ())),
+                "zwlr_virtual_pointer_manager_v1" => {
+                    state.vptr_mgr = Some(registry.bind(name, version.min(2), qh, ()));
+                }
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
                 "xdg_activation_v1" => state.activation = Some(registry.bind(name, 1, qh, ())),
@@ -4370,8 +4421,48 @@ fn the_launcher_keeps_the_keyboard_while_windows_open_and_close() -> TestResult 
     Ok(())
 }
 
+fn commit_shm_buffer(
+    surf: &wl_surface::WlSurface,
+    shm: &wl_shm::WlShm,
+    qh: &QueueHandle<ProtoClient>,
+    w: i32,
+    h: i32,
+) -> Result<(tempfile::NamedTempFile, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer), Box<dyn Error>> {
+    let file = tempfile::NamedTempFile::new()?;
+    let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
+    file.as_file().set_len(u64::try_from(len)?)?;
+    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(file.as_file()), len, qh, ());
+    let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, qh, ());
+    surf.attach(Some(&buf), 0, 0);
+    surf.commit();
+    Ok((file, pool, buf))
+}
+
+struct ConnectedProto {
+    _conn: Connection,
+    queue: EventQueue<ProtoClient>,
+    st: ProtoClient,
+    comp: wl_compositor::WlCompositor,
+    shm: wl_shm::WlShm,
+    wm: xdg_wm_base::XdgWmBase,
+}
+
+fn connect_proto(sock: &Path) -> Result<ConnectedProto, Box<dyn Error>> {
+    let conn = Connection::from_socket(UnixStream::connect(sock)?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let mut st = ProtoClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let wm = st.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    Ok(ConnectedProto { _conn: conn, queue, st, comp, shm, wm })
+}
+
 #[test]
-fn tiled_window_maximize_request_stays_in_gapped_tile_without_maximized_state() -> TestResult {
+#[allow(clippy::too_many_lines)]
+fn maximize_covers_work_area_and_restores_on_unmaximize_or_sibling_focus() -> TestResult {
     let dir = tempfile::tempdir()?;
     let runtime = dir.path().join("run");
     let config_home = dir.path().join("config");
@@ -4381,73 +4472,279 @@ fn tiled_window_maximize_request_stays_in_gapped_tile_without_maximized_state() 
         spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
     let client = NeoDeskComp::new(&control_sock);
 
-    let stream = UnixStream::connect(runtime.join(wayland_name))?;
-    let conn = Connection::from_socket(stream)?;
-    let mut queue = conn.new_event_queue::<ProtoClient>();
-    let qh = queue.handle();
-    let mut st = ProtoClient::default();
-    let _reg = conn.display().get_registry(&qh, ());
-    queue.roundtrip(&mut st)?;
-
-    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
-    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
-    let wm = st.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
-
-    let surf = comp.create_surface(&qh, ());
-    let xdg_surf = wm.get_xdg_surface(&surf, &qh, ());
-    let toplevel = xdg_surf.get_toplevel(&qh, ());
-    toplevel.set_title("Outlook".to_owned());
-    toplevel.set_app_id("outlook.exe".to_owned());
-    // Simulate a Win32/Office app opening with WS_MAXIMIZE -> xdg_toplevel.set_maximized().
-    toplevel.set_maximized();
-    surf.commit();
-    queue.roundtrip(&mut st)?;
-    assert!(st.configure_count >= 1, "expected initial configure");
-    assert_eq!(
-        st.last_configure_size,
-        (1268, 788),
-        "must stay inside gapped tile (1268x788), never un-gapped 1280x800"
-    );
+    let mut a = connect_proto(&runtime.join(wayland_name))?;
+    let qh = a.queue.handle();
     let max_state = xdg_toplevel::State::Maximized as u32;
     let tiled_left = xdg_toplevel::State::TiledLeft as u32;
+
+    // Window A (starts tiled) and Window B (splits workspace side-by-side).
+    let surf_a = a.comp.create_surface(&qh, ());
+    let xdg_a = a.wm.get_xdg_surface(&surf_a, &qh, ());
+    let top_a = xdg_a.get_toplevel(&qh, ());
+    top_a.set_title("Editor".to_owned());
+    top_a.set_app_id("editor".to_owned());
+    surf_a.commit();
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(a.st.last_configure_size, (1268, 788));
+    let _buf_a = commit_shm_buffer(&surf_a, &a.shm, &qh, a.st.last_configure_size.0, a.st.last_configure_size.1)?;
+    a.queue.roundtrip(&mut a.st)?;
+
+    let mut b = connect_proto(&runtime.join(wayland_name))?;
+    let qh_b = b.queue.handle();
+    let surf_b = b.comp.create_surface(&qh_b, ());
+    let xdg_b = b.wm.get_xdg_surface(&surf_b, &qh_b, ());
+    let top_b = xdg_b.get_toplevel(&qh_b, ());
+    top_b.set_title("Terminal".to_owned());
+    top_b.set_app_id("terminal".to_owned());
+    surf_b.commit();
+    b.queue.roundtrip(&mut b.st)?;
+    let _buf_b = commit_shm_buffer(&surf_b, &b.shm, &qh_b, b.st.last_configure_size.0, b.st.last_configure_size.1)?;
+    b.queue.roundtrip(&mut b.st)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(a.st.last_configure_size.0 < 1268, "Editor should receive split configure: {:?}", a.st.last_configure_size);
+    let _buf_a_split = commit_shm_buffer(&surf_a, &a.shm, &qh, a.st.last_configure_size.0, a.st.last_configure_size.1)?;
+    a.queue.roundtrip(&mut a.st)?;
+    let tiled_frame_a = frame_of(&client, "Editor")?;
+    assert!(tiled_frame_a.2 < 1268, "Editor should share the workspace with Terminal: {tiled_frame_a:?}");
+
+    // 1. Unfocused Editor requests maximize while Terminal has focus: fills full 1280x800 work area
+    //    without gaps, receives Maximized + Activated, and moves active focus to Editor (no desync).
+    let activated_state = xdg_toplevel::State::Activated as u32;
+    assert_eq!(client.active_window()?.map(|w| w.title), Some("Terminal".to_owned()));
+    let before_count = a.st.configure_count;
+    top_a.set_maximized();
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(a.st.configure_count > before_count, "set_maximized must send a configure reply");
+    assert_eq!(a.st.last_configure_size, (1280, 800), "maximized window must fill full work area without gaps");
     assert!(
-        !st.last_configure_states.contains(&max_state),
-        "tiled window must NOT receive Maximized state (causes Win32 WS_MAXIMIZE overhang): {:?}",
-        st.last_configure_states
+        a.st.last_configure_states.contains(&max_state),
+        "missing Maximized state: {:?}",
+        a.st.last_configure_states
     );
     assert!(
-        st.last_configure_states.contains(&tiled_left),
-        "tiled window must carry TILED_* state: {:?}",
-        st.last_configure_states
+        a.st.last_configure_states.contains(&activated_state),
+        "maximizing an unfocused window must also activate it: {:?}",
+        a.st.last_configure_states
     );
+    assert_eq!(client.active_window()?.map(|w| w.title), Some("Editor".to_owned()));
+    let _buf_max = commit_shm_buffer(&surf_a, &a.shm, &qh, 1280, 800)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(frame_of(&client, "Editor")?, (0, 0, 1280, 800));
 
-    // Attach matching 1268x788 buffer and request maximize again after map: must reply with configure
-    // and still keep exact gapped tile dimensions without Maximized state.
-    let f = tempfile::NamedTempFile::new()?;
-    let (w, h) = st.last_configure_size;
-    let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
-    f.as_file().set_len(u64::try_from(len)?)?;
-    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(f.as_file()), len, &qh, ());
-    let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
-    surf.attach(Some(&buf), 0, 0);
-    surf.commit();
-    queue.roundtrip(&mut st)?;
-
-    let before_count = st.configure_count;
-    toplevel.set_maximized();
-    queue.roundtrip(&mut st)?;
-    assert!(st.configure_count > before_count, "post-map set_maximized must always send a configure reply");
-    assert_eq!(st.last_configure_size, (1268, 788), "post-map set_maximized must keep exact tile size 1268x788");
+    // Clicking on the old split seam (x=640, y=400) while Editor is maximized must reach Editor
+    // instead of starting a hidden tiled split-border resize beneath it (`#304`).
+    let _ptr_a = a.st.seat.as_ref().ok_or("missing wl_seat")?.get_pointer(&qh, ());
+    let vptr =
+        a.st.vptr_mgr.as_ref().ok_or("missing zwlr_virtual_pointer_manager_v1")?.create_virtual_pointer(None, &qh, ());
+    a.queue.roundtrip(&mut a.st)?;
+    let presses_before = a.st.pointer_presses;
+    vptr.motion_absolute(10, 640, 400, 1280, 800);
+    vptr.frame();
+    vptr.button(20, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    vptr.button(30, 0x110, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    a.queue.roundtrip(&mut a.st)?;
     assert!(
-        !st.last_configure_states.contains(&max_state),
-        "post-map set_maximized must NOT set Maximized on a tiled window: {:?}",
-        st.last_configure_states
+        a.st.pointer_presses > presses_before,
+        "maximized window must receive clicks on the old tiled seam instead of hidden SplitResize"
     );
-    assert_eq!(frame_of(&client, "Outlook")?, (6, 6, 1268, 788));
+    assert_eq!(frame_of(&client, "Editor")?, (0, 0, 1280, 800));
 
-    toplevel.destroy();
-    xdg_surf.destroy();
-    surf.destroy();
+    // 2. Unmaximize Editor: restores to its tiled cell with TILED_* and without Maximized.
+    top_a.unset_maximized();
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(a.st.last_configure_size, (tiled_frame_a.2, tiled_frame_a.3));
+    assert!(!a.st.last_configure_states.contains(&max_state));
+    assert!(a.st.last_configure_states.contains(&tiled_left));
+    let _buf_restored = commit_shm_buffer(&surf_a, &a.shm, &qh, tiled_frame_a.2, tiled_frame_a.3)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(frame_of(&client, "Editor")?, tiled_frame_a);
+
+    // Once unmaximized, clicking the exact same seam (x=640, y=400) hits the tiled border again (not Editor).
+    let presses_unmax = a.st.pointer_presses;
+    vptr.motion_absolute(40, 640, 400, 1280, 800);
+    vptr.frame();
+    vptr.button(50, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    vptr.button(60, 0x110, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(
+        a.st.pointer_presses, presses_unmax,
+        "unmaximized tiled split seam at (640, 400) should still intercept SplitResize clicks"
+    );
+    vptr.destroy();
+
+    // 3. Maximize Editor again, open a modal dialog where get_toplevel arrives BEFORE set_parent
+    //    (real Wayland sequence: roundtrip after get_toplevel before setting parent) -> Editor stays maximized.
+    top_a.set_maximized();
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(a.st.last_configure_states.contains(&max_state));
+    let _buf_max2 = commit_shm_buffer(&surf_a, &a.shm, &qh, 1280, 800)?;
+    let surf_dlg = a.comp.create_surface(&qh, ());
+    let xdg_dlg = a.wm.get_xdg_surface(&surf_dlg, &qh, ());
+    let top_dlg = xdg_dlg.get_toplevel(&qh, ());
+    // Roundtrip BEFORE set_parent to match real clients where new_toplevel runs before parent_changed.
+    a.queue.roundtrip(&mut a.st)?;
+    top_dlg.set_title("Save Changes".to_owned());
+    top_dlg.set_parent(Some(&top_a));
+    top_dlg.set_min_size(320, 180);
+    top_dlg.set_max_size(320, 180);
+    surf_dlg.commit();
+    a.queue.roundtrip(&mut a.st)?;
+    let _buf_dlg = commit_shm_buffer(&surf_dlg, &a.shm, &qh, 320, 180)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(frame_of(&client, "Editor")?, (0, 0, 1280, 800), "modal dialog must keep maximized parent");
+    top_dlg.destroy();
+    xdg_dlg.destroy();
+    surf_dlg.destroy();
+    a.queue.roundtrip(&mut a.st)?;
+
+    // 4. Focus Terminal from dock/IPC: tiles show while Editor keeps its stored maximized flag (`#304`).
+    let term_win = client.windows()?.into_iter().find(|w| w.title == "Terminal").ok_or("missing Terminal window")?;
+    let ed_win = client.windows()?.into_iter().find(|w| w.title == "Editor").ok_or("missing Editor window")?;
+    client.focus_window(&term_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(!a.st.last_configure_states.contains(&max_state), "focusing non-maximized sibling must show tiles");
+    assert_eq!(a.st.last_configure_size, (tiled_frame_a.2, tiled_frame_a.3));
+    // Test item 3a: acking the tile configure settles pending_tile_loc immediately even if client commits 8px smaller.
+    let _buf_a_slightly_small = commit_shm_buffer(&surf_a, &a.shm, &qh, tiled_frame_a.2 - 8, tiled_frame_a.3 - 8)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(
+        frame_of(&client, "Editor")?.0,
+        tiled_frame_a.0,
+        "acked tile configure must relocate immediately without waiting for timeout"
+    );
+
+    // 5. Alt+Tab / Dock focus back to Editor brings it back maximized; maximizing Terminal too lets
+    //    Alt+Tab switch between two maximized windows with zero resize (`#304`).
+    client.focus_window(&ed_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(a.st.last_configure_states.contains(&max_state), "IPC focus back to Editor must restore maximized");
+    let _buf_max3 = commit_shm_buffer(&surf_a, &a.shm, &qh, 1280, 800)?;
+    a.queue.roundtrip(&mut a.st)?;
+    top_b.set_maximized();
+    b.queue.roundtrip(&mut b.st)?;
+    assert!(b.st.last_configure_states.contains(&max_state));
+    let _buf_b_max = commit_shm_buffer(&surf_b, &b.shm, &qh_b, 1280, 800)?;
+    b.queue.roundtrip(&mut b.st)?;
+    client.focus_window(&ed_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    b.queue.roundtrip(&mut b.st)?;
+    assert!(
+        a.st.last_configure_states.contains(&max_state) && b.st.last_configure_states.contains(&max_state),
+        "Alt+Tab between two maximized windows must keep both maximized"
+    );
+    assert_eq!(frame_of(&client, "Editor")?, (0, 0, 1280, 800));
+    assert_eq!(frame_of(&client, "Terminal")?, (0, 0, 1280, 800));
+
+    // Minimize maximized Editor, then restore via IPC: comes back maximized (`#304`).
+    client.minimise_window(&ed_win)?;
+    client.focus_window(&ed_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(
+        a.st.last_configure_states.contains(&max_state),
+        "restoring minimized maximized window must keep maximized"
+    );
+
+    // 6. Dragging a maximized window from the right part of its title bar restores and places it under the pointer (`#304`).
+    let vptr2 =
+        a.st.vptr_mgr.as_ref().ok_or("missing zwlr_virtual_pointer_manager_v1")?.create_virtual_pointer(None, &qh, ());
+    a.queue.roundtrip(&mut a.st)?;
+    vptr2.motion_absolute(70, 1000, 20, 1280, 800);
+    vptr2.frame();
+    vptr2.button(80, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr2.frame();
+    a.queue.roundtrip(&mut a.st)?;
+    let seat_a = a.st.seat.as_ref().ok_or("missing wl_seat")?;
+    top_a._move(seat_a, a.st.last_pointer_serial);
+    a.queue.roundtrip(&mut a.st)?;
+    let drag_frame = frame_of(&client, "Editor")?;
+    assert!(
+        drag_frame.0 > 300 && drag_frame.0 < 1000 && drag_frame.0 + tiled_frame_a.2 >= 1000,
+        "drag-unmaximize at x=1000 must jump restored window under pointer, got {drag_frame:?}"
+    );
+    vptr2.button(90, 0x110, wl_pointer::ButtonState::Released);
+    vptr2.frame();
+    a.queue.roundtrip(&mut a.st)?;
+
+    // 7. With Terminal unmaximized (tiles shown) and Editor maximized again -> focus Terminal (tiles shown)
+    //    -> clicking directly into Editor's visible tile clears Editor's stored maximized flag (`#304`).
+    top_b.unset_maximized();
+    b.queue.roundtrip(&mut b.st)?;
+    let _buf_b_tiled =
+        commit_shm_buffer(&surf_b, &b.shm, &qh_b, b.st.last_configure_size.0, b.st.last_configure_size.1)?;
+    b.queue.roundtrip(&mut b.st)?;
+    top_a.set_maximized();
+    a.queue.roundtrip(&mut a.st)?;
+    let _buf_a_max4 = commit_shm_buffer(&surf_a, &a.shm, &qh, 1280, 800)?;
+    a.queue.roundtrip(&mut a.st)?;
+    client.focus_window(&term_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    let _buf_a_tiled2 = commit_shm_buffer(&surf_a, &a.shm, &qh, tiled_frame_a.2, tiled_frame_a.3)?;
+    a.queue.roundtrip(&mut a.st)?;
+    let click_x = u32::try_from(tiled_frame_a.0 + tiled_frame_a.2 / 2)?;
+    let click_y = u32::try_from(tiled_frame_a.1 + tiled_frame_a.3 / 2)?;
+    vptr2.motion_absolute(100, click_x, click_y, 1280, 800);
+    vptr2.frame();
+    vptr2.button(110, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr2.frame();
+    vptr2.button(120, 0x110, wl_pointer::ButtonState::Released);
+    vptr2.frame();
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(
+        !a.st.last_configure_states.contains(&max_state),
+        "clicking directly into a visible tile must clear the stored maximized flag"
+    );
+
+    // 8. Start a 3rd window maximized over two tiled windows; when a tiled sibling commits its
+    //    newly split buffer, `relocate_element` must NOT raise the sibling above the maximized window (`#304`).
+    let mut c = connect_proto(&runtime.join(wayland_name))?;
+    let qh_c = c.queue.handle();
+    let _ptr_c = c.st.seat.as_ref().ok_or("missing wl_seat")?.get_pointer(&qh_c, ());
+    let surf_c = c.comp.create_surface(&qh_c, ());
+    let xdg_c = c.wm.get_xdg_surface(&surf_c, &qh_c, ());
+    let top_c = xdg_c.get_toplevel(&qh_c, ());
+    top_c.set_title("StartMax".to_owned());
+    top_c.set_maximized();
+    surf_c.commit();
+    c.queue.roundtrip(&mut c.st)?;
+    assert_eq!(c.st.last_configure_size, (1280, 800));
+    let _buf_c = commit_shm_buffer(&surf_c, &c.shm, &qh_c, 1280, 800)?;
+    c.queue.roundtrip(&mut c.st)?;
+    // Sibling B now receives and commits its resized 3-window tile buffer AFTER StartMax is already on top.
+    b.queue.roundtrip(&mut b.st)?;
+    let _buf_b_resplit =
+        commit_shm_buffer(&surf_b, &b.shm, &qh_b, b.st.last_configure_size.0, b.st.last_configure_size.1)?;
+    b.queue.roundtrip(&mut b.st)?;
+    let c_presses_before = c.st.pointer_presses;
+    let b_frame = frame_of(&client, "Terminal")?;
+    let probe_x = u32::try_from(b_frame.0 + b_frame.2 / 2)?;
+    let probe_y = u32::try_from(b_frame.1 + b_frame.3 / 2)?;
+    vptr2.motion_absolute(130, probe_x, probe_y, 1280, 800);
+    vptr2.frame();
+    vptr2.button(140, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr2.frame();
+    vptr2.button(150, 0x110, wl_pointer::ButtonState::Released);
+    vptr2.frame();
+    a.queue.roundtrip(&mut a.st)?;
+    c.queue.roundtrip(&mut c.st)?;
+    assert!(
+        c.st.pointer_presses > c_presses_before,
+        "maximized window must stay above tiled sibling after sibling commits resized buffer"
+    );
+    vptr2.destroy();
+    top_c.destroy();
+    xdg_c.destroy();
+    surf_c.destroy();
+
+    top_b.destroy();
+    xdg_b.destroy();
+    surf_b.destroy();
+    top_a.destroy();
+    xdg_a.destroy();
+    surf_a.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

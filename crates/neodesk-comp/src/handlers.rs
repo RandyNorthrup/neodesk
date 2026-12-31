@@ -400,14 +400,13 @@ impl XdgShellHandler for NeoDeskComp {
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        // NeoDesk is a tiling compositor: keep the window strictly inside its gapped tiled cell
-        // (`TILED_*`, never `Maximized` with an un-gapped work-area size that overflows screen
-        // edges or causes Wine/Win32 apps to enter `WS_MAXIMIZE` border-overhang mode). Always
-        // reply with a configure event once initial configure has completed per xdg-shell spec.
-        surface.with_pending_state(|state| {
-            state.states.unset(xdg_toplevel::State::Maximized);
-        });
-        self.relayout_workspace();
+        let accepted = self.set_window_maximized(|w| w.toplevel() == Some(&surface), true);
+        if !accepted {
+            surface.with_pending_state(|state| {
+                state.states.unset(xdg_toplevel::State::Maximized);
+            });
+            self.relayout_workspace();
+        }
         let initial_done = with_states(surface.wl_surface(), |states| {
             states
                 .data_map
@@ -421,10 +420,17 @@ impl XdgShellHandler for NeoDeskComp {
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        surface.with_pending_state(|state| {
-            state.states.unset(xdg_toplevel::State::Maximized);
+        self.set_window_maximized(|w| w.toplevel() == Some(&surface), false);
+        let initial_done = with_states(surface.wl_surface(), |states| {
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .and_then(|d| d.lock().ok())
+                .is_some_and(|d| d.initial_configure_sent)
         });
-        self.relayout_workspace();
+        if initial_done {
+            surface.send_configure();
+        }
     }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
@@ -1114,7 +1120,20 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
     }
     let hit = state.window_under_on_output(pos).map(|(w, _)| w);
     if let Some(window) = hit {
-        if let Some(addr) = state.windows.iter().find(|m| m.window == window).map(|m| m.address.clone()) {
+        if let Some((addr, ws, is_floating)) = state
+            .windows
+            .iter()
+            .find(|m| m.window == window)
+            .map(|m| (m.address.clone(), m.workspace.clone(), state.window_is_floating_child(m)))
+        {
+            // Clicking directly into a visible tile when nothing is shown maximized on this workspace
+            // means the user is working with tiles, so clear any stored maximized flag on that window (`#304`).
+            if !is_floating
+                && state.displayed_maximized_on_workspace(&ws).is_none()
+                && let Some(m) = state.windows.iter_mut().find(|m| m.address == addr)
+            {
+                m.maximized = false;
+            }
             state.focus_window_by_address(&addr);
         }
         // Unmanaged override-redirect X11 popups/dropdowns live in `space` but not `windows`:
