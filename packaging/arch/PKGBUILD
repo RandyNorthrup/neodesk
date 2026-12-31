@@ -122,6 +122,7 @@ package() {
 	install -Dm644 -t "$pkgdir/usr/lib/systemd/system" data/systemd/neodesk-adblock.socket \
 		data/systemd/neodesk-adblock.service data/systemd/neodesk-adblock-update.service data/systemd/neodesk-adblock-update.timer
 	install -Dm644 data/os/sysusers/neodesk-adblock.conf "$pkgdir/usr/lib/sysusers.d/neodesk-adblock.conf"
+	install -Dm644 data/os/resolved/05-neodesk.conf "$pkgdir/usr/lib/systemd/resolved.conf.d/05-neodesk.conf"
 	install -Dm644 data/adblock/blocked "$pkgdir/usr/share/neodesk/adblock/blocked"
 	install -Dm644 data/adblock/README.md "$pkgdir/usr/share/neodesk/adblock/README.md"
 	install -Dm644 data/adblock/LICENSE "$pkgdir/usr/share/licenses/$pkgname/adblock/LICENSE"
