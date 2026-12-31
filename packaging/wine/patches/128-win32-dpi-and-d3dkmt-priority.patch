@@ -40,6 +40,8 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
   STATUS_ACCESS_DENIED with GetLastError unchanged.
 
 ---
+diff --git a/dlls/gdi32/gdi32.spec b/dlls/gdi32/gdi32.spec
+index efe123b..cdb4ede 100644
 --- a/dlls/gdi32/gdi32.spec
 +++ b/dlls/gdi32/gdi32.spec
 @@ -121,6 +121,8 @@
@@ -60,9 +62,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  @ stdcall D3DKMTSetQueuedLimit(ptr) win32u.NtGdiDdDDISetQueuedLimit
  @ stdcall D3DKMTSetVidPnSourceOwner(ptr) win32u.NtGdiDdDDISetVidPnSourceOwner
  @ stdcall D3DKMTShareObjects(long ptr ptr long ptr) win32u.NtGdiDdDDIShareObjects
+diff --git a/dlls/user32/sysparams.c b/dlls/user32/sysparams.c
+index da0e9f4..d5c8071 100644
 --- a/dlls/user32/sysparams.c
 +++ b/dlls/user32/sysparams.c
-@@ -779,16 +779,6 @@
+@@ -779,16 +779,6 @@ BOOL WINAPI IsProcessDPIAware(void)
      return GetAwarenessFromDpiAwarenessContext( GetThreadDpiAwarenessContext() ) != DPI_AWARENESS_UNAWARE;
  }
  
@@ -79,6 +83,8 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  /***********************************************************************
   *              GetDpiForSystem   (USER32.@)
   */
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index cb4f819..b6e09bf 100644
 --- a/dlls/user32/user32.spec
 +++ b/dlls/user32/user32.spec
 @@ -453,7 +453,7 @@
@@ -99,9 +105,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  # @ stub InitDManipHook
  # @ stub InitializeGenericHidInjection
  # @ stub InitializeInputDeviceInjection
+diff --git a/dlls/win32u/d3dkmt.c b/dlls/win32u/d3dkmt.c
+index 9f36abb..62d1018 100644
 --- a/dlls/win32u/d3dkmt.c
 +++ b/dlls/win32u/d3dkmt.c
-@@ -818,6 +818,81 @@
+@@ -818,6 +818,84 @@ NTSTATUS WINAPI NtGdiDdDDIQueryVideoMemoryInfo( D3DKMT_QUERYVIDEOMEMORYINFO *des
      return STATUS_SUCCESS;
  }
  
@@ -121,6 +129,9 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
 +/******************************************************************************
 + *           NtGdiDdDDISetProcessSchedulingPriorityClass    (win32u.@)
 + */
++/* Stores the process GPU scheduling class on wineserver's struct process; win32u_vkCreateDevice
++ * maps non-default classes onto VK_KHR_global_priority / VK_EXT_global_priority for every newly
++ * created Vulkan/DXVK/VKD3D device (Vulkan defines queue global priority at device creation only). */
 +NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS priority )
 +{
 +    NTSTATUS status;
@@ -183,9 +194,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  /******************************************************************************
   *           NtGdiDdDDISetQueuedLimit    (win32u.@)
   */
+diff --git a/dlls/win32u/ntuser_private.h b/dlls/win32u/ntuser_private.h
+index 1df1106..589e3f8 100644
 --- a/dlls/win32u/ntuser_private.h
 +++ b/dlls/win32u/ntuser_private.h
-@@ -115,6 +115,8 @@
+@@ -115,6 +115,8 @@ typedef struct tagWND
  #define WIN_IS_IN_ACTIVATION      0x0100 /* the window is in an activation process */
  #define WIN_CAPTION_STALE         0x0200 /* NEUTRON: text changed while the caption could not be drawn */
  #define WIN_NC_DEFAULT_PAINT      0x0400 /* NEUTRON: the last WM_NCPAINT sent to the window reached DefWindowProc */
@@ -194,9 +207,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  
  #define WND_OTHER_PROCESS ((WND *)1)  /* returned by get_win_ptr on unknown window handles */
  #define WND_DESKTOP       ((WND *)2)  /* returned by get_win_ptr on the desktop window */
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index 819f3cd..44f0bdd 100644
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
-@@ -3567,7 +3567,8 @@
+@@ -3567,7 +3567,8 @@ static UINT nc_dpi_for_window( HWND hwnd )
  
      if (!hwnd || !neutron_nc_window_dpi()) return 0;
      context = get_window_dpi_awareness_context( hwnd );
@@ -206,9 +221,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
      if (!(dpi = get_dpi_for_window( hwnd ))) return 0;
      return dpi;
  }
+diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
+index 2ff9385..c066404 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
-@@ -1176,6 +1176,93 @@
+@@ -1176,6 +1176,158 @@ static void init_device_queues( struct vulkan_device *device, const VkDeviceQueu
      device->queue_count += create_info->queueCount;
  }
  
@@ -239,16 +256,78 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
 +    return FALSE;
 +}
 +
++static BOOL query_queue_family_global_priorities( struct vulkan_physical_device *physical_device,
++                                                   struct mempool *pool,
++                                                   VkQueueFamilyGlobalPriorityProperties **prio_props_out,
++                                                   uint32_t *family_count_out )
++{
++    struct vulkan_instance *instance = physical_device->instance;
++    PFN_vkGetPhysicalDeviceQueueFamilyProperties2 fn_qfp2;
++    VkQueueFamilyGlobalPriorityProperties *prio_props;
++    VkQueueFamilyProperties2 *props;
++    uint32_t count = 0, i;
++
++    *prio_props_out = NULL;
++    *family_count_out = 0;
++
++    if (!physical_device->extensions.has_VK_KHR_global_priority &&
++        !physical_device->extensions.has_VK_EXT_global_priority_query)
++        return FALSE;
++
++    fn_qfp2 = (void *)p_vkGetInstanceProcAddr( instance->host.instance, "vkGetPhysicalDeviceQueueFamilyProperties2" );
++    if (!fn_qfp2)
++        fn_qfp2 = (void *)p_vkGetInstanceProcAddr( instance->host.instance, "vkGetPhysicalDeviceQueueFamilyProperties2KHR" );
++    if (!fn_qfp2) return FALSE;
++
++    fn_qfp2( physical_device->host.physical_device, &count, NULL );
++    if (!count) return FALSE;
++
++    if (!(props = mem_alloc( pool, count * sizeof(*props) ))) return FALSE;
++    if (!(prio_props = mem_alloc( pool, count * sizeof(*prio_props) ))) return FALSE;
++    memset( props, 0, count * sizeof(*props) );
++    memset( prio_props, 0, count * sizeof(*prio_props) );
++    for (i = 0; i < count; i++)
++    {
++        prio_props[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_GLOBAL_PRIORITY_PROPERTIES;
++        props[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2;
++        props[i].pNext = &prio_props[i];
++    }
++    fn_qfp2( physical_device->host.physical_device, &count, props );
++    *prio_props_out = prio_props;
++    *family_count_out = count;
++    return TRUE;
++}
++
++static BOOL family_supports_global_priority( const VkQueueFamilyGlobalPriorityProperties *prio_props,
++                                             uint32_t family_count, uint32_t family_index,
++                                             VkQueueGlobalPriority desired )
++{
++    uint32_t i, limit;
++
++    if (!prio_props || family_index >= family_count || !prio_props[family_index].priorityCount) return TRUE;
++    limit = prio_props[family_index].priorityCount;
++    if (limit > VK_MAX_GLOBAL_PRIORITY_SIZE) limit = VK_MAX_GLOBAL_PRIORITY_SIZE;
++    for (i = 0; i < limit; i++)
++        if (prio_props[family_index].priorities[i] == desired) return TRUE;
++    TRACE( "Queue family %u does not advertise VkQueueGlobalPriority %d\n", family_index, desired );
++    return FALSE;
++}
++
++/* Vulkan VK_KHR_global_priority / VK_EXT_global_priority binds queue global priority strictly at
++ * vkCreateDevice time (the Vulkan specification has no post-creation vkSetQueueGlobalPriority API),
++ * so process GPU scheduling class updates take effect on every Vulkan/DXVK/VKD3D device created
++ * after NtGdiDdDDISetProcessSchedulingPriorityClass. */
 +static BOOL apply_process_gpu_priority( struct vulkan_physical_device *physical_device,
 +                                        VkDeviceCreateInfo *info, struct mempool *pool )
 +{
 +    D3DKMT_SCHEDULINGPRIORITYCLASS prio = get_current_process_gpu_priority();
++    VkQueueFamilyGlobalPriorityProperties *family_prios = NULL;
 +    VkDeviceQueueGlobalPriorityCreateInfo *prio_infos;
 +    VkDeviceQueueCreateInfo *queues;
 +    VkQueueGlobalPriority vk_prio;
 +    const char *ext_name = NULL;
 +    BOOL injected = FALSE, need_ext = TRUE;
-+    uint32_t i;
++    uint32_t family_count = 0, i;
 +
 +    if (prio == D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL || !info->queueCreateInfoCount) return FALSE;
 +
@@ -260,6 +339,7 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
 +        return FALSE;
 +
 +    vk_prio = map_d3dkmt_to_vk_global_priority( prio );
++    query_queue_family_global_priorities( physical_device, pool, &family_prios, &family_count );
 +    if (!(queues = mem_alloc( pool, info->queueCreateInfoCount * sizeof(*queues) ))) return FALSE;
 +    if (!(prio_infos = mem_alloc( pool, info->queueCreateInfoCount * sizeof(*prio_infos) ))) return FALSE;
 +
@@ -267,6 +347,8 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
 +    for (i = 0; i < info->queueCreateInfoCount; i++)
 +    {
 +        if (queue_has_global_priority( &queues[i] )) continue;
++        if (!family_supports_global_priority( family_prios, family_count, queues[i].queueFamilyIndex, vk_prio ))
++            continue;
 +        prio_infos[i].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO;
 +        prio_infos[i].pNext = queues[i].pNext;
 +        prio_infos[i].globalPriority = vk_prio;
@@ -302,7 +384,7 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  static VkResult win32u_vkCreateDevice( VkPhysicalDevice client_physical_device, const VkDeviceCreateInfo *client_create_info,
                                         const VkAllocationCallbacks *allocator, VkDevice *client_device_ptr )
  {
-@@ -1207,7 +1294,18 @@
+@@ -1207,7 +1359,18 @@ static VkResult win32u_vkCreateDevice( VkPhysicalDevice client_physical_device,
  
      if ((res = convert_device_create_info( physical_device, create_info, &pool, device ))) goto failed;
      neutron_pace_modes = neutron_pace_device( physical_device, device, create_info, &pool ); /* NEUTRON hidden-pace */
@@ -311,7 +393,7 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
 +        VkDeviceCreateInfo fallback_info = *create_info;
 +        BOOL applied_gpu_prio = apply_process_gpu_priority( physical_device, create_info, &pool );
 +        res = instance->p_vkCreateDevice( physical_device->host.physical_device, create_info, NULL /* allocator */, &host_device );
-+        if (res == VK_ERROR_NOT_PERMITTED && applied_gpu_prio)
++        if ((res == VK_ERROR_NOT_PERMITTED || res == VK_ERROR_INITIALIZATION_FAILED) && applied_gpu_prio)
 +        {
 +            WARN( "Host Vulkan driver rejected global queue priority (%d); retrying with default priority\n", res );
 +            *create_info = fallback_info;
@@ -322,6 +404,8 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  
      vulkan_object_init_ptr( &device->obj, (UINT_PTR)host_device, &client_device->obj );
      device->physical_device = physical_device;
+diff --git a/dlls/win32u/win32u.spec b/dlls/win32u/win32u.spec
+index a58fda6..d952c8d 100644
 --- a/dlls/win32u/win32u.spec
 +++ b/dlls/win32u/win32u.spec
 @@ -274,8 +274,8 @@
@@ -364,9 +448,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  @ stub -syscall NtUserInitAnsiOem
  @ stub -syscall NtUserInitTask
  @ stub -syscall NtUserInitThreadCoreMessagingIocp
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index 1ad0f12..84721af 100644
 --- a/dlls/win32u/win32u_private.h
 +++ b/dlls/win32u/win32u_private.h
-@@ -199,6 +199,7 @@
+@@ -199,6 +199,7 @@ extern HMONITOR get_window_monitor_override( HWND hwnd );
  extern UINT monitor_dpi_from_handle( HMONITOR handle, UINT *raw_dpi );
  extern HMONITOR monitor_handle_from_raw_dpi( UINT want_raw );
  extern NTSTATUS d3dkmt_query_registry( const LUID *luid, D3DDDI_QUERYREGISTRY_INFO *info, UINT size );
@@ -374,9 +460,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  extern RECT get_primary_monitor_rect( UINT dpi );
  extern DWORD get_process_layout(void);
  extern COLORREF get_sys_color( int index );
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index da865ff..9229786 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
-@@ -8413,11 +8413,14 @@
+@@ -8413,11 +8413,14 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
      /* send WM_NCCREATE */
  
      TRACE( "hwnd %p cs %d,%d %dx%d %s\n", hwnd, cs.x, cs.y, cs.cx, cs.cy, debugstr_window_rects(&new_rects) );
@@ -391,10 +479,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  
      /* create default IME window */
  
-@@ -9223,6 +9226,75 @@
+@@ -9222,6 +9225,75 @@ HWND WINAPI NtUserSetTaskmanWindow( HWND hwnd )
+     return hwnd;
  }
  
- /***********************************************************************
++/***********************************************************************
 + *            NtUserEnableNonClientDpiScaling (win32u.@)
 + */
 +BOOL WINAPI NtUserEnableNonClientDpiScaling( HWND hwnd )
@@ -463,13 +552,14 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
 +    return TRUE;
 +}
 +
-+/***********************************************************************
+ /***********************************************************************
   *            NtUserIsChildWindowDpiMessageEnabled (win32u.@)
   */
- BOOL WINAPI NtUserIsChildWindowDpiMessageEnabled( HWND hwnd )
+diff --git a/dlls/wow64win/gdi.c b/dlls/wow64win/gdi.c
+index 68bd746..bb3cc9a 100644
 --- a/dlls/wow64win/gdi.c
 +++ b/dlls/wow64win/gdi.c
-@@ -1509,6 +1509,36 @@
+@@ -1509,6 +1509,36 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIReleaseKeyedMutex2( UINT *args )
      return status;
  }
  
@@ -506,9 +596,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  NTSTATUS WINAPI wow64_NtGdiDdDDISetQueuedLimit( UINT *args )
  {
      D3DKMT_SETQUEUEDLIMIT *desc = get_ptr( &args );
+diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
+index 61c2da3..c948a47 100644
 --- a/dlls/wow64win/user.c
 +++ b/dlls/wow64win/user.c
-@@ -2145,6 +2145,13 @@
+@@ -2145,6 +2145,13 @@ NTSTATUS WINAPI wow64_NtUserEnableMouseInPointerForThread( UINT *args )
      return NtUserEnableMouseInPointerForThread();
  }
  
@@ -522,7 +614,7 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  NTSTATUS WINAPI wow64_NtUserEnableScrollBar( UINT *args )
  {
      HWND hwnd = get_handle( &args );
-@@ -3250,6 +3257,14 @@
+@@ -3250,6 +3257,14 @@ NTSTATUS WINAPI wow64_NtUserHiliteMenuItem( UINT *args )
      return NtUserHiliteMenuItem( hwnd, handle, item, hilite );
  }
  
@@ -537,9 +629,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  NTSTATUS WINAPI wow64_NtUserInitializeClientPfnArrays( UINT *args )
  {
      const ntuser_client_func_ptr *procsA = get_ptr( &args );
+diff --git a/include/ddk/d3dkmthk.h b/include/ddk/d3dkmthk.h
+index aeff9b9..dadb436 100644
 --- a/include/ddk/d3dkmthk.h
 +++ b/include/ddk/d3dkmthk.h
-@@ -1316,6 +1316,20 @@
+@@ -1316,6 +1316,20 @@ NTSTATUS WINAPI D3DKMTQueryStatistics(D3DKMT_QUERYSTATISTICS *stats);
  NTSTATUS WINAPI D3DKMTQueryVideoMemoryInfo(D3DKMT_QUERYVIDEOMEMORYINFO *desc);
  NTSTATUS WINAPI D3DKMTReleaseKeyedMutex( D3DKMT_RELEASEKEYEDMUTEX *params );
  NTSTATUS WINAPI D3DKMTReleaseKeyedMutex2( D3DKMT_RELEASEKEYEDMUTEX2 *params );
@@ -560,9 +654,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  NTSTATUS WINAPI D3DKMTSetQueuedLimit(D3DKMT_SETQUEUEDLIMIT *desc);
  NTSTATUS WINAPI D3DKMTSetVidPnSourceOwner(const D3DKMT_SETVIDPNSOURCEOWNER *desc);
  NTSTATUS WINAPI D3DKMTShareObjects( UINT count, const D3DKMT_HANDLE *handles, OBJECT_ATTRIBUTES *attr, UINT access, HANDLE *handle );
+diff --git a/include/ntgdi.h b/include/ntgdi.h
+index 8d89b31..1a06636 100644
 --- a/include/ntgdi.h
 +++ b/include/ntgdi.h
-@@ -558,6 +558,10 @@
+@@ -558,6 +558,10 @@ W32KAPI NTSTATUS WINAPI NtGdiDdDDIQueryStatistics( D3DKMT_QUERYSTATISTICS *stats
  W32KAPI NTSTATUS WINAPI NtGdiDdDDIQueryVideoMemoryInfo( D3DKMT_QUERYVIDEOMEMORYINFO *desc );
  W32KAPI NTSTATUS WINAPI NtGdiDdDDIReleaseKeyedMutex( D3DKMT_RELEASEKEYEDMUTEX *params );
  W32KAPI NTSTATUS WINAPI NtGdiDdDDIReleaseKeyedMutex2( D3DKMT_RELEASEKEYEDMUTEX2 *params );
@@ -573,9 +669,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  W32KAPI NTSTATUS WINAPI NtGdiDdDDISetQueuedLimit( D3DKMT_SETQUEUEDLIMIT *desc );
  W32KAPI NTSTATUS WINAPI NtGdiDdDDISetVidPnSourceOwner( const D3DKMT_SETVIDPNSOURCEOWNER *desc );
  W32KAPI NTSTATUS WINAPI NtGdiDdDDIShareObjects( UINT count, const D3DKMT_HANDLE *handles, OBJECT_ATTRIBUTES *attr, UINT access, HANDLE *handle );
+diff --git a/include/ntuser.h b/include/ntuser.h
+index 84032f0..d256fc5 100644
 --- a/include/ntuser.h
 +++ b/include/ntuser.h
-@@ -865,6 +865,7 @@
+@@ -865,6 +865,7 @@ W32KAPI BOOL    WINAPI NtUserEmptyClipboard(void);
  W32KAPI BOOL    WINAPI NtUserEnableMenuItem( HMENU handle, UINT id, UINT flags );
  W32KAPI BOOL    WINAPI NtUserEnableMouseInPointer( BOOL );
  W32KAPI BOOL    WINAPI NtUserEnableMouseInPointerForThread(void);
@@ -583,7 +681,7 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  W32KAPI BOOL    WINAPI NtUserEnableScrollBar( HWND hwnd, UINT bar, UINT flags );
  W32KAPI BOOL    WINAPI NtUserEnableWindow( HWND hwnd, BOOL enable );
  W32KAPI BOOL    WINAPI NtUserEndDeferWindowPosEx( HDWP hdwp, BOOL async );
-@@ -962,6 +963,7 @@
+@@ -962,6 +963,7 @@ W32KAPI BOOL    WINAPI NtUserHiliteMenuItem( HWND hwnd, HMENU handle, UINT item,
  W32KAPI NTSTATUS WINAPI NtUserInitializeClientPfnArrays( const ntuser_client_func_ptr *client_procsA,
                                                           const ntuser_client_func_ptr *client_procsW,
                                                           const ntuser_client_func_ptr *client_workers, HINSTANCE user_module );
@@ -591,9 +689,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  W32KAPI BOOL    WINAPI NtUserInitializeTouchInjection( UINT max_count, UINT mode );
  W32KAPI HICON   WINAPI NtUserInternalGetWindowIcon( HWND hwnd, UINT type );
  W32KAPI INT     WINAPI NtUserInternalGetWindowText( HWND hwnd, WCHAR *text, INT count );
+diff --git a/include/winuser.h b/include/winuser.h
+index 74cda87..b84ffeb 100644
 --- a/include/winuser.h
 +++ b/include/winuser.h
-@@ -4101,6 +4101,7 @@
+@@ -4101,6 +4101,7 @@ WINUSERAPI BOOL        WINAPI EnableMenuItem(HMENU,UINT,UINT);
  WINUSERAPI BOOL        WINAPI EnableMouseInPointer(BOOL);
  WINUSERAPI BOOL        WINAPI EnableMouseInPointerForThread(VOID);
  WINUSERAPI BOOL        WINAPI EnableNonClientDpiScaling(HWND);
@@ -601,9 +701,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  WINUSERAPI BOOL        WINAPI EnableScrollBar(HWND,UINT,UINT);
  WINUSERAPI BOOL        WINAPI EnableWindow(HWND,BOOL);
  WINUSERAPI BOOL        WINAPI EndDeferWindowPos(HDWP);
+diff --git a/server/process.c b/server/process.c
+index 9dae177..ea2b6a8 100644
 --- a/server/process.c
 +++ b/server/process.c
-@@ -682,6 +682,7 @@
+@@ -682,6 +682,7 @@ struct process *create_process( int fd, struct process *parent, unsigned int fla
      process->base_priority   = 8;
      process->disable_boost   = 0;
      process->dpi_context     = 0;
@@ -611,7 +713,7 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
      process->suspend         = 0;
      process->is_system       = 0;
      process->debug_children  = 1;
-@@ -1582,6 +1583,33 @@
+@@ -1582,6 +1583,33 @@ DECL_HANDLER(get_process_dpi_context)
      release_object( process );
  }
  
@@ -645,9 +747,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
  /* retrieve debug information about a process */
  DECL_HANDLER(get_process_debug_info)
  {
+diff --git a/server/process.h b/server/process.h
+index 1a9ed5d..a22f057 100644
 --- a/server/process.h
 +++ b/server/process.h
-@@ -62,6 +62,7 @@
+@@ -62,6 +62,7 @@ struct process
      int                  base_priority;   /* base priority to calculate thread priority */
      int                  disable_boost;   /* disable priority boost */
      unsigned int         dpi_context;     /* NEUTRON xproc-dpi-awareness: DPI awareness context, 0 = never set */
@@ -655,9 +759,11 @@ priority scheduling, matching Windows 11 (10.0.26300) measurements:
      int                  suspend;         /* global process suspend count */
      unsigned int         is_system:1;     /* is it a system process? */
      unsigned int         debug_children:1;/* also debug all child processes */
+diff --git a/server/protocol.def b/server/protocol.def
+index 164805d..557a2f9 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
-@@ -4379,3 +4379,18 @@
+@@ -4379,3 +4379,18 @@ enum inproc_sync_type
  @REQ(release_kept_inproc_sync)
      unsigned int serial;        /* serial given to keep_inproc_sync */
  @END

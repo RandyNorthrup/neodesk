@@ -172,11 +172,30 @@ out:
 typedef struct { int sType; const void *pNext; unsigned int flags; const void *pApp; unsigned int layerCount; const char *const *layers; unsigned int extCount; const char *const *exts; } MiniVkInstanceCreateInfo;
 typedef struct { int sType; const void *pNext; unsigned int flags; unsigned int queueFamilyIndex; unsigned int queueCount; const float *pQueuePriorities; } MiniVkDeviceQueueCreateInfo;
 typedef struct { int sType; const void *pNext; unsigned int flags; unsigned int queueCreateInfoCount; const MiniVkDeviceQueueCreateInfo *pQueueCreateInfos; unsigned int layerCount; const char *const *layers; unsigned int extCount; const char *const *exts; const void *pEnabledFeatures; } MiniVkDeviceCreateInfo;
+typedef struct { int sType; const void *pNext; unsigned int globalPriorityQuery; } MiniVkGlobalPriorityQueryFeatures;
+typedef struct { char extensionName[256]; unsigned int specVersion; } MiniVkExtensionProperties;
 typedef int (WINAPI *pVkCreateInstance)(const MiniVkInstanceCreateInfo *, const void *, void **);
 typedef void (WINAPI *pVkDestroyInstance)(void *, const void *);
 typedef int (WINAPI *pVkEnumeratePhysicalDevices)(void *, unsigned int *, void **);
+typedef int (WINAPI *pVkEnumerateDeviceExtensionProperties)(void *, const char *, unsigned int *, MiniVkExtensionProperties *);
 typedef int (WINAPI *pVkCreateDevice)(void *, const MiniVkDeviceCreateInfo *, const void *, void **);
 typedef void (WINAPI *pVkDestroyDevice)(void *, const void *);
+
+static BOOL device_has_ext(pVkEnumerateDeviceExtensionProperties fn_ext, void *phys, const char *want)
+{
+    unsigned int n = 0;
+    if (!fn_ext || fn_ext(phys, NULL, &n, NULL) != 0 || n == 0) return FALSE;
+    MiniVkExtensionProperties *props = (MiniVkExtensionProperties *)HeapAlloc(GetProcessHeap(), 0, n * sizeof(*props));
+    if (!props) return FALSE;
+    BOOL found = FALSE;
+    if (fn_ext(phys, NULL, &n, props) == 0) {
+        for (unsigned int i = 0; i < n; i++) {
+            if (strcmp(props[i].extensionName, want) == 0) { found = TRUE; break; }
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, props);
+    return found;
+}
 
 static BOOL test_d3dkmt_vulkan_device(pD3DKMTSetProcessSchedulingPriorityClass fn_set)
 {
@@ -185,6 +204,7 @@ static BOOL test_d3dkmt_vulkan_device(pD3DKMTSetProcessSchedulingPriorityClass f
     pVkCreateInstance fn_ci = (pVkCreateInstance)(void *)GetProcAddress(vk, "vkCreateInstance");
     pVkDestroyInstance fn_di = (pVkDestroyInstance)(void *)GetProcAddress(vk, "vkDestroyInstance");
     pVkEnumeratePhysicalDevices fn_epd = (pVkEnumeratePhysicalDevices)(void *)GetProcAddress(vk, "vkEnumeratePhysicalDevices");
+    pVkEnumerateDeviceExtensionProperties fn_ext = (pVkEnumerateDeviceExtensionProperties)(void *)GetProcAddress(vk, "vkEnumerateDeviceExtensionProperties");
     pVkCreateDevice fn_cd = (pVkCreateDevice)(void *)GetProcAddress(vk, "vkCreateDevice");
     pVkDestroyDevice fn_dd = (pVkDestroyDevice)(void *)GetProcAddress(vk, "vkDestroyDevice");
     if (!fn_ci || !fn_di || !fn_epd || !fn_cd || !fn_dd) return FALSE;
@@ -214,14 +234,49 @@ static BOOL test_d3dkmt_vulkan_device(pD3DKMTSetProcessSchedulingPriorityClass f
             dci.queueCreateInfoCount = 1;
             dci.pQueueCreateInfos = &qci;
 
-            /* Exercise both LOW (IDLE=0) and elevated HIGH (4, with automatic NOT_PERMITTED fallback). */
-            LONG classes[2] = { 0, 4 };
+            /* 1. Exercise LOW (IDLE=0), HIGH (4), and REALTIME (5) with automatic fallback if unpermitted/unsupported. */
+            LONG classes[3] = { 0, 4, 5 };
             ok = TRUE;
-            for (int i = 0; i < 2; i++) {
+            for (int i = 0; i < 3; i++) {
                 void *dev = NULL;
                 if (fn_set(GetCurrentProcess(), classes[i]) != 0) { ok = FALSE; break; }
                 if (fn_cd(phys[0], &dci, NULL, &dev) != 0 || !dev) { ok = FALSE; break; }
                 fn_dd(dev, NULL);
+            }
+
+            /* 2. Changing priority after device #1 is created cleanly applies to subsequent device #2. */
+            if (ok) {
+                void *dev1 = NULL, *dev2 = NULL;
+                if (fn_set(GetCurrentProcess(), 2) != 0 || fn_cd(phys[0], &dci, NULL, &dev1) != 0 || !dev1) {
+                    ok = FALSE;
+                } else {
+                    if (fn_set(GetCurrentProcess(), 0) != 0 || fn_cd(phys[0], &dci, NULL, &dev2) != 0 || !dev2) {
+                        ok = FALSE;
+                    }
+                    if (dev2) fn_dd(dev2, NULL);
+                    fn_dd(dev1, NULL);
+                }
+            }
+
+            /* 3. Enabling globalPriorityQuery must never cause vkCreateDevice to fail under unsupported priority classes. */
+            if (ok && (device_has_ext(fn_ext, phys[0], "VK_KHR_global_priority") ||
+                       device_has_ext(fn_ext, phys[0], "VK_EXT_global_priority_query"))) {
+                const char *qext = device_has_ext(fn_ext, phys[0], "VK_KHR_global_priority")
+                                   ? "VK_KHR_global_priority" : "VK_EXT_global_priority_query";
+                MiniVkGlobalPriorityQueryFeatures qfeat;
+                memset(&qfeat, 0, sizeof(qfeat));
+                qfeat.sType = 1000388000; /* VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GLOBAL_PRIORITY_QUERY_FEATURES */
+                qfeat.globalPriorityQuery = 1;
+                MiniVkDeviceCreateInfo qdci = dci;
+                qdci.pNext = &qfeat;
+                qdci.extCount = 1;
+                qdci.exts = &qext;
+                for (int i = 0; i < 3; i++) {
+                    void *dev = NULL;
+                    if (fn_set(GetCurrentProcess(), classes[i]) != 0) { ok = FALSE; break; }
+                    if (fn_cd(phys[0], &qdci, NULL, &dev) != 0 || !dev) { ok = FALSE; break; }
+                    fn_dd(dev, NULL);
+                }
             }
             if (fn_set(GetCurrentProcess(), 2) != 0) ok = FALSE;
         }
