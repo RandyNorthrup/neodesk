@@ -1,0 +1,53 @@
+# shellcheck shell=bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# Cleanly shut down idle macOS runtime server instances during upgrades/removal without ever
+# terminating running user macOS applications during a package update (#185).
+
+_any_macos_app_running() {
+	local proc_dir comm cmdline
+	for proc_dir in /proc/[0-9]*; do
+		[ -r "$proc_dir/comm" ] && [ -r "$proc_dir/cmdline" ] || continue
+		IFS= read -r comm < "$proc_dir/comm" || continue
+		case "$comm" in
+			darling|darlingserver) continue ;;
+		esac
+		cmdline="$(tr '\0' ' ' < "$proc_dir/cmdline" 2>/dev/null || true)"
+		case "$cmdline" in
+			*"/Applications/"*".app/Contents/MacOS/"*)
+				return 0
+				;;
+		esac
+	done
+	return 1
+}
+
+_shutdown_macos_runtime_if_idle() {
+	if _any_macos_app_running; then
+		# Let active macOS applications finish cleanly on their open files; `neodesk-compat`
+		# recycles `neodesk-macos-runtime.service` automatically once the last app exits or
+		# at the next sign-in via `/usr/libexec/darling/.neodesk-runtime-version`.
+		return 0
+	fi
+	if [ -x /usr/lib/darling/shutdown-user.sh ]; then
+		bash /usr/lib/darling/shutdown-user.sh /usr >/dev/null 2>&1 || true
+	fi
+}
+
+_shutdown_macos_runtime_force() {
+	if [ -x /usr/lib/darling/shutdown-user.sh ]; then
+		bash /usr/lib/darling/shutdown-user.sh /usr >/dev/null 2>&1 || true
+	fi
+}
+
+pre_upgrade() {
+	_shutdown_macos_runtime_if_idle
+}
+
+post_upgrade() {
+	_shutdown_macos_runtime_if_idle
+}
+
+pre_remove() {
+	_shutdown_macos_runtime_force
+}

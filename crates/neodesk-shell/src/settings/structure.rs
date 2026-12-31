@@ -146,6 +146,8 @@ mod tests {
             "wine",
             "proton",
             "waydroid",
+            "darling",
+            "darlingserver",
             "winetricks",
             "dxvk",
             "vkd3d",

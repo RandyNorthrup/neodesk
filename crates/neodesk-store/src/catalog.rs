@@ -138,6 +138,8 @@ pub enum PackageSource {
     MicrosoftStore,
     /// Native Android / Google Play Store application integrated into NeoDesk OS (`H263`).
     AndroidPlay,
+    /// Native macOS application bundle installed directly on NeoDesk OS (`#185`).
+    MacApp,
 }
 
 impl PackageSource {
@@ -152,6 +154,7 @@ impl PackageSource {
             Self::CompatStorefront => "1-Click Storefront",
             Self::MicrosoftStore => "Microsoft Store",
             Self::AndroidPlay => "Google Play",
+            Self::MacApp => "Desktop App",
         }
     }
 }
@@ -1317,9 +1320,10 @@ impl RepoIndex {
                 }
             }
         }
-        // Include installed Microsoft Store and Google Play / Android apps.
+        // Include installed Microsoft Store, Android, and macOS desktop apps.
         entries.extend(msstore::list_installed_msstore());
         entries.extend(msstore::list_installed_play_apps());
+        entries.extend(msstore::list_installed_mac_apps());
         // Curated desktop apps and official vendor tools first, then alphabetical.
         entries.sort_by_key(|e| {
             (
@@ -1328,7 +1332,8 @@ impl RepoIndex {
                     && e.source != PackageSource::VendorDirect
                     && e.source != PackageSource::CompatStorefront
                     && e.source != PackageSource::MicrosoftStore
-                    && e.source != PackageSource::AndroidPlay,
+                    && e.source != PackageSource::AndroidPlay
+                    && e.source != PackageSource::MacApp,
                 e.title.to_lowercase(),
             )
         });
@@ -1473,6 +1478,13 @@ pub fn load_detail(entry: &AppEntry) -> PackageDetail {
         }
         return detail;
     }
+    if entry.source == PackageSource::MacApp {
+        "Installed Desktop Application".clone_into(&mut detail.licenses);
+        if entry.installed {
+            detail.desktop_id = Some(neodesk_compat_core::macos::desktop_entry_filename(&entry.package));
+        }
+        return detail;
+    }
     if entry.source == PackageSource::CompatStorefront {
         if let Some(launcher) =
             neodesk_compat_core::recipes::GAME_LAUNCHERS.iter().find(|l| l.id == entry.package.as_str())
@@ -1601,6 +1613,9 @@ pub fn install_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), St
         let (code, out) = run(&argv)?;
         return if code == 0 { Ok(()) } else { Err(format!("Could not open Google Play Store: {}", out.trim())) };
     }
+    if entry.source == PackageSource::MacApp {
+        return Err(format!("{} is already installed", entry.title));
+    }
     if entry.source == PackageSource::CompatStorefront {
         if neodesk_compat_core::installer_script::builtin_script_by_slug(&entry.package).is_none() {
             return Err(format!("'{}' is not a recognized storefront installer", entry.package));
@@ -1664,6 +1679,15 @@ pub fn remove_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), Str
     }
     if entry.source == PackageSource::AndroidPlay {
         let argv = vec!["neodesk-compat".to_owned(), "--uninstall-android".to_owned(), entry.package.clone()];
+        let (code, out) = run(&argv)?;
+        return if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("{} could not be uninstalled: {}", entry.title, out.trim()))
+        };
+    }
+    if entry.source == PackageSource::MacApp {
+        let argv = vec!["neodesk-compat".to_owned(), "--uninstall-macos".to_owned(), entry.package.clone()];
         let (code, out) = run(&argv)?;
         return if code == 0 {
             Ok(())

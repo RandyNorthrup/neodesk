@@ -316,6 +316,22 @@ pub enum OpenMode {
     RunScript(PathBuf),
     /// Install a built-in 1-click PC Storefront invoked from App Store (`--install-storefront <SLUG>`).
     InstallStorefront(String),
+    /// Launch an installed macOS application with GUI error feedback when started from the desktop menu.
+    LaunchMacos {
+        /// Installed macOS bundle ID or display name.
+        bundle_id: String,
+        /// Optional document paths or URLs passed via `%U`.
+        open_args: Vec<String>,
+    },
+    /// Present a standalone frosted-glass error dialog directly (e.g. policy denial on desktop launch).
+    ShowError {
+        /// Dialog title & heading.
+        heading: String,
+        /// Body explanation.
+        message: String,
+        /// Whether to include the "Open App Store" button.
+        offer_store: bool,
+    },
 }
 
 /// Dispatch the appropriate native window or Slide-Down Option Menu for `mode`.
@@ -357,7 +373,43 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
                 show_error_window(app, "Unknown Storefront", &format!("No built-in installer exists for '{slug}'."));
             }
         }
+        OpenMode::LaunchMacos { bundle_id, open_args } => launch_macos_with_error_ui(app, dirs, bundle_id, open_args),
+        OpenMode::ShowError { heading, message, offer_store } => {
+            show_error_dialog(app, &heading, &message, offer_store);
+        }
     }
+}
+
+fn macos_error_heading(err: &str) -> &'static str {
+    if err.contains("closed unexpectedly") {
+        "Application Closed Unexpectedly"
+    } else if err.contains("restricted by your administrator") {
+        "Application Restricted"
+    } else {
+        "Could Not Open Application"
+    }
+}
+
+fn launch_macos_with_error_ui(app: &gtk::Application, dirs: XdgDirs, bundle_id: String, open_args: Vec<String>) {
+    let app_clone = app.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    std::thread::spawn(move || {
+        let res = crate::macos::launch_macos_app(&dirs, &bundle_id, &open_args);
+        let _ = tx.send(res);
+    });
+    let hold = std::cell::RefCell::new(Some(app.hold()));
+    glib::timeout_add_local(std::time::Duration::from_millis(80), move || match rx.try_recv() {
+        Ok(Err(err)) => {
+            show_error_dialog(&app_clone, macos_error_heading(&err), &err, false);
+            hold.borrow_mut().take();
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Ok(Ok(())) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            hold.borrow_mut().take();
+            glib::ControlFlow::Break
+        }
+    });
 }
 
 /// Backwards-compatible helper preserved for external callers.
@@ -368,7 +420,100 @@ pub fn open_window(app: &gtk::Application, dirs: XdgDirs, target_file: Option<Pa
     }
 }
 
+fn install_macos_with_progress(app: &gtk::Application, dirs: XdgDirs, path: &Path, is_dmg: bool) {
+    let app_clone = app.clone();
+    let pkg_path = path.to_path_buf();
+    let pkg_label = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Application").to_owned();
+    let prep: std::rc::Rc<std::cell::RefCell<Option<(gtk::ApplicationWindow, gtk::Label)>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let (tx, rx) = std::sync::mpsc::channel::<LaunchEvent<()>>();
+    let tx_bg = tx.clone();
+    std::thread::spawn(move || {
+        let policy = neodesk_core::restrictions::AccountRestrictions::load_current_user();
+        let on_status = |msg: &str| {
+            let _ = tx_bg.send(LaunchEvent::Progress(msg.to_owned()));
+        };
+        let res = match crate::macos::install_macos_packages_only(&dirs, &pkg_path, &policy, &on_status) {
+            Ok(installed) => {
+                let _ = tx_bg.send(LaunchEvent::Progress(String::new()));
+                if installed.len() > 1 {
+                    let names: Vec<&str> = installed.iter().map(|a| a.app_name.as_str()).collect();
+                    let _ = std::process::Command::new("/usr/bin/notify-send")
+                        .args([
+                            "-a",
+                            "NeoDesk",
+                            &format!("Installed {} Applications", installed.len()),
+                            &format!("{} are ready in All Applications.", names.join(", ")),
+                        ])
+                        .status();
+                }
+                if let Some(first) = installed.first() {
+                    crate::macos::launch_macos_app(&dirs, &first.bundle_id, &[])
+                } else {
+                    Ok(())
+                }
+            }
+            Err(err) if is_dmg && err.contains("No macOS application was found") => {
+                // Pure data disk image (not an app installer): open cleanly in File Explorer.
+                let _ = std::process::Command::new("/usr/bin/neodesk-explorer").arg(&pkg_path).spawn();
+                Ok(())
+            }
+            Err(err) => Err(err),
+        };
+        let _ = tx_bg.send(LaunchEvent::Done(res));
+    });
+    let hold = std::cell::RefCell::new(Some(app.hold()));
+    glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                LaunchEvent::Progress(msg) if msg.is_empty() => {
+                    dismiss_preparing_window(&app_clone, &prep);
+                }
+                LaunchEvent::Progress(msg) => {
+                    let mut slot = prep.borrow_mut();
+                    if let Some((_, ref lbl)) = *slot {
+                        lbl.set_label(&msg);
+                    } else {
+                        let (win, lbl) = build_preparing_window(&app_clone, &format!("Installing {pkg_label}"), &msg);
+                        win.present();
+                        *slot = Some((win, lbl));
+                    }
+                }
+                LaunchEvent::Done(Ok(())) => {
+                    dismiss_preparing_window(&app_clone, &prep);
+                    hold.borrow_mut().take();
+                    return glib::ControlFlow::Break;
+                }
+                LaunchEvent::Done(Err(err)) => {
+                    dismiss_preparing_window(&app_clone, &prep);
+                    show_error_dialog(&app_clone, macos_error_heading(&err), &err, false);
+                    hold.borrow_mut().take();
+                    return glib::ControlFlow::Break;
+                }
+            }
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
 fn handle_native_open(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
+    // 0a. Native macOS application packages (.dmg, .pkg, .app, or .zip containing a .app bundle, #185).
+    let macos_kind = neodesk_compat_core::macos::MacPackageKind::from_path(path);
+    let is_macos_pkg = matches!(
+        macos_kind,
+        Some(
+            neodesk_compat_core::macos::MacPackageKind::AppBundle
+                | neodesk_compat_core::macos::MacPackageKind::Dmg
+                | neodesk_compat_core::macos::MacPackageKind::Pkg
+        )
+    ) || (macos_kind == Some(neodesk_compat_core::macos::MacPackageKind::Zip)
+        && crate::macos::zip_contains_macos_app(path));
+    if is_macos_pkg {
+        let is_dmg = macos_kind == Some(neodesk_compat_core::macos::MacPackageKind::Dmg);
+        install_macos_with_progress(app, dirs, path, is_dmg);
+        return;
+    }
+
     // 0. Microsoft Office / Microsoft 365 Click-to-Run (.img/.iso, Office/Data, OfficeSetup.exe)
     if neodesk_compat_core::office_c2r::detect_office_c2r_source(path).is_some() {
         install_office_with_progress(app, dirs, path.to_path_buf());
@@ -519,6 +664,7 @@ fn build_preparing_window(
         .title(heading)
         .default_width(400)
         .default_height(132)
+        .resizable(false)
         .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
@@ -684,10 +830,15 @@ fn launch_rom_with_drawer(app: &gtk::Application, dirs: &XdgDirs, rom_info: &Rom
 }
 
 fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
+    show_error_dialog(app, heading, message, true);
+}
+
+fn show_error_dialog(app: &gtk::Application, heading: &str, message: &str, offer_store: bool) {
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(heading)
         .default_width(460)
+        .resizable(false)
         .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
@@ -704,15 +855,17 @@ fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
     card.append(&wrap_label(message, None));
     let actions =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
-    let store_btn = gtk::Button::with_label("Open App Store");
-    store_btn.connect_clicked(|_| {
-        let argv = vec!["neodesk".to_owned(), "store".to_owned()];
-        let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
-    });
+    if offer_store {
+        let store_btn = gtk::Button::with_label("Open App Store");
+        store_btn.connect_clicked(|_| {
+            let argv = vec!["neodesk".to_owned(), "store".to_owned()];
+            let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+        });
+        actions.append(&store_btn);
+    }
     let close_btn = gtk::Button::builder().label("Close").css_classes(["compat-primary"]).build();
     let win_close = window.clone();
     close_btn.connect_clicked(move |_| win_close.close());
-    actions.append(&store_btn);
     actions.append(&close_btn);
     card.append(&actions);
     root.append(&card);

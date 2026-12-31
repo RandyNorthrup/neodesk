@@ -48,7 +48,8 @@ optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packagi
             'displaylink: DisplayLink USB-C/USB3 multi-monitor display driver'
             'apfs-fuse-git: optional macOS APFS & FileVault 2 migration read-only mount (AUR)'
             'libfvde: optional legacy macOS CoreStorage FileVault migration support (AUR)'
-            'gimp: Edit in GIMP in the image viewer')
+            'gimp: Edit in GIMP in the image viewer'
+            'darling-neodesk: Direct-on-Linux macOS application runtime (packaging/darling)')
 makedepends=('rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).
@@ -129,6 +130,7 @@ package() {
 	install -Dm644 data/adblock/LICENSE "$pkgdir/usr/share/licenses/$pkgname/adblock/LICENSE"
 	install -Dm644 data/systemd/neodesk-session.target "$pkgdir/usr/lib/systemd/user/neodesk-session.target"
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
+	install -Dm644 data/systemd/neodesk-macos-runtime.service "$pkgdir/usr/lib/systemd/user/neodesk-macos-runtime.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"
 	install -Dm644 data/systemd/neodesk-office-update.service "$pkgdir/usr/lib/systemd/user/neodesk-office-update.service"
@@ -270,6 +272,8 @@ package() {
 		"$pkgdir/usr/share/mime/packages/neodesk-roms.xml"
 	install -Dm644 data/mime/neodesk-android.xml \
 		"$pkgdir/usr/share/mime/packages/neodesk-android.xml"
+	install -Dm644 data/mime/neodesk-macos.xml \
+		"$pkgdir/usr/share/mime/packages/neodesk-macos.xml"
 	install -Dm644 data/mime/neodesk-windows-docs.xml \
 		"$pkgdir/usr/share/mime/packages/neodesk-windows-docs.xml"
 	install -Dm644 data/mime/neodesk-powershell.xml \

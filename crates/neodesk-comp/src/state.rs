@@ -1006,7 +1006,10 @@ impl NeoDeskComp {
         let compositor_state = CompositorState::new::<Self>(&display_handle);
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
-        let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
+        let layer_dh = display_handle.clone();
+        let layer_shell_state = WlrLayerShellState::new_with_filter::<Self, _>(&display_handle, move |client| {
+            !is_macos_runtime_client(client, &layer_dh)
+        });
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&display_handle);
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
@@ -5541,6 +5544,30 @@ const fn ascii_char_to_evdev(ch: char) -> Option<(u32, bool)> {
     })
 }
 
+/// Return true when a Wayland client executable belongs to the macOS application runtime (`mldr`),
+/// which must not bind `zwlr_layer_shell_v1` so macOS apps always keep their menus inside their
+/// own window instead of spawning a 22 px top-of-screen bar that shifts every tiled window (`#185`).
+#[must_use]
+pub(crate) fn is_macos_runtime_exe_path(path: &std::path::Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()) == Some("mldr") || path.starts_with("/usr/libexec/darling")
+}
+
+fn is_macos_runtime_client(client: &smithay::reexports::wayland_server::Client, dh: &DisplayHandle) -> bool {
+    let Ok(creds) = client.get_credentials(dh) else {
+        return false;
+    };
+    if creds.pid <= 0 {
+        return false;
+    }
+    let proc_dir = PathBuf::from(format!("/proc/{}", creds.pid));
+    if let Ok(exe) = std::fs::read_link(proc_dir.join("exe"))
+        && is_macos_runtime_exe_path(&exe)
+    {
+        return true;
+    }
+    std::fs::read_to_string(proc_dir.join("comm")).is_ok_and(|c| c.trim() == "mldr")
+}
+
 /// Pure calculation of `(effective_scale, physical_viewport_offset)` for screen magnification.
 #[must_use]
 pub(crate) fn compute_magnifier_transform(
@@ -5596,5 +5623,14 @@ mod magnifier_tests {
             compute_magnifier_transform(2.0, false, geo, 1.0, (2560.0, 800.0).into()),
             (2.0, (-1280, -800).into())
         );
+    }
+
+    #[test]
+    fn layer_shell_filter_identifies_macos_runtime_clients_and_allows_native_shells() {
+        assert!(is_macos_runtime_exe_path(std::path::Path::new("/usr/libexec/darling/bin/mldr")));
+        assert!(is_macos_runtime_exe_path(std::path::Path::new("/usr/libexec/darling/usr/libexec/darling/mldr")));
+        assert!(!is_macos_runtime_exe_path(std::path::Path::new("/usr/bin/neodesk-bar")));
+        assert!(!is_macos_runtime_exe_path(std::path::Path::new("/usr/bin/neodesk-shell")));
+        assert!(!is_macos_runtime_exe_path(std::path::Path::new("/usr/bin/neodesk-lock")));
     }
 }

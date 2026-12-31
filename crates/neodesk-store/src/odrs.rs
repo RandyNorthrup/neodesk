@@ -182,7 +182,13 @@ pub fn resolve_appstream_id(package: &str, source: PackageSource) -> Option<Stri
     if source == PackageSource::Flatpak {
         return Some(package.to_owned());
     }
-    if matches!(source, PackageSource::MicrosoftStore | PackageSource::AndroidPlay | PackageSource::CompatStorefront) {
+    if matches!(
+        source,
+        PackageSource::MicrosoftStore
+            | PackageSource::AndroidPlay
+            | PackageSource::MacApp
+            | PackageSource::CompatStorefront
+    ) {
         return None;
     }
     if let Some((_, app_id)) = PACKAGE_TO_APPSTREAM.iter().find(|(pkg, _)| *pkg == package) {

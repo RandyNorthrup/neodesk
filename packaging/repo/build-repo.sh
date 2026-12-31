@@ -117,6 +117,25 @@ if [ "${NEODESK_BUILD_MESA:-0}" = "1" ]; then
 	)
 fi
 
+if [ "${NEODESK_BUILD_DARLING:-0}" = "1" ]; then
+	echo "==> Building darling-neodesk Arch split packages (direct-on-Linux macOS runtime, #185)..."
+	mkdir -p "$work/darling-neodesk"
+	cp \
+		"$root/packaging/darling/PKGBUILD" \
+		"$root/packaging/darling/darling.install" \
+		"$root/packaging/darling/01-darlingserver-calendar-clock-init.patch" \
+		"$root/packaging/darling/appkit_neodesk_overlay.m" \
+		"$root/packaging/darling/coreservices_neodesk_overlay.c" \
+		"$root/packaging/darling/mediaplayer_neodesk_overlay.m" \
+		"$root/packaging/darling/mps_neodesk_overlay.m" \
+		"$root/packaging/darling/safariservices_neodesk_overlay.m" \
+		"$work/darling-neodesk/"
+	(
+		cd "$work/darling-neodesk"
+		makepkg --syncdeps --noconfirm
+	)
+fi
+
 # Pinned audited AUR commit SHAs for optional DisplayLink rebuilds (`C-1` — never build unpinned AUR HEAD).
 EVDI_AUR_COMMIT="9f1f2b56b06cd24b89ff8411cec96122eb6f157b"
 DISPLAYLINK_AUR_COMMIT="8b49499d8f59f494c3b28580c5a361fd66ca0a9a"
@@ -220,6 +239,9 @@ if [ -d "$work/wine-neodesk" ]; then
 fi
 if [ -d "$work/opencl-mesa-neodesk" ]; then
 	cp "$work"/opencl-mesa-neodesk/opencl-mesa-neodesk-*.pkg.tar.zst "$out_dir/"
+fi
+if [ -d "$work/darling-neodesk" ]; then
+	cp "$work"/darling-neodesk/darling-neodesk*.pkg.tar.zst "$out_dir/"
 fi
 if [ -d "$work/evdi-dkms" ]; then
 	cp "$work"/evdi-dkms/evdi-dkms-[0-9]*.pkg.tar.zst "$out_dir/"

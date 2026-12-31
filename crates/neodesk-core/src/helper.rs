@@ -258,13 +258,13 @@ pub fn is_protected_package(package: &str) -> bool {
 /// `"neodesk-settings.desktop"`) belongs to a mandatory built-in NeoDesk OS app that must never be
 /// included in the app uninstaller.
 ///
-/// User-installed Windows (`neodesk-win-*.desktop`) and Android (`neodesk-android-*.desktop`) apps
-/// remain removable and return `false`.
+/// User-installed Windows (`neodesk-win-*.desktop`), Android (`neodesk-android-*.desktop`), and
+/// macOS (`neodesk-macos-*.desktop`) apps remain removable and return `false`.
 #[must_use]
 pub fn is_mandatory_app_id(app_id: &str) -> bool {
     let lower = app_id.trim().to_ascii_lowercase();
     let stem = lower.strip_suffix(".desktop").unwrap_or(&lower);
-    if stem.starts_with("neodesk-win-") || stem.starts_with("neodesk-android-") {
+    if stem.starts_with("neodesk-win-") || stem.starts_with("neodesk-android-") || stem.starts_with("neodesk-macos-") {
         return false;
     }
     stem.starts_with("org.neodesk.")

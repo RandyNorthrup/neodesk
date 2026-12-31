@@ -723,8 +723,18 @@ mod tests {
 
     #[test]
     fn storefront_copy_contains_no_compat_layer_jargon() {
-        const FORBIDDEN: &[&str] =
-            &["wine", "proton", "winetricks", "dxvk", "vkd3d", "prefix", "scx_lavd", "vm.max_map_count"];
+        const FORBIDDEN: &[&str] = &[
+            "wine",
+            "proton",
+            "darling",
+            "darlingserver",
+            "winetricks",
+            "dxvk",
+            "vkd3d",
+            "prefix",
+            "scx_lavd",
+            "vm.max_map_count",
+        ];
         for story in EDITORIAL_STORIES {
             let hay = format!("{} {} {}", story.eyebrow, story.title, story.subtitle).to_ascii_lowercase();
             for term in FORBIDDEN {

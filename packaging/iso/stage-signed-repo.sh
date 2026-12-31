@@ -63,6 +63,9 @@ if flavor == "full":
         "ggml-rpc-neodesk",
         "opencl-mesa-neodesk",
         "wine-neodesk",
+        "darling-neodesk",
+        "darling-neodesk-frameworks",
+        "darling-neodesk-webkit",
     })
 
 raw = subprocess.check_output(["zstd", "-dc", db_path])
