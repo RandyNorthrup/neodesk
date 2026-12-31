@@ -377,7 +377,7 @@ fn cancel_in_apps(state: &mut NeoDeskComp) {
         return;
     };
     // smithay leaves out a finger that did nothing since the last frame, so each one moves to where it already is.
-    let time = u32::try_from(state.start_time.elapsed().as_millis()).unwrap_or(0);
+    let time = InputTime::now();
     for (slot, location) in state.touch_gestures.fingers() {
         touch.motion(state, None, &MotionEvent { slot, location, time });
     }

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use neodesk_core::compositor::neodesk::{Event, WindowSwitching};
 use neodesk_core::compositor::{is_hidden_away, is_minimised};
 use neodesk_core::shortcuts::Modifiers;
-use smithay::backend::input::KeyState;
+use smithay::backend::input::{InputTime, KeyState};
 use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
 use smithay::input::keyboard::Keycode;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -68,7 +68,7 @@ enum LetGo {
 }
 
 /// A key that waits for the window switcher: which, down or up, and when it was pressed.
-pub type WaitingKey = (Keycode, KeyState, u32);
+pub type WaitingKey = (Keycode, KeyState, InputTime);
 
 impl Switching {
     /// Start with the window used before the `active` one, or `back` from it with the one not used for longest.
