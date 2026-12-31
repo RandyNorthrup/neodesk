@@ -1,0 +1,747 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 14:00:00 -0800
+Subject: [PATCH] ntdll, server, kernelbase: Support clearing FILE_ATTRIBUTE_ARCHIVE and setting folder FILE_ATTRIBUTE_READONLY.
+
+Windows backup tools (robocopy /M, xcopy /M, attrib -a) clear
+FILE_ATTRIBUTE_ARCHIVE after backing up a file and expect it to stay clear
+until the file is written, truncated, overwritten, or superseded (returning
+FILE_ATTRIBUTE_NORMAL when no other attributes remain). Previously
+get_file_attributes() always reported FILE_ATTRIBUTE_ARCHIVE for regular
+files, so clearing it had no effect.
+
+Store cleared Archive state in user.WINE_NOARCHIVE as "<mtime_sec>.<mtime_nsec>:<size>"
+so external Linux modifications automatically invalidate the cleared state
+and restore FILE_ATTRIBUTE_ARCHIVE, while NtWriteFile, NtWriteFileGather,
+O_TRUNC, set_fd_eof, FILE_OVERWRITTEN, and FILE_SUPERSEDED explicitly remove
+it (even for same-size in-place writes within a coarse mtime tick) and
+SetFileTime refreshes the stamp when FileAttributes == 0. CopyFileW sets
+FILE_ATTRIBUTE_ARCHIVE on the destination file.
+
+For directories, store FILE_ATTRIBUTE_READONLY (and FILE_ATTRIBUTE_ARCHIVE)
+in user.DOSATTRIB without clearing Unix write permission bits so child files
+can still be created inside read-only folders, while server/fd.c enforces
+STATUS_CANNOT_DELETE in set_fd_disposition() (unless
+FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE is set) and in open_fd() for
+FILE_DELETE_ON_CLOSE, leaving Linux-unwritable (chmod 0555) folders intact.
+
+diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+index 9e66fcf..e48f0c6 100644
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -661,8 +661,9 @@ done:
+     basic_info.LastAccessTime = info.LastAccessTime;
+     basic_info.LastWriteTime = info.LastWriteTime;
+     basic_info.ChangeTime = info.ChangeTime;
+-    basic_info.FileAttributes = info.FileAttributes &
+-                                (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
++    basic_info.FileAttributes = (info.FileAttributes &
++                                 (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) |
++                                FILE_ATTRIBUTE_ARCHIVE;
+     NtSetInformationFile( h2, &io, &basic_info, sizeof(basic_info), FileBasicInformation );
+     HeapFree( GetProcessHeap(), 0, buffer );
+     CloseHandle( h1 );
+diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
+index 9cd9044..931b807 100644
+--- a/dlls/ntdll/tests/file.c
++++ b/dlls/ntdll/tests/file.c
+@@ -1560,7 +1560,7 @@ static void test_file_basic_information(void)
+     memset(&fbi, 0, sizeof(fbi));
+     res = pNtQueryInformationFile(h, &io, &fbi, sizeof fbi, FileBasicInformation);
+     ok ( res == STATUS_SUCCESS, "can't get normal attribute\n");
+-    todo_wine ok ( (fbi.FileAttributes & attrib_mask) == FILE_ATTRIBUTE_NORMAL, "attribute %lx not 0\n", fbi.FileAttributes );
++    ok ( (fbi.FileAttributes & attrib_mask) == FILE_ATTRIBUTE_NORMAL, "attribute %lx not 0\n", fbi.FileAttributes );
+ 
+     CloseHandle( h );
+ }
+@@ -1630,7 +1630,7 @@ static void test_file_all_information(void)
+     memset(&fai_buf.fai, 0, sizeof(fai_buf.fai));
+     res = pNtQueryInformationFile(h, &io, &fai_buf.fai, sizeof fai_buf, FileAllInformation);
+     ok ( res == STATUS_SUCCESS, "can't get attributes\n");
+-    todo_wine ok ( (fai_buf.fai.BasicInformation.FileAttributes & attrib_mask) == FILE_ATTRIBUTE_NORMAL, "attribute %lx not FILE_ATTRIBUTE_NORMAL\n", fai_buf.fai.BasicInformation.FileAttributes );
++    ok ( (fai_buf.fai.BasicInformation.FileAttributes & attrib_mask) == FILE_ATTRIBUTE_NORMAL, "attribute %lx not FILE_ATTRIBUTE_NORMAL\n", fai_buf.fai.BasicInformation.FileAttributes );
+ 
+     CloseHandle( h );
+ }
+@@ -4570,7 +4570,7 @@ static void test_file_attribute_tag_information(void)
+     memset(&info, 0x11, sizeof(info));
+     status = pNtQueryInformationFile( h, &io, &info, sizeof(info), FileAttributeTagInformation );
+     ok( status == STATUS_SUCCESS, "got %#lx\n", status );
+-    todo_wine ok( info.FileAttributes == FILE_ATTRIBUTE_SYSTEM, "got attributes %#lx\n", info.FileAttributes );
++    ok( info.FileAttributes == FILE_ATTRIBUTE_SYSTEM, "got attributes %#lx\n", info.FileAttributes );
+     ok( !info.ReparseTag, "got reparse tag %#lx\n", info.ReparseTag );
+ 
+     fbi.FileAttributes = FILE_ATTRIBUTE_HIDDEN;
+@@ -4580,7 +4580,7 @@ static void test_file_attribute_tag_information(void)
+     memset(&info, 0x11, sizeof(info));
+     status = pNtQueryInformationFile( h, &io, &info, sizeof(info), FileAttributeTagInformation );
+     ok( status == STATUS_SUCCESS, "got %#lx\n", status );
+-    todo_wine ok( info.FileAttributes == FILE_ATTRIBUTE_HIDDEN, "got attributes %#lx\n", info.FileAttributes );
++    ok( info.FileAttributes == FILE_ATTRIBUTE_HIDDEN, "got attributes %#lx\n", info.FileAttributes );
+     ok( !info.ReparseTag, "got reparse tag %#lx\n", info.ReparseTag );
+ 
+     CloseHandle( h );
+@@ -5067,6 +5067,205 @@ static void test_readonly_file_attributes(void)
+     DeleteFileW( path );
+ }
+ 
++
++static void test_archive_and_dir_readonly(void)
++{
++    WCHAR temp[MAX_PATH], path[MAX_PATH], copy[MAX_PATH], dir[MAX_PATH], dir2[MAX_PATH], child[MAX_PATH];
++    FILE_DISPOSITION_INFORMATION_EX disp_ex;
++    FILE_DISPOSITION_INFORMATION disp;
++    FILE_BASIC_INFORMATION fbi;
++    OBJECT_ATTRIBUTES oa;
++    UNICODE_STRING nt_name;
++    WIN32_FIND_DATAW wfd;
++    IO_STATUS_BLOCK io;
++    FILETIME ft = { 0, 0x01d98000 };
++    HANDLE h, hfind;
++    NTSTATUS status;
++    DWORD attr, rw;
++    char buf[16];
++    BOOL ret;
++
++    GetTempPathW( MAX_PATH, temp );
++    GetTempFileNameW( temp, L"arc", 0, path );
++    GetTempFileNameW( temp, L"acp", 0, copy );
++    DeleteFileW( copy );
++
++    /* Clear FILE_ATTRIBUTE_ARCHIVE -> FILE_ATTRIBUTE_NORMAL across query APIs */
++    ret = SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++    ok( ret, "SetFileAttributesW(NORMAL) failed: %lu\n", GetLastError() );
++    attr = GetFileAttributesW( path ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++    ok( attr == FILE_ATTRIBUTE_NORMAL, "expected NORMAL, got %#lx\n", attr );
++
++    h = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
++    ok( h != INVALID_HANDLE_VALUE, "CreateFileW(READ) failed: %lu\n", GetLastError() );
++    status = pNtQueryInformationFile( h, &io, &fbi, sizeof(fbi), FileBasicInformation );
++    ok( !status, "NtQueryInformationFile failed: %#lx\n", status );
++    ok( (fbi.FileAttributes & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED) == FILE_ATTRIBUTE_NORMAL,
++        "expected NORMAL, got %#lx\n", fbi.FileAttributes );
++    ret = ReadFile( h, buf, sizeof(buf), &rw, NULL );
++    ok( ret, "ReadFile failed: %lu\n", GetLastError() );
++    CloseHandle( h );
++
++    /* Reading a file must not re-set FILE_ATTRIBUTE_ARCHIVE */
++    attr = GetFileAttributesW( path ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++    ok( attr == FILE_ATTRIBUTE_NORMAL, "ReadFile changed attributes to %#lx\n", attr );
++
++    hfind = FindFirstFileW( path, &wfd );
++    ok( hfind != INVALID_HANDLE_VALUE, "FindFirstFileW failed: %lu\n", GetLastError() );
++    ok( (wfd.dwFileAttributes & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED) == FILE_ATTRIBUTE_NORMAL,
++        "FindFirstFileW got %#lx\n", wfd.dwFileAttributes );
++    FindClose( hfind );
++
++    /* SetFileTime preserves cleared Archive */
++    h = CreateFileW( path, FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL );
++    ok( h != INVALID_HANDLE_VALUE, "CreateFileW(WRITE_ATTRIBUTES) failed: %lu\n", GetLastError() );
++    ret = SetFileTime( h, NULL, NULL, &ft );
++    ok( ret, "SetFileTime failed: %lu\n", GetLastError() );
++    CloseHandle( h );
++    attr = GetFileAttributesW( path ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++    ok( attr == FILE_ATTRIBUTE_NORMAL, "SetFileTime changed attributes to %#lx\n", attr );
++
++    /* CopyFileW sets Archive on destination without affecting source */
++    ret = CopyFileW( path, copy, TRUE );
++    ok( ret, "CopyFileW failed: %lu\n", GetLastError() );
++    attr = GetFileAttributesW( copy ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++    ok( attr == FILE_ATTRIBUTE_ARCHIVE, "CopyFileW dest got %#lx\n", attr );
++    attr = GetFileAttributesW( path ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++    ok( attr == FILE_ATTRIBUTE_NORMAL, "CopyFileW altered source to %#lx\n", attr );
++    DeleteFileW( copy );
++
++    /* Writing (including in-place same-size overwrite) re-sets Archive */
++    h = CreateFileW( path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
++    ok( h != INVALID_HANDLE_VALUE, "CreateFileW(WRITE) failed: %lu\n", GetLastError() );
++    ret = WriteFile( h, "abc", 3, &rw, NULL );
++    ok( ret && rw == 3, "WriteFile failed: %lu\n", GetLastError() );
++    CloseHandle( h );
++    attr = GetFileAttributesW( path );
++    ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "WriteFile did not set ARCHIVE (%#lx)\n", attr );
++
++    ret = SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++    ok( ret, "SetFileAttributesW failed: %lu\n", GetLastError() );
++    h = CreateFileW( path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
++    ok( h != INVALID_HANDLE_VALUE, "CreateFileW(WRITE2) failed: %lu\n", GetLastError() );
++    ret = WriteFile( h, "xyz", 3, &rw, NULL );
++    ok( ret && rw == 3, "in-place WriteFile failed: %lu\n", GetLastError() );
++    CloseHandle( h );
++    attr = GetFileAttributesW( path );
++    ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "in-place WriteFile did not set ARCHIVE (%#lx)\n", attr );
++
++    /* SetEndOfFile and CREATE_ALWAYS re-set Archive */
++    ret = SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++    ok( ret, "SetFileAttributesW failed: %lu\n", GetLastError() );
++    h = CreateFileW( path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
++    ok( h != INVALID_HANDLE_VALUE, "CreateFileW(EOF) failed: %lu\n", GetLastError() );
++    SetFilePointer( h, 1, NULL, FILE_BEGIN );
++    ret = SetEndOfFile( h );
++    ok( ret, "SetEndOfFile failed: %lu\n", GetLastError() );
++    CloseHandle( h );
++    attr = GetFileAttributesW( path );
++    ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "SetEndOfFile did not set ARCHIVE (%#lx)\n", attr );
++
++    ret = SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++    ok( ret, "SetFileAttributesW failed: %lu\n", GetLastError() );
++    h = CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++    ok( h != INVALID_HANDLE_VALUE, "CreateFileW(CREATE_ALWAYS) failed: %lu\n", GetLastError() );
++    CloseHandle( h );
++    attr = GetFileAttributesW( path );
++    ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "CREATE_ALWAYS did not set ARCHIVE (%#lx)\n", attr );
++
++    /* Cleared Archive combined with READONLY + HIDDEN */
++    ret = SetFileAttributesW( path, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN );
++    ok( ret, "SetFileAttributesW(RO|H) failed: %lu\n", GetLastError() );
++    attr = GetFileAttributesW( path ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++    ok( attr == (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN), "expected RO|H, got %#lx\n", attr );
++    SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++    DeleteFileW( path );
++
++    /* Folder FILE_ATTRIBUTE_READONLY & FILE_ATTRIBUTE_ARCHIVE */
++    swprintf( dir, ARRAY_SIZE(dir), L"%sntdll_ro_dir_%lu", temp, GetCurrentProcessId() );
++    swprintf( dir2, ARRAY_SIZE(dir2), L"%sntdll_ro_dir2_%lu", temp, GetCurrentProcessId() );
++    RemoveDirectoryW( dir );
++    RemoveDirectoryW( dir2 );
++
++    ret = CreateDirectoryW( dir, NULL );
++    ok( ret, "CreateDirectoryW failed: %lu\n", GetLastError() );
++    ret = SetFileAttributesW( dir, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_ARCHIVE );
++    ok( ret, "SetFileAttributesW(dir, RO|A) failed: %lu\n", GetLastError() );
++    attr = GetFileAttributesW( dir ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++    ok( attr == (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_ARCHIVE),
++        "dir attr expected 0x31, got %#lx\n", attr );
++
++    /* Creating files inside a read-only folder must still work */
++    swprintf( child, ARRAY_SIZE(child), L"%s\\child.txt", dir );
++    h = CreateFileW( child, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++    ok( h != INVALID_HANDLE_VALUE, "CreateFileW inside read-only dir failed: %lu\n", GetLastError() );
++    CloseHandle( h );
++
++    /* RemoveDirectoryW on non-empty read-only folder fails with ACCESS_DENIED (5) */
++    SetLastError( 0xdeadbeef );
++    ret = RemoveDirectoryW( dir );
++    ok( !ret && GetLastError() == ERROR_ACCESS_DENIED,
++        "RemoveDirectoryW(non-empty RO) ret=%d err=%lu\n", ret, GetLastError() );
++    DeleteFileW( child );
++
++    /* MoveFileW on read-only folder works */
++    ret = MoveFileW( dir, dir2 );
++    ok( ret, "MoveFileW(RO dir) failed: %lu\n", GetLastError() );
++    ret = MoveFileW( dir2, dir );
++    ok( ret, "MoveFileW(RO dir back) failed: %lu\n", GetLastError() );
++
++    /* RemoveDirectoryW on empty read-only folder fails with ACCESS_DENIED (5) */
++    SetLastError( 0xdeadbeef );
++    ret = RemoveDirectoryW( dir );
++    ok( !ret && GetLastError() == ERROR_ACCESS_DENIED,
++        "RemoveDirectoryW(empty RO) ret=%d err=%lu\n", ret, GetLastError() );
++
++    /* FILE_FLAG_DELETE_ON_CLOSE on read-only folder fails with ACCESS_DENIED (5) */
++    SetLastError( 0xdeadbeef );
++    h = CreateFileW( dir, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                     NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_DELETE_ON_CLOSE, NULL );
++    ok( h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
++        "DELETE_ON_CLOSE(RO dir) h=%p err=%lu\n", h, GetLastError() );
++
++    /* FileDispositionInformation / Ex fail with STATUS_CANNOT_DELETE; IGNORE_READONLY_ATTRIBUTE succeeds */
++    h = CreateFileW( dir, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                     NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL );
++    ok( h != INVALID_HANDLE_VALUE, "open RO dir failed: %lu\n", GetLastError() );
++    disp.DoDeleteFile = TRUE;
++    status = pNtSetInformationFile( h, &io, &disp, sizeof(disp), FileDispositionInformation );
++    ok( status == STATUS_CANNOT_DELETE, "FileDispositionInformation(RO dir) got %#lx\n", status );
++    disp_ex.Flags = FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS;
++    status = pNtSetInformationFile( h, &io, &disp_ex, sizeof(disp_ex), FileDispositionInformationEx );
++    ok( status == STATUS_CANNOT_DELETE, "FileDispositionInformationEx(RO dir) got %#lx\n", status );
++    disp_ex.Flags = FILE_DISPOSITION_DELETE | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE;
++    status = pNtSetInformationFile( h, &io, &disp_ex, sizeof(disp_ex), FileDispositionInformationEx );
++    ok( status == STATUS_SUCCESS, "IGNORE_READONLY_ATTRIBUTE(RO dir) got %#lx\n", status );
++    CloseHandle( h );
++    ok( GetFileAttributesW( dir ) == INVALID_FILE_ATTRIBUTES, "RO dir should be removed\n" );
++
++    /* NtCreateFile creating a read-only directory keeps it writable for child files */
++    ret = RtlDosPathNameToNtPathName_U( dir, &nt_name, NULL, NULL );
++    ok( ret, "RtlDosPathNameToNtPathName_U failed\n" );
++    InitializeObjectAttributes( &oa, &nt_name, OBJ_CASE_INSENSITIVE, 0, NULL );
++    status = NtCreateFile( &h, FILE_LIST_DIRECTORY | SYNCHRONIZE, &oa, &io, NULL,
++                           FILE_ATTRIBUTE_READONLY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                           FILE_CREATE, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0 );
++    RtlFreeUnicodeString( &nt_name );
++    ok( !status, "NtCreateFile(RO dir) failed: %#lx\n", status );
++    CloseHandle( h );
++    attr = GetFileAttributesW( dir );
++    ok( (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)) ==
++        (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY),
++        "created RO dir attr %#lx\n", attr );
++    h = CreateFileW( child, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++    ok( h != INVALID_HANDLE_VALUE, "CreateFileW inside NtCreateFile RO dir failed: %lu\n", GetLastError() );
++    CloseHandle( h );
++    DeleteFileW( child );
++    SetFileAttributesW( dir, FILE_ATTRIBUTE_NORMAL );
++    ret = RemoveDirectoryW( dir );
++    ok( ret, "RemoveDirectoryW after clearing RO failed: %lu\n", GetLastError() );
++}
++
+ static void test_read_write(void)
+ {
+     static const char contents[14] = "1234567890abcd";
+@@ -7052,7 +7251,7 @@ static void test_reparse_points(void)
+     ok( ret == TRUE, "got error %lu\n", GetLastError() );
+ 
+     ret = GetFileAttributesW( path );
+-    todo_wine ok( ret == (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_REPARSE_POINT),
++    ok( ret == (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_REPARSE_POINT),
+         "got attributes %#x\n", ret );
+ 
+     ret = GetFileAttributesW( path2 );
+@@ -7529,6 +7728,7 @@ START_TEST(file)
+     test_file_stat_information();
+     test_dotfile_file_attributes();
+     test_readonly_file_attributes();
++    test_archive_and_dir_readonly();
+     test_file_mode();
+     test_file_readonly_access();
+     test_query_volume_information_file();
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index a818b15..a5c2014 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -182,7 +182,9 @@ typedef struct
+ #endif
+ 
+ #define SAMBA_XATTR_DOS_ATTRIB  XATTR_USER_PREFIX "DOSATTRIB"
++#define XATTR_WINE_NOARCHIVE    XATTR_USER_PREFIX "WINE_NOARCHIVE"
+ #define XATTR_ATTRIBS_MASK      (FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM)
++#define DIR_XATTR_ATTRIBS_MASK  (FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_ARCHIVE)
+ 
+ #define XATTR_REPARSE XATTR_USER_PREFIX "WINEREPARSE"
+ 
+@@ -1648,7 +1650,7 @@ static inline ULONG get_file_attributes( const struct stat *st )
+ 
+ 
+ /* decode the xattr-stored DOS attributes */
+-static int parse_samba_dos_attrib_data( char *data, int len )
++static int parse_samba_dos_attrib_data( char *data, int len, BOOL is_dir )
+ {
+     char *end;
+     int val;
+@@ -1657,7 +1659,7 @@ static int parse_samba_dos_attrib_data( char *data, int len )
+     {
+         data[len] = 0;
+         val = strtol( data, &end, 16 );
+-        if (!*end) return val & XATTR_ATTRIBS_MASK;
++        if (!*end) return val & (is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK);
+     }
+     else
+     {
+@@ -1667,6 +1669,68 @@ static int parse_samba_dos_attrib_data( char *data, int len )
+     return 0;
+ }
+ 
++static int format_noarchive_stamp( const struct stat *st, char *buf, size_t size )
++{
++    long nsec = 0;
++#ifdef HAVE_STRUCT_STAT_ST_MTIM
++    nsec = (long)st->st_mtim.tv_nsec;
++#elif defined(HAVE_STRUCT_STAT_ST_MTIMESPEC)
++    nsec = (long)st->st_mtimespec.tv_nsec;
++#endif
++    return snprintf( buf, size, "%lld.%09ld:%lld", (long long)st->st_mtime, nsec, (long long)st->st_size );
++}
++
++static BOOL noarchive_matches( const struct stat *st, const char *data, int len )
++{
++    char expected[64];
++    int elen;
++
++    if (len <= 0) return FALSE;
++    elen = format_noarchive_stamp( st, expected, sizeof(expected) );
++    return elen > 0 && len == elen && !memcmp( data, expected, len );
++}
++
++static BOOL fd_is_noarchive_active( int fd )
++{
++    struct stat st;
++    char data[64];
++    int len;
++
++    if (fstat( fd, &st ) == -1 || S_ISDIR( st.st_mode )) return FALSE;
++    len = xattr_fget( fd, XATTR_WINE_NOARCHIVE, data, sizeof(data) );
++    return noarchive_matches( &st, data, len );
++}
++
++static void fd_store_noarchive( int fd, const struct stat *st, BOOL clear_archive )
++{
++    char stamp[64], existing[64];
++    int len, existing_len;
++    BOOL locked;
++
++    if (S_ISDIR( st->st_mode )) return;
++
++    existing_len = xattr_fget( fd, XATTR_WINE_NOARCHIVE, existing, sizeof(existing) );
++    if (clear_archive)
++    {
++        len = format_noarchive_stamp( st, stamp, sizeof(stamp) );
++        if (len <= 0) return;
++        if (existing_len == len && !memcmp( existing, stamp, len )) return;
++    }
++    else if (existing_len == -1)
++    {
++        return;
++    }
++
++    locked = !(st->st_mode & S_IWUSR);
++    if (locked && fchmod( fd, st->st_mode | S_IWUSR ) == -1) locked = FALSE;
++    if (clear_archive)
++        xattr_fset( fd, XATTR_WINE_NOARCHIVE, stamp, len );
++    else
++        xattr_fremove( fd, XATTR_WINE_NOARCHIVE );
++    if (locked && fchmod( fd, st->st_mode ) == -1)
++        ERR( "Failed to restore the permissions. errno %d (%s)\n", errno, strerror( errno ) );
++}
++
+ 
+ static BOOL fd_is_mount_point( int fd, const struct stat *st )
+ {
+@@ -1733,29 +1797,39 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
+         if (reparse_tag) memcpy( reparse_tag, buffer, sizeof(ULONG) );
+     }
+ 
++    if (!S_ISDIR( st->st_mode ))
++    {
++        attr_len = xattr_fget( fd, XATTR_WINE_NOARCHIVE, attr_data, sizeof(attr_data) );
++        if (noarchive_matches( st, attr_data, attr_len ))
++            *attr &= ~FILE_ATTRIBUTE_ARCHIVE;
++    }
++
+     attr_len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
+     if (attr_len != -1)
+-        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len );
++        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len, S_ISDIR( st->st_mode ) );
+     else
+     {
+-        if (errno == ENOTSUP) return ret;
++        int err = errno;
++        if (err != ENOTSUP
+ #ifdef ENODATA
+-        if (errno == ENODATA) return ret;
++            && err != ENODATA
+ #endif
+ #ifdef ENOATTR
+-        if (errno == ENOATTR) return ret;
++            && err != ENOATTR
+ #endif
+-        WARN( "Failed to get extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)\n",
+-              errno, strerror( errno ) );
++        )
++            WARN( "Failed to get extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)\n",
++                  err, strerror( err ) );
+     }
++    if (!*attr) *attr = FILE_ATTRIBUTE_NORMAL;
+     return ret;
+ }
+ 
+ 
+-static int fd_set_dos_attrib( int fd, UINT attr, BOOL force_set )
++static int fd_set_dos_attrib( int fd, UINT attr, BOOL is_dir, BOOL force_set )
+ {
+-    /* we only store the HIDDEN and SYSTEM attributes */
+-    attr &= XATTR_ATTRIBS_MASK;
++    /* store HIDDEN and SYSTEM for files; also READONLY and ARCHIVE for directories */
++    attr &= is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK;
+     if (force_set || attr != 0)
+     {
+         /* encode the attributes in Samba 3 ASCII format. Samba 4 has extended
+@@ -1770,27 +1844,28 @@ static int fd_set_dos_attrib( int fd, UINT attr, BOOL force_set )
+ 
+ 
+ /* check whether the stored DOS attributes of a file are already the wanted ones */
+-static BOOL fd_has_dos_attrib( int fd, UINT attr, BOOL force_set )
++static BOOL fd_has_dos_attrib( int fd, UINT attr, BOOL is_dir, BOOL force_set )
+ {
+     char data[65];
+     int len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
+ 
+-    attr &= XATTR_ATTRIBS_MASK;
++    attr &= is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK;
+     if (len == -1) return !force_set && !attr;
+-    return parse_samba_dos_attrib_data( data, len ) == attr;
++    return parse_samba_dos_attrib_data( data, len, is_dir ) == attr;
+ }
+ 
+ 
+ /* store the DOS attributes of a file that has the given permissions */
+ static void fd_store_dos_attrib( int fd, mode_t mode, UINT attr, BOOL force_set )
+ {
++    BOOL is_dir = S_ISDIR( mode );
+     /* extended attributes of a file that its owner may not write to cannot be changed */
+-    BOOL locked = !S_ISDIR( mode ) && !(mode & S_IWUSR);
++    BOOL locked = !is_dir && !(mode & S_IWUSR);
+ 
+-    if (fd_has_dos_attrib( fd, attr, force_set )) return;
++    if (fd_has_dos_attrib( fd, attr, is_dir, force_set )) return;
+ 
+     if (locked && fchmod( fd, mode | S_IWUSR ) == -1) locked = FALSE;
+-    if (fd_set_dos_attrib( fd, attr, force_set ) == -1 && errno != ENOTSUP)
++    if (fd_set_dos_attrib( fd, attr, is_dir, force_set ) == -1 && errno != ENOTSUP)
+         WARN( "Failed to set extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)\n",
+               errno, strerror( errno ) );
+     if (locked && fchmod( fd, mode ) == -1)
+@@ -1804,25 +1879,23 @@ static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
+     struct stat st;
+ 
+     if (fstat( fd, &st ) == -1) return errno_to_status( errno );
+-    if (attr & FILE_ATTRIBUTE_READONLY)
++    if (!S_ISDIR( st.st_mode ))
+     {
+-        if (S_ISDIR( st.st_mode))
+-            WARN("FILE_ATTRIBUTE_READONLY ignored for directory.\n");
+-        else
++        if (attr & FILE_ATTRIBUTE_READONLY)
+             st.st_mode &= ~0222; /* clear write permission bits */
++        else
++            /* add write permission only where we already have read permission */
++            st.st_mode |= (0600 | ((st.st_mode & 044) >> 1)) & (~start_umask);
++        if (fchmod( fd, st.st_mode ) == -1) return errno_to_status( errno );
+     }
+-    else
+-    {
+-        /* add write permission only where we already have read permission */
+-        st.st_mode |= (0600 | ((st.st_mode & 044) >> 1)) & (~start_umask);
+-    }
+-    if (fchmod( fd, st.st_mode ) == -1) return errno_to_status( errno );
+ 
+     /* if the file has multiple names, we can't be sure that it is safe to not
+        set the extended attribute, since any of the names could start with a dot */
+-    force_set_xattr = force_set_xattr || st.st_nlink > 1;
++    force_set_xattr = force_set_xattr || (!S_ISDIR( st.st_mode ) && st.st_nlink > 1);
+ 
+     fd_store_dos_attrib( fd, st.st_mode, attr, force_set_xattr );
++    if (!S_ISDIR( st.st_mode ))
++        fd_store_noarchive( fd, &st, !(attr & FILE_ATTRIBUTE_ARCHIVE) );
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -1832,22 +1905,30 @@ static void fd_set_create_attributes( int fd, UINT attr, ULONG_PTR result, BOOL
+ {
+     char data[65];
+     struct stat st;
++    BOOL is_dir;
++    UINT mask;
+     int len;
+ 
+     if (fstat( fd, &st ) == -1) return;
++    is_dir = S_ISDIR( st.st_mode );
++    mask = is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK;
+     if (result == FILE_CREATED)
+     {
+         /* the server has already set the permissions */
+-        if ((attr & XATTR_ATTRIBS_MASK) || name_hidden) fd_store_dos_attrib( fd, st.st_mode, attr, TRUE );
++        if ((attr & mask) || name_hidden) fd_store_dos_attrib( fd, st.st_mode, attr, TRUE );
+         return;
+     }
+ 
++    /* overwriting or superseding a regular file always sets FILE_ATTRIBUTE_ARCHIVE */
++    if (!is_dir) fd_store_noarchive( fd, &st, FALSE );
++
+     /* only a superseded file can have been read-only */
+-    if (!(attr & (XATTR_ATTRIBS_MASK | FILE_ATTRIBUTE_READONLY)) && (st.st_mode & S_IWUSR)) return;
++    if (!(attr & (mask | FILE_ATTRIBUTE_READONLY)) && (st.st_mode & S_IWUSR)) return;
+ 
+     /* do not take HIDDEN and SYSTEM away: Windows refuses to overwrite the file without them */
+     len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
+-    if (len != -1) attr |= parse_samba_dos_attrib_data( data, len );
++    if (len != -1) attr |= parse_samba_dos_attrib_data( data, len, is_dir );
++    if (!is_dir) attr |= FILE_ATTRIBUTE_ARCHIVE;
+     fd_set_file_info( fd, attr, len != -1 );
+ }
+ 
+@@ -1901,23 +1982,33 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
+         if (reparse_tag) memcpy( reparse_tag, buffer, sizeof(ULONG) );
+     }
+ 
++    if (!S_ISDIR( st->st_mode ))
++    {
++        attr_len = xattr_get( path, XATTR_WINE_NOARCHIVE, attr_data, sizeof(attr_data) );
++        if (noarchive_matches( st, attr_data, attr_len ))
++            *attr &= ~FILE_ATTRIBUTE_ARCHIVE;
++    }
++
+     attr_len = xattr_get( path, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
+     if (attr_len != -1)
+-        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len );
++        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len, S_ISDIR( st->st_mode ) );
+     else
+     {
++        int err = errno;
+         if (is_hidden_file( path ))
+             *attr |= FILE_ATTRIBUTE_HIDDEN;
+-        if (errno == ENOTSUP) return ret;
++        if (err != ENOTSUP
+ #ifdef ENODATA
+-        if (errno == ENODATA) return ret;
++            && err != ENODATA
+ #endif
+ #ifdef ENOATTR
+-        if (errno == ENOATTR) return ret;
++            && err != ENOATTR
+ #endif
+-        WARN( "Failed to get extended attribute " SAMBA_XATTR_DOS_ATTRIB " from %s. errno %d (%s)\n",
+-              debugstr_a(path), errno, strerror( errno ) );
++        )
++            WARN( "Failed to get extended attribute " SAMBA_XATTR_DOS_ATTRIB " from %s. errno %d (%s)\n",
++                  debugstr_a(path), err, strerror( err ) );
+     }
++    if (!*attr) *attr = FILE_ATTRIBUTE_NORMAL;
+     return ret;
+ }
+ 
+@@ -5534,9 +5625,11 @@ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBU
+             break;
+         }
+ 
+-        if (io->Information == FILE_SUPERSEDED ||
++        if (io->Information == FILE_SUPERSEDED || io->Information == FILE_OVERWRITTEN ||
+             (io->Information != FILE_OPENED &&
+-             ((attributes & (XATTR_ATTRIBS_MASK | FILE_ATTRIBUTE_READONLY)) || name_hidden)))
++             ((attributes & (XATTR_ATTRIBS_MASK | FILE_ATTRIBUTE_READONLY)) ||
++              ((options & FILE_DIRECTORY_FILE) && (attributes & FILE_ATTRIBUTE_ARCHIVE)) ||
++              name_hidden)))
+         {
+             int fd, needs_close;
+ 
+@@ -6100,7 +6193,15 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+             atime.QuadPart = info->LastAccessTime.QuadPart == -1 ? 0 : info->LastAccessTime.QuadPart;
+ 
+             if (atime.QuadPart || mtime.QuadPart)
++            {
++                BOOL keep_noarchive = !info->FileAttributes && fd_is_noarchive_active( fd );
+                 status = set_file_times( fd, &mtime, &atime );
++                if (status == STATUS_SUCCESS && keep_noarchive)
++                {
++                    struct stat st;
++                    if (!fstat( fd, &st )) fd_store_noarchive( fd, &st, TRUE );
++                }
++            }
+ 
+             /* without attributes, the file keeps those that it has */
+             if (status == STATUS_SUCCESS && info->FileAttributes)
+@@ -7409,6 +7510,8 @@ done:
+     send_completion = cvalue != 0;
+ 
+ err:
++    if (type == FD_TYPE_FILE && total > 0)
++        xattr_fremove( unix_handle, XATTR_WINE_NOARCHIVE );
+     if (needs_close) close( unix_handle );
+ 
+     if (type == FD_TYPE_SERIAL && (status == STATUS_SUCCESS || status == STATUS_PENDING))
+@@ -7497,6 +7600,8 @@ NTSTATUS WINAPI NtWriteFileGather( HANDLE file, HANDLE event, PIO_APC_ROUTINE ap
+     }
+ 
+  done:
++    if (type == FD_TYPE_FILE && total > 0 && status == STATUS_SUCCESS)
++        xattr_fremove( unix_handle, XATTR_WINE_NOARCHIVE );
+     if (needs_close) close( unix_handle );
+     if (status == STATUS_SUCCESS)
+     {
+diff --git a/server/fd.c b/server/fd.c
+index b9e8bac..ab1e626 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -1138,6 +1138,27 @@ static char *get_real_name( const char *path, unsigned int options )
+     return ret;
+ }
+ 
++#define SAMBA_XATTR_DOS_ATTRIB  "user.DOSATTRIB"
++#define XATTR_WINE_NOARCHIVE    "user.WINE_NOARCHIVE"
++
++static int xattr_fget( int filedes, const char *name, void *value, size_t size );
++static int xattr_fremove( int filedes, const char *name );
++
++static int fd_has_dos_readonly( int unix_fd )
++{
++    char data[65], *end;
++    int len = xattr_fget( unix_fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
++    long val;
++
++    if (len > 2 && data[0] == '0' && data[1] == 'x')
++    {
++        data[len] = 0;
++        val = strtol( data, &end, 16 );
++        if (!*end) return (val & FILE_ATTRIBUTE_READONLY) != 0;
++    }
++    return 0;
++}
++
+ /* check if a name from get_real_name() is that of a link */
+ static int is_link_name( const char *name )
+ {
+@@ -2212,9 +2233,10 @@ skip_open_fail:
+             goto error;
+         }
+ 
+-        /* can't unlink files if we don't have permission to access */
+-        if ((options & FILE_DELETE_ON_CLOSE) && !(flags & O_CREAT) &&
+-            !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) && !is_link_name( fd->unix_name ))
++        /* can't unlink read-only files or read-only folders */
++        if ((options & FILE_DELETE_ON_CLOSE) && !(flags & O_CREAT) && !is_link_name( fd->unix_name ) &&
++            (!(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) ||
++             (S_ISDIR(st.st_mode) && fd_has_dos_readonly( fd->unix_fd ))))
+         {
+             set_error( STATUS_CANNOT_DELETE );
+             goto error;
+@@ -2229,7 +2251,8 @@ skip_open_fail:
+                 set_error( STATUS_OBJECT_NAME_COLLISION );
+                 goto error;
+             }
+-            ftruncate( fd->unix_fd, 0 );
++            if (!ftruncate( fd->unix_fd, 0 ))
++                xattr_fremove( fd->unix_fd, XATTR_WINE_NOARCHIVE );
+         }
+     }
+     else  /* special file */
+@@ -2985,8 +3008,14 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
+                 return;
+             }
+         }
+-        else if (S_ISDIR( st.st_mode ))  /* can't remove non-empty directories */
++        else if (S_ISDIR( st.st_mode ))  /* can't remove read-only or non-empty directories */
+         {
++            if (!(flags & FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE) &&
++                (!(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) || fd_has_dos_readonly( fd->unix_fd )))
++            {
++                set_error( STATUS_CANNOT_DELETE );
++                return;
++            }
+             switch (is_dir_empty( fd->unix_fd ))
+             {
+             case -1:
+@@ -3210,8 +3239,13 @@ static void set_fd_eof( struct fd *fd, file_pos_t eof )
+             }
+         }
+         if (ftruncate( fd->unix_fd, eof ) == -1) file_set_error();
++        else xattr_fremove( fd->unix_fd, XATTR_WINE_NOARCHIVE );
++    }
++    else
++    {
++        grow_file( fd->unix_fd, eof );
++        if (!get_error()) xattr_fremove( fd->unix_fd, XATTR_WINE_NOARCHIVE );
+     }
+-    else grow_file( fd->unix_fd, eof );
+ }
+ 
+ struct completion *fd_get_completion( struct fd *fd, apc_param_t *p_key )
+diff --git a/server/file.c b/server/file.c
+index d1bdc71..088d552 100644
+--- a/server/file.c
++++ b/server/file.c
+@@ -351,7 +351,7 @@ static struct object *create_file( struct fd *root, const char *nameptr, data_si
+         mode = sd_to_mode( sd, owner );
+     }
+     else if (options & FILE_DIRECTORY_FILE)
+-        mode = (attrs & FILE_ATTRIBUTE_READONLY) ? 0555 : 0777;
++        mode = 0777;
+     else
+         mode = (attrs & FILE_ATTRIBUTE_READONLY) ? 0444 : 0666;
+ 
