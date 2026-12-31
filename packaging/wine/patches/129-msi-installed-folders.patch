@@ -1,0 +1,1064 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 04:13:00 -0800
+Subject: [PATCH] msi: Find installed components again, and remove the folders that were created.
+
+A later run (uninstall, repair, another feature) worked out the folders of the
+product as if it was installed for the first time. After an installation in a
+folder of the user's choice nothing was removed, and new files went to the
+default folder. As on Windows, the folder properties are now set from the
+registered key paths of the installed components, whatever the command line
+says, and a component that is installed elsewhere is left where it is.
+
+Folders: any empty folder of the package was removed, also one that had been
+there before, but none of its parents. Windows remembers each level that an
+installation creates in HKLM\Software\Microsoft\Windows\CurrentVersion\
+Installer\Folders, and removes these, and only these, when they are empty.
+Folders of the CreateFolder table have the value "1" and stay until the
+component that asked for them is removed. The folders of shortcuts and
+duplicated files are handled in the same way.
+
+Also as on Windows:
+- RemoveFile table: names can have wildcards, read-only files are deleted, and
+  rows without a name (folders) come after all files, in any order;
+- REMOVE=ALL of a product that is not installed returns
+  ERROR_UNKNOWN_PRODUCT;
+- a product that is only advertised gets registered.
+
+The tests pass on Windows 11. Two older todo_wine marks are gone.
+
+diff --git a/dlls/msi/action.c b/dlls/msi/action.c
+index de580e5..7aa92c0 100644
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -671,7 +671,7 @@ static UINT ITERATE_CreateFolders(MSIRECORD *row, LPVOID param)
+     TRACE("folder is %s\n", debugstr_w(full_path));
+ 
+     folder = msi_get_loaded_folder( package, dir );
+-    if (folder->State == FOLDER_STATE_UNINITIALIZED) msi_create_full_path( package, full_path );
++    if (folder->State == FOLDER_STATE_UNINITIALIZED) msi_create_install_folder( package, full_path, TRUE );
+     folder->State = FOLDER_STATE_CREATED;
+ 
+     return ERROR_SUCCESS;
+@@ -694,26 +694,11 @@ static UINT ACTION_CreateFolders(MSIPACKAGE *package)
+     return rc;
+ }
+ 
+-static void remove_persistent_folder( MSIFOLDER *folder )
+-{
+-    FolderList *fl;
+-
+-    LIST_FOR_EACH_ENTRY( fl, &folder->children, FolderList, entry )
+-    {
+-        remove_persistent_folder( fl->folder );
+-    }
+-    if (folder->persistent && folder->State != FOLDER_STATE_REMOVED)
+-    {
+-        if (RemoveDirectoryW( folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
+-    }
+-}
+-
+ static UINT ITERATE_RemoveFolders( MSIRECORD *row, LPVOID param )
+ {
+     MSIPACKAGE *package = param;
+     LPCWSTR dir, component, full_path;
+     MSIRECORD *uirow;
+-    MSIFOLDER *folder;
+     MSICOMPONENT *comp;
+ 
+     component = MSI_RecordGetString(row, 2);
+@@ -751,8 +736,7 @@ static UINT ITERATE_RemoveFolders( MSIRECORD *row, LPVOID param )
+     MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
+     msiobj_release( &uirow->hdr );
+ 
+-    folder = msi_get_loaded_folder( package, dir );
+-    remove_persistent_folder( folder );
++    msi_remove_install_folder( package, full_path, TRUE );
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -773,7 +757,7 @@ static UINT ACTION_RemoveFolders( MSIPACKAGE *package )
+     return rc;
+ }
+ 
+-static BOOL is_admin_install( MSIPACKAGE *package )
++BOOL msi_is_admin_install( MSIPACKAGE *package )
+ {
+     WCHAR *action = msi_dup_property( package->db, L"ACTION" );
+     BOOL ret = (action && !wcsicmp( action, L"ADMIN" ));
+@@ -809,7 +793,7 @@ static UINT load_component( MSIRECORD *row, LPVOID param )
+     comp->ActionRequest = INSTALLSTATE_UNKNOWN;
+ 
+     /* an administrative installation puts assemblies in their folder, like other files */
+-    if (!is_admin_install( package )) comp->assembly = msi_load_assembly( package, comp );
++    if (!msi_is_admin_install( package )) comp->assembly = msi_load_assembly( package, comp );
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -1271,29 +1255,6 @@ static void mark_patched_components( MSIPACKAGE *package )
+     }
+ }
+ 
+-static UINT load_folder_persistence( MSIPACKAGE *package, MSIFOLDER *folder )
+-{
+-    MSIQUERY *view;
+-
+-    folder->persistent = FALSE;
+-    if (!MSI_OpenQuery( package->db, &view, L"SELECT * FROM `CreateFolder` WHERE `Directory_` = '%s'",
+-                        folder->Directory ))
+-    {
+-        if (!MSI_ViewExecute( view, NULL ))
+-        {
+-            MSIRECORD *rec;
+-            if (!MSI_ViewFetch( view, &rec ))
+-            {
+-                TRACE("directory %s is persistent\n", debugstr_w(folder->Directory));
+-                folder->persistent = TRUE;
+-                msiobj_release( &rec->hdr );
+-            }
+-        }
+-        msiobj_release( &view->hdr );
+-    }
+-    return ERROR_SUCCESS;
+-}
+-
+ static UINT load_folder( MSIRECORD *row, LPVOID param )
+ {
+     MSIPACKAGE *package = param;
+@@ -1344,8 +1305,6 @@ static UINT load_folder( MSIRECORD *row, LPVOID param )
+     TRACE("SourceLong = %s\n", debugstr_w( folder->SourceLongPath ));
+     TRACE("SourceShort = %s\n", debugstr_w( folder->SourceShortPath ));
+ 
+-    load_folder_persistence( package, folder );
+-
+     list_add_tail( &package->folders, &folder->entry );
+     return ERROR_SUCCESS;
+ }
+@@ -1764,7 +1723,7 @@ UINT MSI_SetFeatureStates(MSIPACKAGE *package)
+ 
+     TRACE("Checking Install Level\n");
+ 
+-    if (is_admin_install( package ))
++    if (msi_is_admin_install( package ))
+     {
+         set_admin_feature_states( package );
+         return ERROR_SUCCESS;
+@@ -2284,20 +2243,44 @@ WCHAR *msi_normalize_path( const WCHAR *in )
+     return ret;
+ }
+ 
+-static WCHAR *get_install_location( MSIPACKAGE *package )
++/* the folder of a component that is installed, taken from its registered key path */
++WCHAR *msi_get_installed_folder( MSIPACKAGE *package, MSICOMPONENT *comp )
+ {
+-    HKEY hkey;
++    WCHAR *path, *p, *ret = NULL;
++    DWORD len = 0;
++
++    if (!package->ProductCode || !comp->ComponentId || !comp->Directory || comp->assembly) return NULL;
++    if (comp->Attributes & (msidbComponentAttributesRegistryKeyPath | msidbComponentAttributesODBCDataSource))
++        return NULL;
++
++    MsiGetComponentPathW( package->ProductCode, comp->ComponentId, NULL, &len );
++    if (!len || !(path = malloc( ++len * sizeof(WCHAR) ))) return NULL;
++    path[0] = 0;
++    MsiGetComponentPathW( package->ProductCode, comp->ComponentId, path, &len );
++
++    /* the path of a component that runs from its source starts with the number of the disk */
++    if ((iswalpha( path[0] ) && path[1] == ':') || (path[0] == '\\' && path[1] == '\\'))
++    {
++        if ((p = wcsrchr( path, '\\' ))) p[1] = 0;
++        ret = msi_normalize_path( path );
++    }
++    free( path );
++    return ret;
++}
++
++/* installed components stay where they are, whatever the package or the command line says */
++static void set_installed_folder_properties( MSIPACKAGE *package )
++{
++    MSICOMPONENT *comp;
+     WCHAR *path;
+ 
+-    if (!package->ProductCode) return NULL;
+-    if (MSIREG_OpenInstallProps( package->ProductCode, package->Context, NULL, &hkey, FALSE )) return NULL;
+-    if ((path = msi_reg_get_val_str( hkey, L"InstallLocation" )) && !path[0])
++    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
+     {
++        if (!(path = msi_get_installed_folder( package, comp ))) continue;
++        TRACE("component %s is installed in %s\n", debugstr_w(comp->Component), debugstr_w(path));
++        msi_set_property( package->db, comp->Directory, path, -1 );
+         free( path );
+-        path = NULL;
+     }
+-    RegCloseKey( hkey );
+-    return path;
+ }
+ 
+ void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL load_prop )
+@@ -2306,7 +2289,7 @@ void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL loa
+     MSIFOLDER *folder, *parent, *child;
+     WCHAR *path, *normalized_path;
+     /* an administrative installation makes a copy of the source tree */
+-    BOOL admin = is_admin_install( package );
++    BOOL admin = msi_is_admin_install( package );
+ 
+     TRACE("resolving %s\n", debugstr_w(name));
+ 
+@@ -2314,11 +2297,8 @@ void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL loa
+ 
+     if (!wcscmp( folder->Directory, L"TARGETDIR" )) /* special resolving for target root dir */
+     {
+-        if ((admin || !(path = get_install_location( package ))) &&
+-            (!load_prop || !(path = msi_dup_property( package->db, L"TARGETDIR" ))))
+-        {
++        if (!load_prop || !(path = msi_dup_property( package->db, L"TARGETDIR" )))
+             path = msi_dup_property( package->db, L"ROOTDRIVE" );
+-        }
+         if (admin) load_prop = FALSE;
+     }
+     else if (!load_prop || !(path = msi_dup_property( package->db, folder->Directory )))
+@@ -2366,10 +2346,11 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
+     MSICOMPONENT *comp;
+     MSIQUERY *view;
+     WCHAR *level, *primary_key, *primary_folder;
+-    BOOL admin = is_admin_install( package );
++    BOOL admin = msi_is_admin_install( package );
+     UINT rc;
+ 
+     TRACE("Building directory properties\n");
++    if (!admin) set_installed_folder_properties( package );
+     msi_resolve_target_folder( package, L"TARGETDIR", TRUE );
+ 
+     TRACE("Evaluating component conditions\n");
+@@ -3928,9 +3909,6 @@ static WCHAR *get_link_file( MSIPACKAGE *package, MSIRECORD *row )
+         ERR("unable to resolve folder %s\n", debugstr_w(directory));
+         return NULL;
+     }
+-    /* may be needed because of a bug somewhere else */
+-    msi_create_full_path( package, link_folder );
+-
+     filename = msi_dup_record_field( row, 3 );
+     if (!filename) return NULL;
+     msi_reduce_to_long_filename( filename );
+@@ -3975,7 +3953,7 @@ static UINT ITERATE_CreateShortcuts(MSIRECORD *row, LPVOID param)
+ {
+     MSIPACKAGE *package = param;
+     LPWSTR link_file, deformated, path;
+-    LPCWSTR component, target;
++    LPCWSTR component, target, link_folder;
+     MSICOMPONENT *comp;
+     IShellLinkW *sl = NULL;
+     IPersistFile *pf = NULL;
+@@ -4071,6 +4049,8 @@ static UINT ITERATE_CreateShortcuts(MSIRECORD *row, LPVOID param)
+ 
+     link_file = get_link_file(package, row);
+     TRACE("Writing shortcut to %s\n", debugstr_w(link_file));
++    if ((link_folder = msi_get_target_folder( package, MSI_RecordGetString( row, 2 ) )))
++        msi_create_install_folder( package, link_folder, FALSE );
+ 
+     msi_disable_fs_redirection( package );
+     IPersistFile_Save(pf, link_file, FALSE);
+@@ -4113,7 +4093,7 @@ static UINT ITERATE_RemoveShortcuts( MSIRECORD *row, LPVOID param )
+ {
+     MSIPACKAGE *package = param;
+     LPWSTR link_file;
+-    LPCWSTR component;
++    LPCWSTR component, link_folder;
+     MSICOMPONENT *comp;
+ 
+     component = MSI_RecordGetString( row, 4 );
+@@ -4133,6 +4113,8 @@ static UINT ITERATE_RemoveShortcuts( MSIRECORD *row, LPVOID param )
+     TRACE("Removing shortcut file %s\n", debugstr_w( link_file ));
+     if (!msi_delete_file( package, link_file )) WARN( "failed to remove shortcut file %lu\n", GetLastError() );
+     free( link_file );
++    if ((link_folder = msi_get_target_folder( package, MSI_RecordGetString( row, 2 ) )))
++        msi_remove_install_folder( package, link_folder, FALSE );
+ 
+     return ERROR_SUCCESS;
+ }
+@@ -4354,7 +4336,8 @@ static BOOL check_publish(MSIPACKAGE *package)
+     LIST_FOR_EACH_ENTRY(feature, &package->features, MSIFEATURE, entry)
+     {
+         feature->Action = msi_get_feature_action( package, feature );
+-        if (feature->Action == INSTALLSTATE_LOCAL || feature->Action == INSTALLSTATE_SOURCE)
++        if (feature->Action == INSTALLSTATE_LOCAL || feature->Action == INSTALLSTATE_SOURCE ||
++            feature->Action == INSTALLSTATE_ADVERTISED)
+             return TRUE;
+     }
+ 
+@@ -4522,7 +4505,6 @@ static UINT ACTION_PublishProduct(MSIPACKAGE *package)
+         }
+     }
+ 
+-    /* FIXME: also need to publish if the product is in advertise mode */
+     if (!republish && !check_publish(package))
+     {
+         if (hukey)
+@@ -5228,7 +5210,6 @@ static UINT ACTION_RegisterProduct(MSIPACKAGE *package)
+     if (package->script == SCRIPT_NONE)
+         return msi_schedule_action(package, SCRIPT_INSTALL, L"RegisterProduct");
+ 
+-    /* FIXME: also need to publish if the product is in advertise mode */
+     if (!msi_get_property_int( package->db, L"ProductToBeRegistered", 0 ) && !check_publish(package))
+         return ERROR_SUCCESS;
+ 
+@@ -8145,6 +8126,19 @@ static UINT ACTION_PerformEndAction( MSIPACKAGE *package, const WCHAR *action, U
+  * TOP level entry points
+  *****************************************************/
+ 
++/* a product that is not installed can't be removed */
++static BOOL is_missing_product( MSIPACKAGE *package )
++{
++    WCHAR *remove = msi_dup_property( package->db, L"REMOVE" );
++    MSIINSTALLCONTEXT context;
++    BOOL ret;
++
++    ret = remove && !wcsicmp( remove, L"ALL" ) && !msi_is_admin_install( package ) &&
++          msi_locate_product( package->ProductCode, &context ) != ERROR_SUCCESS;
++    free( remove );
++    return ret;
++}
++
+ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
+                          LPCWSTR szCommandLine )
+ {
+@@ -8220,6 +8214,13 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
+         msi_set_property( package->db, L"RollbackDisabled", L"1", -1 );
+     }
+ 
++    if (is_missing_product( package ))
++    {
++        WARN("product %s is not installed\n", debugstr_w(package->ProductCode));
++        free( action );
++        return ERROR_UNKNOWN_PRODUCT;
++    }
++
+     rc = ACTION_PerformAction(package, action);
+ 
+     /* process the ending type action */
+diff --git a/dlls/msi/files.c b/dlls/msi/files.c
+index a19384c..19abc43 100644
+--- a/dlls/msi/files.c
++++ b/dlls/msi/files.c
+@@ -94,6 +94,16 @@ static BOOL create_directory( MSIPACKAGE *package, const WCHAR *path )
+     return ret;
+ }
+ 
++/* The folders that installations have created are listed in the registry. Only these are removed again. */
++static HKEY open_created_folders_key(void)
++{
++    HKEY hkey = 0;
++
++    RegCreateKeyExW( HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\Folders", 0, NULL, 0,
++                     KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &hkey, NULL );
++    return hkey;
++}
++
+ BOOL msi_remove_directory( MSIPACKAGE *package, const WCHAR *path )
+ {
+     BOOL ret;
+@@ -325,7 +335,9 @@ static void rollback_dirs( MSIPACKAGE *package )
+             if (!deepest || lstrlenW( rec->path ) > lstrlenW( deepest->path )) deepest = rec;
+ 
+         TRACE( "rollback: removing folder %s\n", debugstr_w(deepest->path) );
+-        if (!msi_remove_directory( package, deepest->path ))
++        if (msi_remove_directory( package, deepest->path ))
++            msi_remove_install_folder( package, deepest->path, TRUE );
++        else
+             TRACE( "folder %s kept (%lu)\n", debugstr_w(deepest->path), GetLastError() );
+         list_remove( &deepest->entry );
+         free( deepest->path );
+@@ -472,6 +484,77 @@ BOOL msi_create_full_path( MSIPACKAGE *package, const WCHAR *path )
+     return ret;
+ }
+ 
++/* create a folder for something that gets installed, and remember which levels of it are new */
++BOOL msi_create_install_folder( MSIPACKAGE *package, const WCHAR *path, BOOL persistent )
++{
++    const WCHAR *value = persistent ? L"1" : L"";
++    WCHAR *dir, *name, *p;
++    int count = 0;
++    BOOL ret;
++
++    record_dir_rollback( package, path );
++
++    if (!(dir = malloc( (lstrlenW( path ) + 2) * sizeof(WCHAR) ))) return FALSE;
++    lstrcpyW( dir, path );
++    PathAddBackslashW( dir );
++    while ((p = wcsrchr( dir, '\\' )) && p > dir)
++    {
++        *p = 0;
++        if (msi_get_file_attributes( package, dir ) != INVALID_FILE_ATTRIBUTES) break;
++        count++;
++    }
++
++    ret = msi_create_full_path( package, path );
++
++    if (ret && count && !msi_is_admin_install( package ) &&
++        (name = malloc( (lstrlenW( path ) + 2) * sizeof(WCHAR) )))
++    {
++        HKEY hkey = open_created_folders_key();
++
++        while (count--)
++        {
++            dir[lstrlenW( dir )] = '\\';
++            lstrcpyW( name, dir );
++            PathAddBackslashW( name );
++            RegSetValueExW( hkey, name, 0, REG_SZ, (const BYTE *)value, (lstrlenW( value ) + 1) * sizeof(WCHAR) );
++        }
++        RegCloseKey( hkey );
++        free( name );
++    }
++    free( dir );
++    return ret;
++}
++
++/* Remove a folder and its parents, as long as they are empty and were created by an installation. Folders of the
++ * CreateFolder table are persistent, they stay until the component that has asked for them is removed. */
++void msi_remove_install_folder( MSIPACKAGE *package, const WCHAR *path, BOOL persistent )
++{
++    HKEY hkey = open_created_folders_key();
++    WCHAR *name, *p, value[2];
++    DWORD size;
++
++    if (!(name = malloc( (lstrlenW( path ) + 2) * sizeof(WCHAR) ))) goto done;
++    lstrcpyW( name, path );
++    PathAddBackslashW( name );
++
++    for (;;)
++    {
++        size = sizeof(value);
++        if (RegQueryValueExW( hkey, name, NULL, NULL, (BYTE *)value, &size )) break;
++        if (value[0] == '1' && !persistent) break;
++        if (!msi_remove_directory( package, name ) &&
++            GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) break;
++        TRACE( "removed %s\n", debugstr_w(name) );
++        RegDeleteValueW( hkey, name );
++        name[lstrlenW( name ) - 1] = 0;
++        if (!(p = wcsrchr( name, '\\' ))) break;
++        p[1] = 0;
++    }
++    free( name );
++done:
++    RegCloseKey( hkey );
++}
++
+ static void file_update_ui( MSIPACKAGE *package, MSIFILE *f, const WCHAR *action )
+ {
+     MSIRECORD *uirow;
+@@ -707,8 +790,7 @@ static UINT create_folder( MSIPACKAGE *package, const WCHAR *dir )
+     folder = msi_get_loaded_folder( package, dir );
+     if (folder->State == FOLDER_STATE_UNINITIALIZED)
+     {
+-        record_dir_rollback( package, install_path );
+-        msi_create_full_path( package, install_path );
++        msi_create_install_folder( package, install_path, FALSE );
+         folder->State = FOLDER_STATE_CREATED;
+     }
+     return ERROR_SUCCESS;
+@@ -1450,7 +1532,8 @@ UINT ACTION_MoveFiles( MSIPACKAGE *package )
+     return rc;
+ }
+ 
+-static WCHAR *get_duplicate_filename( MSIPACKAGE *package, MSIRECORD *row, const WCHAR *file_key, const WCHAR *src )
++static WCHAR *get_duplicate_filename( MSIPACKAGE *package, MSIRECORD *row, const WCHAR *file_key, const WCHAR *src,
++                                      WCHAR **folder )
+ {
+     DWORD len;
+     WCHAR *dst_name, *dst_path, *dst;
+@@ -1495,17 +1578,17 @@ static WCHAR *get_duplicate_filename( MSIPACKAGE *package, MSIRECORD *row, const
+     }
+ 
+     dst = msi_build_directory_name( 2, dst_path, dst_name );
+-    msi_create_full_path( package, dst_path );
+ 
+     free( dst_name );
+-    free( dst_path );
++    if (folder) *folder = dst_path;
++    else free( dst_path );
+     return dst;
+ }
+ 
+ static UINT ITERATE_DuplicateFiles(MSIRECORD *row, LPVOID param)
+ {
+     MSIPACKAGE *package = param;
+-    LPWSTR dest;
++    LPWSTR dest, folder;
+     LPCWSTR file_key, component;
+     MSICOMPONENT *comp;
+     MSIRECORD *uirow;
+@@ -1537,7 +1620,7 @@ static UINT ITERATE_DuplicateFiles(MSIRECORD *row, LPVOID param)
+         return ERROR_SUCCESS;
+     }
+ 
+-    dest = get_duplicate_filename( package, row, file_key, file->TargetPath );
++    dest = get_duplicate_filename( package, row, file_key, file->TargetPath, &folder );
+     if (!dest)
+     {
+         WARN("Unable to get duplicate filename\n");
+@@ -1545,6 +1628,8 @@ static UINT ITERATE_DuplicateFiles(MSIRECORD *row, LPVOID param)
+     }
+ 
+     TRACE("Duplicating file %s to %s\n", debugstr_w(file->TargetPath), debugstr_w(dest));
++    msi_create_install_folder( package, folder, FALSE );
++    free( folder );
+     if (!msi_copy_file( package, file->TargetPath, dest, TRUE ))
+     {
+         WARN( "failed to copy file %s -> %s (%lu)\n",
+@@ -1583,7 +1668,7 @@ UINT ACTION_DuplicateFiles(MSIPACKAGE *package)
+ static UINT ITERATE_RemoveDuplicateFiles( MSIRECORD *row, LPVOID param )
+ {
+     MSIPACKAGE *package = param;
+-    LPWSTR dest;
++    LPWSTR dest, folder;
+     LPCWSTR file_key, component;
+     MSICOMPONENT *comp;
+     MSIRECORD *uirow;
+@@ -1615,7 +1700,7 @@ static UINT ITERATE_RemoveDuplicateFiles( MSIRECORD *row, LPVOID param )
+         return ERROR_SUCCESS;
+     }
+ 
+-    dest = get_duplicate_filename( package, row, file_key, file->TargetPath );
++    dest = get_duplicate_filename( package, row, file_key, file->TargetPath, &folder );
+     if (!dest)
+     {
+         WARN("Unable to get duplicate filename\n");
+@@ -1627,6 +1712,8 @@ static UINT ITERATE_RemoveDuplicateFiles( MSIRECORD *row, LPVOID param )
+     {
+         WARN( "failed to delete duplicate file %s (%lu)\n", debugstr_w(dest), GetLastError() );
+     }
++    msi_remove_install_folder( package, folder, FALSE );
++    free( folder );
+ 
+     uirow = MSI_CreateRecord( 9 );
+     MSI_RecordSetStringW( uirow, 1, MSI_RecordGetString( row, 1 ) );
+@@ -1679,16 +1766,47 @@ static BOOL verify_comp_for_removal(MSICOMPONENT *comp, UINT install_mode)
+     return FALSE;
+ }
+ 
++/* the name can have wildcards */
++static void remove_matching_files( MSIPACKAGE *package, const WCHAR *dir, const WCHAR *name )
++{
++    WCHAR *path = msi_build_directory_name( 2, dir, name ), *file;
++    WIN32_FIND_DATAW data;
++    HANDLE handle;
++
++    handle = msi_find_first_file( package, path, &data );
++    free( path );
++    if (handle == INVALID_HANDLE_VALUE) return;
++    do
++    {
++        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
++        file = msi_build_directory_name( 2, dir, data.cFileName );
++        TRACE("Deleting misc file: %s\n", debugstr_w(file));
++        msi_set_file_attributes( package, file, FILE_ATTRIBUTE_NORMAL );
++        if (!msi_delete_file( package, file ))
++            WARN( "failed to delete %s (%lu)\n", debugstr_w(file), GetLastError() );
++        free( file );
++    } while (msi_find_next_file( package, handle, &data ));
++    FindClose( handle );
++}
++
++struct remove_files
++{
++    MSIPACKAGE *package;
++    BOOL folders;  /* handle the rows without a file name */
++    BOOL removed;
++};
++
+ static UINT ITERATE_RemoveFiles(MSIRECORD *row, LPVOID param)
+ {
+-    MSIPACKAGE *package = param;
++    struct remove_files *remove = param;
++    MSIPACKAGE *package = remove->package;
+     MSICOMPONENT *comp;
+     MSIRECORD *uirow;
+     LPCWSTR component, dirprop;
+     UINT install_mode;
+-    LPWSTR dir = NULL, path = NULL, filename = NULL;
+-    DWORD size;
+-    UINT ret = ERROR_SUCCESS;
++    LPWSTR dir, filename;
++
++    if (MSI_RecordIsNull( row, 3 ) != remove->folders) return ERROR_SUCCESS;
+ 
+     component = MSI_RecordGetString(row, 2);
+     dirprop = MSI_RecordGetString(row, 4);
+@@ -1720,65 +1838,55 @@ static UINT ITERATE_RemoveFiles(MSIRECORD *row, LPVOID param)
+         WARN("directory property has no value\n");
+         return ERROR_SUCCESS;
+     }
+-    size = 0;
+-    if ((filename = wcsdup( MSI_RecordGetString(row, 3) )))
+-    {
+-        msi_reduce_to_long_filename( filename );
+-        size = lstrlenW( filename );
+-    }
+-    size += lstrlenW(dir) + 2;
+-    path = malloc(size * sizeof(WCHAR));
+-    if (!path)
+-    {
+-        ret = ERROR_OUTOFMEMORY;
+-        goto done;
+-    }
+ 
+-    if (filename)
++    if (remove->folders)
+     {
+-        lstrcpyW(path, dir);
+-        PathAddBackslashW(path);
+-        lstrcatW(path, filename);
+-
+-        TRACE("Deleting misc file: %s\n", debugstr_w(path));
+-        msi_delete_file( package, path );
++        TRACE("Removing misc directory: %s\n", debugstr_w(dir));
++        if (!msi_remove_directory( package, dir ))
++        {
++            free( dir );
++            return ERROR_SUCCESS;
++        }
++        remove->removed = TRUE;
++        msi_remove_install_folder( package, dir, FALSE );
+     }
+-    else
++    else if ((filename = msi_dup_record_field( row, 3 )))
+     {
+-        TRACE("Removing misc directory: %s\n", debugstr_w(dir));
+-        msi_remove_directory( package, dir );
++        msi_reduce_to_long_filename( filename );
++        remove_matching_files( package, dir, filename );
++        msi_remove_install_folder( package, dir, FALSE );
++        free( filename );
+     }
+ 
+-done:
+     uirow = MSI_CreateRecord( 9 );
+     MSI_RecordSetStringW( uirow, 1, MSI_RecordGetString(row, 1) );
+     MSI_RecordSetStringW( uirow, 9, dir );
+     MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
+     msiobj_release( &uirow->hdr );
+ 
+-    free(filename);
+-    free(path);
+     free(dir);
+-    return ret;
++    return ERROR_SUCCESS;
+ }
+ 
+-static void remove_folder( MSIFOLDER *folder )
++static UINT remove_misc_files( MSIPACKAGE *package, BOOL folders )
+ {
+-    FolderList *fl;
++    struct remove_files remove = { package, folders, FALSE };
++    MSIQUERY *view;
++    UINT r;
+ 
+-    LIST_FOR_EACH_ENTRY( fl, &folder->children, FolderList, entry )
++    if (MSI_DatabaseOpenViewW( package->db, L"SELECT * FROM `RemoveFile`", &view )) return ERROR_SUCCESS;
++    do
+     {
+-        remove_folder( fl->folder );
+-    }
+-    if (!folder->persistent && folder->State != FOLDER_STATE_REMOVED)
+-    {
+-        if (RemoveDirectoryW( folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
+-    }
++        /* a folder can be removed only after the folders in it, and the rows can have any order */
++        remove.removed = FALSE;
++        r = MSI_IterateRecords( view, NULL, ITERATE_RemoveFiles, &remove );
++    } while (!r && remove.removed);
++    msiobj_release( &view->hdr );
++    return r;
+ }
+ 
+ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
+ {
+-    MSIQUERY *view;
+     MSICOMPONENT *comp;
+     MSIFILE *file;
+     UINT r;
+@@ -1792,14 +1900,7 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
+         return ERROR_SUCCESS;
+     }
+ 
+-    r = MSI_DatabaseOpenViewW(package->db, L"SELECT * FROM `RemoveFile`", &view);
+-    if (r == ERROR_SUCCESS)
+-    {
+-        r = MSI_IterateRecords(view, NULL, ITERATE_RemoveFiles, package);
+-        msiobj_release(&view->hdr);
+-        if (r != ERROR_SUCCESS)
+-            return r;
+-    }
++    if ((r = remove_misc_files( package, FALSE ))) return r;
+ 
+     LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
+     {
+@@ -1867,9 +1968,9 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
+             msi_uninstall_assembly( package, comp );
+         else
+         {
+-            MSIFOLDER *folder = msi_get_loaded_folder( package, comp->Directory );
+-            if (folder) remove_folder( folder );
++            const WCHAR *folder = msi_get_target_folder( package, comp->Directory );
++            if (folder) msi_remove_install_folder( package, folder, FALSE );
+         }
+     }
+-    return ERROR_SUCCESS;
++    return remove_misc_files( package, TRUE );
+ }
+diff --git a/dlls/msi/install.c b/dlls/msi/install.c
+index 286443d..65bef48 100644
+--- a/dlls/msi/install.c
++++ b/dlls/msi/install.c
+@@ -566,6 +566,7 @@ UINT MSI_SetTargetPathW( MSIPACKAGE *package, LPCWSTR szFolder, LPCWSTR szFolder
+     DWORD attrib;
+     MSIFOLDER *folder;
+     MSIFILE *file;
++    MSICOMPONENT *comp;
+ 
+     TRACE("%p %s %s\n", package, debugstr_w(szFolder), debugstr_w(szFolderPath));
+ 
+@@ -583,14 +584,33 @@ UINT MSI_SetTargetPathW( MSIPACKAGE *package, LPCWSTR szFolder, LPCWSTR szFolder
+     LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
+     {
+         const WCHAR *dir;
+-        MSICOMPONENT *comp = file->Component;
+ 
++        comp = file->Component;
+         if (!comp->Enabled || msi_is_global_assembly( comp )) continue;
+ 
+         dir = msi_get_target_folder( package, comp->Directory );
+         free( file->TargetPath );
+         file->TargetPath = msi_build_directory_name( 2, dir, file->FileName );
+     }
++
++    if (msi_is_admin_install( package )) return ERROR_SUCCESS;
++
++    /* a component that is already installed in another folder is left alone, it can't be moved */
++    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
++    {
++        const WCHAR *dir;
++        WCHAR *installed;
++
++        if (comp->Installed != INSTALLSTATE_LOCAL || comp->ActionRequest != INSTALLSTATE_LOCAL) continue;
++        if (!(installed = msi_get_installed_folder( package, comp ))) continue;
++        if ((dir = msi_get_target_folder( package, comp->Directory )) && wcsicmp( dir, installed ))
++        {
++            TRACE("component %s stays in %s\n", debugstr_w(comp->Component), debugstr_w(installed));
++            comp->Action = INSTALLSTATE_UNKNOWN;
++            comp->ActionRequest = INSTALLSTATE_UNKNOWN;
++        }
++        free( installed );
++    }
+     return ERROR_SUCCESS;
+ }
+ 
+diff --git a/dlls/msi/msipriv.h b/dlls/msi/msipriv.h
+index 235f098..44f4dd4 100644
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -579,8 +579,7 @@ enum folder_state
+     FOLDER_STATE_UNINITIALIZED,
+     FOLDER_STATE_EXISTS,
+     FOLDER_STATE_CREATED,
+-    FOLDER_STATE_CREATED_PERSISTENT,
+-    FOLDER_STATE_REMOVED
++    FOLDER_STATE_CREATED_PERSISTENT
+ };
+ 
+ typedef struct tagMSIFOLDER
+@@ -595,7 +594,6 @@ typedef struct tagMSIFOLDER
+     LPWSTR ResolvedTarget;
+     LPWSTR ResolvedSource;
+     enum folder_state State;
+-    BOOL persistent;
+ } MSIFOLDER;
+ 
+ typedef struct tagFolderList
+@@ -1069,6 +1067,7 @@ extern int msi_get_property_int( MSIDATABASE *package, LPCWSTR prop, int def );
+ extern WCHAR *msi_resolve_source_folder(MSIPACKAGE *package, const WCHAR *name,
+                                         MSIFOLDER **folder) __WINE_DEALLOC(free) __WINE_MALLOC;
+ extern void msi_resolve_target_folder(MSIPACKAGE *package, const WCHAR *name, BOOL load_prop);
++extern WCHAR *msi_get_installed_folder( MSIPACKAGE *, MSICOMPONENT * );
+ extern WCHAR *msi_normalize_path(const WCHAR *) __WINE_DEALLOC(free) __WINE_MALLOC;
+ extern WCHAR *msi_resolve_file_source(MSIPACKAGE *package,
+                                       MSIFILE *file) __WINE_DEALLOC(free) __WINE_MALLOC;
+@@ -1131,6 +1130,9 @@ extern void msi_free_shared_dll_rollback( struct list * );
+ extern void msi_free_dir_rollback( MSIPACKAGE * );
+ extern BYTE *msi_get_file_version_info( MSIPACKAGE *, const WCHAR * );
+ extern BOOL msi_create_full_path( MSIPACKAGE *, const WCHAR * );
++extern BOOL msi_create_install_folder( MSIPACKAGE *, const WCHAR *, BOOL );
++extern void msi_remove_install_folder( MSIPACKAGE *, const WCHAR *, BOOL );
++extern BOOL msi_is_admin_install( MSIPACKAGE * );
+ extern DWORD msi_get_disk_file_size( MSIPACKAGE *, const WCHAR * );
+ extern VS_FIXEDFILEINFO *msi_get_disk_file_version( MSIPACKAGE *, const WCHAR * );
+ extern UINT msi_get_filehash( MSIPACKAGE *, const WCHAR *, MSIFILEHASHINFO * );
+diff --git a/dlls/msi/tests/action.c b/dlls/msi/tests/action.c
+index 82d950c..c0b1f80 100644
+--- a/dlls/msi/tests/action.c
++++ b/dlls/msi/tests/action.c
+@@ -5079,7 +5079,7 @@ static void test_create_remove_folder(void)
+     ok(!pf_exists("msitest\\second\\two.txt"), "file not removed\n");
+     ok(!pf_exists("msitest\\second"), "directory not removed\n");
+     ok(!pf_exists("msitest\\third"), "directory not removed\n");
+-    todo_wine ok(!pf_exists("msitest"), "directory not removed\n");
++    ok(!pf_exists("msitest"), "directory not removed\n");
+ 
+ error:
+     DeleteFileA("msitest\\first\\one.txt");
+@@ -5677,7 +5677,7 @@ static void test_create_remove_shortcut(void)
+ 
+     ok(!delete_pf("msitest\\shortcut.lnk", TRUE), "file not removed\n");
+     ok(!delete_pf("msitest\\target.txt", TRUE), "file not removed\n");
+-    todo_wine ok(!delete_pf("msitest", FALSE), "directory not removed\n");
++    ok(!delete_pf("msitest", FALSE), "directory not removed\n");
+ 
+ error:
+     DeleteFileA("msitest\\target.txt");
+diff --git a/dlls/msi/tests/install.c b/dlls/msi/tests/install.c
+index 1f71ee1..6fb3ae2 100644
+--- a/dlls/msi/tests/install.c
++++ b/dlls/msi/tests/install.c
+@@ -1469,7 +1469,10 @@ static const char au_directory_dat[] =
+     "MSITESTDIR\tTARGETDIR\tmsitest\n"
+     "LONGDIR\tMSITESTDIR\tLONGNA~1|long name\n"
+     "SPLITDIR\tMSITESTDIR\ttarget:source\n"
+-    "PROPDIR\tMSITESTDIR\tpropdir\n";
++    "PROPDIR\tMSITESTDIR\tpropdir\n"
++    "DATADIR\tMSITESTDIR\tdata\n"
++    "DATAINNER\tDATADIR\tinner\n"
++    "EMPTYDIR\tMSITESTDIR\tempty\n";
+ 
+ static const char au_file_dat[] =
+     "File\tComponent_\tFileName\tFileSize\tVersion\tLanguage\tAttributes\tSequence\n"
+@@ -1538,6 +1541,30 @@ static const char au_condition_dat[] =
+     "cond0\t0\t1\n"
+     "cond1\t1\t1\n";
+ 
++static const char au_custom_action_dat[] =
++    "Action\tType\tSource\tTarget\n"
++    "s72\ti2\tS64\tS0\n"
++    "CustomAction\tAction\n"
++    "MovePropDir\t35\tPROPDIR\t[MOVE]\n";
++
++static const char au_remove_file_dat[] =
++    "FileKey\tComponent_\tFileName\tDirProperty\tInstallMode\n"
++    "s72\ts72\tS255\ts72\ti2\n"
++    "RemoveFile\tFileKey\n"
++    "data\tmain\t\tDATADIR\t2\n"
++    "datainner\tmain\t\tDATAINNER\t2\n"
++    "datafiles\tmain\t*.*\tDATADIR\t2\n"
++    "innerfiles\tmain\t*\tDATAINNER\t2\n"
++    "logs\tmain\t*.log\tMSITESTDIR\t2\n"
++    "long\tmain\tab|a?.dat\tMSITESTDIR\t2\n"
++    "temp\tmain\t*.tmp\tMSITESTDIR\t1\n";
++
++static const char au_create_folder_dat[] =
++    "Directory_\tComponent_\n"
++    "s72\ts72\n"
++    "CreateFolder\tDirectory_\tComponent_\n"
++    "EMPTYDIR\tmain\n";
++
+ static const char au_media_dat[] =
+     "DiskId\tLastSequence\tDiskPrompt\tCabinet\tVolumeLabel\tSource\n"
+     "i2\ti4\tL64\tS255\tS32\tS72\n"
+@@ -1551,6 +1578,7 @@ static const char au_admin_exec_seq_dat[] =
+     "CostInitialize\t\t800\n"
+     "FileCost\t\t900\n"
+     "CostFinalize\t\t1000\n"
++    "MovePropDir\tMOVE\t1100\n"
+     "InstallValidate\t\t1400\n"
+     "InstallInitialize\t\t1500\n"
+     "InstallAdminPackage\t\t3900\n"
+@@ -1564,11 +1592,14 @@ static const char au_install_exec_seq_dat[] =
+     "CostInitialize\t\t800\n"
+     "FileCost\t\t900\n"
+     "CostFinalize\t\t1000\n"
++    "MovePropDir\tMOVE\t1100\n"
+     "InstallValidate\t\t1400\n"
+     "InstallInitialize\t\t1500\n"
+     "ProcessComponents\t\t1600\n"
+     "UnpublishFeatures\t\t1800\n"
+     "RemoveFiles\t\t3500\n"
++    "RemoveFolders\t\t3600\n"
++    "CreateFolders\t\t3700\n"
+     "InstallFiles\t\t4000\n"
+     "RegisterProduct\t\t6100\n"
+     "PublishFeatures\t\t6300\n"
+@@ -2364,6 +2395,9 @@ static const msi_table au_tables[] =
+     ADD_TABLE(au_feature),
+     ADD_TABLE(au_feature_comp),
+     ADD_TABLE(au_condition),
++    ADD_TABLE(au_create_folder),
++    ADD_TABLE(au_custom_action),
++    ADD_TABLE(au_remove_file),
+     ADD_TABLE(au_admin_exec_seq),
+     ADD_TABLE(au_install_exec_seq),
+     ADD_TABLE(property)
+@@ -6772,6 +6806,11 @@ static void test_admin_unpack(void)
+     ok( r == ERROR_SUCCESS, "got %u\n", r );
+     check_admin_image();
+ 
++    sprintf( cmdline, "%s MOVE=\"%s\\adminimage\\msitest\\propdir\"", admin, CURR_DIR );
++    r = MsiInstallProductA( msifile, cmdline );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_admin_image();
++
+     state = MsiQueryProductStateA( product );
+     ok( state == INSTALLSTATE_DEFAULT, "got %d\n", state );
+     state = MsiQueryFeatureStateA( product, "main" );
+@@ -6782,11 +6821,136 @@ static void test_admin_unpack(void)
+ 
+     r = MsiInstallProductA( msifile, "REMOVE=ALL" );
+     ok( r == ERROR_SUCCESS, "got %u\n", r );
+-    todo_wine ok( !file_exists_in( "installed", "msitest\\main.txt" ), "file not removed\n" );
++    ok( !file_exists_in( "installed", "msitest\\main.txt" ), "file not removed\n" );
+     state = MsiQueryProductStateA( product );
+     ok( state == INSTALLSTATE_UNKNOWN, "got %d\n", state );
+ 
+-    RemoveDirectoryA( "installed" );
++    delete_admin_unpack_package();
++}
++
++static BOOL get_folder_record( const char *path, char *value, DWORD size )
++{
++    char name[MAX_PATH];
++    HKEY hkey;
++    LSTATUS res;
++
++    if (RegOpenKeyExA( HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\Folders", 0,
++                       KEY_READ | KEY_WOW64_64KEY, &hkey )) return FALSE;
++    sprintf( name, "%s\\%s\\", CURR_DIR, path );
++    res = RegQueryValueExA( hkey, name, NULL, NULL, (BYTE *)value, &size );
++    RegCloseKey( hkey );
++    return !res;
++}
++
++static UINT install_product( const char *format )
++{
++    char cmdline[4 * MAX_PATH];
++
++    sprintf( cmdline, format, CURR_DIR, CURR_DIR, CURR_DIR );
++    return MsiInstallProductA( msifile, cmdline );
++}
++
++static void test_installed_folders(void)
++{
++    char value[8];
++    UINT r;
++
++    if (!is_process_elevated())
++    {
++        skip( "process is limited\n" );
++        return;
++    }
++
++    create_admin_unpack_package();
++    MsiSetInternalUI( INSTALLUILEVEL_NONE, NULL );
++
++    r = install_product( "REMOVE=ALL" );
++    ok( r == ERROR_UNKNOWN_PRODUCT, "got %u\n", r );
++
++    /* later runs use the folders of the installed components, whatever the command line says */
++    r = install_product( "MSITESTDIR=%s\\chosen\\sub PROPDIR=%s\\adminprop ADDLOCAL=main" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( file_exists_in( "chosen", "sub\\main.txt" ), "file not installed\n" );
++    ok( file_exists_in( "chosen", "sub\\target\\split.txt" ), "file not installed\n" );
++    ok( file_exists_in( "chosen", "sub\\empty" ), "folder not created\n" );
++    ok( file_exists_in( "adminprop", "prop.txt" ), "file not installed\n" );
++
++    r = install_product( "ADDLOCAL=high" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( file_exists_in( "chosen", "sub\\high.txt" ), "file not installed\n" );
++
++    r = install_product( "ADDLOCAL=hichild MSITESTDIR=%s\\wrong PROPDIR=%s\\wrong" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( file_exists_in( "chosen", "sub\\hichild.txt" ), "file not installed\n" );
++    ok( !file_exists_in( "wrong", "" ), "command line was used\n" );
++
++    /* an installed component is not moved */
++    r = install_product( "REINSTALL=ALL REINSTALLMODE=amus MOVE=%s\\wrong" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( file_exists_in( "adminprop", "prop.txt" ), "file was moved\n" );
++    ok( !file_exists_in( "wrong", "prop.txt" ), "file was moved\n" );
++
++    r = install_product( "REMOVE=ALL MSITESTDIR=%s\\wrong" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( !file_exists_in( "chosen", "sub\\main.txt" ), "file not removed\n" );
++    ok( !file_exists_in( "chosen", "sub" ), "folder not removed\n" );
++    ok( !file_exists_in( "chosen", "" ), "parent folder not removed\n" );
++    ok( !file_exists_in( "adminprop", "" ), "folder not removed\n" );
++
++    /* only folders that the installer has created are removed */
++    CreateDirectoryA( "chosen", NULL );
++    CreateDirectoryA( "adminprop", NULL );
++    r = install_product( "MSITESTDIR=%s\\chosen\\sub PROPDIR=%s\\adminprop ADDLOCAL=main" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( !get_folder_record( "chosen", value, sizeof(value) ), "folder is recorded\n" );
++    ok( !get_folder_record( "adminprop", value, sizeof(value) ), "folder is recorded\n" );
++    ok( get_folder_record( "chosen\\sub", value, sizeof(value) ), "folder is not recorded\n" );
++    ok( !strcmp( value, "1" ), "got %s\n", debugstr_a(value) );
++    ok( get_folder_record( "chosen\\sub\\empty", value, sizeof(value) ), "folder is not recorded\n" );
++    ok( !strcmp( value, "1" ), "got %s\n", debugstr_a(value) );
++    ok( get_folder_record( "chosen\\sub\\target", value, sizeof(value) ), "folder is not recorded\n" );
++    ok( !value[0], "got %s\n", debugstr_a(value) );
++
++    r = install_product( "REMOVE=ALL" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( !file_exists_in( "chosen", "sub" ), "folder not removed\n" );
++    ok( !get_folder_record( "chosen\\sub", value, sizeof(value) ), "folder is still recorded\n" );
++    ok( RemoveDirectoryA( "chosen" ), "folder was removed, error %lu\n", GetLastError() );
++    ok( RemoveDirectoryA( "adminprop" ), "folder was removed, error %lu\n", GetLastError() );
++
++    /* additional files */
++    r = install_product( "MSITESTDIR=%s\\chosen ADDLOCAL=main" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    CreateDirectoryA( "chosen\\data", NULL );
++    CreateDirectoryA( "chosen\\data\\inner", NULL );
++    CreateDirectoryA( "chosen\\folder.log", NULL );
++    create_file( "chosen\\data\\noext", 10 );
++    create_file( "chosen\\data\\readonly.txt", 10 );
++    SetFileAttributesA( "chosen\\data\\readonly.txt", FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN );
++    create_file( "chosen\\data\\inner\\file", 10 );
++    create_file( "chosen\\one.log", 10 );
++    create_file( "chosen\\a1.dat", 10 );
++    create_file( "chosen\\a12.dat", 10 );
++    create_file( "chosen\\one.tmp", 10 );
++
++    r = install_product( "REINSTALL=main" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( !file_exists_in( "chosen", "one.tmp" ), "file not removed\n" );
++    ok( file_exists_in( "chosen", "one.log" ), "file removed\n" );
++    ok( file_exists_in( "chosen", "data\\noext" ), "file removed\n" );
++    create_file( "chosen\\two.tmp", 10 );
++
++    r = install_product( "REMOVE=ALL" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( !file_exists_in( "chosen", "main.txt" ), "file not removed\n" );
++    ok( !file_exists_in( "chosen", "data" ), "folder not removed\n" );
++    ok( !file_exists_in( "chosen", "one.log" ), "file not removed\n" );
++    ok( !file_exists_in( "chosen", "a1.dat" ), "file not removed\n" );
++    ok( DeleteFileA( "chosen\\a12.dat" ), "file removed\n" );
++    ok( DeleteFileA( "chosen\\two.tmp" ), "file removed\n" );
++    ok( RemoveDirectoryA( "chosen\\folder.log" ), "folder removed\n" );
++    ok( RemoveDirectoryA( "chosen" ), "folder is not empty, error %lu\n", GetLastError() );
++
+     delete_admin_unpack_package();
+ }
+ 
+@@ -6866,7 +7030,6 @@ static void test_feature_selection(void)
+         winetest_pop_context();
+     }
+ 
+-    RemoveDirectoryA( "installed" );
+     delete_admin_unpack_package();
+ }
+ 
+@@ -7141,6 +7304,7 @@ START_TEST(install)
+     test_feature_tree();
+     test_admin_unpack();
+     test_feature_selection();
++    test_installed_folders();
+     test_deferred_action();
+     test_wow64();
+     test_source_resolution();
