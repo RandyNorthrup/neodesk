@@ -1,18 +1,3 @@
-From: Randy Northrup <randy@neodesk.org>
-Date: Thu, 31 Dec 2026 17:10:00 -0800
-Subject: [PATCH] winewayland, comdlg32, explorerframe: Use native XDG FileChooser portal for Open/Save dialogs and hide "/" in fallback Places.
-
-Route Windows IFileOpenDialog / IFileSaveDialog and GetOpenFileName / GetSaveFileName
-through the desktop XDG FileChooser portal (org.freedesktop.portal.Desktop, with direct
-fallback to org.freedesktop.impl.portal.desktop.neodesk), exporting the Wayland
-xdg_toplevel handle via zxdg_exporter_v2 so the NeoDesk File Explorer dialog attaches
-modally to the Windows parent window.
-
-Apps that add custom controls (IFileDialogCustomize) or Win32 hooks/templates
-(OFN_ENABLEHOOK / OFN_ENABLETEMPLATE*) remain on Wine's built-in dialog, where the
-Linux root entry "/" (CLSID_UnixFolder / CLSID_UnixDosFolder) is now filtered out of
-the Places tree and Look-in dropdown.
-
 diff --git a/dlls/comdlg32/Makefile.in b/dlls/comdlg32/Makefile.in
 index 4de12ae..4f9ce12 100644
 --- a/dlls/comdlg32/Makefile.in
@@ -57,7 +42,7 @@ index b311565..d90d957 100644
  		actctx.cbSize = sizeof(actctx);
  		actctx.hModule = COMDLG32_hInstance;
 diff --git a/dlls/comdlg32/filedlg.c b/dlls/comdlg32/filedlg.c
-index de7e938..b96e8e2 100644
+index de7e938..120b746 100644
 --- a/dlls/comdlg32/filedlg.c
 +++ b/dlls/comdlg32/filedlg.c
 @@ -62,6 +62,7 @@
@@ -68,7 +53,7 @@ index de7e938..b96e8e2 100644
  #include "cderr.h"
  #include "shellapi.h"
  #include "shlobj.h"
-@@ -532,6 +533,332 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
+@@ -532,6 +533,334 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
   *
   * Call GetFileName95 with this structure and clean the memory.
   */
@@ -99,6 +84,8 @@ index de7e938..b96e8e2 100644
 +    HRESULT hr;
 +
 +    if (flags & (OFN_ENABLEHOOK | OFN_ENABLETEMPLATE | OFN_ENABLETEMPLATEHANDLE))
++        return FALSE;
++    if (dlg_type == OPEN_DIALOG && (!(flags & OFN_FILEMUSTEXIST) || (flags & OFN_CREATEPROMPT)))
 +        return FALSE;
 +
 +    memset(&req, 0, sizeof(req));
@@ -401,7 +388,7 @@ index de7e938..b96e8e2 100644
  static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
  {
      WCHAR *current_dir = NULL;
-@@ -545,17 +872,20 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
+@@ -545,17 +874,20 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
          GetCurrentDirectoryW(MAX_PATH, current_dir);
      }
  
@@ -432,7 +419,7 @@ index de7e938..b96e8e2 100644
      }
  
      /* set the lpstrFileTitle */
-@@ -3330,6 +3660,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
+@@ -3330,6 +3662,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
      {
        while (S_OK == IEnumIDList_Next(lpeRoot, 1, &pidlTmp, NULL))
        {
@@ -450,7 +437,7 @@ index de7e938..b96e8e2 100644
  
  	/* If the unixfs extension is rooted, we don't expand the drives by default */
 diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
-index 632648f..f3e347f 100644
+index 632648f..1630cb0 100644
 --- a/dlls/comdlg32/itemdlg.c
 +++ b/dlls/comdlg32/itemdlg.c
 @@ -32,6 +32,7 @@
@@ -469,7 +456,44 @@ index 632648f..f3e347f 100644
      IExplorerBrowser *peb;
      DWORD ebevents_cookie;
  
-@@ -3865,17 +3867,251 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
+@@ -286,6 +288,36 @@ static void events_OnTypeChange(FileDialogImpl *This)
+         DeactivateActCtx(0, ctx_cookie);
+ }
+ 
++static HRESULT events_OnOverwrite_native(FileDialogImpl *This, IShellItem *shellitem,
++                                         FDE_OVERWRITE_RESPONSE *response_out)
++{
++    ULONG_PTR ctx_cookie = 0;
++    events_client *cursor;
++    HRESULT hr = S_OK;
++    FDE_OVERWRITE_RESPONSE response = FDEOR_DEFAULT;
++    TRACE("%p %p\n", This, shellitem);
++
++    if (This->user_actctx != INVALID_HANDLE_VALUE)
++        ActivateActCtx(This->user_actctx, &ctx_cookie);
++
++    LIST_FOR_EACH_ENTRY(cursor, &This->events_clients, events_client, entry)
++    {
++        TRACE("Notifying %p\n", cursor);
++        hr = IFileDialogEvents_OnOverwrite(cursor->pfde, (IFileDialog*)&This->IFileDialog2_iface, shellitem, &response);
++        TRACE("<-- hr=%lx response=%u\n", hr, response);
++        if (FAILED(hr) && hr != E_NOTIMPL)
++            break;
++    }
++
++    if (This->user_actctx != INVALID_HANDLE_VALUE)
++        DeactivateActCtx(0, ctx_cookie);
++
++    if (hr == E_NOTIMPL)
++        hr = S_OK;
++    *response_out = response;
++    return hr;
++}
++
+ static HRESULT events_OnOverwrite(FileDialogImpl *This, IShellItem *shellitem)
+ {
+     ULONG_PTR ctx_cookie = 0;
+@@ -3865,17 +3897,282 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
      return FALSE;
  }
  
@@ -485,8 +509,12 @@ index 632648f..f3e347f 100644
 +    HRESULT hr;
 +    UINT i;
 +
-+    /* Stay on Wine's dialog when the app added custom controls via IFileDialogCustomize */
++    /* Stay on Wine's dialog when the app added custom controls via IFileDialogCustomize
++     * or asks for an Open dialog that allows nonexistent filenames / create prompt. */
 +    if (!list_empty(&This->cctrls))
++        return E_NOTIMPL;
++    if (This->dlg_type == ITEMDLG_TYPE_OPEN && !(This->options & FOS_PICKFOLDERS) &&
++        (!(This->options & FOS_FILEMUSTEXIST) || (This->options & FOS_CREATEPROMPT)))
 +        return E_NOTIMPL;
 +
 +    memset(&req, 0, sizeof(req));
@@ -562,14 +590,41 @@ index 632648f..f3e347f 100644
 +            if (req.is_save && res.path_count > 0)
 +            {
 +                WCHAR *save_final = neodesk_apply_save_extension(res.paths[0], This->default_ext, active_spec);
++                BOOL overwrite_ok = TRUE;
 +                if (!save_final)
 +                {
 +                    neodesk_free_chooser_result(&res);
 +                    hr = E_OUTOFMEMORY;
 +                    break;
 +                }
-+                if (!neodesk_confirm_save_overwrite(parent, This->custom_title, res.paths[0], save_final,
-+                                                    (This->options & FOS_OVERWRITEPROMPT) != 0))
++                if (This->options & FOS_OVERWRITEPROMPT)
++                {
++                    DWORD attrs = GetFileAttributesW(save_final);
++                    BOOL target_exists = (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY));
++                    FDE_OVERWRITE_RESPONSE ow_resp = FDEOR_DEFAULT;
++                    if (target_exists && !list_empty(&This->events_clients))
++                    {
++                        IShellItem *psi_target = NULL;
++                        if (SUCCEEDED(SHCreateItemFromParsingName(save_final, NULL, &IID_IShellItem, (void **)&psi_target)))
++                        {
++                            HRESULT ow_hr = events_OnOverwrite_native(This, psi_target, &ow_resp);
++                            IShellItem_Release(psi_target);
++                            if (InterlockedCompareExchange(&cancel.cancelled, 0, 0))
++                            {
++                                free(save_final);
++                                neodesk_free_chooser_result(&res);
++                                hr = cancel.close_hr;
++                                break;
++                            }
++                            if (FAILED(ow_hr) || ow_resp == FDEOR_REFUSE)
++                                overwrite_ok = FALSE;
++                        }
++                    }
++                    if (overwrite_ok && ow_resp == FDEOR_DEFAULT)
++                        overwrite_ok = neodesk_confirm_save_overwrite(parent, This->custom_title, res.paths[0],
++                                                                      save_final, TRUE);
++                }
++                if (!overwrite_ok)
 +                {
 +                    WCHAR dir_buf[MAX_PATH];
 +                    const WCHAR *fname = PathFindFileNameW(save_final);
@@ -722,7 +777,7 @@ index 632648f..f3e347f 100644
      if (COMDLG32_hActCtx != INVALID_HANDLE_VALUE)
          ActivateActCtx(COMDLG32_hActCtx, &ctx_cookie);
  
-@@ -4408,6 +4644,11 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
+@@ -4408,6 +4705,11 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
  
      if(This->dlg_hwnd)
          EndDialog(This->dlg_hwnd, hr);
@@ -1459,10 +1514,10 @@ index 0000000..2f4ca12
 +#endif /* __COMDLG32_NEODESK_CHOOSER_H */
 diff --git a/dlls/comdlg32/portal.c b/dlls/comdlg32/portal.c
 new file mode 100644
-index 0000000..14d4df0
+index 0000000..6d94232
 --- /dev/null
 +++ b/dlls/comdlg32/portal.c
-@@ -0,0 +1,1290 @@
+@@ -0,0 +1,1337 @@
 +/*
 + * Native XDG FileChooser portal backend for comdlg32
 + *
@@ -1654,14 +1709,20 @@ index 0000000..14d4df0
 +    free(d->accept_label);
 +    free(d->current_folder);
 +    free(d->current_name);
-+    for (i = 0; i < d->filter_count; i++)
++    if (d->filters)
 +    {
-+        free(d->filters[i].name);
-+        for (j = 0; j < d->filters[i].glob_count; j++)
-+            free(d->filters[i].globs[j]);
-+        free(d->filters[i].globs);
++        for (i = 0; i < d->filter_count; i++)
++        {
++            free(d->filters[i].name);
++            if (d->filters[i].globs)
++            {
++                for (j = 0; j < d->filters[i].glob_count; j++)
++                    free(d->filters[i].globs[j]);
++                free(d->filters[i].globs);
++            }
++        }
++        free(d->filters);
 +    }
-+    free(d->filters);
 +    memset(d, 0, sizeof(*d));
 +}
 +
@@ -1713,7 +1774,7 @@ index 0000000..14d4df0
 +
 +static BOOL parse_req_buf(const char *buf, UINT32 len, UINT32 flags, struct portal_req_data *d)
 +{
-+    UINT32 off = 0, i, j;
++    UINT32 off = 0, fcount = 0, i, j;
 +
 +    memset(d, 0, sizeof(*d));
 +    d->flags = flags;
@@ -1724,24 +1785,27 @@ index 0000000..14d4df0
 +    if (!read_cstr(buf, len, &off, &d->accept_label)) goto fail;
 +    if (!read_cstr(buf, len, &off, &d->current_folder)) goto fail;
 +    if (!read_cstr(buf, len, &off, &d->current_name)) goto fail;
-+    if (!read_u32(buf, len, &off, &d->filter_count)) goto fail;
++    if (!read_u32(buf, len, &off, &fcount)) goto fail;
 +    if (!read_u32(buf, len, &off, &d->current_filter_idx)) goto fail;
 +
-+    if (d->filter_count > 512) goto fail;
-+    if (d->filter_count)
++    if (fcount > 512) goto fail;
++    if (fcount)
 +    {
-+        d->filters = calloc(d->filter_count, sizeof(*d->filters));
++        d->filters = calloc(fcount, sizeof(*d->filters));
 +        if (!d->filters) goto fail;
-+        for (i = 0; i < d->filter_count; i++)
++        d->filter_count = fcount;
++        for (i = 0; i < fcount; i++)
 +        {
++            UINT32 gcount = 0;
 +            if (!read_cstr(buf, len, &off, &d->filters[i].name)) goto fail;
-+            if (!read_u32(buf, len, &off, &d->filters[i].glob_count)) goto fail;
-+            if (d->filters[i].glob_count > 256) goto fail;
-+            if (d->filters[i].glob_count)
++            if (!read_u32(buf, len, &off, &gcount)) goto fail;
++            if (gcount > 256) goto fail;
++            if (gcount)
 +            {
-+                d->filters[i].globs = calloc(d->filters[i].glob_count, sizeof(char *));
++                d->filters[i].globs = calloc(gcount, sizeof(char *));
 +                if (!d->filters[i].globs) goto fail;
-+                for (j = 0; j < d->filters[i].glob_count; j++)
++                d->filters[i].glob_count = gcount;
++                for (j = 0; j < gcount; j++)
 +                {
 +                    if (!read_cstr(buf, len, &off, &d->filters[i].globs[j])) goto fail;
 +                }
@@ -2303,7 +2367,7 @@ index 0000000..14d4df0
 +
 +    if (has_desktop)
 +    {
-+        char token[64], portal_owner[128], match[384];
++        char token[64], portal_owner[128], match[384], owner_match[384];
 +        const char *returned_path = NULL;
 +        const char *reply_sender = NULL;
 +
@@ -2315,6 +2379,16 @@ index 0000000..14d4df0
 +                 "type='signal',sender='%s',interface='org.freedesktop.portal.Request',member='Response'",
 +                 portal_owner);
 +        p_dbus_bus_add_match(conn, match, &err);
++        if (p_dbus_error_is_set(&err))
++        {
++            p_dbus_error_free(&err);
++            goto unavailable;
++        }
++        snprintf(owner_match, sizeof(owner_match),
++                 "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
++                 "member='NameOwnerChanged',arg0='%s',arg2=''",
++                 portal_owner);
++        p_dbus_bus_add_match(conn, owner_match, &err);
 +        if (p_dbus_error_is_set(&err))
 +        {
 +            p_dbus_error_free(&err);
@@ -2395,6 +2469,34 @@ index 0000000..14d4df0
 +                        parse_portal_response(req, incoming);
 +                        p_dbus_message_unref(incoming);
 +                        goto done;
++                    }
++                }
++                else if (p_dbus_message_is_signal(incoming, "org.freedesktop.DBus", "NameOwnerChanged"))
++                {
++                    const char *sig_sender = p_dbus_message_get_sender(incoming);
++                    DBusMessageIter siter;
++                    if (sig_sender && !strcmp(sig_sender, "org.freedesktop.DBus") &&
++                        p_dbus_message_iter_init(incoming, &siter) &&
++                        p_dbus_message_iter_get_arg_type(&siter) == DBUS_TYPE_STRING)
++                    {
++                        const char *changed_name = NULL, *old_owner = NULL, *new_owner = NULL;
++                        p_dbus_message_iter_get_basic(&siter, &changed_name);
++                        if (p_dbus_message_iter_next(&siter) &&
++                            p_dbus_message_iter_get_arg_type(&siter) == DBUS_TYPE_STRING)
++                        {
++                            p_dbus_message_iter_get_basic(&siter, &old_owner);
++                            if (p_dbus_message_iter_next(&siter) &&
++                                p_dbus_message_iter_get_arg_type(&siter) == DBUS_TYPE_STRING)
++                            {
++                                p_dbus_message_iter_get_basic(&siter, &new_owner);
++                                if (changed_name && !strcmp(changed_name, portal_owner) &&
++                                    new_owner && !new_owner[0])
++                                {
++                                    p_dbus_message_unref(incoming);
++                                    goto cancelled;
++                                }
++                            }
++                        }
 +                    }
 +                }
 +                else if (p_dbus_message_is_signal(incoming, DBUS_INTERFACE_LOCAL, "Disconnected"))
@@ -3030,3 +3132,209 @@ index b515c87..6a0cade 100644
      BOOL neutron_modal;
      BOOL neutron_modal_unsent;   /* NEUTRON dialog-proto keep-focus: modal for Win32, not sent (wmfix) */
      BOOL neutron_unmin_token;   /* NEUTRON unminimize-activate: an activation was asked for this xdg_toplevel */
+diff --git a/dlls/winewayland.drv/xdg-foreign-unstable-v2.xml b/dlls/winewayland.drv/xdg-foreign-unstable-v2.xml
+new file mode 100644
+index 0000000..cc3271d
+--- /dev/null
++++ b/dlls/winewayland.drv/xdg-foreign-unstable-v2.xml
+@@ -0,0 +1,200 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="xdg_foreign_unstable_v2">
++
++  <copyright>
++    Copyright © 2015-2016 Red Hat Inc.
++
++    Permission is hereby granted, free of charge, to any person obtaining a
++    copy of this software and associated documentation files (the "Software"),
++    to deal in the Software without restriction, including without limitation
++    the rights to use, copy, modify, merge, publish, distribute, sublicense,
++    and/or sell copies of the Software, and to permit persons to whom the
++    Software is furnished to do so, subject to the following conditions:
++
++    The above copyright notice and this permission notice (including the next
++    paragraph) shall be included in all copies or substantial portions of the
++    Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++    DEALINGS IN THE SOFTWARE.
++  </copyright>
++
++  <description summary="Protocol for exporting xdg surface handles">
++    This protocol specifies a way for making it possible to reference a surface
++    of a different client. With such a reference, a client can, by using the
++    interfaces provided by this protocol, manipulate the relationship between
++    its own surfaces and the surface of some other client. For example, stack
++    some of its own surface above the other clients surface.
++
++    In order for a client A to get a reference of a surface of client B, client
++    B must first export its surface using xdg_exporter.export_toplevel. Upon
++    doing this, client B will receive a handle (a unique string) that it may
++    share with client A in some way (for example D-Bus). After client A has
++    received the handle from client B, it may use xdg_importer.import_toplevel
++    to create a reference to the surface client B just exported. See the
++    corresponding requests for details.
++
++    A possible use case for this is out-of-process dialogs. For example when a
++    sandboxed client without file system access needs the user to select a file
++    on the file system, given sandbox environment support, it can export its
++    surface, passing the exported surface handle to an unsandboxed process that
++    can show a file browser dialog and stack it above the sandboxed client's
++    surface.
++
++    Warning! The protocol described in this file is experimental and backward
++    incompatible changes may be made. Backward compatible changes may be added
++    together with the corresponding interface version bump. Backward
++    incompatible changes are done by bumping the version number in the protocol
++    and interface names and resetting the interface version. Once the protocol
++    is to be declared stable, the 'z' prefix and the version number in the
++    protocol and interface names are removed and the interface version number is
++    reset.
++  </description>
++
++  <interface name="zxdg_exporter_v2" version="1">
++    <description summary="interface for exporting surfaces">
++      A global interface used for exporting surfaces that can later be imported
++      using xdg_importer.
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the xdg_exporter object">
++	Notify the compositor that the xdg_exporter object will no longer be
++	used.
++      </description>
++    </request>
++
++    <enum name="error">
++      <description summary="error values">
++        These errors can be emitted in response to invalid xdg_exporter
++        requests.
++      </description>
++      <entry name="invalid_surface" value="0" summary="surface is not an xdg_toplevel"/>
++    </enum>
++
++    <request name="export_toplevel">
++      <description summary="export a toplevel surface">
++	The export_toplevel request exports the passed surface so that it can later be
++	imported via xdg_importer. When called, a new xdg_exported object will
++	be created and xdg_exported.handle will be sent immediately. See the
++	corresponding interface and event for details.
++
++	A surface may be exported multiple times, and each exported handle may
++	be used to create an xdg_imported multiple times. Only xdg_toplevel
++        equivalent surfaces may be exported, otherwise an invalid_surface
++        protocol error is sent.
++      </description>
++      <arg name="id" type="new_id" interface="zxdg_exported_v2"
++	   summary="the new xdg_exported object"/>
++      <arg name="surface" type="object" interface="wl_surface"
++	   summary="the surface to export"/>
++    </request>
++  </interface>
++
++  <interface name="zxdg_importer_v2" version="1">
++    <description summary="interface for importing surfaces">
++      A global interface used for importing surfaces exported by xdg_exporter.
++      With this interface, a client can create a reference to a surface of
++      another client.
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the xdg_importer object">
++	Notify the compositor that the xdg_importer object will no longer be
++	used.
++      </description>
++    </request>
++
++    <request name="import_toplevel">
++      <description summary="import a toplevel surface">
++	The import_toplevel request imports a surface from any client given a handle
++	retrieved by exporting said surface using xdg_exporter.export_toplevel.
++	When called, a new xdg_imported object will be created. This new object
++	represents the imported surface, and the importing client can
++	manipulate its relationship using it. See xdg_imported for details.
++      </description>
++      <arg name="id" type="new_id" interface="zxdg_imported_v2"
++	   summary="the new xdg_imported object"/>
++      <arg name="handle" type="string"
++	   summary="the exported surface handle"/>
++    </request>
++  </interface>
++
++  <interface name="zxdg_exported_v2" version="1">
++    <description summary="an exported surface handle">
++      An xdg_exported object represents an exported reference to a surface. The
++      exported surface may be referenced as long as the xdg_exported object not
++      destroyed. Destroying the xdg_exported invalidates any relationship the
++      importer may have established using xdg_imported.
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="unexport the exported surface">
++	Revoke the previously exported surface. This invalidates any
++	relationship the importer may have set up using the xdg_imported created
++	given the handle sent via xdg_exported.handle.
++      </description>
++    </request>
++
++    <event name="handle">
++      <description summary="the exported surface handle">
++	The handle event contains the unique handle of this exported surface
++	reference. It may be shared with any client, which then can use it to
++	import the surface by calling xdg_importer.import_toplevel. A handle
++	may be used to import the surface multiple times.
++      </description>
++      <arg name="handle" type="string" summary="the exported surface handle"/>
++    </event>
++  </interface>
++
++  <interface name="zxdg_imported_v2" version="1">
++    <description summary="an imported surface handle">
++      An xdg_imported object represents an imported reference to surface exported
++      by some client. A client can use this interface to manipulate
++      relationships between its own surfaces and the imported surface.
++    </description>
++
++    <enum name="error">
++      <description summary="error values">
++        These errors can be emitted in response to invalid xdg_imported
++        requests.
++      </description>
++      <entry name="invalid_surface" value="0" summary="surface is not an xdg_toplevel"/>
++    </enum>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the xdg_imported object">
++	Notify the compositor that it will no longer use the xdg_imported
++	object. Any relationship that may have been set up will at this point
++	be invalidated.
++      </description>
++    </request>
++
++    <request name="set_parent_of">
++      <description summary="set as the parent of some surface">
++        Set the imported surface as the parent of some surface of the client.
++        The passed surface must be an xdg_toplevel equivalent, otherwise an
++        invalid_surface protocol error is sent. Calling this function sets up
++        a surface to surface relation with the same stacking and positioning
++        semantics as xdg_toplevel.set_parent.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"
++	   summary="the child surface"/>
++    </request>
++
++    <event name="destroyed">
++      <description summary="the imported surface handle has been destroyed">
++	The imported surface handle has been destroyed and any relationship set
++	up has been invalidated. This may happen for various reasons, for
++	example if the exported surface or the exported surface handle has been
++	destroyed, if the handle used for importing was invalid.
++      </description>
++    </event>
++  </interface>
++
++</protocol>
