@@ -1101,15 +1101,18 @@ impl NetworkFlyout {
         section.append(&row);
 
         let updating = Rc::new(Cell::new(false));
-        let flyout = self.clone();
+        let weak = self.weak();
         let status_sw = status_lbl;
         toggle_sw.connect_state_set(move |sw, desired| {
             if updating.get() {
                 return glib::Propagation::Proceed;
             }
+            let Some(inner) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let flyout = NetworkFlyout(inner);
             sw.set_sensitive(false);
             status_sw.set_label(if desired { "Turning on…" } else { "Turning off…" });
-            let flyout = flyout.clone();
             let sw_done = sw.clone();
             let status_done = status_sw.clone();
             let updating_done = Rc::clone(&updating);
