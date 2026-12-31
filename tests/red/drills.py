@@ -3522,6 +3522,15 @@ DRILLS = [
         r"a_session_after_a_crash_starts_from_nothing",
     ),
     Drill(
+        "neodesk-comp-x11-pictures-take-no-memory",
+        "an X11 window that draws all the time, as games do, takes no more memory with every picture",
+        "crates/neodesk-comp/src/xwayland.rs",
+        "            states.cached_state.get::<XWaylandShellCachedState>().pending().serial = None;\n",
+        "            let _ = states.cached_state.get::<XWaylandShellCachedState>().pending().serial;\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor"),
+        r"x11_windows_take_no_more_memory_while_they_draw",
+    ),
+    Drill(
         "neodesk-comp-menus-close",
         "a menu closes with a click on the bar, on the desktop, or into another app",
         "crates/neodesk-comp/src/handlers.rs",

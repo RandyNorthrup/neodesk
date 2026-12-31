@@ -15,7 +15,7 @@ use smithay::desktop::Window;
 use smithay::desktop::space::RenderZindex;
 use smithay::reexports::x11rb::properties::WmHintsState;
 use smithay::utils::{Logical, Rectangle};
-use smithay::wayland::compositor::CompositorClientState;
+use smithay::wayland::compositor::{CompositorClientState, with_states};
 use smithay::wayland::selection::SelectionTarget;
 use smithay::wayland::selection::data_device::{
     clear_data_device_selection, current_data_device_selection_userdata, request_data_device_client_selection,
@@ -25,7 +25,7 @@ use smithay::wayland::selection::primary_selection::{
     clear_primary_selection, current_primary_selection_userdata, request_primary_client_selection,
     set_primary_selection,
 };
-use smithay::wayland::xwayland_shell::XWaylandShellHandler;
+use smithay::wayland::xwayland_shell::{XWaylandShellCachedState, XWaylandShellHandler};
 use smithay::xwayland::xwm::{Reorder, ResizeEdge, XwmId};
 use smithay::xwayland::{X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler};
 
@@ -111,9 +111,15 @@ impl XWaylandShellHandler for NeoDeskComp {
     fn surface_associated(
         &mut self,
         _xwm: XwmId,
-        _wl_surface: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+        wl_surface: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
         surface: X11Surface,
     ) {
+        // The serial has done its work, which was to find the X11 window of this surface. Smithay leaves it in the
+        // surface and would file the surface under it again with every picture that the window draws. Each time takes
+        // memory until the window closes (Smithay/smithay#2310).
+        with_states(&wl_surface, |states| {
+            states.cached_state.get::<XWaylandShellCachedState>().pending().serial = None;
+        });
         // Re-apply keyboard focus once XWayland associates a `wl_surface` with the currently
         // focused X11 window so `wl_keyboard::enter` is delivered alongside `WM_TAKE_FOCUS`.
         if let Some(keyboard) = self.seat.get_keyboard()

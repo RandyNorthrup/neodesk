@@ -21,6 +21,11 @@ use std::time::{Duration, Instant};
 
 use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
 use neodesk_core::compositor::{Backend, Mode, MonitorConfig};
+use smithay::reexports::x11rb::connection::Connection as _;
+use smithay::reexports::x11rb::protocol::xproto::{
+    ChangeGCAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, Rectangle as X11Rectangle, WindowClass,
+};
+use smithay::reexports::x11rb::rust_connection::RustConnection;
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
     wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
@@ -102,6 +107,19 @@ fn spawn_headless_with(
     scale: &str,
     extra: &[&str],
 ) -> Result<(CompGuard, PathBuf, PathBuf), Box<dyn Error>> {
+    spawn_headless_in(runtime, config_home, state_home, wayland_name, scale, extra, &[])
+}
+
+/// [`spawn_headless_with`] with more environment variables.
+fn spawn_headless_in(
+    runtime: &Path,
+    config_home: &Path,
+    state_home: &Path,
+    wayland_name: &str,
+    scale: &str,
+    extra: &[&str],
+    environment: &[(&str, &str)],
+) -> Result<(CompGuard, PathBuf, PathBuf), Box<dyn Error>> {
     std::fs::create_dir_all(runtime)?;
     std::fs::create_dir_all(config_home)?;
     std::fs::create_dir_all(state_home)?;
@@ -132,6 +150,7 @@ fn spawn_headless_with(
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .envs(environment.iter().copied())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
@@ -6998,5 +7017,137 @@ fn sibling_split_defers_left_tile_until_resized_buffer_commits() -> TestResult {
     s1.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// Connect to the `Xwayland` that the compositor `comp` started, as an X11 app does.
+fn connect_x11(comp: u32) -> Result<(RustConnection, usize), Box<dyn Error>> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        for entry in std::fs::read_dir("/proc")?.flatten() {
+            let stat = std::fs::read_to_string(entry.path().join("stat")).unwrap_or_default();
+            // The name of the program is in parentheses and can have any character; the parent is the second field after it.
+            let parent =
+                stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(1)?.parse::<u32>().ok());
+            if parent != Some(comp) {
+                continue;
+            }
+            let arguments = std::fs::read_to_string(entry.path().join("cmdline")).unwrap_or_default();
+            if let Some(display) = arguments.split('\0').find(|argument| argument.starts_with(':'))
+                && let Ok(connected) = RustConnection::connect(Some(display))
+            {
+                return Ok(connected);
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err("the compositor started no Xwayland that answers".into())
+}
+
+/// `count` X11 windows on the screen, each with a picture in it.
+fn open_x11_windows(x11: &RustConnection, screen: usize, count: i16) -> Result<(Vec<u32>, u32), Box<dyn Error>> {
+    let screen = &x11.setup().roots[screen];
+    let brush = x11.generate_id()?;
+    x11.create_gc(brush, screen.root, &CreateGCAux::new().foreground(0x33_66_99))?;
+    let mut windows = Vec::new();
+    for place in 0..count {
+        let window = x11.generate_id()?;
+        let look = CreateWindowAux::new().override_redirect(1).background_pixel(screen.white_pixel);
+        let class = WindowClass::INPUT_OUTPUT;
+        x11.create_window(0, window, screen.root, place * 30, 40, 40, 40, 0, class, screen.root_visual, &look)?;
+        x11.map_window(window)?;
+        windows.push(window);
+    }
+    draw_x11_windows(x11, &windows, brush, 0x33_66_99)?;
+    Ok((windows, brush))
+}
+
+/// Fill the windows with a color, and wait until `Xwayland` has done it.
+fn draw_x11_windows(x11: &RustConnection, windows: &[u32], brush: u32, color: u32) -> Result<(), Box<dyn Error>> {
+    x11.change_gc(brush, &ChangeGCAux::new().foreground(color))?;
+    let everything = [X11Rectangle { x: 0, y: 0, width: 40, height: 40 }];
+    for window in windows {
+        x11.poly_fill_rectangle(*window, brush, &everything)?;
+    }
+    x11.get_input_focus()?.reply()?;
+    Ok(())
+}
+
+/// The memory that a process has for itself, in KiB.
+fn own_memory(process: u32) -> Result<u64, Box<dyn Error>> {
+    let status = std::fs::read_to_string(format!("/proc/{process}/status"))?;
+    let amount = status.lines().find_map(|line| line.strip_prefix("RssAnon:")).ok_or("no RssAnon")?;
+    Ok(amount.trim().trim_end_matches("kB").trim().parse()?)
+}
+
+/// Every closed X11 window left its surface and its pictures behind, until the session ran out of memory (#399).
+#[test]
+fn x11_windows_leave_no_memory_behind_when_they_close() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let (guard, _, _) = spawn_headless_in(
+        &root.join("runtime"),
+        &root.join("config"),
+        &root.join("state"),
+        "neodesk-comp-x11-close",
+        "1.0",
+        &[],
+        &[("NEODESK_HEADLESS_XWAYLAND", "1")],
+    )?;
+    let (x11, screen) = connect_x11(guard.child.id())?;
+    let open_and_close = |rounds: u32| -> TestResult {
+        for _ in 0..rounds {
+            let (windows, brush) = open_x11_windows(&x11, screen, 20)?;
+            thread::sleep(Duration::from_millis(60));
+            for window in windows {
+                x11.destroy_window(window)?;
+            }
+            x11.free_gc(brush)?;
+            x11.get_input_focus()?.reply()?;
+        }
+        thread::sleep(Duration::from_millis(500));
+        Ok(())
+    };
+
+    open_and_close(20)?;
+    let before = own_memory(guard.child.id())?;
+    open_and_close(60)?;
+    let after = own_memory(guard.child.id())?;
+    assert!(after < before + 1024, "1,200 closed windows left {} KiB behind", after - before);
+    Ok(())
+}
+
+/// A game or a video in an X11 window draws for hours: a picture must take no memory that stays (#399).
+#[test]
+fn x11_windows_take_no_more_memory_while_they_draw() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let (guard, _, _) = spawn_headless_in(
+        &root.join("runtime"),
+        &root.join("config"),
+        &root.join("state"),
+        "neodesk-comp-x11-draw",
+        "1.0",
+        &[],
+        &[("NEODESK_HEADLESS_XWAYLAND", "1")],
+    )?;
+    let (x11, screen) = connect_x11(guard.child.id())?;
+    let (windows, brush) = open_x11_windows(&x11, screen, 40)?;
+    let draw_for = |time: Duration| -> TestResult {
+        let end = Instant::now() + time;
+        let mut color = 0_u32;
+        while Instant::now() < end {
+            color = (color + 7_919) & 0xff_ff_ff;
+            draw_x11_windows(&x11, &windows, brush, color)?;
+            thread::sleep(Duration::from_millis(4));
+        }
+        Ok(())
+    };
+
+    draw_for(Duration::from_secs(3))?;
+    let before = own_memory(guard.child.id())?;
+    draw_for(Duration::from_secs(10))?;
+    let after = own_memory(guard.child.id())?;
+    assert!(after < before + 512, "10 seconds of pictures took {} KiB", after - before);
     Ok(())
 }
