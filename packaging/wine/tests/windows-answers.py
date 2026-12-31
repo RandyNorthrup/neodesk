@@ -35,6 +35,7 @@ LIBRARIES = {
     "mixed-text": ["-lgdi32", "-lusp10"],
     "text-drawing": ["-lgdi32", "-lusp10"],
     "scaled-text": ["-lgdi32"],
+    "attributes": ["-lntdll"],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
@@ -241,6 +242,21 @@ syllables that begin with a vowel: right right right right right right right
         for angle in (0, 30, 90, 200)
         for scale in ("2 x 1", "1 x 2")
     ),
+    "attributes": """create: 0 1 2 3 4 5 6 7
+change 0: 0 1 2 3 4 5 6 7
+change 1: 0 1 2 3 4 5 6 7
+change 2: 0 1 2 3 4 5 6 7
+change 3: 0 1 2 3 4 5 6 7
+change 4: 0 1 2 3 4 5 6 7
+change 5: 0 1 2 3 4 5 6 7
+change 6: 0 1 2 3 4 5 6 7
+change 7: 0 1 2 3 4 5 6 7
+change the time: 0 1 2 3 4 5 6 7
+copy: 0 1 2 3 4 5 6 7
+copy over a file: 0 1 2 3 4 5 6 7
+overwrite: 0 1 2 3 4 5 6 7
+replace a read-only file: 0 1 2 3 4 5 6 7
+""",
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.
 EMPTIED_BY_WINDOWS = re.compile("^(script|DelNode):$", re.MULTILINE)
