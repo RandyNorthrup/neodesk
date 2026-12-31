@@ -31,10 +31,10 @@ Volume GUID mounts, invalid syntax, wrong-kind existing targets, and other
 reparse tags stay on the existing user.WINEREPARSE fallback.
 
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..8d0b433 100644
+index 9cd9044..1b956bb 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
-@@ -7343,6 +7343,438 @@ out:
+@@ -7343,6 +7343,447 @@ out:
      CloseHandle( temp_dir );
  }
  
@@ -416,6 +416,15 @@ index 9cd9044..8d0b433 100644
 +        free( ro_data );
 +        CloseHandle( ro );
 +
++        ro = CreateFileW( flnk, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        ok( ro != INVALID_HANDLE_VALUE, "open dangling flnk FILE_WRITE_ATTRIBUTES failed: %lu\n", GetLastError() );
++        ro_size = init_reparse_symlink( &ro_data, L"folder2\\other.txt", SYMLINK_FLAG_RELATIVE );
++        status = NtFsControlFile( ro, NULL, NULL, NULL, &io, FSCTL_SET_REPARSE_POINT, ro_data, ro_size, NULL, 0 );
++        ok( status == STATUS_ACCESS_DENIED, "attributes-only retarget expected STATUS_ACCESS_DENIED, got %#lx\n", status );
++        free( ro_data );
++        CloseHandle( ro );
++
 +        ro = CreateFileW( sym, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 +                          NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL );
 +        ok( ro != INVALID_HANDLE_VALUE, "open dangling sym GENERIC_READ failed: %lu\n", GetLastError() );
@@ -473,7 +482,7 @@ index 9cd9044..8d0b433 100644
  static void test_set_io_completion_ex(void)
  {
      HANDLE completion, completion_reserve, apc_reserve;
-@@ -7538,5 +7970,6 @@ START_TEST(file)
+@@ -7538,5 +7979,6 @@ START_TEST(file)
      test_flush_buffers_file();
      test_mailslot_name();
      test_reparse_points();
@@ -1717,7 +1726,7 @@ index 3c61802..d16f652 100644
                                 int *needs_close, enum server_fd_type *type, unsigned int *options );
  extern int wine_server_receive_fd( obj_handle_t *handle );
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..6b6ae3e 100644
+index b9e8bac..092a23b 100644
 --- a/server/fd.c
 +++ b/server/fd.c
 @@ -1145,6 +1145,35 @@ static int is_link_name( const char *name )
@@ -2050,7 +2059,7 @@ index b9e8bac..6b6ae3e 100644
 +        set_error( STATUS_INVALID_PARAMETER );
 +        return;
 +    }
-+    if (!(fd = get_handle_fd_obj( current->process, req->handle, FILE_WRITE_ATTRIBUTES ))) return;
++    if (!(fd = get_handle_fd_obj( current->process, req->handle, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES ))) return;
 +    if (!fd->unix_name || !fd->inode || !fd->closed || is_drive_name( fd->unix_name ))
 +    {
 +        set_error( STATUS_OBJECT_TYPE_MISMATCH );
