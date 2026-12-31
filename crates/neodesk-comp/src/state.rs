@@ -654,6 +654,12 @@ pub fn logical_output_size(output: &Output) -> Size<i32, Logical> {
     }
 }
 
+/// Size in pixels of the picture on `output` as its user sees it: its mode, turned as the monitor is (`None`: off).
+#[must_use]
+pub fn upright_output_size(output: &Output) -> Option<Size<i32, Physical>> {
+    output.current_mode().map(|mode| output.current_transform().transform_size(mode.size))
+}
+
 /// Convert a `wl_output` transform number (`0..=7`) to Smithay's [`Transform`].
 #[must_use]
 pub const fn transform_from_i64(value: i64) -> Option<Transform> {
@@ -1359,10 +1365,7 @@ impl NeoDeskComp {
         if let Some(src) = self.mirror_source_output(&output.name())
             && let Some(src_geo) = self.space.output_geometry(&src)
         {
-            let phys = output.current_mode().map_or_else(
-                || Size::from(FALLBACK_OUTPUT_SIZE),
-                |m| output.current_transform().transform_size(m.size),
-            );
+            let phys = upright_output_size(output).unwrap_or_else(|| Size::from(FALLBACK_OUTPUT_SIZE));
             let sx = f64::from(phys.w.max(1)) / f64::from(src_geo.size.w.max(1));
             let sy = f64::from(phys.h.max(1)) / f64::from(src_geo.size.h.max(1));
             return (src, src_geo, sx.min(sy).max(0.25));
@@ -1544,7 +1547,16 @@ impl NeoDeskComp {
                 );
             }
         }
+        self.arrange_layers();
         self.sync_xwayland_client_scale();
+    }
+
+    /// Fit the bar, the wallpaper and the other layer surfaces to their monitors, after a monitor has got another
+    /// size, scale or rotation. They would keep their old size until one of them drew something.
+    pub(crate) fn arrange_layers(&self) {
+        for output in &self.outputs {
+            layer_map_for_output(output).arrange();
+        }
     }
 
     /// Synchronize rootless `XWayland`'s native `HiDPI` `client_scale` and `Xft/DPI` `XSettings` with

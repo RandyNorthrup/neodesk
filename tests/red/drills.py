@@ -2239,10 +2239,10 @@ DRILLS = [
         "screenshot-turned-output",
         "a turned output's picture is turned back as the output shows it",
         "crates/neodesk-shell/src/screenshot/pixels.rs",
-        "            1 => (width - 1 - y, x),",
         "            1 => (y, height - 1 - x),",
+        "            1 => (width - 1 - y, x),",
         SCREENSHOT_UNIT,
-        r"a_turned_output_is_shown_turned_counter_clockwise",
+        r"a_turned_outputs_buffer_is_shown_upright",
     ),
     Drill(
         "screenshot-snaps-to-device-pixels",

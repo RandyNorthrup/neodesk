@@ -715,10 +715,10 @@ fn build_output_elements<'a>(
     if let Some(shaders) = shaders
         && !state.game_mode.enabled
         && !markers.is_empty()
-        && let Some(mode) = output.current_mode()
+        && let Some(size) = crate::state::upright_output_size(output)
     {
         let clear = Color32F::from(state.effects.backdrop_rgba);
-        apply_blur(&mut out_elements, markers, mode.size, scale, clear, shaders, &mut caches.blur, renderer);
+        apply_blur(&mut out_elements, markers, size, scale, clear, shaders, &mut caches.blur, renderer);
     }
     let relocated = out_elements
         .into_iter()
