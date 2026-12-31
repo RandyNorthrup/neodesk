@@ -1,6 +1,6 @@
 # Installing NeoDesk
 
-NeoDesk is a **pure native Rust + GTK 4** frosted-glass desktop environment and standalone Arch-based OS (**NeoDesk OS**). It runs natively on its own pure-Rust Wayland compositor (**`neodesk-comp`**) and ships as a single compiled Arch package (or bootable silent UEFI+BIOS ISO) with **zero Python runtime dependencies**, bundling all **20 native binaries**, `pam_neodesk_pin.so`, **16** packaged systemd user unit/timer/target files, full XDG Desktop Portals, PAM/Polkit policies, silent `greetd` greeter configuration, 5 bespoke 4K **Arc Burst Eclipse** wallpapers, 20 bespoke app SVG icons, 21 scalable console ROM MIME SVG icons, and 21 desktop entries.
+NeoDesk is a **pure native Rust + GTK 4** frosted-glass desktop environment and standalone Arch-based OS (**NeoDesk OS**). It runs natively on its own pure-Rust Wayland compositor (**`neodesk-comp`**) and ships as a single compiled Arch package (or bootable silent UEFI+BIOS ISO) with **zero Python runtime dependencies**, bundling all **21 native binaries**, `pam_neodesk_pin.so`, **16** packaged systemd user unit/timer/target files, full XDG Desktop Portals, PAM/Polkit policies, silent `greetd` greeter configuration, 5 bespoke 4K **Arc Burst Eclipse** wallpapers, 20 bespoke app SVG icons, 21 scalable console ROM MIME SVG icons, and 21 desktop entries.
 
 ---
 
@@ -43,7 +43,7 @@ cd neodesk
 ./install.sh
 ```
 
-`install.sh` automatically compiles and installs all 20 native binaries (`CARGO_BUILD_JOBS=1` on low-RAM machines), installs all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, networking, Bluetooth, audio, biometrics, sandboxing, screen recording), installs all 5 theme-matched Arc Burst Eclipse Plymouth themes and 20 bespoke Fluent app icons, registers ROM/Windows/Android MIME icons & thumbnailers, configures silent `greetd` + `neodesk-comp --greeter --quiet`, and launches **First-Run Setup & Cross-OS Data Restore (`neodesk setup`)** automatically on your first login.
+`install.sh` automatically compiles and installs all 21 native binaries (`CARGO_BUILD_JOBS=1` on low-RAM machines), installs all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, networking, Bluetooth, audio, biometrics, sandboxing, screen recording), installs all 5 theme-matched Arc Burst Eclipse Plymouth themes and 20 bespoke Fluent app icons, registers ROM/Windows/Android MIME icons & thumbnailers, configures silent `greetd` + `neodesk-comp --greeter --quiet`, and launches **First-Run Setup & Cross-OS Data Restore (`neodesk setup`)** automatically on your first login.
 
 ---
 
@@ -62,7 +62,7 @@ cd neodesk
 
 ## Install from Source (Arch Package)
 
-Building through `makepkg` compiles the entire 30-crate Rust workspace in release mode (`lto = "fat"`) and installs all 20 binaries, `pam_neodesk_pin.so`, systemd units, portal files, ROM MIME icons, desktop entries, PAM rules, and Polkit policies cleanly into pacman:
+Building through `makepkg` compiles the entire 31-crate Rust workspace in release mode (`lto = "fat"`) and installs all 21 binaries, `pam_neodesk_pin.so`, systemd units, portal files, ROM MIME icons, desktop entries, PAM rules, and Polkit policies cleanly into pacman:
 
 ```sh
 git clone https://github.com/RandyNorthrup/neodesk.git
@@ -90,6 +90,8 @@ NeoDesk ships **4 core resident desktop services** plus **12 background sync, br
 | `neodesk-indexer.service` | `neodesk-indexer` | Live `inotify` + SQLite FTS5 file indexer |
 | `neodesk-explorer.service` | `neodesk-explorer` | Resident dual-pane File Explorer, `FileManager1`, and XDG `FileChooser` portal |
 | `neodesk-android-sync.service` | `neodesk-compat` | Real-time native Applications sync for Google Play Store & Android apps |
+
+The **ad blocker** is a system service (`neodesk-adblock.socket`, `neodesk-adblock.service`, and `neodesk-adblock-update.timer`) that stays off until it is switched on in the network flyout or in Settings → Network.
 
 Enable the core session target (or individual services) in your graphical user session:
 

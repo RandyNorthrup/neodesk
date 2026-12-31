@@ -21,7 +21,7 @@ flowchart LR
 
 ---
 
-## Workspace Crates (30 Crates · 20 Packaged Binaries)
+## Workspace Crates (31 Crates · 21 Packaged Binaries)
 
 | Crate | Kind | Responsibility |
 |---|---|---|
@@ -39,6 +39,7 @@ flowchart LR
 | `neodesk-lock` | Binary | Isolated `ext-session-lock-v1` Wayland lock screen (primary-display auth UI + secondary wallpaper backdrops) with PAM, optional PIN, & Touch ID (`fprintd`) |
 | `neodesk-greeter` | Binary | Silent native Wayland `greetd` login screen (`neodesk-comp --greeter --quiet`) with primary-display auth UI and password / Touch ID / optional PIN support |
 | `neodesk-helper` | Binary | Polkit-gated privileged helper (`/usr/lib/neodesk/neodesk-helper`): package installs/upgrades, `sched-mode` (`scx_lavd`), `plymouth-theme` boot/shutdown theme sync, stdin-only PIN hashing (`pin-set`/`pin-clear`), and read-only encrypted drive unlock/mount/user-creation for migration (`migrate-*`) |
+| `neodesk-adblock` | Binary | Ad blocker (`/usr/lib/neodesk/neodesk-adblock`): a sandboxed system service without rights or network that answers the `systemd-resolved` hook before every lookup, and the weekly update of its block list |
 | `neodesk-view` | Binary | Off-main-thread native Image & PDF Viewer (`neodesk view`) |
 | `neodesk-player` | Binary | Native Video & Audio Media Player (`neodesk play`) |
 | `neodesk-camera` | Binary | Native Camera (`neodesk camera`) |

@@ -46,6 +46,26 @@ NeoDesk OS ships compliant with **NSA CNSA 2.0** and **NIST FIPS 203–205** pos
 
 ---
 
+## Ad Blocker
+
+NeoDesk blocks ads and trackers by name for the whole system: browsers, Linux apps, Windows apps, Android apps, and devices on the hotspot. Switch it on or off in the Top Bar's network flyout or in **Settings → Network**; it is off until then, needs no password for administrators, and takes effect at once.
+
+- **How it works:** `neodesk-adblock.service` answers `systemd-resolved` before every lookup. A name on the block list does not resolve; every other name goes to the network's own DNS servers, or to the encrypted DNS provider chosen in Settings, as before. `systemd-resolved`'s own fallback servers (Quad9, Cloudflare, Google) and LLMNR are off.
+- **It cannot take the network down:** the service runs without rights and without network access. If it stops or hangs, it is started again, and lookups go on without it in the meantime.
+- **The block list** is [AdGuard's DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter) (GPL-3.0). NeoDesk comes with a copy, so it works from the first start, and `neodesk-adblock-update.timer` fetches a new one every week while the ad blocker is on. A list that is broken, much shorter, or that blocks names people need is refused.
+- **Allowed sites:** a site that does not work with the ad blocker can be allowed in Settings, with everything below its name. The names are in `/etc/neodesk/adblock-allowed`.
+- **What it cannot block:** ads that come from the same name as the content, such as YouTube's video ads, and apps that bring their own encrypted DNS. Firefox brings its own in some countries, but uses the computer's DNS in NeoDesk (`/etc/firefox/defaults/pref/neodesk.js`), unless a provider is chosen in Firefox's settings.
+
+From a terminal:
+
+```sh
+sudo /usr/lib/neodesk/neodesk-helper adblock on                         # or: off
+sudo /usr/lib/neodesk/neodesk-helper adblock-allow shop.example.com     # or: adblock-disallow
+systemctl status neodesk-adblock.service
+```
+
+---
+
 ## Automated Security Gates & OpenSSF Best Practices
 
 Every push and pull request runs:

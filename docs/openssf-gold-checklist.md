@@ -56,7 +56,7 @@ Published continuously via [`.github/workflows/scorecard.yml`](../.github/workfl
 | `crypto_used_network` / `crypto_tls12` | **Met** | HTTPS/TLS 1.3 + CNSA 2.0 ML-KEM across all update/catalog/cloud endpoints; insecure HTTP disabled by default |
 | `hardened_site` | **Met** | GitHub HTTPS security headers (HSTS, CSP, X-Content-Type-Options, X-Frame-Options) verified |
 | `security_review` | **Met** | December 2026 7-boundary security review recorded in [`docs/security/assurance-case.md`](security/assurance-case.md#4-2026-security-review-record) |
-| `hardening` | **Met** | `unsafe_code = "deny"` (26/30 crates), `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2`, PIE/RELRO, `bwrap+seccomp` sandbox, `0600` sockets |
+| `hardening` | **Met** | `unsafe_code = "deny"` (27/31 crates), `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2`, PIE/RELRO, `bwrap+seccomp` sandbox, `0600` sockets |
 | `dynamic_analysis` / `dynamic_analysis_enable_assertions` | **Met** | `ASan` + `UBSan` (`just sanitizers` & CI), 6 `libFuzzer` targets ([`fuzz/`](../fuzz/)), Rust debug/overflow assertions checked during CI & fuzzing |
 | `test_statement_coverage90` | **Met (`90.66%`)** | **`28,586 / 31,532` lines (`90.66%`)** across `neodesk-core`, `neodesk-explorer-core`, and `neodesk-compat-core` in [`reports/rust-coverage.json`](../reports/rust-coverage.json), enforced by `--fail-under-lines 90` in `just coverage-rust` |
 | `bus_factor` (`>= 2` independent maintainers) | Unmet (Org Action) | Onboarding & emergency continuity policy ready in [`GOVERNANCE.md`](../GOVERNANCE.md) & [`MAINTAINERS.md`](../MAINTAINERS.md); requires onboarding a second independent human maintainer |

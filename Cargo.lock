@@ -1611,6 +1611,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodesk-adblock"
+version = "0.2.11"
+dependencies = [
+ "neodesk-core",
+ "nix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "neodesk-bar"
 version = "0.2.11"
 dependencies = [

@@ -1,0 +1,44 @@
+[Unit]
+Description=NeoDesk ad blocker
+Documentation=https://github.com/RandyNorthrup/neodesk
+Requires=neodesk-adblock.socket
+After=neodesk-adblock.socket
+
+[Service]
+Type=notify-reload
+ExecStart=/usr/lib/neodesk/neodesk-adblock serve
+User=neodesk-adblock
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+RestartSec=100ms
+# systemd-resolved waits up to 30 seconds for an answer: a stuck service is replaced long before that. After five
+# failures in ten seconds it stays off, and lookups go on without it, until the next update of the block list.
+WatchdogSec=5s
+WatchdogSignal=SIGKILL
+TimeoutStartSec=15s
+MemoryMax=128M
+TasksMax=8
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

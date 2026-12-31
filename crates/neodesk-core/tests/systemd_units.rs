@@ -51,6 +51,8 @@ fn every_packaged_service_unit_is_described() {
     assert_eq!(
         found,
         vec![
+            "neodesk-adblock-update.service",
+            "neodesk-adblock.service",
             "neodesk-adobe-update.service",
             "neodesk-android-sync.service",
             "neodesk-bar.service",
@@ -101,6 +103,9 @@ fn user_units_define_exact_commands_and_session_lifetimes() {
     // Every per-user NeoDesk unit & timer must guard against starting under system users such as `greeter` (#134).
     let system_units = [
         "scx_lavd.service",
+        "neodesk-adblock.service",
+        "neodesk-adblock-update.service",
+        "neodesk-adblock-update.timer",
         "neodesk-cluster-fabric@.service",
         "neodesk-davinci-fix.service",
         "neodesk-gpu-driver.service",
@@ -149,10 +154,11 @@ fn systemd_analyze_accepts_every_packaged_unit() {
     let tmp = tempfile::tempdir().expect("tempdir");
     // Short /tmp runtime dir because systemd user sockets are bounded by SUN_LEN.
     let runtime = tempfile::Builder::new().prefix("nd-sd-").tempdir_in("/tmp").expect("runtime tempdir");
+    let mut copies = Vec::new();
     for entry in fs::read_dir(units_dir()).expect("read units") {
         let path = entry.expect("entry").path();
         let ext = path.extension().and_then(|e| e.to_str());
-        if !matches!(ext, Some("service" | "target")) {
+        if !matches!(ext, Some("service" | "socket" | "target")) {
             continue;
         }
         let name = path.file_name().expect("file_name").to_string_lossy().into_owned();
@@ -166,14 +172,21 @@ fn systemd_analyze_accepts_every_packaged_unit() {
             .replace("/usr/lib/neodesk/neodesk-headless-audio", "/usr/bin/true")
             .replace("/usr/lib/neodesk/neodesk-davinci-compat", "/usr/bin/true")
             .replace("/usr/lib/neodesk/neodesk-helper", "/usr/bin/true")
+            .replace("/usr/lib/neodesk/neodesk-adblock", "/usr/bin/true")
             .replace("/usr/bin/neodesk", "/usr/bin/true")
             .replace("/usr/bin/scx_lavd", "/usr/bin/true");
         fs::write(&copy, text).expect("write unit copy");
-
+        copies.push((name, copy));
+    }
+    // All of them are there now: some need another one.
+    for (name, copy) in copies {
         let mut cmd = Command::new(analyze);
         let is_system_unit = matches!(
             name.as_str(),
             "scx_lavd.service"
+                | "neodesk-adblock.service"
+                | "neodesk-adblock.socket"
+                | "neodesk-adblock-update.service"
                 | "neodesk-davinci-fix.service"
                 | "neodesk-gpu-driver.service"
                 | "neodesk-guest-reset.service"
