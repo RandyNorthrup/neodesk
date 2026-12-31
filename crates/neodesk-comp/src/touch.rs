@@ -468,6 +468,15 @@ pub(crate) fn motion<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchM
     {
         emit_pinch_transition(state, transition, event.time());
     }
+    if let Some((_, place)) = state
+        .drag_picture
+        .as_mut()
+        .and_then(|picture| picture.finger.as_mut())
+        .filter(|(slot, _)| *slot == event.slot())
+    {
+        *place = location;
+        state.sync_cursor_surface_output();
+    }
     let under = crate::backend::surface_under(state, location);
     if let Some(touch) = state.seat.get_touch() {
         touch.motion(state, under, &MotionEvent { slot: event.slot(), location, time: event.time() });

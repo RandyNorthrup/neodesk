@@ -609,7 +609,7 @@ fn push_window_popups<'a>(
 }
 
 /// Build the strict front-to-back render list for one active DRM output:
-/// 1. Pointer cursor (topmost)
+/// 1. Pointer cursor (topmost), then the picture of what is being dragged
 /// 2. `Layer::Overlay` & `Layer::Top` (bar, dock, launcher, OSD, popups)
 /// 3. The popups (menus, tooltips) of all app windows, then the windows (rounded content, border and glow) that
 ///    overlap this output
@@ -640,6 +640,14 @@ fn build_output_elements<'a>(
     // 1. Cursor element (crisp HiDPI system Xcursor theme or client surface with accurate hotspot).
     push_cursor_element(state, out_geo, scale, &mut caches.cursor, renderer, &mut out_elements);
     let cursor_count = out_elements.len();
+    if let Some((picture, place)) = state.drag_picture_on(out_geo) {
+        let place = place.to_physical(scale).to_i32_round();
+        out_elements.extend(
+            render_elements_from_surface_tree(renderer, picture, place, scale, 1.0, Kind::Unspecified)
+                .into_iter()
+                .map(DrmElement::Surface),
+        );
+    }
 
     // 2 & 3. Overlay and Top layers above normal windows (guard dropped immediately).
     let mut markers: Vec<BlurMarker> = Vec::new();
@@ -1217,9 +1225,12 @@ fn push_surface_tree_buffers(surface: &WlSurface, out: &mut Vec<smithay::backend
 /// points (`wp_linux_drm_syncobj_v1`) or `wl_buffer.release` until the GPU/KMS finishes consuming them (`H199`).
 fn collect_output_buffers(state: &NeoDeskComp, output: &Output) -> Vec<smithay::backend::renderer::utils::Buffer> {
     let mut buffers = Vec::new();
-    let (render_output, _, _) = state.render_target_for_output(output);
+    let (render_output, render_geo, _) = state.render_target_for_output(output);
     if let CursorImageStatus::Surface(cursor_surf) = &state.cursor_status {
         push_surface_tree_buffers(cursor_surf, &mut buffers);
+    }
+    if let Some((picture, _)) = state.drag_picture_on(render_geo) {
+        push_surface_tree_buffers(picture, &mut buffers);
     }
     if state.is_locked() {
         if let Some(ls) = state.lock_surfaces.get(&render_output.name()) {
@@ -2261,7 +2272,7 @@ impl DrmRuntime {
                 window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
             }
         }
-        if state.send_background_frames(output, time) {
+        if state.send_background_frames(output, time) | state.send_drag_picture_frame(output, time) {
             barrier_released = true;
         }
         let layer_map = layer_map_for_output(output);

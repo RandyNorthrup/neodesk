@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use neodesk_core::compositor::neodesk::Event;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::drm::DrmNode;
-use smithay::backend::input::{InputTime, KeyState};
+use smithay::backend::input::{InputTime, KeyState, TouchSlot};
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::{
     LayerSurface as DesktopLayerSurface, PopupKind, Window, WindowSurfaceType, layer_map_for_output,
 };
-use smithay::input::dnd::{DnDGrab, DndGrabHandler, GrabType, Source};
+use smithay::input::dnd::{DnDGrab, DndGrabHandler, DndTarget, GrabType, Source};
 use smithay::input::keyboard::{KeyboardTarget, KeysymHandle, ModifiersState};
 use smithay::input::pointer::{Focus, PointerHandle};
 use smithay::input::tablet::TabletSeatHandler;
@@ -83,7 +83,7 @@ use smithay::wayland::xdg_system_bell::XdgSystemBellHandler;
 use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler;
 use smithay::wayland::xwayland_keyboard_grab::{XWaylandKeyboardGrab, XWaylandKeyboardGrabHandler};
 
-use crate::state::{ClientState, GrabMode, NeoDeskComp, SessionLockState};
+use crate::state::{ClientState, DragPicture, GrabMode, NeoDeskComp, SessionLockState};
 
 impl BufferHandler for NeoDeskComp {
     fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
@@ -192,6 +192,15 @@ impl CompositorHandler for NeoDeskComp {
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
             root = parent;
+        }
+        if let Some(picture) = self.drag_picture.as_mut().filter(|picture| picture.surface == root) {
+            if picture.surface == *surface {
+                picture.offset += with_states(surface, |states| {
+                    states.cached_state.get::<SurfaceAttributes>().current().buffer_delta.take().unwrap_or_default()
+                });
+            }
+            self.needs_redraw = true;
+            return;
         }
 
         // Send initial configure on first commit for XDG toplevels.
@@ -861,7 +870,7 @@ impl WaylandDndGrabHandler for NeoDeskComp {
     fn dnd_requested<S: Source>(
         &mut self,
         source: S,
-        _icon: Option<WlSurface>,
+        icon: Option<WlSurface>,
         seat: Seat<Self>,
         serial: Serial,
         grab_type: GrabType,
@@ -875,6 +884,8 @@ impl WaylandDndGrabHandler for NeoDeskComp {
                 };
                 let grab = DnDGrab::new_pointer(&self.display_handle, start, source, seat);
                 pointer.set_grab(self, grab, serial, Focus::Keep);
+                self.dragging = Some(grab_type);
+                self.show_drag_picture(icon, None);
             }
             GrabType::Touch => {
                 let held = seat.get_touch().and_then(|touch| Some((touch.grab_start_data()?, touch)));
@@ -882,8 +893,11 @@ impl WaylandDndGrabHandler for NeoDeskComp {
                     source.cancel();
                     return;
                 };
+                let finger = (start.slot, start.location);
                 let grab = DnDGrab::new_touch(&self.display_handle, start, source, seat);
                 touch.set_grab(self, grab, serial);
+                self.dragging = Some(grab_type);
+                self.show_drag_picture(icon, Some(finger));
             }
         }
     }
@@ -899,9 +913,43 @@ impl NeoDeskComp {
             });
         }
     }
+
+    /// Show `surface` under the pointer, or under `finger` for a drag by touch, until the drag ends.
+    fn show_drag_picture(&mut self, surface: Option<WlSurface>, finger: Option<(TouchSlot, Point<f64, Logical>)>) {
+        self.drag_picture = surface.map(|surface| DragPicture { surface, offset: Point::from((0, 0)), finger });
+        self.sync_cursor_surface_output();
+        self.needs_redraw = true;
+    }
+
+    /// End the drag under way without a drop; the app it comes from is told so.
+    pub(crate) fn cancel_drag(&mut self, serial: Serial, time: InputTime) {
+        match self.dragging.take() {
+            Some(GrabType::Pointer) => {
+                if let Some(pointer) = self.seat.get_pointer() {
+                    pointer.unset_grab(self, serial, time);
+                }
+            }
+            Some(GrabType::Touch) => {
+                if let Some(touch) = self.seat.get_touch() {
+                    touch.unset_grab(self);
+                }
+            }
+            None => {}
+        }
+    }
 }
 
-impl DndGrabHandler for NeoDeskComp {}
+impl DndGrabHandler for NeoDeskComp {
+    fn dropped(&mut self, _: Option<DndTarget<'_, Self>>, _: bool, _: Seat<Self>, _: Point<f64, Logical>) {
+        self.dragging = None;
+        self.show_drag_picture(None, None);
+    }
+
+    fn cancelled(&mut self, _: Seat<Self>, _: Point<f64, Logical>) {
+        self.dragging = None;
+        self.show_drag_picture(None, None);
+    }
+}
 
 impl DataDeviceHandler for NeoDeskComp {
     fn data_device_state(&mut self) -> &mut DataDeviceState {

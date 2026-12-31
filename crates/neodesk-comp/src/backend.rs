@@ -279,7 +279,7 @@ fn send_headless_frames(state: &mut NeoDeskComp) {
             }
             window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
-        if state.send_background_frames(output, time) {
+        if state.send_background_frames(output, time) | state.send_drag_picture_frame(output, time) {
             barrier_released = true;
         }
         let layer_map = layer_map_for_output(output);
@@ -1475,6 +1475,26 @@ fn handle_tablet_button<B: InputBackend>(state: &mut NeoDeskComp, event: &B::Tab
     state.needs_redraw = true;
 }
 
+/// The picture of the drag under way, if it is on `output`.
+fn drag_picture_elements(
+    state: &NeoDeskComp,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+    let scale = output.current_scale().fractional_scale();
+    let shown = state.space.output_geometry(output).and_then(|geo| state.drag_picture_on(geo));
+    shown.map_or_default(|(picture, place)| {
+        smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
+            renderer,
+            picture,
+            place.to_physical(scale).to_i32_round(),
+            scale,
+            1.0,
+            smithay::backend::renderer::element::Kind::Unspecified,
+        )
+    })
+}
+
 fn render_nested_frame(
     backend: &mut winit::WinitGraphicsBackend<GlesRenderer>,
     state: &mut NeoDeskComp,
@@ -1526,7 +1546,7 @@ fn render_nested_frame(
             Color32F::from(LOCKED_BLACK_RGBA),
         );
     } else {
-        let custom: [WaylandSurfaceRenderElement<GlesRenderer>; 0] = [];
+        let custom = drag_picture_elements(state, output, renderer);
         let _ = render_output(
             output,
             renderer,
@@ -1553,7 +1573,7 @@ fn render_nested_frame(
         }
         window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
     }
-    if state.send_background_frames(output, elapsed) {
+    if state.send_background_frames(output, elapsed) | state.send_drag_picture_frame(output, elapsed) {
         barrier_released = true;
     }
     let layer_map = layer_map_for_output(output);
