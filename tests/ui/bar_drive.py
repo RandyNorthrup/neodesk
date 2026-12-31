@@ -383,12 +383,9 @@ class Drive:
 
 
 def wait(until: Callable[[], object], seconds: float = 10.0) -> bool:
-    """Wait for ``until()`` while this process's own GLib services (fake apps) answer; False after ``seconds``."""
+    """Wait for ``until()``; False after ``seconds``."""
     deadline = time.monotonic() + seconds
-    context = GLib.MainContext.default()
     while time.monotonic() < deadline:
-        while context.pending():
-            context.iteration(False)
         if until():
             return True
         time.sleep(0.02)
@@ -396,8 +393,25 @@ def wait(until: Callable[[], object], seconds: float = 10.0) -> bool:
 
 
 def pause(seconds: float) -> None:
-    """Let ``seconds`` pass while this process's own GLib services answer."""
-    wait(lambda: False, seconds)
+    """Let ``seconds`` pass."""
+    time.sleep(seconds)
+
+
+@contextlib.contextmanager
+def answering() -> Iterator[None]:
+    """This process's fake apps answer D-Bus calls at any time, as real apps do.
+
+    They answered only between two looks at the bar before. On a busy machine one look takes longer than the 2 s that
+    the bar waits for an app, so the app's menu did not open.
+    """
+    loop = GLib.MainLoop()
+    thread = threading.Thread(target=loop.run, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        GLib.idle_add(loop.quit)  # in the loop: `quit` before it runs would be lost
+        thread.join()
 
 
 def bar_command(implementation: str) -> list[str]:
@@ -446,7 +460,7 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
     if pinned_tray:
         pins = ", ".join(json.dumps(item) for item in pinned_tray)
         (home / ".config" / "neodesk" / "tray-visibility.toml").write_text(f"pinned = [{pins}]\n", encoding="utf-8")
-    with headless_sway(tmp_path) as session:
+    with headless_sway(tmp_path) as session, answering():
         folder = session.runtime_dir / "hypr" / SIGNATURE
         folder.mkdir(parents=True)
         hyprland = FakeHyprland(folder, answers or workspaces_answers("HEADLESS-1", (1, 2), 2))

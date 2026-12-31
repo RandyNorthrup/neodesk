@@ -33,6 +33,7 @@ pub mod controls;
 pub mod interface;
 pub mod page;
 pub mod personal;
+pub mod search;
 pub mod service;
 #[cfg(test)]
 pub mod structure;
@@ -102,7 +103,13 @@ pub const PAGES: [PageInfo; 25] = [
         "Displays & Audio",
         "audio volume speakers microphone headphones pipewire codec",
     ),
-    info("network", "Network", "network-wireless-symbolic", "Connectivity", "wifi ethernet vpn hotspot proxy ip dns"),
+    info(
+        "network",
+        "Network",
+        "network-wireless-symbolic",
+        "Connectivity",
+        "wifi ethernet vpn hotspot proxy ip dns adblock ads trackers",
+    ),
     info(
         "bluetooth",
         "Bluetooth",

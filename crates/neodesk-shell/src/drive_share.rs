@@ -235,6 +235,7 @@ impl DriveShareSurface {
             .hexpand(true)
             .build();
         let transport_dropdown = build_transport_dropdown();
+        crate::ui::a11y::dropdown_labelled_by(&transport_dropdown, &transport_lbl, None);
         let refresh_btn =
             gtk::Button::builder().label("Rescan Drives").css_classes(["ds-btn"]).valign(gtk::Align::Center).build();
         transport_row.append(&transport_lbl);

@@ -8,6 +8,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+gtk = ["dep:gtk"]
+
 [dependencies]
 bitflags.workspace = true
 serde.workspace = true
@@ -16,11 +20,13 @@ toml.workspace = true
 gio.workspace = true
 glib.workspace = true
 gio-unix.workspace = true
+gtk = { workspace = true, optional = true }
 fancy-regex.workspace = true
 wait-timeout.workspace = true
 nix = { workspace = true, features = ["time", "user"] }
 
 [dev-dependencies]
+neodesk-test-program = { path = "../neodesk-test-program" }
 serde_json.workspace = true
 tempfile.workspace = true
 

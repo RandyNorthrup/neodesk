@@ -51,7 +51,7 @@ fn home() -> Desktop {
 /// The user's files from the theme fixtures, and a small Papirus-Dark.
 fn desktop() -> Desktop {
     let desktop = home();
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/theme");
+    let fixtures = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/fixtures/theme");
     for (rel, fixture) in USER_FILES {
         let target = desktop.dirs.config_home.join(rel);
         fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -328,8 +328,7 @@ fn a_corrupt_state_file_is_reported() {
 fn a_command_without_an_answer_is_reported_not_raised() {
     let desktop = home();
     let slow = desktop.root.join("slow");
-    fs::write(&slow, "#!/bin/sh\nsleep 5\n").unwrap();
-    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    neodesk_test_program::write_program(&slow, "#!/bin/sh\nsleep 5\n").unwrap();
     let path = |p: &Path| p.to_string_lossy().into_owned();
     assert_eq!(
         apply::run_command(&[path(&slow)], 1),

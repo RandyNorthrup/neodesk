@@ -484,7 +484,6 @@ pub fn run_open_ics_window(raw_arg: &str) -> ExitCode {
                 }
                 let label_refs: Vec<&str> = target_labels.iter().map(String::as_str).collect();
                 let target_drop = gtk::DropDown::new(Some(gtk::StringList::new(&label_refs)), gtk::Expression::NONE);
-                target_drop.update_property(&[gtk::accessible::Property::Label("Destination calendar")]);
 
                 let dest_row = gtk::Box::builder()
                     .orientation(gtk::Orientation::Horizontal)
@@ -493,6 +492,7 @@ pub fn run_open_ics_window(raw_arg: &str) -> ExitCode {
                     .build();
                 let dest_lbl =
                     gtk::Label::builder().label("Add to").halign(gtk::Align::Start).css_classes(["ics-meta"]).build();
+                crate::ui::a11y::dropdown_labelled_by(&target_drop, &dest_lbl, None);
                 target_drop.set_hexpand(true);
                 dest_row.append(&dest_lbl);
                 dest_row.append(&target_drop);

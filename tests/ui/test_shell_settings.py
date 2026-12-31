@@ -462,12 +462,11 @@ def test_the_keyboard_follows_to_the_page_shown(implementation: str, tmp_path: P
 SYSFS_BACKLIGHTS = Path("/sys/class/backlight")  # bound over in the brightness test so runners without a panel run it
 
 
-MENU = ("combo box", "toggle button")
-BUILT_IN, ACER = "Apple Computer Inc Color LCD", "Acer Technologies V226HQL"  # the Screen menu's choices
+VALUE_LABEL = ("label",)
 
 
 def choose(shell: Shell, menu: str, key: str) -> None:
-    """In the menu showing ``menu``, move to the next choice ``key`` (Down or Up) from it and take it."""
+    """In the menu named ``menu``, move to the next choice ``key`` (Down or Up) from it and take it."""
     tab_to(shell, menu, ("toggle button",))
     shell.key("Return")  # the menu opens on its choice
     shell.key(key)
@@ -495,10 +494,93 @@ def test_brightness_shows_only_for_the_screen_it_lights(tmp_path: Path) -> None:
             return node(shell, "Brightness", ("slider",)) is not None
 
         assert wait_for(brightness), "the built-in screen is chosen first"
-        choose(shell, BUILT_IN, "Down")  # a menu names itself after its choice
-        assert wait_for(lambda: node(shell, "1920 \u00d7 1080", MENU) is not None), "the Acer is chosen"
+        choose(shell, "Display", "Down")
+        assert wait_for(lambda: node(shell, "1920 \u00d7 1080", VALUE_LABEL) is not None), "the Acer is chosen"
         time.sleep(SETTLE_S)
         assert not brightness(), "no Brightness row for the Acer"
-        choose(shell, ACER, "Up")
-        assert wait_for(lambda: node(shell, "2560 \u00d7 1600", MENU) is not None), "the built-in screen again"
+        choose(shell, "Display", "Up")
+        assert wait_for(lambda: node(shell, "2560 \u00d7 1600", VALUE_LABEL) is not None), "the built-in screen again"
         assert wait_for(brightness), "its Brightness row is back"
+
+
+def test_settings_search_finds_individual_rows_in_any_word_order_and_opens_them(tmp_path: Path) -> None:
+    """Settings search finds individual settings by name/description in any word order and opens their row (#314)."""
+    with session(tmp_path, None) as run:
+        shell = run.shell
+        open_page(shell, "appearance", "Theme")
+
+        # 1. Setting name search: "text size" -> Accessibility -> Text size
+        tab_to(shell, "Search settings", TEXT_ROLES)
+        shell.type("text size")
+        assert wait_for(lambda: node(shell, "Text size, Accessibility", ("list item",)) is not None), (
+            "search finds the Text size row on Accessibility"
+        )
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "Text size") is not None), "activating the result opens Accessibility"
+
+        # 2. Multi-word description search in reversed word order: "rotation screen" -> Display -> Orientation
+        tab_to(shell, "Search settings", TEXT_ROLES)
+        shell.key("Escape")
+        shell.type("rotation screen")
+        assert wait_for(lambda: node(shell, "Orientation, Display", ("list item",)) is not None), (
+            "multi-word any-order search matches Orientation via its 'Screen rotation' description"
+        )
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "Orientation") is not None), "activating the result opens Display"
+
+        # 3. Advanced setting search: expands Advanced section automatically and shows the row
+        tab_to(shell, "Search settings", TEXT_ROLES)
+        shell.key("Escape")
+        shell.type("login screen theme")
+        assert wait_for(lambda: node(shell, "Login screen theme, Lock & login", ("list item",)) is not None), (
+            "search finds settings inside Advanced sections"
+        )
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "Login screen theme") is not None), (
+            "activating an Advanced search result opens Lock & login and expands Advanced"
+        )
+
+        # 4. Clearing search restores the grouped page list
+        tab_to(shell, "Search settings", TEXT_ROLES)
+        shell.key("Escape")
+        assert wait_for(lambda: node(shell, "Appearance", ("list item",)) is not None), (
+            "clearing search returns to the normal sidebar page list"
+        )
+
+
+def test_dropdown_fields_announce_name_and_value_to_screen_readers(tmp_path: Path) -> None:
+    """Every drop-down exposes its field name via LabelledBy and its current value via its child label (#315)."""
+    with session(tmp_path, None, LAPTOP_AND_ACER) as run:
+        shell = run.shell
+        open_page(shell, "display", "Resolution")
+        for field_name, value in (
+            ("Display", "Apple Computer Inc Color LCD"),
+            ("Resolution", "2560 \u00d7 1600"),
+            ("Refresh rate", "60 Hz"),
+            ("Scale", "200%"),
+            ("Orientation", "Landscape (Normal)"),
+        ):
+
+            def has_named_dropdown(name: str = field_name) -> bool:
+                return (
+                    node(shell, name, ("combo box",)) is not None and node(shell, name, ("toggle button",)) is not None
+                )
+
+            def has_value_label(text: str = value) -> bool:
+                return node(shell, text, VALUE_LABEL) is not None
+
+            assert wait_for(has_named_dropdown), (
+                f"combo box / toggle button {field_name!r} missing from AT-SPI2 tree: "
+                f"{[n['name'] for n in shell.tree() if n['role'] == 'combo box' and n['showing']]}"
+            )
+            assert node(shell, value, ("combo box",)) is None, (
+                f"{field_name} combo box must report field name, not bare value {value!r}"
+            )
+            assert wait_for(has_value_label), f"{field_name} value label {value!r} missing from AT-SPI2 tree"
+        choose(shell, "Display", "Down")
+        assert wait_for(lambda: node(shell, "1920 \u00d7 1080", VALUE_LABEL) is not None), (
+            "Resolution value label did not update after switching monitor"
+        )
+        assert node(shell, "Resolution", ("combo box",)) is not None, (
+            "Resolution combo box must retain its field name after switching monitor"
+        )

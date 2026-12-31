@@ -28,7 +28,7 @@ use neodesk_services::notifications::StateSnapshot;
 use crate::flyouts::frame::Anchor;
 use crate::icons::{self, StatusIcon};
 use crate::label::BarLabel;
-use crate::sources::Workspaces;
+use crate::sources::{Workspace, Workspaces};
 use crate::text::{self, BatteryState, BluetoothState, NetworkState, VolumeState};
 use crate::thumbnails::{Preview, Store};
 use crate::tooltip::{self, Browse, Query, Tooltip, py_round};
@@ -407,7 +407,7 @@ impl Bar {
     }
 
     fn clicked(&self, name: &str, item: &gtk4::Widget, button: u32) {
-        self.0.tooltip.hide(); // a press hides the tooltip, as it hid Waybar's
+        self.0.tooltip.dismiss(item); // a press hides the tooltip, as it hid Waybar's
         let command = {
             let commands = self.0.commands.borrow();
             let set = match button {
@@ -547,29 +547,49 @@ impl Bar {
         item.set_visible(shown.glyph != icons::Glyph::None);
     }
 
+    fn workspace_button(&self, workspace: &Workspace) -> gtk4::Button {
+        let button = gtk4::Button::builder()
+            .child(&BarLabel::new(&workspace.name, &[], gtk4::AccessibleRole::Label))
+            .focus_on_click(false)
+            .build();
+        let (weak, clicked_button, number) = (Rc::downgrade(&self.0), button.downgrade(), workspace.id);
+        button.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                if let Some(btn) = clicked_button.upgrade() {
+                    inner.tooltip.dismiss(btn.upcast_ref()); // a click hides a tooltip, as it hid Waybar's
+                } else {
+                    inner.tooltip.hide();
+                }
+                (inner.switch_to)(&inner.connector, number);
+            }
+        });
+        self.hover_preview(&button, &workspace.name);
+        button
+    }
+
     fn update_workspaces(&self, workspaces: &Workspaces) {
         let wanted = workspaces.all_sorted();
         let current: Vec<i64> = self.0.workspace_buttons.borrow().iter().map(|(id, _)| *id).collect();
         if wanted.iter().map(|w| w.id).collect::<Vec<_>>() != current {
-            while let Some(child) = self.0.workspace_box.first_child() {
-                self.0.workspace_box.remove(&child);
-            }
-            let mut buttons = Vec::new();
+            // A button stays as long as its workspace: the pointer may be on it, and a new one would start its preview.
+            let mut kept = self.0.workspace_buttons.take();
+            let mut buttons: Vec<(i64, gtk4::Button)> = Vec::with_capacity(wanted.len());
             for workspace in &wanted {
-                let button = gtk4::Button::builder()
-                    .child(&BarLabel::new(&workspace.name, &[], gtk4::AccessibleRole::Label))
-                    .focus_on_click(false)
-                    .build();
-                let (weak, number) = (Rc::downgrade(&self.0), workspace.id);
-                button.connect_clicked(move |_| {
-                    if let Some(inner) = weak.upgrade() {
-                        inner.tooltip.hide(); // a click hides a tooltip, as it hid Waybar's
-                        (inner.switch_to)(&inner.connector, number);
-                    }
-                });
-                self.hover_preview(&button, &workspace.name);
-                self.0.workspace_box.append(&button);
+                let before = buttons.last().map(|(_, button)| button.clone());
+                let button = if let Some(at) = kept.iter().position(|(id, _)| *id == workspace.id) {
+                    let (_, button) = kept.remove(at);
+                    self.0.workspace_box.reorder_child_after(&button, before.as_ref());
+                    button
+                } else {
+                    let button = self.workspace_button(workspace);
+                    self.0.workspace_box.insert_child_after(&button, before.as_ref());
+                    button
+                };
                 buttons.push((workspace.id, button));
+            }
+            for (_, gone) in kept {
+                self.0.tooltip.leave(gone.upcast_ref());
+                self.0.workspace_box.remove(&gone);
             }
             self.0.workspace_buttons.replace(buttons);
         }

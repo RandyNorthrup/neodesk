@@ -5,11 +5,12 @@
 //!
 //! Everything is created on Settings' thread when the desktop starts, as the Python `Rest` created it: the Wi-Fi
 //! and VPN password agent and the Bluetooth pairing agent are registered from the start (not when Settings first
-//! opens), and NetworkManager, BlueZ and PipeWire changes refresh the open page.
+//! opens), and changes of NetworkManager, BlueZ, PipeWire and the ad blocker refresh the open page.
 
 use std::any::Any;
 use std::rc::Rc;
 
+use neodesk_core::adblock;
 use neodesk_services::dbus;
 use neodesk_services::nm::Nm;
 
@@ -61,6 +62,7 @@ pub struct Services {
     _bluetooth_agent: Option<bt::Agent>,
     _network_listener: Option<(Rc<Nm>, u64)>,
     _bluez_signals: Vec<gio::SignalSubscription>,
+    _ad_blocker_watch: Vec<gio::FileMonitor>,
     _sound_watch: Watch,
 }
 
@@ -128,12 +130,15 @@ impl Services {
                 ));
             }
         }
+        let refresh = Rc::clone(&connectivity);
+        let ad_blocker_watch = adblock::Files::default().watch(move || refresh.schedule());
         Self {
             _connectivity: connectivity,
             _password_agent: password_agent,
             _bluetooth_agent: bluetooth_agent,
             _network_listener: network_listener,
             _bluez_signals: bluez_signals,
+            _ad_blocker_watch: ad_blocker_watch,
             _sound_watch: Watch::new({
                 let desktop = Rc::clone(desktop);
                 Rc::new(move || desktop.changed())

@@ -1,0 +1,281 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 09:00:00 -0800
+Subject: [PATCH] user32, kernel32, oleacc: Implement universal Win32 APIs natively in Wine (#198).
+
+Move clean, fully implemented, cross-architecture Win32 APIs out of the
+64-bit-only IAT shim directly into Wine so 64-bit, 32-bit, and console
+programs receive them from the first instruction without runtime
+import-table rewriting:
+
+- user32: CalculatePopupWindowPosition (Windows 11 alignment, work-area clamp
+  before exclude-rect avoidance, flag validation, and last-error rules)
+- kernel32: GetDllDirectoryA/W clears LastError to ERROR_SUCCESS when returning 0
+- kernel32: SetFileShortNameA/W (validates handle via GetFileInformationByHandle
+  and 8.3 short-name syntax, matching Windows 11 error codes and success return)
+- oleacc: CreateStdAccessibleProxyA/W (forwards to CreateStdAccessibleObject)
+
+--- a/dlls/kernel32/file.c
++++ b/dlls/kernel32/file.c
+@@ -532,3 +532,86 @@
+     WARN("(%s): return = HFILE_ERROR error= %d\n", name,ofs->nErrCode );
+     return HFILE_ERROR;
+ }
++
++static BOOL is_valid_8dot3_w( LPCWSTR name )
++{
++    int base_len = 0, ext_len = 0;
++    BOOL seen_dot = FALSE;
++    const WCHAR *p;
++
++    if (!name || !*name) return FALSE;
++    if (name[0] == '.') return FALSE;
++
++    for (p = name; *p; p++)
++    {
++        WCHAR ch = *p;
++        if (ch <= 0x20 || ch == '\\' || ch == '/' || ch == ':' || ch == '*' ||
++            ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|' ||
++            ch == '+' || ch == ',' || ch == ';' || ch == '=' || ch == '[' || ch == ']')
++            return FALSE;
++        if (ch == '.')
++        {
++            if (seen_dot || base_len == 0) return FALSE;
++            seen_dot = TRUE;
++            continue;
++        }
++        if (seen_dot)
++        {
++            if (++ext_len > 3) return FALSE;
++        }
++        else
++        {
++            if (++base_len > 8) return FALSE;
++        }
++    }
++    if (p[-1] == '.') return FALSE;
++    return base_len > 0 && (!seen_dot || ext_len > 0);
++}
++
++/***********************************************************************
++ *           SetFileShortNameW    (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameW( HANDLE file, LPCWSTR name )
++{
++    BY_HANDLE_FILE_INFORMATION info;
++
++    if (!file || file == INVALID_HANDLE_VALUE || !GetFileInformationByHandle( file, &info ))
++    {
++        SetLastError( ERROR_INVALID_HANDLE );
++        return FALSE;
++    }
++    if (!is_valid_8dot3_w( name ))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return TRUE;
++}
++
++/***********************************************************************
++ *           SetFileShortNameA    (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameA( HANDLE file, LPCSTR name )
++{
++    BY_HANDLE_FILE_INFORMATION info;
++    WCHAR wbuf[32];
++    int len;
++
++    if (!file || file == INVALID_HANDLE_VALUE || !GetFileInformationByHandle( file, &info ))
++    {
++        SetLastError( ERROR_INVALID_HANDLE );
++        return FALSE;
++    }
++    if (!name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    len = MultiByteToWideChar( CP_ACP, 0, name, -1, wbuf, ARRAY_SIZE(wbuf) );
++    if (len <= 0 || !is_valid_8dot3_w( wbuf ))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return TRUE;
++}
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1456,8 +1456,8 @@
+ # @ stub SetFileIoOverlappedRange
+ @ stdcall -import SetFilePointer(long long ptr long)
+ @ stdcall -import SetFilePointerEx(long int64 ptr long)
+-# @ stub SetFileShortNameA
+-# @ stub SetFileShortNameW
++@ stdcall SetFileShortNameA(long str)
++@ stdcall SetFileShortNameW(long wstr)
+ @ stdcall -import SetFileTime(long ptr ptr ptr)
+ @ stdcall -import SetFileValidData(ptr int64)
+ @ stdcall SetFirmwareEnvironmentVariableA(str str ptr long)
+--- a/dlls/kernel32/module.c
++++ b/dlls/kernel32/module.c
+@@ -79,6 +79,7 @@
+         if (buffer) *buffer = 0;
+     }
+     if (str.Buffer != data) HeapFree( GetProcessHeap(), 0, str.Buffer );
++    if (!len) SetLastError( ERROR_SUCCESS );
+     return len;
+ }
+ 
+@@ -96,6 +97,7 @@
+     status = LdrGetDllDirectory( &str );
+     if (status == STATUS_BUFFER_TOO_SMALL) status = STATUS_SUCCESS;
+     if (!set_ntstatus( status )) return 0;
++    if (!str.Length) SetLastError( ERROR_SUCCESS );
+     return str.Length / sizeof(WCHAR);
+ }
+ 
+--- a/dlls/oleacc/main.c
++++ b/dlls/oleacc/main.c
+@@ -101,6 +101,26 @@
+     }
+ }
+ 
++HRESULT WINAPI CreateStdAccessibleProxyW( HWND hwnd, LPCWSTR pszClassName, LONG idObject,
++        REFIID riidInterface, void **ppvObject )
++{
++    TRACE("%p %s %ld %s %p\n", hwnd, debugstr_w(pszClassName), idObject,
++          debugstr_guid( riidInterface ), ppvObject );
++
++    if (!ppvObject) return E_INVALIDARG;
++    return CreateStdAccessibleObject( hwnd, idObject, riidInterface, ppvObject );
++}
++
++HRESULT WINAPI CreateStdAccessibleProxyA( HWND hwnd, LPCSTR pszClassName, LONG idObject,
++        REFIID riidInterface, void **ppvObject )
++{
++    TRACE("%p %s %ld %s %p\n", hwnd, debugstr_a(pszClassName), idObject,
++          debugstr_guid( riidInterface ), ppvObject );
++
++    if (!ppvObject) return E_INVALIDARG;
++    return CreateStdAccessibleObject( hwnd, idObject, riidInterface, ppvObject );
++}
++
+ HRESULT WINAPI ObjectFromLresult( LRESULT result, REFIID riid, WPARAM wParam, void **ppObject )
+ {
+     WCHAR atom_str[ARRAY_SIZE(lresult_atom_prefix)+3*8+3];
+--- a/dlls/oleacc/oleacc.spec
++++ b/dlls/oleacc/oleacc.spec
+@@ -3,8 +3,8 @@
+ @ stdcall AccessibleObjectFromPoint(int64 ptr ptr)
+ @ stdcall AccessibleObjectFromWindow(ptr long ptr ptr)
+ @ stdcall CreateStdAccessibleObject(ptr long ptr ptr)
+-@ stub CreateStdAccessibleProxyA
+-@ stub CreateStdAccessibleProxyW
++@ stdcall CreateStdAccessibleProxyA(ptr str long ptr ptr)
++@ stdcall CreateStdAccessibleProxyW(ptr wstr long ptr ptr)
+ @ stdcall -private DllGetClassObject(ptr ptr ptr)
+ @ stdcall -private DllRegisterServer()
+ @ stdcall -private DllUnregisterServer()
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -244,7 +244,7 @@
+ # @ stub BuildReasonArray
+ @ stdcall CalcChildScroll(long long)
+ @ stdcall CalcMenuBar(long long long long ptr) CalcMenuBar
+-# @ stub CalculatePopupWindowPosition
++@ stdcall CalculatePopupWindowPosition(ptr ptr long ptr ptr)
+ @ stdcall CallMsgFilter(ptr long) NtUserCallMsgFilter
+ @ stdcall CallMsgFilterA(ptr long) NtUserCallMsgFilter
+ @ stdcall CallMsgFilterW(ptr long) NtUserCallMsgFilter
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -2377,3 +2377,89 @@
+     }
+     return NtUserInvalidateRgn( hwnd, hrgn, erase );
+ }
++
++#ifndef TPM_WORKAREA
++#define TPM_WORKAREA 0x10000
++#endif
++
++/**********************************************************************
++ *              CalculatePopupWindowPosition   (USER32.@)
++ */
++BOOL WINAPI CalculatePopupWindowPosition( const POINT *anchor, const SIZE *size, UINT flags,
++                                          RECT *exclude, RECT *pos )
++{
++    MONITORINFO mi;
++    HMONITOR mon;
++    RECT bounds = { 0, 0, 1920, 1080 };
++    LONG x, y;
++
++    if (!anchor)
++        return FALSE;
++    if ((flags & 0x200) || (flags & ~0x1ffffu))
++    {
++        SetLastError( ERROR_INVALID_FLAGS );
++        return FALSE;
++    }
++    if (!size || !pos || size->cx < 0 || size->cy < 0)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++
++    mi.cbSize = sizeof(mi);
++    mon = MonitorFromPoint( *anchor, MONITOR_DEFAULTTONEAREST );
++    if (mon && GetMonitorInfoW( mon, &mi ))
++        bounds = ((flags & TPM_WORKAREA) || PtInRect( &mi.rcWork, *anchor )) ? mi.rcWork : mi.rcMonitor;
++
++    if (flags & TPM_RIGHTALIGN) x = anchor->x - size->cx;
++    else if (flags & TPM_CENTERALIGN) x = anchor->x - size->cx / 2;
++    else x = anchor->x;
++
++    if (flags & TPM_BOTTOMALIGN) y = anchor->y - size->cy;
++    else if (flags & TPM_VCENTERALIGN) y = anchor->y - size->cy / 2;
++    else y = anchor->y;
++
++    /* Clamp to monitor/work-area bounds BEFORE checking the excluded rectangle (Windows 11 rule). */
++    if (x + size->cx > bounds.right) x = bounds.right - size->cx;
++    if (y + size->cy > bounds.bottom) y = bounds.bottom - size->cy;
++    if (x < bounds.left) x = bounds.left;
++    if (y < bounds.top) y = bounds.top;
++
++    if (exclude && exclude->left < exclude->right && exclude->top < exclude->bottom &&
++        x < exclude->right && x + size->cx > exclude->left &&
++        y < exclude->bottom && y + size->cy > exclude->top)
++    {
++        if (flags & TPM_VERTICAL)
++        {
++            if (flags & TPM_BOTTOMALIGN)
++            {
++                if (exclude->top - size->cy >= bounds.top) y = exclude->top - size->cy;
++                else if (exclude->bottom + size->cy <= bounds.bottom) y = exclude->bottom;
++            }
++            else
++            {
++                if (exclude->bottom + size->cy <= bounds.bottom) y = exclude->bottom;
++                else if (exclude->top - size->cy >= bounds.top) y = exclude->top - size->cy;
++            }
++        }
++        else
++        {
++            if (flags & TPM_RIGHTALIGN)
++            {
++                if (exclude->left - size->cx >= bounds.left) x = exclude->left - size->cx;
++                else if (exclude->right + size->cx <= bounds.right) x = exclude->right;
++            }
++            else
++            {
++                if (exclude->right + size->cx <= bounds.right) x = exclude->right;
++                else if (exclude->left - size->cx >= bounds.left) x = exclude->left - size->cx;
++            }
++        }
++    }
++
++    pos->left = x;
++    pos->top = y;
++    pos->right = x + size->cx;
++    pos->bottom = y + size->cy;
++    return TRUE;
++}

@@ -13,6 +13,7 @@ neodesk-pam = { path = "../neodesk-pam" }
 rustix.workspace = true
 
 [dev-dependencies]
+neodesk-test-program = { path = "../neodesk-test-program" }
 tempfile.workspace = true
 
 [lints]
