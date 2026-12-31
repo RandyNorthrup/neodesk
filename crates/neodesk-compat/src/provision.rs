@@ -506,43 +506,43 @@ fn find_subdir_matching(root: &Path, prefix: &str) -> Option<PathBuf> {
 pub(crate) fn extract_tar_subdir_atomic(archive: &Path, root: &Path, prefix: &str) -> Result<PathBuf, String> {
     fs::create_dir_all(root).map_err(|err| format!("create cache dir: {err}"))?;
     let staging = root.join(format!(".staging-{}-{}", prefix.trim_end_matches('-'), std::process::id()));
-    let _ = fs::remove_dir_all(&staging);
+    let _ = paths::remove_tree(&staging);
     if let Err(err) = extract_tar(archive, &staging) {
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return Err(err);
     }
     let Some(extracted) = find_subdir_matching(&staging, prefix) else {
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return Err(format!("archive contained no '{prefix}*' directory"));
     };
     let Some(leaf) = extracted.file_name() else {
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return Err("extracted directory missing name".to_owned());
     };
     let target = root.join(leaf);
     if target.exists() {
         // Replace any stale/half-extracted directory with the freshly verified extraction (`M5` follow-up).
         let backup = root.join(format!(".old-{}-{}", leaf.to_string_lossy(), std::process::id()));
-        let _ = fs::remove_dir_all(&backup);
+        let _ = paths::remove_tree(&backup);
         if fs::rename(&target, &backup).is_ok() {
             match fs::rename(&extracted, &target) {
                 Ok(()) => {
-                    let _ = fs::remove_dir_all(&backup);
-                    let _ = fs::remove_dir_all(&staging);
+                    let _ = paths::remove_tree(&backup);
+                    let _ = paths::remove_tree(&staging);
                     return Ok(target);
                 }
                 Err(err) => {
                     let _ = fs::rename(&backup, &target);
-                    let _ = fs::remove_dir_all(&staging);
+                    let _ = paths::remove_tree(&staging);
                     return Err(format!("commit extracted runtime: {err}"));
                 }
             }
         }
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return Ok(target);
     }
     let res = fs::rename(&extracted, &target).map_err(|err| format!("commit extracted runtime: {err}"));
-    let _ = fs::remove_dir_all(&staging);
+    let _ = paths::remove_tree(&staging);
     res.map(|()| target)
 }
 
@@ -947,7 +947,7 @@ fn ensure_windows_jre_root(dirs: &XdgDirs) -> Result<PathBuf, String> {
     fs::create_dir_all(&root).map_err(|err| format!("create Windows JRE dir: {err}"))?;
     let (url, expected_sha256) = fetch_temurin_jre21_asset()?;
     let tmp_dir = runners_dir(dirs).join("jre/.unpack");
-    let _ = fs::remove_dir_all(&tmp_dir);
+    let _ = paths::remove_tree(&tmp_dir);
     let zip_path = runners_dir(dirs).join("jre/temurin-jre21-win-x64.zip");
     curl_download(&url, &zip_path)?;
     if let Err(err) = verify_sha256_hex(&zip_path, &expected_sha256) {
@@ -962,12 +962,12 @@ fn ensure_windows_jre_root(dirs: &XdgDirs) -> Result<PathBuf, String> {
         .and_then(|mut it| it.find_map(|e| e.ok().map(|e| e.path()).filter(|p| p.join("bin/java.exe").is_file())))
         .unwrap_or_else(|| tmp_dir.clone());
     if extracted_root != root {
-        let _ = fs::remove_dir_all(&root);
+        let _ = paths::remove_tree(&root);
         if fs::rename(&extracted_root, &root).is_err() {
             copy_dir_recursive(&extracted_root, &root).map_err(|err| format!("stage Windows JRE: {err}"))?;
         }
     }
-    let _ = fs::remove_dir_all(&tmp_dir);
+    let _ = paths::remove_tree(&tmp_dir);
     if root.join("bin/java.exe").is_file() {
         Ok(root)
     } else {
@@ -1639,7 +1639,7 @@ fn extract_vcredist_dlls_via_cabextract(installer: &Path, dest_dir: &Path) -> bo
     }
     // Keep CAB extraction strictly on disk alongside the cache rather than RAM-backed `/tmp` tmpfs (`H195`).
     let tmp = dest_dir.parent().unwrap_or(dest_dir).join(format!(".neodesk-vcr-tmp-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&tmp);
+    let _ = paths::remove_tree(&tmp);
     let out_dir = tmp.join("out");
     if fs::create_dir_all(&out_dir).is_err() {
         return false;
@@ -1683,7 +1683,7 @@ fn extract_vcredist_dlls_via_cabextract(installer: &Path, dest_dir: &Path) -> bo
             }
         }
     }
-    let _ = fs::remove_dir_all(&tmp);
+    let _ = paths::remove_tree(&tmp);
     copied > 0
 }
 

@@ -397,9 +397,7 @@ pub fn repair_environment(prefix_path: &Path) -> std::io::Result<PathBuf> {
     let lib = library_dir(prefix_path);
     fs::create_dir_all(&lib)?;
     let pfx = prefix_path.join("pfx");
-    if pfx.exists() {
-        fs::remove_dir_all(&pfx)?;
-    }
+    paths::remove_tree(&pfx)?;
     ensure_isolated_library_link(prefix_path)?;
     let reg = render_registry_patch_with_dpi(manifest.driver, None, manifest.dpi);
     write_registry_patch(&prefix_path.join("neodesk.reg"), &reg)?;
@@ -1816,34 +1814,6 @@ pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -
     updated
 }
 
-#[cfg(unix)]
-fn make_tree_writable_no_follow(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let Ok(meta) = fs::symlink_metadata(dir) else {
-        return;
-    };
-    if meta.file_type().is_symlink() {
-        return;
-    }
-    if meta.is_dir() {
-        let mode = meta.permissions().mode();
-        if mode & 0o700 != 0o700 {
-            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700));
-        }
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                make_tree_writable_no_follow(&entry.path());
-            }
-        }
-    } else if meta.is_file() {
-        let mode = meta.permissions().mode();
-        if mode & 0o200 == 0 {
-            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o200));
-        }
-    }
-}
-
 /// Atomically uninstall an isolated Windows app: deletes its tracked `.desktop` files, extracted
 /// icons, and entire isolated prefix folder with zero leftover clutter.
 ///
@@ -1864,17 +1834,7 @@ pub fn uninstall_app(prefix_path: &Path) -> std::io::Result<()> {
             let _ = fs::remove_file(extra_icon);
         }
     }
-    if prefix_path.exists()
-        && let Err(err) = fs::remove_dir_all(prefix_path)
-    {
-        #[cfg(unix)]
-        if err.kind() == std::io::ErrorKind::PermissionDenied {
-            make_tree_writable_no_follow(prefix_path);
-            return fs::remove_dir_all(prefix_path);
-        }
-        return Err(err);
-    }
-    Ok(())
+    paths::remove_tree(prefix_path)
 }
 
 #[cfg(test)]
@@ -2203,7 +2163,7 @@ mod tests {
         let theme = theme_model::builtin("slate").expect("slate theme");
         assert_eq!(sync_installed_app_palettes(&dirs, &theme), 1);
 
-        // Make a file and subdir read-only to exercise make_tree_writable_no_follow during uninstall.
+        // Make a file and subdir read-only to see that uninstalling deletes them too.
         let ro_dir = pfx.join("readonly_sub");
         fs::create_dir_all(&ro_dir).unwrap();
         let ro_file = ro_dir.join("locked.dat");

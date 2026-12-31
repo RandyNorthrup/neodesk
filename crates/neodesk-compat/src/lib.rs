@@ -52,7 +52,7 @@ use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
 use neodesk_core::compositor::Backend as _;
 use neodesk_core::compositor::neodesk::{NeoDeskComp, Request as CompRequest};
 use neodesk_core::config;
-use neodesk_core::paths::XdgDirs;
+use neodesk_core::paths::{self, XdgDirs};
 use neodesk_core::theme::model as theme_model;
 
 fn binary_in_path(name: &str) -> bool {
@@ -827,7 +827,7 @@ const MIN_BASE_PREFIX_FREE_BYTES: u64 = 3 * 1024 * 1024 * 1024;
 /// 15–20 s `wineboot --init` step (`H146`).
 #[must_use]
 pub fn base_prefix_dir(dirs: &XdgDirs) -> PathBuf {
-    dirs.data_home.join(neodesk_core::paths::APP_NAME).join("compat/.base-prefix")
+    dirs.data_home.join(paths::APP_NAME).join("compat/.base-prefix")
 }
 
 fn mtime_nanos(path: &Path) -> u128 {
@@ -846,7 +846,7 @@ fn base_prefix_fingerprint() -> String {
     let shim = Path::new("/usr/share/neodesk/compat/shims/neodesk_compat_shim.dll");
     let shim_len = fs::metadata(shim).map_or(0, |m| m.len());
     let shim_mt = mtime_nanos(shim);
-    let vcr = neodesk_core::paths::resolve().is_ok_and(|d| {
+    let vcr = paths::resolve().is_ok_and(|d| {
         provision::runners_dir(&d).join("vcredist/extracted/x64/mfc140u.dll").is_file()
             && provision::runners_dir(&d).join("vcredist/extracted/x86/mfc140u.dll").is_file()
     });
@@ -891,7 +891,7 @@ fn ensure_base_prefix_template<S: std::hash::BuildHasher>(
     }
     progress("Preparing fast Windows base template…");
     let tmp_base = parent.join(format!(".base-prefix.tmp.{}", std::process::id()));
-    let _ = fs::remove_dir_all(&tmp_base);
+    let _ = paths::remove_tree(&tmp_base);
     let tmp_wine_pfx = tmp_base.join("pfx");
     if fs::create_dir_all(&tmp_wine_pfx).is_err() {
         return false;
@@ -914,17 +914,17 @@ fn ensure_base_prefix_template<S: std::hash::BuildHasher>(
         .is_ok_and(|s| s.success());
     run_wineserver_wait(&boot_env);
     if !booted || !tmp_wine_pfx.join("system.reg").is_file() {
-        let _ = fs::remove_dir_all(&tmp_base);
+        let _ = paths::remove_tree(&tmp_base);
         return false;
     }
     provision::stage_universal_shims_and_fonts(&tmp_base);
-    if let Ok(resolved_dirs) = neodesk_core::paths::resolve() {
+    if let Ok(resolved_dirs) = paths::resolve() {
         let _ = provision::stage_universal_vcredist(&resolved_dirs, &tmp_base, true);
     }
     // Pre-apply NeoDesk's default Wayland + active theme + active DPI registry policy directly
     // into `.base-prefix` ONCE so cloned prefixes whose `neodesk.reg` matches skip the 4.5 s
     // `regedit /s` + `wineserver -w` pass completely (`H146`).
-    let palette = neodesk_core::paths::resolve().ok().and_then(|d| active_palette(&d));
+    let palette = paths::resolve().ok().and_then(|d| active_palette(&d));
     let base_reg = render_registry_patch_with_dpi(GraphicsDriver::Wayland, palette, primary_monitor_dpi());
     let base_reg_path = tmp_base.join("neodesk.reg");
     if write_registry_patch(&base_reg_path, &base_reg).is_ok() {
@@ -940,13 +940,13 @@ fn ensure_base_prefix_template<S: std::hash::BuildHasher>(
 
     if base_dir.exists() {
         let old = parent.join(format!(".base-prefix.old.{}", std::process::id()));
-        let _ = fs::remove_dir_all(&old);
+        let _ = paths::remove_tree(&old);
         if fs::rename(base_dir, &old).is_ok() {
-            let _ = fs::remove_dir_all(&old);
+            let _ = paths::remove_tree(&old);
         }
     }
     if fs::rename(&tmp_base, base_dir).is_err() {
-        let _ = fs::remove_dir_all(&tmp_base);
+        let _ = paths::remove_tree(&tmp_base);
         return base_dir.join("pfx/system.reg").is_file();
     }
     true
@@ -972,7 +972,7 @@ fn clone_base_prefix_into<S: std::hash::BuildHasher>(
         return false;
     }
     let staging = pfx.join(format!(".pfx-clone.{}", std::process::id()));
-    let _ = fs::remove_dir_all(&staging);
+    let _ = paths::remove_tree(&staging);
     let copied = Command::new("cp")
         .args(["-a", "--reflink=auto"])
         .arg(&src_pfx)
@@ -983,15 +983,15 @@ fn clone_base_prefix_into<S: std::hash::BuildHasher>(
         .status()
         .is_ok_and(|s| s.success());
     if !copied || !staging.join("system.reg").is_file() {
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return false;
     }
-    if dst_pfx.exists() && fs::remove_dir_all(&dst_pfx).is_err() {
-        let _ = fs::remove_dir_all(&staging);
+    if dst_pfx.exists() && paths::remove_tree(&dst_pfx).is_err() {
+        let _ = paths::remove_tree(&staging);
         return false;
     }
     if fs::rename(&staging, &dst_pfx).is_err() {
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return false;
     }
     let _ = ensure_isolated_library_link(pfx);

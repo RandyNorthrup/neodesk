@@ -347,7 +347,7 @@ pub fn execute_install_script<S: std::hash::BuildHasher>(
                 if fs::rename(&src_path, &dst_path).is_err() {
                     copy_recursive(&src_path, &dst_path)?;
                     if src_path.is_dir() {
-                        let _ = fs::remove_dir_all(&src_path);
+                        let _ = paths::remove_tree(&src_path);
                     } else {
                         let _ = fs::remove_file(&src_path);
                     }
@@ -468,7 +468,7 @@ pub fn execute_install_script<S: std::hash::BuildHasher>(
     let _ = fs::write(&desktop_path, render_desktop_entry(&manifest));
     save_manifest(&pfx_root, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
     crate::open_files::refresh_later(&manifest.app_id);
-    let _ = fs::remove_dir_all(&cache_dir);
+    let _ = paths::remove_tree(&cache_dir);
     Ok(manifest)
 }
 

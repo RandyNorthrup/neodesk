@@ -20,7 +20,7 @@ use neodesk_compat_core::android::{
     AndroidPackageInfo, AndroidPackageKind, detect_host_arm_translator, extract_package_icon, inspect_package,
     is_valid_package_name, render_native_desktop_entry,
 };
-use neodesk_core::paths::XdgDirs;
+use neodesk_core::paths::{self, XdgDirs};
 
 const WAYDROID: &str = "/usr/bin/waydroid";
 const HELPER: &str = "/usr/lib/neodesk/neodesk-helper";
@@ -285,7 +285,7 @@ pub(crate) fn prepare_isolated_session_xdg(dirs: &XdgDirs) -> Result<PathBuf, St
     let link_matches = fs::read_link(&link_wd).is_ok_and(|target| target == real_wd);
     if !link_matches {
         if link_wd.symlink_metadata().is_ok() {
-            let _ = fs::remove_file(&link_wd).or_else(|_| fs::remove_dir_all(&link_wd));
+            let _ = fs::remove_file(&link_wd).or_else(|_| paths::remove_tree(&link_wd));
         }
         std::os::unix::fs::symlink(&real_wd, &link_wd).map_err(|err| format!("link runtime userdata: {err}"))?;
     }
@@ -375,7 +375,7 @@ fn start_persistent_session() -> Result<(), String> {
     let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".to_owned());
     let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
     let grid_unit_px = grid_unit_px_for_scale(active_monitor_scale());
-    let iso_xdg = neodesk_core::paths::resolve().ok().and_then(|dirs| prepare_isolated_session_xdg(&dirs).ok());
+    let iso_xdg = paths::resolve().ok().and_then(|dirs| prepare_isolated_session_xdg(&dirs).ok());
     let _ = Command::new("/usr/bin/systemctl")
         .args(["--user", "stop", "neodesk-android-session.service"])
         .stdin(Stdio::null())
@@ -564,7 +564,7 @@ pub fn ensure_runtime_ready_cancellable(
                 && s.contains("com.android.inputmethod.latin")
                 && s.contains("set-sandbox-display-apis")
         });
-    if let Ok(resolved) = neodesk_core::paths::resolve()
+    if let Ok(resolved) = paths::resolve()
         && needs_io_cfg
     {
         sync_android_user_folders(&resolved);
@@ -623,7 +623,7 @@ pub fn ensure_runtime_ready_cancellable(
         return Err("App runtime did not finish initializing. Please try again.".to_owned());
     }
 
-    if let Ok(resolved) = neodesk_core::paths::resolve() {
+    if let Ok(resolved) = paths::resolve() {
         let _ = load_or_refresh_system_packages_baseline(&resolved);
         scrub_waydroid_desktop_leaks(&resolved);
     }
@@ -731,7 +731,7 @@ pub fn install_android_package_only(
                 return Err(format!("Split package {} contains no .apk payloads.", package_path.display()));
             }
             let staging = dirs.cache_home.join(format!("neodesk-splits-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&staging);
+            let _ = paths::remove_tree(&staging);
             fs::create_dir_all(&staging).map_err(|err| format!("Could not create split staging folder: {err}"))?;
             for (idx, entry) in info.split_apks.iter().enumerate() {
                 let dst = staging.join(format!("{idx:02}.apk"));
@@ -743,13 +743,13 @@ pub fn install_android_package_only(
                     .output()
                     .map_err(|err| format!("Could not extract split {entry}: {err}"))?;
                 if !out.status.success() {
-                    let _ = fs::remove_dir_all(&staging);
+                    let _ = paths::remove_tree(&staging);
                     return Err(format!("Failed extracting split APK {entry}."));
                 }
                 fs::write(&dst, &out.stdout).map_err(|err| format!("Write split failed: {err}"))?;
             }
             let install_res = run_helper(&["android-install-splits", &staging.to_string_lossy()]);
-            let _ = fs::remove_dir_all(&staging);
+            let _ = paths::remove_tree(&staging);
             install_res?;
             install_obb_files(dirs, package_path, &info)?;
         }
@@ -882,7 +882,7 @@ pub fn launch_android_app_cancellable(
     on_status(&format!("Opening {display_name}…"));
     send_waydroid_app_launch(package_name)?;
     verify_and_fit_android_window(package_name, display_name, cancel)?;
-    if let Ok(resolved) = neodesk_core::paths::resolve() {
+    if let Ok(resolved) = paths::resolve() {
         scrub_waydroid_desktop_leaks(&resolved);
     }
     Ok(())
