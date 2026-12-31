@@ -3645,6 +3645,15 @@ DRILLS = [
         r"x11_windows_take_no_more_memory_while_they_draw",
     ),
     Drill(
+        "neodesk-comp-wheel-in-clicks",
+        "a wheel that another program turns in clicks, as VNC servers do, scrolls",
+        "crates/neodesk-comp/src/protocols.rs",
+        "                turn_virtual_wheel(state, InputTime::from_millis(time), axis, value, discrete);\n",
+        "                let _ = (time, axis, value, discrete);\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor"),
+        r"smooth_scroll",
+    ),
+    Drill(
         "neodesk-comp-menus-close",
         "a menu closes with a click on the bar, on the desktop, or into another app",
         "crates/neodesk-comp/src/handlers.rs",

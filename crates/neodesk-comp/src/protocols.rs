@@ -15,10 +15,13 @@ use std::os::fd::OwnedFd;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use smithay::backend::input::{Axis, AxisSource, InputTime};
+use smithay::input::pointer::AxisFrame;
 use smithay::output::{Mode as OutputMode, Output, Scale};
 use smithay::reexports::wayland_server::backend::{GlobalId, ObjectId};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_output::{self, WlOutput};
+use smithay::reexports::wayland_server::protocol::wl_pointer;
 use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
@@ -1451,6 +1454,35 @@ impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for NeoDeskComp {
     }
 }
 
+/// Scroll by `value` pixels, which are `clicks` clicks of a wheel (0 when the program does not say).
+fn turn_virtual_wheel(
+    state: &mut NeoDeskComp,
+    time: InputTime,
+    axis: WEnum<wl_pointer::Axis>,
+    value: f64,
+    clicks: i32,
+) {
+    let axis = match axis {
+        WEnum::Value(wl_pointer::Axis::HorizontalScroll) => Axis::Horizontal,
+        _ => Axis::Vertical,
+    };
+    if state.input_prefs.smooth_scroll && value != 0.0 {
+        let (h, v) = if axis == Axis::Horizontal { (value, 0.0) } else { (0.0, value) };
+        crate::backend::enqueue_smooth_wheel(state, h, v, time);
+        return;
+    }
+    let mut frame = AxisFrame::new(time).source(AxisSource::Wheel);
+    if value != 0.0 {
+        frame = frame.value(axis, value);
+    }
+    if clicks != 0 {
+        frame = frame.v120(axis, clicks.saturating_mul(120));
+    }
+    if let Some(pointer) = state.seat.get_pointer() {
+        pointer.axis(state, frame);
+    }
+}
+
 impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
     #[allow(clippy::too_many_lines)] // single match over all virtual pointer request kinds
     fn request(
@@ -1462,9 +1494,8 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
-        use smithay::backend::input::{Axis, ButtonState, InputTime};
-        use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
-        use smithay::reexports::wayland_server::protocol::wl_pointer;
+        use smithay::backend::input::ButtonState;
+        use smithay::input::pointer::{ButtonEvent, MotionEvent};
         use smithay::utils::{Rectangle, SERIAL_COUNTER};
 
         state.notify_user_activity();
@@ -1549,25 +1580,10 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 state.needs_redraw = true;
             }
             zwlr_virtual_pointer_v1::Request::Axis { time, axis, value } => {
-                let time = InputTime::from_millis(time);
-                let (h, v) = match axis {
-                    WEnum::Value(wl_pointer::Axis::HorizontalScroll) => (value, 0.0),
-                    _ => (0.0, value),
-                };
-                if state.input_prefs.smooth_scroll && (h != 0.0 || v != 0.0) {
-                    crate::backend::enqueue_smooth_wheel(state, h, v, time);
-                } else {
-                    let mut frame = AxisFrame::new(time).source(smithay::backend::input::AxisSource::Wheel);
-                    if h != 0.0 {
-                        frame = frame.value(Axis::Horizontal, h);
-                    }
-                    if v != 0.0 {
-                        frame = frame.value(Axis::Vertical, v);
-                    }
-                    if let Some(pointer) = state.seat.get_pointer() {
-                        pointer.axis(state, frame);
-                    }
-                }
+                turn_virtual_wheel(state, InputTime::from_millis(time), axis, value, 0);
+            }
+            zwlr_virtual_pointer_v1::Request::AxisDiscrete { time, axis, value, discrete } => {
+                turn_virtual_wheel(state, InputTime::from_millis(time), axis, value, discrete);
             }
             zwlr_virtual_pointer_v1::Request::Frame => {
                 if let Some(pointer) = state.seat.get_pointer() {
