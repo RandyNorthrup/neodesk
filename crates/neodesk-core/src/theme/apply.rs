@@ -242,6 +242,10 @@ fn restore_files(ctx: &Context, surface: &str) -> Result<(), SurfaceError> {
 /// One themed program or file set.
 trait Surface {
     fn name(&self) -> &'static str;
+    /// Whether this program is set up on the machine (absent surfaces are skipped cleanly without failing).
+    fn present(&self, _ctx: &Context) -> bool {
+        true
+    }
     /// Take over the user's file once (backup + token references).
     fn adopt(&self, ctx: &mut Context, current: &Theme) -> Result<(), SurfaceError>;
     /// Write the theme's colours.
@@ -366,18 +370,13 @@ impl Surface for HyprlandSurface {
         "hyprland"
     }
 
+    /// NeoDesk's own compositor needs no `hyprland.lua`; theme Hyprland only when its Lua config exists (`#369`).
+    fn present(&self, ctx: &Context) -> bool {
+        Self::target(ctx).exists()
+    }
+
     fn adopt(&self, ctx: &mut Context, current: &Theme) -> Result<(), SurfaceError> {
         let target = Self::target(ctx);
-        if !target.exists() {
-            if ctx.runner.is_none() && std::env::var_os("NEODESK_COMP_SOCKET").is_some() {
-                // Native neodesk-comp reads its active theme directly from config.toml (no hyprland.lua).
-                return Ok(());
-            }
-            return Err(SurfaceError(format!(
-                "{} does not exist; NeoDesk themes an existing Lua Hyprland config only",
-                target.display()
-            )));
-        }
         backup(ctx, self.name(), &target)?;
         let header = format!("local {} = dofile(\"{}\")\n", literals::LUA_TABLE, Self::table(ctx).display());
         write_atomic(&Self::table(ctx), &literals::lua_table(current))?; // must exist before Hyprland re-reads
@@ -386,16 +385,10 @@ impl Surface for HyprlandSurface {
     }
 
     fn apply(&self, ctx: &mut Context, theme: &Theme) -> Result<(), SurfaceError> {
-        if ctx.runner.is_none() && !Self::target(ctx).exists() && std::env::var_os("NEODESK_COMP_SOCKET").is_some() {
-            return Ok(());
-        }
         write_atomic(&Self::table(ctx), &literals::lua_table(theme))
     }
 
     fn reload(&self, ctx: &mut Context) -> Result<(), SurfaceError> {
-        if ctx.runner.is_none() && !Self::target(ctx).exists() && std::env::var_os("NEODESK_COMP_SOCKET").is_some() {
-            return Ok(());
-        }
         ctx.run(&["hyprctl", "reload"], COMMAND_TIMEOUT_S).map(drop)
     }
 
@@ -807,6 +800,9 @@ pub fn apply_theme(
             failed.push((name.clone(), format!("unknown surface {}", pyrepr::string(name))));
             continue;
         };
+        if !surface.present(ctx) {
+            continue;
+        }
         let mut adopted = ctx.state.contains_key(name);
         let outcome = (|| {
             if !adopted {
