@@ -84,6 +84,7 @@ def says_all(explorer: Explorer, words: tuple[str, ...]) -> bool:
 def status_center_says(explorer: Explorer, words: str) -> bool:
     if not explorer.has("Clear completed"):
         explorer.act("Status center")
+        explorer.wait(lambda: explorer.has("Clear completed"), 5.0)
     return any(words in str(n["name"]) and n["showing"] for n in explorer.shell.tree())
 
 
@@ -200,8 +201,13 @@ def test_two_gigabytes_in_five_thousand_files_are_copied_whole(tmp_path: Path) -
         wait_title(explorer, "dest")
         explorer.key("v", "ctrl")
         dest = documents / "dest"
-        assert explorer.wait(lambda: len(list(dest.iterdir())) == LOAD_FILES, COPY_TIMEOUT_S)
-        assert explorer.wait(lambda: status_center_says(explorer, f'Copied {LOAD_FILES:,} items to "dest"'))
+        assert explorer.wait(
+            lambda: sum(1 for p in dest.iterdir() if not p.name.startswith(TEMPORARY_PREFIX)) == LOAD_FILES,
+            COPY_TIMEOUT_S,
+        )
+        assert explorer.wait(
+            lambda: status_center_says(explorer, f'Copied {LOAD_FILES:,} items to "dest"'), COPY_TIMEOUT_S
+        )
         # a finished card shows only its icon, header and Clear (StatusCenter.xaml: the progress panel is shown
         # while the job runs), so the whole 2 GB is checked on disk
         assert all(p.stat().st_size == LOAD_FILE_BYTES for p in dest.iterdir())
