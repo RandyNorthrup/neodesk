@@ -1,31 +1,38 @@
-From: Randy Northrup <randy.northrup@gmail.com>
-Date: Thu, 31 Dec 2026 14:00:00 -0800
-Subject: [PATCH] ntdll, server, kernelbase: Support clearing FILE_ATTRIBUTE_ARCHIVE and setting folder FILE_ATTRIBUTE_READONLY.
+From: Randy Northrup <randy@neodesk.org>
+Date: Thu, 31 Dec 2026 16:00:00 -0800
+Subject: [PATCH] server, ntdll, kernelbase: Support clearing FILE_ATTRIBUTE_ARCHIVE and folder FILE_ATTRIBUTE_READONLY.
 
-Windows backup tools (robocopy /M, xcopy /M, attrib -a) clear
-FILE_ATTRIBUTE_ARCHIVE after backing up a file and expect it to stay clear
-until the file is written, truncated, overwritten, or superseded (returning
-FILE_ATTRIBUTE_NORMAL when no other attributes remain). Previously
-get_file_attributes() always reported FILE_ATTRIBUTE_ARCHIVE for regular
-files, so clearing it had no effect.
+Windows apps and backup/sync tools (robocopy /M /A+ /A-, xcopy /M, attrib -A,
+SetFileAttributesW(FILE_ATTRIBUTE_NORMAL)) expect to clear FILE_ATTRIBUTE_ARCHIVE
+on regular files and see it restored automatically on subsequent writes or
+mutations, and expect FILE_ATTRIBUTE_READONLY on folders to persist and block
+plain RemoveDirectory/rmdir while still allowing files to be created inside.
 
-Store cleared Archive state in user.WINE_NOARCHIVE as "<mtime_sec>.<mtime_nsec>:<size>"
-so external Linux modifications automatically invalidate the cleared state
-and restore FILE_ATTRIBUTE_ARCHIVE, while NtWriteFile, NtWriteFileGather,
-O_TRUNC, set_fd_eof, FILE_OVERWRITTEN, and FILE_SUPERSEDED explicitly remove
-it (even for same-size in-place writes within a coarse mtime tick) and
-SetFileTime refreshes the stamp when FileAttributes == 0. CopyFileW sets
-FILE_ATTRIBUTE_ARCHIVE on the destination file.
+Store the no-archive state inside the existing single Samba xattr
+user.DOSATTRIB as "0x<dos>;na=<mtime_sec>.<mtime_nsec>.<size>" only when
+ARCHIVE is explicitly cleared (regular files with ARCHIVE set stay completely
+xattr-free, keeping FindFirstFile/GetFileAttributes/delete at stock speed).
+Track per-handle writes and explicit FileBasicInformation clears in a lock-free
+per-handle byte table alongside ntdll's fd_cache so NtWriteFile /
+NtWriteFileGather do zero extra syscalls on normal writes and flush the xattr
+once on NtClose / NtDuplicateObject(DUPLICATE_CLOSE_SOURCE).
 
-For directories, store FILE_ATTRIBUTE_READONLY (and FILE_ATTRIBUTE_ARCHIVE)
-in user.DOSATTRIB without clearing Unix write permission bits so child files
-can still be created inside read-only folders, while server/fd.c enforces
-STATUS_CANNOT_DELETE in set_fd_disposition() (unless
-FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE is set) and in open_fd() for
-FILE_DELETE_ON_CLOSE, leaving Linux-unwritable (chmod 0555) folders intact.
+Clear the no-archive suffix on truncation, SetEndOfFile, CopyFileW, rename /
+move / case-rename / ReplaceFile, CreateHardLink, and alternate data stream
+writes (with case-insensitive base lookup), while keeping it across
+SetFileTime-only updates (verifying requested mtime, size, and atomic
+XATTR_REPLACE) and across writes on a handle that explicitly cleared ARCHIVE
+via FileBasicInformation. Any out-of-band Linux modification changes mtime or
+size, automatically invalidating ";na=" and restoring FILE_ATTRIBUTE_ARCHIVE.
+
+For directories, store READONLY and ARCHIVE alongside HIDDEN and SYSTEM in
+user.DOSATTRIB while keeping Unix mode 0777 so files remain creatable inside
+read-only folders, enforce STATUS_CANNOT_DELETE on plain deletion when
+FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE is not set, and copy template folder
+attributes in CreateDirectoryExW.
 
 diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
-index 9e66fcf..e48f0c6 100644
+index 9e66fcf..404d8f6 100644
 --- a/dlls/kernelbase/file.c
 +++ b/dlls/kernelbase/file.c
 @@ -661,8 +661,9 @@ done:
@@ -40,8 +47,26 @@ index 9e66fcf..e48f0c6 100644
      NtSetInformationFile( h2, &io, &basic_info, sizeof(basic_info), FileBasicInformation );
      HeapFree( GetProcessHeap(), 0, buffer );
      CloseHandle( h1 );
+@@ -757,7 +758,16 @@ BOOL WINAPI DECLSPEC_HOTPATCH CreateDirectoryW( LPCWSTR path, LPSECURITY_ATTRIBU
+ BOOL WINAPI DECLSPEC_HOTPATCH CreateDirectoryExW( LPCWSTR template, LPCWSTR path,
+                                                   LPSECURITY_ATTRIBUTES sa )
+ {
+-    return CreateDirectoryW( path, sa );
++    DWORD attr = template ? GetFileAttributesW( template ) : INVALID_FILE_ATTRIBUTES;
++
++    if (!CreateDirectoryW( path, sa )) return FALSE;
++    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
++    {
++        DWORD copy_attr = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
++                                  FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
++        if (copy_attr) SetFileAttributesW( path, copy_attr );
++    }
++    return TRUE;
+ }
+ 
+ 
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..931b807 100644
+index 9cd9044..2b84d94 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
 @@ -1560,7 +1560,7 @@ static void test_file_basic_information(void)
@@ -80,7 +105,7 @@ index 9cd9044..931b807 100644
      ok( !info.ReparseTag, "got reparse tag %#lx\n", info.ReparseTag );
  
      CloseHandle( h );
-@@ -5067,6 +5067,205 @@ static void test_readonly_file_attributes(void)
+@@ -5067,6 +5067,267 @@ static void test_readonly_file_attributes(void)
      DeleteFileW( path );
  }
  
@@ -190,6 +215,68 @@ index 9cd9044..931b807 100644
 +    attr = GetFileAttributesW( path );
 +    ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "CREATE_ALWAYS did not set ARCHIVE (%#lx)\n", attr );
 +
++    /* Rename, case rename, hard link, alternate stream, and NORMAL-on-handle + write */
++    {
++        WCHAR moved[MAX_PATH], hlink[MAX_PATH], stream[MAX_PATH], upname[MAX_PATH];
++        FILE_BASIC_INFORMATION bi;
++
++        /* Rename sets Archive */
++        ret = SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++        ok( ret, "SetFileAttributesW failed: %lu\n", GetLastError() );
++        swprintf( moved, ARRAY_SIZE(moved), L"%sntdll_arc_mv_%lu.tmp", temp, GetCurrentProcessId() );
++        DeleteFileW( moved );
++        ok( MoveFileW( path, moved ), "MoveFileW failed: %lu\n", GetLastError() );
++        attr = GetFileAttributesW( moved );
++        ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "MoveFileW did not set ARCHIVE (%#lx)\n", attr );
++
++        /* Case-only rename sets Archive */
++        ret = SetFileAttributesW( moved, FILE_ATTRIBUTE_NORMAL );
++        ok( ret, "SetFileAttributesW(moved) failed: %lu\n", GetLastError() );
++        swprintf( upname, ARRAY_SIZE(upname), L"%sNTDLL_ARC_MV_%lu.tmp", temp, GetCurrentProcessId() );
++        ok( MoveFileW( moved, upname ), "case MoveFileW failed: %lu\n", GetLastError() );
++        attr = GetFileAttributesW( upname );
++        ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "case MoveFileW did not set ARCHIVE (%#lx)\n", attr );
++        ok( MoveFileW( upname, path ), "MoveFileW back failed: %lu\n", GetLastError() );
++
++        /* Hard link creation sets Archive on both links; deleting extra link preserves NORMAL */
++        ret = SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++        ok( ret, "SetFileAttributesW failed: %lu\n", GetLastError() );
++        swprintf( hlink, ARRAY_SIZE(hlink), L"%sntdll_arc_hl_%lu.tmp", temp, GetCurrentProcessId() );
++        DeleteFileW( hlink );
++        ok( CreateHardLinkW( hlink, path, NULL ), "CreateHardLinkW failed: %lu\n", GetLastError() );
++        attr = GetFileAttributesW( path );
++        ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "CreateHardLinkW did not set ARCHIVE on orig (%#lx)\n", attr );
++        attr = GetFileAttributesW( hlink );
++        ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "CreateHardLinkW did not set ARCHIVE on link (%#lx)\n", attr );
++        ret = SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++        ok( ret, "SetFileAttributesW(NORMAL) on linked file failed: %lu\n", GetLastError() );
++        ok( DeleteFileW( hlink ), "DeleteFileW(hlink) failed: %lu\n", GetLastError() );
++        attr = GetFileAttributesW( path ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++        ok( attr == FILE_ATTRIBUTE_NORMAL, "deleting other hard link altered attr to %#lx\n", attr );
++
++        /* Alternate stream write sets Archive on base file */
++        swprintf( stream, ARRAY_SIZE(stream), L"%s:alt", path );
++        h = CreateFileW( stream, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL );
++        ok( h != INVALID_HANDLE_VALUE, "CreateFileW(stream) failed: %lu\n", GetLastError() );
++        WriteFile( h, "s", 1, &rw, NULL );
++        CloseHandle( h );
++        attr = GetFileAttributesW( path );
++        ok( (attr & FILE_ATTRIBUTE_ARCHIVE) != 0, "writing stream did not set ARCHIVE on base (%#lx)\n", attr );
++        DeleteFileW( stream );
++
++        /* NORMAL set via handle then written through same handle stays NORMAL */
++        h = CreateFileW( path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
++        ok( h != INVALID_HANDLE_VALUE, "open for NORMAL+write failed: %lu\n", GetLastError() );
++        memset( &bi, 0, sizeof(bi) );
++        bi.FileAttributes = FILE_ATTRIBUTE_NORMAL;
++        status = pNtSetInformationFile( h, &io, &bi, sizeof(bi), FileBasicInformation );
++        ok( !status, "set NORMAL via handle failed: %#lx\n", status );
++        WriteFile( h, "q", 1, &rw, NULL );
++        CloseHandle( h );
++        attr = GetFileAttributesW( path ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++        ok( attr == FILE_ATTRIBUTE_NORMAL, "NORMAL-then-write on same handle got %#lx\n", attr );
++    }
++
 +    /* Cleared Archive combined with READONLY + HIDDEN */
 +    ret = SetFileAttributesW( path, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN );
 +    ok( ret, "SetFileAttributesW(RO|H) failed: %lu\n", GetLastError() );
@@ -286,7 +373,7 @@ index 9cd9044..931b807 100644
  static void test_read_write(void)
  {
      static const char contents[14] = "1234567890abcd";
-@@ -7052,7 +7251,7 @@ static void test_reparse_points(void)
+@@ -7052,7 +7313,7 @@ static void test_reparse_points(void)
      ok( ret == TRUE, "got error %lu\n", GetLastError() );
  
      ret = GetFileAttributesW( path );
@@ -295,7 +382,7 @@ index 9cd9044..931b807 100644
          "got attributes %#x\n", ret );
  
      ret = GetFileAttributesW( path2 );
-@@ -7529,6 +7728,7 @@ START_TEST(file)
+@@ -7529,6 +7790,7 @@ START_TEST(file)
      test_file_stat_information();
      test_dotfile_file_attributes();
      test_readonly_file_attributes();
@@ -304,165 +391,73 @@ index 9cd9044..931b807 100644
      test_file_readonly_access();
      test_query_volume_information_file();
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index a818b15..a2b18f1 100644
+index a818b15..6957635 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -182,7 +182,9 @@ typedef struct
- #endif
+@@ -183,6 +183,7 @@ typedef struct
  
  #define SAMBA_XATTR_DOS_ATTRIB  XATTR_USER_PREFIX "DOSATTRIB"
-+#define XATTR_WINE_NOARCHIVE    XATTR_USER_PREFIX "WINE_NOARCHIVE"
  #define XATTR_ATTRIBS_MASK      (FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM)
 +#define DIR_XATTR_ATTRIBS_MASK  (FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_ARCHIVE)
  
  #define XATTR_REPARSE XATTR_USER_PREFIX "WINEREPARSE"
  
-@@ -1648,7 +1650,7 @@ static inline ULONG get_file_attributes( const struct stat *st )
- 
- 
- /* decode the xattr-stored DOS attributes */
--static int parse_samba_dos_attrib_data( char *data, int len )
-+static int parse_samba_dos_attrib_data( char *data, int len, BOOL is_dir )
- {
-     char *end;
-     int val;
-@@ -1657,7 +1659,7 @@ static int parse_samba_dos_attrib_data( char *data, int len )
-     {
-         data[len] = 0;
-         val = strtol( data, &end, 16 );
--        if (!*end) return val & XATTR_ATTRIBS_MASK;
-+        if (!*end) return val & (is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK);
-     }
-     else
-     {
-@@ -1667,6 +1669,112 @@ static int parse_samba_dos_attrib_data( char *data, int len )
-     return 0;
+@@ -1647,17 +1648,42 @@ static inline ULONG get_file_attributes( const struct stat *st )
  }
  
+ 
+-/* decode the xattr-stored DOS attributes */
+-static int parse_samba_dos_attrib_data( char *data, int len )
 +static int format_noarchive_stamp( const struct stat *st, char *buf, size_t size )
 +{
 +    long nsec = 0;
 +#ifdef HAVE_STRUCT_STAT_ST_MTIM
-+    nsec = (long)st->st_mtim.tv_nsec;
++    nsec = st->st_mtim.tv_nsec;
 +#elif defined(HAVE_STRUCT_STAT_ST_MTIMESPEC)
-+    nsec = (long)st->st_mtimespec.tv_nsec;
++    nsec = st->st_mtimespec.tv_nsec;
 +#endif
-+    return snprintf( buf, size, "%lld.%09ld:%lld", (long long)st->st_mtime, nsec, (long long)st->st_size );
++    return snprintf( buf, size, "%llx.%lx.%llx",
++                     (unsigned long long)st->st_mtime, (unsigned long)nsec, (unsigned long long)st->st_size );
 +}
 +
-+static BOOL noarchive_matches( const struct stat *st, const char *data, int len )
-+{
-+    char expected[64];
-+    int elen;
-+
-+    if (len <= 0) return FALSE;
-+    elen = format_noarchive_stamp( st, expected, sizeof(expected) );
-+    return elen > 0 && len == elen && !memcmp( data, expected, len );
-+}
-+
-+
-+
-+static void fd_store_noarchive( int fd, const struct stat *st, BOOL clear_archive )
-+{
-+    char stamp[64], existing[64];
-+    int len, existing_len;
-+    BOOL locked;
-+
-+    if (S_ISDIR( st->st_mode )) return;
-+
-+    existing_len = xattr_fget( fd, XATTR_WINE_NOARCHIVE, existing, sizeof(existing) );
-+    if (clear_archive)
-+    {
-+        len = format_noarchive_stamp( st, stamp, sizeof(stamp) );
-+        if (len <= 0) return;
-+        if (existing_len == len && !memcmp( existing, stamp, len )) return;
-+    }
-+    else if (existing_len == -1)
-+    {
-+        return;
-+    }
-+
-+    locked = !(st->st_mode & S_IWUSR);
-+    if (locked && fchmod( fd, st->st_mode | S_IWUSR ) == -1) locked = FALSE;
-+    if (clear_archive)
-+        xattr_fset( fd, XATTR_WINE_NOARCHIVE, stamp, len );
-+    else
-+        xattr_fremove( fd, XATTR_WINE_NOARCHIVE );
-+    if (locked && fchmod( fd, st->st_mode ) == -1)
-+        ERR( "Failed to restore the permissions. errno %d (%s)\n", errno, strerror( errno ) );
-+}
-+
-+static int xattr_freplace( int filedes, const char *name, const void *value, size_t size )
-+{
-+#if defined(HAVE_SYS_XATTR_H) && defined(XATTR_REPLACE) && !defined(XATTR_ADDITIONAL_OPTIONS)
-+    return fsetxattr( filedes, name, value, size, XATTR_REPLACE );
-+#else
-+    return xattr_fset( filedes, name, value, size );
-+#endif
-+}
-+
-+static BOOL fd_capture_noarchive( int fd, char *stamp, size_t stamp_size, off_t *old_size )
-+{
-+    struct stat st;
-+    char data[64];
-+    int len;
-+
-+    if (fstat( fd, &st ) == -1 || S_ISDIR( st.st_mode )) return FALSE;
-+    len = xattr_fget( fd, XATTR_WINE_NOARCHIVE, data, sizeof(data) );
-+    if (noarchive_matches( &st, data, len ) && (size_t)len < stamp_size)
-+    {
-+        memcpy( stamp, data, len );
-+        stamp[len] = 0;
-+        *old_size = st.st_size;
-+        return TRUE;
-+    }
-+    /* discard any stale stamp so restoring an older timestamp cannot reactivate it */
-+    if (len != -1) fd_store_noarchive( fd, &st, FALSE );
-+    return FALSE;
-+}
-+
-+static void fd_refresh_noarchive( int fd, const char *old_stamp, off_t old_size )
-+{
-+    struct stat st;
-+    char cur[64], next[64];
-+    int cur_len, next_len;
-+    size_t old_len = strlen( old_stamp );
-+    BOOL locked;
-+
-+    if (fstat( fd, &st ) == -1 || S_ISDIR( st.st_mode ) || st.st_size != old_size) return;
-+    cur_len = xattr_fget( fd, XATTR_WINE_NOARCHIVE, cur, sizeof(cur) );
-+    if (cur_len != (int)old_len || memcmp( cur, old_stamp, old_len )) return;
-+
-+    next_len = format_noarchive_stamp( &st, next, sizeof(next) );
-+    if (next_len <= 0) return;
-+    if (cur_len == next_len && !memcmp( cur, next, next_len )) return;
-+
-+    locked = !(st.st_mode & S_IWUSR);
-+    if (locked && fchmod( fd, st.st_mode | S_IWUSR ) == -1) locked = FALSE;
-+    /* XATTR_REPLACE atomically fails with ENODATA if a concurrent write removed the stamp */
-+    xattr_freplace( fd, XATTR_WINE_NOARCHIVE, next, next_len );
-+    if (locked && fchmod( fd, st.st_mode ) == -1)
-+        ERR( "Failed to restore the permissions. errno %d (%s)\n", errno, strerror( errno ) );
-+}
-+
- 
- static BOOL fd_is_mount_point( int fd, const struct stat *st )
++/* decode the xattr-stored DOS attributes and optional ";na=<mtime>.<size>" no-archive stamp */
++static int parse_samba_dos_attrib_data( char *data, int len, BOOL is_dir,
++                                        const struct stat *st, BOOL *clear_archive )
  {
-@@ -1733,29 +1841,39 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
-         if (reparse_tag) memcpy( reparse_tag, buffer, sizeof(ULONG) );
-     }
+     char *end;
+     int val;
++    UINT mask = is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK;
  
-+    if (!S_ISDIR( st->st_mode ))
-+    {
-+        attr_len = xattr_fget( fd, XATTR_WINE_NOARCHIVE, attr_data, sizeof(attr_data) );
-+        if (noarchive_matches( st, attr_data, attr_len ))
-+            *attr &= ~FILE_ATTRIBUTE_ARCHIVE;
-+    }
-+
++    if (clear_archive) *clear_archive = FALSE;
+     if (len > 2 && data[0] == '0' && data[1] == 'x')
+     {
+         data[len] = 0;
+         val = strtol( data, &end, 16 );
+-        if (!*end) return val & XATTR_ATTRIBS_MASK;
++        if (!*end) return val & mask;
++        if (!is_dir && !strncmp( end, ";na=", 4 ))
++        {
++            if (clear_archive && st)
++            {
++                char expected[64];
++                int elen = format_noarchive_stamp( st, expected, sizeof(expected) );
++                if (elen > 0 && !strcmp( end + 4, expected )) *clear_archive = TRUE;
++            }
++            return val & mask;
++        }
+     }
+     else
+     {
+@@ -1735,94 +1761,295 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
+ 
      attr_len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
      if (attr_len != -1)
 -        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len );
-+        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len, S_ISDIR( st->st_mode ) );
++    {
++        BOOL clear_archive = FALSE;
++        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len, S_ISDIR( st->st_mode ), st, &clear_archive );
++        if (clear_archive) *attr &= ~FILE_ATTRIBUTE_ARCHIVE;
++    }
      else
      {
 -        if (errno == ENOTSUP) return ret;
@@ -488,51 +483,280 @@ index a818b15..a2b18f1 100644
  
  
 -static int fd_set_dos_attrib( int fd, UINT attr, BOOL force_set )
-+static int fd_set_dos_attrib( int fd, UINT attr, BOOL is_dir, BOOL force_set )
++static int xattr_freplace( int filedes, const char *name, const void *value, size_t size )
  {
 -    /* we only store the HIDDEN and SYSTEM attributes */
 -    attr &= XATTR_ATTRIBS_MASK;
-+    /* store HIDDEN and SYSTEM for files; also READONLY and ARCHIVE for directories */
-+    attr &= is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK;
-     if (force_set || attr != 0)
+-    if (force_set || attr != 0)
++#if defined(HAVE_SYS_XATTR_H) && defined(XATTR_REPLACE) && !defined(XATTR_ADDITIONAL_OPTIONS)
++    return fsetxattr( filedes, name, value, size, XATTR_REPLACE );
++#else
++    return xattr_fset( filedes, name, value, size );
++#endif
++}
++
++static int format_dos_attrib_xattr( const struct stat *st, UINT attr, BOOL clear_archive, char *buf, size_t size )
++{
++    BOOL is_dir = S_ISDIR( st->st_mode );
++    UINT stored = attr & (is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK);
++
++    if (!is_dir && clear_archive)
++    {
++        char stamp[48];
++        int slen = format_noarchive_stamp( st, stamp, sizeof(stamp) );
++        if (slen <= 0) return -1;
++        return snprintf( buf, size, "0x%x;na=%s", stored, stamp );
++    }
++    return snprintf( buf, size, "0x%x", stored );
++}
++
++/* store the DOS attributes (and optional no-archive stamp) in a single user.DOSATTRIB xattr */
++static void fd_store_dos_attrib( int fd, const struct stat *st, UINT attr, BOOL force_set, BOOL clear_archive )
++{
++    BOOL is_dir = S_ISDIR( st->st_mode );
++    UINT stored = attr & (is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK);
++    BOOL need_xattr = force_set || stored != 0 || (!is_dir && clear_archive);
++    BOOL locked = !is_dir && !(st->st_mode & S_IWUSR);
++    char cur[65], next[65];
++    int cur_len, next_len = 0;
++
++    cur_len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, cur, sizeof(cur) - 1 );
++    if (!need_xattr)
++    {
++        if (cur_len == -1) return;
++    }
++    else
++    {
++        next_len = format_dos_attrib_xattr( st, attr, clear_archive, next, sizeof(next) );
++        if (next_len <= 0) return;
++        if (cur_len == next_len && !memcmp( cur, next, next_len )) return;
++    }
++
++    if (locked && fchmod( fd, st->st_mode | S_IWUSR ) == -1) locked = FALSE;
++    if (need_xattr)
++    {
++        if (xattr_fset( fd, SAMBA_XATTR_DOS_ATTRIB, next, next_len ) == -1 && errno != ENOTSUP)
++            WARN( "Failed to set extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)\n",
++                  errno, strerror( errno ) );
++    }
++    else if (xattr_fremove( fd, SAMBA_XATTR_DOS_ATTRIB ) == -1 && errno != ENOTSUP
++#ifdef ENODATA
++             && errno != ENODATA
++#endif
++#ifdef ENOATTR
++             && errno != ENOATTR
++#endif
++    )
++    {
++        WARN( "Failed to remove extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)\n",
++              errno, strerror( errno ) );
++    }
++    if (locked && fchmod( fd, st->st_mode ) == -1)
++        ERR( "Failed to restore the permissions. errno %d (%s)\n", errno, strerror( errno ) );
++}
++
++/* Strip any ";na=..." suffix from user.DOSATTRIB so FILE_ATTRIBUTE_ARCHIVE returns while keeping HIDDEN/SYSTEM */
++static void fd_clear_noarchive( int fd )
++{
++    char data[65], *semi;
++    struct stat st;
++    int len;
++    UINT dos;
++    BOOL locked;
++
++    len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
++    if (len == -1) return;
++    data[len] = 0;
++    if (!(semi = strstr( data, ";na=" ))) return;
++    if (fstat( fd, &st ) == -1 || S_ISDIR( st.st_mode )) return;
++
++    dos = (UINT)strtol( data, NULL, 16 ) & XATTR_ATTRIBS_MASK;
++    locked = !(st.st_mode & S_IWUSR);
++    if (locked && fchmod( fd, st.st_mode | S_IWUSR ) == -1) locked = FALSE;
++    if (dos || st.st_nlink > 1)
++    {
++        char out[16];
++        int olen = snprintf( out, sizeof(out), "0x%x", dos );
++        xattr_fset( fd, SAMBA_XATTR_DOS_ATTRIB, out, olen );
++    }
++    else
++    {
++        xattr_fremove( fd, SAMBA_XATTR_DOS_ATTRIB );
++    }
++    if (locked && fchmod( fd, st.st_mode ) == -1)
++        ERR( "Failed to restore the permissions. errno %d (%s)\n", errno, strerror( errno ) );
++}
++
++static void path_clear_noarchive( const char *path )
++{
++    int fd = open( path, O_RDONLY );
++    if (fd == -1 && errno == ENOENT)
++    {
++        const char *slash = strrchr( path, '/' );
++        if (slash && slash[1])
++        {
++            char *dir_path = strndup( path, (size_t)(slash - path) );
++            if (dir_path)
++            {
++                DIR *dir = opendir( dir_path[0] ? dir_path : "/" );
++                if (dir)
++                {
++                    struct dirent *de;
++                    while ((de = readdir( dir )))
++                    {
++                        if (!strcasecmp( de->d_name, slash + 1 ))
++                        {
++                            fd = openat( dirfd( dir ), de->d_name, O_RDONLY );
++                            break;
++                        }
++                    }
++                    closedir( dir );
++                }
++                free( dir_path );
++            }
++        }
++    }
++    if (fd != -1)
      {
-         /* encode the attributes in Samba 3 ASCII format. Samba 4 has extended
-@@ -1770,27 +1888,28 @@ static int fd_set_dos_attrib( int fd, UINT attr, BOOL force_set )
- 
- 
- /* check whether the stored DOS attributes of a file are already the wanted ones */
--static BOOL fd_has_dos_attrib( int fd, UINT attr, BOOL force_set )
-+static BOOL fd_has_dos_attrib( int fd, UINT attr, BOOL is_dir, BOOL force_set )
- {
-     char data[65];
-     int len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
- 
--    attr &= XATTR_ATTRIBS_MASK;
-+    attr &= is_dir ? DIR_XATTR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK;
-     if (len == -1) return !force_set && !attr;
--    return parse_samba_dos_attrib_data( data, len ) == attr;
-+    return parse_samba_dos_attrib_data( data, len, is_dir ) == attr;
+-        /* encode the attributes in Samba 3 ASCII format. Samba 4 has extended
+-         * this format with more features, but retains compatibility with the
+-         * earlier format. */
+-        char data[11];
+-        int len = snprintf( data, sizeof(data), "0x%x", attr );
+-        return xattr_fset( fd, SAMBA_XATTR_DOS_ATTRIB, data, len );
++        fd_clear_noarchive( fd );
++        close( fd );
+     }
+-    else return xattr_fremove( fd, SAMBA_XATTR_DOS_ATTRIB );
  }
  
++/* Re-stamp ";na=..." with current mtime/size when a handle explicitly cleared ARCHIVE via FileBasicInformation */
++static void fd_refresh_noarchive_current( int fd )
++{
++    char data[65], next[65];
++    struct stat st;
++    int len, next_len;
++    UINT dos;
++    BOOL locked;
  
- /* store the DOS attributes of a file that has the given permissions */
- static void fd_store_dos_attrib( int fd, mode_t mode, UINT attr, BOOL force_set )
+-/* check whether the stored DOS attributes of a file are already the wanted ones */
+-static BOOL fd_has_dos_attrib( int fd, UINT attr, BOOL force_set )
++    if (fstat( fd, &st ) == -1 || S_ISDIR( st.st_mode )) return;
++    len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
++    if (len == -1) return;
++    data[len] = 0;
++    if (!strstr( data, ";na=" )) return;
++
++    dos = (UINT)strtol( data, NULL, 16 ) & XATTR_ATTRIBS_MASK;
++    next_len = format_dos_attrib_xattr( &st, dos, TRUE, next, sizeof(next) );
++    if (next_len <= 0 || (len == next_len && !memcmp( data, next, next_len ))) return;
++
++    locked = !(st.st_mode & S_IWUSR);
++    if (locked && fchmod( fd, st.st_mode | S_IWUSR ) == -1) locked = FALSE;
++    xattr_freplace( fd, SAMBA_XATTR_DOS_ATTRIB, next, next_len );
++    if (locked && fchmod( fd, st.st_mode ) == -1)
++        ERR( "Failed to restore the permissions. errno %d (%s)\n", errno, strerror( errno ) );
++}
++
++void fd_on_close_archive( int fd, unsigned int archive_flags )
++{
++    if (archive_flags & FD_ARCHIVE_KEEP_CLEARED)
++        fd_refresh_noarchive_current( fd );
++    else
++        fd_clear_noarchive( fd );
++}
++
++static BOOL fd_capture_noarchive( int fd, char *old_xattr, size_t xattr_size, off_t *old_size )
  {
-+    BOOL is_dir = S_ISDIR( mode );
-     /* extended attributes of a file that its owner may not write to cannot be changed */
++    struct stat st;
+     char data[65];
+-    int len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
++    BOOL clear_archive = FALSE;
++    int len;
++
++    if (fstat( fd, &st ) == -1 || S_ISDIR( st.st_mode )) return FALSE;
++    len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
++    if (len == -1) return FALSE;
++    data[len] = 0;
++    if (!strstr( data, ";na=" )) return FALSE;
+ 
+-    attr &= XATTR_ATTRIBS_MASK;
+-    if (len == -1) return !force_set && !attr;
+-    return parse_samba_dos_attrib_data( data, len ) == attr;
++    parse_samba_dos_attrib_data( data, len, FALSE, &st, &clear_archive );
++    if (clear_archive && (size_t)len < xattr_size)
++    {
++        memcpy( old_xattr, data, len + 1 );
++        *old_size = st.st_size;
++        return TRUE;
++    }
++    /* discard stale ";na=" so restoring an older timestamp cannot reactivate it */
++    fd_clear_noarchive( fd );
++    return FALSE;
+ }
+ 
++static BOOL mtime_matches_requested( const struct stat *st, const LARGE_INTEGER *req_mtime )
++{
++    time_t expected_sec = req_mtime->QuadPart / 10000000 - SECS_1601_TO_1970;
++    long expected_nsec = (req_mtime->QuadPart % 10000000) * 100;
++    long actual_nsec = 0;
++
++#ifdef HAVE_STRUCT_STAT_ST_MTIM
++    actual_nsec = st->st_mtim.tv_nsec;
++#elif defined(HAVE_STRUCT_STAT_ST_MTIMESPEC)
++    actual_nsec = st->st_mtimespec.tv_nsec;
++#endif
++    /* Filesystems may truncate downward by timestamp granularity (<= 2s), never advance past requested mtime. */
++    if (st->st_mtime > expected_sec) return FALSE;
++    if (st->st_mtime == expected_sec && actual_nsec > expected_nsec) return FALSE;
++    if (expected_sec - st->st_mtime > 2) return FALSE;
++    return TRUE;
++}
+ 
+-/* store the DOS attributes of a file that has the given permissions */
+-static void fd_store_dos_attrib( int fd, mode_t mode, UINT attr, BOOL force_set )
++static void fd_refresh_noarchive( int fd, const char *old_xattr, off_t old_size, const LARGE_INTEGER *req_mtime )
+ {
+-    /* extended attributes of a file that its owner may not write to cannot be changed */
 -    BOOL locked = !S_ISDIR( mode ) && !(mode & S_IWUSR);
-+    BOOL locked = !is_dir && !(mode & S_IWUSR);
++    struct stat st;
++    char cur[65], next[65];
++    int cur_len, next_len;
++    size_t old_len = strlen( old_xattr );
++    UINT dos;
++    BOOL locked;
  
 -    if (fd_has_dos_attrib( fd, attr, force_set )) return;
-+    if (fd_has_dos_attrib( fd, attr, is_dir, force_set )) return;
++    if (fstat( fd, &st ) == -1 || S_ISDIR( st.st_mode )) return;
++    if (st.st_size != old_size || !mtime_matches_requested( &st, req_mtime ))
++    {
++        fd_clear_noarchive( fd );
++        return;
++    }
++    cur_len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, cur, sizeof(cur) - 1 );
++    if (cur_len != (int)old_len || memcmp( cur, old_xattr, old_len )) return;
  
-     if (locked && fchmod( fd, mode | S_IWUSR ) == -1) locked = FALSE;
+-    if (locked && fchmod( fd, mode | S_IWUSR ) == -1) locked = FALSE;
 -    if (fd_set_dos_attrib( fd, attr, force_set ) == -1 && errno != ENOTSUP)
-+    if (fd_set_dos_attrib( fd, attr, is_dir, force_set ) == -1 && errno != ENOTSUP)
-         WARN( "Failed to set extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)\n",
-               errno, strerror( errno ) );
-     if (locked && fchmod( fd, mode ) == -1)
-@@ -1804,25 +1923,23 @@ static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
+-        WARN( "Failed to set extended attribute " SAMBA_XATTR_DOS_ATTRIB ". errno %d (%s)\n",
+-              errno, strerror( errno ) );
+-    if (locked && fchmod( fd, mode ) == -1)
++    dos = (UINT)strtol( old_xattr, NULL, 16 ) & XATTR_ATTRIBS_MASK;
++    next_len = format_dos_attrib_xattr( &st, dos, TRUE, next, sizeof(next) );
++    if (next_len <= 0 || (cur_len == next_len && !memcmp( cur, next, next_len ))) return;
++
++    locked = !(st.st_mode & S_IWUSR);
++    if (locked && fchmod( fd, st.st_mode | S_IWUSR ) == -1) locked = FALSE;
++    /* XATTR_REPLACE atomically fails if a concurrent operation removed user.DOSATTRIB */
++    xattr_freplace( fd, SAMBA_XATTR_DOS_ATTRIB, next, next_len );
++    if (locked && fchmod( fd, st.st_mode ) == -1)
+         ERR( "Failed to restore the permissions. errno %d (%s)\n", errno, strerror( errno ) );
+ }
+ 
+-
+ /* set the stat info and file attributes for a file (by file descriptor) */
+ static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
+ {
      struct stat st;
  
      if (fstat( fd, &st ) == -1) return errno_to_status( errno );
@@ -561,13 +785,12 @@ index a818b15..a2b18f1 100644
 -    force_set_xattr = force_set_xattr || st.st_nlink > 1;
 +    force_set_xattr = force_set_xattr || (!S_ISDIR( st.st_mode ) && st.st_nlink > 1);
  
-     fd_store_dos_attrib( fd, st.st_mode, attr, force_set_xattr );
-+    if (!S_ISDIR( st.st_mode ))
-+        fd_store_noarchive( fd, &st, !(attr & FILE_ATTRIBUTE_ARCHIVE) );
+-    fd_store_dos_attrib( fd, st.st_mode, attr, force_set_xattr );
++    fd_store_dos_attrib( fd, &st, attr, force_set_xattr, !S_ISDIR( st.st_mode ) && !(attr & FILE_ATTRIBUTE_ARCHIVE) );
      return STATUS_SUCCESS;
  }
  
-@@ -1832,22 +1949,30 @@ static void fd_set_create_attributes( int fd, UINT attr, ULONG_PTR result, BOOL
+@@ -1832,22 +2059,30 @@ static void fd_set_create_attributes( int fd, UINT attr, ULONG_PTR result, BOOL
  {
      char data[65];
      struct stat st;
@@ -582,12 +805,12 @@ index a818b15..a2b18f1 100644
      {
          /* the server has already set the permissions */
 -        if ((attr & XATTR_ATTRIBS_MASK) || name_hidden) fd_store_dos_attrib( fd, st.st_mode, attr, TRUE );
-+        if ((attr & mask) || name_hidden) fd_store_dos_attrib( fd, st.st_mode, attr, TRUE );
++        if ((attr & mask) || name_hidden) fd_store_dos_attrib( fd, &st, attr, TRUE, FALSE );
          return;
      }
  
 +    /* overwriting or superseding a regular file always sets FILE_ATTRIBUTE_ARCHIVE */
-+    if (!is_dir) fd_store_noarchive( fd, &st, FALSE );
++    if (!is_dir) fd_clear_noarchive( fd );
 +
      /* only a superseded file can have been read-only */
 -    if (!(attr & (XATTR_ATTRIBS_MASK | FILE_ATTRIBUTE_READONLY)) && (st.st_mode & S_IWUSR)) return;
@@ -596,26 +819,21 @@ index a818b15..a2b18f1 100644
      /* do not take HIDDEN and SYSTEM away: Windows refuses to overwrite the file without them */
      len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
 -    if (len != -1) attr |= parse_samba_dos_attrib_data( data, len );
-+    if (len != -1) attr |= parse_samba_dos_attrib_data( data, len, is_dir );
++    if (len != -1) attr |= parse_samba_dos_attrib_data( data, len, is_dir, NULL, NULL );
 +    if (!is_dir) attr |= FILE_ATTRIBUTE_ARCHIVE;
      fd_set_file_info( fd, attr, len != -1 );
  }
  
-@@ -1901,23 +2026,33 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
-         if (reparse_tag) memcpy( reparse_tag, buffer, sizeof(ULONG) );
-     }
+@@ -1903,21 +2138,28 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
  
-+    if (!S_ISDIR( st->st_mode ))
-+    {
-+        attr_len = xattr_get( path, XATTR_WINE_NOARCHIVE, attr_data, sizeof(attr_data) );
-+        if (noarchive_matches( st, attr_data, attr_len ))
-+            *attr &= ~FILE_ATTRIBUTE_ARCHIVE;
-+    }
-+
      attr_len = xattr_get( path, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
      if (attr_len != -1)
 -        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len );
-+        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len, S_ISDIR( st->st_mode ) );
++    {
++        BOOL clear_archive = FALSE;
++        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len, S_ISDIR( st->st_mode ), st, &clear_archive );
++        if (clear_archive) *attr &= ~FILE_ATTRIBUTE_ARCHIVE;
++    }
      else
      {
 +        int err = errno;
@@ -641,7 +859,7 @@ index a818b15..a2b18f1 100644
      return ret;
  }
  
-@@ -5534,9 +5669,11 @@ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBU
+@@ -5534,9 +5776,11 @@ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBU
              break;
          }
  
@@ -655,73 +873,272 @@ index a818b15..a2b18f1 100644
          {
              int fd, needs_close;
  
-@@ -6100,7 +6237,15 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+@@ -5546,6 +5790,22 @@ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBU
+                 if (needs_close) close( fd );
+             }
+         }
++
++        /* Creating or opening an alternate data stream ("file:stream") for writing sets ARCHIVE on the base file */
++        if (unix_name && (io->Information != FILE_OPENED || (access & (FILE_WRITE_DATA | FILE_APPEND_DATA))))
++        {
++            const char *base = strrchr( unix_name, '/' );
++            const char *colon = base ? strchr( base + 1, ':' ) : NULL;
++            if (colon && colon > base + 1 && !(colon == base + 2 && (!colon[1] || (colon[1] == ':' && !colon[2]))))
++            {
++                char *host_path = strndup( unix_name, (size_t)(colon - unix_name) );
++                if (host_path)
++                {
++                    path_clear_noarchive( host_path );
++                    free( host_path );
++                }
++            }
++        }
+     }
+     else if (status == STATUS_TOO_MANY_OPENED_FILES)
+     {
+@@ -6100,12 +6360,32 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
              atime.QuadPart = info->LastAccessTime.QuadPart == -1 ? 0 : info->LastAccessTime.QuadPart;
  
              if (atime.QuadPart || mtime.QuadPart)
 +            {
-+                char old_stamp[64];
++                char old_xattr[65];
 +                off_t old_size = 0;
-+                BOOL keep_noarchive = !info->FileAttributes &&
-+                                      fd_capture_noarchive( fd, old_stamp, sizeof(old_stamp), &old_size );
++                unsigned int aflags = server_get_fd_archive_flags( handle );
++                BOOL keep_noarchive = FALSE;
++
++                if (mtime.QuadPart && !info->FileAttributes)
++                {
++                    if ((aflags & FD_ARCHIVE_WRITTEN) && !(aflags & FD_ARCHIVE_KEEP_CLEARED))
++                        fd_clear_noarchive( fd );
++                    else
++                        keep_noarchive = fd_capture_noarchive( fd, old_xattr, sizeof(old_xattr), &old_size );
++                }
                  status = set_file_times( fd, &mtime, &atime );
 +                if (status == STATUS_SUCCESS && keep_noarchive)
-+                    fd_refresh_noarchive( fd, old_stamp, old_size );
++                    fd_refresh_noarchive( fd, old_xattr, old_size, &mtime );
 +            }
  
              /* without attributes, the file keeps those that it has */
              if (status == STATUS_SUCCESS && info->FileAttributes)
-@@ -7409,6 +7554,8 @@ done:
++            {
+                 status = fd_set_file_info( fd, info->FileAttributes,
+                                            unix_name && is_hidden_file( unix_name ));
++                if (status == STATUS_SUCCESS)
++                    server_set_fd_noarchive( handle, !(info->FileAttributes & FILE_ATTRIBUTE_ARCHIVE) );
++            }
+ 
+             if (needs_close) close( fd );
+             free( unix_name );
+@@ -7409,6 +7689,13 @@ done:
      send_completion = cvalue != 0;
  
  err:
 +    if (type == FD_TYPE_FILE && total > 0)
-+        xattr_fremove( unix_handle, XATTR_WINE_NOARCHIVE );
++    {
++        if (server_mark_fd_written( handle ) & FD_ARCHIVE_KEEP_CLEARED)
++            fd_refresh_noarchive_current( unix_handle );
++        else if (needs_close)
++            fd_clear_noarchive( unix_handle );
++    }
      if (needs_close) close( unix_handle );
  
      if (type == FD_TYPE_SERIAL && (status == STATUS_SUCCESS || status == STATUS_PENDING))
-@@ -7497,6 +7644,8 @@ NTSTATUS WINAPI NtWriteFileGather( HANDLE file, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7497,6 +7784,13 @@ NTSTATUS WINAPI NtWriteFileGather( HANDLE file, HANDLE event, PIO_APC_ROUTINE ap
      }
  
   done:
 +    if (type == FD_TYPE_FILE && total > 0 && status == STATUS_SUCCESS)
-+        xattr_fremove( unix_handle, XATTR_WINE_NOARCHIVE );
++    {
++        if (server_mark_fd_written( file ) & FD_ARCHIVE_KEEP_CLEARED)
++            fd_refresh_noarchive_current( unix_handle );
++        else if (needs_close)
++            fd_clear_noarchive( unix_handle );
++    }
      if (needs_close) close( unix_handle );
      if (status == STATUS_SUCCESS)
      {
-diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..ab1e626 100644
---- a/server/fd.c
-+++ b/server/fd.c
-@@ -1138,6 +1138,27 @@ static char *get_real_name( const char *path, unsigned int options )
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+index 9ec876f..86e0623 100644
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1958,6 +1958,71 @@ NTSTATUS WINAPI NtAllocateReserveObject( HANDLE *handle, const OBJECT_ATTRIBUTES
+ }
+ 
+ 
++static unsigned char *fd_archive_flags[FD_CACHE_ENTRIES];
++static unsigned char fd_archive_initial_block[FD_CACHE_BLOCK_SIZE];
++
++static unsigned char *get_fd_archive_slot( HANDLE handle, BOOL alloc )
++{
++    unsigned int entry, idx = handle_to_index( handle, &entry );
++    unsigned char *block;
++
++    if (entry >= FD_CACHE_ENTRIES) return NULL;
++    block = __atomic_load_n( &fd_archive_flags[entry], __ATOMIC_ACQUIRE );
++    if (!block)
++    {
++        unsigned char *expected = NULL;
++        if (!alloc) return NULL;
++        if (!entry) block = fd_archive_initial_block;
++        else
++        {
++            void *ptr = anon_mmap_alloc( FD_CACHE_BLOCK_SIZE, PROT_READ | PROT_WRITE );
++            if (ptr == MAP_FAILED) return NULL;
++            block = ptr;
++        }
++        if (!__atomic_compare_exchange_n( &fd_archive_flags[entry], &expected, block, 0,
++                                          __ATOMIC_RELEASE, __ATOMIC_ACQUIRE ))
++        {
++            if (entry) munmap( block, FD_CACHE_BLOCK_SIZE );
++            block = expected;
++        }
++    }
++    return &block[idx];
++}
++
++unsigned int server_mark_fd_written( HANDLE handle )
++{
++    unsigned char *slot = get_fd_archive_slot( handle, TRUE );
++    unsigned char cur;
++
++    if (!slot) return 0;
++    cur = __atomic_load_n( slot, __ATOMIC_RELAXED );
++    if (!(cur & FD_ARCHIVE_WRITTEN))
++        cur = __atomic_fetch_or( slot, FD_ARCHIVE_WRITTEN, __ATOMIC_RELAXED );
++    return cur;
++}
++
++void server_set_fd_noarchive( HANDLE handle, BOOL cleared )
++{
++    unsigned char *slot = get_fd_archive_slot( handle, cleared );
++
++    if (!slot) return;
++    if (cleared) __atomic_fetch_or( slot, FD_ARCHIVE_KEEP_CLEARED, __ATOMIC_RELAXED );
++    else __atomic_fetch_and( slot, (unsigned char)~FD_ARCHIVE_KEEP_CLEARED, __ATOMIC_RELAXED );
++}
++
++unsigned int server_get_fd_archive_flags( HANDLE handle )
++{
++    unsigned char *slot = get_fd_archive_slot( handle, FALSE );
++    return slot ? __atomic_load_n( slot, __ATOMIC_RELAXED ) : 0;
++}
++
++static unsigned int take_fd_archive_flags( HANDLE handle )
++{
++    unsigned char *slot = get_fd_archive_slot( handle, FALSE );
++    return slot ? __atomic_exchange_n( slot, 0, __ATOMIC_RELAXED ) : 0;
++}
++
++
+ /******************************************************************************
+  *           NtDuplicateObject
+  */
+@@ -1965,7 +2030,7 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE
+                                    ACCESS_MASK access, ULONG attributes, ULONG options )
+ {
+     sigset_t sigset;
+-    unsigned int ret;
++    unsigned int ret, archive_flags = 0;
+     int fd = -1;
+ 
+     if (dest) *dest = 0;
+@@ -1999,6 +2064,7 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE
+      * retrieve it again */
+     if (options & DUPLICATE_CLOSE_SOURCE)
+     {
++        archive_flags = take_fd_archive_flags( source );
+         fd = remove_fd_from_cache( source );
+         close_inproc_sync( source );
+     }
+@@ -2018,9 +2084,16 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE
+     }
+     SERVER_END_REQ;
+ 
++    if (ret != STATUS_SUCCESS && (archive_flags & FD_ARCHIVE_KEEP_CLEARED))
++        server_set_fd_noarchive( source, TRUE );
++
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+-    if (fd != -1) close( fd );
++    if (fd != -1)
++    {
++        if (archive_flags & FD_ARCHIVE_WRITTEN) fd_on_close_archive( fd, archive_flags );
++        close( fd );
++    }
      return ret;
  }
  
-+#define SAMBA_XATTR_DOS_ATTRIB  "user.DOSATTRIB"
-+#define XATTR_WINE_NOARCHIVE    "user.WINE_NOARCHIVE"
-+
-+static int xattr_fget( int filedes, const char *name, void *value, size_t size );
-+static int xattr_fremove( int filedes, const char *name );
-+
-+static int fd_has_dos_readonly( int unix_fd )
-+{
-+    char data[65], *end;
-+    int len = xattr_fget( unix_fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
-+    long val;
-+
-+    if (len > 2 && data[0] == '0' && data[1] == 'x')
-+    {
-+        data[len] = 0;
-+        val = strtol( data, &end, 16 );
-+        if (!*end) return (val & FILE_ATTRIBUTE_READONLY) != 0;
-+    }
-+    return 0;
-+}
-+
- /* check if a name from get_real_name() is that of a link */
- static int is_link_name( const char *name )
+@@ -2061,7 +2134,7 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
  {
-@@ -2212,9 +2233,10 @@ skip_open_fail:
+     sigset_t sigset;
+     HANDLE port;
+-    unsigned int ret;
++    unsigned int ret, archive_flags;
+     int fd;
+ 
+     if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
+@@ -2073,6 +2146,7 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
+ 
+     /* always remove the cached fd; if the server request fails we'll just
+      * retrieve it again */
++    archive_flags = take_fd_archive_flags( handle );
+     fd = remove_fd_from_cache( handle );
+     close_inproc_sync( handle );
+ 
+@@ -2083,9 +2157,16 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
+     }
+     SERVER_END_REQ;
+ 
++    if (ret != STATUS_SUCCESS && (archive_flags & FD_ARCHIVE_KEEP_CLEARED))
++        server_set_fd_noarchive( handle, TRUE );
++
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+-    if (fd != -1) close( fd );
++    if (fd != -1)
++    {
++        if (archive_flags & FD_ARCHIVE_WRITTEN) fd_on_close_archive( fd, archive_flags );
++        close( fd );
++    }
+ 
+     if (ret != STATUS_INVALID_HANDLE || !handle) return ret;
+     if (!peb->BeingDebugged) return ret;
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index 3c61802..ed4a3e0 100644
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -745,6 +745,14 @@ static inline int is_gdt_sel( WORD sel )
+ 
+ #endif  /* defined(__i386__) || defined(__x86_64__) */
+ 
++#define FD_ARCHIVE_WRITTEN      0x01
++#define FD_ARCHIVE_KEEP_CLEARED 0x02
++
++extern unsigned int server_mark_fd_written( HANDLE handle );
++extern void server_set_fd_noarchive( HANDLE handle, BOOL cleared );
++extern unsigned int server_get_fd_archive_flags( HANDLE handle );
++extern void fd_on_close_archive( int fd, unsigned int archive_flags );
++
+ BOOL WINAPI __wine_needs_override_large_address_aware(void);
+ 
+ #endif /* __NTDLL_UNIX_PRIVATE_H */
+diff --git a/server/fd.c b/server/fd.c
+index b9e8bac..52db8f4 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -1106,6 +1106,11 @@ static void device_destroy( struct object *obj )
+ /****************************************************************/
+ /* inode functions */
+ 
++#define SAMBA_XATTR_DOS_ATTRIB  "user.DOSATTRIB"
++
++static int fd_has_dos_readonly( int unix_fd );
++static void fd_clear_noarchive( int unix_fd );
++
+ /* the links in dosdevices are drives ("c:") and their devices ("c::") */
+ static int is_drive_name( const char *name )
+ {
+@@ -2212,9 +2217,10 @@ skip_open_fail:
              goto error;
          }
  
@@ -735,17 +1152,69 @@ index b9e8bac..ab1e626 100644
          {
              set_error( STATUS_CANNOT_DELETE );
              goto error;
-@@ -2229,7 +2251,8 @@ skip_open_fail:
+@@ -2229,7 +2235,8 @@ skip_open_fail:
                  set_error( STATUS_OBJECT_NAME_COLLISION );
                  goto error;
              }
 -            ftruncate( fd->unix_fd, 0 );
 +            if (!ftruncate( fd->unix_fd, 0 ))
-+                xattr_fremove( fd->unix_fd, XATTR_WINE_NOARCHIVE );
++                fd_clear_noarchive( fd->unix_fd );
          }
      }
      else  /* special file */
-@@ -2985,8 +3008,14 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
+@@ -2942,6 +2949,51 @@ static struct fd *get_handle_fd_obj( struct process *process, obj_handle_t handl
+ }
+ 
+ /* set disposition for the fd */
++static int fd_has_dos_readonly( int unix_fd )
++{
++    char data[65], *end;
++    int len = xattr_fget( unix_fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
++    long val;
++
++    if (len > 2 && data[0] == '0' && data[1] == 'x')
++    {
++        data[len] = 0;
++        val = strtol( data, &end, 16 );
++        if (!*end || *end == ';') return (val & FILE_ATTRIBUTE_READONLY) != 0;
++    }
++    return 0;
++}
++
++static void fd_clear_noarchive( int unix_fd )
++{
++    char data[65];
++    struct stat st;
++    int len;
++    unsigned int dos;
++    int locked;
++
++    len = xattr_fget( unix_fd, SAMBA_XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
++    if (len == -1) return;
++    data[len] = 0;
++    if (!strstr( data, ";na=" )) return;
++    if (fstat( unix_fd, &st ) == -1 || S_ISDIR( st.st_mode )) return;
++
++    dos = (unsigned int)strtol( data, NULL, 16 ) & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
++    locked = !(st.st_mode & S_IWUSR);
++    if (locked && fchmod( unix_fd, st.st_mode | S_IWUSR ) == -1) locked = 0;
++    if (dos || st.st_nlink > 1)
++    {
++        char out[16];
++        int olen = snprintf( out, sizeof(out), "0x%x", dos );
++        xattr_fset( unix_fd, SAMBA_XATTR_DOS_ATTRIB, out, olen );
++    }
++    else
++    {
++        xattr_fremove( unix_fd, SAMBA_XATTR_DOS_ATTRIB );
++    }
++    if (locked) fchmod( unix_fd, st.st_mode );
++}
++
+ static void set_fd_disposition( struct fd *fd, unsigned int flags )
+ {
+     struct stat st;
+@@ -2985,8 +3037,14 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
                  return;
              }
          }
@@ -761,16 +1230,33 @@ index b9e8bac..ab1e626 100644
              switch (is_dir_empty( fd->unix_fd ))
              {
              case -1:
-@@ -3210,8 +3239,13 @@ static void set_fd_eof( struct fd *fd, file_pos_t eof )
+@@ -3144,6 +3202,8 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+     {
+         if (link( fd->unix_name, name ))
+             file_set_error();
++        else if (!is_link_name( fd->unix_name ))
++            fd_clear_noarchive( fd->unix_fd );
+         free( name );
+         return;
+     }
+@@ -3155,6 +3215,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+     }
+ 
+     is_link = is_link_name( name );
++    if (!is_link) fd_clear_noarchive( fd->unix_fd );
+     if (!is_link && is_file_executable( fd->unix_name ) != is_file_executable( name ) && !fstat( fd->unix_fd, &st ))
+     {
+         if (is_file_executable( name ))
+@@ -3210,8 +3271,13 @@ static void set_fd_eof( struct fd *fd, file_pos_t eof )
              }
          }
          if (ftruncate( fd->unix_fd, eof ) == -1) file_set_error();
-+        else xattr_fremove( fd->unix_fd, XATTR_WINE_NOARCHIVE );
++        else fd_clear_noarchive( fd->unix_fd );
 +    }
 +    else
 +    {
 +        grow_file( fd->unix_fd, eof );
-+        if (!get_error()) xattr_fremove( fd->unix_fd, XATTR_WINE_NOARCHIVE );
++        if (!get_error()) fd_clear_noarchive( fd->unix_fd );
      }
 -    else grow_file( fd->unix_fd, eof );
  }
