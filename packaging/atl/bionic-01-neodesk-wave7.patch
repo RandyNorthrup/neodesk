@@ -1,0 +1,185 @@
+diff --git a/cfg.d/bionic_translation.cfg b/cfg.d/bionic_translation.cfg
+index 3108cbf..525781e 100644
+--- a/cfg.d/bionic_translation.cfg
++++ b/cfg.d/bionic_translation.cfg
+@@ -3,6 +3,7 @@ libc.so             libc_bio.so.0
+ libstdc++.so        libstdc++_bio.so.0
+ # TODO: put in separate cfg file, installed by atl
+ libandroid.so       libandroid.so.0
++libmediandk.so      libandroid.so.0
+ libopenxr_loader.so libopenxr_loader.so.1
+ # TODO: put in separate cfg file, installed by libsles_standalone
+ libOpenSLES.so      libOpenSLES.so.1
+diff --git a/libc/libc-misc.c b/libc/libc-misc.c
+index c46c010..414305f 100644
+--- a/libc/libc-misc.c
++++ b/libc/libc-misc.c
+@@ -1,6 +1,8 @@
+ #include <errno.h>
+ #include <locale.h>
++#include <pthread.h>
+ #include <stdbool.h>
++#include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -16,28 +18,75 @@ struct prop_info {
+ 
+ const struct prop_info *bionic___system_property_find(const char *name)
+ {
++	if (!name)
++		return NULL;
+ 	struct prop_info *ret = malloc(sizeof(struct prop_info));
+-	ret->name = name;
+-
++	if (!ret)
++		return NULL;
++	ret->name = strdup(name);
++	if (!ret->name) {
++		free(ret);
++		return NULL;
++	}
+ 	return ret;
+ }
+ 
+ int bionic___system_property_read(const struct prop_info *prop_info, char *name, char *value)
+ {
+-	if (name)
++	if (!prop_info || !prop_info->name)
++		return 0;
++
++	if (name) {
+ 		strncpy(name, prop_info->name, PROP_NAME_MAX);
++		name[PROP_NAME_MAX - 1] = '\0';
++	}
+ 
+ 	if (!value)
+ 		return 0;
+ 
+ 	if (!strcmp(prop_info->name, "ro.build.fingerprint")) {
+-		strncpy(value, "", PROP_VALUE_MAX); // there is no good reason that apps should need this, so just return an empty string
++		strncpy(value, "", PROP_VALUE_MAX);
++	} else if (!strcmp(prop_info->name, "ro.build.version.sdk")) {
++		strncpy(value, "33", PROP_VALUE_MAX);
++	} else if (!strcmp(prop_info->name, "ro.build.version.release")) {
++		strncpy(value, "13", PROP_VALUE_MAX);
++	} else if (!strcmp(prop_info->name, "ro.product.brand") || !strcmp(prop_info->name, "ro.product.manufacturer")) {
++		strncpy(value, "NeoDesk", PROP_VALUE_MAX);
++	} else if (!strcmp(prop_info->name, "ro.product.model") || !strcmp(prop_info->name, "ro.product.device")) {
++		const char *dev = getenv("NEODESK_DEVICE_NAME");
++		strncpy(value, (dev && *dev) ? dev : "NeoDesk", PROP_VALUE_MAX);
++	} else if (!strcmp(prop_info->name, "ro.product.cpu.abi")) {
++		strncpy(value, "x86_64", PROP_VALUE_MAX);
++	} else if (!strcmp(prop_info->name, "ro.hardware")) {
++		strncpy(value, "neodesk", PROP_VALUE_MAX);
+ 	} else {
+-		printf("__system_property_find: >%s< not handled yet\n", prop_info->name);
+ 		strncpy(value, "", PROP_VALUE_MAX);
+ 	}
++	value[PROP_VALUE_MAX - 1] = '\0';
++
++	return (int)strlen(value);
++}
++
++void bionic___system_property_read_callback(
++	const struct prop_info *pi,
++	void (*callback)(void *cookie, const char *name, const char *value, uint32_t serial),
++	void *cookie)
++{
++	if (!pi || !callback)
++		return;
++	char name_buf[PROP_NAME_MAX] = {0};
++	char val_buf[PROP_VALUE_MAX] = {0};
++	bionic___system_property_read(pi, name_buf, val_buf);
++	callback(cookie, name_buf[0] ? name_buf : (pi->name ? pi->name : ""), val_buf, 0);
++}
+ 
+-	return strlen(value);
++const char *bionic_getprogname(void)
++{
++#ifdef __GLIBC__
++	return program_invocation_short_name ? program_invocation_short_name : "";
++#else
++	return "";
++#endif
+ }
+ 
+ // actually misc stuff
+@@ -68,13 +117,21 @@ char *bionic_setlocale(int category, const char *locale)
+ 	}
+ }
+ 
++static pthread_mutex_t bionic_env_mutex = PTHREAD_MUTEX_INITIALIZER;
++static bool bionic_home_app_set = false;
++
+ char *bionic_getenv(const char *name) {
+ 	if(!name) {
+-		printf("!!! NULL passed to %s\n", __func__);
++		return NULL;
+ 	}
+ 
+-	if(!strcmp(name, "HOME"))
+-		return NULL;
++	if(!strcmp(name, "HOME")) {
++		pthread_mutex_lock(&bionic_env_mutex);
++		bool app_set = bionic_home_app_set;
++		char *val = app_set ? getenv(name) : NULL;
++		pthread_mutex_unlock(&bionic_env_mutex);
++		return val;
++	}
+ 
+ 	/* no point returning anything else, apps mix this with using hardcoded paths */
+ 	if(!strcmp(name, "ANDROID_ROOT"))
+@@ -83,6 +140,52 @@ char *bionic_getenv(const char *name) {
+ 	return getenv(name);
+ }
+ 
++int bionic_setenv(const char *name, const char *value, int overwrite) {
++	if (!name || !*name || !value || strchr(name, '=') != NULL) {
++		errno = EINVAL;
++		return -1;
++	}
++	if (!strcmp(name, "HOME")) {
++		pthread_mutex_lock(&bionic_env_mutex);
++		int rc = 0;
++		if (!bionic_home_app_set || overwrite) {
++			rc = setenv(name, value, 1);
++			if (rc == 0)
++				bionic_home_app_set = true;
++		}
++		pthread_mutex_unlock(&bionic_env_mutex);
++		return rc;
++	}
++	return setenv(name, value, overwrite);
++}
++
++int bionic_unsetenv(const char *name) {
++	if (!name || !*name || strchr(name, '=') != NULL) {
++		errno = EINVAL;
++		return -1;
++	}
++	if (!strcmp(name, "HOME")) {
++		pthread_mutex_lock(&bionic_env_mutex);
++		bionic_home_app_set = false;
++		int rc = unsetenv(name);
++		pthread_mutex_unlock(&bionic_env_mutex);
++		return rc;
++	}
++	return unsetenv(name);
++}
++
++int bionic_putenv(char *string) {
++	if (string && (!strncmp(string, "HOME=", 5) || !strcmp(string, "HOME"))) {
++		pthread_mutex_lock(&bionic_env_mutex);
++		int rc = putenv(string);
++		if (rc == 0)
++			bionic_home_app_set = (string[4] == '=');
++		pthread_mutex_unlock(&bionic_env_mutex);
++		return rc;
++	}
++	return putenv(string);
++}
++
+ /* __gnu_strerror_r emulates glibc's strerror_r.
+  * to make sure we get that, we define _GNU_SOURCE.
+  * musl doesn't have any way to get the glibc behavior. */

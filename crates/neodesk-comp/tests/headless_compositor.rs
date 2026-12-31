@@ -238,6 +238,10 @@ struct ProtoClient {
     shm: Option<wl_shm::WlShm>,
     output: Option<wl_output::WlOutput>,
     seat: Option<wl_seat::WlSeat>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    keyboard_focused: bool,
+    keyboard_enters: u32,
+    keyboard_keys: Vec<u32>,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
@@ -289,7 +293,50 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
 }
 
 impl Dispatch<wl_seat::WlSeat, ()> for ProtoClient {
-    fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { capabilities: wayland_client::WEnum::Value(caps) } = event
+            && caps.contains(wl_seat::Capability::Keyboard)
+            && state.keyboard.is_none()
+        {
+            state.keyboard = Some(seat.get_keyboard(qh, ()));
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Enter { .. } => {
+                state.keyboard_focused = true;
+                state.keyboard_enters += 1;
+            }
+            wl_keyboard::Event::Leave { .. } => {
+                state.keyboard_focused = false;
+            }
+            wl_keyboard::Event::Key {
+                key,
+                state: wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed),
+                ..
+            } => {
+                state.keyboard_keys.push(key);
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Dispatch<wp_fifo_manager_v1::WpFifoManagerV1, ()> for ProtoClient {
@@ -4607,7 +4654,34 @@ fn modern_wayland_protocols_advertised_fifo_releases_and_bell_marks_urgent() -> 
     Ok(())
 }
 
+fn assert_sandboxed_app_id_locked(
+    client: &NeoDeskComp,
+    sb_st: &mut ProtoClient,
+    sb_queue: &mut EventQueue<ProtoClient>,
+    expected_app_id: &str,
+) -> TestResult {
+    let (sb_surf, sb_xdg, sb_top, _sb_file) = sb_st.map_shm_toplevel(sb_queue, "SandboxedPhisher", 0x30)?;
+    for spoof in ["org.keepassxc.KeePassXC", "firefox"] {
+        sb_top.set_app_id(spoof.to_owned());
+        sb_surf.commit();
+        sb_queue.roundtrip(sb_st)?;
+        let sb_win = client
+            .wire_windows()?
+            .into_iter()
+            .find(|w| w.title == "SandboxedPhisher")
+            .ok_or("missing SandboxedPhisher window")?;
+        assert_eq!(sb_win.wm_class, expected_app_id, "sandboxed client must not spoof wm_class to {spoof}");
+        assert_eq!(sb_win.initial_class, expected_app_id, "sandboxed client must not spoof initial_class to {spoof}");
+    }
+    sb_top.destroy();
+    sb_xdg.destroy();
+    sb_surf.destroy();
+    sb_queue.roundtrip(sb_st)?;
+    Ok(())
+}
+
 #[test]
+#[allow(clippy::too_many_lines)]
 fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> TestResult {
     use std::os::fd::AsFd;
     use std::os::unix::net::UnixListener;
@@ -4650,20 +4724,173 @@ fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> T
     let _sb_reg = sb_conn.display().get_registry(&sb_qh, ());
     sb_queue.roundtrip(&mut sb_st)?;
 
+    assert!(
+        st.advertised_globals.iter().any(|g| g == "zwp_idle_inhibit_manager_v1"),
+        "unsandboxed host client must still see zwp_idle_inhibit_manager_v1"
+    );
     assert!(sb_st.advertised_globals.iter().any(|g| g == "wl_compositor"), "sandboxed client must get wl_compositor");
     for restricted in [
         "wp_security_context_manager_v1",
+        "zwlr_layer_shell_v1",
+        "ext_foreign_toplevel_list_v1",
         "zwp_input_method_manager_v2",
         "ext_session_lock_manager_v1",
         "zwlr_data_control_manager_v1",
         "ext_data_control_manager_v1",
         "zwp_virtual_keyboard_manager_v1",
+        "zwlr_screencopy_manager_v1",
+        "zwlr_virtual_pointer_manager_v1",
+        "zwp_idle_inhibit_manager_v1",
     ] {
         assert!(
             !sb_st.advertised_globals.iter().any(|g| g == restricted),
             "sandboxed security-context client must NOT see privileged global '{restricted}'"
         );
     }
+
+    // 3b) Sandboxed client maps a toplevel and attempts to spoof trusted host app_ids (`KeePassXC`
+    //     and `firefox`): compositor MUST lock both `wm_class` and `initial_class` to the security-context app_id.
+    assert_sandboxed_app_id_locked(&client, &mut sb_st, &mut sb_queue, "org.example.Sandboxed")?;
+
+    // 3c) Sandboxed clients MUST NEVER steal keyboard focus via no-buffer, zero-alpha, or unactivated
+    //     toplevels, nor via self-issued `xdg_activation_v1` tokens; ONLY visible mapping plus explicit
+    //     host/user activation may grant focus, and turning invisible (alpha=0) immediately revokes focus.
+    let (vault_surf, vault_xdg, vault_top, _vault_file) = st.map_shm_toplevel(&mut queue, "HostVault", 0x55)?;
+    queue.roundtrip(&mut st)?;
+    sb_queue.roundtrip(&mut sb_st)?;
+    assert!(st.keyboard_focused, "unsandboxed HostVault should hold keyboard focus");
+    sb_st.keyboard_enters = 0;
+    sb_st.keyboard_keys.clear();
+
+    // (i) Sandboxed no-buffer xdg_toplevel MUST NOT steal keyboard focus or receive injected keys.
+    let sb_comp = sb_st.compositor.as_ref().ok_or("sb compositor")?.clone();
+    let sb_wm = sb_st.xdg_wm_base.as_ref().ok_or("sb wm_base")?.clone();
+    let nobuf_surf = sb_comp.create_surface(&sb_qh, ());
+    let nobuf_xdg = sb_wm.get_xdg_surface(&nobuf_surf, &sb_qh, ());
+    let nobuf_top = nobuf_xdg.get_toplevel(&sb_qh, ());
+    nobuf_top.set_title("NoBufferSpy".to_owned());
+    nobuf_surf.commit();
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    assert_eq!(sb_st.keyboard_enters, 0, "no-buffer sandbox toplevel must never receive keyboard focus");
+    assert!(st.keyboard_focused, "HostVault must retain keyboard focus over no-buffer sandbox toplevel");
+    nobuf_top.destroy();
+    nobuf_xdg.destroy();
+    nobuf_surf.destroy();
+    sb_queue.roundtrip(&mut sb_st)?;
+
+    // (ii) Sandboxed visible toplevel WITHOUT host/user activation MUST NOT steal focus from HostVault.
+    let (sb_vis_surf, sb_vis_xdg, sb_vis_top, _sb_vis_file) =
+        sb_st.map_shm_toplevel(&mut sb_queue, "UnactivatedSandbox", 0x44)?;
+    queue.roundtrip(&mut st)?;
+    sb_queue.roundtrip(&mut sb_st)?;
+    assert_eq!(sb_st.keyboard_enters, 0, "unactivated sandbox toplevel must never steal keyboard focus");
+    assert!(st.keyboard_focused, "HostVault must keep focus when unactivated sandbox window maps");
+    // Self-activation from background sandbox client MUST be rejected.
+    if let Some(sb_act) = sb_st.activation.clone() {
+        sb_st.last_activation_token = None;
+        let tok = sb_act.get_activation_token(&sb_qh, ());
+        tok.set_app_id("org.example.Sandboxed".to_owned());
+        tok.commit();
+        sb_queue.roundtrip(&mut sb_st)?;
+        if let Some(token_str) = sb_st.last_activation_token.clone() {
+            sb_act.activate(token_str, &sb_vis_surf);
+            sb_queue.roundtrip(&mut sb_st)?;
+            queue.roundtrip(&mut st)?;
+        }
+        tok.destroy();
+    }
+    assert_eq!(sb_st.keyboard_enters, 0, "sandbox client must not self-activate from background");
+    assert!(st.keyboard_focused, "HostVault must retain keyboard focus after rejected sandbox self-activation");
+
+    // (iii) Explicit host-issued `xdg_activation_v1` token grants focus to the visibly mapped sandbox window.
+    let host_act = st.activation.as_ref().ok_or("host xdg_activation_v1")?.clone();
+    st.last_activation_token = None;
+    let host_tok = host_act.get_activation_token(&qh, ());
+    host_tok.set_app_id("org.example.Sandboxed".to_owned());
+    host_tok.commit();
+    queue.roundtrip(&mut st)?;
+    let granted_token = st.last_activation_token.clone().ok_or("missing host activation token")?;
+    host_tok.destroy();
+    sb_st.activation.as_ref().ok_or("sb xdg_activation_v1")?.activate(granted_token, &sb_vis_surf);
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    assert!(sb_st.keyboard_focused, "explicit host activation must focus visibly mapped sandbox window");
+
+    // (iii-b) Minimize the sandbox window, then send a fresh app-ID-matched host activation token:
+    //         valid host activation MUST restore the minimized sandbox window and return focus!
+    let sb_win =
+        client.windows()?.into_iter().find(|w| w.title == "UnactivatedSandbox").ok_or("missing UnactivatedSandbox")?;
+    let sb_addr = sb_win.address.clone();
+    client.minimise_window(&sb_win)?;
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    assert!(!sb_st.keyboard_focused, "minimizing sandbox window must remove its keyboard focus");
+    assert!(st.keyboard_focused, "minimizing sandbox window must return keyboard focus to HostVault");
+
+    st.last_activation_token = None;
+    let restore_tok = host_act.get_activation_token(&qh, ());
+    restore_tok.set_app_id("org.example.Sandboxed".to_owned());
+    restore_tok.commit();
+    queue.roundtrip(&mut st)?;
+    let restore_token = st.last_activation_token.clone().ok_or("missing restore host token")?;
+    restore_tok.destroy();
+    sb_st.activation.as_ref().ok_or("sb xdg_activation_v1")?.activate(restore_token, &sb_vis_surf);
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    assert!(sb_st.keyboard_focused, "valid host activation must restore and focus minimized sandbox window");
+    let restored_win =
+        client.windows()?.into_iter().find(|w| w.address == sb_addr).ok_or("missing restored UnactivatedSandbox")?;
+    assert_ne!(
+        restored_win.workspace,
+        neodesk_core::compositor::MINIMISED_WORKSPACE,
+        "restored sandbox window must leave minimized workspace"
+    );
+
+    // (iv) Turning a focused sandbox window invisible (`wp_alpha_modifier_v1` multiplier = 0) MUST immediately revoke focus!
+    let sb_alpha = sb_st.alpha_mgr.as_ref().ok_or("sb alpha_mgr")?.get_surface(&sb_vis_surf, &sb_qh, ());
+    sb_alpha.set_multiplier(0);
+    sb_vis_surf.commit();
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    assert!(!sb_st.keyboard_focused, "turning a sandbox window zero-alpha must immediately revoke keyboard focus");
+    assert!(st.keyboard_focused, "focus must return to visible HostVault after sandbox turns invisible");
+
+    // (iv-b) A minimized zero-alpha sandbox window MUST NOT be unminimized or focused even with a host token.
+    client.minimise_window(&restored_win)?;
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    st.last_activation_token = None;
+    let invis_tok = host_act.get_activation_token(&qh, ());
+    invis_tok.set_app_id("org.example.Sandboxed".to_owned());
+    invis_tok.commit();
+    queue.roundtrip(&mut st)?;
+    let invis_token = st.last_activation_token.clone().ok_or("missing invis host token")?;
+    invis_tok.destroy();
+    sb_st.activation.as_ref().ok_or("sb xdg_activation_v1")?.activate(invis_token, &sb_vis_surf);
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
+    assert!(!sb_st.keyboard_focused, "zero-alpha minimized sandbox window must never be focused");
+    let still_min = client
+        .windows()?
+        .into_iter()
+        .find(|w| w.address == sb_addr)
+        .ok_or("missing minimized zero-alpha UnactivatedSandbox")?;
+    assert_eq!(
+        still_min.workspace,
+        neodesk_core::compositor::MINIMISED_WORKSPACE,
+        "zero-alpha minimized sandbox window must stay minimized"
+    );
+
+    sb_alpha.destroy();
+    sb_vis_top.destroy();
+    sb_vis_xdg.destroy();
+    sb_vis_surf.destroy();
+    vault_top.destroy();
+    vault_xdg.destroy();
+    vault_surf.destroy();
+    sb_queue.roundtrip(&mut sb_st)?;
+    queue.roundtrip(&mut st)?;
 
     // 4) Map a normal window on the host client, then map a zero-alpha (`multiplier = 0`) surface:
     //    the zero-alpha surface must NEVER split the workspace in half.

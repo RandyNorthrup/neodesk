@@ -684,7 +684,8 @@ mod tests {
 
     #[test]
     fn installer_copy_contains_no_compat_layer_jargon() {
-        const FORBIDDEN: &[&str] = &["wine", "proton", "waydroid", "winetricks", "dxvk", "vkd3d", "umu"];
+        const FORBIDDEN: &[&str] =
+            &["wine", "proton", "waydroid", "android-translation-layer", "winetricks", "dxvk", "vkd3d", "umu"];
         let codec = media_codec_summary(&[GpuVendor::Intel, GpuVendor::Amd, GpuVendor::Nvidia]).to_ascii_lowercase();
         for term in FORBIDDEN {
             assert!(!codec.contains(term), "media_codec_summary contains forbidden term '{term}': {codec}");

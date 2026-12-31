@@ -6,10 +6,8 @@
 //! Pure protocol parsing, policy (timeouts, Do Not Disturb, per-app mute, urgency, replacement, history ring) and
 //! serialisable state snapshots live here so every rule is unit-tested without a display or D-Bus daemon.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::path::PathBuf;
-use std::time::SystemTime;
 
 use neodesk_core::config::NotificationsConfig;
 use serde::{Deserialize, Serialize};
@@ -514,67 +512,6 @@ pub struct NotifyOutcome {
     pub timeout_ms: u32,
     /// Whether an existing active toast was replaced in place.
     pub replaced: bool,
-    /// Whether the notification was silently dropped (e.g. background Android system-package noise `#126`).
-    pub dropped: bool,
-}
-
-/// Built-in Android / `LineageOS` / `GApps` system packages whose background OS notifications
-/// (`Android System`, `Android Setup`, `'Hey Google' model update`, etc.) are silently dropped so
-/// first-run Play Store setup never leaks internal phone-OS noise onto the desktop (`#126`).
-#[must_use]
-pub fn is_static_android_system_package(pkg: &str) -> bool {
-    const EXACT_SYSTEM: &[&str] = &[
-        "android",
-        "com.android.vending",
-        "com.google.android.gms",
-        "com.google.android.gsf",
-        "com.google.android.gsf.login",
-        "com.google.android.setupwizard",
-        "com.google.android.apps.setupwizard.searchselector",
-        "com.google.android.packageinstaller",
-        "com.google.android.permissioncontroller",
-        "com.google.android.webview",
-        "com.google.android.googlequicksearchbox",
-        "com.google.android.marvin.talkback",
-        "com.google.android.tts",
-        "com.google.android.syncadapters.contacts",
-        "com.google.android.syncadapters.calendar",
-        "com.google.android.partnersetup",
-        "com.google.android.feedback",
-        "com.google.android.backuptransport",
-        "com.google.android.configupdater",
-        "com.google.android.onetimeinitializer",
-        "com.google.android.printservice.recommendation",
-        "com.google.android.inputmethod.latin",
-        "com.google.android.apps.messaging",
-        "com.google.android.contacts",
-        "com.google.android.apps.restore",
-        "org.chromium.webview_shell",
-        "org.microg.gms.droidguard",
-    ];
-    if pkg == "com.android.chrome" {
-        return false;
-    }
-    if EXACT_SYSTEM.contains(&pkg) {
-        return true;
-    }
-    [
-        "com.android.",
-        "org.lineageos.",
-        "android.",
-        "lineageos.",
-        "com.google.android.ext.",
-        "com.google.android.overlay.",
-        "com.google.android.modulemetadata",
-        "com.google.android.networkstack",
-        "com.google.android.captiveportallogin",
-        "com.google.android.cellbroadcast",
-        "com.google.android.documentsui",
-        "com.google.android.providers.",
-        "com.google.android.as",
-    ]
-    .iter()
-    .any(|prefix| pkg.starts_with(prefix))
 }
 
 /// Pure in-memory notification state machine: active popups, history ring, DND, mute list, timeouts.
@@ -585,9 +522,6 @@ pub struct NotificationStore {
     history: Vec<Notification>,
     dnd: bool,
     config: NotificationsConfig,
-    android_system_packages_path: Option<PathBuf>,
-    android_system_packages_mtime: Option<SystemTime>,
-    android_system_packages: HashSet<String>,
 }
 
 impl Default for NotificationStore {
@@ -600,59 +534,7 @@ impl NotificationStore {
     /// Create a new store governed by `config`.
     #[must_use]
     pub fn new(config: NotificationsConfig) -> Self {
-        Self {
-            next_id: 1,
-            active: Vec::new(),
-            history: Vec::new(),
-            dnd: false,
-            config,
-            android_system_packages_path: None,
-            android_system_packages_mtime: None,
-            android_system_packages: HashSet::new(),
-        }
-    }
-
-    /// Configure the persisted dynamic Android system-package list (`pm list packages -s`) used to
-    /// drop background Android system notifications (`#126`).
-    pub fn set_android_system_packages_path(&mut self, path: PathBuf) {
-        self.android_system_packages_path = Some(path);
-        self.android_system_packages_mtime = None;
-        self.reload_android_system_packages_if_changed();
-    }
-
-    fn reload_android_system_packages_if_changed(&mut self) {
-        let Some(ref path) = self.android_system_packages_path else {
-            return;
-        };
-        let Ok(meta) = std::fs::metadata(path) else {
-            return;
-        };
-        let mtime = meta.modified().ok();
-        if mtime.is_some() && mtime == self.android_system_packages_mtime {
-            return;
-        }
-        if let Ok(content) = std::fs::read_to_string(path) {
-            self.android_system_packages =
-                content.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
-            self.android_system_packages_mtime = mtime;
-        }
-    }
-
-    /// Whether an incoming notification comes from an internal Android system package that should
-    /// be dropped completely (neither shown as a toast nor added to Notification Center history).
-    ///
-    /// User-relevant Google Play Store notices (`waydroid.com.android.vending`) and user-installed
-    /// Android apps are preserved (`#126`).
-    fn should_drop_android_system(&mut self, incoming: &IncomingNotification) -> bool {
-        let Some(pkg) = incoming.desktop_entry.as_deref().and_then(|d| d.strip_prefix("waydroid.")) else {
-            return false;
-        };
-        // Keep Google Play Store download/install notifications that the user initiated.
-        if pkg == "com.android.vending" {
-            return false;
-        }
-        self.reload_android_system_packages_if_changed();
-        self.android_system_packages.contains(pkg) || is_static_android_system_package(pkg)
+        Self { next_id: 1, active: Vec::new(), history: Vec::new(), dnd: false, config }
     }
 
     /// Update configuration live (re-applies history cap immediately).
@@ -761,14 +643,6 @@ impl NotificationStore {
 
     /// Accept a new (or replacement) notification and update active/history state.
     pub fn notify(&mut self, incoming: IncomingNotification, now_s: i64) -> NotifyOutcome {
-        if self.should_drop_android_system(&incoming) {
-            let id = if incoming.replaces_id > 0 { incoming.replaces_id } else { self.allocate_id() };
-            if id >= self.next_id {
-                self.next_id = id.checked_add(1).unwrap_or(1);
-            }
-            return NotifyOutcome { id, show_toast: false, timeout_ms: 0, replaced: false, dropped: true };
-        }
-
         let timeout_ms = self.compute_timeout_ms(incoming.expire_timeout, incoming.urgency);
         let suppressed = self.dnd || self.is_muted(&incoming.app_name);
 
@@ -817,7 +691,7 @@ impl NotificationStore {
             if !note.transient {
                 self.push_history(note);
             }
-            return NotifyOutcome { id, show_toast: false, timeout_ms: 0, replaced, dropped: false };
+            return NotifyOutcome { id, show_toast: false, timeout_ms: 0, replaced };
         }
 
         self.active.insert(0, note);
@@ -828,7 +702,7 @@ impl NotificationStore {
                 self.push_history(overflow);
             }
         }
-        NotifyOutcome { id, show_toast: true, timeout_ms, replaced, dropped: false }
+        NotifyOutcome { id, show_toast: true, timeout_ms, replaced }
     }
 
     /// Close an active notification and move it into history (unless transient).
@@ -1264,47 +1138,5 @@ mod tests {
         assert_eq!(relative_age(100, 400), "5m ago");
         assert_eq!(relative_age(100, 7300), "2h ago");
         assert_eq!(relative_age(100, 200_000), "2d ago");
-    }
-
-    #[test]
-    fn drops_android_system_notifications_while_keeping_play_store_and_user_apps() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let baseline = dir.path().join("android-system-packages.txt");
-        std::fs::write(&baseline, "com.vendor.preinstalled.noise\ncom.google.android.apps.restore\n").unwrap();
-
-        let mut store = NotificationStore::default();
-        store.set_android_system_packages_path(baseline);
-
-        // Static + dynamic Android system packages are dropped completely (neither toast nor history).
-        for (app, entry) in [
-            ("Android System", "waydroid.android"),
-            ("Android Setup", "waydroid.com.google.android.setupwizard"),
-            ("Google", "waydroid.com.google.android.googlequicksearchbox"),
-            ("Android Switch", "waydroid.com.google.android.apps.restore"),
-            ("Contacts", "waydroid.com.google.android.contacts"),
-            ("Vendor Noise", "waydroid.com.vendor.preinstalled.noise"),
-        ] {
-            let mut n = sample(app, "Finishing system update");
-            n.desktop_entry = Some(entry.to_owned());
-            let out = store.notify(n, 100);
-            assert!(out.dropped, "expected {entry} to be dropped");
-            assert!(!out.show_toast, "expected {entry} not to show toast");
-        }
-        assert!(store.active().is_empty());
-        assert!(store.history().is_empty());
-
-        // Google Play Store download notices and user-installed Android apps pass through cleanly.
-        let mut play = sample("Google Play Store", "Downloading Spotify");
-        play.desktop_entry = Some("waydroid.com.android.vending".to_owned());
-        let out_play = store.notify(play, 101);
-        assert!(!out_play.dropped);
-        assert!(out_play.show_toast);
-
-        let mut user_app = sample("Signal", "New message");
-        user_app.desktop_entry = Some("waydroid.org.thoughtcrime.securesms".to_owned());
-        let out_user = store.notify(user_app, 102);
-        assert!(!out_user.dropped);
-        assert!(out_user.show_toast);
-        assert_eq!(store.active().len(), 2);
     }
 }

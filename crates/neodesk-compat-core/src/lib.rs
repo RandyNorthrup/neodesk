@@ -18,6 +18,7 @@
 //! - [`recipes`]: Zero-VM, zero-Windows-license Automatic App Optimization Profiles & PC Game Storefronts.
 
 pub mod android;
+pub mod android_sig;
 pub mod ble_hci;
 pub mod clickonce;
 pub mod games;

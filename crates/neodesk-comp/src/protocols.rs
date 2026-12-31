@@ -16,10 +16,15 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use smithay::output::{Mode as OutputMode, Output, Scale};
+use smithay::reexports::wayland_protocols::wp::idle_inhibit::zv1::server::{
+    zwp_idle_inhibit_manager_v1::{self, ZwpIdleInhibitManagerV1},
+    zwp_idle_inhibitor_v1::{self, ZwpIdleInhibitorV1},
+};
 use smithay::reexports::wayland_server::backend::{GlobalId, ObjectId};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_output::{self, WlOutput};
 use smithay::reexports::wayland_server::protocol::wl_shm;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
@@ -275,7 +280,14 @@ impl Cacheable for ToplevelIconSurfaceState {
     }
 }
 
-/// Central compositor state for screencopy, output management, output power, gamma, tearing, and toplevel icons.
+/// User data attached to an active `zwp_idle_inhibitor_v1` resource.
+#[derive(Debug, Clone)]
+pub struct IdleInhibitorData {
+    /// Surface whose lifetime scopes this idle inhibitor.
+    pub surface: WlSurface,
+}
+
+/// Central compositor state for screencopy, output management, output power, gamma, tearing, toplevel icons, and filtered idle inhibition.
 pub struct ProtocolState {
     _screencopy_global: GlobalId,
     _output_manager_global: GlobalId,
@@ -286,6 +298,7 @@ pub struct ProtocolState {
     _image_copy_capture_global: GlobalId,
     _virtual_pointer_global: GlobalId,
     _toplevel_icon_global: GlobalId,
+    _idle_inhibit_global: GlobalId,
     /// Capture frames queued for the backend's next render.
     pub pending_captures: Vec<PendingCapture>,
     /// Physical capture size and scale per live capture session, keyed by session resource.
@@ -331,6 +344,7 @@ impl ProtocolState {
             _virtual_pointer_global: display_handle
                 .create_global::<NeoDeskComp, ZwlrVirtualPointerManagerV1, ()>(2, ()),
             _toplevel_icon_global: display_handle.create_global::<NeoDeskComp, XdgToplevelIconManagerV1, ()>(1, ()),
+            _idle_inhibit_global: display_handle.create_global::<NeoDeskComp, ZwpIdleInhibitManagerV1, ()>(1, ()),
             pending_captures: Vec::new(),
             capture_session_sizes: HashMap::new(),
             capture_frame_buffers: HashMap::new(),
@@ -1723,6 +1737,69 @@ pub fn rows_top_down(bytes: &[u8], row_bytes: usize, rows: usize, flipped: bool)
         ordered.reverse();
     }
     ordered
+}
+
+// 8. zwp_idle_inhibit_manager_v1 (hidden from wp_security_context_v1 sandboxed clients) -------------------------------
+
+impl GlobalDispatch<ZwpIdleInhibitManagerV1, ()> for NeoDeskComp {
+    fn bind(
+        _state: &mut Self,
+        _dh: &DisplayHandle,
+        _client: &Client,
+        resource: New<ZwpIdleInhibitManagerV1>,
+        _global_data: &(),
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        data_init.init(resource, ());
+    }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        is_unsandboxed_client(&client)
+    }
+}
+
+impl Dispatch<ZwpIdleInhibitManagerV1, ()> for NeoDeskComp {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        _resource: &ZwpIdleInhibitManagerV1,
+        request: zwp_idle_inhibit_manager_v1::Request,
+        _data: &(),
+        _dh: &DisplayHandle,
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        if let zwp_idle_inhibit_manager_v1::Request::CreateInhibitor { id, surface } = request {
+            if is_unsandboxed_client(client) {
+                state.inhibit_idle(surface.clone());
+            }
+            let _ = data_init.init(id, IdleInhibitorData { surface });
+        }
+    }
+}
+
+impl Dispatch<ZwpIdleInhibitorV1, IdleInhibitorData> for NeoDeskComp {
+    fn request(
+        state: &mut Self,
+        _client: &Client,
+        _resource: &ZwpIdleInhibitorV1,
+        request: zwp_idle_inhibitor_v1::Request,
+        data: &IdleInhibitorData,
+        _dh: &DisplayHandle,
+        _data_init: &mut DataInit<'_, Self>,
+    ) {
+        if matches!(request, zwp_idle_inhibitor_v1::Request::Destroy) {
+            state.uninhibit_idle(&data.surface);
+        }
+    }
+
+    fn destroyed(
+        state: &mut Self,
+        _client: smithay::reexports::wayland_server::backend::ClientId,
+        _resource: &ZwpIdleInhibitorV1,
+        data: &IdleInhibitorData,
+    ) {
+        state.uninhibit_idle(&data.surface);
+    }
 }
 
 #[cfg(test)]

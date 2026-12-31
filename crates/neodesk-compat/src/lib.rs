@@ -19,6 +19,7 @@ pub mod msstore;
 pub mod office_c2r;
 pub mod pkgmgr;
 pub mod provision;
+pub(crate) mod pulse_proxy;
 pub mod runners;
 pub mod script_runner;
 pub mod usbmux;

@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::os::fd::OwnedFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use neodesk_core::compositor::neodesk::Event;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -38,7 +38,6 @@ use smithay::wayland::drm_lease::{
 use smithay::wayland::drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleHandler;
-use smithay::wayland::idle_inhibit::IdleInhibitHandler;
 use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
 use smithay::wayland::input_method::{InputMethodHandler, PopupSurface as InputMethodPopupSurface};
 use smithay::wayland::keyboard_shortcuts_inhibit::{
@@ -84,13 +83,13 @@ use smithay::{
     delegate_alpha_modifier, delegate_commit_timing, delegate_compositor, delegate_content_type, delegate_cursor_shape,
     delegate_data_control, delegate_data_device, delegate_dmabuf, delegate_drm_lease, delegate_drm_syncobj,
     delegate_ext_data_control, delegate_fifo, delegate_foreign_toplevel_list, delegate_fractional_scale,
-    delegate_idle_inhibit, delegate_idle_notify, delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit,
-    delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
-    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat,
-    delegate_security_context, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
-    delegate_tablet_manager, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell,
-    delegate_xdg_system_bell, delegate_xdg_toplevel_tag, delegate_xwayland_keyboard_grab, delegate_xwayland_shell,
+    delegate_idle_notify, delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit, delegate_layer_shell,
+    delegate_output, delegate_pointer_constraints, delegate_pointer_gestures, delegate_presentation,
+    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_security_context,
+    delegate_session_lock, delegate_shm, delegate_single_pixel_buffer, delegate_tablet_manager,
+    delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager, delegate_xdg_activation,
+    delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell, delegate_xdg_system_bell,
+    delegate_xdg_toplevel_tag, delegate_xwayland_keyboard_grab, delegate_xwayland_shell,
 };
 
 use crate::state::{ClientState, GrabMode, NeoDeskComp, SessionLockState};
@@ -226,7 +225,6 @@ impl CompositorHandler for NeoDeskComp {
                 // before sending the spec-compliant initial xdg_surface.configure.
                 self.relayout_workspace();
                 toplevel.send_configure();
-                self.ensure_largest_waydroid_configured_last(&root);
             }
             self.sync_wayland_surface_mapping(&root);
             self.refresh_window_metadata(&root);
@@ -370,9 +368,15 @@ impl XdgShellHandler for NeoDeskComp {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        surface.with_pending_state(|state| {
-            state.states.set(xdg_toplevel::State::Activated);
-        });
+        let is_sandboxed = self
+            .display_handle
+            .get_client(surface.wl_surface().id())
+            .is_ok_and(|c| c.get_data::<ClientState>().is_some_and(ClientState::is_sandboxed));
+        if !is_sandboxed {
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Activated);
+            });
+        }
         let window = Window::new_wayland_window(surface);
         self.register_window(window);
     }
@@ -873,20 +877,6 @@ impl IdleNotifierHandler for NeoDeskComp {
     }
 }
 
-impl IdleInhibitHandler for NeoDeskComp {
-    fn inhibit(&mut self, surface: WlSurface) {
-        if !self.idle_inhibitors.iter().any(|s| s.id() == surface.id()) {
-            self.idle_inhibitors.push(surface);
-        }
-        self.sync_idle_inhibitors();
-    }
-
-    fn uninhibit(&mut self, surface: WlSurface) {
-        self.idle_inhibitors.retain(|s| s.id() != surface.id());
-        self.sync_idle_inhibitors();
-    }
-}
-
 impl PointerConstraintsHandler for NeoDeskComp {
     fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
         if pointer.current_focus().as_ref().is_some_and(|focused| focused.id() == surface.id()) {
@@ -938,28 +928,107 @@ impl XdgDialogHandler for NeoDeskComp {
     }
 }
 
+/// Provenance recorded at `xdg_activation_v1` token-creation time (`#182`).
+struct ActivationTokenProvenance {
+    from_sandbox: bool,
+    key_epoch: u64,
+}
+
 impl XdgActivationHandler for NeoDeskComp {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.xdg_activation_state
     }
 
+    fn token_created(&mut self, _token: XdgActivationToken, data: XdgActivationTokenData) -> bool {
+        let from_sandbox = data.client_id.as_ref().is_none_or(|cid| {
+            self.display_handle
+                .backend_handle()
+                .get_client_data(cid.clone())
+                .ok()
+                .is_none_or(|cd| cd.downcast_ref::<ClientState>().is_some_and(ClientState::is_sandboxed))
+        });
+        data.user_data.insert_if_missing_threadsafe(|| ActivationTokenProvenance {
+            from_sandbox,
+            key_epoch: self.user_key_epoch,
+        });
+        true
+    }
+
     fn request_activation(
         &mut self,
-        _token: XdgActivationToken,
+        token: XdgActivationToken,
         token_data: XdgActivationTokenData,
         surface: WlSurface,
     ) {
         if self.is_locked() {
             return;
         }
-        let target = self
-            .windows
-            .iter()
-            .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == surface.id()))
-            .map(|m| (m.address.clone(), m.workspace.clone(), m.minimised));
-        let Some((address, target_ws, is_minimised)) = target else {
+        let Some(idx) =
+            self.windows.iter().position(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == surface.id()))
+        else {
             return;
         };
+        let address = self.windows[idx].address.clone();
+        let target_ws = self.windows[idx].workspace.clone();
+        let is_minimised = self.windows[idx].minimised;
+
+        if self.windows[idx].is_sandboxed() {
+            // Single-use token: always consume so a sandboxed client can never replay an activation grant.
+            self.xdg_activation_state.remove_token(&token);
+            let prov = token_data.user_data.get::<ActivationTokenProvenance>();
+            let from_host = prov.is_some_and(|p| !p.from_sandbox);
+            if from_host {
+                let Some(p) = prov else {
+                    return;
+                };
+                if token_data.timestamp.elapsed() > Duration::from_secs(15) {
+                    return;
+                }
+                if let Some(ref tok_app_id) = token_data.app_id
+                    && self.windows[idx].sandbox_app_id.as_deref() != Some(tok_app_id.as_str())
+                {
+                    return;
+                }
+                let same_sandbox_focused = self.windows[idx]
+                    .sandbox_app_id
+                    .as_deref()
+                    .is_some_and(|id| self.focused_sandbox_app_id().as_deref() == Some(id));
+                if p.key_epoch != self.user_key_epoch && !same_sandbox_focused {
+                    return;
+                }
+                if !is_minimised && target_ws != self.active_workspace {
+                    self.mark_workspace_urgent(&target_ws);
+                    return;
+                }
+                if self.windows[idx].is_visibly_focusable()
+                    || (is_minimised && self.windows[idx].has_visible_sandbox_surface())
+                {
+                    self.focus_window_by_address(&address);
+                } else if self.windows[idx].mapping == crate::state::SurfaceMappingState::PendingInitialBuffer {
+                    self.windows[idx].pending_host_activation = Some((Instant::now(), p.key_epoch));
+                }
+            } else {
+                // Sandboxed clients cannot self-activate from the background: require visible mapping,
+                // a fresh seat input serial, and that the requesting surface already holds keyboard focus.
+                if !self.windows[idx].is_visibly_focusable() {
+                    return;
+                }
+                if !is_minimised && target_ws != self.active_workspace {
+                    self.mark_workspace_urgent(&target_ws);
+                    return;
+                }
+                if token_data.serial.is_none() || token_data.timestamp.elapsed() > Duration::from_secs(10) {
+                    return;
+                }
+                let req_has_focus = token_data.surface.as_ref().is_some_and(|s| self.has_keyboard_focus(s));
+                if !req_has_focus {
+                    return;
+                }
+                self.focus_window_by_address(&address);
+            }
+            return;
+        }
+
         // Cross-workspace activation (e.g. an app on WS 2 opens a login link into Chrome on WS 1):
         // NEVER yank Chrome onto WS 2 or hijack the active workspace — keep Chrome on WS 1 and flash
         // WS 1's workspace indicator in the active theme colour so the user sees it needs attention.
@@ -1217,7 +1286,6 @@ delegate_primary_selection!(NeoDeskComp);
 delegate_ext_data_control!(NeoDeskComp);
 delegate_data_control!(NeoDeskComp);
 delegate_idle_notify!(NeoDeskComp);
-delegate_idle_inhibit!(NeoDeskComp);
 delegate_text_input_manager!(NeoDeskComp);
 delegate_virtual_keyboard_manager!(NeoDeskComp);
 delegate_pointer_constraints!(NeoDeskComp);

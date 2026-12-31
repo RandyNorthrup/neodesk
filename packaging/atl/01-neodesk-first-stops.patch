@@ -1,0 +1,2498 @@
+diff --git a/meson.build b/meson.build
+index c68eeadf..78ba48e8 100644
+--- a/meson.build
++++ b/meson.build
+@@ -118,6 +118,7 @@ libandroid_so = shared_library('android', [
+                                           	'src/libandroid/media.c',
+                                           	'src/libandroid/native_window.c',
+                                           	'src/libandroid/sensor.c',
++                                          	'src/libandroid/sharedmem.c',
+                                           	'src/libandroid/trace.c',
+                                           ],
+                                           include_directories: shared_includes_dir,
+diff --git a/src/api-impl-jni/android_opengl_GLES20.c b/src/api-impl-jni/android_opengl_GLES20.c
+index a4b1cf8b..348101ca 100644
+--- a/src/api-impl-jni/android_opengl_GLES20.c
++++ b/src/api-impl-jni/android_opengl_GLES20.c
+@@ -373,11 +373,92 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glFramebufferTexture2D(JNIEnv
+ 	glFramebufferTexture2D((GLenum)target, (GLenum)attachment, (GLenum)textarget, (GLuint)texture, (GLint)level);
+ }
+ 
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenFramebuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass this, jint n, jobject framebuffers_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLuint *framebuffers = (GLuint *)get_nio_buffer(env, framebuffers_buf, &array_ref, &array);
++	glGenFramebuffers((GLsizei)n, framebuffers);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteFramebuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass this, jint n, jobject framebuffers_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLuint *framebuffers = (GLuint *)get_nio_buffer(env, framebuffers_buf, &array_ref, &array);
++	glDeleteFramebuffers((GLsizei)n, framebuffers);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenRenderbuffers__I_3II(JNIEnv *env, jclass this, jint n, jintArray renderbuffers_ref, jint offset)
++{
++	GLuint *renderbuffers = (*env)->GetPrimitiveArrayCritical(env, renderbuffers_ref, 0);
++	glGenRenderbuffers((GLsizei)n, renderbuffers + offset);
++	(*env)->ReleasePrimitiveArrayCritical(env, renderbuffers_ref, renderbuffers, 0);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGenRenderbuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass this, jint n, jobject renderbuffers_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLuint *renderbuffers = (GLuint *)get_nio_buffer(env, renderbuffers_buf, &array_ref, &array);
++	glGenRenderbuffers((GLsizei)n, renderbuffers);
++	release_nio_buffer(env, array_ref, array);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteRenderbuffers__I_3II(JNIEnv *env, jclass this, jint n, jintArray renderbuffers_ref, jint offset)
++{
++	GLuint *renderbuffers = (*env)->GetPrimitiveArrayCritical(env, renderbuffers_ref, 0);
++	glDeleteRenderbuffers((GLsizei)n, renderbuffers + offset);
++	(*env)->ReleasePrimitiveArrayCritical(env, renderbuffers_ref, renderbuffers, 0);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glDeleteRenderbuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass this, jint n, jobject renderbuffers_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLuint *renderbuffers = (GLuint *)get_nio_buffer(env, renderbuffers_buf, &array_ref, &array);
++	glDeleteRenderbuffers((GLsizei)n, renderbuffers);
++	release_nio_buffer(env, array_ref, array);
++}
++
+ JNIEXPORT void JNICALL Java_android_opengl_GLES20_glBindRenderbuffer(JNIEnv *env, jclass this, jint target, jint renderbuffer)
+ {
+ 	glBindRenderbuffer((GLenum)target, (GLuint)renderbuffer);
+ }
+ 
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glRenderbufferStorage(JNIEnv *env, jclass this, jint target, jint internalformat, jint width, jint height)
++{
++	glRenderbufferStorage((GLenum)target, (GLenum)internalformat, (GLsizei)width, (GLsizei)height);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glFramebufferRenderbuffer(JNIEnv *env, jclass this, jint target, jint attachment, jint renderbuffertarget, jint renderbuffer)
++{
++	glFramebufferRenderbuffer((GLenum)target, (GLenum)attachment, (GLenum)renderbuffertarget, (GLuint)renderbuffer);
++}
++
++JNIEXPORT jboolean JNICALL Java_android_opengl_GLES20_glIsRenderbuffer(JNIEnv *env, jclass this, jint renderbuffer)
++{
++	return (jboolean)glIsRenderbuffer((GLuint)renderbuffer);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetRenderbufferParameteriv__II_3II(JNIEnv *env, jclass this, jint target, jint pname, jintArray params_ref, jint offset)
++{
++	GLint *params = (*env)->GetPrimitiveArrayCritical(env, params_ref, 0);
++	glGetRenderbufferParameteriv((GLenum)target, (GLenum)pname, params + offset);
++	(*env)->ReleasePrimitiveArrayCritical(env, params_ref, params, 0);
++}
++
++JNIEXPORT void JNICALL Java_android_opengl_GLES20_glGetRenderbufferParameteriv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass this, jint target, jint pname, jobject params_buf)
++{
++	jarray array_ref;
++	jbyte *array;
++	GLint *params = (GLint *)get_nio_buffer(env, params_buf, &array_ref, &array);
++	glGetRenderbufferParameteriv((GLenum)target, (GLenum)pname, params);
++	release_nio_buffer(env, array_ref, array);
++}
++
+ JNIEXPORT jint JNICALL Java_android_opengl_GLES20_glCheckFramebufferStatus(JNIEnv *env, jclass this, jint target)
+ {
+ 	return (jint)glCheckFramebufferStatus((GLenum)target);
+diff --git a/src/api-impl-jni/database/android_database_SQLiteConnection.c b/src/api-impl-jni/database/android_database_SQLiteConnection.c
+index ef16bb39..531948ca 100644
+--- a/src/api-impl-jni/database/android_database_SQLiteConnection.c
++++ b/src/api-impl-jni/database/android_database_SQLiteConnection.c
+@@ -128,6 +128,13 @@ JNIEXPORT jlong JNICALL Java_android_database_sqlite_SQLiteConnection_nativeOpen
+ 	char *label = strdup(labelChars);
+ 	(*env)->ReleaseStringUTFChars(env, labelStr, labelChars);
+ 
++	if ((sqliteFlags & SQLITE_OPEN_CREATE) && strcmp(path, ":memory:") != 0) {
++		char *dir = g_path_get_dirname(path);
++		if (dir && *dir && strcmp(dir, ".") != 0)
++			g_mkdir_with_parents(dir, 0755);
++		g_free(dir);
++	}
++
+ 	sqlite3 *db;
+ 	int err = sqlite3_open_v2(path, &db, sqliteFlags, NULL);
+ 	if (err != SQLITE_OK) {
+diff --git a/src/api-impl-jni/generated_headers/android_app_Activity.h b/src/api-impl-jni/generated_headers/android_app_Activity.h
+index 6c87454d..3aec7da2 100644
+--- a/src/api-impl-jni/generated_headers/android_app_Activity.h
++++ b/src/api-impl-jni/generated_headers/android_app_Activity.h
+@@ -9,6 +9,12 @@ extern "C" {
+ #endif
+ #undef android_app_Activity_MODE_PRIVATE
+ #define android_app_Activity_MODE_PRIVATE 0L
++#undef android_app_Activity_RECEIVER_VISIBLE_TO_INSTANT_APPS
++#define android_app_Activity_RECEIVER_VISIBLE_TO_INSTANT_APPS 1L
++#undef android_app_Activity_RECEIVER_EXPORTED
++#define android_app_Activity_RECEIVER_EXPORTED 2L
++#undef android_app_Activity_RECEIVER_NOT_EXPORTED
++#define android_app_Activity_RECEIVER_NOT_EXPORTED 4L
+ #undef android_app_Activity_CONTEXT_INCLUDE_CODE
+ #define android_app_Activity_CONTEXT_INCLUDE_CODE 1L
+ #undef android_app_Activity_CONTEXT_IGNORE_SECURITY
+diff --git a/src/api-impl-jni/generated_headers/android_app_NativeActivity.h b/src/api-impl-jni/generated_headers/android_app_NativeActivity.h
+index 9844e487..901bc2c7 100644
+--- a/src/api-impl-jni/generated_headers/android_app_NativeActivity.h
++++ b/src/api-impl-jni/generated_headers/android_app_NativeActivity.h
+@@ -9,6 +9,12 @@ extern "C" {
+ #endif
+ #undef android_app_NativeActivity_MODE_PRIVATE
+ #define android_app_NativeActivity_MODE_PRIVATE 0L
++#undef android_app_NativeActivity_RECEIVER_VISIBLE_TO_INSTANT_APPS
++#define android_app_NativeActivity_RECEIVER_VISIBLE_TO_INSTANT_APPS 1L
++#undef android_app_NativeActivity_RECEIVER_EXPORTED
++#define android_app_NativeActivity_RECEIVER_EXPORTED 2L
++#undef android_app_NativeActivity_RECEIVER_NOT_EXPORTED
++#define android_app_NativeActivity_RECEIVER_NOT_EXPORTED 4L
+ #undef android_app_NativeActivity_CONTEXT_INCLUDE_CODE
+ #define android_app_NativeActivity_CONTEXT_INCLUDE_CODE 1L
+ #undef android_app_NativeActivity_CONTEXT_IGNORE_SECURITY
+diff --git a/src/api-impl-jni/generated_headers/android_content_ContentResolver.h b/src/api-impl-jni/generated_headers/android_content_ContentResolver.h
+index afc58351..1ac71d49 100644
+--- a/src/api-impl-jni/generated_headers/android_content_ContentResolver.h
++++ b/src/api-impl-jni/generated_headers/android_content_ContentResolver.h
+@@ -7,6 +7,12 @@
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
++#undef android_content_ContentResolver_SYNC_OBSERVER_TYPE_SETTINGS
++#define android_content_ContentResolver_SYNC_OBSERVER_TYPE_SETTINGS 1L
++#undef android_content_ContentResolver_SYNC_OBSERVER_TYPE_PENDING
++#define android_content_ContentResolver_SYNC_OBSERVER_TYPE_PENDING 2L
++#undef android_content_ContentResolver_SYNC_OBSERVER_TYPE_ACTIVE
++#define android_content_ContentResolver_SYNC_OBSERVER_TYPE_ACTIVE 4L
+ /*
+  * Class:     android_content_ContentResolver
+  * Method:    native_query_file_info
+diff --git a/src/api-impl-jni/generated_headers/android_content_Context.h b/src/api-impl-jni/generated_headers/android_content_Context.h
+index ef20117f..1fddc37d 100644
+--- a/src/api-impl-jni/generated_headers/android_content_Context.h
++++ b/src/api-impl-jni/generated_headers/android_content_Context.h
+@@ -9,6 +9,12 @@ extern "C" {
+ #endif
+ #undef android_content_Context_MODE_PRIVATE
+ #define android_content_Context_MODE_PRIVATE 0L
++#undef android_content_Context_RECEIVER_VISIBLE_TO_INSTANT_APPS
++#define android_content_Context_RECEIVER_VISIBLE_TO_INSTANT_APPS 1L
++#undef android_content_Context_RECEIVER_EXPORTED
++#define android_content_Context_RECEIVER_EXPORTED 2L
++#undef android_content_Context_RECEIVER_NOT_EXPORTED
++#define android_content_Context_RECEIVER_NOT_EXPORTED 4L
+ #undef android_content_Context_CONTEXT_INCLUDE_CODE
+ #define android_content_Context_CONTEXT_INCLUDE_CODE 1L
+ #undef android_content_Context_CONTEXT_IGNORE_SECURITY
+diff --git a/src/api-impl/android/accounts/AccountManager.java b/src/api-impl/android/accounts/AccountManager.java
+index 98b4badc..86a32b31 100644
+--- a/src/api-impl/android/accounts/AccountManager.java
++++ b/src/api-impl/android/accounts/AccountManager.java
+@@ -6,8 +6,11 @@ import android.os.Bundle;
+ import android.os.Handler;
+ import android.os.Looper;
+ import java.util.ArrayList;
++import java.util.Arrays;
+ import java.util.HashMap;
++import java.util.HashSet;
+ import java.util.Map;
++import java.util.concurrent.CopyOnWriteArrayList;
+ import java.util.concurrent.Callable;
+ import java.util.concurrent.ExecutionException;
+ import java.util.concurrent.FutureTask;
+@@ -35,6 +38,19 @@ public class AccountManager {
+ 	 */
+ 	public static final int VISIBILITY_NOT_VISIBLE = 3;
+ 
++	private static final class ListenerRecord {
++		final OnAccountsUpdateListener listener;
++		final Handler handler;
++		final HashSet<String> accountTypes;
++
++		ListenerRecord(OnAccountsUpdateListener listener, Handler handler, String[] accountTypes) {
++			this.listener = listener;
++			this.handler = handler;
++			this.accountTypes = (accountTypes != null) ? new HashSet<String>(Arrays.asList(accountTypes)) : null;
++		}
++	}
++
++	private final CopyOnWriteArrayList<ListenerRecord> mListeners = new CopyOnWriteArrayList<ListenerRecord>();
+ 	private static final AccountManager instance = new AccountManager();
+ 
+ 	public static AccountManager get(Context context) {
+@@ -73,6 +89,7 @@ public class AccountManager {
+ 			for (String key : extras.keySet())
+ 				setUserData(account, key, extras.getString(key));
+ 		}
++		notifyListeners();
+ 		return true;
+ 	}
+ 
+@@ -102,7 +119,10 @@ public class AccountManager {
+ 		return runAsync(new Callable<Boolean>() {
+ 			@Override
+ 			public Boolean call() {
+-				return nativeRemove(account.type, account.name);
++				boolean removed = nativeRemove(account.type, account.name);
++				if (removed)
++					notifyListeners();
++				return removed;
+ 			}
+ 		}, callback, handler);
+ 	}
+@@ -178,11 +198,66 @@ public class AccountManager {
+ 		return true;
+ 	}
+ 
++	private Account[] filterAccounts(Account[] all, HashSet<String> allowedTypes) {
++		if (allowedTypes == null)
++			return all;
++		ArrayList<Account> filtered = new ArrayList<Account>();
++		for (Account acc : all) {
++			if (allowedTypes.contains(acc.type))
++				filtered.add(acc);
++		}
++		return filtered.toArray(new Account[0]);
++	}
++
++	private void postToListener(final ListenerRecord rec, final Account[] allAccounts) {
++		final Account[] snapshot = filterAccounts(allAccounts, rec.accountTypes);
++		Handler target = (rec.handler != null) ? rec.handler : new Handler(Looper.getMainLooper());
++		target.post(new Runnable() {
++			@Override
++			public void run() {
++				rec.listener.onAccountsUpdated(snapshot);
++			}
++		});
++	}
++
++	private void notifyListeners() {
++		if (mListeners.isEmpty())
++			return;
++		Account[] all = getAccounts();
++		for (ListenerRecord rec : mListeners) {
++			postToListener(rec, all);
++		}
++	}
++
++	public void addOnAccountsUpdatedListener(final OnAccountsUpdateListener listener,
++	                                         Handler handler, boolean updateImmediately) {
++		addOnAccountsUpdatedListener(listener, handler, updateImmediately, null);
++	}
++
+ 	public void addOnAccountsUpdatedListener(final OnAccountsUpdateListener listener,
+ 	                                         Handler handler, boolean updateImmediately, String[] accountTypes) {
++		if (listener == null)
++			throw new IllegalArgumentException("the listener is null");
++		for (ListenerRecord existing : mListeners) {
++			if (existing.listener == listener)
++				throw new IllegalStateException("this listener is already added");
++		}
++		ListenerRecord rec = new ListenerRecord(listener, handler, accountTypes);
++		mListeners.add(rec);
++		if (updateImmediately) {
++			postToListener(rec, getAccounts());
++		}
+ 	}
+ 
+ 	public void removeOnAccountsUpdatedListener(OnAccountsUpdateListener listener) {
++		if (listener == null)
++			throw new IllegalArgumentException("listener is null");
++		for (ListenerRecord rec : mListeners) {
++			if (rec.listener == listener) {
++				mListeners.remove(rec);
++				return;
++			}
++		}
+ 	}
+ 
+ 	public Map<Account, Integer> getAccountsAndVisibilityForPackage(String packageName,
+diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
+index 9c7d4b8e..758de960 100644
+--- a/src/api-impl/android/app/Activity.java
++++ b/src/api-impl/android/app/Activity.java
+@@ -270,6 +270,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		onContentChanged();
+ 	}
+ 
++	public void addContentView(View view, ViewGroup.LayoutParams params) {
++		window.addContentView(view, params);
++		onContentChanged();
++	}
++
+ 	public <T extends android.view.View> T findViewById(int id) {
+ 		View view = window.findViewById(id);
+ 
+diff --git a/src/api-impl/android/app/ContextImpl.java b/src/api-impl/android/app/ContextImpl.java
+index ee1870f3..ae11e1db 100644
+--- a/src/api-impl/android/app/ContextImpl.java
++++ b/src/api-impl/android/app/ContextImpl.java
+@@ -212,6 +212,8 @@ public final class ContextImpl extends Context {
+ 				return new BatteryManager();
+ 			case "download":
+ 				return new DownloadManager();
++			case "media_session":
++				return android.media.session.MediaSessionManager.getInstance();
+ 			default:
+ 				Slog.e(TAG, "!!!!!!! getSystemService: case >" + name + "< is not implemented yet");
+ 				return null;
+@@ -226,6 +228,8 @@ public final class ContextImpl extends Context {
+ 			return job_scheduler;
+ 		if (serviceClass == WindowManager.class)
+ 			return new WindowManagerImpl();
++		if (serviceClass == android.media.session.MediaSessionManager.class)
++			return android.media.session.MediaSessionManager.getInstance();
+ 		return serviceClass.getConstructors()[0].newInstance();
+ 	}
+ 
+diff --git a/src/api-impl/android/app/TaskStackBuilder.java b/src/api-impl/android/app/TaskStackBuilder.java
+new file mode 100644
+index 00000000..245ab3b8
+--- /dev/null
++++ b/src/api-impl/android/app/TaskStackBuilder.java
+@@ -0,0 +1,136 @@
++package android.app;
++
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.ActivityInfo;
++import android.content.pm.PackageManager;
++import android.os.Bundle;
++import java.util.ArrayList;
++
++public class TaskStackBuilder {
++	private final ArrayList<Intent> mIntents = new ArrayList<Intent>();
++	private final Context mSourceContext;
++
++	private TaskStackBuilder(Context context) {
++		mSourceContext = context;
++	}
++
++	public static TaskStackBuilder create(Context context) {
++		return new TaskStackBuilder(context);
++	}
++
++	public TaskStackBuilder addNextIntent(Intent nextIntent) {
++		mIntents.add(nextIntent);
++		return this;
++	}
++
++	public TaskStackBuilder addNextIntentWithParentStack(Intent nextIntent) {
++		ComponentName target = nextIntent.getComponent();
++		if (target == null && mSourceContext != null) {
++			target = nextIntent.resolveActivity(mSourceContext.getPackageManager());
++		}
++		if (target != null) {
++			addParentStack(target);
++		}
++		addNextIntent(nextIntent);
++		return this;
++	}
++
++	public TaskStackBuilder addParentStack(Activity sourceActivity) {
++		Intent parent = sourceActivity.getParentActivityIntent();
++		if (parent != null) {
++			ComponentName target = parent.getComponent();
++			if (target == null) {
++				target = parent.resolveActivity(mSourceContext.getPackageManager());
++			}
++			if (target != null) {
++				addParentStack(target);
++			}
++			addNextIntent(parent);
++		}
++		return this;
++	}
++
++	public TaskStackBuilder addParentStack(Class<?> sourceActivityClass) {
++		return addParentStack(new ComponentName(mSourceContext, sourceActivityClass));
++	}
++
++	public TaskStackBuilder addParentStack(ComponentName sourceActivityName) {
++		final int insertAt = mIntents.size();
++		PackageManager pm = mSourceContext.getPackageManager();
++		try {
++			ActivityInfo info = pm.getActivityInfo(sourceActivityName, PackageManager.GET_META_DATA);
++			String parentActivity = resolveParentActivityName(info);
++			int guard = 0;
++			while (parentActivity != null && guard++ < 16) {
++				ComponentName target = new ComponentName(info.packageName, parentActivity);
++				info = pm.getActivityInfo(target, PackageManager.GET_META_DATA);
++				parentActivity = resolveParentActivityName(info);
++				Intent parent = (parentActivity == null && insertAt == 0)
++				    ? Intent.makeMainActivity(target)
++				    : new Intent().setComponent(target);
++				mIntents.add(insertAt, parent);
++			}
++		} catch (PackageManager.NameNotFoundException e) {
++			throw new IllegalArgumentException(e);
++		}
++		return this;
++	}
++
++	private static String resolveParentActivityName(ActivityInfo info) {
++		if (info == null)
++			return null;
++		String parent = info.parentActivityName;
++		if (parent == null && info.metaData != null) {
++			parent = info.metaData.getString("android.support.PARENT_ACTIVITY");
++		}
++		if (parent != null && parent.length() > 0 && parent.charAt(0) == '.') {
++			parent = info.packageName + parent;
++		}
++		return parent;
++	}
++
++	public int getIntentCount() {
++		return mIntents.size();
++	}
++
++	public Intent editIntentAt(int index) {
++		return mIntents.get(index);
++	}
++
++	public Intent[] getIntents() {
++		Intent[] intents = new Intent[mIntents.size()];
++		if (intents.length == 0)
++			return intents;
++		intents[0] = new Intent(mIntents.get(0)).addFlags(
++		    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
++		for (int i = 1; i < intents.length; i++) {
++			intents[i] = new Intent(mIntents.get(i));
++		}
++		return intents;
++	}
++
++	public void startActivities() {
++		startActivities(null);
++	}
++
++	public void startActivities(Bundle options) {
++		if (mIntents.isEmpty()) {
++			throw new IllegalStateException("No intents added to TaskStackBuilder; cannot startActivities");
++		}
++		Intent[] intents = getIntents();
++		mSourceContext.startActivities(intents, options);
++	}
++
++	public PendingIntent getPendingIntent(int requestCode, int flags) {
++		return getPendingIntent(requestCode, flags, null);
++	}
++
++	public PendingIntent getPendingIntent(int requestCode, int flags, Bundle options) {
++		if (mIntents.isEmpty()) {
++			throw new IllegalStateException("No intents added to TaskStackBuilder; cannot getPendingIntent");
++		}
++		return PendingIntent.getActivities(mSourceContext, requestCode, getIntents(), flags, options);
++	}
++}
+diff --git a/src/api-impl/android/content/ContentProvider.java b/src/api-impl/android/content/ContentProvider.java
+index 6a605bac..494d1b0c 100644
+--- a/src/api-impl/android/content/ContentProvider.java
++++ b/src/api-impl/android/content/ContentProvider.java
+@@ -94,11 +94,47 @@ public abstract class ContentProvider {
+ 
+ 	public abstract ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException;
+ 
++	public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder, android.os.CancellationSignal cancellationSignal) {
++		return query(uri, projection, selection, selectionArgs, sortOrder);
++	}
++
++	public Cursor query(Uri uri, String[] projection, Bundle queryArgs, android.os.CancellationSignal cancellationSignal) {
++		return query(uri, projection, null, null, null, cancellationSignal);
++	}
++
++	public ParcelFileDescriptor openFile(Uri uri, String mode, android.os.CancellationSignal signal) throws FileNotFoundException {
++		return openFile(uri, mode);
++	}
++
+ 	public AssetFileDescriptor openAssetFile(Uri uri, String mode) throws FileNotFoundException {
+ 		ParcelFileDescriptor fd = openFile(uri, mode);
+ 		return fd != null ? new AssetFileDescriptor(fd, 0, -1) : null;
+ 	}
+ 
++	public AssetFileDescriptor openAssetFile(Uri uri, String mode, android.os.CancellationSignal signal) throws FileNotFoundException {
++		return openAssetFile(uri, mode);
++	}
++
++	public String[] getStreamTypes(Uri uri, String mimeTypeFilter) {
++		return null;
++	}
++
++	public AssetFileDescriptor openTypedAssetFile(Uri uri, String mimeTypeFilter, Bundle opts) throws FileNotFoundException {
++		return openAssetFile(uri, "r");
++	}
++
++	public AssetFileDescriptor openTypedAssetFile(Uri uri, String mimeTypeFilter, Bundle opts, android.os.CancellationSignal signal) throws FileNotFoundException {
++		return openTypedAssetFile(uri, mimeTypeFilter, opts);
++	}
++
++	public Uri canonicalize(Uri url) {
++		return null;
++	}
++
++	public Uri uncanonicalize(Uri url) {
++		return url;
++	}
++
+ 	public void attachInfo(Context context, ProviderInfo provider) {}
+ 
+ 	public String getCallingPackage() {
+diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
+index c9ac9d01..74306d88 100644
+--- a/src/api-impl/android/content/ContentResolver.java
++++ b/src/api-impl/android/content/ContentResolver.java
+@@ -174,8 +174,86 @@ public class ContentResolver {
+ 		return provider.applyBatch(authority, operations);
+ 	}
+ 
+-	public List getPersistedUriPermissions() {
+-		return Collections.emptyList();
++	private static final java.util.LinkedHashMap<Uri, Integer> sPersistedUriPerms = new java.util.LinkedHashMap<Uri, Integer>();
++	private static final java.util.LinkedHashMap<Uri, Long> sPersistedUriTimes = new java.util.LinkedHashMap<Uri, Long>();
++
++	public void takePersistableUriPermission(Uri uri, int modeFlags) {
++		if (uri == null)
++			return;
++		int masked = modeFlags & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
++		synchronized (sPersistedUriPerms) {
++			Integer prev = sPersistedUriPerms.get(uri);
++			sPersistedUriPerms.put(uri, (prev != null ? prev.intValue() : 0) | masked);
++			sPersistedUriTimes.put(uri, System.currentTimeMillis());
++		}
++	}
++
++	public void releasePersistableUriPermission(Uri uri, int modeFlags) {
++		if (uri == null)
++			return;
++		int masked = modeFlags & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
++		synchronized (sPersistedUriPerms) {
++			Integer prev = sPersistedUriPerms.get(uri);
++			if (prev == null)
++				return;
++			int next = prev.intValue() & ~masked;
++			if (next == 0) {
++				sPersistedUriPerms.remove(uri);
++				sPersistedUriTimes.remove(uri);
++			} else {
++				sPersistedUriPerms.put(uri, next);
++			}
++		}
++	}
++
++	public List<UriPermission> getPersistedUriPermissions() {
++		synchronized (sPersistedUriPerms) {
++			ArrayList<UriPermission> out = new ArrayList<UriPermission>(sPersistedUriPerms.size());
++			for (java.util.Map.Entry<Uri, Integer> e : sPersistedUriPerms.entrySet()) {
++				Long t = sPersistedUriTimes.get(e.getKey());
++				out.add(new UriPermission(e.getKey(), e.getValue().intValue(), t != null ? t.longValue() : UriPermission.INVALID_TIME));
++			}
++			return out;
++		}
++	}
++
++	public static final int SYNC_OBSERVER_TYPE_SETTINGS = 1 << 0;
++	public static final int SYNC_OBSERVER_TYPE_PENDING = 1 << 1;
++	public static final int SYNC_OBSERVER_TYPE_ACTIVE = 1 << 2;
++
++	private static final class SyncObserverRecord {
++		final int mask;
++		final SyncStatusObserver callback;
++
++		SyncObserverRecord(int mask, SyncStatusObserver callback) {
++			this.mask = mask;
++			this.callback = callback;
++		}
++	}
++
++	private static final java.util.concurrent.CopyOnWriteArrayList<SyncObserverRecord> sSyncObservers =
++	    new java.util.concurrent.CopyOnWriteArrayList<SyncObserverRecord>();
++
++	public static Object addStatusChangeListener(int mask, SyncStatusObserver callback) {
++		if (callback == null)
++			throw new IllegalArgumentException("you passed in a null callback");
++		SyncObserverRecord rec = new SyncObserverRecord(mask, callback);
++		sSyncObservers.add(rec);
++		return rec;
++	}
++
++	public static void removeStatusChangeListener(Object handle) {
++		if (handle instanceof SyncObserverRecord) {
++			sSyncObservers.remove(handle);
++		}
++	}
++
++	static void notifySyncStatusObservers(int which) {
++		for (SyncObserverRecord rec : sSyncObservers) {
++			if ((rec.mask & which) != 0) {
++				rec.callback.onStatusChanged(which);
++			}
++		}
+ 	}
+ 
+ 	public final ContentProviderClient acquireContentProviderClient(Uri uri) {
+diff --git a/src/api-impl/android/content/Context.java b/src/api-impl/android/content/Context.java
+index 88fed485..054fed0d 100644
+--- a/src/api-impl/android/content/Context.java
++++ b/src/api-impl/android/content/Context.java
+@@ -82,6 +82,10 @@ public abstract class Context {
+ 
+ 	public static final int MODE_PRIVATE = 0;
+ 	public static final String ACCOUNT_SERVICE = "account";
++	public static final String MEDIA_SESSION_SERVICE = "media_session";
++	public static final int RECEIVER_VISIBLE_TO_INSTANT_APPS = 0x1;
++	public static final int RECEIVER_EXPORTED = 0x2;
++	public static final int RECEIVER_NOT_EXPORTED = 0x4;
+ 	public static final String ACTIVITY_SERVICE = "activity";
+ 	public static final String AUDIO_SERVICE = "audio";
+ 	public static final String CLIPBOARD_SERVICE = "clipboard";
+@@ -533,6 +537,19 @@ public abstract class Context {
+ 		return openOrCreateDatabase(name, mode, factory, null);
+ 	}
+ 
++	public void startActivities(Intent[] intents) {
++		startActivities(intents, null);
++	}
++
++	public void startActivities(Intent[] intents, Bundle options) {
++		if (intents == null || intents.length == 0)
++			return;
++		for (Intent intent : intents) {
++			if (intent != null)
++				startActivity(intent);
++		}
++	}
++
+ 	public SQLiteDatabase openOrCreateDatabase(String filename, int mode, SQLiteDatabase.CursorFactory factory, DatabaseErrorHandler errorHandler) {
+ 		int flags = SQLiteDatabase.CREATE_IF_NECESSARY;
+ 		if ((mode & MODE_ENABLE_WRITE_AHEAD_LOGGING) != 0) {
+@@ -541,7 +558,8 @@ public abstract class Context {
+ 		if ((mode & MODE_NO_LOCALIZED_COLLATORS) != 0) {
+ 			flags |= SQLiteDatabase.NO_LOCALIZED_COLLATORS;
+ 		}
+-		SQLiteDatabase db = SQLiteDatabase.openDatabase(filename, factory, flags, errorHandler);
++		File dbFile = getDatabasePath(filename);
++		SQLiteDatabase db = SQLiteDatabase.openDatabase(dbFile.getPath(), factory, flags, errorHandler);
+ 		return db;
+ 	}
+ 
+@@ -562,6 +580,10 @@ public abstract class Context {
+ 		return registerReceiver(receiver, filter);
+ 	}
+ 
++	public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter, int flags) {
++		return registerReceiver(receiver, filter);
++	}
++
+ 	public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter, String broadcastPermission, Handler scheduler, int flags) {
+ 		return registerReceiver(receiver, filter);
+ 	}
+diff --git a/src/api-impl/android/content/Intent.java b/src/api-impl/android/content/Intent.java
+index 21dc89c2..17c04ccf 100644
+--- a/src/api-impl/android/content/Intent.java
++++ b/src/api-impl/android/content/Intent.java
+@@ -19,8 +19,20 @@ import org.xmlpull.v1.XmlPullParser;
+ 
+ public class Intent implements Parcelable {
+ 	public static final int FLAG_ACTIVITY_CLEAR_TOP = 1 << 26;
++	public static final int FLAG_GRANT_READ_URI_PERMISSION = 0x00000001;
++	public static final int FLAG_GRANT_WRITE_URI_PERMISSION = 0x00000002;
++	public static final int FLAG_GRANT_PERSISTABLE_URI_PERMISSION = 0x00000040;
++	public static final int FLAG_GRANT_PREFIX_URI_PERMISSION = 0x00000080;
++	public static final int FLAG_ACTIVITY_CLEAR_TASK = 0x00008000;
+ 	public static final int FLAG_ACTIVITY_NEW_TASK = 1 << 28;
+ 
++	public static Intent makeMainActivity(ComponentName mainActivity) {
++		Intent intent = new Intent(ACTION_MAIN);
++		intent.setComponent(mainActivity);
++		intent.addCategory(CATEGORY_LAUNCHER);
++		return intent;
++	}
++
+ 	public static final String ACTION_ACTIVITY_RECOGNIZER = "android.intent.action.ACTIVITY_RECOGNIZER";
+ 	public static final String ACTION_ADVANCED_SETTINGS_CHANGED = "android.intent.action.ADVANCED_SETTINGS";
+ 	public static final String ACTION_AIRPLANE_MODE_CHANGED = "android.intent.action.AIRPLANE_MODE";
+diff --git a/src/api-impl/android/content/SyncStatusObserver.java b/src/api-impl/android/content/SyncStatusObserver.java
+new file mode 100644
+index 00000000..50ecac9d
+--- /dev/null
++++ b/src/api-impl/android/content/SyncStatusObserver.java
+@@ -0,0 +1,5 @@
++package android.content;
++
++public interface SyncStatusObserver {
++	void onStatusChanged(int which);
++}
+diff --git a/src/api-impl/android/content/UriPermission.java b/src/api-impl/android/content/UriPermission.java
+new file mode 100644
+index 00000000..6f08b0c6
+--- /dev/null
++++ b/src/api-impl/android/content/UriPermission.java
+@@ -0,0 +1,71 @@
++package android.content;
++
++import android.net.Uri;
++import android.os.Parcel;
++import android.os.Parcelable;
++
++public final class UriPermission implements Parcelable {
++	public static final long INVALID_TIME = Long.MIN_VALUE;
++
++	private final Uri mUri;
++	private final int mModeFlags;
++	private final long mPersistedTime;
++
++	public UriPermission(Uri uri, int modeFlags, long persistedTime) {
++		mUri = uri;
++		mModeFlags = modeFlags;
++		mPersistedTime = persistedTime;
++	}
++
++	public UriPermission(Parcel in) {
++		String uriStr = in.readString();
++		mUri = uriStr != null ? Uri.parse(uriStr) : null;
++		mModeFlags = in.readInt();
++		mPersistedTime = in.readLong();
++	}
++
++	public Uri getUri() {
++		return mUri;
++	}
++
++	public boolean isReadPermission() {
++		return (mModeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0;
++	}
++
++	public boolean isWritePermission() {
++		return (mModeFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0;
++	}
++
++	public long getPersistedTime() {
++		return mPersistedTime;
++	}
++
++	@Override
++	public String toString() {
++		return "UriPermission {uri=" + mUri + ", modeFlags=" + mModeFlags + ", persistedTime=" + mPersistedTime + "}";
++	}
++
++	@Override
++	public int describeContents() {
++		return 0;
++	}
++
++	@Override
++	public void writeToParcel(Parcel dest, int flags) {
++		dest.writeString(mUri != null ? mUri.toString() : null);
++		dest.writeInt(mModeFlags);
++		dest.writeLong(mPersistedTime);
++	}
++
++	public static final Parcelable.Creator<UriPermission> CREATOR = new Parcelable.Creator<UriPermission>() {
++		@Override
++		public UriPermission createFromParcel(Parcel source) {
++			return new UriPermission(source);
++		}
++
++		@Override
++		public UriPermission[] newArray(int size) {
++			return new UriPermission[size];
++		}
++	};
++}
+diff --git a/src/api-impl/android/graphics/Paint.java b/src/api-impl/android/graphics/Paint.java
+index 61f5e8a0..a38f2740 100644
+--- a/src/api-impl/android/graphics/Paint.java
++++ b/src/api-impl/android/graphics/Paint.java
+@@ -1,6 +1,7 @@
+ package android.graphics;
+ 
+ import android.atl.annotation.Export;
++import android.os.LocaleList;
+ import java.util.Locale;
+ 
+ public class Paint {
+@@ -23,6 +24,7 @@ public class Paint {
+ 	private Shader shader;
+ 	private Align align = Align.CENTER;
+ 	private ColorFilter color_filter;
++	private LocaleList text_locales;
+ 
+ 	public Paint() {
+ 		paint = native_create();
+@@ -35,6 +37,7 @@ public class Paint {
+ 
+ 	public Paint(Paint paint) {
+ 		this.paint = native_clone(paint.paint);
++		this.text_locales = paint.text_locales;
+ 	}
+ 
+ 	public void setColor(int color) {
+@@ -360,6 +363,7 @@ public class Paint {
+ 	public void set(Paint paint) {
+ 		native_recycle(this.paint);
+ 		this.paint = native_clone(paint.paint);
++		this.text_locales = paint.text_locales;
+ 	}
+ 
+ 	public boolean isFilterBitmap() { return false; }
+@@ -372,7 +376,25 @@ public class Paint {
+ 		return Join.values[native_get_stroke_join(paint)];
+ 	}
+ 
+-	public Locale getTextLocale() { return Locale.getDefault(); }
++	public Locale getTextLocale() {
++		return getTextLocales().get(0);
++	}
++
++	public void setTextLocale(Locale locale) {
++		if (locale == null)
++			throw new IllegalArgumentException("locale cannot be null");
++		this.text_locales = new LocaleList(locale);
++	}
++
++	public LocaleList getTextLocales() {
++		return (text_locales != null) ? text_locales : LocaleList.getDefault();
++	}
++
++	public void setTextLocales(LocaleList locales) {
++		if (locales == null || locales.isEmpty())
++			throw new IllegalArgumentException("locales cannot be null or empty");
++		this.text_locales = locales;
++	}
+ 
+ 	public float getLetterSpacing() { return 1.0f; }
+ 
+diff --git a/src/api-impl/android/location/LocationManager.java b/src/api-impl/android/location/LocationManager.java
+index 750a4fab..9bbf3dce 100644
+--- a/src/api-impl/android/location/LocationManager.java
++++ b/src/api-impl/android/location/LocationManager.java
+@@ -1,7 +1,9 @@
+ package android.location;
+ 
++import android.app.PendingIntent;
+ import android.atl.annotation.Export;
+ import android.os.Bundle;
++import java.util.concurrent.CopyOnWriteArraySet;
+ import android.os.Handler;
+ import android.os.Looper;
+ import java.lang.Runnable;
+@@ -13,7 +15,9 @@ import java.util.Set;
+ 
+ public class LocationManager {
+ 
+-	static Set<LocationListener> listeners = new HashSet<>();
++	static Set<LocationListener> listeners = new CopyOnWriteArraySet<LocationListener>();
++	static Set<PendingIntent> pendingIntentListeners = new CopyOnWriteArraySet<PendingIntent>();
++	static Set<PendingIntent> proximityAlerts = new CopyOnWriteArraySet<PendingIntent>();
+ 
+ 	public String getBestProvider(Criteria criteria, boolean enabledOnly) {
+ 		return "xdgportal";
+@@ -24,10 +28,37 @@ public class LocationManager {
+ 	}
+ 
+ 	public void requestLocationUpdates(String provider, long minTimeMs, float minDistanceM, LocationListener listener) {
+-		listeners.add(listener);
++		if (listener != null)
++			listeners.add(listener);
+ 		nativeGetLocation();
+ 	}
+ 
++	public void requestLocationUpdates(String provider, long minTimeMs, float minDistanceM, LocationListener listener, Looper looper) {
++		requestLocationUpdates(provider, minTimeMs, minDistanceM, listener);
++	}
++
++	public void requestLocationUpdates(String provider, long minTimeMs, float minDistanceM, PendingIntent intent) {
++		if (intent != null)
++			pendingIntentListeners.add(intent);
++		nativeGetLocation();
++	}
++
++	public void requestLocationUpdates(long minTimeMs, float minDistanceM, Criteria criteria, PendingIntent intent) {
++		if (intent != null)
++			pendingIntentListeners.add(intent);
++		nativeGetLocation();
++	}
++
++	public void addProximityAlert(double latitude, double longitude, float radius, long expiration, PendingIntent intent) {
++		if (intent != null)
++			proximityAlerts.add(intent);
++	}
++
++	public void removeProximityAlert(PendingIntent intent) {
++		if (intent != null)
++			proximityAlerts.remove(intent);
++	}
++
+ 	private native void nativeGetLocation();
+ 
+ 	@Export
+@@ -55,6 +86,13 @@ public class LocationManager {
+ 	}
+ 
+ 	public void removeUpdates(LocationListener listener) {
++		if (listener != null)
++			listeners.remove(listener);
++	}
++
++	public void removeUpdates(PendingIntent intent) {
++		if (intent != null)
++			pendingIntentListeners.remove(intent);
+ 	}
+ 
+ 	public List<String> getAllProviders() {
+diff --git a/src/api-impl/android/media/VolumeProvider.java b/src/api-impl/android/media/VolumeProvider.java
+new file mode 100644
+index 00000000..908f91a7
+--- /dev/null
++++ b/src/api-impl/android/media/VolumeProvider.java
+@@ -0,0 +1,60 @@
++package android.media;
++
++public abstract class VolumeProvider {
++	public static final int VOLUME_CONTROL_FIXED = 0;
++	public static final int VOLUME_CONTROL_RELATIVE = 1;
++	public static final int VOLUME_CONTROL_ABSOLUTE = 2;
++
++	private final int mControlType;
++	private final int mMaxVolume;
++	private final String mControlId;
++	private int mCurrentVolume;
++	private Callback mCallback;
++
++	public VolumeProvider(int volumeControl, int maxVolume, int currentVolume) {
++		this(volumeControl, maxVolume, currentVolume, null);
++	}
++
++	public VolumeProvider(int volumeControl, int maxVolume, int currentVolume, String volumeControlId) {
++		mControlType = volumeControl;
++		mMaxVolume = maxVolume;
++		mCurrentVolume = currentVolume;
++		mControlId = volumeControlId;
++	}
++
++	public final int getVolumeControl() {
++		return mControlType;
++	}
++
++	public final int getMaxVolume() {
++		return mMaxVolume;
++	}
++
++	public final int getCurrentVolume() {
++		return mCurrentVolume;
++	}
++
++	public final void setCurrentVolume(int currentVolume) {
++		mCurrentVolume = currentVolume;
++		Callback cb = mCallback;
++		if (cb != null) {
++			cb.onVolumeChanged(this);
++		}
++	}
++
++	public final String getVolumeControlId() {
++		return mControlId;
++	}
++
++	public void onSetVolumeTo(int volume) {}
++
++	public void onAdjustVolume(int direction) {}
++
++	public void setCallback(Callback callback) {
++		mCallback = callback;
++	}
++
++	public abstract static class Callback {
++		public abstract void onVolumeChanged(VolumeProvider volumeProvider);
++	}
++}
+diff --git a/src/api-impl/android/media/session/MediaSession.java b/src/api-impl/android/media/session/MediaSession.java
+index d1ad72e2..c8f058a5 100644
+--- a/src/api-impl/android/media/session/MediaSession.java
++++ b/src/api-impl/android/media/session/MediaSession.java
+@@ -18,6 +18,11 @@ import java.util.List;
+ public class MediaSession {
+ 
+ 	private List<QueueItem> queue;
++	private final Context mContext;
++	private final Token mToken = new Token();
++	private final MediaController mController;
++	private boolean mActive;
++	private android.media.VolumeProvider mVolumeProvider;
+ 
+ 	public static final class Token {}
+ 
+@@ -31,10 +36,17 @@ public class MediaSession {
+ 		}
+ 	}
+ 
+-	public MediaSession(Context context, String tag) {}
++	public MediaSession(Context context, String tag) {
++		mContext = context;
++		mController = new MediaController(context, mToken);
++	}
+ 
+ 	public Token getSessionToken() {
+-		return new Token();
++		return mToken;
++	}
++
++	public MediaController getController() {
++		return mController;
+ 	}
+ 
+ 	public void setFlags(int flags) {}
+@@ -49,7 +61,13 @@ public class MediaSession {
+ 
+ 	public void setMediaButtonReceiver(PendingIntent pendingIntent) {}
+ 
+-	public void setActive(boolean active) {}
++	public void setActive(boolean active) {
++		mActive = active;
++		if (active)
++			MediaSessionManager.getInstance().registerActiveSession(this);
++		else
++			MediaSessionManager.getInstance().unregisterActiveSession(this);
++	}
+ 
+ 	public void setPlaybackState(PlaybackState state) {
+ 		String title = null;
+@@ -73,16 +91,27 @@ public class MediaSession {
+ 		this.queue = queue;
+ 	}
+ 
+-	public void release() {}
++	public void release() {
++		mActive = false;
++		MediaSessionManager.getInstance().unregisterActiveSession(this);
++	}
++
++	public void setPlaybackToLocal(AudioAttributes audioAttributes) {
++		mVolumeProvider = null;
++	}
+ 
+-	public void setPlaybackToLocal(AudioAttributes audioAttributes) {}
++	public void setPlaybackToRemote(android.media.VolumeProvider volumeProvider) {
++		if (volumeProvider == null)
++			throw new IllegalArgumentException("volumeProvider may not be null!");
++		mVolumeProvider = volumeProvider;
++	}
+ 
+ 	public void setExtras(Bundle extras) {}
+ 
+ 	public void setSessionActivity(PendingIntent pendingIntent) {}
+ 
+ 	public boolean isActive() {
+-		return true;
++		return mActive;
+ 	}
+ 
+ 	public void setRatingType(int ratingType) {}
+diff --git a/src/api-impl/android/media/session/MediaSessionManager.java b/src/api-impl/android/media/session/MediaSessionManager.java
+index 3eb0d4bc..8818b331 100644
+--- a/src/api-impl/android/media/session/MediaSessionManager.java
++++ b/src/api-impl/android/media/session/MediaSessionManager.java
+@@ -1,4 +1,97 @@
+ package android.media.session;
+ 
+-public class MediaSessionManager {
++import android.content.ComponentName;
++import android.os.Handler;
++import android.os.Looper;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.CopyOnWriteArrayList;
++
++public final class MediaSessionManager {
++	public interface OnActiveSessionsChangedListener {
++		void onActiveSessionsChanged(List<MediaController> controllers);
++	}
++
++	private static final class ListenerEntry {
++		final OnActiveSessionsChangedListener listener;
++		final Handler handler;
++
++		ListenerEntry(OnActiveSessionsChangedListener listener, Handler handler) {
++			this.listener = listener;
++			this.handler = handler;
++		}
++	}
++
++	private static final MediaSessionManager sInstance = new MediaSessionManager();
++	private final CopyOnWriteArrayList<MediaSession> mActiveSessions = new CopyOnWriteArrayList<MediaSession>();
++	private final CopyOnWriteArrayList<ListenerEntry> mListeners = new CopyOnWriteArrayList<ListenerEntry>();
++
++	public MediaSessionManager() {}
++
++	public static MediaSessionManager getInstance() {
++		return sInstance;
++	}
++
++	void registerActiveSession(MediaSession session) {
++		if (session == null)
++			return;
++		if (!mActiveSessions.contains(session)) {
++			mActiveSessions.add(session);
++			notifyListeners();
++		}
++	}
++
++	void unregisterActiveSession(MediaSession session) {
++		if (session != null && mActiveSessions.remove(session)) {
++			notifyListeners();
++		}
++	}
++
++	public List<MediaController> getActiveSessions(ComponentName notificationListener) {
++		ArrayList<MediaController> list = new ArrayList<MediaController>(mActiveSessions.size());
++		for (MediaSession session : mActiveSessions) {
++			list.add(session.getController());
++		}
++		return list;
++	}
++
++	public void addOnActiveSessionsChangedListener(OnActiveSessionsChangedListener sessionListener, ComponentName notificationListener) {
++		addOnActiveSessionsChangedListener(sessionListener, notificationListener, null);
++	}
++
++	public void addOnActiveSessionsChangedListener(OnActiveSessionsChangedListener sessionListener, ComponentName notificationListener, Handler handler) {
++		if (sessionListener == null)
++			throw new IllegalArgumentException("listener may not be null");
++		for (ListenerEntry entry : mListeners) {
++			if (entry.listener == sessionListener)
++				return;
++		}
++		mListeners.add(new ListenerEntry(sessionListener, handler));
++	}
++
++	public void removeOnActiveSessionsChangedListener(OnActiveSessionsChangedListener sessionListener) {
++		if (sessionListener == null)
++			throw new IllegalArgumentException("listener may not be null");
++		for (ListenerEntry entry : mListeners) {
++			if (entry.listener == sessionListener) {
++				mListeners.remove(entry);
++				return;
++			}
++		}
++	}
++
++	private void notifyListeners() {
++		if (mListeners.isEmpty())
++			return;
++		final List<MediaController> snapshot = getActiveSessions(null);
++		for (final ListenerEntry entry : mListeners) {
++			Handler target = entry.handler != null ? entry.handler : new Handler(Looper.getMainLooper());
++			target.post(new Runnable() {
++				@Override
++				public void run() {
++					entry.listener.onActiveSessionsChanged(snapshot);
++				}
++			});
++		}
++	}
+ }
+diff --git a/src/api-impl/android/net/ConnectivityManager.java b/src/api-impl/android/net/ConnectivityManager.java
+index dd9dd7e7..289b832b 100644
+--- a/src/api-impl/android/net/ConnectivityManager.java
++++ b/src/api-impl/android/net/ConnectivityManager.java
+@@ -19,6 +19,12 @@ public class ConnectivityManager {
+ 		return new NetworkInfo(nativeGetNetworkAvailable());
+ 	}
+ 
++	public NetworkInfo getNetworkInfo(Network network) {
++		if (network == null)
++			return null;
++		return new NetworkInfo(nativeGetNetworkAvailable());
++	}
++
+ 	public NetworkInfo getActiveNetworkInfo() {
+ 		return new NetworkInfo(nativeGetNetworkAvailable());
+ 	}
+diff --git a/src/api-impl/android/os/SELinux.java b/src/api-impl/android/os/SELinux.java
+new file mode 100644
+index 00000000..f24d1d4f
+--- /dev/null
++++ b/src/api-impl/android/os/SELinux.java
+@@ -0,0 +1,68 @@
++package android.os;
++
++import java.io.BufferedReader;
++import java.io.File;
++import java.io.FileDescriptor;
++import java.io.FileReader;
++
++public class SELinux {
++	private static String readSmallFile(String path) {
++		try {
++			BufferedReader br = new BufferedReader(new FileReader(path));
++			try {
++				String line = br.readLine();
++				return line != null ? line.replace("\0", "").trim() : null;
++			} finally {
++				br.close();
++			}
++		} catch (Exception e) {
++			return null;
++		}
++	}
++
++	public static boolean isSELinuxEnabled() {
++		return new File("/sys/fs/selinux").isDirectory();
++	}
++
++	public static boolean isSELinuxEnforced() {
++		if (!isSELinuxEnabled())
++			return false;
++		return "1".equals(readSmallFile("/sys/fs/selinux/enforce"));
++	}
++
++	public static String getContext() {
++		if (!isSELinuxEnabled())
++			return null;
++		return readSmallFile("/proc/self/attr/current");
++	}
++
++	public static String getPidContext(int pid) {
++		if (!isSELinuxEnabled())
++			return null;
++		return readSmallFile("/proc/" + pid + "/attr/current");
++	}
++
++	public static String getFileContext(String path) {
++		return null;
++	}
++
++	public static String getPeerContext(FileDescriptor fd) {
++		return null;
++	}
++
++	public static boolean checkSELinuxAccess(String scon, String tcon, String tclass, String perm) {
++		return !isSELinuxEnforced();
++	}
++
++	public static boolean restorecon(String pathname) {
++		return !isSELinuxEnabled();
++	}
++
++	public static boolean restorecon(File file) {
++		return !isSELinuxEnabled();
++	}
++
++	public static boolean restoreconRecursive(File file) {
++		return !isSELinuxEnabled();
++	}
++}
+diff --git a/src/api-impl/android/os/UserHandle.java b/src/api-impl/android/os/UserHandle.java
+index a3c69438..02160e83 100644
+--- a/src/api-impl/android/os/UserHandle.java
++++ b/src/api-impl/android/os/UserHandle.java
+@@ -21,7 +21,7 @@ import java.io.PrintWriter;
+ /**
+  * Representation of a user on the device.
+  */
+-public final class UserHandle {
++public final class UserHandle implements Parcelable {
+ 	/**
+ 	 * @hide Range of uids allocated for a user.
+ 	 */
+@@ -75,6 +75,8 @@ public final class UserHandle {
+ 	 * @hide A user handle to indicate the primary/owner user of the device
+ 	 */
+ 	public static final UserHandle OWNER = new UserHandle(USER_OWNER);
++	public static final int USER_SYSTEM = 0;
++	public static final UserHandle SYSTEM = new UserHandle(USER_SYSTEM);
+ 
+ 	/**
+ 	 * @hide Enable multi-user related side effects. Set this to false if
+@@ -131,6 +133,14 @@ public final class UserHandle {
+ 		}
+ 	}
+ 
++	public static UserHandle of(int userId) {
++		return userId == USER_SYSTEM ? SYSTEM : new UserHandle(userId);
++	}
++
++	public static UserHandle getUserHandleForUid(int uid) {
++		return of(getUserId(uid));
++	}
++
+ 	/**
+ 	 * @hide
+ 	 */
+@@ -229,7 +239,37 @@ public final class UserHandle {
+ 		return mHandle;
+ 	}
+ 
++	@Override
+ 	public int describeContents() {
+ 		return 0;
+ 	}
++
++	@Override
++	public void writeToParcel(Parcel out, int flags) {
++		out.writeInt(mHandle);
++	}
++
++	public static void writeToParcel(UserHandle h, Parcel out) {
++		if (h != null)
++			h.writeToParcel(out, 0);
++		else
++			out.writeInt(USER_NULL);
++	}
++
++	public static UserHandle readFromParcel(Parcel in) {
++		int h = in.readInt();
++		return h != USER_NULL ? new UserHandle(h) : null;
++	}
++
++	public static final Parcelable.Creator<UserHandle> CREATOR = new Parcelable.Creator<UserHandle>() {
++		@Override
++		public UserHandle createFromParcel(Parcel in) {
++			return new UserHandle(in.readInt());
++		}
++
++		@Override
++		public UserHandle[] newArray(int size) {
++			return new UserHandle[size];
++		}
++	};
+ }
+diff --git a/src/api-impl/android/provider/DocumentsContract.java b/src/api-impl/android/provider/DocumentsContract.java
+index edf06272..d8a757ce 100644
+--- a/src/api-impl/android/provider/DocumentsContract.java
++++ b/src/api-impl/android/provider/DocumentsContract.java
+@@ -43,6 +43,9 @@ public final class DocumentsContract {
+ 	public static final String EXTRA_URI = "uri";
+ 	public static final String EXTRA_URI_PERMISSIONS = "uriPermissions";
+ 	public static final String EXTRA_OPTIONS = "options";
++	public static final String EXTRA_TARGET_URI = "android.content.extra.TARGET_URI";
++	public static final String EXTRA_PROMPT = "android.provider.extra.PROMPT";
++	public static final String PROVIDER_INTERFACE = "android.content.action.DOCUMENTS_PROVIDER";
+ 	/* seems these are not supposed to be ABI but some apps disagree */
+ 	private static final String PATH_ROOT = "root";
+ 	private static final String PATH_RECENT = "recent";
+@@ -121,24 +124,97 @@ public final class DocumentsContract {
+ 		    .build();
+ 	}
+ 
++	public static String getRootId(Uri rootUri) {
++		final List<String> paths = rootUri.getPathSegments();
++		if (paths.size() >= 2 && PATH_ROOT.equals(paths.get(0))) {
++			return paths.get(1);
++		}
++		throw new IllegalArgumentException("Invalid URI: " + rootUri);
++	}
++
++	public static String getSearchDocumentsQuery(Uri searchDocumentsUri) {
++		return searchDocumentsUri.getQueryParameter(PARAM_QUERY);
++	}
++
++	public static Uri buildRootsUri(String authority) {
++		return new Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT).authority(authority).appendPath(PATH_ROOT).build();
++	}
++
++	public static Uri buildRootUri(String authority, String rootId) {
++		return new Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT).authority(authority).appendPath(PATH_ROOT).appendPath(rootId).build();
++	}
++
++	public static Uri buildRecentDocumentsUri(String authority, String rootId) {
++		return new Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT).authority(authority).appendPath(PATH_ROOT).appendPath(rootId).appendPath(PATH_RECENT).build();
++	}
++
++	public static Uri buildSearchDocumentsUri(String authority, String rootId, String query) {
++		return new Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT).authority(authority).appendPath(PATH_ROOT).appendPath(rootId).appendPath(PATH_SEARCH).appendQueryParameter(PARAM_QUERY, query).build();
++	}
++
++	public static Uri buildChildDocumentsUri(String authority, String parentDocumentId) {
++		return new Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT).authority(authority).appendPath(PATH_DOCUMENT).appendPath(parentDocumentId).appendPath(PATH_CHILDREN).build();
++	}
++
++	public static Uri buildTreeDocumentUri(String authority, String documentId) {
++		return new Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT).authority(authority).appendPath(PATH_TREE).appendPath(documentId).build();
++	}
++
+ 	public static Uri copyDocument(ContentResolver content, Uri sourceDocumentUri, Uri targetParentDocumentUri) {
+-		throw new RuntimeException("DocumentsContract.copyDocument not implemented yet");
++		android.os.Bundle in = new android.os.Bundle();
++		in.putParcelable(EXTRA_URI, sourceDocumentUri);
++		in.putParcelable(EXTRA_TARGET_URI, targetParentDocumentUri);
++		android.os.Bundle out = content.call(sourceDocumentUri.getAuthority(), METHOD_COPY_DOCUMENT, null, in);
++		return out != null ? (Uri)out.getParcelable(EXTRA_URI) : null;
++	}
++
++	public static Uri moveDocument(ContentResolver content, Uri sourceDocumentUri, Uri sourceParentDocumentUri, Uri targetParentDocumentUri) {
++		android.os.Bundle in = new android.os.Bundle();
++		in.putParcelable(EXTRA_URI, sourceDocumentUri);
++		in.putParcelable(EXTRA_PARENT_URI, sourceParentDocumentUri);
++		in.putParcelable(EXTRA_TARGET_URI, targetParentDocumentUri);
++		android.os.Bundle out = content.call(sourceDocumentUri.getAuthority(), METHOD_MOVE_DOCUMENT, null, in);
++		return out != null ? (Uri)out.getParcelable(EXTRA_URI) : null;
+ 	}
+ 
+ 	public static Uri createDocument(ContentResolver content, Uri parentDocumentUri, String mimeType, String displayName) {
+-		throw new RuntimeException("DocumentsContract.createDocument not implemented yet");
++		android.os.Bundle in = new android.os.Bundle();
++		in.putParcelable(EXTRA_URI, parentDocumentUri);
++		in.putString(Document.COLUMN_MIME_TYPE, mimeType);
++		in.putString(Document.COLUMN_DISPLAY_NAME, displayName);
++		android.os.Bundle out = content.call(parentDocumentUri.getAuthority(), METHOD_CREATE_DOCUMENT, null, in);
++		return out != null ? (Uri)out.getParcelable(EXTRA_URI) : null;
+ 	}
+ 
+ 	public static boolean deleteDocument(ContentResolver content, Uri documentUri) {
+-		throw new RuntimeException("DocumentsContract.deleteDocument not implemented yet");
++		android.os.Bundle in = new android.os.Bundle();
++		in.putParcelable(EXTRA_URI, documentUri);
++		content.call(documentUri.getAuthority(), METHOD_DELETE_DOCUMENT, null, in);
++		return true;
++	}
++
++	public static boolean removeDocument(ContentResolver content, Uri documentUri, Uri parentDocumentUri) {
++		android.os.Bundle in = new android.os.Bundle();
++		in.putParcelable(EXTRA_URI, documentUri);
++		in.putParcelable(EXTRA_PARENT_URI, parentDocumentUri);
++		content.call(documentUri.getAuthority(), METHOD_REMOVE_DOCUMENT, null, in);
++		return true;
+ 	}
+ 
+ 	public static Uri renameDocument(ContentResolver content, Uri documentUri, String displayName) {
+-		throw new RuntimeException("DocumentsContract.renameDocument not implemented yet");
++		android.os.Bundle in = new android.os.Bundle();
++		in.putParcelable(EXTRA_URI, documentUri);
++		in.putString(Document.COLUMN_DISPLAY_NAME, displayName);
++		android.os.Bundle out = content.call(documentUri.getAuthority(), METHOD_RENAME_DOCUMENT, null, in);
++		return out != null ? (Uri)out.getParcelable(EXTRA_URI) : null;
+ 	}
+ 
+ 	public static boolean isChildDocument(ContentResolver content, Uri parentDocumentUri, Uri childDocumentUri) {
+-		throw new RuntimeException("DocumentsContract.isChildDocument not implemented yet");
++		android.os.Bundle in = new android.os.Bundle();
++		in.putParcelable(EXTRA_URI, parentDocumentUri);
++		in.putParcelable(EXTRA_TARGET_URI, childDocumentUri);
++		android.os.Bundle out = content.call(parentDocumentUri.getAuthority(), METHOD_IS_CHILD_DOCUMENT, null, in);
++		return out != null && out.getBoolean(EXTRA_RESULT, false);
+ 	}
+ 
+ 	public static Uri buildDocumentUri(String authority, String documentId) {
+diff --git a/src/api-impl/android/provider/DocumentsProvider.java b/src/api-impl/android/provider/DocumentsProvider.java
+new file mode 100644
+index 00000000..4dc7e0b7
+--- /dev/null
++++ b/src/api-impl/android/provider/DocumentsProvider.java
+@@ -0,0 +1,341 @@
++package android.provider;
++
++import android.content.ContentProvider;
++import android.content.ContentValues;
++import android.content.Context;
++import android.content.UriMatcher;
++import android.content.pm.ProviderInfo;
++import android.content.res.AssetFileDescriptor;
++import android.database.Cursor;
++import android.graphics.Point;
++import android.net.Uri;
++import android.os.Bundle;
++import android.os.CancellationSignal;
++import android.os.ParcelFileDescriptor;
++import android.provider.DocumentsContract.Document;
++import java.io.FileNotFoundException;
++
++public abstract class DocumentsProvider extends ContentProvider {
++	private static final int MATCH_ROOTS = 1;
++	private static final int MATCH_ROOT = 2;
++	private static final int MATCH_RECENT = 3;
++	private static final int MATCH_SEARCH = 4;
++	private static final int MATCH_DOCUMENT = 5;
++	private static final int MATCH_CHILDREN = 6;
++	private static final int MATCH_DOCUMENT_TREE = 7;
++	private static final int MATCH_CHILDREN_TREE = 8;
++
++	private String mAuthority;
++	private UriMatcher mMatcher;
++
++	@Override
++	public void attachInfo(Context context, ProviderInfo info) {
++		super.attachInfo(context, info);
++		if (info != null && info.authority != null) {
++			registerAuthority(info.authority);
++		}
++	}
++
++	private void registerAuthority(String authority) {
++		mAuthority = authority;
++		mMatcher = new UriMatcher(UriMatcher.NO_MATCH);
++		mMatcher.addURI(mAuthority, "root", MATCH_ROOTS);
++		mMatcher.addURI(mAuthority, "root/*", MATCH_ROOT);
++		mMatcher.addURI(mAuthority, "root/*/recent", MATCH_RECENT);
++		mMatcher.addURI(mAuthority, "root/*/search", MATCH_SEARCH);
++		mMatcher.addURI(mAuthority, "document/*", MATCH_DOCUMENT);
++		mMatcher.addURI(mAuthority, "document/*/children", MATCH_CHILDREN);
++		mMatcher.addURI(mAuthority, "tree/*/document/*", MATCH_DOCUMENT_TREE);
++		mMatcher.addURI(mAuthority, "tree/*/document/*/children", MATCH_CHILDREN_TREE);
++	}
++
++	private int matchUri(Uri uri) {
++		if (mMatcher == null && uri != null && uri.getAuthority() != null) {
++			registerAuthority(uri.getAuthority());
++		}
++		return mMatcher != null ? mMatcher.match(uri) : UriMatcher.NO_MATCH;
++	}
++
++	public boolean isChildDocument(String parentDocumentId, String documentId) {
++		return false;
++	}
++
++	public String createDocument(String parentDocumentId, String mimeType, String displayName) throws FileNotFoundException {
++		throw new UnsupportedOperationException("Create not supported");
++	}
++
++	public String renameDocument(String documentId, String displayName) throws FileNotFoundException {
++		throw new UnsupportedOperationException("Rename not supported");
++	}
++
++	public void deleteDocument(String documentId) throws FileNotFoundException {
++		throw new UnsupportedOperationException("Delete not supported");
++	}
++
++	public String copyDocument(String sourceDocumentId, String targetParentDocumentId) throws FileNotFoundException {
++		throw new UnsupportedOperationException("Copy not supported");
++	}
++
++	public String moveDocument(String sourceDocumentId, String sourceParentDocumentId, String targetParentDocumentId) throws FileNotFoundException {
++		throw new UnsupportedOperationException("Move not supported");
++	}
++
++	public void removeDocument(String documentId, String parentDocumentId) throws FileNotFoundException {
++		deleteDocument(documentId);
++	}
++
++	public void ejectRoot(String rootId) {
++		throw new UnsupportedOperationException("Eject not supported");
++	}
++
++	public abstract Cursor queryRoots(String[] projection) throws FileNotFoundException;
++
++	public Cursor queryRecentDocuments(String rootId, String[] projection) throws FileNotFoundException {
++		throw new UnsupportedOperationException("Recent not supported");
++	}
++
++	public Cursor queryRecentDocuments(String rootId, String[] projection, Bundle queryArgs, CancellationSignal signal) throws FileNotFoundException {
++		return queryRecentDocuments(rootId, projection);
++	}
++
++	public abstract Cursor queryDocument(String documentId, String[] projection) throws FileNotFoundException;
++
++	public abstract Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder) throws FileNotFoundException;
++
++	public Cursor queryChildDocuments(String parentDocumentId, String[] projection, Bundle queryArgs) throws FileNotFoundException {
++		return queryChildDocuments(parentDocumentId, projection, (String)null);
++	}
++
++	public Cursor querySearchDocuments(String rootId, String query, String[] projection) throws FileNotFoundException {
++		throw new UnsupportedOperationException("Search not supported");
++	}
++
++	public Cursor querySearchDocuments(String rootId, String[] projection, Bundle queryArgs) throws FileNotFoundException {
++		String query = queryArgs != null ? queryArgs.getString("android:query-arg-display-name", "") : "";
++		return querySearchDocuments(rootId, query, projection);
++	}
++
++	public String getDocumentType(String documentId) throws FileNotFoundException {
++		Cursor cursor = queryDocument(documentId, null);
++		if (cursor == null)
++			return null;
++		try {
++			if (cursor.moveToFirst()) {
++				int idx = cursor.getColumnIndex(Document.COLUMN_MIME_TYPE);
++				if (idx >= 0)
++					return cursor.getString(idx);
++			}
++			return null;
++		} finally {
++			cursor.close();
++		}
++	}
++
++	public abstract ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal) throws FileNotFoundException;
++
++	public AssetFileDescriptor openDocumentThumbnail(String documentId, Point sizeHint, CancellationSignal signal) throws FileNotFoundException {
++		throw new UnsupportedOperationException("Thumbnails not supported");
++	}
++
++	public String[] getDocumentStreamTypes(String documentId, String mimeTypeFilter) {
++		try {
++			String type = getDocumentType(documentId);
++			if (type != null && !Document.MIME_TYPE_DIR.equals(type))
++				return new String[] {type};
++		} catch (FileNotFoundException e) {
++			return null;
++		}
++		return null;
++	}
++
++	public AssetFileDescriptor openTypedDocument(String documentId, String mimeTypeFilter, Bundle opts, CancellationSignal signal) throws FileNotFoundException {
++		ParcelFileDescriptor pfd = openDocument(documentId, "r", signal);
++		return pfd != null ? new AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH) : null;
++	}
++
++	@Override
++	public final Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
++		return query(uri, projection, selection, selectionArgs, sortOrder, null);
++	}
++
++	@Override
++	public final Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder, CancellationSignal cancellationSignal) {
++		try {
++			switch (matchUri(uri)) {
++				case MATCH_ROOTS:
++					return queryRoots(projection);
++				case MATCH_RECENT:
++					return queryRecentDocuments(DocumentsContract.getRootId(uri), projection);
++				case MATCH_SEARCH:
++					return querySearchDocuments(DocumentsContract.getRootId(uri), DocumentsContract.getSearchDocumentsQuery(uri), projection);
++				case MATCH_DOCUMENT:
++				case MATCH_DOCUMENT_TREE:
++					return queryDocument(DocumentsContract.getDocumentId(uri), projection);
++				case MATCH_CHILDREN:
++				case MATCH_CHILDREN_TREE:
++					return queryChildDocuments(DocumentsContract.getDocumentId(uri), projection, sortOrder);
++				default:
++					throw new UnsupportedOperationException("Unsupported Uri " + uri);
++			}
++		} catch (FileNotFoundException e) {
++			return null;
++		}
++	}
++
++	@Override
++	public final Cursor query(Uri uri, String[] projection, Bundle queryArgs, CancellationSignal cancellationSignal) {
++		try {
++			switch (matchUri(uri)) {
++				case MATCH_ROOTS:
++					return queryRoots(projection);
++				case MATCH_RECENT:
++					return queryRecentDocuments(DocumentsContract.getRootId(uri), projection, queryArgs, cancellationSignal);
++				case MATCH_SEARCH:
++					return querySearchDocuments(DocumentsContract.getRootId(uri), projection, queryArgs);
++				case MATCH_DOCUMENT:
++				case MATCH_DOCUMENT_TREE:
++					return queryDocument(DocumentsContract.getDocumentId(uri), projection);
++				case MATCH_CHILDREN:
++				case MATCH_CHILDREN_TREE:
++					return queryChildDocuments(DocumentsContract.getDocumentId(uri), projection, queryArgs);
++				default:
++					throw new UnsupportedOperationException("Unsupported Uri " + uri);
++			}
++		} catch (FileNotFoundException e) {
++			return null;
++		}
++	}
++
++	@Override
++	public final String getType(Uri uri) {
++		try {
++			switch (matchUri(uri)) {
++				case MATCH_ROOT:
++					return "vnd.android.document/root";
++				case MATCH_DOCUMENT:
++				case MATCH_DOCUMENT_TREE:
++					return getDocumentType(DocumentsContract.getDocumentId(uri));
++				default:
++					return null;
++			}
++		} catch (FileNotFoundException e) {
++			return null;
++		}
++	}
++
++	@Override
++	public final Uri insert(Uri uri, ContentValues values) {
++		throw new UnsupportedOperationException("Insert not supported");
++	}
++
++	@Override
++	public final int delete(Uri uri, String selection, String[] selectionArgs) {
++		throw new UnsupportedOperationException("Delete not supported");
++	}
++
++	@Override
++	public final int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
++		throw new UnsupportedOperationException("Update not supported");
++	}
++
++	@Override
++	public Bundle call(String method, String arg, Bundle extras) {
++		if (method == null || !method.startsWith("android:"))
++			return super.call(method, arg, extras);
++		Bundle out = new Bundle();
++		Uri documentUri = extras != null ? (Uri)extras.getParcelable(DocumentsContract.EXTRA_URI) : null;
++		String authority = documentUri != null ? documentUri.getAuthority() : mAuthority;
++		try {
++			if (DocumentsContract.METHOD_IS_CHILD_DOCUMENT.equals(method)) {
++				Uri childUri = (Uri)extras.getParcelable(DocumentsContract.EXTRA_TARGET_URI);
++				boolean result = documentUri != null && childUri != null
++				    && authority != null && authority.equals(childUri.getAuthority())
++				    && isChildDocument(DocumentsContract.getDocumentId(documentUri), DocumentsContract.getDocumentId(childUri));
++				out.putBoolean(DocumentsContract.EXTRA_RESULT, result);
++			} else if (DocumentsContract.METHOD_CREATE_DOCUMENT.equals(method)) {
++				String mimeType = extras.getString(Document.COLUMN_MIME_TYPE);
++				String displayName = extras.getString(Document.COLUMN_DISPLAY_NAME);
++				String newId = createDocument(DocumentsContract.getDocumentId(documentUri), mimeType, displayName);
++				out.putParcelable(DocumentsContract.EXTRA_URI, DocumentsContract.buildDocumentUri(authority, newId));
++			} else if (DocumentsContract.METHOD_RENAME_DOCUMENT.equals(method)) {
++				String displayName = extras.getString(Document.COLUMN_DISPLAY_NAME);
++				String newId = renameDocument(DocumentsContract.getDocumentId(documentUri), displayName);
++				if (newId != null)
++					out.putParcelable(DocumentsContract.EXTRA_URI, DocumentsContract.buildDocumentUri(authority, newId));
++			} else if (DocumentsContract.METHOD_DELETE_DOCUMENT.equals(method)) {
++				deleteDocument(DocumentsContract.getDocumentId(documentUri));
++			} else if (DocumentsContract.METHOD_COPY_DOCUMENT.equals(method)) {
++				Uri targetUri = (Uri)extras.getParcelable(DocumentsContract.EXTRA_TARGET_URI);
++				String newId = copyDocument(DocumentsContract.getDocumentId(documentUri), DocumentsContract.getDocumentId(targetUri));
++				out.putParcelable(DocumentsContract.EXTRA_URI, DocumentsContract.buildDocumentUri(authority, newId));
++			} else if (DocumentsContract.METHOD_MOVE_DOCUMENT.equals(method)) {
++				Uri parentUri = (Uri)extras.getParcelable(DocumentsContract.EXTRA_PARENT_URI);
++				Uri targetUri = (Uri)extras.getParcelable(DocumentsContract.EXTRA_TARGET_URI);
++				String newId = moveDocument(DocumentsContract.getDocumentId(documentUri),
++				                            DocumentsContract.getDocumentId(parentUri),
++				                            DocumentsContract.getDocumentId(targetUri));
++				out.putParcelable(DocumentsContract.EXTRA_URI, DocumentsContract.buildDocumentUri(authority, newId));
++			} else if (DocumentsContract.METHOD_REMOVE_DOCUMENT.equals(method)) {
++				Uri parentUri = (Uri)extras.getParcelable(DocumentsContract.EXTRA_PARENT_URI);
++				removeDocument(DocumentsContract.getDocumentId(documentUri), DocumentsContract.getDocumentId(parentUri));
++			} else if (DocumentsContract.METHOD_EJECT_ROOT.equals(method)) {
++				ejectRoot(DocumentsContract.getRootId(documentUri));
++			} else {
++				throw new UnsupportedOperationException("Method not supported " + method);
++			}
++		} catch (FileNotFoundException e) {
++			throw new IllegalStateException("Failed call " + method, e);
++		}
++		return out;
++	}
++
++	@Override
++	public final ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
++		return openDocument(DocumentsContract.getDocumentId(uri), mode, null);
++	}
++
++	@Override
++	public final ParcelFileDescriptor openFile(Uri uri, String mode, CancellationSignal signal) throws FileNotFoundException {
++		return openDocument(DocumentsContract.getDocumentId(uri), mode, signal);
++	}
++
++	@Override
++	public final AssetFileDescriptor openAssetFile(Uri uri, String mode) throws FileNotFoundException {
++		ParcelFileDescriptor fd = openDocument(DocumentsContract.getDocumentId(uri), mode, null);
++		return fd != null ? new AssetFileDescriptor(fd, 0, AssetFileDescriptor.UNKNOWN_LENGTH) : null;
++	}
++
++	@Override
++	public final AssetFileDescriptor openAssetFile(Uri uri, String mode, CancellationSignal signal) throws FileNotFoundException {
++		ParcelFileDescriptor fd = openDocument(DocumentsContract.getDocumentId(uri), mode, signal);
++		return fd != null ? new AssetFileDescriptor(fd, 0, AssetFileDescriptor.UNKNOWN_LENGTH) : null;
++	}
++
++	@Override
++	public final AssetFileDescriptor openTypedAssetFile(Uri uri, String mimeTypeFilter, Bundle opts) throws FileNotFoundException {
++		return openTypedAssetFile(uri, mimeTypeFilter, opts, null);
++	}
++
++	@Override
++	public final AssetFileDescriptor openTypedAssetFile(Uri uri, String mimeTypeFilter, Bundle opts, CancellationSignal signal) throws FileNotFoundException {
++		if (opts != null && opts.containsKey("android.content.extra.SIZE")) {
++			Point sizeHint = (Point)opts.getParcelable("android.content.extra.SIZE");
++			return openDocumentThumbnail(DocumentsContract.getDocumentId(uri), sizeHint, signal);
++		}
++		if ("*/*".equals(mimeTypeFilter)) {
++			return openAssetFile(uri, "r", signal);
++		}
++		return openTypedDocument(DocumentsContract.getDocumentId(uri), mimeTypeFilter, opts, signal);
++	}
++
++	@Override
++	public String[] getStreamTypes(Uri uri, String mimeTypeFilter) {
++		switch (matchUri(uri)) {
++			case MATCH_DOCUMENT:
++			case MATCH_DOCUMENT_TREE:
++				return getDocumentStreamTypes(DocumentsContract.getDocumentId(uri), mimeTypeFilter);
++			default:
++				return null;
++		}
++	}
++}
+diff --git a/src/api-impl/android/provider/Settings.java b/src/api-impl/android/provider/Settings.java
+index ddee1de4..cb72adcd 100644
+--- a/src/api-impl/android/provider/Settings.java
++++ b/src/api-impl/android/provider/Settings.java
+@@ -4,231 +4,349 @@ import android.content.ContentResolver;
+ import android.content.Context;
+ import android.net.Uri;
+ import android.util.AndroidException;
+-import android.util.Slog;
++import java.io.BufferedReader;
++import java.io.FileReader;
++import java.util.concurrent.ConcurrentHashMap;
+ 
+ public class Settings {
+ 	public static class NameValueTable implements BaseColumns {}
+ 
++	private static String readStableAndroidId() {
++		try {
++			BufferedReader br = new BufferedReader(new FileReader("/etc/machine-id"));
++			try {
++				String line = br.readLine();
++				if (line != null) {
++					line = line.trim();
++					if (line.length() >= 16)
++						return line.substring(0, 16);
++				}
++			} finally {
++				br.close();
++			}
++		} catch (Exception ignored) {
++		}
++		return "0000000000000001";
++	}
++
++	private static final String sAndroidId = readStableAndroidId();
++
+ 	public static final class Secure extends NameValueTable {
+-		private final static String TAG = "Settings$Secure";
+ 		public static final Uri CONTENT_URI = Uri.parse("content://settings/secure");
++		public static final String ANDROID_ID = "android_id";
++		private static final ConcurrentHashMap<String, String> sValues = new ConcurrentHashMap<String, String>();
+ 
+ 		public static Uri getUriFor(String name) {
+ 			return Uri.withAppendedPath(CONTENT_URI, name);
+ 		}
+ 
++		public static boolean putString(ContentResolver cr, String key, String value) {
++			if (key == null)
++				return false;
++			if (value == null)
++				sValues.remove(key);
++			else
++				sValues.put(key, value);
++			return true;
++		}
++
+ 		public static String getString(ContentResolver content_resolver, String key) {
++			if (key == null)
++				return null;
++			String stored = sValues.get(key);
++			if (stored != null)
++				return stored;
+ 			switch (key) {
+ 				case "android_id":
+-					return "_totally_an_androidID"; // TODO: is this a good ID? :P
++					return sAndroidId;
+ 				case "advertising_id":
+ 					return "";
+-				default:
+-					Slog.w(TAG, "!!!! getString: unknown key: >" + key + "<");
+-					return "NOTICEME";
+-			}
+-		}
+-
+-		protected static Integer getIntOrNull(ContentResolver content_resolver, String key) {
+-			switch (key) {
+ 				case "limit_ad_tracking":
+-					return 1; // obviously, duh
+ 				case "user_setup_complete":
+-					return 1;
++					return "1";
+ 				default:
+-					Slog.w(TAG, "!!!! getInt: unknown key: >" + key + "<");
+ 					return null;
+ 			}
+ 		}
+ 
+-		public static int getInt(ContentResolver content_resolver, String key) {
+-			Integer output = getIntOrNull(content_resolver, key);
+-			if (output != null) {
+-				return output.intValue();
+-			} else {
+-				return -1; // NOTE: should actually throw a Settings$SettingNotFoundException
++		public static boolean putInt(ContentResolver cr, String key, int value) {
++			return putString(cr, key, Integer.toString(value));
++		}
++
++		public static boolean putLong(ContentResolver cr, String key, long value) {
++			return putString(cr, key, Long.toString(value));
++		}
++
++		public static boolean putFloat(ContentResolver cr, String key, float value) {
++			return putString(cr, key, Float.toString(value));
++		}
++
++		public static int getInt(ContentResolver content_resolver, String key) throws SettingNotFoundException {
++			String v = getString(content_resolver, key);
++			if (v != null) {
++				try { return Integer.parseInt(v); } catch (NumberFormatException ignored) {}
+ 			}
++			throw new SettingNotFoundException(key);
+ 		}
+ 
+ 		public static int getInt(ContentResolver content_resolver, String key, int def) {
+-			Integer output = getIntOrNull(content_resolver, key);
+-			if (output != null) {
+-				return output.intValue();
+-			} else {
+-				return def;
++			String v = getString(content_resolver, key);
++			if (v != null) {
++				try { return Integer.parseInt(v); } catch (NumberFormatException ignored) {}
+ 			}
++			return def;
+ 		}
+ 
+-		protected static Float getFloatOrNull(ContentResolver cr, String key) {
+-			switch (key) {
+-				default:
+-					Slog.w(TAG, "!!!! getFloat: unknown key: >" + key + "<");
+-					return null;
++		public static long getLong(ContentResolver cr, String key) throws SettingNotFoundException {
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Long.parseLong(v); } catch (NumberFormatException ignored) {}
+ 			}
++			throw new SettingNotFoundException(key);
+ 		}
+ 
+-		public static float getFloat(ContentResolver cr, String key) {
+-			Float output = getFloatOrNull(cr, key);
+-			if (output != null) {
+-				return output.floatValue();
+-			} else {
+-				return 0.0f; // NOTE: should actually throw a Settings$SettingNotFoundException
++		public static long getLong(ContentResolver cr, String key, long def) {
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Long.parseLong(v); } catch (NumberFormatException ignored) {}
+ 			}
++			return def;
++		}
++
++		public static float getFloat(ContentResolver cr, String key) throws SettingNotFoundException {
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Float.parseFloat(v); } catch (NumberFormatException ignored) {}
++			}
++			throw new SettingNotFoundException(key);
+ 		}
+ 
+ 		public static float getFloat(ContentResolver cr, String key, float def) {
+-			Float output = getFloatOrNull(cr, key);
+-			if (output != null) {
+-				return output.floatValue();
+-			} else {
+-				return def;
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Float.parseFloat(v); } catch (NumberFormatException ignored) {}
+ 			}
++			return def;
+ 		}
+ 	}
+ 
+ 	public static final class System extends NameValueTable {
+-		private final static String TAG = "Settings$System";
+ 		public static final Uri CONTENT_URI = Uri.parse("content://settings/system");
+-
++		public static final String TIME_12_24 = "time_12_24";
++		public static final String FONT_SCALE = "font_scale";
++		public static final String ACCELEROMETER_ROTATION = "accelerometer_rotation";
++		public static final String SCREEN_BRIGHTNESS = "screen_brightness";
++		public static final String SCREEN_BRIGHTNESS_MODE = "screen_brightness_mode";
++		public static final int SCREEN_BRIGHTNESS_MODE_MANUAL = 0;
++		public static final int SCREEN_BRIGHTNESS_MODE_AUTOMATIC = 1;
+ 		public static final Uri DEFAULT_NOTIFICATION_URI = getUriFor("notification_sound");
+-
+ 		public static final Uri DEFAULT_RINGTONE_URI = getUriFor("ringtone");
++		private static final ConcurrentHashMap<String, String> sValues = new ConcurrentHashMap<String, String>();
+ 
+ 		public static Uri getUriFor(String name) {
+ 			return Uri.withAppendedPath(CONTENT_URI, name);
+ 		}
+ 
+-		protected static Integer getIntOrNull(ContentResolver cr, String key) {
++		public static boolean canWrite(Context context) {
++			return true;
++		}
++
++		public static boolean putString(ContentResolver cr, String key, String value) {
++			if (key == null)
++				return false;
++			if (value == null)
++				sValues.remove(key);
++			else
++				sValues.put(key, value);
++			return true;
++		}
++
++		public static String getString(ContentResolver cr, String key) {
++			if (key == null)
++				return null;
++			String stored = sValues.get(key);
++			if (stored != null)
++				return stored;
+ 			switch (key) {
+ 				case "accelerometer_rotation":
+-					return 0; // degrees? no clue
+ 				case "always_finish_activities":
+-					return 0; // we certainly don't aggressively kill activities :P
++				case "screen_brightness_mode":
++					return "0";
++				case "font_scale":
++					return "1.0";
++				case "screen_brightness":
++					return "200";
+ 				default:
+-					Slog.w(TAG, "!!!! getInt: unknown key: >" + key + "<");
+ 					return null;
+ 			}
+ 		}
+ 
+-		public static int getInt(ContentResolver content_resolver, String key) {
+-			Integer output = getIntOrNull(content_resolver, key);
+-			if (output != null) {
+-				return output.intValue();
+-			} else {
+-				return -1; // NOTE: should actually throw a Settings$SettingNotFoundException
++		public static boolean putInt(ContentResolver cr, String key, int value) {
++			return putString(cr, key, Integer.toString(value));
++		}
++
++		public static boolean putLong(ContentResolver cr, String key, long value) {
++			return putString(cr, key, Long.toString(value));
++		}
++
++		public static boolean putFloat(ContentResolver cr, String key, float value) {
++			return putString(cr, key, Float.toString(value));
++		}
++
++		public static int getInt(ContentResolver content_resolver, String key) throws SettingNotFoundException {
++			String v = getString(content_resolver, key);
++			if (v != null) {
++				try { return Integer.parseInt(v); } catch (NumberFormatException ignored) {}
+ 			}
++			throw new SettingNotFoundException(key);
+ 		}
+ 
+ 		public static int getInt(ContentResolver content_resolver, String key, int def) {
+-			Integer output = getIntOrNull(content_resolver, key);
+-			if (output != null) {
+-				return output.intValue();
+-			} else {
+-				return def;
++			String v = getString(content_resolver, key);
++			if (v != null) {
++				try { return Integer.parseInt(v); } catch (NumberFormatException ignored) {}
+ 			}
++			return def;
+ 		}
+ 
+-		protected static Float getFloatOrNull(ContentResolver cr, String key) {
+-			switch (key) {
+-				case "font_scale":
+-					return 1f;
+-				default:
+-					Slog.w(TAG, "!!!! getFloat: unknown key: >" + key + "<");
+-					return null;
++		public static long getLong(ContentResolver cr, String key) throws SettingNotFoundException {
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Long.parseLong(v); } catch (NumberFormatException ignored) {}
+ 			}
++			throw new SettingNotFoundException(key);
+ 		}
+ 
+-		public static float getFloat(ContentResolver cr, String key) {
+-			Float output = getFloatOrNull(cr, key);
+-			if (output != null) {
+-				return output.floatValue();
+-			} else {
+-				return 0.0f; // NOTE: should actually throw a Settings$SettingNotFoundException
++		public static long getLong(ContentResolver cr, String key, long def) {
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Long.parseLong(v); } catch (NumberFormatException ignored) {}
+ 			}
++			return def;
++		}
++
++		public static float getFloat(ContentResolver cr, String key) throws SettingNotFoundException {
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Float.parseFloat(v); } catch (NumberFormatException ignored) {}
++			}
++			throw new SettingNotFoundException(key);
+ 		}
+ 
+ 		public static float getFloat(ContentResolver cr, String key, float def) {
+-			Float output = getFloatOrNull(cr, key);
+-			if (output != null) {
+-				return output.floatValue();
+-			} else {
+-				return def;
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Float.parseFloat(v); } catch (NumberFormatException ignored) {}
+ 			}
++			return def;
+ 		}
+ 	}
+ 
+ 	public static final class Global extends NameValueTable {
+-		private final static String TAG = "Settings$Global";
+ 		public static final Uri CONTENT_URI = Uri.parse("content://settings/global");
++		private static final ConcurrentHashMap<String, String> sValues = new ConcurrentHashMap<String, String>();
+ 
+ 		public static Uri getUriFor(String name) {
+ 			return Uri.withAppendedPath(CONTENT_URI, name);
+ 		}
+ 
+-		public static String getString(ContentResolver cr, String key) {
+-			switch (key) {
+-				default:
+-					Slog.w(TAG, "!!!! getString: unknown key: >" + key + "<");
+-					return "STRING_FROM_SETTINGS_GLOBAL_WITH_KEY_" + key;
+-			}
++		public static boolean putString(ContentResolver cr, String key, String value) {
++			if (key == null)
++				return false;
++			if (value == null)
++				sValues.remove(key);
++			else
++				sValues.put(key, value);
++			return true;
+ 		}
+ 
+-		protected static Integer getIntOrNull(ContentResolver content_resolver, String key) {
++		public static String getString(ContentResolver cr, String key) {
++			if (key == null)
++				return null;
++			String stored = sValues.get(key);
++			if (stored != null)
++				return stored;
+ 			switch (key) {
++				case "animator_duration_scale":
++				case "transition_animation_scale":
++				case "window_animation_scale":
++					return "1.0";
++				case "airplane_mode_on":
++					return "0";
+ 				default:
+-					Slog.w(TAG, "!!!! getInt: unknown key: >" + key + "<");
+ 					return null;
+ 			}
+ 		}
+ 
+-		public static int getInt(ContentResolver content_resolver, String key) {
+-			Integer output = getIntOrNull(content_resolver, key);
+-			if (output != null) {
+-				return output.intValue();
+-			} else {
+-				return -1; // NOTE: should actually throw a Settings$SettingNotFoundException
++		public static boolean putInt(ContentResolver cr, String key, int value) {
++			return putString(cr, key, Integer.toString(value));
++		}
++
++		public static boolean putLong(ContentResolver cr, String key, long value) {
++			return putString(cr, key, Long.toString(value));
++		}
++
++		public static boolean putFloat(ContentResolver cr, String key, float value) {
++			return putString(cr, key, Float.toString(value));
++		}
++
++		public static int getInt(ContentResolver content_resolver, String key) throws SettingNotFoundException {
++			String v = getString(content_resolver, key);
++			if (v != null) {
++				try { return Integer.parseInt(v); } catch (NumberFormatException ignored) {}
+ 			}
++			throw new SettingNotFoundException(key);
+ 		}
+ 
+ 		public static int getInt(ContentResolver content_resolver, String key, int def) {
+-			Integer output = getIntOrNull(content_resolver, key);
+-			if (output != null) {
+-				return output.intValue();
+-			} else {
+-				return def;
++			String v = getString(content_resolver, key);
++			if (v != null) {
++				try { return Integer.parseInt(v); } catch (NumberFormatException ignored) {}
+ 			}
++			return def;
+ 		}
+ 
+-		protected static Float getFloatOrNull(ContentResolver cr, String key) {
+-			switch (key) {
+-				case "animator_duration_scale":
+-					return 1.f;
+-				default:
+-					Slog.w(TAG, "!!!! getFloat: unknown key: >" + key + "<");
+-					return null;
++		public static long getLong(ContentResolver cr, String key) throws SettingNotFoundException {
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Long.parseLong(v); } catch (NumberFormatException ignored) {}
++			}
++			throw new SettingNotFoundException(key);
++		}
++
++		public static long getLong(ContentResolver cr, String key, long def) {
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Long.parseLong(v); } catch (NumberFormatException ignored) {}
+ 			}
++			return def;
+ 		}
+ 
+-		public static float getFloat(ContentResolver cr, String key) {
+-			Float output = getFloatOrNull(cr, key);
+-			if (output != null) {
+-				return output.floatValue();
+-			} else {
+-				return 0.0f; // NOTE: should actually throw a Settings$SettingNotFoundException
++		public static float getFloat(ContentResolver cr, String key) throws SettingNotFoundException {
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Float.parseFloat(v); } catch (NumberFormatException ignored) {}
+ 			}
++			throw new SettingNotFoundException(key);
+ 		}
+ 
+ 		public static float getFloat(ContentResolver cr, String key, float def) {
+-			Float output = getFloatOrNull(cr, key);
+-			if (output != null) {
+-				return output.floatValue();
+-			} else {
+-				return def;
++			String v = getString(cr, key);
++			if (v != null) {
++				try { return Float.parseFloat(v); } catch (NumberFormatException ignored) {}
+ 			}
++			return def;
+ 		}
+ 	}
+ 
+-	public static class SettingNotFoundException extends AndroidException {}
++	public static class SettingNotFoundException extends AndroidException {
++		public SettingNotFoundException() {
++			super();
++		}
++		public SettingNotFoundException(String msg) {
++			super(msg);
++		}
++	}
+ 
+ 	public static boolean canDrawOverlays(Context context) {
+ 		return true;
+diff --git a/src/api-impl/android/view/Window.java b/src/api-impl/android/view/Window.java
+index 7012eabe..530c21e2 100644
+--- a/src/api-impl/android/view/Window.java
++++ b/src/api-impl/android/view/Window.java
+@@ -64,17 +64,38 @@ public class Window {
+ 		this.callback = callback;
+ 	}
+ 
+-	public void setContentView(View view) {
++	private void ensureWindowBackground() {
+ 		if (decorView.getBackground() == null) {
+ 			TypedArray ta = context.obtainStyledAttributes(new int[] {R.attr.windowBackground});
+ 			if (ta.hasValue(0))
+ 				setBackgroundDrawable(ta.getDrawable(0));
+ 			ta.recycle();
+ 		}
++	}
++
++	public void setContentView(View view) {
++		ensureWindowBackground();
+ 		decorView.removeAllViews();
+ 		decorView.addView(view);
+ 	}
+ 
++	public void setContentView(View view, ViewGroup.LayoutParams params) {
++		ensureWindowBackground();
++		decorView.removeAllViews();
++		if (params != null)
++			decorView.addView(view, params);
++		else
++			decorView.addView(view);
++	}
++
++	public void addContentView(View view, ViewGroup.LayoutParams params) {
++		ensureWindowBackground();
++		if (params != null)
++			decorView.addView(view, params);
++		else
++			decorView.addView(view);
++	}
++
+ 	public View getDecorView() {
+ 		return decorView;
+ 	}
+diff --git a/src/api-impl/meson.build b/src/api-impl/meson.build
+index a281dca3..fb14553d 100644
+--- a/src/api-impl/meson.build
++++ b/src/api-impl/meson.build
+@@ -74,6 +74,7 @@ srcs = [
+ 	'android/app/SharedPreferencesImpl.java',
+ 	'android/app/StatusBarManager.java',
+ 	'android/app/TabActivity.java',
++	'android/app/TaskStackBuilder.java',
+ 	'android/app/TimePickerDialog.java',
+ 	'android/app/UiModeManager.java',
+ 	'android/app/WallpaperManager.java',
+@@ -142,7 +143,9 @@ srcs = [
+ 	'android/content/SharedPreferences.java',
+ 	'android/content/SyncResult.java',
+ 	'android/content/SyncStats.java',
++	'android/content/SyncStatusObserver.java',
+ 	'android/content/UriMatcher.java',
++	'android/content/UriPermission.java',
+ 	'android/content/pm/ActivityInfo.java',
+ 	'android/content/pm/ApplicationInfo.java',
+ 	'android/content/pm/ComponentInfo.java',
+@@ -377,6 +380,7 @@ srcs = [
+ 	'android/media/projection/MediaProjectionManager.java',
+ 	'android/media/session/MediaController.java',
+ 	'android/media/session/MediaSession.java',
++	'android/media/VolumeProvider.java',
+ 	'android/media/session/MediaSessionManager.java',
+ 	'android/media/session/PlaybackState.java',
+ 	'android/media/tv/TvInputManager.java',
+@@ -459,6 +463,7 @@ srcs = [
+ 	'android/os/SystemClock.java',
+ 	'android/os/SystemProperties.java',
+ 	'android/os/Trace.java',
++	'android/os/SELinux.java',
+ 	'android/os/UserHandle.java',
+ 	'android/os/UserManager.java',
+ 	'android/os/VibrationEffect.java',
+@@ -486,6 +491,7 @@ srcs = [
+ 	'android/provider/Contacts.java',
+ 	'android/provider/ContactsContract.java',
+ 	'android/provider/DocumentsContract.java',
++	'android/provider/DocumentsProvider.java',
+ 	'android/provider/MediaStore.java',
+ 	'android/provider/Settings.java',
+ 	'android/provider/Telephony.java',
+diff --git a/src/libandroid/sharedmem.c b/src/libandroid/sharedmem.c
+new file mode 100644
+index 00000000..d02ef007
+--- /dev/null
++++ b/src/libandroid/sharedmem.c
+@@ -0,0 +1,69 @@
++#define _GNU_SOURCE
++#include <errno.h>
++#include <fcntl.h>
++#include <jni.h>
++#include <stddef.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++int ASharedMemory_create(const char *name, size_t size)
++{
++	int fd = memfd_create(name ? name : "ashmem", MFD_CLOEXEC | MFD_ALLOW_SEALING);
++	if (fd < 0)
++		return -1;
++	if (ftruncate(fd, (off_t)size) < 0) {
++		int saved = errno;
++		close(fd);
++		errno = saved;
++		return -1;
++	}
++	return fd;
++}
++
++size_t ASharedMemory_getSize(int fd)
++{
++	if (fd < 0)
++		return 0;
++	struct stat st;
++	if (fstat(fd, &st) < 0 || st.st_size < 0)
++		return 0;
++	return (size_t)st.st_size;
++}
++
++int ASharedMemory_setProt(int fd, int prot)
++{
++	if (fd < 0) {
++		errno = EINVAL;
++		return -1;
++	}
++	if ((prot & PROT_WRITE) == 0) {
++		if (fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK) < 0) {
++			if (errno != EINVAL && errno != EPERM)
++				return -1;
++		}
++	}
++	return 0;
++}
++
++int ASharedMemory_dupFromJava(JNIEnv *env, jobject sharedMemory)
++{
++	if (!env || !sharedMemory)
++		return -1;
++	jclass cls = (*env)->GetObjectClass(env, sharedMemory);
++	if (!cls)
++		return -1;
++	jmethodID getFd = (*env)->GetMethodID(env, cls, "getFd", "()I");
++	if (!getFd) {
++		(*env)->ExceptionClear(env);
++		return -1;
++	}
++	jint fd = (*env)->CallIntMethod(env, sharedMemory, getFd);
++	if ((*env)->ExceptionCheck(env)) {
++		(*env)->ExceptionClear(env);
++		return -1;
++	}
++	if (fd < 0)
++		return -1;
++	return fcntl(fd, F_DUPFD_CLOEXEC, 0);
++}
+diff --git a/src/main-executable/main.c b/src/main-executable/main.c
+index f88cbd51..504c2b4c 100644
+--- a/src/main-executable/main.c
++++ b/src/main-executable/main.c
+@@ -397,7 +397,7 @@ static void open(GtkApplication *app, GFile **files, gint nfiles, const gchar *h
+ 		const char *user_data_dir = g_get_user_data_dir();
+ 		if (user_data_dir) {
+ 			app_data_dir_base = g_strdup_printf("%s/android_translation_layer", user_data_dir);
+-			ret = mkdir(app_data_dir_base, DEFFILEMODE | S_IXUSR | S_IXGRP | S_IXOTH);
++			ret = g_mkdir_with_parents(app_data_dir_base, 0755);
+ 			if (ret) {
+ 				if (errno != EEXIST) {
+ 					fprintf(stderr, "error: ANDROID_APP_DATA_DIR not set, and the default directory (%s) couldn't be created (error: %s)\n", app_data_dir_base, strerror(errno));
+@@ -674,8 +674,13 @@ static void open(GtkApplication *app, GFile **files, gint nfiles, const gchar *h
+ 		return;
+ 	}
+ 
+-	if (!d->apk_instrumentation_class)
+-		gtk_window_set_title(GTK_WINDOW(window), package_name);
++	if (!d->apk_instrumentation_class) {
++		jstring label_jstr = J__Application__get_app_label(env, application_object);
++		const char *window_title = label_jstr ? _CSTRING(label_jstr) : NULL;
++		if ((*env)->ExceptionCheck(env))
++			(*env)->ExceptionClear(env);
++		gtk_window_set_title(GTK_WINDOW(window), (window_title && *window_title) ? window_title : package_name);
++	}
+ 	gtk_window_set_default_size(GTK_WINDOW(window), d->window_width, d->window_height);
+ 	g_signal_connect(window, "close-request", G_CALLBACK(app_exit), env);
+ 

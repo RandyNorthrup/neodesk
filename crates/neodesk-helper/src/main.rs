@@ -6,7 +6,6 @@
 //! Accepts a fixed set of actions and validates every argument before acting; no shell is ever used.
 //! Exit codes: `0` = success, `1` = action failed, `2` = invalid request refused (nothing done).
 
-mod android_ops;
 mod cluster_ops;
 mod device_ops;
 mod disk_ops;
@@ -949,10 +948,17 @@ fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), HelperError
 /// single Polkit-authenticated transaction.
 fn system_upgrade(env: &mut Environment<'_>) -> i32 {
     let code = (env.run)(&[PACMAN, "-Syu", "--noconfirm"]);
-    if code == 0 && !env.is_test_mock() && Path::new(FWUPDMGR).is_file() {
-        // Best-effort LVFS firmware update; fwupdmgr returns 2 when nothing is pending, so never
-        // fail the OS update transaction over firmware availability.
-        let _ = (env.run)(&[FWUPDMGR, "update", "-y", "--no-reboot-check"]);
+    if code == 0 && !env.is_test_mock() {
+        // Clean up the legacy `waydroid` package once upgrading to direct-on-Linux ATL leaves it
+        // installed solely as an unrequired orphan dependency (`#182`).
+        if Command::new(PACMAN).args(["-Qdtq", "waydroid"]).status().is_ok_and(|s| s.success()) {
+            let _ = (env.run)(&[PACMAN, "-Rns", "--noconfirm", "waydroid"]);
+        }
+        if Path::new(FWUPDMGR).is_file() {
+            // Best-effort LVFS firmware update; fwupdmgr returns 2 when nothing is pending, so never
+            // fail the OS update transaction over firmware availability.
+            let _ = (env.run)(&[FWUPDMGR, "update", "-y", "--no-reboot-check"]);
+        }
     }
     code
 }
@@ -1264,62 +1270,6 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
         }
         ["os-autofix", check_id] => {
             maint_ops::os_autofix(check_id, env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-init"] => {
-            android_ops::android_init(env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-start"] => {
-            android_ops::android_start(env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-boot-status"] => {
-            android_ops::android_boot_status(env);
-            Ok(EXIT_OK)
-        }
-        ["android-system-packages"] => {
-            android_ops::android_system_packages(env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-refresh-mounts"] => {
-            android_ops::android_refresh_mounts(env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-install-arm", translator] => {
-            android_ops::android_install_arm(translator, env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-enable-bluetooth"] => {
-            android_ops::android_enable_bluetooth(env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-configure-io", username] => {
-            android_ops::android_configure_io(username, env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-install-splits", staging_dir] => {
-            android_ops::android_install_splits(staging_dir, env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-uninstall", package_name] => {
-            android_ops::android_uninstall(package_name, env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-gsf-id"] => {
-            android_ops::android_gsf_id(env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-export-icon", package_name] => {
-            android_ops::android_export_icon(package_name, env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-fit-window", package_name, width, height] => {
-            android_ops::android_fit_window(package_name, width, height, env)?;
-            Ok(EXIT_OK)
-        }
-        ["android-sync-desktop", rest @ ..] => {
-            android_ops::android_sync_desktop(rest, env)?;
             Ok(EXIT_OK)
         }
         ["snapshot-create", reason] => {

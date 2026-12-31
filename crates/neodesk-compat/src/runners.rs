@@ -455,7 +455,8 @@ mod tests {
 
     #[test]
     fn runner_ui_labels_contain_no_compat_layer_jargon() {
-        const FORBIDDEN: &[&str] = &["wine", "proton", "waydroid", "winetricks", "dxvk", "vkd3d", "umu"];
+        const FORBIDDEN: &[&str] =
+            &["wine", "proton", "waydroid", "android-translation-layer", "winetricks", "dxvk", "vkd3d", "umu"];
         for kind in [
             RunnerKind::GeProton,
             RunnerKind::SteamProton,

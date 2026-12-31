@@ -4,7 +4,7 @@
 //! Native Host-Safe Linux BLE 5.2 Virtual HCI Bridge & Direct Kernel L2CAP ATT Engine (`H139`).
 //!
 //! Exposes a standard Bluetooth 5.2 HCI H4 Unix domain socket (`neodesk-compat --ble-bridge`) for
-//! Waydroid Android 13 (`android.hardware.bluetooth@1.1-service.neodesk`) and native tools:
+//! direct host-safe BLE peripheral access and native diagnostic tools:
 //! - **Zero disruption to host Bluetooth (`bluetoothd` / A2DP headphones):** Never claims
 //!   `HCI_CHANNEL_USER` on `hci0` or modifies controller ownership.
 //! - **Shared BLE Discovery via BlueZ D-Bus (`org.bluez`):** Runs LE-only passive discovery while
@@ -35,7 +35,7 @@ use neodesk_compat_core::ble_hci::{
     parse_bd_addr_le,
 };
 
-/// Default runtime Unix socket path for the Waydroid / NeoDesk BLE HCI bridge.
+/// Default runtime Unix socket path for the NeoDesk BLE HCI bridge.
 pub const DEFAULT_BLE_SOCKET_NAME: &str = "neodesk-ble-hci.sock";
 
 const AF_BLUETOOTH: c_int = 31;
@@ -825,16 +825,6 @@ fn execute_action(
     }
 }
 
-/// Resolve the Waydroid container-visible BLE HCI Unix socket path (`<waydroid_data>/neodesk-ble/hci.sock`),
-/// which Waydroid automatically bind-mounts at `/data/neodesk-ble/hci.sock` inside the Android container.
-#[must_use]
-pub fn waydroid_socket_path() -> Option<PathBuf> {
-    let data_home = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
-        std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".local/share"))
-    })?;
-    Some(data_home.join("waydroid/data/neodesk-ble/hci.sock"))
-}
-
 fn bind_unix_socket_0600(socket_path: &Path) -> Result<UnixListener, String> {
     if let Some(parent) = socket_path.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
@@ -862,33 +852,11 @@ fn accept_loop(listener: &UnixListener, bd_addr: [u8; 6]) {
 
 /// Run the NeoDesk BLE 5.2 Virtual HCI Unix socket bridge daemon until stopped.
 ///
-/// When invoked on the default `$XDG_RUNTIME_DIR` socket, also mirrors an owner-only (`0600`)
-/// socket inside `<waydroid_data>/neodesk-ble/hci.sock` (visible inside Android as
-/// `/data/neodesk-ble/hci.sock`) as soon as Waydroid's userdata directory exists.
-///
 /// # Errors
 /// Returns an error if creating parent directories or binding the primary Unix socket fails.
 pub fn run_ble_bridge(socket_path: &Path) -> Result<(), String> {
     let listener = bind_unix_socket_0600(socket_path)?;
     let bd_addr = read_host_bd_addr_le();
-
-    if socket_path == default_socket_path()
-        && let Some(wd_sock) = waydroid_socket_path()
-        && wd_sock != socket_path
-    {
-        let _ = thread::Builder::new().name("neodesk-ble-waydroid".to_owned()).spawn(move || {
-            let Some(wd_data_root) = wd_sock.parent().and_then(Path::parent) else {
-                return;
-            };
-            while !wd_data_root.is_dir() {
-                thread::sleep(Duration::from_secs(5));
-            }
-            if let Ok(wd_listener) = bind_unix_socket_0600(&wd_sock) {
-                accept_loop(&wd_listener, bd_addr);
-            }
-        });
-    }
-
     accept_loop(&listener, bd_addr);
     Ok(())
 }

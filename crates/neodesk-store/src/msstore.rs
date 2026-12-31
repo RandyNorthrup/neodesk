@@ -1225,9 +1225,9 @@ pub fn list_installed_msstore() -> Vec<AppEntry> {
     out
 }
 
-/// List all installed Google Play / Android apps from `$XDG_DATA_HOME/applications/neodesk-android-*.desktop`.
+/// List all installed mobile apps from `$XDG_DATA_HOME/applications/neodesk-android-*.desktop`.
 #[must_use]
-pub fn list_installed_play_apps() -> Vec<AppEntry> {
+pub fn list_installed_android_apps() -> Vec<AppEntry> {
     let Ok(dirs) = paths::resolve() else { return Vec::new() };
     let apps_dir = dirs.data_home.join("applications");
     let Ok(read) = fs::read_dir(apps_dir) else { return Vec::new() };
@@ -1251,15 +1251,15 @@ pub fn list_installed_play_apps() -> Vec<AppEntry> {
             .find_map(|l| l.strip_prefix("Icon="))
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("org.neodesk.GooglePlayStore")
+            .unwrap_or("application-x-executable")
             .to_owned();
         out.push(AppEntry {
             package: pkg.to_owned(),
             title,
-            summary: format!("{pkg} · Installed from Google Play"),
-            repo: "google-play".to_owned(),
+            summary: format!("{pkg} · Installed mobile app"),
+            repo: "mobile-app".to_owned(),
             version: "Installed".to_owned(),
-            source: PackageSource::AndroidPlay,
+            source: PackageSource::AndroidApp,
             installed: true,
             system: false,
             icon,

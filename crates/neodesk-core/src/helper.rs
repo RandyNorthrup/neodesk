@@ -53,7 +53,7 @@ pub const PROTECTED: [&str; 20] = [
 ///
 /// Installed automatically by `packaging/arch/PKGBUILD` (`depends`) and enforced during first-run setup
 /// (`neodesk-setup` -> `neodesk-helper install-system-components`).
-pub const MANDATORY_SYSTEM_PACKAGES: [&str; 53] = [
+pub const MANDATORY_SYSTEM_PACKAGES: [&str; 54] = [
     "xorg-xwayland",
     "wine",
     "wine-mono",
@@ -80,6 +80,7 @@ pub const MANDATORY_SYSTEM_PACKAGES: [&str; 53] = [
     "upower",
     "fprintd",
     "bubblewrap",
+    "passt",
     "wf-recorder",
     "ffmpeg",
     "gst-plugins-good",
@@ -156,7 +157,7 @@ const CORE_OS_PACKAGES: &[&str] = &[
     "efibootmgr",
     "mkinitcpio",
     "btrfs-progs",
-    "waydroid",
+    "android-translation-layer-neodesk",
     "intel-ucode",
     "amd-ucode",
     "intel-media-driver",
@@ -187,8 +188,6 @@ const CORE_OS_PACKAGES: &[&str] = &[
     "ifuse",
     "android-udev",
     "android-tools",
-    "waydroid",
-    "python-pyclip",
     "udisks2",
     "bolt",
     "fwupd",
@@ -270,8 +269,6 @@ pub fn is_mandatory_app_id(app_id: &str) -> bool {
     stem.starts_with("org.neodesk.")
         || stem == "neodesk"
         || stem.starts_with("neodesk-")
-        || stem == "waydroid"
-        || stem.starts_with("waydroid.")
         || matches!(stem, "cups" | "system-config-printer" | "avahi-discover" | "bssh" | "bvnc")
 }
 
@@ -447,7 +444,9 @@ mod tests {
             "bluez",
             "bluez-utils",
             "plymouth",
-            "waydroid",
+            "bubblewrap",
+            "passt",
+            "android-translation-layer-neodesk",
         ] {
             assert!(is_protected_package(pkg), "expected {pkg} to be protected");
         }

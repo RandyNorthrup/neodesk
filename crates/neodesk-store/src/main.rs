@@ -33,9 +33,6 @@ fn parse_launch_mode() -> LaunchMode {
         if arg == "--msstore-app" || arg == "--msstore" || arg == "--microsoft-store" {
             return LaunchMode::MicrosoftStoreApp;
         }
-        if arg == "--play" || arg == "--google-play" {
-            return LaunchMode::AppStore(catalog::Category::GooglePlay);
-        }
         if arg == "--category"
             && let Some(val) = iter.next()
         {
@@ -48,7 +45,6 @@ fn parse_launch_mode() -> LaunchMode {
                 "office" | "productivity" => LaunchMode::AppStore(catalog::Category::Productivity),
                 "utilities" => LaunchMode::AppStore(catalog::Category::Utilities),
                 "msstore" | "microsoft" | "microsoft-store" => LaunchMode::MicrosoftStoreApp,
-                "play" | "google-play" | "android" => LaunchMode::AppStore(catalog::Category::GooglePlay),
                 "installed" => LaunchMode::AppStore(catalog::Category::Installed),
                 "updates" => LaunchMode::AppStore(catalog::Category::Updates),
                 _ => LaunchMode::AppStore(catalog::Category::Featured),

@@ -48,7 +48,6 @@ use smithay::wayland::drm_syncobj::DrmSyncobjState;
 use smithay::wayland::fifo::{FifoBarrierCachedState, FifoManagerState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
-use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::input_method::{InputMethodManagerState, PopupSurface as InputMethodPopupSurface};
 use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState;
@@ -129,6 +128,22 @@ impl ClientState {
     pub const fn is_sandboxed(&self) -> bool {
         self.security_context.is_some()
     }
+
+    /// Authoritative compositor-enforced window class for sandboxed clients (`wp_security_context_v1`).
+    ///
+    /// Returns `Some(...)` for every client connected via a security-context listener so native code
+    /// inside a sandbox can never forge another application's `xdg_toplevel.app_id` (`wm_class`) to
+    /// hijack pinned dock entries, switchers, or window-grouping metadata.
+    #[must_use]
+    pub fn sandbox_bound_app_id(&self) -> Option<String> {
+        let ctx = self.security_context.as_ref()?;
+        if let Some(app_id) = ctx.app_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(app_id.to_owned());
+        }
+        let engine = ctx.sandbox_engine.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("unknown");
+        let instance = ctx.instance_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("unknown");
+        Some(format!("sandbox:{engine}:{instance}"))
+    }
 }
 
 impl ClientData for ClientState {
@@ -197,6 +212,9 @@ pub struct ManagedWindow {
     pub focus_rank: u64,
     /// First non-empty app ID observed when the window mapped.
     pub initial_class: String,
+    /// Authoritative `wp_security_context_v1` app ID when created by a sandboxed Wayland client
+    /// (overrides client-controlled `xdg_toplevel.app_id` across IPC, dock, switcher, and foreign toplevels).
+    pub sandbox_app_id: Option<String>,
     /// `ext-foreign-toplevel-list-v1` handle broadcast to bars/docks/switchers.
     pub foreign_handle: Option<ForeignToplevelHandle>,
     /// Where the window's frame (its geometry) last was on screen: reported while it sits on another workspace,
@@ -231,6 +249,9 @@ pub struct ManagedWindow {
     pub floating_size: Option<Size<i32, Logical>>,
     /// Active smooth geometry morph & GPU snapshot cross-dissolve transition (`H190`).
     pub transition: Option<WindowTransition>,
+    /// Single-use host-issued activation grant (`(issued_at, user_key_epoch)`) waiting for a
+    /// sandboxed window's first visible non-zero-alpha buffer commit (`#182`).
+    pub pending_host_activation: Option<(Instant, u64)>,
 }
 
 impl ManagedWindow {
@@ -238,6 +259,53 @@ impl ManagedWindow {
     #[must_use]
     pub fn active_visual_rect(&self, now: Instant) -> Option<Rectangle<i32, Logical>> {
         self.transition.filter(|tr| tr.is_active(now)).map(|tr| tr.current_rect_i32(now))
+    }
+
+    /// Whether this window belongs to a `wp_security_context_v1` sandboxed Wayland client.
+    #[must_use]
+    pub const fn is_sandboxed(&self) -> bool {
+        self.sandbox_app_id.is_some()
+    }
+
+    /// Whether a sandboxed window currently has a mapped, non-zero-alpha, non-tiny Wayland surface
+    /// (ignoring `minimised` so validated host activations and restore paths can check eligibility
+    /// atomically before unminimising). Always `true` for unsandboxed host windows.
+    #[must_use]
+    pub fn has_visible_sandbox_surface(&self) -> bool {
+        if !self.is_sandboxed() {
+            return true;
+        }
+        if self.mapping != SurfaceMappingState::Mapped {
+            return false;
+        }
+        let Some(surface) = self.window.wl_surface() else {
+            return false;
+        };
+        let alpha_zero = with_states(&surface, |states| {
+            states.cached_state.get::<AlphaModifierSurfaceCachedState>().current().multiplier() == Some(0)
+        });
+        if alpha_zero {
+            return false;
+        }
+        let has_buffer =
+            smithay::backend::renderer::utils::with_renderer_surface_state(&surface, |s| s.buffer().is_some())
+                .unwrap_or(false);
+        if !has_buffer {
+            return false;
+        }
+        let geo = self.window.geometry().size;
+        geo.w > 4 && geo.h > 4
+    }
+
+    /// Whether a sandboxed window is currently non-minimised and has a visibly mapped,
+    /// non-zero-alpha, non-tiny surface eligible to receive keyboard focus. Always `true` for
+    /// unsandboxed host windows.
+    #[must_use]
+    pub fn is_visibly_focusable(&self) -> bool {
+        if !self.is_sandboxed() {
+            return true;
+        }
+        !self.minimised && self.has_visible_sandbox_surface()
     }
     /// Whether this window is currently visible (neither minimised nor unmapped by a null buffer).
     #[must_use]
@@ -251,9 +319,13 @@ impl ManagedWindow {
         matches!(self.mapping, SurfaceMappingState::Unmapped)
     }
 
-    /// Current app ID (`xdg_toplevel.app_id` or X11 `WM_CLASS`).
+    /// Current app ID (`wp_security_context_v1` bound app ID for sandboxed clients, otherwise
+    /// `xdg_toplevel.app_id` or X11 `WM_CLASS`).
     #[must_use]
     pub fn app_id(&self) -> String {
+        if let Some(ref bound) = self.sandbox_app_id {
+            return bound.clone();
+        }
         if let Some(x11) = self.window.x11_surface() {
             return x11.class();
         }
@@ -438,10 +510,8 @@ impl ManagedWindow {
     #[must_use]
     pub fn is_floating_dialog_identity(app_id: &str, title: &str) -> bool {
         let lower_id = app_id.trim().to_ascii_lowercase();
-        if matches!(
-            lower_id.as_str(),
-            "kdialog" | "zenity" | "yad" | "gcr-prompter" | "neodesk-filechooser" | "waydroid.inputmethod"
-        ) || lower_id.starts_with("xdg-desktop-portal")
+        if matches!(lower_id.as_str(), "kdialog" | "zenity" | "yad" | "gcr-prompter" | "neodesk-filechooser")
+            || lower_id.starts_with("xdg-desktop-portal")
             || lower_id.starts_with("org.freedesktop.impl.portal")
             || lower_id.starts_with("polkit-")
             || lower_id.starts_with("pinentry")
@@ -793,9 +863,7 @@ pub struct NeoDeskComp {
     pub session_lock_state: SessionLockManagerState,
     /// `ext-idle-notify-v1` idle notification state (drives `neodesk-idle`).
     pub idle_notifier_state: IdleNotifierState<Self>,
-    /// `zwp-idle-inhibit-v1` idle inhibition manager state.
-    pub idle_inhibit_state: IdleInhibitManagerState,
-    /// Surfaces currently holding an active `zwp_idle_inhibitor_v1`.
+    /// Unsandboxed surfaces currently holding an active `zwp_idle_inhibitor_v1`.
     pub idle_inhibitors: Vec<WlSurface>,
     /// `zwp-text-input-v3` state (IME and OSK text insertion).
     pub text_input_state: TextInputManagerState,
@@ -855,6 +923,9 @@ pub struct NeoDeskComp {
     pub xdg_system_bell_state: XdgSystemBellState,
     /// `wp_security_context_manager_v1` sandboxed client isolation manager (Flatpak / Bubblewrap).
     pub security_context_state: SecurityContextState,
+    /// Monotonic counter bumped on user keystrokes and explicit window-focus changes so pending
+    /// background host launch activations cannot steal keyboard focus after the user interacts elsewhere.
+    pub user_key_epoch: u64,
     /// `zwp_input_method_manager_v2` native CJK / IME engine manager (Fcitx5 / `IBus`).
     pub input_method_state: InputMethodManagerState,
     /// Active input-method candidate popup surfaces tracked for redraws.
@@ -1006,14 +1077,14 @@ impl NeoDeskComp {
         let compositor_state = CompositorState::new::<Self>(&display_handle);
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
-        let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
+        let unsandboxed = |client: &smithay::reexports::wayland_server::Client| {
+            client.get_data::<ClientState>().is_none_or(|d| !d.is_sandboxed())
+        };
+        let layer_shell_state = WlrLayerShellState::new_with_filter::<Self, _>(&display_handle, unsandboxed);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&display_handle);
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&display_handle);
-        let unsandboxed = |client: &smithay::reexports::wayland_server::Client| {
-            client.get_data::<ClientState>().is_none_or(|d| !d.is_sandboxed())
-        };
         let ext_data_control_state =
             ExtDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), unsandboxed);
         let wlr_data_control_state =
@@ -1045,7 +1116,6 @@ impl NeoDeskComp {
             wlr_data_control_state,
             session_lock_state: SessionLockManagerState::new::<Self, _>(&display_handle, unsandboxed),
             idle_notifier_state: IdleNotifierState::new(&display_handle, loop_handle.clone()),
-            idle_inhibit_state: IdleInhibitManagerState::new::<Self>(&display_handle),
             idle_inhibitors: Vec::new(),
             text_input_state: TextInputManagerState::new::<Self>(&display_handle),
             virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&display_handle, unsandboxed),
@@ -1076,12 +1146,16 @@ impl NeoDeskComp {
             xdg_toplevel_tag_state: XdgToplevelTagManager::new::<Self>(&display_handle),
             xdg_system_bell_state: XdgSystemBellState::new::<Self>(&display_handle),
             security_context_state: SecurityContextState::new::<Self, _>(&display_handle, unsandboxed),
+            user_key_epoch: 0,
             input_method_state: InputMethodManagerState::new::<Self, _>(&display_handle, unsandboxed),
             input_method_popups: Vec::new(),
             drm_lease_states: HashMap::new(),
             active_drm_leases: HashMap::new(),
             drm_lease_request_fn: None,
-            foreign_toplevel_list_state: ForeignToplevelListState::new::<Self>(&display_handle),
+            foreign_toplevel_list_state: ForeignToplevelListState::new_with_filter::<Self>(
+                &display_handle,
+                unsandboxed,
+            ),
             xwayland_shell_state: XWaylandShellState::new::<Self>(&display_handle),
             xwm: None,
             xwayland_client: None,
@@ -2139,6 +2213,23 @@ impl NeoDeskComp {
         self.idle_notifier_state.notify_activity(&self.seat);
     }
 
+    /// Register an active idle inhibitor for an unsandboxed surface (`zwp_idle_inhibit_manager_v1`).
+    pub fn inhibit_idle(&mut self, surface: WlSurface) {
+        if surface.client().is_some_and(|c| c.get_data::<ClientState>().is_some_and(ClientState::is_sandboxed)) {
+            return;
+        }
+        if !self.idle_inhibitors.iter().any(|s| s.id() == surface.id()) {
+            self.idle_inhibitors.push(surface);
+        }
+        self.sync_idle_inhibitors();
+    }
+
+    /// Remove an active idle inhibitor for `surface` (`zwp_idle_inhibitor_v1`).
+    pub fn uninhibit_idle(&mut self, surface: &WlSurface) {
+        self.idle_inhibitors.retain(|s| s.id() != surface.id());
+        self.sync_idle_inhibitors();
+    }
+
     /// Prune dead idle-inhibitor surfaces and synchronize `ext-idle-notify-v1` inhibition state.
     pub fn sync_idle_inhibitors(&mut self) {
         self.idle_inhibitors.retain(IsAlive::alive);
@@ -2179,9 +2270,14 @@ impl NeoDeskComp {
     pub fn register_window(&mut self, window: Window) -> String {
         let id = self.next_window_id;
         self.next_window_id = self.next_window_id.saturating_add(1);
-        let rank = self.bump_focus_rank();
         let address = format!("0x{id:x}");
         let workspace = self.parent_workspace_for_window(&window).unwrap_or_else(|| self.active_workspace.clone());
+        let sandbox_app_id = window
+            .toplevel()
+            .and_then(|t| self.display_handle.get_client(t.wl_surface().id()).ok())
+            .and_then(|c| c.get_data::<ClientState>().and_then(ClientState::sandbox_bound_app_id));
+        let is_sandboxed = sandbox_app_id.is_some();
+        let rank = if is_sandboxed { 0 } else { self.bump_focus_rank() };
         let mut managed = ManagedWindow {
             id,
             address: address.clone(),
@@ -2192,6 +2288,7 @@ impl NeoDeskComp {
             fullscreen: false,
             focus_rank: rank,
             initial_class: String::new(),
+            sandbox_app_id,
             foreign_handle: None,
             last_frame: None,
             last_size_bounds: (Size::default(), Size::default()),
@@ -2212,6 +2309,7 @@ impl NeoDeskComp {
             floating_pos: None,
             floating_size: None,
             transition: None,
+            pending_host_activation: None,
         };
         managed.initial_class = managed.app_id();
         let target_ws = managed.workspace.clone();
@@ -2223,16 +2321,58 @@ impl NeoDeskComp {
         self.space.map_element(window, (0, 0), true);
         self.sync_space();
         let wire = self.windows.iter().find(|w| w.address == address).map(|m| self.wire_window_for(m));
-        if target_ws == self.active_workspace {
-            self.focus_window_by_address(&address);
-        } else {
-            // Keep the user on their current workspace and pulse the background workspace indicator.
-            self.mark_workspace_urgent(&target_ws);
+        if !is_sandboxed {
+            if target_ws == self.active_workspace {
+                self.focus_window_by_address(&address);
+            } else {
+                // Keep the user on their current workspace and pulse the background workspace indicator.
+                self.mark_workspace_urgent(&target_ws);
+            }
         }
         if let Some(w) = wire {
             self.emit_event(&Event::WindowOpened { window: w });
         }
         address
+    }
+
+    /// True if `surface` currently holds Wayland keyboard focus on the compositor seat.
+    #[must_use]
+    pub fn has_keyboard_focus(&self, surface: &WlSurface) -> bool {
+        self.seat
+            .get_keyboard()
+            .and_then(|k| k.current_focus())
+            .and_then(|t| t.wl_surface().map(|s| s.id()))
+            .is_some_and(|id| id == surface.id())
+    }
+
+    /// Authoritative `wp_security_context_v1` app ID of the window currently holding Wayland keyboard focus, if any.
+    #[must_use]
+    pub fn focused_sandbox_app_id(&self) -> Option<String> {
+        let focused_id =
+            self.seat.get_keyboard().and_then(|k| k.current_focus()).and_then(|t| t.wl_surface().map(|s| s.id()))?;
+        self.windows
+            .iter()
+            .find(|m| m.window.wl_surface().is_some_and(|s| s.id() == focused_id))
+            .and_then(|m| m.sandbox_app_id.clone())
+    }
+
+    /// Whether a newly visibly mapped sandboxed window at `idx` holds an explicit host/user activation
+    /// grant or belongs to the already-focused sandboxed app (`#182`).
+    fn can_auto_focus_sandbox_window(&mut self, idx: usize) -> bool {
+        let pending = self.windows[idx].pending_host_activation.take();
+        if self.is_locked()
+            || self.windows[idx].workspace != self.active_workspace
+            || !self.windows[idx].is_visibly_focusable()
+        {
+            return false;
+        }
+        if pending.is_some_and(|(at, epoch)| at.elapsed() <= Duration::from_secs(15) && epoch == self.user_key_epoch) {
+            return true;
+        }
+        self.windows[idx]
+            .sandbox_app_id
+            .as_deref()
+            .is_some_and(|id| self.focused_sandbox_app_id().as_deref() == Some(id))
     }
 
     /// Synchronize a Wayland `xdg_toplevel`'s mapped/unmapped state on every `wl_surface.commit`.
@@ -2249,6 +2389,7 @@ impl NeoDeskComp {
         else {
             return;
         };
+        let is_sandboxed = self.windows[idx].is_sandboxed();
         if has_buffer {
             if self.windows[idx].is_unmapped() {
                 let address = self.windows[idx].address.clone();
@@ -2265,7 +2406,9 @@ impl NeoDeskComp {
                 self.space.map_element(win, (0, 0), true);
                 self.relayout_workspace();
                 let wire = self.wire_window_for(&self.windows[idx]);
-                self.focus_window_by_address(&address);
+                if !is_sandboxed || self.can_auto_focus_sandbox_window(idx) {
+                    self.focus_window_by_address(&address);
+                }
                 self.emit_event(&Event::WindowOpened { window: wire });
                 self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
                 self.needs_redraw = true;
@@ -2273,17 +2416,26 @@ impl NeoDeskComp {
                 // First non-null buffer commit (`#120`): the window is now ready to paint at its
                 // provisional tile size, so bring it on top and run normal dwindle layout now
                 // (never shrinking neighbors earlier while it still had no picture).
+                let address = self.windows[idx].address.clone();
                 self.windows[idx].mapping = SurfaceMappingState::Mapped;
                 let win = self.windows[idx].window.clone();
                 self.space.raise_element(&win, false);
                 self.relayout_workspace();
+                if is_sandboxed && self.can_auto_focus_sandbox_window(idx) {
+                    self.focus_window_by_address(&address);
+                }
                 self.needs_redraw = true;
             } else {
                 self.windows[idx].mapping = SurfaceMappingState::Mapped;
+                if is_sandboxed && self.has_keyboard_focus(root) && !self.windows[idx].is_visibly_focusable() {
+                    // A sandboxed client that hides itself (e.g. `wp_alpha_modifier_v1` multiplier = 0
+                    // or shrinking to <= 4x4) must lose keyboard focus immediately.
+                    self.windows[idx].focus_rank = 0;
+                    self.focus_top_on_active_workspace();
+                }
             }
         } else if self.windows[idx].mapping == SurfaceMappingState::Mapped {
             let address = self.windows[idx].address.clone();
-            let was_waydroid = self.windows[idx].app_id().starts_with("waydroid.");
             let win = self.windows[idx].window.clone();
             let handle = self.windows[idx].foreign_handle.take();
             self.windows[idx].mapping = SurfaceMappingState::Unmapped;
@@ -2296,9 +2448,6 @@ impl NeoDeskComp {
             self.emit_event(&Event::WindowClosed { address });
             self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
             self.relayout_workspace();
-            if was_waydroid {
-                self.resync_active_waydroid_display();
-            }
             self.focus_top_on_active_workspace();
             self.needs_redraw = true;
         } else if self.windows[idx].is_unmapped() {
@@ -2330,7 +2479,6 @@ impl NeoDeskComp {
     fn remove_window_at(&mut self, idx: usize) {
         let parent_addr = self.windows.get(idx).and_then(|m| self.parent_address_for_window(&m.window));
         let removed = self.windows.remove(idx);
-        let was_waydroid = removed.app_id().starts_with("waydroid.");
         self.space.unmap_elem(&removed.window);
         if let Some(ref handle) = removed.foreign_handle {
             self.foreign_toplevel_list_state.remove_toplevel(handle);
@@ -2340,9 +2488,6 @@ impl NeoDeskComp {
             self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
         }
         self.relayout_workspace();
-        if was_waydroid {
-            self.resync_active_waydroid_display();
-        }
         // When a floating child/modal dialog closes, return keyboard focus directly to its parent window.
         let focused_parent = parent_addr.as_deref().is_some_and(|addr| {
             self.windows.iter().any(|m| m.address == addr && m.is_visible() && m.workspace == self.active_workspace)
@@ -3062,6 +3207,9 @@ impl NeoDeskComp {
     ) {
         if key_state == KeyState::Pressed {
             self.last_input_was_touch = false;
+            if self.seat.get_keyboard().and_then(|k| k.current_focus()).is_some() {
+                self.user_key_epoch = self.user_key_epoch.wrapping_add(1);
+            }
             self.sync_touch_osk();
         }
         let prefs = self.input_prefs.clone();
@@ -3478,18 +3626,7 @@ impl NeoDeskComp {
     pub fn wire_window_for(&self, m: &ManagedWindow) -> WireWindow {
         let pid = self.client_pid_for(m);
         let floating = self.window_is_floating_child(m);
-        // Waydroid's Wayland subsurface bbox lags behind compositor tiling and carries a +12 px
-        // decoration outset until `am task resize` completes; report the authoritative compositor
-        // tile rect for tiled `waydroid.*` windows so desktop sync never drifts (`H272`).
-        let frame = if !floating && !m.fullscreen && m.app_id().starts_with("waydroid.") {
-            m.pending_tile_loc
-                .map(|p| Rectangle::new(p.location, p.size))
-                .or(m.tile_rect)
-                .or_else(|| self.space.element_geometry(&m.window))
-                .or(m.last_frame)
-        } else {
-            self.space.element_geometry(&m.window).or(m.last_frame)
-        };
+        let frame = self.space.element_geometry(&m.window).or(m.last_frame);
         let monitor = self.monitor_of_workspace(&m.workspace);
         let mut wire = m.to_wire(pid, monitor, frame);
         wire.floating = floating;
@@ -3656,6 +3793,9 @@ impl NeoDeskComp {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
+        if self.windows[idx].is_sandboxed() && !self.windows[idx].has_visible_sandbox_surface() {
+            return false;
+        }
         let target_ws = self.windows[idx].workspace.clone();
         if self.windows[idx].minimised {
             self.windows[idx].minimised = false;
@@ -3668,6 +3808,7 @@ impl NeoDeskComp {
             }
         }
         self.clear_workspace_urgent(&target_ws);
+        self.user_key_epoch = self.user_key_epoch.wrapping_add(1);
         let rank = self.bump_focus_rank();
         self.windows[idx].focus_rank = rank;
         let window = self.windows[idx].window.clone();
@@ -3696,12 +3837,27 @@ impl NeoDeskComp {
         if self.is_locked() {
             return;
         }
-        // Deactivate any previously active X11 windows before activating the new target.
+        // Deactivate any previously active X11 windows and update Activated state on sandboxed toplevels.
         for managed in &self.windows {
-            if managed.window != *window
-                && let Some(x11) = managed.window.x11_surface()
+            if managed.window != *window {
+                if let Some(x11) = managed.window.x11_surface() {
+                    let _ = x11.set_activated(false);
+                }
+                if managed.is_sandboxed()
+                    && let Some(toplevel) = managed.window.toplevel()
+                {
+                    let changed = toplevel.with_pending_state(|st| st.states.unset(xdg_toplevel::State::Activated));
+                    if changed {
+                        toplevel.send_pending_configure();
+                    }
+                }
+            } else if managed.is_sandboxed()
+                && let Some(toplevel) = managed.window.toplevel()
             {
-                let _ = x11.set_activated(false);
+                let changed = toplevel.with_pending_state(|st| st.states.set(xdg_toplevel::State::Activated));
+                if changed {
+                    toplevel.send_pending_configure();
+                }
             }
         }
         if let Some(x11) = window.x11_surface() {
@@ -3874,32 +4030,9 @@ impl NeoDeskComp {
         self.clear_workspace_urgent(workspace);
         self.effects.start_workspace_slide(if new_num >= old_num { 1.0 } else { -1.0 });
         self.sync_space();
-        self.resync_active_waydroid_display();
         self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
         self.focus_top_on_active_workspace();
         self.needs_redraw = true;
-    }
-
-    /// Re-send `xdg_toplevel.configure` to the largest visible tiled `waydroid.*` window on the
-    /// active workspace so Waydroid's shared Android `Display 0` always matches the active
-    /// workspace's tile dimensions after workspace switches or sibling Android window closes (`H272`).
-    fn resync_active_waydroid_display(&self) {
-        let ws = &self.active_workspace;
-        let largest = self
-            .windows
-            .iter()
-            .filter(|m| m.is_visible() && m.workspace == *ws && m.app_id().starts_with("waydroid."))
-            .filter_map(|m| {
-                let sz = m.pending_tile_loc.map(|p| p.size).or_else(|| m.tile_rect.map(|r| r.size))?;
-                Some((i64::from(sz.w) * i64::from(sz.h), m.window.clone()))
-            })
-            .max_by_key(|(area, _)| *area)
-            .map(|(_, win)| win);
-        if let Some(win) = largest
-            && let Some(toplevel) = win.toplevel()
-        {
-            toplevel.send_configure();
-        }
     }
 
     /// Whether `managed` should float as a child/transient/dialog window rather than claim a tiled grid slot.
@@ -4197,7 +4330,6 @@ impl NeoDeskComp {
         let mut floating_children: Vec<(u64, Window)> = Vec::new();
         let mut transition_updates: Vec<(String, Option<WindowTransition>)> = Vec::new();
         let mut geometry_events: Vec<(String, String, i32, i32)> = Vec::new();
-        let mut waydroid_tiled: Vec<(String, i32, i32, bool)> = Vec::new();
         let now = Instant::now();
         let active_resize_on_ws = self.active_grab.as_ref().is_some_and(|g| match &g.mode {
             GrabMode::SplitResize { workspace: ws, .. } => ws == workspace,
@@ -4427,14 +4559,6 @@ impl NeoDeskComp {
                 if prev_target_size != Some(target_size) && target_size.w > 0 && target_size.h > 0 {
                     geometry_events.push((managed.address.clone(), app_id.clone(), target_size.w, target_size.h));
                 }
-                if initial_done && app_id.starts_with("waydroid.") {
-                    waydroid_tiled.push((
-                        managed.address.clone(),
-                        target_size.w,
-                        target_size.h,
-                        configured_serial.is_some(),
-                    ));
-                }
                 let transition = maybe_transition(prev_visual_f64, target_rect, &managed.address, &mut next_gen);
                 let clear_stale_transition = managed.transition.is_some()
                     && prev_visual_f64.is_some_and(|from| {
@@ -4530,22 +4654,6 @@ impl NeoDeskComp {
                 let _ = x11.configure(target_rect);
             }
         }
-        // Waydroid shares one Android Display 0 across multi-window toplevels and hotplugs it to
-        // the LAST `xdg_toplevel.configure` received. Only when a smaller `waydroid.*` window was
-        // actually configured after a larger one during THIS relayout, send a final configure to
-        // the largest one last so Display 0 stays big enough for every tile without redundant
-        // hotplugs on unrelated relayouts (`H272`).
-        if waydroid_tiled.len() >= 2
-            && let Some((largest_idx, (largest_addr, lw, lh, _))) =
-                waydroid_tiled.iter().enumerate().max_by_key(|(_, (_, w, h, _))| i64::from(*w) * i64::from(*h))
-            && waydroid_tiled[largest_idx + 1..]
-                .iter()
-                .any(|(_, w, h, configured)| *configured && (*w != *lw || *h != *lh))
-            && let Some(m) = self.windows.iter().find(|w| w.address == *largest_addr)
-            && let Some(toplevel) = m.window.toplevel()
-        {
-            toplevel.send_configure();
-        }
         self.transition_generation = next_gen;
         floating_children.sort_by_key(|(rank, _)| *rank);
         for (_, child_win) in floating_children {
@@ -4575,47 +4683,6 @@ impl NeoDeskComp {
             self.emit_event(&Event::WindowGeometryChanged { address, wm_class, width, height });
         }
         self.needs_redraw = true;
-    }
-
-    /// After sending the initial configure for a newly committed `waydroid.*` window, ensure any
-    /// larger sibling `waydroid.*` window on the same workspace is configured last so Android's
-    /// shared Display 0 is never shrunk below the largest visible tile (`H272`).
-    pub fn ensure_largest_waydroid_configured_last(&mut self, newly_configured_surface: &WlSurface) {
-        let Some(new_m) = self
-            .windows
-            .iter()
-            .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == newly_configured_surface.id()))
-        else {
-            return;
-        };
-        if !new_m.app_id().starts_with("waydroid.") {
-            return;
-        }
-        let ws = new_m.workspace.clone();
-        let new_addr = new_m.address.clone();
-        let new_area = new_m
-            .pending_tile_loc
-            .map(|p| p.size)
-            .or_else(|| new_m.tile_rect.map(|r| r.size))
-            .map_or(0_i64, |s| i64::from(s.w) * i64::from(s.h));
-        let largest_sibling = self
-            .windows
-            .iter()
-            .filter(|m| {
-                m.is_visible() && m.workspace == ws && m.address != new_addr && m.app_id().starts_with("waydroid.")
-            })
-            .filter_map(|m| {
-                let sz = m.pending_tile_loc.map(|p| p.size).or_else(|| m.tile_rect.map(|r| r.size))?;
-                let area = i64::from(sz.w) * i64::from(sz.h);
-                (area > new_area).then_some((area, m.window.clone()))
-            })
-            .max_by_key(|(area, _)| *area)
-            .map(|(_, win)| win);
-        if let Some(win) = largest_sibling
-            && let Some(toplevel) = win.toplevel()
-        {
-            toplevel.send_configure();
-        }
     }
 
     /// Apply a deferred synchronized tile relocation on the exact commit where the client attaches its resized buffer.
@@ -4998,17 +5065,17 @@ impl NeoDeskComp {
 
     /// Focus the most recently focused visible window on the active workspace (or clear focus if none).
     pub fn focus_top_on_active_workspace(&mut self) {
+        let eligible = |m: &&ManagedWindow| {
+            m.is_visible()
+                && m.workspace == self.active_workspace
+                && (!m.is_sandboxed() || (m.is_visibly_focusable() && m.focus_rank > 0))
+        };
         let next = self
             .windows
             .iter()
-            .filter(|m| m.is_visible() && !m.is_auxiliary_tiny() && m.workspace == self.active_workspace)
+            .filter(|m| eligible(m) && !m.is_auxiliary_tiny())
             .max_by_key(|m| m.focus_rank)
-            .or_else(|| {
-                self.windows
-                    .iter()
-                    .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
-                    .max_by_key(|m| m.focus_rank)
-            })
+            .or_else(|| self.windows.iter().filter(eligible).max_by_key(|m| m.focus_rank))
             .map(|m| (m.address.clone(), m.window.clone(), self.wire_window_for(m)));
         if let Some((_, window, wire)) = next {
             self.apply_window_keyboard_focus(&window);
@@ -5033,7 +5100,11 @@ impl NeoDeskComp {
     pub fn focused_window_address(&self) -> Option<String> {
         self.windows
             .iter()
-            .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
+            .filter(|m| {
+                m.is_visible()
+                    && m.workspace == self.active_workspace
+                    && (!m.is_sandboxed() || (m.is_visibly_focusable() && m.focus_rank > 0))
+            })
             .max_by_key(|m| m.focus_rank)
             .map(|m| m.address.clone())
     }

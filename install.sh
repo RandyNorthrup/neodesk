@@ -219,6 +219,43 @@ install_ggml_rpc() {
 	sudo pacman -U --noconfirm "$rpc_work"/ggml-rpc-neodesk-*.pkg.tar.zst
 }
 
+install_atl() {
+	if [ -x /usr/bin/android-translation-layer ] && [ -x /usr/bin/pasta ]; then
+		return 0
+	fi
+	echo "==> Installing NeoDesk direct-on-Linux Android runtime (android-translation-layer-neodesk + passt)..."
+	# `--ask 4` cleanly replaces any legacy `waydroid` package on upgraded installs.
+	if sudo pacman -S --noconfirm --needed --ask 4 android-translation-layer-neodesk passt >/dev/null 2>&1; then
+		return 0
+	fi
+	local atl_work="$WORK/atl"
+	mkdir -p "$atl_work"
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/atl/PKGBUILD" ]; then
+		cp -a "$SCRIPT_DIR/packaging/atl/." "$atl_work/"
+	else
+		curl -fsSL -o "$atl_work/PKGBUILD" "${RAW_BASE}/packaging/atl/PKGBUILD"
+		local src_file
+		while IFS= read -r src_file; do
+			[ -z "$src_file" ] && continue
+			curl -fsSL -o "$atl_work/$src_file" "${RAW_BASE}/packaging/atl/$src_file"
+		done < <(
+			python3 - "$atl_work/PKGBUILD" <<'PY'
+import re, sys
+txt = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"source=\((.*?)\)", txt, re.S)
+if m:
+    for item in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1)):
+        val = item[0] or item[1]
+        if "://" not in val and "::" not in val:
+            print(val)
+PY
+		)
+		[ -f "$atl_work/neodesk-getprop" ] && chmod 0755 "$atl_work/neodesk-getprop"
+	fi
+	(cd "$atl_work" && makepkg --syncdeps --noconfirm)
+	sudo pacman -U --noconfirm --ask 4 "$atl_work"/android-translation-layer-neodesk-*.pkg.tar.zst
+}
+
 enable_multilib_repo() {
 	if ! grep -Eq '^[[:space:]]*\[multilib\]' /etc/pacman.conf; then
 		echo "==> Enabling Arch [multilib] repository for 32-bit Windows & Vulkan support..."
@@ -307,7 +344,7 @@ configure_multilib_and_32bit() {
 		gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly \
 		gst-libav gst-plugin-va gst-plugin-pipewire ffmpeg libva-utils libheif libavif libjxl dav1d x264 x265 libdvdcss \
 		lib32-gnutls lib32-libpulse lib32-pipewire \
-		openrgb liquidctl libratbag orca speech-dispatcher waydroid python-pyclip \
+		openrgb liquidctl libratbag orca speech-dispatcher \
 		umu-launcher innoextract qt5-wayland qt6-wayland dolphin-emu ppsspp mgba-qt mame scummvm dosbox
 	pacman -Q wine-neodesk opencl-mesa-neodesk neodesk-keyring >/dev/null
 }
@@ -502,6 +539,7 @@ configure_services() {
 
 	if [ -n "${XDG_RUNTIME_DIR:-}" ] && systemctl --user status >/dev/null 2>&1; then
 		systemctl --user daemon-reload || true
+		systemctl --user disable --now neodesk-ble-bridge.service neodesk-android-sync.service >/dev/null 2>&1 || true
 		systemctl --user enable --now \
 			gnome-keyring-daemon.socket \
 			pipewire.socket \
@@ -515,8 +553,6 @@ configure_services() {
 			neodesk-adobe-update.timer \
 			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
-			neodesk-ble-bridge.service \
-			neodesk-android-sync.service \
 			neodesk-vr-bridge.service \
 			neodesk-headless-audio.service \
 			neodesk-update-check.timer || true
@@ -536,6 +572,7 @@ install_win11_icons
 install_powershell
 install_plangothic_fonts
 install_ggml_rpc
+install_atl
 configure_services
 
 echo "==> Verifying installation..."

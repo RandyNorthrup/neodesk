@@ -942,7 +942,7 @@ impl StoreWindow {
     }
 
     fn launch_app(&self, entry: &AppEntry, desktop_id: Option<&str>) {
-        if entry.source == PackageSource::AndroidPlay {
+        if entry.source == PackageSource::AndroidApp {
             let argv = vec!["neodesk-compat".to_owned(), "--launch-android".to_owned(), entry.package.clone()];
             if let Err(err) = neodesk_core::launching::spawn_here(&argv) {
                 self.set_status(&format!("Could not open {}: {err}", entry.title), false, true);
@@ -1132,10 +1132,6 @@ impl StoreWindow {
                 format!("{count} official Microsoft Store apps · Use search bar for full live Store catalog"),
                 "No Microsoft Store apps found",
             ),
-            Category::GooglePlay => (
-                format!("{count} installed mobile app{}", if count == 1 { "" } else { "s" }),
-                "No Google Play apps installed yet — open Google Play Store above to sign in and install apps",
-            ),
             _ => (format!("{count} curated desktop apps"), "No apps available in this category"),
         };
         self.render_cards_page(category.label(), &subtitle, category == Category::Featured, &items, empty_text);
@@ -1212,93 +1208,6 @@ impl StoreWindow {
         hero
     }
 
-    fn build_google_play_hero(self: &Rc<Self>) -> gtk::Box {
-        let hero = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
-        hero.add_css_class("store-hero");
-        let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).build();
-        self.hero_top.replace(Some(top.clone()));
-        top.append(&showcase::build_oem_icon_widget(
-            "org.neodesk.GooglePlayStore",
-            "google-play-store",
-            44,
-            "store-icon-tile-lg",
-        ));
-        let col = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(4)
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        let title = gtk::Label::builder()
-            .label("Google Play Store")
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .build();
-        title.add_css_class("store-hero-title");
-        let sub = gtk::Label::builder()
-            .label("Sign in with Google to install Android apps & games — every installed app automatically appears natively in Applications")
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .build();
-        sub.add_css_class("store-hero-sub");
-        col.append(&title);
-        col.append(&sub);
-        top.append(&col);
-        hero.append(&top);
-
-        let actions =
-            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::Start).build();
-        self.hero_actions.replace(Some(actions.clone()));
-        let open_btn = gtk::Button::with_label("Open Google Play Store");
-        open_btn.add_css_class("store-primary-btn");
-        let weak = Rc::downgrade(self);
-        open_btn.connect_clicked(move |_| {
-            if let Some(store) = weak.upgrade() {
-                store.run_store_action(
-                    "Starting Google Play Store…",
-                    vec!["neodesk-compat".to_owned(), "--play-store".to_owned()],
-                    "Google Play Store launched — installed apps will sync automatically".to_owned(),
-                    true,
-                );
-            }
-        });
-        let certify_btn = gtk::Button::with_label("Certify Device");
-        certify_btn.add_css_class("store-secondary-btn");
-        certify_btn
-            .set_tooltip_text(Some("Copy Google Play Services Framework ID & open Google Play Protect registration"));
-        let weak = Rc::downgrade(self);
-        certify_btn.connect_clicked(move |_| {
-            if let Some(store) = weak.upgrade() {
-                store.run_store_action(
-                    "Reading Google Play Services Framework ID…",
-                    vec!["neodesk-compat".to_owned(), "--certify-play-device".to_owned()],
-                    String::new(),
-                    false,
-                );
-            }
-        });
-        let sync_btn = gtk::Button::with_label("Sync Apps");
-        sync_btn.add_css_class("store-secondary-btn");
-        let weak = Rc::downgrade(self);
-        sync_btn.connect_clicked(move |_| {
-            if let Some(store) = weak.upgrade() {
-                store.run_store_action(
-                    "Syncing installed Google Play apps into Applications…",
-                    vec!["neodesk-compat".to_owned(), "--sync-android".to_owned()],
-                    "Synced installed Google Play apps".to_owned(),
-                    true,
-                );
-            }
-        });
-        actions.append(&open_btn);
-        actions.append(&certify_btn);
-        actions.append(&sync_btn);
-        hero.append(&actions);
-        hero
-    }
-
     fn render_cards_page(
         self: &Rc<Self>,
         title: &str,
@@ -1316,8 +1225,6 @@ impl StoreWindow {
             self.browse_box.append(&self.build_editorial_stories(items));
         } else if self.category.get() == Category::MicrosoftStore {
             self.browse_box.append(&self.build_msstore_hero());
-        } else if self.category.get() == Category::GooglePlay {
-            self.browse_box.append(&self.build_google_play_hero());
         }
 
         let heading_row =
@@ -1937,7 +1844,7 @@ fn format_count(n: usize) -> String {
 fn friendly_developer(entry: &AppEntry) -> &'static str {
     match entry.source {
         PackageSource::MicrosoftStore => "Microsoft Store",
-        PackageSource::AndroidPlay => "Google Play",
+        PackageSource::AndroidApp => "Mobile App",
         PackageSource::Flatpak => "Flathub",
         PackageSource::VendorDirect | PackageSource::CompatStorefront => "Official Publisher",
         PackageSource::ArchRepo if entry.repo == "neodesk" => "NeoDesk",

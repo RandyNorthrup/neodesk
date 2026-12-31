@@ -1,0 +1,22 @@
+diff --git a/libopensles/SDL.c b/libopensles/SDL.c
+--- a/libopensles/SDL.c	2026-12-30 00:48:55.273168059 +0000
++++ b/libopensles/SDL.c	2026-12-30 00:20:28.363255050 +0000
+@@ -162,8 +162,16 @@
+ 
+     SDL_AudioDeviceID device = SDL_OpenAudioDevice(NULL, 0, &fmt, NULL, 0);
+     if (0 == device) {
+-        SL_LOGE("Unable to open audio: %s", SDL_GetError());
+-        return SL_RESULT_RESOURCE_ERROR;
++        SL_LOGW("Primary audio device unavailable (%s); falling back to dummy audio", SDL_GetError());
++        SDL_QuitSubSystem(SDL_INIT_AUDIO);
++        SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
++        if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
++            device = SDL_OpenAudioDevice(NULL, 0, &fmt, NULL, 0);
++        }
++        if (0 == device) {
++            SL_LOGE("Unable to open audio: %s", SDL_GetError());
++            return SL_RESULT_RESOURCE_ERROR;
++        }
+     }
+ 
+     audioPlayer->mAudioDevice = device;

@@ -143,7 +143,7 @@ def index_table(catalog: list[dict[str, Any]], flagship: list[dict[str, Any]]) -
     """Return the Markdown table with the number of entries for each device, and the sources."""
     kinds = {
         "Linux apps open": [e for e in catalog if (e["kind"], e["platform"]) == ("gui", "Native Linux")],
-        "Android apps open (Waydroid)": [e for e in catalog if (e["kind"], e["platform"]) == ("gui", "Android")],
+        "Android apps open": [e for e in catalog if (e["kind"], e["platform"]) == ("gui", "Android")],
         "Windows apps open": [e for e in catalog if (e["kind"], e["platform"]) == ("gui", "Windows")],
         "Commands answer": [e for e in catalog if e["kind"] == "cli"],
         "Flagship apps tried by hand": flagship,
@@ -160,6 +160,14 @@ def index_table(catalog: list[dict[str, Any]], flagship: list[dict[str, Any]]) -
         rows += [
             "",
             "Windows apps with a window are being tested again with a stricter window check and will be added here.",
+        ]
+    if "Android apps open" not in kinds:
+        rows += [
+            "",
+            (
+                "Android apps are being re-tested on the new direct Android Translation Layer runtime "
+                "(Waydroid entries expired on runtime replacement) and will be added here."
+            ),
         ]
     return "\n".join(rows) + "\n"
 

@@ -34,7 +34,14 @@ def sha256_file(path: Path) -> str:
 
 def category_for(name: str) -> str:
     """Map a `[neodesk]` package name to its channel metadata category."""
-    if name in ("wine-neodesk", "opencl-mesa-neodesk", "neodesk-keyring", "evdi-dkms", "displaylink"):
+    if name in (
+        "android-translation-layer-neodesk",
+        "wine-neodesk",
+        "opencl-mesa-neodesk",
+        "neodesk-keyring",
+        "evdi-dkms",
+        "displaylink",
+    ):
         return "runtime"
     if name.startswith("neodesk"):
         return "desktop"

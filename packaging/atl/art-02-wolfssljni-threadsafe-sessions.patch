@@ -1,0 +1,1163 @@
+diff --git a/external/wolfssljni/native/com_wolfssl_WolfSSLContext.c b/external/wolfssljni/native/com_wolfssl_WolfSSLContext.c
+index d7d1971e2..01d7984e2 100644
+--- a/external/wolfssljni/native/com_wolfssl_WolfSSLContext.c
++++ b/external/wolfssljni/native/com_wolfssl_WolfSSLContext.c
+@@ -34,6 +34,10 @@ extern int __android_log_print(int, const char *, const char *, ...);
+ #define printf(...) __android_log_print(4, "wolfssljni", __VA_ARGS__)
+ 
+ /* global object refs for verify, CRL callbacks */
++#ifndef _WIN32
++#include <pthread.h>
++static pthread_mutex_t g_verifyCbMutex = PTHREAD_MUTEX_INITIALIZER;
++#endif
+ static jobject g_verifyCbIfaceObj;
+ 
+ #ifdef HAVE_CRL
+@@ -360,10 +364,16 @@ JNIEXPORT void JNICALL Java_com_wolfssl_WolfSSLContext_freeContext
+     (void)jcl;
+ 
+     /* release verify callback object if set */
++#ifndef _WIN32
++    pthread_mutex_lock(&g_verifyCbMutex);
++#endif
+     if (g_verifyCbIfaceObj != NULL) {
+         (*jenv)->DeleteGlobalRef(jenv, g_verifyCbIfaceObj);
+         g_verifyCbIfaceObj = NULL;
+     }
++#ifndef _WIN32
++    pthread_mutex_unlock(&g_verifyCbMutex);
++#endif
+ 
+     /* release global CRL callback object if set */
+     if (g_crlCtxCbIfaceObj != NULL) {
+@@ -386,12 +396,18 @@ JNIEXPORT void JNICALL Java_com_wolfssl_WolfSSLContext_setVerify(JNIEnv* jenv,
+     }
+ 
+     /* release verify callback object if set before */
++#ifndef _WIN32
++    pthread_mutex_lock(&g_verifyCbMutex);
++#endif
+     if (g_verifyCbIfaceObj != NULL) {
+         (*jenv)->DeleteGlobalRef(jenv, g_verifyCbIfaceObj);
+         g_verifyCbIfaceObj = NULL;
+     }
+ 
+     if (!callbackIface) {
++#ifndef _WIN32
++        pthread_mutex_unlock(&g_verifyCbMutex);
++#endif
+         wolfSSL_CTX_set_verify(ctx, mode, NULL);
+     }
+     else {
+@@ -400,6 +416,9 @@ JNIEXPORT void JNICALL Java_com_wolfssl_WolfSSLContext_setVerify(JNIEnv* jenv,
+         if (g_verifyCbIfaceObj == NULL) {
+             printf("error storing global callback interface\n");
+         }
++#ifndef _WIN32
++        pthread_mutex_unlock(&g_verifyCbMutex);
++#endif
+ 
+         /* set verify mode, register Java callback with wolfSSL */
+         wolfSSL_CTX_set_verify(ctx, mode, NativeVerifyCallback);
+@@ -443,13 +462,26 @@ int NativeVerifyCallback(int preverify_ok, WOLFSSL_X509_STORE_CTX* store)
+         return -103;
+     }
+ 
+-    /* check if our stored object reference is valid */
+-    refcheck = (*jenv)->GetObjectRefType(jenv, g_verifyCbIfaceObj);
+-    if (refcheck == 2) {
++    /* pin a local ref under mutex so concurrent setVerify/freeContext cannot race */
++    jobject cbLocal = NULL;
++#ifndef _WIN32
++    pthread_mutex_lock(&g_verifyCbMutex);
++#endif
++    if (g_verifyCbIfaceObj != NULL) {
++        refcheck = (*jenv)->GetObjectRefType(jenv, g_verifyCbIfaceObj);
++        if (refcheck == JNIGlobalRefType) {
++            cbLocal = (*jenv)->NewLocalRef(jenv, g_verifyCbIfaceObj);
++        }
++    }
++#ifndef _WIN32
++    pthread_mutex_unlock(&g_verifyCbMutex);
++#endif
++    if (cbLocal != NULL) {
+ 
+-        /* lookup WolfSSLVerifyCallback class from global object ref */
+-        jclass verifyClass = (*jenv)->GetObjectClass(jenv, g_verifyCbIfaceObj);
++        /* lookup WolfSSLVerifyCallback class from pinned local ref */
++        jclass verifyClass = (*jenv)->GetObjectClass(jenv, cbLocal);
+         if (!verifyClass) {
++            (*jenv)->DeleteLocalRef(jenv, cbLocal);
+             if ((*jenv)->ExceptionOccurred(jenv)) {
+                 (*jenv)->ExceptionDescribe(jenv);
+                 (*jenv)->ExceptionClear(jenv);
+@@ -463,6 +495,7 @@ int NativeVerifyCallback(int preverify_ok, WOLFSSL_X509_STORE_CTX* store)
+         verifyMethod = (*jenv)->GetMethodID(jenv, verifyClass,
+                                             "verifyCallback", "(IJ)I");
+         if (verifyMethod == 0) {
++            (*jenv)->DeleteLocalRef(jenv, cbLocal);
+             if ((*jenv)->ExceptionOccurred(jenv)) {
+                 (*jenv)->ExceptionDescribe(jenv);
+                 (*jenv)->ExceptionClear(jenv);
+@@ -473,8 +506,9 @@ int NativeVerifyCallback(int preverify_ok, WOLFSSL_X509_STORE_CTX* store)
+             return -105;
+         }
+ 
+-        retval = (*jenv)->CallIntMethod(jenv, g_verifyCbIfaceObj,
++        retval = (*jenv)->CallIntMethod(jenv, cbLocal,
+                 verifyMethod, preverify_ok, (jlong)(uintptr_t)store);
++        (*jenv)->DeleteLocalRef(jenv, cbLocal);
+ 
+         if ((*jenv)->ExceptionOccurred(jenv)) {
+             /* exception occurred on the Java side during method call */
+diff --git a/external/wolfssljni/native/com_wolfssl_WolfSSLSession.c b/external/wolfssljni/native/com_wolfssl_WolfSSLSession.c
+index d28419011..b209ce46c 100644
+--- a/external/wolfssljni/native/com_wolfssl_WolfSSLSession.c
++++ b/external/wolfssljni/native/com_wolfssl_WolfSSLSession.c
+@@ -1210,6 +1210,96 @@ JNIEXPORT jlong JNICALL Java_com_wolfssl_WolfSSLSession_getSession
+     return (jlong)(uintptr_t)wolfSSL_get_session(ssl);
+ }
+ 
++JNIEXPORT jbyteArray JNICALL Java_com_wolfssl_WolfSSLSession_getSessionBytes
++  (JNIEnv* jenv, jobject jcl, jlong sslPtr)
++{
++    WOLFSSL* ssl = (WOLFSSL*)(uintptr_t)sslPtr;
++    WOLFSSL_SESSION* sess = NULL;
++    unsigned char* buf = NULL;
++    unsigned char* p = NULL;
++    int sz = 0;
++    int written = 0;
++    jbyteArray ret = NULL;
++    (void)jcl;
++
++    if (jenv == NULL || ssl == NULL) {
++        return NULL;
++    }
++
++    sess = wolfSSL_get1_session(ssl);
++    if (sess == NULL) {
++        return NULL;
++    }
++
++    sz = wolfSSL_i2d_SSL_SESSION(sess, NULL);
++    if (sz <= 0) {
++        wolfSSL_SESSION_free(sess);
++        return NULL;
++    }
++
++    buf = (unsigned char*)XMALLOC((size_t)sz, NULL, DYNAMIC_TYPE_TMP_BUFFER);
++    if (buf == NULL) {
++        wolfSSL_SESSION_free(sess);
++        return NULL;
++    }
++
++    p = buf;
++    written = wolfSSL_i2d_SSL_SESSION(sess, &p);
++    wolfSSL_SESSION_free(sess);
++    if (written <= 0 || written > sz) {
++        XFREE(buf, NULL, DYNAMIC_TYPE_TMP_BUFFER);
++        return NULL;
++    }
++
++    ret = (*jenv)->NewByteArray(jenv, (jsize)written);
++    if (ret != NULL) {
++        (*jenv)->SetByteArrayRegion(jenv, ret, 0, (jsize)written, (const jbyte*)buf);
++        if ((*jenv)->ExceptionOccurred(jenv)) {
++            (*jenv)->ExceptionClear(jenv);
++            ret = NULL;
++        }
++    }
++    XFREE(buf, NULL, DYNAMIC_TYPE_TMP_BUFFER);
++    return ret;
++}
++
++JNIEXPORT jint JNICALL Java_com_wolfssl_WolfSSLSession_setSessionBytes
++  (JNIEnv* jenv, jobject jcl, jlong sslPtr, jbyteArray data)
++{
++    WOLFSSL* ssl = (WOLFSSL*)(uintptr_t)sslPtr;
++    jsize len = 0;
++    jbyte* bytes = NULL;
++    const unsigned char* p = NULL;
++    WOLFSSL_SESSION* sess = NULL;
++    int ret = SSL_FAILURE;
++    (void)jcl;
++
++    if (jenv == NULL || ssl == NULL || data == NULL) {
++        return SSL_FAILURE;
++    }
++
++    len = (*jenv)->GetArrayLength(jenv, data);
++    if (len <= 0) {
++        return SSL_FAILURE;
++    }
++
++    bytes = (*jenv)->GetByteArrayElements(jenv, data, NULL);
++    if (bytes == NULL) {
++        return SSL_FAILURE;
++    }
++
++    p = (const unsigned char*)bytes;
++    sess = wolfSSL_d2i_SSL_SESSION(NULL, &p, (long)len);
++    (*jenv)->ReleaseByteArrayElements(jenv, data, bytes, JNI_ABORT);
++    if (sess == NULL) {
++        return SSL_FAILURE;
++    }
++
++    ret = wolfSSL_set_session(ssl, sess);
++    wolfSSL_SESSION_free(sess);
++    return ret;
++}
++
+ JNIEXPORT jbyteArray JNICALL Java_com_wolfssl_WolfSSLSession_getSessionID
+   (JNIEnv* jenv, jobject jcl, jlong sessionPtr)
+ {
+@@ -1613,9 +1703,12 @@ JNIEXPORT jint JNICALL Java_com_wolfssl_WolfSSLSession_getPeerCertificateNum
+     }
+     WOLFSSL_X509_CHAIN* chain = wolfSSL_get_peer_chain(ssl);
+     jint count = wolfSSL_get_chain_count(chain);
+-    if (count == 0 && wolfSSL_get_peer_certificate(ssl)) {
+-        // WolfSSL was likely build without `--enable-sessioncerts`, but we always have the leaf certificate
+-        count = 1;
++    if (count == 0) {
++        WOLFSSL_X509* leaf = wolfSSL_get_peer_certificate(ssl);
++        if (leaf != NULL) {
++            wolfSSL_X509_free(leaf);
++            count = 1;
++        }
+     }
+     return count;
+ #else
+@@ -3554,17 +3647,21 @@ JNIEXPORT void JNICALL Java_com_wolfssl_WolfSSLSession_setVerify
+         return;
+     }
+ 
++    appData = (SSLAppData*)wolfSSL_get_app_data(ssl);
++    if (appData != NULL && appData->g_verifySSLCbIfaceObj != NULL) {
++        (*jenv)->DeleteGlobalRef(jenv, *(appData->g_verifySSLCbIfaceObj));
++        XFREE(appData->g_verifySSLCbIfaceObj, NULL, DYNAMIC_TYPE_TMP_BUFFER);
++        appData->g_verifySSLCbIfaceObj = NULL;
++    }
++
+     if (!callbackIface) {
+         wolfSSL_set_verify(ssl, mode, NULL);
+     }
+     else {
+-        /* get app data to store verify callback jobject */
+-        appData = (SSLAppData*)wolfSSL_get_app_data(ssl);
++        verifyCb = NULL;
+         if (appData == NULL) {
+             printf("Error getting app data from WOLFSSL\n");
+-        }
+-
+-        if (appData) {
++        } else {
+             verifyCb = (jobject*)XMALLOC(sizeof(jobject), NULL,
+                                          DYNAMIC_TYPE_TMP_BUFFER);
+             if (verifyCb == NULL) {
+@@ -3576,6 +3673,7 @@ JNIEXPORT void JNICALL Java_com_wolfssl_WolfSSLSession_setVerify
+             /* store Java verify Interface object */
+             *verifyCb = (*jenv)->NewGlobalRef(jenv, callbackIface);
+             if (*verifyCb == NULL) {
++                XFREE(verifyCb, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+                 printf("error storing global callback interface\n");
+             }
+             else {
+diff --git a/external/wolfssljni/native/com_wolfssl_WolfSSLSession.h b/external/wolfssljni/native/com_wolfssl_WolfSSLSession.h
+index e6659cba6..f9fd00b70 100644
+--- a/external/wolfssljni/native/com_wolfssl_WolfSSLSession.h
++++ b/external/wolfssljni/native/com_wolfssl_WolfSSLSession.h
+@@ -151,6 +151,22 @@ JNIEXPORT jint JNICALL Java_com_wolfssl_WolfSSLSession_setSession
+ JNIEXPORT jlong JNICALL Java_com_wolfssl_WolfSSLSession_getSession
+   (JNIEnv *, jobject, jlong);
+ 
++/*
++ * Class:     com_wolfssl_WolfSSLSession
++ * Method:    getSessionBytes
++ * Signature: (J)[B
++ */
++JNIEXPORT jbyteArray JNICALL Java_com_wolfssl_WolfSSLSession_getSessionBytes
++  (JNIEnv *, jobject, jlong);
++
++/*
++ * Class:     com_wolfssl_WolfSSLSession
++ * Method:    setSessionBytes
++ * Signature: (J[B)I
++ */
++JNIEXPORT jint JNICALL Java_com_wolfssl_WolfSSLSession_setSessionBytes
++  (JNIEnv *, jobject, jlong, jbyteArray);
++
+ /*
+  * Class:     com_wolfssl_WolfSSLSession
+  * Method:    getSessionID
+diff --git a/external/wolfssljni/src/java/com/wolfssl/WolfSSLSession.java b/external/wolfssljni/src/java/com/wolfssl/WolfSSLSession.java
+index a0d38a716..934b588cb 100644
+--- a/external/wolfssljni/src/java/com/wolfssl/WolfSSLSession.java
++++ b/external/wolfssljni/src/java/com/wolfssl/WolfSSLSession.java
+@@ -203,6 +203,8 @@ public class WolfSSLSession {
+     private native int getError(long ssl, int ret);
+     private native int setSession(long ssl, long session);
+     private native long getSession(long ssl);
++    private native byte[] getSessionBytes(long ssl);
++    private native int setSessionBytes(long ssl, byte[] data);
+     private native byte[] getSessionID(long session);
+     private native int setTimeout(long ssl, long t);
+     private native long getTimeout(long ssl);
+@@ -1003,6 +1005,30 @@ public class WolfSSLSession {
+         return getSession(getSessionPtr());
+     }
+ 
++    /**
++     * Serializes the active WOLFSSL_SESSION to an immutable DER byte array
++     * so cached sessions never hold dangling native pointers past freeSSL().
++     */
++    public byte[] getSessionBytes() throws IllegalStateException {
++        if (this.active == false)
++            throw new IllegalStateException("Object has been freed");
++
++        return getSessionBytes(getSessionPtr());
++    }
++
++    /**
++     * Deserializes a previously exported WOLFSSL_SESSION byte array and sets
++     * it on this WOLFSSL connection for resumption.
++     */
++    public int setSessionBytes(byte[] data) throws IllegalStateException {
++        if (this.active == false)
++            throw new IllegalStateException("Object has been freed");
++        if (data == null || data.length == 0)
++            return WolfSSL.SSL_FAILURE;
++
++        return setSessionBytes(getSessionPtr(), data);
++    }
++
+     /**
+      * Returns the session ID.
+      *
+diff --git a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLAuthStore.java b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLAuthStore.java
+index 57538b8c1..6e523394d 100644
+--- a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLAuthStore.java
++++ b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLAuthStore.java
+@@ -58,7 +58,8 @@ public class WolfSSLAuthStore {
+     private X509TrustManager tm = null;
+     private SecureRandom sr = null;
+     private String alias = null;
+-    private SessionStore<Integer, WolfSSLImplementSSLSession> store;
++    private final Object storeLock = new Object();
++    private SessionStore<String, WolfSSLImplementSSLSession> store;
+     private WolfSSLSessionContext serverCtx = null;
+     private WolfSSLSessionContext clientCtx = null;
+ 
+@@ -88,7 +89,7 @@ public class WolfSSLAuthStore {
+         initSecureRandom(random);
+ 
+         this.currentVersion = version;
+-        store = new SessionStore<Integer,
++        store = new SessionStore<String,
+                                  WolfSSLImplementSSLSession>(defaultCacheSize);
+         this.serverCtx = new WolfSSLSessionContext(
+                 this, defaultCacheSize, WolfSSL.WOLFSSL_SERVER_END);
+@@ -264,29 +265,28 @@ public class WolfSSLAuthStore {
+      * @param sz new array size
+      * @param side server/client side for cache resize
+      */
+-    protected void resizeCache(int sz, int side) {
+-            SessionStore<Integer, WolfSSLImplementSSLSession> newStore =
+-                    new SessionStore<Integer, WolfSSLImplementSSLSession>(sz);
++    private static String sessionKey(String host, int port) {
++        return host.toLowerCase(java.util.Locale.ROOT) + ":" + port;
++    }
+ 
+-        //@TODO check for side server/client, currently a resize is for all
+-        store.putAll(newStore);
+-        store = newStore;
++    protected void resizeCache(int sz, int side) {
++        synchronized (storeLock) {
++            SessionStore<String, WolfSSLImplementSSLSession> newStore =
++                    new SessionStore<String, WolfSSLImplementSSLSession>(sz);
++            if (sz > 0) {
++                newStore.putAll(store);
++            }
++            store = newStore;
++        }
+     }
+ 
+-    /** Returns either an existing session to use or creates a new session. Can
+-     * return null on error case or the case where session could not be created.
+-     * @param ssl WOLFSSL class to set in session
+-     * @param port port number connecting to
+-     * @param host host connecting to
+-     * @param clientMode if is client side then true
+-     * @return a new or reused SSLSession on success, null on failure
++    /** Returns a fresh per-connection SSLSession, configured to resume from
++     * a cached snapshot when available. Never shares one SSLSession instance
++     * across concurrent sockets/engines.
+      */
+     protected WolfSSLImplementSSLSession getSession(WolfSSLSession ssl,
+         int port, String host, boolean clientMode) {
+ 
+-        WolfSSLImplementSSLSession ses;
+-        String toHash;
+-
+         if (ssl == null) {
+             return null;
+         }
+@@ -299,23 +299,34 @@ public class WolfSSLAuthStore {
+                 "attempting to look up session (" +
+                 "host: " + host + ", port: " + port + ")");
+ 
+-        /* check if is in table */
+-        toHash = host.concat(Integer.toString(port));
+-        ses = store.get(toHash.hashCode());
+-        if (ses != null && !ses.isValid())
+-            ses = null;
+-        if (ses == null) {
+-            WolfSSLDebug.log(getClass(), WolfSSLDebug.INFO,
+-                    "session not found in cache table, creating new");
+-            /* not found in stored sessions create a new one */
+-            ses = new WolfSSLImplementSSLSession(ssl, port, host, this);
+-            ses.setValid(true); /* new sessions marked as valid */
+-            ses.setPseudoSessionId(Integer.toString(ssl.hashCode()).getBytes());
++        WolfSSLImplementSSLSession ses = new WolfSSLImplementSSLSession(ssl, port, host, this);
++        ses.setValid(true);
++        ses.setPseudoSessionId(Integer.toString(System.identityHashCode(ssl)).getBytes());
++
++        byte[] resumeBytes = null;
++        java.security.cert.Certificate[] resumeCerts = null;
++        String key = sessionKey(host, port);
++        synchronized (storeLock) {
++            if (store.maxSz > 0) {
++                WolfSSLImplementSSLSession cached = store.get(key);
++                if (cached != null) {
++                    if (cached.isValid() && cached.hasResumeData()) {
++                        resumeBytes = cached.getSessionBytesCopy();
++                        resumeCerts = cached.getCachedPeerCertsCopy();
++                    } else if (!cached.isValid()) {
++                        store.remove(key);
++                    }
++                }
++            }
+         }
+-        else {
++
++        if (resumeBytes != null) {
+             WolfSSLDebug.log(getClass(), WolfSSLDebug.INFO,
+                     "session found in cache, trying to resume");
+-            ses.resume(ssl);
++            ses.prepareResume(resumeBytes, resumeCerts);
++        } else {
++            WolfSSLDebug.log(getClass(), WolfSSLDebug.INFO,
++                    "session not found in cache table, creating new");
+         }
+         return ses;
+     }
+@@ -328,46 +339,54 @@ public class WolfSSLAuthStore {
+         WolfSSLDebug.log(getClass(), WolfSSLDebug.INFO,
+                 "creating new session");
+         WolfSSLImplementSSLSession ses = new WolfSSLImplementSSLSession(ssl, this);
+-        if (ses != null) {
+-            ses.setValid(true);
+-            ses.setPseudoSessionId(Integer.toString(ssl.hashCode()).getBytes());
+-        }
++        ses.setValid(true);
++        ses.setPseudoSessionId(Integer.toString(System.identityHashCode(ssl)).getBytes());
+         return ses;
+     }
+ 
+     /**
+-     * Add the session for possible resumption
++     * Add a detached snapshot of the session for possible resumption.
+      * @param session the session to add to stored session map
+      * @return SSL_SUCCESS on success
+      */
+     protected int addSession(WolfSSLImplementSSLSession session) {
+-        String toHash;
+-        int    hashCode = 0;
+-
+-        if (session.getPeerHost() != null) {
+-            /* register into session table for resumption */
+-            session.fromTable = true;
+-            toHash = session.getPeerHost().concat(Integer.toString(
+-                     session.getPeerPort()));
+-            hashCode = toHash.hashCode();
++        if (session == null || !session.isValid()) {
++            return WolfSSL.SSL_SUCCESS;
+         }
+-        else {
+-                /* if no peer host is available then create hash key from
+-                 * session id */
+-                hashCode = Arrays.toString(session.getId()).hashCode();
++        String key;
++        if (session.getPeerHost() != null) {
++            key = sessionKey(session.getPeerHost(), session.getPeerPort());
++        } else {
++            byte[] id = session.getId();
++            if (id == null || id.length == 0) {
++                return WolfSSL.SSL_SUCCESS;
++            }
++            key = "id:" + Arrays.toString(id);
+         }
+ 
+-        if (hashCode != 0 && store.containsKey(hashCode) != true) {
++        synchronized (storeLock) {
++            if (store.maxSz <= 0) {
++                return WolfSSL.SSL_SUCCESS;
++            }
++            WolfSSLImplementSSLSession copy = session.detachedCopy();
+             WolfSSLDebug.log(getClass(), WolfSSLDebug.INFO,
+                     "stored session in cache table (host: " +
+                     session.getPeerHost() + ", port: " +
+-                    session.getPeerPort() + ") " +
+-                    "hashCode = " + hashCode + " side = " + session.getSide());
+-                store.put(hashCode, session);
++                    session.getPeerPort() + ") side = " + session.getSide());
++            store.put(key, copy);
+         }
+         return WolfSSL.SSL_SUCCESS;
+     }
+ 
++    protected void removeSession(String host, int port) {
++        if (host == null) {
++            return;
++        }
++        String key = sessionKey(host, port);
++        synchronized (storeLock) {
++            store.remove(key);
++        }
++    }
+ 
+     /**
+      * Internal function to return a list of all session ID's
+@@ -376,11 +395,14 @@ public class WolfSSLAuthStore {
+      */
+     protected Enumeration<byte[]> getAllIDs(int side) {
+         List<byte[]> ret = new ArrayList<byte[]>();
+-
+-        for (Object obj : store.values()) {
+-            WolfSSLImplementSSLSession current = (WolfSSLImplementSSLSession)obj;
+-            if (current.getSide() == side) {
+-                ret.add(current.getId());
++        synchronized (storeLock) {
++            for (WolfSSLImplementSSLSession current : store.values()) {
++                if (current.getSide() == side && current.isValid()) {
++                    byte[] id = current.getId();
++                    if (id != null && id.length > 0) {
++                        ret.add(id);
++                    }
++                }
+             }
+         }
+         return Collections.enumeration(ret);
+@@ -394,17 +416,15 @@ public class WolfSSLAuthStore {
+      * @return session from the store that has session id 'ID'
+      */
+     protected WolfSSLImplementSSLSession getSession(byte[] ID, int side) {
+-        WolfSSLImplementSSLSession ret = null;
+-
+-        for (Object obj : store.values()) {
+-            WolfSSLImplementSSLSession current = (WolfSSLImplementSSLSession)obj;
+-            if (current.getSide() == side &&
+-                    java.util.Arrays.equals(ID, current.getId())) {
+-                ret = current;
+-                break;
++        synchronized (storeLock) {
++            for (WolfSSLImplementSSLSession current : store.values()) {
++                if (current.getSide() == side &&
++                        java.util.Arrays.equals(ID, current.getId())) {
++                    return current;
++                }
+             }
+         }
+-        return ret;
++        return null;
+     }
+ 
+ 
+@@ -415,27 +435,16 @@ public class WolfSSLAuthStore {
+      * @param side server or client side getting the timeout update
+      */
+     protected void updateTimeouts(int in, int side) {
+-        Date currentDate = new Date();
+-        long now = currentDate.getTime();
+-
+-        for (Object obj : store.values()) {
+-            long diff;
+-            WolfSSLImplementSSLSession current =
+-                (WolfSSLImplementSSLSession)obj;
+-
+-            if (current.getSide() == side) {
+-                /* difference in seconds */
+-                diff = (now - current.creation.getTime()) / 1000;
+-
+-                if (diff < 0) {
+-                /* session is from the future ... */ //@TODO
+-
+-                }
+-
+-                if (in > 0 && diff > in) {
+-                    current.invalidate();
++        long now = System.currentTimeMillis();
++        synchronized (storeLock) {
++            for (WolfSSLImplementSSLSession current : store.values()) {
++                if (current.getSide() == side) {
++                    long diff = (now - current.creation.getTime()) / 1000;
++                    if (in > 0 && diff > in) {
++                        current.invalidate();
++                    }
++                    current.setNativeTimeout(in);
+                 }
+-                current.setNativeTimeout(in);
+             }
+         }
+     }
+diff --git a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLEngine.java b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLEngine.java
+index 3436f313a..1cd692251 100644
+--- a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLEngine.java
++++ b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLEngine.java
+@@ -884,6 +884,7 @@ public class WolfSSLEngine extends SSLEngine {
+             synchronized (ioLock) {
+                 if (ssl.handshakeDone() && this.toSend == null) {
+                     this.handshakeFinished = true;
++                    EngineHelper.onHandshakeComplete();
+                     hs = SSLEngineResult.HandshakeStatus.FINISHED;
+ 
+                     WolfSSLDebug.log(getClass(), WolfSSLDebug.INFO,
+diff --git a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLEngineHelper.java b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLEngineHelper.java
+index 3879c5dbf..eae7f0299 100644
+--- a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLEngineHelper.java
++++ b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLEngineHelper.java
+@@ -712,12 +712,6 @@ public class WolfSSLEngineHelper {
+             throw new SSLHandshakeException("Session creation not allowed");
+         }
+ 
+-        if (this.session != null && this.sessionCreation) {
+-            /* can only add new sessions to the resumption table if session
+-             * creation is allowed */
+-            this.authStore.addSession(this.session);
+-        }
+-
+         this.setLocalParams();
+     }
+ 
+@@ -792,15 +786,60 @@ public class WolfSSLEngineHelper {
+                  (err == WolfSSL.SSL_ERROR_WANT_READ ||
+                   err == WolfSSL.SSL_ERROR_WANT_WRITE));
+ 
++        if (ret == WolfSSL.SSL_SUCCESS) {
++            onHandshakeComplete();
++        }
++
+         return ret;
+     }
+ 
+     /**
+-     * Saves session on connection close for resumption
++     * Snapshot verified handshake metadata and publish a detached copy into
++     * the session cache once the handshake has completed.
++     */
++    protected void onHandshakeComplete() {
++        if (this.session != null && this.session.isValid()) {
++            this.session.snapshotFromHandshake();
++            if (this.sessionCreation && this.session.hasResumeData()) {
++                this.authStore.addSession(this.session);
++            }
++        }
++    }
++
++    /**
++     * Invalidate session and evict any stale cached ticket on handshake error.
++     */
++    protected void onHandshakeFailed() {
++        if (this.session != null) {
++            boolean wasCached = this.session.fromTable;
++            String host = this.session.getPeerHost();
++            int port = this.session.getPeerPort();
++            this.session.invalidate();
++            if (wasCached && host != null) {
++                this.authStore.removeSession(host, port);
++            }
++        }
++    }
++
++    /**
++     * Saves session on connection close for resumption (captures TLS 1.3
++     * post-handshake NewSessionTicket messages).
+      */
+     protected void saveSession() {
+         if (this.session != null && this.session.isValid()) {
+             this.session.setResume();
++            if (this.sessionCreation && this.session.hasResumeData()) {
++                this.authStore.addSession(this.session);
++            }
++        }
++    }
++
++    /**
++     * Detach the native WOLFSSL handle from our SSLSession before freeSSL().
++     */
++    protected void detachSession() {
++        if (this.session != null) {
++            this.session.detachSsl();
+         }
+     }
+ }
+diff --git a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLImplementSSLSession.java b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLImplementSSLSession.java
+index 08cd9b40d..171e10244 100644
+--- a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLImplementSSLSession.java
++++ b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLImplementSSLSession.java
+@@ -62,10 +62,16 @@ public class WolfSSLImplementSSLSession implements SSLSession {
+     byte pseudoSessionID[] = null; /* used with TLS 1.3*/
+     private int side = 0;
+ 
+-    /** Has this session been registered */
++    /** Has this session been registered / populated from cache */
+     protected boolean fromTable = false;
+ 
+-    private long sesPtr = 0;
++    private byte[] sessionBytes = null;
++    private Certificate[] cachedPeerCerts = null;
++    private Certificate[] resumedPeerCerts = null;
++    private String cachedCipherSuite = null;
++    private String cachedProtocol = null;
++    private byte[] cachedSessionId = null;
++    private boolean handshakeSnapshotted = false;
+     private String nullCipher = "SSL_NULL_WITH_NULL_NULL";
+     private String nullProtocol = "NONE";
+ 
+@@ -133,22 +139,31 @@ public class WolfSSLImplementSSLSession implements SSLSession {
+      *         IllegalStateException or WolfSSLJNIException are thrown
+      */
+     public synchronized byte[] getId() {
+-        if (ssl == null) {
+-            return new byte[0];
+-        }
+-        try {
+-            /* use pseudo session ID if session tickets are being used */
+-            if (this.ssl.getVersion().equals("TLSv1.3") ||
+-                this.ssl.sessionTicketsEnabled()) {
+-                 return this.pseudoSessionID;
+-            }
+-            else {
+-                return this.ssl.getSessionID();
++        if (ssl != null) {
++            try {
++                /* use pseudo session ID if session tickets are being used */
++                if ("TLSv1.3".equals(this.ssl.getVersion()) ||
++                    this.ssl.sessionTicketsEnabled()) {
++                    if (this.pseudoSessionID != null) {
++                        return this.pseudoSessionID.clone();
++                    }
++                } else {
++                    byte[] id = this.ssl.getSessionID();
++                    if (id != null && id.length > 0) {
++                        return id;
++                    }
++                }
++            } catch (IllegalStateException | WolfSSLJNIException e) {
++                /* fall through to cached ID after close */
+             }
+-        } catch (IllegalStateException | WolfSSLJNIException e) {
+-            e.printStackTrace();
+-            return null;
+         }
++        if (this.cachedSessionId != null) {
++            return this.cachedSessionId.clone();
++        }
++        if (this.pseudoSessionID != null) {
++            return this.pseudoSessionID.clone();
++        }
++        return new byte[0];
+     }
+ 
+     /**
+@@ -295,87 +310,77 @@ public class WolfSSLImplementSSLSession implements SSLSession {
+      * @throws SSLPeerUnverifiedException if handshake is not complete,
+      *         or error getting certificates
+      */
+-    public synchronized Certificate[] getPeerCertificates()
++    private Certificate[] extractPeerCertificatesFromSsl()
+             throws SSLPeerUnverifiedException {
+-        long x509;
+-        WolfSSLX509 cert;
+-        CertificateFactory cf;
+-        ByteArrayInputStream der;
+-        X509Certificate exportCert;
+-
+         if (ssl == null) {
+-            throw new SSLPeerUnverifiedException("handshake not complete");
++            return null;
+         }
+ 
+         int numCerts;
+         try {
+             numCerts = this.ssl.getPeerCertificateNum();
+         } catch (IllegalStateException | WolfSSLJNIException ex) {
+-            Logger.getLogger(
+-                    WolfSSLImplementSSLSession.class.getName()).log(
+-                        Level.SEVERE, null, ex);
+             return null;
+         }
+-        /* if no peer cert, throw SSLPeerUnverifiedException */
+-        if (numCerts == 0) {
+-            throw new SSLPeerUnverifiedException("No peer certificate");
++        if (numCerts <= 0) {
++            return null;
+         }
++
+         Certificate[] certs = new Certificate[numCerts];
++        CertificateFactory cf;
++        try {
++            cf = CertificateFactory.getInstance("X.509");
++        } catch (CertificateException ex) {
++            throw new SSLPeerUnverifiedException(
++                    "Error getting CertificateFactory instance");
++        }
+ 
+         for (int i = 0; i < numCerts; i++) {
++            long x509;
+             try {
+                 x509 = this.ssl.getPeerCertificate(i);
+             } catch (IllegalStateException | WolfSSLJNIException ex) {
+-                Logger.getLogger(
+-                        WolfSSLImplementSSLSession.class.getName()).log(
+-                            Level.SEVERE, null, ex);
+                 return null;
+             }
+-
+-            /* if no peer cert, throw SSLPeerUnverifiedException */
+             if (x509 == 0) {
+-                throw new SSLPeerUnverifiedException("No peer certificate");
++                return null;
+             }
+ 
++            WolfSSLX509 cert;
+             try {
+                 cert = new WolfSSLX509(x509);
+             } catch (WolfSSLException ex) {
+                 throw new SSLPeerUnverifiedException("Error creating certificate");
+             }
+ 
+-            /* convert WolfSSLX509 into X509Certificate so we can release
+-            * our native memory */
+             try {
+-                cf = CertificateFactory.getInstance("X.509");
++                ByteArrayInputStream der = new ByteArrayInputStream(cert.getEncoded());
++                certs[i] = (X509Certificate)cf.generateCertificate(der);
+             } catch (CertificateException ex) {
+-                cert.free();
+-                throw new SSLPeerUnverifiedException(
+-                        "Error getting CertificateFactory instance");
+-            }
+-
+-            try {
+-                der = new ByteArrayInputStream(cert.getEncoded());
+-            } catch (CertificateEncodingException ex) {
+-                cert.free();
+                 throw new SSLPeerUnverifiedException(
+-                        "Error getting encoded DER from WolfSSLX509 object");
+-            }
+-
+-            try {
+-                exportCert = (X509Certificate)cf.generateCertificate(der);
+-            } catch (CertificateException ex) {
++                        "Error generating X509Certificate from DER encoding");
++            } finally {
+                 cert.free();
+-                throw new SSLPeerUnverifiedException(
+-                        "Error generating X509Certificdate from DER encoding");
+             }
++        }
++        return certs;
++    }
+ 
+-            /* release native memory */
+-            cert.free();
+-
+-            certs[i] = exportCert;
++    public synchronized Certificate[] getPeerCertificates()
++            throws SSLPeerUnverifiedException {
++        if (ssl == null && !handshakeSnapshotted && this.cachedPeerCerts == null) {
++            throw new SSLPeerUnverifiedException("handshake not complete");
+         }
+ 
+-        return certs;
++        Certificate[] live = extractPeerCertificatesFromSsl();
++        if (live != null && live.length > 0) {
++            this.cachedPeerCerts = live;
++            return live.clone();
++        }
++        if (this.cachedPeerCerts != null && this.cachedPeerCerts.length > 0) {
++            return this.cachedPeerCerts.clone();
++        }
++        throw new SSLPeerUnverifiedException("No peer certificate");
+     }
+ 
+     @Override
+@@ -414,25 +419,11 @@ public class WolfSSLImplementSSLSession implements SSLSession {
+     @Override
+     public synchronized Principal getPeerPrincipal()
+         throws SSLPeerUnverifiedException {
+-        if (ssl == null) {
+-            throw new SSLPeerUnverifiedException("handshake not done");
++        Certificate[] certs = getPeerCertificates();
++        if (certs != null && certs.length > 0 && certs[0] instanceof X509Certificate) {
++            return ((X509Certificate)certs[0]).getSubjectX500Principal();
+         }
+-
+-        try {
+-            Principal peerPrincipal = null;
+-            WolfSSLX509 x509 = new WolfSSLX509(this.ssl.getPeerCertificate(0));
+-            peerPrincipal = x509.getSubjectDN();
+-            x509.free();
+-
+-            return peerPrincipal;
+-
+-        } catch (IllegalStateException | WolfSSLJNIException |
+-                WolfSSLException ex) {
+-            Logger.getLogger(
+-                    WolfSSLImplementSSLSession.class.getName()).log(
+-                        Level.SEVERE, null, ex);
+-        }
+-        return null;
++        throw new SSLPeerUnverifiedException("No peer certificate");
+     }
+ 
+     @Override
+@@ -469,34 +460,34 @@ public class WolfSSLImplementSSLSession implements SSLSession {
+ 
+     @Override
+     public synchronized String getCipherSuite() {
+-        if (ssl == null) {
+-            return this.nullCipher;
+-        }
+-
+-        try {
+-            return this.ssl.cipherGetName();
+-        } catch (IllegalStateException | WolfSSLJNIException ex) {
+-            Logger.getLogger(
+-                    WolfSSLImplementSSLSession.class.getName()).log(
+-                        Level.SEVERE, null, ex);
++        if (ssl != null) {
++            try {
++                String c = this.ssl.cipherGetName();
++                if (c != null) {
++                    this.cachedCipherSuite = c;
++                    return c;
++                }
++            } catch (IllegalStateException | WolfSSLJNIException ex) {
++                /* fall through to cached value after close */
++            }
+         }
+-        return null;
++        return this.cachedCipherSuite != null ? this.cachedCipherSuite : this.nullCipher;
+     }
+ 
+     @Override
+     public synchronized String getProtocol() {
+-        if (ssl == null) {
+-            return this.nullProtocol;
+-        }
+-
+-        try {
+-            return this.ssl.getVersion();
+-        } catch (IllegalStateException | WolfSSLJNIException ex) {
+-            Logger.getLogger(
+-                    WolfSSLImplementSSLSession.class.getName()).log(
+-                        Level.SEVERE, null, ex);
++        if (ssl != null) {
++            try {
++                String p = this.ssl.getVersion();
++                if (p != null) {
++                    this.cachedProtocol = p;
++                    return p;
++                }
++            } catch (IllegalStateException | WolfSSLJNIException ex) {
++                /* fall through to cached value after close */
++            }
+         }
+-        return null;
++        return this.cachedProtocol != null ? this.cachedProtocol : this.nullProtocol;
+     }
+ 
+     @Override
+@@ -527,29 +518,150 @@ public class WolfSSLImplementSSLSession implements SSLSession {
+     }
+ 
+     /**
+-     * Takes in a new WOLFSSL object and sets the stored session
+-     * @param in WOLFSSL session to set resume in
++     * Configure a brand-new per-connection session to attempt resumption from
++     * serialized session bytes and cached peer certificates from an earlier
++     * verified full handshake. Never shares WOLFSSL or raw WOLFSSL_SESSION*
++     * pointers across connections.
+      */
+-    protected synchronized void resume(WolfSSLSession in) {
+-        ssl = in;
+-        ssl.setSession(this.sesPtr);
++    protected synchronized boolean prepareResume(byte[] bytes, Certificate[] peerCerts) {
++        if (ssl == null || bytes == null || bytes.length == 0) {
++            return false;
++        }
++        try {
++            if (ssl.setSessionBytes(bytes) == WolfSSL.SSL_SUCCESS) {
++                this.resumedPeerCerts = peerCerts != null ? peerCerts.clone() : null;
++                this.fromTable = true;
++                return true;
++            }
++        } catch (IllegalStateException e) {
++            /* connection already closed */
++        }
++        return false;
+     }
+ 
++    /**
++     * Snapshot verified handshake metadata (peer certs, cipher suite, protocol,
++     * session ID, and serialized session bytes) right after handshake succeeds.
++     */
++    protected synchronized void snapshotFromHandshake() {
++        if (ssl == null) {
++            return;
++        }
++        this.accessed = new Date();
++        try {
++            String c = this.ssl.cipherGetName();
++            if (c != null) {
++                this.cachedCipherSuite = c;
++            }
++        } catch (IllegalStateException | WolfSSLJNIException e) {
++            /* ignore */
++        }
++        try {
++            String p = this.ssl.getVersion();
++            if (p != null) {
++                this.cachedProtocol = p;
++            }
++        } catch (IllegalStateException | WolfSSLJNIException e) {
++            /* ignore */
++        }
++        try {
++            Certificate[] live = extractPeerCertificatesFromSsl();
++            if (live != null && live.length > 0) {
++                this.cachedPeerCerts = live;
++            } else if (this.resumedPeerCerts != null && this.resumedPeerCerts.length > 0) {
++                try {
++                    if (this.ssl.sessionReused() == 1) {
++                        this.cachedPeerCerts = this.resumedPeerCerts.clone();
++                    }
++                } catch (IllegalStateException | WolfSSLJNIException e) {
++                    /* ignore */
++                }
++            }
++        } catch (SSLPeerUnverifiedException e) {
++            /* ignore */
++        }
++        byte[] id = getId();
++        if (id != null && id.length > 0) {
++            this.cachedSessionId = id.clone();
++        }
++        try {
++            byte[] exported = this.ssl.getSessionBytes();
++            if (exported != null && exported.length > 0) {
++                this.sessionBytes = exported;
++            }
++        } catch (IllegalStateException e) {
++            /* ignore */
++        }
++        this.handshakeSnapshotted = true;
++    }
+ 
+     /**
+-     * Should be called on shutdown to save the session pointer
++     * Refresh serialized session bytes on shutdown (picks up TLS 1.3
++     * post-handshake NewSessionTicket messages received after connect).
+      */
+     protected synchronized void setResume() {
+         if (ssl != null) {
+-            this.sesPtr = ssl.getSession();
++            if (!this.handshakeSnapshotted) {
++                snapshotFromHandshake();
++                return;
++            }
++            try {
++                byte[] exported = this.ssl.getSessionBytes();
++                if (exported != null && exported.length > 0) {
++                    this.sessionBytes = exported;
++                }
++            } catch (IllegalStateException e) {
++                /* WOLFSSL already freed */
++            }
+         }
+     }
+ 
++    protected synchronized void detachSsl() {
++        this.ssl = null;
++    }
++
++    protected synchronized byte[] getSessionBytesCopy() {
++        return this.sessionBytes != null ? this.sessionBytes.clone() : null;
++    }
++
++    protected synchronized Certificate[] getCachedPeerCertsCopy() {
++        return this.cachedPeerCerts != null ? this.cachedPeerCerts.clone() : null;
++    }
++
++    protected synchronized boolean hasResumeData() {
++        return this.sessionBytes != null && this.sessionBytes.length > 0;
++    }
++
++    /**
++     * Create a detached, thread-safe snapshot of this session (with ssl == null)
++     * suitable for storing in WolfSSLAuthStore.
++     */
++    protected synchronized WolfSSLImplementSSLSession detachedCopy() {
++        WolfSSLImplementSSLSession copy = new WolfSSLImplementSSLSession(null, this.port, this.host, this.authStore);
++        copy.ctx = this.ctx;
++        copy.valid = this.valid;
++        copy.creation = new Date(this.creation.getTime());
++        copy.accessed = new Date(this.accessed.getTime());
++        copy.pseudoSessionID = this.pseudoSessionID != null ? this.pseudoSessionID.clone() : null;
++        copy.side = this.side;
++        copy.fromTable = true;
++        copy.sessionBytes = this.sessionBytes != null ? this.sessionBytes.clone() : null;
++        copy.cachedPeerCerts = this.cachedPeerCerts != null ? this.cachedPeerCerts.clone() : null;
++        copy.cachedCipherSuite = this.cachedCipherSuite;
++        copy.cachedProtocol = this.cachedProtocol;
++        copy.cachedSessionId = this.cachedSessionId != null ? this.cachedSessionId.clone() : null;
++        copy.handshakeSnapshotted = this.handshakeSnapshotted;
++        return copy;
++    }
++
+     /**
+      * Sets the native WOLFSSL_SESSION timeout
+      * @param in timeout in seconds
+      */
+-    protected void setNativeTimeout(long in) {
++    protected synchronized void setNativeTimeout(long in) {
++        if (ssl == null) {
++            return;
++        }
+         try {
+             ssl.setSessTimeout(in);
+         } catch (IllegalStateException e) {
+diff --git a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLSocket.java b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLSocket.java
+index 8b4671e5e..1481ca389 100644
+--- a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLSocket.java
++++ b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLSocket.java
+@@ -1161,7 +1161,7 @@ public class WolfSSLSocket extends SSLSocket {
+             int err = ssl.getError(ret);
+             String errStr = WolfSSL.getErrorString(err);
+ 
+-            EngineHelper.getSession().invalidate();
++            EngineHelper.onHandshakeFailed();
+             throw new SSLHandshakeException(errStr + " (error code: " +
+                 err + ")");
+         }
+@@ -1507,6 +1507,9 @@ public class WolfSSLSocket extends SSLSocket {
+                     synchronized (handshakeLock) {
+                         this.connectionClosed = true;
+ 
++                        /* Detach SSLSession from native handle before freeing. */
++                        EngineHelper.detachSession();
++
+                         /* Connection is closed, free native WOLFSSL session
+                          * to release native memory earlier than garbage
+                          * collector might with finalize(). */

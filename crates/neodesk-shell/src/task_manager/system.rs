@@ -543,7 +543,6 @@ fn is_background_daemon_exe(exe_lower: &str) -> bool {
         || exe_lower.starts_with("xdg-permission-store")
         || exe_lower.starts_with("at-spi")
         || exe_lower.starts_with("gvfs")
-        || exe_lower.starts_with("waydroid")
         || exe_lower.starts_with("lxc-")
         || exe_lower.starts_with("polkit-")
 }
@@ -676,13 +675,11 @@ fn is_compat_background_invocation(exe_lower: &str, raw_cmdline: &[u8]) -> bool 
             a.as_str(),
             "--vr-bridge"
                 | "--ble-bridge"
-                | "--watch-android"
                 | "--usbmux-bridge"
                 | "--launch"
                 | "launch"
                 | "--launch-in"
                 | "--launch-android"
-                | "--sync-android"
                 | "--prune-orphans"
                 | "--warm-base-prefix"
         )

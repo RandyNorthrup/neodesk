@@ -1,0 +1,21 @@
+diff --git a/art/runtime/native_stack_dump.cc b/art/runtime/native_stack_dump.cc
+index 150fa782..0998b51b 100644
+--- a/art/runtime/native_stack_dump.cc
++++ b/art/runtime/native_stack_dump.cc
+@@ -338,13 +338,10 @@ void DumpNativeStack(std::ostream& os,
+   }
+ 
+   // Check whether we have and should use addr2line.
+-  bool use_addr2line;
+-  if (kUseAddr2line) {
+-    // Try to run it to see whether we have it. Push an argument so that it doesn't assume a.out
+-    // and print to stderr.
++  bool use_addr2line = false;
++  if (kUseAddr2line && getenv("ART_ENABLE_ADDR2LINE") != nullptr) {
++    // Opt-in only: spawning addr2line per frame on unstripped libs freezes aborting windows ~40s.
+     use_addr2line = (gAborting > 0) && RunCommand(FindAddr2line() + " -h");
+-  } else {
+-    use_addr2line = false;
+   }
+ 
+   std::unique_ptr<Addr2linePipe> addr2line_state;

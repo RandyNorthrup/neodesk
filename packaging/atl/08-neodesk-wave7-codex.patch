@@ -1,0 +1,3864 @@
+diff --git a/src/api-impl-jni/accounts/android_accounts_AccountManager.c b/src/api-impl-jni/accounts/android_accounts_AccountManager.c
+index 2094a1c..7eb6ff6 100644
+--- a/src/api-impl-jni/accounts/android_accounts_AccountManager.c
++++ b/src/api-impl-jni/accounts/android_accounts_AccountManager.c
+@@ -96,35 +96,185 @@ static char *account_group(const char *type, const char *name)
+ 	return grp;
+ }
+ 
++static char *dirty_marker_key(const char *key)
++{
++	return g_strdup_printf("__dirty_%s", key ? key : "");
++}
++
++static char *tombstone_marker_key(const char *key)
++{
++	return g_strdup_printf("__tombstone_%s", key ? key : "");
++}
++
++static gboolean is_meta_key(const char *k)
++{
++	return k && g_str_has_prefix(k, "__");
++}
++
++/*
++ * Push any pending local updates, key-clear tombstones, or account-removal tombstones from
++ * `.neodesk-accounts.ini` into Secret Service so offline mutations are never silently rolled
++ * back or resurrected when Secret Service becomes available again.
++ *
++ * Returns TRUE if Secret Service is reachable and all pending local changes were reconciled
++ * (or none were pending); returns FALSE if Secret Service is unavailable so callers know to
++ * serve/mutate the authoritative local store instead.
++ */
++static gboolean reconcile_local_to_secret_locked(GKeyFile *kf)
++{
++	gsize ngroups = 0;
++	gchar **groups = g_key_file_get_groups(kf, &ngroups);
++	gboolean modified = FALSE;
++	gboolean secret_ok = TRUE;
++
++	for (gsize i = 0; i < ngroups && secret_ok; i++) {
++		const char *grp = groups[i];
++		gchar *type = g_key_file_get_string(kf, grp, "__type", NULL);
++		gchar *name = g_key_file_get_string(kf, grp, "__name", NULL);
++		if (!type || !name) {
++			g_free(type);
++			g_free(name);
++			continue;
++		}
++
++		if (g_key_file_get_boolean(kf, grp, "__removed", NULL)) {
++			GError *err = NULL;
++			secret_password_clear_sync(&account_schema, NULL, &err, "type", type, "name", name, NULL);
++			if (err) {
++				g_error_free(err);
++				secret_ok = FALSE;
++			} else {
++				g_key_file_remove_group(kf, grp, NULL);
++				modified = TRUE;
++			}
++			g_free(type);
++			g_free(name);
++			continue;
++		}
++
++		if (g_key_file_get_boolean(kf, grp, "__clear_before_sync", NULL)) {
++			GError *err = NULL;
++			secret_password_clear_sync(&account_schema, NULL, &err, "type", type, "name", name, NULL);
++			if (err) {
++				g_error_free(err);
++				secret_ok = FALSE;
++				g_free(type);
++				g_free(name);
++				continue;
++			}
++			g_key_file_remove_key(kf, grp, "__clear_before_sync", NULL);
++			modified = TRUE;
++		}
++
++		gsize nkeys = 0;
++		gchar **keys = g_key_file_get_keys(kf, grp, &nkeys, NULL);
++		for (gsize j = 0; j < nkeys && secret_ok; j++) {
++			const char *k = keys[j];
++			if (g_str_has_prefix(k, "__tombstone_")) {
++				const char *real_key = k + strlen("__tombstone_");
++				GError *err = NULL;
++				secret_password_clear_sync(&account_schema, NULL, &err, "type", type, "name", name, "key", real_key, NULL);
++				if (err) {
++					g_error_free(err);
++					secret_ok = FALSE;
++				} else {
++					g_key_file_remove_key(kf, grp, k, NULL);
++					g_key_file_remove_key(kf, grp, real_key, NULL);
++					modified = TRUE;
++				}
++			} else if (g_str_has_prefix(k, "__dirty_")) {
++				const char *real_key = k + strlen("__dirty_");
++				gchar *val = g_key_file_get_string(kf, grp, real_key, NULL);
++				if (val) {
++					GError *err = NULL;
++					gchar *label = g_strdup_printf("Android account %s (%s): %s", name, type, real_key);
++					gboolean stored = secret_password_store_sync(&account_schema, SECRET_COLLECTION_DEFAULT, label, val, NULL, &err, "type", type, "name", name, "key", real_key, NULL);
++					g_free(label);
++					g_free(val);
++					if (err || !stored) {
++						if (err)
++							g_error_free(err);
++						secret_ok = FALSE;
++					} else {
++						g_key_file_remove_key(kf, grp, k, NULL);
++						modified = TRUE;
++					}
++				} else {
++					g_key_file_remove_key(kf, grp, k, NULL);
++					modified = TRUE;
++				}
++			}
++		}
++		g_strfreev(keys);
++		g_free(type);
++		g_free(name);
++	}
++	g_strfreev(groups);
++
++	if (modified)
++		save_local_accounts_locked(kf);
++	return secret_ok;
++}
++
+ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeGet(JNIEnv *env, jclass clazz, jstring type_jstr, jstring name_jstr, jstring key_jstr)
+ {
+ 	(void)clazz;
+ 	const char *type = (*env)->GetStringUTFChars(env, type_jstr, NULL);
+ 	const char *name = (*env)->GetStringUTFChars(env, name_jstr, NULL);
+ 	const char *key = (*env)->GetStringUTFChars(env, key_jstr, NULL);
+-	GError *error = NULL;
+-	gchar *value = secret_password_lookup_sync(&account_schema, NULL, &error, "type", type, "name", name, "key", key, NULL);
+ 	jstring ret = NULL;
+-	if (!error && value) {
+-		ret = _JSTRING(value);
+-		secret_password_free(value);
+-	} else {
+-		if (error)
++
++	g_mutex_lock(&local_accounts_mutex);
++	GKeyFile *kf = load_local_accounts_locked();
++	char *grp = account_group(type, name);
++	gboolean synced = reconcile_local_to_secret_locked(kf);
++
++	if (synced) {
++		GError *error = NULL;
++		gchar *value = secret_password_lookup_sync(&account_schema, NULL, &error, "type", type, "name", name, "key", key, NULL);
++		if (!error && value) {
++			ret = _JSTRING(value);
++			secret_password_free(value);
++		} else if (error) {
+ 			g_error_free(error);
+-		if (value)
++			if (value)
++				secret_password_free(value);
++			/* Secret Service lookup failed transiently: serve authoritative local cache */
++			if (!g_key_file_get_boolean(kf, grp, "__removed", NULL)) {
++				char *tomb = tombstone_marker_key(key);
++				gboolean is_tomb = g_key_file_get_boolean(kf, grp, tomb, NULL);
++				g_free(tomb);
++				if (!is_tomb) {
++					gchar *local = g_key_file_get_string(kf, grp, key, NULL);
++					if (local) {
++						ret = _JSTRING(local);
++						g_free(local);
++					}
++				}
++			}
++		} else if (value) {
+ 			secret_password_free(value);
+-		g_mutex_lock(&local_accounts_mutex);
+-		GKeyFile *kf = load_local_accounts_locked();
+-		char *grp = account_group(type, name);
+-		gchar *local = g_key_file_get_string(kf, grp, key, NULL);
+-		if (local) {
+-			ret = _JSTRING(local);
+-			g_free(local);
+-		}
+-		g_free(grp);
+-		g_key_file_free(kf);
+-		g_mutex_unlock(&local_accounts_mutex);
++		}
++	} else {
++		/* Secret Service unavailable: read authoritative local state honoring tombstones */
++		if (!g_key_file_get_boolean(kf, grp, "__removed", NULL)) {
++			char *tomb = tombstone_marker_key(key);
++			gboolean is_tomb = g_key_file_get_boolean(kf, grp, tomb, NULL);
++			g_free(tomb);
++			if (!is_tomb) {
++				gchar *local = g_key_file_get_string(kf, grp, key, NULL);
++				if (local) {
++					ret = _JSTRING(local);
++					g_free(local);
++				}
++			}
++		}
+ 	}
++
++	g_free(grp);
++	g_key_file_free(kf);
++	g_mutex_unlock(&local_accounts_mutex);
++
+ 	(*env)->ReleaseStringUTFChars(env, type_jstr, type);
+ 	(*env)->ReleaseStringUTFChars(env, name_jstr, name);
+ 	(*env)->ReleaseStringUTFChars(env, key_jstr, key);
+@@ -134,25 +284,37 @@ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeGet(JNIEnv
+ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeSet(JNIEnv *env, jclass clazz, jstring type_jstr, jstring name_jstr, jstring key_jstr, jstring value_jstr)
+ {
+ 	(void)clazz;
+-	GError *error = NULL;
+ 	const char *type = (*env)->GetStringUTFChars(env, type_jstr, NULL);
+ 	const char *name = (*env)->GetStringUTFChars(env, name_jstr, NULL);
+ 	const char *key = (*env)->GetStringUTFChars(env, key_jstr, NULL);
+ 	const char *value = value_jstr ? (*env)->GetStringUTFChars(env, value_jstr, NULL) : NULL;
+ 	gboolean ok = FALSE;
+-	if (value) {
+-		gchar *label = g_strdup_printf("Android account %s (%s): %s", name, type, key);
+-		ok = secret_password_store_sync(&account_schema, SECRET_COLLECTION_DEFAULT, label, value, NULL, &error, "type", type, "name", name, "key", key, NULL);
+-		g_free(label);
+-	} else {
+-		ok = secret_password_clear_sync(&account_schema, NULL, &error, "type", type, "name", name, "key", key, NULL);
++
++	g_mutex_lock(&local_accounts_mutex);
++	GKeyFile *kf = load_local_accounts_locked();
++	char *grp = account_group(type, name);
++	char *dirty = dirty_marker_key(key);
++	char *tomb = tombstone_marker_key(key);
++
++	/* Reconcile prior offline mutations before writing directly to Secret Service */
++	gboolean synced = reconcile_local_to_secret_locked(kf);
++	GError *error = NULL;
++	if (synced) {
++		if (value) {
++			gchar *label = g_strdup_printf("Android account %s (%s): %s", name, type, key);
++			ok = secret_password_store_sync(&account_schema, SECRET_COLLECTION_DEFAULT, label, value, NULL, &error, "type", type, "name", name, "key", key, NULL);
++			g_free(label);
++		} else {
++			secret_password_clear_sync(&account_schema, NULL, &error, "type", type, "name", name, "key", key, NULL);
++			ok = (error == NULL);
++		}
+ 	}
+-	if (error || !ok) {
+-		if (error)
+-			g_error_free(error);
+-		g_mutex_lock(&local_accounts_mutex);
+-		GKeyFile *kf = load_local_accounts_locked();
+-		char *grp = account_group(type, name);
++
++	if (!error && ok) {
++		/* Mirror cleanly in local fallback without dirty/tombstone flags so future offline reads see latest state */
++		g_key_file_remove_key(kf, grp, "__removed", NULL);
++		g_key_file_remove_key(kf, grp, dirty, NULL);
++		g_key_file_remove_key(kf, grp, tomb, NULL);
+ 		if (value) {
+ 			g_key_file_set_string(kf, grp, "__type", type);
+ 			g_key_file_set_string(kf, grp, "__name", name);
+@@ -160,11 +322,35 @@ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeSet(JNIEnv
+ 		} else {
+ 			g_key_file_remove_key(kf, grp, key, NULL);
+ 		}
++		save_local_accounts_locked(kf);
++	} else {
++		if (error)
++			g_error_free(error);
++		/* Secret Service unavailable: persist authoritative update + dirty/tombstone marker */
++		if (g_key_file_get_boolean(kf, grp, "__removed", NULL)) {
++			g_key_file_remove_key(kf, grp, "__removed", NULL);
++			g_key_file_set_boolean(kf, grp, "__clear_before_sync", TRUE);
++		}
++		g_key_file_set_string(kf, grp, "__type", type);
++		g_key_file_set_string(kf, grp, "__name", name);
++		if (value) {
++			g_key_file_set_string(kf, grp, key, value);
++			g_key_file_set_boolean(kf, grp, dirty, TRUE);
++			g_key_file_remove_key(kf, grp, tomb, NULL);
++		} else {
++			g_key_file_remove_key(kf, grp, key, NULL);
++			g_key_file_remove_key(kf, grp, dirty, NULL);
++			g_key_file_set_boolean(kf, grp, tomb, TRUE);
++		}
+ 		ok = save_local_accounts_locked(kf);
+-		g_free(grp);
+-		g_key_file_free(kf);
+-		g_mutex_unlock(&local_accounts_mutex);
+ 	}
++
++	g_free(dirty);
++	g_free(tomb);
++	g_free(grp);
++	g_key_file_free(kf);
++	g_mutex_unlock(&local_accounts_mutex);
++
+ 	if (value)
+ 		(*env)->ReleaseStringUTFChars(env, value_jstr, value);
+ 	(*env)->ReleaseStringUTFChars(env, type_jstr, type);
+@@ -178,21 +364,46 @@ JNIEXPORT jboolean JNICALL Java_android_accounts_AccountManager_nativeRemove(JNI
+ 	(void)clazz;
+ 	const char *type = (*env)->GetStringUTFChars(env, type_jstr, NULL);
+ 	const char *name = (*env)->GetStringUTFChars(env, name_jstr, NULL);
++	gboolean removed = FALSE;
++
++	g_mutex_lock(&local_accounts_mutex);
++	GKeyFile *kf = load_local_accounts_locked();
++	char *grp = account_group(type, name);
++	gboolean synced = reconcile_local_to_secret_locked(kf);
++
+ 	GError *error = NULL;
+-	gboolean removed = secret_password_clear_sync(&account_schema, NULL, &error, "type", type, "name", name, NULL);
+-	if (error || !removed) {
++	if (synced) {
++		removed = secret_password_clear_sync(&account_schema, NULL, &error, "type", type, "name", name, NULL);
++	}
++	if (!synced || error) {
+ 		if (error)
+ 			g_error_free(error);
+-		g_mutex_lock(&local_accounts_mutex);
+-		GKeyFile *kf = load_local_accounts_locked();
+-		char *grp = account_group(type, name);
+-		removed = g_key_file_remove_group(kf, grp, NULL);
+-		if (removed)
++		/* Record authoritative account-removal tombstone so Secret Service clears it upon recovery */
++		gboolean had_local = g_key_file_has_group(kf, grp) && !g_key_file_get_boolean(kf, grp, "__removed", NULL);
++		gsize nkeys = 0;
++		gchar **keys = g_key_file_get_keys(kf, grp, &nkeys, NULL);
++		for (gsize j = 0; j < nkeys; j++) {
++			if (!is_meta_key(keys[j]) || g_str_has_prefix(keys[j], "__dirty_") || g_str_has_prefix(keys[j], "__tombstone_"))
++				g_key_file_remove_key(kf, grp, keys[j], NULL);
++		}
++		g_strfreev(keys);
++		g_key_file_set_string(kf, grp, "__type", type);
++		g_key_file_set_string(kf, grp, "__name", name);
++		g_key_file_set_boolean(kf, grp, "__removed", TRUE);
++		if (save_local_accounts_locked(kf) && had_local)
++			removed = TRUE;
++	} else {
++		gboolean local_removed = g_key_file_remove_group(kf, grp, NULL);
++		if (local_removed) {
+ 			save_local_accounts_locked(kf);
+-		g_free(grp);
+-		g_key_file_free(kf);
+-		g_mutex_unlock(&local_accounts_mutex);
++			removed = TRUE;
++		}
+ 	}
++
++	g_free(grp);
++	g_key_file_free(kf);
++	g_mutex_unlock(&local_accounts_mutex);
++
+ 	(*env)->ReleaseStringUTFChars(env, type_jstr, type);
+ 	(*env)->ReleaseStringUTFChars(env, name_jstr, name);
+ 	return removed;
+@@ -202,34 +413,67 @@ JNIEXPORT jstring JNICALL Java_android_accounts_AccountManager_nativeListAccount
+ {
+ 	(void)clazz;
+ 	GString *list = g_string_new("");
+-	GError *error = NULL;
+-	GList *items = secret_password_search_sync(&account_schema, SECRET_SEARCH_ALL, NULL, &error, "key", "account", NULL);
+-	if (!error && items) {
+-		for (GList *l = items; l; l = l->next) {
+-			GHashTable *attributes = secret_retrievable_get_attributes(l->data);
+-			g_string_append_printf(list, "%s\n%s\n", (char *)g_hash_table_lookup(attributes, "type"), (char *)g_hash_table_lookup(attributes, "name"));
+-			g_hash_table_unref(attributes);
+-		}
+-		g_list_free_full(items, g_object_unref);
+-	} else {
+-		if (error)
++	GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
++
++	g_mutex_lock(&local_accounts_mutex);
++	GKeyFile *kf = load_local_accounts_locked();
++	gboolean synced = reconcile_local_to_secret_locked(kf);
++
++	if (synced) {
++		GError *error = NULL;
++		GList *items = secret_password_search_sync(&account_schema, SECRET_SEARCH_ALL, NULL, &error, "key", "account", NULL);
++		if (!error) {
++			for (GList *l = items; l; l = l->next) {
++				GHashTable *attributes = secret_retrievable_get_attributes(l->data);
++				const char *t = (const char *)g_hash_table_lookup(attributes, "type");
++				const char *nm = (const char *)g_hash_table_lookup(attributes, "name");
++				if (t && nm) {
++					char *dedup = g_strdup_printf("%s\t%s", t, nm);
++					if (!g_hash_table_contains(seen, dedup)) {
++						g_hash_table_add(seen, dedup);
++						g_string_append_printf(list, "%s\n%s\n", t, nm);
++					} else {
++						g_free(dedup);
++					}
++				}
++				g_hash_table_unref(attributes);
++			}
++			g_list_free_full(items, g_object_unref);
++		} else {
+ 			g_error_free(error);
+-		g_mutex_lock(&local_accounts_mutex);
+-		GKeyFile *kf = load_local_accounts_locked();
++			synced = FALSE;
++		}
++	}
++
++	/* When offline, serve authoritative local accounts honoring removal tombstones */
++	if (!synced) {
+ 		gsize n = 0;
+ 		gchar **groups = g_key_file_get_groups(kf, &n);
+ 		for (gsize i = 0; i < n; i++) {
+-			gchar *t = g_key_file_get_string(kf, groups[i], "__type", NULL);
+-			gchar *nm = g_key_file_get_string(kf, groups[i], "__name", NULL);
+-			if (t && nm && g_key_file_has_key(kf, groups[i], "account", NULL))
++			if (g_key_file_get_boolean(kf, groups[i], "__removed", NULL))
++				continue;
++			if (g_key_file_get_boolean(kf, groups[i], "__tombstone_account", NULL))
++				continue;
++		gchar *t = g_key_file_get_string(kf, groups[i], "__type", NULL);
++		gchar *nm = g_key_file_get_string(kf, groups[i], "__name", NULL);
++		if (t && nm && g_key_file_has_key(kf, groups[i], "account", NULL)) {
++			char *dedup = g_strdup_printf("%s\t%s", t, nm);
++			if (!g_hash_table_contains(seen, dedup)) {
++				g_hash_table_add(seen, dedup);
+ 				g_string_append_printf(list, "%s\n%s\n", t, nm);
++			} else {
++				g_free(dedup);
++			}
++		}
+ 			g_free(t);
+ 			g_free(nm);
+ 		}
+ 		g_strfreev(groups);
+-		g_key_file_free(kf);
+-		g_mutex_unlock(&local_accounts_mutex);
+ 	}
++	g_key_file_free(kf);
++	g_mutex_unlock(&local_accounts_mutex);
++
++	g_hash_table_destroy(seen);
+ 	jstring ret = _JSTRING(list->str);
+ 	g_string_free(list, TRUE);
+ 	return ret;
+diff --git a/src/api-impl-jni/android_opengl_GLES30.c b/src/api-impl-jni/android_opengl_GLES30.c
+index 6729439..4b4d10b 100644
+--- a/src/api-impl-jni/android_opengl_GLES30.c
++++ b/src/api-impl-jni/android_opengl_GLES30.c
+@@ -13,11 +13,76 @@
+ 	if (!p_##fn)                                                        \
+ 		p_##fn = (pfn_type)eglGetProcAddress(#fn);
+ 
++static int check_array_bounds(JNIEnv *env, jarray arr, jint offset, jint count)
++{
++	if (!arr) {
++		jclass iae = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
++		if (iae)
++			(*env)->ThrowNew(env, iae, "null GL array");
++		return 0;
++	}
++	if (offset < 0 || count < 0) {
++		jclass iae = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
++		if (iae)
++			(*env)->ThrowNew(env, iae, "negative offset or count");
++		return 0;
++	}
++	jsize len = (*env)->GetArrayLength(env, arr);
++	if (offset > len || count > len - offset) {
++		jclass iae = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
++		if (iae)
++			(*env)->ThrowNew(env, iae, "length - offset < count");
++		return 0;
++	}
++	return 1;
++}
++
++static int check_int_array_bounds(JNIEnv *env, jintArray arr, jint offset, jint count)
++{
++	return check_array_bounds(env, (jarray)arr, offset, count);
++}
++
++static int check_float_array_bounds(JNIEnv *env, jfloatArray arr, jint offset, jint count)
++{
++	return check_array_bounds(env, (jarray)arr, offset, count);
++}
++
++static int check_nio_buffer_bounds(JNIEnv *env, jobject buf, jint count)
++{
++	if (!buf) {
++		jclass iae = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
++		if (iae)
++			(*env)->ThrowNew(env, iae, "null GL NIO buffer");
++		return 0;
++	}
++	if (count < 0) {
++		jclass iae = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
++		if (iae)
++			(*env)->ThrowNew(env, iae, "negative count");
++		return 0;
++	}
++	int remaining = get_nio_buffer_size(env, buf);
++	if (remaining < count) {
++		jclass iae = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
++		if (iae)
++			(*env)->ThrowNew(env, iae, "remaining() < count");
++		return 0;
++	}
++	return 1;
++}
++
++static jint clear_buffer_required_components(jint buffer)
++{
++	return ((GLenum)buffer == GL_COLOR) ? 4 : 1;
++}
++
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenVertexArrays__I_3II(JNIEnv *env, jclass clazz, jint n, jintArray arrays_ref, jint offset)
+ {
+ 	(void)clazz;
++	if (!check_int_array_bounds(env, arrays_ref, offset, n) || n == 0)
++		return;
+ 	RESOLVE_GL(glGenVertexArrays, PFNGLGENVERTEXARRAYSPROC);
+-	if (!p_glGenVertexArrays || !arrays_ref || n <= 0)
++	if (!p_glGenVertexArrays)
+ 		return;
+ 	jint *arrays = (*env)->GetIntArrayElements(env, arrays_ref, NULL);
+ 	if (arrays) {
+@@ -29,8 +94,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenVertexArrays__I_3II(JNIEn
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenVertexArrays__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint n, jobject arrays_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, arrays_buf, n) || n == 0)
++		return;
+ 	RESOLVE_GL(glGenVertexArrays, PFNGLGENVERTEXARRAYSPROC);
+-	if (!p_glGenVertexArrays || !arrays_buf || n <= 0)
++	if (!p_glGenVertexArrays)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+@@ -52,8 +119,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glBindVertexArray(JNIEnv *env,
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteVertexArrays__I_3II(JNIEnv *env, jclass clazz, jint n, jintArray arrays_ref, jint offset)
+ {
+ 	(void)clazz;
++	if (!check_int_array_bounds(env, arrays_ref, offset, n) || n == 0)
++		return;
+ 	RESOLVE_GL(glDeleteVertexArrays, PFNGLDELETEVERTEXARRAYSPROC);
+-	if (!p_glDeleteVertexArrays || !arrays_ref || n <= 0)
++	if (!p_glDeleteVertexArrays)
+ 		return;
+ 	jint *arrays = (*env)->GetIntArrayElements(env, arrays_ref, NULL);
+ 	if (arrays) {
+@@ -65,8 +134,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteVertexArrays__I_3II(JN
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteVertexArrays__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint n, jobject arrays_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, arrays_buf, n) || n == 0)
++		return;
+ 	RESOLVE_GL(glDeleteVertexArrays, PFNGLDELETEVERTEXARRAYSPROC);
+-	if (!p_glDeleteVertexArrays || !arrays_buf || n <= 0)
++	if (!p_glDeleteVertexArrays)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+@@ -146,12 +217,25 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glRenderbufferStorageMultisamp
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawBuffers__I_3II(JNIEnv *env, jclass clazz, jint n, jintArray bufs_ref, jint offset)
+ {
+ 	(void)clazz;
++	if (!check_int_array_bounds(env, bufs_ref, offset, n) || n == 0)
++		return;
+ 	RESOLVE_GL(glDrawBuffers, PFNGLDRAWBUFFERSPROC);
+-	if (!p_glDrawBuffers || !bufs_ref || n <= 0)
++	if (!p_glDrawBuffers)
+ 		return;
+ 	jint *bufs = (*env)->GetIntArrayElements(env, bufs_ref, NULL);
+ 	if (bufs) {
+-		p_glDrawBuffers((GLsizei)n, (const GLenum *)(bufs + offset));
++		GLint cur_fbo = 0;
++		glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &cur_fbo);
++		if (cur_fbo != 0 && n <= 16) {
++			GLenum mapped[16];
++			for (jint i = 0; i < n; i++) {
++				GLenum b = (GLenum)bufs[offset + i];
++				mapped[i] = (b == GL_BACK) ? GL_COLOR_ATTACHMENT0 : b;
++			}
++			p_glDrawBuffers((GLsizei)n, mapped);
++		} else {
++			p_glDrawBuffers((GLsizei)n, (const GLenum *)(bufs + offset));
++		}
+ 		(*env)->ReleaseIntArrayElements(env, bufs_ref, bufs, JNI_ABORT);
+ 	}
+ }
+@@ -159,14 +243,27 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawBuffers__I_3II(JNIEnv *e
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDrawBuffers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint n, jobject bufs_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, bufs_buf, n) || n == 0)
++		return;
+ 	RESOLVE_GL(glDrawBuffers, PFNGLDRAWBUFFERSPROC);
+-	if (!p_glDrawBuffers || !bufs_buf || n <= 0)
++	if (!p_glDrawBuffers)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+ 	const GLenum *bufs = get_nio_buffer(env, bufs_buf, &array_ref, &array);
+-	if (bufs)
+-		p_glDrawBuffers((GLsizei)n, bufs);
++	if (bufs) {
++		GLint cur_fbo = 0;
++		glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &cur_fbo);
++		if (cur_fbo != 0 && n <= 16) {
++			GLenum mapped[16];
++			for (jint i = 0; i < n; i++) {
++				mapped[i] = (bufs[i] == GL_BACK) ? GL_COLOR_ATTACHMENT0 : bufs[i];
++			}
++			p_glDrawBuffers((GLsizei)n, mapped);
++		} else {
++			p_glDrawBuffers((GLsizei)n, bufs);
++		}
++	}
+ 	release_nio_buffer(env, array_ref, array);
+ }
+ 
+@@ -175,8 +272,16 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glReadBuffer(JNIEnv *env, jcla
+ 	(void)env;
+ 	(void)clazz;
+ 	RESOLVE_GL(glReadBuffer, PFNGLREADBUFFERPROC);
+-	if (p_glReadBuffer)
+-		p_glReadBuffer((GLenum)mode);
++	if (p_glReadBuffer) {
++		GLenum m = (GLenum)mode;
++		if (m == GL_BACK) {
++			GLint cur_fbo = 0;
++			glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &cur_fbo);
++			if (cur_fbo != 0)
++				m = GL_COLOR_ATTACHMENT0;
++		}
++		p_glReadBuffer(m);
++	}
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glVertexAttribIPointer__IIIII(JNIEnv *env, jclass clazz, jint index, jint size, jint type, jint stride, jint offset)
+@@ -242,8 +347,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glTexSubImage3D(JNIEnv *env, j
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenSamplers__I_3II(JNIEnv *env, jclass clazz, jint count, jintArray samplers_ref, jint offset)
+ {
+ 	(void)clazz;
++	if (!check_int_array_bounds(env, samplers_ref, offset, count) || count == 0)
++		return;
+ 	RESOLVE_GL(glGenSamplers, PFNGLGENSAMPLERSPROC);
+-	if (!p_glGenSamplers || !samplers_ref || count <= 0)
++	if (!p_glGenSamplers)
+ 		return;
+ 	jint *samplers = (*env)->GetIntArrayElements(env, samplers_ref, NULL);
+ 	if (samplers) {
+@@ -255,8 +362,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenSamplers__I_3II(JNIEnv *e
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenSamplers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint count, jobject samplers_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, samplers_buf, count) || count == 0)
++		return;
+ 	RESOLVE_GL(glGenSamplers, PFNGLGENSAMPLERSPROC);
+-	if (!p_glGenSamplers || !samplers_buf || count <= 0)
++	if (!p_glGenSamplers)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+@@ -269,8 +378,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGenSamplers__ILjava_nio_IntB
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteSamplers__I_3II(JNIEnv *env, jclass clazz, jint count, jintArray samplers_ref, jint offset)
+ {
+ 	(void)clazz;
++	if (!check_int_array_bounds(env, samplers_ref, offset, count) || count == 0)
++		return;
+ 	RESOLVE_GL(glDeleteSamplers, PFNGLDELETESAMPLERSPROC);
+-	if (!p_glDeleteSamplers || !samplers_ref || count <= 0)
++	if (!p_glDeleteSamplers)
+ 		return;
+ 	jint *samplers = (*env)->GetIntArrayElements(env, samplers_ref, NULL);
+ 	if (samplers) {
+@@ -282,8 +393,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteSamplers__I_3II(JNIEnv
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glDeleteSamplers__ILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint count, jobject samplers_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, samplers_buf, count) || count == 0)
++		return;
+ 	RESOLVE_GL(glDeleteSamplers, PFNGLDELETESAMPLERSPROC);
+-	if (!p_glDeleteSamplers || !samplers_buf || count <= 0)
++	if (!p_glDeleteSamplers)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+@@ -323,8 +436,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glSamplerParameterf(JNIEnv *en
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glInvalidateFramebuffer__II_3II(JNIEnv *env, jclass clazz, jint target, jint numAttachments, jintArray attachments_ref, jint offset)
+ {
+ 	(void)clazz;
++	if (!check_int_array_bounds(env, attachments_ref, offset, numAttachments) || numAttachments == 0)
++		return;
+ 	RESOLVE_GL(glInvalidateFramebuffer, PFNGLINVALIDATEFRAMEBUFFERPROC);
+-	if (!p_glInvalidateFramebuffer || !attachments_ref || numAttachments <= 0)
++	if (!p_glInvalidateFramebuffer)
+ 		return;
+ 	jint *att = (*env)->GetIntArrayElements(env, attachments_ref, NULL);
+ 	if (att) {
+@@ -336,8 +451,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glInvalidateFramebuffer__II_3I
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glInvalidateFramebuffer__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint target, jint numAttachments, jobject attachments_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, attachments_buf, numAttachments) || numAttachments == 0)
++		return;
+ 	RESOLVE_GL(glInvalidateFramebuffer, PFNGLINVALIDATEFRAMEBUFFERPROC);
+-	if (!p_glInvalidateFramebuffer || !attachments_buf || numAttachments <= 0)
++	if (!p_glInvalidateFramebuffer)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+@@ -400,8 +517,10 @@ JNIEXPORT jstring JNICALL Java_android_opengl_GLES30_glGetStringi(JNIEnv *env, j
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetIntegeri_1v__II_3II(JNIEnv *env, jclass clazz, jint target, jint index, jintArray data_ref, jint offset)
+ {
+ 	(void)clazz;
++	if (!check_int_array_bounds(env, data_ref, offset, 1))
++		return;
+ 	RESOLVE_GL(glGetIntegeri_v, PFNGLGETINTEGERI_VPROC);
+-	if (!p_glGetIntegeri_v || !data_ref)
++	if (!p_glGetIntegeri_v)
+ 		return;
+ 	jint *data = (*env)->GetIntArrayElements(env, data_ref, NULL);
+ 	if (data) {
+@@ -413,8 +532,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetIntegeri_1v__II_3II(JNIEn
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glGetIntegeri_1v__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint target, jint index, jobject data_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, data_buf, 1))
++		return;
+ 	RESOLVE_GL(glGetIntegeri_v, PFNGLGETINTEGERI_VPROC);
+-	if (!p_glGetIntegeri_v || !data_buf)
++	if (!p_glGetIntegeri_v)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+@@ -465,11 +586,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glCopyBufferSubData(JNIEnv *en
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferiv__II_3II(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jintArray value_ref, jint offset)
+ {
+ 	(void)clazz;
+-	RESOLVE_GL(glClearBufferiv, PFNGLCLEARBUFFERIVPROC);
+-	if (!p_glClearBufferiv || !value_ref || offset < 0)
++	if (!check_int_array_bounds(env, value_ref, offset, clear_buffer_required_components(buffer)))
+ 		return;
+-	jsize len = (*env)->GetArrayLength(env, value_ref);
+-	if (offset >= len)
++	RESOLVE_GL(glClearBufferiv, PFNGLCLEARBUFFERIVPROC);
++	if (!p_glClearBufferiv)
+ 		return;
+ 	jint *vals = (*env)->GetIntArrayElements(env, value_ref, NULL);
+ 	if (vals) {
+@@ -481,8 +601,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferiv__II_3II(JNIEnv
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jobject value_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, value_buf, clear_buffer_required_components(buffer)))
++		return;
+ 	RESOLVE_GL(glClearBufferiv, PFNGLCLEARBUFFERIVPROC);
+-	if (!p_glClearBufferiv || !value_buf)
++	if (!p_glClearBufferiv)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+@@ -495,11 +617,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferiv__IILjava_nio_I
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferuiv__II_3II(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jintArray value_ref, jint offset)
+ {
+ 	(void)clazz;
+-	RESOLVE_GL(glClearBufferuiv, PFNGLCLEARBUFFERUIVPROC);
+-	if (!p_glClearBufferuiv || !value_ref || offset < 0)
++	if (!check_int_array_bounds(env, value_ref, offset, clear_buffer_required_components(buffer)))
+ 		return;
+-	jsize len = (*env)->GetArrayLength(env, value_ref);
+-	if (offset >= len)
++	RESOLVE_GL(glClearBufferuiv, PFNGLCLEARBUFFERUIVPROC);
++	if (!p_glClearBufferuiv)
+ 		return;
+ 	jint *vals = (*env)->GetIntArrayElements(env, value_ref, NULL);
+ 	if (vals) {
+@@ -511,8 +632,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferuiv__II_3II(JNIEn
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferuiv__IILjava_nio_IntBuffer_2(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jobject value_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, value_buf, clear_buffer_required_components(buffer)))
++		return;
+ 	RESOLVE_GL(glClearBufferuiv, PFNGLCLEARBUFFERUIVPROC);
+-	if (!p_glClearBufferuiv || !value_buf)
++	if (!p_glClearBufferuiv)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+@@ -525,11 +648,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferuiv__IILjava_nio_
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferfv__II_3FI(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jfloatArray value_ref, jint offset)
+ {
+ 	(void)clazz;
+-	RESOLVE_GL(glClearBufferfv, PFNGLCLEARBUFFERFVPROC);
+-	if (!p_glClearBufferfv || !value_ref || offset < 0)
++	if (!check_float_array_bounds(env, value_ref, offset, clear_buffer_required_components(buffer)))
+ 		return;
+-	jsize len = (*env)->GetArrayLength(env, value_ref);
+-	if (offset >= len)
++	RESOLVE_GL(glClearBufferfv, PFNGLCLEARBUFFERFVPROC);
++	if (!p_glClearBufferfv)
+ 		return;
+ 	jfloat *vals = (*env)->GetFloatArrayElements(env, value_ref, NULL);
+ 	if (vals) {
+@@ -541,8 +663,10 @@ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferfv__II_3FI(JNIEnv
+ JNIEXPORT void JNICALL Java_android_opengl_GLES30_glClearBufferfv__IILjava_nio_FloatBuffer_2(JNIEnv *env, jclass clazz, jint buffer, jint drawbuffer, jobject value_buf)
+ {
+ 	(void)clazz;
++	if (!check_nio_buffer_bounds(env, value_buf, clear_buffer_required_components(buffer)))
++		return;
+ 	RESOLVE_GL(glClearBufferfv, PFNGLCLEARBUFFERFVPROC);
+-	if (!p_glClearBufferfv || !value_buf)
++	if (!p_glClearBufferfv)
+ 		return;
+ 	jarray array_ref;
+ 	jbyte *array;
+diff --git a/src/api-impl-jni/content/android_content_Context.c b/src/api-impl-jni/content/android_content_Context.c
+index 8fa402c..4480d45 100644
+--- a/src/api-impl-jni/content/android_content_Context.c
++++ b/src/api-impl-jni/content/android_content_Context.c
+@@ -85,11 +85,66 @@ JNIEXPORT void JNICALL Java_android_content_Context_native_1updateConfig(JNIEnv
+ #endif
+ }
+ 
++static void surface_layout_cb(GdkSurface *surface, gint width, gint height, gpointer user_data)
++{
++	(void)surface;
++	(void)user_data;
++	if (width <= 0 || height <= 0)
++		return;
++	JNIEnv *env = get_jni_env();
++	if (!env)
++		return;
++	if ((*env)->PushLocalFrame(env, 16) < 0)
++		return;
++	jclass display_cls = (*env)->FindClass(env, "android/view/Display");
++	if (display_cls) {
++		_SET_STATIC_INT_FIELD(display_cls, "window_width", width);
++		_SET_STATIC_INT_FIELD(display_cls, "window_height", height);
++	}
++	jobject configuration = _GET_STATIC_OBJ_FIELD(_CACHED_CLASS(Context), "sys_config", "Landroid/content/res/Configuration;");
++	if (configuration) {
++		int sw = width < height ? width : height;
++		_SET_INT_FIELD(configuration, "screenWidthDp", width);
++		_SET_INT_FIELD(configuration, "screenHeightDp", height);
++		_SET_INT_FIELD(configuration, "smallestScreenWidthDp", sw);
++		_SET_INT_FIELD(configuration, "orientation", width >= height ? 2 /*ORIENTATION_LANDSCAPE*/ : 1 /*ORIENTATION_PORTRAIT*/);
++		if (width >= 800 && height >= 800)
++			_SET_INT_FIELD(configuration, "screenLayout", /*SCREENLAYOUT_SIZE_LARGE*/ 0x03);
++		else
++			_SET_INT_FIELD(configuration, "screenLayout", /*SCREENLAYOUT_SIZE_NORMAL*/ 0x02);
++	}
++	jclass res_cls = (*env)->FindClass(env, "android/content/res/Resources");
++	if (res_cls) {
++		jmethodID get_sys = (*env)->GetStaticMethodID(env, res_cls, "getSystem", "()Landroid/content/res/Resources;");
++		if (get_sys) {
++			jobject sys_res = (*env)->CallStaticObjectMethod(env, res_cls, get_sys);
++			if (sys_res) {
++				jmethodID get_dm = (*env)->GetMethodID(env, res_cls, "getDisplayMetrics", "()Landroid/util/DisplayMetrics;");
++				if (get_dm) {
++					jobject dm = (*env)->CallObjectMethod(env, sys_res, get_dm);
++					if (dm) {
++						_SET_INT_FIELD(dm, "widthPixels", width);
++						_SET_INT_FIELD(dm, "heightPixels", height);
++					}
++				}
++			}
++		}
++	}
++	if ((*env)->ExceptionCheck(env))
++		(*env)->ExceptionClear(env);
++	(*env)->PopLocalFrame(env, NULL);
++}
++
+ void update_config_for_window(GtkWindow *window)
+ {
+ 	GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
+ 	monitor_changed_cb(surface, gdk_display_get_monitor_at_surface(gdk_display_get_default(), surface), NULL);
+ 	g_signal_connect(surface, "enter-monitor", G_CALLBACK(monitor_changed_cb), NULL);
++	g_signal_connect(surface, "layout", G_CALLBACK(surface_layout_cb), NULL);
++	int w = gtk_widget_get_width(GTK_WIDGET(window));
++	int h = gtk_widget_get_height(GTK_WIDGET(window));
++	if (w > 0 && h > 0)
++		surface_layout_cb(surface, w, h, NULL);
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_content_Context_nativeOpenFile(JNIEnv *env, jclass class, jint fd)
+diff --git a/src/api-impl-jni/graphics/AndroidPaint.h b/src/api-impl-jni/graphics/AndroidPaint.h
+index 0841da1..e06b361 100644
+--- a/src/api-impl-jni/graphics/AndroidPaint.h
++++ b/src/api-impl-jni/graphics/AndroidPaint.h
+@@ -6,6 +6,7 @@
+ struct AndroidPaint {
+ 	GdkRGBA color;
+ 	GskStroke *gsk_stroke;
++	float stroke_width;
+ 	PangoFontDescription *font;
+ 	PangoAlignment alignment;
+ 	graphene_matrix_t color_matrix;
+diff --git a/src/api-impl-jni/graphics/android_graphics_Paint.c b/src/api-impl-jni/graphics/android_graphics_Paint.c
+index 52d53fa..340f907 100644
+--- a/src/api-impl-jni/graphics/android_graphics_Paint.c
++++ b/src/api-impl-jni/graphics/android_graphics_Paint.c
+@@ -13,6 +13,7 @@ JNIEXPORT jlong JNICALL Java_android_graphics_Paint_native_1create(JNIEnv *env,
+ 	struct AndroidPaint *paint = g_new0(struct AndroidPaint, 1);
+ 	paint->color.alpha = 1.f;
+ 	paint->gsk_stroke = gsk_stroke_new(1);
++	paint->stroke_width = 0.f;
+ 	paint->font = pango_font_description_new();
+ 	paint->is_fill = true;
+ 	return _INTPTR(paint);
+@@ -87,19 +88,18 @@ JNIEXPORT jint JNICALL Java_android_graphics_Paint_native_1get_1style(JNIEnv *en
+ JNIEXPORT void JNICALL Java_android_graphics_Paint_native_1set_1stroke_1width(JNIEnv *env, jclass clazz, jlong paint_ptr, jfloat width)
+ {
+ 	struct AndroidPaint *paint = _PTR(paint_ptr);
+-	/* TODO: width of 0 means "single pixel width, no matter what",
+-	 * meanwile width of 1 should care about scaling;
+-	 * The problem is, 0 is not a valid value for gsk_stroke_set_line_width,
+-	 * so at least change it to 1 for now */
+-	if (width == 0)
+-		width = 1;
+-	gsk_stroke_set_line_width(paint->gsk_stroke, width);
++	if (width < 0.f)
++		width = 0.f;
++	paint->stroke_width = width;
++	/* GskStroke requires a positive line width; keep 1.0f for hairline rendering when width == 0
++	 * while preserving exact 0.0f for getStrokeWidth() (used by MaterialShapeDrawable.hasStroke()). */
++	gsk_stroke_set_line_width(paint->gsk_stroke, width > 0.f ? width : 1.f);
+ }
+ 
+ JNIEXPORT jfloat JNICALL Java_android_graphics_Paint_native_1get_1stroke_1width(JNIEnv *env, jclass clazz, jlong paint_ptr)
+ {
+ 	struct AndroidPaint *paint = _PTR(paint_ptr);
+-	return gsk_stroke_get_line_width(paint->gsk_stroke);
++	return paint->stroke_width;
+ }
+ 
+ JNIEXPORT void JNICALL Java_android_graphics_Paint_native_1set_1stroke_1cap(JNIEnv *env, jclass clazz, jlong paint_ptr, jint cap)
+diff --git a/src/api-impl-jni/graphics/android_view_RenderNode.c b/src/api-impl-jni/graphics/android_view_RenderNode.c
+index 915bb93..a452398 100644
+--- a/src/api-impl-jni/graphics/android_view_RenderNode.c
++++ b/src/api-impl-jni/graphics/android_view_RenderNode.c
+@@ -78,10 +78,12 @@ JNIEXPORT jlong JNICALL Java_android_view_RenderNode_nativeTransform(JNIEnv *env
+ 	GskRenderNode *node = _PTR(node_ptr);
+ 	GskTransform *transform = NULL;
+ 	GskRenderNode *transformed_node;
+-	transform = gsk_transform_translate(transform, &GRAPHENE_POINT_INIT(-pivot_x, -pivot_y));
+-	transform = gsk_transform_scale(transform, scale_x, scale_y);
+-	transform = gsk_transform_rotate(transform, rotate);
++	/* GskTransform post-multiplies each op, so call in reverse point-application order:
++	 * translate(-pivot) -> scale -> rotate -> translate(translate + pivot). */
+ 	transform = gsk_transform_translate(transform, &GRAPHENE_POINT_INIT(translate_x + pivot_x, translate_y + pivot_y));
++	transform = gsk_transform_rotate(transform, rotate);
++	transform = gsk_transform_scale(transform, scale_x, scale_y);
++	transform = gsk_transform_translate(transform, &GRAPHENE_POINT_INIT(-pivot_x, -pivot_y));
+ 	if (transform) {
+ 		transformed_node = gsk_transform_node_new(node, transform);
+ 		gsk_transform_unref(transform);
+@@ -95,7 +97,6 @@ JNIEXPORT jlong JNICALL Java_android_view_RenderNode_nativeClip(JNIEnv *env, job
+ {
+ 	GskRenderNode *node = _PTR(node_ptr);
+ 	GskRenderNode *clipped_node = gsk_clip_node_new(node, &GRAPHENE_RECT_INIT(left, top, right - left, bottom - top));
+-	gsk_render_node_unref(node);
+ 	return _INTPTR(clipped_node);
+ }
+ 
+diff --git a/src/api-impl/android/accessibilityservice/AccessibilityServiceInfo.java b/src/api-impl/android/accessibilityservice/AccessibilityServiceInfo.java
+index 665dd79..46d9119 100644
+--- a/src/api-impl/android/accessibilityservice/AccessibilityServiceInfo.java
++++ b/src/api-impl/android/accessibilityservice/AccessibilityServiceInfo.java
+@@ -14,4 +14,5 @@ public class AccessibilityServiceInfo {
+ 	public int feedbackType;
+ 	public int flags;
+ 	public String getId() { return ""; }
++	public String getSettingsActivityName() { return null; }
+ }
+diff --git a/src/api-impl/android/animation/StateListAnimator.java b/src/api-impl/android/animation/StateListAnimator.java
+index 60fcb1e..27f4596 100644
+--- a/src/api-impl/android/animation/StateListAnimator.java
++++ b/src/api-impl/android/animation/StateListAnimator.java
+@@ -11,4 +11,9 @@ public class StateListAnimator {
+ 			enabledAnimator = animator;
+ 		}
+ 	}
++
++	public void jumpToCurrentState() {
++		if (enabledAnimator != null)
++			enabledAnimator.end();
++	}
+ }
+diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
+index 55aa78a..41d56d9 100644
+--- a/src/api-impl/android/app/Activity.java
++++ b/src/api-impl/android/app/Activity.java
+@@ -825,9 +825,42 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	public void setEnterSharedElementCallback(SharedElementCallback callback) {}
+ 
+ 	public boolean dispatchKeyShortcutEvent(android.view.KeyEvent event) { return false; }
+-	public void startIntentSenderForResult(android.content.IntentSender intent, int requestCode, android.content.Intent fillInIntent, int flagsMask, int flagsValues, int extraFlags, android.os.Bundle options) {}
++
++	public void startIntentSenderForResult(android.content.IntentSender intent, int requestCode,
++			android.content.Intent fillInIntent, int flagsMask, int flagsValues, int extraFlags,
++			android.os.Bundle options) throws android.content.IntentSender.SendIntentException {
++		if (intent == null)
++			throw new android.content.IntentSender.SendIntentException("IntentSender is null");
++		PendingIntent pi = intent.getPendingIntent();
++		if (pi == null || pi.isCanceled())
++			throw new android.content.IntentSender.SendIntentException("IntentSender target is missing or canceled");
++		Intent toSend = pi.mergeIntent(fillInIntent, flagsMask, flagsValues);
++		int targetType = pi.getTargetType();
++		if (targetType == 0) {
++			startActivityForResult(toSend, requestCode, options);
++		} else if (targetType == 1) {
++			startService(toSend);
++		} else if (targetType == 2) {
++			sendBroadcast(toSend);
++		} else {
++			throw new android.content.IntentSender.SendIntentException("Unsupported IntentSender target type: " + targetType);
++		}
++	}
++
++	public void startIntentSenderForResult(android.content.IntentSender intent, int requestCode,
++			android.content.Intent fillInIntent, int flagsMask, int flagsValues, int extraFlags)
++			throws android.content.IntentSender.SendIntentException {
++		startIntentSenderForResult(intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, null);
++	}
++
+ 	public boolean navigateUpTo(android.content.Intent upIntent) { finish(); return true; }
+ 	public void onUserInteraction() {}
++	protected void onUserLeaveHint() {}
++	public boolean onKeyDown(int keyCode, android.view.KeyEvent event) { return false; }
++	public boolean onKeyUp(int keyCode, android.view.KeyEvent event) { return false; }
++	public void onTrimMemory(int level) {}
++	public void onCreateContextMenu(android.view.ContextMenu menu, android.view.View v, android.view.ContextMenu.ContextMenuInfo menuInfo) {}
++	public android.view.DragAndDropPermissions requestDragAndDropPermissions(android.view.DragEvent event) { return null; }
+ 	public boolean shouldUpRecreateTask(android.content.Intent targetIntent) { return false; }
+ 
+ 	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {}
+@@ -841,8 +874,4 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	protected void onTitleChanged(CharSequence title, int color) {}
+ 
+ 	public void openOptionsMenu() {}
+-
+-	public void startIntentSenderForResult(android.content.IntentSender intent, int requestCode,
+-			android.content.Intent fillInIntent, int flagsMask, int flagsValues, int extraFlags)
+-			throws android.content.IntentSender.SendIntentException {}
+ }
+diff --git a/src/api-impl/android/app/AlarmManager.java b/src/api-impl/android/app/AlarmManager.java
+index 5568c13..4b30eb2 100644
+--- a/src/api-impl/android/app/AlarmManager.java
++++ b/src/api-impl/android/app/AlarmManager.java
+@@ -37,8 +37,11 @@ public class AlarmManager {
+ 			@Override
+ 			public void run() {
+ 				Slog.i(TAG, "delivering repeating alarm: " + operation);
+-				operation.send();
+-				handler.postDelayed(this, interval);
++				try {
++					operation.send();
++					handler.postDelayed(this, interval);
++				} catch (PendingIntent.CanceledException ignored) {
++				}
+ 			}
+ 		}, delay);
+ 	}
+@@ -51,7 +54,10 @@ public class AlarmManager {
+ 			@Override
+ 			public void run() {
+ 				Slog.i(TAG, "delivering alarm: " + operation);
+-				operation.send();
++				try {
++					operation.send();
++				} catch (PendingIntent.CanceledException ignored) {
++				}
+ 			}
+ 		}, delay);
+ 	}
+diff --git a/src/api-impl/android/app/PendingIntent.java b/src/api-impl/android/app/PendingIntent.java
+index 78ac1a8..a3da665 100644
+--- a/src/api-impl/android/app/PendingIntent.java
++++ b/src/api-impl/android/app/PendingIntent.java
+@@ -13,6 +13,7 @@ public class PendingIntent implements Parcelable {
+ 	private int requestCode;
+ 	Intent intent;
+ 	int type; // 0: activity, 1: service, 2: broadcast
++	private volatile boolean canceled = false;
+ 
+ 	private PendingIntent(int requestCode, Intent intent, int type) {
+ 		this.requestCode = requestCode;
+@@ -24,11 +25,18 @@ public class PendingIntent implements Parcelable {
+ 	}
+ 
+ 	public IntentSender getIntentSender() {
+-		return null;
++		return new IntentSender(this);
+ 	}
+ 
+-	public void send(Context context, int code, Intent fillIn) {
+-		Context targetCtx = (context != null) ? context : ATLLoadedApp.getPrimaryApplication().getApplication();
++	public boolean isCanceled() {
++		return canceled;
++	}
++
++	public int getTargetType() {
++		return type;
++	}
++
++	public Intent mergeIntent(Intent fillIn, int flagsMask, int flagsValues) {
+ 		Intent toSend = (this.intent != null) ? new Intent(this.intent) : new Intent();
+ 		Bundle merged = new Bundle();
+ 		if (this.intent != null && this.intent.getExtras() != null)
+@@ -36,10 +44,26 @@ public class PendingIntent implements Parcelable {
+ 		if (fillIn != null) {
+ 			if (fillIn.getAction() != null && toSend.getAction() == null)
+ 				toSend.setAction(fillIn.getAction());
++			if (fillIn.getData() != null && toSend.getData() == null)
++				toSend.setData(fillIn.getData());
++			if (fillIn.getComponent() != null && toSend.getComponent() == null)
++				toSend.setComponent(fillIn.getComponent());
+ 			if (fillIn.getExtras() != null)
+ 				merged.putAll(fillIn.getExtras());
+ 		}
+ 		toSend.replaceExtras(merged);
++		if (flagsMask != 0) {
++			int cur = toSend.getFlags();
++			toSend.setFlags((cur & ~flagsMask) | (flagsValues & flagsMask));
++		}
++		return toSend;
++	}
++
++	public void send(Context context, int code, Intent fillIn) throws CanceledException {
++		if (canceled)
++			throw new CanceledException("PendingIntent has been canceled");
++		Context targetCtx = (context != null) ? context : ATLLoadedApp.getPrimaryApplication().getApplication();
++		Intent toSend = mergeIntent(fillIn, 0, 0);
+ 		if (type == 0) {
+ 			targetCtx.startActivity(toSend);
+ 		} else if (type == 1) {
+@@ -49,7 +73,9 @@ public class PendingIntent implements Parcelable {
+ 		}
+ 	}
+ 
+-	public void send() {
++	public void send() throws CanceledException {
++		if (canceled)
++			throw new CanceledException("PendingIntent has been canceled");
+ 		Context context = ATLLoadedApp.getPrimaryApplication().getApplication();
+ 		if (type == 0) { // type Activity
+ 			context.startActivity(intent);
+@@ -64,12 +90,16 @@ public class PendingIntent implements Parcelable {
+ 		return new PendingIntent(requestCode, intent, 0);
+ 	}
+ 
++	public static PendingIntent getActivity(Context context, int requestCode, Intent intent, int flags, Bundle options) {
++		return new PendingIntent(requestCode, intent, 0);
++	}
++
+ 	public static PendingIntent getService(Context context, int requestCode, Intent intent, int flags) {
+ 		return new PendingIntent(requestCode, intent, 1);
+ 	}
+ 
+ 	public static PendingIntent getActivities(Context context, int requestCode, Intent[] intents, int flags, Bundle options) {
+-		return new PendingIntent(requestCode, intents[0], 0);
++		return new PendingIntent(requestCode, (intents != null && intents.length > 0) ? intents[0] : new Intent(), 0);
+ 	}
+ 
+ 	public String toString() {
+@@ -77,9 +107,20 @@ public class PendingIntent implements Parcelable {
+ 		     + new String[] {"activity", "service", "broadcast"}[type] + "]";
+ 	}
+ 
+-	public void cancel() {}
++	public void cancel() {
++		canceled = true;
++	}
+ 
+-	public class CanceledException extends Exception {
++	public static class CanceledException extends Exception {
++		public CanceledException() {
++			super();
++		}
++		public CanceledException(String name) {
++			super(name);
++		}
++		public CanceledException(Exception cause) {
++			super(cause);
++		}
+ 	}
+ 
+ 	public String getCreatorPackage() {
+diff --git a/src/api-impl/android/app/SearchableInfo.java b/src/api-impl/android/app/SearchableInfo.java
+index 8ab28a1..97c0c1c 100644
+--- a/src/api-impl/android/app/SearchableInfo.java
++++ b/src/api-impl/android/app/SearchableInfo.java
+@@ -1,4 +1,53 @@
+ package android.app;
+ 
+-public class SearchableInfo {
++import android.content.ComponentName;
++import android.os.Parcel;
++import android.os.Parcelable;
++
++public final class SearchableInfo implements Parcelable {
++	private int mHintId;
++	private int mImeOptions;
++	private int mInputType;
++	private ComponentName mSearchActivity;
++	private String mSuggestAuthority;
++	private String mSuggestPath;
++	private String mSuggestSelection;
++	private String mSuggestIntentAction;
++	private String mSuggestIntentData;
++	private int mSuggestThreshold;
++	private boolean mVoiceSearchEnabled;
++	private boolean mVoiceSearchLaunchWebSearch;
++	private boolean mVoiceSearchLaunchRecognizer;
++	private int mVoiceLanguageModeId;
++	private int mVoicePromptTextId;
++	private int mVoiceLanguageId;
++	private int mVoiceMaxResults;
++	private boolean mRewriteQueryFromData;
++	private boolean mRewriteQueryFromText;
++
++	public int getHintId() { return mHintId; }
++	public int getImeOptions() { return mImeOptions; }
++	public int getInputType() { return mInputType; }
++	public ComponentName getSearchActivity() { return mSearchActivity; }
++	public String getSuggestAuthority() { return mSuggestAuthority; }
++	public String getSuggestPath() { return mSuggestPath; }
++	public String getSuggestSelection() { return mSuggestSelection; }
++	public String getSuggestIntentAction() { return mSuggestIntentAction; }
++	public String getSuggestIntentData() { return mSuggestIntentData; }
++	public int getSuggestThreshold() { return mSuggestThreshold; }
++	public boolean getVoiceSearchEnabled() { return mVoiceSearchEnabled; }
++	public boolean getVoiceSearchLaunchWebSearch() { return mVoiceSearchLaunchWebSearch; }
++	public boolean getVoiceSearchLaunchRecognizer() { return mVoiceSearchLaunchRecognizer; }
++	public int getVoiceLanguageModeId() { return mVoiceLanguageModeId; }
++	public int getVoicePromptTextId() { return mVoicePromptTextId; }
++	public int getVoiceLanguageId() { return mVoiceLanguageId; }
++	public int getVoiceMaxResults() { return mVoiceMaxResults; }
++	public boolean shouldRewriteQueryFromData() { return mRewriteQueryFromData; }
++	public boolean shouldRewriteQueryFromText() { return mRewriteQueryFromText; }
++
++	@Override
++	public int describeContents() { return 0; }
++
++	@Override
++	public void writeToParcel(Parcel dest, int flags) {}
+ }
+diff --git a/src/api-impl/android/atl/ATLLoadedApp.java b/src/api-impl/android/atl/ATLLoadedApp.java
+index c13d031..eb321f5 100644
+--- a/src/api-impl/android/atl/ATLLoadedApp.java
++++ b/src/api-impl/android/atl/ATLLoadedApp.java
+@@ -310,21 +310,48 @@ public final class ATLLoadedApp {
+ 		return true;
+ 	}
+ 
++	private static final ThreadLocal<Integer> broadcastDepth = new ThreadLocal<Integer>() {
++		@Override
++		protected Integer initialValue() {
++			return 0;
++		}
++	};
++
+ 	public void receiveBroadcast(Context context, Intent intent) {
+-		for (PackageParser.Activity receiver : pkg.receivers) {
+-			if (receiver.intents == null)
+-				continue;
+-			for (PackageParser.IntentInfo intentInfo : receiver.intents) {
+-				if (intentInfo.matchAction(intent.getAction())) {
++		if (intent == null || pkg == null || pkg.receivers == null)
++			return;
++		int depth = broadcastDepth.get();
++		if (depth >= 8)
++			return;
++		broadcastDepth.set(depth + 1);
++		try {
++			android.content.ComponentName targetComp = intent.getComponent();
++			String action = intent.getAction();
++			for (PackageParser.Activity receiver : pkg.receivers) {
++				boolean matched = false;
++				if (targetComp != null) {
++					String targetClass = targetComp.getClassName();
++					matched = targetClass != null && targetClass.equals(receiver.className);
++				} else if (action != null && receiver.intents != null) {
++					for (PackageParser.IntentInfo intentInfo : receiver.intents) {
++						if (intentInfo.matchAction(action)) {
++							matched = true;
++							break;
++						}
++					}
++				}
++				if (matched) {
+ 					try {
+ 						Class<? extends BroadcastReceiver> cls = this.loadClass(receiver.className).asSubclass(BroadcastReceiver.class);
+ 						BroadcastReceiver receiverInstance = cls.newInstance();
+ 						receiverInstance.onReceive(context, intent);
+ 					} catch (ReflectiveOperationException e) {
+-						Slog.e(TAG, "startService: failed to receive broadcast " + receiver.className, e);
++						Slog.e(TAG, "receiveBroadcast: failed to receive broadcast " + receiver.className, e);
+ 					}
+ 				}
+ 			}
++		} finally {
++			broadcastDepth.set(depth);
+ 		}
+ 	}
+ 
+diff --git a/src/api-impl/android/content/BroadcastReceiver.java b/src/api-impl/android/content/BroadcastReceiver.java
+index 323deb3..93d6bfb 100644
+--- a/src/api-impl/android/content/BroadcastReceiver.java
++++ b/src/api-impl/android/content/BroadcastReceiver.java
+@@ -1,21 +1,69 @@
+ package android.content;
+ 
++import android.os.Bundle;
++
+ public abstract class BroadcastReceiver {
++	private PendingResult mPendingResult;
+ 
+ 	public static class PendingResult {
++		int mResultCode;
++		String mResultData;
++		Bundle mResultExtras;
++		boolean mAbortBroadcast;
++
++		public PendingResult() {}
+ 
+-		public void setResultCode(int resultCode) {}
++		public PendingResult(int resultCode, String resultData, Bundle resultExtras) {
++			mResultCode = resultCode;
++			mResultData = resultData;
++			mResultExtras = resultExtras;
++		}
+ 
++		public final void setResultCode(int resultCode) { mResultCode = resultCode; }
++		public final int getResultCode() { return mResultCode; }
++		public final void setResultData(String data) { mResultData = data; }
++		public final String getResultData() { return mResultData; }
++		public final void setResultExtras(Bundle extras) { mResultExtras = extras; }
++		public final Bundle getResultExtras(boolean makeMap) {
++			if (mResultExtras == null && makeMap)
++				mResultExtras = new Bundle();
++			return mResultExtras;
++		}
++		public final void setResult(int code, String data, Bundle extras) {
++			mResultCode = code;
++			mResultData = data;
++			mResultExtras = extras;
++		}
++		public final boolean getAbortBroadcast() { return mAbortBroadcast; }
++		public final void abortBroadcast() { mAbortBroadcast = true; }
++		public final void clearAbortBroadcast() { mAbortBroadcast = false; }
+ 		public void finish() {}
+ 	}
+ 
++	private PendingResult ensurePendingResult() {
++		if (mPendingResult == null)
++			mPendingResult = new PendingResult();
++		return mPendingResult;
++	}
++
+ 	public abstract void onReceive(Context context, Intent intent);
+ 
++	public final void setResultCode(int code) { ensurePendingResult().setResultCode(code); }
++	public final int getResultCode() { return mPendingResult != null ? mPendingResult.getResultCode() : 0; }
++	public final void setResultData(String data) { ensurePendingResult().setResultData(data); }
++	public final String getResultData() { return mPendingResult != null ? mPendingResult.getResultData() : null; }
++	public final void setResultExtras(Bundle extras) { ensurePendingResult().setResultExtras(extras); }
++	public final Bundle getResultExtras(boolean makeMap) { return ensurePendingResult().getResultExtras(makeMap); }
++	public final void setResult(int code, String data, Bundle extras) { ensurePendingResult().setResult(code, data, extras); }
++	public final boolean getAbortBroadcast() { return mPendingResult != null && mPendingResult.getAbortBroadcast(); }
++	public final void abortBroadcast() { ensurePendingResult().abortBroadcast(); }
++	public final void clearAbortBroadcast() { ensurePendingResult().clearAbortBroadcast(); }
++
+ 	public boolean isOrderedBroadcast() {
+ 		return true;
+ 	}
+ 
+ 	public PendingResult goAsync() {
+-		return new PendingResult();
++		return ensurePendingResult();
+ 	}
+ }
+diff --git a/src/api-impl/android/content/ClipDescription.java b/src/api-impl/android/content/ClipDescription.java
+index 0ff5074..430859c 100644
+--- a/src/api-impl/android/content/ClipDescription.java
++++ b/src/api-impl/android/content/ClipDescription.java
+@@ -1,6 +1,8 @@
+ package android.content;
+ 
+-public class ClipDescription /*implements Parcelable*/ {
++import java.util.Arrays;
++
++public class ClipDescription {
+ 	public static final String MIMETYPE_TEXT_PLAIN = "text/plain";
+ 	public static final String MIMETYPE_TEXT_HTML = "text/html";
+ 	public static final String MIMETYPE_TEXT_URILIST = "text/uri-list";
+@@ -19,13 +21,73 @@ public class ClipDescription /*implements Parcelable*/ {
+ 	public static final int CLASSIFICATION_NOT_PERFORMED = 2;
+ 	public static final int CLASSIFICATION_COMPLETE = 3;
+ 
+-	public ClipDescription(CharSequence label, String[] mimeTypes) {}
++	private final CharSequence mLabel;
++	private final String[] mMimeTypes;
++	private android.os.PersistableBundle mExtras;
++
++	public ClipDescription(CharSequence label, String[] mimeTypes) {
++		mLabel = label;
++		mMimeTypes = (mimeTypes != null) ? Arrays.copyOf(mimeTypes, mimeTypes.length) : new String[0];
++	}
++
++	public ClipDescription(ClipDescription o) {
++		mLabel = (o != null) ? o.mLabel : null;
++		mMimeTypes = (o != null && o.mMimeTypes != null) ? Arrays.copyOf(o.mMimeTypes, o.mMimeTypes.length) : new String[0];
++		mExtras = (o != null) ? o.mExtras : null;
++	}
++
++	public CharSequence getLabel() {
++		return mLabel;
++	}
+ 
+ 	public int getMimeTypeCount() {
+-		return 0;
++		return mMimeTypes.length;
+ 	}
+ 
+ 	public String getMimeType(int index) {
+-		return "FIXME";
++		return mMimeTypes[index];
++	}
++
++	public static boolean compareMimeTypes(String concreteType, String desiredType) {
++		if (desiredType == null || concreteType == null)
++			return false;
++		if ("*/*".equals(desiredType) || "*".equals(desiredType))
++			return true;
++		int desiredSlash = desiredType.indexOf('/');
++		int concreteSlash = concreteType.indexOf('/');
++		if (desiredSlash > 0 && concreteSlash > 0) {
++			String dType = desiredType.substring(0, desiredSlash);
++			String dSub = desiredType.substring(desiredSlash + 1);
++			String cType = concreteType.substring(0, concreteSlash);
++			String cSub = concreteType.substring(concreteSlash + 1);
++			return ("*".equals(dType) || dType.equalsIgnoreCase(cType))
++			    && ("*".equals(dSub) || dSub.equalsIgnoreCase(cSub));
++		}
++		return desiredType.equalsIgnoreCase(concreteType);
++	}
++
++	public boolean hasMimeType(String mimeType) {
++		for (String m : mMimeTypes) {
++			if (compareMimeTypes(m, mimeType))
++				return true;
++		}
++		return false;
++	}
++
++	public String[] filterMimeTypes(String mimeType) {
++		java.util.ArrayList<String> out = new java.util.ArrayList<>();
++		for (String m : mMimeTypes) {
++			if (compareMimeTypes(m, mimeType))
++				out.add(m);
++		}
++		return out.isEmpty() ? null : out.toArray(new String[0]);
++	}
++
++	public android.os.PersistableBundle getExtras() {
++		return mExtras;
++	}
++
++	public void setExtras(android.os.PersistableBundle extras) {
++		mExtras = extras;
+ 	}
+ }
+diff --git a/src/api-impl/android/content/IntentSender.java b/src/api-impl/android/content/IntentSender.java
+index da23393..ff80059 100644
+--- a/src/api-impl/android/content/IntentSender.java
++++ b/src/api-impl/android/content/IntentSender.java
+@@ -1,6 +1,93 @@
+ package android.content;
+ 
+-public class IntentSender {
+-	public class SendIntentException extends Exception {
++import android.app.PendingIntent;
++import android.os.Handler;
++import android.os.Parcel;
++import android.os.Parcelable;
++
++public class IntentSender implements Parcelable {
++	private final PendingIntent target;
++
++	public static class SendIntentException extends Exception {
++		public SendIntentException() {
++			super();
++		}
++		public SendIntentException(String name) {
++			super(name);
++		}
++		public SendIntentException(Exception cause) {
++			super(cause);
++		}
++	}
++
++	public interface OnFinished {
++		void onSendFinished(IntentSender intentSender, Intent intent, int resultCode, String resultData, android.os.Bundle resultExtras);
++	}
++
++	public IntentSender(PendingIntent target) {
++		this.target = target;
++	}
++
++	public PendingIntent getPendingIntent() {
++		return target;
++	}
++
++	public String getCreatorPackage() {
++		return target != null ? target.getCreatorPackage() : null;
++	}
++
++	public int getCreatorUid() {
++		return target != null ? target.getCreatorUid() : -1;
+ 	}
++
++	public void sendIntent(Context context, int code, Intent intent, OnFinished onFinished, Handler handler) throws SendIntentException {
++		sendIntent(context, code, intent, onFinished, handler, null);
++	}
++
++	public void sendIntent(Context context, int code, Intent intent, OnFinished onFinished, Handler handler, String requiredPermission) throws SendIntentException {
++		if (target == null || target.isCanceled()) {
++			throw new SendIntentException("IntentSender has been canceled or has no target");
++		}
++		try {
++			final Intent merged = target.mergeIntent(intent, 0, 0);
++			target.send(context, code, intent);
++			if (onFinished != null) {
++				Runnable cb = new Runnable() {
++					@Override
++					public void run() {
++						onFinished.onSendFinished(IntentSender.this, merged, code, null, null);
++					}
++				};
++				if (handler != null) {
++					handler.post(cb);
++				} else {
++					cb.run();
++				}
++			}
++		} catch (Exception e) {
++			throw new SendIntentException(e);
++		}
++	}
++
++	@Override
++	public boolean equals(Object otherObj) {
++		if (otherObj instanceof IntentSender) {
++			IntentSender other = (IntentSender)otherObj;
++			return target == other.target || (target != null && target.equals(other.target));
++		}
++		return false;
++	}
++
++	@Override
++	public int hashCode() {
++		return target != null ? target.hashCode() : 0;
++	}
++
++	@Override
++	public int describeContents() {
++		return 0;
++	}
++
++	@Override
++	public void writeToParcel(Parcel out, int flags) {}
+ }
+diff --git a/src/api-impl/android/content/pm/PackageManager.java b/src/api-impl/android/content/pm/PackageManager.java
+index 7b19a46..7479ccb 100644
+--- a/src/api-impl/android/content/pm/PackageManager.java
++++ b/src/api-impl/android/content/pm/PackageManager.java
+@@ -1878,8 +1878,17 @@ public class PackageManager {
+ 			case "android.permission.WRITE_EXTERNAL_STORAGE":
+ 			case "android.permission.READ_EXTERNAL_STORAGE":
+ 			case "com.google.android.c2dm.permission.SEND":
+-				return PERMISSION_GRANTED;
++			case "android.permission.INTERNET":
+ 			case "android.permission.ACCESS_NETWORK_STATE":
++			case "android.permission.ACCESS_WIFI_STATE":
++			case "android.permission.CHANGE_WIFI_STATE":
++			case "android.permission.CHANGE_NETWORK_STATE":
++			case "android.permission.WAKE_LOCK":
++			case "android.permission.VIBRATE":
++			case "android.permission.FOREGROUND_SERVICE":
++			case "android.permission.RECEIVE_BOOT_COMPLETED":
++			case "android.permission.POST_NOTIFICATIONS":
++			case "android.permission.QUERY_ALL_PACKAGES":
+ 				return PERMISSION_GRANTED;
+ 			// only tell the app that it can access location if it *actually* can
+ 			// (until we find apps that refuse to launch without being lied to anyway)
+@@ -1890,7 +1899,7 @@ public class PackageManager {
+ 				else
+ 					return PERMISSION_DENIED;
+ 			case "android.permission.RECORD_AUDIO":
+-				if (System.getenv("ATL_UGLY_ENABLE_MICROPHONE") != null)
++				if (System.getenv("ATL_UGLY_ENABLE_MICROPHONE") != null || "1".equals(System.getenv("NEODESK_ALLOW_MICROPHONE")))
+ 					return PERMISSION_GRANTED;
+ 				else
+ 					return PERMISSION_DENIED;
+diff --git a/src/api-impl/android/graphics/Canvas.java b/src/api-impl/android/graphics/Canvas.java
+index 59784fd..306812e 100644
+--- a/src/api-impl/android/graphics/Canvas.java
++++ b/src/api-impl/android/graphics/Canvas.java
+@@ -676,6 +676,109 @@ public class Canvas {
+ 		return save();
+ 	}
+ 
++	private int mDensity = 0;
++	private DrawFilter mDrawFilter = null;
++
++	public enum VertexMode {
++		TRIANGLES(0),
++		TRIANGLE_STRIP(1),
++		TRIANGLE_FAN(2);
++
++		public final int nativeInt;
++		VertexMode(int nativeInt) {
++			this.nativeInt = nativeInt;
++		}
++	}
++
++	public DrawFilter getDrawFilter() {
++		return mDrawFilter;
++	}
++
++	public void setDrawFilter(DrawFilter filter) {
++		mDrawFilter = filter;
++	}
++
++	public void drawPicture(Picture picture, Rect dst) {}
++	public void drawPicture(Picture picture, RectF dst) {}
++
++	public void drawBitmapMesh(Bitmap bitmap, int meshWidth, int meshHeight, float[] verts, int vertOffset, int[] colors, int colorOffset, Paint paint) {
++		if (bitmap != null && verts != null && verts.length >= vertOffset + 2) {
++			drawBitmap(bitmap, verts[vertOffset], verts[vertOffset + 1], paint);
++		}
++	}
++
++	public void drawVertices(VertexMode mode, int vertexCount, float[] verts, int vertOffset, float[] texs, int texOffset, int[] colors, int colorOffset, short[] indices, int indexOffset, int indexCount, Paint paint) {}
++
++	public void drawPosText(String text, float[] pos, Paint paint) {
++		if (text == null || pos == null)
++			return;
++		int n = Math.min(text.length(), pos.length / 2);
++		for (int i = 0; i < n; i++) {
++			drawText(text, i, i + 1, pos[i * 2], pos[i * 2 + 1], paint);
++		}
++	}
++
++	public void drawPosText(char[] text, int index, int count, float[] pos, Paint paint) {
++		if (text == null || pos == null || index < 0 || count <= 0 || index + count > text.length)
++			return;
++		int n = Math.min(count, pos.length / 2);
++		for (int i = 0; i < n; i++) {
++			drawText(String.valueOf(text[index + i]), pos[i * 2], pos[i * 2 + 1], paint);
++		}
++	}
++
++	public void drawTextOnPath(char[] text, int index, int count, Path path, float hOffset, float vOffset, Paint paint) {
++		if (text != null && index >= 0 && count > 0 && index + count <= text.length)
++			drawText(new String(text, index, count), hOffset, vOffset, paint);
++	}
++
++	public void drawTextRun(char[] text, int index, int count, int contextIndex, int contextCount, float x, float y, boolean isRtl, Paint paint) {
++		if (text != null && index >= 0 && count > 0 && index + count <= text.length)
++			drawText(new String(text, index, count), x, y, paint);
++	}
++
++	public int getDensity() {
++		return mDensity;
++	}
++
++	public void setDensity(int density) {
++		mDensity = density;
++	}
++
++	public int getMaximumBitmapWidth() {
++		return 16384;
++	}
++
++	public int getMaximumBitmapHeight() {
++		return 16384;
++	}
++
++	public boolean isOpaque() {
++		return false;
++	}
++
++	public void skew(float sx, float sy) {
++		if (sx == 0.0f && sy == 0.0f)
++			return;
++		Matrix m = new Matrix();
++		m.setSkew(sx, sy);
++		concat(m);
++	}
++
++	public int saveLayer(float left, float top, float right, float bottom, Paint paint, int saveFlags) {
++		int c = save();
++		clipRect(left, top, right, bottom);
++		return c;
++	}
++
++	public boolean quickReject(RectF rect, EdgeType type) {
++		return rect == null || quickReject(rect.left, rect.top, rect.right, rect.bottom, type);
++	}
++
++	public boolean quickReject(Path path, EdgeType type) {
++		return path == null;
++	}
++
+ 	public void drawRGB(int r, int g, int b) {
+ 		drawColor(0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF));
+ 	}
+diff --git a/src/api-impl/android/graphics/DrawFilter.java b/src/api-impl/android/graphics/DrawFilter.java
+new file mode 100644
+index 0000000..53cc55d
+--- /dev/null
++++ b/src/api-impl/android/graphics/DrawFilter.java
+@@ -0,0 +1,4 @@
++package android.graphics;
++
++public class DrawFilter {
++}
+diff --git a/src/api-impl/android/graphics/NinePatch.java b/src/api-impl/android/graphics/NinePatch.java
+new file mode 100644
+index 0000000..42608b4
+--- /dev/null
++++ b/src/api-impl/android/graphics/NinePatch.java
+@@ -0,0 +1,49 @@
++package android.graphics;
++
++public class NinePatch {
++	private final Bitmap mBitmap;
++	private final byte[] mChunk;
++	private final String mSrcName;
++	private Paint mPaint;
++
++	public NinePatch(Bitmap bitmap, byte[] chunk) {
++		this(bitmap, chunk, null);
++	}
++
++	public NinePatch(Bitmap bitmap, byte[] chunk, String srcName) {
++		mBitmap = bitmap;
++		mChunk = chunk;
++		mSrcName = srcName;
++	}
++
++	public static boolean isNinePatchChunk(byte[] chunk) {
++		return chunk != null && chunk.length >= 32;
++	}
++
++	public String getName() { return mSrcName; }
++	public Paint getPaint() { return mPaint; }
++	public void setPaint(Paint p) { mPaint = p; }
++	public Bitmap getBitmap() { return mBitmap; }
++	public int getDensity() { return mBitmap != null ? mBitmap.getDensity() : 0; }
++	public int getWidth() { return mBitmap != null ? mBitmap.getWidth() : 0; }
++	public int getHeight() { return mBitmap != null ? mBitmap.getHeight() : 0; }
++	public boolean hasAlpha() { return mBitmap != null && mBitmap.hasAlpha(); }
++
++	public void draw(Canvas canvas, RectF location) {
++		draw(canvas, location, mPaint);
++	}
++
++	public void draw(Canvas canvas, Rect location) {
++		draw(canvas, location, mPaint);
++	}
++
++	public void draw(Canvas canvas, Rect location, Paint paint) {
++		if (canvas != null && mBitmap != null && location != null)
++			canvas.drawBitmap(mBitmap, null, location, paint != null ? paint : mPaint);
++	}
++
++	public void draw(Canvas canvas, RectF location, Paint paint) {
++		if (canvas != null && mBitmap != null && location != null)
++			canvas.drawBitmap(mBitmap, null, location, paint != null ? paint : mPaint);
++	}
++}
+diff --git a/src/api-impl/android/graphics/Paint.java b/src/api-impl/android/graphics/Paint.java
+index e0383cb..63e9929 100644
+--- a/src/api-impl/android/graphics/Paint.java
++++ b/src/api-impl/android/graphics/Paint.java
+@@ -440,7 +440,24 @@ public class Paint {
+ 		return false;
+ 	}
+ 
+-	public void setFontFeatureSettings(String settings) {}
++	private String mFontFeatureSettings;
++	private boolean mElegantTextHeight;
++
++	public void setFontFeatureSettings(String settings) {
++		mFontFeatureSettings = settings;
++	}
++
++	public String getFontFeatureSettings() {
++		return mFontFeatureSettings;
++	}
++
++	public void setElegantTextHeight(boolean elegant) {
++		mElegantTextHeight = elegant;
++	}
++
++	public boolean isElegantTextHeight() {
++		return mElegantTextHeight;
++	}
+ 
+ 	public boolean getFillPath(Path src, Path dst) {
+ 		return false;
+diff --git a/src/api-impl/android/graphics/Shader.java b/src/api-impl/android/graphics/Shader.java
+index 37526c6..8091dab 100644
+--- a/src/api-impl/android/graphics/Shader.java
++++ b/src/api-impl/android/graphics/Shader.java
+@@ -1,6 +1,7 @@
+ package android.graphics;
+ 
+ public class Shader {
++	private Matrix mLocalMatrix;
+ 
+ 	public enum TileMode {
+ 		CLAMP,
+@@ -11,7 +12,27 @@ public class Shader {
+ 	protected void init(long ni) {
+ 	}
+ 
+-	public void setLocalMatrix(Matrix matrix) {}
++	public boolean getLocalMatrix(Matrix localM) {
++		if (mLocalMatrix != null) {
++			localM.set(mLocalMatrix);
++			return !mLocalMatrix.isIdentity();
++		}
++		return false;
++	}
++
++	public void setLocalMatrix(Matrix localM) {
++		if (localM == null || localM.isIdentity()) {
++			mLocalMatrix = null;
++		} else {
++			if (mLocalMatrix == null)
++				mLocalMatrix = new Matrix(localM);
++			else
++				mLocalMatrix.set(localM);
++		}
++	}
+ 
+-	protected void copyLocalMatrix(Shader dest) {}
++	protected void copyLocalMatrix(Shader dest) {
++		if (dest != null)
++			dest.setLocalMatrix(mLocalMatrix);
++	}
+ }
+diff --git a/src/api-impl/android/graphics/drawable/Drawable.java b/src/api-impl/android/graphics/drawable/Drawable.java
+index 32d32a4..a169e3f 100644
+--- a/src/api-impl/android/graphics/drawable/Drawable.java
++++ b/src/api-impl/android/graphics/drawable/Drawable.java
+@@ -451,6 +451,13 @@ public class Drawable {
+ 	protected native void native_ref(long paintable);
+ 	protected native void native_unref(long paintable);
+ 
++	public static Drawable createFromStream(java.io.InputStream is, String srcName) {
++		if (is == null)
++			return null;
++		android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeStream(is);
++		return bm != null ? new BitmapDrawable(bm) : null;
++	}
++
+ 	public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+ 	public android.graphics.Region getTransparentRegion() { return null; }
+ 	public int getAlpha() { return 255; }
+diff --git a/src/api-impl/android/location/LocationManager.java b/src/api-impl/android/location/LocationManager.java
+index f5f8868..2026369 100644
+--- a/src/api-impl/android/location/LocationManager.java
++++ b/src/api-impl/android/location/LocationManager.java
+@@ -75,7 +75,11 @@ public class LocationManager {
+ 				alert.inside = Boolean.valueOf(nowInside);
+ 				Intent fillIn = new Intent();
+ 				fillIn.putExtra(KEY_PROXIMITY_ENTERING, nowInside);
+-				alert.intent.send(ctx, 0, fillIn);
++				try {
++					alert.intent.send(ctx, 0, fillIn);
++				} catch (PendingIntent.CanceledException ignored) {
++					proximityAlerts.remove(alert);
++				}
+ 			}
+ 		}
+ 	}
+@@ -154,7 +158,11 @@ public class LocationManager {
+ 			for (PendingIntent pi : pendingIntentListeners) {
+ 				Intent fillIn = new Intent();
+ 				fillIn.putExtra(KEY_LOCATION_CHANGED, loc);
+-				pi.send(ctx, 0, fillIn);
++				try {
++					pi.send(ctx, 0, fillIn);
++				} catch (PendingIntent.CanceledException ignored) {
++					pendingIntentListeners.remove(pi);
++				}
+ 			}
+ 		}
+ 		if (!proximityAlerts.isEmpty()) {
+diff --git a/src/api-impl/android/media/MediaCodecInfo.java b/src/api-impl/android/media/MediaCodecInfo.java
+index aa2ae1d..cd6a3b6 100644
+--- a/src/api-impl/android/media/MediaCodecInfo.java
++++ b/src/api-impl/android/media/MediaCodecInfo.java
+@@ -44,11 +44,91 @@ public class MediaCodecInfo {
+ 		public CodecCapabilities(String mimeType) { this.mimeType = mimeType != null ? mimeType : ""; }
+ 
+ 		public String getMimeType() { return mimeType; }
+-		public boolean isFormatSupported(MediaFormat format) { return true; }
++		public boolean isFormatSupported(MediaFormat format) {
++			if (format == null)
++				return false;
++			String reqMime = format.containsKey(MediaFormat.KEY_MIME) ? format.getString(MediaFormat.KEY_MIME) : null;
++			if (reqMime != null && !reqMime.isEmpty()) {
++				if (mimeType == null || mimeType.isEmpty() || !mimeType.equalsIgnoreCase(reqMime))
++					return false;
++			}
++			String lowerMime = mimeType != null ? mimeType.toLowerCase(java.util.Locale.ROOT) : "";
++			if (lowerMime.startsWith("video/")) {
++				VideoCapabilities vc = getVideoCapabilities();
++				if (vc == null)
++					return false;
++				boolean hasW = format.containsKey(MediaFormat.KEY_WIDTH);
++				boolean hasH = format.containsKey(MediaFormat.KEY_HEIGHT);
++				if (hasW || hasH) {
++					int w = format.getInteger(MediaFormat.KEY_WIDTH, -1);
++					int h = format.getInteger(MediaFormat.KEY_HEIGHT, -1);
++					if (hasW && !vc.getSupportedWidths().contains(w))
++						return false;
++					if (hasH && !vc.getSupportedHeights().contains(h))
++						return false;
++					if (hasW && hasH && !vc.isSizeSupported(w, h))
++						return false;
++					if (hasW && hasH && format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
++						float fps = format.getFloat(MediaFormat.KEY_FRAME_RATE, -1f);
++						if (!vc.areSizeAndRateSupported(w, h, fps))
++							return false;
++					}
++				} else if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
++					float fps = format.getFloat(MediaFormat.KEY_FRAME_RATE, -1f);
++					if (fps < vc.getSupportedFrameRates().getLower() || fps > vc.getSupportedFrameRates().getUpper())
++						return false;
++				}
++				if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
++					int br = format.getInteger(MediaFormat.KEY_BIT_RATE, -1);
++					if (!vc.getBitrateRange().contains(br))
++						return false;
++				}
++				if (profileLevels != null && profileLevels.length > 0 && format.containsKey(MediaFormat.KEY_PROFILE)) {
++					int reqProf = format.getInteger(MediaFormat.KEY_PROFILE, -1);
++					int reqLvl = format.containsKey(MediaFormat.KEY_LEVEL) ? format.getInteger(MediaFormat.KEY_LEVEL, 0) : 0;
++					boolean matched = false;
++					for (CodecProfileLevel pl : profileLevels) {
++						if (pl != null && pl.profile == reqProf && (reqLvl <= 0 || pl.level >= reqLvl)) {
++							matched = true;
++							break;
++						}
++					}
++					if (!matched)
++						return false;
++				}
++				return true;
++			}
++			if (lowerMime.startsWith("audio/")) {
++				AudioCapabilities ac = getAudioCapabilities();
++				if (ac == null)
++					return false;
++				if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
++					int sr = format.getInteger(MediaFormat.KEY_SAMPLE_RATE, -1);
++					if (!ac.isSampleRateSupported(sr))
++						return false;
++				}
++				if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
++					int ch = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT, -1);
++					if (ch < ac.getMinInputChannelCount() || ch > ac.getMaxInputChannelCount())
++						return false;
++				}
++				if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
++					int br = format.getInteger(MediaFormat.KEY_BIT_RATE, -1);
++					if (!ac.getBitrateRange().contains(br))
++						return false;
++				}
++				return true;
++			}
++			return !lowerMime.isEmpty();
++		}
+ 		public boolean isFeatureSupported(String feature) { return false; }
+ 		public boolean isFeatureRequired(String feature) { return false; }
+-		public AudioCapabilities getAudioCapabilities() { return new AudioCapabilities(); }
+-		public VideoCapabilities getVideoCapabilities() { return new VideoCapabilities(); }
++		public AudioCapabilities getAudioCapabilities() {
++			return mimeType != null && mimeType.toLowerCase(java.util.Locale.ROOT).startsWith("audio/") ? new AudioCapabilities() : null;
++		}
++		public VideoCapabilities getVideoCapabilities() {
++			return mimeType != null && mimeType.toLowerCase(java.util.Locale.ROOT).startsWith("video/") ? new VideoCapabilities() : null;
++		}
+ 		public int getMaxSupportedInstances() { return 4; }
+ 	}
+ 
+@@ -170,12 +250,12 @@ public class MediaCodecInfo {
+ 		public boolean isSizeSupported(int width, int height) { return width > 0 && height > 0 && width <= 4096 && height <= 2160; }
+ 		public Range<Double> getSupportedFrameRatesFor(int width, int height) { return Range.create(1.0, 60.0); }
+ 		public Range<Double> getAchievableFrameRatesFor(int width, int height) { return Range.create(1.0, 60.0); }
+-		public boolean areSizeAndRateSupported(int width, int height, double frameRate) { return isSizeSupported(width, height) && frameRate > 0; }
++		public boolean areSizeAndRateSupported(int width, int height, double frameRate) { return isSizeSupported(width, height) && frameRate >= 1.0 && frameRate <= 120.0; }
+ 		public List<PerformancePoint> getSupportedPerformancePoints() { return Collections.singletonList(new PerformancePoint(1920, 1080, 60)); }
+ 	}
+ 
+ 	public static class AudioCapabilities {
+-		public boolean isSampleRateSupported(int sampleRate) { return sampleRate > 0; }
++		public boolean isSampleRateSupported(int sampleRate) { return sampleRate >= 8000 && sampleRate <= 96000; }
+ 		public int getMaxInputChannelCount() { return 8; }
+ 		public int getMinInputChannelCount() { return 1; }
+ 		public Range<Integer>[] getInputChannelCountRanges() { return new Range[] { Range.create(1, 8) }; }
+diff --git a/src/api-impl/android/media/MediaDataSource.java b/src/api-impl/android/media/MediaDataSource.java
+new file mode 100644
+index 0000000..cbf62a6
+--- /dev/null
++++ b/src/api-impl/android/media/MediaDataSource.java
+@@ -0,0 +1,9 @@
++package android.media;
++
++import java.io.Closeable;
++import java.io.IOException;
++
++public abstract class MediaDataSource implements Closeable {
++	public abstract int readAt(long position, byte[] buffer, int offset, int size) throws IOException;
++	public abstract long getSize() throws IOException;
++}
+diff --git a/src/api-impl/android/media/MediaDrm.java b/src/api-impl/android/media/MediaDrm.java
+new file mode 100644
+index 0000000..d46f655
+--- /dev/null
++++ b/src/api-impl/android/media/MediaDrm.java
+@@ -0,0 +1,54 @@
++package android.media;
++
++import java.util.UUID;
++
++public final class MediaDrm implements AutoCloseable {
++	public static final int EVENT_PROVISION_REQUIRED = 1;
++	public static final int EVENT_KEY_REQUIRED = 2;
++	public static final int EVENT_KEY_EXPIRED = 3;
++	public static final int EVENT_VENDOR_DEFINED = 4;
++	public static final int EVENT_SESSION_RECLAIMED = 5;
++	public static final int KEY_TYPE_STREAMING = 1;
++	public static final int KEY_TYPE_OFFLINE = 2;
++	public static final int KEY_TYPE_RELEASE = 3;
++	public static final String PROPERTY_VENDOR = "vendor";
++	public static final String PROPERTY_VERSION = "version";
++	public static final String PROPERTY_DESCRIPTION = "description";
++	public static final String PROPERTY_ALGORITHMS = "algorithms";
++	public static final String PROPERTY_DEVICE_UNIQUE_ID = "deviceUniqueId";
++
++	public MediaDrm(UUID uuid) throws UnsupportedSchemeException {
++		throw new UnsupportedSchemeException("DRM scheme is not supported on this device: " + uuid);
++	}
++
++	public static boolean isCryptoSchemeSupported(UUID uuid) {
++		return false;
++	}
++
++	public static boolean isCryptoSchemeSupported(UUID uuid, String mimeType) {
++		return false;
++	}
++
++	public static boolean isCryptoSchemeSupported(UUID uuid, String mimeType, int securityLevel) {
++		return false;
++	}
++
++	public void release() {}
++
++	@Override
++	public void close() {
++		release();
++	}
++
++	public static class MediaDrmException extends Exception {
++		public MediaDrmException(String detailMessage) {
++			super(detailMessage);
++		}
++	}
++
++	public static final class UnsupportedSchemeException extends MediaDrmException {
++		public UnsupportedSchemeException(String detailMessage) {
++			super(detailMessage);
++		}
++	}
++}
+diff --git a/src/api-impl/android/media/MediaFormat.java b/src/api-impl/android/media/MediaFormat.java
+index dbceacd..4ed8d1b 100644
+--- a/src/api-impl/android/media/MediaFormat.java
++++ b/src/api-impl/android/media/MediaFormat.java
+@@ -5,6 +5,18 @@ import java.util.HashMap;
+ import java.util.Map;
+ 
+ public class MediaFormat {
++	public static final String KEY_MIME = "mime";
++	public static final String KEY_WIDTH = "width";
++	public static final String KEY_HEIGHT = "height";
++	public static final String KEY_FRAME_RATE = "frame-rate";
++	public static final String KEY_BIT_RATE = "bitrate";
++	public static final String KEY_SAMPLE_RATE = "sample-rate";
++	public static final String KEY_CHANNEL_COUNT = "channel-count";
++	public static final String KEY_PROFILE = "profile";
++	public static final String KEY_LEVEL = "level";
++	public static final String KEY_COLOR_FORMAT = "color-format";
++	public static final String KEY_DURATION = "durationUs";
++	public static final String KEY_MAX_INPUT_SIZE = "max-input-size";
+ 
+ 	private Map<String, Object> map = new HashMap<>();
+ 
+@@ -16,6 +28,10 @@ public class MediaFormat {
+ 		map.put(key, value);
+ 	}
+ 
++	public void setLong(String key, long value) {
++		map.put(key, value);
++	}
++
+ 	public void setByteBuffer(String key, ByteBuffer value) {
+ 		map.put(key, value);
+ 	}
+@@ -32,6 +48,23 @@ public class MediaFormat {
+ 		return (int)map.get(name);
+ 	}
+ 
++	public int getInteger(String name, int defaultValue) {
++		Object v = map.get(name);
++		return (v instanceof Number) ? ((Number)v).intValue() : defaultValue;
++	}
++
++	public float getFloat(String name) {
++		Object v = map.get(name);
++		if (v instanceof Number)
++			return ((Number)v).floatValue();
++		return (float)v;
++	}
++
++	public float getFloat(String name, float defaultValue) {
++		Object v = map.get(name);
++		return (v instanceof Number) ? ((Number)v).floatValue() : defaultValue;
++	}
++
+ 	public boolean containsKey(String name) {
+ 		return map.containsKey(name);
+ 	}
+diff --git a/src/api-impl/android/media/MediaMetadataRetriever.java b/src/api-impl/android/media/MediaMetadataRetriever.java
+index c444dc5..84bc426 100644
+--- a/src/api-impl/android/media/MediaMetadataRetriever.java
++++ b/src/api-impl/android/media/MediaMetadataRetriever.java
+@@ -23,6 +23,10 @@ public class MediaMetadataRetriever {
+ 		mediaPlayer.setDataSource(path);
+ 	}
+ 
++	public void setDataSource(MediaDataSource dataSource) {
++		mediaPlayer = new MediaPlayer();
++	}
++
+ 	public byte[] getEmbeddedPicture() {
+ 		return null;
+ 	}
+diff --git a/src/api-impl/android/net/nsd/NsdManager.java b/src/api-impl/android/net/nsd/NsdManager.java
+index fd89ac6..b0ad4ca 100644
+--- a/src/api-impl/android/net/nsd/NsdManager.java
++++ b/src/api-impl/android/net/nsd/NsdManager.java
+@@ -76,6 +76,7 @@ public final class NsdManager {
+ 		final String fullType;
+ 		final DiscoveryListener listener;
+ 		final Map<String, NsdServiceInfo> seen = new ConcurrentHashMap<>();
++		final Map<String, Long> expiryMs = new ConcurrentHashMap<>();
+ 
+ 		DiscoveryEntry(String requestedType, String fullType, DiscoveryListener listener) {
+ 			this.requestedType = requestedType;
+@@ -88,6 +89,7 @@ public final class NsdManager {
+ 		String targetHost;
+ 		int port;
+ 		InetAddress address;
++		boolean txtReceived;
+ 		final Map<String, byte[]> txt = new HashMap<>();
+ 	}
+ 
+@@ -386,13 +388,41 @@ public final class NsdManager {
+ 		return endPos >= 0 ? endPos : pos;
+ 	}
+ 
++	private void sweepExpiredDiscoveries() {
++		long now = System.currentTimeMillis();
++		for (DiscoveryEntry d : discoveries.values()) {
++			for (Map.Entry<String, Long> e : d.expiryMs.entrySet()) {
++				Long exp = e.getValue();
++				if (exp != null && now >= exp.longValue()) {
++					String instKey = e.getKey();
++					if (d.expiryMs.remove(instKey, exp)) {
++						NsdServiceInfo removed = d.seen.remove(instKey);
++						if (removed != null) {
++							try {
++								d.listener.onServiceLost(removed);
++							} catch (Throwable ignored) {
++							}
++						}
++					}
++				}
++			}
++		}
++	}
++
+ 	private void receiveLoop(MulticastSocket ms) {
++		try {
++			ms.setSoTimeout(1000);
++		} catch (IOException ignored) {
++		}
+ 		byte[] buf = new byte[4096];
+ 		while (!ms.isClosed()) {
+ 			try {
+ 				DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+ 				ms.receive(pkt);
+ 				handleMdnsPacket(buf, pkt.getLength());
++				sweepExpiredDiscoveries();
++			} catch (java.net.SocketTimeoutException timeout) {
++				sweepExpiredDiscoveries();
+ 			} catch (IOException e) {
+ 				if (ms.isClosed())
+ 					break;
+@@ -467,11 +497,13 @@ public final class NsdManager {
+ 				if (instanceFqdn.toLowerCase(Locale.ROOT).endsWith(suffix.toLowerCase(Locale.ROOT))) {
+ 					serviceName = instanceFqdn.substring(0, instanceFqdn.length() - suffix.length());
+ 				}
++				String instKey = instanceFqdn.toLowerCase(Locale.ROOT);
+ 				for (DiscoveryEntry d : discoveries.values()) {
+ 					if (!d.fullType.equalsIgnoreCase(owner))
+ 						continue;
+ 					if (ttl == 0) {
+-						NsdServiceInfo removed = d.seen.remove(instanceFqdn.toLowerCase(Locale.ROOT));
++						d.expiryMs.remove(instKey);
++						NsdServiceInfo removed = d.seen.remove(instKey);
+ 						if (removed != null) {
+ 							try {
+ 								d.listener.onServiceLost(removed);
+@@ -479,10 +511,12 @@ public final class NsdManager {
+ 							}
+ 						}
+ 					} else {
++						long deadline = System.currentTimeMillis() + Math.min(ttl, 86400L) * 1000L;
++						d.expiryMs.put(instKey, deadline);
+ 						NsdServiceInfo info = new NsdServiceInfo();
+ 						info.setServiceName(serviceName);
+ 						info.setServiceType(d.requestedType);
+-						if (d.seen.putIfAbsent(instanceFqdn.toLowerCase(Locale.ROOT), info) == null) {
++						if (d.seen.putIfAbsent(instKey, info) == null) {
+ 							try {
+ 								d.listener.onServiceFound(info);
+ 							} catch (Throwable ignored) {
+@@ -507,6 +541,7 @@ public final class NsdManager {
+ 			} else if (rtype == TYPE_TXT) {
+ 				ResolvedRecord rec = getOrCreateResolvedRecord(ownerKey);
+ 				synchronized (rec) {
++					rec.txt.clear();
+ 					int tpos = rdataStart;
+ 					int tend = rdataStart + rdlen;
+ 					while (tpos < tend) {
+@@ -532,6 +567,7 @@ public final class NsdManager {
+ 						}
+ 						tpos += slen;
+ 					}
++					rec.txtReceived = true;
+ 					rec.notifyAll();
+ 				}
+ 			} else if (rtype == TYPE_A && rdlen == 4) {
+@@ -689,6 +725,8 @@ public final class NsdManager {
+ 				} catch (IOException ignored) {
+ 				}
+ 				long deadline = System.currentTimeMillis() + 2500L;
++				long txtGraceDeadline = 0L;
++				boolean retriedTxt = false;
+ 				InetAddress resolvedAddr = null;
+ 				int resolvedPort = 0;
+ 				Map<String, byte[]> resolvedTxt = new HashMap<>();
+@@ -707,21 +745,46 @@ public final class NsdManager {
+ 								}
+ 							}
+ 							if (rec.address != null) {
+-								resolvedAddr = rec.address;
+-								resolvedPort = rec.port;
+-								resolvedTxt.putAll(rec.txt);
+-								break;
++								if (rec.txtReceived) {
++									resolvedAddr = rec.address;
++									resolvedPort = rec.port;
++									resolvedTxt.putAll(rec.txt);
++									break;
++								}
++								long now = System.currentTimeMillis();
++								if (txtGraceDeadline == 0L) {
++									txtGraceDeadline = Math.min(deadline, now + 600L);
++								}
++								if (!retriedTxt) {
++									retriedTxt = true;
++									try {
++										sendMdns(buildQuery(instanceFqdn, TYPE_TXT));
++									} catch (IOException ignored) {
++									}
++								}
++								if (now >= txtGraceDeadline) {
++									resolvedAddr = rec.address;
++									resolvedPort = rec.port;
++									resolvedTxt.putAll(rec.txt);
++									break;
++								}
+ 							}
+ 						}
+-						long rem = deadline - System.currentTimeMillis();
++						long waitUntil = (txtGraceDeadline > 0L) ? Math.min(deadline, txtGraceDeadline) : deadline;
++						long rem = waitUntil - System.currentTimeMillis();
+ 						if (rem <= 0)
+ 							break;
+ 						try {
+-							rec.wait(Math.min(rem, 300L));
++							rec.wait(Math.min(rem, 150L));
+ 						} catch (InterruptedException e) {
+ 							break;
+ 						}
+ 					}
++					if (resolvedAddr == null && rec.port > 0 && rec.address != null) {
++						resolvedAddr = rec.address;
++						resolvedPort = rec.port;
++						resolvedTxt.putAll(rec.txt);
++					}
+ 				}
+ 				if (resolvedAddr != null && resolvedPort > 0) {
+ 					NsdServiceInfo out = new NsdServiceInfo();
+diff --git a/src/api-impl/android/os/BaseBundle.java b/src/api-impl/android/os/BaseBundle.java
+index bb382df..6217360 100644
+--- a/src/api-impl/android/os/BaseBundle.java
++++ b/src/api-impl/android/os/BaseBundle.java
+@@ -371,4 +371,56 @@ public class BaseBundle {
+ 			return null;
+ 		}
+ 	}
++
++	public void putDouble(String key, double value) {
++		mMap.put(key, value);
++	}
++
++	public double getDouble(String key) {
++		return getDouble(key, 0.0);
++	}
++
++	public double getDouble(String key, double defaultValue) {
++		Object o = mMap.get(key);
++		if (o == null)
++			return defaultValue;
++		try {
++			return (Double)o;
++		} catch (ClassCastException e) {
++			typeWarning(key, o, "Double", defaultValue, e);
++			return defaultValue;
++		}
++	}
++
++	public void putDoubleArray(String key, double[] value) {
++		mMap.put(key, value);
++	}
++
++	public double[] getDoubleArray(String key) {
++		Object o = mMap.get(key);
++		if (o == null)
++			return null;
++		try {
++			return (double[])o;
++		} catch (ClassCastException e) {
++			typeWarning(key, o, "double[]", e);
++			return null;
++		}
++	}
++
++	public void putBooleanArray(String key, boolean[] value) {
++		mMap.put(key, value);
++	}
++
++	public boolean[] getBooleanArray(String key) {
++		Object o = mMap.get(key);
++		if (o == null)
++			return null;
++		try {
++			return (boolean[])o;
++		} catch (ClassCastException e) {
++			typeWarning(key, o, "boolean[]", e);
++			return null;
++		}
++	}
+ }
+diff --git a/src/api-impl/android/text/BoringLayout.java b/src/api-impl/android/text/BoringLayout.java
+index 4222aa2..6aca519 100644
+--- a/src/api-impl/android/text/BoringLayout.java
++++ b/src/api-impl/android/text/BoringLayout.java
+@@ -1,18 +1,34 @@
+ package android.text;
+ 
++import android.graphics.Paint;
++
+ public class BoringLayout extends Layout {
+ 
+ 	public BoringLayout(CharSequence source, TextPaint paint, int outerwidth, Layout.Alignment align, float spacingMult, float spacingAdd, BoringLayout.Metrics metrics, boolean includePad) {
+ 		super(source, paint, outerwidth, align, spacingMult, spacingAdd);
+ 	}
+ 
+-	public static class Metrics {};
++	public BoringLayout(CharSequence source, TextPaint paint, int outerwidth, Layout.Alignment align, float spacingMult, float spacingAdd, BoringLayout.Metrics metrics, boolean includePad, TextUtils.TruncateAt ellipsize, int ellipsizedWidth) {
++		super(source, paint, outerwidth, align, spacingMult, spacingAdd);
++	}
++
++	public static class Metrics extends Paint.FontMetricsInt {
++		public int width;
++	}
+ 
+ 	public static Metrics isBoring(CharSequence source, TextPaint paint, Metrics metrics) {
++		if (source == null)
++			return null;
++		if (metrics == null)
++			metrics = new Metrics();
++		if (paint != null) {
++			paint.getFontMetricsInt(metrics);
++			metrics.width = (int)Math.ceil(paint.measureText(source, 0, source.length()));
++		}
+ 		return metrics;
+ 	}
+ 
+ 	public static Metrics isBoring(CharSequence source, TextPaint paint) {
+-		return null;
++		return isBoring(source, paint, null);
+ 	}
+ }
+diff --git a/src/api-impl/android/text/format/DateUtils.java b/src/api-impl/android/text/format/DateUtils.java
+index b945fd3..fa953bf 100644
+--- a/src/api-impl/android/text/format/DateUtils.java
++++ b/src/api-impl/android/text/format/DateUtils.java
+@@ -1,23 +1,93 @@
+ package android.text.format;
+ 
+ import android.content.Context;
++import java.text.DateFormat;
+ import java.util.Date;
+ import java.util.Locale;
+ 
+ public class DateUtils {
++	public static final long SECOND_IN_MILLIS = 1000L;
++	public static final long MINUTE_IN_MILLIS = SECOND_IN_MILLIS * 60L;
++	public static final long HOUR_IN_MILLIS = MINUTE_IN_MILLIS * 60L;
++	public static final long DAY_IN_MILLIS = HOUR_IN_MILLIS * 24L;
++	public static final long WEEK_IN_MILLIS = DAY_IN_MILLIS * 7L;
++	public static final long YEAR_IN_MILLIS = WEEK_IN_MILLIS * 52L;
++
++	public static final int FORMAT_SHOW_TIME = 0x00001;
++	public static final int FORMAT_SHOW_WEEKDAY = 0x00002;
++	public static final int FORMAT_SHOW_YEAR = 0x00004;
++	public static final int FORMAT_NO_YEAR = 0x00008;
++	public static final int FORMAT_SHOW_DATE = 0x00010;
++	public static final int FORMAT_NO_MONTH_DAY = 0x00020;
++	public static final int FORMAT_NO_NOON = 0x00100;
++	public static final int FORMAT_CAP_NOON = 0x00200;
++	public static final int FORMAT_NO_MIDNIGHT = 0x00400;
++	public static final int FORMAT_CAP_MIDNIGHT = 0x00800;
++	public static final int FORMAT_ABBREV_TIME = 0x04000;
++	public static final int FORMAT_ABBREV_WEEKDAY = 0x08000;
++	public static final int FORMAT_ABBREV_MONTH = 0x10000;
++	public static final int FORMAT_NUMERIC_DATE = 0x20000;
++	public static final int FORMAT_ABBREV_RELATIVE = 0x40000;
++	public static final int FORMAT_ABBREV_ALL = 0x80000;
++
++	public static CharSequence getRelativeTimeSpanString(long startTime) {
++		return getRelativeTimeSpanString(startTime, System.currentTimeMillis(), MINUTE_IN_MILLIS, 0);
++	}
++
++	public static CharSequence getRelativeTimeSpanString(long time, long now, long minResolution) {
++		return getRelativeTimeSpanString(time, now, minResolution, 0);
++	}
++
++	public static CharSequence getRelativeTimeSpanString(long time, long now, long minResolutionMillis, int flags) {
++		boolean past = (now >= time);
++		long duration = Math.abs(now - time);
++		boolean abbrev = (flags & (FORMAT_ABBREV_RELATIVE | FORMAT_ABBREV_ALL)) != 0;
++		long minRes = Math.max(minResolutionMillis, 0L);
++
++		if (duration < MINUTE_IN_MILLIS && minRes < MINUTE_IN_MILLIS) {
++			long count = duration / SECOND_IN_MILLIS;
++			if (count == 0)
++				return "Just now";
++			String unit = abbrev ? "sec" : (count == 1 ? "second" : "seconds");
++			return past ? (count + " " + unit + " ago") : ("in " + count + " " + unit);
++		} else if (duration < HOUR_IN_MILLIS && minRes < HOUR_IN_MILLIS) {
++			long count = duration / MINUTE_IN_MILLIS;
++			if (count == 0)
++				return "Just now";
++			String unit = abbrev ? "min" : (count == 1 ? "minute" : "minutes");
++			return past ? (count + " " + unit + " ago") : ("in " + count + " " + unit);
++		} else if (duration < DAY_IN_MILLIS && minRes < DAY_IN_MILLIS) {
++			long count = duration / HOUR_IN_MILLIS;
++			String unit = abbrev ? "hr" : (count == 1 ? "hour" : "hours");
++			return past ? (count + " " + unit + " ago") : ("in " + count + " " + unit);
++		} else if (duration < WEEK_IN_MILLIS && minRes < WEEK_IN_MILLIS) {
++			long count = duration / DAY_IN_MILLIS;
++			if (count == 1)
++				return past ? "Yesterday" : "Tomorrow";
++			String unit = count == 1 ? "day" : "days";
++			return past ? (count + " " + unit + " ago") : ("in " + count + " " + unit);
++		}
++		return DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault()).format(new Date(time));
++	}
+ 
+ 	public static CharSequence getRelativeTimeSpanString(Context context, long millis, boolean withPreposition) {
+-		return new Date(millis).toString();
++		CharSequence s = getRelativeTimeSpanString(millis, System.currentTimeMillis(), MINUTE_IN_MILLIS, 0);
++		return withPreposition ? s : s;
++	}
++
++	public static CharSequence getRelativeTimeSpanString(Context context, long millis) {
++		return getRelativeTimeSpanString(context, millis, false);
+ 	}
+ 
+ 	public static CharSequence getRelativeDateTimeString(Context context, long millis, long minResolution, long transitionResolution, int flags) {
+-		return new Date(millis).toString();
++		CharSequence rel = getRelativeTimeSpanString(millis, System.currentTimeMillis(), minResolution, flags);
++		String timeStr = DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault()).format(new Date(millis));
++		return rel + ", " + timeStr;
+ 	}
+ 
+ 	public static boolean isToday(long millis) {
+ 		Date d1 = new Date(millis);
+ 		Date d2 = new Date();
+-
+ 		return d1.getYear() == d2.getYear() && d1.getMonth() == d2.getMonth() && d1.getDate() == d2.getDate();
+ 	}
+ 
+@@ -30,16 +100,33 @@ public class DateUtils {
+ 		if (elapsedSeconds < 0) {
+ 			return "0:00";
+ 		} else if (days > 0) {
+-			return String.format("%d:%02d:%02d:%02d", days, hours, minutes, seconds);
++			return String.format(Locale.US, "%d:%02d:%02d:%02d", days, hours, minutes, seconds);
+ 		} else if (hours > 0) {
+-			return String.format("%d:%02d:%02d", hours, minutes, seconds);
++			return String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds);
+ 		} else {
+-			return String.format("%d:%02d", minutes, seconds);
++			return String.format(Locale.US, "%d:%02d", minutes, seconds);
+ 		}
+ 	}
+ 
++	public static String formatElapsedTime(StringBuilder recycle, long elapsedSeconds) {
++		String formatted = formatElapsedTime(elapsedSeconds);
++		if (recycle != null) {
++			recycle.setLength(0);
++			recycle.append(formatted);
++			return recycle.toString();
++		}
++		return formatted;
++	}
++
+ 	public static String formatDateTime(Context context, long millis, int flags) {
+-		return new Date(millis).toString();
++		boolean showTime = (flags & FORMAT_SHOW_TIME) != 0;
++		boolean showDate = (flags & FORMAT_SHOW_DATE) != 0 || !showTime;
++		Date d = new Date(millis);
++		if (showDate && showTime)
++			return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault()).format(d);
++		if (showTime)
++			return DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault()).format(d);
++		return DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault()).format(d);
+ 	}
+ 
+ 	public static String formatDateRange(Context context, long fromMillis, long toMillis, int flags) {
+@@ -48,8 +135,4 @@ public class DateUtils {
+ 		else
+ 			return formatDateTime(context, fromMillis, flags) + " - " + formatDateTime(context, toMillis, flags);
+ 	}
+-
+-	public static CharSequence getRelativeTimeSpanString(long time, long now, long minResolutionMillis, int flags) {
+-		return new Date(time).toString();
+-	}
+ }
+diff --git a/src/api-impl/android/text/style/LocaleSpan.java b/src/api-impl/android/text/style/LocaleSpan.java
+new file mode 100644
+index 0000000..df75fd6
+--- /dev/null
++++ b/src/api-impl/android/text/style/LocaleSpan.java
+@@ -0,0 +1,36 @@
++package android.text.style;
++
++import android.os.LocaleList;
++import android.os.Parcel;
++import android.text.TextPaint;
++import java.util.Locale;
++
++public class LocaleSpan extends MetricAffectingSpan {
++	private final LocaleList mLocales;
++
++	public LocaleSpan(Locale locale) {
++		mLocales = locale != null ? new LocaleList(locale) : LocaleList.getEmptyLocaleList();
++	}
++
++	public LocaleSpan(LocaleList locales) {
++		mLocales = locales != null ? locales : LocaleList.getEmptyLocaleList();
++	}
++
++	public LocaleSpan(Parcel source) {
++		mLocales = LocaleList.getEmptyLocaleList();
++	}
++
++	public Locale getLocale() {
++		return mLocales.get(0);
++	}
++
++	public LocaleList getLocales() {
++		return mLocales;
++	}
++
++	@Override
++	public void updateDrawState(TextPaint ds) {}
++
++	@Override
++	public void updateMeasureState(TextPaint ds) {}
++}
+diff --git a/src/api-impl/android/text/style/TextAppearanceSpan.java b/src/api-impl/android/text/style/TextAppearanceSpan.java
+index b56b6bd..85221d7 100644
+--- a/src/api-impl/android/text/style/TextAppearanceSpan.java
++++ b/src/api-impl/android/text/style/TextAppearanceSpan.java
+@@ -1,8 +1,48 @@
+ package android.text.style;
+ 
+ import android.content.Context;
++import android.content.res.ColorStateList;
++import android.text.TextPaint;
+ 
+ public class TextAppearanceSpan extends MetricAffectingSpan {
++	private final String mTypeface;
++	private final int mStyle;
++	private final int mTextSize;
++	private final ColorStateList mTextColor;
++	private final ColorStateList mTextColorLink;
+ 
+-	public TextAppearanceSpan(Context context, int resId) {}
++	public TextAppearanceSpan(Context context, int resId) {
++		this(null, 0, -1, null, null);
++	}
++
++	public TextAppearanceSpan(Context context, int resId, int colorList) {
++		this(null, 0, -1, null, null);
++	}
++
++	public TextAppearanceSpan(String family, int style, int size, ColorStateList color, ColorStateList linkColor) {
++		mTypeface = family;
++		mStyle = style;
++		mTextSize = size;
++		mTextColor = color;
++		mTextColorLink = linkColor;
++	}
++
++	public String getFamily() { return mTypeface; }
++	public int getTextStyle() { return mStyle; }
++	public int getTextSize() { return mTextSize; }
++	public ColorStateList getTextColor() { return mTextColor; }
++	public ColorStateList getLinkTextColor() { return mTextColorLink; }
++
++	@Override
++	public void updateDrawState(TextPaint ds) {
++		updateMeasureState(ds);
++		if (mTextColor != null)
++			ds.setColor(mTextColor.getColorForState(ds.drawableState, 0));
++	}
++
++	@Override
++	public void updateMeasureState(TextPaint ds) {
++		if (mTextSize > 0)
++			ds.setTextSize(mTextSize);
++	}
+ }
+diff --git a/src/api-impl/android/view/DragAndDropPermissions.java b/src/api-impl/android/view/DragAndDropPermissions.java
+new file mode 100644
+index 0000000..728d72f
+--- /dev/null
++++ b/src/api-impl/android/view/DragAndDropPermissions.java
+@@ -0,0 +1,16 @@
++package android.view;
++
++import android.os.Parcel;
++import android.os.Parcelable;
++
++public final class DragAndDropPermissions implements Parcelable {
++	public void release() {}
++
++	@Override
++	public int describeContents() {
++		return 0;
++	}
++
++	@Override
++	public void writeToParcel(Parcel destination, int flags) {}
++}
+diff --git a/src/api-impl/android/view/MenuItem.java b/src/api-impl/android/view/MenuItem.java
+index d1f594e..43747db 100644
+--- a/src/api-impl/android/view/MenuItem.java
++++ b/src/api-impl/android/view/MenuItem.java
+@@ -79,6 +79,8 @@ public interface MenuItem {
+ 
+ 	public boolean expandActionView();
+ 
++	default boolean collapseActionView() { return false; }
++
+ 	public boolean isActionViewExpanded();
+ 
+ 	public MenuItem setIntent(Intent intent);
+diff --git a/src/api-impl/android/view/RenderNode.java b/src/api-impl/android/view/RenderNode.java
+index 170d6a0..393ad46 100644
+--- a/src/api-impl/android/view/RenderNode.java
++++ b/src/api-impl/android/view/RenderNode.java
+@@ -16,6 +16,8 @@ public class RenderNode {
+ 	private List<RenderNode> children = new ArrayList<RenderNode>();
+ 	private List<Long> children_nodes = new ArrayList<Long>();
+ 
++	private float left = 0.0f;
++	private float top = 0.0f;
+ 	private float width = 0.0f;
+ 	private float height = 0.0f;
+ 	private float scaleX = 1.0f;
+@@ -220,19 +222,72 @@ public class RenderNode {
+ 	}
+ 
+ 	public boolean setLeftTopRightBottom(int left, int top, int right, int bottom) {
+-		float old_width = width;
+-		float old_height = height;
+-		width = right - left;
+-		height = bottom - top;
+-		return old_width != width || old_height != height || setTranslationX(left) || setTranslationY(top);
++		float new_width = right - left;
++		float new_height = bottom - top;
++		boolean changed = this.left != left || this.top != top || this.width != new_width || this.height != new_height;
++		this.left = left;
++		this.top = top;
++		this.width = new_width;
++		this.height = new_height;
++		if (changed && transformed_node != 0) {
++			nativeUnref(transformed_node);
++			transformed_node = 0;
++		}
++		return changed;
++	}
++
++	public boolean setPosition(int left, int top, int right, int bottom) {
++		return setLeftTopRightBottom(left, top, right, bottom);
++	}
++
++	public boolean setPosition(Rect position) {
++		return position != null && setLeftTopRightBottom(position.left, position.top, position.right, position.bottom);
++	}
++
++	public int getLeft() {
++		return (int)left;
++	}
++
++	public int getTop() {
++		return (int)top;
++	}
++
++	public int getRight() {
++		return (int)(left + width);
++	}
++
++	public int getBottom() {
++		return (int)(top + height);
++	}
++
++	public int getWidth() {
++		return (int)width;
++	}
++
++	public int getHeight() {
++		return (int)height;
+ 	}
+ 
+ 	public boolean offsetLeftAndRight(int offset) {
+-		return setTranslationX(translationX + offset);
++		if (offset == 0)
++			return false;
++		this.left += offset;
++		if (transformed_node != 0) {
++			nativeUnref(transformed_node);
++			transformed_node = 0;
++		}
++		return true;
+ 	}
+ 
+ 	public boolean offsetTopAndBottom(int offset) {
+-		return setTranslationY(translationY + offset);
++		if (offset == 0)
++			return false;
++		this.top += offset;
++		if (transformed_node != 0) {
++			nativeUnref(transformed_node);
++			transformed_node = 0;
++		}
++		return true;
+ 	}
+ 
+ 	public void discardDisplayList() {
+@@ -265,7 +320,7 @@ public class RenderNode {
+ 	}
+ 
+ 	public boolean setOutline(Outline outline) {
+-		boolean changed = Objects.equals(this.outline, outline);
++		boolean changed = !Objects.equals(this.outline, outline);
+ 		if (changed && transformed_node != 0) {
+ 			nativeUnref(transformed_node);
+ 			transformed_node = 0;
+@@ -287,11 +342,18 @@ public class RenderNode {
+ 		}
+ 		if (transformed_node == 0 || old_render_node != render_node) {
+ 			nativeUnref(transformed_node);
+-			transformed_node = nativeTransform(render_node, scaleX, scaleY, translationX, translationY, rotation, pivotX, pivotY);
+-			if (clipToOutline) {
++			long base_node = render_node;
++			long clipped_node = 0;
++			if (clipToOutline && outline != null) {
+ 				Rect bounds = new Rect();
+-				outline.getRect(bounds);
+-				transformed_node = nativeClip(transformed_node, bounds.left, bounds.top, bounds.right, bounds.bottom);
++				if (outline.getRect(bounds)) {
++					clipped_node = nativeClip(base_node, bounds.left, bounds.top, bounds.right, bounds.bottom);
++					base_node = clipped_node;
++				}
++			}
++			transformed_node = nativeTransform(base_node, scaleX, scaleY, left + translationX, top + translationY, rotation, pivotX, pivotY);
++			if (clipped_node != 0) {
++				nativeUnref(clipped_node);
+ 			}
+ 		}
+ 		return transformed_node;
+diff --git a/src/api-impl/android/view/Surface.java b/src/api-impl/android/view/Surface.java
+index 5f96c6a..bec4962 100644
+--- a/src/api-impl/android/view/Surface.java
++++ b/src/api-impl/android/view/Surface.java
+@@ -4,14 +4,22 @@ import android.graphics.SurfaceTexture;
+ 
+ public class Surface {
+ 	public long widget;
++	public long native_window;
+ 
+ 	public Surface() {}
+ 
+ 	public Surface(SurfaceTexture surfaceTexture) {}
+ 
+ 	public boolean isValid() {
+-		return widget != 0;
++		return widget != 0 || native_window != 0;
+ 	}
+ 
+-	public void release() {}
++	private static native void nativeRelease(long nativeWindow);
++
++	public void release() {
++		long nw = native_window;
++		native_window = 0;
++		if (nw != 0)
++			nativeRelease(nw);
++	}
+ }
+diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
+index b93cd76..15acdb1 100644
+--- a/src/api-impl/android/view/View.java
++++ b/src/api-impl/android/view/View.java
+@@ -735,7 +735,7 @@ public class View implements Drawable.Callback {
+ 	}
+ 
+ 	public interface OnFocusChangeListener {
+-		// TODO
++		void onFocusChange(View v, boolean hasFocus);
+ 	}
+ 
+ 	public interface OnCreateContextMenuListener {
+@@ -2288,7 +2288,11 @@ public class View implements Drawable.Callback {
+ 
+ 	public void jumpDrawablesToCurrentState() {}
+ 
+-	public void setOnFocusChangeListener(View.OnFocusChangeListener l) {}
++	private OnFocusChangeListener onFocusChangeListener;
++
++	public void setOnFocusChangeListener(View.OnFocusChangeListener l) {
++		this.onFocusChangeListener = l;
++	}
+ 
+ 	public boolean hasWindowFocus() { return true; }
+ 
+@@ -3035,7 +3039,25 @@ public class View implements Drawable.Callback {
+ 
+ 	public float getCameraDistance() { return 0; }
+ 
+-	public OnFocusChangeListener getOnFocusChangeListener() { return null; }
++	public OnFocusChangeListener getOnFocusChangeListener() { return this.onFocusChangeListener; }
++
++	public void onRtlPropertiesChanged(int layoutDirection) {}
++
++	protected void dispatchSaveInstanceState(android.util.SparseArray<android.os.Parcelable> container) {
++		if (id != NO_ID && container != null) {
++			android.os.Parcelable state = onSaveInstanceState();
++			if (state != null)
++				container.put(id, state);
++		}
++	}
++
++	protected void dispatchRestoreInstanceState(android.util.SparseArray<android.os.Parcelable> container) {
++		if (id != NO_ID && container != null) {
++			android.os.Parcelable state = container.get(id);
++			if (state != null)
++				onRestoreInstanceState(state);
++		}
++	}
+ 
+ 	public int getTextDirection() { return 0; /* TEXT_DIRECTION_INHERIT */ }
+ 
+diff --git a/src/api-impl/android/view/ViewGroup.java b/src/api-impl/android/view/ViewGroup.java
+index 5f8c52c..8edafc8 100644
+--- a/src/api-impl/android/view/ViewGroup.java
++++ b/src/api-impl/android/view/ViewGroup.java
+@@ -254,6 +254,23 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
+ 		removeView(children.get(index));
+ 	}
+ 
++	public void removeViews(int start, int count) {
++		if (start < 0 || count < 0 || start + count > children.size())
++			throw new IndexOutOfBoundsException("start=" + start + " count=" + count + " size=" + children.size());
++		for (int i = start + count - 1; i >= start; i--) {
++			removeViewInternal(children.get(i));
++		}
++		requestLayout();
++	}
++
++	public void removeViewsInLayout(int start, int count) {
++		if (start < 0 || count < 0 || start + count > children.size())
++			throw new IndexOutOfBoundsException("start=" + start + " count=" + count + " size=" + children.size());
++		for (int i = start + count - 1; i >= start; i--) {
++			removeViewInternal(children.get(i));
++		}
++	}
++
+ 	public void removeAllViews() {
+ 		for (Iterator<View> it = children.iterator(); it.hasNext();) {
+ 			View child = it.next();
+@@ -630,7 +647,7 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
+ 
+ 	public boolean getClipToPadding() { return false; }
+ 
+-	public boolean isTransitionGroup() { return false; }
++	public boolean isTransitionGroup() { return this.mTransitionGroup; }
+ 
+ 	public static class LayoutParams {
+ 		public static final int FILL_PARENT = -1;
+@@ -830,5 +847,21 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
+ 	public View focusSearch(View focused, int direction) { return FocusFinder.getInstance().findNextFocus(this, focused, direction); }
+ 	protected int getChildDrawingOrder(int childCount, int drawingPosition) { return drawingPosition; }
+ 	protected boolean onRequestFocusInDescendants(int direction, android.graphics.Rect previouslyFocusedRect) { return false; }
++	private boolean mTransitionGroup;
++
++	protected void dispatchFreezeSelfOnly(android.util.SparseArray<android.os.Parcelable> container) {
++		super.dispatchSaveInstanceState(container);
++	}
++
++	protected void dispatchThawSelfOnly(android.util.SparseArray<android.os.Parcelable> container) {
++		super.dispatchRestoreInstanceState(container);
++	}
++
++	protected void setChildrenDrawingCacheEnabled(boolean enabled) {}
++
++	public void setTransitionGroup(boolean isTransitionGroup) {
++		this.mTransitionGroup = isTransitionGroup;
++	}
++
+ 	public boolean requestChildRectangleOnScreen(View child, android.graphics.Rect rectangle, boolean immediate) { return false; }
+ }
+diff --git a/src/api-impl/android/view/Window.java b/src/api-impl/android/view/Window.java
+index aff479d..ba2d0b4 100644
+--- a/src/api-impl/android/view/Window.java
++++ b/src/api-impl/android/view/Window.java
+@@ -271,5 +271,15 @@ public class Window {
+ 	private native void remove_gtk_background(long native_window);
+ 	private native void set_screen_brightness(float brightness);
+ 
++	private int colorMode = 0;
++
++	public void setColorMode(int colorMode) {
++		this.colorMode = colorMode;
++	}
++
++	public int getColorMode() {
++		return this.colorMode;
++	}
++
+ 	public boolean superDispatchKeyEvent(KeyEvent event) { return false; }
+ }
+diff --git a/src/api-impl/android/view/accessibility/AccessibilityEvent.java b/src/api-impl/android/view/accessibility/AccessibilityEvent.java
+index c663596..d2619eb 100644
+--- a/src/api-impl/android/view/accessibility/AccessibilityEvent.java
++++ b/src/api-impl/android/view/accessibility/AccessibilityEvent.java
+@@ -28,6 +28,8 @@ public final class AccessibilityEvent extends AccessibilityRecord implements Par
+ 
+ 	private int mEventType;
+ 	private int mContentChangeTypes;
++	private int mAction;
++	private int mMovementGranularity;
+ 	private CharSequence mPackageName;
+ 	private long mEventTime;
+ 
+@@ -46,6 +48,10 @@ public final class AccessibilityEvent extends AccessibilityRecord implements Par
+ 	public void setEventType(int eventType) { mEventType = eventType; }
+ 	public int getContentChangeTypes() { return mContentChangeTypes; }
+ 	public void setContentChangeTypes(int changeTypes) { mContentChangeTypes = changeTypes; }
++	public int getAction() { return mAction; }
++	public void setAction(int action) { mAction = action; }
++	public int getMovementGranularity() { return mMovementGranularity; }
++	public void setMovementGranularity(int granularity) { mMovementGranularity = granularity; }
+ 	public CharSequence getPackageName() { return mPackageName; }
+ 	public void setPackageName(CharSequence packageName) { mPackageName = packageName; }
+ 	public long getEventTime() { return mEventTime; }
+diff --git a/src/api-impl/android/view/inputmethod/InputConnectionWrapper.java b/src/api-impl/android/view/inputmethod/InputConnectionWrapper.java
+index 0ae3158..49d51a2 100644
+--- a/src/api-impl/android/view/inputmethod/InputConnectionWrapper.java
++++ b/src/api-impl/android/view/inputmethod/InputConnectionWrapper.java
+@@ -10,4 +10,7 @@ public class InputConnectionWrapper {
+ 	public boolean sendKeyEvent(android.view.KeyEvent event) { return mTarget != null && mTarget.sendKeyEvent(event); }
+ 	public boolean beginBatchEdit() { return mTarget != null && mTarget.beginBatchEdit(); }
+ 	public boolean endBatchEdit() { return mTarget != null && mTarget.endBatchEdit(); }
++	public boolean performPrivateCommand(String action, android.os.Bundle data) {
++		return mTarget != null && mTarget.performPrivateCommand(action, data);
++	}
+ }
+diff --git a/src/api-impl/android/webkit/WebSettings.java b/src/api-impl/android/webkit/WebSettings.java
+index 395b2c0..0ec68c3 100644
+--- a/src/api-impl/android/webkit/WebSettings.java
++++ b/src/api-impl/android/webkit/WebSettings.java
+@@ -11,15 +11,21 @@ public class WebSettings {
+ 		HIGH,
+ 	}
+ 
++	private static final String DEFAULT_UA =
++		"Mozilla/5.0 (Linux; Android 13; NeoDesk) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.0.0 Mobile Safari/537.36";
++	private String userAgentString = DEFAULT_UA;
++
+ 	public static String getDefaultUserAgent(android.content.Context context) {
+-		return "GDPR VIOLATION";
++		return DEFAULT_UA;
+ 	}
+ 
+ 	public String getUserAgentString() {
+-		return "GDPR VIOLATION";
++		return userAgentString != null ? userAgentString : DEFAULT_UA;
+ 	}
+ 
+-	public void setUserAgentString(String userAgentString) {}
++	public void setUserAgentString(String userAgentString) {
++		this.userAgentString = (userAgentString != null && !userAgentString.isEmpty()) ? userAgentString : DEFAULT_UA;
++	}
+ 
+ 	public void setSupportMultipleWindows(boolean supportMultipleWindows) {}
+ 
+diff --git a/src/api-impl/android/widget/ImageView.java b/src/api-impl/android/widget/ImageView.java
+index 0bc1e07..dd2d8cc 100644
+--- a/src/api-impl/android/widget/ImageView.java
++++ b/src/api-impl/android/widget/ImageView.java
+@@ -227,6 +227,12 @@ public class ImageView extends View {
+ 	protected native void native_setDrawable(long widget, long paintable);
+ 	protected native void native_setScaleType(long widget, int scale_type);
+ 
++	protected boolean setFrame(int l, int t, int r, int b) {
++		boolean changed = (l != getLeft() || t != getTop() || r != getRight() || b != getBottom());
++		layout(l, t, r, b);
++		return changed;
++	}
++
+ 	public boolean hasOverlappingRendering() { return true; }
+ 	public void setImageURI(android.net.Uri uri) {}
+ 	public void setImageLevel(int level) {}
+diff --git a/src/api-impl/android/widget/LinearLayout.java b/src/api-impl/android/widget/LinearLayout.java
+index 4a1f9cb..625b4bd 100644
+--- a/src/api-impl/android/widget/LinearLayout.java
++++ b/src/api-impl/android/widget/LinearLayout.java
+@@ -1713,6 +1713,10 @@ public class LinearLayout extends ViewGroup {
+ 	 * @attr ref android.R.styleable#LinearLayout_Layout_layout_weight
+ 	 * @attr ref android.R.styleable#LinearLayout_Layout_layout_gravity
+ 	 */
++	public void onRtlPropertiesChanged(int layoutDirection) {
++		super.onRtlPropertiesChanged(layoutDirection);
++	}
++
+ 	public static class LayoutParams extends ViewGroup.MarginLayoutParams {
+ 		/**
+ 		 * Indicates how much of the extra space in the LinearLayout will be
+diff --git a/src/api-impl/android/widget/RatingBar.java b/src/api-impl/android/widget/RatingBar.java
+index a14a703..bc3d7b2 100644
+--- a/src/api-impl/android/widget/RatingBar.java
++++ b/src/api-impl/android/widget/RatingBar.java
+@@ -4,6 +4,9 @@ import android.content.Context;
+ import android.util.AttributeSet;
+ 
+ public class RatingBar extends AbsSeekBar {
++	private int mNumStars = 5;
++	private float mStepSize = 0.5f;
++	private boolean mIsIndicator = false;
+ 
+ 	public RatingBar(Context context) {
+ 		this(context, null);
+@@ -13,7 +16,44 @@ public class RatingBar extends AbsSeekBar {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public RatingBar(Context context, AttributeSet attributeSet, int defStyleAttr) {
++		super(context, attributeSet);
++	}
++
++	public int getNumStars() {
++		return mNumStars;
++	}
++
++	public void setNumStars(int numStars) {
++		if (numStars > 0) {
++			mNumStars = numStars;
++			requestLayout();
++		}
++	}
++
++	public float getRating() {
++		return getProgress() * mStepSize;
++	}
++
+ 	public void setRating(float rating) {
+-		setProgress((int)rating);
++		setProgress(Math.round(rating / mStepSize));
++	}
++
++	public float getStepSize() {
++		return mStepSize;
++	}
++
++	public void setStepSize(float stepSize) {
++		if (stepSize > 0.0f) {
++			mStepSize = stepSize;
++		}
++	}
++
++	public boolean isIndicator() {
++		return mIsIndicator;
++	}
++
++	public void setIsIndicator(boolean isIndicator) {
++		mIsIndicator = isIndicator;
+ 	}
+ }
+diff --git a/src/api-impl/android/widget/TextView.java b/src/api-impl/android/widget/TextView.java
+index 08bf64c..fa6e4e6 100644
+--- a/src/api-impl/android/widget/TextView.java
++++ b/src/api-impl/android/widget/TextView.java
+@@ -58,7 +58,7 @@ public class TextView extends View {
+ 	public TextView(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
+ 		super(context, attrs, defStyleAttr, defStyleRes);
+ 
+-		TypedArray a = context.obtainStyledAttributes(attrs, com.android.internal.R.styleable.TextView, defStyleAttr, 0);
++		TypedArray a = context.obtainStyledAttributes(attrs, com.android.internal.R.styleable.TextView, defStyleAttr, defStyleRes);
+ 		try {
+ 			if (a.hasValue(com.android.internal.R.styleable.TextView_text)) {
+ 				setText(a.getText(com.android.internal.R.styleable.TextView_text));
+@@ -275,7 +275,30 @@ public class TextView extends View {
+ 
+ 	public void setEllipsize(TextUtils.TruncateAt truncateAt) {}
+ 
+-	public void setTextAppearance(Context context, int appearance) {}
++	public void setTextAppearance(Context context, int appearance) {
++		if (context == null || appearance == 0)
++			return;
++		TypedArray aa = context.obtainStyledAttributes(appearance, com.android.internal.R.styleable.TextAppearance);
++		try {
++			if (aa.hasValue(com.android.internal.R.styleable.TextAppearance_textColor)) {
++				setTextColor(aa.getColorStateList(com.android.internal.R.styleable.TextAppearance_textColor));
++			}
++			if (aa.hasValue(com.android.internal.R.styleable.TextAppearance_textSize)) {
++				int sizePx = aa.getDimensionPixelSize(com.android.internal.R.styleable.TextAppearance_textSize, -1);
++				if (sizePx > 0)
++					setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
++			}
++			if (aa.hasValue(com.android.internal.R.styleable.TextAppearance_textStyle)) {
++				setTypeface(getTypeface(), aa.getInt(com.android.internal.R.styleable.TextAppearance_textStyle, 0));
++			}
++			if (aa.hasValue(com.android.internal.R.styleable.TextAppearance_textAllCaps)) {
++				setAllCaps(aa.getBoolean(com.android.internal.R.styleable.TextAppearance_textAllCaps, false));
++			}
++		} catch (Throwable ignored) {
++		} finally {
++			aa.recycle();
++		}
++	}
+ 
+ 	public void setMaxLines(int maxLines) {}
+ 
+@@ -421,7 +444,9 @@ public class TextView extends View {
+ 
+ 	public Drawable[] getCompoundDrawables() { return new Drawable[4]; }
+ 
+-	public void setTextAppearance(int dummy) {}
++	public void setTextAppearance(int resId) {
++		setTextAppearance(getContext(), resId);
++	}
+ 
+ 	public int length() {
+ 		return getText().length();
+diff --git a/src/api-impl/meson.build b/src/api-impl/meson.build
+index c64805b..62d842f 100644
+--- a/src/api-impl/meson.build
++++ b/src/api-impl/meson.build
+@@ -897,6 +897,12 @@ srcs = [
+ 	'javax/microedition/khronos/opengles/GL11Ext.java',
+ 	'javax/microedition/khronos/opengles/GL11ExtensionPack.java',
+ 	'org/apache/harmony/xnet/provider/jsse/SSLParametersImpl.java',
++	'android/view/DragAndDropPermissions.java',
++	'android/media/MediaDrm.java',
++	'android/media/MediaDataSource.java',
++	'android/graphics/DrawFilter.java',
++	'android/graphics/NinePatch.java',
++	'android/text/style/LocaleSpan.java',
+ ]
+ java_args = [
+ 	'-bootclasspath', bootclasspath,
+diff --git a/src/libandroid/egl.c b/src/libandroid/egl.c
+index 30ba805..e12f840 100644
+--- a/src/libandroid/egl.c
++++ b/src/libandroid/egl.c
+@@ -278,11 +278,10 @@ EGLSurface bionic_eglCreateWindowSurface(EGLDisplay display, EGLConfig config, s
+ 		eglGetConfigAttrib(display, config, EGL_ALPHA_SIZE, &alpha_size);
+ 		eglGetConfigAttrib(display, config, EGL_DEPTH_SIZE, &depth_size);
+ 		eglGetConfigAttrib(display, config, EGL_STENCIL_SIZE, &stencil_size);
+-		if (alpha_size > 0) {
+-			atl_surface->framebuffer_format = GL_RGBA;
+-		} else {
+-			atl_surface->framebuffer_format = GL_RGB;
+-		}
++		/* Always allocate the FBO texture as GL_RGBA (universally color-renderable across GLES 2/3
++		 * and EGLImage) while recording whether the EGLConfig asked for alpha so GTK4 presents
++		 * opaque RGB surfaces with GDK_MEMORY_R8G8B8X8 instead of transparent premultiplied alpha. */
++		atl_surface->framebuffer_format = (alpha_size > 0) ? GL_RGBA : GL_RGB;
+ 		if (depth_size > 0 && stencil_size > 0) {
+ 			atl_surface->renderbuffer_format = GL_DEPTH24_STENCIL8;
+ 			atl_surface->renderbuffer_attachment = GL_DEPTH_STENCIL_ATTACHMENT;
+@@ -379,7 +378,7 @@ EGLBoolean bionic_eglMakeCurrent(EGLDisplay display, EGLSurface draw, EGLSurface
+ 			atl_surface->buffers[i].surface = atl_surface;
+ 			glGenTextures(1, &atl_surface->buffers[i].gl_texture);
+ 			glBindTexture(GL_TEXTURE_2D, atl_surface->buffers[i].gl_texture);
+-			glTexImage2D(GL_TEXTURE_2D, 0, atl_surface->framebuffer_format, native_window->width, native_window->height, 0, atl_surface->framebuffer_format, GL_UNSIGNED_BYTE, NULL);
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, native_window->width, native_window->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+ 
+ 			// Create EGLImage from texture
+ 			atl_surface->buffers[i].egl_image = eglCreateImage(eglGetCurrentDisplay(),
+@@ -441,7 +440,8 @@ static gboolean queue_texture(gpointer data)
+ 		buffer->texture_builder = gdk_gl_texture_builder_new();
+ 		gdk_gl_texture_builder_set_context(buffer->texture_builder, gtk_gl_context);
+ 		gdk_gl_texture_builder_set_id(buffer->texture_builder, texture_id);
+-		gdk_gl_texture_builder_set_format(buffer->texture_builder, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
++		gdk_gl_texture_builder_set_format(buffer->texture_builder,
++		                                  atl_surface->framebuffer_format == GL_RGBA ? GDK_MEMORY_R8G8B8A8_PREMULTIPLIED : GDK_MEMORY_R8G8B8X8);
+ 		gdk_gl_texture_builder_set_width(buffer->texture_builder, atl_surface->width);
+ 		gdk_gl_texture_builder_set_height(buffer->texture_builder, atl_surface->height);
+ 		gdk_gl_context_clear_current();
+@@ -515,5 +515,5 @@ void bionic_glBindFramebuffer(GLenum target, GLuint framebuffer)
+ 	if (getenv("ATL_DIRECT_EGL") || framebuffer != 0)
+ 		return glBindFramebuffer(target, framebuffer);
+ 	ATLSurface *atl_surface = g_hash_table_lookup(draw_surface_hashtable, eglGetCurrentContext());
+-	return glBindFramebuffer(target, atl_surface ? atl_surface->back_buffer->gl_framebuffer : 0);
++	return glBindFramebuffer(target, (atl_surface && atl_surface->back_buffer) ? atl_surface->back_buffer->gl_framebuffer : 0);
+ }
+diff --git a/src/libandroid/media.c b/src/libandroid/media.c
+index 477ddc3..4f5d822 100644
+--- a/src/libandroid/media.c
++++ b/src/libandroid/media.c
+@@ -581,3 +581,488 @@ void *AMediaExtractor_new(void)
+ {
+ 	return NULL;
+ }
++
++/* --- Android NDK AImage / AImageReader (libmediandk) --- */
++
++#include <string.h>
++#include <unistd.h>
++#include "native_window.h"
++
++typedef struct AImageReader AImageReader;
++typedef struct AImage AImage;
++
++typedef void (*AImageReader_ImageCallback)(void *context, AImageReader *reader);
++typedef void (*AImageReader_BufferRemovedCallback)(void *context, AImageReader *reader, void *buffer);
++
++typedef struct AImageReader_ImageListener {
++	void *context;
++	AImageReader_ImageCallback onImageAvailable;
++} AImageReader_ImageListener;
++
++typedef struct AImageReader_BufferRemovedListener {
++	void *context;
++	AImageReader_BufferRemovedCallback onBufferRemoved;
++} AImageReader_BufferRemovedListener;
++
++typedef struct AImageCropRect {
++	int32_t left;
++	int32_t top;
++	int32_t right;
++	int32_t bottom;
++} AImageCropRect;
++
++struct AImageReader {
++	int32_t width;
++	int32_t height;
++	int32_t format;
++	uint64_t usage;
++	int32_t max_images;
++	AImageReader_ImageListener listener;
++	AImageReader_BufferRemovedListener removed_listener;
++	struct ANativeWindow *window;
++};
++
++struct AImage {
++	int32_t width;
++	int32_t height;
++	int32_t format;
++	int64_t timestamp;
++	int32_t num_planes;
++	uint8_t *data;
++	int32_t data_len;
++	int32_t row_stride;
++	int32_t pixel_stride;
++	void *hw_buffer;
++};
++
++media_status_t AImageReader_newWithUsage(int32_t width, int32_t height, int32_t format, uint64_t usage, int32_t maxImages, AImageReader **reader)
++{
++	if (!reader || width <= 0 || height <= 0 || maxImages <= 0)
++		return -10001; /* AMEDIA_ERROR_INVALID_PARAMETER */
++	AImageReader *r = calloc(1, sizeof(AImageReader));
++	if (!r)
++		return -10000;
++	r->width = width;
++	r->height = height;
++	r->format = format;
++	r->usage = usage;
++	r->max_images = maxImages;
++	r->window = calloc(1, sizeof(struct ANativeWindow));
++	if (r->window) {
++		r->window->refcount = 1;
++		r->window->width = width;
++		r->window->height = height;
++	}
++	*reader = r;
++	return 0;
++}
++
++media_status_t AImageReader_new(int32_t width, int32_t height, int32_t format, int32_t maxImages, AImageReader **reader)
++{
++	return AImageReader_newWithUsage(width, height, format, 0, maxImages, reader);
++}
++
++void AImageReader_delete(AImageReader *reader)
++{
++	if (!reader)
++		return;
++	if (reader->window)
++		ANativeWindow_release(reader->window);
++	free(reader);
++}
++
++media_status_t AImageReader_getWindow(AImageReader *reader, struct ANativeWindow **window)
++{
++	if (!reader || !window)
++		return -10001;
++	*window = reader->window;
++	return reader->window ? 0 : -10000;
++}
++
++media_status_t AImageReader_getWidth(const AImageReader *reader, int32_t *width)
++{
++	if (!reader || !width)
++		return -10001;
++	*width = reader->width;
++	return 0;
++}
++
++media_status_t AImageReader_getHeight(const AImageReader *reader, int32_t *height)
++{
++	if (!reader || !height)
++		return -10001;
++	*height = reader->height;
++	return 0;
++}
++
++media_status_t AImageReader_getFormat(const AImageReader *reader, int32_t *format)
++{
++	if (!reader || !format)
++		return -10001;
++	*format = reader->format;
++	return 0;
++}
++
++media_status_t AImageReader_getMaxImages(const AImageReader *reader, int32_t *maxImages)
++{
++	if (!reader || !maxImages)
++		return -10001;
++	*maxImages = reader->max_images;
++	return 0;
++}
++
++media_status_t AImageReader_setImageListener(AImageReader *reader, AImageReader_ImageListener *listener)
++{
++	if (!reader)
++		return -10001;
++	if (listener)
++		reader->listener = *listener;
++	else
++		memset(&reader->listener, 0, sizeof(reader->listener));
++	return 0;
++}
++
++media_status_t AImageReader_setBufferRemovedListener(AImageReader *reader, AImageReader_BufferRemovedListener *listener)
++{
++	if (!reader)
++		return -10001;
++	if (listener)
++		reader->removed_listener = *listener;
++	else
++		memset(&reader->removed_listener, 0, sizeof(reader->removed_listener));
++	return 0;
++}
++
++media_status_t AImageReader_acquireNextImage(AImageReader *reader, AImage **image)
++{
++	if (!reader || !image)
++		return -10001;
++	*image = NULL;
++	return -10010; /* AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE */
++}
++
++media_status_t AImageReader_acquireLatestImage(AImageReader *reader, AImage **image)
++{
++	return AImageReader_acquireNextImage(reader, image);
++}
++
++media_status_t AImageReader_acquireNextImageAsync(AImageReader *reader, AImage **image, int *acquireFenceFd)
++{
++	if (acquireFenceFd)
++		*acquireFenceFd = -1;
++	return AImageReader_acquireNextImage(reader, image);
++}
++
++media_status_t AImageReader_acquireLatestImageAsync(AImageReader *reader, AImage **image, int *acquireFenceFd)
++{
++	if (acquireFenceFd)
++		*acquireFenceFd = -1;
++	return AImageReader_acquireLatestImage(reader, image);
++}
++
++void AImage_delete(AImage *image)
++{
++	if (!image)
++		return;
++	free(image->data);
++	free(image);
++}
++
++void AImage_deleteAsync(AImage *image, int releaseFenceFd)
++{
++	if (releaseFenceFd >= 0)
++		close(releaseFenceFd);
++	AImage_delete(image);
++}
++
++media_status_t AImage_getWidth(const AImage *image, int32_t *width)
++{
++	if (!image || !width)
++		return -10001;
++	*width = image->width;
++	return 0;
++}
++
++media_status_t AImage_getHeight(const AImage *image, int32_t *height)
++{
++	if (!image || !height)
++		return -10001;
++	*height = image->height;
++	return 0;
++}
++
++media_status_t AImage_getFormat(const AImage *image, int32_t *format)
++{
++	if (!image || !format)
++		return -10001;
++	*format = image->format;
++	return 0;
++}
++
++media_status_t AImage_getTimestamp(const AImage *image, int64_t *timestampNs)
++{
++	if (!image || !timestampNs)
++		return -10001;
++	*timestampNs = image->timestamp;
++	return 0;
++}
++
++media_status_t AImage_getNumberOfPlanes(const AImage *image, int32_t *numPlanes)
++{
++	if (!image || !numPlanes)
++		return -10001;
++	*numPlanes = image->num_planes;
++	return 0;
++}
++
++media_status_t AImage_getPlanePixelStride(const AImage *image, int planeIdx, int32_t *pixelStride)
++{
++	if (!image || !pixelStride || planeIdx < 0 || planeIdx >= image->num_planes)
++		return -10001;
++	*pixelStride = image->pixel_stride;
++	return 0;
++}
++
++media_status_t AImage_getPlaneRowStride(const AImage *image, int planeIdx, int32_t *rowStride)
++{
++	if (!image || !rowStride || planeIdx < 0 || planeIdx >= image->num_planes)
++		return -10001;
++	*rowStride = image->row_stride;
++	return 0;
++}
++
++media_status_t AImage_getPlaneData(const AImage *image, int planeIdx, uint8_t **data, int *dataLength)
++{
++	if (!image || !data || !dataLength || planeIdx < 0 || planeIdx >= image->num_planes)
++		return -10001;
++	*data = image->data;
++	*dataLength = image->data_len;
++	return 0;
++}
++
++media_status_t AImage_getCropRect(const AImage *image, AImageCropRect *rect)
++{
++	if (!image || !rect)
++		return -10001;
++	rect->left = 0;
++	rect->top = 0;
++	rect->right = image->width;
++	rect->bottom = image->height;
++	return 0;
++}
++
++media_status_t AImage_getHardwareBuffer(const AImage *image, void **buffer)
++{
++	if (!image || !buffer)
++		return -10001;
++	*buffer = image->hw_buffer;
++	return image->hw_buffer ? 0 : -10002;
++}
++
++/* --- Android NDK AMediaDrm / AMediaCrypto (libmediandk) ---
++ * Linux desktops have no Android hardware Widevine/PlayReady DRM TEE, so
++ * scheme queries honestly report unsupported and session calls return
++ * AMEDIA_ERROR_UNSUPPORTED cleanly without breaking library loading. */
++
++typedef struct AMediaDrm AMediaDrm;
++typedef struct AMediaDrmByteArray {
++	const uint8_t *ptr;
++	size_t length;
++} AMediaDrmByteArray;
++typedef AMediaDrmByteArray AMediaDrmSessionId;
++typedef AMediaDrmByteArray AMediaDrmScope;
++typedef struct AMediaDrmKeyValue {
++	const char *mKey;
++	const char *mValue;
++} AMediaDrmKeyValue;
++typedef void (*AMediaDrmEventListener)(AMediaDrm *, const AMediaDrmSessionId *, int, int, const uint8_t *, size_t);
++typedef void (*AMediaDrmExpirationUpdateListener)(AMediaDrm *, const AMediaDrmSessionId *, int64_t);
++typedef void (*AMediaDrmKeysChangeListener)(AMediaDrm *, const AMediaDrmSessionId *, const void *, size_t, bool);
++
++bool AMediaDrm_isCryptoSchemeSupported(const uint8_t uuid[16], const char *mimeType)
++{
++	(void)uuid;
++	(void)mimeType;
++	return false;
++}
++
++AMediaDrm *AMediaDrm_createByUUID(const uint8_t uuid[16])
++{
++	(void)uuid;
++	return NULL;
++}
++
++void AMediaDrm_release(AMediaDrm *drm)
++{
++	(void)drm;
++}
++
++media_status_t AMediaDrm_openSession(AMediaDrm *drm, AMediaDrmSessionId *sessionId)
++{
++	(void)drm;
++	if (sessionId) {
++		sessionId->ptr = NULL;
++		sessionId->length = 0;
++	}
++	return -10002; /* AMEDIA_ERROR_UNSUPPORTED */
++}
++
++media_status_t AMediaDrm_closeSession(AMediaDrm *drm, const AMediaDrmSessionId *sessionId)
++{
++	(void)drm;
++	(void)sessionId;
++	return -10002;
++}
++
++media_status_t AMediaDrm_getKeyRequest(AMediaDrm *drm, const AMediaDrmScope *scope, const uint8_t *init, size_t initSize,
++	const char *mimeType, int keyType, const AMediaDrmKeyValue *optionalParameters, size_t numOptionalParameters,
++	const uint8_t **keyRequest, size_t *keyRequestSize)
++{
++	(void)drm; (void)scope; (void)init; (void)initSize; (void)mimeType;
++	(void)keyType; (void)optionalParameters; (void)numOptionalParameters;
++	if (keyRequest) *keyRequest = NULL;
++	if (keyRequestSize) *keyRequestSize = 0;
++	return -10002;
++}
++
++media_status_t AMediaDrm_provideKeyResponse(AMediaDrm *drm, const AMediaDrmScope *scope, const uint8_t *response,
++	size_t responseSize, uint8_t **keySetId, size_t *keySetIdSize)
++{
++	(void)drm; (void)scope; (void)response; (void)responseSize;
++	if (keySetId) *keySetId = NULL;
++	if (keySetIdSize) *keySetIdSize = 0;
++	return -10002;
++}
++
++media_status_t AMediaDrm_removeKeys(AMediaDrm *drm, const AMediaDrmSessionId *keySetId)
++{
++	(void)drm; (void)keySetId;
++	return -10002;
++}
++
++media_status_t AMediaDrm_restoreKeys(AMediaDrm *drm, const AMediaDrmSessionId *sessionId, const AMediaDrmSessionId *keySetId)
++{
++	(void)drm; (void)sessionId; (void)keySetId;
++	return -10002;
++}
++
++media_status_t AMediaDrm_queryKeyStatus(AMediaDrm *drm, const AMediaDrmSessionId *sessionId, AMediaDrmKeyValue *keyValuePairs, size_t *numPairs)
++{
++	(void)drm; (void)sessionId; (void)keyValuePairs;
++	if (numPairs) *numPairs = 0;
++	return -10002;
++}
++
++media_status_t AMediaDrm_getProvisionRequest(AMediaDrm *drm, const uint8_t **provisionRequest, size_t *provisionRequestSize, const char **serverUrl)
++{
++	(void)drm;
++	if (provisionRequest) *provisionRequest = NULL;
++	if (provisionRequestSize) *provisionRequestSize = 0;
++	if (serverUrl) *serverUrl = NULL;
++	return -10002;
++}
++
++media_status_t AMediaDrm_provideProvisionResponse(AMediaDrm *drm, const uint8_t *response, size_t responseSize)
++{
++	(void)drm; (void)response; (void)responseSize;
++	return -10002;
++}
++
++media_status_t AMediaDrm_setOnEventListener(AMediaDrm *drm, AMediaDrmEventListener listener)
++{
++	(void)drm; (void)listener;
++	return -10002;
++}
++
++media_status_t AMediaDrm_setOnExpirationUpdateListener(AMediaDrm *drm, AMediaDrmExpirationUpdateListener listener)
++{
++	(void)drm; (void)listener;
++	return -10002;
++}
++
++media_status_t AMediaDrm_setOnKeysChangeListener(AMediaDrm *drm, AMediaDrmKeysChangeListener listener)
++{
++	(void)drm; (void)listener;
++	return -10002;
++}
++
++media_status_t AMediaDrm_getPropertyString(AMediaDrm *drm, const char *propertyName, const char **propertyValue)
++{
++	(void)drm; (void)propertyName;
++	if (propertyValue) *propertyValue = "";
++	return -10002;
++}
++
++media_status_t AMediaDrm_getPropertyByteArray(AMediaDrm *drm, const char *propertyName, AMediaDrmByteArray *propertyValue)
++{
++	(void)drm; (void)propertyName;
++	if (propertyValue) {
++		propertyValue->ptr = NULL;
++		propertyValue->length = 0;
++	}
++	return -10002;
++}
++
++media_status_t AMediaDrm_setPropertyString(AMediaDrm *drm, const char *propertyName, const char *value)
++{
++	(void)drm; (void)propertyName; (void)value;
++	return -10002;
++}
++
++media_status_t AMediaDrm_setPropertyByteArray(AMediaDrm *drm, const char *propertyName, const uint8_t *value, size_t valueSize)
++{
++	(void)drm; (void)propertyName; (void)value; (void)valueSize;
++	return -10002;
++}
++
++media_status_t AMediaDrm_encrypt(AMediaDrm *drm, const AMediaDrmSessionId *sessionId, const char *cipherAlgorithm,
++	uint8_t *keyId, uint8_t *iv, const uint8_t *input, uint8_t *output, size_t dataSize)
++{
++	(void)drm; (void)sessionId; (void)cipherAlgorithm; (void)keyId; (void)iv; (void)input; (void)output; (void)dataSize;
++	return -10002;
++}
++
++media_status_t AMediaDrm_decrypt(AMediaDrm *drm, const AMediaDrmSessionId *sessionId, const char *cipherAlgorithm,
++	uint8_t *keyId, uint8_t *iv, const uint8_t *input, uint8_t *output, size_t dataSize)
++{
++	(void)drm; (void)sessionId; (void)cipherAlgorithm; (void)keyId; (void)iv; (void)input; (void)output; (void)dataSize;
++	return -10002;
++}
++
++media_status_t AMediaDrm_sign(AMediaDrm *drm, const AMediaDrmSessionId *sessionId, const char *macAlgorithm,
++	uint8_t *keyId, uint8_t *message, size_t messageSize, uint8_t *signature, size_t *signatureSize)
++{
++	(void)drm; (void)sessionId; (void)macAlgorithm; (void)keyId; (void)message; (void)messageSize; (void)signature;
++	if (signatureSize) *signatureSize = 0;
++	return -10002;
++}
++
++media_status_t AMediaDrm_verify(AMediaDrm *drm, const AMediaDrmSessionId *sessionId, const char *macAlgorithm,
++	uint8_t *keyId, const uint8_t *message, size_t messageSize, const uint8_t *signature, size_t signatureSize)
++{
++	(void)drm; (void)sessionId; (void)macAlgorithm; (void)keyId; (void)message; (void)messageSize; (void)signature; (void)signatureSize;
++	return -10002;
++}
++
++bool AMediaCrypto_isCryptoSchemeSupported(const uint8_t uuid[16])
++{
++	(void)uuid;
++	return false;
++}
++
++bool AMediaCrypto_requiresSecureDecoderComponent(const char *mime)
++{
++	(void)mime;
++	return false;
++}
++
++AMediaCrypto *AMediaCrypto_new(const uint8_t uuid[16], const void *initData, size_t initDataSize)
++{
++	(void)uuid; (void)initData; (void)initDataSize;
++	return NULL;
++}
++
++void AMediaCrypto_delete(AMediaCrypto *crypto)
++{
++	(void)crypto;
++}
+diff --git a/src/libandroid/native_window.c b/src/libandroid/native_window.c
+index 6866497..73d44a8 100644
+--- a/src/libandroid/native_window.c
++++ b/src/libandroid/native_window.c
+@@ -116,9 +116,12 @@ void ANativeWindow_acquire(struct ANativeWindow *native_window)
+ 
+ void ANativeWindow_release(struct ANativeWindow *native_window)
+ {
++	if (!native_window)
++		return;
+ 	native_window->refcount--;
+ 	if (native_window->refcount == 0) {
+-		g_clear_signal_handler(&native_window->resize_handler, native_window->surface_view_widget);
++		if (native_window->surface_view_widget)
++			g_clear_signal_handler(&native_window->resize_handler, native_window->surface_view_widget);
+ 		if (native_window->wayland_display) {
+ 			wl_egl_window_destroy((struct wl_egl_window *)native_window->egl_window);
+ 			wl_surface_destroy(native_window->wayland_surface);
+@@ -131,12 +134,20 @@ void ANativeWindow_release(struct ANativeWindow *native_window)
+ 
+ int32_t ANativeWindow_getWidth(struct ANativeWindow *native_window)
+ {
+-	return gtk_widget_get_width(native_window->surface_view_widget);
++	if (!native_window)
++		return 0;
++	if (native_window->surface_view_widget)
++		return gtk_widget_get_width(native_window->surface_view_widget);
++	return native_window->width;
+ }
+ 
+ int32_t ANativeWindow_getHeight(struct ANativeWindow *native_window)
+ {
+-	return gtk_widget_get_height(native_window->surface_view_widget);
++	if (!native_window)
++		return 0;
++	if (native_window->surface_view_widget)
++		return gtk_widget_get_height(native_window->surface_view_widget);
++	return native_window->height;
+ }
+ 
+ /**
+@@ -267,6 +278,15 @@ ANativeWindow *ANativeWindow_fromSurface(JNIEnv *env, jobject surface)
+ 		.global_remove = wl_registry_global_remove_handler
+ 	};
+ 
++	if (!surface)
++		return NULL;
++	jlong existing_nw = _GET_LONG_FIELD(surface, "native_window");
++	if (existing_nw != 0) {
++		ANativeWindow *nw = (ANativeWindow *)_PTR(existing_nw);
++		ANativeWindow_acquire(nw);
++		return nw;
++	}
++
+ 	GtkWidget *surface_view_widget = gtk_widget_get_first_child(_PTR(_GET_LONG_FIELD(surface, "widget")));
+ 	GtkWidget *window = GTK_WIDGET(gtk_widget_get_native(surface_view_widget));
+ 	while ((width = gtk_widget_get_width(surface_view_widget)) == 0) {
+@@ -658,3 +678,34 @@ void ANativeActivity_setWindowFormat(ANativeActivity *activity, int32_t format)
+ {
+ 	printf("STUB: %s called\n", __func__);
+ }
++
++jobject ANativeWindow_toSurface(JNIEnv *env, ANativeWindow *window)
++{
++	if (!env || !window)
++		return NULL;
++	jclass surface_cls = (*env)->FindClass(env, "android/view/Surface");
++	if (!surface_cls)
++		return NULL;
++	jmethodID ctor = (*env)->GetMethodID(env, surface_cls, "<init>", "()V");
++	if (!ctor)
++		return NULL;
++	jobject surface = (*env)->NewObject(env, surface_cls, ctor);
++	if (!surface)
++		return NULL;
++	ANativeWindow_acquire(window);
++	_SET_LONG_FIELD(surface, "native_window", _INTPTR(window));
++	if (window->surface_view_widget) {
++		GtkWidget *parent = gtk_widget_get_parent(window->surface_view_widget);
++		if (parent)
++			_SET_LONG_FIELD(surface, "widget", _INTPTR(parent));
++	}
++	return surface;
++}
++
++JNIEXPORT void JNICALL Java_android_view_Surface_nativeRelease(JNIEnv *env, jclass clazz, jlong native_window_ptr)
++{
++	(void)env;
++	(void)clazz;
++	if (native_window_ptr != 0)
++		ANativeWindow_release((struct ANativeWindow *)_PTR(native_window_ptr));
++}

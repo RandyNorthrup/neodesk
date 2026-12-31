@@ -145,6 +145,7 @@ mod tests {
             "wine",
             "proton",
             "waydroid",
+            "android-translation-layer",
             "winetricks",
             "dxvk",
             "vkd3d",

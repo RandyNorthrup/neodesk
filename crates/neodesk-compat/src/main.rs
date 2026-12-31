@@ -152,7 +152,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--version | --configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --warm-base-prefix | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--version | --configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --warm-base-prefix | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --list-android | --android-media-grants PKG | --grant-android-media PKG pictures|music|videos | --revoke-android-media PKG pictures|music|videos | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -477,40 +477,47 @@ fn main() -> ExitCode {
                 }
             }
         }
-        ["--launch-android", pkg, rest @ ..] => {
-            if policy.web_filter_active() {
-                write_stderr(
-                    "neodesk-compat: mobile apps are disabled while website filtering is active on this account.",
-                );
-                return ExitCode::FAILURE;
-            }
-            if let Err(err) = check_compat_launch(&policy, &format!("neodesk-android-{pkg}"), pkg, "waydroid", pkg) {
-                write_stderr(&format!("neodesk-compat: {err}"));
-                return ExitCode::FAILURE;
-            }
-            let no_ui = rest.contains(&"--no-ui");
+        ["--launch-android", pkg, ..] => {
             let has_display = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
-            if !no_ui && has_display && neodesk_compat::android::needs_startup_progress_ui() {
-                let display_name = neodesk_compat::android::list_installed_android_apps(&dirs)
-                    .into_iter()
-                    .find(|a| a.package_name == *pkg)
-                    .map_or_else(|| (*pkg).to_owned(), |a| a.name);
-                return window::run_android_launch_window(
-                    dirs,
-                    (*pkg).to_owned(),
-                    display_name,
-                    *pkg == neodesk_compat::android::PLAY_STORE_PACKAGE,
-                );
-            }
-            match neodesk_compat::android::launch_android_app(pkg) {
-                Ok(()) => return ExitCode::SUCCESS,
-                Err(err) => {
-                    write_stderr(&format!("neodesk-compat: {err}"));
+            if policy.web_filter_active() {
+                let msg = "Mobile apps are disabled while website filtering is active on this account.";
+                write_stderr(&format!("neodesk-compat: {msg}"));
+                if has_display {
+                    window::OpenMode::ShowError {
+                        heading: "Application Restricted".to_owned(),
+                        message: msg.to_owned(),
+                        offer_store: false,
+                    }
+                } else {
                     return ExitCode::FAILURE;
+                }
+            } else if let Err(err) =
+                check_compat_launch(&policy, &format!("neodesk-android-{pkg}"), pkg, "android-translation-layer", pkg)
+            {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                if has_display {
+                    window::OpenMode::ShowError {
+                        heading: "Application Restricted".to_owned(),
+                        message: err,
+                        offer_store: false,
+                    }
+                } else {
+                    return ExitCode::FAILURE;
+                }
+            } else if has_display {
+                window::OpenMode::LaunchAndroid { package_name: (*pkg).to_owned() }
+            } else {
+                match neodesk_compat::android::launch_android_app_supervised(&dirs, pkg) {
+                    Ok(()) => return ExitCode::SUCCESS,
+                    Err(err) => {
+                        write_stderr(&format!("neodesk-compat: {err}"));
+                        return ExitCode::FAILURE;
+                    }
                 }
             }
         }
         ["--list-android" | "list-android"] => {
+            neodesk_compat::android::scrub_legacy_android_desktop_leaks(&dirs);
             let apps = neodesk_compat::android::list_installed_android_apps(&dirs);
             if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::android::installed_android_to_json(&apps)) {
                 write_stdout(&json);
@@ -530,7 +537,9 @@ fn main() -> ExitCode {
                 write_stderr(&format!("neodesk-compat: access to '{file}' is restricted by your administrator."));
                 return ExitCode::FAILURE;
             }
-            if let Err(err) = check_compat_launch(&policy, "waydroid", stem, "waydroid", file) {
+            if let Err(err) =
+                check_compat_launch(&policy, "android-translation-layer", stem, "android-translation-layer", file)
+            {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
             }
@@ -558,7 +567,9 @@ fn main() -> ExitCode {
                 write_stderr(&format!("neodesk-compat: access to '{file}' is restricted by your administrator."));
                 return ExitCode::FAILURE;
             }
-            if let Err(err) = check_compat_launch(&policy, "waydroid", stem, "waydroid", file) {
+            if let Err(err) =
+                check_compat_launch(&policy, "android-translation-layer", stem, "android-translation-layer", file)
+            {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
             }
@@ -582,59 +593,30 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        ["--play-store" | "play-store", rest @ ..] => {
-            if policy.web_filter_active() {
-                write_stderr(
-                    "neodesk-compat: mobile apps are disabled while website filtering is active on this account.",
-                );
+        ["--android-media-grants", pkg] => {
+            if !neodesk_compat_core::android::is_valid_package_name(pkg) {
+                write_stderr("neodesk-compat: invalid application identifier.");
                 return ExitCode::FAILURE;
             }
-            if let Err(err) = check_compat_launch(
-                &policy,
-                "neodesk-android-com.android.vending",
-                "com.android.vending",
-                "waydroid",
-                "Google Play Store",
-            ) {
-                write_stderr(&format!("neodesk-compat: {err}"));
-                return ExitCode::FAILURE;
+            let grants = neodesk_compat::android::load_android_media_grants(&dirs, pkg);
+            if let Ok(json) = serde_json::to_string_pretty(&grants) {
+                write_stdout(&json);
             }
-            let no_ui = rest.contains(&"--no-ui");
-            let has_display = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
-            if !no_ui && has_display && neodesk_compat::android::needs_startup_progress_ui() {
-                return window::run_android_launch_window(
-                    dirs,
-                    neodesk_compat::android::PLAY_STORE_PACKAGE.to_owned(),
-                    "Google Play Store".to_owned(),
-                    true,
-                );
-            }
-            match neodesk_compat::android::launch_play_store(&dirs, &|msg| write_stdout(msg)) {
-                Ok(()) => return ExitCode::SUCCESS,
-                Err(err) => {
-                    write_stderr(&format!("neodesk-compat: {err}"));
-                    return ExitCode::FAILURE;
-                }
-            }
+            return ExitCode::SUCCESS;
         }
-        ["--gsf-id" | "gsf-id"] => match neodesk_compat::android::read_play_gsf_id() {
-            Ok(id) => {
-                write_stdout(&id);
-                return ExitCode::SUCCESS;
-            }
-            Err(err) => {
-                write_stderr(&format!("neodesk-compat: {err}"));
+        ["--grant-android-media" | "--revoke-android-media", pkg, scope] => {
+            let grant = words.first().is_some_and(|w| *w == "--grant-android-media");
+            let Some(folder) = neodesk_compat::android::AndroidMediaFolder::parse(scope) else {
+                write_stderr(&format!(
+                    "neodesk-compat: unknown permission scope '{scope}' (expected pictures, music, videos, or microphone)"
+                ));
                 return ExitCode::FAILURE;
-            }
-        },
-        ["--certify-play-device" | "certify-play-device", rest @ ..] => {
-            let open_browser = !rest.contains(&"--no-open");
-            match neodesk_compat::android::certify_play_device(open_browser, &|msg| write_stdout(msg)) {
-                Ok(id) => {
-                    write_stdout(&format!(
-                        "Google Play Services Framework ID: {id}\nRegister at: {}",
-                        neodesk_compat::android::PLAY_CERTIFY_URL
-                    ));
+            };
+            match neodesk_compat::android::set_android_media_grant(&dirs, pkg, folder, grant) {
+                Ok(updated) => {
+                    if let Ok(json) = serde_json::to_string_pretty(&updated) {
+                        write_stdout(&json);
+                    }
                     return ExitCode::SUCCESS;
                 }
                 Err(err) => {
@@ -642,25 +624,6 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
-        }
-        ["--sync-android" | "sync-android"] => match neodesk_compat::android::sync_android_apps_once(&dirs, false) {
-            Ok(summary) => {
-                if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
-                    "added": summary.added,
-                    "removed": summary.removed,
-                })) {
-                    write_stdout(&json);
-                }
-                return ExitCode::SUCCESS;
-            }
-            Err(err) => {
-                write_stderr(&format!("neodesk-compat: {err}"));
-                return ExitCode::FAILURE;
-            }
-        },
-        ["--watch-android" | "watch-android"] => {
-            neodesk_compat::android::watch_android_apps(&dirs);
-            return ExitCode::SUCCESS;
         }
         ["--search-msstore" | "search-msstore", query] => match neodesk_compat::msstore::search_store(query) {
             Ok(hits) => {
@@ -995,12 +958,21 @@ mod tests {
                 &allowlist,
                 "neodesk-android-org.khanacademy.android",
                 "org.khanacademy.android",
-                "waydroid",
+                "android-translation-layer",
                 "Khan Academy",
             )
             .is_ok()
         );
-        assert!(check_compat_launch(&allowlist, "neodesk-android-com.game", "com.game", "waydroid", "Game").is_err());
+        assert!(
+            check_compat_launch(
+                &allowlist,
+                "neodesk-android-com.game",
+                "com.game",
+                "android-translation-layer",
+                "Game"
+            )
+            .is_err()
+        );
         assert!(check_file_launch(&allowlist, Path::new("/home/guest/mario.nes")).is_err());
         assert!(check_file_launch(&allowlist, Path::new("/run/media/guest/USB/calc.exe")).is_err());
         assert!(check_file_launch(&allowlist, Path::new("/home/admin/calc.exe")).is_err());

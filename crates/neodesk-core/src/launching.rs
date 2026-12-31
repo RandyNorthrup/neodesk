@@ -349,9 +349,6 @@ fn compat_delegated_target(canon_bin_name: &str, tokens: &[String]) -> Option<(S
             Some((format!("neodesk-win-{id}"), id.clone()))
         }
         [flag, pkg, ..] if flag == "--launch-android" => Some((format!("neodesk-android-{pkg}"), pkg.clone())),
-        [flag, ..] if matches!(flag.as_str(), "--play-store" | "play-store") => {
-            Some(("neodesk-android-com.android.vending".to_owned(), "com.android.vending".to_owned()))
-        }
         _ => None,
     }
 }
@@ -896,14 +893,6 @@ mod tests {
                 &strings(&["neodesk-compat", "--launch-android", "org.example.app"])
             ),
             Some(("neodesk-android-org.example.app".to_owned(), "org.example.app".to_owned()))
-        );
-        assert_eq!(
-            compat_delegated_target("neodesk-compat", &strings(&["neodesk-compat", "--play-store"])),
-            Some(("neodesk-android-com.android.vending".to_owned(), "com.android.vending".to_owned()))
-        );
-        assert_eq!(
-            compat_delegated_target("neodesk", &strings(&["neodesk", "compat", "play-store"])),
-            Some(("neodesk-android-com.android.vending".to_owned(), "com.android.vending".to_owned()))
         );
         assert_eq!(compat_delegated_target("neodesk-compat", &strings(&["neodesk-compat", "--unknown"])), None);
         assert_eq!(compat_delegated_target("neodesk", &strings(&["neodesk", "other", "--launch", "calc"])), None);

@@ -1,0 +1,485 @@
+diff --git a/src/api-impl-jni/android_speech_tts_TextToSpeech.c b/src/api-impl-jni/android_speech_tts_TextToSpeech.c
+index 628f7483..5aa51378 100644
+--- a/src/api-impl-jni/android_speech_tts_TextToSpeech.c
++++ b/src/api-impl-jni/android_speech_tts_TextToSpeech.c
+@@ -79,6 +79,20 @@ JNIEXPORT jboolean JNICALL Java_android_speech_tts_TextToSpeech_native_1setLangu
+ 	return spd_set_language(_PTR(connection), _CSTRING(lang)) == 0;
+ }
+ 
++JNIEXPORT jboolean JNICALL Java_android_speech_tts_TextToSpeech_native_1setSpeechRate(JNIEnv *env, jclass this, jlong connection, jint rate)
++{
++	if (!connection)
++		return JNI_FALSE;
++	return spd_set_voice_rate(_PTR(connection), (int)rate) == 0;
++}
++
++JNIEXPORT jboolean JNICALL Java_android_speech_tts_TextToSpeech_native_1setPitch(JNIEnv *env, jclass this, jlong connection, jint pitch)
++{
++	if (!connection)
++		return JNI_FALSE;
++	return spd_set_voice_pitch(_PTR(connection), (int)pitch) == 0;
++}
++
+ JNIEXPORT jboolean JNICALL Java_android_speech_tts_TextToSpeech_native_1speak(JNIEnv *env, jclass this, jlong connection, jstring text, jstring utterance_id)
+ {
+ 	size_t msg_id = spd_say(_PTR(connection), SPD_TEXT, _CSTRING(text));
+diff --git a/src/api-impl-jni/generated_headers/android_speech_tts_TextToSpeech.h b/src/api-impl-jni/generated_headers/android_speech_tts_TextToSpeech.h
+index 1106a044..901d5a9c 100644
+--- a/src/api-impl-jni/generated_headers/android_speech_tts_TextToSpeech.h
++++ b/src/api-impl-jni/generated_headers/android_speech_tts_TextToSpeech.h
+@@ -47,6 +47,22 @@ JNIEXPORT jboolean JNICALL Java_android_speech_tts_TextToSpeech_native_1speak
+ JNIEXPORT jboolean JNICALL Java_android_speech_tts_TextToSpeech_native_1setLanguage
+   (JNIEnv *, jclass, jlong, jstring);
+ 
++/*
++ * Class:     android_speech_tts_TextToSpeech
++ * Method:    native_setSpeechRate
++ * Signature: (JI)Z
++ */
++JNIEXPORT jboolean JNICALL Java_android_speech_tts_TextToSpeech_native_1setSpeechRate
++  (JNIEnv *, jclass, jlong, jint);
++
++/*
++ * Class:     android_speech_tts_TextToSpeech
++ * Method:    native_setPitch
++ * Signature: (JI)Z
++ */
++JNIEXPORT jboolean JNICALL Java_android_speech_tts_TextToSpeech_native_1setPitch
++  (JNIEnv *, jclass, jlong, jint);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/api-impl/android/app/PendingIntent.java b/src/api-impl/android/app/PendingIntent.java
+index 2aa51f6b..78ac1a8b 100644
+--- a/src/api-impl/android/app/PendingIntent.java
++++ b/src/api-impl/android/app/PendingIntent.java
+@@ -27,7 +27,27 @@ public class PendingIntent implements Parcelable {
+ 		return null;
+ 	}
+ 
+-	public void send(Context context, int code, Intent intent) {}
++	public void send(Context context, int code, Intent fillIn) {
++		Context targetCtx = (context != null) ? context : ATLLoadedApp.getPrimaryApplication().getApplication();
++		Intent toSend = (this.intent != null) ? new Intent(this.intent) : new Intent();
++		Bundle merged = new Bundle();
++		if (this.intent != null && this.intent.getExtras() != null)
++			merged.putAll(this.intent.getExtras());
++		if (fillIn != null) {
++			if (fillIn.getAction() != null && toSend.getAction() == null)
++				toSend.setAction(fillIn.getAction());
++			if (fillIn.getExtras() != null)
++				merged.putAll(fillIn.getExtras());
++		}
++		toSend.replaceExtras(merged);
++		if (type == 0) {
++			targetCtx.startActivity(toSend);
++		} else if (type == 1) {
++			targetCtx.startService(toSend);
++		} else if (type == 2) {
++			targetCtx.sendBroadcast(toSend);
++		}
++	}
+ 
+ 	public void send() {
+ 		Context context = ATLLoadedApp.getPrimaryApplication().getApplication();
+diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
+index 74306d88..bcd62d00 100644
+--- a/src/api-impl/android/content/ContentResolver.java
++++ b/src/api-impl/android/content/ContentResolver.java
+@@ -176,15 +176,106 @@ public class ContentResolver {
+ 
+ 	private static final java.util.LinkedHashMap<Uri, Integer> sPersistedUriPerms = new java.util.LinkedHashMap<Uri, Integer>();
+ 	private static final java.util.LinkedHashMap<Uri, Long> sPersistedUriTimes = new java.util.LinkedHashMap<Uri, Long>();
++	private static boolean sPersistedUriLoaded = false;
++
++	private static File persistedUriStoreFile() {
++		try {
++			ATLLoadedApp app = ATLLoadedApp.getPrimaryApplication();
++			if (app != null && app.getApplication() != null) {
++				File dir = app.getApplication().getFilesDir();
++				if (dir != null) {
++					if (!dir.exists())
++						dir.mkdirs();
++					return new File(dir, ".neodesk_persisted_uri_permissions.tsv");
++				}
++			}
++		} catch (Throwable ignored) {}
++		return null;
++	}
++
++	private static void ensurePersistedUriLoadedLocked() {
++		if (sPersistedUriLoaded)
++			return;
++		sPersistedUriLoaded = true;
++		File store = persistedUriStoreFile();
++		if (store == null || !store.isFile())
++			return;
++		java.io.BufferedReader br = null;
++		try {
++			br = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(store), "UTF-8"));
++			String line;
++			while ((line = br.readLine()) != null) {
++				String[] parts = line.split("\t", 3);
++				if (parts.length != 3)
++					continue;
++				try {
++					int flags = Integer.parseInt(parts[0]);
++					long ts = Long.parseLong(parts[1]);
++					Uri uri = Uri.parse(parts[2]);
++					if (uri != null && flags != 0) {
++						sPersistedUriPerms.put(uri, flags);
++						sPersistedUriTimes.put(uri, ts);
++					}
++				} catch (NumberFormatException ignored) {}
++			}
++		} catch (java.io.IOException e) {
++			Log.w("ContentResolver", "Failed to load persisted URI permissions: " + e.getMessage());
++		} finally {
++			if (br != null) {
++				try { br.close(); } catch (java.io.IOException ignored) {}
++			}
++		}
++	}
++
++	private static void savePersistedUriLocked() {
++		File store = persistedUriStoreFile();
++		if (store == null)
++			return;
++		File tmp = new File(store.getParentFile(), store.getName() + ".tmp");
++		java.io.BufferedWriter bw = null;
++		try {
++			bw = new java.io.BufferedWriter(new java.io.OutputStreamWriter(new java.io.FileOutputStream(tmp), "UTF-8"));
++			for (java.util.Map.Entry<Uri, Integer> e : sPersistedUriPerms.entrySet()) {
++				String rawUri = e.getKey().toString();
++				if (rawUri.indexOf(10) >= 0 || rawUri.indexOf(13) >= 0 || rawUri.indexOf(9) >= 0)
++					continue;
++				Long tsVal = sPersistedUriTimes.get(e.getKey());
++				bw.write(Integer.toString(e.getValue().intValue()));
++				bw.write(9);
++				bw.write(Long.toString(tsVal != null ? tsVal.longValue() : System.currentTimeMillis()));
++				bw.write(9);
++				bw.write(rawUri);
++				bw.write(10);
++			}
++			bw.flush();
++			bw.close();
++			bw = null;
++			if (!tmp.renameTo(store)) {
++				store.delete();
++				tmp.renameTo(store);
++			}
++		} catch (java.io.IOException e) {
++			Log.w("ContentResolver", "Failed to save persisted URI permissions: " + e.getMessage());
++			tmp.delete();
++		} finally {
++			if (bw != null) {
++				try { bw.close(); } catch (java.io.IOException ignored) {}
++			}
++		}
++	}
+ 
+ 	public void takePersistableUriPermission(Uri uri, int modeFlags) {
+ 		if (uri == null)
+ 			return;
+ 		int masked = modeFlags & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
++		if (masked == 0)
++			return;
+ 		synchronized (sPersistedUriPerms) {
++			ensurePersistedUriLoadedLocked();
+ 			Integer prev = sPersistedUriPerms.get(uri);
+ 			sPersistedUriPerms.put(uri, (prev != null ? prev.intValue() : 0) | masked);
+ 			sPersistedUriTimes.put(uri, System.currentTimeMillis());
++			savePersistedUriLocked();
+ 		}
+ 	}
+ 
+@@ -193,6 +284,7 @@ public class ContentResolver {
+ 			return;
+ 		int masked = modeFlags & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+ 		synchronized (sPersistedUriPerms) {
++			ensurePersistedUriLoadedLocked();
+ 			Integer prev = sPersistedUriPerms.get(uri);
+ 			if (prev == null)
+ 				return;
+@@ -203,11 +295,13 @@ public class ContentResolver {
+ 			} else {
+ 				sPersistedUriPerms.put(uri, next);
+ 			}
++			savePersistedUriLocked();
+ 		}
+ 	}
+ 
+ 	public List<UriPermission> getPersistedUriPermissions() {
+ 		synchronized (sPersistedUriPerms) {
++			ensurePersistedUriLoadedLocked();
+ 			ArrayList<UriPermission> out = new ArrayList<UriPermission>(sPersistedUriPerms.size());
+ 			for (java.util.Map.Entry<Uri, Integer> e : sPersistedUriPerms.entrySet()) {
+ 				Long t = sPersistedUriTimes.get(e.getKey());
+diff --git a/src/api-impl/android/location/Location.java b/src/api-impl/android/location/Location.java
+index 1f16d107..ba1dac37 100644
+--- a/src/api-impl/android/location/Location.java
++++ b/src/api-impl/android/location/Location.java
+@@ -2,7 +2,9 @@ package android.location;
+ 
+ import android.annotation.FloatRange;
+ 
+-public class Location {
++import android.os.Parcelable;
++
++public class Location implements Parcelable {
+ 
+ 	private double latitude;
+ 	private double longitude;
+diff --git a/src/api-impl/android/location/LocationManager.java b/src/api-impl/android/location/LocationManager.java
+index 9bbf3dce..f5f8868a 100644
+--- a/src/api-impl/android/location/LocationManager.java
++++ b/src/api-impl/android/location/LocationManager.java
+@@ -1,30 +1,91 @@
+ package android.location;
+ 
+ import android.app.PendingIntent;
++import android.atl.ATLLoadedApp;
+ import android.atl.annotation.Export;
++import android.content.Context;
++import android.content.Intent;
+ import android.os.Bundle;
+-import java.util.concurrent.CopyOnWriteArraySet;
+ import android.os.Handler;
+ import android.os.Looper;
+ import java.lang.Runnable;
+ import java.util.Arrays;
+ import java.util.Collections;
+-import java.util.HashSet;
+ import java.util.List;
+ import java.util.Set;
++import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.CopyOnWriteArraySet;
+ 
+ public class LocationManager {
+ 
++	public static final String KEY_PROXIMITY_ENTERING = "entering";
++	public static final String KEY_LOCATION_CHANGED = "location";
++
++	private static final class ProximityAlert {
++		final double latitude;
++		final double longitude;
++		final float radius;
++		final long expirationDeadlineMs;
++		final PendingIntent intent;
++		Boolean inside;
++
++		ProximityAlert(double latitude, double longitude, float radius, long expirationMs, PendingIntent intent) {
++			this.latitude = latitude;
++			this.longitude = longitude;
++			this.radius = radius;
++			this.expirationDeadlineMs = (expirationMs < 0L) ? -1L : (System.currentTimeMillis() + expirationMs);
++			this.intent = intent;
++			this.inside = null;
++		}
++
++		boolean isExpired(long nowMs) {
++			return expirationDeadlineMs >= 0L && nowMs > expirationDeadlineMs;
++		}
++	}
++
+ 	static Set<LocationListener> listeners = new CopyOnWriteArraySet<LocationListener>();
+ 	static Set<PendingIntent> pendingIntentListeners = new CopyOnWriteArraySet<PendingIntent>();
+-	static Set<PendingIntent> proximityAlerts = new CopyOnWriteArraySet<PendingIntent>();
++	static CopyOnWriteArrayList<ProximityAlert> proximityAlerts = new CopyOnWriteArrayList<ProximityAlert>();
++	private static volatile Location lastKnownLocation = null;
++
++	private static double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
++		double r = 6371000.0;
++		double dLat = Math.toRadians(lat2 - lat1);
++		double dLon = Math.toRadians(lon2 - lon1);
++		double a = Math.sin(dLat / 2.0) * Math.sin(dLat / 2.0)
++		         + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
++		         * Math.sin(dLon / 2.0) * Math.sin(dLon / 2.0);
++		return 2.0 * r * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0.0, 1.0 - a)));
++	}
++
++	private static void evaluateProximityAlerts(double latitude, double longitude) {
++		long now = System.currentTimeMillis();
++		Context ctx = null;
++		try {
++			ctx = ATLLoadedApp.getPrimaryApplication().getApplication();
++		} catch (Throwable ignored) {}
++		for (ProximityAlert alert : proximityAlerts) {
++			if (alert.isExpired(now)) {
++				proximityAlerts.remove(alert);
++				continue;
++			}
++			double dist = distanceMeters(latitude, longitude, alert.latitude, alert.longitude);
++			boolean nowInside = dist <= alert.radius;
++			if (alert.inside == null || alert.inside.booleanValue() != nowInside) {
++				alert.inside = Boolean.valueOf(nowInside);
++				Intent fillIn = new Intent();
++				fillIn.putExtra(KEY_PROXIMITY_ENTERING, nowInside);
++				alert.intent.send(ctx, 0, fillIn);
++			}
++		}
++	}
+ 
+ 	public String getBestProvider(Criteria criteria, boolean enabledOnly) {
+ 		return "xdgportal";
+ 	}
+ 
+ 	public Location getLastKnownLocation(String provider) {
+-		return null;
++		return lastKnownLocation;
+ 	}
+ 
+ 	public void requestLocationUpdates(String provider, long minTimeMs, float minDistanceM, LocationListener listener) {
+@@ -50,13 +111,24 @@ public class LocationManager {
+ 	}
+ 
+ 	public void addProximityAlert(double latitude, double longitude, float radius, long expiration, PendingIntent intent) {
+-		if (intent != null)
+-			proximityAlerts.add(intent);
++		if (intent == null)
++			return;
++		removeProximityAlert(intent);
++		proximityAlerts.add(new ProximityAlert(latitude, longitude, Math.max(0.0f, radius), expiration, intent));
++		Location last = lastKnownLocation;
++		if (last != null) {
++			evaluateProximityAlerts(last.getLatitude(), last.getLongitude());
++		}
++		nativeGetLocation();
+ 	}
+ 
+ 	public void removeProximityAlert(PendingIntent intent) {
+-		if (intent != null)
+-			proximityAlerts.remove(intent);
++		if (intent == null)
++			return;
++		for (ProximityAlert alert : proximityAlerts) {
++			if (alert.intent.equals(intent))
++				proximityAlerts.remove(alert);
++		}
+ 	}
+ 
+ 	private native void nativeGetLocation();
+@@ -69,8 +141,24 @@ public class LocationManager {
+ 	                                    double speed,
+ 	                                    double bearing,
+ 	                                    long timestamp) {
++		Location loc = new Location(latitude, longitude, altitude, accuracy, speed, bearing, timestamp);
++		lastKnownLocation = loc;
+ 		for (LocationListener locationListener : listeners) {
+-			locationListener.onLocationChanged(new Location(latitude, longitude, altitude, accuracy, speed, bearing, timestamp));
++			locationListener.onLocationChanged(loc);
++		}
++		if (!pendingIntentListeners.isEmpty()) {
++			Context ctx = null;
++			try {
++				ctx = ATLLoadedApp.getPrimaryApplication().getApplication();
++			} catch (Throwable ignored) {}
++			for (PendingIntent pi : pendingIntentListeners) {
++				Intent fillIn = new Intent();
++				fillIn.putExtra(KEY_LOCATION_CHANGED, loc);
++				pi.send(ctx, 0, fillIn);
++			}
++		}
++		if (!proximityAlerts.isEmpty()) {
++			evaluateProximityAlerts(latitude, longitude);
+ 		}
+ 	}
+ 
+diff --git a/src/api-impl/android/speech/tts/TextToSpeech.java b/src/api-impl/android/speech/tts/TextToSpeech.java
+index 7b2de1fc..1279d83d 100644
+--- a/src/api-impl/android/speech/tts/TextToSpeech.java
++++ b/src/api-impl/android/speech/tts/TextToSpeech.java
+@@ -116,12 +116,21 @@ public class TextToSpeech {
+ 		return false;
+ 	}
+ 
++	private static int androidFloatToSpdRange(float factor) {
++		int scaled = Math.round((factor - 1.0f) * 100.0f);
++		return Math.max(-100, Math.min(100, scaled));
++	}
++
+ 	public int setSpeechRate(float speechRate) {
+-		return speechRate > 0f ? SUCCESS : ERROR;
++		if (speechRate <= 0f || spd_connection == 0L)
++			return ERROR;
++		return native_setSpeechRate(spd_connection, androidFloatToSpdRange(speechRate)) ? SUCCESS : ERROR;
+ 	}
+ 
+ 	public int setPitch(float pitch) {
+-		return pitch > 0f ? SUCCESS : ERROR;
++		if (pitch <= 0f || spd_connection == 0L)
++			return ERROR;
++		return native_setPitch(spd_connection, androidFloatToSpdRange(pitch)) ? SUCCESS : ERROR;
+ 	}
+ 
+ 	public int speak(CharSequence text, int queueMode, Bundle params, String utteranceId) {
+@@ -168,4 +177,6 @@ public class TextToSpeech {
+ 	public static native void native_setOnUtteranceCompletedListener(long spd_connection, OnUtteranceCompletedListener listener);
+ 	public static native boolean native_speak(long spd_connection, String text, String utterance_id);
+ 	public static native boolean native_setLanguage(long spd_connection, String lang);
++	public static native boolean native_setSpeechRate(long spd_connection, int rate);
++	public static native boolean native_setPitch(long spd_connection, int pitch);
+ }
+diff --git a/src/libandroid/hardware_buffer.c b/src/libandroid/hardware_buffer.c
+index 9313f69a..bd6e6205 100644
+--- a/src/libandroid/hardware_buffer.c
++++ b/src/libandroid/hardware_buffer.c
+@@ -1,5 +1,6 @@
+ #define _GNU_SOURCE
+ #include <errno.h>
++#include <poll.h>
+ #include <stdatomic.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+@@ -170,12 +171,20 @@ void AHardwareBuffer_describe(const AHardwareBuffer *buffer, AHardwareBuffer_Des
+ 	*outDesc = buffer->desc;
+ }
+ 
++static void ahb_wait_and_close_fence(int32_t fence)
++{
++	if (fence < 0)
++		return;
++	struct pollfd pfd = { .fd = fence, .events = POLLIN };
++	while (poll(&pfd, 1, -1) < 0 && errno == EINTR) {}
++	close(fence);
++}
++
+ int AHardwareBuffer_lock(AHardwareBuffer *buffer, uint64_t usage, int32_t fence, const ARect *rect, void **outVirtualAddress)
+ {
+ 	(void)usage;
+ 	(void)rect;
+-	if (fence >= 0)
+-		close(fence);
++	ahb_wait_and_close_fence(fence);
+ 	if (!buffer || !outVirtualAddress)
+ 		return -EINVAL;
+ 	*outVirtualAddress = buffer->data;
+@@ -200,8 +209,7 @@ int AHardwareBuffer_lockPlanes(AHardwareBuffer *buffer, uint64_t usage, int32_t
+ {
+ 	(void)usage;
+ 	(void)rect;
+-	if (fence >= 0)
+-		close(fence);
++	ahb_wait_and_close_fence(fence);
+ 	if (!buffer || !outPlanes)
+ 		return -EINVAL;
+ 	memset(outPlanes, 0, sizeof(*outPlanes));
+diff --git a/src/libandroid/sharedmem.c b/src/libandroid/sharedmem.c
+index d02ef007..d7132a98 100644
+--- a/src/libandroid/sharedmem.c
++++ b/src/libandroid/sharedmem.c
+@@ -38,7 +38,12 @@ int ASharedMemory_setProt(int fd, int prot)
+ 		return -1;
+ 	}
+ 	if ((prot & PROT_WRITE) == 0) {
+-		if (fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK) < 0) {
++#ifdef F_SEAL_FUTURE_WRITE
++		int write_seal = F_SEAL_FUTURE_WRITE;
++#else
++		int write_seal = 0x0010; /* F_SEAL_FUTURE_WRITE (Linux >= 5.1) */
++#endif
++		if (fcntl(fd, F_ADD_SEALS, write_seal | F_SEAL_GROW | F_SEAL_SHRINK) < 0) {
+ 			if (errno != EINVAL && errno != EPERM)
+ 				return -1;
+ 		}

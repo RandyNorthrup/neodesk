@@ -1,0 +1,33 @@
+#!/bin/sh
+# Minimal Android getprop shim for NeoDesk OS mobile app runtime (used by Termux and native tools).
+prop="${1:-}"
+def="${2:-}"
+dev="${NEODESK_DEVICE_NAME:-$(cat /etc/hostname 2>/dev/null || echo NeoDesk)}"
+case "$prop" in
+  "")
+    printf '[ro.product.model]: [%s]\n' "$dev"
+    printf '[ro.product.device]: [%s]\n' "$dev"
+    printf '[ro.product.brand]: [NeoDesk]\n'
+    printf '[ro.product.manufacturer]: [NeoDesk]\n'
+    printf '[ro.product.cpu.abi]: [x86_64]\n'
+    printf '[ro.product.cpu.abilist]: [x86_64,x86]\n'
+    printf '[ro.product.cpu.abilist64]: [x86_64]\n'
+    printf '[ro.product.cpu.abilist32]: [x86]\n'
+    printf '[ro.build.version.sdk]: [33]\n'
+    printf '[ro.build.version.release]: [13]\n'
+    printf '[persist.sys.timezone]: [%s]\n' "${TZ:-UTC}"
+    ;;
+  ro.product.model|ro.product.device|ro.product.name) printf '%s\n' "$dev" ;;
+  ro.product.brand|ro.product.manufacturer) printf 'NeoDesk\n' ;;
+  ro.product.cpu.abi) printf 'x86_64\n' ;;
+  ro.product.cpu.abi2) printf 'x86\n' ;;
+  ro.product.cpu.abilist) printf 'x86_64,x86\n' ;;
+  ro.product.cpu.abilist64) printf 'x86_64\n' ;;
+  ro.product.cpu.abilist32) printf 'x86\n' ;;
+  ro.build.version.sdk) printf '33\n' ;;
+  ro.build.version.release) printf '13\n' ;;
+  ro.build.tags) printf 'release-keys\n' ;;
+  ro.build.type) printf 'user\n' ;;
+  persist.sys.timezone) printf '%s\n' "${TZ:-UTC}" ;;
+  *) printf '%s\n' "$def" ;;
+esac

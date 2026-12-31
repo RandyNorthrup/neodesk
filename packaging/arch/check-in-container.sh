@@ -13,6 +13,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 cp "$here/PKGBUILD" "$here/neodesk.install" "$work/"
+mkdir -p "$work/neodesk-keyring"
+cp "$root/packaging/repo/neodesk-keyring/neodesk.gpg" \
+	"$root/packaging/repo/neodesk-keyring/neodesk-trusted" \
+	"$root/packaging/repo/neodesk-keyring/neodesk-revoked" \
+	"$work/neodesk-keyring/"
 git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk-$version.tar.gz" HEAD
 
 # The build runs as a fresh "builder" user that owns /build; on exit (pass or fail) the files go back to whoever
@@ -20,8 +25,15 @@ git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/ne
 docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash -euo pipefail -c '
 	trap "chown -R $HOST_IDS /build" EXIT
 	cd /build
-	# Enable [multilib] so x86_64 wine/gaming runtime dependencies resolve in clean Arch containers.
+	# Register the signed [neodesk] repository (committed keyring) and [multilib] so
+	# android-translation-layer-neodesk and wine/gaming runtime deps resolve in clean Arch containers.
+	install -Dm644 /build/neodesk-keyring/neodesk.gpg /usr/share/pacman/keyrings/neodesk.gpg
+	install -Dm644 /build/neodesk-keyring/neodesk-trusted /usr/share/pacman/keyrings/neodesk-trusted
+	install -Dm644 /build/neodesk-keyring/neodesk-revoked /usr/share/pacman/keyrings/neodesk-revoked
+	pacman-key --init >/dev/null
+	pacman-key --populate archlinux neodesk >/dev/null
 	printf "\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n" >>/etc/pacman.conf
+	printf "\n[neodesk]\nSigLevel = Required DatabaseRequired\nServer = https://neodesk-updates.objectipy.workers.dev/stable/\$arch\n" >>/etc/pacman.conf
 	# shellcheck disable=SC1091
 	deps=$(source PKGBUILD && echo "${depends[*]} ${depends_x86_64[*]} ${makedepends[*]}")
 	# shellcheck disable=SC2086
@@ -73,6 +85,7 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	test -f /etc/xdg/autostart/neodesk-setup.desktop
 	test -x /usr/bin/neodesk-store
 	test -x /usr/bin/neodesk-compat
+	test -x /usr/bin/android-translation-layer
 	test -L /usr/bin/winget
 	test -L /usr/bin/choco
 	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp /usr/bin/winget --version | grep -q "neodesk"

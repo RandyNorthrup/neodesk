@@ -149,10 +149,6 @@ const SYSTEM_UTILITY_IDS: &[&str] = &[
     "mesen",
     "bsnes",
     "snes9x",
-    // Android / Waydroid container plumbing (user-installed Android apps appear natively via neodesk-android-*).
-    "waydroid",
-    "waydroid.app.install",
-    "waydroid.market",
     // Printer & scanner web/service plumbing (managed natively inside Settings > Printers & scanners).
     "cups",
     "system-config-printer",
@@ -204,11 +200,10 @@ const SYSTEM_UTILITY_IDS: &[&str] = &[
     "feh",
 ];
 
-/// Desktop entry ID prefixes (lowercase) reserved for Wine, Waydroid, JDK consoles, portals, and toolkit probes.
+/// Desktop entry ID prefixes (lowercase) reserved for compatibility runtimes, JDK consoles, portals, and toolkit probes.
 const SYSTEM_UTILITY_PREFIXES: &[&str] = &[
     "wine-",
     "wine_",
-    "waydroid.",
     "jconsole-",
     "jshell-",
     "policytool",
@@ -241,7 +236,7 @@ pub fn is_system_utility(app: &App) -> bool {
             | "wine"
             | "wine64"
             | "winecfg"
-            | "waydroid"
+            | "android-translation-layer"
             | "neodesk-setup"
             | "lstopo"
             | "prismlauncher"

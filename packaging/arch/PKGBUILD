@@ -17,14 +17,14 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt5-wayland' 'qt6-wayland'
          'wl-clipboard' 'networkmanager' 'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-strongswan' 'networkmanager-l2tp' 'strongswan' 'networkmanager-vpnc' 'networkmanager-pptp' 'dnsmasq' 'samba' 'llama-cpp' 'ggml-vulkan' 'vulkan-tools' 'distcc' 'sccache' 'nvme-cli' 'moonlight-qt' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
-         'power-profiles-daemon' 'upower' 'fprintd' 'orca' 'speech-dispatcher' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
+         'power-profiles-daemon' 'upower' 'fprintd' 'orca' 'speech-dispatcher' 'bubblewrap' 'passt' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
          'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly'
          'gst-libav' 'gst-plugin-va' 'gst-plugin-pipewire' 'libva-utils'
          'libheif' 'libavif' 'libjxl' 'dav1d' 'x264' 'x265' 'libdvdcss'
          'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'udftools' 'btrfs-progs' 'smartmontools' 'pacman-contrib' 'rsync' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator' 'acl' 'nftables'
          'avahi' 'nss-mdns' 'cups-browsed' 'sane' 'sane-airscan'
          'gvfs' 'gvfs-mtp' 'gvfs-gphoto2' 'gvfs-afc' 'gvfs-smb' 'gvfs-dnssd' 'rclone'
-         'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools' 'waydroid' 'python-pyclip' 'openxr'
+         'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools' 'openxr'
          'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libmbim' 'libqmi' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'libgphoto2' 'gphoto2' 'ddcutil' 'openrgb' 'liquidctl' 'libratbag' 'dkms' 'hwdata' 'pciutils' 'usbutils' 'dfu-util'
          'iw' 'ethtool' 'wireless-regdb' 'wireguard-tools' 'bluez-obex' 'libldac' 'libfreeaptx'
          'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
@@ -33,7 +33,8 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libretro-beetle-psx-hw' 'libretro-beetle-pce-fast' 'libretro-melonds'
          'libretro-flycast' 'libretro-ppsspp' 'libretro-dolphin' 'libretro-kronos'
          'libretro-mame' 'libretro-scummvm')
-depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks' 'lib32-ocl-icd' 'lib32-opencl-mesa')
+depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks' 'lib32-ocl-icd' 'lib32-opencl-mesa'
+                'android-translation-layer-neodesk')
 install=neodesk.install
 backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check'
         'etc/udisks2/mount_options.conf'
@@ -76,11 +77,6 @@ build() {
 	if [ "$target_dir" != "target" ]; then
 		ln -sfn "$target_dir" target
 	fi
-	# Static native Android 13 HIDL Bluetooth 1.1 HAL for Waydroid BLE passthrough (H139).
-	gcc -std=c11 -O2 -s -Wall -Wextra -Werror -static -pthread \
-		-ffile-prefix-map="$PWD"=/usr/src/neodesk -Wl,--build-id=none \
-		packaging/compat/android-bt-hal/neodesk_bt_hal.c \
-		-o target/android.hardware.bluetooth@1.1-service.neodesk
 }
 
 package() {
@@ -128,8 +124,6 @@ package() {
 	install -Dm644 data/systemd/neodesk-onedrive.service "$pkgdir/usr/lib/systemd/user/neodesk-onedrive.service"
 	install -Dm644 data/systemd/neodesk-onedrive.timer "$pkgdir/usr/lib/systemd/user/neodesk-onedrive.timer"
 	install -Dm644 data/systemd/neodesk-usbmux-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-usbmux-bridge.service"
-	install -Dm644 data/systemd/neodesk-ble-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-ble-bridge.service"
-	install -Dm644 data/systemd/neodesk-android-sync.service "$pkgdir/usr/lib/systemd/user/neodesk-android-sync.service"
 	install -Dm644 data/systemd/neodesk-vr-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-vr-bridge.service"
 	install -Dm644 data/systemd/neodesk-headless-audio.service "$pkgdir/usr/lib/systemd/user/neodesk-headless-audio.service"
 	install -Dm644 data/systemd/neodesk-update-check.service "$pkgdir/usr/lib/systemd/user/neodesk-update-check.service"
@@ -201,14 +195,12 @@ package() {
 	install -Dm755 target/release/neodesk-setup "$pkgdir/usr/bin/neodesk-setup"
 	install -Dm644 data/applications/org.neodesk.Setup.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Setup.desktop"
-	# Native App Store (`neodesk store`), Microsoft Store & Google Play Store desktop entries.
+	# Native App Store (`neodesk store`) and Microsoft Store desktop entries.
 	install -Dm755 target/release/neodesk-store "$pkgdir/usr/bin/neodesk-store"
 	install -Dm644 data/applications/org.neodesk.AppStore.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.AppStore.desktop"
 	install -Dm644 data/applications/org.neodesk.MicrosoftStore.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.MicrosoftStore.desktop"
-	install -Dm644 data/applications/org.neodesk.GooglePlayStore.desktop \
-		"$pkgdir/usr/share/applications/org.neodesk.GooglePlayStore.desktop"
 	install -Dm644 data/certs/microsoft-root-2011.pem \
 		"$pkgdir/usr/share/neodesk/certs/microsoft-root-2011.pem"
 	# Native Camera (`neodesk camera`) + clean system-wide V4L2 camera labels.
@@ -238,8 +230,6 @@ package() {
 	install -Dm755 target/release/neodesk-compat "$pkgdir/usr/bin/neodesk-compat"
 	ln -sf neodesk-compat "$pkgdir/usr/bin/winget"
 	ln -sf neodesk-compat "$pkgdir/usr/bin/choco"
-	install -Dm755 target/android.hardware.bluetooth@1.1-service.neodesk \
-		"$pkgdir/usr/lib/neodesk/android.hardware.bluetooth@1.1-service.neodesk"
 	install -Dm644 data/applications/org.neodesk.Compat.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Compat.desktop"
 	install -Dm644 data/applications/org.neodesk.Games.desktop \
@@ -284,8 +274,6 @@ package() {
 		"$pkgdir/usr/lib/systemd/system/rustdesk.service.d/10-neodesk-wayland.conf"
 	install -Dm644 data/os/systemd/seatd-neodesk.conf \
 		"$pkgdir/usr/lib/systemd/system/seatd.service.d/10-neodesk.conf"
-	install -Dm644 data/os/systemd/waydroid-container-neodesk.conf \
-		"$pkgdir/usr/lib/systemd/system/waydroid-container.service.d/10-neodesk.conf"
 	install -Dm644 data/os/tmpfiles/99-neodesk-perf.conf "$pkgdir/usr/lib/tmpfiles.d/99-neodesk-perf.conf"
 	install -Dm644 data/os/environment.d/90-neodesk-perf.conf "$pkgdir/usr/lib/environment.d/90-neodesk-perf.conf"
 	install -Dm644 data/os/drirc/99-neodesk-vulkan.conf "$pkgdir/usr/share/drirc.d/99-neodesk-vulkan.conf"
@@ -297,10 +285,6 @@ package() {
 		"$pkgdir/usr/lib/firewalld/zones/neodesk-shared-isolated.xml"
 	install -Dm644 data/os/firewalld/neodesk-shared-lan.xml \
 		"$pkgdir/usr/lib/firewalld/zones/neodesk-shared-lan.xml"
-	install -Dm644 data/os/firewalld/neodesk-android.xml \
-		"$pkgdir/usr/lib/firewalld/zones/neodesk-android.xml"
-	install -Dm644 data/os/firewalld/neodesk-android-egress.xml \
-		"$pkgdir/usr/lib/firewalld/policies/neodesk-android-egress.xml"
 	install -Dm644 data/os/modules-load/neodesk-hardware.conf "$pkgdir/usr/lib/modules-load.d/neodesk-hardware.conf"
 	install -Dm644 data/os/modprobe/neodesk-rtlsdr-blacklist.conf \
 		"$pkgdir/usr/lib/modprobe.d/neodesk-rtlsdr-blacklist.conf"
