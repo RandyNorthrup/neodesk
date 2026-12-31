@@ -13,6 +13,57 @@ typedef BOOL (WINAPI *pSetFileShortNameW)(HANDLE, LPCWSTR);
 typedef BOOL (WINAPI *pSetFileShortNameA)(HANDLE, LPCSTR);
 typedef HRESULT (WINAPI *pCreateStdAccessibleProxyW)(HWND, LPCWSTR, LONG, REFIID, void **);
 typedef HRESULT (WINAPI *pCreateStdAccessibleProxyA)(HWND, LPCSTR, LONG, REFIID, void **);
+typedef BOOL (WINAPI *pEnableNonClientDpiScaling)(HWND);
+typedef BOOL (WINAPI *pInheritWindowMonitor)(HWND, HWND);
+typedef DPI_AWARENESS_CONTEXT (WINAPI *pSetThreadDpiAwarenessContext)(DPI_AWARENESS_CONTEXT);
+typedef LONG (WINAPI *pD3DKMTSetProcessSchedulingPriorityClass)(HANDLE, LONG);
+typedef LONG (WINAPI *pD3DKMTGetProcessSchedulingPriorityClass)(HANDLE, LONG *);
+typedef LONG (WINAPI *pD3DKMTSetProcessSchedulingPriorityBand)(const void *);
+typedef LONG (WINAPI *pD3DKMTGetProcessSchedulingPriorityBand)(void *);
+
+static pEnableNonClientDpiScaling g_fn_nc_dpi;
+static BOOL g_nc_dpi_ret;
+static DWORD g_nc_dpi_err;
+static BOOL g_nc_dpi_called;
+
+static LRESULT CALLBACK nc_dpi_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_NCCREATE && g_fn_nc_dpi) {
+        SetLastError(0x4321);
+        g_nc_dpi_ret = g_fn_nc_dpi(hwnd);
+        g_nc_dpi_err = GetLastError();
+        g_nc_dpi_called = TRUE;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+struct other_thread_ctx {
+    HWND hwnd;
+    BOOL ret;
+    DWORD err;
+};
+
+static DWORD WINAPI call_nc_dpi_on_other_thread(void *arg)
+{
+    struct other_thread_ctx *ctx = (struct other_thread_ctx *)arg;
+    SetLastError(0x2468);
+    ctx->ret = g_fn_nc_dpi(ctx->hwnd);
+    ctx->err = GetLastError();
+    return 0;
+}
+
+static BOOL probe_nc_dpi_in_nccreate(pSetThreadDpiAwarenessContext set_ctx, DPI_AWARENESS_CONTEXT ctx,
+                                     const WCHAR *cls, BOOL expect_ret)
+{
+    DPI_AWARENESS_CONTEXT prev = set_ctx ? set_ctx(ctx) : NULL;
+    g_nc_dpi_called = FALSE;
+    g_nc_dpi_ret = FALSE;
+    g_nc_dpi_err = 0;
+    HWND hw = CreateWindowExW(0, cls, L"dpi", WS_OVERLAPPEDWINDOW, 0, 0, 120, 80, NULL, NULL, NULL, NULL);
+    if (hw) DestroyWindow(hw);
+    if (set_ctx && prev) set_ctx(prev);
+    return g_nc_dpi_called && (g_nc_dpi_ret == expect_ret) && (g_nc_dpi_err == 0x4321);
+}
 
 int main(void)
 {
@@ -20,6 +71,7 @@ int main(void)
     HWND w = CreateWindowExW(0, L"STATIC", L"native", 0, 0, 0, 40, 40, HWND_MESSAGE, NULL, NULL, NULL);
     HMODULE u32 = GetModuleHandleW(L"user32.dll");
     HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    HMODULE g32 = GetModuleHandleW(L"gdi32.dll");
     HMODULE acc = LoadLibraryW(L"oleacc.dll");
 
     /* 1. CalculatePopupWindowPosition: work-area clamp before exclude, alignment preference, error codes */
@@ -107,6 +159,175 @@ int main(void)
     if (obj2) ((IUnknown *)obj2)->lpVtbl->Release((IUnknown *)obj2);
     printf("CreateStdAccessibleProxy: %s\n", acc_ok ? "ok" : "FAIL");
     if (!acc_ok) fails++;
+
+    /* 5. EnableNonClientDpiScaling: matches Windows 11 WM_NCCREATE, thread awareness, and error rules (#349) */
+    g_fn_nc_dpi = (pEnableNonClientDpiScaling)(void *)GetProcAddress(u32, "EnableNonClientDpiScaling");
+    pSetThreadDpiAwarenessContext fn_set_dpi =
+        (pSetThreadDpiAwarenessContext)(void *)GetProcAddress(u32, "SetThreadDpiAwarenessContext");
+    WNDCLASSW wc = { 0 };
+    wc.lpfnWndProc = nc_dpi_wndproc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"NeoDeskNcDpiProbeClass";
+    RegisterClassW(&wc);
+
+    BOOL nc_pm1 = probe_nc_dpi_in_nccreate(fn_set_dpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, wc.lpszClassName, TRUE);
+    BOOL nc_pm2 = probe_nc_dpi_in_nccreate(fn_set_dpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, wc.lpszClassName, TRUE);
+    BOOL nc_unaware = probe_nc_dpi_in_nccreate(fn_set_dpi, DPI_AWARENESS_CONTEXT_UNAWARE, wc.lpszClassName, FALSE);
+    BOOL nc_sys = probe_nc_dpi_in_nccreate(fn_set_dpi, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, wc.lpszClassName, FALSE);
+
+    HWND own_top = CreateWindowExW(0, L"STATIC", L"top", WS_OVERLAPPEDWINDOW, 0, 0, 80, 60, NULL, NULL, NULL, NULL);
+    HWND own_child = CreateWindowExW(0, L"STATIC", L"child", WS_CHILD, 0, 0, 20, 20, own_top, NULL, NULL, NULL);
+    HWND destroyed = CreateWindowExW(0, L"STATIC", L"gone", 0, 0, 0, 20, 20, HWND_MESSAGE, NULL, NULL, NULL);
+    DestroyWindow(destroyed);
+
+    SetLastError(0x5555);
+    BOOL nc_after_top = g_fn_nc_dpi && !g_fn_nc_dpi(own_top) && GetLastError() == 0x5555;
+    SetLastError(0x5556);
+    BOOL nc_after_child = g_fn_nc_dpi && !g_fn_nc_dpi(own_child) && GetLastError() == 0x5556;
+    SetLastError(0x5557);
+    BOOL nc_after_msg = g_fn_nc_dpi && !g_fn_nc_dpi(w) && GetLastError() == 0x5557;
+    SetLastError(0x5558);
+    BOOL nc_desktop = g_fn_nc_dpi && !g_fn_nc_dpi(GetDesktopWindow()) && GetLastError() == 0x5558;
+
+    struct other_thread_ctx ot = { own_top, TRUE, 0 };
+    HANDLE th = CreateThread(NULL, 0, call_nc_dpi_on_other_thread, &ot, 0, NULL);
+    if (th) { WaitForSingleObject(th, 5000); CloseHandle(th); }
+    BOOL nc_other_thread = (th != NULL) && !ot.ret && ot.err == 0x2468;
+
+    SetLastError(0);
+    BOOL nc_null = g_fn_nc_dpi && !g_fn_nc_dpi(NULL) && GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+    SetLastError(0);
+    BOOL nc_bad = g_fn_nc_dpi && !g_fn_nc_dpi((HWND)(ULONG_PTR)0x123456) && GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+    SetLastError(0);
+    BOOL nc_destroyed = g_fn_nc_dpi && !g_fn_nc_dpi(destroyed) && GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+
+    BOOL nc_ok = nc_pm1 && nc_pm2 && nc_unaware && nc_sys &&
+                 nc_after_top && nc_after_child && nc_after_msg && nc_desktop && nc_other_thread &&
+                 nc_null && nc_bad && nc_destroyed;
+    printf("EnableNonClientDpiScaling: %s\n", nc_ok ? "ok" : "FAIL");
+    if (!nc_ok) {
+        printf("  pm1=%d pm2=%d un=%d sys=%d top=%d ch=%d msg=%d desk=%d oth=%d null=%d bad=%d dst=%d\n",
+               nc_pm1, nc_pm2, nc_unaware, nc_sys, nc_after_top, nc_after_child, nc_after_msg,
+               nc_desktop, nc_other_thread, nc_null, nc_bad, nc_destroyed);
+        fails++;
+    }
+
+    /* 6. InheritWindowMonitor: matches Windows 11 valid/desktop/NULL/invalid handle rules (#349) */
+    pInheritWindowMonitor fn_inh = (pInheritWindowMonitor)(void *)GetProcAddress(u32, "InheritWindowMonitor");
+    HWND own_top2 = CreateWindowExW(0, L"STATIC", L"top2", WS_OVERLAPPEDWINDOW, 0, 0, 80, 60, NULL, NULL, NULL, NULL);
+    SetLastError(0x6101);
+    BOOL inh_own = fn_inh && fn_inh(own_top, own_top2) && GetLastError() == 0x6101;
+    SetLastError(0x6102);
+    BOOL inh_self = fn_inh && fn_inh(own_top, own_top) && GetLastError() == 0x6102;
+    SetLastError(0x6103);
+    BOOL inh_child_src = fn_inh && fn_inh(own_top, own_child) && GetLastError() == 0x6103;
+    SetLastError(0x6104);
+    BOOL inh_desk_src = fn_inh && fn_inh(own_top, GetDesktopWindow()) && GetLastError() == 0x6104;
+    SetLastError(0x6105);
+    BOOL inh_null_src = fn_inh && fn_inh(own_top, NULL) && GetLastError() == 0x6105;
+    SetLastError(0x6106);
+    BOOL inh_child_dst = fn_inh && fn_inh(own_child, own_top) && GetLastError() == 0x6106;
+    SetLastError(0);
+    BOOL inh_null_dst = fn_inh && !fn_inh(NULL, own_top) && GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+    SetLastError(0);
+    BOOL inh_bad_dst = fn_inh && !fn_inh((HWND)(ULONG_PTR)0x123456, own_top) && GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+    SetLastError(0);
+    BOOL inh_bad_src = fn_inh && !fn_inh(own_top, (HWND)(ULONG_PTR)0x123456) && GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+    SetLastError(0x6109);
+    BOOL inh_desk_dst = fn_inh && !fn_inh(GetDesktopWindow(), own_top) && GetLastError() == 0x6109;
+    BOOL inh_ok = inh_own && inh_self && inh_child_src && inh_desk_src && inh_null_src &&
+                  inh_child_dst && inh_null_dst && inh_bad_dst && inh_bad_src && inh_desk_dst;
+    printf("InheritWindowMonitor: %s\n", inh_ok ? "ok" : "FAIL");
+    if (!inh_ok) {
+        printf("  own=%d self=%d csrc=%d dsrc=%d nsrc=%d cdst=%d ndst=%d bdst=%d bsrc=%d ddst=%d\n",
+               inh_own, inh_self, inh_child_src, inh_desk_src, inh_null_src,
+               inh_child_dst, inh_null_dst, inh_bad_dst, inh_bad_src, inh_desk_dst);
+        fails++;
+    }
+    if (own_top2) DestroyWindow(own_top2);
+    if (own_top) DestroyWindow(own_top);
+
+    /* 7. D3DKMTSet/GetProcessSchedulingPriorityClass (gdi32.dll, matches Windows 11 status & LastError rules, #349) */
+    pD3DKMTSetProcessSchedulingPriorityClass fn_set_prio =
+        (pD3DKMTSetProcessSchedulingPriorityClass)(void *)GetProcAddress(g32, "D3DKMTSetProcessSchedulingPriorityClass");
+    pD3DKMTGetProcessSchedulingPriorityClass fn_get_prio =
+        (pD3DKMTGetProcessSchedulingPriorityClass)(void *)GetProcAddress(g32, "D3DKMTGetProcessSchedulingPriorityClass");
+    LONG prio = -1;
+    SetLastError(0x7001);
+    BOOL prio_init = fn_get_prio && fn_get_prio(GetCurrentProcess(), &prio) == 0 && prio == 2 && GetLastError() == 0x7001;
+
+    BOOL prio_range = (fn_set_prio != NULL && fn_get_prio != NULL);
+    for (LONG c = 0; c <= 5 && prio_range; c++) {
+        LONG got = -1;
+        SetLastError(0x7100 + (DWORD)c);
+        if (fn_set_prio(GetCurrentProcess(), c) != 0 || GetLastError() != 0x7100 + (DWORD)c) prio_range = FALSE;
+        if (fn_get_prio(GetCurrentProcess(), &got) != 0 || got != c || GetLastError() != 0x7100 + (DWORD)c) prio_range = FALSE;
+    }
+
+    /* Invalid classes leave stored class unchanged */
+    LONG bad_classes[] = { -1, 6, 7, 100 };
+    BOOL prio_bad_class = (fn_set_prio != NULL && fn_get_prio != NULL);
+    for (size_t i = 0; i < sizeof(bad_classes) / sizeof(bad_classes[0]) && prio_bad_class; i++) {
+        LONG got = -1;
+        SetLastError(0x7200 + (DWORD)i);
+        if (fn_set_prio(GetCurrentProcess(), bad_classes[i]) != (LONG)0xC000000D ||
+            GetLastError() != 0x7200 + (DWORD)i)
+            prio_bad_class = FALSE;
+        if (fn_get_prio(GetCurrentProcess(), &got) != 0 || got != 5) prio_bad_class = FALSE;
+    }
+
+    /* Invalid handles (checked before class), thread handle, limited-info handle, NULL out pointer */
+    LONG sentinel = 77;
+    SetLastError(0x7301);
+    BOOL prio_bad_hdl = fn_set_prio && fn_get_prio &&
+                        fn_set_prio(NULL, 99) == (LONG)0xC0000008 &&
+                        fn_set_prio((HANDLE)(ULONG_PTR)0x123456, 99) == (LONG)0xC0000008 &&
+                        fn_get_prio(NULL, &sentinel) == (LONG)0xC0000008 && sentinel == 77 &&
+                        fn_get_prio((HANDLE)(ULONG_PTR)0x123456, &sentinel) == (LONG)0xC0000008 && sentinel == 77 &&
+                        fn_get_prio(GetCurrentThread(), &sentinel) == (LONG)0xC0000024 && sentinel == 77 &&
+                        fn_get_prio(GetCurrentProcess(), NULL) == (LONG)0xC000000D &&
+                        GetLastError() == 0x7301;
+
+    HANDLE h_lim = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+    HANDLE h_qry = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, GetCurrentProcessId());
+    LONG qgot = -1;
+    SetLastError(0x7302);
+    BOOL prio_access = (h_lim != NULL && h_qry != NULL) && fn_set_prio && fn_get_prio &&
+                       fn_set_prio(h_lim, 2) == (LONG)0xC0000022 &&
+                       fn_get_prio(h_lim, &sentinel) == (LONG)0xC0000022 && sentinel == 77 &&
+                       fn_get_prio(h_qry, &qgot) == 0 && qgot == 5 &&
+                       GetLastError() == 0x7302;
+    if (h_lim) CloseHandle(h_lim);
+    if (h_qry) CloseHandle(h_qry);
+
+    BOOL prio_ok = prio_init && prio_range && prio_bad_class && prio_bad_hdl && prio_access;
+    printf("D3DKMTProcessSchedulingPriorityClass: %s\n", prio_ok ? "ok" : "FAIL");
+    if (!prio_ok) {
+        printf("  init=%d range=%d bad_cls=%d bad_hdl=%d access=%d\n",
+               prio_init, prio_range, prio_bad_class, prio_bad_hdl, prio_access);
+        fails++;
+    }
+
+    /* 8. D3DKMTSet/GetProcessSchedulingPriorityBand (gdi32.dll, 1 pointer arg, STATUS_ACCESS_DENIED, #349) */
+    pD3DKMTSetProcessSchedulingPriorityBand fn_set_band =
+        (pD3DKMTSetProcessSchedulingPriorityBand)(void *)GetProcAddress(g32, "D3DKMTSetProcessSchedulingPriorityBand");
+    pD3DKMTGetProcessSchedulingPriorityBand fn_get_band =
+        (pD3DKMTGetProcessSchedulingPriorityBand)(void *)GetProcAddress(g32, "D3DKMTGetProcessSchedulingPriorityBand");
+    unsigned char band_buf[64];
+    memset(band_buf, 0, sizeof(band_buf));
+    BOOL band_ok = (fn_set_band != NULL && fn_get_band != NULL);
+    /* Call repeatedly in a loop so any stdcall stack mismatch on 32-bit immediately faults. */
+    for (int i = 0; i < 8 && band_ok; i++) {
+        SetLastError(0x7400 + (DWORD)i);
+        if (fn_set_band(NULL) != (LONG)0xC0000022 ||
+            fn_set_band(band_buf) != (LONG)0xC0000022 ||
+            fn_get_band(NULL) != (LONG)0xC0000022 ||
+            fn_get_band(band_buf) != (LONG)0xC0000022 ||
+            GetLastError() != 0x7400 + (DWORD)i)
+            band_ok = FALSE;
+    }
+    printf("D3DKMTProcessSchedulingPriorityBand: %s\n", band_ok ? "ok" : "FAIL");
+    if (!band_ok) fails++;
 
     if (w) DestroyWindow(w);
     return fails;

@@ -1,0 +1,540 @@
+From: Randy Northrup <randy@neodesk.org>
+Subject: [PATCH] win32u, wow64win, user32, gdi32: Implement EnableNonClientDpiScaling, InheritWindowMonitor, and D3DKMT process scheduling priority APIs (#349)
+
+Implements the Win32 DPI and D3DKMT process scheduling priority APIs
+natively in Wine for both 64-bit and 32-bit WoW64 processes, matching
+Windows 11 (10.0.26300) measurements:
+
+- EnableNonClientDpiScaling (user32 -> NtUserEnableNonClientDpiScaling):
+  tracks WM_NCCREATE dispatch via WIN_IN_NCCREATE and returns TRUE (with
+  GetLastError unchanged) only inside WM_NCCREATE on a per-monitor DPI
+  aware thread, recording WIN_NC_DPI_SCALING for PMv1 non-client DPI
+  scaling; returns FALSE with ERROR_INVALID_WINDOW_HANDLE for NULL,
+  invalid, or destroyed handles, and FALSE with LastError unchanged
+  outside WM_NCCREATE, for non-PM-aware threads, desktop, or other-thread
+  windows.
+- InheritWindowMonitor (user32 -> NtUserInheritWindowMonitor):
+  validates hwnd (rejecting NULL/invalid with ERROR_INVALID_WINDOW_HANDLE
+  and desktop/other-process with FALSE and unchanged LastError) and
+  non-NULL inherit (rejecting invalid with ERROR_INVALID_WINDOW_HANDLE),
+  propagating any monitor override and returning TRUE with LastError
+  unchanged.
+- D3DKMTSetProcessSchedulingPriorityClass / GetProcessSchedulingPriorityClass
+  (gdi32 -> NtGdiDdDDISet/GetProcessSchedulingPriorityClass):
+  validates process handle (STATUS_INVALID_HANDLE before class check,
+  STATUS_OBJECT_TYPE_MISMATCH for non-process handles, STATUS_ACCESS_DENIED
+  when PROCESS_QUERY_INFORMATION / PROCESS_SET_INFORMATION is missing),
+  validates priority class 0..=5 (STATUS_INVALID_PARAMETER, leaving stored
+  class unchanged), defaults to NORMAL (2), and preserves GetLastError.
+- D3DKMTSetProcessSchedulingPriorityBand / GetProcessSchedulingPriorityBand
+  (gdi32 -> NtGdiDdDDISet/GetProcessSchedulingPriorityBand):
+  single pointer parameter (4 bytes on 32-bit stdcall) returning
+  STATUS_ACCESS_DENIED with GetLastError unchanged.
+
+---
+--- a/dlls/gdi32/gdi32.spec
++++ b/dlls/gdi32/gdi32.spec
+@@ -121,6 +121,8 @@
+ @ stdcall D3DKMTEnumAdapters(ptr) win32u.NtGdiDdDDIEnumAdapters
+ @ stdcall D3DKMTEnumAdapters2(ptr) win32u.NtGdiDdDDIEnumAdapters2
+ @ stdcall D3DKMTEscape(ptr) win32u.NtGdiDdDDIEscape
++@ stdcall D3DKMTGetProcessSchedulingPriorityBand(ptr) win32u.NtGdiDdDDIGetProcessSchedulingPriorityBand
++@ stdcall D3DKMTGetProcessSchedulingPriorityClass(long ptr) win32u.NtGdiDdDDIGetProcessSchedulingPriorityClass
+ @ stdcall D3DKMTOpenAdapterFromDeviceName(ptr) win32u.NtGdiDdDDIOpenAdapterFromDeviceName
+ @ stdcall D3DKMTOpenAdapterFromGdiDisplayName(ptr)
+ @ stdcall D3DKMTOpenAdapterFromHdc(ptr) win32u.NtGdiDdDDIOpenAdapterFromHdc
+@@ -143,6 +145,8 @@
+ @ stdcall D3DKMTQueryVideoMemoryInfo(ptr) win32u.NtGdiDdDDIQueryVideoMemoryInfo
+ @ stdcall D3DKMTReleaseKeyedMutex(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex
+ @ stdcall D3DKMTReleaseKeyedMutex2(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex2
++@ stdcall D3DKMTSetProcessSchedulingPriorityBand(ptr) win32u.NtGdiDdDDISetProcessSchedulingPriorityBand
++@ stdcall D3DKMTSetProcessSchedulingPriorityClass(long long) win32u.NtGdiDdDDISetProcessSchedulingPriorityClass
+ @ stdcall D3DKMTSetQueuedLimit(ptr) win32u.NtGdiDdDDISetQueuedLimit
+ @ stdcall D3DKMTSetVidPnSourceOwner(ptr) win32u.NtGdiDdDDISetVidPnSourceOwner
+ @ stdcall D3DKMTShareObjects(long ptr ptr long ptr) win32u.NtGdiDdDDIShareObjects
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -779,16 +779,6 @@
+     return GetAwarenessFromDpiAwarenessContext( GetThreadDpiAwarenessContext() ) != DPI_AWARENESS_UNAWARE;
+ }
+ 
+-/**********************************************************************
+- *              EnableNonClientDpiScaling   (USER32.@)
+- */
+-BOOL WINAPI EnableNonClientDpiScaling( HWND hwnd )
+-{
+-    FIXME("(%p): stub\n", hwnd);
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
+-}
+-
+ /***********************************************************************
+  *              GetDpiForSystem   (USER32.@)
+  */
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -453,7 +453,7 @@
+ @ stdcall EmptyClipboard() NtUserEmptyClipboard
+ @ stdcall EnableMenuItem(long long long) NtUserEnableMenuItem
+ @ stdcall EnableMouseInPointer(long) NtUserEnableMouseInPointer
+-@ stdcall EnableNonClientDpiScaling(long)
++@ stdcall EnableNonClientDpiScaling(long) NtUserEnableNonClientDpiScaling
+ # @ stub EnableOneCoreTransformMode
+ @ stdcall -import EnableScrollBar(long long long) NtUserEnableScrollBar
+ # @ stub EnableSessionForMMCSS
+@@ -742,7 +742,7 @@
+ @ stdcall InSendMessage()
+ @ stdcall InSendMessageEx(ptr)
+ @ stdcall InflateRect(ptr long long)
+-# @ stub InheritWindowMonitor
++@ stdcall InheritWindowMonitor(long long) NtUserInheritWindowMonitor
+ # @ stub InitDManipHook
+ # @ stub InitializeGenericHidInjection
+ # @ stub InitializeInputDeviceInjection
+--- a/dlls/win32u/d3dkmt.c
++++ b/dlls/win32u/d3dkmt.c
+@@ -818,6 +818,152 @@
+     return STATUS_SUCCESS;
+ }
+ 
++struct process_sched_priority
++{
++    DWORD pid;
++    D3DKMT_SCHEDULINGPRIORITYCLASS priority;
++};
++
++static struct process_sched_priority process_sched_priorities[64];
++static size_t process_sched_priority_count;
++static size_t process_sched_priority_next;
++
++static NTSTATUS validate_sched_process( HANDLE process, ACCESS_MASK access, DWORD *pid_out )
++{
++    NTSTATUS status;
++    DWORD pid = 0;
++
++    if (process == GetCurrentProcess())
++    {
++        *pid_out = GetCurrentProcessId();
++        return STATUS_SUCCESS;
++    }
++    if (!process) return STATUS_INVALID_HANDLE;
++
++    SERVER_START_REQ( get_process_info )
++    {
++        req->handle = wine_server_obj_handle( process );
++        status = wine_server_call( req );
++        if (!status) pid = reply->pid;
++    }
++    SERVER_END_REQ;
++    if (status && status != STATUS_ACCESS_DENIED) return status;
++
++    if (access == PROCESS_SET_INFORMATION)
++    {
++        SERVER_START_REQ( set_process_info )
++        {
++            req->handle = wine_server_obj_handle( process );
++            req->mask = 0;
++            status = wine_server_call( req );
++        }
++        SERVER_END_REQ;
++        if (status) return status;
++        *pid_out = pid;
++        return STATUS_SUCCESS;
++    }
++
++    if (status) return status;
++    {
++        OBJECT_BASIC_INFORMATION info;
++        status = NtQueryObject( process, ObjectBasicInformation, &info, sizeof(info), NULL );
++        if (status) return status;
++        if (!(info.GrantedAccess & access)) return STATUS_ACCESS_DENIED;
++    }
++    *pid_out = pid;
++    return STATUS_SUCCESS;
++}
++
++/******************************************************************************
++ *           NtGdiDdDDISetProcessSchedulingPriorityClass    (win32u.@)
++ */
++NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS priority )
++{
++    NTSTATUS status;
++    DWORD pid;
++    size_t i;
++
++    TRACE( "(%p, %d)\n", process, priority );
++
++    if ((status = validate_sched_process( process, PROCESS_SET_INFORMATION, &pid ))) return status;
++    if ((int)priority < D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE ||
++        (int)priority > D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME)
++        return STATUS_INVALID_PARAMETER;
++    if (!pid) return STATUS_SUCCESS;
++
++    pthread_mutex_lock( &d3dkmt_lock );
++    for (i = 0; i < process_sched_priority_count; i++)
++    {
++        if (process_sched_priorities[i].pid == pid)
++        {
++            process_sched_priorities[i].priority = priority;
++            pthread_mutex_unlock( &d3dkmt_lock );
++            return STATUS_SUCCESS;
++        }
++    }
++    if (process_sched_priority_count < ARRAY_SIZE(process_sched_priorities))
++    {
++        process_sched_priorities[process_sched_priority_count].pid = pid;
++        process_sched_priorities[process_sched_priority_count].priority = priority;
++        process_sched_priority_count++;
++    }
++    else
++    {
++        size_t slot = process_sched_priority_next++ % ARRAY_SIZE(process_sched_priorities);
++        process_sched_priorities[slot].pid = pid;
++        process_sched_priorities[slot].priority = priority;
++    }
++    pthread_mutex_unlock( &d3dkmt_lock );
++    return STATUS_SUCCESS;
++}
++
++/******************************************************************************
++ *           NtGdiDdDDIGetProcessSchedulingPriorityClass    (win32u.@)
++ */
++NTSTATUS WINAPI NtGdiDdDDIGetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS *priority )
++{
++    D3DKMT_SCHEDULINGPRIORITYCLASS cur = D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL;
++    NTSTATUS status;
++    DWORD pid;
++    size_t i;
++
++    TRACE( "(%p, %p)\n", process, priority );
++
++    if (!priority) return STATUS_INVALID_PARAMETER;
++    if ((status = validate_sched_process( process, PROCESS_QUERY_INFORMATION, &pid ))) return status;
++
++    pthread_mutex_lock( &d3dkmt_lock );
++    for (i = 0; i < process_sched_priority_count; i++)
++    {
++        if (process_sched_priorities[i].pid == pid)
++        {
++            cur = process_sched_priorities[i].priority;
++            break;
++        }
++    }
++    pthread_mutex_unlock( &d3dkmt_lock );
++    *priority = cur;
++    return STATUS_SUCCESS;
++}
++
++/******************************************************************************
++ *           NtGdiDdDDISetProcessSchedulingPriorityBand    (win32u.@)
++ */
++NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityBand( const void *desc )
++{
++    TRACE( "(%p)\n", desc );
++    return STATUS_ACCESS_DENIED;
++}
++
++/******************************************************************************
++ *           NtGdiDdDDIGetProcessSchedulingPriorityBand    (win32u.@)
++ */
++NTSTATUS WINAPI NtGdiDdDDIGetProcessSchedulingPriorityBand( void *desc )
++{
++    TRACE( "(%p)\n", desc );
++    return STATUS_ACCESS_DENIED;
++}
++
+ /******************************************************************************
+  *           NtGdiDdDDISetQueuedLimit    (win32u.@)
+  */
+--- a/dlls/win32u/ntuser_private.h
++++ b/dlls/win32u/ntuser_private.h
+@@ -115,6 +115,8 @@
+ #define WIN_IS_IN_ACTIVATION      0x0100 /* the window is in an activation process */
+ #define WIN_CAPTION_STALE         0x0200 /* NEUTRON: text changed while the caption could not be drawn */
+ #define WIN_NC_DEFAULT_PAINT      0x0400 /* NEUTRON: the last WM_NCPAINT sent to the window reached DefWindowProc */
++#define WIN_IN_NCCREATE           0x0800 /* currently dispatching WM_NCCREATE */
++#define WIN_NC_DPI_SCALING        0x1000 /* EnableNonClientDpiScaling enabled for PMv1 */
+ 
+ #define WND_OTHER_PROCESS ((WND *)1)  /* returned by get_win_ptr on unknown window handles */
+ #define WND_DESKTOP       ((WND *)2)  /* returned by get_win_ptr on the desktop window */
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -3567,7 +3567,8 @@
+ 
+     if (!hwnd || !neutron_nc_window_dpi()) return 0;
+     context = get_window_dpi_awareness_context( hwnd );
+-    if (!NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( context ) || NTUSER_DPI_CONTEXT_GET_VERSION( context ) < 2) return 0;
++    if (!NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( context )) return 0;
++    if (NTUSER_DPI_CONTEXT_GET_VERSION( context ) < 2 && !(win_set_flags( hwnd, 0, 0 ) & WIN_NC_DPI_SCALING)) return 0;
+     if (!(dpi = get_dpi_for_window( hwnd ))) return 0;
+     return dpi;
+ }
+--- a/dlls/win32u/win32u.spec
++++ b/dlls/win32u/win32u.spec
+@@ -274,8 +274,8 @@
+ @ stub -syscall NtGdiDdDDIGetPresentHistory
+ @ stub -syscall NtGdiDdDDIGetPresentQueueEvent
+ @ stub -syscall NtGdiDdDDIGetProcessDeviceRemovalSupport
+-@ stub -syscall NtGdiDdDDIGetProcessSchedulingPriorityBand
+-@ stub -syscall NtGdiDdDDIGetProcessSchedulingPriorityClass
++@ stdcall -syscall NtGdiDdDDIGetProcessSchedulingPriorityBand(ptr)
++@ stdcall -syscall NtGdiDdDDIGetProcessSchedulingPriorityClass(long ptr)
+ @ stub -syscall NtGdiDdDDIGetResourcePresentPrivateDriverData
+ @ stub -syscall NtGdiDdDDIGetRuntimeData
+ @ stub -syscall NtGdiDdDDIGetScanLine
+@@ -359,8 +359,8 @@
+ @ stub -syscall NtGdiDdDDISetMemoryBudgetTarget
+ @ stub -syscall NtGdiDdDDISetMonitorColorSpaceTransform
+ @ stub -syscall NtGdiDdDDISetProcessDeviceRemovalSupport
+-@ stub -syscall NtGdiDdDDISetProcessSchedulingPriorityBand
+-@ stub -syscall NtGdiDdDDISetProcessSchedulingPriorityClass
++@ stdcall -syscall NtGdiDdDDISetProcessSchedulingPriorityBand(ptr)
++@ stdcall -syscall NtGdiDdDDISetProcessSchedulingPriorityClass(long long)
+ @ stdcall -syscall NtGdiDdDDISetQueuedLimit(ptr)
+ @ stub -syscall NtGdiDdDDISetStablePowerState
+ @ stub -syscall NtGdiDdDDISetStereoEnabled
+@@ -940,7 +940,7 @@
+ @ stdcall -syscall NtUserEnableMouseInPointerForThread()
+ @ stub -syscall NtUserEnableMouseInPointerForWindow
+ @ stub -syscall NtUserEnableMouseInputForCursorSuppression
+-@ stub -syscall NtUserEnableNonClientDpiScaling
++@ stdcall -syscall NtUserEnableNonClientDpiScaling(long)
+ @ stub -syscall NtUserEnablePerMonitorMenuScaling
+ @ stub -syscall NtUserEnableResizeLayoutSynchronization
+ @ stdcall -syscall NtUserEnableScrollBar(long long long)
+@@ -1139,7 +1139,7 @@
+ @ stub -syscall NtUserHwndQueryRedirectionInfo
+ @ stub -syscall NtUserHwndSetRedirectionInfo
+ @ stub -syscall NtUserImpersonateDdeClientWindow
+-@ stub -syscall NtUserInheritWindowMonitor
++@ stdcall -syscall NtUserInheritWindowMonitor(long long)
+ @ stub -syscall NtUserInitAnsiOem
+ @ stub -syscall NtUserInitTask
+ @ stub -syscall NtUserInitThreadCoreMessagingIocp
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -8413,11 +8413,14 @@
+     /* send WM_NCCREATE */
+ 
+     TRACE( "hwnd %p cs %d,%d %dx%d %s\n", hwnd, cs.x, cs.y, cs.cx, cs.cy, debugstr_window_rects(&new_rects) );
++    win_set_flags( hwnd, WIN_IN_NCCREATE, 0 );
+     if (!send_message_timeout( hwnd, WM_NCCREATE, 0, (LPARAM)&cs, SMTO_NORMAL, 0, ansi ))
+     {
++        win_set_flags( hwnd, 0, WIN_IN_NCCREATE );
+         WARN( "%p: aborted by WM_NCCREATE\n", hwnd );
+         goto failed;
+     }
++    win_set_flags( hwnd, 0, WIN_IN_NCCREATE );
+ 
+     /* create default IME window */
+ 
+@@ -9223,6 +9226,75 @@
+ }
+ 
+ /***********************************************************************
++ *            NtUserEnableNonClientDpiScaling (win32u.@)
++ */
++BOOL WINAPI NtUserEnableNonClientDpiScaling( HWND hwnd )
++{
++    WND *win;
++    BOOL ret = FALSE;
++
++    TRACE( "(%p)\n", hwnd );
++
++    if (!(win = get_win_ptr( hwnd )))
++    {
++        RtlSetLastWin32Error( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    if (win == WND_DESKTOP || win == WND_OTHER_PROCESS) return FALSE;
++
++    if (is_current_thread_window( hwnd ) &&
++        (win->flags & WIN_IN_NCCREATE) &&
++        NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( get_thread_dpi_awareness_context() ))
++    {
++        win->flags |= WIN_NC_DPI_SCALING;
++        ret = TRUE;
++    }
++    release_win_ptr( win );
++    return ret;
++}
++
++/***********************************************************************
++ *            NtUserInheritWindowMonitor (win32u.@)
++ */
++BOOL WINAPI NtUserInheritWindowMonitor( HWND hwnd, HWND inherit )
++{
++    WND *win;
++    HMONITOR mon = 0;
++
++    TRACE( "(%p, %p)\n", hwnd, inherit );
++
++    if (!(win = get_win_ptr( hwnd )))
++    {
++        RtlSetLastWin32Error( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    if (win == WND_DESKTOP || win == WND_OTHER_PROCESS) return FALSE;
++    release_win_ptr( win );
++
++    if (inherit)
++    {
++        WND *inherit_win = get_win_ptr( inherit );
++        if (!inherit_win)
++        {
++            RtlSetLastWin32Error( ERROR_INVALID_WINDOW_HANDLE );
++            return FALSE;
++        }
++        if (inherit_win != WND_DESKTOP && inherit_win != WND_OTHER_PROCESS)
++        {
++            mon = inherit_win->monitor_override;
++            release_win_ptr( inherit_win );
++        }
++    }
++
++    if (mon && (win = get_win_ptr( hwnd )) && win != WND_DESKTOP && win != WND_OTHER_PROCESS)
++    {
++        win->monitor_override = mon;
++        release_win_ptr( win );
++    }
++    return TRUE;
++}
++
++/***********************************************************************
+  *            NtUserIsChildWindowDpiMessageEnabled (win32u.@)
+  */
+ BOOL WINAPI NtUserIsChildWindowDpiMessageEnabled( HWND hwnd )
+--- a/dlls/wow64win/gdi.c
++++ b/dlls/wow64win/gdi.c
+@@ -1509,6 +1509,36 @@
+     return status;
+ }
+ 
++NTSTATUS WINAPI wow64_NtGdiDdDDIGetProcessSchedulingPriorityBand( UINT *args )
++{
++    void *desc = get_ptr( &args );
++
++    return NtGdiDdDDIGetProcessSchedulingPriorityBand( desc );
++}
++
++NTSTATUS WINAPI wow64_NtGdiDdDDIGetProcessSchedulingPriorityClass( UINT *args )
++{
++    HANDLE process = get_handle( &args );
++    D3DKMT_SCHEDULINGPRIORITYCLASS *priority = get_ptr( &args );
++
++    return NtGdiDdDDIGetProcessSchedulingPriorityClass( process, priority );
++}
++
++NTSTATUS WINAPI wow64_NtGdiDdDDISetProcessSchedulingPriorityBand( UINT *args )
++{
++    const void *desc = get_ptr( &args );
++
++    return NtGdiDdDDISetProcessSchedulingPriorityBand( desc );
++}
++
++NTSTATUS WINAPI wow64_NtGdiDdDDISetProcessSchedulingPriorityClass( UINT *args )
++{
++    HANDLE process = get_handle( &args );
++    D3DKMT_SCHEDULINGPRIORITYCLASS priority = get_ulong( &args );
++
++    return NtGdiDdDDISetProcessSchedulingPriorityClass( process, priority );
++}
++
+ NTSTATUS WINAPI wow64_NtGdiDdDDISetQueuedLimit( UINT *args )
+ {
+     D3DKMT_SETQUEUEDLIMIT *desc = get_ptr( &args );
+--- a/dlls/wow64win/user.c
++++ b/dlls/wow64win/user.c
+@@ -2145,6 +2145,13 @@
+     return NtUserEnableMouseInPointerForThread();
+ }
+ 
++NTSTATUS WINAPI wow64_NtUserEnableNonClientDpiScaling( UINT *args )
++{
++    HWND hwnd = get_handle( &args );
++
++    return NtUserEnableNonClientDpiScaling( hwnd );
++}
++
+ NTSTATUS WINAPI wow64_NtUserEnableScrollBar( UINT *args )
+ {
+     HWND hwnd = get_handle( &args );
+@@ -3250,6 +3257,14 @@
+     return NtUserHiliteMenuItem( hwnd, handle, item, hilite );
+ }
+ 
++NTSTATUS WINAPI wow64_NtUserInheritWindowMonitor( UINT *args )
++{
++    HWND hwnd = get_handle( &args );
++    HWND inherit = get_handle( &args );
++
++    return NtUserInheritWindowMonitor( hwnd, inherit );
++}
++
+ NTSTATUS WINAPI wow64_NtUserInitializeClientPfnArrays( UINT *args )
+ {
+     const ntuser_client_func_ptr *procsA = get_ptr( &args );
+--- a/include/ddk/d3dkmthk.h
++++ b/include/ddk/d3dkmthk.h
+@@ -1316,6 +1316,20 @@
+ NTSTATUS WINAPI D3DKMTQueryVideoMemoryInfo(D3DKMT_QUERYVIDEOMEMORYINFO *desc);
+ NTSTATUS WINAPI D3DKMTReleaseKeyedMutex( D3DKMT_RELEASEKEYEDMUTEX *params );
+ NTSTATUS WINAPI D3DKMTReleaseKeyedMutex2( D3DKMT_RELEASEKEYEDMUTEX2 *params );
++typedef enum _D3DKMT_SCHEDULINGPRIORITYCLASS
++{
++    D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE         = 0,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_BELOW_NORMAL = 1,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL       = 2,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_ABOVE_NORMAL = 3,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH         = 4,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME     = 5,
++} D3DKMT_SCHEDULINGPRIORITYCLASS;
++
++NTSTATUS WINAPI D3DKMTGetProcessSchedulingPriorityBand( void *desc );
++NTSTATUS WINAPI D3DKMTGetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS *priority );
++NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityBand( const void *desc );
++NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS priority );
+ NTSTATUS WINAPI D3DKMTSetQueuedLimit(D3DKMT_SETQUEUEDLIMIT *desc);
+ NTSTATUS WINAPI D3DKMTSetVidPnSourceOwner(const D3DKMT_SETVIDPNSOURCEOWNER *desc);
+ NTSTATUS WINAPI D3DKMTShareObjects( UINT count, const D3DKMT_HANDLE *handles, OBJECT_ATTRIBUTES *attr, UINT access, HANDLE *handle );
+--- a/include/ntgdi.h
++++ b/include/ntgdi.h
+@@ -558,6 +558,10 @@
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDIQueryVideoMemoryInfo( D3DKMT_QUERYVIDEOMEMORYINFO *desc );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDIReleaseKeyedMutex( D3DKMT_RELEASEKEYEDMUTEX *params );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDIReleaseKeyedMutex2( D3DKMT_RELEASEKEYEDMUTEX2 *params );
++W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetProcessSchedulingPriorityBand( void *desc );
++W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS *priority );
++W32KAPI NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityBand( const void *desc );
++W32KAPI NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS priority );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDISetQueuedLimit( D3DKMT_SETQUEUEDLIMIT *desc );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDISetVidPnSourceOwner( const D3DKMT_SETVIDPNSOURCEOWNER *desc );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDIShareObjects( UINT count, const D3DKMT_HANDLE *handles, OBJECT_ATTRIBUTES *attr, UINT access, HANDLE *handle );
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -865,6 +865,7 @@
+ W32KAPI BOOL    WINAPI NtUserEnableMenuItem( HMENU handle, UINT id, UINT flags );
+ W32KAPI BOOL    WINAPI NtUserEnableMouseInPointer( BOOL );
+ W32KAPI BOOL    WINAPI NtUserEnableMouseInPointerForThread(void);
++W32KAPI BOOL    WINAPI NtUserEnableNonClientDpiScaling( HWND hwnd );
+ W32KAPI BOOL    WINAPI NtUserEnableScrollBar( HWND hwnd, UINT bar, UINT flags );
+ W32KAPI BOOL    WINAPI NtUserEnableWindow( HWND hwnd, BOOL enable );
+ W32KAPI BOOL    WINAPI NtUserEndDeferWindowPosEx( HDWP hdwp, BOOL async );
+@@ -962,6 +963,7 @@
+ W32KAPI NTSTATUS WINAPI NtUserInitializeClientPfnArrays( const ntuser_client_func_ptr *client_procsA,
+                                                          const ntuser_client_func_ptr *client_procsW,
+                                                          const ntuser_client_func_ptr *client_workers, HINSTANCE user_module );
++W32KAPI BOOL    WINAPI NtUserInheritWindowMonitor( HWND hwnd, HWND inherit );
+ W32KAPI BOOL    WINAPI NtUserInitializeTouchInjection( UINT max_count, UINT mode );
+ W32KAPI HICON   WINAPI NtUserInternalGetWindowIcon( HWND hwnd, UINT type );
+ W32KAPI INT     WINAPI NtUserInternalGetWindowText( HWND hwnd, WCHAR *text, INT count );
+--- a/include/winuser.h
++++ b/include/winuser.h
+@@ -4101,6 +4101,7 @@
+ WINUSERAPI BOOL        WINAPI EnableMouseInPointer(BOOL);
+ WINUSERAPI BOOL        WINAPI EnableMouseInPointerForThread(VOID);
+ WINUSERAPI BOOL        WINAPI EnableNonClientDpiScaling(HWND);
++WINUSERAPI BOOL        WINAPI InheritWindowMonitor(HWND,HWND);
+ WINUSERAPI BOOL        WINAPI EnableScrollBar(HWND,UINT,UINT);
+ WINUSERAPI BOOL        WINAPI EnableWindow(HWND,BOOL);
+ WINUSERAPI BOOL        WINAPI EndDeferWindowPos(HDWP);

@@ -276,10 +276,10 @@ static LONG WINAPI my_D3DKMTGetProcessSchedulingPriorityClass(HANDLE proc, LONG 
     *prio = InterlockedCompareExchange(&g_d3dkmt_sched_prio, 0, 0);
     return 0; /* STATUS_SUCCESS */
 }
-static LONG WINAPI my_D3DKMTSetProcessSchedulingPriorityBand(HANDLE proc, UINT band)
+static LONG WINAPI my_D3DKMTSetProcessSchedulingPriorityBand(const void *desc)
 {
-    (void)proc; (void)band;
-    return 0; /* STATUS_SUCCESS */
+    (void)desc;
+    return (LONG)0xC0000022; /* STATUS_ACCESS_DENIED */
 }
 
 static const struct patch DELAYPATCHES[] = {
@@ -2552,11 +2552,24 @@ static void dbg(const char *what, const char *mod, const char *fn)
     OutputDebugStringA(buf);
 }
 
-/* Wine 11.10.272-7+ implements these universal Win32 APIs natively for both 64-bit and 32-bit
- * processes (patch 106), so skip redundant IAT/code patching when running on it while staying
- * backward-compatible on older wine-neodesk builds. */
+/* Wine 11.10.272-7+ implements patch 106 APIs natively, and patch 128 moves EnableNonClientDpiScaling,
+ * InheritWindowMonitor, and the D3DKMT process scheduling priority APIs natively into Wine for both
+ * 64-bit and 32-bit processes (#349), so skip redundant IAT/code patching when running on them while
+ * staying backward-compatible on older wine-neodesk builds. */
 static BOOL handled_natively_by_wine(const char *dll, const char *fn)
 {
+    if (ieq(dll, "user32.dll") &&
+        (strcmp(fn, "EnableNonClientDpiScaling") == 0 || strcmp(fn, "InheritWindowMonitor") == 0)) {
+        HMODULE u32 = GetModuleHandleA("user32.dll");
+        return u32 && real_GetProcAddress && real_GetProcAddress(u32, "InheritWindowMonitor") != NULL;
+    }
+    if (ieq(dll, "gdi32.dll") &&
+        (strcmp(fn, "D3DKMTSetProcessSchedulingPriorityClass") == 0 ||
+         strcmp(fn, "D3DKMTGetProcessSchedulingPriorityClass") == 0 ||
+         strcmp(fn, "D3DKMTSetProcessSchedulingPriorityBand") == 0)) {
+        HMODULE g32 = GetModuleHandleA("gdi32.dll");
+        return g32 && real_GetProcAddress && real_GetProcAddress(g32, "D3DKMTGetProcessSchedulingPriorityClass") != NULL;
+    }
     if (!g_native_wine_apis) return FALSE;
     return (ieq(dll, "oleacc.dll") && strncmp(fn, "CreateStdAccessibleProxy", 24) == 0) ||
            (ieq(dll, "kernel32.dll") &&
