@@ -180,6 +180,12 @@ pub enum Action {
     SwapDirection(Direction),
     /// Adjust the currently active window's tiled split edge in a cardinal direction.
     ResizeDirection(Direction),
+    /// Switch to the window used before this one (`back`: the one not used for longest) once the keys held with it
+    /// are let go; pressed again before that, go on to the next one (`back`: the one before it).
+    SwitchWindows {
+        /// Go through the windows the other way round.
+        back: bool,
+    },
     /// Lock the graphical session immediately.
     LockSession,
     /// Quit the compositor session cleanly.
@@ -238,6 +244,8 @@ impl Action {
                 ["resize", "right"] => Ok(Self::ResizeDirection(Direction::Right)),
                 ["resize", "up"] => Ok(Self::ResizeDirection(Direction::Up)),
                 ["resize", "down"] => Ok(Self::ResizeDirection(Direction::Down)),
+                ["switch-windows"] => Ok(Self::SwitchWindows { back: false }),
+                ["switch-windows", "back"] => Ok(Self::SwitchWindows { back: true }),
                 ["lock-session"] => Ok(Self::LockSession),
                 ["exit-session"] => Ok(Self::ExitSession),
                 ["scratchpad", app_id, prog, rest @ ..] => {
@@ -276,6 +284,8 @@ impl Action {
             Self::ResizeDirection(Direction::Right) => "@resize right".to_owned(),
             Self::ResizeDirection(Direction::Up) => "@resize up".to_owned(),
             Self::ResizeDirection(Direction::Down) => "@resize down".to_owned(),
+            Self::SwitchWindows { back: false } => "@switch-windows".to_owned(),
+            Self::SwitchWindows { back: true } => "@switch-windows back".to_owned(),
             Self::LockSession => "@lock-session".to_owned(),
             Self::ExitSession => "@exit-session".to_owned(),
             Self::Scratchpad { app_id, command } => format!("@scratchpad {app_id} {}", command.join(" ")),
@@ -398,8 +408,8 @@ impl ShortcutSet {
         push("media-pause", "Pause Media", "XF86AudioPause", false, "neodesk osd media-play-pause");
         push("media-stop", "Stop Media", "XF86AudioStop", false, "neodesk osd media-stop");
         push("media-next", "Next Track", "XF86AudioNext", false, "neodesk osd media-next");
-        push("alt-tab", "Switch Windows", "Alt+Tab", false, "neodesk switcher");
-        push("alt-shift-tab", "Switch Windows (Reverse)", "Alt+Shift+Tab", false, "neodesk switcher");
+        push("alt-tab", "Switch Windows", "Alt+Tab", false, "@switch-windows");
+        push("alt-shift-tab", "Switch Windows (Reverse)", "Alt+Shift+Tab", false, "@switch-windows back");
         push("super-tab", "Window Overview", "Super+Tab", false, "neodesk switcher");
         push("switcher-key", "Window Switcher", "XF86LaunchA", false, "neodesk switcher");
         push("launcher-key", "App Launcher Key", "XF86LaunchB", false, "neodesk launcher");
@@ -444,8 +454,8 @@ impl ShortcutSet {
     /// Load shortcuts from `path`; returns [`Self::defaults`] if the file does not exist yet.
     ///
     /// Automatically migrates legacy stock defaults (`task-manager` `Super+s` → `Ctrl+Alt+Delete`,
-    /// legacy `gba-overlay` / mGBA scratchpad → `game-mode` `Super+g`, and backfilling `game-mode`
-    /// on older stock shortcut tables when `Super+g` is unclaimed), preserving user customisations.
+    /// legacy `gba-overlay` / mGBA scratchpad → `game-mode` `Super+g`, `Alt+Tab` opening the window switcher →
+    /// switching windows, and backfilling `game-mode` on older stock shortcut tables when `Super+g` is unclaimed), preserving user customisations.
     ///
     /// # Errors
     /// Returns an error if the file exists but cannot be read or contains invalid TOML / bindings.
@@ -481,6 +491,16 @@ impl ShortcutSet {
                 if binding.id == "task-manager" && binding.combo == legacy_tm {
                     binding.combo = new_tm.clone();
                     break;
+                }
+            }
+        }
+
+        // Alt+Tab opened the window switcher, which did not switch until it was shown and had the keyboard.
+        if let Ok(open_switcher) = Action::parse("neodesk switcher") {
+            for binding in &mut self.bindings {
+                let back = binding.id == "alt-shift-tab";
+                if (back || binding.id == "alt-tab") && binding.action == open_switcher {
+                    binding.action = Action::SwitchWindows { back };
                 }
             }
         }
@@ -672,6 +692,9 @@ mod tests {
         assert_eq!(action(Modifiers::SUPER, "g").as_deref(), Some("neodesk game-mode toggle"));
         assert_eq!(action(Modifiers::CTRL | Modifiers::ALT, "Delete").as_deref(), Some("neodesk task-manager"));
         assert!(action(Modifiers::SUPER, "s").is_none(), "Task Manager uses Ctrl+Alt+Delete");
+        assert_eq!(action(Modifiers::ALT, "Tab").as_deref(), Some("@switch-windows"));
+        assert_eq!(action(Modifiers::ALT | Modifiers::SHIFT, "Tab").as_deref(), Some("@switch-windows back"));
+        assert_eq!(action(Modifiers::SUPER, "Tab").as_deref(), Some("neodesk switcher"));
 
         // Legacy stock `shortcuts.toml` (`task-manager` = `Super+s`) migrates cleanly to `Ctrl+Alt+Delete`.
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -695,6 +718,29 @@ mod tests {
         assert_eq!(action(Modifiers::NONE, "Print").as_deref(), Some("neodesk screenshot toolbar"));
         assert!(action(Modifiers::SUPER, "v").is_none(), "floating has no key");
         assert!(action(Modifiers::SUPER, "m").is_none(), "minimize has no key — use workspace parking");
+    }
+
+    #[test]
+    fn alt_tab_that_opened_the_window_switcher_switches_windows() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("shortcuts.toml");
+        fs::write(
+            &path,
+            concat!(
+                "[[shortcut]]\nid = \"alt-tab\"\nkeys = \"Alt+Tab\"\naction = \"neodesk switcher\"\n",
+                "[[shortcut]]\nid = \"alt-shift-tab\"\nkeys = \"Super+Shift+Tab\"\naction = \"neodesk switcher\"\n",
+                "[[shortcut]]\nid = \"super-tab\"\nkeys = \"Super+Tab\"\naction = \"neodesk switcher\"\n",
+            ),
+        )
+        .expect("write");
+        let actions = |set: &ShortcutSet| set.bindings.iter().map(|b| b.action.to_spec()).collect::<Vec<_>>();
+        let stock = ShortcutSet::load_or_default(&path).expect("load");
+        assert_eq!(actions(&stock), ["@switch-windows", "@switch-windows back", "neodesk switcher"]);
+
+        // What someone chose for the key themselves stays.
+        fs::write(&path, "[[shortcut]]\nid = \"alt-tab\"\nkeys = \"Alt+Tab\"\naction = \"neodesk overview\"\n")
+            .expect("write");
+        assert_eq!(actions(&ShortcutSet::load_or_default(&path).expect("load")), ["neodesk overview"]);
     }
 
     #[test]

@@ -979,6 +979,12 @@ pub struct NeoDeskComp {
     next_window_id: u64,
     /// Next focus rank counter.
     next_focus_rank: u64,
+    /// The windows `Alt+Tab` goes through while `Alt` is down (`None`: not switching).
+    pub switching: Option<crate::switching::Switching>,
+    /// Keys that are down and that no app was told about (a shortcut's): it is not told when they are let go either.
+    kept_keys: HashSet<Keycode>,
+    /// Keys pressed after the window switcher was told to choose: they go to the window it switches to.
+    pub(crate) waiting_keys: Vec<crate::switching::WaitingKey>,
     /// Atomic session lock state — stays `Locked` even if the lock client disconnects abnormally.
     pub lock_status: SessionLockState,
     /// Lock surfaces mapped per output while locked.
@@ -1165,6 +1171,9 @@ impl NeoDeskComp {
             osk_auto_shown: false,
             next_window_id: 1,
             next_focus_rank: 1,
+            switching: None,
+            kept_keys: HashSet::new(),
+            waiting_keys: Vec::new(),
             lock_status: SessionLockState::Unlocked,
             lock_surfaces: HashMap::new(),
             pointer_location: Point::from((0.0, 0.0)),
@@ -2700,11 +2709,17 @@ impl NeoDeskComp {
                 }
             }
             Request::FocusWindow { address } => {
+                self.switcher_has_chosen();
                 if self.focus_window_by_address(&address) {
                     Reply::Ok
                 } else {
                     Reply::Error { message: format!("unknown window '{address}'") }
                 }
+            }
+            Request::WindowSwitching => Reply::WindowSwitching { switching: self.window_switching() },
+            Request::WindowSwitcherStays => {
+                self.switcher_stays();
+                Reply::Ok
             }
             Request::ToggleFloating { address } => {
                 if self.toggle_floating_window(address.as_deref()) {
@@ -3174,7 +3189,7 @@ impl NeoDeskComp {
         }
     }
 
-    fn dispatch_keyboard_key_raw(
+    pub(crate) fn dispatch_keyboard_key_raw(
         &mut self,
         keycode: Keycode,
         key_state: KeyState,
@@ -3182,12 +3197,16 @@ impl NeoDeskComp {
         allow_vt_switch: bool,
         mut on_vt_switch: impl FnMut(i32),
     ) {
+        if self.key_waits((keycode, key_state, time)) {
+            return;
+        }
         let serial = SERIAL_COUNTER.next_serial();
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
-        let mut cancel_drag = false;
-        keyboard.input::<(), _>(self, keycode, key_state, serial, time, |comp, mods, keysym| {
+        let kept = self.kept_keys.remove(&keycode) && key_state == KeyState::Released;
+        let (mut cancel_drag, mut switch_now) = (false, false);
+        let taken = keyboard.input::<(), _>(self, keycode, key_state, serial, time, |comp, mods, keysym| {
             let sym = keysym.modified_sym();
             let name = smithay::input::keyboard::xkb::keysym_get_name(sym);
             let raw_name = keysym.raw_syms().first().map(|&s| smithay::input::keyboard::xkb::keysym_get_name(s));
@@ -3217,11 +3236,19 @@ impl NeoDeskComp {
             if is_shift_key {
                 comp.set_shift_held(key_state == KeyState::Pressed);
             }
+            let switcher_goes_on = comp.switcher_goes_on();
+            if switcher_goes_on {
+                comp.key_reaches_the_switcher(key_state, m);
+            }
             if key_state == KeyState::Pressed {
                 if !comp.is_locked() && name.eq_ignore_ascii_case("Escape") {
                     comp.emit_event(&Event::EscapePressed);
                     if comp.dragging.is_some() {
                         cancel_drag = true; // and nothing else: the app would close a dialog, for example
+                        return FilterResult::Intercept(());
+                    }
+                    if comp.switching.is_some() && !switcher_goes_on {
+                        comp.cancel_window_switching();
                         return FilterResult::Intercept(());
                     }
                 }
@@ -3241,7 +3268,16 @@ impl NeoDeskComp {
                     chord.push_str(raw_name.as_deref().unwrap_or(&name));
                     crate::log_line(&format!("no shortcut bound to {chord}"));
                 }
-            } else if is_super_key && !comp.super_chord_dirty {
+                if comp.switching.is_some() && !sym.is_modifier_key() {
+                    if !comp.switcher_has_keyboard() {
+                        return FilterResult::Intercept(()); // meant for the switcher, not for the app being left
+                    }
+                    comp.hand_over_window_switching();
+                }
+            } else if !switcher_goes_on && comp.switching.as_ref().is_some_and(|s| s.is_let_go(m)) {
+                switch_now = true;
+                comp.drop_keyboard_focus();
+            } else if !switcher_goes_on && is_super_key && !comp.super_chord_dirty {
                 let tap_mods = m | Modifiers::SUPER;
                 if comp.try_shortcut(tap_mods, &name, true)
                     || (name.eq_ignore_ascii_case("Super_R") && comp.try_shortcut(tap_mods, "Super_L", true))
@@ -3249,10 +3285,16 @@ impl NeoDeskComp {
                     return FilterResult::Intercept(());
                 }
             }
-            FilterResult::Forward
+            if kept { FilterResult::Intercept(()) } else { FilterResult::Forward }
         });
+        if taken.is_some() && key_state == KeyState::Pressed {
+            self.kept_keys.insert(keycode);
+        }
         if cancel_drag {
             self.cancel_drag(serial, time);
+        }
+        if switch_now {
+            self.finish_window_switching();
         }
     }
 
@@ -5313,14 +5355,17 @@ impl NeoDeskComp {
         else {
             return false;
         };
+        if matches!(action, Action::SwitchWindows { .. }) && self.switcher_goes_on() {
+            return false;
+        }
         crate::log_line(&format!("shortcut {id}: {}", action.to_spec()));
         self.asked_at = Some(Instant::now());
-        self.execute_action(&action);
+        self.execute_action(&action, modifiers);
         true
     }
 
     /// Execute a built-in compositor [`Action`] or spawn an external program with compositor env vars.
-    pub fn execute_action(&mut self, action: &Action) {
+    pub fn execute_action(&mut self, action: &Action, modifiers: Modifiers) {
         match action {
             Action::MinimiseFocused => {
                 if let Some(addr) = self.focused_window_address() {
@@ -5359,10 +5404,12 @@ impl NeoDeskComp {
                 }
             }
             Action::FocusDirection(dir) => self.focus_direction(*dir),
+            Action::SwitchWindows { back } => self.switch_windows(*back, modifiers.difference(Modifiers::SHIFT)),
             Action::SwapDirection(dir) => self.swap_direction(*dir),
             Action::ResizeDirection(dir) => self.resize_direction(*dir),
             Action::LockSession => {
                 self.lock_status = SessionLockState::Locked;
+                self.cancel_window_switching();
                 self.a11y_keys.reset();
                 self.clear_client_focus();
                 self.emit_event(&Event::LockChanged { locked: true });

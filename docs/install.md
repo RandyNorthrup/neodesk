@@ -134,7 +134,7 @@ scripts/dev-live-reload.sh all
 
 `neodesk-comp` ships with a full default shortcut map editable live in **Settings → Keyboard & touchpad** (`~/.config/neodesk/shortcuts.toml`, viewable anytime via **`Super+H`** or **`Super+F1`**):
 
-- **Core Shell:** `Super` tap (Arc Burst Dock), `Super+Space` (Spotlight Launcher), `Alt+Tab` / `Super+Tab` / `XF86LaunchA` (Window Switcher), `Super+H` / `Super+F1` (Shortcuts Overlay), `Super+G` (Game Mode), `Super+L` (Lock), `Super+C` (Close Window), `Super+Shift+E` (Log Out), `XF86PowerOff` (Power Menu)
+- **Core Shell:** `Super` tap (Arc Burst Dock), `Super+Space` (Spotlight Launcher), `Alt+Tab` (switch windows), `Super+Tab` / `XF86LaunchA` (Window Switcher), `Super+H` / `Super+F1` (Shortcuts Overlay), `Super+G` (Game Mode), `Super+L` (Lock), `Super+C` (Close Window), `Super+Shift+E` (Log Out), `XF86PowerOff` (Power Menu)
 - **Apps & Overlays:** `Super+Return` / `Super+Q` (Terminal), `Super+E` / `Super+F` (File Explorer), `Ctrl+Alt+Delete` (Task Manager), `Super+Alt+M` (Slide-Out Menu Bar / Smart Widget Strip), `Super+Shift+V` (Clipboard History), `Super+Ctrl+V` (Send Clipboard as Typed Text), `Super+Alt+S` (Snap Zones), `Super+Ctrl+K` (On-Screen Keyboard), `Alt+Shift+Super+3/4/5` & `Print` (Screenshots & Recording)
 - **Window & Workspace Navigation:** `Super+Arrows` (Focus), `Super+Shift+Arrows` (Swap), `Super+Ctrl+Arrows` (Resize), `Super+1..9` (Switch Workspace), `Super+Shift+1..9` (Move Window)
 - **Hardware Keys:** Media, Volume, Brightness, and Keyboard Backlight keys route automatically through `neodesk osd` (including on the lock screen).

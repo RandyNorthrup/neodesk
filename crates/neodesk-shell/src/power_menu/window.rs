@@ -29,6 +29,7 @@ use neodesk_services::theming;
 use super::model::{self, Action, LINES, Menu, Modifiers, Outcome};
 use super::render::{self, Output, Renderer};
 use crate::ui::layer;
+use crate::ui::overlay::close_on_switching;
 
 const NAMESPACE: &str = "neodesk-power-menu";
 const TITLE: &str = "Power";
@@ -181,6 +182,7 @@ impl PowerMenu {
         window.add_controller(click);
         let weak = Rc::downgrade(&self.inner);
         window.connect_is_active_notify(move |_| Self::with(&weak, Self::focus_changed));
+        close_on_switching(window);
         let weak = Rc::downgrade(&self.inner);
         window.connect_close_request(move |_| {
             Self::with(&weak, Self::close);

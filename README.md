@@ -308,7 +308,7 @@ Reboot or log out and choose **NeoDesk** on the login screen — the First-Run S
 | `neodesk shortcuts [toggle\|open\|close]` | `Super+H` / `Super+F1` | Live searchable Keyboard Shortcuts &amp; Help overlay reflecting `shortcuts.toml` |
 | `neodesk game-mode [toggle\|on\|off\|status]` | `Super+G` | Toggle NeoDesk Game Mode (VRR, direct scanout, low latency, OLED empty-screen blackout + OSD) |
 | `neodesk dock wake` / `toggle` | `Super` (tap) | Wake the orb or open/close the Arc Burst Dock |
-| `neodesk switcher [--view grid\|list\|gallery]` | `Alt+Tab` / `Super+Tab` / `XF86LaunchA` | Open Window Switcher with live thumbnails |
+| `neodesk switcher [--view grid\|list\|gallery]` | `Super+Tab` / `XF86LaunchA`, or hold `Alt+Tab` | Open Window Switcher with live thumbnails |
 | `neodesk snap [open\|left\|right\|...]` | `Super+Alt+S` | Visual Window Snap Zones (`1–8`) or immediate window snap |
 | `neodesk explorer [PATH...]` | `Super+E` / `Super+F` | Open Dual-Pane File Explorer |
 | `neodesk terminal` | `Super+Return` / `Super+Q` | Open native frosted-glass PTY Terminal (`Ctrl+Shift+P` for PowerShell 7) |

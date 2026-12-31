@@ -65,7 +65,8 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 | `Super` (tap) | `neodesk dock toggle` | Wake / toggle Arc Burst Dock |
 | `Super + H` / `Super + F1` | `neodesk shortcuts` | Toggle live searchable Keyboard Shortcuts & Help Overlay |
 | `Super + Space` / `XF86LaunchB` | `neodesk launcher` | Toggle Spotlight Launcher |
-| `Alt + Tab` / `Alt + Shift + Tab` / `Super + Tab` / `F3` (`XF86LaunchA`) | `neodesk switcher` | Toggle Window Switcher with live thumbnails |
+| `Alt + Tab` / `Alt + Shift + Tab` | `@switch-windows` / `@switch-windows back` | Switch to the last used window when `Alt` is let go; each further `Tab` goes one window on. Hold `Alt` a moment to see the Window Switcher |
+| `Super + Tab` / `F3` (`XF86LaunchA`) | `neodesk switcher` | Toggle Window Switcher with live thumbnails |
 | `Super + Return` / `Super + Q` | `neodesk terminal` | Open native frosted-glass Terminal (`Ctrl+Shift+P` for PowerShell 7) |
 | `Super + E` / `Super + F` | `neodesk explorer` | Open Dual-Pane File Explorer |
 | `Super + C` | `@close-focused` | Close focused window cleanly (repeating within 6 s safely escalates hung single-window apps to `SIGTERM` / `SIGKILL`) |

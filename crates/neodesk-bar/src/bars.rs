@@ -25,7 +25,7 @@ use crate::dbus::{self, Subscription};
 use crate::flyouts::battery::BatteryFlyout;
 use crate::flyouts::bluetooth::BluetoothFlyout;
 use crate::flyouts::clock::{self, ClockFlyout};
-use crate::flyouts::frame::{Anchor, Menu};
+use crate::flyouts::frame::{self, Anchor, Menu};
 use crate::flyouts::network::NetworkFlyout;
 use crate::flyouts::notifications::NotificationsFlyout;
 use crate::flyouts::sound::SoundFlyout;
@@ -355,9 +355,12 @@ impl Bars {
                             bar.set_preview_zoom(*pressed);
                         }
                     }
+                    // The user goes on to another window. A dialog that has the keyboard to itself doesn't notice.
+                    CompEvent::WindowSwitching { address: Some(_) } => frame::close_all(),
                     CompEvent::LockChanged { .. }
                     | CompEvent::GameModeChanged { .. }
                     | CompEvent::EscapePressed
+                    | CompEvent::WindowSwitching { address: None }
                     | CompEvent::WindowGeometryChanged { .. } => {}
                 }
             }));
