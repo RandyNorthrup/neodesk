@@ -43,6 +43,7 @@ LIBRARIES = {
     "text-drawing": ["-lgdi32", "-lusp10"],
     "scaled-text": ["-lgdi32"],
     "attributes": ["-lntdll"],
+    "start-minimized": ["-lgdi32"],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
@@ -681,6 +682,11 @@ copy: 0 1 2 3 4 5 6 7
 copy over a file: 0 1 2 3 4 5 6 7
 overwrite: 0 1 2 3 4 5 6 7
 replace a read-only file: 0 1 2 3 4 5 6 7
+""",
+    "start-minimized": """shown minimized: minimized=1
+restored: minimized=0
+minimized: minimized=1
+restored: minimized=0
 """,
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.

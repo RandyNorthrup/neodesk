@@ -303,6 +303,7 @@ PY
 		115-win32u-font-numbers.patch \
 		116-win32u-line-heights.patch \
 		117-win32u-letter-boxes.patch \
+		118-winewayland-minimized-windows.patch \
 		119-dwrite-all-font-names.patch \
 		120-win32u-fonts-for-character-sets.patch \
 		123-file-attributes.patch; do
