@@ -70,14 +70,26 @@ fn run(dirs: XdgDirs, out: Outbox, pages: Pages, mut received: UnboundedReceiver
     }
 }
 
-/// A Rows control's live actions.
+/// Key identifying a row action across readings: `(row_title, row_occurrence, action_label, action_occurrence)`.
+type ActionKey = (String, usize, String, usize);
+
+/// A Rows control's live actions, keyed stably so unchanged buttons keep their [`ActionId`] across readings (`#362`).
 struct LiveRows {
-    actions: Vec<ActionId>,
+    actions: HashMap<ActionKey, ActionId>,
+}
+
+/// Key identifying a dynamic group child across readings: `(control_label, label_occurrence)`.
+type GroupKey = (String, usize);
+
+/// One live child inside a Group control.
+struct LiveGroupChild {
+    id: ControlId,
+    view: ControlView,
 }
 
 /// A Group control's children as shown.
 struct LiveGroup {
-    labels: Vec<String>,
+    by_key: HashMap<GroupKey, LiveGroupChild>,
     children: Vec<ControlId>,
 }
 
@@ -138,7 +150,7 @@ impl Built {
                 Kind::Meter { level: c.level.clone() }
             }
             Control::Group(c) => {
-                self.groups.insert(id, LiveGroup { labels: Vec::new(), children: Vec::new() });
+                self.groups.insert(id, LiveGroup { by_key: HashMap::new(), children: Vec::new() });
                 Kind::Group { empty: c.empty.clone() }
             }
             Control::Arrangement(_) => Kind::Arrangement,
@@ -168,7 +180,7 @@ impl Built {
         self.controls.remove(&id);
         self.meters.retain(|m| *m != id);
         if let Some(rows) = self.rows.remove(&id) {
-            for action in rows.actions {
+            for action in rows.actions.into_values() {
                 self.actions.remove(&action);
             }
         }
@@ -203,6 +215,15 @@ impl Registry {
             Command::Refresh { page, editing } => self.refresh(&page, Status::Keep, &editing),
             Command::Set { page, control, input, editing } => {
                 let result = self.apply(&page, control, input);
+                let mut editing = editing;
+                if result.is_ok() {
+                    // When a change was saved, read the changed field again even while focused so
+                    // cleared or normalized values show up right away (`#364`).
+                    editing.retain(|id| *id != control);
+                } else if !editing.contains(&control) {
+                    // Keep refused typed text in place so the user can correct it (`#364`).
+                    editing.push(control);
+                }
                 self.refresh(&page, Status::Set(result.err().map(|err| StatusMessage::error(err.0))), &editing);
             }
             Command::Press { page, control } => {
@@ -223,6 +244,9 @@ impl Registry {
                         Err(err) => Some(StatusMessage::error(err.0)),
                     };
                     self.refresh(&page, Status::Set(message), &editing);
+                } else {
+                    // Keep the page's expected-readings queue in lockstep if a row disappeared mid-click.
+                    self.refresh(&page, Status::Keep, &editing);
                 }
             }
             Command::Shown { page, shown } => self.shown(&page, shown),
@@ -344,26 +368,28 @@ impl Registry {
         })
     }
 
-    /// A Rows control's rows, their actions numbered (the previous reading's actions are forgotten).
+    /// A Rows control's rows, keeping the [`ActionId`] of every action that is still present (same row title and
+    /// action label, counted per duplicate) and replacing only its closure (`#362`).
     fn rows(&self, page: &str, id: ControlId, rows: Vec<super::controls::Row>) -> Vec<RowView> {
         let mut built = self.built.borrow_mut();
         let Some(built) = built.get_mut(page) else { return Vec::new() };
-        if let Some(old) = built.rows.remove(&id) {
-            for action in old.actions {
-                built.actions.remove(&action);
-            }
-        }
-        let mut live = LiveRows { actions: Vec::new() };
+        let mut old = built.rows.remove(&id).map_or_default(|l| l.actions);
+        let mut kept = HashMap::new();
+        let mut title_counts: HashMap<String, usize> = HashMap::new();
         let views = rows
             .into_iter()
-            .map(|row| RowView {
-                actions: row
+            .map(|row| {
+                let row_occ = *title_counts.entry(row.title.clone()).and_modify(|n| *n += 1).or_insert(0);
+                let mut action_counts: HashMap<String, usize> = HashMap::new();
+                let actions = row
                     .actions
                     .into_iter()
                     .map(|action| {
-                        let number = built.number();
+                        let act_occ = *action_counts.entry(action.label.clone()).and_modify(|n| *n += 1).or_insert(0);
+                        let key = (row.title.clone(), row_occ, action.label.clone(), act_occ);
+                        let number = old.remove(&key).unwrap_or_else(|| built.number());
                         built.actions.insert(number, action.run);
-                        live.actions.push(number);
+                        kept.insert(key, number);
                         RowActionView {
                             id: number,
                             label: action.label,
@@ -372,39 +398,66 @@ impl Registry {
                             destructive: action.destructive,
                         }
                     })
-                    .collect(),
-                title: row.title,
-                detail: row.detail,
-                icon: row.icon,
-                app_icon: row.app_icon,
+                    .collect();
+                RowView { actions, title: row.title, detail: row.detail, icon: row.icon, app_icon: row.app_icon }
             })
             .collect();
-        built.rows.insert(id, live);
+        for removed in old.into_values() {
+            built.actions.remove(&removed);
+        }
+        built.rows.insert(id, LiveRows { actions: kept });
         views
     }
 
-    /// A Group's reading: rebuilt only when the set of labels changed (so a slider being dragged survives), then
-    /// each child read in order until one fails, as the Python group refreshed its own refreshers.
+    /// A Group's reading: keeps the [`ControlId`] of every child that stayed (same label, description, and control
+    /// shape) while replacing its underlying [`Control`] closure so recreated backend streams (e.g. App volumes)
+    /// are never driven through stale closures (`#362`).
     fn group(&self, page: &str, id: ControlId, controls: Vec<Control>, editing: &[ControlId]) -> Value {
-        let labels: Vec<String> = controls.iter().map(|c| c.label().to_owned()).collect();
         let (rebuilt, children) = {
             let mut built = self.built.borrow_mut();
             let Some(built) = built.get_mut(page) else {
                 return Value::Group { rebuilt: None, children: Vec::new(), problem: None };
             };
-            let same = built.groups.get(&id).is_some_and(|g| g.labels == labels);
-            if same {
-                (None, built.groups.get(&id).map_or_default(|g| g.children.clone()))
-            } else {
-                let old = built.groups.get(&id).map_or_default(|g| g.children.clone());
-                for child in old {
-                    built.remove(child);
-                }
-                let views: Vec<ControlView> = controls.into_iter().map(|c| built.add(c, false)).collect();
-                let children: Vec<ControlId> = views.iter().map(|v| v.id).collect();
-                built.groups.insert(id, LiveGroup { labels, children: children.clone() });
-                (Some(views), children)
+            let prev = built.groups.remove(&id).unwrap_or(LiveGroup { by_key: HashMap::new(), children: Vec::new() });
+            let mut old_by_key = prev.by_key;
+            let old_children = prev.children;
+
+            let mut label_counts: HashMap<String, usize> = HashMap::new();
+            let mut new_by_key: HashMap<GroupKey, LiveGroupChild> = HashMap::new();
+            let mut views: Vec<ControlView> = Vec::with_capacity(controls.len());
+            let mut new_children: Vec<ControlId> = Vec::with_capacity(controls.len());
+            let mut structure_changed = false;
+
+            for control in controls {
+                let label = control.label().to_owned();
+                let occ = *label_counts.entry(label.clone()).and_modify(|n| *n += 1).or_insert(0);
+                let key = (label, occ);
+                let reusable = old_by_key.get(&key).is_some_and(|existing| {
+                    built.controls.get(&existing.id).is_some_and(|prev_ctrl| same_control_shape(prev_ctrl, &control))
+                });
+                let (child_id, view) = if reusable && let Some(existing) = old_by_key.remove(&key) {
+                    built.controls.insert(existing.id, control);
+                    (existing.id, existing.view)
+                } else {
+                    structure_changed = true;
+                    let view = built.add(control, false);
+                    (view.id, view)
+                };
+                new_children.push(child_id);
+                new_by_key.insert(key, LiveGroupChild { id: child_id, view: view.clone() });
+                views.push(view);
             }
+
+            for removed in old_by_key.into_values() {
+                structure_changed = true;
+                built.remove(removed.id);
+            }
+
+            if new_children != old_children {
+                structure_changed = true;
+            }
+            built.groups.insert(id, LiveGroup { by_key: new_by_key, children: new_children.clone() });
+            (structure_changed.then_some(views), new_children)
         };
         let mut read = Vec::new();
         let mut problem = None;
@@ -425,31 +478,76 @@ impl Registry {
     }
 }
 
+/// Whether two [`Control`]s produce identical GTK widgets (same label, description, and static kind configuration),
+/// so an existing widget and [`ControlId`] can be kept while its closures are refreshed.
+fn same_control_shape(old: &Control, new: &Control) -> bool {
+    if old.label() != new.label() || old.description() != new.description() {
+        return false;
+    }
+    match (old, new) {
+        (Control::Toggle(_), Control::Toggle(_))
+        | (Control::Choice(_), Control::Choice(_))
+        | (Control::Info(_), Control::Info(_))
+        | (Control::Arrangement(_), Control::Arrangement(_))
+        | (Control::Gallery(_), Control::Gallery(_)) => true,
+        (Control::Slider(a), Control::Slider(b)) => {
+            a.minimum.to_bits() == b.minimum.to_bits()
+                && a.maximum.to_bits() == b.maximum.to_bits()
+                && a.step.to_bits() == b.step.to_bits()
+                && a.unit == b.unit
+        }
+        (Control::Text(a), Control::Text(b)) => {
+            a.placeholder == b.placeholder
+                && a.secret == b.secret
+                && a.file_picker == b.file_picker
+                && a.commit_on_blur == b.commit_on_blur
+        }
+        (Control::Items(a), Control::Items(b)) => a.reorderable == b.reorderable,
+        (Control::Rows(a), Control::Rows(b)) => a.empty == b.empty,
+        (Control::Action(a), Control::Action(b)) => a.destructive == b.destructive,
+        (Control::Group(a), Control::Group(b)) => a.empty == b.empty,
+        // A Meter carries a live `Level` handle (`Rc<Cell<f64>>`): rebuild it so the timer reads the new handle.
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use futures_channel::mpsc;
     use neodesk_core::paths::XdgDirs;
 
     use super::{Desktop, Outbox, Registry};
-    use crate::settings::controls::{PageSpec, Section, build};
-    use crate::settings::view::{Command, Effect};
+    use crate::settings::controls::{PageSpec, Row, RowAction, Section, SettingError, build};
+    use crate::settings::view::{Command, Effect, Input, Value};
 
-    #[test]
-    fn evicted_page_rebuilds_and_emits_page_and_readings_again() {
-        let (tx, mut rx) = mpsc::unbounded();
-        let out = Outbox::new(tx);
-        let root = std::env::temp_dir().join("neodesk-settings-rebuild-test");
-        let dirs = XdgDirs {
+    fn test_dirs(tag: &str) -> XdgDirs {
+        let root = std::env::temp_dir().join(format!("neodesk-settings-{tag}-{}", std::process::id()));
+        XdgDirs {
             home: root.clone(),
             config_home: root.join("config"),
             cache_home: root.join("cache"),
             state_home: root.join("state"),
             data_home: root.join("data"),
             runtime_dir: None,
-        };
-        let desktop = Desktop::new(dirs, out.clone());
+        }
+    }
+
+    fn drain(rx: &mut mpsc::UnboundedReceiver<Effect>) -> Vec<Effect> {
+        let mut out = Vec::new();
+        while let Ok(eff) = rx.try_recv() {
+            out.push(eff);
+        }
+        out
+    }
+
+    #[test]
+    fn evicted_page_rebuilds_and_emits_page_and_readings_again() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let desktop = Desktop::new(test_dirs("rebuild"), out.clone());
         let spec = PageSpec {
             id: "appearance".to_owned(),
             title: "Appearance".to_owned(),
@@ -466,19 +564,13 @@ mod tests {
 
         // First open builds page + emits readings.
         registry.handle(Command::Build("appearance".to_owned()));
-        let mut first = Vec::new();
-        while let Ok(eff) = rx.try_recv() {
-            first.push(eff);
-        }
+        let first = drain(&mut rx);
         assert!(first.iter().any(|e| matches!(e, Effect::Page(v) if v.id == "appearance")));
         assert!(first.iter().any(|e| matches!(e, Effect::Readings { page, .. } if page == "appearance")));
 
         // Simulate idle eviction followed by reopening Settings: rebuilding the same page MUST emit fresh Page + Readings.
         registry.handle(Command::Build("appearance".to_owned()));
-        let mut second = Vec::new();
-        while let Ok(eff) = rx.try_recv() {
-            second.push(eff);
-        }
+        let second = drain(&mut rx);
         assert!(
             second.iter().any(|e| matches!(e, Effect::Page(v) if v.id == "appearance")),
             "rebuilding an evicted page must emit Effect::Page"
@@ -487,5 +579,308 @@ mod tests {
             second.iter().any(|e| matches!(e, Effect::Readings { page, .. } if page == "appearance")),
             "rebuilding an evicted page must emit Effect::Readings"
         );
+    }
+
+    fn extract_rows(effects: Vec<Effect>) -> Vec<crate::settings::view::RowView> {
+        effects
+            .into_iter()
+            .find_map(|e| match e {
+                Effect::Readings { readings, .. } => readings.into_iter().find_map(|(_, r)| match r {
+                    Ok(Value::Rows(rows)) => Some(rows),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("rows reading")
+    }
+
+    #[test]
+    fn rows_keep_stable_action_ids_and_refresh_closures() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let desktop = Desktop::new(test_dirs("rows-stable"), out.clone());
+        let round = Rc::new(Cell::new(0u32));
+        let confirming = Rc::new(Cell::new(false));
+        let invoked = Rc::new(RefCell::new(Vec::<String>::new()));
+
+        let (g, conf, inv) = (Rc::clone(&round), Rc::clone(&confirming), Rc::clone(&invoked));
+        let spec = PageSpec {
+            id: "apps".to_owned(),
+            title: "Apps".to_owned(),
+            icon: "application-x-executable-symbolic".to_owned(),
+            basic: Rc::new(move || {
+                let (g, conf, inv) = (Rc::clone(&g), Rc::clone(&conf), Rc::clone(&inv));
+                vec![Section::new(
+                    "Apps",
+                    vec![build::rows(
+                        "Installed",
+                        Rc::new(move || {
+                            let cur = g.get() + 1;
+                            g.set(cur);
+                            let label = if conf.get() { "Really uninstall" } else { "Uninstall" };
+                            let (inv1, inv2, inv3) = (Rc::clone(&inv), Rc::clone(&inv), Rc::clone(&inv));
+                            Ok(vec![
+                                Row::new(
+                                    "Duplicate",
+                                    "first",
+                                    vec![RowAction::new(label, move || {
+                                        inv1.borrow_mut().push(format!("first-{cur}-{label}"));
+                                        Ok(String::new())
+                                    })],
+                                    "",
+                                ),
+                                Row::new(
+                                    "Duplicate",
+                                    "second",
+                                    vec![RowAction::new("Open", move || {
+                                        inv2.borrow_mut().push(format!("second-{cur}"));
+                                        Ok(String::new())
+                                    })],
+                                    "",
+                                ),
+                                Row::new(
+                                    "Other",
+                                    "steady",
+                                    vec![RowAction::new("Connect", move || {
+                                        inv3.borrow_mut().push(format!("other-{cur}"));
+                                        Ok(String::new())
+                                    })],
+                                    "",
+                                ),
+                            ])
+                        }),
+                        "None",
+                        "",
+                    )],
+                )]
+            }),
+            advanced: Rc::new(Vec::new),
+        };
+        let registry = Registry::new(desktop, vec![spec], out);
+
+        registry.handle(Command::Build("apps".to_owned()));
+        let r1 = extract_rows(drain(&mut rx));
+        registry.handle(Command::Refresh { page: "apps".to_owned(), editing: Vec::new() });
+        let r2 = extract_rows(drain(&mut rx));
+
+        assert_eq!(r1, r2);
+        let (uninstall_id, connect_id) = (r1[0].actions[0].id, r1[2].actions[0].id);
+
+        // Clicking an unchanged ActionId executes the latest (generation 2) closure, not a stale one.
+        registry.handle(Command::RowAction {
+            page: "apps".to_owned(),
+            action: connect_id,
+            text: String::new(),
+            editing: Vec::new(),
+        });
+        let _ = drain(&mut rx);
+        assert_eq!(invoked.borrow().as_slice(), ["other-2"]);
+
+        // Changing "Uninstall" -> "Really uninstall" mints a new ActionId and retires the old one.
+        confirming.set(true);
+        registry.handle(Command::Refresh { page: "apps".to_owned(), editing: Vec::new() });
+        let r3 = extract_rows(drain(&mut rx));
+        assert_ne!(r3[0].actions[0].id, uninstall_id);
+        assert_eq!(r3[2].actions[0].id, connect_id);
+
+        // Stale click for the retired "Uninstall" ActionId does NOT run "Really uninstall", and still answers with Readings.
+        registry.handle(Command::RowAction {
+            page: "apps".to_owned(),
+            action: uninstall_id,
+            text: String::new(),
+            editing: Vec::new(),
+        });
+        assert!(drain(&mut rx).iter().any(|e| matches!(e, Effect::Readings { .. })));
+        assert_eq!(invoked.borrow().as_slice(), ["other-2"]);
+    }
+
+    #[test]
+    fn group_keeps_control_ids_and_replaces_stale_stream_closures() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let desktop = Desktop::new(test_dirs("group-stable"), out.clone());
+        let stream_gen = Rc::new(Cell::new(1u32));
+        let include_second = Rc::new(Cell::new(false));
+        let writes = Rc::new(RefCell::new(Vec::<(u32, f64)>::new()));
+
+        let (sg, with_music, wr) = (Rc::clone(&stream_gen), Rc::clone(&include_second), Rc::clone(&writes));
+        let spec = PageSpec {
+            id: "sound".to_owned(),
+            title: "Sound".to_owned(),
+            icon: "audio-speakers-symbolic".to_owned(),
+            basic: Rc::new(move || {
+                let (sg, with_music, wr) = (Rc::clone(&sg), Rc::clone(&with_music), Rc::clone(&wr));
+                vec![Section::new(
+                    "Apps",
+                    vec![build::group(
+                        "App volumes",
+                        Rc::new(move || {
+                            let cur_stream = sg.get();
+                            let w1 = Rc::clone(&wr);
+                            let mut out = vec![build::slider(
+                                "Firefox",
+                                0.0,
+                                100.0,
+                                1.0,
+                                Rc::new(move || Ok(f64::from(cur_stream * 10))),
+                                Rc::new(move |v| {
+                                    w1.borrow_mut().push((cur_stream, v));
+                                    Ok(())
+                                }),
+                                "%",
+                                "",
+                            )];
+                            if with_music.get() {
+                                let w2 = Rc::clone(&wr);
+                                out.push(build::slider(
+                                    "Music",
+                                    0.0,
+                                    100.0,
+                                    1.0,
+                                    Rc::new(|| Ok(50.0)),
+                                    Rc::new(move |v| {
+                                        w2.borrow_mut().push((99, v));
+                                        Ok(())
+                                    }),
+                                    "%",
+                                    "",
+                                ));
+                            }
+                            Ok(out)
+                        }),
+                        "No apps",
+                        "",
+                    )],
+                )]
+            }),
+            advanced: Rc::new(Vec::new),
+        };
+        let registry = Registry::new(desktop, vec![spec], out);
+        let extract_group = |effects: Vec<Effect>| {
+            effects
+                .into_iter()
+                .find_map(|e| match e {
+                    Effect::Readings { readings, .. } => readings.into_iter().find_map(|(_, r)| match r {
+                        Ok(Value::Group { rebuilt, children, .. }) => Some((rebuilt, children)),
+                        _ => None,
+                    }),
+                    _ => None,
+                })
+                .expect("group reading")
+        };
+
+        registry.handle(Command::Build("sound".to_owned()));
+        let (rebuilt1, children1) = extract_group(drain(&mut rx));
+        let firefox_id = rebuilt1.expect("initial build")[0].id;
+        assert_eq!(children1.len(), 1);
+
+        // Stream 1 ends and stream 2 starts with the exact same label ("Firefox").
+        stream_gen.set(2);
+        registry.handle(Command::Refresh { page: "sound".to_owned(), editing: Vec::new() });
+        let (rebuilt2, children2) = extract_group(drain(&mut rx));
+        assert!(rebuilt2.is_none(), "same label keeps widgets without rebuild");
+        assert_eq!(children2[0].0, firefox_id);
+
+        // Moving the slider under the kept ControlId MUST write to stream 2, not stale stream 1.
+        registry.handle(Command::Set {
+            page: "sound".to_owned(),
+            control: firefox_id,
+            input: Input::Number(75.0),
+            editing: Vec::new(),
+        });
+        let _ = drain(&mut rx);
+        assert_eq!(writes.borrow().as_slice(), [(2, 75.0)]);
+
+        // Adding a sibling ("Music") rebuilds the list while keeping Firefox's ControlId intact.
+        include_second.set(true);
+        registry.handle(Command::Refresh { page: "sound".to_owned(), editing: Vec::new() });
+        let (rebuilt3, _) = extract_group(drain(&mut rx));
+        let views3 = rebuilt3.expect("added child");
+        assert_eq!(views3.len(), 2);
+        assert_eq!(views3[0].id, firefox_id);
+        assert_ne!(views3[1].id, firefox_id);
+    }
+
+    #[test]
+    fn set_rereads_focused_text_field_when_saved_and_preserves_when_refused() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let desktop = Desktop::new(test_dirs("text-reread"), out.clone());
+        let stored = Rc::new(RefCell::new(String::new()));
+        let s_get = Rc::clone(&stored);
+        let s_set = Rc::clone(&stored);
+        let spec = PageSpec {
+            id: "network".to_owned(),
+            title: "Network".to_owned(),
+            icon: "network-wireless-symbolic".to_owned(),
+            basic: Rc::new(move || {
+                let (g, s) = (Rc::clone(&s_get), Rc::clone(&s_set));
+                vec![Section::new(
+                    "Ad blocker",
+                    vec![build::text(
+                        "Allow a site",
+                        Rc::new(move || Ok(g.borrow().clone())),
+                        Rc::new(move |val| {
+                            if val.contains(' ') {
+                                return Err(SettingError("not a web address".to_owned()));
+                            }
+                            s.borrow_mut().clear();
+                            Ok(())
+                        }),
+                        "example.com",
+                        "",
+                    )],
+                )]
+            }),
+            advanced: Rc::new(Vec::new),
+        };
+        let registry = Registry::new(desktop, vec![spec], out);
+        registry.handle(Command::Build("network".to_owned()));
+        let init = drain(&mut rx);
+        let field_id = init
+            .into_iter()
+            .find_map(|e| match e {
+                Effect::Page(v) => Some(v.basic[0].controls[0].id),
+                _ => None,
+            })
+            .expect("field id");
+
+        // Refused save keeps `Value::Text(None)` so typed text stays for editing.
+        registry.handle(Command::Set {
+            page: "network".to_owned(),
+            control: field_id,
+            input: Input::Text("x y".to_owned()),
+            editing: vec![field_id],
+        });
+        let refused = drain(&mut rx);
+        let refused_val = refused.into_iter().find_map(|e| match e {
+            Effect::Readings { readings, .. } => readings.into_iter().find_map(|(id, r)| {
+                (id == field_id).then(|| match r {
+                    Ok(Value::Text(v)) => v,
+                    _ => panic!("expected text value"),
+                })
+            }),
+            _ => None,
+        });
+        assert_eq!(refused_val, Some(None));
+
+        // Successful save re-reads the field (`Value::Text(Some(""))`) even while focused.
+        registry.handle(Command::Set {
+            page: "network".to_owned(),
+            control: field_id,
+            input: Input::Text("shop.example.com".to_owned()),
+            editing: vec![field_id],
+        });
+        let saved = drain(&mut rx);
+        let saved_val = saved.into_iter().find_map(|e| match e {
+            Effect::Readings { readings, .. } => readings.into_iter().find_map(|(id, r)| {
+                (id == field_id).then(|| match r {
+                    Ok(Value::Text(v)) => v,
+                    _ => panic!("expected text value"),
+                })
+            }),
+            _ => None,
+        });
+        assert_eq!(saved_val, Some(Some(String::new())));
     }
 }

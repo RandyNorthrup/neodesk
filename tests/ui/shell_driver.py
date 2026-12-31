@@ -289,6 +289,14 @@ class Shell:
         for name in names:
             self._input(f"{modifier or 'key'} {name}")
 
+    def key_down(self, name: str) -> None:
+        """Hold a key down without releasing it (triggers Wayland key repeat until ``key_up``)."""
+        self._input(f"key-down {name}")
+
+    def key_up(self, name: str) -> None:
+        """Release a key previously pressed with ``key_down``."""
+        self._input(f"key-up {name}")
+
     def type(self, text: str) -> None:
         """Type ``text`` on the keyboard."""
         self._input(f"type {text}")

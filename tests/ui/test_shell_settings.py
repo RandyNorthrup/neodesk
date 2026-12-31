@@ -14,6 +14,7 @@ import datetime as dt
 import json
 import re
 import time
+import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,7 +42,7 @@ from tests.ui.settings_scenery import (
     programs,
     scenery,
 )
-from tests.ui.shell_driver import BINARY, Shell, running, wait_for
+from tests.ui.shell_driver import BINARY, Shell, extents, running, wait_for
 from tests.ui.shell_goldens import CONFIG, PARK
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
@@ -387,8 +388,7 @@ def test_a_secured_network_asks_for_its_password_in_place(implementation: str, t
         assert wait_for(lambda: node(shell, "Password for Cafe Secure") is not None), "Connect asks for it"
         type_into(shell, "Password for Cafe Secure", "short")
         assert wait_for(lambda: node(shell, "a Wi-Fi password has 8 to 63 characters", ("label",)) is not None)
-        assert shell.act_after("Cafe Secure", "Connect")
-        assert wait_for(lambda: node(shell, "Password for Cafe Secure") is not None), "Connect asks again"
+        assert node(shell, "Password for Cafe Secure") is not None, "refused password field stays open for correction"
         type_into(shell, "Password for Cafe Secure", "correct horse")
 
         def added() -> list[tuple[str, list[str]]]:
@@ -396,6 +396,7 @@ def test_a_secured_network_asks_for_its_password_in_place(implementation: str, t
 
         assert wait_for(lambda: len(added()) == 1), "the network was added, once, with its password"
         assert "correct horse" in added()[0][1][0]
+        assert wait_for(lambda: node(shell, "Password for Cafe Secure") is None), "successful action hides its field"
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
@@ -502,3 +503,186 @@ def test_brightness_shows_only_for_the_screen_it_lights(tmp_path: Path) -> None:
         choose(shell, ACER, "Up")
         assert wait_for(lambda: node(shell, "2560 \u00d7 1600", MENU) is not None), "the built-in screen again"
         assert wait_for(brightness), "its Brightness row is back"
+
+
+def focused_node(shell: Shell) -> dict[str, Any] | None:
+    """The currently focused showing node in ``shell``'s accessibility tree."""
+    return next((n for n in shell.tree() if n["focused"] and n["showing"]), None)
+
+
+def test_list_refresh_keeps_password_focus_and_scroll_position(tmp_path: Path) -> None:
+    """Live refreshes keep half-typed row passwords, Remove keeps focus/scroll, and Move repeats cleanly (#362)."""
+    with session(tmp_path, None) as run:
+        shell = run.shell
+        # 1. Half-typed password survives a live NetworkManager refresh (another AP's strength changes).
+        run.world.add_vpn("Work", "33333333-3333-4333-8333-333333333333")
+        open_page(shell, "network", "Cafe Secure")
+        assert shell.act_after("Cafe Secure", "Connect")
+        assert wait_for(lambda: node(shell, "Password for Cafe Secure") is not None)
+        assert wait_for(lambda: (f := focused_node(shell)) is not None and f["name"] == "Password for Cafe Secure")
+        shell.type("correct ")
+        run.world.add_access_point("nearby", "Nearby Guest", 95)
+        assert wait_for(lambda: node(shell, "Nearby Guest", ("label",)) is not None), "Network page refreshed live"
+        after_refresh = focused_node(shell)
+        assert after_refresh is not None, "live refresh cleared keyboard focus"
+        assert after_refresh["name"] == "Password for Cafe Secure", (
+            f"live refresh stole focus from password field: {after_refresh!r}"
+        )
+        shell.type("horse")
+        shell.key("Return")
+
+        def added() -> list[tuple[str, list[str]]]:
+            return [c for c in mock_calls(run.world)[NM_PATH] if c[0] == "AddAndActivateConnection"]
+
+        assert wait_for(lambda: len(added()) == 1), "password split across a live refresh succeeded whole"
+        assert "correct horse" in added()[0][1][0], f"password lost characters across refresh: {added()[0][1][0]!r}"
+        assert wait_for(lambda: node(shell, "Password for Cafe Secure") is None), "accepted password field hides"
+
+        # 2. Removing from a 2-row list keeps focus on the replacement Remove button; removing the last row
+        # keeps focus at the list (not jumping into Import a VPN file) without scrolling the page.
+        assert wait_for(lambda: node(shell, "Office", ("label",)) is not None)
+        assert wait_for(lambda: node(shell, "Work", ("label",)) is not None)
+        tab_to(shell, "Remove", ("button",), forward=True)
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "Office", ("label",)) is None), "first VPN removed"
+        assert wait_for(lambda: (f := focused_node(shell)) is not None and f["name"] == "Remove"), (
+            f"focus did not move to replacement Remove button: {focused_node(shell)!r}"
+        )
+        vpn_heading = node(shell, "VPNs", ("label",))
+        assert vpn_heading is not None
+        vpn_y_before = extents(vpn_heading)[1]
+
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "No VPN set up", ("label",)) is not None), "last VPN removed"
+        empty_focus = focused_node(shell)
+        assert empty_focus is not None, "removing last row cleared keyboard focus"
+        assert empty_focus["role"] != "text", f"removing last row jumped focus into a text field: {empty_focus!r}"
+        assert empty_focus["name"] == "VPNs", f"removing last row did not keep focus at the VPNs list: {empty_focus!r}"
+        vpn_heading_after = node(shell, "VPNs", ("label",))
+        assert vpn_heading_after is not None
+        assert abs(extents(vpn_heading_after)[1] - vpn_y_before) <= 8, (
+            f"page scrolled unexpectedly after removing last row: {vpn_y_before} -> {extents(vpn_heading_after)[1]}"
+        )
+
+        # 3. Reordering an Items list twice with the keyboard keeps focus on the Move button across both presses.
+        shell.configure(
+            CONFIG.replace(
+                'pinned = ["test-browser.desktop", "test-calculator.desktop"]',
+                'pinned = ["test-browser.desktop", "test-calculator.desktop", "test-terminal.desktop"]',
+            )
+        )
+        open_page(shell, "dock", "Pinned apps, left to right")
+        assert wait_for(lambda: node(shell, "Move test-terminal.desktop up", ("button",)) is not None)
+        tab_to(shell, "Move test-terminal.desktop up", ("button",))
+        shell.key("Return")
+
+        def pinned() -> list[str]:
+            return list(tomllib.loads((run.home / WRITTEN[0]).read_text(encoding="utf-8"))["dock"]["pinned"])
+
+        assert wait_for(
+            lambda: pinned() == ["test-browser.desktop", "test-terminal.desktop", "test-calculator.desktop"]
+        ), f"first Move up press reordered list: {pinned()!r}"
+        after_move = focused_node(shell)
+        assert after_move is not None, "Move up cleared keyboard focus after first press"
+        assert after_move["name"] == "Move test-terminal.desktop up", (
+            f"Move up lost focus after first press: {after_move!r}"
+        )
+        shell.key("Return")
+        assert wait_for(
+            lambda: pinned() == ["test-terminal.desktop", "test-browser.desktop", "test-calculator.desktop"]
+        ), f"second Move up press worked without re-focusing: {pinned()!r}"
+
+
+def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Path) -> None:
+    """Holding Return on Uninstall switches focus to Really uninstall without confirming by key repeat (#362, #363)."""
+    home = tmp_path / "home"
+    prepare_home(home)
+    uninstall_log = tmp_path / "compat-uninstall.log"
+    fake_compat = f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{uninstall_log}"\nexit 0\n'
+    demo_desktop = "[Desktop Entry]\nType=Application\nName=Demo Viewer\nExec=/bin/true\n"
+    with (
+        scenery(tmp_path) as world,
+        running(
+            tmp_path,
+            CONFIG,
+            extra_env=world.env(),
+            apps={"neodesk-android-demo.viewer.desktop": demo_desktop},
+            programs=programs() | {"neodesk-compat": fake_compat},
+            prepare=world.prepare,
+        ) as shell,
+    ):
+        shell.pointer(*PARK)
+        assert wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
+        open_page(shell, "installed-apps", "Search apps")
+        assert wait_for(lambda: node(shell, "Demo Viewer", ("label",)) is not None)
+        tab_to(shell, "Uninstall", ("button",))
+
+        # Hold Return down past Sway's 600 ms key-repeat delay: repeat events must NOT confirm Really uninstall.
+        shell.key_down("Return")
+        try:
+            assert wait_for(lambda: node(shell, "Really uninstall", ("button",)) is not None), (
+                "first press armed Really uninstall"
+            )
+            time.sleep(1.0)
+        finally:
+            shell.key_up("Return")
+
+        assert not uninstall_log.exists(), f"held Return auto-confirmed uninstall: {uninstall_log.read_text()}"
+        cur = focused_node(shell)
+        assert cur is not None, "Really uninstall cleared keyboard focus"
+        assert cur["name"] == "Really uninstall", f"Really uninstall lost keyboard focus: {cur!r}"
+        # Success/info banner shows and dismisses itself after ~4 s (#363).
+        assert wait_for(lambda: node(shell, "Press Really uninstall to remove Demo Viewer", ("label",)) is not None)
+        assert wait_for(
+            lambda: node(shell, "Press Really uninstall to remove Demo Viewer", ("label",)) is None,
+            timeout=8.0,
+        ), "informational banner did not auto-dismiss (#363)"
+
+        # A fresh Return press after release confirms the uninstall.
+        shell.key("Return")
+        assert wait_for(
+            lambda: uninstall_log.exists() and "demo.viewer" in uninstall_log.read_text(encoding="utf-8")
+        ), "fresh Return press did not confirm Really uninstall"
+
+
+def test_messages_clear_and_saved_text_field_updates_while_focused(tmp_path: Path) -> None:
+    """Saved focused fields update in place (#364), refused text stays, and errors clear on close/switch (#363)."""
+    with session(tmp_path, None) as run:
+        shell = run.shell
+        # 1. Saved value updates focused text field (#364): surrounding whitespace trimmed by backend shows at once.
+        open_page(shell, "about", "Device name")
+        type_into(shell, "Device name", "  Study Laptop  ", forward=True)
+        assert wait_for(
+            lambda: (
+                (f := focused_node(shell)) is not None
+                and f["name"] == "Device name"
+                and f.get("text") == "Study Laptop"
+            )
+        ), f"saved value did not update focused field: {focused_node(shell)!r}"
+
+        # 2. Refused text stays in focused field (#364), and error clears on page switch and on close/reopen (#363).
+        open_page(shell, "wallpaper", "Backdrop color")
+        type_into(shell, "Backdrop color", "teal")
+        assert wait_for(lambda: node(shell, "teal is not a color like #0d0809", ("label",)) is not None)
+        focused = focused_node(shell)
+        assert focused is not None, "refused value cleared keyboard focus"
+        assert focused["name"] == "Backdrop color", f"refused value moved focus: {focused!r}"
+        assert focused.get("text") == "teal", f"refused text did not remain in focused field: {focused!r}"
+
+        # Switching to another page and back clears the old error.
+        open_page(shell, "about", "Device name")
+        open_page(shell, "wallpaper", "Backdrop color")
+        time.sleep(SETTLE_S)
+        assert node(shell, "teal is not a color like #0d0809", ("label",)) is None, (
+            "error survived switching to another page and back (#363)"
+        )
+
+        # Closing Settings and reopening on the same page also clears the old error.
+        type_into(shell, "Backdrop color", "teal")
+        assert wait_for(lambda: node(shell, "teal is not a color like #0d0809", ("label",)) is not None)
+        close(shell)
+        open_page(shell, "wallpaper", "Backdrop color")
+        time.sleep(SETTLE_S)
+        assert node(shell, "teal is not a color like #0d0809", ("label",)) is None, (
+            "error came back after closing and reopening Settings (#363)"
+        )

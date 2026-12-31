@@ -207,6 +207,85 @@ fn swipe(pointer: &ZwlrVirtualPointerV1, pixels: i32, now: &dyn Fn() -> u32) {
     pointer.frame();
 }
 
+fn dispatch(
+    words: &[&str],
+    keyboard: &ZwpVirtualKeyboardV1,
+    pointer: &ZwlrVirtualPointerV1,
+    extent: &mut (u32, u32),
+    now: &dyn Fn() -> u32,
+) -> bool {
+    let press = |code: u32, modifiers: u32| {
+        keyboard.modifiers(modifiers, 0, 0, 0);
+        keyboard.key(now(), code, PRESSED);
+        keyboard.key(now(), code, RELEASED);
+        keyboard.modifiers(0, 0, 0, 0);
+    };
+    match words {
+        ["key" | "ctrl" | "shift" | "alt" | "ctrl-shift" | "ctrl-alt" | "shift-alt" | "super", name] => key_code(name)
+            .is_some_and(|code| {
+                press(code, held(words[0]));
+                true
+            }),
+        ["key-down" | "key-up", name] => key_code(name).is_some_and(|code| {
+            let state = if words[0] == "key-down" { PRESSED } else { RELEASED };
+            keyboard.key(now(), code, state);
+            true
+        }),
+        ["type", rest @ ..] => rest.join(" ").chars().all(|c| {
+            character(c).is_some_and(|(code, shift)| {
+                press(code, if shift { SHIFT } else { 0 });
+                true
+            })
+        }),
+        ["move", x, y] => match (x.parse::<u32>(), y.parse::<u32>()) {
+            (Ok(x), Ok(y)) => {
+                let (width, height) = *extent;
+                pointer.motion_absolute(now(), x.min(width - 1), y.min(height - 1), width, height);
+                pointer.frame();
+                true
+            }
+            _ => false,
+        },
+        ["extent", width, height] => match (width.parse::<u32>(), height.parse::<u32>()) {
+            (Ok(width), Ok(height)) if width > 0 && height > 0 => {
+                *extent = (width, height); // `move` positions are then fractions of this (outputs, scales)
+                true
+            }
+            _ => false,
+        },
+        ["swipe", pixels] => pixels.parse::<i32>().is_ok_and(|pixels| {
+            swipe(pointer, pixels, now);
+            true
+        }),
+        ["scroll", steps] => steps.parse::<i32>().is_ok_and(|steps| {
+            for _ in 0..steps.unsigned_abs() {
+                pointer.axis_source(wl_pointer::AxisSource::Wheel);
+                pointer.axis_discrete(
+                    now(),
+                    wl_pointer::Axis::VerticalScroll,
+                    WHEEL_STEP * f64::from(steps.signum()),
+                    steps.signum(),
+                );
+                pointer.frame();
+            }
+            true
+        }),
+        // a modifier held (for a drag: Shift moves, Ctrl copies, Alt links) until "hold none"
+        ["hold", name] => {
+            keyboard.modifiers(if *name == "none" { 0 } else { held(name) }, 0, 0, 0);
+            true
+        }
+        ["press" | "release", name] => button(name).is_some_and(|code| {
+            let state =
+                if words[0] == "press" { wl_pointer::ButtonState::Pressed } else { wl_pointer::ButtonState::Released };
+            pointer.button(now(), code, state);
+            pointer.frame();
+            true
+        }),
+        _ => false,
+    }
+}
+
 fn main() {
     let connection = Connection::connect_to_env().unwrap_or_else(|err| panic!("no Wayland display: {err}"));
     let mut queue = connection.new_event_queue();
@@ -231,80 +310,12 @@ fn main() {
     queue.roundtrip(&mut state).unwrap_or_else(|err| panic!("{err}"));
     let started = Instant::now();
     let now = || u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
-    let press = |code: u32, modifiers: u32| {
-        keyboard.modifiers(modifiers, 0, 0, 0);
-        keyboard.key(now(), code, PRESSED);
-        keyboard.key(now(), code, RELEASED);
-        keyboard.modifiers(0, 0, 0, 0);
-    };
     println!("ready");
     let mut extent = (WIDTH, HEIGHT);
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let words: Vec<&str> = line.splitn(3, ' ').collect();
-        let done = match words.as_slice() {
-            ["key" | "ctrl" | "shift" | "alt" | "ctrl-shift" | "ctrl-alt" | "shift-alt" | "super", name] => {
-                key_code(name).is_some_and(|code| {
-                    press(code, held(words[0]));
-                    true
-                })
-            }
-            ["type", rest @ ..] => rest.join(" ").chars().all(|c| {
-                character(c).is_some_and(|(code, shift)| {
-                    press(code, if shift { SHIFT } else { 0 });
-                    true
-                })
-            }),
-            ["move", x, y] => match (x.parse::<u32>(), y.parse::<u32>()) {
-                (Ok(x), Ok(y)) => {
-                    let (width, height) = extent;
-                    pointer.motion_absolute(now(), x.min(width - 1), y.min(height - 1), width, height);
-                    pointer.frame();
-                    true
-                }
-                _ => false,
-            },
-            ["extent", width, height] => match (width.parse::<u32>(), height.parse::<u32>()) {
-                (Ok(width), Ok(height)) if width > 0 && height > 0 => {
-                    extent = (width, height); // `move` positions are then fractions of this (outputs, scales)
-                    true
-                }
-                _ => false,
-            },
-            ["swipe", pixels] => pixels.parse::<i32>().is_ok_and(|pixels| {
-                swipe(&pointer, pixels, &now);
-                true
-            }),
-            ["scroll", steps] => steps.parse::<i32>().is_ok_and(|steps| {
-                for _ in 0..steps.unsigned_abs() {
-                    pointer.axis_source(wl_pointer::AxisSource::Wheel);
-                    pointer.axis_discrete(
-                        now(),
-                        wl_pointer::Axis::VerticalScroll,
-                        WHEEL_STEP * f64::from(steps.signum()),
-                        steps.signum(),
-                    );
-                    pointer.frame();
-                }
-                true
-            }),
-            // a modifier held (for a drag: Shift moves, Ctrl copies, Alt links) until "hold none"
-            ["hold", name] => {
-                keyboard.modifiers(if *name == "none" { 0 } else { held(name) }, 0, 0, 0);
-                true
-            }
-            ["press" | "release", name] => button(name).is_some_and(|code| {
-                let state = if words[0] == "press" {
-                    wl_pointer::ButtonState::Pressed
-                } else {
-                    wl_pointer::ButtonState::Released
-                };
-                pointer.button(now(), code, state);
-                pointer.frame();
-                true
-            }),
-            _ => false,
-        };
+        let done = dispatch(&words, &keyboard, &pointer, &mut extent, &now);
         queue.roundtrip(&mut state).unwrap_or_else(|err| panic!("{err}"));
         println!("{}", if done { "ok" } else { "unknown" });
     }

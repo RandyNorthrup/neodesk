@@ -10,7 +10,7 @@
 //! rewritten.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -31,6 +31,8 @@ pub const SLIDER_WIDTH_PX: i32 = 220;
 pub const COMPACT_SLIDER_WIDTH_PX: i32 = 110;
 /// How often a meter reads its level.
 pub const METER_INTERVAL_MS: u64 = 100;
+/// How long an informational/success status banner stays before dismissing itself (`#363`).
+pub const MESSAGE_DISMISS_MS: u64 = 4_000;
 /// An app icon's size in a row.
 pub const APP_ICON_PX: i32 = 32;
 /// A text field's width: a path or a font name read whole (GTK's default shows ~20 characters).
@@ -38,6 +40,47 @@ pub const TEXT_WIDTH_CHARS: i32 = 34;
 
 /// Sends a command to Settings' thread.
 pub type Send = Rc<dyn Fn(Command)>;
+
+/// Stable key for an item or dynamic row across refreshes: `(name, occurrence)`.
+type Keyed = (String, usize);
+
+/// What command is expected to produce the next [`Effect::Readings`] reply.
+#[derive(Clone, Copy)]
+enum PendingCommand {
+    Refresh,
+    Set(ControlId),
+    RowAction(ActionIdOf),
+}
+
+/// Live GTK widgets of one row inside a [`Kind::Items`] list.
+struct ItemRowWidgets {
+    row: gtk::Box,
+    label: gtk::Label,
+    index: Rc<Cell<usize>>,
+    buttons: Vec<gtk::Button>,
+}
+
+/// Live GTK widgets of one action button (and optional inline text/password field) in a [`Kind::Rows`] line.
+struct RowActionWidgets {
+    view: RowActionView,
+    widget: gtk::Widget,
+    button: gtk::Button,
+    entry: Option<gtk::Widget>,
+}
+
+/// Live GTK widgets of one line inside a [`Kind::Rows`] list.
+struct DynamicRowWidgets {
+    title: String,
+    detail: String,
+    icon: String,
+    app_icon: String,
+    line: gtk::Box,
+    icon_widget: Option<gtk::Image>,
+    app_icon_widget: Option<gtk::Image>,
+    text_box: gtk::Box,
+    detail_label: Option<gtk::Label>,
+    actions: Vec<RowActionWidgets>,
+}
 
 /// What one control is on screen.
 enum Widget {
@@ -57,14 +100,21 @@ enum Widget {
     Text {
         entry: gtk::Entry,
         file_picker_wrap: Option<gtk::Box>,
+        last_sent: Rc<RefCell<String>>,
     },
     Items {
         holder: gtk::Box,
         reorderable: bool,
+        all: Rc<RefCell<Vec<String>>>,
+        last_items: RefCell<Option<Vec<(String, String)>>>,
+        live_rows: RefCell<Vec<(Keyed, ItemRowWidgets)>>,
     },
     Rows {
         holder: gtk::Box,
         empty: String,
+        last_rows: RefCell<Option<Vec<RowView>>>,
+        live_rows: RefCell<Vec<(Keyed, DynamicRowWidgets)>>,
+        empty_label: RefCell<Option<gtk::Label>>,
     },
     Info {
         value: gtk::Label,
@@ -77,6 +127,8 @@ enum Widget {
     Group {
         holder: gtk::Box,
         empty: String,
+        live_children: RefCell<Vec<(ControlId, gtk::Box)>>,
+        empty_label: RefCell<Option<gtk::Label>>,
     },
     Arrangement {
         view: ArrangementView,
@@ -101,22 +153,27 @@ struct Inner {
     pinned: gtk::Box,
     body: gtk::Box,
     message: gtk::Label,
+    message_timer: RefCell<Option<glib::SourceId>>,
     send: Send,
     widgets: RefCell<HashMap<ControlId, Widget>>,
     /// The sliders' rows, shown or hidden by what each reads ([`Value::Hidden`]).
     slider_rows: RefCell<HashMap<ControlId, gtk::Box>>,
     /// Rows with wide controls (text entries, dropdowns, sliders, meters) that stack vertically on compact sheets.
-    stackable_rows: RefCell<Vec<gtk::Box>>,
+    stackable_rows: RefCell<HashMap<ControlId, gtk::Box>>,
     /// Row title labels that wrap only on compact portrait/zoomed sheets (keeping desktop measurement exact).
-    row_labels: RefCell<Vec<gtk::Label>>,
+    row_labels: RefCell<HashMap<ControlId, gtk::Label>>,
     /// Row description labels whose `width_chars` shrinks only on compact sheets.
-    detail_labels: RefCell<Vec<gtk::Label>>,
+    detail_labels: RefCell<HashMap<ControlId, gtk::Label>>,
     /// The text fields, to tell Settings' thread which are being typed in.
     entries: RefCell<Vec<(ControlId, gtk::Entry)>>,
     /// Changes sent and not yet answered, by control.
     in_flight: RefCell<HashMap<ControlId, u32>>,
-    /// For each command sent that is answered with a reading, the control it changed (None: a plain refresh).
-    expected: RefCell<VecDeque<Option<ControlId>>>,
+    /// For each command sent that is answered with a reading, what triggered it.
+    expected: RefCell<VecDeque<PendingCommand>>,
+    /// Hardware keycodes currently pressed on this page, so held-Enter key repeats never auto-confirm destructive buttons (`#362`).
+    keys_held: RefCell<HashSet<u32>>,
+    /// Whether the current capture-phase key-pressed event is an auto-repeat of a held key.
+    last_key_was_repeat: Cell<bool>,
     built: Cell<bool>,
     /// Its first reading has been applied.
     ready: Cell<bool>,
@@ -179,19 +236,22 @@ impl Page {
         let page = Self {
             inner: Rc::new(Inner {
                 id: id.to_owned(),
-                root,
+                root: root.clone(),
                 pinned,
                 body,
                 message,
+                message_timer: RefCell::new(None),
                 send,
                 widgets: RefCell::new(HashMap::new()),
                 slider_rows: RefCell::new(HashMap::new()),
-                stackable_rows: RefCell::new(Vec::new()),
-                row_labels: RefCell::new(Vec::new()),
-                detail_labels: RefCell::new(Vec::new()),
+                stackable_rows: RefCell::new(HashMap::new()),
+                row_labels: RefCell::new(HashMap::new()),
+                detail_labels: RefCell::new(HashMap::new()),
                 entries: RefCell::new(Vec::new()),
                 in_flight: RefCell::new(HashMap::new()),
                 expected: RefCell::new(VecDeque::new()),
+                keys_held: RefCell::new(HashSet::new()),
+                last_key_was_repeat: Cell::new(false),
                 built: Cell::new(false),
                 ready: Cell::new(false),
                 prepared: Cell::new(false),
@@ -200,7 +260,36 @@ impl Page {
                 has_pinned: Cell::new(false),
             }),
         };
-        page.inner.expected.borrow_mut().push_back(None); // the build's first refresh
+        // Track held hardware keycodes at the page root (Capture runs outer-to-inner before button controllers)
+        // so auto-repeated Enter/Space presses can never accidentally confirm a destructive button (`#362`).
+        let root_keys = gtk::EventControllerKey::new();
+        root_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak_press = Rc::downgrade(&page.inner);
+        root_keys.connect_key_pressed(move |_, _, keycode, _| {
+            if let Some(inner) = weak_press.upgrade() {
+                let repeated = !inner.keys_held.borrow_mut().insert(keycode);
+                inner.last_key_was_repeat.set(repeated);
+            }
+            glib::Propagation::Proceed
+        });
+        let weak_release = Rc::downgrade(&page.inner);
+        root_keys.connect_key_released(move |_, _, keycode, _| {
+            if let Some(inner) = weak_release.upgrade() {
+                inner.keys_held.borrow_mut().remove(&keycode);
+                inner.last_key_was_repeat.set(false);
+            }
+        });
+        root.add_controller(root_keys);
+        let root_focus = gtk::EventControllerFocus::new();
+        let weak_leave = Rc::downgrade(&page.inner);
+        root_focus.connect_leave(move |_| {
+            if let Some(inner) = weak_leave.upgrade() {
+                inner.keys_held.borrow_mut().clear();
+                inner.last_key_was_repeat.set(false);
+            }
+        });
+        root.add_controller(root_focus);
+        page.inner.expected.borrow_mut().push_back(PendingCommand::Refresh); // the build's first refresh
         (page.inner.send)(Command::Build(id.to_owned()));
         page
     }
@@ -226,14 +315,14 @@ impl Page {
         let width = if compact { COMPACT_SLIDER_WIDTH_PX } else { SLIDER_WIDTH_PX };
         let width_chars = if compact { 1 } else { -1 };
         self.inner.message.set_width_chars(width_chars);
-        for label in self.inner.row_labels.borrow().iter() {
+        for label in self.inner.row_labels.borrow().values() {
             label.set_wrap(compact);
             label.set_width_chars(width_chars);
         }
-        for label in self.inner.detail_labels.borrow().iter() {
+        for label in self.inner.detail_labels.borrow().values() {
             label.set_width_chars(width_chars);
         }
-        for row in self.inner.stackable_rows.borrow().iter() {
+        for row in self.inner.stackable_rows.borrow().values() {
             row.set_orientation(if compact { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
             row.set_spacing(if compact { 6 } else { ROW_SPACING });
         }
@@ -241,7 +330,7 @@ impl Page {
             match widget {
                 Widget::Slider { scale, .. } => scale.set_size_request(width, -1),
                 Widget::Meter { bar, .. } => bar.set_size_request(width, -1),
-                Widget::Text { entry, file_picker_wrap } => {
+                Widget::Text { entry, file_picker_wrap, .. } => {
                     entry.set_width_chars(entry_width_chars(compact, file_picker_wrap.is_some()));
                     entry.set_hexpand(compact || file_picker_wrap.is_some());
                     if let Some(wrap) = file_picker_wrap {
@@ -324,7 +413,7 @@ impl Page {
         if !self.inner.built.get() && self.inner.expected.borrow().is_empty() {
             return;
         }
-        self.inner.expected.borrow_mut().push_back(None);
+        self.inner.expected.borrow_mut().push_back(PendingCommand::Refresh);
         (self.inner.send)(Command::Refresh { page: self.inner.id.clone(), editing: self.editing() });
     }
 
@@ -332,6 +421,12 @@ impl Page {
     pub fn set_shown(&self, shown: bool) {
         if shown == self.inner.shown.replace(shown) {
             return;
+        }
+        if !shown {
+            // Clear any banner and held-key state when closing Settings or switching to another page (`#363`).
+            self.show_message(None);
+            self.inner.keys_held.borrow_mut().clear();
+            self.inner.last_key_was_repeat.set(false);
         }
         (self.inner.send)(Command::Shown { page: self.inner.id.clone(), shown });
         for widget in self.inner.widgets.borrow().values() {
@@ -363,8 +458,25 @@ impl Page {
         }
     }
 
-    /// Show (or hide) the page's status banner, styling errors distinctly from neutral/success notices (`#124`).
+    fn cancel_message_timer(&self) {
+        if let Some(source) = self.inner.message_timer.borrow_mut().take() {
+            source.remove();
+        }
+    }
+
+    /// Show (or hide) the page's status banner, styling errors distinctly from neutral/success notices (`#124`, `#363`).
+    ///
+    /// Success notices dismiss themselves after [`MESSAGE_DISMISS_MS`]; errors stay until the next change or until
+    /// Settings closes or switches to another page.
     pub fn show_message(&self, msg: Option<&StatusMessage>) {
+        self.cancel_message_timer();
+        // Do not leave a late message sitting on a page that is already hidden/closed.
+        if msg.is_some() && !self.inner.shown.get() && self.inner.ready.get() {
+            self.inner.message.set_label("");
+            self.inner.message.remove_css_class("settings-message-error");
+            self.inner.message.set_visible(false);
+            return;
+        }
         let text = msg.map_or("", |m| m.text.as_str());
         let is_error = msg.is_some_and(|m| m.is_error);
         self.inner.message.set_label(text);
@@ -374,22 +486,50 @@ impl Page {
             self.inner.message.remove_css_class("settings-message-error");
         }
         self.inner.message.set_visible(!text.is_empty());
+        if !text.is_empty() && !is_error {
+            let weak = Rc::downgrade(&self.inner);
+            let timer = glib::timeout_add_local_once(std::time::Duration::from_millis(MESSAGE_DISMISS_MS), move || {
+                if let Some(inner) = weak.upgrade() {
+                    inner.message_timer.replace(None);
+                    inner.message.set_label("");
+                    inner.message.remove_css_class("settings-message-error");
+                    inner.message.set_visible(false);
+                }
+            });
+            self.inner.message_timer.replace(Some(timer));
+        }
     }
 
     /// Apply what the controls read (after showing or hiding `message`); the first problem is shown.
     pub fn apply(&self, message: Status, readings: Vec<Reading>) {
-        if let Some(Some(changed)) = self.inner.expected.borrow_mut().pop_front()
-            && let Some(count) = self.inner.in_flight.borrow_mut().get_mut(&changed)
-        {
-            *count = count.saturating_sub(1);
-        }
+        let pending = self.inner.expected.borrow_mut().pop_front();
+        let applied_set = match pending {
+            Some(PendingCommand::Set(changed)) => {
+                if let Some(count) = self.inner.in_flight.borrow_mut().get_mut(&changed) {
+                    *count = count.saturating_sub(1);
+                }
+                Some(changed)
+            }
+            _ => None,
+        };
+        let action_succeeded = match (&pending, &message) {
+            (Some(PendingCommand::RowAction(action_id)), Status::Set(Some(StatusMessage { is_error: true, .. }))) => {
+                let _ = action_id;
+                None
+            }
+            (Some(PendingCommand::RowAction(action_id)), _) => Some(*action_id),
+            _ => None,
+        };
         if let Status::Set(message) = message {
             self.show_message(message.as_ref());
+        }
+        if let Some(action_id) = action_succeeded {
+            self.clear_action_entry(action_id);
         }
         let mut problems = Vec::new();
         for (id, reading) in readings {
             match reading {
-                Ok(value) => self.apply_value(id, value, &mut problems),
+                Ok(value) => self.apply_value(id, value, applied_set, &mut problems),
                 Err(problem) if !problem.is_empty() => problems.push(problem),
                 Err(_) => {}
             }
@@ -403,17 +543,40 @@ impl Page {
         }
     }
 
+    /// Clear and hide the inline entry of a row action that succeeded, keeping focus on its button (`#362`).
+    fn clear_action_entry(&self, action_id: ActionIdOf) {
+        let widgets = self.inner.widgets.borrow();
+        for widget in widgets.values() {
+            if let Widget::Rows { live_rows, .. } = widget {
+                for (_, row) in live_rows.borrow().iter() {
+                    for action in &row.actions {
+                        if action.view.id == action_id
+                            && let Some(entry) = &action.entry
+                        {
+                            let had_focus = entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
+                            entry.set_property("text", "");
+                            if had_focus {
+                                action.button.grab_focus();
+                            }
+                            entry.set_visible(false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn changing(&self, id: ControlId) -> bool {
         self.inner.in_flight.borrow().get(&id).is_some_and(|count| *count > 0)
     }
 
-    fn apply_value(&self, id: ControlId, value: Value, problems: &mut Vec<String>) {
+    fn apply_value(&self, id: ControlId, value: Value, applied_set: Option<ControlId>, problems: &mut Vec<String>) {
         if let Value::Group { rebuilt, children, problem } = value {
             if let Some(views) = rebuilt {
                 self.rebuild_group(id, &views);
             }
             for (child, value) in children {
-                self.apply_value(child, value, problems);
+                self.apply_value(child, value, applied_set, problems);
             }
             problems.extend(problem);
             return;
@@ -451,16 +614,25 @@ impl Page {
                 scale.set_value(number);
                 updating.set(false);
             }
-            (Widget::Text { entry, .. }, Value::Text(Some(text))) => {
+            (Widget::Text { entry, last_sent, .. }, Value::Text(Some(text))) => {
                 let editing = entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
-                if !editing && entry.text() != text {
-                    entry.set_text(&text);
+                let saved_for_this =
+                    !changing && applied_set == Some(id) && entry.text().as_str() == last_sent.borrow().as_str();
+                if !editing || saved_for_this {
+                    if entry.text() != text {
+                        entry.set_text(&text);
+                    }
+                    // Keep `last_sent` synced with every programmatic update so `commit_on_blur` never
+                    // sends an unchanged value when focus passes through the field (`#364`).
+                    last_sent.replace(text);
                 }
             }
-            (Widget::Items { holder, reorderable }, Value::Items(items)) => {
-                self.fill_items(id, holder, *reorderable, &items);
+            (Widget::Items { holder, reorderable, all, last_items, live_rows }, Value::Items(items)) => {
+                self.fill_items(id, holder, *reorderable, all, last_items, live_rows, &items);
             }
-            (Widget::Rows { holder, empty }, Value::Rows(rows)) => self.fill_rows(holder, empty, &rows),
+            (Widget::Rows { holder, empty, last_rows, live_rows, empty_label }, Value::Rows(rows)) => {
+                self.fill_rows(holder, empty, last_rows, live_rows, empty_label, &rows);
+            }
             (Widget::Info { value }, Value::Info(text)) => value.set_label(&text),
             (Widget::Arrangement { view }, Value::Arrangement(screens)) => view.refresh(screens),
             (
@@ -544,6 +716,7 @@ impl Page {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("settings-section-card");
         card.set_overflow(gtk::Overflow::Hidden);
+        attach_temporary_focus_reset(card.upcast_ref());
         for (idx, row) in scrolling_rows.into_iter().enumerate() {
             if idx > 0 {
                 let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
@@ -570,7 +743,7 @@ impl Page {
             row.set_spacing(if full_width { 10 } else { 6 });
         }
         if stackable {
-            self.inner.stackable_rows.borrow_mut().push(row.clone());
+            self.inner.stackable_rows.borrow_mut().insert(control.id, row.clone());
         }
         row.add_css_class("settings-row");
         if full_width {
@@ -589,7 +762,7 @@ impl Page {
             .wrap_mode(gtk::pango::WrapMode::WordChar)
             .width_chars(width_chars)
             .build();
-        self.inner.row_labels.borrow_mut().push(title.clone());
+        self.inner.row_labels.borrow_mut().insert(control.id, title.clone());
         text.append(&title);
         if !control.description.is_empty() {
             let detail = gtk::Label::builder()
@@ -600,7 +773,7 @@ impl Page {
                 .width_chars(width_chars)
                 .build();
             detail.add_css_class("settings-detail");
-            self.inner.detail_labels.borrow_mut().push(detail.clone());
+            self.inner.detail_labels.borrow_mut().insert(control.id, detail.clone());
             text.append(&detail);
         }
         row.append(&text);
@@ -672,12 +845,40 @@ impl Page {
                 self.text_widget(id, placeholder, *secret, file_picker.as_ref(), *commit_on_blur)
             }
             Kind::Items { reorderable, .. } => {
-                let holder = gtk::Box::new(gtk::Orientation::Vertical, 4);
-                (holder.clone().upcast(), Widget::Items { holder, reorderable: *reorderable })
+                let holder = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .spacing(4)
+                    .accessible_role(gtk::AccessibleRole::List)
+                    .build();
+                attach_temporary_focus_reset(holder.upcast_ref());
+                (
+                    holder.clone().upcast(),
+                    Widget::Items {
+                        holder,
+                        reorderable: *reorderable,
+                        all: Rc::default(),
+                        last_items: RefCell::new(None),
+                        live_rows: RefCell::new(Vec::new()),
+                    },
+                )
             }
             Kind::Rows { empty } => {
-                let holder = gtk::Box::new(gtk::Orientation::Vertical, 4);
-                (holder.clone().upcast(), Widget::Rows { holder, empty: empty.clone() })
+                let holder = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .spacing(4)
+                    .accessible_role(gtk::AccessibleRole::List)
+                    .build();
+                attach_temporary_focus_reset(holder.upcast_ref());
+                (
+                    holder.clone().upcast(),
+                    Widget::Rows {
+                        holder,
+                        empty: empty.clone(),
+                        last_rows: RefCell::new(None),
+                        live_rows: RefCell::new(Vec::new()),
+                        empty_label: RefCell::new(None),
+                    },
+                )
             }
             Kind::Meter { level } => {
                 let bar = gtk::LevelBar::builder().min_value(0.0).max_value(1.0).valign(gtk::Align::Center).build();
@@ -686,8 +887,21 @@ impl Page {
                 (bar.clone().upcast(), Widget::Meter { bar, level: level.clone(), timer: RefCell::new(None) })
             }
             Kind::Group { empty } => {
-                let holder = gtk::Box::new(gtk::Orientation::Vertical, 4);
-                (holder.clone().upcast(), Widget::Group { holder, empty: empty.clone() })
+                let holder = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .spacing(4)
+                    .accessible_role(gtk::AccessibleRole::Group)
+                    .build();
+                attach_temporary_focus_reset(holder.upcast_ref());
+                (
+                    holder.clone().upcast(),
+                    Widget::Group {
+                        holder,
+                        empty: empty.clone(),
+                        live_children: RefCell::new(Vec::new()),
+                        empty_label: RefCell::new(None),
+                    },
+                )
             }
             Kind::Arrangement => {
                 let (page_move, page_select) = (self.clone(), self.clone());
@@ -710,6 +924,7 @@ impl Page {
                 button.set_valign(gtk::Align::Center);
                 if *destructive {
                     button.add_css_class("settings-danger");
+                    self.guard_destructive_button(&button);
                 }
                 let page = self.clone();
                 button.connect_clicked(move |_| {
@@ -831,9 +1046,9 @@ impl Page {
                 });
             });
             wrap.append(&browse);
-            (wrap.clone().upcast(), Widget::Text { entry, file_picker_wrap: Some(wrap) })
+            (wrap.clone().upcast(), Widget::Text { entry, file_picker_wrap: Some(wrap), last_sent })
         } else {
-            (entry.clone().upcast(), Widget::Text { entry, file_picker_wrap: None })
+            (entry.clone().upcast(), Widget::Text { entry, file_picker_wrap: None, last_sent })
         }
     }
 
@@ -1140,109 +1355,361 @@ impl Page {
     /// The user changed control `id` to `input` (the Python `_apply`: set, show its outcome, refresh).
     fn set(&self, id: ControlId, input: Input) {
         *self.inner.in_flight.borrow_mut().entry(id).or_insert(0) += 1;
-        self.inner.expected.borrow_mut().push_back(Some(id));
+        self.inner.expected.borrow_mut().push_back(PendingCommand::Set(id));
         (self.inner.send)(Command::Set { page: self.inner.id.clone(), control: id, input, editing: self.editing() });
     }
 
     fn row_action(&self, action: ActionIdOf, text: String) {
-        self.inner.expected.borrow_mut().push_back(None);
+        self.inner.expected.borrow_mut().push_back(PendingCommand::RowAction(action));
         (self.inner.send)(Command::RowAction { page: self.inner.id.clone(), action, text, editing: self.editing() });
     }
 
+    /// Block auto-repeated Enter/Space presses from activating a destructive button (`#362`).
+    fn guard_destructive_button(&self, button: &gtk::Button) {
+        let controller = gtk::EventControllerKey::new();
+        controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&self.inner);
+        controller.connect_key_pressed(move |_, key, _, _| {
+            let activates = matches!(
+                key,
+                gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter | gtk::gdk::Key::ISO_Enter | gtk::gdk::Key::space
+            );
+            if activates && weak.upgrade().is_some_and(|inner| inner.last_key_was_repeat.get()) {
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        button.add_controller(controller);
+    }
+
+    /// Drop every map entry belonging to a removed dynamic control (and any nested group children).
+    fn remove_control(&self, id: ControlId) {
+        let removed = self.inner.widgets.borrow_mut().remove(&id);
+        self.inner.slider_rows.borrow_mut().remove(&id);
+        self.inner.stackable_rows.borrow_mut().remove(&id);
+        self.inner.row_labels.borrow_mut().remove(&id);
+        self.inner.detail_labels.borrow_mut().remove(&id);
+        self.inner.entries.borrow_mut().retain(|(cid, _)| *cid != id);
+        self.inner.in_flight.borrow_mut().remove(&id);
+        match removed {
+            Some(Widget::Meter { timer, .. }) => {
+                if let Some(source) = timer.take() {
+                    source.remove();
+                }
+            }
+            Some(Widget::Gallery { hero_live, .. }) => {
+                if let Some((_, media)) = hero_live.borrow_mut().take() {
+                    media.set_playing(false);
+                    media.clear();
+                }
+            }
+            Some(Widget::Group { live_children, .. }) => {
+                let nested: Vec<ControlId> = live_children.borrow().iter().map(|(cid, _)| *cid).collect();
+                for child_id in nested {
+                    self.remove_control(child_id);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn rebuild_group(&self, id: ControlId, views: &[ControlView]) {
-        let (holder, empty) = match self.inner.widgets.borrow().get(&id) {
-            Some(Widget::Group { holder, empty }) => (holder.clone(), empty.clone()),
+        let (holder, empty, old_children, empty_label) = match self.inner.widgets.borrow().get(&id) {
+            Some(Widget::Group { holder, empty, live_children, empty_label }) => (
+                holder.clone(),
+                empty.clone(),
+                std::mem::take(&mut *live_children.borrow_mut()),
+                empty_label.borrow().clone(),
+            ),
             _ => return,
         };
-        while let Some(child) = holder.first_child() {
-            holder.remove(&child);
-        }
-        self.inner.entries.borrow_mut().retain(|(_, entry)| entry.parent().is_some());
+        let mut old_by_id: HashMap<ControlId, gtk::Box> = old_children.into_iter().collect();
+        let mut new_live: Vec<(ControlId, gtk::Box)> = Vec::with_capacity(views.len());
         for view in views {
-            holder.append(&self.row(view));
+            let row = old_by_id.remove(&view.id).unwrap_or_else(|| self.row(view));
+            new_live.push((view.id, row));
         }
-        if views.is_empty() {
-            if empty.is_empty() {
-                if let Some(row) = holder.parent() {
-                    row.set_visible(false);
-                }
-            } else {
-                if let Some(row) = holder.parent() {
-                    row.set_visible(true);
-                }
-                let empty_lbl = gtk::Label::builder().label(empty.as_str()).xalign(0.0).wrap(true).build();
-                empty_lbl.add_css_class("settings-detail");
-                holder.append(&empty_lbl);
+
+        let (desired, next_empty_label): (Vec<gtk::Widget>, Option<gtk::Label>) = if !new_live.is_empty() {
+            if let Some(row) = holder.parent() {
+                row.set_visible(true);
             }
-        } else if let Some(row) = holder.parent() {
-            row.set_visible(true);
+            (new_live.iter().map(|(_, r)| r.clone().upcast()).collect(), None)
+        } else if !empty.is_empty() {
+            if let Some(row) = holder.parent() {
+                row.set_visible(true);
+            }
+            let lbl = empty_label.unwrap_or_else(|| {
+                let lbl = gtk::Label::builder().label(empty.as_str()).xalign(0.0).wrap(true).build();
+                lbl.add_css_class("settings-detail");
+                lbl
+            });
+            lbl.set_label(&empty);
+            (vec![lbl.clone().upcast()], Some(lbl))
+        } else {
+            (Vec::new(), None)
+        };
+
+        let target_rows: Vec<gtk::Box> = new_live.iter().map(|(_, r)| r.clone()).collect();
+        let holder_for_focus = holder.clone();
+        let hides_row = new_live.is_empty() && empty.is_empty();
+        reconcile_children_after(&holder, None, &desired, |old_idx, _| {
+            if let Some(row) = target_rows.get(old_idx).or_else(|| target_rows.last()) {
+                let _ = row.child_focus(gtk::DirectionType::TabForward);
+                return None;
+            }
+            if !hides_row {
+                holder_for_focus.set_focusable(true);
+                return Some(holder_for_focus.upcast());
+            }
+            if let Some(card) = holder_for_focus.parent().and_then(|r| r.parent())
+                && card.is_visible()
+            {
+                card.set_focusable(true);
+                return Some(card);
+            }
+            None
+        });
+        if !new_live.is_empty() {
+            if holder.is_focus() {
+                let _ = new_live[0].1.child_focus(gtk::DirectionType::TabForward);
+            }
+            holder.set_focusable(false);
+        }
+
+        if new_live.is_empty()
+            && empty.is_empty()
+            && let Some(row) = holder.parent()
+        {
+            row.set_visible(false);
+        }
+
+        if let Some(Widget::Group { live_children, empty_label, .. }) = self.inner.widgets.borrow().get(&id) {
+            *live_children.borrow_mut() = new_live;
+            *empty_label.borrow_mut() = next_empty_label;
+        }
+        for removed_id in old_by_id.into_keys() {
+            self.remove_control(removed_id);
         }
     }
 
-    fn fill_items(&self, id: ControlId, holder: &gtk::Box, reorderable: bool, items: &[(String, String)]) {
-        while let Some(child) = holder.first_child() {
-            holder.remove(&child);
+    #[allow(clippy::too_many_arguments)]
+    fn fill_items(
+        &self,
+        id: ControlId,
+        holder: &gtk::Box,
+        reorderable: bool,
+        all: &Rc<RefCell<Vec<String>>>,
+        last_items: &RefCell<Option<Vec<(String, String)>>>,
+        live_rows: &RefCell<Vec<(Keyed, ItemRowWidgets)>>,
+        items: &[(String, String)],
+    ) {
+        if last_items.borrow().as_deref() == Some(items) {
+            return;
         }
-        let all: Vec<String> = items.iter().map(|(item, _)| item.clone()).collect();
+        *last_items.borrow_mut() = Some(items.to_vec());
+        *all.borrow_mut() = items.iter().map(|(item, _)| item.clone()).collect();
+
+        let old_rows = std::mem::take(&mut *live_rows.borrow_mut());
+        let old_buttons: Vec<Vec<gtk::Button>> = old_rows.iter().map(|(_, r)| r.buttons.clone()).collect();
+        let mut old_by_key: HashMap<Keyed, ItemRowWidgets> = old_rows.into_iter().collect();
+
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        let mut new_live: Vec<(Keyed, ItemRowWidgets)> = Vec::with_capacity(items.len());
         for (index, (item, described)) in items.iter().enumerate() {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            row.append(
-                &gtk::Label::builder()
-                    .label(described.as_str())
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .ellipsize(gtk::pango::EllipsizeMode::End)
-                    .width_chars(1)
-                    .build(),
-            );
-            let mut buttons: Vec<(&str, String, Vec<String>)> = Vec::new();
-            if reorderable {
-                buttons.push(("go-up-symbolic", format!("Move {item} up"), moved(&all, index, -1)));
-                buttons.push(("go-down-symbolic", format!("Move {item} down"), moved(&all, index, 1)));
+            let occ = *counts.entry(item.clone()).and_modify(|n| *n += 1).or_insert(0);
+            let key = (item.clone(), occ);
+            let entry = if let Some(existing) = old_by_key.remove(&key) {
+                existing.index.set(index);
+                if existing.label.label().as_str() != described.as_str() {
+                    existing.label.set_label(described);
+                    if let Some(remove_btn) = existing.buttons.last() {
+                        a11y::name(remove_btn, &format!("Remove {described}"), None);
+                    }
+                }
+                existing
+            } else {
+                self.build_item_row(id, reorderable, all, index, item, described)
+            };
+            new_live.push((key, entry));
+        }
+
+        let desired: Vec<gtk::Widget> = new_live.iter().map(|(_, r)| r.row.clone().upcast()).collect();
+        reconcile_children_after(holder, None, &desired, |old_idx, focused| {
+            let btn_idx = old_buttons
+                .get(old_idx)
+                .and_then(|btns| {
+                    btns.iter().position(|b| focused == b.upcast_ref::<gtk::Widget>() || focused.is_ancestor(b))
+                })
+                .unwrap_or(0);
+            if let Some((_, replacement)) = new_live.get(old_idx).or_else(|| new_live.last()) {
+                return replacement
+                    .buttons
+                    .get(btn_idx)
+                    .or_else(|| replacement.buttons.last())
+                    .map(|b| b.clone().upcast());
             }
-            let mut without = all.clone();
-            without.remove(index);
-            buttons.push(("list-remove-symbolic", format!("Remove {described}"), without));
-            for (icon, name, change) in buttons {
+            holder.set_focusable(true);
+            Some(holder.clone().upcast())
+        });
+        if !new_live.is_empty() {
+            if holder.is_focus()
+                && let Some(btn) = new_live[0].1.buttons.first()
+            {
+                btn.grab_focus();
+            }
+            holder.set_focusable(false);
+        }
+        *live_rows.borrow_mut() = new_live;
+    }
+
+    fn build_item_row(
+        &self,
+        id: ControlId,
+        reorderable: bool,
+        all: &Rc<RefCell<Vec<String>>>,
+        index: usize,
+        item: &str,
+        described: &str,
+    ) -> ItemRowWidgets {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let label = gtk::Label::builder()
+            .label(described)
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(1)
+            .build();
+        row.append(&label);
+
+        let index_cell = Rc::new(Cell::new(index));
+        let mut buttons = Vec::new();
+        if reorderable {
+            for (icon, name, step) in [
+                ("go-up-symbolic", format!("Move {item} up"), -1isize),
+                ("go-down-symbolic", format!("Move {item} down"), 1isize),
+            ] {
                 let button = gtk::Button::from_icon_name(icon);
                 a11y::name(&button, &name, None);
-                let page = self.clone();
-                button.connect_clicked(move |_| page.set(id, Input::List(change.clone())));
+                let (page, all_ref, idx_ref) = (self.clone(), Rc::clone(all), Rc::clone(&index_cell));
+                button.connect_clicked(move |_| {
+                    let next = moved(&all_ref.borrow(), idx_ref.get(), step);
+                    page.set(id, Input::List(next));
+                });
                 row.append(&button);
+                buttons.push(button);
             }
-            holder.append(&row);
         }
+        let remove = gtk::Button::from_icon_name("list-remove-symbolic");
+        a11y::name(&remove, &format!("Remove {described}"), None);
+        self.guard_destructive_button(&remove);
+        let (page, all_ref, idx_ref) = (self.clone(), Rc::clone(all), Rc::clone(&index_cell));
+        remove.connect_clicked(move |_| {
+            let mut next = all_ref.borrow().clone();
+            let pos = idx_ref.get();
+            if pos < next.len() {
+                next.remove(pos);
+                page.set(id, Input::List(next));
+            }
+        });
+        row.append(&remove);
+        buttons.push(remove);
+
+        ItemRowWidgets { row, label, index: index_cell, buttons }
     }
 
-    fn fill_rows(&self, holder: &gtk::Box, empty: &str, rows: &[RowView]) {
-        while let Some(child) = holder.first_child() {
-            holder.remove(&child);
+    fn fill_rows(
+        &self,
+        holder: &gtk::Box,
+        empty: &str,
+        last_rows: &RefCell<Option<Vec<RowView>>>,
+        live_rows: &RefCell<Vec<(Keyed, DynamicRowWidgets)>>,
+        empty_label: &RefCell<Option<gtk::Label>>,
+        rows: &[RowView],
+    ) {
+        if last_rows.borrow().as_deref() == Some(rows) {
+            return;
         }
-        if rows.is_empty() {
-            holder.append(&gtk::Label::builder().label(empty).xalign(0.0).wrap(true).build());
-        }
+        *last_rows.borrow_mut() = Some(rows.to_vec());
+
+        let old_rows = std::mem::take(&mut *live_rows.borrow_mut());
+        let old_action_widgets: Vec<Vec<gtk::Widget>> =
+            old_rows.iter().map(|(_, r)| r.actions.iter().map(|a| a.widget.clone()).collect()).collect();
+        let mut old_by_key: HashMap<Keyed, DynamicRowWidgets> = old_rows.into_iter().collect();
+
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        let mut new_live: Vec<(Keyed, DynamicRowWidgets)> = Vec::with_capacity(rows.len());
         for row in rows {
-            holder.append(&self.dynamic_row(row));
+            let occ = *counts.entry(row.title.clone()).and_modify(|n| *n += 1).or_insert(0);
+            let key = (row.title.clone(), occ);
+            let entry = if let Some(mut existing) = old_by_key.remove(&key) {
+                self.update_dynamic_row(&mut existing, row);
+                existing
+            } else {
+                self.build_dynamic_row(row)
+            };
+            new_live.push((key, entry));
         }
+
+        let (desired, next_empty_label): (Vec<gtk::Widget>, Option<gtk::Label>) = if new_live.is_empty() {
+            let lbl = empty_label
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| gtk::Label::builder().label(empty).xalign(0.0).wrap(true).build());
+            lbl.set_label(empty);
+            (vec![lbl.clone().upcast()], Some(lbl))
+        } else {
+            (new_live.iter().map(|(_, r)| r.line.clone().upcast()).collect(), None)
+        };
+
+        reconcile_children_after(holder, None, &desired, |old_idx, focused| {
+            let act_idx = old_action_widgets
+                .get(old_idx)
+                .and_then(|acts| acts.iter().position(|w| focused == w || focused.is_ancestor(w)))
+                .unwrap_or(0);
+            if let Some((_, replacement)) = new_live.get(old_idx).or_else(|| new_live.last()) {
+                return replacement
+                    .actions
+                    .get(act_idx)
+                    .or_else(|| replacement.actions.last())
+                    .map(|a| a.button.clone().upcast());
+            }
+            holder.set_focusable(true);
+            Some(holder.clone().upcast())
+        });
+        if !new_live.is_empty() {
+            if holder.is_focus()
+                && let Some(action) = new_live[0].1.actions.first()
+            {
+                action.button.grab_focus();
+            }
+            holder.set_focusable(false);
+        }
+
+        *empty_label.borrow_mut() = next_empty_label;
+        *live_rows.borrow_mut() = new_live;
     }
 
-    fn dynamic_row(&self, row: &RowView) -> gtk::Box {
+    fn build_dynamic_row(&self, row: &RowView) -> DynamicRowWidgets {
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        if !row.icon.is_empty() {
-            line.append(&gtk::Image::from_icon_name(&row.icon));
-        }
-        if !row.app_icon.is_empty() {
-            let image = match gio::Icon::for_string(&row.app_icon) {
-                Ok(icon) => gtk::Image::from_gicon(&icon),
-                Err(_) => gtk::Image::new(),
-            };
-            image.set_pixel_size(APP_ICON_PX);
-            line.append(&image);
-        }
-        let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+        let icon_widget = if row.icon.is_empty() {
+            None
+        } else {
+            let img = gtk::Image::from_icon_name(&row.icon);
+            line.append(&img);
+            Some(img)
+        };
+        let app_icon_widget = if row.app_icon.is_empty() {
+            None
+        } else {
+            let img = app_icon_image(&row.app_icon);
+            line.append(&img);
+            Some(img)
+        };
+        let text_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
         // Names come from the outside world (network names, device and app names) and can be any length: a long
         // one ends in "…" instead of stretching the sheet or pushing the buttons out of it.
-        text.append(
+        text_box.append(
             &gtk::Label::builder()
                 .label(row.title.as_str())
                 .xalign(0.0)
@@ -1250,7 +1717,9 @@ impl Page {
                 .width_chars(1)
                 .build(),
         );
-        if !row.detail.is_empty() {
+        let detail_label = if row.detail.is_empty() {
+            None
+        } else {
             let detail = gtk::Label::builder()
                 .label(row.detail.as_str())
                 .xalign(0.0)
@@ -1258,22 +1727,115 @@ impl Page {
                 .width_chars(1)
                 .build();
             detail.add_css_class("settings-detail");
-            text.append(&detail);
-        }
-        line.append(&text);
+            text_box.append(&detail);
+            Some(detail)
+        };
+        line.append(&text_box);
+        let mut actions = Vec::with_capacity(row.actions.len());
         for action in &row.actions {
-            line.append(&self.row_button(row, action));
+            let built = self.row_button(row, action);
+            line.append(&built.widget);
+            actions.push(built);
         }
         let name = if row.detail.is_empty() { row.title.clone() } else { format!("{}, {}", row.title, row.detail) };
         a11y::name(&line, &name, None);
-        line
+        DynamicRowWidgets {
+            title: row.title.clone(),
+            detail: row.detail.clone(),
+            icon: row.icon.clone(),
+            app_icon: row.app_icon.clone(),
+            line,
+            icon_widget,
+            app_icon_widget,
+            text_box,
+            detail_label,
+            actions,
+        }
     }
 
-    fn row_button(&self, row: &RowView, action: &RowActionView) -> gtk::Widget {
+    fn update_dynamic_row(&self, existing: &mut DynamicRowWidgets, row: &RowView) {
+        if existing.icon != row.icon {
+            if row.icon.is_empty() {
+                if let Some(img) = existing.icon_widget.take() {
+                    existing.line.remove(&img);
+                }
+            } else if let Some(img) = &existing.icon_widget {
+                img.set_icon_name(Some(&row.icon));
+            } else {
+                let img = gtk::Image::from_icon_name(&row.icon);
+                existing.line.prepend(&img);
+                existing.icon_widget = Some(img);
+            }
+            existing.icon.clone_from(&row.icon);
+        }
+        if existing.app_icon != row.app_icon {
+            if row.app_icon.is_empty() {
+                if let Some(img) = existing.app_icon_widget.take() {
+                    existing.line.remove(&img);
+                }
+            } else if let Some(img) = &existing.app_icon_widget {
+                match gio::Icon::for_string(&row.app_icon) {
+                    Ok(icon) => img.set_from_gicon(&icon),
+                    Err(_) => img.clear(),
+                }
+            } else {
+                let img = app_icon_image(&row.app_icon);
+                existing.line.insert_child_after(&img, existing.icon_widget.as_ref());
+                existing.app_icon_widget = Some(img);
+            }
+            existing.app_icon.clone_from(&row.app_icon);
+        }
+        if existing.detail != row.detail {
+            if row.detail.is_empty() {
+                if let Some(lbl) = existing.detail_label.take() {
+                    existing.text_box.remove(&lbl);
+                }
+            } else if let Some(lbl) = &existing.detail_label {
+                lbl.set_label(&row.detail);
+            } else {
+                let detail = gtk::Label::builder()
+                    .label(row.detail.as_str())
+                    .xalign(0.0)
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .width_chars(1)
+                    .build();
+                detail.add_css_class("settings-detail");
+                existing.text_box.append(&detail);
+                existing.detail_label = Some(detail);
+            }
+            existing.detail.clone_from(&row.detail);
+            let name = if row.detail.is_empty() {
+                existing.title.clone()
+            } else {
+                format!("{}, {}", existing.title, row.detail)
+            };
+            a11y::name(&existing.line, &name, None);
+        }
+
+        let old_actions = std::mem::take(&mut existing.actions);
+        let mut old_by_id: HashMap<ActionIdOf, RowActionWidgets> =
+            old_actions.into_iter().map(|a| (a.view.id, a)).collect();
+        let mut new_actions: Vec<RowActionWidgets> = Vec::with_capacity(row.actions.len());
+        for action in &row.actions {
+            let built = match old_by_id.remove(&action.id) {
+                Some(kept) if kept.view == *action => kept,
+                _ => self.row_button(row, action),
+            };
+            new_actions.push(built);
+        }
+        let desired: Vec<gtk::Widget> = new_actions.iter().map(|a| a.widget.clone()).collect();
+        reconcile_children_after(&existing.line, Some(existing.text_box.upcast_ref()), &desired, |old_act_idx, _| {
+            new_actions.get(old_act_idx).or_else(|| new_actions.last()).map(|a| a.button.clone().upcast())
+        });
+        existing.actions = new_actions;
+    }
+
+    fn row_button(&self, row: &RowView, action: &RowActionView) -> RowActionWidgets {
         let button = gtk::Button::with_label(&action.label);
         a11y::name(&button, &format!("{} {}", action.label, row.title), None);
         if action.destructive {
             button.add_css_class("settings-danger");
+            self.guard_destructive_button(&button);
             if matches!(action.label.as_str(), "Uninstall" | "Really uninstall") {
                 // Keep Uninstall / Really uninstall identical width so Modify never shifts left on click (#124).
                 button.set_width_request(124);
@@ -1283,7 +1845,7 @@ impl Page {
         let Some(hint) = &action.text_hint else {
             let page = self.clone();
             button.connect_clicked(move |_| page.row_action(number, String::new()));
-            return button.upcast();
+            return RowActionWidgets { view: action.clone(), widget: button.clone().upcast(), button, entry: None };
         };
         let holder = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let entry: gtk::Widget = if action.secret {
@@ -1313,8 +1875,79 @@ impl Page {
         }
         holder.append(&entry);
         holder.append(&button);
-        holder.upcast()
+        RowActionWidgets { view: action.clone(), widget: holder.upcast(), button, entry: Some(entry) }
     }
+}
+
+/// Make `desired` the children of `holder` (after `anchor`, or from the start when `anchor` is `None`) without
+/// removing kept widgets from their parent: kept children are only reordered, new children are inserted, keyboard
+/// focus on any leaving child is handed off first, and leaving children are removed last so GTK never jumps focus
+/// or scrolls the page (`#362`).
+fn reconcile_children_after(
+    holder: &gtk::Box,
+    anchor: Option<&gtk::Widget>,
+    desired: &[gtk::Widget],
+    focus_on_leave: impl FnOnce(usize, &gtk::Widget) -> Option<gtk::Widget>,
+) {
+    let mut old_children = Vec::new();
+    let mut cur = anchor.map_or_else(|| holder.first_child(), WidgetExt::next_sibling);
+    while let Some(child) = cur {
+        let next = child.next_sibling();
+        old_children.push(child);
+        cur = next;
+    }
+
+    let focused = holder.root().and_downcast::<gtk::Window>().and_then(|w| GtkWindowExt::focus(&w));
+    let leaving_focus = focused.and_then(|focus| {
+        let idx = old_children.iter().position(|child| focus == *child || focus.is_ancestor(child))?;
+        let kept = desired.contains(&old_children[idx]);
+        (!kept).then_some((idx, focus))
+    });
+
+    let mut prev: Option<gtk::Widget> = anchor.cloned();
+    for widget in desired {
+        if widget.parent().as_ref() != Some(holder.upcast_ref::<gtk::Widget>()) {
+            holder.insert_child_after(widget, prev.as_ref());
+        } else if widget.prev_sibling() != prev {
+            holder.reorder_child_after(widget, prev.as_ref());
+        }
+        prev = Some(widget.clone());
+    }
+
+    if let Some((old_idx, focused_widget)) = leaving_focus
+        && let Some(target) = focus_on_leave(old_idx, &focused_widget)
+    {
+        target.grab_focus();
+    }
+
+    for child in old_children {
+        if !desired.contains(&child) {
+            holder.remove(&child);
+        }
+    }
+}
+
+/// Clear temporary `focusable` on an empty-list placeholder or box once focus leaves it so it never lingers as an
+/// extra Tab stop (`#362`).
+fn attach_temporary_focus_reset(widget: &gtk::Widget) {
+    widget.set_focus_on_click(false);
+    let focus = gtk::EventControllerFocus::new();
+    let weak = widget.downgrade();
+    focus.connect_leave(move |_| {
+        if let Some(widget) = weak.upgrade() {
+            widget.set_focusable(false);
+        }
+    });
+    widget.add_controller(focus);
+}
+
+fn app_icon_image(icon_str: &str) -> gtk::Image {
+    let image = match gio::Icon::for_string(icon_str) {
+        Ok(icon) => gtk::Image::from_gicon(&icon),
+        Err(_) => gtk::Image::new(),
+    };
+    image.set_pixel_size(APP_ICON_PX);
+    image
 }
 
 type ActionIdOf = super::view::ActionId;

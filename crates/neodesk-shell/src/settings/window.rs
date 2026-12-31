@@ -888,7 +888,9 @@ impl Settings {
 
     /// Show `text` on the page on show (an operation that finished later).
     fn show_message(&self, text: &str) {
-        if let Some(page) = self.inner.pages.borrow().get(&self.current()) {
+        if self.is_open()
+            && let Some(page) = self.inner.pages.borrow().get(&self.current())
+        {
             let msg = super::view::StatusMessage::info(text.to_owned());
             page.show_message(Some(&msg));
         }
