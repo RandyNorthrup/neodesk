@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use neodesk_core::adblock::{self, SERVICE_UNIT, SOCKET_UNIT, UPDATE_TIMER};
 
-use crate::security_ops::{private_dns_is_on, release_resolved, use_resolved};
-use crate::{Environment, HelperError, SYSTEMCTL};
+use crate::security_ops::{private_dns_is_on, quiet_systemctl, release_resolved, reload_units_later, use_resolved};
+use crate::{Environment, HelperError};
 
 const UPDATE_UNIT: &str = "neodesk-adblock-update.service";
 /// Switching on fetches a new list if the last one is older than this.
@@ -24,15 +24,14 @@ const LIST_LIFETIME: Duration = Duration::from_hours(7 * 24);
 const MOST_ALLOWED: usize = 1000;
 
 fn systemctl(env: &mut Environment<'_>, args: &[&str]) -> Result<(), HelperError> {
-    let command: Vec<&str> = std::iter::once(SYSTEMCTL).chain(args.iter().copied()).collect();
-    match (env.run)(&command) {
+    match quiet_systemctl(env, args) {
         0 => Ok(()),
         code => Err(HelperError::Failed(format!("systemctl {} exited with status {code}", args.join(" ")))),
     }
 }
 
 fn stop(env: &mut Environment<'_>) -> Result<(), HelperError> {
-    let stopped = systemctl(env, &["disable", "--now", SOCKET_UNIT, UPDATE_TIMER])
+    let stopped = systemctl(env, &["disable", "--now", "--no-reload", SOCKET_UNIT, UPDATE_TIMER])
         // An update that is still running would start the service again.
         .and_then(|()| systemctl(env, &["stop", UPDATE_UNIT, SERVICE_UNIT]));
     if private_dns_is_on(env) { stopped } else { stopped.and(release_resolved(env)) }
@@ -40,10 +39,18 @@ fn stop(env: &mut Environment<'_>) -> Result<(), HelperError> {
 
 /// Switch the ad blocker on or off.
 pub(crate) fn adblock(mode: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    let switched = switch(mode, env);
+    if !matches!(switched, Err(HelperError::Refused(_))) {
+        reload_units_later(env);
+    }
+    switched
+}
+
+fn switch(mode: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
     match mode {
         "on" => {
             let started = use_resolved(env)
-                .and_then(|()| systemctl(env, &["enable", "--now", SOCKET_UNIT, UPDATE_TIMER]))
+                .and_then(|()| systemctl(env, &["enable", "--now", "--no-reload", SOCKET_UNIT, UPDATE_TIMER]))
                 .and_then(|()| systemctl(env, &["start", SERVICE_UNIT]));
             if let Err(err) = started {
                 // Lookups go on as before; the message is about what failed first.
@@ -124,7 +131,9 @@ mod tests {
         }
 
         fn run(&self, argv: &[&str]) -> i32 {
-            let call = argv[1..].join(" ");
+            // What systemctl says would be shown to the user when something fails.
+            assert!(!argv[0].ends_with("/systemctl") || argv.contains(&"--quiet"), "{argv:?}");
+            let call = argv[1..].join(" ").replace(" --quiet --no-warn", "");
             self.calls.borrow_mut().push(call.clone());
             if !self.fails.is_empty() && call.contains(self.fails) {
                 return 1;
@@ -192,6 +201,24 @@ mod tests {
         assert!(!systemd.calls.borrow().iter().any(|call| call.starts_with("stop systemd-resolved")));
     }
 
+    /// systemd needs up to a second to read all units again, and someone waits for the switch.
+    #[test]
+    fn a_switch_waits_for_no_reload_of_systemd() {
+        let dir = tempfile::tempdir().unwrap();
+        let systemd = Systemd::new(dir.path(), false, "");
+        for words in [["adblock", "on"], ["adblock", "off"], ["dns-mode", "quad9"], ["dns-mode", "auto"]] {
+            systemd.calls.borrow_mut().clear();
+            assert_eq!(systemd.act(&words), EXIT_OK);
+            let calls = systemd.calls.borrow();
+            let waits = |call: &&String| {
+                call.starts_with("daemon-reload")
+                    || (call.starts_with("enable") || call.starts_with("disable")) && !call.contains("--no-reload")
+            };
+            assert_eq!(calls.iter().find(waits), None, "{words:?}");
+            assert_eq!(calls.last().unwrap(), "--quiet --no-block --collect /usr/bin/systemctl daemon-reload");
+        }
+    }
+
     #[test]
     fn encrypted_dns_and_the_ad_blocker_leave_each_other_running() {
         let dir = tempfile::tempdir().unwrap();
@@ -211,7 +238,7 @@ mod tests {
     #[test]
     fn a_failed_start_leaves_lookups_as_they_were() {
         let dir = tempfile::tempdir().unwrap();
-        let systemd = Systemd::new(dir.path(), false, "enable --now neodesk-adblock.socket");
+        let systemd = Systemd::new(dir.path(), false, "enable --now --no-reload neodesk-adblock.socket");
         assert_ne!(systemd.act(&["adblock", "on"]), EXIT_OK);
         assert!(!systemd.on() && !systemd.network_manager_uses_resolved() && !*systemd.resolved.borrow());
     }

@@ -84,10 +84,10 @@ fn rule(line: &str) -> Option<Rule<'_>> {
 /// # Errors
 /// The filter has no date.
 pub fn block_list(filter: &str) -> Result<String, String> {
-    let day = filter
+    let mut list = filter
         .lines()
         .find_map(|line| line.strip_prefix("! Last modified: "))
-        .and_then(|date| date.get(..10))
+        .and_then(|time| adblock::date_line(time.trim()))
         .ok_or("the list has no date")?;
     let (mut blocked, mut excepted, mut canceled) = (Vec::new(), Vec::new(), Vec::new());
     for rule in filter.lines().filter_map(rule) {
@@ -101,7 +101,6 @@ pub fn block_list(filter: &str) -> Result<String, String> {
     let canceled = Names::new(canceled);
     let blocked = Names::new(blocked.into_iter().filter(|name| !canceled.contains(name)));
     let covered = |name: &str| name.split_once('.').is_some_and(|(_, parent)| blocked.cover(parent));
-    let mut list = adblock::date_line(day);
     list.push('\n');
     list.push_str(ABOUT);
     for name in Names::new(excepted).iter().filter(|name| blocked.cover(name)) {
@@ -184,7 +183,8 @@ mod tests {
     #[test]
     fn a_filter_becomes_a_short_list_of_names() {
         let list = block_list(FILTER).unwrap();
-        let expected = format!("# date: 2026-12-31\n{ABOUT}!ok.ads.example\nads.example\ntrack.shop.example\n");
+        let expected =
+            format!("# date: 2026-12-31T02:12:00.781Z\n{ABOUT}!ok.ads.example\nads.example\ntrack.shop.example\n");
         assert_eq!(list, expected);
         assert!(block_list("||ads.example^\n").is_err(), "no date");
     }
