@@ -425,6 +425,15 @@ DRILLS = [
         r"home/\.local/state/neodesk/theme-state\.json: every-surface step 0",
     ),
     Drill(
+        "native-theme-skips-absent-hyprland",
+        "theme apply skips Hyprland cleanly when hyprland.lua does not exist, even over SSH (#369)",
+        "crates/neodesk-core/src/theme/apply.rs",
+        "        if !surface.present(ctx) {\n            continue;\n        }\n",
+        "        let _ = surface.present(ctx);\n",
+        _core_test("theme_apply", "hyprland_is_skipped_when_hyprland_lua_is_absent"),
+        r"hyprland_is_skipped_when_hyprland_lua_is_absent.*FAILED",
+    ),
+    Drill(
         "native-windows-order",
         "the native compositor conformance rejects windows not in most-recently-focused order",
         "crates/neodesk-core/src/compositor/hyprland.rs",
