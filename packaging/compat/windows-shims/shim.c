@@ -276,10 +276,10 @@ static LONG WINAPI my_D3DKMTGetProcessSchedulingPriorityClass(HANDLE proc, LONG 
     *prio = InterlockedCompareExchange(&g_d3dkmt_sched_prio, 0, 0);
     return 0; /* STATUS_SUCCESS */
 }
-static LONG WINAPI my_D3DKMTSetProcessSchedulingPriorityBand(HANDLE proc, UINT band)
+static LONG WINAPI my_D3DKMTSetProcessSchedulingPriorityBand(const void *desc)
 {
-    (void)proc; (void)band;
-    return 0; /* STATUS_SUCCESS */
+    (void)desc;
+    return (LONG)0xC0000022; /* STATUS_ACCESS_DENIED */
 }
 
 static const struct patch DELAYPATCHES[] = {
@@ -340,6 +340,8 @@ static pGetModuleFileNameA_t real_GetModuleFileNameA;
 static HMODULE g_ntdll;
 static BOOL g_expose_compat;
 static BOOL g_native_wine_apis;
+static LONG g_native_dpi_apis;
+static LONG g_native_d3dkmt_apis;
 
 #ifndef GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
 #define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT 0x00000002
@@ -2552,11 +2554,20 @@ static void dbg(const char *what, const char *mod, const char *fn)
     OutputDebugStringA(buf);
 }
 
-/* Wine 11.10.272-7+ implements these universal Win32 APIs natively for both 64-bit and 32-bit
- * processes (patch 106), so skip redundant IAT/code patching when running on it while staying
- * backward-compatible on older wine-neodesk builds. */
+/* Wine 11.10.272-7+ implements patch 106 APIs natively, and patch 128 moves EnableNonClientDpiScaling,
+ * InheritWindowMonitor, and the D3DKMT process scheduling priority APIs natively into Wine for both
+ * 64-bit and 32-bit processes (#349), so skip redundant IAT/code patching when running on them while
+ * staying backward-compatible on older wine-neodesk builds. */
 static BOOL handled_natively_by_wine(const char *dll, const char *fn)
 {
+    if (ieq(dll, "user32.dll") &&
+        (strcmp(fn, "EnableNonClientDpiScaling") == 0 || strcmp(fn, "InheritWindowMonitor") == 0))
+        return InterlockedCompareExchange(&g_native_dpi_apis, 0, 0) != 0;
+    if (ieq(dll, "gdi32.dll") &&
+        (strcmp(fn, "D3DKMTSetProcessSchedulingPriorityClass") == 0 ||
+         strcmp(fn, "D3DKMTGetProcessSchedulingPriorityClass") == 0 ||
+         strcmp(fn, "D3DKMTSetProcessSchedulingPriorityBand") == 0))
+        return InterlockedCompareExchange(&g_native_d3dkmt_apis, 0, 0) != 0;
     if (!g_native_wine_apis) return FALSE;
     return (ieq(dll, "oleacc.dll") && strncmp(fn, "CreateStdAccessibleProxy", 24) == 0) ||
            (ieq(dll, "kernel32.dll") &&
@@ -2580,6 +2591,11 @@ static void note_module(HMODULE h, const char *modname)
             real_InternetQueryOptionA = (pInternetQueryOption)real_GetProcAddress(h, "InternetQueryOptionA");
         } else if (ieq(WRAPMODS[m].dll, "user32.dll")) {
             real_CreateWindowExW = (pCreateWindowExW)real_GetProcAddress(h, "CreateWindowExW");
+            if (real_GetProcAddress(h, "InheritWindowMonitor") != NULL)
+                InterlockedExchange(&g_native_dpi_apis, 1);
+        } else if (ieq(WRAPMODS[m].dll, "gdi32.dll")) {
+            if (real_GetProcAddress(h, "D3DKMTGetProcessSchedulingPriorityClass") != NULL)
+                InterlockedExchange(&g_native_d3dkmt_apis, 1);
         } else if (ieq(WRAPMODS[m].dll, "d2d1.dll")) {
             real_D2D1CreateFactory = (pD2D1CreateFactory)real_GetProcAddress(h, "D2D1CreateFactory");
         } else if (ieq(WRAPMODS[m].dll, "dwrite.dll")) {
@@ -2848,6 +2864,13 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         real_GetDllDirectoryA = (pGetDllDirectoryA)GetProcAddress(k32, "GetDllDirectoryA");
         real_GetDllDirectoryW = (pGetDllDirectoryW)GetProcAddress(k32, "GetDllDirectoryW");
         g_native_wine_apis = (GetProcAddress(k32, "SetFileShortNameW") != NULL);
+        HMODULE u32_init = GetModuleHandleA("user32.dll");
+        if (u32_init && real_GetProcAddress && real_GetProcAddress(u32_init, "InheritWindowMonitor") != NULL)
+            InterlockedExchange(&g_native_dpi_apis, 1);
+        HMODULE g32_init = GetModuleHandleA("gdi32.dll");
+        if (g32_init && real_GetProcAddress &&
+            real_GetProcAddress(g32_init, "D3DKMTGetProcessSchedulingPriorityClass") != NULL)
+            InterlockedExchange(&g_native_d3dkmt_apis, 1);
         char expose_buf[16];
         if (GetEnvironmentVariableA("NEODESK_EXPOSE_COMPAT", expose_buf, sizeof(expose_buf)) > 0 &&
             expose_buf[0] != '0' && expose_buf[0] != '\0')

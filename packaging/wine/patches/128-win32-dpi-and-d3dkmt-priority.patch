@@ -1,0 +1,1226 @@
+From: Randy Northrup <randy@neodesk.org>
+Subject: [PATCH] server, win32u, wow64win, user32, gdi32: Implement EnableNonClientDpiScaling, InheritWindowMonitor, and D3DKMT process scheduling priority APIs (#349)
+
+Implements the Win32 DPI and D3DKMT process scheduling priority APIs
+natively in Wine for both 64-bit and 32-bit WoW64 processes, backed by
+wineserver process-owned state and connected to host Vulkan queue global
+priority scheduling, matching Windows 11 (10.0.26300) measurements:
+
+- EnableNonClientDpiScaling (user32 -> NtUserEnableNonClientDpiScaling):
+  tracks WM_NCCREATE dispatch via WIN_IN_NCCREATE and returns TRUE (with
+  GetLastError unchanged) only inside WM_NCCREATE on a per-monitor DPI
+  aware thread, recording WIN_NC_DPI_SCALING for PMv1 non-client DPI
+  scaling; returns FALSE with ERROR_INVALID_WINDOW_HANDLE for NULL,
+  invalid, or destroyed handles, and FALSE with LastError unchanged
+  outside WM_NCCREATE, for non-PM-aware threads, desktop, or other-thread
+  windows.
+- InheritWindowMonitor (user32 -> NtUserInheritWindowMonitor):
+  validates hwnd (rejecting NULL/invalid with ERROR_INVALID_WINDOW_HANDLE
+  and desktop/other-process with FALSE and unchanged LastError) and
+  non-NULL inherit (rejecting invalid with ERROR_INVALID_WINDOW_HANDLE),
+  returning TRUE with no effect for child windows or non-per-monitor-aware
+  threads. For per-monitor top-level windows (visible, hidden, and popups),
+  immediately adopts the source window's effective DPI (chaining if the
+  source itself inherits) across GetDpiForWindow, AdjustWindowRectExForDpi,
+  and WS_CHILD descendants while leaving GetWindowRect, MonitorFromWindow,
+  maximize target, and owned popups unchanged; sends WM_GETDPISCALEDSIZE,
+  WM_DPICHANGED_BEFOREPARENT, WM_DPICHANGED (same top-left, scaled size),
+  and WM_DPICHANGED_AFTERPARENT for PMv2 and WM_DPICHANGED only for PMv1.
+  Keeps inherited DPI across moves/resizes/hide/show while the source stays
+  alive on its original monitor, reverts permanently on the next move or
+  resize after the source moves to another monitor or is destroyed, and
+  reverts immediately on InheritWindowMonitor(a, NULL) or (a, a).
+- WoW64 / Unix-PE message marshaling (dlls/win32u/message.c,
+  dlls/wow64win/user.c): registers WM_DPICHANGED (RECT *) and
+  WM_GETDPISCALEDSIZE (SIZE * in/out) in message_pointer_flags,
+  pack/unpack/reply/callback marshalers, and packed_result_32to64 so 32-bit
+  WoW64 apps receive the real suggested RECT and can return custom scaled
+  SIZE values.
+- D3DKMTSetProcessSchedulingPriorityClass / GetProcessSchedulingPriorityClass
+  (gdi32 -> win32u -> wineserver process->gpu_priority -> win32u Vulkan):
+  stores per-process GPU scheduling priority directly on struct process
+  in wineserver (initialized to NORMAL=2), with get_process_gpu_priority
+  and set_process_gpu_priority placed right after get_process_dpi_context
+  in server/protocol.def (cleanly stacking with patch 130 at --fuzz=0).
+  Enforces Windows 11 handle and access checks, supports full cross-process
+  set/get, preserves GetLastError, and applies non-default priorities to
+  host Vulkan device queues via VK_KHR_global_priority /
+  VK_EXT_global_priority in win32u_vkCreateDevice (with graceful fallback
+  on VK_ERROR_NOT_PERMITTED / VK_ERROR_INITIALIZATION_FAILED).
+- D3DKMTSetProcessSchedulingPriorityBand / GetProcessSchedulingPriorityBand
+  (gdi32 -> NtGdiDdDDISet/GetProcessSchedulingPriorityBand):
+  single pointer parameter (4 bytes on 32-bit stdcall) returning
+  STATUS_ACCESS_DENIED with GetLastError unchanged.
+
+---
+diff --git a/dlls/gdi32/gdi32.spec b/dlls/gdi32/gdi32.spec
+index efe123b..cdb4ede 100644
+--- a/dlls/gdi32/gdi32.spec
++++ b/dlls/gdi32/gdi32.spec
+@@ -121,6 +121,8 @@
+ @ stdcall D3DKMTEnumAdapters(ptr) win32u.NtGdiDdDDIEnumAdapters
+ @ stdcall D3DKMTEnumAdapters2(ptr) win32u.NtGdiDdDDIEnumAdapters2
+ @ stdcall D3DKMTEscape(ptr) win32u.NtGdiDdDDIEscape
++@ stdcall D3DKMTGetProcessSchedulingPriorityBand(ptr) win32u.NtGdiDdDDIGetProcessSchedulingPriorityBand
++@ stdcall D3DKMTGetProcessSchedulingPriorityClass(long ptr) win32u.NtGdiDdDDIGetProcessSchedulingPriorityClass
+ @ stdcall D3DKMTOpenAdapterFromDeviceName(ptr) win32u.NtGdiDdDDIOpenAdapterFromDeviceName
+ @ stdcall D3DKMTOpenAdapterFromGdiDisplayName(ptr)
+ @ stdcall D3DKMTOpenAdapterFromHdc(ptr) win32u.NtGdiDdDDIOpenAdapterFromHdc
+@@ -143,6 +145,8 @@
+ @ stdcall D3DKMTQueryVideoMemoryInfo(ptr) win32u.NtGdiDdDDIQueryVideoMemoryInfo
+ @ stdcall D3DKMTReleaseKeyedMutex(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex
+ @ stdcall D3DKMTReleaseKeyedMutex2(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex2
++@ stdcall D3DKMTSetProcessSchedulingPriorityBand(ptr) win32u.NtGdiDdDDISetProcessSchedulingPriorityBand
++@ stdcall D3DKMTSetProcessSchedulingPriorityClass(long long) win32u.NtGdiDdDDISetProcessSchedulingPriorityClass
+ @ stdcall D3DKMTSetQueuedLimit(ptr) win32u.NtGdiDdDDISetQueuedLimit
+ @ stdcall D3DKMTSetVidPnSourceOwner(ptr) win32u.NtGdiDdDDISetVidPnSourceOwner
+ @ stdcall D3DKMTShareObjects(long ptr ptr long ptr) win32u.NtGdiDdDDIShareObjects
+diff --git a/dlls/user32/sysparams.c b/dlls/user32/sysparams.c
+index da0e9f4..d5c8071 100644
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -779,16 +779,6 @@ BOOL WINAPI IsProcessDPIAware(void)
+     return GetAwarenessFromDpiAwarenessContext( GetThreadDpiAwarenessContext() ) != DPI_AWARENESS_UNAWARE;
+ }
+ 
+-/**********************************************************************
+- *              EnableNonClientDpiScaling   (USER32.@)
+- */
+-BOOL WINAPI EnableNonClientDpiScaling( HWND hwnd )
+-{
+-    FIXME("(%p): stub\n", hwnd);
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
+-}
+-
+ /***********************************************************************
+  *              GetDpiForSystem   (USER32.@)
+  */
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index cb4f819..b6e09bf 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -453,7 +453,7 @@
+ @ stdcall EmptyClipboard() NtUserEmptyClipboard
+ @ stdcall EnableMenuItem(long long long) NtUserEnableMenuItem
+ @ stdcall EnableMouseInPointer(long) NtUserEnableMouseInPointer
+-@ stdcall EnableNonClientDpiScaling(long)
++@ stdcall EnableNonClientDpiScaling(long) NtUserEnableNonClientDpiScaling
+ # @ stub EnableOneCoreTransformMode
+ @ stdcall -import EnableScrollBar(long long long) NtUserEnableScrollBar
+ # @ stub EnableSessionForMMCSS
+@@ -742,7 +742,7 @@
+ @ stdcall InSendMessage()
+ @ stdcall InSendMessageEx(ptr)
+ @ stdcall InflateRect(ptr long long)
+-# @ stub InheritWindowMonitor
++@ stdcall InheritWindowMonitor(long long) NtUserInheritWindowMonitor
+ # @ stub InitDManipHook
+ # @ stub InitializeGenericHidInjection
+ # @ stub InitializeInputDeviceInjection
+diff --git a/dlls/win32u/d3dkmt.c b/dlls/win32u/d3dkmt.c
+index 9f36abb..62d1018 100644
+--- a/dlls/win32u/d3dkmt.c
++++ b/dlls/win32u/d3dkmt.c
+@@ -818,6 +818,84 @@ NTSTATUS WINAPI NtGdiDdDDIQueryVideoMemoryInfo( D3DKMT_QUERYVIDEOMEMORYINFO *des
+     return STATUS_SUCCESS;
+ }
+ 
++D3DKMT_SCHEDULINGPRIORITYCLASS get_current_process_gpu_priority(void)
++{
++    D3DKMT_SCHEDULINGPRIORITYCLASS cur = D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL;
++
++    SERVER_START_REQ( get_process_gpu_priority )
++    {
++        req->handle = wine_server_obj_handle( GetCurrentProcess() );
++        if (!wine_server_call( req )) cur = reply->priority;
++    }
++    SERVER_END_REQ;
++    return cur;
++}
++
++/******************************************************************************
++ *           NtGdiDdDDISetProcessSchedulingPriorityClass    (win32u.@)
++ */
++/* Stores the process GPU scheduling class on wineserver's struct process; win32u_vkCreateDevice
++ * maps non-default classes onto VK_KHR_global_priority / VK_EXT_global_priority for every newly
++ * created Vulkan/DXVK/VKD3D device (Vulkan defines queue global priority at device creation only). */
++NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS priority )
++{
++    NTSTATUS status;
++
++    TRACE( "(%p, %d)\n", process, priority );
++
++    if (!process) return STATUS_INVALID_HANDLE;
++
++    SERVER_START_REQ( set_process_gpu_priority )
++    {
++        req->handle = wine_server_obj_handle( process );
++        req->priority = priority;
++        status = wine_server_call( req );
++    }
++    SERVER_END_REQ;
++    return status;
++}
++
++/******************************************************************************
++ *           NtGdiDdDDIGetProcessSchedulingPriorityClass    (win32u.@)
++ */
++NTSTATUS WINAPI NtGdiDdDDIGetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS *priority )
++{
++    D3DKMT_SCHEDULINGPRIORITYCLASS cur = D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL;
++    NTSTATUS status;
++
++    TRACE( "(%p, %p)\n", process, priority );
++
++    if (!priority) return STATUS_INVALID_PARAMETER;
++    if (!process) return STATUS_INVALID_HANDLE;
++
++    SERVER_START_REQ( get_process_gpu_priority )
++    {
++        req->handle = wine_server_obj_handle( process );
++        if (!(status = wine_server_call( req ))) cur = reply->priority;
++    }
++    SERVER_END_REQ;
++    if (!status) *priority = cur;
++    return status;
++}
++
++/******************************************************************************
++ *           NtGdiDdDDISetProcessSchedulingPriorityBand    (win32u.@)
++ */
++NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityBand( const void *desc )
++{
++    TRACE( "(%p)\n", desc );
++    return STATUS_ACCESS_DENIED;
++}
++
++/******************************************************************************
++ *           NtGdiDdDDIGetProcessSchedulingPriorityBand    (win32u.@)
++ */
++NTSTATUS WINAPI NtGdiDdDDIGetProcessSchedulingPriorityBand( void *desc )
++{
++    TRACE( "(%p)\n", desc );
++    return STATUS_ACCESS_DENIED;
++}
++
+ /******************************************************************************
+  *           NtGdiDdDDISetQueuedLimit    (win32u.@)
+  */
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+index 239e7f4..2a6c421 100644
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -340,6 +340,13 @@ static const INPUT_MESSAGE_SOURCE msg_source_unavailable = { IMDT_UNAVAILABLE, I
+ /* flag for messages that contain pointers */
+ /* 32 messages per entry, messages 0..31 map to bits 0..31 */
+ 
++#ifndef WM_DPICHANGED
++#define WM_DPICHANGED 0x02e0
++#endif
++#ifndef WM_GETDPISCALEDSIZE
++#define WM_GETDPISCALEDSIZE 0x02e4
++#endif
++
+ #define SET(msg) (1 << ((msg) & 31))
+ 
+ static const unsigned int message_pointer_flags[] =
+@@ -398,7 +405,7 @@ static const unsigned int message_pointer_flags[] =
+     /* 0x2c0 - 0x2df */
+     0,
+     /* 0x2e0 - 0x2ff */
+-    0,
++    SET(WM_DPICHANGED) | SET(WM_GETDPISCALEDSIZE),
+     /* 0x300 - 0x31f */
+     SET(WM_ASKCBFORMATNAME)
+ };
+@@ -857,9 +864,14 @@ static BOOL unpack_message( HWND hwnd, UINT message, WPARAM *wparam, LPARAM *lpa
+     }
+     case WM_SIZING:
+     case WM_MOVING:
++    case WM_DPICHANGED:
+         minsize = sizeof(RECT);
+         if (!get_buffer_space( buffer, sizeof(RECT), buffer_size )) return FALSE;
+         break;
++    case WM_GETDPISCALEDSIZE:
++        minsize = sizeof(SIZE);
++        if (!get_buffer_space( buffer, sizeof(SIZE), buffer_size )) return FALSE;
++        break;
+     case WM_MDICREATE:
+     {
+         MDICREATESTRUCTW mcs;
+@@ -1241,8 +1253,12 @@ static size_t pack_message( HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
+     }
+     case WM_SIZING:
+     case WM_MOVING:
++    case WM_DPICHANGED:
+         push_data( data, (RECT *)lparam, sizeof(RECT) );
+         return sizeof(RECT);
++    case WM_GETDPISCALEDSIZE:
++        push_data( data, (SIZE *)lparam, sizeof(SIZE) );
++        return sizeof(SIZE);
+     case WM_MDICREATE:
+     {
+         MDICREATESTRUCTW *mcs = (MDICREATESTRUCTW *)lparam;
+@@ -1414,8 +1430,12 @@ static void pack_reply( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
+     case CB_GETDROPPEDCONTROLRECT:
+     case WM_SIZING:
+     case WM_MOVING:
++    case WM_DPICHANGED:
+         push_data( data, (RECT *)lparam, sizeof(RECT) );
+         break;
++    case WM_GETDPISCALEDSIZE:
++        push_data( data, (SIZE *)lparam, sizeof(SIZE) );
++        break;
+     case EM_GETLINE:
+     {
+         WORD *ptr = (WORD *)lparam;
+@@ -1557,8 +1577,12 @@ static void unpack_reply( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
+     case LB_GETITEMRECT:
+     case WM_SIZING:
+     case WM_MOVING:
++    case WM_DPICHANGED:
+         memcpy( (RECT *)lparam, buffer, min( sizeof(RECT), size ));
+         break;
++    case WM_GETDPISCALEDSIZE:
++        memcpy( (SIZE *)lparam, buffer, min( sizeof(SIZE), size ));
++        break;
+     case EM_GETLINE:
+         size = min( size, (size_t)*(WORD *)lparam );
+         memcpy( (WCHAR *)lparam, buffer, size );
+@@ -1770,6 +1794,7 @@ size_t user_message_size( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
+         break;
+     case WM_SIZING:
+     case WM_MOVING:
++    case WM_DPICHANGED:
+     case EM_GETRECT:
+     case LB_GETITEMRECT:
+     case CB_GETDROPPEDCONTROLRECT:
+@@ -1777,6 +1802,9 @@ size_t user_message_size( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
+     case EM_SETRECTNP:
+         size = sizeof(RECT);
+         break;
++    case WM_GETDPISCALEDSIZE:
++        size = sizeof(SIZE);
++        break;
+     case EM_GETLINE:
+         size = max( *(WORD *)lparam * char_size( ansi ), sizeof(WORD) );
+         break;
+@@ -2062,6 +2090,7 @@ static void copy_user_result( void *buffer, size_t size, LRESULT result, UINT me
+         }
+     case WM_SIZING:
+     case WM_MOVING:
++    case WM_DPICHANGED:
+     case EM_GETRECT:
+     case EM_SETRECT:
+     case EM_SETRECTNP:
+@@ -2069,6 +2098,9 @@ static void copy_user_result( void *buffer, size_t size, LRESULT result, UINT me
+     case CB_GETDROPPEDCONTROLRECT:
+         copy_size = sizeof(RECT);
+         break;
++    case WM_GETDPISCALEDSIZE:
++        copy_size = sizeof(SIZE);
++        break;
+     case EM_GETLINE:
+         copy_size = string_size( buffer, ansi );
+         break;
+diff --git a/dlls/win32u/ntuser_private.h b/dlls/win32u/ntuser_private.h
+index 1df1106..66f3666 100644
+--- a/dlls/win32u/ntuser_private.h
++++ b/dlls/win32u/ntuser_private.h
+@@ -64,6 +64,10 @@ typedef struct tagWND
+                                           * On Wayland the win32 position is fictional; the graphics driver
+                                           * knows the surface's real output and stamps it here so the window's
+                                           * monitor/DPI and maximize target follow the surface, not the position. */
++    HWND               inherited_monitor_hwnd; /* source window passed to InheritWindowMonitor, or 0 */
++    HMONITOR           inherited_src_monitor;  /* source window's monitor when InheritWindowMonitor ran */
++    UINT               inherited_dpi;          /* inherited effective monitor DPI (0 = none) */
++    UINT               inherited_raw_dpi;      /* inherited raw monitor DPI (0 = none) */
+     POINT              min_pos;       /* Position for minimized window */
+     POINT              max_pos;       /* Position for maximized window */
+     WCHAR             *text;          /* Window text */
+@@ -115,6 +119,8 @@ typedef struct tagWND
+ #define WIN_IS_IN_ACTIVATION      0x0100 /* the window is in an activation process */
+ #define WIN_CAPTION_STALE         0x0200 /* NEUTRON: text changed while the caption could not be drawn */
+ #define WIN_NC_DEFAULT_PAINT      0x0400 /* NEUTRON: the last WM_NCPAINT sent to the window reached DefWindowProc */
++#define WIN_IN_NCCREATE           0x0800 /* currently dispatching WM_NCCREATE */
++#define WIN_NC_DPI_SCALING        0x1000 /* EnableNonClientDpiScaling enabled for PMv1 */
+ 
+ #define WND_OTHER_PROCESS ((WND *)1)  /* returned by get_win_ptr on unknown window handles */
+ #define WND_DESKTOP       ((WND *)2)  /* returned by get_win_ptr on the desktop window */
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index 819f3cd..a94b9d8 100644
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -3400,6 +3400,13 @@ static UINT get_win_monitor_dpi_recursive( HWND hwnd, UINT *raw_dpi )
+     }
+     else
+     {
++        if (win->inherited_dpi)
++        {
++            UINT idpi = win->inherited_dpi;
++            if (raw_dpi) *raw_dpi = win->inherited_raw_dpi;
++            release_win_ptr( win );
++            return idpi;
++        }
+         rect = pm_move_dpi_rect( hwnd, is_iconic( hwnd ) ? win->normal_rect : win->rects.window ); /* NEUTRON pm-move-dpi */
+         release_win_ptr( win );
+         /* NEUTRON: DELIBERATELY does NOT consult win->monitor_override. The override exists only to steer
+@@ -3463,6 +3470,13 @@ UINT get_win_monitor_dpi( HWND hwnd, UINT *raw_dpi )
+             hwnd = parent;
+             continue;
+         }
++        if (win->inherited_dpi)
++        {
++            UINT idpi = win->inherited_dpi;
++            if (raw_dpi) *raw_dpi = win->inherited_raw_dpi;
++            release_win_ptr( win );
++            return idpi;
++        }
+         rect = pm_move_dpi_rect( hwnd, is_iconic( hwnd ) ? win->normal_rect : win->rects.window ); /* NEUTRON pm-move-dpi */
+         release_win_ptr( win );
+         /* NEUTRON: DELIBERATELY does NOT consult win->monitor_override (see get_win_monitor_dpi_recursive). */
+@@ -3567,7 +3581,8 @@ static UINT nc_dpi_for_window( HWND hwnd )
+ 
+     if (!hwnd || !neutron_nc_window_dpi()) return 0;
+     context = get_window_dpi_awareness_context( hwnd );
+-    if (!NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( context ) || NTUSER_DPI_CONTEXT_GET_VERSION( context ) < 2) return 0;
++    if (!NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( context )) return 0;
++    if (NTUSER_DPI_CONTEXT_GET_VERSION( context ) < 2 && !(win_set_flags( hwnd, 0, 0 ) & WIN_NC_DPI_SCALING)) return 0;
+     if (!(dpi = get_dpi_for_window( hwnd ))) return 0;
+     return dpi;
+ }
+@@ -3871,6 +3886,7 @@ BOOL pm_move_dpi_enter( HWND hwnd, RECT rect, struct pm_move_dpi *prev, UINT *ol
+     if (!NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( context )) return FALSE;
+     if (NtUserGetAncestor( hwnd, GA_PARENT ) != get_desktop_window()) return FALSE;
+     if (is_iconic( hwnd ) || IsRectEmpty( &rect )) return FALSE;
++    if (get_window_inherited_dpi( hwnd, NULL, NULL )) return FALSE;
+     get_win_monitor_dpi( hwnd, &cur_raw );
+     monitor_dpi_from_rect( rect, NTUSER_DPI_CONTEXT_GET_DPI( context ), &raw );
+     if (!cur_raw || !raw || cur_raw == raw) return FALSE;
+@@ -3928,6 +3944,13 @@ void pm_move_dpi_keep( struct pm_move_dpi *prev )
+     *prev = pm_move_dpi;
+ }
+ 
++void pm_move_dpi_enter_rect( HWND hwnd, RECT rect, struct pm_move_dpi *prev )
++{
++    *prev = pm_move_dpi;
++    pm_move_dpi.hwnd = hwnd;
++    pm_move_dpi.rect = rect;
++}
++
+ void pm_move_dpi_leave( struct pm_move_dpi prev )
+ {
+     pm_move_dpi = prev;
+diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
+index 2ff9385..32eeae4 100644
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -1176,6 +1176,173 @@ static void init_device_queues( struct vulkan_device *device, const VkDeviceQueu
+     device->queue_count += create_info->queueCount;
+ }
+ 
++static VkQueueGlobalPriority map_d3dkmt_to_vk_global_priority( D3DKMT_SCHEDULINGPRIORITYCLASS prio )
++{
++    switch (prio)
++    {
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE:
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_BELOW_NORMAL:
++        return VK_QUEUE_GLOBAL_PRIORITY_LOW;
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_ABOVE_NORMAL:
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH:
++        return VK_QUEUE_GLOBAL_PRIORITY_HIGH;
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME:
++        return VK_QUEUE_GLOBAL_PRIORITY_REALTIME;
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL:
++    default:
++        return VK_QUEUE_GLOBAL_PRIORITY_MEDIUM;
++    }
++}
++
++static BOOL queue_has_global_priority( const VkDeviceQueueCreateInfo *queue_info )
++{
++    const VkBaseInStructure *next;
++
++    for (next = queue_info->pNext; next; next = next->pNext)
++        if (next->sType == VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO) return TRUE;
++    return FALSE;
++}
++
++static BOOL query_queue_family_global_priorities( struct vulkan_physical_device *physical_device,
++                                                   struct mempool *pool,
++                                                   VkQueueFamilyGlobalPriorityProperties **prio_props_out,
++                                                   uint32_t *family_count_out )
++{
++    struct vulkan_instance *instance = physical_device->instance;
++    PFN_vkGetPhysicalDeviceQueueFamilyProperties2 fn_qfp2;
++    VkQueueFamilyGlobalPriorityProperties *prio_props;
++    VkQueueFamilyProperties2 *props;
++    uint32_t count = 0, i;
++
++    *prio_props_out = NULL;
++    *family_count_out = 0;
++
++    if (!physical_device->extensions.has_VK_KHR_global_priority &&
++        !physical_device->extensions.has_VK_EXT_global_priority_query)
++        return FALSE;
++
++    fn_qfp2 = (void *)p_vkGetInstanceProcAddr( instance->host.instance, "vkGetPhysicalDeviceQueueFamilyProperties2" );
++    if (!fn_qfp2)
++        fn_qfp2 = (void *)p_vkGetInstanceProcAddr( instance->host.instance, "vkGetPhysicalDeviceQueueFamilyProperties2KHR" );
++    if (!fn_qfp2) return FALSE;
++
++    fn_qfp2( physical_device->host.physical_device, &count, NULL );
++    if (!count) return FALSE;
++
++    if (!(props = mem_alloc( pool, count * sizeof(*props) ))) return FALSE;
++    if (!(prio_props = mem_alloc( pool, count * sizeof(*prio_props) ))) return FALSE;
++    memset( props, 0, count * sizeof(*props) );
++    memset( prio_props, 0, count * sizeof(*prio_props) );
++    for (i = 0; i < count; i++)
++    {
++        prio_props[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_GLOBAL_PRIORITY_PROPERTIES;
++        props[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2;
++        props[i].pNext = &prio_props[i];
++    }
++    fn_qfp2( physical_device->host.physical_device, &count, props );
++    *prio_props_out = prio_props;
++    *family_count_out = count;
++    return TRUE;
++}
++
++static BOOL family_supports_global_priority( const VkQueueFamilyGlobalPriorityProperties *prio_props,
++                                             uint32_t family_count, uint32_t family_index,
++                                             VkQueueGlobalPriority desired )
++{
++    uint32_t i, limit;
++
++    if (!prio_props || family_index >= family_count || !prio_props[family_index].priorityCount) return TRUE;
++    limit = prio_props[family_index].priorityCount;
++    if (limit > VK_MAX_GLOBAL_PRIORITY_SIZE) limit = VK_MAX_GLOBAL_PRIORITY_SIZE;
++    for (i = 0; i < limit; i++)
++        if (prio_props[family_index].priorities[i] == desired) return TRUE;
++    TRACE( "Queue family %u does not advertise VkQueueGlobalPriority %d\n", family_index, desired );
++    return FALSE;
++}
++
++/* Vulkan VK_KHR_global_priority / VK_EXT_global_priority binds queue global priority strictly at
++ * vkCreateDevice time (the Vulkan specification has no post-creation vkSetQueueGlobalPriority API),
++ * so process GPU scheduling class updates take effect on every Vulkan/DXVK/VKD3D device created
++ * after NtGdiDdDDISetProcessSchedulingPriorityClass. */
++static BOOL apply_process_gpu_priority( struct vulkan_physical_device *physical_device,
++                                        VkDeviceCreateInfo *info, struct mempool *pool )
++{
++    D3DKMT_SCHEDULINGPRIORITYCLASS prio = get_current_process_gpu_priority();
++    VkQueueFamilyGlobalPriorityProperties *family_prios = NULL;
++    VkDeviceQueueGlobalPriorityCreateInfo *prio_infos;
++    VkDeviceQueueCreateInfo *queues;
++    VkQueueGlobalPriority vk_prio;
++    const char *ext_name = NULL;
++    BOOL injected = FALSE, need_ext = TRUE;
++    uint32_t family_count = 0, i;
++
++    if (prio == D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL || !info->queueCreateInfoCount) return FALSE;
++
++    if (physical_device->extensions.has_VK_KHR_global_priority)
++        ext_name = VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME;
++    else if (physical_device->extensions.has_VK_EXT_global_priority)
++        ext_name = VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME;
++    else
++        return FALSE;
++
++    vk_prio = map_d3dkmt_to_vk_global_priority( prio );
++    query_queue_family_global_priorities( physical_device, pool, &family_prios, &family_count );
++    if (!(queues = mem_alloc( pool, info->queueCreateInfoCount * sizeof(*queues) ))) return FALSE;
++    if (!(prio_infos = mem_alloc( pool, info->queueCreateInfoCount * sizeof(*prio_infos) ))) return FALSE;
++
++    memcpy( queues, info->pQueueCreateInfos, info->queueCreateInfoCount * sizeof(*queues) );
++    for (i = 0; i < info->queueCreateInfoCount; i++)
++    {
++        BOOL family_has_explicit = FALSE;
++        uint32_t j;
++
++        /* VUID-VkDeviceCreateInfo-pQueueCreateInfos-06654 requires all queue infos in the
++         * same family to share one global priority, so skip the entire family if any entry
++         * specifies an explicit priority. */
++        for (j = 0; j < info->queueCreateInfoCount; j++)
++        {
++            if (info->pQueueCreateInfos[j].queueFamilyIndex == queues[i].queueFamilyIndex &&
++                queue_has_global_priority( &info->pQueueCreateInfos[j] ))
++            {
++                family_has_explicit = TRUE;
++                break;
++            }
++        }
++        if (family_has_explicit) continue;
++        if (!family_supports_global_priority( family_prios, family_count, queues[i].queueFamilyIndex, vk_prio ))
++            continue;
++        prio_infos[i].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO;
++        prio_infos[i].pNext = queues[i].pNext;
++        prio_infos[i].globalPriority = vk_prio;
++        queues[i].pNext = &prio_infos[i];
++        injected = TRUE;
++    }
++    if (!injected) return FALSE;
++
++    for (i = 0; i < info->enabledExtensionCount; i++)
++    {
++        if (!strcmp( info->ppEnabledExtensionNames[i], VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME ) ||
++            !strcmp( info->ppEnabledExtensionNames[i], VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME ))
++        {
++            need_ext = FALSE;
++            break;
++        }
++    }
++    if (need_ext)
++    {
++        const char **extensions;
++        if (!(extensions = mem_alloc( pool, (info->enabledExtensionCount + 1) * sizeof(*extensions) ))) return FALSE;
++        memcpy( extensions, info->ppEnabledExtensionNames, info->enabledExtensionCount * sizeof(*extensions) );
++        extensions[info->enabledExtensionCount++] = ext_name;
++        info->ppEnabledExtensionNames = extensions;
++    }
++
++    info->pQueueCreateInfos = queues;
++    TRACE( "Applying process GPU scheduling priority %d -> VkQueueGlobalPriority %d via %s\n",
++           prio, vk_prio, ext_name );
++    return TRUE;
++}
++
+ static VkResult win32u_vkCreateDevice( VkPhysicalDevice client_physical_device, const VkDeviceCreateInfo *client_create_info,
+                                        const VkAllocationCallbacks *allocator, VkDevice *client_device_ptr )
+ {
+@@ -1207,7 +1374,18 @@ static VkResult win32u_vkCreateDevice( VkPhysicalDevice client_physical_device,
+ 
+     if ((res = convert_device_create_info( physical_device, create_info, &pool, device ))) goto failed;
+     neutron_pace_modes = neutron_pace_device( physical_device, device, create_info, &pool ); /* NEUTRON hidden-pace */
+-    if ((res = instance->p_vkCreateDevice( physical_device->host.physical_device, create_info, NULL /* allocator */, &host_device ))) goto failed;
++    {
++        VkDeviceCreateInfo fallback_info = *create_info;
++        BOOL applied_gpu_prio = apply_process_gpu_priority( physical_device, create_info, &pool );
++        res = instance->p_vkCreateDevice( physical_device->host.physical_device, create_info, NULL /* allocator */, &host_device );
++        if ((res == VK_ERROR_NOT_PERMITTED || res == VK_ERROR_INITIALIZATION_FAILED) && applied_gpu_prio)
++        {
++            WARN( "Host Vulkan driver rejected global queue priority (%d); retrying with default priority\n", res );
++            *create_info = fallback_info;
++            res = instance->p_vkCreateDevice( physical_device->host.physical_device, create_info, NULL /* allocator */, &host_device );
++        }
++        if (res) goto failed;
++    }
+ 
+     vulkan_object_init_ptr( &device->obj, (UINT_PTR)host_device, &client_device->obj );
+     device->physical_device = physical_device;
+diff --git a/dlls/win32u/win32u.spec b/dlls/win32u/win32u.spec
+index a58fda6..d952c8d 100644
+--- a/dlls/win32u/win32u.spec
++++ b/dlls/win32u/win32u.spec
+@@ -274,8 +274,8 @@
+ @ stub -syscall NtGdiDdDDIGetPresentHistory
+ @ stub -syscall NtGdiDdDDIGetPresentQueueEvent
+ @ stub -syscall NtGdiDdDDIGetProcessDeviceRemovalSupport
+-@ stub -syscall NtGdiDdDDIGetProcessSchedulingPriorityBand
+-@ stub -syscall NtGdiDdDDIGetProcessSchedulingPriorityClass
++@ stdcall -syscall NtGdiDdDDIGetProcessSchedulingPriorityBand(ptr)
++@ stdcall -syscall NtGdiDdDDIGetProcessSchedulingPriorityClass(long ptr)
+ @ stub -syscall NtGdiDdDDIGetResourcePresentPrivateDriverData
+ @ stub -syscall NtGdiDdDDIGetRuntimeData
+ @ stub -syscall NtGdiDdDDIGetScanLine
+@@ -359,8 +359,8 @@
+ @ stub -syscall NtGdiDdDDISetMemoryBudgetTarget
+ @ stub -syscall NtGdiDdDDISetMonitorColorSpaceTransform
+ @ stub -syscall NtGdiDdDDISetProcessDeviceRemovalSupport
+-@ stub -syscall NtGdiDdDDISetProcessSchedulingPriorityBand
+-@ stub -syscall NtGdiDdDDISetProcessSchedulingPriorityClass
++@ stdcall -syscall NtGdiDdDDISetProcessSchedulingPriorityBand(ptr)
++@ stdcall -syscall NtGdiDdDDISetProcessSchedulingPriorityClass(long long)
+ @ stdcall -syscall NtGdiDdDDISetQueuedLimit(ptr)
+ @ stub -syscall NtGdiDdDDISetStablePowerState
+ @ stub -syscall NtGdiDdDDISetStereoEnabled
+@@ -940,7 +940,7 @@
+ @ stdcall -syscall NtUserEnableMouseInPointerForThread()
+ @ stub -syscall NtUserEnableMouseInPointerForWindow
+ @ stub -syscall NtUserEnableMouseInputForCursorSuppression
+-@ stub -syscall NtUserEnableNonClientDpiScaling
++@ stdcall -syscall NtUserEnableNonClientDpiScaling(long)
+ @ stub -syscall NtUserEnablePerMonitorMenuScaling
+ @ stub -syscall NtUserEnableResizeLayoutSynchronization
+ @ stdcall -syscall NtUserEnableScrollBar(long long long)
+@@ -1139,7 +1139,7 @@
+ @ stub -syscall NtUserHwndQueryRedirectionInfo
+ @ stub -syscall NtUserHwndSetRedirectionInfo
+ @ stub -syscall NtUserImpersonateDdeClientWindow
+-@ stub -syscall NtUserInheritWindowMonitor
++@ stdcall -syscall NtUserInheritWindowMonitor(long long)
+ @ stub -syscall NtUserInitAnsiOem
+ @ stub -syscall NtUserInitTask
+ @ stub -syscall NtUserInitThreadCoreMessagingIocp
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index 1ad0f12..cef8a4a 100644
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -196,9 +196,11 @@ extern INT get_display_depth( UNICODE_STRING *name );
+ extern RECT get_display_rect( const WCHAR *display );
+ extern UINT get_win_monitor_dpi( HWND hwnd, UINT *raw_dpi );
+ extern HMONITOR get_window_monitor_override( HWND hwnd );
++extern BOOL get_window_inherited_dpi( HWND hwnd, UINT *dpi, UINT *raw_dpi );
+ extern UINT monitor_dpi_from_handle( HMONITOR handle, UINT *raw_dpi );
+ extern HMONITOR monitor_handle_from_raw_dpi( UINT want_raw );
+ extern NTSTATUS d3dkmt_query_registry( const LUID *luid, D3DDDI_QUERYREGISTRY_INFO *info, UINT size );
++extern D3DKMT_SCHEDULINGPRIORITYCLASS get_current_process_gpu_priority(void);
+ extern RECT get_primary_monitor_rect( UINT dpi );
+ extern DWORD get_process_layout(void);
+ extern COLORREF get_sys_color( int index );
+@@ -244,6 +246,7 @@ extern BOOL pm_move_dpi_active( HWND hwnd );
+ extern void pm_move_dpi_pending_rect( HWND hwnd, RECT *rect );
+ extern void pm_move_dpi_leave( struct pm_move_dpi prev );
+ extern void pm_move_dpi_keep( struct pm_move_dpi *prev );
++extern void pm_move_dpi_enter_rect( HWND hwnd, RECT rect, struct pm_move_dpi *prev );
+ extern BOOL neutron_pm_move_after(void);
+ extern BOOL neutron_pm_move_dpi_enabled(void);
+ extern HMONITOR monitor_from_window( HWND hwnd, UINT flags, UINT dpi );
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index da865ff..ad3db78 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -3248,6 +3248,103 @@ static BOOL neutron_dpichg_skip_unplaced(void)
+  * on the 1080-tall screen. Sent after the move (the previous order), the notification came too late for that.
+  * A maximized window keeps its monitor's maximized rect, the move's rect, as its suggestion (pm-move-monitor);
+  * the caller's size, which is the compositor's frame for a KWin move, is what the move then applies. */
++BOOL get_window_inherited_dpi( HWND hwnd, UINT *dpi, UINT *raw_dpi )
++{
++    WND *win = get_win_ptr( hwnd );
++    BOOL ret = FALSE;
++
++    if (win && win != WND_DESKTOP && win != WND_OTHER_PROCESS)
++    {
++        if (win->inherited_dpi)
++        {
++            if (dpi) *dpi = win->inherited_dpi;
++            if (raw_dpi) *raw_dpi = win->inherited_raw_dpi;
++            ret = TRUE;
++        }
++        release_win_ptr( win );
++    }
++    return ret;
++}
++
++static void apply_inherited_dpi_change( HWND hwnd, RECT base_rect, UINT old_dpi, UINT new_dpi, UINT new_raw,
++                                        HWND new_src, HMONITOR new_src_mon, BOOL recalc_frame )
++{
++    UINT context = get_window_dpi_awareness_context( hwnd );
++    BOOL is_v2 = NTUSER_DPI_CONTEXT_GET_VERSION( context ) >= 2;
++    BOOL changed = old_dpi && new_dpi && old_dpi != new_dpi;
++    RECT suggested = base_rect;
++    int w = base_rect.right - base_rect.left;
++    int h = base_rect.bottom - base_rect.top;
++    WND *win;
++
++    if (changed)
++    {
++        if (is_v2)
++        {
++            SIZE size = { w, h };
++            if (send_message( hwnd, WM_GETDPISCALEDSIZE, new_dpi, (LPARAM)&size ) && size.cx >= 0 && size.cy >= 0)
++            {
++                suggested.right  = suggested.left + size.cx;
++                suggested.bottom = suggested.top  + size.cy;
++            }
++            else
++            {
++                suggested.right  = suggested.left + muldiv( w, new_dpi, old_dpi );
++                suggested.bottom = suggested.top  + muldiv( h, new_dpi, old_dpi );
++            }
++        }
++        else
++        {
++            suggested.right  = suggested.left + muldiv( w, new_dpi, old_dpi );
++            suggested.bottom = suggested.top  + muldiv( h, new_dpi, old_dpi );
++        }
++    }
++
++    if (!(win = get_win_ptr( hwnd )) || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return;
++    win->inherited_monitor_hwnd = new_src;
++    win->inherited_src_monitor  = new_src_mon;
++    win->inherited_dpi          = new_src ? new_dpi : 0;
++    win->inherited_raw_dpi      = new_src ? new_raw : 0;
++    release_win_ptr( win );
++
++    if (!changed) return;
++
++    if (is_v2) neutron_dpi_notify_children( hwnd, WM_DPICHANGED_BEFOREPARENT, TRUE, 0 );
++    send_message( hwnd, WM_DPICHANGED, MAKELONG( new_dpi, new_dpi ), (LPARAM)&suggested );
++    if (is_v2) neutron_dpi_notify_children( hwnd, WM_DPICHANGED_AFTERPARENT, FALSE, 0 );
++    if (recalc_frame)
++    {
++        NtUserSetWindowPos( hwnd, 0, 0, 0, 0, 0,
++                            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
++        RtlSetLastWin32Error( 0 );
++    }
++}
++
++/* Check whether an active InheritWindowMonitor source was destroyed or moved to another monitor.
++ * Returns TRUE if inheritance was active and is now stale (with *stale_dpi set to the old inherited DPI). */
++static BOOL is_inherited_monitor_stale( HWND hwnd, UINT *stale_dpi )
++{
++    HWND src = 0;
++    HMONITOR src_mon = 0;
++    UINT cur_dpi = 0;
++    WND *win;
++
++    *stale_dpi = 0;
++    if (!(win = get_win_ptr( hwnd )) || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return FALSE;
++    src = win->inherited_monitor_hwnd;
++    src_mon = win->inherited_src_monitor;
++    cur_dpi = win->inherited_dpi;
++    release_win_ptr( win );
++
++    if (!src || !cur_dpi) return FALSE;
++    if (!is_window( src ) || monitor_from_window( src, MONITOR_DEFAULTTONEAREST, 0 ) != src_mon)
++    {
++        *stale_dpi = cur_dpi;
++        return TRUE;
++    }
++    return FALSE;
++}
++
+ static void pm_move_dpi_changed( HWND hwnd, RECT pending, UINT old_raw, UINT raw, UINT swp_flags )
+ {
+     RECT suggested = pending, old_rect;
+@@ -3608,17 +3705,24 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+      * ONLY to steer monitor_from_window so get_maximized_rect targets the surface's real output. Window
+      * DPI/scale is left to position + #1's compositor-preferred-scale path. */
+     monitor_override = 0;
+-    if (is_child) monitor_dpi = get_win_monitor_dpi( toplevel, &raw_dpi );
+-    else if (monitor_override) monitor_dpi = monitor_dpi_from_handle( monitor_override, &raw_dpi );
+-    else monitor_dpi = monitor_dpi_from_rect( new_rects->window, dpi, &raw_dpi );
+-
+-    get_window_rects( hwnd, COORDS_PARENT, &old_rects, dpi );
+-    /* NEUTRON: capture the monitor raw dpi at the OLD position so we can fire WM_DPICHANGED if the
+-     * move crosses into a monitor with a different dpi (see the sender after the pos is applied).
+-     * With an override old==new so the position-based sender stays inert (the override setter fires it). */
+-    if (is_child) { /* no toplevel dpi tracking */ }
+-    else if (monitor_override) monitor_dpi_from_handle( monitor_override, &old_raw_dpi );
+-    else monitor_dpi_from_rect( old_rects.window, dpi, &old_raw_dpi );
++    {
++        UINT inh_dpi = 0, inh_raw = 0;
++        BOOL has_inherited = !is_child && get_window_inherited_dpi( hwnd, &inh_dpi, &inh_raw );
++
++        if (is_child) monitor_dpi = get_win_monitor_dpi( toplevel, &raw_dpi );
++        else if (has_inherited) { monitor_dpi = inh_dpi; raw_dpi = inh_raw; }
++        else if (monitor_override) monitor_dpi = monitor_dpi_from_handle( monitor_override, &raw_dpi );
++        else monitor_dpi = monitor_dpi_from_rect( new_rects->window, dpi, &raw_dpi );
++
++        get_window_rects( hwnd, COORDS_PARENT, &old_rects, dpi );
++        /* NEUTRON: capture the monitor raw dpi at the OLD position so we can fire WM_DPICHANGED if the
++         * move crosses into a monitor with a different dpi (see the sender after the pos is applied).
++         * With an override or active InheritWindowMonitor old==new so the position-based sender stays inert. */
++        if (is_child) { /* no toplevel dpi tracking */ }
++        else if (has_inherited) old_raw_dpi = inh_raw;
++        else if (monitor_override) monitor_dpi_from_handle( monitor_override, &old_raw_dpi );
++        else monitor_dpi_from_rect( old_rects.window, dpi, &old_raw_dpi );
++    }
+     neutron_geom_log( "APPLY-old", hwnd, &old_rects.window, &old_rects.client );   /* NEUTRON avenue-3: resize issued */
+     neutron_geom_log( "APPLY-new", hwnd, &new_rects->window, &new_rects->client ); /* to canvas-chain window */
+     neutron_mask_trace( hwnd, swp_flags, &old_rects.window, &new_rects->window );  /* NEUTRON mask-storm delta */
+@@ -6145,11 +6249,26 @@ BOOL set_window_pos( WINDOWPOS *winpos, int parent_x, int parent_y )
+          * its main window from the 175% to the 100% screen, became 1544x1064 instead of 1544x972 (92 px taller than the
+          * 1048 px work area allows) and Media Composer saved that size for every later start.
+          * Kill switch NEUTRON_PM_MOVE_AFTER=0. */
+-        if ((winpos->flags & SWP_NOSENDCHANGING) && neutron_pm_move_after())
+-            pm_move_dpi_keep( &pm_move_scope );
+-        /* always called otherwise: it records the scope to restore at done (a nested SetWindowPos must not drop its caller's) */
+-        else if (pm_move_dpi_enter( winpos->hwnd, pending, &pm_move_scope, &old_raw, &new_raw ))
+-            pm_move_dpi_changed( winpos->hwnd, pending, old_raw, new_raw, winpos->flags );
++        {
++            UINT stale_dpi = 0;
++            BOOL is_move_or_size = !(winpos->flags & SWP_NOMOVE) || !(winpos->flags & SWP_NOSIZE);
++
++            if (is_move_or_size && is_inherited_monitor_stale( winpos->hwnd, &stale_dpi ))
++            {
++                UINT own_raw = 0, own_dpi;
++                UINT ctx = get_window_dpi_awareness_context( winpos->hwnd );
++                own_dpi = monitor_dpi_from_rect( pending, NTUSER_DPI_CONTEXT_GET_DPI( ctx ), &own_raw );
++                pm_move_dpi_enter_rect( winpos->hwnd, pending, &pm_move_scope );
++                apply_inherited_dpi_change( winpos->hwnd, pending, stale_dpi, own_dpi, own_raw, 0, 0, FALSE );
++                if (stale_dpi && own_dpi && stale_dpi != own_dpi)
++                    winpos->flags |= SWP_FRAMECHANGED;
++            }
++            else if ((winpos->flags & SWP_NOSENDCHANGING) && neutron_pm_move_after())
++                pm_move_dpi_keep( &pm_move_scope );
++            /* always called otherwise: it records the scope to restore at done (a nested SetWindowPos must not drop its caller's) */
++            else if (pm_move_dpi_enter( winpos->hwnd, pending, &pm_move_scope, &old_raw, &new_raw ))
++                pm_move_dpi_changed( winpos->hwnd, pending, old_raw, new_raw, winpos->flags );
++        }
+     }
+ 
+     if (!calc_winpos( winpos, &old_rects, &new_rects )) goto done;
+@@ -8413,11 +8532,14 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
+     /* send WM_NCCREATE */
+ 
+     TRACE( "hwnd %p cs %d,%d %dx%d %s\n", hwnd, cs.x, cs.y, cs.cx, cs.cy, debugstr_window_rects(&new_rects) );
++    win_set_flags( hwnd, WIN_IN_NCCREATE, 0 );
+     if (!send_message_timeout( hwnd, WM_NCCREATE, 0, (LPARAM)&cs, SMTO_NORMAL, 0, ansi ))
+     {
++        win_set_flags( hwnd, 0, WIN_IN_NCCREATE );
+         WARN( "%p: aborted by WM_NCCREATE\n", hwnd );
+         goto failed;
+     }
++    win_set_flags( hwnd, 0, WIN_IN_NCCREATE );
+ 
+     /* create default IME window */
+ 
+@@ -9222,6 +9344,111 @@ HWND WINAPI NtUserSetTaskmanWindow( HWND hwnd )
+     return hwnd;
+ }
+ 
++/***********************************************************************
++ *            NtUserEnableNonClientDpiScaling (win32u.@)
++ */
++BOOL WINAPI NtUserEnableNonClientDpiScaling( HWND hwnd )
++{
++    WND *win;
++    BOOL ret = FALSE;
++
++    TRACE( "(%p)\n", hwnd );
++
++    if (!(win = get_win_ptr( hwnd )))
++    {
++        RtlSetLastWin32Error( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    if (win == WND_DESKTOP || win == WND_OTHER_PROCESS) return FALSE;
++
++    if (is_current_thread_window( hwnd ) &&
++        (win->flags & WIN_IN_NCCREATE) &&
++        NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( get_thread_dpi_awareness_context() ))
++    {
++        win->flags |= WIN_NC_DPI_SCALING;
++        ret = TRUE;
++    }
++    release_win_ptr( win );
++    return ret;
++}
++
++/***********************************************************************
++ *            NtUserInheritWindowMonitor (win32u.@)
++ */
++BOOL WINAPI NtUserInheritWindowMonitor( HWND hwnd, HWND inherit )
++{
++    WND *win;
++    BOOL is_child, inherit_is_desktop = FALSE;
++    RECT base_rect;
++    UINT context, old_dpi, old_raw = 0;
++
++    TRACE( "(%p, %p)\n", hwnd, inherit );
++
++    if (!(win = get_win_ptr( hwnd )))
++    {
++        RtlSetLastWin32Error( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    if (win == WND_DESKTOP || win == WND_OTHER_PROCESS) return FALSE;
++    hwnd = win->handle;
++    is_child = win->parent && win->parent != get_desktop_window();
++    base_rect = is_iconic( hwnd ) ? win->normal_rect : win->rects.window;
++    release_win_ptr( win );
++
++    if (inherit)
++    {
++        WND *inherit_win = get_win_ptr( inherit );
++        if (!inherit_win)
++        {
++            RtlSetLastWin32Error( ERROR_INVALID_WINDOW_HANDLE );
++            return FALSE;
++        }
++        if (inherit_win == WND_DESKTOP)
++            inherit_is_desktop = TRUE;
++        else if (inherit_win != WND_OTHER_PROCESS)
++        {
++            inherit = inherit_win->handle;
++            release_win_ptr( inherit_win );
++        }
++        else
++            inherit = get_full_window_handle( inherit );
++    }
++
++    /* Windows 11: child windows, non-per-monitor-aware windows, and non-per-monitor-aware calling threads
++     * return TRUE with no effect */
++    context = get_window_dpi_awareness_context( hwnd );
++    if (is_child ||
++        !NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( context ) ||
++        !NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( get_thread_dpi_awareness_context() ))
++        return TRUE;
++
++    old_dpi = get_win_monitor_dpi( hwnd, &old_raw );
++
++    /* InheritWindowMonitor(a, NULL) or (a, a) reverts to a's own monitor DPI at once */
++    if (!inherit || inherit == hwnd)
++    {
++        UINT own_raw = 0;
++        UINT own_dpi = monitor_dpi_from_rect( base_rect, 0, &own_raw );
++        apply_inherited_dpi_change( hwnd, base_rect, old_dpi, own_dpi, own_raw, 0, 0, TRUE );
++        return TRUE;
++    }
++
++    if (inherit_is_desktop) return TRUE;
++
++    {
++        UINT src_raw = 0, src_dpi;
++        HWND inherit_root = NtUserGetAncestor( inherit, GA_ROOT );
++        HMONITOR src_mon;
++
++        if (!inherit_root) inherit_root = inherit;
++        src_dpi = get_win_monitor_dpi( inherit, &src_raw );
++        src_mon = monitor_from_window( inherit_root, MONITOR_DEFAULTTONEAREST, 0 );
++        if (!src_dpi || !src_mon || src_dpi == old_dpi) return TRUE;
++        apply_inherited_dpi_change( hwnd, base_rect, old_dpi, src_dpi, src_raw, inherit_root, src_mon, TRUE );
++    }
++    return TRUE;
++}
++
+ /***********************************************************************
+  *            NtUserIsChildWindowDpiMessageEnabled (win32u.@)
+  */
+diff --git a/dlls/wow64win/gdi.c b/dlls/wow64win/gdi.c
+index 68bd746..bb3cc9a 100644
+--- a/dlls/wow64win/gdi.c
++++ b/dlls/wow64win/gdi.c
+@@ -1509,6 +1509,36 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIReleaseKeyedMutex2( UINT *args )
+     return status;
+ }
+ 
++NTSTATUS WINAPI wow64_NtGdiDdDDIGetProcessSchedulingPriorityBand( UINT *args )
++{
++    void *desc = get_ptr( &args );
++
++    return NtGdiDdDDIGetProcessSchedulingPriorityBand( desc );
++}
++
++NTSTATUS WINAPI wow64_NtGdiDdDDIGetProcessSchedulingPriorityClass( UINT *args )
++{
++    HANDLE process = get_handle( &args );
++    D3DKMT_SCHEDULINGPRIORITYCLASS *priority = get_ptr( &args );
++
++    return NtGdiDdDDIGetProcessSchedulingPriorityClass( process, priority );
++}
++
++NTSTATUS WINAPI wow64_NtGdiDdDDISetProcessSchedulingPriorityBand( UINT *args )
++{
++    const void *desc = get_ptr( &args );
++
++    return NtGdiDdDDISetProcessSchedulingPriorityBand( desc );
++}
++
++NTSTATUS WINAPI wow64_NtGdiDdDDISetProcessSchedulingPriorityClass( UINT *args )
++{
++    HANDLE process = get_handle( &args );
++    D3DKMT_SCHEDULINGPRIORITYCLASS priority = get_ulong( &args );
++
++    return NtGdiDdDDISetProcessSchedulingPriorityClass( process, priority );
++}
++
+ NTSTATUS WINAPI wow64_NtGdiDdDDISetQueuedLimit( UINT *args )
+ {
+     D3DKMT_SETQUEUEDLIMIT *desc = get_ptr( &args );
+diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
+index 61c2da3..e2f6c69 100644
+--- a/dlls/wow64win/user.c
++++ b/dlls/wow64win/user.c
+@@ -901,6 +901,8 @@ static size_t packed_result_32to64( UINT message, WPARAM wparam, const void *par
+     case LB_GETSELITEMS:
+     case WM_SIZING:
+     case WM_MOVING:
++    case 0x02e0: /* WM_DPICHANGED */
++    case 0x02e4: /* WM_GETDPISCALEDSIZE */
+     case WM_MDIGETACTIVE:
+         break;
+ 
+@@ -2145,6 +2147,13 @@ NTSTATUS WINAPI wow64_NtUserEnableMouseInPointerForThread( UINT *args )
+     return NtUserEnableMouseInPointerForThread();
+ }
+ 
++NTSTATUS WINAPI wow64_NtUserEnableNonClientDpiScaling( UINT *args )
++{
++    HWND hwnd = get_handle( &args );
++
++    return NtUserEnableNonClientDpiScaling( hwnd );
++}
++
+ NTSTATUS WINAPI wow64_NtUserEnableScrollBar( UINT *args )
+ {
+     HWND hwnd = get_handle( &args );
+@@ -3250,6 +3259,14 @@ NTSTATUS WINAPI wow64_NtUserHiliteMenuItem( UINT *args )
+     return NtUserHiliteMenuItem( hwnd, handle, item, hilite );
+ }
+ 
++NTSTATUS WINAPI wow64_NtUserInheritWindowMonitor( UINT *args )
++{
++    HWND hwnd = get_handle( &args );
++    HWND inherit = get_handle( &args );
++
++    return NtUserInheritWindowMonitor( hwnd, inherit );
++}
++
+ NTSTATUS WINAPI wow64_NtUserInitializeClientPfnArrays( UINT *args )
+ {
+     const ntuser_client_func_ptr *procsA = get_ptr( &args );
+diff --git a/include/ddk/d3dkmthk.h b/include/ddk/d3dkmthk.h
+index aeff9b9..dadb436 100644
+--- a/include/ddk/d3dkmthk.h
++++ b/include/ddk/d3dkmthk.h
+@@ -1316,6 +1316,20 @@ NTSTATUS WINAPI D3DKMTQueryStatistics(D3DKMT_QUERYSTATISTICS *stats);
+ NTSTATUS WINAPI D3DKMTQueryVideoMemoryInfo(D3DKMT_QUERYVIDEOMEMORYINFO *desc);
+ NTSTATUS WINAPI D3DKMTReleaseKeyedMutex( D3DKMT_RELEASEKEYEDMUTEX *params );
+ NTSTATUS WINAPI D3DKMTReleaseKeyedMutex2( D3DKMT_RELEASEKEYEDMUTEX2 *params );
++typedef enum _D3DKMT_SCHEDULINGPRIORITYCLASS
++{
++    D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE         = 0,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_BELOW_NORMAL = 1,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL       = 2,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_ABOVE_NORMAL = 3,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH         = 4,
++    D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME     = 5,
++} D3DKMT_SCHEDULINGPRIORITYCLASS;
++
++NTSTATUS WINAPI D3DKMTGetProcessSchedulingPriorityBand( void *desc );
++NTSTATUS WINAPI D3DKMTGetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS *priority );
++NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityBand( const void *desc );
++NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS priority );
+ NTSTATUS WINAPI D3DKMTSetQueuedLimit(D3DKMT_SETQUEUEDLIMIT *desc);
+ NTSTATUS WINAPI D3DKMTSetVidPnSourceOwner(const D3DKMT_SETVIDPNSOURCEOWNER *desc);
+ NTSTATUS WINAPI D3DKMTShareObjects( UINT count, const D3DKMT_HANDLE *handles, OBJECT_ATTRIBUTES *attr, UINT access, HANDLE *handle );
+diff --git a/include/ntgdi.h b/include/ntgdi.h
+index 8d89b31..1a06636 100644
+--- a/include/ntgdi.h
++++ b/include/ntgdi.h
+@@ -558,6 +558,10 @@ W32KAPI NTSTATUS WINAPI NtGdiDdDDIQueryStatistics( D3DKMT_QUERYSTATISTICS *stats
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDIQueryVideoMemoryInfo( D3DKMT_QUERYVIDEOMEMORYINFO *desc );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDIReleaseKeyedMutex( D3DKMT_RELEASEKEYEDMUTEX *params );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDIReleaseKeyedMutex2( D3DKMT_RELEASEKEYEDMUTEX2 *params );
++W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetProcessSchedulingPriorityBand( void *desc );
++W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS *priority );
++W32KAPI NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityBand( const void *desc );
++W32KAPI NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS priority );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDISetQueuedLimit( D3DKMT_SETQUEUEDLIMIT *desc );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDISetVidPnSourceOwner( const D3DKMT_SETVIDPNSOURCEOWNER *desc );
+ W32KAPI NTSTATUS WINAPI NtGdiDdDDIShareObjects( UINT count, const D3DKMT_HANDLE *handles, OBJECT_ATTRIBUTES *attr, UINT access, HANDLE *handle );
+diff --git a/include/ntuser.h b/include/ntuser.h
+index 84032f0..d256fc5 100644
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -865,6 +865,7 @@ W32KAPI BOOL    WINAPI NtUserEmptyClipboard(void);
+ W32KAPI BOOL    WINAPI NtUserEnableMenuItem( HMENU handle, UINT id, UINT flags );
+ W32KAPI BOOL    WINAPI NtUserEnableMouseInPointer( BOOL );
+ W32KAPI BOOL    WINAPI NtUserEnableMouseInPointerForThread(void);
++W32KAPI BOOL    WINAPI NtUserEnableNonClientDpiScaling( HWND hwnd );
+ W32KAPI BOOL    WINAPI NtUserEnableScrollBar( HWND hwnd, UINT bar, UINT flags );
+ W32KAPI BOOL    WINAPI NtUserEnableWindow( HWND hwnd, BOOL enable );
+ W32KAPI BOOL    WINAPI NtUserEndDeferWindowPosEx( HDWP hdwp, BOOL async );
+@@ -962,6 +963,7 @@ W32KAPI BOOL    WINAPI NtUserHiliteMenuItem( HWND hwnd, HMENU handle, UINT item,
+ W32KAPI NTSTATUS WINAPI NtUserInitializeClientPfnArrays( const ntuser_client_func_ptr *client_procsA,
+                                                          const ntuser_client_func_ptr *client_procsW,
+                                                          const ntuser_client_func_ptr *client_workers, HINSTANCE user_module );
++W32KAPI BOOL    WINAPI NtUserInheritWindowMonitor( HWND hwnd, HWND inherit );
+ W32KAPI BOOL    WINAPI NtUserInitializeTouchInjection( UINT max_count, UINT mode );
+ W32KAPI HICON   WINAPI NtUserInternalGetWindowIcon( HWND hwnd, UINT type );
+ W32KAPI INT     WINAPI NtUserInternalGetWindowText( HWND hwnd, WCHAR *text, INT count );
+diff --git a/include/winuser.h b/include/winuser.h
+index 74cda87..b84ffeb 100644
+--- a/include/winuser.h
++++ b/include/winuser.h
+@@ -4101,6 +4101,7 @@ WINUSERAPI BOOL        WINAPI EnableMenuItem(HMENU,UINT,UINT);
+ WINUSERAPI BOOL        WINAPI EnableMouseInPointer(BOOL);
+ WINUSERAPI BOOL        WINAPI EnableMouseInPointerForThread(VOID);
+ WINUSERAPI BOOL        WINAPI EnableNonClientDpiScaling(HWND);
++WINUSERAPI BOOL        WINAPI InheritWindowMonitor(HWND,HWND);
+ WINUSERAPI BOOL        WINAPI EnableScrollBar(HWND,UINT,UINT);
+ WINUSERAPI BOOL        WINAPI EnableWindow(HWND,BOOL);
+ WINUSERAPI BOOL        WINAPI EndDeferWindowPos(HDWP);
+diff --git a/server/process.c b/server/process.c
+index 9dae177..ea2b6a8 100644
+--- a/server/process.c
++++ b/server/process.c
+@@ -682,6 +682,7 @@ struct process *create_process( int fd, struct process *parent, unsigned int fla
+     process->base_priority   = 8;
+     process->disable_boost   = 0;
+     process->dpi_context     = 0;
++    process->gpu_priority    = 2; /* D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL */
+     process->suspend         = 0;
+     process->is_system       = 0;
+     process->debug_children  = 1;
+@@ -1582,6 +1583,33 @@ DECL_HANDLER(get_process_dpi_context)
+     release_object( process );
+ }
+ 
++/* get a process's D3DKMT GPU scheduling priority class */
++DECL_HANDLER(get_process_gpu_priority)
++{
++    struct process *process;
++
++    if ((process = get_process_from_handle( req->handle, PROCESS_QUERY_INFORMATION )))
++    {
++        reply->priority = process->gpu_priority;
++        release_object( process );
++    }
++}
++
++/* set a process's D3DKMT GPU scheduling priority class */
++DECL_HANDLER(set_process_gpu_priority)
++{
++    struct process *process;
++
++    if ((process = get_process_from_handle( req->handle, PROCESS_SET_INFORMATION )))
++    {
++        if (req->priority < 0 || req->priority > 5)
++            set_error( STATUS_INVALID_PARAMETER );
++        else
++            process->gpu_priority = req->priority;
++        release_object( process );
++    }
++}
++
+ /* retrieve debug information about a process */
+ DECL_HANDLER(get_process_debug_info)
+ {
+diff --git a/server/process.h b/server/process.h
+index 1a9ed5d..a22f057 100644
+--- a/server/process.h
++++ b/server/process.h
+@@ -62,6 +62,7 @@ struct process
+     int                  base_priority;   /* base priority to calculate thread priority */
+     int                  disable_boost;   /* disable priority boost */
+     unsigned int         dpi_context;     /* NEUTRON xproc-dpi-awareness: DPI awareness context, 0 = never set */
++    int                  gpu_priority;    /* D3DKMT_SCHEDULINGPRIORITYCLASS (default 2 = NORMAL) */
+     int                  suspend;         /* global process suspend count */
+     unsigned int         is_system:1;     /* is it a system process? */
+     unsigned int         debug_children:1;/* also debug all child processes */
+diff --git a/server/protocol.def b/server/protocol.def
+index 164805d..cbd562f 100644
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4364,6 +4364,20 @@ enum inproc_sync_type
+     unsigned int dpi_context;      /* process DPI awareness context */
+ @END
+ 
++/* Get a process's D3DKMT GPU scheduling priority class (#349) */
++@REQ(get_process_gpu_priority)
++    obj_handle_t handle;        /* process handle */
++@REPLY
++    int          priority;      /* D3DKMT_SCHEDULINGPRIORITYCLASS (0..5) */
++@END
++
++
++/* Set a process's D3DKMT GPU scheduling priority class (#349) */
++@REQ(set_process_gpu_priority)
++    obj_handle_t handle;        /* process handle */
++    int          priority;      /* D3DKMT_SCHEDULINGPRIORITYCLASS (0..5) */
++@END
++
+ 
+ /* The next two requests are appended after every other one so that existing request numbers stay the same. */
+ 
+@@ -4379,3 +4393,4 @@ enum inproc_sync_type
+ @REQ(release_kept_inproc_sync)
+     unsigned int serial;        /* serial given to keep_inproc_sync */
+ @END
++

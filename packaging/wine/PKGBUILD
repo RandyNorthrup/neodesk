@@ -311,6 +311,7 @@ PY
 		125-deleted-names.patch \
 		126-msi-admin-install.patch \
 		127-msi-feature-selection.patch \
+		128-win32-dpi-and-d3dkmt-priority.patch \
 		129-msi-installed-folders.patch \
 		132-win32u-window-metrics.patch \
 		134-user32-message-boxes.patch; do
