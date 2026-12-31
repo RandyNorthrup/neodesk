@@ -32,10 +32,19 @@ LIBRARIES = {
     "links": ["-lshell32"],
     "device-names": [],
     "letter-case": [],
+    "mixed-text": ["-lgdi32", "-lusp10"],
+    "text-drawing": ["-lgdi32", "-lusp10"],
+    "scaled-text": ["-lgdi32"],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
-LANGUAGES = re.findall(r'^    \{"([^"]+)", L"', (PROBES / "text.c").read_text(encoding="utf-8"), re.MULTILINE)
+
+
+def names_in(program: str) -> list[str]:
+    """Return the names of the texts that a program goes through."""
+    return re.findall(r'^    \{"([^"]+)", L"', (PROBES / program).read_text(encoding="utf-8"), re.MULTILINE)
+
+
 # Read from Windows 11 with this script.
 EXPECTED = {
     "drop-target": """owner registers: 00000000
@@ -80,7 +89,7 @@ event
   no list: protected=1
 """,
     "crash": "before the crash, desktop window: 1\n",
-    "text": "".join(f"{name}, label: 0 missing, text field: 0 missing\n" for name in LANGUAGES)
+    "text": "".join(f"{name}, label: 0 missing, text field: 0 missing\n" for name in names_in("text.c"))
     + "texts in a metafile: 1\nevery character alone: done\n",
     "added-fonts": """before: 0
 added from memory 1: 1
@@ -191,6 +200,47 @@ parts of the name: answered
 other letters: 15 of 15 found, 15 changed
 a short name: 15 of 15 found, 15 changed
 """,
+    "mixed-text": "Arabic after Chinese: same\n"
+    + "".join(f"{name}: label same, field same\n" for name in names_in("mixed-text.c"))
+    + "".join(
+        f"{name}: underline one line one line, strikeout one line one line\n" for name in names_in("mixed-text.c")
+    ),
+    "text-drawing": "".join(
+        f"{name}: letters right, selection right, metafile right, mirrored right right right right, "
+        "with lines right right right right, box right, cut off right, drawing modes right right, "
+        "turned right right right right right right\n"
+        for name in names_in("text-drawing.c")
+    )
+    + """order: 0 1 2 6 5 4 3 7 8 9
+cut off without a box: 80070057
+syllables that begin with a vowel: right right right right right right right
+""",
+    "scaled-text": "".join(
+        f"{name}: letters right underline right strikeout right background right distances right\n"
+        for name in (
+            "scale 2",
+            "scale 3/2",
+            "scale 1/4",
+            "scale 4",
+            "Y axis upward",
+            "Y axis upward, scale 1/10",
+            "scale 1/2 turned by 30",
+            "scale 2 turned by 200",
+            "scale 2 x 1 turned by 30",
+            "scale 2 x 1 turned by 90",
+            "scale 1/2 x 2 turned by 200",
+        )
+    )
+    + "".join(
+        f"world turned by {angle}: letters right underline right strikeout right background right distances right "
+        "box right cut off right everything right\n"
+        for angle in (0, 30, 90, 200)
+    )
+    + "".join(
+        f"extent in scale {scale} turned by {angle}: right\n"
+        for angle in (0, 30, 90, 200)
+        for scale in ("2 x 1", "1 x 2")
+    ),
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.
 EMPTIED_BY_WINDOWS = re.compile("^(script|DelNode):$", re.MULTILINE)
