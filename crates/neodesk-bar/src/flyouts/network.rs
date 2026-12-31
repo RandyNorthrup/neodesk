@@ -558,6 +558,7 @@ struct Inner {
     monitor_caps: RefCell<HashMap<String, bool>>,
     ap_caps: RefCell<HashMap<String, bool>>,
     listener: Cell<Option<u64>>,
+    adblock_watch: RefCell<Vec<gio::FileMonitor>>,
     rescan_timer: RefCell<Option<glib::SourceId>>,
     rescan_cancelled: Cell<bool>,
 }
@@ -596,6 +597,7 @@ impl NetworkFlyout {
             monitor_caps: RefCell::new(HashMap::new()),
             ap_caps: RefCell::new(HashMap::new()),
             listener: Cell::new(None),
+            adblock_watch: RefCell::new(Vec::new()),
             rescan_timer: RefCell::new(None),
             rescan_cancelled: Cell::new(false),
         }));
@@ -1065,7 +1067,7 @@ impl NetworkFlyout {
     ///
     /// Reads the current on/off state synchronously from files, runs the helper switch off the GTK
     /// main thread via [`gio::spawn_blocking`], and updates the switch's visual state only once
-    /// the switch finishes.
+    /// the switch finishes. It also follows a change made elsewhere (Settings) while the flyout is open.
     fn build_adblock_widget(&self) -> gtk4::Widget {
         let is_on = self.0.desktop.adblock_files.status().on;
         let section = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
@@ -1101,6 +1103,24 @@ impl NetworkFlyout {
         section.append(&row);
 
         let updating = Rc::new(Cell::new(false));
+        let show = {
+            let (updating, status) = (Rc::clone(&updating), status_lbl.clone());
+            move |sw: &gtk4::Switch, on: bool| {
+                updating.set(true);
+                sw.set_state(on);
+                sw.set_active(on);
+                updating.set(false);
+                status.set_label(if on { "On" } else { "Off" });
+            }
+        };
+        let (files, following, weak_sw) = (self.0.desktop.adblock_files.clone(), show.clone(), toggle_sw.downgrade());
+        self.0.adblock_watch.replace(self.0.desktop.adblock_files.watch(move || {
+            // While it is being switched from here, the end of that shows the state.
+            if let Some(sw) = weak_sw.upgrade().filter(gtk4::Switch::is_sensitive) {
+                following(&sw, files.status().on);
+            }
+        }));
+
         let weak = self.weak();
         let status_sw = status_lbl;
         toggle_sw.connect_state_set(move |sw, desired| {
@@ -1114,8 +1134,7 @@ impl NetworkFlyout {
             sw.set_sensitive(false);
             status_sw.set_label(if desired { "Turning on…" } else { "Turning off…" });
             let sw_done = sw.clone();
-            let status_done = status_sw.clone();
-            let updating_done = Rc::clone(&updating);
+            let show = show.clone();
             let files = flyout.0.desktop.adblock_files.clone();
             let runner = Arc::clone(&flyout.0.desktop.adblock_run);
             dbus::spawn(async move {
@@ -1133,12 +1152,8 @@ impl NetworkFlyout {
                         Some("Ad blocker switch did not finish".to_owned()),
                     ),
                 };
-                updating_done.set(true);
-                sw_done.set_state(actual);
-                sw_done.set_active(actual);
-                updating_done.set(false);
+                show(&sw_done, actual);
                 sw_done.set_sensitive(true);
-                status_done.set_label(if actual { "On" } else { "Off" });
                 // The switch shows that it worked; a notification would only cover the flyout.
                 if let Some(msg) = error_msg {
                     flyout.say("Ad blocker", &msg, true);

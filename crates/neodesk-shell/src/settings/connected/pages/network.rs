@@ -2331,8 +2331,9 @@ mod tests {
 
         let packaged = root.join("usr/share/neodesk/adblock/blocked");
         std::fs::create_dir_all(packaged.parent().unwrap()).unwrap();
-        std::fs::write(&packaged, "# date: 2026-12-30\nads.example\n").unwrap();
-        assert_eq!(read(&control(&spec, "Block list updated")), Ok("2026-12-30".to_owned()));
+        std::fs::write(&packaged, "# date: 2026-12-30T12:00:00Z\nads.example\n").unwrap();
+        let made = adblock::Files::below(&root).status().list_date.unwrap();
+        assert_eq!(read(&control(&spec, "Block list updated")), Ok(made));
 
         change(&control(&spec, "Ad blocker"), "true").unwrap();
         assert_eq!(read(&control(&spec, "Ad blocker")), Ok("true".to_owned()));
