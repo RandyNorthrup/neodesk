@@ -472,7 +472,7 @@ index de7e938..757b310 100644
  
  	/* If the unixfs extension is rooted, we don't expand the drives by default */
 diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
-index 632648f..5d71e7f 100644
+index 632648f..cfee46f 100644
 --- a/dlls/comdlg32/itemdlg.c
 +++ b/dlls/comdlg32/itemdlg.c
 @@ -32,6 +32,7 @@
@@ -548,7 +548,7 @@ index 632648f..5d71e7f 100644
          break;
  
      case ONOPEN_OPEN:
-@@ -3865,17 +3900,469 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
+@@ -3865,17 +3900,508 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
      return FALSE;
  }
  
@@ -601,6 +601,14 @@ index 632648f..5d71e7f 100644
 +        break;
 +    case WM_CLOSE:
 +        if (This && This->native_cancel)
++        {
++            This->native_cancel->close_hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++            InterlockedExchange(&This->native_cancel->cancelled, 1);
++            if (This->native_cancel->wake_event) SetEvent(This->native_cancel->wake_event);
++        }
++        return 0;
++    case WM_DESTROY:
++        if (This && This->native_cancel && !InterlockedCompareExchange(&This->native_cancel->cancelled, 0, 0))
 +        {
 +            This->native_cancel->close_hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
 +            InterlockedExchange(&This->native_cancel->cancelled, 1);
@@ -707,8 +715,8 @@ index 632648f..5d71e7f 100644
 +    /* Deliver initial Windows lifecycle events before opening the native chooser. */
 +    if (This->psi_folder)
 +    {
-+        events_OnFolderChanging(This, This->psi_folder);
-+        events_OnFolderChange(This);
++        if (events_OnFolderChanging(This, This->psi_folder) == S_OK)
++            events_OnFolderChange(This);
 +    }
 +    if (This->filterspec_count)
 +        events_OnTypeChange(This);
@@ -911,12 +919,7 @@ index 632648f..5d71e7f 100644
 +            if (SUCCEEDED(hr) && first_final)
 +            {
 +                WCHAR dir_buf[MAX_PATH];
-+                const WCHAR *fname = PathFindFileNameW(first_final);
-+                LocalFree(This->set_filename);
-+                This->set_filename = (fname && *fname) ? StrDupW(fname) : NULL;
-+                free(retry_name);
-+                retry_name = NULL;
-+                req.initial_name = This->set_filename;
++                BOOL folder_vetoed = FALSE;
 +
 +                lstrcpynW(dir_buf, first_final, ARRAY_SIZE(dir_buf));
 +                if (!req.pick_folders) PathRemoveFileSpecW(dir_buf);
@@ -929,20 +932,46 @@ index 632648f..5d71e7f 100644
 +                        BOOL folder_changed = !This->psi_folder ||
 +                            FAILED(IShellItem_Compare(new_folder, This->psi_folder, SICHINT_CANONICAL, &order)) ||
 +                            order != 0;
-+                        if (folder_changed)
-+                            events_OnFolderChanging(This, new_folder);
-+                        if (This->psi_folder) IShellItem_Release(This->psi_folder);
-+                        This->psi_folder = new_folder;
-+                        if (folder_changed)
-+                            events_OnFolderChange(This);
++                        if (folder_changed && events_OnFolderChanging(This, new_folder) != S_OK)
++                        {
++                            IShellItem_Release(new_folder);
++                            folder_vetoed = TRUE;
++                        }
++                        else
++                        {
++                            if (This->psi_folder) IShellItem_Release(This->psi_folder);
++                            This->psi_folder = new_folder;
++                            if (folder_changed)
++                                events_OnFolderChange(This);
++                        }
 +                    }
-+                    if (!(This->options & FOS_NOCHANGEDIR))
++                    if (!folder_vetoed && !(This->options & FOS_NOCHANGEDIR))
 +                        SetCurrentDirectoryW(dir_buf);
 +                }
-+                if (This->psia_selection) IShellItemArray_Release(This->psia_selection);
-+                This->psia_selection = This->psia_results;
-+                if (This->psia_selection) IShellItemArray_AddRef(This->psia_selection);
-+                events_OnSelectionChange(This);
++
++                if (folder_vetoed)
++                {
++                    if (This->psia_results)
++                    {
++                        IShellItemArray_Release(This->psia_results);
++                        This->psia_results = NULL;
++                    }
++                    retry_save = TRUE;
++                }
++                else
++                {
++                    const WCHAR *fname = PathFindFileNameW(first_final);
++                    LocalFree(This->set_filename);
++                    This->set_filename = (fname && *fname) ? StrDupW(fname) : NULL;
++                    free(retry_name);
++                    retry_name = NULL;
++                    req.initial_name = This->set_filename;
++
++                    if (This->psia_selection) IShellItemArray_Release(This->psia_selection);
++                    This->psia_selection = This->psia_results;
++                    if (This->psia_selection) IShellItemArray_AddRef(This->psia_selection);
++                    events_OnSelectionChange(This);
++                }
 +            }
 +            free(first_final);
 +        }
@@ -956,7 +985,7 @@ index 632648f..5d71e7f 100644
 +            break;
 +        }
 +
-+        if (events_OnFileOk(This) == S_FALSE)
++        if (retry_save || events_OnFileOk(This) != S_OK)
 +        {
 +            if (This->psia_results)
 +            {
@@ -968,14 +997,24 @@ index 632648f..5d71e7f 100644
 +                hr = cancel.close_hr;
 +                break;
 +            }
-+            retry_save = TRUE;
++            if (This->psi_folder)
++            {
++                LPWSTR cur_folder = NULL;
++                if (SUCCEEDED(IShellItem_GetDisplayName(This->psi_folder, SIGDN_FILESYSPATH, &cur_folder)))
++                {
++                    free(retry_folder);
++                    retry_folder = wcsdup(cur_folder);
++                    CoTaskMemFree(cur_folder);
++                    if (retry_folder) req.initial_folder = retry_folder;
++                }
++            }
++            continue;
 +        }
 +        else if (InterlockedCompareExchange(&cancel.cancelled, 0, 0))
 +        {
 +            hr = cancel.close_hr;
 +            break;
 +        }
-+        if (retry_save) continue;
 +        break;
 +    }
 +
@@ -1019,7 +1058,7 @@ index 632648f..5d71e7f 100644
      if (COMDLG32_hActCtx != INVALID_HANDLE_VALUE)
          ActivateActCtx(COMDLG32_hActCtx, &ctx_cookie);
  
-@@ -4406,7 +4893,14 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
+@@ -4406,7 +4932,14 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
      FileDialogImpl *This = impl_from_IFileDialog2(iface);
      TRACE("%p (0x%08lx)\n", This, hr);
  
@@ -1037,10 +1076,10 @@ index 632648f..5d71e7f 100644
      return S_OK;
 diff --git a/dlls/comdlg32/neodesk_chooser.c b/dlls/comdlg32/neodesk_chooser.c
 new file mode 100644
-index 0000000..4c5c557
+index 0000000..4520bde
 --- /dev/null
 +++ b/dlls/comdlg32/neodesk_chooser.c
-@@ -0,0 +1,723 @@
+@@ -0,0 +1,730 @@
 +/*
 + * Native NeoDesk File Explorer dialog bridge for comdlg32 (PE side)
 + *
@@ -1735,6 +1774,13 @@ index 0000000..4c5c557
 +            }
 +            TranslateMessage(&msg);
 +            DispatchMessageW(&msg);
++        }
++        if (req->owner && !IsWindow(req->owner))
++        {
++            struct portal_cancel_params cp = { start.request_id };
++            COMDLG32_UNIX_CALL(portal_cancel, &cp);
++            hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++            goto done_loop;
 +        }
 +        if (req->cancel && InterlockedCompareExchange(&req->cancel->cancelled, 0, 0))
 +            continue;
