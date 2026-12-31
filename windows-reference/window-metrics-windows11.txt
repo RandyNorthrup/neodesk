@@ -1,0 +1,118 @@
+== window-metrics.c, 64-bit, subsystem version 6.0, Windows 11, desktop session
+A size full: ret 1 err 0 cb 0 border 1 scrollw 17 scrollh 17 capw 36 caph 22 smw 22 smh 22 menuw 19 menuh 19 padded 4
+A size old: ret 1 err 0 cb 0 border 1 scrollw 17 scrollh 17 capw 36 caph 22 smw 22 smh 22 menuw 19 menuh 19 padded untouched 0
+A size larger: ret 0 err 57005 cb 0 border 1515870810 scrollw 1515870810 scrollh 1515870810 capw 1515870810 caph 1515870810 smw 1515870810 smh 1515870810 menuw 1515870810 menuh 1515870810 padded untouched 0
+A size 0: ret 0 err 57005 cb 0 border 1515870810 scrollw 1515870810 scrollh 1515870810 capw 1515870810 caph 1515870810 smw 1515870810 smh 1515870810 menuw 1515870810 menuh 1515870810 padded untouched 0
+W size full: ret 1 err 0 cb 0 border 1 scrollw 17 scrollh 17 capw 36 caph 22 smw 22 smh 22 menuw 19 menuh 19 padded 4
+W size old: ret 1 err 0 cb 0 border 1 scrollw 17 scrollh 17 capw 36 caph 22 smw 22 smh 22 menuw 19 menuh 19 padded untouched 0
+W size larger: ret 0 err 57005 cb 0 border 1515870810 scrollw 1515870810 scrollh 1515870810 capw 1515870810 caph 1515870810 smw 1515870810 smh 1515870810 menuw 1515870810 menuh 1515870810 padded untouched 0
+W size 0: ret 0 err 57005 cb 0 border 1515870810 scrollw 1515870810 scrollh 1515870810 capw 1515870810 caph 1515870810 smw 1515870810 smh 1515870810 menuw 1515870810 menuh 1515870810 padded untouched 0
+for dpi 96 full: 1 border 1 caph 22 padded 4
+for dpi 96 old: 0 border 1515870810 caph 1515870810 padded -1
+  metrics 96: 1 1 3 3 4 4 4 2 2 23 23 36 22 20 19 
+for dpi 144 full: 1 border 2 caph 33 padded 6
+for dpi 144 old: 0 border 1515870810 caph 1515870810 padded -1
+  metrics 144: 1 1 3 3 5 5 6 2 2 34 34 54 33 30 29 
+for dpi 192 full: 1 border 2 caph 44 padded 8
+for dpi 192 old: 0 border 1515870810 caph 1515870810 padded -1
+  metrics 192: 1 1 3 3 5 5 8 2 2 45 45 72 44 39 38 
+SPI_GETBORDER 1: 1 -1 -1
+adjust 00cf0000 00000000: -8 -31 8 8
+adjust 00cf0000 00000200: -10 -33 10 10
+adjust 00cf0000 00000001: -8 -31 8 8
+adjust 00cf0000 00000080: -8 -31 8 8
+adjust 00c00000 00000000: -8 -31 8 8
+adjust 00c00000 00000200: -10 -33 10 10
+adjust 00c00000 00000001: -8 -31 8 8
+adjust 00c00000 00000080: -8 -31 8 8
+adjust 80400000 00000000: -3 -3 3 3
+adjust 80400000 00000200: -5 -5 5 5
+adjust 80400000 00000001: -3 -3 3 3
+adjust 80400000 00000080: -3 -3 3 3
+adjust 00800000 00000000: -1 -1 1 1
+adjust 00800000 00000200: -3 -3 3 3
+adjust 00800000 00000001: -3 -3 3 3
+adjust 00800000 00000080: -1 -1 1 1
+adjust 00040000 00000000: -7 -7 7 7
+adjust 00040000 00000200: -9 -9 9 9
+adjust 00040000 00000001: -8 -8 8 8
+adjust 00040000 00000080: -7 -7 7 7
+adjust 80000000 00000000: 0 0 0 0
+adjust 80000000 00000200: -2 -2 2 2
+adjust 80000000 00000001: -3 -3 3 3
+adjust 80000000 00000080: 0 0 0 0
+== window-metrics.c, 64-bit, subsystem version 5.02, Windows 11, desktop session
+A size full: ret 1 err 0 cb 0 border 5 scrollw 17 scrollh 17 capw 36 caph 22 smw 22 smh 22 menuw 19 menuh 19 padded 0
+A size old: ret 1 err 0 cb 0 border 5 scrollw 17 scrollh 17 capw 36 caph 22 smw 22 smh 22 menuw 19 menuh 19 padded untouched 0
+A size larger: ret 0 err 57005 cb 0 border 1515870810 scrollw 1515870810 scrollh 1515870810 capw 1515870810 caph 1515870810 smw 1515870810 smh 1515870810 menuw 1515870810 menuh 1515870810 padded untouched 0
+A size 0: ret 0 err 57005 cb 0 border 1515870810 scrollw 1515870810 scrollh 1515870810 capw 1515870810 caph 1515870810 smw 1515870810 smh 1515870810 menuw 1515870810 menuh 1515870810 padded untouched 0
+W size full: ret 1 err 0 cb 0 border 5 scrollw 17 scrollh 17 capw 36 caph 22 smw 22 smh 22 menuw 19 menuh 19 padded 0
+W size old: ret 1 err 0 cb 0 border 5 scrollw 17 scrollh 17 capw 36 caph 22 smw 22 smh 22 menuw 19 menuh 19 padded untouched 0
+W size larger: ret 0 err 57005 cb 0 border 1515870810 scrollw 1515870810 scrollh 1515870810 capw 1515870810 caph 1515870810 smw 1515870810 smh 1515870810 menuw 1515870810 menuh 1515870810 padded untouched 0
+W size 0: ret 0 err 57005 cb 0 border 1515870810 scrollw 1515870810 scrollh 1515870810 capw 1515870810 caph 1515870810 smw 1515870810 smh 1515870810 menuw 1515870810 menuh 1515870810 padded untouched 0
+for dpi 96 full: 1 border 1 caph 22 padded 4
+for dpi 96 old: 0 border 1515870810 caph 1515870810 padded -1
+  metrics 96: 1 1 3 3 4 4 4 2 2 23 23 36 22 20 19 
+for dpi 144 full: 1 border 2 caph 33 padded 6
+for dpi 144 old: 0 border 1515870810 caph 1515870810 padded -1
+  metrics 144: 1 1 3 3 5 5 6 2 2 34 34 54 33 30 29 
+for dpi 192 full: 1 border 2 caph 44 padded 8
+for dpi 192 old: 0 border 1515870810 caph 1515870810 padded -1
+  metrics 192: 1 1 3 3 5 5 8 2 2 45 45 72 44 39 38 
+SPI_GETBORDER 1: 1 -1 -1
+adjust 00cf0000 00000000: -8 -31 8 8
+adjust 00cf0000 00000200: -10 -33 10 10
+adjust 00cf0000 00000001: -8 -31 8 8
+adjust 00cf0000 00000080: -8 -31 8 8
+adjust 00c00000 00000000: -3 -26 3 3
+adjust 00c00000 00000200: -5 -28 5 5
+adjust 00c00000 00000001: -3 -26 3 3
+adjust 00c00000 00000080: -3 -26 3 3
+adjust 80400000 00000000: -3 -3 3 3
+adjust 80400000 00000200: -5 -5 5 5
+adjust 80400000 00000001: -3 -3 3 3
+adjust 80400000 00000080: -3 -3 3 3
+adjust 00800000 00000000: -1 -1 1 1
+adjust 00800000 00000200: -3 -3 3 3
+adjust 00800000 00000001: -3 -3 3 3
+adjust 00800000 00000080: -1 -1 1 1
+adjust 00040000 00000000: -7 -7 7 7
+adjust 00040000 00000200: -9 -9 9 9
+adjust 00040000 00000001: -8 -8 8 8
+adjust 00040000 00000080: -7 -7 7 7
+adjust 80000000 00000000: 0 0 0 0
+adjust 80000000 00000200: -2 -2 2 2
+adjust 80000000 00000001: -3 -3 3 3
+adjust 80000000 00000080: 0 0 0 0
+== window-metrics-set.c, 64-bit, subsystem version 6.0, Windows 11, desktop session
+start                              border 1 padded 4 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 4 SM_CXBORDER 1 adjust -8 -31
+set full 3 4: 1                    border 3 padded 4 SPI_GETBORDER 3 SM_CXFRAME 6 SM_CXPADDEDBORDER 4 SM_CXBORDER 1 adjust -10 -33
+set full 3 0: 1                    border 3 padded 0 SPI_GETBORDER 3 SM_CXFRAME 6 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -6 -29
+set full 1 9: 1                    border 1 padded 9 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 9 SM_CXBORDER 1 adjust -13 -36
+set full 7 2: 1                    border 7 padded 2 SPI_GETBORDER 7 SM_CXFRAME 10 SM_CXPADDEDBORDER 2 SM_CXBORDER 1 adjust -12 -35
+set old size 3 0: 1                border 1 padded 2 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 2 SM_CXBORDER 1 adjust -6 -29
+set old size 7 0: 1                border 5 padded 2 SPI_GETBORDER 5 SM_CXFRAME 8 SM_CXPADDEDBORDER 2 SM_CXBORDER 1 adjust -10 -33
+set old size 2 0: 1                border 1 padded 1 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 1 SM_CXBORDER 1 adjust -5 -28
+set full 0 0: 1                    border 1 padded 0 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -4 -27
+set old size 0 0: 1                border 1 padded 0 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -4 -27
+set old size 1 0: 1                border 1 padded 0 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -4 -27
+SPI_SETBORDER 0: 1                 border 1 padded 0 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -4 -27
+SPI_SETBORDER 2: 1                 border 2 padded 4 SPI_GETBORDER 2 SM_CXFRAME 5 SM_CXPADDEDBORDER 4 SM_CXBORDER 1 adjust -9 -32
+SPI_SETBORDER 4: 1                 border 4 padded 4 SPI_GETBORDER 4 SM_CXFRAME 7 SM_CXPADDEDBORDER 4 SM_CXBORDER 1 adjust -11 -34
+put back                           border 1 padded 4 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 4 SM_CXBORDER 1 adjust -8 -31
+== window-metrics-set.c, 64-bit, subsystem version 5.02, Windows 11, desktop session
+start                              border 5 padded 0 SPI_GETBORDER 1 SM_CXFRAME 8 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -8 -31
+set full 3 4: 1                    border 7 padded 0 SPI_GETBORDER 3 SM_CXFRAME 10 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -10 -33
+set full 3 0: 1                    border 3 padded 0 SPI_GETBORDER 3 SM_CXFRAME 6 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -6 -29
+set full 1 9: 1                    border 10 padded 0 SPI_GETBORDER 1 SM_CXFRAME 13 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -13 -36
+set full 7 2: 1                    border 9 padded 0 SPI_GETBORDER 7 SM_CXFRAME 12 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -12 -35
+set old size 3 0: 1                border 3 padded 0 SPI_GETBORDER 1 SM_CXFRAME 6 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -6 -29
+set old size 7 0: 1                border 7 padded 0 SPI_GETBORDER 5 SM_CXFRAME 10 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -10 -33
+set old size 2 0: 1                border 2 padded 0 SPI_GETBORDER 1 SM_CXFRAME 5 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -5 -28
+set full 0 0: 1                    border 1 padded 0 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -4 -27
+set old size 0 0: 1                border 1 padded 0 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -4 -27
+set old size 1 0: 1                border 1 padded 0 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -4 -27
+SPI_SETBORDER 0: 1                 border 1 padded 0 SPI_GETBORDER 1 SM_CXFRAME 4 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -4 -27
+SPI_SETBORDER 2: 1                 border 6 padded 0 SPI_GETBORDER 2 SM_CXFRAME 9 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -9 -32
+SPI_SETBORDER 4: 1                 border 8 padded 0 SPI_GETBORDER 4 SM_CXFRAME 11 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -11 -34
+put back                           border 5 padded 0 SPI_GETBORDER 5 SM_CXFRAME 8 SM_CXPADDEDBORDER 0 SM_CXBORDER 1 adjust -8 -31
