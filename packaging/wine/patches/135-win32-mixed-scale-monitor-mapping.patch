@@ -76,7 +76,7 @@ index d2f0a6b..4c74a1d 100644
      OffsetRect( &r, rects.window.left - rects.client.left, rects.window.top - rects.client.top );
      r = map_dpi_rect( r, l.dpi, get_thread_dpi() );
 diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
-index a94b9d8..c87e529 100644
+index a94b9d8..d415da1 100644
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
 @@ -2472,6 +2472,57 @@ static UINT monitor_get_dpi( struct monitor *monitor, MONITOR_DPI_TYPE type, UIN
@@ -257,7 +257,7 @@ index a94b9d8..c87e529 100644
  /* display_lock must be held */
  static void monitor_get_info( struct monitor *monitor, MONITORINFO *info, UINT dpi )
  {
-@@ -3700,13 +3745,95 @@ POINT map_dpi_point( POINT pt, UINT dpi_from, UINT dpi_to )
+@@ -3700,13 +3745,101 @@ POINT map_dpi_point( POINT pt, UINT dpi_from, UINT dpi_to )
      return pt;
  }
  
@@ -283,14 +283,14 @@ index a94b9d8..c87e529 100644
 + * Map screen coordinates between coordinate spaces: 0 = per-monitor space,
 + * non-zero = virtualized DPI space.
 + */
-+POINT map_dpi_screen_point( POINT pt, UINT dpi_from, UINT dpi_to )
++POINT map_dpi_screen_point_for_rect( POINT pt, RECT anchor, UINT dpi_from, UINT dpi_to )
 +{
 +    struct monitor *monitor;
 +    RECT lookup = {pt.x, pt.y, pt.x + 1, pt.y + 1};
 +
 +    if (dpi_from == dpi_to) return pt;
 +    if (!lock_display_devices( FALSE )) return map_dpi_point( pt, dpi_from, dpi_to );
-+    if ((monitor = get_monitor_from_rect( lookup, MONITOR_DEFAULTTONEAREST, dpi_from, MDT_DEFAULT )))
++    if ((monitor = get_monitor_from_rect( anchor, MONITOR_DEFAULTTONEAREST, dpi_from, MDT_DEFAULT )))
 +    {
 +        RECT mapped = map_rect_through_monitor( monitor, lookup, dpi_from, dpi_to );
 +        pt.x = mapped.left;
@@ -302,6 +302,12 @@ index a94b9d8..c87e529 100644
 +    }
 +    unlock_display_devices();
 +    return pt;
++}
++
++POINT map_dpi_screen_point( POINT pt, UINT dpi_from, UINT dpi_to )
++{
++    RECT lookup = {pt.x, pt.y, pt.x + 1, pt.y + 1};
++    return map_dpi_screen_point_for_rect( pt, lookup, dpi_from, dpi_to );
 +}
 +
 +/**********************************************************************
@@ -355,7 +361,7 @@ index a94b9d8..c87e529 100644
  }
  
  /**********************************************************************
-@@ -3714,8 +3841,7 @@ static POINT point_win_to_phys_dpi( HWND hwnd, POINT pt )
+@@ -3714,8 +3847,7 @@ static POINT point_win_to_phys_dpi( HWND hwnd, POINT pt )
   */
  POINT point_phys_to_win_dpi( HWND hwnd, POINT pt )
  {
@@ -365,7 +371,7 @@ index a94b9d8..c87e529 100644
  }
  
  /* NEUTRON pointer-monitor-virt: map a raw (physical) screen point into a window's coordinate space through the monitor
-@@ -3759,17 +3885,16 @@ POINT point_phys_to_win_virt( HWND hwnd, POINT pt )
+@@ -3759,17 +3891,16 @@ POINT point_phys_to_win_virt( HWND hwnd, POINT pt )
      /* a point over the window itself keeps the window's own transform, as PhysicalToLogicalPointForPerMonitorDPI does
       * (a window that spans two monitors is scaled as a whole by the one it is mostly on) */
      if (!(root = NtUserGetAncestor( hwnd, GA_ROOT ))) root = hwnd;
@@ -389,7 +395,7 @@ index a94b9d8..c87e529 100644
      pt.x = rect.left;
      pt.y = rect.top;
      return pt;
-@@ -3780,9 +3905,14 @@ POINT point_phys_to_win_virt( HWND hwnd, POINT pt )
+@@ -3780,9 +3911,14 @@ POINT point_phys_to_win_virt( HWND hwnd, POINT pt )
   */
  POINT point_thread_to_win_dpi( HWND hwnd, POINT pt )
  {
@@ -407,7 +413,7 @@ index a94b9d8..c87e529 100644
  }
  
  /**********************************************************************
-@@ -3790,11 +3920,14 @@ POINT point_thread_to_win_dpi( HWND hwnd, POINT pt )
+@@ -3790,11 +3926,14 @@ POINT point_thread_to_win_dpi( HWND hwnd, POINT pt )
   */
  RECT rect_thread_to_win_dpi( HWND hwnd, RECT rect )
  {
@@ -427,7 +433,7 @@ index a94b9d8..c87e529 100644
  }
  
  /* NEUTRON pm-move-monitor: kill switch NEUTRON_PM_MOVE_MONITOR=0 (see pm_window_target_dpi and apply_window_pos). */
-@@ -5423,10 +5556,10 @@ static HMONITOR monitor_from_rect( const RECT *rect, UINT flags, UINT dpi )
+@@ -5423,10 +5562,10 @@ static HMONITOR monitor_from_rect( const RECT *rect, UINT flags, UINT dpi )
          return ret;
      }
  
@@ -441,20 +447,21 @@ index a94b9d8..c87e529 100644
  
      TRACE( "%s flags %x returning %p\n", wine_dbgstr_rect(rect), flags, ret );
 diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
-index cef8a4a..e46afcc 100644
+index cef8a4a..1448c76 100644
 --- a/dlls/win32u/win32u_private.h
 +++ b/dlls/win32u/win32u_private.h
-@@ -223,6 +223,9 @@ extern const char *gpu_device_name( UINT16 vendor, UINT16 device, const char *na
+@@ -223,6 +223,10 @@ extern const char *gpu_device_name( UINT16 vendor, UINT16 device, const char *na
  extern BOOL is_exiting_thread( DWORD tid );
  extern POINT map_dpi_point( POINT pt, UINT dpi_from, UINT dpi_to );
  extern RECT map_dpi_rect( RECT rect, UINT dpi_from, UINT dpi_to );
 +extern POINT map_dpi_screen_point( POINT pt, UINT dpi_from, UINT dpi_to );
++extern POINT map_dpi_screen_point_for_rect( POINT pt, RECT anchor, UINT dpi_from, UINT dpi_to );
 +extern RECT map_dpi_screen_rect( RECT rect, UINT dpi_from, UINT dpi_to );
 +extern struct window_rects map_dpi_screen_window_rects( struct window_rects rects, UINT dpi_from, UINT dpi_to );
  extern HRGN map_dpi_region( HRGN region, UINT dpi_from, UINT dpi_to );
  extern struct window_rects map_dpi_window_rects( struct window_rects rects, UINT dpi_from, UINT dpi_to );
  extern RECT map_rect_raw_to_virt( RECT rect, UINT dpi_to );
-@@ -347,6 +350,7 @@ extern BOOL get_client_rect( HWND hwnd, RECT *rect, UINT dpi );
+@@ -347,6 +351,7 @@ extern BOOL get_client_rect( HWND hwnd, RECT *rect, UINT dpi );
  extern BOOL get_present_rect( HWND hwnd, RECT *rect, UINT dpi );
  extern HWND get_desktop_window(void);
  extern UINT get_dpi_for_window( HWND hwnd );
@@ -463,7 +470,7 @@ index cef8a4a..e46afcc 100644
  extern HWND get_parent( HWND hwnd );
  extern HWND get_hwnd_message_parent(void);
 diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
-index ad3db78..82f4576 100644
+index ad3db78..62c862d 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
 @@ -867,7 +867,7 @@ HWND WINAPI NtUserSetParent( HWND hwnd, HWND parent )
@@ -646,41 +653,63 @@ index ad3db78..82f4576 100644
  
      if (style & WS_MINIMIZE)
      {
-@@ -5306,7 +5363,6 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
+@@ -5306,7 +5363,8 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
          if (win == WND_OTHER_PROCESS) goto other_process;
          if (win != WND_DESKTOP)
          {
 -            UINT raw_dpi, dpi_from = dpi ? dpi : get_win_monitor_dpi( hwnd_from, &raw_dpi );
++            RECT anchor = win->rects.window;
++            BOOL first = TRUE;
              if (win->dwExStyle & WS_EX_LAYOUTRTL)
              {
                  mirror_from = TRUE;
-@@ -5328,7 +5384,7 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
+@@ -5316,6 +5374,8 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
+             {
+                 offset.x += win->rects.client.left;
+                 offset.y += win->rects.client.top;
++                if (!first) OffsetRect( &anchor, win->rects.client.left, win->rects.client.top );
++                first = FALSE;
+                 hwnd = win->parent;
+                 release_win_ptr( win );
+                 if (!(win = get_win_ptr( hwnd ))) break;
+@@ -5328,7 +5388,7 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
                  }
              }
              if (win && win != WND_DESKTOP) release_win_ptr( win );
 -            offset = map_dpi_point( offset, get_dpi_for_window( hwnd_from ), dpi_from );
-+            offset = map_dpi_screen_point( offset, get_window_coord_dpi( hwnd_from ), dpi );
++            offset = map_dpi_screen_point_for_rect( offset, anchor, get_window_coord_dpi( hwnd_from ), dpi );
          }
      }
  
-@@ -5343,7 +5399,6 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
+@@ -5343,7 +5403,8 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
          if (win == WND_OTHER_PROCESS) goto other_process;
          if (win != WND_DESKTOP)
          {
 -            UINT raw_dpi, dpi_to = dpi ? dpi : get_win_monitor_dpi( hwnd_to, &raw_dpi );
++            RECT anchor = win->rects.window;
++            BOOL first = TRUE;
              POINT pt = { 0, 0 };
              if (win->dwExStyle & WS_EX_LAYOUTRTL)
              {
-@@ -5366,7 +5421,7 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
+@@ -5354,6 +5415,8 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
+             {
+                 pt.x += win->rects.client.left;
+                 pt.y += win->rects.client.top;
++                if (!first) OffsetRect( &anchor, win->rects.client.left, win->rects.client.top );
++                first = FALSE;
+                 hwnd = win->parent;
+                 release_win_ptr( win );
+                 if (!(win = get_win_ptr( hwnd ))) break;
+@@ -5366,7 +5429,7 @@ static BOOL get_windows_offset( HWND hwnd_from, HWND hwnd_to, UINT dpi, BOOL *mi
                  }
              }
              if (win && win != WND_DESKTOP) release_win_ptr( win );
 -            pt = map_dpi_point( pt, get_dpi_for_window( hwnd_to ), dpi_to );
-+            pt = map_dpi_screen_point( pt, get_window_coord_dpi( hwnd_to ), dpi );
++            pt = map_dpi_screen_point_for_rect( pt, anchor, get_window_coord_dpi( hwnd_to ), dpi );
              offset.x -= pt.x;
              offset.y -= pt.y;
          }
-@@ -5530,22 +5585,19 @@ static void dump_winpos_flags( UINT flags )
+@@ -5530,22 +5593,19 @@ static void dump_winpos_flags( UINT flags )
  static void map_dpi_winpos( WINDOWPOS *winpos )
  {
      RECT rect = {winpos->x, winpos->y, winpos->x + winpos->cx, winpos->y + winpos->cy};
@@ -713,7 +742,7 @@ index ad3db78..82f4576 100644
      winpos->x = rect.left;
      winpos->y = rect.top;
      winpos->cx = rect.right - rect.left;
-@@ -8274,19 +8326,26 @@ static BOOL neutron_child_create_dpi(void)
+@@ -8274,19 +8334,26 @@ static BOOL neutron_child_create_dpi(void)
  /***********************************************************************
   *           map_dpi_create_struct
   */
@@ -747,7 +776,7 @@ index ad3db78..82f4576 100644
      cs->x = rect.left;
      cs->y = rect.top;
      cs->cx = rect.right - rect.left;
-@@ -8498,7 +8557,7 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
+@@ -8498,7 +8565,7 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
       * the child's dpi (its top-level's), as SetWindowPos and MoveWindow assume: Windows creates it as asked. */
      if (parent && (parent == get_desktop_window() || get_thread_dpi() || !neutron_child_create_dpi() ||
                     !NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( get_window_dpi_awareness_context( hwnd ) )))
@@ -756,7 +785,7 @@ index ad3db78..82f4576 100644
  
      context = set_thread_dpi_awareness_context( get_window_dpi_awareness_context( hwnd ));
  
-@@ -8552,16 +8611,17 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
+@@ -8552,16 +8619,17 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
  
      /* send WM_NCCALCSIZE */
  
@@ -777,7 +806,7 @@ index ad3db78..82f4576 100644
  
          surface = get_window_surface( hwnd, SWP_NOACTIVATE, FALSE, &new_rects, &surface_rect );
          apply_window_pos( hwnd, insert_after, SWP_NOACTIVATE, surface, &new_rects, NULL );
-@@ -8820,13 +8880,19 @@ static BOOL set_raw_window_pos( HWND hwnd, RECT rect, UINT flags, BOOL internal
+@@ -8820,13 +8888,19 @@ static BOOL set_raw_window_pos( HWND hwnd, RECT rect, UINT flags, BOOL internal
  
  BOOL get_present_rect( HWND hwnd, RECT *rect, UINT dpi )
  {
@@ -801,7 +830,7 @@ index ad3db78..82f4576 100644
      return !IsRectEmpty( rect );
  }
 diff --git a/server/window.c b/server/window.c
-index 2616163..08109cf 100644
+index 2616163..26f4979 100644
 --- a/server/window.c
 +++ b/server/window.c
 @@ -363,7 +363,7 @@ static struct rectangle monitors_get_union_rect( struct winstation *winstation,
@@ -831,7 +860,7 @@ index 2616163..08109cf 100644
  
              if (rect->right <= target.left) x = target.left - rect->right;
              else if (target.right <= rect->left) x = rect->left - target.right;
-@@ -441,6 +441,153 @@ static unsigned int get_window_dpi( struct window *win )
+@@ -441,6 +441,175 @@ static unsigned int get_window_dpi( struct window *win )
      return NTUSER_DPI_CONTEXT_GET_DPI( win->shared->dpi_context );
  }
  
@@ -940,14 +969,15 @@ index 2616163..08109cf 100644
 +    rect->bottom = r_to.top  + scale_dpi( rect->bottom - r_from.top,  s_from, s_to );
 +}
 +
-+static void map_dpi_screen_point( struct window *win, int *x, int *y, unsigned int from, unsigned int to )
++static void map_dpi_screen_point_for_rect( struct window *win, int *x, int *y,
++                                           const struct rectangle *anchor, unsigned int from, unsigned int to )
 +{
 +    struct monitor_info *monitor;
 +    struct rectangle lookup = {*x, *y, *x + 1, *y + 1};
 +
 +    if (from == to) return;
 +    if (win->desktop && win->desktop->winstation &&
-+        (monitor = get_monitor_from_dpi_rect( win->desktop->winstation, &lookup, from )))
++        (monitor = get_monitor_from_dpi_rect( win->desktop->winstation, anchor, from )))
 +    {
 +        map_rect_through_monitor( win->desktop->winstation, monitor, &lookup, from, to );
 +        *x = lookup.left;
@@ -959,6 +989,27 @@ index 2616163..08109cf 100644
 +    if (from == to) return;
 +    *x = scale_dpi( *x, from, to );
 +    *y = scale_dpi( *y, from, to );
++}
++
++static void map_dpi_screen_point( struct window *win, int *x, int *y, unsigned int from, unsigned int to )
++{
++    struct rectangle lookup = {*x, *y, *x + 1, *y + 1};
++    map_dpi_screen_point_for_rect( win, x, y, &lookup, from, to );
++}
++
++static struct rectangle get_window_screen_rect( struct window *win )
++{
++    struct rectangle rect = win->window_rect;
++    struct window *ptr;
++
++    for (ptr = win->parent; ptr && !is_desktop_window( ptr ); ptr = ptr->parent)
++    {
++        rect.left   += ptr->client_rect.left;
++        rect.top    += ptr->client_rect.top;
++        rect.right  += ptr->client_rect.left;
++        rect.bottom += ptr->client_rect.top;
++    }
++    return rect;
 +}
 +
 +static void map_dpi_screen_window_rects( struct window *win, struct rectangle *win_rect,
@@ -985,7 +1036,7 @@ index 2616163..08109cf 100644
  /* link a window at the right place in the siblings list */
  static int link_window( struct window *win, struct window *previous )
  {
-@@ -1027,7 +1174,7 @@ static void screen_to_client( struct window *win, int *x, int *y, unsigned int d
+@@ -1027,7 +1196,7 @@ static void screen_to_client( struct window *win, int *x, int *y, unsigned int d
      if (is_desktop_window( win )) return;
  
      client_to_screen( win, &offset_x, &offset_y );
@@ -994,7 +1045,7 @@ index 2616163..08109cf 100644
      *x -= offset_x;
      *y -= offset_y;
  }
-@@ -1083,7 +1230,10 @@ static int is_point_in_window( struct window *win, int *x, int *y, unsigned int
+@@ -1083,7 +1252,10 @@ static int is_point_in_window( struct window *win, int *x, int *y, unsigned int
          return 0;  /* disabled child */
      if ((win->ex_style & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) == (WS_EX_LAYERED|WS_EX_TRANSPARENT))
          return 0;  /* transparent */
@@ -1006,7 +1057,7 @@ index 2616163..08109cf 100644
      if (!point_in_rect( &win->visible_rect, *x, *y ))
          return 0;  /* not in window */
      if (win->win_region &&
-@@ -1240,7 +1390,8 @@ static int all_windows_from_point( struct window *top, int x, int y, unsigned in
+@@ -1240,7 +1412,8 @@ static int all_windows_from_point( struct window *top, int x, int y, unsigned in
       * per-monitor-aware caller. Test each top-level window at its own monitor's dpi, as input routing does
       * (shallow_window_from_point), instead of rescaling the point by the desktop's dpi (the primary's): on a second
       * monitor with another scale that missed every window (Photoshop on a 100% Cintiq next to a 175% screen). */
@@ -1016,7 +1067,7 @@ index 2616163..08109cf 100644
  
      if (!is_desktop_window( top ) && !is_desktop_window( top->parent ))
      {
-@@ -1257,6 +1408,11 @@ static int all_windows_from_point( struct window *top, int x, int y, unsigned in
+@@ -1257,6 +1430,11 @@ static int all_windows_from_point( struct window *top, int x, int y, unsigned in
              x -= top->client_rect.left;
              y -= top->client_rect.top;
          }
@@ -1028,7 +1079,7 @@ index 2616163..08109cf 100644
          if (!get_window_children_from_point( top, x, y, child_dpi, array )) return 0;
      }
      /* now add window to the array */
-@@ -3047,8 +3203,17 @@ DECL_HANDLER(get_window_rectangles)
+@@ -3047,8 +3225,17 @@ DECL_HANDLER(get_window_rectangles)
          set_error( STATUS_INVALID_PARAMETER );
          break;
      }
@@ -1048,25 +1099,37 @@ index 2616163..08109cf 100644
  }
  
  
-@@ -3095,7 +3260,7 @@ DECL_HANDLER(get_windows_offset)
+@@ -3090,23 +3277,27 @@ DECL_HANDLER(get_windows_offset)
+     reply->x = reply->y = 0;
+     if (req->from)
+     {
++        struct rectangle anchor;
+         if (!(win = get_window( req->from ))) return;
+         if (win->ex_style & WS_EX_LAYOUTRTL) mirror_from = 1;
          x = mirror_from ? win->client_rect.right - win->client_rect.left : 0;
          y = 0;
++        anchor = get_window_screen_rect( win );
          client_to_screen( win, &x, &y );
 -        map_dpi_point( win, &x, &y, get_window_dpi( win ), req->dpi );
-+        map_dpi_screen_point( win, &x, &y, get_window_coord_dpi( win ), req->dpi );
++        map_dpi_screen_point_for_rect( win, &x, &y, &anchor, get_window_coord_dpi( win ), req->dpi );
          reply->x += x;
          reply->y += y;
      }
-@@ -3106,7 +3271,7 @@ DECL_HANDLER(get_windows_offset)
+     if (req->to)
+     {
++        struct rectangle anchor;
+         if (!(win = get_window( req->to ))) return;
+         if (win->ex_style & WS_EX_LAYOUTRTL) mirror_to = 1;
          x = mirror_to ? win->client_rect.right - win->client_rect.left : 0;
          y = 0;
++        anchor = get_window_screen_rect( win );
          client_to_screen( win, &x, &y );
 -        map_dpi_point( win, &x, &y, get_window_dpi( win ), req->dpi );
-+        map_dpi_screen_point( win, &x, &y, get_window_coord_dpi( win ), req->dpi );
++        map_dpi_screen_point_for_rect( win, &x, &y, &anchor, get_window_coord_dpi( win ), req->dpi );
          reply->x -= x;
          reply->y -= y;
      }
-@@ -3317,7 +3482,10 @@ DECL_HANDLER(update_window_zorder)
+@@ -3317,7 +3508,10 @@ DECL_HANDLER(update_window_zorder)
          if (ptr->ex_style & WS_EX_TRANSPARENT) continue;
          if (ptr->is_layered && (ptr->layered_flags & LWA_COLORKEY)) continue;
          tmp = rect;

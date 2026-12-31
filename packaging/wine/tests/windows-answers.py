@@ -50,6 +50,8 @@ virtual screen: 0,0 3520x1080
 window at 1700,50: 1700,50 300x240, monitor 2, corner 2
 window at 2300,350: 2300,350 300x240, monitor 2, corner 2
 other process: 1700,50 300x240, origin 1700,50, monitor 2
+straddle at 1500,50: 1500,50 600x240, origin 1500,50, monitor 2
+other process straddle: 1500,50 600x240, origin 1500,50, monitor 2
 made on second: 1640,30 200x100, per monitor 1640,30 200x100
 """,
     ("1", "1.5"): """first: 0,0 1600x900
@@ -58,6 +60,8 @@ virtual screen: 0,0 2880x900
 window at 1700,50: 1667,33 200x160, monitor 2, corner 2
 window at 2300,350: 2067,233 200x160, monitor 2, corner 2
 other process: 1667,33 200x160, origin 1667,33, monitor 2
+straddle at 1500,50: 1533,33 400x160, origin 1533,33, monitor 2
+other process straddle: 1533,33 400x160, origin 1533,33, monitor 2
 made on second: 1640,30 200x100, per monitor 1660,45 300x150
 """,
     ("1.5", "1"): """first: 0,0 1067x600
@@ -66,6 +70,8 @@ virtual screen: 0,0 3520x1080
 window at 1700,50: 1700,50 300x240, monitor 2, corner 2
 window at 2300,350: 2300,350 300x240, monitor 2, corner 2
 other process: 1700,50 300x240, origin 1700,50, monitor 2
+straddle at 1500,50: 1500,50 600x240, origin 1500,50, monitor 2
+other process straddle: 1500,50 600x240, origin 1500,50, monitor 2
 made on second: 1640,30 200x100, per monitor 1640,30 200x100
 """,
     ("1.5", "1.5"): """first: 0,0 1067x600
@@ -74,6 +80,8 @@ virtual screen: 0,0 2347x720
 window at 1700,50: 1134,33 200x160, monitor 2, corner 2
 window at 2300,350: 1534,233 200x160, monitor 2, corner 2
 other process: 1134,33 200x160, origin 1134,33, monitor 2
+straddle at 1500,50: 1000,33 400x160, origin 1000,33, monitor 2
+other process straddle: 1000,33 400x160, origin 1000,33, monitor 2
 made on second: 1107,30 200x100, per monitor 1660,45 300x150
 """,
     ("1.25", "1.5"): """first: 0,0 1280x720
@@ -82,6 +90,8 @@ virtual screen: 0,0 2560x720
 window at 1700,50: 1347,33 200x160, monitor 2, corner 2
 window at 2300,350: 1747,233 200x160, monitor 2, corner 2
 other process: 1347,33 200x160, origin 1347,33, monitor 2
+straddle at 1500,50: 1213,33 400x160, origin 1213,33, monitor 2
+other process straddle: 1213,33 400x160, origin 1213,33, monitor 2
 made on second: 1320,30 200x100, per monitor 1660,45 300x150
 """,
 }

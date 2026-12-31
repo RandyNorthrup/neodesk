@@ -45,7 +45,7 @@ static int monitor_number(const struct monitors *list, HMONITOR monitor)
     return 0;
 }
 
-static int run_child(const char *arg)
+static int run_child(const char *arg, const char *label)
 {
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     set_process_dpi_ctx_fn set_proc =
@@ -59,19 +59,19 @@ static int run_child(const char *arg)
     if (set_proc) set_proc((DPI_AWARENESS_CONTEXT)-1);
     EnumDisplayMonitors(NULL, NULL, collect_monitor, (LPARAM)&list);
     if (!GetWindowRect(hwnd, &rect)) {
-        printf("other process: GetWindowRect failed\n");
+        printf("%s: GetWindowRect failed\n", label);
         return 1;
     }
     MapWindowPoints(hwnd, NULL, &origin, 1);
     mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
-    printf("other process: %ld,%ld %ldx%ld, origin %ld,%ld, monitor %d\n", rect.left, rect.top,
+    printf("%s: %ld,%ld %ldx%ld, origin %ld,%ld, monitor %d\n", label, rect.left, rect.top,
            rect.right - rect.left, rect.bottom - rect.top, origin.x, origin.y, monitor_number(&list, mon));
     return 0;
 }
 
-static void check_other_process(HWND hwnd)
+static void check_other_process(HWND hwnd, const char *tag)
 {
-    WCHAR exe[MAX_PATH], cmd[MAX_PATH + 64];
+    WCHAR exe[MAX_PATH], cmd[MAX_PATH + 96];
     STARTUPINFOW si = {.cb = sizeof(si)};
     PROCESS_INFORMATION pi = {0};
 
@@ -79,7 +79,7 @@ static void check_other_process(HWND hwnd)
         printf("other process: GetModuleFileNameW failed\n");
         return;
     }
-    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" child %llx", exe, (unsigned long long)(ULONG_PTR)hwnd);
+    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" %hs %llx", exe, tag, (unsigned long long)(ULONG_PTR)hwnd);
     fflush(stdout);
     if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
         printf("other process: CreateProcessW failed\n");
@@ -99,13 +99,14 @@ int main(int argc, char **argv)
         (set_thread_dpi_ctx_fn)(void *)GetProcAddress(user32, "SetThreadDpiAwarenessContext");
     WNDCLASSW wc = {0};
     struct monitors pm = {0}, unaware = {0};
-    HWND w1, w2, made;
+    HWND w1, w2, w3, made;
     RECT r;
-    POINT corner;
+    POINT corner, origin;
     HMONITOR m_win, m_pt;
 
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (argc >= 3 && strcmp(argv[1], "child") == 0) return run_child(argv[2]);
+    if (argc >= 3 && strcmp(argv[1], "child") == 0) return run_child(argv[2], "other process");
+    if (argc >= 3 && strcmp(argv[1], "child-straddle") == 0) return run_child(argv[2], "other process straddle");
     if (!set_proc || !set_thread) {
         printf("missing DPI awareness API\n");
         return 1;
@@ -127,6 +128,8 @@ int main(int argc, char **argv)
                          pm.rect[1].top + 50, 300, 240, NULL, NULL, wc.hInstance, NULL);
     w2 = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"w2", WS_POPUP, pm.rect[1].left + 700,
                          pm.rect[1].top + 350, 300, 240, NULL, NULL, wc.hInstance, NULL);
+    w3 = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"w3", WS_POPUP, pm.rect[1].left - 100,
+                         pm.rect[1].top + 50, 600, 240, NULL, NULL, wc.hInstance, NULL);
 
     set_thread((DPI_AWARENESS_CONTEXT)-1);
     EnumDisplayMonitors(NULL, NULL, collect_monitor, (LPARAM)&unaware);
@@ -153,7 +156,16 @@ int main(int argc, char **argv)
     printf("window at 2300,350: %ld,%ld %ldx%ld, monitor %d, corner %d\n", r.left, r.top, r.right - r.left,
            r.bottom - r.top, monitor_number(&unaware, m_win), monitor_number(&unaware, m_pt));
 
-    check_other_process(w1);
+    check_other_process(w1, "child");
+
+    GetWindowRect(w3, &r);
+    origin.x = 0;
+    origin.y = 0;
+    MapWindowPoints(w3, NULL, &origin, 1);
+    m_win = MonitorFromWindow(w3, MONITOR_DEFAULTTONULL);
+    printf("straddle at 1500,50: %ld,%ld %ldx%ld, origin %ld,%ld, monitor %d\n", r.left, r.top, r.right - r.left,
+           r.bottom - r.top, origin.x, origin.y, monitor_number(&unaware, m_win));
+    check_other_process(w3, "child-straddle");
 
     made = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"made", WS_POPUP, unaware.rect[1].left + 40,
                            unaware.rect[1].top + 30, 200, 100, NULL, NULL, wc.hInstance, NULL);
@@ -164,6 +176,7 @@ int main(int argc, char **argv)
     printf(", per monitor %ld,%ld %ldx%ld\n", r.left, r.top, r.right - r.left, r.bottom - r.top);
 
     DestroyWindow(made);
+    DestroyWindow(w3);
     DestroyWindow(w2);
     DestroyWindow(w1);
     return 0;
