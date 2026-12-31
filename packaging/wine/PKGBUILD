@@ -461,6 +461,10 @@ package() {
 		cp -a "$srcdir/externals/share/neutron/." "$pkgdir/usr/share/neutron/"
 	fi
 
+	# Remove Wine's own desktop entry, wine.desktop (#226): it opens files with plain Wine in ~/.wine, a prefix that
+	# NeoDesk does not set up or know. NeoDesk opens Windows files itself (org.neodesk.Compat.desktop).
+	rm -rf "$pkgdir/usr/share/applications"
+
 	# Remove Wine's regular-only arial.ttf, times.ttf, and cour.ttf stubs (#153) — they lack
 	# bold/italic faces and override our metric-exact NeoDesk Sans/Serif/Mono font family.
 	rm -f "$pkgdir/usr/share/wine/fonts/arial.ttf" \
