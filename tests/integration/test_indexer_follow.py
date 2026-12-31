@@ -91,6 +91,23 @@ def test_an_indexed_folder_moved_away_and_back(documents: Service) -> None:
     assert names(db, "moved-away") == {"moved-away.txt"}
 
 
+def test_a_folder_replaced_at_once_keeps_nothing_of_the_old_one(documents: Service) -> None:
+    """Both renames of ``mv sub elsewhere; mv other sub`` in one batch: the old files stayed until the next scan."""
+    home, db = documents.dirs.home, documents.db
+    (home / "other").mkdir()
+    (home / "other" / "budget.ods").write_text("x")
+    os.kill(documents.pid, signal.SIGSTOP)
+    try:
+        (home / "Documents" / "sub").rename(home / "elsewhere")
+        (home / "other").rename(home / "Documents" / "sub")
+    finally:
+        os.kill(documents.pid, signal.SIGCONT)
+    documents.wait_for(lambda: names(db, "budget") == {"budget.ods"}, UPDATE_BUDGET_S)
+    assert names(db, "plan") == set(), "plan.txt went with the old folder"
+    (home / "Documents" / "sub" / "draft.md").write_text("x")
+    documents.wait_for(lambda: names(db, "draft") == {"draft.md"}, UPDATE_BUDGET_S)
+
+
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
 def test_once_back_the_followed_folders_are_counted_as_the_reference_counts_them(
     implementation: str, xdg_env: paths.XdgDirs, tmp_path: Path
