@@ -519,6 +519,7 @@ fn build_preparing_window(
         .title(heading)
         .default_width(400)
         .default_height(132)
+        .resizable(false)
         .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
@@ -688,6 +689,7 @@ fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
         .application(app)
         .title(heading)
         .default_width(460)
+        .resizable(false)
         .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
@@ -826,6 +828,7 @@ fn open_anticheat_warning_window(app: &gtk::Application, dirs: XdgDirs, info: Fi
         .application(app)
         .title(&info.suggested_name)
         .default_width(480)
+        .resizable(false)
         .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
     let root = gtk::Box::builder()
@@ -883,6 +886,7 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
         .application(app)
         .title(&info.suggested_name)
         .default_width(460)
+        .resizable(false)
         .css_classes([APP_CHROME_CLASS, "neodesk-compat-win"])
         .build();
 

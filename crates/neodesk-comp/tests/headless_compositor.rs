@@ -5731,3 +5731,168 @@ fn sibling_split_defers_left_tile_until_resized_buffer_commits() -> TestResult {
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn min_size_splits_shift_and_overflow_opens_floating_within_screen() -> TestResult {
+    use std::os::fd::AsFd;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-min-size-tiling";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let make_buf =
+        |shm: &wl_shm::WlShm,
+         qh: &QueueHandle<ProtoClient>,
+         w: i32,
+         h: i32|
+         -> Result<(tempfile::NamedTempFile, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer), Box<dyn Error>> {
+            let f = tempfile::NamedTempFile::new()?;
+            let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
+            f.as_file().set_len(u64::try_from(len)?)?;
+            let pool = shm.create_pool(f.as_file().as_fd(), len, qh, ());
+            let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, qh, ());
+            Ok((f, pool, buf))
+        };
+
+    // 1. Open NarrowLeft (min 300x200).
+    let c1 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut q1 = c1.new_event_queue::<ProtoClient>();
+    let qh1 = q1.handle();
+    let mut p1 = ProtoClient::default();
+    let _r1 = c1.display().get_registry(&qh1, ());
+    q1.roundtrip(&mut p1)?;
+    let s1 = p1.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh1, ());
+    let x1 = p1.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&s1, &qh1, ());
+    let t1 = x1.get_toplevel(&qh1, ());
+    t1.set_title("NarrowLeft".to_owned());
+    t1.set_min_size(300, 200);
+    s1.commit();
+    q1.roundtrip(&mut p1)?;
+    let (w1, h1) = p1.last_configure_size;
+    let (_f1, _p1, b1) = make_buf(p1.shm.as_ref().ok_or("missing shm")?, &qh1, w1, h1)?;
+    x1.set_window_geometry(0, 0, w1, h1);
+    s1.attach(Some(&b1), 0, 0);
+    s1.commit();
+    q1.roundtrip(&mut p1)?;
+
+    // 2. Open WideRight (min 760x360): split must shift off 50/50 (640 px) so WideRight gets >= 760 px
+    //    and neither window runs past 1280x800 (#218).
+    let c2 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut q2 = c2.new_event_queue::<ProtoClient>();
+    let qh2 = q2.handle();
+    let mut p2 = ProtoClient::default();
+    let _r2 = c2.display().get_registry(&qh2, ());
+    q2.roundtrip(&mut p2)?;
+    let s2 = p2.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh2, ());
+    let x2 = p2.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&s2, &qh2, ());
+    let t2 = x2.get_toplevel(&qh2, ());
+    t2.set_title("WideRight".to_owned());
+    t2.set_min_size(760, 360);
+    s2.commit();
+    q2.roundtrip(&mut p2)?;
+    let (w2, h2) = p2.last_configure_size;
+    assert!(w2 >= 760, "split must shift off 50/50 so WideRight fits its 760 px min_width, got {w2}x{h2}");
+    let (_f2, _p2, b2) = make_buf(p2.shm.as_ref().ok_or("missing shm")?, &qh2, w2, h2)?;
+    x2.set_window_geometry(0, 0, w2, h2);
+    s2.attach(Some(&b2), 0, 0);
+    s2.commit();
+    q2.roundtrip(&mut p2)?;
+    q1.roundtrip(&mut p1)?;
+    let (w1b, h1b) = p1.last_configure_size;
+    assert!(w1b >= 300, "NarrowLeft must still satisfy its 300 px min_width, got {w1b}x{h1b}");
+    let (_f1b, _p1b, b1b) = make_buf(p1.shm.as_ref().ok_or("missing shm")?, &qh1, w1b, h1b)?;
+    x1.set_window_geometry(0, 0, w1b, h1b);
+    s1.attach(Some(&b1b), 0, 0);
+    s1.commit();
+    q1.roundtrip(&mut p1)?;
+
+    // 3. Open OverflowThird (min 760x500): fits nowhere in 1280x800 alongside NarrowLeft (300x200)
+    //    and WideRight (760x360), so it must open floating, whole, centered, and completely on screen.
+    let c3 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut q3 = c3.new_event_queue::<ProtoClient>();
+    let qh3 = q3.handle();
+    let mut p3 = ProtoClient::default();
+    let _r3 = c3.display().get_registry(&qh3, ());
+    q3.roundtrip(&mut p3)?;
+    let s3 = p3.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh3, ());
+    let x3 = p3.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&s3, &qh3, ());
+    let t3 = x3.get_toplevel(&qh3, ());
+    t3.set_title("OverflowThird".to_owned());
+    t3.set_min_size(760, 500);
+    s3.commit();
+    q3.roundtrip(&mut p3)?;
+    let (_f3, _p3, b3) = make_buf(p3.shm.as_ref().ok_or("missing shm")?, &qh3, 760, 500)?;
+    x3.set_window_geometry(0, 0, 760, 500);
+    s3.attach(Some(&b3), 0, 0);
+    s3.commit();
+    q3.roundtrip(&mut p3)?;
+
+    let wins = client.wire_windows()?;
+    assert_eq!(wins.len(), 3);
+    for w in &wins {
+        assert!(
+            w.x >= 0 && w.y >= 0 && w.x + w.width <= 1280 && w.y + w.height <= 800,
+            "window {} ({}x{} at {},{}) ran off 1280x800 screen",
+            w.title,
+            w.width,
+            w.height,
+            w.x,
+            w.y
+        );
+    }
+    let w_left = wins.iter().find(|w| w.title == "NarrowLeft").ok_or("NarrowLeft missing")?;
+    let w_right = wins.iter().find(|w| w.title == "WideRight").ok_or("WideRight missing")?;
+    let w_over = wins.iter().find(|w| w.title == "OverflowThird").ok_or("OverflowThird missing")?;
+    assert!(!w_left.floating && !w_right.floating, "first two windows should stay tiled");
+    assert!(w_over.floating, "window that cannot fit in any tile must open floating (#218)");
+    assert_eq!((w_over.width, w_over.height), (760, 500), "floating overflow window must stay whole");
+    assert!(
+        w_over.x > 100 && w_over.x < 400,
+        "floating overflow window should be centered horizontally: x={}",
+        w_over.x
+    );
+
+    // Explicitly toggling Tile while the workspace still lacks room keeps OverflowThird floating cleanly
+    // instead of dumping it unplaced at (0,0).
+    let over_addr = w_over.address.clone();
+    client.toggle_floating(Some(&over_addr))?;
+    let after_toggle = client.wire_windows()?;
+    let w_over_still = after_toggle.iter().find(|w| w.title == "OverflowThird").ok_or("OverflowThird missing")?;
+    assert!(w_over_still.floating, "cannot-fit Tile toggle must keep valid floating placement");
+    assert!(w_over_still.x + w_over_still.width <= 1280 && w_over_still.y + w_over_still.height <= 800);
+
+    // Once WideRight closes, snapping OverflowThird to the right half clears overflow_floating and tiles it cleanly.
+    t2.destroy();
+    x2.destroy();
+    s2.destroy();
+    q2.roundtrip(&mut p2)?;
+    client.snap_window(&over_addr, false, 640, 0, 640, 800)?;
+    q3.roundtrip(&mut p3)?;
+    let (w3s, h3s) = p3.last_configure_size;
+    assert!(w3s >= 760, "snapped OverflowThird must get >= 760 px width after split shift, got {w3s}x{h3s}");
+    let (_f3s, _p3s, b3s) = make_buf(p3.shm.as_ref().ok_or("missing shm")?, &qh3, w3s, h3s)?;
+    x3.set_window_geometry(0, 0, w3s, h3s);
+    s3.attach(Some(&b3s), 0, 0);
+    s3.commit();
+    q3.roundtrip(&mut p3)?;
+    let after_snap = client.wire_windows()?;
+    let w_snapped = after_snap.iter().find(|w| w.title == "OverflowThird").ok_or("OverflowThird missing after snap")?;
+    assert!(!w_snapped.floating, "snapping an overflow-floated window once room exists must tile it");
+    assert!(w_snapped.x + w_snapped.width <= 1280 && w_snapped.y + w_snapped.height <= 800);
+
+    t3.destroy();
+    x3.destroy();
+    s3.destroy();
+    t1.destroy();
+    x1.destroy();
+    s1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

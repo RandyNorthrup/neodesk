@@ -10,8 +10,10 @@
 //! `2 * gaps_in`, kept `gaps_out` from the screen edges, and the window content sits `border_size` inside its
 //! cell so the border is drawn in the cell.
 
+use std::collections::BTreeMap;
+
 use neodesk_core::shortcuts::Direction;
-use smithay::utils::{Logical, Point, Rectangle};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// Default gap between a window cell and its neighbours, per side (`[compositor] gaps_in`).
 pub const GAPS_IN: i32 = 2;
@@ -23,6 +25,9 @@ pub const BORDER_SIZE: i32 = 2;
 pub const ROUNDING: i32 = 7;
 /// Smallest content size a tiled window is configured to.
 const MIN_CELL: i32 = 40;
+/// Minimum content span reserved per unconstrained axis (`min_size == 0`) when deciding whether a newly
+/// opening window still fits in the tiled grid before opening floating instead (`#218`).
+const MIN_UNCONSTRAINED_FIT: i32 = 160;
 /// Minimum cell span along its longer axis before `reconcile` splits that leaf; smaller leaves fall back
 /// to splitting the largest cell in the workspace so opening many windows never crushes cells to tiny slivers
 /// or `0x0` Vulkan surfaces (`H209`).
@@ -61,6 +66,30 @@ impl Gaps {
             border_size: BORDER_SIZE,
         }
     }
+}
+
+/// Result of reconciling a workspace's dwindle tree with per-window minimum sizes (`#218`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutResult {
+    /// Content rectangles of every window placed in the tiled tree.
+    pub cells: Vec<(String, Rectangle<i32, Logical>)>,
+    /// Newly arriving windows whose minimum size could not fit into any split of the current work area
+    /// and should open floating (whole, centered, on top) instead of running off the screen.
+    pub unplaced: Vec<String>,
+}
+
+/// Minimum cell size (including per-side `gaps_in + border_size` insets) needed by `address`.
+fn min_cell_size(
+    address: &str,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+    gaps: Gaps,
+    default_min: i32,
+) -> Size<i32, Logical> {
+    let inset2 = 2 * (gaps.gaps_in + gaps.border_size);
+    let min = min_sizes.get(address).copied().unwrap_or_default();
+    let w = if min.w > 0 { min.w.max(MIN_CELL) } else { default_min } + inset2;
+    let h = if min.h > 0 { min.h.max(MIN_CELL) } else { default_min } + inset2;
+    Size::from((w, h))
 }
 
 /// One node of a workspace's dwindle tree.
@@ -109,14 +138,35 @@ impl Node {
         }
     }
 
-    /// Split the leaf `target` (laid out in `area`) so `address` takes its right/bottom half. Returns whether
-    /// `target` was found.
-    fn split_leaf(&mut self, target: &str, address: &str, area: Rectangle<i32, Logical>) -> bool {
+    /// Minimum cell size required by this subtree so every leaf inside it satisfies its minimum size.
+    #[must_use]
+    pub fn min_size(
+        &self,
+        min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+        gaps: Gaps,
+        default_min: i32,
+    ) -> Size<i32, Logical> {
+        match self {
+            Self::Leaf(address) => min_cell_size(address, min_sizes, gaps, default_min),
+            Self::Split { side_by_side, first, second, .. } => {
+                let f = first.min_size(min_sizes, gaps, default_min);
+                let s = second.min_size(min_sizes, gaps, default_min);
+                if *side_by_side {
+                    Size::from((f.w.saturating_add(s.w), f.h.max(s.h)))
+                } else {
+                    Size::from((f.w.max(s.w), f.h.saturating_add(s.h)))
+                }
+            }
+        }
+    }
+
+    /// Split the leaf `target` using an explicit `side_by_side` orientation. Returns whether `target` was found.
+    fn split_leaf_oriented(&mut self, target: &str, address: &str, side_by_side: bool) -> bool {
         match self {
             Self::Leaf(a) if a == target => {
                 let old = std::mem::replace(self, Self::Leaf(String::new()));
                 *self = Self::Split {
-                    side_by_side: area.size.w >= area.size.h,
+                    side_by_side,
                     ratio: SPLIT_RATIO,
                     first: Box::new(old),
                     second: Box::new(Self::Leaf(address.to_owned())),
@@ -124,9 +174,9 @@ impl Node {
                 true
             }
             Self::Leaf(_) => false,
-            Self::Split { side_by_side, ratio, first, second } => {
-                let (a, b) = split_rect(area, *side_by_side, *ratio);
-                first.split_leaf(target, address, a) || second.split_leaf(target, address, b)
+            Self::Split { first, second, .. } => {
+                first.split_leaf_oriented(target, address, side_by_side)
+                    || second.split_leaf_oriented(target, address, side_by_side)
             }
         }
     }
@@ -148,32 +198,62 @@ impl Node {
         }
     }
 
-    fn cells(&self, area: Rectangle<i32, Logical>, out: &mut Vec<(String, Rectangle<i32, Logical>)>) {
+    fn cells_with_mins(
+        &self,
+        area: Rectangle<i32, Logical>,
+        min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+        gaps: Gaps,
+        out: &mut Vec<(String, Rectangle<i32, Logical>)>,
+    ) {
         match self {
             Self::Leaf(address) => out.push((address.clone(), area)),
             Self::Split { side_by_side, ratio, first, second } => {
-                let (a, b) = split_rect(area, *side_by_side, *ratio);
-                first.cells(a, out);
-                second.cells(b, out);
+                let f_min = first.min_size(min_sizes, gaps, MIN_CELL);
+                let s_min = second.min_size(min_sizes, gaps, MIN_CELL);
+                let (a, b) = split_rect_for_children(area, *side_by_side, *ratio, f_min, s_min);
+                first.cells_with_mins(a, min_sizes, gaps, out);
+                second.cells_with_mins(b, min_sizes, gaps, out);
             }
         }
     }
 }
 
-fn split_rect(
+fn split_rect_for_children(
     area: Rectangle<i32, Logical>,
     side_by_side: bool,
     ratio: f64,
+    first_min: Size<i32, Logical>,
+    second_min: Size<i32, Logical>,
 ) -> (Rectangle<i32, Logical>, Rectangle<i32, Logical>) {
     #[allow(clippy::cast_possible_truncation)] // a share of a logical size fits in i32
     if side_by_side {
-        let first_w = (f64::from(area.size.w) * ratio).round() as i32;
+        let span = area.size.w.max(1);
+        let desired = (f64::from(span) * ratio).round() as i32;
+        let req_a = first_min.w.max(1);
+        let req_b = second_min.w.max(1);
+        let first_w = if req_a.saturating_add(req_b) <= span {
+            desired.clamp(req_a, span - req_b)
+        } else {
+            let total = i64::from(req_a) + i64::from(req_b);
+            ((i64::from(span) * i64::from(req_a) + total / 2) / total.max(1)) as i32
+        }
+        .clamp(1, (span - 1).max(1));
         (
             Rectangle::new(area.loc, (first_w, area.size.h).into()),
             Rectangle::new((area.loc.x + first_w, area.loc.y).into(), (area.size.w - first_w, area.size.h).into()),
         )
     } else {
-        let first_h = (f64::from(area.size.h) * ratio).round() as i32;
+        let span = area.size.h.max(1);
+        let desired = (f64::from(span) * ratio).round() as i32;
+        let req_a = first_min.h.max(1);
+        let req_b = second_min.h.max(1);
+        let first_h = if req_a.saturating_add(req_b) <= span {
+            desired.clamp(req_a, span - req_b)
+        } else {
+            let total = i64::from(req_a) + i64::from(req_b);
+            ((i64::from(span) * i64::from(req_a) + total / 2) / total.max(1)) as i32
+        }
+        .clamp(1, (span - 1).max(1));
         (
             Rectangle::new(area.loc, (area.size.w, first_h).into()),
             Rectangle::new((area.loc.x, area.loc.y + first_h).into(), (area.size.w, area.size.h - first_h).into()),
@@ -230,8 +310,20 @@ pub fn window_at(
     gaps: Gaps,
     point: Point<i32, Logical>,
 ) -> Option<String> {
+    window_at_with_mins(tree, work_area, gaps, &BTreeMap::new(), point)
+}
+
+/// The window whose cell contains `point` when splits respect `min_sizes`, if any.
+#[must_use]
+pub fn window_at_with_mins(
+    tree: &Node,
+    work_area: Rectangle<i32, Logical>,
+    gaps: Gaps,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+    point: Point<i32, Logical>,
+) -> Option<String> {
     let mut cells = Vec::new();
-    tree.cells(tiling_area(work_area, gaps), &mut cells);
+    tree.cells_with_mins(tiling_area(work_area, gaps), min_sizes, gaps, &mut cells);
     cells
         .into_iter()
         .find(|(_, r)| {
@@ -264,8 +356,21 @@ pub fn neighbor_in_direction(
     address: &str,
     dir: Direction,
 ) -> Option<String> {
+    neighbor_in_direction_with_mins(tree, work_area, gaps, &BTreeMap::new(), address, dir)
+}
+
+/// Find the closest tiled geometric neighbour of `address` in `dir` when splits respect `min_sizes`.
+#[must_use]
+pub fn neighbor_in_direction_with_mins(
+    tree: &Node,
+    work_area: Rectangle<i32, Logical>,
+    gaps: Gaps,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+    address: &str,
+    dir: Direction,
+) -> Option<String> {
     let mut cells = Vec::new();
-    tree.cells(tiling_area(work_area, gaps), &mut cells);
+    tree.cells_with_mins(tiling_area(work_area, gaps), min_sizes, gaps, &mut cells);
     let (_, cur) = cells.iter().find(|(a, _)| a == address)?.clone();
     let center_x = cur.loc.x + cur.size.w / 2;
     let center_y = cur.loc.y + cur.size.h / 2;
@@ -391,6 +496,19 @@ pub fn classify_drop(
     moving: &str,
     point: Point<i32, Logical>,
 ) -> Option<DropTarget> {
+    classify_drop_with_mins(tree, work_area, gaps, &BTreeMap::new(), moving, point)
+}
+
+/// Classify a drag-drop point on `work_area` when splits respect `min_sizes`.
+#[must_use]
+pub fn classify_drop_with_mins(
+    tree: &Node,
+    work_area: Rectangle<i32, Logical>,
+    gaps: Gaps,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+    moving: &str,
+    point: Point<i32, Logical>,
+) -> Option<DropTarget> {
     let area = tiling_area(work_area, gaps);
     // 1. Outer workspace edge snap zones (outer 10% band, clamped 36..120 logical px).
     let edge_x = (area.size.w / 10).clamp(36, 120);
@@ -414,7 +532,7 @@ pub fn classify_drop(
 
     // 2. Target window cell: outer 22% splits beside it; center 56% swaps cleanly with it.
     let mut cells = Vec::new();
-    tree.cells(area, &mut cells);
+    tree.cells_with_mins(area, min_sizes, gaps, &mut cells);
     let (target, cell) = cells.into_iter().find(|(_, r)| {
         point.x >= r.loc.x && point.x < r.loc.x + r.size.w && point.y >= r.loc.y && point.y < r.loc.y + r.size.h
     })?;
@@ -469,13 +587,25 @@ pub struct SplitBorderHit {
     pub sibling_leaf: String,
 }
 
-fn leaf_closest_in(node: &Node, rect: Rectangle<i32, Logical>, point: Point<i32, Logical>) -> String {
+fn leaf_closest_in(
+    node: &Node,
+    rect: Rectangle<i32, Logical>,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+    gaps: Gaps,
+    point: Point<i32, Logical>,
+) -> String {
     match node {
         Node::Leaf(addr) => addr.clone(),
         Node::Split { side_by_side, ratio, first, second } => {
-            let (a, b) = split_rect(rect, *side_by_side, *ratio);
+            let f_min = first.min_size(min_sizes, gaps, MIN_CELL);
+            let s_min = second.min_size(min_sizes, gaps, MIN_CELL);
+            let (a, b) = split_rect_for_children(rect, *side_by_side, *ratio, f_min, s_min);
             let in_first = if *side_by_side { point.x < a.loc.x + a.size.w } else { point.y < a.loc.y + a.size.h };
-            if in_first { leaf_closest_in(first, a, point) } else { leaf_closest_in(second, b, point) }
+            if in_first {
+                leaf_closest_in(first, a, min_sizes, gaps, point)
+            } else {
+                leaf_closest_in(second, b, min_sizes, gaps, point)
+            }
         }
     }
 }
@@ -484,6 +614,8 @@ fn leaf_closest_in(node: &Node, rect: Rectangle<i32, Logical>, point: Point<i32,
 fn visit_split_borders(
     node: &Node,
     rect: Rectangle<i32, Logical>,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+    gaps: Gaps,
     point: Point<i32, Logical>,
     margin: i32,
     best_v: &mut Option<(i32, String, String, String)>,
@@ -492,14 +624,16 @@ fn visit_split_borders(
     let Node::Split { side_by_side, ratio, first, second } = node else {
         return;
     };
-    let (a, b) = split_rect(rect, *side_by_side, *ratio);
+    let f_min = first.min_size(min_sizes, gaps, MIN_CELL);
+    let s_min = second.min_size(min_sizes, gaps, MIN_CELL);
+    let (a, b) = split_rect_for_children(rect, *side_by_side, *ratio, f_min, s_min);
     if *side_by_side {
         let seam_x = a.loc.x + a.size.w;
         let dist = (point.x - seam_x).abs();
         if dist <= margin && point.y >= rect.loc.y && point.y <= rect.loc.y + rect.size.h {
             let py = point.y.clamp(rect.loc.y, (rect.loc.y + rect.size.h - 1).max(rect.loc.y));
-            let first_leaf = leaf_closest_in(first, a, Point::from(((seam_x - 1).max(a.loc.x), py)));
-            let second_leaf = leaf_closest_in(second, b, Point::from((seam_x.max(b.loc.x), py)));
+            let first_leaf = leaf_closest_in(first, a, min_sizes, gaps, Point::from(((seam_x - 1).max(a.loc.x), py)));
+            let second_leaf = leaf_closest_in(second, b, min_sizes, gaps, Point::from((seam_x.max(b.loc.x), py)));
             let (hover, sib) =
                 if point.x < seam_x { (first_leaf.clone(), second_leaf) } else { (second_leaf, first_leaf.clone()) };
             if best_v.as_ref().is_none_or(|cur| dist <= cur.0) {
@@ -511,8 +645,8 @@ fn visit_split_borders(
         let dist = (point.y - seam_y).abs();
         if dist <= margin && point.x >= rect.loc.x && point.x <= rect.loc.x + rect.size.w {
             let px = point.x.clamp(rect.loc.x, (rect.loc.x + rect.size.w - 1).max(rect.loc.x));
-            let first_leaf = leaf_closest_in(first, a, Point::from((px, (seam_y - 1).max(a.loc.y))));
-            let second_leaf = leaf_closest_in(second, b, Point::from((px, seam_y.max(b.loc.y))));
+            let first_leaf = leaf_closest_in(first, a, min_sizes, gaps, Point::from((px, (seam_y - 1).max(a.loc.y))));
+            let second_leaf = leaf_closest_in(second, b, min_sizes, gaps, Point::from((px, seam_y.max(b.loc.y))));
             let (hover, sib) =
                 if point.y < seam_y { (first_leaf.clone(), second_leaf) } else { (second_leaf, first_leaf.clone()) };
             if best_h.as_ref().is_none_or(|cur| dist <= cur.0) {
@@ -520,8 +654,8 @@ fn visit_split_borders(
             }
         }
     }
-    visit_split_borders(first, a, point, margin, best_v, best_h);
-    visit_split_borders(second, b, point, margin, best_v, best_h);
+    visit_split_borders(first, a, min_sizes, gaps, point, margin, best_v, best_h);
+    visit_split_borders(second, b, min_sizes, gaps, point, margin, best_v, best_h);
 }
 
 /// Hit-test the shared border/gap seams between adjacent tiled windows in `tree` (`H245`).
@@ -533,6 +667,18 @@ pub fn split_border_at(
     tree: &Node,
     work_area: Rectangle<i32, Logical>,
     gaps: Gaps,
+    point: Point<i32, Logical>,
+) -> Option<SplitBorderHit> {
+    split_border_at_with_mins(tree, work_area, gaps, &BTreeMap::new(), point)
+}
+
+/// Hit-test shared border/gap seams when splits respect `min_sizes` (`H245`, `#218`).
+#[must_use]
+pub fn split_border_at_with_mins(
+    tree: &Node,
+    work_area: Rectangle<i32, Logical>,
+    gaps: Gaps,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
     point: Point<i32, Logical>,
 ) -> Option<SplitBorderHit> {
     let area = tiling_area(work_area, gaps);
@@ -547,7 +693,7 @@ pub fn split_border_at(
 
     let mut best_v: Option<(i32, String, String, String)> = None;
     let mut best_h: Option<(i32, String, String, String)> = None;
-    visit_split_borders(tree, area, point, margin, &mut best_v, &mut best_h);
+    visit_split_borders(tree, area, min_sizes, gaps, point, margin, &mut best_v, &mut best_h);
 
     let (hover_leaf, sibling_leaf) = match (&best_v, &best_h) {
         (Some(v), Some(h)) => {
@@ -581,12 +727,27 @@ pub fn resize_edge(
     near_edge: bool,
     delta: i32,
 ) -> bool {
+    resize_edge_with_mins(tree, work_area, gaps, &BTreeMap::new(), address, horizontal, near_edge, delta)
+}
+
+/// Move the split nearest to `address`'s edge by `delta` while respecting `min_sizes`.
+#[allow(clippy::too_many_arguments)]
+pub fn resize_edge_with_mins(
+    tree: &mut Node,
+    work_area: Rectangle<i32, Logical>,
+    gaps: Gaps,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+    address: &str,
+    horizontal: bool,
+    near_edge: bool,
+    delta: i32,
+) -> bool {
     if delta == 0 || !tree.contains(address) {
         return false;
     }
     let area = tiling_area(work_area, gaps);
     let mut cells = Vec::new();
-    tree.cells(area, &mut cells);
+    tree.cells_with_mins(area, min_sizes, gaps, &mut cells);
     let Some((_, cell)) = cells.into_iter().find(|(a, _)| a == address) else {
         return false;
     };
@@ -597,12 +758,15 @@ pub fn resize_edge(
     } else {
         cell.loc.y + cell.size.h
     };
-    adjust(tree, area, address, edge, horizontal, delta)
+    adjust(tree, area, min_sizes, gaps, address, edge, horizontal, delta)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn adjust(
     node: &mut Node,
     rect: Rectangle<i32, Logical>,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+    gaps: Gaps,
     address: &str,
     edge: i32,
     horizontal: bool,
@@ -614,22 +778,42 @@ fn adjust(
     let Node::Split { side_by_side, ratio, first, second } = node else {
         return false;
     };
-    let (a, b) = split_rect(rect, *side_by_side, *ratio);
-    if adjust(first, a, address, edge, horizontal, delta) || adjust(second, b, address, edge, horizontal, delta) {
+    let f_min = first.min_size(min_sizes, gaps, MIN_CELL);
+    let s_min = second.min_size(min_sizes, gaps, MIN_CELL);
+    let (a, b) = split_rect_for_children(rect, *side_by_side, *ratio, f_min, s_min);
+    if adjust(first, a, min_sizes, gaps, address, edge, horizontal, delta)
+        || adjust(second, b, min_sizes, gaps, address, edge, horizontal, delta)
+    {
         return true;
     }
     if *side_by_side != horizontal {
         return false;
     }
-    let (span, boundary) =
-        if horizontal { (rect.size.w, a.loc.x + a.size.w) } else { (rect.size.h, a.loc.y + a.size.h) };
+    let (span, boundary, req_a, req_b) = if horizontal {
+        (rect.size.w, a.loc.x + a.size.w, f_min.w, s_min.w)
+    } else {
+        (rect.size.h, a.loc.y + a.size.h, f_min.h, s_min.h)
+    };
     if boundary != edge || span <= 0 {
         return false;
     }
+    let cur_first = if horizontal { a.size.w } else { a.size.h };
+    let (min_ratio, max_ratio) = if req_a.saturating_add(req_b) <= span {
+        let lo = (f64::from(req_a) / f64::from(span)).max(SPLIT_MIN);
+        let hi = (f64::from(span - req_b) / f64::from(span)).min(SPLIT_MAX);
+        if lo <= hi {
+            (lo, hi)
+        } else {
+            (f64::from(req_a) / f64::from(span), f64::from(span - req_b) / f64::from(span))
+        }
+    } else {
+        (SPLIT_MIN, SPLIT_MAX)
+    };
+    let base_ratio = f64::from(cur_first) / f64::from(span);
     #[allow(clippy::cast_precision_loss)] // a logical-pixel delta over a logical span
     let shift = f64::from(delta) / f64::from(span);
     let prev = *ratio;
-    *ratio = (*ratio + shift).clamp(SPLIT_MIN, SPLIT_MAX);
+    *ratio = (base_ratio + shift).clamp(min_ratio.min(max_ratio), max_ratio.max(min_ratio));
     (*ratio - prev).abs() > f64::EPSILON
 }
 
@@ -643,11 +827,28 @@ pub fn reconcile(
     work_area: Rectangle<i32, Logical>,
     gaps: Gaps,
 ) -> Vec<(String, Rectangle<i32, Logical>)> {
+    reconcile_with_min_sizes(tree, tiled, focused, work_area, gaps, &BTreeMap::new()).cells
+}
+
+/// Bring `tree` in line with `tiled` while respecting each window's minimum content size (`#218`).
+///
+/// Splits automatically shift off 50/50 when needed so both sides fit their minimum sizes, and a newly arriving
+/// window that cannot fit into any split of `work_area` without overflowing is left out of `tree` and returned in
+/// [`LayoutResult::unplaced`] so the compositor opens it floating, whole, centered, and on top.
+pub fn reconcile_with_min_sizes(
+    tree: &mut Option<Node>,
+    tiled: &[String],
+    focused: Option<&str>,
+    work_area: Rectangle<i32, Logical>,
+    gaps: Gaps,
+    min_sizes: &BTreeMap<String, Size<i32, Logical>>,
+) -> LayoutResult {
     let area = tiling_area(work_area, gaps);
     if let Some(current) = tree.take() {
         let gone: Vec<String> = current.leaves().into_iter().filter(|a| !tiled.contains(a)).collect();
         *tree = gone.iter().try_fold(current, |t, a| t.without(a));
     }
+    let mut unplaced = Vec::new();
     for address in tiled {
         if tree.as_ref().is_some_and(|t| t.contains(address)) {
             continue;
@@ -656,37 +857,56 @@ pub fn reconcile(
             None => *tree = Some(Node::Leaf(address.clone())),
             Some(t) => {
                 let mut current_cells = Vec::new();
-                t.cells(area, &mut current_cells);
+                t.cells_with_mins(area, min_sizes, gaps, &mut current_cells);
                 let preferred = focused
                     .filter(|f| *f != address && current_cells.iter().any(|(l, _)| l == f))
                     .map(str::to_owned)
                     .or_else(|| current_cells.last().map(|(l, _)| l.clone()));
-                let preferred_ok = preferred.as_deref().and_then(|p| {
-                    current_cells
+                let mut candidates: Vec<(String, Rectangle<i32, Logical>)> = Vec::with_capacity(current_cells.len());
+                if let Some(ref pref) = preferred
+                    && let Some(entry) = current_cells
                         .iter()
-                        .find(|(l, _)| l == p)
+                        .find(|(l, _)| l == pref)
                         .filter(|(_, r)| r.size.w.max(r.size.h) >= MIN_SPLIT_SPAN)
-                        .map(|(l, _)| l.clone())
-                });
-                let target = preferred_ok
-                    .or_else(|| {
-                        current_cells
-                            .iter()
-                            .max_by_key(|(_, r)| i64::from(r.size.w.max(0)) * i64::from(r.size.h.max(0)))
-                            .map(|(l, _)| l.clone())
-                    })
-                    .or(preferred);
-                if let Some(target) = target {
-                    t.split_leaf(&target, address, area);
+                {
+                    candidates.push(entry.clone());
+                }
+                let mut by_area: Vec<(String, Rectangle<i32, Logical>)> =
+                    current_cells.iter().filter(|(l, _)| !candidates.iter().any(|(c, _)| c == l)).cloned().collect();
+                by_area
+                    .sort_by_key(|(_, r)| std::cmp::Reverse(i64::from(r.size.w.max(0)) * i64::from(r.size.h.max(0))));
+                candidates.extend(by_area);
+
+                let mut placed = false;
+                for (target, cell_rect) in &candidates {
+                    let natural = cell_rect.size.w >= cell_rect.size.h;
+                    for orient in [natural, !natural] {
+                        let mut trial = t.clone();
+                        if !trial.split_leaf_oriented(target, address, orient) {
+                            continue;
+                        }
+                        let req = trial.min_size(min_sizes, gaps, MIN_UNCONSTRAINED_FIT);
+                        if req.w <= area.size.w && req.h <= area.size.h {
+                            *t = trial;
+                            placed = true;
+                            break;
+                        }
+                    }
+                    if placed {
+                        break;
+                    }
+                }
+                if !placed {
+                    unplaced.push(address.clone());
                 }
             }
         }
     }
     let mut cells = Vec::new();
     if let Some(t) = tree {
-        t.cells(area, &mut cells);
+        t.cells_with_mins(area, min_sizes, gaps, &mut cells);
     }
-    cells.into_iter().map(|(a, cell)| (a, content_rect(cell, gaps))).collect()
+    LayoutResult { cells: cells.into_iter().map(|(a, cell)| (a, content_rect(cell, gaps))).collect(), unplaced }
 }
 
 /// The part of the screen that a window at `win_loc` may draw on: its `tile`, which goes along while the user drags the
@@ -903,5 +1123,116 @@ mod tests {
         let j_hit = split_border_at(t, area(), gaps, Point::from((640, 418))).expect("T-junction");
         assert_eq!(j_hit.vertical_seam_leaf.as_deref(), Some("a"));
         assert_eq!(j_hit.horizontal_seam_leaf.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn min_size_aware_splits_shift_off_half_and_borrow_ancestor_space() {
+        let screen = rect(0, 30, 1920, 1050);
+        let gaps = Gaps::default();
+        let mut tree = None;
+        let mut mins = BTreeMap::new();
+        mins.insert("term".to_owned(), Size::from((300, 200)));
+        mins.insert("explorer".to_owned(), Size::from((680, 400)));
+        mins.insert("vlc".to_owned(), Size::from((620, 360)));
+
+        let r1 = reconcile_with_min_sizes(
+            &mut tree,
+            &["term".to_owned(), "explorer".to_owned()],
+            Some("term"),
+            screen,
+            gaps,
+            &mins,
+        );
+        assert_eq!(r1.unplaced, Vec::<String>::new());
+
+        // Splitting `explorer` side-by-side with `vlc` needs 680+620 (+ insets) > 960,
+        // so the root split (`term | (explorer | vlc)`) must shift left to let all three fit cleanly.
+        let r2 = reconcile_with_min_sizes(
+            &mut tree,
+            &["term".to_owned(), "explorer".to_owned(), "vlc".to_owned()],
+            Some("explorer"),
+            screen,
+            gaps,
+            &mins,
+        );
+        assert_eq!(r2.unplaced, Vec::<String>::new());
+        assert_eq!(r2.cells.len(), 3);
+        for (addr, r) in &r2.cells {
+            let min = mins[addr];
+            assert!(r.size.w >= min.w && r.size.h >= min.h, "{addr}: {:?} < min {:?}", r.size, min);
+            assert!(
+                r.loc.x >= screen.loc.x
+                    && r.loc.y >= screen.loc.y
+                    && r.loc.x + r.size.w <= screen.loc.x + screen.size.w
+                    && r.loc.y + r.size.h <= screen.loc.y + screen.size.h,
+                "{addr}: {r:?} ran outside {screen:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn min_size_aware_reconcile_returns_unplaced_when_no_tile_can_fit_window() {
+        let screen = rect(0, 30, 1920, 1050);
+        let gaps = Gaps::default();
+        let mut tree = None;
+        let mut mins = BTreeMap::new();
+        let mut tiled = Vec::new();
+        // Four 700x450 windows fit cleanly in a 2x2 grid (1400x900 <= 1920x1050).
+        for idx in 1..=4 {
+            let id = format!("w{idx}");
+            mins.insert(id.clone(), Size::from((700, 450)));
+            tiled.push(id.clone());
+            let res = reconcile_with_min_sizes(&mut tree, &tiled, Some(&id), screen, gaps, &mins);
+            assert_eq!(res.unplaced, Vec::<String>::new(), "window {idx} should fit in 2x2");
+            assert_eq!(res.cells.len(), idx);
+        }
+        // A 5th 700x450 window cannot fit side-by-side (3*700 = 2100 > 1920) or stacked (3*450 = 1350 > 1050).
+        mins.insert("w5".to_owned(), Size::from((700, 450)));
+        tiled.push("w5".to_owned());
+        let res = reconcile_with_min_sizes(&mut tree, &tiled, Some("w4"), screen, gaps, &mins);
+        assert_eq!(res.unplaced, vec!["w5".to_owned()]);
+        assert_eq!(res.cells.len(), 4);
+        for (addr, r) in &res.cells {
+            assert!(r.size.w >= 700 && r.size.h >= 450, "{addr}: {r:?}");
+            assert!(r.loc.x + r.size.w <= screen.loc.x + screen.size.w, "{addr}: {r:?}");
+            assert!(r.loc.y + r.size.h <= screen.loc.y + screen.size.h, "{addr}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn split_border_hit_and_resize_follow_min_size_shifted_seam() {
+        let screen = rect(0, 30, 1280, 770);
+        let gaps = Gaps::default();
+        let mut tree = None;
+        let mut mins = BTreeMap::new();
+        mins.insert("wide".to_owned(), Size::from((900, 300)));
+        mins.insert("narrow".to_owned(), Size::from((300, 300)));
+        let res = reconcile_with_min_sizes(
+            &mut tree,
+            &["wide".to_owned(), "narrow".to_owned()],
+            Some("wide"),
+            screen,
+            gaps,
+            &mins,
+        );
+        assert_eq!(res.unplaced, Vec::<String>::new());
+        let wide_rect = res.cells.iter().find(|(a, _)| a == "wide").unwrap().1;
+        assert!(wide_rect.size.w >= 900);
+        let seam_x = wide_rect.loc.x + wide_rect.size.w + gaps.border_size + gaps.gaps_in;
+        let hit = split_border_at_with_mins(tree.as_ref().unwrap(), screen, gaps, &mins, Point::from((seam_x, 400)))
+            .expect("shifted seam hit");
+        assert_eq!(hit.vertical_seam_leaf.as_deref(), Some("wide"));
+        // Dragging further left past `wide`'s min width does not shrink `wide` below 900 px.
+        let _ = resize_edge_with_mins(tree.as_mut().unwrap(), screen, gaps, &mins, "wide", true, false, -500);
+        let after = reconcile_with_min_sizes(
+            &mut tree,
+            &["wide".to_owned(), "narrow".to_owned()],
+            Some("wide"),
+            screen,
+            gaps,
+            &mins,
+        );
+        let wide_after = after.cells.iter().find(|(a, _)| a == "wide").unwrap().1;
+        assert!(wide_after.size.w >= 900, "wide shrank below min_w: {wide_after:?}");
     }
 }

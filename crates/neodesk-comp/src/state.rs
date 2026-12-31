@@ -223,6 +223,9 @@ pub struct ManagedWindow {
     pub modal_dialog: bool,
     /// True when the user explicitly floated this window (e.g. Shift-menu Float/Tile toggle).
     pub user_floating: bool,
+    /// True when a newly opened window did not fit into any tiled cell of its workspace and opened
+    /// floating (whole, centered, on top) instead (`#218`).
+    pub overflow_floating: bool,
     /// True when the user explicitly forced an auto-floated dialog back into tiling (`H253`).
     pub user_tiled: bool,
     /// User-dragged logical origin for a floating dialog/modal (`None` = auto-center over parent).
@@ -300,6 +303,23 @@ impl ManagedWindow {
             let current = cached.current();
             (current.min_size, current.max_size)
         })
+    }
+
+    /// Current `(min_size, max_size)` constraints for either a Wayland `xdg_toplevel` or an X11
+    /// `WM_NORMAL_HINTS` surface (`0` = unconstrained on that axis, `#218`).
+    #[must_use]
+    pub fn size_bounds(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
+        if self.window.toplevel().is_some() {
+            return self.toplevel_size_bounds();
+        }
+        if let Some(x11) = self.window.x11_surface()
+            && let Some(hints) = x11.size_hints()
+        {
+            let min = hints.min_size.map_or_else(Size::default, |(w, h)| Size::from((w.max(0), h.max(0))));
+            let max = hints.max_size.map_or_else(Size::default, |(w, h)| Size::from((w.max(0), h.max(0))));
+            return (min, max);
+        }
+        (Size::default(), Size::default())
     }
 
     /// True when this window is a tiny auxiliary/message-pump surface (`<= 4x4` px, such as `WiX`
@@ -402,7 +422,7 @@ impl ManagedWindow {
     /// `WM_TRANSIENT_FOR`, X11 dialog/utility/splash/popup types, portal/auth pickers, or user-floated).
     #[must_use]
     pub fn is_floating_child(&self) -> bool {
-        if self.modal_dialog || self.user_floating {
+        if self.modal_dialog || self.user_floating || self.overflow_floating {
             return true;
         }
         if let Some(toplevel) = self.window.toplevel()
@@ -2208,6 +2228,7 @@ impl NeoDeskComp {
             tile_rect: None,
             modal_dialog: false,
             user_floating: false,
+            overflow_floating: false,
             user_tiled: false,
             floating_pos: None,
             floating_size: None,
@@ -2410,9 +2431,10 @@ impl NeoDeskComp {
         }
         let tree = self.dwindle.get(&workspace).and_then(Option::as_ref)?;
         let area = self.workspace_area(&workspace);
+        let min_sizes = self.workspace_min_sizes(&workspace);
         #[allow(clippy::cast_possible_truncation)] // logical pointer coords fit in i32
         let pt = Point::from((pos.x.round() as i32, pos.y.round() as i32));
-        let hit = crate::layout::split_border_at(tree, area, self.gaps, pt)?;
+        let hit = crate::layout::split_border_at_with_mins(tree, area, self.gaps, &min_sizes, pt)?;
         Some((workspace, hit))
     }
 
@@ -3561,6 +3583,10 @@ impl NeoDeskComp {
             return false;
         };
         self.windows[idx].fullscreen = false;
+        self.windows[idx].overflow_floating = false;
+        self.windows[idx].user_floating = false;
+        self.windows[idx].floating_pos = None;
+        self.windows[idx].floating_size = None;
         let workspace = self.windows[idx].workspace.clone();
         if workspace != self.active_workspace {
             self.switch_workspace(&workspace);
@@ -3631,6 +3657,7 @@ impl NeoDeskComp {
         let currently_floating = self.window_is_floating_child(&self.windows[idx]);
         let next = !currently_floating;
         self.windows[idx].user_floating = next;
+        self.windows[idx].overflow_floating = false;
         self.windows[idx].user_tiled = !next;
         if !next {
             self.windows[idx].floating_pos = None;
@@ -3995,6 +4022,7 @@ impl NeoDeskComp {
         self.remember_frames();
         workspace.clone_into(&mut self.windows[idx].workspace);
         self.windows[idx].minimised = false;
+        self.windows[idx].overflow_floating = false;
         let child_addrs: Vec<String> = self
             .windows
             .iter()
@@ -4108,8 +4136,23 @@ impl NeoDeskComp {
         self.needs_redraw = true;
     }
 
-    /// Clamp `rect` to truly fixed-size client dialog bounds (`min_size == max_size`), letting every
-    /// resizable workspace application dynamically adapt to fill 100% of its available tiled cell.
+    /// Per-window minimum content sizes declared on `workspace` (both Wayland `xdg_toplevel` and
+    /// X11 `WM_NORMAL_HINTS`) used by min-size-aware dwindle layout (`#218`).
+    #[must_use]
+    fn workspace_min_sizes(&self, workspace: &str) -> BTreeMap<String, Size<i32, Logical>> {
+        let mut out = BTreeMap::new();
+        for m in self.windows.iter().filter(|m| m.workspace == workspace) {
+            let (min_sz, _) = m.size_bounds();
+            if min_sz.w > 0 || min_sz.h > 0 {
+                out.insert(m.address.clone(), min_sz);
+            }
+        }
+        out
+    }
+
+    /// Clamp `rect` to client `(min_size, max_size)` bounds and ensure the resulting placement never
+    /// runs past the edges of `area` — centering smaller fixed dialogs inside their tile and pulling
+    /// oversized windows back inside `area` as a last resort (`#218`).
     fn constrained_placement(
         rect: Rectangle<i32, Logical>,
         area: Rectangle<i32, Logical>,
@@ -4117,6 +4160,11 @@ impl NeoDeskComp {
         max_sz: Size<i32, Logical>,
         tiled_state: bool,
     ) -> (Point<i32, Logical>, Size<i32, Logical>, bool) {
+        if !tiled_state {
+            // Fullscreen placements cover the full output_rect and must never be shifted or shrunk
+            // into the panel-excluding work area (`#218`).
+            return (rect.loc, rect.size, false);
+        }
         let fixed_dialog = min_sz.w > 0 && min_sz.w == max_sz.w && min_sz.h > 0 && min_sz.h == max_sz.h;
         let mut target_w = if fixed_dialog
             || (max_sz.w > 0 && max_sz.w < rect.size.w && max_sz.w <= 640 && max_sz.h > 0 && max_sz.h <= 640)
@@ -4139,16 +4187,20 @@ impl NeoDeskComp {
             target_h = min_sz.h.min(area.size.h.max(1));
         }
         let target_size = Size::from((target_w.max(1), target_h.max(1)));
-        let constrained = fixed_dialog || target_size.w < rect.size.w || target_size.h < rect.size.h;
-        let place_loc = if constrained && tiled_state {
-            let cx = rect.loc.x + (rect.size.w - target_size.w) / 2;
-            let cy = rect.loc.y + (rect.size.h - target_size.h) / 2;
-            let max_x = (area.loc.x + area.size.w - target_size.w).max(area.loc.x);
-            let max_y = (area.loc.y + area.size.h - target_size.h).max(area.loc.y);
-            Point::from((cx.clamp(area.loc.x, max_x), cy.clamp(area.loc.y, max_y)))
+        let constrained = fixed_dialog || target_size != rect.size;
+        let raw_x = if tiled_state && target_size.w < rect.size.w {
+            rect.loc.x + (rect.size.w - target_size.w) / 2
         } else {
-            rect.loc
+            rect.loc.x
         };
+        let raw_y = if tiled_state && target_size.h < rect.size.h {
+            rect.loc.y + (rect.size.h - target_size.h) / 2
+        } else {
+            rect.loc.y
+        };
+        let max_x = (area.loc.x + area.size.w - target_size.w).max(area.loc.x);
+        let max_y = (area.loc.y + area.size.h - target_size.h).max(area.loc.y);
+        let place_loc = Point::from((raw_x.clamp(area.loc.x, max_x), raw_y.clamp(area.loc.y, max_y)));
         (place_loc, target_size, constrained)
     }
 
@@ -4159,6 +4211,7 @@ impl NeoDeskComp {
         // Keep already-mapped neighbors completely undisturbed while a newly opened window is still
         // `PendingInitialBuffer` (`#120`): reconcile the real dwindle tree over `Mapped` windows only,
         // and compute a separate provisional layout solely to send the pending window its initial tile size.
+        let min_sizes = self.workspace_min_sizes(workspace);
         let tiled: Vec<String> = self
             .windows
             .iter()
@@ -4195,16 +4248,39 @@ impl NeoDeskComp {
             .max_by_key(|m| m.focus_rank)
             .or_else(|| self.windows.iter().filter(|m| tiled.contains(&m.address)).max_by_key(|m| m.focus_rank))
             .map(|m| m.address.clone());
-        let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area, self.gaps);
+        let tiled_layout =
+            crate::layout::reconcile_with_min_sizes(tree, &tiled, focused.as_deref(), area, self.gaps, &min_sizes);
+        let cells = tiled_layout.cells;
+        let mut overflowed = tiled_layout.unplaced;
         let provisional_cells = if pending_tiled.is_empty() {
             Vec::new()
         } else {
             let mut provisional_tree = tree.clone();
             let mut all_tiled = Vec::with_capacity(tiled.len() + pending_tiled.len());
-            all_tiled.extend(tiled.iter().cloned());
+            all_tiled.extend(tiled.iter().filter(|a| !overflowed.contains(a)).cloned());
             all_tiled.extend(pending_tiled.iter().cloned());
-            crate::layout::reconcile(&mut provisional_tree, &all_tiled, focused.as_deref(), area, self.gaps)
+            let prov = crate::layout::reconcile_with_min_sizes(
+                &mut provisional_tree,
+                &all_tiled,
+                focused.as_deref(),
+                area,
+                self.gaps,
+                &min_sizes,
+            );
+            overflowed.extend(prov.unplaced);
+            prov.cells
         };
+        // Any newly opening (or re-tiled) window whose minimum size could not fit into any tiled split
+        // opens/stays floating (whole, centered, on top) on this very pass instead of running off screen
+        // or landing unplaced (`#218`).
+        if !overflowed.is_empty() {
+            for managed in &mut self.windows {
+                if overflowed.contains(&managed.address) {
+                    managed.overflow_floating = true;
+                    managed.user_tiled = false;
+                }
+            }
+        }
         let mut pending_updates: Vec<(String, Option<PendingTileLocation>)> = Vec::new();
         let mut tile_rects: Vec<(String, Option<Rectangle<i32, Logical>>)> = Vec::new();
         let mut floating_children: Vec<(u64, Window)> = Vec::new();
@@ -4339,8 +4415,11 @@ impl NeoDeskComp {
                     self.space.map_element(managed.window.clone(), place_loc, false);
                 } else if let Some(x11) = managed.window.x11_surface() {
                     let cur = managed.floating_size.unwrap_or_else(|| x11.geometry().size);
-                    let w = if cur.w > 0 { cur.w.min(area.size.w.max(1)) } else { (area.size.w / 2).max(1) };
-                    let h = if cur.h > 0 { cur.h.min(area.size.h.max(1)) } else { (area.size.h / 2).max(1) };
+                    let (min_sz, _) = managed.size_bounds();
+                    let nat_w = cur.w.max(min_sz.w);
+                    let nat_h = cur.h.max(min_sz.h);
+                    let w = if nat_w > 0 { nat_w.min(area.size.w.max(1)) } else { (area.size.w / 2).max(1) };
+                    let h = if nat_h > 0 { nat_h.min(area.size.h.max(1)) } else { (area.size.h / 2).max(1) };
                     let (raw_x, raw_y) = managed.floating_pos.map_or_else(
                         || (anchor.loc.x + (anchor.size.w - w) / 2, anchor.loc.y + (anchor.size.h - h) / 2),
                         |p| (p.x, p.y),
@@ -4491,31 +4570,43 @@ impl NeoDeskComp {
                     // size-only sibling splits never clip prematurely or warp pixels (`H190`, `H254`).
                     pending_updates.push((managed.address.clone(), Some(pending)));
                 } else {
-                    self.space.map_element(managed.window.clone(), place_loc, false);
+                    // Last-resort guard: if a mapped client refused to shrink below its actual committed
+                    // geometry, pull its origin back inside `area` so it never runs off screen (`#218`).
+                    let final_loc = if tiled_state
+                        && managed.mapping == SurfaceMappingState::Mapped
+                        && (current_size.w > target_size.w || current_size.h > target_size.h)
+                    {
+                        let eff_w = target_size.w.max(current_size.w).min(area.size.w.max(1));
+                        let eff_h = target_size.h.max(current_size.h).min(area.size.h.max(1));
+                        let max_x = (area.loc.x + area.size.w - eff_w).max(area.loc.x);
+                        let max_y = (area.loc.y + area.size.h - eff_h).max(area.loc.y);
+                        Point::from((place_loc.x.clamp(area.loc.x, max_x), place_loc.y.clamp(area.loc.y, max_y)))
+                    } else {
+                        place_loc
+                    };
+                    let final_rect = Rectangle::new(final_loc, target_size);
+                    self.space.map_element(managed.window.clone(), final_loc, false);
                     pending_updates.push((managed.address.clone(), None));
                     // Do not draw a focus border or tile clip for a window that has not committed its
                     // first buffer yet (`#120`).
-                    tile_rects.push((managed.address.clone(), (!is_pending_initial).then_some(target_rect)));
+                    tile_rects.push((managed.address.clone(), (!is_pending_initial).then_some(final_rect)));
                 }
             } else if let Some(x11) = managed.window.x11_surface() {
-                let target_rect = x11
-                    .size_hints()
-                    .and_then(|hints| match (hints.min_size, hints.max_size) {
-                        (Some((min_w, min_h)), Some((max_w, max_h)))
-                            if min_w == max_w && min_h == max_h && min_w > 0 && min_h > 0 =>
-                        {
-                            let (loc, sz, _) = Self::constrained_placement(
-                                rect,
-                                area,
-                                (min_w, min_h).into(),
-                                (max_w, max_h).into(),
-                                tiled_state,
-                            );
-                            Some(Rectangle::new(loc, sz))
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or(rect);
+                let (min_sz, max_sz) = managed.size_bounds();
+                let (place_loc, target_size, _) = Self::constrained_placement(rect, area, min_sz, max_sz, tiled_state);
+                // If the X11 client already refused to shrink and still reports a larger geometry,
+                // pull its origin back inside `area` so its right/bottom edges never run off screen (`#218`).
+                let actual = x11.geometry().size;
+                let eff_w = target_size.w.max(actual.w).min(area.size.w.max(1));
+                let eff_h = target_size.h.max(actual.h).min(area.size.h.max(1));
+                let max_x = (area.loc.x + area.size.w - eff_w).max(area.loc.x);
+                let max_y = (area.loc.y + area.size.h - eff_h).max(area.loc.y);
+                let clamped_loc = if tiled_state {
+                    Point::from((place_loc.x.clamp(area.loc.x, max_x), place_loc.y.clamp(area.loc.y, max_y)))
+                } else {
+                    place_loc
+                };
+                let target_rect = Rectangle::new(clamped_loc, target_size);
                 let transition = maybe_transition(prev_visual_f64, target_rect, &managed.address, &mut next_gen);
                 let clear_stale_transition = managed.transition.is_some()
                     && prev_visual_f64.is_some_and(|from| {
@@ -4837,18 +4928,55 @@ impl NeoDeskComp {
                 } else {
                     let inc_x = dx - grab.applied_delta.0;
                     let inc_y = dy - grab.applied_delta.1;
+                    let min_sizes = self.workspace_min_sizes(&workspace);
                     if let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut) {
                         if right {
-                            crate::layout::resize_edge(tree, area, self.gaps, &grab.address, true, false, inc_x);
+                            crate::layout::resize_edge_with_mins(
+                                tree,
+                                area,
+                                self.gaps,
+                                &min_sizes,
+                                &grab.address,
+                                true,
+                                false,
+                                inc_x,
+                            );
                         }
                         if left {
-                            crate::layout::resize_edge(tree, area, self.gaps, &grab.address, true, true, inc_x);
+                            crate::layout::resize_edge_with_mins(
+                                tree,
+                                area,
+                                self.gaps,
+                                &min_sizes,
+                                &grab.address,
+                                true,
+                                true,
+                                inc_x,
+                            );
                         }
                         if bottom {
-                            crate::layout::resize_edge(tree, area, self.gaps, &grab.address, false, false, inc_y);
+                            crate::layout::resize_edge_with_mins(
+                                tree,
+                                area,
+                                self.gaps,
+                                &min_sizes,
+                                &grab.address,
+                                false,
+                                false,
+                                inc_y,
+                            );
                         }
                         if top {
-                            crate::layout::resize_edge(tree, area, self.gaps, &grab.address, false, true, inc_y);
+                            crate::layout::resize_edge_with_mins(
+                                tree,
+                                area,
+                                self.gaps,
+                                &min_sizes,
+                                &grab.address,
+                                false,
+                                true,
+                                inc_y,
+                            );
                         }
                     }
                     if let Some(active) = self.active_grab.as_mut() {
@@ -4859,6 +4987,7 @@ impl NeoDeskComp {
             }
             GrabMode::SplitResize { workspace: split_ws, h_leaf, v_leaf } => {
                 let area = self.workspace_area(&split_ws);
+                let min_sizes = self.workspace_min_sizes(&split_ws);
                 let inc_x = dx - grab.applied_delta.0;
                 let inc_y = dy - grab.applied_delta.1;
                 let mut moved = false;
@@ -4866,12 +4995,16 @@ impl NeoDeskComp {
                     if let Some(ref leaf) = h_leaf
                         && inc_x != 0
                     {
-                        moved |= crate::layout::resize_edge(tree, area, self.gaps, leaf, true, false, inc_x);
+                        moved |= crate::layout::resize_edge_with_mins(
+                            tree, area, self.gaps, &min_sizes, leaf, true, false, inc_x,
+                        );
                     }
                     if let Some(ref leaf) = v_leaf
                         && inc_y != 0
                     {
-                        moved |= crate::layout::resize_edge(tree, area, self.gaps, leaf, false, false, inc_y);
+                        moved |= crate::layout::resize_edge_with_mins(
+                            tree, area, self.gaps, &min_sizes, leaf, false, false, inc_y,
+                        );
                     }
                 }
                 if let Some(active) = self.active_grab.as_mut() {
@@ -4930,11 +5063,10 @@ impl NeoDeskComp {
                 let point =
                     Point::from((self.pointer_location.x.round() as i32, self.pointer_location.y.round() as i32));
                 let area = self.workspace_area(target_ws);
-                let drop = self
-                    .dwindle
-                    .get(target_ws)
-                    .and_then(Option::as_ref)
-                    .and_then(|tree| crate::layout::classify_drop(tree, area, self.gaps, &grab.address, point));
+                let target_mins = self.workspace_min_sizes(target_ws);
+                let drop = self.dwindle.get(target_ws).and_then(Option::as_ref).and_then(|tree| {
+                    crate::layout::classify_drop_with_mins(tree, area, self.gaps, &target_mins, &grab.address, point)
+                });
                 if let Some(action) = drop {
                     let tree = self.dwindle.entry(target_ws.clone()).or_default();
                     match action {
@@ -4959,12 +5091,11 @@ impl NeoDeskComp {
             #[allow(clippy::cast_possible_truncation)] // logical pointer position fits in i32
             let point = Point::from((self.pointer_location.x.round() as i32, self.pointer_location.y.round() as i32));
             let area = self.workspace_area(&workspace);
+            let ws_mins = self.workspace_min_sizes(&workspace);
             let mut moving_addr = grab.address.clone();
-            let mut drop = self
-                .dwindle
-                .get(&workspace)
-                .and_then(Option::as_ref)
-                .and_then(|tree| crate::layout::classify_drop(tree, area, self.gaps, &moving_addr, point));
+            let mut drop = self.dwindle.get(&workspace).and_then(Option::as_ref).and_then(|tree| {
+                crate::layout::classify_drop_with_mins(tree, area, self.gaps, &ws_mins, &moving_addr, point)
+            });
             // When Shift+dragging directly off a shared border, if the drop lands inside the initial
             // hover side's own cell (e.g. cursor started 1 px on B's side of A|B and dragged right into B),
             // treat the drag as carrying the opposite sibling (`A`) across the seam into `B`.
@@ -4972,11 +5103,9 @@ impl NeoDeskComp {
                 && let Some(ref sibling) = grab.border_sibling
             {
                 moving_addr.clone_from(sibling);
-                drop = self
-                    .dwindle
-                    .get(&workspace)
-                    .and_then(Option::as_ref)
-                    .and_then(|tree| crate::layout::classify_drop(tree, area, self.gaps, &moving_addr, point));
+                drop = self.dwindle.get(&workspace).and_then(Option::as_ref).and_then(|tree| {
+                    crate::layout::classify_drop_with_mins(tree, area, self.gaps, &ws_mins, &moving_addr, point)
+                });
             }
             if let Some(action) = drop {
                 let before = self.dwindle.get(&workspace).cloned().flatten();
@@ -5180,9 +5309,11 @@ impl NeoDeskComp {
     fn focus_direction(&mut self, dir: Direction) {
         let workspace = self.active_workspace.clone();
         let area = self.workspace_area(&workspace);
+        let min_sizes = self.workspace_min_sizes(&workspace);
         if let Some(current) = self.focused_window_address()
             && let Some(tree) = self.dwindle.get(&workspace).and_then(Option::as_ref)
-            && let Some(neighbor) = crate::layout::neighbor_in_direction(tree, area, self.gaps, &current, dir)
+            && let Some(neighbor) =
+                crate::layout::neighbor_in_direction_with_mins(tree, area, self.gaps, &min_sizes, &current, dir)
         {
             self.focus_window_by_address(&neighbor);
             return;
@@ -5217,12 +5348,10 @@ impl NeoDeskComp {
         };
         let workspace = self.active_workspace.clone();
         let area = self.workspace_area(&workspace);
-        if let Some(neighbor) = self
-            .dwindle
-            .get(&workspace)
-            .and_then(Option::as_ref)
-            .and_then(|tree| crate::layout::neighbor_in_direction(tree, area, self.gaps, &current, dir))
-        {
+        let min_sizes = self.workspace_min_sizes(&workspace);
+        if let Some(neighbor) = self.dwindle.get(&workspace).and_then(Option::as_ref).and_then(|tree| {
+            crate::layout::neighbor_in_direction_with_mins(tree, area, self.gaps, &min_sizes, &current, dir)
+        }) {
             if let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut) {
                 crate::layout::swap_leaves(tree, &current, &neighbor);
             }
@@ -5258,25 +5387,35 @@ impl NeoDeskComp {
         };
         let workspace = self.active_workspace.clone();
         let area = self.workspace_area(&workspace);
+        let min_sizes = self.workspace_min_sizes(&workspace);
         let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut) else {
             return;
         };
         let moved = match dir {
             Direction::Right => {
-                crate::layout::resize_edge(tree, area, self.gaps, &current, true, false, STEP_PX)
-                    || crate::layout::resize_edge(tree, area, self.gaps, &current, true, true, STEP_PX)
+                crate::layout::resize_edge_with_mins(tree, area, self.gaps, &min_sizes, &current, true, false, STEP_PX)
+                    || crate::layout::resize_edge_with_mins(
+                        tree, area, self.gaps, &min_sizes, &current, true, true, STEP_PX,
+                    )
             }
             Direction::Left => {
-                crate::layout::resize_edge(tree, area, self.gaps, &current, true, false, -STEP_PX)
-                    || crate::layout::resize_edge(tree, area, self.gaps, &current, true, true, -STEP_PX)
+                crate::layout::resize_edge_with_mins(tree, area, self.gaps, &min_sizes, &current, true, false, -STEP_PX)
+                    || crate::layout::resize_edge_with_mins(
+                        tree, area, self.gaps, &min_sizes, &current, true, true, -STEP_PX,
+                    )
             }
             Direction::Down => {
-                crate::layout::resize_edge(tree, area, self.gaps, &current, false, false, STEP_PX)
-                    || crate::layout::resize_edge(tree, area, self.gaps, &current, false, true, STEP_PX)
+                crate::layout::resize_edge_with_mins(tree, area, self.gaps, &min_sizes, &current, false, false, STEP_PX)
+                    || crate::layout::resize_edge_with_mins(
+                        tree, area, self.gaps, &min_sizes, &current, false, true, STEP_PX,
+                    )
             }
             Direction::Up => {
-                crate::layout::resize_edge(tree, area, self.gaps, &current, false, false, -STEP_PX)
-                    || crate::layout::resize_edge(tree, area, self.gaps, &current, false, true, -STEP_PX)
+                crate::layout::resize_edge_with_mins(
+                    tree, area, self.gaps, &min_sizes, &current, false, false, -STEP_PX,
+                ) || crate::layout::resize_edge_with_mins(
+                    tree, area, self.gaps, &min_sizes, &current, false, true, -STEP_PX,
+                )
             }
         };
         if moved {
@@ -5393,6 +5532,8 @@ impl NeoDeskComp {
         let idx = self.windows.iter().position(|m| m.window.wl_surface().is_some_and(|s| s.id() == surface.id()));
         if let Some(idx) = idx {
             let is_floating = self.window_is_floating_child(&self.windows[idx]);
+            let ws_area = self.workspace_area(&self.windows[idx].workspace);
+            let cur_loc = self.space.element_location(&self.windows[idx].window);
             let managed = &mut self.windows[idx];
             let app_id = managed.app_id();
             let title = managed.title();
@@ -5402,7 +5543,7 @@ impl NeoDeskComp {
                     needs_relayout = true;
                 }
             }
-            let bounds = managed.toplevel_size_bounds();
+            let bounds = managed.size_bounds();
             if bounds != managed.last_size_bounds {
                 managed.last_size_bounds = bounds;
                 needs_relayout = true;
@@ -5412,12 +5553,21 @@ impl NeoDeskComp {
                 managed.auxiliary_tiny = tiny;
                 needs_relayout = true;
             }
+            let geo_sz = managed.window.geometry().size;
             if is_floating {
-                let geo_sz = managed.window.geometry().size;
                 if geo_sz != managed.last_floating_size && geo_sz.w > 0 && geo_sz.h > 0 {
                     managed.last_floating_size = geo_sz;
                     needs_relayout = true;
                 }
+            } else if !managed.fullscreen
+                && managed.pending_tile_loc.is_none()
+                && geo_sz.w > 0
+                && geo_sz.h > 0
+                && let Some(loc) = cur_loc
+                && (loc.x + geo_sz.w > ws_area.loc.x + ws_area.size.w
+                    || loc.y + geo_sz.h > ws_area.loc.y + ws_area.size.h)
+            {
+                needs_relayout = true;
             }
             if let Some(handle) = &managed.foreign_handle {
                 handle.send_title(&title);
@@ -5596,5 +5746,35 @@ mod magnifier_tests {
             compute_magnifier_transform(2.0, false, geo, 1.0, (2560.0, 800.0).into()),
             (2.0, (-1280, -800).into())
         );
+    }
+
+    #[test]
+    fn constrained_placement_pulls_oversized_window_back_inside_work_area() {
+        let area = Rectangle::new((0, 30).into(), (1920, 1050).into());
+        // A narrow right-edge tile at x=1600 (width 314) hosting a window with min_size 640x480
+        // must be pulled left to x=1280 so its right edge stays at 1920 instead of running to 2240 (#218).
+        let right_tile = Rectangle::new((1600, 750).into(), (314, 324).into());
+        let (loc, sz, constrained) =
+            NeoDeskComp::constrained_placement(right_tile, area, (640, 480).into(), (0, 0).into(), true);
+        assert!(constrained);
+        assert_eq!(sz, Size::from((640, 480)));
+        assert_eq!(loc, Point::from((1280, 600)));
+        assert!(loc.x + sz.w <= area.loc.x + area.size.w);
+        assert!(loc.y + sz.h <= area.loc.y + area.size.h);
+
+        // Even a window whose min_size exceeds the entire screen is capped to `area.size` at `area.loc`.
+        let (loc_huge, sz_huge, _) =
+            NeoDeskComp::constrained_placement(right_tile, area, (2400, 1400).into(), (0, 0).into(), true);
+        assert_eq!(sz_huge, area.size);
+        assert_eq!(loc_huge, area.loc);
+
+        // Fullscreen windows (`tiled_state == false`) cover the entire output_rect verbatim,
+        // never shifted down by a top panel's exclusive zone in `area`.
+        let output_rect = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        let (fs_loc, fs_sz, fs_constrained) =
+            NeoDeskComp::constrained_placement(output_rect, area, (640, 480).into(), (0, 0).into(), false);
+        assert!(!fs_constrained);
+        assert_eq!(fs_loc, output_rect.loc);
+        assert_eq!(fs_sz, output_rect.size);
     }
 }
