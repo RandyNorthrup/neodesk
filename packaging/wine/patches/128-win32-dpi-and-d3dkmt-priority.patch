@@ -664,7 +664,7 @@ index 1ad0f12..cef8a4a 100644
  extern BOOL neutron_pm_move_dpi_enabled(void);
  extern HMONITOR monitor_from_window( HWND hwnd, UINT flags, UINT dpi );
 diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
-index da865ff..5eb123e 100644
+index da865ff..beca5e6 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
 @@ -3248,6 +3248,97 @@ static BOOL neutron_dpichg_skip_unplaced(void)
@@ -846,7 +846,7 @@ index da865ff..5eb123e 100644
  
      /* create default IME window */
  
-@@ -9222,6 +9336,107 @@ HWND WINAPI NtUserSetTaskmanWindow( HWND hwnd )
+@@ -9222,6 +9336,111 @@ HWND WINAPI NtUserSetTaskmanWindow( HWND hwnd )
      return hwnd;
  }
  
@@ -920,9 +920,13 @@ index da865ff..5eb123e 100644
 +            inherit = get_full_window_handle( inherit );
 +    }
 +
-+    /* Windows 11: child windows and non-per-monitor-aware windows return TRUE with no effect */
++    /* Windows 11: child windows, non-per-monitor-aware windows, and non-per-monitor-aware calling threads
++     * return TRUE with no effect */
 +    context = get_window_dpi_awareness_context( hwnd );
-+    if (is_child || !NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( context )) return TRUE;
++    if (is_child ||
++        !NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( context ) ||
++        !NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( get_thread_dpi_awareness_context() ))
++        return TRUE;
 +
 +    old_dpi = get_win_monitor_dpi( hwnd, &old_raw );
 +
@@ -945,7 +949,7 @@ index da865ff..5eb123e 100644
 +        if (!inherit_root) inherit_root = inherit;
 +        src_dpi = get_win_monitor_dpi( inherit, &src_raw );
 +        src_mon = monitor_from_window( inherit_root, MONITOR_DEFAULTTONEAREST, 0 );
-+        if (!src_dpi || !src_mon) return TRUE;
++        if (!src_dpi || !src_mon || src_dpi == old_dpi) return TRUE;
 +        apply_inherited_dpi_change( hwnd, base_rect, old_dpi, src_dpi, src_raw, inherit_root, src_mon );
 +    }
 +    return TRUE;
