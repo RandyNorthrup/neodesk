@@ -7,14 +7,14 @@ use gtk::prelude::*;
 
 /// Give `widget` the accessible name `label` (and a description, when there is one).
 ///
-/// For [`gtk::DropDown`], binds `Relation::LabelledBy` to both the field name and the selected
-/// option so screen readers announce both (`#315`).
+/// For [`gtk::DropDown`], binds `Relation::LabelledBy` to `label` so screen readers announce the
+/// field name alongside the selected option without repeating the value (`#315`).
 pub fn name(widget: &impl IsA<gtk::Accessible>, label: &str, description: Option<&str>) {
     neodesk_core::a11y::name(widget, label, description);
 }
 
-/// Bind `dropdown`'s accessible name to an existing visible `label` widget plus its live selected
-/// value (`#315`).
+/// Bind `dropdown`'s accessible name to an existing visible `label` widget via `Relation::LabelledBy`
+/// (`#315`).
 pub fn dropdown_labelled_by(dropdown: &gtk::DropDown, label: &impl IsA<gtk::Accessible>, description: Option<&str>) {
     neodesk_core::a11y::label_dropdown_with(dropdown, label, description);
 }
