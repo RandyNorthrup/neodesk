@@ -9,10 +9,10 @@ use std::rc::Rc;
 use neodesk_core::pyvalue;
 use serde_json::Value;
 
-use crate::settings::controls::build::{choice, info, slider, toggle};
+use crate::settings::controls::build::{choice, group, info, slider, toggle};
 use crate::settings::controls::{Control, Options, PageSpec, Res, Section, SettingError, always, fmt_g, get, set};
 use crate::settings::system::backends::idle::{Idle, IdleSettings};
-use crate::settings::system::backends::power::{Battery, PowerBackend};
+use crate::settings::system::backends::power::{AwakeInhibitor, Battery, PowerBackend};
 
 /// The idle times offered, in minutes (0: never).
 pub const MINUTES: [i64; 9] = [0, 1, 2, 5, 10, 15, 30, 60, 120];
@@ -81,6 +81,47 @@ pub fn health_text(battery: Option<&Battery>) -> String {
         Some(health) => format!("{} % of its original capacity", fmt_g(health)),
         None => "Not reported".to_owned(),
     }
+}
+
+/// Plain-English summary of what an inhibitor blocks when the app gave no distinct reason.
+fn inhibitor_fallback_detail(what: &str) -> &'static str {
+    let blocks_idle = what.split(':').any(|w| w == "idle");
+    let blocks_sleep = what.split(':').any(|w| w == "sleep");
+    match (blocks_idle, blocks_sleep) {
+        (true, true) => "Keeping screen on and preventing sleep",
+        (true, false) => "Keeping screen on",
+        (false, true) => "Preventing sleep",
+        (false, false) => "Keeping computer awake",
+    }
+}
+
+/// Build one read-only info row per distinct app currently keeping the computer awake.
+#[must_use]
+pub fn awake_inhibitor_controls(inhibitors: &[AwakeInhibitor]) -> Vec<Control> {
+    let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
+    for item in inhibitors {
+        let label = if item.who.trim().is_empty() { "Application" } else { item.who.trim() };
+        let reason = item.why.trim();
+        let detail = if reason.is_empty() || reason.eq_ignore_ascii_case(label) {
+            inhibitor_fallback_detail(&item.what)
+        } else {
+            reason
+        };
+        if let Some((_, reasons)) = grouped.iter_mut().find(|(who, _)| who == label) {
+            if !reasons.iter().any(|existing| existing == detail) {
+                reasons.push(detail.to_owned());
+            }
+        } else {
+            grouped.push((label.to_owned(), vec![detail.to_owned()]));
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|(label, reasons)| {
+            let text = reasons.join(" · ");
+            info(&label, always(move || text.clone()))
+        })
+        .collect()
 }
 
 /// Python's `int(value)` of a menu's value.
@@ -167,7 +208,7 @@ impl PowerPage {
             ));
         }
 
-        let (p1, p2, p3, p4, p5) = (p(self), p(self), p(self), p(self), p(self));
+        let (p1, p2, p3, p4, p5, p6) = (p(self), p(self), p(self), p(self), p(self), p(self));
         let mut mode_controls = Vec::new();
         if has_profiles {
             mode_controls.push(choice(
@@ -194,6 +235,12 @@ impl PowerPage {
             always(move || p4.keeping_awake()),
             set(move |on: bool| p5.keep_awake(on)),
             "The screen stays on and the computer does not sleep or lock while this is on",
+        ));
+        mode_controls.push(group(
+            "Kept awake by",
+            always(move || awake_inhibitor_controls(&p6.awake_inhibitors())),
+            "",
+            "",
         ));
         sections.push(Section::new("Power mode", mode_controls));
 
@@ -369,5 +416,29 @@ mod tests {
         assert!(f_lap.has("When the lid is closed"));
         assert!(!f_lap.has("Stop charging at"));
         assert!(!f_lap.has("Battery charge limit"));
+    }
+
+    #[test]
+    fn kept_awake_by_lists_active_apps_and_is_empty_when_none() {
+        let root = tempfile::tempdir().unwrap();
+        let power = Rc::new(FakePower::new(false, None));
+        let view = page(&power, root.path());
+        let found = Found::of(view.basic());
+        let grp = found.group("Kept awake by");
+        assert!((grp.controls)().unwrap().is_empty());
+
+        power.inhibitors.replace(vec![
+            AwakeInhibitor { who: "VLC".to_owned(), why: "Playing video".to_owned(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "VLC".to_owned(), why: "Full-screen playback".to_owned(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "Backup".to_owned(), why: String::new(), what: "sleep:idle".to_owned() },
+        ]);
+        let children = (grp.controls)().unwrap();
+        assert_eq!(children.len(), 2);
+        let Control::Info(vlc) = &children[0] else { panic!("expected Info") };
+        assert_eq!(vlc.label, "VLC");
+        assert_eq!((vlc.get)().unwrap(), "Playing video · Full-screen playback");
+        let Control::Info(backup) = &children[1] else { panic!("expected Info") };
+        assert_eq!(backup.label, "Backup");
+        assert_eq!((backup.get)().unwrap(), "Keeping screen on and preventing sleep");
     }
 }

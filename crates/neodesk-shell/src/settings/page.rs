@@ -698,6 +698,9 @@ impl Page {
             if idx > 0 {
                 let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
                 sep.add_css_class("settings-row-sep");
+                sep.set_visible(row.is_visible());
+                let sep_ref = sep.clone();
+                row.connect_visible_notify(move |r| sep_ref.set_visible(r.is_visible()));
                 card.append(&sep);
             }
             card.append(&row);
@@ -764,6 +767,9 @@ impl Page {
         row.append(&widget);
         if matches!(control.kind, Kind::Slider { .. }) {
             self.inner.slider_rows.borrow_mut().insert(control.id, row.clone());
+        }
+        if matches!(&control.kind, Kind::Group { empty } if empty.is_empty()) {
+            row.set_visible(false);
         }
         (row, widget)
     }
