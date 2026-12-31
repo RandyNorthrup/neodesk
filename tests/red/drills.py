@@ -654,6 +654,15 @@ DRILLS = [
         r"the tray item's menu could not be read",
     ),
     Drill(
+        "bar-test-apps-answer",
+        "AC-BAR-3 (tests): fake apps answer the bar while a test looks at the screen, however long that takes",
+        "tests/ui/bar_drive.py",
+        "threading.Thread(target=loop.run, daemon=True)",
+        "threading.Thread(target=time.sleep, args=(0,), daemon=True)",
+        _pytest("tests/ui/test_harness.py", "-k", "fake_apps"),
+        r"a fake app does not answer while the test is busy",
+    ),
+    Drill(
         "native-bar-tray-submenu-closes-safely",
         "AC-BAR-3 (native): moving off a tray submenu's item closes the submenu without crashing the bar",
         "crates/neodesk-bar/src/traymenu.rs",
