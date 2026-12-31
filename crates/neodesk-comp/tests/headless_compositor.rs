@@ -4370,8 +4370,47 @@ fn the_launcher_keeps_the_keyboard_while_windows_open_and_close() -> TestResult 
     Ok(())
 }
 
+fn commit_shm_buffer(
+    surf: &wl_surface::WlSurface,
+    shm: &wl_shm::WlShm,
+    qh: &QueueHandle<ProtoClient>,
+    w: i32,
+    h: i32,
+) -> Result<(tempfile::NamedTempFile, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer), Box<dyn Error>> {
+    let file = tempfile::NamedTempFile::new()?;
+    let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
+    file.as_file().set_len(u64::try_from(len)?)?;
+    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(file.as_file()), len, qh, ());
+    let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, qh, ());
+    surf.attach(Some(&buf), 0, 0);
+    surf.commit();
+    Ok((file, pool, buf))
+}
+
+struct ConnectedProto {
+    _conn: Connection,
+    queue: EventQueue<ProtoClient>,
+    st: ProtoClient,
+    comp: wl_compositor::WlCompositor,
+    shm: wl_shm::WlShm,
+    wm: xdg_wm_base::XdgWmBase,
+}
+
+fn connect_proto(sock: &Path) -> Result<ConnectedProto, Box<dyn Error>> {
+    let conn = Connection::from_socket(UnixStream::connect(sock)?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let mut st = ProtoClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let wm = st.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    Ok(ConnectedProto { _conn: conn, queue, st, comp, shm, wm })
+}
+
 #[test]
-fn tiled_window_maximize_request_stays_in_gapped_tile_without_maximized_state() -> TestResult {
+fn maximize_covers_work_area_and_restores_on_unmaximize_or_sibling_focus() -> TestResult {
     let dir = tempfile::tempdir()?;
     let runtime = dir.path().join("run");
     let config_home = dir.path().join("config");
@@ -4381,73 +4420,101 @@ fn tiled_window_maximize_request_stays_in_gapped_tile_without_maximized_state() 
         spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
     let client = NeoDeskComp::new(&control_sock);
 
-    let stream = UnixStream::connect(runtime.join(wayland_name))?;
-    let conn = Connection::from_socket(stream)?;
-    let mut queue = conn.new_event_queue::<ProtoClient>();
-    let qh = queue.handle();
-    let mut st = ProtoClient::default();
-    let _reg = conn.display().get_registry(&qh, ());
-    queue.roundtrip(&mut st)?;
-
-    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
-    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
-    let wm = st.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
-
-    let surf = comp.create_surface(&qh, ());
-    let xdg_surf = wm.get_xdg_surface(&surf, &qh, ());
-    let toplevel = xdg_surf.get_toplevel(&qh, ());
-    toplevel.set_title("Outlook".to_owned());
-    toplevel.set_app_id("outlook.exe".to_owned());
-    // Simulate a Win32/Office app opening with WS_MAXIMIZE -> xdg_toplevel.set_maximized().
-    toplevel.set_maximized();
-    surf.commit();
-    queue.roundtrip(&mut st)?;
-    assert!(st.configure_count >= 1, "expected initial configure");
-    assert_eq!(
-        st.last_configure_size,
-        (1268, 788),
-        "must stay inside gapped tile (1268x788), never un-gapped 1280x800"
-    );
+    let mut a = connect_proto(&runtime.join(wayland_name))?;
+    let qh = a.queue.handle();
     let max_state = xdg_toplevel::State::Maximized as u32;
     let tiled_left = xdg_toplevel::State::TiledLeft as u32;
-    assert!(
-        !st.last_configure_states.contains(&max_state),
-        "tiled window must NOT receive Maximized state (causes Win32 WS_MAXIMIZE overhang): {:?}",
-        st.last_configure_states
-    );
-    assert!(
-        st.last_configure_states.contains(&tiled_left),
-        "tiled window must carry TILED_* state: {:?}",
-        st.last_configure_states
-    );
 
-    // Attach matching 1268x788 buffer and request maximize again after map: must reply with configure
-    // and still keep exact gapped tile dimensions without Maximized state.
-    let f = tempfile::NamedTempFile::new()?;
-    let (w, h) = st.last_configure_size;
-    let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
-    f.as_file().set_len(u64::try_from(len)?)?;
-    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(f.as_file()), len, &qh, ());
-    let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
-    surf.attach(Some(&buf), 0, 0);
-    surf.commit();
-    queue.roundtrip(&mut st)?;
+    // Window A (starts tiled) and Window B (splits workspace side-by-side).
+    let surf_a = a.comp.create_surface(&qh, ());
+    let xdg_a = a.wm.get_xdg_surface(&surf_a, &qh, ());
+    let top_a = xdg_a.get_toplevel(&qh, ());
+    top_a.set_title("Editor".to_owned());
+    top_a.set_app_id("editor".to_owned());
+    surf_a.commit();
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(a.st.last_configure_size, (1268, 788));
+    let _buf_a = commit_shm_buffer(&surf_a, &a.shm, &qh, a.st.last_configure_size.0, a.st.last_configure_size.1)?;
+    a.queue.roundtrip(&mut a.st)?;
 
-    let before_count = st.configure_count;
-    toplevel.set_maximized();
-    queue.roundtrip(&mut st)?;
-    assert!(st.configure_count > before_count, "post-map set_maximized must always send a configure reply");
-    assert_eq!(st.last_configure_size, (1268, 788), "post-map set_maximized must keep exact tile size 1268x788");
+    let mut b = connect_proto(&runtime.join(wayland_name))?;
+    let qh_b = b.queue.handle();
+    let surf_b = b.comp.create_surface(&qh_b, ());
+    let xdg_b = b.wm.get_xdg_surface(&surf_b, &qh_b, ());
+    let top_b = xdg_b.get_toplevel(&qh_b, ());
+    top_b.set_title("Terminal".to_owned());
+    top_b.set_app_id("terminal".to_owned());
+    surf_b.commit();
+    b.queue.roundtrip(&mut b.st)?;
+    let _buf_b = commit_shm_buffer(&surf_b, &b.shm, &qh_b, b.st.last_configure_size.0, b.st.last_configure_size.1)?;
+    b.queue.roundtrip(&mut b.st)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(a.st.last_configure_size.0 < 1268, "Editor should receive split configure: {:?}", a.st.last_configure_size);
+    let _buf_a_split = commit_shm_buffer(&surf_a, &a.shm, &qh, a.st.last_configure_size.0, a.st.last_configure_size.1)?;
+    a.queue.roundtrip(&mut a.st)?;
+    let tiled_frame_a = frame_of(&client, "Editor")?;
+    assert!(tiled_frame_a.2 < 1268, "Editor should share the workspace with Terminal: {tiled_frame_a:?}");
+
+    // 1. Maximize Editor: covers the full 1280x800 work area without gaps and receives Maximized state.
+    let before_count = a.st.configure_count;
+    top_a.set_maximized();
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(a.st.configure_count > before_count, "set_maximized must send a configure reply");
+    assert_eq!(a.st.last_configure_size, (1280, 800), "maximized window must fill full work area without gaps");
     assert!(
-        !st.last_configure_states.contains(&max_state),
-        "post-map set_maximized must NOT set Maximized on a tiled window: {:?}",
-        st.last_configure_states
+        a.st.last_configure_states.contains(&max_state),
+        "missing Maximized state: {:?}",
+        a.st.last_configure_states
     );
-    assert_eq!(frame_of(&client, "Outlook")?, (6, 6, 1268, 788));
+    let _buf_max = commit_shm_buffer(&surf_a, &a.shm, &qh, 1280, 800)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(frame_of(&client, "Editor")?, (0, 0, 1280, 800));
 
-    toplevel.destroy();
-    xdg_surf.destroy();
-    surf.destroy();
+    // 2. Unmaximize Editor: restores to its tiled cell with TILED_* and without Maximized.
+    top_a.unset_maximized();
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(a.st.last_configure_size, (tiled_frame_a.2, tiled_frame_a.3));
+    assert!(!a.st.last_configure_states.contains(&max_state));
+    assert!(a.st.last_configure_states.contains(&tiled_left));
+    let _buf_restored = commit_shm_buffer(&surf_a, &a.shm, &qh, tiled_frame_a.2, tiled_frame_a.3)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(frame_of(&client, "Editor")?, tiled_frame_a);
+
+    // 3. Maximize Editor again, open a modal dialog parented to Editor -> Editor stays maximized.
+    top_a.set_maximized();
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(a.st.last_configure_states.contains(&max_state));
+    let _buf_max2 = commit_shm_buffer(&surf_a, &a.shm, &qh, 1280, 800)?;
+    let surf_dlg = a.comp.create_surface(&qh, ());
+    let xdg_dlg = a.wm.get_xdg_surface(&surf_dlg, &qh, ());
+    let top_dlg = xdg_dlg.get_toplevel(&qh, ());
+    top_dlg.set_title("Save Changes".to_owned());
+    top_dlg.set_parent(Some(&top_a));
+    top_dlg.set_min_size(320, 180);
+    top_dlg.set_max_size(320, 180);
+    surf_dlg.commit();
+    a.queue.roundtrip(&mut a.st)?;
+    let _buf_dlg = commit_shm_buffer(&surf_dlg, &a.shm, &qh, 320, 180)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(frame_of(&client, "Editor")?, (0, 0, 1280, 800), "modal dialog must keep maximized parent");
+    top_dlg.destroy();
+    xdg_dlg.destroy();
+    surf_dlg.destroy();
+    a.queue.roundtrip(&mut a.st)?;
+
+    // 4. Focus Terminal from dock/IPC: Editor leaves maximized automatically.
+    let term_win = client.windows()?.into_iter().find(|w| w.title == "Terminal").ok_or("missing Terminal window")?;
+    client.focus_window(&term_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(!a.st.last_configure_states.contains(&max_state), "focusing sibling must unmaximize Editor");
+    assert_eq!(a.st.last_configure_size, (tiled_frame_a.2, tiled_frame_a.3));
+
+    top_b.destroy();
+    xdg_b.destroy();
+    surf_b.destroy();
+    top_a.destroy();
+    xdg_a.destroy();
+    surf_a.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

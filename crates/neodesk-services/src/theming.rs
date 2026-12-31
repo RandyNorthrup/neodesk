@@ -93,6 +93,27 @@ pub fn follow_gsettings_interface(display: &gdk::Display, sync_icon_theme: bool)
     }
     gsettings.connect_changed(Some("font-rendering"), move |gs, _| apply(gs));
     INTERFACE_SETTINGS.with_borrow_mut(|slot| slot.push(gsettings));
+
+    if let Some(wm_schema) =
+        gio::SettingsSchemaSource::default().and_then(|s| s.lookup("org.gnome.desktop.wm.preferences", true))
+        && wm_schema.has_key("button-layout")
+    {
+        let wm_gs = gio::Settings::new("org.gnome.desktop.wm.preferences");
+        let apply_wm = {
+            let display = display.clone();
+            move |gs: &gio::Settings| {
+                if has_override || gs.user_value("button-layout").is_some() {
+                    let layout = gs.string("button-layout");
+                    if !layout.is_empty() {
+                        gtk::Settings::for_display(&display).set_gtk_decoration_layout(Some(&layout));
+                    }
+                }
+            }
+        };
+        apply_wm(&wm_gs);
+        wm_gs.connect_changed(Some("button-layout"), move |gs, _| apply_wm(gs));
+        INTERFACE_SETTINGS.with_borrow_mut(|slot| slot.push(wm_gs));
+    }
 }
 
 fn sync_color_scheme(display: &gdk::Display, theme: Option<&Theme>) {

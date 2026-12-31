@@ -254,6 +254,16 @@ impl XwmHandler for NeoDeskComp {
                 });
             }
         }
+        if let Some(managed) = self.windows.iter().find(|m| m.is_visible() && m.window.x11_surface() == Some(&surface))
+            && (managed.maximized || managed.fullscreen)
+            && !self.window_is_floating_child(managed)
+            && let Some(rect) = managed.tile_rect
+        {
+            // Keep maximized/fullscreen X11 windows (notably Wine's `WS_MAXIMIZE` border overhang)
+            // strictly inside their assigned work-area or output rect instead of spilling off-screen.
+            place(&surface, rect);
+            return;
+        }
         let _ = surface.configure(geo);
     }
 
@@ -272,13 +282,14 @@ impl XwmHandler for NeoDeskComp {
     }
 
     fn maximize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        let _ = surface.set_maximized(false);
-        self.relayout_workspace();
+        if !self.set_window_maximized(|w| w.x11_surface() == Some(&surface), true) {
+            let _ = surface.set_maximized(false);
+            self.relayout_workspace();
+        }
     }
 
     fn unmaximize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        let _ = surface.set_maximized(false);
-        self.relayout_workspace();
+        self.set_window_maximized(|w| w.x11_surface() == Some(&surface), false);
     }
 
     fn fullscreen_request(&mut self, _xwm: XwmId, surface: X11Surface) {

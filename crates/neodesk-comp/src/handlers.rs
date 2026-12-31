@@ -400,14 +400,13 @@ impl XdgShellHandler for NeoDeskComp {
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        // NeoDesk is a tiling compositor: keep the window strictly inside its gapped tiled cell
-        // (`TILED_*`, never `Maximized` with an un-gapped work-area size that overflows screen
-        // edges or causes Wine/Win32 apps to enter `WS_MAXIMIZE` border-overhang mode). Always
-        // reply with a configure event once initial configure has completed per xdg-shell spec.
-        surface.with_pending_state(|state| {
-            state.states.unset(xdg_toplevel::State::Maximized);
-        });
-        self.relayout_workspace();
+        let accepted = self.set_window_maximized(|w| w.toplevel() == Some(&surface), true);
+        if !accepted {
+            surface.with_pending_state(|state| {
+                state.states.unset(xdg_toplevel::State::Maximized);
+            });
+            self.relayout_workspace();
+        }
         let initial_done = with_states(surface.wl_surface(), |states| {
             states
                 .data_map
@@ -421,10 +420,17 @@ impl XdgShellHandler for NeoDeskComp {
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        surface.with_pending_state(|state| {
-            state.states.unset(xdg_toplevel::State::Maximized);
+        self.set_window_maximized(|w| w.toplevel() == Some(&surface), false);
+        let initial_done = with_states(surface.wl_surface(), |states| {
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .and_then(|d| d.lock().ok())
+                .is_some_and(|d| d.initial_configure_sent)
         });
-        self.relayout_workspace();
+        if initial_done {
+            surface.send_configure();
+        }
     }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
