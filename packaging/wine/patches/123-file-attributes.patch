@@ -286,17 +286,21 @@ index b0f0b64..a818b15 100644
                                             unix_name && is_hidden_file( unix_name ));
  
 diff --git a/server/fd.c b/server/fd.c
-index 46b284b..c77bd99 100644
+index 46b284b..b9e8bac 100644
 --- a/server/fd.c
 +++ b/server/fd.c
-@@ -2116,6 +2116,11 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+@@ -2116,6 +2116,15 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
                  fd->unix_fd = open( name, O_RDONLY | (flags & ~(O_TRUNC | O_CREAT | O_EXCL)), *mode );
          }
  
 +        /* the attributes and times of a file can be changed without permission to write to it */
-+        if ((errno == EACCES || errno == ETXTBSY) && !(flags & O_TRUNC) && (access & FILE_WRITE_ATTRIBUTES) &&
-+            !(access & (FILE_UNIX_WRITE_ACCESS & ~FILE_WRITE_ATTRIBUTES)))
-+            fd->unix_fd = open( name, O_RDONLY | (flags & ~(O_CREAT | O_EXCL)), *mode );
++        if ((errno == EACCES || errno == ETXTBSY) && !(flags & (O_TRUNC | O_EXCL)) &&
++            (access & FILE_WRITE_ATTRIBUTES) && !(access & (FILE_UNIX_WRITE_ACCESS & ~FILE_WRITE_ATTRIBUTES)))
++        {
++            int err = errno;
++            /* a file that does not exist could not be created: that is the error to report */
++            if ((fd->unix_fd = open( name, O_RDONLY | (flags & ~O_CREAT), *mode )) == -1) errno = err;
++        }
 +
          /* POSIX requires that open(2) throws EOPNOTSUPP when `path` is a Unix
           * socket. *BSD throws EOPNOTSUPP in this case and the additional case of
