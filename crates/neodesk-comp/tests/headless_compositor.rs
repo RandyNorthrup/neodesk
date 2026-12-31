@@ -255,6 +255,7 @@ struct ProtoClient {
     close_count: u32,
     locked_count: u32,
     lock_surface_configure_count: u32,
+    keyboard_enter_count: u32,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
@@ -682,6 +683,17 @@ fn map_test_window(
     title: &str,
 ) -> Result<TestWindow, Box<dyn Error>> {
     let surface = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(qh, ());
+    map_test_surface(proto, queue, qh, surface, title)
+}
+
+/// [`map_test_window`] for a surface that exists already.
+fn map_test_surface(
+    proto: &mut ProtoClient,
+    queue: &mut EventQueue<ProtoClient>,
+    qh: &QueueHandle<ProtoClient>,
+    surface: wl_surface::WlSurface,
+    title: &str,
+) -> Result<TestWindow, Box<dyn Error>> {
     let xdg_surface = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&surface, qh, ());
     let toplevel = xdg_surface.get_toplevel(qh, ());
     toplevel.set_app_id("org.neodesk.MonitorTest".to_owned());
@@ -704,6 +716,71 @@ fn map_test_window(
     surface.commit();
     queue.roundtrip(proto)?;
     Ok(TestWindow { surface, _xdg_surface: xdg_surface, toplevel, buffer, _file: file })
+}
+
+wayland_client::delegate_noop!(ProtoClient: ignore wl_region::WlRegion);
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Enter { .. } = event {
+            state.keyboard_enter_count += 1;
+        }
+    }
+}
+
+/// An app that ends while it has the keyboard, with its window destroyed before its surface and its keyboard (`#345`).
+///
+/// libwayland destroys the objects of an app that is gone in the order of their ids. With the window gone, the focus
+/// moves on, and the compositor tells the app's keyboard, which still exists, that it left the surface.
+#[test]
+fn an_app_that_ends_with_the_keyboard_does_not_take_the_desktop_down() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let wayland_name = "wayland-neodesk-dying";
+    let (mut guard, control_sock, _) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    // Two ids below the surface's become free: the window gets them.
+    let compositor = proto.compositor.clone().ok_or("missing wl_compositor")?;
+    let regions = [compositor.create_region(&qh, ()), compositor.create_region(&qh, ())];
+    let surface = compositor.create_surface(&qh, ());
+    for region in regions {
+        region.destroy();
+    }
+    queue.roundtrip(&mut proto)?;
+    let window = map_test_surface(&mut proto, &mut queue, &qh, surface, "dying")?;
+    let keyboard = proto.seat.as_ref().ok_or("missing wl_seat")?.get_keyboard(&qh, ());
+    queue.roundtrip(&mut proto)?;
+    let id = |object: wayland_client::backend::ObjectId| object.protocol_id();
+    assert!(id(window.toplevel.id()) < id(window.surface.id()), "the window goes before its surface");
+    assert!(id(window.surface.id()) < id(keyboard.id()), "the keyboard goes last");
+    assert_eq!(proto.keyboard_enter_count, 1, "the app has the keyboard");
+    assert_eq!(client.wire_windows()?.len(), 1);
+
+    drop((queue, proto, window, keyboard, conn)); // the connection closes, as when the app crashes
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while guard.child.try_wait()?.is_none() && !client.wire_windows().is_ok_and(|windows| windows.is_empty()) {
+        assert!(Instant::now() < deadline, "the window of the app that ended goes away");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(guard.child.try_wait()?.is_none(), "the desktop goes on when an app ends");
+    Ok(())
 }
 
 /// The window titled `title`'s frame `(x, y, width, height)` as the compositor reports it.
