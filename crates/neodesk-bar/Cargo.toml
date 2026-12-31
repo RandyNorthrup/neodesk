@@ -9,7 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-neodesk-core = { path = "../neodesk-core" }
+neodesk-core = { path = "../neodesk-core", features = ["gtk"] }
 neodesk-services = { path = "../neodesk-services" }
 wp = { path = "../wp" }
 serde_json.workspace = true

@@ -11,7 +11,7 @@ repository.workspace = true
 gio.workspace = true
 glib.workspace = true
 gtk.workspace = true
-neodesk-core = { path = "../neodesk-core" }
+neodesk-core = { path = "../neodesk-core", features = ["gtk"] }
 pango.workspace = true
 
 [lints]

@@ -153,7 +153,7 @@ fn build_interface_picker(card: &gtk4::Box, adapters: &[Device], current: &str) 
     if let Some(pos) = adapters.iter().position(|d| d.interface == current) {
         dropdown.set_selected(u32::try_from(pos).unwrap_or(0));
     }
-    dropdown.update_property(&[gtk4::accessible::Property::Label("Wi-Fi interface")]);
+    neodesk_core::a11y::label_dropdown_with(&dropdown, &lbl, None);
     row.append(&lbl);
     row.append(&dropdown);
     card.append(&row);
@@ -202,7 +202,7 @@ fn build_hidden_form(adapters: &[Device], current_iface: &str, initial_sec: Opti
         _ => 0_u32,
     };
     security.set_selected(initial_idx);
-    security.update_property(&[gtk4::accessible::Property::Label("Wi-Fi security")]);
+    neodesk_core::a11y::label_dropdown_with(&security, &sec_lbl, None);
     sec_row.append(&sec_lbl);
     sec_row.append(&security);
     card.append(&sec_row);
@@ -271,7 +271,7 @@ fn build_enterprise_form(ssid: &str, sec: &str, adapters: &[Device], current_ifa
     eap_lbl.add_css_class("setting-label");
     let eap_labels: Vec<&str> = EAP_CHOICES.iter().map(|(_, _, lbl)| *lbl).collect();
     let eap = gtk4::DropDown::from_strings(&eap_labels);
-    eap.update_property(&[gtk4::accessible::Property::Label("EAP authentication method")]);
+    neodesk_core::a11y::label_dropdown_with(&eap, &eap_lbl, None);
     eap_row.append(&eap_lbl);
     eap_row.append(&eap);
     card.append(&eap_row);
@@ -794,7 +794,7 @@ impl NetworkFlyout {
         let profile_dd = gtk4::DropDown::from_strings(&profile_refs);
         profile_dd.set_hexpand(true);
         profile_dd.set_valign(gtk4::Align::Center);
-        profile_dd.update_property(&[gtk4::accessible::Property::Label("Hotspot profile")]);
+        neodesk_core::a11y::label_dropdown_with(&profile_dd, &prof_label, None);
         let initial_idx =
             store.borrow().profiles.iter().position(|p| p.id == store.borrow().active_profile_id).unwrap_or(0);
         profile_dd.set_selected(u32::try_from(initial_idx).unwrap_or(0));

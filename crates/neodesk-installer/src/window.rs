@@ -1187,7 +1187,7 @@ fn populate_resize_move_body(state: &Rc<InstallerState>, body: &gtk::Box, status
     let parts = state.resizable_partitions.borrow().clone();
     let names: Vec<&str> = parts.iter().map(|p| p.display_name.as_str()).collect();
     let part_drop = gtk::DropDown::new(Some(gtk::StringList::new(&names)), gtk::Expression::NONE);
-    part_drop.update_property(&[gtk::accessible::Property::Label("Partition to resize")]);
+    neodesk_core::a11y::label_dropdown(&part_drop, "Partition to resize", None);
     body.append(&part_drop);
 
     let bar = gtk::DrawingArea::builder().content_height(28).hexpand(true).build();
@@ -1611,7 +1611,7 @@ fn build_keyboard_card(state: &Rc<InstallerState>) -> gtk::Box {
     let current_kb = state.region.borrow().kb_layout.clone();
     let initial_idx = layouts.iter().position(|l| l.xkb_layout == current_kb).unwrap_or(0);
     kb_drop.set_selected(u32::try_from(initial_idx).unwrap_or(0));
-    kb_drop.update_property(&[gtk::accessible::Property::Label("Keyboard Layout")]);
+    neodesk_core::a11y::label_dropdown(&kb_drop, "Keyboard Layout", None);
     card.append(&kb_drop);
 
     let test_entry = gtk::Entry::builder()
@@ -1672,7 +1672,7 @@ fn build_timezone_card(state: &Rc<InstallerState>) -> gtk::Box {
     let tz_drop = gtk::DropDown::from_strings(&tz_refs);
     tz_drop.set_enable_search(true);
     tz_drop.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
-    tz_drop.update_property(&[gtk::accessible::Property::Label("Time Zone")]);
+    neodesk_core::a11y::label_dropdown(&tz_drop, "Time Zone", None);
 
     let initial_tz = state.region.borrow().timezone.clone();
     let default_idx =
@@ -2213,17 +2213,17 @@ fn build_pin_card(title_text: &str, subtitle_text: &str, switch_a11y: &str) -> P
 
     let fields = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).visible(false).build();
     let format_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    format_row.append(
-        &gtk::Label::builder()
-            .label("PIN format")
-            .halign(gtk::Align::Start)
-            .valign(gtk::Align::Center)
-            .hexpand(true)
-            .css_classes(["inst-sub"])
-            .build(),
-    );
+    let format_lbl = gtk::Label::builder()
+        .label("PIN format")
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Center)
+        .hexpand(true)
+        .css_classes(["inst-sub"])
+        .build();
+    format_row.append(&format_lbl);
     let format_dd = gtk::DropDown::from_strings(&["4-digit PIN", "6-digit PIN", "Alphanumeric PIN"]);
     format_dd.set_selected(0);
+    neodesk_core::a11y::label_dropdown_with(&format_dd, &format_lbl, None);
     format_row.append(&format_dd);
     fields.append(&format_row);
 

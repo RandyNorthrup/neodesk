@@ -463,7 +463,8 @@ SYSFS_BACKLIGHTS = Path("/sys/class/backlight")  # bound over in the brightness 
 
 
 MENU = ("combo box", "toggle button")
-BUILT_IN, ACER = "Apple Computer Inc Color LCD", "Acer Technologies V226HQL"  # the Screen menu's choices
+BUILT_IN = "Display Apple Computer Inc Color LCD"  # the Display menu's choices (field name + selected value, #315)
+ACER = "Display Acer Technologies V226HQL"
 
 
 def choose(shell: Shell, menu: str, key: str) -> None:
@@ -495,10 +496,34 @@ def test_brightness_shows_only_for_the_screen_it_lights(tmp_path: Path) -> None:
             return node(shell, "Brightness", ("slider",)) is not None
 
         assert wait_for(brightness), "the built-in screen is chosen first"
-        choose(shell, BUILT_IN, "Down")  # a menu names itself after its choice
-        assert wait_for(lambda: node(shell, "1920 \u00d7 1080", MENU) is not None), "the Acer is chosen"
+        choose(shell, BUILT_IN, "Down")
+        assert wait_for(lambda: node(shell, "Resolution 1920 \u00d7 1080", MENU) is not None), "the Acer is chosen"
         time.sleep(SETTLE_S)
         assert not brightness(), "no Brightness row for the Acer"
         choose(shell, ACER, "Up")
-        assert wait_for(lambda: node(shell, "2560 \u00d7 1600", MENU) is not None), "the built-in screen again"
+        assert wait_for(lambda: node(shell, "Resolution 2560 \u00d7 1600", MENU) is not None), (
+            "the built-in screen again"
+        )
         assert wait_for(brightness), "its Brightness row is back"
+
+
+def test_dropdown_fields_announce_name_and_value_to_screen_readers(tmp_path: Path) -> None:
+    """Every drop-down field exposes both its row label and live selected value over AT-SPI2 (#315)."""
+    with session(tmp_path, None, LAPTOP_AND_ACER) as run:
+        shell = run.shell
+        open_page(shell, "display", "Resolution")
+        for expected in (
+            BUILT_IN,
+            "Resolution 2560 \u00d7 1600",
+            "Refresh rate 60 Hz",
+            "Scale 200%",
+            "Orientation Landscape (Normal)",
+        ):
+            assert wait_for(lambda name=expected: node(shell, name, ("combo box",)) is not None), (
+                f"combo box {expected!r} missing from AT-SPI2 tree: "
+                f"{[n['name'] for n in shell.tree() if n['role'] == 'combo box' and n['showing']]}"
+            )
+        choose(shell, BUILT_IN, "Down")
+        assert wait_for(lambda: node(shell, "Resolution 1920 \u00d7 1080", ("combo box",)) is not None), (
+            "combo box accessible name did not update after switching monitor"
+        )
