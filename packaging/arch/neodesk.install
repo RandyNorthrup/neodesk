@@ -1,4 +1,22 @@
+# Printers, scanners, NAS boxes and other computers answer to the port of mDNS, or from the port of WS-Discovery, so the
+# firewall does not know that these are answers. As on Windows, public networks let mDNS in and hide shared files, and
+# private ones find Windows computers too. It is done once: an administrator can close it again.
+find_network_devices() {
+	if [ -e "$1/firewall-finds-devices" ] || ! command -v firewall-offline-cmd >/dev/null 2>&1; then
+		return 0
+	fi
+	if firewall-offline-cmd --zone=public --add-service=mdns >/dev/null 2>&1 &&
+		firewall-offline-cmd --zone=home --add-service=mdns --add-service=ws-discovery-client >/dev/null 2>&1; then
+		install -d -m 755 "$1" && : >"$1/firewall-finds-devices"
+	fi
+}
+
 post_install() {
+	# The firewall's files, also in an installation image, where nothing runs yet.
+	if command -v firewall-offline-cmd >/dev/null 2>&1; then
+		firewall-offline-cmd --add-service=neodesk-pcvr >/dev/null 2>&1 || true
+	fi
+	find_network_devices /var/lib/neodesk || true
 	if [ -d /run/systemd/system ]; then
 		# Clean legacy default.target.wants symlinks before enabling under graphical-session.target (#134).
 		systemctl --global disable \
@@ -84,9 +102,6 @@ post_install() {
 			udevadm trigger --subsystem-match=usb --action=change >/dev/null 2>&1 || true
 			udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || true
 			udevadm trigger --subsystem-match=i2c-dev --action=change >/dev/null 2>&1 || true
-		fi
-		if command -v firewall-offline-cmd >/dev/null 2>&1; then
-			firewall-offline-cmd --add-service=neodesk-pcvr >/dev/null 2>&1 || true
 		fi
 		if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld.service 2>/dev/null; then
 			firewall-cmd --reload >/dev/null 2>&1 || true
@@ -202,9 +217,17 @@ post_install() {
 
 post_upgrade() {
 	post_install
+	# The running ad blocker is replaced by the new one as soon as pacman has reloaded systemd.
+	if [ -d /run/systemd/system ] && systemctl is-active --quiet neodesk-adblock.service; then
+		systemctl set-property neodesk-adblock.service Markers=+needs-restart >/dev/null 2>&1 || true
+	fi
 }
 
 pre_remove() {
+	# Without NeoDesk nothing answers for the ad blocker: name lookups go back as they were.
+	if [ -d /run/systemd/system ] && systemctl is-enabled --quiet neodesk-adblock.socket 2>/dev/null; then
+		/usr/lib/neodesk/neodesk-helper adblock off >/dev/null 2>&1 || true
+	fi
 	if [ -f /etc/pam.d/greetd ]; then
 		sed -i '/neodesk-helper check-time/d' /etc/pam.d/greetd >/dev/null 2>&1 || true
 	fi

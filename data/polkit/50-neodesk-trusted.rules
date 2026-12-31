@@ -1,6 +1,7 @@
 /* Allow active local administrators (wheel) to apply PGP-signed system updates
  * (`system-upgrade`), sync the built-in NeoDesk Plymouth boot/shutdown splash
- * (`plymouth-theme`), and run bounded maintenance operations via
+ * (`plymouth-theme`), switch the ad blocker and edit its allowed names (`adblock`, `adblock-allow`,
+ * `adblock-disallow`), and run bounded maintenance operations via
  * `/usr/lib/neodesk/neodesk-helper` without repeated password prompts.
  *
  * Also allow any active local human user to invoke `keyring-seal` (which strictly
@@ -48,7 +49,7 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
     if (subject.isInGroup("wheel")) {
-        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|configure-neodesk-repo (stable|testing)|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand)( --no-greeter)?|disk-cleanup-system|disk-optimize \/dev\/[a-z0-9]+|disk-check \/dev\/[a-z0-9]+|os-autofix (network|bluetooth|printers|packages|services|codecs)|device-rescan|android-init|android-start|android-boot-status|android-system-packages|android-enable-bluetooth|android-configure-io [A-Za-z0-9._-]+|android-install-arm (libhoudini|libndk)|android-install-splits \/[^\s;]+|android-uninstall [A-Za-z0-9._]+|android-gsf-id|android-export-icon [A-Za-z0-9._]+|android-fit-window [A-Za-z0-9._]+ [0-9]+ [0-9]+|android-sync-desktop( dpi:[0-9]{3})?( [A-Za-z0-9._]+:[0-9]+x[0-9]+){0,16}|snapshot-create [a-z0-9_-]+|snapshot-sync-limine|firewall-enable|firewall-toggle on)$/.test(cmd)) {
+        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|configure-neodesk-repo (stable|testing)|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand)( --no-greeter)?|disk-cleanup-system|disk-optimize \/dev\/[a-z0-9]+|disk-check \/dev\/[a-z0-9]+|os-autofix (network|bluetooth|printers|packages|services|codecs)|device-rescan|android-init|android-start|android-boot-status|android-system-packages|android-enable-bluetooth|android-configure-io [A-Za-z0-9._-]+|android-install-arm (libhoudini|libndk)|android-install-splits \/[^\s;]+|android-uninstall [A-Za-z0-9._]+|android-gsf-id|android-export-icon [A-Za-z0-9._]+|android-fit-window [A-Za-z0-9._]+ [0-9]+ [0-9]+|android-sync-desktop( dpi:[0-9]{3})?( [A-Za-z0-9._]+:[0-9]+x[0-9]+){0,16}|snapshot-create [a-z0-9_-]+|snapshot-sync-limine|firewall-enable|firewall-toggle on|adblock (on|off)|adblock-(allow|disallow) [a-z0-9_-]+(\.[a-z0-9_-]+)+)$/.test(cmd)) {
             return polkit.Result.YES;
         }
         if (cmd.indexOf("..") === -1

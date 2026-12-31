@@ -429,7 +429,10 @@ impl Indexer {
         }
         let Ok(meta) = fs::symlink_metadata(path) else { return };
         let is_dir = meta.is_dir();
-        self.removals.shift_remove(path);
+        if self.removals.swap_remove(path) {
+            // Another one was here until now: what was below it is gone, even when this one is a folder too.
+            self.removals_below.insert(path.to_owned());
+        }
         self.upserts.insert(path.to_owned(), walker::make_entry(path, is_dir, walker::mtime_of(&meta), &root));
         if is_dir && subtree {
             self.index_below(path, &root);
@@ -457,8 +460,12 @@ impl Indexer {
 
     /// Forget `path` and everything below it.
     fn removed(&mut self, path: &str) {
-        let prefix = format!("{path}/");
-        self.upserts.retain(|queued, _| queued != path && !queued.starts_with(&prefix));
+        let was_folder = self.watches.by_folder.contains_key(path) || self.upserts.get(path).is_some_and(|e| e.is_dir);
+        self.upserts.swap_remove(path);
+        if was_folder {
+            let prefix = format!("{path}/");
+            self.upserts.retain(|queued, _| !queued.starts_with(&prefix));
+        }
         self.removals.insert(path.to_owned());
         self.watches.unwatch_below(path, true);
         self.schedule();

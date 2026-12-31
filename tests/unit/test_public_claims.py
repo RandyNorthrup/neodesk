@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,8 @@ INDEX = ROOT / "docs" / "compat-index"
 PUBLIC_TEXTS = sorted(
     [ROOT / "README.md", ROOT / "ROADMAP.md", INDEX / "index.html", *(ROOT / "docs" / "wiki").glob("*.md")]
 )
+
+COUNTED_TEXTS = [*PUBLIC_TEXTS, ROOT / "docs" / "install.md", ROOT / "docs" / "openssf-gold-checklist.md"]
 
 
 def _load(name: str) -> dict[str, Any]:
@@ -194,3 +198,36 @@ def test_the_summary_matches_the_entries() -> None:
     catalog = _load("fleet-catalog.json")
     text = claims.catalog_text(catalog["summary"]["updated"], catalog["entries"])
     assert (INDEX / "fleet-catalog.json").read_text(encoding="utf-8") == text
+
+
+def _crates() -> dict[str, dict[str, Any]]:
+    manifests = (ROOT / "crates").glob("*/Cargo.toml")
+    return {path.parent.name: tomllib.loads(path.read_text(encoding="utf-8")) for path in manifests}
+
+
+def _packaged_binaries() -> set[str]:
+    package = (ROOT / "packaging" / "arch" / "PKGBUILD").read_text(encoding="utf-8")
+    return _crates().keys() & set(re.findall(r'target/release/([\w-]+) "\$pkgdir', package))
+
+
+@pytest.mark.parametrize("path", COUNTED_TEXTS, ids=lambda path: path.name)
+def test_the_crates_and_programs_are_counted_right(path: Path) -> None:
+    text, crates = path.read_text(encoding="utf-8"), _crates()
+    # Crates that call C libraries allow unsafe code, all others inherit the lint that denies it.
+    safe = sum(manifest.get("lints", {}).get("workspace", False) for manifest in crates.values())
+    assert set(re.findall(r"(?i)([\d/]+)[- ]crates?\b", text)) <= {str(len(crates)), f"{safe}/{len(crates)}"}
+    programs = set(re.findall(r"(?i)\b(\d+) (?:[\w+]+ ){0,6}binaries", text))
+    assert programs <= {str(len(_packaged_binaries()))}
+
+
+def test_every_crate_is_listed() -> None:
+    crates, programs = _crates().keys(), _packaged_binaries()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    listed = re.search(r"packaged native binaries \((.*?)\) \+ (\d+) shared, FFI, and test libraries \((.*?)\)", readme)
+    assert listed is not None
+    assert set(re.findall(r"`([\w-]+)`", listed[1])) == programs
+    assert set(re.findall(r"`([\w-]+)`", listed[3])) == crates - programs
+    assert int(listed[2]) == len(crates - programs)
+    table = (ROOT / "docs" / "wiki" / "Architecture.md").read_text(encoding="utf-8")
+    rows = {name for row in re.findall(r"(?m)^\| (`.*?`) \|", table) for name in re.findall(r"`([\w-]+)`", row)}
+    assert crates <= rows

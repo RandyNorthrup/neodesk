@@ -4041,6 +4041,19 @@ impl NeoDeskComp {
         self.output_workspaces.get(&output.name()).is_some_and(|shown| *shown == managed.workspace)
     }
 
+    /// The part of the screen that `managed`, now at `win_loc`, may draw on; `None` for a window without a tile.
+    #[must_use]
+    pub fn tile_on_screen(
+        &self,
+        managed: &ManagedWindow,
+        win_loc: Point<i32, Logical>,
+    ) -> Option<Rectangle<i32, Logical>> {
+        let tile = managed.tile_rect.filter(|_| !managed.fullscreen)?;
+        let dragged =
+            self.active_grab.as_ref().is_some_and(|g| g.mode == GrabMode::Move && g.address == managed.address);
+        Some(crate::layout::tile_on_screen(tile, win_loc, dragged))
+    }
+
     /// Topmost managed window under global logical point `pos` belonging to the monitor at `pos`,
     /// returning `(window, render_location)` where `render_location = win_loc - window.geometry().loc`
     /// (matching Smithay's `Space::element_under` and DRM/capture surface placement).

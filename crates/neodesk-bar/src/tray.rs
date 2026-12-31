@@ -44,8 +44,9 @@ const MENU: &str = "com.canonical.dbusmenu";
 pub const ICON_PX: i32 = 16;
 /// Slide animation duration (ms) for the inline horizontal hidden-tray drawer (`H268`).
 const OVERFLOW_SLIDE_MS: u32 = 190;
-/// `"tray": {"spacing": 8}`.
-pub const SPACING_PX: i32 = 8;
+/// Horizontal gap between tray tiles (`28 px` tile = `2 + 16 + 10`, so `10 + 2 + 2 = 14 px` icon-to-icon gap,
+/// preserving Waybar's `30 px` icon pitch while giving the hover pin its own corner outside the `16 px` icon).
+pub const SPACING_PX: i32 = 2;
 const LEFT: u32 = 1;
 const MIDDLE: u32 = 2;
 const RIGHT: u32 = 3;
@@ -1141,12 +1142,22 @@ struct TrayIcon {
 
 impl TrayIcon {
     fn new(tray: &Tray, item: &Item, pinned: bool) -> Rc<Self> {
-        let image =
-            gtk4::Image::builder().pixel_size(ICON_PX).halign(gtk4::Align::Center).valign(gtk4::Align::Center).build();
+        // Reserve a `10 px` strip to the right of the `16x16` icon inside the `28x26` tile so the
+        // `10x10` corner pin sits completely outside the icon's pixels and never intercepts clicks
+        // on the icon itself (#270).
+        let image = gtk4::Image::builder()
+            .pixel_size(ICON_PX)
+            .halign(gtk4::Align::Start)
+            .valign(gtk4::Align::Center)
+            .margin_start(2)
+            .margin_end(10)
+            .margin_top(5)
+            .margin_bottom(5)
+            .build();
         let root =
             gtk4::Overlay::builder().child(&image).css_classes(["tray-bar-tile"]).valign(gtk4::Align::Center).build();
         let pin = gtk4::Button::builder()
-            .child(&gtk4::Image::builder().icon_name("view-pin-symbolic").pixel_size(8).build())
+            .child(&gtk4::Image::builder().icon_name("view-pin-symbolic").pixel_size(6).build())
             .css_classes(if pinned { ["tray-tile-pin", "pinned"].as_slice() } else { ["tray-tile-pin"].as_slice() })
             .halign(gtk4::Align::End)
             .valign(gtk4::Align::Start)
@@ -1164,6 +1175,9 @@ impl TrayIcon {
 
         let long_pressed = wire_pin_reveal(&root, &image, &pin);
 
+        // Attach the tile's click handler to `root` so non-left clicks (right-click menu, middle-click
+        // secondary action) anywhere on the tile — including on the pin button itself — belong to the
+        // icon, while a left click on `pin` only toggles pinned state and never activates the app (#270).
         let click = gtk4::GestureClick::new();
         click.set_button(0);
         let pressed_button = Rc::new(Cell::new(0_u32));
@@ -1177,14 +1191,14 @@ impl TrayIcon {
                 let item = icon.item.borrow().clone();
                 let shift = gesture.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
                 if shift {
-                    popup_fallback_sni_menu(&tray_p, &item, icon.image.upcast_ref(), x, y);
+                    popup_fallback_sni_menu(&tray_p, &item, icon.root.upcast_ref(), x, y);
                 } else {
-                    tray_p.clicked(&item, icon.image.upcast_ref(), RIGHT, x, y);
+                    tray_p.clicked(&item, icon.root.upcast_ref(), RIGHT, x, y);
                 }
             }
         });
-        let (weak_r, tray_r, lp_rel, pb_r) =
-            (Rc::downgrade(&icon), tray.clone(), Rc::clone(&long_pressed), Rc::clone(&pressed_button));
+        let (weak_r, tray_r, lp_rel, pb_r, pin_r) =
+            (Rc::downgrade(&icon), tray.clone(), Rc::clone(&long_pressed), Rc::clone(&pressed_button), pin.clone());
         click.connect_released(move |gesture, _presses, x, y| {
             let button = match gesture.current_button() {
                 0 => pb_r.replace(0),
@@ -1200,11 +1214,19 @@ impl TrayIcon {
                 return;
             }
             if let Some(icon) = weak_r.upgrade() {
+                if button == LEFT
+                    && icon
+                        .root
+                        .pick(x, y, gtk4::PickFlags::DEFAULT)
+                        .is_some_and(|w| w == pin_r || w.is_ancestor(&pin_r))
+                {
+                    return;
+                }
                 let item = icon.item.borrow().clone();
-                tray_r.clicked(&item, icon.image.upcast_ref(), button, x, y);
+                tray_r.clicked(&item, icon.root.upcast_ref(), button, x, y);
             }
         });
-        image.add_controller(click);
+        root.add_controller(click);
 
         let (weak_pin, tray_pin) = (Rc::downgrade(&icon), tray.clone());
         pin.connect_clicked(move |_| {
@@ -1298,7 +1320,7 @@ impl TrayView {
     fn new(tray: Tray, tray_box: gtk4::Box) -> Rc<Self> {
         let overflow_box = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
-            .spacing(6)
+            .spacing(SPACING_PX)
             .valign(gtk4::Align::Center)
             .css_classes(["tray-overflow-drawer"])
             .build();

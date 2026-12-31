@@ -416,6 +416,7 @@ fn build_user_row(idx: usize, user: &DiscoveredUser, current_opt: &str) -> (gtk:
         gtk::Expression::NONE,
     );
     mode.set_hexpand(true);
+    neodesk_core::a11y::label_dropdown(&mode, "Restore destination", None);
     // First user defaults to current account; additional users default to creating their own account.
     if idx > 0 {
         mode.set_selected(1);

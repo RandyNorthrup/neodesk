@@ -2160,6 +2160,7 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
         .build();
     let comp_dd =
         gtk::DropDown::from_strings(&["vcrun2022", "d3dcompiler_47", "dotnet48", "corefonts", "dxvk", "vkd3d"]);
+    neodesk_core::a11y::label_dropdown(&comp_dd, "Runtime component", None);
     let comp_btn = gtk::Button::builder().label("Install Component").halign(gtk::Align::Start).build();
     let comp_status = wrap_label("", Some("compat-subtitle"));
     {
@@ -2318,15 +2319,17 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
 
 fn labeled_row(label: &str, widget: &impl IsA<gtk::Widget>) -> gtk::Box {
     let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    row.append(
-        &gtk::Label::builder()
-            .label(label)
-            .width_chars(10)
-            .max_width_chars(14)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .xalign(0.0)
-            .build(),
-    );
+    let title = gtk::Label::builder()
+        .label(label)
+        .width_chars(10)
+        .max_width_chars(14)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .xalign(0.0)
+        .build();
+    if let Some(dropdown) = widget.as_ref().downcast_ref::<gtk::DropDown>() {
+        neodesk_core::a11y::label_dropdown_with(dropdown, &title, None);
+    }
+    row.append(&title);
     widget.set_hexpand(true);
     row.append(widget);
     row

@@ -667,7 +667,7 @@ fn build_step_wallpaper(state: &Rc<SetupWindow>) -> gtk::Box {
     }
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let drop = gtk::DropDown::new(Some(gtk::StringList::new(&refs)), gtk::Expression::NONE);
-    drop.update_property(&[gtk::accessible::Property::Label("Wallpaper")]);
+    neodesk_core::a11y::label_dropdown(&drop, "Wallpaper", None);
     let s = Rc::clone(state);
     drop.connect_selected_notify(move |dd| {
         let idx = usize::try_from(dd.selected()).unwrap_or(0);
@@ -708,19 +708,18 @@ fn build_step_security(state: &Rc<SetupWindow>) -> (gtk::Box, gtk::Box) {
 
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     row.add_css_class("setup-row");
-    row.append(
-        &gtk::Label::builder()
-            .label("Auto-Lock After Inactivity")
-            .halign(gtk::Align::Start)
-            .xalign(0.0)
-            .hexpand(true)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .build(),
-    );
+    let autolock_lbl = gtk::Label::builder()
+        .label("Auto-Lock After Inactivity")
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .hexpand(true)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .build();
+    row.append(&autolock_lbl);
     let labels: Vec<&str> = LOCK_TIMEOUT_PRESETS.iter().map(|(_, l)| *l).collect();
     let drop = gtk::DropDown::new(Some(gtk::StringList::new(&labels)), gtk::Expression::NONE);
-    drop.update_property(&[gtk::accessible::Property::Label("Auto-Lock Timeout")]);
+    neodesk_core::a11y::label_dropdown_with(&drop, &autolock_lbl, None);
     let s1 = Rc::clone(state);
     drop.connect_selected_notify(move |dd| {
         let idx = usize::try_from(dd.selected()).unwrap_or(0);

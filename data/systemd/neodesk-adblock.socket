@@ -1,0 +1,12 @@
+[Unit]
+Description=NeoDesk ad blocker: questions from systemd-resolved
+Documentation=https://github.com/RandyNorthrup/neodesk
+
+[Socket]
+ListenStream=/run/systemd/resolve.hook/org.neodesk.AdBlock
+SocketGroup=systemd-resolve
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
