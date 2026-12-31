@@ -1,0 +1,3514 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 02:30:00 -0800
+Subject: [PATCH] robocopy: Copy, move and mirror folders.
+
+The program was a stub that ended with exit code 16.
+
+It was written from what the one of Windows 11 does and prints when it is run
+in several hundred ways, not from its code or its help. tests/robocopy.c has
+126 of these runs with the files they copied, moved and deleted, 24 with their
+whole output, and more for links, access rights and second runs. It passes on
+Windows 11 too, with its own program and with this one.
+
+On purpose it is different in one thing: /MIR and /PURGE delete an extra link
+to a folder, but not what is in the folder that it leads to. The program of
+Windows empties that folder, also with /XJ. A user folder of Wine, like
+Documents, is such a link.
+
+The time of the last change of a file cannot be set here, so a file counts as
+"modified" when that time is later in the source than at the destination, not
+when it is another one. With /SEC the access rights themselves are compared.
+
+Options that are missing are refused with exit code 16, so that no script goes
+on as if they had worked: /MON, /MOT, /RH, /JOB, /SAVE. Those that only change
+how fast a copy is (/IPG, /IORATE, /LFSM, /COMPRESS ...) are shown and have no
+other effect. Wine does not store that a file has no archive attribute, so /M
+and /A-:A do not take it away.
+
+---
+diff --git a/configure.ac b/configure.ac
+index f7e68d8..3aca7a2 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3645,6 +3645,7 @@ WINE_CONFIG_MAKEFILE(programs/regini)
+ WINE_CONFIG_MAKEFILE(programs/regsvcs)
+ WINE_CONFIG_MAKEFILE(programs/regsvr32)
+ WINE_CONFIG_MAKEFILE(programs/robocopy)
++WINE_CONFIG_MAKEFILE(programs/robocopy/tests)
+ WINE_CONFIG_MAKEFILE(programs/rpcss)
+ WINE_CONFIG_MAKEFILE(programs/runas)
+ WINE_CONFIG_MAKEFILE(programs/rundll.exe16)
+diff --git a/programs/robocopy/Makefile.in b/programs/robocopy/Makefile.in
+index bf65d10..56b70fb 100644
+--- a/programs/robocopy/Makefile.in
++++ b/programs/robocopy/Makefile.in
+@@ -1,4 +1,5 @@
+ MODULE    = robocopy.exe
++IMPORTS   = advapi32
+ 
+ EXTRADLLFLAGS = -mconsole -municode
+ 
+diff --git a/programs/robocopy/main.c b/programs/robocopy/main.c
+index 5e2ca5c..94df468 100644
+--- a/programs/robocopy/main.c
++++ b/programs/robocopy/main.c
+@@ -1,5 +1,10 @@
+ /*
+- * Copyright 2021 Florian Eder
++ * Robocopy: copies, moves and mirrors folders
++ *
++ * Copyright 2026 Randy Northrup
++ *
++ * Written from what the program of Windows 11 does and prints when it is run
++ * (tests/robocopy.c has the cases), not from its code or its help.
+  *
+  * This library is free software; you can redistribute it and/or
+  * modify it under the terms of the GNU Lesser General Public
+@@ -16,15 +21,1977 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#include <stdarg.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <string.h>
++#include <wchar.h>
++#include <wctype.h>
++
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#include <winioctl.h>
+ 
++#ifdef __WINESRC__
+ #include "wine/debug.h"
+-
+ WINE_DEFAULT_DEBUG_CHANNEL(robocopy);
++#else /* so that it can be compared with the program of Windows on Windows */
++#define FIXME(...) do {} while (0)
++#define debugstr_w(s) s
++#endif
++
++#define EXIT_COPIED   1
++#define EXIT_EXTRA    2
++#define EXIT_MISMATCH 4
++#define EXIT_FAILED   8
++#define EXIT_FATAL    16
++
++#define KILOBYTE 1024
++#define MEGABYTE (1024 * 1024)
++#define GIGABYTE (1024 * 1024 * 1024)
++#define TICKS_PER_SECOND 10000000
++#define TICKS_PER_DAY (24 * 60 * 60 * (LONGLONG)TICKS_PER_SECOND)
++
++struct list
++{
++    WCHAR **names;
++    unsigned int count, size;
++};
++
++/* what is compared with a file when it says how new or old it may be */
++struct age
++{
++    BOOL set;
++    ULONGLONG time;
++    WCHAR text[16];
++};
++
++static struct
++{
++    WCHAR *source, *destination;
++    struct list files, not_files, not_dirs;
++    BOOL recurse, empty_dirs, purge, mirror, move_files, move_all, list_only, create_only, quit, no_source, no_destination;
++    BOOL verbose, times, full_paths, no_sizes, no_classes, no_files, no_dirs, no_header, no_summary, no_progress, eta;
++    BOOL bytes, tee, unicode, extra_report;
++    BOOL not_older, not_newer, not_changed, not_lonely, not_extra, with_same, with_tweaked, with_modified;
++    BOOL not_dir_links, not_file_links, links_apart, copy_links, copy_junctions, coarse_times, summer_time, short_names, archived, reset_archived;
++    BOOL restartable, unbuffered, security_fix, time_fix;
++    const WCHAR *backup; /* how the header shows it */
++    BOOL no_long_paths, wait_for_share; /* only shown */
++    WCHAR copy[16], dir_copy[8], links[8], sparse[8];
++    DWORD only_attributes, not_attributes, add_attributes, remove_attributes;
++    WCHAR only_text[16], not_text[16], add_text[16], remove_text[16];
++    struct age max_age, min_age, max_access, min_access;
++    ULONGLONG max_size, min_size;
++    BOOL max_size_set, min_size_set;
++    unsigned int levels, retries, wait, threads;
++    WCHAR passed[256]; /* options without an effect here, as the header shows them */
++} opt;
++
++enum { TOTAL, COPIED, SKIPPED, MISMATCH, FAILED, EXTRAS, COLUMNS };
++
++static struct { ULONGLONG dirs[COLUMNS], files[COLUMNS], bytes[COLUMNS]; } sum;
++static ULONGLONG copy_ticks, start_ticks;
++static BOOL any_copied;
++
++/* ---- output ---- */
++
++static HANDLE output, log_file;
++static BOOL log_unicode;
++
++static void write_to(HANDLE file, const WCHAR *text, int len, BOOL wide)
++{
++    DWORD done;
++    char *bytes;
++    int size;
++    UINT cp;
++
++    if (GetConsoleMode(file, &done))
++    {
++        WriteConsoleW(file, text, len, &done, NULL);
++        return;
++    }
++    if (wide)
++    {
++        WriteFile(file, text, len * sizeof(WCHAR), &done, NULL);
++        return;
++    }
++    if (!(cp = GetConsoleOutputCP())) cp = GetOEMCP();
++    size = WideCharToMultiByte(cp, 0, text, len, NULL, 0, NULL, NULL);
++    if (!(bytes = malloc(size))) return;
++    WideCharToMultiByte(cp, 0, text, len, bytes, size, NULL, NULL);
++    WriteFile(file, bytes, size, &done, NULL);
++    free(bytes);
++}
++
++static void print(const WCHAR *format, ...)
++{
++    static WCHAR buffer[0x10000 + 1024]; /* a path and what is around it */
++    va_list args;
++    int len;
++
++    va_start(args, format);
++    len = _vsnwprintf(buffer, ARRAYSIZE(buffer), format, args);
++    va_end(args);
++    if (len < 0) len = ARRAYSIZE(buffer);
++    if (!log_file || opt.tee) write_to(output, buffer, len, opt.unicode);
++    if (log_file) write_to(log_file, buffer, len, log_unicode);
++}
++
++static const WCHAR *system_message(DWORD error)
++{
++    static WCHAR text[1024];
++    DWORD len = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, error, 0, text,
++                               ARRAYSIZE(text), NULL);
++
++    while (len && (text[len - 1] == '\n' || text[len - 1] == '\r')) text[--len] = 0;
++    if (!len) text[0] = 0;
++    return text;
++}
++
++static void print_error(DWORD error, const WCHAR *what, const WCHAR *path)
++{
++    SYSTEMTIME t;
++
++    GetLocalTime(&t);
++    print(L"%04d/%02d/%02d %02d:%02d:%02d ERROR %u (0x%08X) %s %s\r\n%s\r\r\n", t.wYear, t.wMonth, t.wDay, t.wHour,
++          t.wMinute, t.wSecond, error, error, what, path, system_message(error));
++}
++
++/* a size as it stands in the list: whole bytes up to a megabyte */
++static const WCHAR *size_text(ULONGLONG size)
++{
++    static WCHAR text[32];
++    static const WCHAR units[] = L"mgtp";
++    ULONGLONG unit = MEGABYTE;
++    int i = 0;
++
++    if (opt.bytes || size < MEGABYTE)
++    {
++        swprintf(text, ARRAYSIZE(text), L"%I64u", size);
++        return text;
++    }
++    while (size / unit >= KILOBYTE && units[i + 1])
++    {
++        unit *= KILOBYTE;
++        i++;
++    }
++    swprintf(text, ARRAYSIZE(text), L"%I64u.%u %c", size / unit, (unsigned int)(size % unit * 10 / unit), units[i]);
++    return text;
++}
++
++/* a size as it stands in the summary */
++static const WCHAR *total_text(ULONGLONG size, WCHAR *text)
++{
++    static const WCHAR units[] = L"kmgtp";
++    static const unsigned int scale[] = { 10, 100, 1000, 1000, 1000 };
++    ULONGLONG unit = KILOBYTE;
++    int i = 0;
++
++    if (opt.bytes || size < KILOBYTE)
++    {
++        swprintf(text, 32, L"%I64u", size);
++        return text;
++    }
++    while (size / unit >= KILOBYTE && units[i + 1])
++    {
++        unit *= KILOBYTE;
++        i++;
++    }
++    swprintf(text, 32, L"%I64u.%0*u %c", size / unit, min(i, 2) + 1,
++             (unsigned int)((double)(size % unit) * scale[i] / unit), units[i]);
++    return text;
++}
++
++static void print_date(const WCHAR *what)
++{
++    WCHAR date[128], time[64];
++
++    GetDateFormatW(LOCALE_USER_DEFAULT, DATE_LONGDATE, NULL, NULL, date, ARRAYSIZE(date));
++    GetTimeFormatW(LOCALE_USER_DEFAULT, 0, NULL, NULL, time, ARRAYSIZE(time));
++    print(L"  %s : %s %s\r\n", what, date, time);
++}
++
++static void print_line(void)
++{
++    print(L"\r\n------------------------------------------------------------------------------\r\n\r\n");
++}
++
++static void print_usage(void)
++{
++    print(L"       Simple Usage :: ROBOCOPY source destination /MIR\r\n\r\n"
++          L"             source :: Source Directory (drive:\\path or \\\\server\\share\\path).\r\n"
++          L"        destination :: Destination Dir  (drive:\\path or \\\\server\\share\\path).\r\n"
++          L"               /MIR :: Mirror a complete directory tree.\r\n\r\n"
++          L"    For more usage information run ROBOCOPY /?\r\n\r\n"
++          L"                                                          \r\n"
++          L"****  /MIR can DELETE files as well as copy them !\r\n");
++}
++
++static void print_help(void)
++{
++    print(L"\r\n"
++          L"ROBOCOPY source destination [file ...] [options]\r\n\r\n"
++          L"  file       names of the files to copy, wildcards are possible (all files without it)\r\n\r\n"
++          L"Folders and files:\r\n"
++          L"  /S         subfolders, without empty ones\r\n"
++          L"  /E         subfolders, with empty ones\r\n"
++          L"  /LEV:n     only the upper n levels\r\n"
++          L"  /PURGE     delete what is not in the source\r\n"
++          L"  /MIR       the same as /E and /PURGE\r\n"
++          L"  /MOV       move files\r\n"
++          L"  /MOVE      move files and folders\r\n"
++          L"  /CREATE    only folders and empty files\r\n"
++          L"  /A  /M     only files with the archive attribute; /M resets it\r\n"
++          L"  /IA:x /XA:x  only files with one of these attributes / without them (RASHCNETO)\r\n"
++          L"  /XF /XD    leave out these files / folders (names, wildcards or full paths)\r\n"
++          L"  /XO /XN /XC /XL /XX  leave out older, newer, changed, new and extra files\r\n"
++          L"  /IS /IT /IM  copy the same, tweaked and modified files too\r\n"
++          L"  /MAX:n /MIN:n        largest and smallest size in bytes\r\n"
++          L"  /MAXAGE:n /MINAGE:n  oldest and newest change (days, or a date as YYYYMMDD)\r\n"
++          L"  /MAXLAD:n /MINLAD:n  the same for the last use\r\n"
++          L"  /XJ /XJD /XJF        leave out links, those to folders, those to files\r\n"
++          L"  /SL /SJ    copy symbolic links / junctions as what they are, not what they lead to\r\n"
++          L"  /FFT /DST  file times may differ by two seconds / by one hour\r\n\r\n"
++          L"What is copied:\r\n"
++          L"  /COPY:x    D data, A attributes, T times, S security, O owner, U auditing (DAT without it)\r\n"
++          L"  /SEC /COPYALL /NOCOPY    the same as /COPY:DATS, /COPY:DATSOU, and nothing\r\n"
++          L"  /DCOPY:x   the same for folders (DA without it), /NODCOPY for nothing\r\n"
++          L"  /SECFIX /TIMFIX      repair security / times of files that need no copy\r\n"
++          L"  /A+:x /A-:x  set and clear attributes of the copies\r\n"
++          L"  /Z /B /ZB /J  copies that can go on after a break, as a backup, without buffers\r\n"
++          L"  /R:n /W:n  how often a failed copy is tried again (1 million), seconds between (30)\r\n\r\n"
++          L"Output:\r\n"
++          L"  /L         only list what would be done\r\n"
++          L"  /V /TS /FP /BYTES /ETA   skipped files, times, full paths, sizes in bytes, expected end\r\n"
++          L"  /NS /NC /NFL /NDL /NP /NJH /NJS  no sizes, classes, files, folders, progress, header, summary\r\n"
++          L"  /LOG:file /LOG+:file /UNILOG:file /UNILOG+:file /TEE  write to a file (and here)\r\n"
++          L"  /UNICODE   write UTF-16\r\n\r\n"
++          L"The exit code is the sum of 1 (files were copied), 2 (extra files), 4 (a file has the name of a folder),\r\n"
++          L"8 (something was not copied) and 16 (nothing was done).\r\n");
++}
++
++/* ---- small helpers ---- */
++
++static void *check(void *memory)
++{
++    if (memory) return memory;
++    print(L"\r\nERROR : %s\r\n", system_message(ERROR_NOT_ENOUGH_MEMORY));
++    ExitProcess(EXIT_FATAL);
++}
++
++static WCHAR *join(const WCHAR *folder, const WCHAR *name)
++{
++    size_t len = wcslen(folder);
++    WCHAR *path = check(malloc((len + wcslen(name) + 2) * sizeof(WCHAR)));
++
++    wcscpy(path, folder);
++    if (len && path[len - 1] != '\\') path[len++] = '\\';
++    wcscpy(path + len, name);
++    return path;
++}
++
++/* the path as it is given to the system: of any length */
++static WCHAR *native(const WCHAR *path)
++{
++    static const WCHAR prefix[] = L"\\\\?\\", unc[] = L"\\\\?\\UNC";
++    WCHAR *full = check(malloc((wcslen(path) + ARRAYSIZE(unc) + 1) * sizeof(WCHAR)));
++    size_t len;
++
++    if (!wcsncmp(path, prefix, 4)) wcscpy(full, path);
++    else if (path[0] == '\\' && path[1] == '\\')
++    {
++        wcscpy(full, unc);
++        wcscat(full, path + 1);
++    }
++    else
++    {
++        wcscpy(full, prefix);
++        wcscat(full, path);
++    }
++    len = wcslen(full);
++    if (len > 7 && full[len - 1] == '\\') full[len - 1] = 0; /* all but C:\ */
++    return full;
++}
++
++static WCHAR *full_path(const WCHAR *path)
++{
++    DWORD len = GetFullPathNameW(path, 0, NULL, NULL);
++    WCHAR *full = check(malloc((len + 2) * sizeof(WCHAR)));
++
++    if (!len || !GetFullPathNameW(path, len, full, NULL)) full[0] = 0;
++    len = wcslen(full);
++    while (len > 1 && full[len - 1] == '\\' && full[len - 2] == '\\') full[--len] = 0;
++    if (len && full[len - 1] != '\\') wcscpy(full + len, L"\\");
++    return full;
++}
++
++static void add_name(struct list *list, const WCHAR *name)
++{
++    if (list->count == list->size)
++    {
++        list->size = max(16, list->size * 2);
++        list->names = check(realloc(list->names, list->size * sizeof(*list->names)));
++    }
++    list->names[list->count++] = check(wcsdup(name));
++}
++
++/* wildcards as in the file names of a command: "*.*" is everything, and "*." a name without an extension */
++static BOOL matches(const WCHAR *pattern, const WCHAR *name)
++{
++    if (!wcscmp(pattern, L"*.*") || !wcscmp(pattern, L"*")) return TRUE;
++    if (!wcscmp(pattern, L"*.")) return !wcschr(name, '.');
++    for (; *pattern; pattern++, name++)
++    {
++        if (*pattern == '*')
++        {
++            while (*pattern == '*') pattern++;
++            if (!*pattern) return TRUE;
++            if (!wcscmp(pattern, L".*") && !wcschr(name, '.')) return TRUE; /* "a*.*" is "a*" */
++            for (; *name; name++) if (matches(pattern, name)) return TRUE;
++            return FALSE;
++        }
++        if (!*name) return !wcscmp(pattern, L".*");
++        if (*pattern != '?' && towupper(*pattern) != towupper(*name)) return FALSE;
++    }
++    return !*name;
++}
++
++/* whether a file or folder is in a list of names, wildcards and full paths */
++static BOOL is_listed(const struct list *list, const WCHAR *name, const WCHAR *source, const WCHAR *destination)
++{
++    unsigned int i;
++
++    for (i = 0; i < list->count; i++)
++    {
++        if (wcschr(list->names[i], '\\'))
++        {
++            size_t len = wcslen(list->names[i]);
++
++            while (len > 3 && list->names[i][len - 1] == '\\') len--;
++            if (source && !_wcsnicmp(list->names[i], source, len) && !source[len]) return TRUE;
++            if (destination && !_wcsnicmp(list->names[i], destination, len) && !destination[len]) return TRUE;
++        }
++        else if (matches(list->names[i], name)) return TRUE;
++    }
++    return FALSE;
++}
++
++static ULONGLONG ticks_of(const FILETIME *time)
++{
++    return ((ULONGLONG)time->dwHighDateTime << 32) | time->dwLowDateTime;
++}
++
++static ULONGLONG now(void)
++{
++    FILETIME time;
++
++    GetSystemTimeAsFileTime(&time);
++    return ticks_of(&time);
++}
++
++/* ---- command line ---- */
++
++static const struct { WCHAR letter; DWORD flag; } attribute_letters[] =
++{
++    { 'R', FILE_ATTRIBUTE_READONLY }, { 'A', FILE_ATTRIBUTE_ARCHIVE }, { 'S', FILE_ATTRIBUTE_SYSTEM },
++    { 'H', FILE_ATTRIBUTE_HIDDEN }, { 'C', FILE_ATTRIBUTE_COMPRESSED }, { 'N', FILE_ATTRIBUTE_NOT_CONTENT_INDEXED },
++    { 'E', FILE_ATTRIBUTE_ENCRYPTED }, { 'T', FILE_ATTRIBUTE_TEMPORARY }, { 'O', FILE_ATTRIBUTE_OFFLINE },
++};
++
++static BOOL parse_attributes(const WCHAR *text, DWORD *flags, WCHAR *shown)
++{
++    unsigned int i;
++
++    const WCHAR *c;
++
++    for (c = text; *c; c++)
++    {
++        for (i = 0; i < ARRAYSIZE(attribute_letters); i++) if (attribute_letters[i].letter == towupper(*c)) break;
++        if (i == ARRAYSIZE(attribute_letters)) return FALSE;
++        *flags |= attribute_letters[i].flag;
++    }
++    for (i = 0; i < ARRAYSIZE(attribute_letters); i++)
++        if (*flags & attribute_letters[i].flag) *shown++ = attribute_letters[i].letter;
++    *shown = 0;
++    return *text != 0;
++}
++
++/* the letters of text that are in known, in that order; FALSE when there is another one */
++static BOOL parse_letters(const WCHAR *text, const WCHAR *known, WCHAR *found)
++{
++    const WCHAR *c;
++    BOOL good = TRUE;
++
++    for (c = text; *c; c++) if (!wcschr(known, towupper(*c))) good = FALSE;
++    for (c = known; *c; c++) if (wcschr(text, *c) || wcschr(text, towlower(*c))) *found++ = *c;
++    *found = 0;
++    return good;
++}
++
++/* a number without anything else; nothing at all is 0 */
++static BOOL parse_number(const WCHAR *text, ULONGLONG most, ULONGLONG *number)
++{
++    WCHAR *end;
++
++    if (*text && !iswdigit(*text)) return FALSE;
++    *number = wcstoull(text, &end, 10);
++    return !*end && *number <= most;
++}
++
++static BOOL parse_size(const WCHAR *text, ULONGLONG *size, BOOL *set)
++{
++    ULONGLONG number;
++
++    if (!parse_number(text, ~(ULONGLONG)0, &number)) return FALSE;
++    *size = number;
++    *set = number != 0;
++    return TRUE;
++}
++
++/* a number of days, or a date */
++static BOOL parse_age(const WCHAR *text, struct age *age)
++{
++    ULONGLONG value;
++
++    if (!parse_number(text, 99991231, &value) || wcslen(text) >= ARRAYSIZE(age->text)) return FALSE;
++    if (!value) return TRUE;
++    if (value < 1900) age->time = now() - value * TICKS_PER_DAY;
++    else
++    {
++        SYSTEMTIME date = { 0 }, utc;
++        FILETIME time;
++
++        date.wYear = value / 10000;
++        date.wMonth = value / 100 % 100;
++        date.wDay = value % 100;
++        if (value < 16010101 || !TzSpecificLocalTimeToSystemTime(NULL, &date, &utc) || !SystemTimeToFileTime(&utc, &time))
++            return FALSE;
++        age->time = ticks_of(&time);
++    }
++    wcscpy(age->text, text);
++    return age->set = TRUE;
++}
++
++static BOOL open_log(const WCHAR *name, BOOL append, BOOL unicode)
++{
++    static const WCHAR bom = 0xfeff;
++    WCHAR *path, *file;
++    LARGE_INTEGER size;
++    DWORD done;
++
++    if (!*name) return FALSE;
++    path = full_path(name);
++    path[wcslen(path) - 1] = 0;
++    file = native(path);
++    log_file = CreateFileW(file, GENERIC_WRITE, FILE_SHARE_READ, NULL, append ? OPEN_ALWAYS : CREATE_ALWAYS,
++                           FILE_ATTRIBUTE_NORMAL, NULL);
++    free(file);
++    if (log_file == INVALID_HANDLE_VALUE)
++    {
++        DWORD error = GetLastError();
++
++        log_file = NULL;
++        print(L"\r\n");
++        print_error(error, L"Opening Log File", path);
++        free(path);
++        return FALSE;
++    }
++    SetFilePointer(log_file, 0, NULL, FILE_END);
++    log_unicode = unicode;
++    if (unicode && GetFileSizeEx(log_file, &size) && !size.QuadPart) WriteFile(log_file, &bom, sizeof(bom), &done, NULL);
++    print(L"");
++    {
++        HANDLE keep = log_file;
++
++        log_file = NULL;
++        print(L"\r\n Log File : %s\r\n", path);
++        log_file = keep;
++    }
++    free(path);
++    return TRUE;
++}
++
++static void show_option(const WCHAR *option)
++{
++    if (wcslen(opt.passed) + wcslen(option) + 2 < ARRAYSIZE(opt.passed))
++    {
++        wcscat(opt.passed, option);
++        wcscat(opt.passed, L" ");
++    }
++}
++
++static const struct { const WCHAR *name; BOOL *flag; } switches[] =
++{
++    { L"PURGE", &opt.purge }, { L"L", &opt.list_only }, { L"CREATE", &opt.create_only },
++    { L"QUIT", &opt.quit }, { L"NOSD", &opt.no_source }, { L"NODD", &opt.no_destination }, { L"MOV", &opt.move_files },
++    { L"V", &opt.verbose }, { L"TS", &opt.times }, { L"FP", &opt.full_paths }, { L"NS", &opt.no_sizes },
++    { L"NC", &opt.no_classes }, { L"NFL", &opt.no_files }, { L"NDL", &opt.no_dirs }, { L"NJH", &opt.no_header },
++    { L"NJS", &opt.no_summary }, { L"NP", &opt.no_progress }, { L"ETA", &opt.eta }, { L"BYTES", &opt.bytes },
++    { L"TEE", &opt.tee }, { L"X", &opt.extra_report }, { L"XO", &opt.not_older }, { L"XN", &opt.not_newer },
++    { L"XC", &opt.not_changed }, { L"XL", &opt.not_lonely }, { L"XX", &opt.not_extra }, { L"IS", &opt.with_same },
++    { L"IT", &opt.with_tweaked }, { L"IM", &opt.with_modified }, { L"SL", &opt.copy_links },
++    { L"SJ", &opt.copy_junctions }, { L"FFT", &opt.coarse_times },
++    { L"DST", &opt.summer_time }, { L"FAT", &opt.short_names }, { L"256", &opt.no_long_paths },
++    { L"TBD", &opt.wait_for_share },
++    { L"Z", &opt.restartable }, { L"J", &opt.unbuffered }, { L"SECFIX", &opt.security_fix }, { L"TIMFIX", &opt.time_fix },
++};
++
++/* what makes no difference here, but may be in a script */
++static const WCHAR *const without_effect[] =
++{
++    L"REG", L"EFSRAW", L"NOOFFLOAD", L"COMPRESS", L"PF", L"LFSM",
++};
++
++static BOOL parse_option(const WCHAR *text)
++{
++    const WCHAR *value = wcschr(text, ':');
++    ULONGLONG number;
++    WCHAR name[16];
++    unsigned int i;
++
++    if (wcslen(text) - (value ? wcslen(value) : 0) >= ARRAYSIZE(name)) return FALSE;
++    swprintf(name, ARRAYSIZE(name), L"%.*s", value ? (int)(value - text) : (int)wcslen(text), text);
++    if (value) value++;
++
++    if (!value)
++    {
++        for (i = 0; i < ARRAYSIZE(switches); i++)
++            if (!_wcsicmp(name, switches[i].name)) return *switches[i].flag = TRUE;
++        for (i = 0; i < ARRAYSIZE(without_effect); i++)
++        {
++            WCHAR shown[16];
++
++            if (_wcsicmp(name, without_effect[i])) continue;
++            FIXME("/%s has no effect\n", debugstr_w(name));
++            swprintf(shown, ARRAYSIZE(shown), L"/%s", without_effect[i]);
++            show_option(shown);
++            return TRUE;
++        }
++        if (!_wcsicmp(name, L"A")) return !(opt.reset_archived = !(opt.archived = TRUE));
++        if (!_wcsicmp(name, L"M")) return !(opt.archived = !(opt.reset_archived = TRUE));
++        if (!_wcsicmp(name, L"S")) return !(opt.empty_dirs = !(opt.recurse = TRUE));
++        if (!_wcsicmp(name, L"E")) return opt.recurse = opt.empty_dirs = TRUE;
++        if (!_wcsicmp(name, L"MIR")) return opt.recurse = opt.empty_dirs = opt.purge = opt.mirror = TRUE;
++        if (!_wcsicmp(name, L"MOVE")) return opt.move_files = opt.move_all = TRUE;
++        if (!_wcsicmp(name, L"UNICODE")) return opt.unicode = TRUE;
++        if (!_wcsicmp(name, L"SEC")) return wcscpy(opt.copy, L"DATS") != NULL;
++        if (!_wcsicmp(name, L"COPYALL")) return wcscpy(opt.copy, L"DATSOU") != NULL;
++        if (!_wcsicmp(name, L"NOCOPY")) return !(opt.copy[0] = opt.dir_copy[0] = 0);
++        if (!_wcsicmp(name, L"NODCOPY")) return !(opt.dir_copy[0] = 0);
++        if (!_wcsicmp(name, L"B") || !_wcsicmp(name, L"ZB"))
++        {
++            opt.backup = name[1] ? L"/ZB " : L"/B ";
++            return TRUE;
++        }
++        if (!_wcsicmp(name, L"XJ") || !_wcsicmp(name, L"XJD") || !_wcsicmp(name, L"XJF"))
++        {
++            if (towupper(name[2]) != 'F') opt.not_dir_links = TRUE;
++            if (towupper(name[2]) != 'D') opt.not_file_links = TRUE;
++            opt.links_apart = name[2] != 0;
++            return TRUE;
++        }
++        if (!_wcsicmp(name, L"MT")) return (opt.threads = 8) != 0;
++        if (!_wcsicmp(name, L"SPARSE"))
++        {
++            show_option(L"/SPARSE:YES");
++            return TRUE;
++        }
++        return !_wcsicmp(name, L"NOCLONE");
++    }
++
++    if (!_wcsicmp(name, L"LEV"))
++    {
++        if (!parse_number(value, 0x7fffffff, &number)) return FALSE;
++        opt.levels = number;
++        return TRUE;
++    }
++    if (!_wcsicmp(name, L"R") || !_wcsicmp(name, L"W"))
++    {
++        /* "/R:x" is no error and changes nothing */
++        if (parse_number(value, 0x7fffffff / 1000, &number)) *(towupper(*name) == 'R' ? &opt.retries : &opt.wait) = number;
++        return TRUE;
++    }
++    if (!_wcsicmp(name, L"MT"))
++    {
++        opt.threads = parse_number(value, 0x7fffffff, &number) ? min(max(number, 1), 128) : 1;
++        return TRUE;
++    }
++    if (!_wcsicmp(name, L"COPY"))
++    {
++        BOOL good = parse_letters(value, L"DATSOUX", opt.copy);
++        WCHAR letters[16];
++
++        swprintf(letters, ARRAYSIZE(letters), L"%s%s%s", wcschr(opt.dir_copy, 'D') ? L"D" : L"",
++                 wcschr(opt.copy, 'A') ? L"A" : L"", wcschr(opt.dir_copy, 'T') ? L"T" : L"");
++        wcscpy(opt.dir_copy, letters); /* folders get their attributes when files do */
++        if (!good) return FALSE;
++        /* the data never goes without its time and attributes */
++        if (wcschr(opt.copy, 'D') && (!wcschr(opt.copy, 'T') || !wcschr(opt.copy, 'A')))
++        {
++            swprintf(letters, ARRAYSIZE(letters), L"DT%s", opt.copy);
++            parse_letters(letters, L"DATSOUX", opt.copy);
++        }
++        return TRUE;
++    }
++    if (!_wcsicmp(name, L"DCOPY"))
++    {
++        BOOL good = parse_letters(value, L"EDATX", opt.dir_copy);
++
++        if (!wcspbrk(opt.dir_copy, L"DATE")) opt.dir_copy[0] = 0;
++        return good;
++    }
++    if (!_wcsicmp(name, L"MAX")) return parse_size(value, &opt.max_size, &opt.max_size_set);
++    if (!_wcsicmp(name, L"MIN")) return parse_size(value, &opt.min_size, &opt.min_size_set);
++    if (!_wcsicmp(name, L"MAXAGE")) return parse_age(value, &opt.max_age);
++    if (!_wcsicmp(name, L"MINAGE")) return parse_age(value, &opt.min_age);
++    if (!_wcsicmp(name, L"MAXLAD")) return parse_age(value, &opt.max_access);
++    if (!_wcsicmp(name, L"MINLAD")) return parse_age(value, &opt.min_access);
++    if (!_wcsicmp(name, L"IA")) return parse_attributes(value, &opt.only_attributes, opt.only_text);
++    if (!_wcsicmp(name, L"XA")) return parse_attributes(value, &opt.not_attributes, opt.not_text);
++    if (!_wcsicmp(name, L"A+") && !wcspbrk(value, L"oO")) return parse_attributes(value, &opt.add_attributes, opt.add_text);
++    if (!_wcsicmp(name, L"A-"))
++        return parse_attributes(value, &opt.remove_attributes, opt.remove_text);
++    if (!_wcsicmp(name, L"SPARSE"))
++    {
++        if (*value) show_option(towupper(*value) == 'Y' ? L"/SPARSE:YES" : L"/SPARSE:NO");
++        return towupper(*value) == 'Y' || towupper(*value) == 'N';
++    }
++    if (!_wcsicmp(name, L"IPG") || !_wcsicmp(name, L"IORATE") || !_wcsicmp(name, L"IOMAXSIZE") ||
++        !_wcsicmp(name, L"THRESHOLD") || !_wcsicmp(name, L"LFSM"))
++    {
++        WCHAR shown[48], *end;
++
++        number = wcstoull(value, &end, 10);
++        if (towupper(*name) != 'I' || towupper(name[1]) != 'P')
++        {
++            if (*end && wcschr(L"kKmMgG", *end))
++                number <<= towupper(*end) == 'K' ? 10 : towupper(*end) == 'M' ? 20 : 30, end++;
++            if (!number && towupper(*name) == 'I') return FALSE;
++        }
++        if (*end) return FALSE;
++        if (number) FIXME("/%s has no effect\n", debugstr_w(name));
++        swprintf(shown, ARRAYSIZE(shown), L"/%s:%I64u", _wcsupr(name), number);
++        if (number && wcscmp(name, L"THRESHOLD")) show_option(shown);
++        return TRUE;
++    }
++    if (!_wcsicmp(name, L"LOG") || !_wcsicmp(name, L"LOG+")) return open_log(value, name[3] == '+', FALSE);
++    if (!_wcsicmp(name, L"UNILOG") || !_wcsicmp(name, L"UNILOG+")) return open_log(value, name[6] == '+', TRUE);
++    return FALSE;
++}
++
++/* returns the number of an argument that is wrong, 0 when all are good */
++static int parse_command_line(int argc, WCHAR *argv[])
++{
++    struct list *names = &opt.files;
++    int i;
++
++    for (i = 1; i < argc; i++)
++    {
++        const WCHAR *arg = argv[i];
++
++        if (arg[0] == '/' || arg[0] == '-')
++        {
++            /* the names after these belong to them, also when other options are between */
++            if (!_wcsicmp(arg + 1, L"XF")) names = &opt.not_files;
++            else if (!_wcsicmp(arg + 1, L"XD")) names = &opt.not_dirs;
++            else if (!_wcsicmp(arg + 1, L"IF")) names = &opt.files;
++            else if (!parse_option(arg + 1)) return i;
++        }
++        else if (!opt.source) opt.source = full_path(arg);
++        else if (!opt.destination) opt.destination = full_path(arg);
++        else
++        {
++            if (wcschr(arg, '\\') && (names == &opt.files || wcspbrk(arg, L"*?"))) return i;
++            add_name(names, arg);
++            if (names == &opt.not_dirs && arg[0]) /* "folder\" is folder */
++            {
++                WCHAR *name = names->names[names->count - 1], *end = name + wcslen(name) - 1;
++
++                if (*end == '\\' && end > name && end[-1] != ':') *end = 0;
++            }
++        }
++    }
++    return 0;
++}
++
++static void print_names(const WCHAR *what, const struct list *list)
++{
++    unsigned int i;
++
++    for (i = 0; i < list->count; i++) print(L"%s%s\r\n", i ? L"\t    " : what, list->names[i]);
++    print(L"\t    \r\n");
++}
++
++static void print_header(BOOL usable, BOOL complete)
++{
++    static const struct { const WCHAR *text; BOOL *flag; } before[] =
++    {
++        { L"TBD", &opt.wait_for_share }, { L"FAT", &opt.short_names }, { L"FFT", &opt.coarse_times },
++        { L"DST", &opt.summer_time }, { L"256", &opt.no_long_paths }, { L"V", &opt.verbose }, { L"X", &opt.extra_report },
++        { L"TS", &opt.times }, { L"FP", &opt.full_paths }, { L"BYTES", &opt.bytes }, { L"NS", &opt.no_sizes },
++        { L"NC", &opt.no_classes }, { L"NDL", &opt.no_dirs }, { L"NFL", &opt.no_files }, { L"NJS", &opt.no_summary },
++        { L"L", &opt.list_only }, { L"TEE", &opt.tee }, { L"UNICODE", &opt.unicode }, { L"S", &opt.recurse },
++        { L"E", &opt.empty_dirs },
++    }, after[] =
++    {
++        { L"SECFIX", &opt.security_fix }, { L"TIMFIX", &opt.time_fix }, { L"MOVE", &opt.move_all }, { L"PURGE", &opt.purge },
++        { L"MIR", &opt.mirror }, { L"CREATE", &opt.create_only }, { L"Z", &opt.restartable }, { L"J", &opt.unbuffered },
++        { L"NP", &opt.no_progress }, { L"ETA", &opt.eta }, { L"IS", &opt.with_same }, { L"IM", &opt.with_modified },
++        { L"IT", &opt.with_tweaked }, { L"XL", &opt.not_lonely }, { L"XX", &opt.not_extra }, { L"XO", &opt.not_older },
++        { L"XN", &opt.not_newer }, { L"XC", &opt.not_changed },
++    };
++    const WCHAR *mark = usable ? L":" : L"-";
++    unsigned int i;
++
++    print(L"\r\n-------------------------------------------------------------------------------\r\n"
++          L"   ROBOCOPY     ::     Robust File Copy for Windows                              \r\n"
++          L"-------------------------------------------------------------------------------\r\n\r\n");
++    print_date(L"Started");
++    if (!opt.source && complete) return;
++    print(L"   Source %s %s\r\n", opt.source || usable ? mark : L"-", opt.source ? opt.source : L"");
++    print(L"     Dest %s %s\r\n\r\n", opt.destination ? mark : L"-", opt.destination ? opt.destination : L"");
++    if (complete) print_names(L"    Files : ", &opt.files);
++    else print(L"    Files : \r\n");
++    if (complete && opt.not_files.count) print_names(L"Exc Files : ", &opt.not_files);
++    if (complete && opt.not_dirs.count) print_names(L" Exc Dirs : ", &opt.not_dirs);
++
++    print(L"  Options : ");
++    for (i = 0; i < opt.files.count; i++) if (!wcscmp(opt.files.names[i], L"*.*")) break;
++    if (complete && i < opt.files.count) print(L"*.* ");
++    for (i = 0; i < ARRAYSIZE(before); i++) if (*before[i].flag) print(L"/%s ", before[i].text);
++    if (!opt.copy[0] && !opt.dir_copy[0]) print(L"/NOCOPY ");
++    else if (!wcscmp(opt.copy, L"DATSOU") && !wcscmp(opt.dir_copy, L"DA")) print(L"/COPYALL ");
++    else
++    {
++        if (opt.dir_copy[0]) print(L"/DCOPY:%s ", opt.dir_copy);
++        else print(L"/NODCOPY ");
++        print(L"/COPY:%s ", opt.copy);
++    }
++    if (opt.move_files && !opt.move_all) print(L"/MOV ");
++    for (i = 0; i < ARRAYSIZE(after); i++) if (*after[i].flag) print(L"/%s ", after[i].text);
++    if (opt.reset_archived) print(L"/M ");
++    else if (opt.archived) print(L"/A ");
++    if (opt.not_dir_links && opt.not_file_links && !opt.links_apart) print(L"/XJ ");
++    else print(L"%s%s", opt.not_file_links ? L"/XJF " : L"", opt.not_dir_links ? L"/XJD " : L"");
++    if (opt.only_text[0]) print(L"/IA:%s ", opt.only_text);
++    if (opt.not_text[0]) print(L"/XA:%s ", opt.not_text);
++    if (opt.add_text[0]) print(L"/A+:%s ", opt.add_text);
++    if (opt.remove_text[0]) print(L"/A-:%s ", opt.remove_text);
++    print(L"%s%s", opt.passed, opt.backup ? opt.backup : L"");
++    if (opt.max_size_set) print(L"/MAX:%I64u ", opt.max_size);
++    if (opt.min_size_set) print(L"/MIN:%I64u ", opt.min_size);
++    if (opt.max_age.set) print(L"/MAXAGE:%s ", opt.max_age.text);
++    if (opt.min_age.set) print(L"/MINAGE:%s ", opt.min_age.text);
++    if (opt.max_access.set) print(L"/MAXLAD:%s ", opt.max_access.text);
++    if (opt.min_access.set) print(L"/MINLAD:%s ", opt.min_access.text);
++    if (opt.levels) print(L"/LEV:%u ", opt.levels);
++    if (opt.threads) print(L"/MT:%u ", opt.threads);
++    print(L"/R:%u /W:%u \r\n", opt.retries, opt.wait);
++    print_line();
++}
++
++/* ---- the lists of files and folders ---- */
++
++struct entry
++{
++    WCHAR *name;
++    DWORD attributes, link; /* the kind of link that it is and is copied as, or 0 */
++    ULONGLONG size, write_time, access_time;
++};
++
++struct entries
++{
++    struct entry *items;
++    unsigned int count, size;
++};
++
++static void free_entries(struct entries *entries)
++{
++    unsigned int i;
++
++    for (i = 0; i < entries->count; i++) free(entries->items[i].name);
++    free(entries->items);
++}
++
++/* a link and not a folder of its own: what is deleted in it is gone at another place */
++static BOOL is_link(const struct entry *entry)
++{
++    return (entry->attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
++}
++
++static BOOL is_folder(const struct entry *entry)
++{
++    return (entry->attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
++}
++
++static int __cdecl compare_entries(const void *a, const void *b)
++{
++    return _wcsicmp(((const struct entry *)a)->name, ((const struct entry *)b)->name);
++}
++
++/* the kind of link that is copied as such: 0 for all that is followed */
++static DWORD copied_link(DWORD attributes, DWORD tag)
++{
++    if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
++    if (tag == IO_REPARSE_TAG_SYMLINK && opt.copy_links) return tag;
++    return tag == IO_REPARSE_TAG_MOUNT_POINT && opt.copy_junctions ? tag : 0;
++}
++
++/* the size and the times of a file are those of the file that a link leads to */
++static void follow_link(struct entry *entry, const WCHAR *folder)
++{
++    WCHAR *path = join(folder, entry->name), *file = native(path);
++    HANDLE handle = CreateFileW(file, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                                OPEN_EXISTING, 0, NULL);
++    BY_HANDLE_FILE_INFORMATION info;
++
++    if (handle != INVALID_HANDLE_VALUE)
++    {
++        if (GetFileInformationByHandle(handle, &info))
++        {
++            entry->attributes = info.dwFileAttributes | FILE_ATTRIBUTE_REPARSE_POINT;
++            entry->size = ((ULONGLONG)info.nFileSizeHigh << 32) | info.nFileSizeLow;
++            entry->write_time = ticks_of(&info.ftLastWriteTime);
++            entry->access_time = ticks_of(&info.ftLastAccessTime);
++        }
++        CloseHandle(handle);
++    }
++    free(path);
++    free(file);
++}
++
++static DWORD read_folder(const WCHAR *folder, struct entries *entries)
++{
++    WCHAR *all = join(folder, L"*"), *path = native(all);
++    WIN32_FIND_DATAW data;
++    HANDLE find = FindFirstFileExW(path, FindExInfoStandard, &data, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
++    DWORD error = ERROR_SUCCESS;
++
++    memset(entries, 0, sizeof(*entries));
++    if (find == INVALID_HANDLE_VALUE)
++    {
++        error = GetLastError();
++        if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS; /* the root of an empty drive */
++    }
++    else
++    {
++        do
++        {
++            struct entry *entry;
++
++            if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
++            if (entries->count == entries->size)
++            {
++                entries->size = max(64, entries->size * 2);
++                entries->items = check(realloc(entries->items, entries->size * sizeof(*entries->items)));
++            }
++            entry = &entries->items[entries->count++];
++            entry->name = check(wcsdup(opt.short_names && data.cAlternateFileName[0] ? data.cAlternateFileName
++                                                                                      : data.cFileName));
++            entry->attributes = data.dwFileAttributes;
++            entry->link = copied_link(data.dwFileAttributes, data.dwReserved0);
++            entry->size = ((ULONGLONG)data.nFileSizeHigh << 32) | data.nFileSizeLow;
++            entry->write_time = ticks_of(&data.ftLastWriteTime);
++            entry->access_time = ticks_of(&data.ftLastAccessTime);
++            if (is_link(entry) && !entry->link && !is_folder(entry)) follow_link(entry, folder);
++        } while (FindNextFileW(find, &data));
++        if ((error = GetLastError()) == ERROR_NO_MORE_FILES) error = ERROR_SUCCESS;
++        FindClose(find);
++    }
++    if (entries->count) qsort(entries->items, entries->count, sizeof(*entries->items), compare_entries);
++    free(all);
++    free(path);
++    return error;
++}
++
++static const struct entry *find_entry(const struct entries *entries, const WCHAR *name)
++{
++    struct entry key;
++
++    key.name = (WCHAR *)name;
++    return entries->count ? bsearch(&key, entries->items, entries->count, sizeof(key), compare_entries) : NULL;
++}
++
++/* ---- the lines of the list ---- */
++
++static void print_folder(const WCHAR *class, int files, const WCHAR *path)
++{
++    print(L"\t");
++    if (!opt.no_classes) print(L"%-12s", class);
++    if (!opt.no_sizes) print(L"%8d", files);
++    print(L"\t%s%s\r\n", path, path[wcslen(path) - 1] == '\\' ? L"" : L"\\");
++}
++
++static void print_file(const WCHAR *class, const struct entry *entry, const WCHAR *folder)
++{
++    print(L"\t");
++    if (opt.no_classes) print(L"  ");
++    else print(L"%-14s", class);
++    print(L"\t\t");
++    if (!opt.no_sizes) print(L"%8s", size_text(entry->size));
++    if (opt.times)
++    {
++        FILETIME time;
++        SYSTEMTIME t;
++
++        time.dwLowDateTime = entry->write_time;
++        time.dwHighDateTime = entry->write_time >> 32;
++        FileTimeToSystemTime(&time, &t);
++        print(L" %04d/%02d/%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
++    }
++    print(L"\t");
++    /* without lines for the folders a name alone would not say where the file is */
++    if (opt.full_paths || opt.no_dirs || opt.threads) print(L"%s%s", folder, folder[wcslen(folder) - 1] == '\\' ? L"" : L"\\");
++    print(L"%s", entry->name);
++}
++
++static void print_other_file(const WCHAR *class, const struct entry *entry, const WCHAR *folder)
++{
++    if (opt.no_files) return;
++    print_file(class, entry, folder);
++    print(L"\r\n");
++}
++
++/* ---- the work ---- */
++
++/* say what failed; TRUE after the wait when it is to be tried again */
++static BOOL try_again(DWORD error, const WCHAR *what, const WCHAR *path, unsigned int *tries)
++{
++    print_error(error, what, path);
++    if (*tries < opt.retries)
++    {
++        ++*tries;
++        print(L"Waiting %u seconds...", opt.wait);
++        Sleep(opt.wait * 1000);
++        print(L" Retrying...\r\n");
++        return TRUE;
++    }
++    if (opt.retries) print(L"\r\nERROR: RETRY LIMIT EXCEEDED.\r\n");
++    print(L"\r\n");
++    return FALSE;
++}
++
++static DWORD delete_file(const WCHAR *path, DWORD attributes)
++{
++    WCHAR *file = native(path);
++    DWORD error = ERROR_SUCCESS;
++
++    if (attributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(file, attributes & ~FILE_ATTRIBUTE_READONLY);
++    if (!DeleteFileW(file)) error = GetLastError();
++    free(file);
++    return error;
++}
++
++static DWORD delete_folder(const WCHAR *path, DWORD attributes)
++{
++    WCHAR *file = native(path);
++    DWORD error = ERROR_SUCCESS;
++
++    if (attributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(file, attributes & ~FILE_ATTRIBUTE_READONLY);
++    if (!RemoveDirectoryW(file)) error = GetLastError();
++    free(file);
++    return error;
++}
++
++static void delete_extra_file(const struct entry *entry, const WCHAR *folder)
++{
++    WCHAR *path = join(folder, entry->name);
++    unsigned int tries = 0;
++    DWORD error;
++
++    while ((error = delete_file(path, entry->attributes)))
++        if (!try_again(error, L"Deleting Extra File", path, &tries))
++        {
++            sum.files[FAILED]++;
++            break;
++        }
++    free(path);
++}
++
++static void extra_file(const struct entry *entry, const WCHAR *folder)
++{
++    sum.files[EXTRAS]++;
++    sum.bytes[EXTRAS] += entry->size;
++    if (!opt.not_extra || opt.verbose)
++    {
++        /* what is deleted is always shown */
++        BOOL hidden = opt.no_files;
++
++        if (opt.purge) opt.no_files = FALSE;
++        print_other_file(L"  *EXTRA File ", entry, folder);
++        opt.no_files = hidden;
++    }
++    if (opt.purge && !opt.not_extra && !opt.list_only) delete_extra_file(entry, folder);
++}
++
++static HANDLE open_link(const WCHAR *path, DWORD access)
++{
++    return CreateFileW(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
++                       FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
++}
++
++/* where a link leads to */
++static DWORD read_link(const WCHAR *path, BYTE *data, DWORD *size)
++{
++    HANDLE link = open_link(path, FILE_READ_ATTRIBUTES);
++    DWORD error = ERROR_SUCCESS;
++
++    if (link == INVALID_HANDLE_VALUE) return GetLastError();
++    if (!DeviceIoControl(link, FSCTL_GET_REPARSE_POINT, NULL, 0, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, size, NULL))
++        error = GetLastError();
++    CloseHandle(link);
++    return error;
++}
++
++/* what has the name at the destination makes room for the link: a file, another link or an empty folder */
++static DWORD copy_link(const WCHAR *source, const WCHAR *destination, BOOL folder)
++{
++    BYTE data[MAXIMUM_REPARSE_DATA_BUFFER_SIZE], old[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
++    DWORD size, old_size, done, error, attributes = GetFileAttributesW(destination);
++    const BOOL is_new = attributes == INVALID_FILE_ATTRIBUTES;
++    WIN32_FILE_ATTRIBUTE_DATA information;
++    HANDLE link;
++    BOOL same;
++
++    if ((error = read_link(source, data, &size))) return error;
++    same = !is_new && !read_link(destination, old, &old_size) && old_size == size && !memcmp(old, data, size);
++    if (!same)
++    {
++        if (!is_new && !(folder ? RemoveDirectoryW(destination) : DeleteFileW(destination))) return GetLastError();
++        if (folder && !CreateDirectoryW(destination, NULL)) return GetLastError();
++        if (!folder)
++        {
++            link = CreateFileW(destination, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
++            if (link == INVALID_HANDLE_VALUE) return GetLastError();
++            CloseHandle(link);
++        }
++    }
++    if ((link = open_link(destination, GENERIC_WRITE)) == INVALID_HANDLE_VALUE) error = GetLastError();
++    else
++    {
++        if (!same && !DeviceIoControl(link, FSCTL_SET_REPARSE_POINT, data, size, NULL, 0, &done, NULL))
++            error = GetLastError();
++        if (!error && GetFileAttributesExW(source, GetFileExInfoStandard, &information))
++            SetFileTime(link, &information.ftCreationTime, NULL, &information.ftLastWriteTime);
++        CloseHandle(link);
++    }
++    if (error && !same)
++    {
++        if (folder) RemoveDirectoryW(destination);
++        else DeleteFileW(destination);
++    }
++    return error;
++}
++
++/* what is only at the destination: counted and shown, and with /PURGE deleted with all that is in it */
++static void extra_folder(const struct entry *entry, const WCHAR *path, BOOL count)
++{
++    struct entries inside;
++    unsigned int i, tries = 0;
++    DWORD error;
++
++    if (count)
++    {
++        sum.dirs[EXTRAS]++;
++        if ((!opt.not_extra || opt.verbose) && (!opt.no_dirs || opt.purge)) print_folder(L"*EXTRA Dir  ", -1, path);
++    }
++    if (!opt.purge || opt.not_extra) return;
++
++    if (!is_link(entry))
++    {
++        if ((error = read_folder(path, &inside))) print_error(error, L"Scanning Destination Directory", path);
++        for (i = 0; i < inside.count; i++) if (!is_folder(&inside.items[i])) extra_file(&inside.items[i], path);
++        for (i = 0; i < inside.count; i++)
++        {
++            WCHAR *sub;
++
++            if (!is_folder(&inside.items[i])) continue;
++            sub = join(path, inside.items[i].name);
++            extra_folder(&inside.items[i], sub, TRUE);
++            free(sub);
++        }
++        free_entries(&inside);
++    }
++    if (opt.list_only) return;
++    while ((error = delete_folder(path, entry->attributes)))
++        if (!try_again(error, L"Deleting Extra Directory", path, &tries))
++        {
++            sum.dirs[FAILED]++;
++            break;
++        }
++}
++
++static DWORD create_folders(const WCHAR *path)
++{
++    WCHAR *file = native(path), *p;
++    DWORD error = ERROR_SUCCESS;
++
++    if (!CreateDirectoryW(file, NULL))
++    {
++        error = GetLastError();
++        if (error == ERROR_PATH_NOT_FOUND)
++        {
++            for (p = file + 7; *p; p++)
++            {
++                if (*p != '\\') continue;
++                *p = 0;
++                CreateDirectoryW(file, NULL);
++                *p = '\\';
++            }
++            error = CreateDirectoryW(file, NULL) ? ERROR_SUCCESS : GetLastError();
++        }
++        if (error == ERROR_ALREADY_EXISTS && GetFileAttributesW(file) & FILE_ATTRIBUTE_DIRECTORY) error = ERROR_SUCCESS;
++    }
++    free(file);
++    return error;
++}
++
++static void set_folder_information(const WCHAR *path, const WIN32_FILE_ATTRIBUTE_DATA *data, BOOL times, BOOL attributes)
++{
++    const DWORD kept = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE |
++                       FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++    const DWORD wanted = data->dwFileAttributes & kept;
++    WCHAR *file = native(path);
++    DWORD old = GetFileAttributesW(file);
++
++    if (times && old != INVALID_FILE_ATTRIBUTES)
++    {
++        HANDLE folder = CreateFileW(file, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                    NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
++
++        if (folder != INVALID_HANDLE_VALUE)
++        {
++            SetFileTime(folder, wcschr(opt.dir_copy, 'T') ? &data->ftCreationTime : NULL, &data->ftLastAccessTime,
++                        &data->ftLastWriteTime);
++            CloseHandle(folder);
++        }
++    }
++    if (attributes && old != INVALID_FILE_ATTRIBUTES && (old & kept) != wanted)
++        SetFileAttributesW(file, wanted ? wanted : FILE_ATTRIBUTE_NORMAL);
++    free(file);
++}
++
++/* what /COPY names of it: the access rights, the owner, the auditing */
++static SECURITY_INFORMATION copied_security(void)
++{
++    SECURITY_INFORMATION parts = 0;
++
++    if (wcschr(opt.copy, 'S')) parts |= DACL_SECURITY_INFORMATION;
++    if (wcschr(opt.copy, 'O')) parts |= OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION;
++    if (wcschr(opt.copy, 'U')) parts |= SACL_SECURITY_INFORMATION;
++    return parts;
++}
++
++static DWORD read_security(const WCHAR *path, SECURITY_DESCRIPTOR **security, DWORD *size)
++{
++    const SECURITY_INFORMATION parts = copied_security();
++
++    *security = NULL;
++    *size = 0;
++    GetFileSecurityW(path, parts, NULL, 0, size);
++    if (!*size) return GetLastError();
++    *security = check(malloc(*size));
++    return GetFileSecurityW(path, parts, *security, *size, size) ? ERROR_SUCCESS : GetLastError();
++}
++
++static DWORD copy_security(const WCHAR *source, const WCHAR *destination)
++{
++    SECURITY_DESCRIPTOR *security;
++    DWORD size, error;
++
++    if (!copied_security()) return ERROR_SUCCESS;
++    if (!(error = read_security(source, &security, &size)) && !SetFileSecurityW(destination, copied_security(), security))
++        error = GetLastError();
++    free(security);
++    return error;
++}
++
++static BOOL has_same_security(const WCHAR *source_folder, const WCHAR *destination_folder, const WCHAR *name)
++{
++    WCHAR *source = join(source_folder, name), *destination = join(destination_folder, name);
++    SECURITY_DESCRIPTOR *one, *other;
++    DWORD size, other_size;
++    BOOL same = !read_security(source, &one, &size);
++
++    same = !read_security(destination, &other, &other_size) && same && size == other_size && !memcmp(one, other, size);
++    free(source);
++    free(destination);
++    free(one);
++    free(other);
++    return same;
++}
++
++struct progress { ULONGLONG shown; };
++
++static DWORD CALLBACK show_progress(LARGE_INTEGER total, LARGE_INTEGER done, LARGE_INTEGER stream_size,
++                                    LARGE_INTEGER stream_done, DWORD stream, DWORD reason, HANDLE source,
++                                    HANDLE destination, void *context)
++{
++    struct progress *progress = context;
++
++    /* after each megabyte; the last part is shown when the copy is complete */
++    if ((ULONGLONG)done.QuadPart / MEGABYTE > progress->shown && done.QuadPart < total.QuadPart)
++    {
++        progress->shown = done.QuadPart / MEGABYTE;
++        print(L"\r%3u%%  ", (unsigned int)(progress->shown * MEGABYTE / (total.QuadPart / 100)));
++    }
++    return PROGRESS_CONTINUE;
++}
++
++/* the times of the file, also that of the last change where it can be set: later it tells whether the file is "modified" */
++static DWORD copy_times(const WCHAR *source, const WCHAR *path)
++{
++    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
++    HANDLE from = CreateFileW(source, FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING, 0, NULL), to;
++    DWORD error = ERROR_SUCCESS;
++    FILE_BASIC_INFO info;
++
++    if (from == INVALID_HANDLE_VALUE) return GetLastError();
++    if (!GetFileInformationByHandleEx(from, FileBasicInfo, &info, sizeof(info))) error = GetLastError();
++    CloseHandle(from);
++    if (error) return error;
++    info.LastAccessTime.QuadPart = 0; /* not changed */
++    info.FileAttributes = 0;
++    if ((to = CreateFileW(path, FILE_WRITE_ATTRIBUTES, share, NULL, OPEN_EXISTING, 0, NULL)) == INVALID_HANDLE_VALUE)
++        error = GetLastError();
++    else
++    {
++        if (!SetFileInformationByHandle(to, FileBasicInfo, &info, sizeof(info))) error = GetLastError();
++        CloseHandle(to);
++    }
++    return error;
++}
++
++static DWORD copy_attributes(const WCHAR *path, const struct entry *entry)
++{
++    DWORD wanted = (entry->attributes | opt.add_attributes) & ~opt.remove_attributes;
++    wanted &= FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE |
++              FILE_ATTRIBUTE_NOT_CONTENT_INDEXED | FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_OFFLINE;
++    return SetFileAttributesW(path, wanted ? wanted : FILE_ATTRIBUTE_NORMAL) ? ERROR_SUCCESS : GetLastError();
++}
++
++/* one try; data is FALSE when only the attributes and times are different */
++static DWORD copy_once(const WCHAR *source, const WCHAR *destination, const struct entry *entry,
++                       const struct entry *old, BOOL data)
++{
++    DWORD error = ERROR_SUCCESS, flags = 0;
++    struct progress progress = { 0 };
++
++    if (!opt.copy[0]) return ERROR_SUCCESS;
++    if (data && old && old->attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))
++        SetFileAttributesW(destination, FILE_ATTRIBUTE_NORMAL);
++    if (data && entry->link && !opt.create_only) return copy_link(source, destination, FALSE);
++    if (data && opt.create_only)
++    {
++        HANDLE file;
++
++        if (old) data = FALSE;
++        else if ((file = CreateFileW(destination, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL)) == INVALID_HANDLE_VALUE)
++            return GetLastError();
++        else CloseHandle(file);
++    }
++    else if (data)
++    {
++        if (opt.restartable) flags |= COPY_FILE_RESTARTABLE;
++        if (opt.unbuffered) flags |= COPY_FILE_NO_BUFFERING;
++        if (!CopyFileExW(source, destination, opt.no_progress || opt.no_files ? NULL : show_progress, &progress, NULL, flags))
++            return GetLastError();
++    }
++    if (!entry->link && (data || wcschr(opt.copy, 'A'))) error = copy_attributes(destination, entry);
++    if (!error) error = copy_security(source, destination);
++    if (!error && !entry->link && (data || wcschr(opt.copy, 'T'))) error = copy_times(source, destination); /* the last change */
++    if (!error && opt.reset_archived)
++        SetFileAttributesW(source, (entry->attributes & ~FILE_ATTRIBUTE_ARCHIVE) ? entry->attributes & ~FILE_ATTRIBUTE_ARCHIVE
++                                                                                 : FILE_ATTRIBUTE_NORMAL);
++    return error;
++}
++
++static void print_eta(const struct entry *entry)
++{
++    ULONGLONG start = now(), end = start;
++    FILETIME time, local;
++    SYSTEMTIME from, to;
++
++    if (!any_copied) return; /* the speed is not known yet */
++    if (sum.bytes[COPIED] && copy_ticks) end += (ULONGLONG)((double)entry->size * copy_ticks / sum.bytes[COPIED]);
++    time.dwLowDateTime = start;
++    time.dwHighDateTime = start >> 32;
++    FileTimeToLocalFileTime(&time, &local);
++    FileTimeToSystemTime(&local, &from);
++    time.dwLowDateTime = end;
++    time.dwHighDateTime = end >> 32;
++    FileTimeToLocalFileTime(&time, &local);
++    FileTimeToSystemTime(&local, &to);
++    print(L"%s%02d:%02d -> %02d:%02d", wcslen(entry->name) < 8 ? L"\t\t" : L"\t", from.wHour, from.wMinute, to.wHour,
++          to.wMinute);
++}
++
++/* the files of a folder are shown in this order, those of one group by name */
++enum group { NAMED, IS_LINK, ATTRIBUTES, LARGE, SMALL, TOO_OLD, TOO_NEW, LONELY, IS_NEWER, IS_OLDER, IS_CHANGED, IS_TWEAKED, IS_EQUAL, GROUPS, IS_COPIED = GROUPS };
++
++struct job
++{
++    const struct entry *entry, *old;
++    const WCHAR *class;
++    enum group group;
++    BOOL data; /* not only its information is copied */
++};
++
++static BOOL copy_file(const struct job *job, const WCHAR *source_folder, const WCHAR *destination_folder)
++{
++    const struct entry *entry = job->entry;
++    WCHAR *source, *destination, *from, *to;
++    unsigned int tries = 0;
++    DWORD error = ERROR_SUCCESS;
++    ULONGLONG start;
++
++    if (opt.list_only)
++    {
++        print_other_file(job->class, entry, source_folder);
++        return TRUE;
++    }
++    source = join(source_folder, entry->name);
++    destination = join(destination_folder, entry->name);
++    from = native(source);
++    to = native(destination);
++    for (;;)
++    {
++        if (!opt.no_files)
++        {
++            print_file(job->class, entry, source_folder);
++            if (opt.eta) print_eta(entry);
++        }
++        start = now();
++        error = copy_once(from, to, entry, job->old, job->data);
++        copy_ticks += now() - start;
++        if (!error && !opt.no_files)
++            print(job->data && entry->size && !opt.no_progress && !opt.create_only ? L"\r100%%  \r\n" : L"\r\n");
++        if (!error) break;
++        if (!opt.no_files) print(L"\r\n");
++        if (!try_again(error, L"Copying File", source, &tries)) break;
++    }
++    if (!error && opt.move_files && (error = delete_file(source, entry->attributes)))
++    {
++        print_error(error, L"Deleting Source File", source);
++        error = ERROR_SUCCESS; /* the copy is there */
++        sum.files[FAILED]++;
++    }
++    any_copied = TRUE;
++    free(source);
++    free(destination);
++    free(from);
++    free(to);
++    return !error;
++}
++
++static ULONGLONG change_time(const WCHAR *folder, const WCHAR *name)
++{
++    WCHAR *path = join(folder, name), *file = native(path);
++    HANDLE handle = CreateFileW(file, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                                OPEN_EXISTING, 0, NULL);
++    FILE_BASIC_INFO info;
++    ULONGLONG time = 0;
++
++    if (handle != INVALID_HANDLE_VALUE)
++    {
++        if (GetFileInformationByHandleEx(handle, FileBasicInfo, &info, sizeof(info))) time = info.ChangeTime.QuadPart;
++        CloseHandle(handle);
++    }
++    free(path);
++    free(file);
++    return time;
++}
++
++/* 0 when the times count as the same, otherwise whether the first one is newer (1) or older (-1) */
++static int compare_times(ULONGLONG one, ULONGLONG other)
++{
++    ULONGLONG difference = one > other ? one - other : other - one;
++    const ULONGLONG hour = 3600 * (ULONGLONG)TICKS_PER_SECOND, fudge = opt.coarse_times ? 2 * TICKS_PER_SECOND : 0;
++
++    if (difference <= fudge) return 0;
++    if (opt.summer_time && difference >= hour - fudge && difference <= hour + fudge) return 0;
++    return one > other ? 1 : -1;
++}
++
++/* what happens to a file, and what it is called in the list */
++static enum group classify(struct job *job, const WCHAR *source_folder, const WCHAR *destination_folder)
++{
++    const DWORD compared = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN;
++    const struct entry *entry = job->entry, *old = job->old;
++    WCHAR *path = join(source_folder, entry->name);
++    BOOL named = is_listed(&opt.not_files, entry->name, path, NULL), security = wcschr(opt.copy, 'S') != NULL;
++    int newer;
++
++    free(path);
++    job->data = wcschr(opt.copy, 'D') != NULL;
++
++    job->class = L"         named";
++    if (named) return NAMED;
++    job->class = L"      junction";
++    if (is_link(entry) && opt.not_file_links) return IS_LINK;
++    job->class = L"        attrib";
++    if ((opt.only_attributes && !(entry->attributes & opt.only_attributes)) || entry->attributes & opt.not_attributes ||
++        ((opt.archived || opt.reset_archived) && !(entry->attributes & FILE_ATTRIBUTE_ARCHIVE))) return ATTRIBUTES;
++    job->class = L"         large";
++    if (opt.max_size_set && entry->size > opt.max_size) return LARGE;
++    job->class = L"         small";
++    if (opt.min_size_set && entry->size < opt.min_size) return SMALL;
++    job->class = L"       too old";
++    if ((opt.max_age.set && entry->write_time < opt.max_age.time) ||
++        (opt.max_access.set && entry->access_time < opt.max_access.time)) return TOO_OLD;
++    job->class = L"       too new";
++    if ((opt.min_age.set && entry->write_time > opt.min_age.time) ||
++        (opt.min_access.set && entry->access_time > opt.min_access.time)) return TOO_NEW;
++
++    if (!old)
++    {
++        job->class = L"        lonely";
++        if (opt.not_lonely || !job->data) return LONELY;
++        job->class = L"    New File  ";
++        return IS_COPIED;
++    }
++    if (entry->link != old->link)
++    {
++        job->class = L"  <MISMATCH C>";
++        return IS_COPIED;
++    }
++    if ((newer = compare_times(entry->write_time, old->write_time)) > 0)
++    {
++        job->class = opt.not_newer ? L"         newer" : L"    Newer     ";
++        return opt.not_newer ? IS_NEWER : IS_COPIED;
++    }
++    if (newer < 0)
++    {
++        job->class = opt.not_older ? L"         older" : L"    Older     ";
++        return opt.not_older ? IS_OLDER : IS_COPIED;
++    }
++    if (entry->size != old->size)
++    {
++        job->class = opt.not_changed ? L"       changed" : L"    Changed   ";
++        return opt.not_changed ? IS_CHANGED : IS_COPIED;
++    }
++    if ((entry->attributes ^ old->attributes) & compared)
++    {
++        job->data = FALSE;
++        job->class = opt.with_tweaked ? L"    Tweaked   " : L"       tweaked";
++        return opt.with_tweaked ? IS_COPIED : IS_TWEAKED;
++    }
++    job->class = opt.with_same ? L"    Same      " : L"          same";
++    /* Where the time of the last change cannot be set a copy has a newer one, and is not modified. */
++    if ((security && !has_same_security(source_folder, destination_folder, entry->name)) ||
++        ((opt.verbose || opt.with_same || opt.with_modified || security) &&
++         compare_times(change_time(source_folder, entry->name), change_time(destination_folder, old->name)) > 0))
++    {
++        job->class = opt.with_modified || security ? L"    Modified  " : L"      modified";
++        return opt.with_modified || security ? IS_COPIED : IS_EQUAL;
++    }
++    return opt.with_same ? IS_COPIED : IS_EQUAL;
++}
++
++/* /SECFIX and /TIMFIX: files that are not copied get the security and the times of those in the source too */
++static void fix_file(const struct job *job, const WCHAR *source_folder, const WCHAR *destination_folder)
++{
++    static const WCHAR *const classes[] =
++    {
++        L"  fix    newer", L"  fix    older", L"  fix  changed", L"  <TWEAKED F> ", L"  fix     same",
++    };
++    const BOOL modified = !wcscmp(job->class, L"      modified");
++    WCHAR *source, *destination;
++    DWORD error = ERROR_SUCCESS;
++
++    if (opt.verbose) print_other_file(modified ? L"  fix modified" : classes[job->group - IS_NEWER], job->entry, source_folder);
++    if (opt.list_only || job->entry->link) return;
++    source = join(source_folder, job->entry->name);
++    destination = join(destination_folder, job->entry->name);
++    if (opt.security_fix) error = copy_security(source, destination);
++    if (!error && (opt.time_fix || wcschr(opt.copy, 'T'))) error = copy_times(source, destination);
++    if (error)
++    {
++        print_error(error, L"Changing File Information", destination);
++        print(L"\r\n");
++        sum.files[FAILED]++;
++    }
++    free(source);
++    free(destination);
++}
++
++static BOOL is_wanted(const struct entry *entry)
++{
++    unsigned int i;
++
++    for (i = 0; i < opt.files.count; i++) if (matches(opt.files.names[i], entry->name)) return TRUE;
++    return FALSE;
++}
++
++/* whether path is folder, or folder is somewhere in it */
++static BOOL contains(const WCHAR *path, const WCHAR *folder)
++{
++    size_t len = wcslen(path);
++
++    while (len && path[len - 1] == '\\') len--;
++    return !_wcsnicmp(path, folder, len) && (!folder[len] || folder[len] == '\\');
++}
++
++static void count_file(int column, const struct entry *entry)
++{
++    sum.files[column]++;
++    sum.bytes[column] += entry->size;
++}
++
++/* a folder that is a link to another place: only the link is copied, and with /MOVE only the link is deleted */
++static BOOL process_link(const WCHAR *source, const WCHAR *destination)
++{
++    WCHAR *from = native(source), *to = native(destination);
++    const BOOL is_new = GetFileAttributesW(to) == INVALID_FILE_ATTRIBUTES;
++    unsigned int tries = 0;
++    DWORD error = ERROR_SUCCESS;
++
++    sum.dirs[TOTAL]++;
++    sum.dirs[is_new ? COPIED : SKIPPED]++;
++    if (!opt.no_dirs && !opt.threads) print_folder(is_new ? L"  New Dir   " : L"", 0, source);
++    if (!opt.list_only)
++    {
++        while ((error = copy_link(from, to, TRUE)))
++            if (!try_again(error, L"Accessing Destination Directory", destination, &tries)) break;
++        if (!error && opt.move_all) delete_folder(source, GetFileAttributesW(from));
++    }
++    free(from);
++    free(to);
++    return is_new && !error;
++}
++
++/* returns whether it made the folder at the destination */
++static BOOL process_folder(const WCHAR *source, const WCHAR *destination, unsigned int level)
++{
++    const BOOL deeper = opt.recurse && (!opt.levels || level < opt.levels);
++    BOOL is_new, exists, written = FALSE, all_files = FALSE;
++    WIN32_FILE_ATTRIBUTE_DATA information = { 0 };
++    struct entries from, to = { 0 };
++    WCHAR *file = native(destination);
++    unsigned int i, wanted = 0, jobs = 0, tries = 0;
++    enum group group;
++    struct job *job;
++    DWORD error;
++
++    is_new = GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES;
++    free(file);
++    exists = !is_new;
++    file = native(source);
++    GetFileAttributesExW(file, GetFileExInfoStandard, &information); /* its time changes when files are moved out of it */
++    free(file);
++    if (wcslen(source) == 3) information.dwFileAttributes = 0; /* a drive is hidden, its copy is not */
++
++    sum.dirs[TOTAL]++;
++    while ((error = read_folder(source, &from)))
++    {
++        free_entries(&from);
++        if (!tries && !opt.no_dirs) print_folder(is_new ? L"  New Dir   " : L"", 0, source);
++        if (!try_again(error, L"Scanning Source Directory", source, &tries)) break;
++    }
++    if (!error && exists && (error = read_folder(destination, &to)))
++        print_error(error, L"Scanning Destination Directory", destination);
++    if (error) /* nothing is deleted when it is not known what is there */
++    {
++        sum.dirs[FAILED]++;
++        if (exists) free_entries(&to);
++        return FALSE;
++    }
++
++    for (i = 0; i < from.count; i++) if (!is_folder(&from.items[i]) && is_wanted(&from.items[i])) wanted++;
++    if (!opt.no_dirs && !opt.threads) print_folder(is_new ? L"  New Dir   " : L"", wanted, source);
++    sum.dirs[is_new ? COPIED : SKIPPED]++;
++
++    if (is_new && !opt.list_only && (opt.empty_dirs || level == 1))
++    {
++        tries = 0;
++        while ((error = create_folders(destination)))
++            if (!try_again(error, L"Creating Destination Directory", destination, &tries)) break;
++        if (error)
++        {
++            sum.dirs[COPIED]--;
++            sum.dirs[FAILED]++;
++            free_entries(&from);
++            return FALSE;
++        }
++        exists = TRUE;
++    }
++
++    /* what is only at the destination */
++    for (i = 0; i < opt.files.count; i++) if (matches(opt.files.names[i], L"*.*")) all_files = TRUE;
++    for (i = 0; i < to.count; i++)
++    {
++        const struct entry *entry = &to.items[i];
++        WCHAR *path;
++
++        if (!is_folder(entry) || !(deeper || (!opt.recurse && all_files)) || find_entry(&from, entry->name)) continue;
++        path = join(destination, entry->name);
++        if (contains(path, opt.source)) {} /* /PURGE would delete what is being copied */
++        else if (is_listed(&opt.not_dirs, entry->name, NULL, path))
++        {
++            sum.dirs[EXTRAS]++;
++            if (opt.verbose && !opt.no_dirs) print_folder(L"  *named dir", -1, path);
++        }
++        else
++        {
++            extra_folder(entry, path, TRUE);
++            written |= opt.purge;
++        }
++        free(path);
++    }
++    for (i = 0; i < to.count; i++)
++    {
++        const struct entry *entry = &to.items[i];
++        WCHAR *path;
++
++        if (is_folder(entry) || !is_wanted(entry) || find_entry(&from, entry->name)) continue;
++        path = join(destination, entry->name);
++        if (is_listed(&opt.not_files, entry->name, NULL, path))
++        {
++            count_file(EXTRAS, entry);
++            if (opt.verbose) print_other_file(L"   *named file", entry, destination);
++        }
++        else
++        {
++            extra_file(entry, destination);
++            written |= opt.purge;
++        }
++        free(path);
++    }
++
++    /* the files: first what stays as it is, then the copies */
++    job = check(calloc(wanted + 1, sizeof(*job)));
++    for (i = 0; i < from.count; i++)
++    {
++        const struct entry *entry = &from.items[i];
++        struct job *new = &job[jobs];
++
++        if (is_folder(entry) || !is_wanted(entry)) continue;
++        count_file(TOTAL, entry);
++        new->entry = entry;
++        new->old = find_entry(&to, entry->name);
++        if (new->old && is_folder(new->old))
++        {
++            const struct entry *folder = new->old;
++
++            new->old = NULL;
++            if ((new->group = classify(new, source, destination)) == IS_COPIED)
++            {
++                print_other_file(L"  *MISMATCH   ", entry, source);
++                if (!opt.purge)
++                {
++                    count_file(MISMATCH, entry);
++                    continue;
++                }
++                file = join(destination, entry->name);
++                extra_folder(folder, file, FALSE);
++                free(file);
++                count_file(copy_file(new, source, destination) ? COPIED : FAILED, entry);
++                written = TRUE;
++                continue;
++            }
++        }
++        else new->group = classify(new, source, destination);
++        if (new->group != IS_COPIED) count_file(SKIPPED, entry);
++        jobs++;
++    }
++    for (group = 0; (opt.verbose || opt.security_fix || opt.time_fix) && group < GROUPS; group++)
++        for (i = 0; i < jobs; i++)
++        {
++            if (job[i].group != group) continue;
++            if (group >= IS_NEWER && (opt.security_fix || opt.time_fix)) fix_file(&job[i], source, destination);
++            else if (opt.verbose) print_other_file(job[i].class, job[i].entry, source);
++        }
++    for (i = 0; i < jobs; i++)
++    {
++        if (job[i].group != IS_COPIED) continue;
++        if (!exists && !opt.list_only)
++        {
++            create_folders(destination);
++            exists = TRUE;
++        }
++        count_file(copy_file(&job[i], source, destination) ? COPIED : FAILED, job[i].entry);
++        written |= !job[i].old || job[i].data;
++    }
++    free(job);
++
++    /* the folders: first those that are left out */
++    for (i = 0; deeper && i < from.count; i++)
++    {
++        struct entry *entry = &from.items[i];
++        const struct entry *old = find_entry(&to, entry->name);
++        const WCHAR *class = NULL;
++        WCHAR *path, *target;
++
++        if (!is_folder(entry)) continue;
++        path = join(source, entry->name);
++        target = join(destination, entry->name);
++        if (contains(path, opt.destination) && contains(opt.destination, path)) class = L""; /* a copy in itself */
++        else if (is_listed(&opt.not_dirs, entry->name, path, NULL)) class = L"       named";
++        else if (is_link(entry) && opt.not_dir_links) class = L"    junction";
++        else if (opt.not_lonely && !old) class = L"      lonely";
++        else if (old && (!is_folder(old) || entry->link != old->link))
++        {
++            if (!opt.no_dirs) print_folder(L"*MISMATCH   ", -1, path);
++            if (opt.purge)
++            {
++                if (is_folder(old)) extra_folder(old, target, FALSE);
++                else extra_file(old, destination);
++                written |= entry->link ? process_link(path, target) : process_folder(path, target, level + 1);
++                entry->attributes = 0;
++            }
++            else
++            {
++                sum.dirs[TOTAL]++;
++                sum.dirs[MISMATCH]++;
++                entry->attributes = 0;
++            }
++        }
++        if (class)
++        {
++            if (*class)
++            {
++                sum.dirs[TOTAL]++;
++                sum.dirs[SKIPPED]++;
++                if (opt.verbose && !opt.no_dirs) print_folder(class, -1, path);
++            }
++            entry->attributes = 0;
++        }
++        free(path);
++        free(target);
++    }
++    for (i = 0; deeper && i < from.count; i++)
++    {
++        const struct entry *entry = &from.items[i];
++        WCHAR *path, *target;
++
++        if (!is_folder(entry)) continue;
++        path = join(source, entry->name);
++        target = join(destination, entry->name);
++        written |= entry->link ? process_link(path, target) : process_folder(path, target, level + 1);
++        free(path);
++        free(target);
++    }
++
++    if (!opt.list_only)
++    {
++        /* a folder that was there keeps the time of its last change, as after any copy into it */
++        set_folder_information(destination, &information, is_new || opt.move_all || !written || wcschr(opt.dir_copy, 'T'),
++                               is_new || wcschr(opt.dir_copy, 'A'));
++        if ((is_new ? exists : opt.security_fix) && (error = copy_security(source, destination)))
++            print_error(error, L"Changing Directory Information", destination);
++        if (opt.move_all) delete_folder(source, information.dwFileAttributes); /* it stays when anything is left in it */
++    }
++    free_entries(&from);
++    free_entries(&to);
++    return is_new && exists;
++}
++
++static void print_row(const WCHAR *name, const ULONGLONG *values, BOOL sizes)
++{
++    WCHAR text[32];
++    int i;
++
++    print(L"%8s :", name);
++    for (i = 0; i < COLUMNS; i++)
++    {
++        if (sizes) print(L"%10s", total_text(values[i], text));
++        else print(L"%10I64u", values[i]);
++    }
++    print(L"\r\n");
++}
++
++static const WCHAR *duration(ULONGLONG ticks, WCHAR *text)
++{
++    unsigned int seconds = ticks / TICKS_PER_SECOND;
++
++    swprintf(text, 32, L"%u:%02u:%02u", seconds / 3600, seconds / 60 % 60, seconds % 60);
++    return text;
++}
++
++/* a number with a point in each thousand, as the user's language writes it */
++static const WCHAR *grouped(double value, unsigned int digits, WCHAR *text)
++{
++    WCHAR plain[64], format[8], decimal[8] = L".", group[8] = L",";
++    NUMBERFMTW rules = { digits, 1, 3, decimal, group, 1 };
++
++    GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SDECIMAL, decimal, ARRAYSIZE(decimal));
++    GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STHOUSAND, group, ARRAYSIZE(group));
++    swprintf(format, ARRAYSIZE(format), L"%%.%uf", digits);
++    swprintf(plain, ARRAYSIZE(plain), format, value);
++    if (!GetNumberFormatW(LOCALE_USER_DEFAULT, 0, plain, &rules, text, 64)) wcscpy(text, plain);
++    return text;
++}
++
++static void print_summary(void)
++{
++    WCHAR total[32], copy[32], none[32], rest[32], number[64];
++    ULONGLONG ticks = now() - start_ticks;
++
++    print_line();
++    print(L"               Total    Copied   Skipped  Mismatch    FAILED    Extras\r\n");
++    print_row(L"Dirs", sum.dirs, FALSE);
++    print_row(L"Files", sum.files, FALSE);
++    print_row(L"Bytes", sum.bytes, TRUE);
++    print(L"   Times :%10s%10s%20s%10s%10s\r\n", duration(ticks, total), duration(copy_ticks, copy), L"", duration(0, none),
++          duration(ticks - min(ticks, copy_ticks), rest));
++    if (sum.bytes[COPIED] && copy_ticks && !opt.list_only)
++    {
++        double speed = (double)sum.bytes[COPIED] * TICKS_PER_SECOND / copy_ticks;
++
++        print(L"\r\n\r\n   Speed :%22s Bytes/sec.\r\n", grouped(speed, 0, number));
++        print(L"   Speed :%22s MegaBytes/min.\r\n", grouped(speed * 60 / MEGABYTE, 3, number));
++    }
++    print_date(L" Ended");
++    print(L"\r\n");
++}
++
++static BOOL enable_privilege(const WCHAR *name)
++{
++    TOKEN_PRIVILEGES privileges;
++    HANDLE token;
++    BOOL good;
++
++    privileges.PrivilegeCount = 1;
++    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return FALSE;
++    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
++    good = LookupPrivilegeValueW(NULL, name, &privileges.Privileges[0].Luid) &&
++           AdjustTokenPrivileges(token, FALSE, &privileges, 0, NULL, NULL) && GetLastError() == ERROR_SUCCESS;
++    CloseHandle(token);
++    return good;
++}
++
++/* the error of a folder that cannot be used, or 0 */
++static DWORD folder_error(const WCHAR *path)
++{
++    WCHAR *file = native(path);
++    DWORD attributes = GetFileAttributesW(file), error = ERROR_SUCCESS;
++
++    if (attributes == INVALID_FILE_ATTRIBUTES) error = GetLastError();
++    else if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) error = ERROR_DIRECTORY;
++    free(file);
++    return error;
++}
++
++static BOOL is_copied_link(const WCHAR *path)
++{
++    WCHAR *file = native(path);
++    HANDLE link = open_link(file, FILE_READ_ATTRIBUTES);
++    FILE_ATTRIBUTE_TAG_INFO info = { 0 };
++
++    if (link != INVALID_HANDLE_VALUE)
++    {
++        GetFileInformationByHandleEx(link, FileAttributeTagInfo, &info, sizeof(info));
++        CloseHandle(link);
++    }
++    free(file);
++    return copied_link(info.FileAttributes, info.ReparseTag) != 0;
++}
++
++static BOOL is_missing(DWORD error)
++{
++    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
++}
++
++static int run(int argc, WCHAR *argv[])
++{
++    int wrong, result = 0;
++    unsigned int i;
++    DWORD error;
++
++    if (argc > 1 && (!wcscmp(argv[1], L"/?") || !wcscmp(argv[1], L"-?")))
++    {
++        print_help();
++        return EXIT_FATAL;
++    }
++
++    wrong = parse_command_line(argc, argv);
++    if (!wrong && !opt.files.count) add_name(&opt.files, L"*.*");
++    if (!opt.no_header) print_header(!wrong && !opt.quit, !wrong);
++    else print(L"\r\n");
++
++    if (wrong)
++    {
++        print(L"ERROR : Invalid Parameter #%d : \"%s\"\r\n\r\n", wrong, argv[wrong]);
++        print_usage();
++        return EXIT_FATAL;
++    }
++    if (opt.quit)
++    {
++        print(L" Quitting : /QUIT Specified on Command Line.\r\n");
++        return 0;
++    }
++    if (!opt.source || !opt.destination)
++    {
++        if (opt.source) print(L"ERROR : No Destination Directory Specified.\r\n\r\n");
++        print_usage();
++        return EXIT_FATAL;
++    }
++    if (opt.security_fix && !wcspbrk(opt.copy, L"SOU"))
++    {
++        print(L"ERROR : /SECFIX specified, without specifying WHICH security info to copy.\r\n\r\n");
++        print_usage();
++        return EXIT_FATAL;
++    }
++    if (wcschr(opt.copy, 'U') && !enable_privilege(L"SeSecurityPrivilege"))
++    {
++        print(L"ERROR : You do not have the Manage Auditing user right.\r\n"
++              L"*****  You need this to copy auditing information (/COPY:U or /COPYALL).\r\n\r\n");
++        print_usage();
++        return EXIT_FATAL;
++    }
++    if (opt.backup && !(enable_privilege(L"SeBackupPrivilege") && enable_privilege(L"SeRestorePrivilege")))
++    {
++        print(L"ERROR : You do not have the Backup and Restore Files user rights.\r\n"
++              L"*****  You need these to perform Backup copies (/B or /ZB).\r\n\r\n");
++        print_usage();
++        return EXIT_FATAL;
++    }
++
++    start_ticks = now();
++    if ((error = folder_error(opt.source)))
++    {
++        print_error(error, L"Accessing Source Directory", opt.source);
++        return EXIT_FATAL;
++    }
++    if ((error = folder_error(opt.destination)) && !is_missing(error))
++    {
++        print_error(error, L"Accessing Destination Directory", opt.destination);
++        return EXIT_FATAL;
++    }
++
++    if (is_copied_link(opt.source)) process_link(opt.source, opt.destination);
++    else process_folder(opt.source, opt.destination, 1);
++    if (!opt.no_summary) print_summary();
++
++    if (sum.files[COPIED]) result |= EXIT_COPIED;
++    for (i = 0; i < 2; i++)
++    {
++        const ULONGLONG *counts = i ? sum.files : sum.dirs;
++
++        if (counts[EXTRAS]) result |= EXIT_EXTRA;
++        if (counts[MISMATCH]) result |= EXIT_MISMATCH;
++        if (counts[FAILED]) result |= EXIT_FAILED;
++    }
++    return result;
++}
+ 
+ int __cdecl wmain(int argc, WCHAR *argv[])
+ {
+-    FIXME("robocopy stub\n");
+-    return 16;
++    static const WCHAR bom = 0xfeff;
++    DWORD done;
++    int i;
++
++    output = GetStdHandle(STD_OUTPUT_HANDLE);
++    opt.retries = 1000000;
++    opt.wait = 30;
++    wcscpy(opt.copy, L"DAT");
++    wcscpy(opt.dir_copy, L"DA");
++    for (i = 1; i < argc; i++)
++        if (!_wcsicmp(argv[i], L"/UNICODE") && !GetConsoleMode(output, &done))
++        {
++            opt.unicode = TRUE;
++            WriteFile(output, &bom, sizeof(bom), &done, NULL);
++        }
++    return run(argc, argv);
+ }
+diff --git a/programs/robocopy/tests/Makefile.in b/programs/robocopy/tests/Makefile.in
+new file mode 100644
+index 0000000..9e23db3
+--- /dev/null
++++ b/programs/robocopy/tests/Makefile.in
+@@ -0,0 +1,5 @@
++TESTDLL   = robocopy.exe
++IMPORTS   = advapi32 user32
++
++SOURCES = \
++	robocopy.c
+diff --git a/programs/robocopy/tests/robocopy.c b/programs/robocopy/tests/robocopy.c
+new file mode 100644
+index 0000000..3ecefed
+--- /dev/null
++++ b/programs/robocopy/tests/robocopy.c
+@@ -0,0 +1,1450 @@
++/*
++ * Tests of robocopy
++ *
++ * Copyright 2026 Randy Northrup
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <ctype.h>
++#include <stdio.h>
++#include <windows.h>
++
++#include "wine/test.h"
++
++#define BASE_TIME 134116992000000000 /* 2026-01-01 00:00:00 UTC */
++#define TICKS_PER_SECOND 10000000
++#define FOLDER_TIME (-5000)
++#define TIMEOUT 60000
++
++static char base[MAX_PATH]; /* everything happens in this folder */
++
++/* what is in the source and in the destination before each run */
++static const struct entry
++{
++    char letter;      /* stands for it in the tables below */
++    const char *name; /* folders end in a backslash */
++    int size, time;   /* in the source: -1 is not there, and seconds after BASE_TIME */
++    char content;
++    DWORD attributes;
++    int dst_size;     /* in the destination */
++    char dst_content;
++    DWORD dst_attributes;
++}
++tree[] =
++{
++    { 'a', "a.txt",             10, 0, 'a', FILE_ATTRIBUTE_ARCHIVE, -1 },
++    { 'b', "b.log",             2000, 0, 'b', FILE_ATTRIBUTE_ARCHIVE, -1 },
++    { 'g', "big.dat",           1500000, 0, 'x', FILE_ATTRIBUTE_ARCHIVE, -1 },
++    { 'h', "hid.txt",           1, 0, 'h', FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_HIDDEN, -1 },
++    { 'n', "newer.txt",         5, 1000, 'n', FILE_ATTRIBUTE_ARCHIVE, 5, 'N', FILE_ATTRIBUTE_ARCHIVE },
++    { 'o', "older.txt",         5, -1000, 'o', FILE_ATTRIBUTE_ARCHIVE, 5, 'O', FILE_ATTRIBUTE_ARCHIVE },
++    { 'r', "ro.txt",            3, 0, 'r', FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_READONLY, -1 },
++    { 's', "same.txt",          5, 0, 's', FILE_ATTRIBUTE_ARCHIVE, 5, 's', FILE_ATTRIBUTE_ARCHIVE },
++    { 'z', "size.txt",          7, 0, 'z', FILE_ATTRIBUTE_ARCHIVE, 8, 'Z', FILE_ATTRIBUTE_ARCHIVE },
++    { 'w', "with space.txt",    0, 0, 0, FILE_ATTRIBUTE_ARCHIVE, -1 },
++    { 'E', "empty\\",           0, FOLDER_TIME, 0, FILE_ATTRIBUTE_DIRECTORY, -1 },
++    { 'S', "sub\\",             0, FOLDER_TIME, 0, FILE_ATTRIBUTE_DIRECTORY, 0, 0, FILE_ATTRIBUTE_DIRECTORY },
++    { 'C', "sub\\c.txt",        30, 0, 'c', FILE_ATTRIBUTE_ARCHIVE, -1 },
++    { 'D', "sub\\deep\\",       0, FOLDER_TIME, 0, FILE_ATTRIBUTE_DIRECTORY, -1 },
++    { 'd', "sub\\deep\\d.txt",  40, 0, 'd', FILE_ATTRIBUTE_ARCHIVE, -1 },
++    { 'N', "sub\\none\\",       0, FOLDER_TIME, 0, FILE_ATTRIBUTE_DIRECTORY, -1 },
++    { 't', "sub\\tweak.txt",    4, 0, 'k', FILE_ATTRIBUTE_ARCHIVE,
++                                4, 'k', FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_READONLY },
++    { 'x', "extra.txt",         -1, 0, 0, 0, 9, 'e', FILE_ATTRIBUTE_ARCHIVE },
++    { 'X', "exdir\\",           -1, 0, 0, 0, 0, 0, FILE_ATTRIBUTE_DIRECTORY },
++    { 'Y', "exdir\\x.txt",      -1, 0, 0, 0, 1, 'x', FILE_ATTRIBUTE_ARCHIVE },
++    { 'Z', "exdir\\y\\",        -1, 0, 0, 0, 0, 0, FILE_ATTRIBUTE_DIRECTORY },
++    { 'Q', "exdir\\y\\z.txt",   -1, 0, 0, 0, 2, 'z', FILE_ATTRIBUTE_ARCHIVE },
++    { 'm', "sub\\more.txt",     -1, 0, 0, 0, 1, 'm', FILE_ATTRIBUTE_ARCHIVE },
++};
++
++static const char *path_of(const char *folder, const char *name)
++{
++    static char path[2][2 * MAX_PATH];
++    static unsigned int turn;
++    size_t len;
++
++    turn = !turn;
++    len = sprintf(path[turn], "%s%s%s%s%s", base, *folder ? "\\" : "", folder, *name ? "\\" : "", name);
++    if (path[turn][len - 1] == '\\') path[turn][len - 1] = 0;
++    return path[turn];
++}
++
++static void set_time(const char *path, int seconds)
++{
++    ULARGE_INTEGER t;
++    FILETIME ft;
++    HANDLE file;
++
++    t.QuadPart = BASE_TIME + (LONGLONG)seconds * TICKS_PER_SECOND;
++    ft.dwLowDateTime = t.LowPart;
++    ft.dwHighDateTime = t.HighPart;
++    file = CreateFileA(path, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
++    ok(file != INVALID_HANDLE_VALUE, "%s: error %lu\n", path, GetLastError());
++    ok(SetFileTime(file, &ft, &ft, &ft), "%s: error %lu\n", path, GetLastError());
++    CloseHandle(file);
++}
++
++static void create_file(const char *path, char content, DWORD size, DWORD attributes, int time)
++{
++    static char data[1500000];
++    HANDLE file;
++    DWORD done;
++
++    memset(data, content, size);
++    file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
++    ok(file != INVALID_HANDLE_VALUE, "%s: error %lu\n", path, GetLastError());
++    WriteFile(file, data, size, &done, NULL);
++    CloseHandle(file);
++    set_time(path, time);
++    SetFileAttributesA(path, attributes);
++}
++
++static void delete_folder(const WCHAR *path)
++{
++    WCHAR name[2 * MAX_PATH];
++    WIN32_FIND_DATAW data;
++    HANDLE find;
++
++    swprintf(name, ARRAY_SIZE(name), L"%s\\*", path);
++    if ((find = FindFirstFileW(name, &data)) == INVALID_HANDLE_VALUE) return;
++    do
++    {
++        if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
++        swprintf(name, ARRAY_SIZE(name), L"%s\\%s", path, data.cFileName);
++        if (data.dwFileAttributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(name, FILE_ATTRIBUTE_NORMAL);
++        if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT && data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
++            RemoveDirectoryW(name);
++        else if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) delete_folder(name);
++        else DeleteFileW(name);
++    } while (FindNextFileW(find, &data));
++    FindClose(find);
++    RemoveDirectoryW(path);
++}
++
++static void delete_all(void)
++{
++    WCHAR path[MAX_PATH];
++
++    MultiByteToWideChar(CP_ACP, 0, base, -1, path, ARRAY_SIZE(path));
++    delete_folder(path);
++}
++
++static void create_trees(void)
++{
++    const struct entry *e;
++    FILETIME before, now;
++    int i;
++
++    delete_all();
++    CreateDirectoryA(base, NULL);
++    CreateDirectoryA(path_of("src", ""), NULL);
++    CreateDirectoryA(path_of("dst", ""), NULL);
++    for (e = tree; e < tree + ARRAY_SIZE(tree); e++)
++    {
++        if (e->dst_size < 0) continue;
++        if (e->dst_attributes & FILE_ATTRIBUTE_DIRECTORY) CreateDirectoryA(path_of("dst", e->name), NULL);
++        else create_file(path_of("dst", e->name), e->dst_content, e->dst_size, e->dst_attributes, 0);
++    }
++    /* same.txt is "modified" because the time of its last change is a later one in the source */
++    GetSystemTimeAsFileTime(&before);
++    do
++    {
++        Sleep(1);
++        GetSystemTimeAsFileTime(&now);
++    } while (!CompareFileTime(&before, &now));
++    for (e = tree; e < tree + ARRAY_SIZE(tree); e++)
++    {
++        if (e->size < 0) continue;
++        if (e->attributes & FILE_ATTRIBUTE_DIRECTORY) CreateDirectoryA(path_of("src", e->name), NULL);
++        else create_file(path_of("src", e->name), e->content, e->size, e->attributes, e->time);
++    }
++    for (i = ARRAY_SIZE(tree) - 1; i >= 0; i--) /* a folder after what is in it */
++    {
++        if (tree[i].attributes & FILE_ATTRIBUTE_DIRECTORY) set_time(path_of("src", tree[i].name), FOLDER_TIME);
++        if (tree[i].dst_attributes & FILE_ATTRIBUTE_DIRECTORY) set_time(path_of("dst", tree[i].name), FOLDER_TIME);
++    }
++}
++
++/* the options with SRC and BASE as the folders they stand for */
++static void expand(char *dst, const char *options)
++{
++    while (*options)
++    {
++        if (!strncmp(options, "SRC", 3))
++        {
++            dst += sprintf(dst, "%s\\src", base);
++            options += 3;
++        }
++        else if (!strncmp(options, "BASE", 4))
++        {
++            dst += sprintf(dst, "%s", base);
++            options += 4;
++        }
++        else *dst++ = *options++;
++    }
++    *dst = 0;
++}
++
++static char *read_file(const char *path, DWORD *size)
++{
++    HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
++    char *data;
++
++    if (file == INVALID_HANDLE_VALUE) return NULL;
++    *size = GetFileSize(file, NULL);
++    data = calloc(1, *size + sizeof(WCHAR));
++    ok(ReadFile(file, data, *size, size, NULL), "%s: error %lu\n", path, GetLastError());
++    CloseHandle(file);
++    return data;
++}
++
++/* run robocopy with these arguments; what it prints goes to the file "output" */
++static DWORD run(const char *arguments)
++{
++    SECURITY_ATTRIBUTES inherit = { sizeof(inherit), NULL, TRUE };
++    STARTUPINFOA si = { sizeof(si) };
++    PROCESS_INFORMATION pi;
++    char command[8 * MAX_PATH];
++    HANDLE output, nul;
++    DWORD ret;
++
++    output = CreateFileA(path_of("", "output"), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
++                         CREATE_ALWAYS, 0, NULL);
++    ok(output != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
++    nul = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, NULL);
++    si.dwFlags = STARTF_USESTDHANDLES;
++    si.hStdInput = nul;
++    si.hStdOutput = si.hStdError = output;
++    sprintf(command, "robocopy.exe %s", arguments);
++    if (!CreateProcessA(NULL, command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, base, &si, &pi)) ret = ~0u;
++    else
++    {
++        if (WaitForSingleObject(pi.hProcess, TIMEOUT)) TerminateProcess(pi.hProcess, 258);
++        WaitForSingleObject(pi.hProcess, TIMEOUT);
++        GetExitCodeProcess(pi.hProcess, &ret);
++        CloseHandle(pi.hThread);
++        CloseHandle(pi.hProcess);
++    }
++    CloseHandle(output);
++    CloseHandle(nul);
++    return ret;
++}
++
++static DWORD run_folders(const char *source, const char *destination, const char *options)
++{
++    char arguments[6 * MAX_PATH], more[2 * MAX_PATH], paths[2][2 * MAX_PATH];
++
++    expand(paths[0], source);
++    expand(paths[1], destination);
++    expand(more, options);
++    sprintf(arguments, *paths[0] ? "\"%s\"" : "%s", paths[0]);
++    sprintf(arguments + strlen(arguments), *paths[1] ? " \"%s\" %s" : " %s%s", paths[1], more);
++    return run(arguments);
++}
++
++/* a file or folder is there with these values (size -1: it is not there) */
++static void check_entry(const char *folder, const struct entry *e, int size, char content, int time)
++{
++    const char *path = path_of(folder, e->name);
++    WIN32_FILE_ATTRIBUTE_DATA data;
++    ULARGE_INTEGER t;
++    char *bytes;
++    DWORD len;
++    BOOL ret;
++
++    ret = GetFileAttributesExA(path, GetFileExInfoStandard, &data);
++    if (size < 0)
++    {
++        ok(!ret, "%s\\%s is there\n", folder, e->name);
++        return;
++    }
++    ok(ret, "%s\\%s is missing\n", folder, e->name);
++    if (!ret || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return;
++    ok(data.nFileSizeLow == size, "%s\\%s has %lu bytes\n", folder, e->name, data.nFileSizeLow);
++    t.LowPart = data.ftLastWriteTime.dwLowDateTime;
++    t.HighPart = data.ftLastWriteTime.dwHighDateTime;
++    ok(t.QuadPart == BASE_TIME + (LONGLONG)time * TICKS_PER_SECOND, "%s\\%s is from %I64d seconds\n", folder, e->name,
++       (LONGLONG)(t.QuadPart - BASE_TIME) / TICKS_PER_SECOND);
++    if (!size) return;
++    bytes = read_file(path, &len);
++    ok(bytes && bytes[0] == content && bytes[len - 1] == content, "%s\\%s has other content\n", folder, e->name);
++    free(bytes);
++}
++
++/* Every line is what robocopy of Windows 11 did. The letters are those of the tree above. */
++static const struct
++{
++    const char *options;
++    DWORD ret;
++    const char *copied;  /* new in the destination, or with what is in the source */
++    const char *deleted; /* no longer in the destination */
++    const char *moved;   /* no longer in the source */
++}
++cases[] =
++{
++    /* which folders */
++    { "", 3, "abghnorzw", "", "" },
++    { "/E", 3, "abghnorzwECDdN", "", "" },
++    { "/S", 3, "abghnorzwCDd", "", "" },
++    { "/S /E", 3, "abghnorzwECDdN", "", "" },
++    { "/E /LEV:1", 3, "abghnorzw", "", "" },
++    { "/E /LEV:2", 3, "abghnorzwEC", "", "" },
++    { "/S /LEV:2", 3, "abghnorzwC", "", "" },
++    { "/XD", 3, "abghnorzw", "", "" },
++    { "/E /XD sub", 3, "abghnorzwE", "", "" },
++    { "/E /XD deep empty", 3, "abghnorzwCN", "", "" },
++    { "/E /XD d*", 3, "abghnorzwECN", "", "" },
++    { "/E /XD SRC\\sub\\deep", 3, "abghnorzwECN", "", "" },
++    { "/E /XD * /V", 3, "abghnorzw", "", "" },
++    /* which files, by name */
++    { "*.txt", 3, "ahnorzw", "", "" },
++    { "*.txt *.log /S", 3, "abhnorzwCDd", "", "" },
++    { "a.txt", 1, "a", "", "" },
++    { "a.txt /E", 3, "aEDN", "", "" },
++    { "nothing.xyz", 0, "", "", "" },
++    { "/S d.txt", 3, "Dd", "", "" },
++    { "/E d.txt", 3, "EDdN", "", "" },
++    { "/E a*", 3, "aEDN", "", "" },
++    { "/E *", 3, "abghnorzwECDdN", "", "" },
++    { "/E *.", 2, "EDN", "", "" },
++    { "/E /XF *.log", 3, "aghnorzwECDdN", "", "" },
++    { "/E /XF a.txt c.txt", 3, "bghnorzwEDdN", "", "" },
++    { "/E /XF SRC\\a.txt", 3, "bghnorzwECDdN", "", "" },
++    { "/E /XF *.t?t", 3, "bgEDN", "", "" },
++    { "/E /XF *", 2, "EDN", "", "" },
++    { "/E /XF a.txt /XF b.log /V", 3, "ghnorzwECDdN", "", "" },
++    { "/E a.txt /XF a.txt", 2, "EDN", "", "" },
++    { "/E /IF *.txt", 3, "ahnorzwECDdN", "", "" },
++    { "/E *.log /XF b*", 2, "EDN", "", "" },
++    { "/E /XF *.txt /XD sub /R:0", 3, "bgE", "", "" },
++    /* which files, by how they compare */
++    { "/E /XO", 3, "abghnrzwECDdN", "", "" },
++    { "/E /XN", 3, "abghorzwECDdN", "", "" },
++    { "/E /XC", 3, "abghnorwECDdN", "", "" },
++    { "/E /XL", 3, "noz", "", "" },
++    { "/E /XC /XN /XO", 3, "abghrwECDdN", "", "" },
++    { "/E /V /XO /XL", 3, "nz", "", "" },
++    { "/E /IS", 3, "abghnorzwECDdN", "", "" },
++    { "/E /IT", 3, "abghnorzwECDdNt", "", "" },
++    { "/E /IS /IT", 3, "abghnorzwECDdNt", "", "" },
++    { "/E /IM", 3, "abghnorzwECDdN", "", "" },
++    { "/E /IS /V /XO", 3, "abghnrzwECDdN", "", "" },
++    { "/E /FFT", 3, "abghnorzwECDdN", "", "" },
++    { "/E /DST", 3, "abghnorzwECDdN", "", "" },
++    /* which files, by size, age and attributes */
++    { "/E /MAX:100", 3, "ahnorzwECDdN", "", "" },
++    { "/E /MIN:20", 3, "bgECDdN", "", "" },
++    { "/E /MIN:20 /MAX:100", 3, "ECDdN", "", "" },
++    { "/E /MAX:10", 3, "ahnorzwEDN", "", "" },
++    { "/E /MIN:10", 3, "abgECDdN", "", "" },
++    { "/E /MAX:1500000", 3, "abghnorzwECDdN", "", "" },
++    { "/E /MIN:1500000", 3, "gEDN", "", "" },
++    { "/E /MAX:0", 3, "abghnorzwECDdN", "", "" },
++    { "/E /MIN:0", 3, "abghnorzwECDdN", "", "" },
++    { "/E /MAXAGE:20250101", 3, "abghnorzwECDdN", "", "" },
++    { "/E /MINAGE:20250101", 2, "EDN", "", "" },
++    { "/E /MAXAGE:5", 2, "EDN", "", "" },
++    { "/E /IA:R", 3, "rEDN", "", "" },
++    { "/E /XA:H", 3, "abgnorzwECDdN", "", "" },
++    { "/E /XA:RH", 3, "abgnozwECDdN", "", "" },
++    { "/E /V /XO /XN /MIN:4", 3, "abgzECDdN", "", "" },
++    /* extra files */
++    { "/PURGE", 3, "abghnorzw", "xXYZQ", "" },
++    { "/E /PURGE", 3, "abghnorzwECDdN", "xXYZQm", "" },
++    { "/MIR", 3, "abghnorzwECDdN", "xXYZQm", "" },
++    { "/E /MIR", 3, "abghnorzwECDdN", "xXYZQm", "" },
++    { "/MIR /S", 3, "abghnorzwCDd", "xXYZQm", "" },
++    { "/MIR /XX", 3, "abghnorzwECDdN", "", "" },
++    { "/PURGE /E /XX", 3, "abghnorzwECDdN", "", "" },
++    { "/MIR /XD exdir", 3, "abghnorzwECDdN", "xm", "" },
++    { "/MIR /XF extra.txt", 3, "abghnorzwECDdN", "XYZQm", "" },
++    { "/MIR /XD *", 3, "abghnorzw", "x", "" },
++    { "/MIR /XF *.txt", 3, "bgEDN", "XYZQ", "" },
++    { "/MIR /LEV:1", 3, "abghnorzw", "x", "" },
++    { "/E /LEV:2 /PURGE /V", 3, "abghnorzwEC", "xXYZQm", "" },
++    { "/MIR d.txt", 3, "EDdN", "XYZQ", "" },
++    { "/MIR /IA:R", 3, "rEDN", "xXYZQm", "" },
++    { "/MIR /MAX:20", 3, "ahnorzwEDN", "xXYZQm", "" },
++    { "/NOCOPY /PURGE /E", 3, "EDN", "xXYZQm", "" },
++    /* moving */
++    { "/MOV", 3, "abghnorzw", "", "abghnorzw" },
++    { "/E /MOV", 3, "abghnorzwECDdN", "", "abghnorzwCd" },
++    { "/S /MOV", 3, "abghnorzwCDd", "", "abghnorzwCd" },
++    { "/MOVE", 3, "abghnorzw", "", "abghnorzw" },
++    { "/E /MOVE", 3, "abghnorzwECDdN", "", "abghnorzwECDdN" },
++    { "/e /move", 3, "abghnorzwECDdN", "", "abghnorzwECDdN" },
++    { "/S /MOVE", 3, "abghnorzwCDd", "", "abghnorzwECDdN" },
++    { "/MIR /MOVE", 3, "abghnorzwECDdN", "xXYZQm", "abghnorzwECDdN" },
++    { "/E /MOVE /XF a.txt", 3, "bghnorzwECDdN", "", "bghnorzwECDdN" },
++    { "/E /MOVE /XF *", 2, "EDN", "", "EN" },
++    { "/E /MOVE /XD deep", 3, "abghnorzwECN", "", "abghnorzwECN" },
++    { "/E /MOVE /XO", 3, "abghnrzwECDdN", "", "abghnrzwECDdN" },
++    { "/E /MOVE /IS /IM /IT", 3, "abghnorzwECDdNt", "", "abghnorszwESCDdNt" },
++    { "/E /XL /V /MOVE", 3, "noz", "", "noz" },
++    { "/S /MOVE /XF d.txt", 3, "abghnorzwC", "", "abghnorzwECN" },
++    /* nothing is done */
++    { "/L", 3, "", "", "" },
++    { "/L /E", 3, "", "", "" },
++    { "/L /MIR", 3, "", "", "" },
++    { "/E /MOVE /L", 3, "", "", "" },
++    { "/QUIT /E", 0, "", "", "" },
++    /* ways of copying, and options that are only taken */
++    { "/E /COPY:D", 3, "abghnorzwECDdN", "", "" },
++    { "/E /COPY:DT", 3, "abghnorzwECDdN", "", "" },
++    { "/E /NOCOPY", 3, "EDN", "", "" },
++    { "/E /NODCOPY", 3, "abghnorzwECDdN", "", "" },
++    { "/E /DCOPY:X", 3, "abghnorzwECDdN", "", "" },
++    { "/E /MT", 3, "abghnorzwECDdN", "", "" },
++    { "/E /MT:4", 3, "abghnorzwECDdN", "", "" },
++    { "/E /MT:200", 3, "abghnorzwECDdN", "", "" },
++    { "/E /Z", 3, "abghnorzwECDdN", "", "" },
++    { "/E /J", 3, "abghnorzwECDdN", "", "" },
++    { "/E /SL", 3, "abghnorzwECDdN", "", "" },
++    { "/E /XJ", 3, "abghnorzwECDdN", "", "" },
++    { "/E /ETA", 3, "abghnorzwECDdN", "", "" },
++    { "/E /NOOFFLOAD", 3, "abghnorzwECDdN", "", "" },
++    { "/E /COMPRESS", 3, "abghnorzwECDdN", "", "" },
++    { "/E /IPG:1", 3, "abghnorzwECDdN", "", "" },
++    { "/E /R:x", 3, "abghnorzwECDdN", "", "" },
++    { "/E /W:", 3, "abghnorzwECDdN", "", "" },
++    { "-E", 3, "abghnorzwECDdN", "", "" },
++    /* wrong options */
++    { "/E /BADOPT", 16, "", "", "" },
++    { "/E /LEV:x", 16, "", "", "" },
++    { "/E /COPY:Q", 16, "", "", "" },
++    { "/E /MAX:x", 16, "", "", "" },
++    { "/E /MAXAGE:x", 16, "", "", "" },
++    { "/E /MAXAGE:3000", 16, "", "", "" },
++    { "/E /Q", 16, "", "", "" },
++    { "//E", 16, "", "", "" },
++};
++
++static void test_files(void)
++{
++    const struct entry *e;
++    unsigned int i;
++    DWORD ret;
++
++    for (i = 0; i < ARRAY_SIZE(cases); i++)
++    {
++        winetest_push_context("%s", cases[i].options);
++        create_trees();
++        ret = run_folders("BASE\\src", "BASE\\dst", cases[i].options);
++        ok(ret == cases[i].ret, "exit code %lu, expected %lu\n", ret, cases[i].ret);
++        for (e = tree; e < tree + ARRAY_SIZE(tree); e++)
++        {
++            check_entry("src", e, strchr(cases[i].moved, e->letter) ? -1 : e->size, e->content, e->time);
++            if (strchr(cases[i].copied, e->letter)) check_entry("dst", e, e->size, e->content, e->time);
++            else check_entry("dst", e, strchr(cases[i].deleted, e->letter) ? -1 : e->dst_size, e->dst_content, 0);
++        }
++        winetest_pop_context();
++    }
++}
++
++static void test_attributes(void)
++{
++    static const struct
++    {
++        const char *options, *path;
++        DWORD attributes;
++        BOOL todo; /* Wine does not store that a file has no archive attribute */
++    }
++    tests[] =
++    {
++        { "/E", "dst\\a.txt", FILE_ATTRIBUTE_ARCHIVE },
++        { "/E", "dst\\hid.txt", FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_HIDDEN },
++        { "/E", "dst\\ro.txt", FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_READONLY },
++        { "/E", "dst\\sub\\tweak.txt", FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_READONLY },
++        { "/E /IT", "dst\\sub\\tweak.txt", FILE_ATTRIBUTE_ARCHIVE },
++        { "/E", "src\\a.txt", FILE_ATTRIBUTE_ARCHIVE },
++        { "/E /M", "src\\a.txt", FILE_ATTRIBUTE_NORMAL, TRUE },
++        { "/E /M", "src\\ro.txt", FILE_ATTRIBUTE_READONLY, TRUE },
++        { "/E /M", "src\\same.txt", FILE_ATTRIBUTE_ARCHIVE }, /* it is not copied */
++        { "/E /M", "dst\\a.txt", FILE_ATTRIBUTE_ARCHIVE },
++        { "/E /A+:R", "dst\\a.txt", FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_READONLY },
++        { "/E /A+:R", "dst\\same.txt", FILE_ATTRIBUTE_ARCHIVE },
++        { "/E /A+:R", "src\\a.txt", FILE_ATTRIBUTE_ARCHIVE },
++        { "/E /A-:A", "dst\\a.txt", FILE_ATTRIBUTE_NORMAL, TRUE },
++        { "/E /A-:A", "dst\\hid.txt", FILE_ATTRIBUTE_HIDDEN, TRUE },
++        { "/E /A-:RH", "dst\\hid.txt", FILE_ATTRIBUTE_ARCHIVE },
++        { "/E /A-:RH", "dst\\ro.txt", FILE_ATTRIBUTE_ARCHIVE },
++    };
++    const char *last = "";
++    unsigned int i;
++    DWORD ret;
++
++    for (i = 0; i < ARRAY_SIZE(tests); i++)
++    {
++        winetest_push_context("%s: %s", tests[i].options, tests[i].path);
++        if (strcmp(last, tests[i].options))
++        {
++            create_trees();
++            ret = run_folders("BASE\\src", "BASE\\dst", last = tests[i].options);
++            ok(ret == 3, "exit code %lu\n", ret);
++        }
++        ret = GetFileAttributesA(path_of("", tests[i].path));
++        todo_wine_if(tests[i].todo) ok(ret == tests[i].attributes, "attributes %#lx\n", ret);
++        winetest_pop_context();
++    }
++}
++
++static void test_empty_copies(void)
++{
++    WIN32_FILE_ATTRIBUTE_DATA data;
++    DWORD ret, size;
++    char *text;
++
++    create_trees();
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /CREATE");
++    ok(ret == 3, "exit code %lu\n", ret);
++    ok(GetFileAttributesExA(path_of("dst", "sub\\c.txt"), GetFileExInfoStandard, &data), "error %lu\n", GetLastError());
++    ok(!data.nFileSizeLow, "a new file has %lu bytes\n", data.nFileSizeLow);
++    text = read_file(path_of("dst", "newer.txt"), &size);
++    ok(text && size == 5 && text[0] == 'N', "a file that was there is changed\n");
++    free(text);
++
++    create_trees();
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /COPY:T");
++    ok(ret == 3, "exit code %lu\n", ret);
++    ok(GetFileAttributesA(path_of("dst", "a.txt")) == INVALID_FILE_ATTRIBUTES, "a file without data is new\n");
++    check_entry("dst", &tree[4], 5, 'N', 1000);
++}
++
++static void test_other_folders(void)
++{
++    DWORD ret;
++
++    /* a destination that is not there, more than one level deep */
++    create_trees();
++    ret = run_folders("BASE\\src", "BASE\\p\\q\\r", "/E");
++    ok(ret == 1, "exit code %lu\n", ret);
++    ok(GetFileAttributesA(path_of("p\\q\\r", "sub\\deep\\d.txt")) != INVALID_FILE_ATTRIBUTES, "nothing was copied\n");
++
++    /* it stays away when there is nothing to copy, or when it is only listed */
++    ret = run_folders("BASE\\src", "BASE\\not", "*.zzz");
++    ok(!ret, "exit code %lu\n", ret);
++    ok(GetFileAttributesA(path_of("not", "")) == FILE_ATTRIBUTE_DIRECTORY, "the folder was not made\n");
++    ret = run_folders("BASE\\src", "BASE\\listed", "/L /E");
++    ok(ret == 1, "exit code %lu\n", ret);
++    ok(GetFileAttributesA(path_of("listed", "")) == INVALID_FILE_ATTRIBUTES, "the folder was made\n");
++
++    /* a second time there is nothing to do but the extra files */
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E");
++    ok(ret == 3, "exit code %lu\n", ret);
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E");
++    ok(ret == 2, "exit code %lu\n", ret);
++    ret = run_folders("BASE\\src", "BASE\\dst", "/MIR");
++    ok(ret == 2, "exit code %lu\n", ret);
++    ret = run_folders("BASE\\src", "BASE\\dst", "/MIR");
++    ok(!ret, "exit code %lu\n", ret);
++
++    /* the same folder twice, relative paths, and backslashes at the end */
++    ret = run_folders("BASE\\src", "BASE\\src", "/E");
++    ok(!ret, "exit code %lu\n", ret);
++    create_trees();
++    ret = run_folders("src", "dst", "/E");
++    ok(ret == 3, "exit code %lu\n", ret);
++    create_trees();
++    ret = run_folders("BASE\\src\\\\", "BASE\\dst\\\\", "/E");
++    ok(ret == 3, "exit code %lu\n", ret);
++}
++
++/* whether the last output has this text */
++static BOOL printed(const char *text)
++{
++    DWORD size;
++    char *all = read_file(path_of("", "output"), &size);
++    BOOL ret = all && strstr(all, text);
++
++    free(all);
++    return ret;
++}
++
++static void test_second_copy(void)
++{
++    DWORD ret;
++
++    create_trees();
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /V");
++    ok(ret == 3, "exit code %lu\n", ret);
++    ok(printed("      modified\t\t       5\tsame.txt"), "same.txt is not modified\n");
++    ret = run_folders("BASE\\src", "BASE\\new", "/E");
++    ok(ret == 1, "exit code %lu\n", ret);
++    ret = run_folders("BASE\\src", "BASE\\new", "/E /V");
++    ok(!ret, "exit code %lu\n", ret);
++    ok(printed("          same\t\t       5\tsame.txt"), "a copy is not the same\n");
++    ok(printed("          same\t\t       3\tro.txt"), "a read-only copy is not the same\n");
++    ok(!printed("modified"), "a copy is modified\n");
++
++    /* files that are not copied get the right times */
++    create_trees();
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /XO /TIMFIX /V");
++    ok(ret == 3, "exit code %lu\n", ret);
++    ok(printed("  fix    older\t\t       5\tolder.txt"), "older.txt is not listed\n");
++    check_entry("dst", &tree[5], 5, 'O', -1000);
++}
++
++static BOOL same_security(const char *name)
++{
++    SECURITY_DESCRIPTOR *source = calloc(1, 0x10000), *destination = calloc(1, 0x10000);
++    DWORD size;
++    BOOL ret;
++
++    ok(GetFileSecurityA(path_of("src", name), DACL_SECURITY_INFORMATION, source, 0x10000, &size), "error %lu\n", GetLastError());
++    ok(GetFileSecurityA(path_of("dst", name), DACL_SECURITY_INFORMATION, destination, 0x10000, &size), "error %lu\n",
++       GetLastError());
++    ret = !memcmp(source, destination, 0x10000);
++    free(source);
++    free(destination);
++    return ret;
++}
++
++static void test_security(void)
++{
++    static const char *const names[] = { "a.txt", "newer.txt", "older.txt", "empty\\", "sub\\" };
++    SID_IDENTIFIER_AUTHORITY world = { SECURITY_WORLD_SID_AUTHORITY };
++    SECURITY_DESCRIPTOR security;
++    char buffer[256];
++    ACL *acl = (ACL *)buffer;
++    unsigned int i;
++    PSID everyone;
++    DWORD ret;
++
++    AllocateAndInitializeSid(&world, 1, SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0, 0, &everyone);
++    InitializeAcl(acl, sizeof(buffer), ACL_REVISION);
++    AddAccessAllowedAceEx(acl, ACL_REVISION, 0, FILE_ALL_ACCESS, everyone);
++    InitializeSecurityDescriptor(&security, SECURITY_DESCRIPTOR_REVISION);
++    SetSecurityDescriptorDacl(&security, TRUE, acl, FALSE);
++
++    create_trees();
++    for (i = 0; i < ARRAY_SIZE(names); i++)
++        ok(SetFileSecurityA(path_of("src", names[i]), DACL_SECURITY_INFORMATION, &security), "error %lu\n", GetLastError());
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /SEC /XO");
++    ok(ret == 3, "exit code %lu\n", ret);
++    ok(same_security("a.txt"), "a new file has other access rights\n");
++    ok(same_security("newer.txt"), "a changed file has other access rights\n");
++    ok(!same_security("older.txt"), "a file that is left out has the same access rights\n");
++    ok(same_security("empty\\"), "a new folder has other access rights\n");
++    ok(!same_security("sub\\"), "a folder that was there has the same access rights\n");
++
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /SEC /XO /SECFIX");
++    ok(ret == 2, "exit code %lu\n", ret);
++    ok(same_security("older.txt"), "a file that is left out has other access rights\n");
++    ok(same_security("sub\\"), "a folder that was there has other access rights\n");
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /SEC");
++    ok(ret == 2, "exit code %lu\n", ret); /* it is all the same now */
++    FreeSid(everyone);
++}
++
++static BOOL is_link(const char *folder, const char *name)
++{
++    DWORD attributes = GetFileAttributesA(path_of(folder, name));
++
++    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT);
++}
++
++/* src: a folder "real" beside it has a file, with a link to the folder and one to the file */
++static BOOL create_links(void)
++{
++    BOOL ret;
++
++    delete_all();
++    CreateDirectoryA(base, NULL);
++    CreateDirectoryA(path_of("src", ""), NULL);
++    CreateDirectoryA(path_of("dst", ""), NULL);
++    CreateDirectoryA(path_of("real", ""), NULL);
++    create_file(path_of("real", "file"), 'f', 6, FILE_ATTRIBUTE_ARCHIVE, 0);
++    ret = CreateSymbolicLinkA(path_of("src", "link"), path_of("real", ""),
++                              SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
++    return ret && CreateSymbolicLinkA(path_of("src", "flink"), "..\\real\\file", SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
++}
++
++static void test_links(void)
++{
++    static const struct entry file = { 'f', "file", 6, 0, 'f' }, flink = { 'l', "flink", 6, 0, 'f' };
++    DWORD ret;
++
++    if (!create_links())
++    {
++        skip("no right to create links, error %lu\n", GetLastError());
++        return;
++    }
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E");
++    ok(ret == 1, "exit code %lu\n", ret);
++    ok(!is_link("dst", "link"), "the folder is a link\n");
++    check_entry("dst\\link", &file, 6, 'f', 0);
++    check_entry("dst", &flink, 6, 'f', 0);
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E");
++    ok(!ret, "exit code %lu\n", ret);
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /SL");
++    ok(ret == 5, "exit code %lu\n", ret); /* the folder is in the way */
++    ok(!is_link("dst", "link"), "the folder is a link\n");
++    ok(is_link("dst", "flink"), "the file is no link\n");
++
++    ret = run_folders("BASE\\src", "BASE\\dst", "/MIR /SL");
++    ok(ret == 2, "exit code %lu\n", ret);
++    ok(is_link("dst", "link"), "the folder is no link\n");
++    check_entry("dst\\link", &file, 6, 'f', 0);
++    ret = run_folders("BASE\\src", "BASE\\dst", "/MIR /SL");
++    ok(!ret, "exit code %lu\n", ret);
++
++    create_links();
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /XJ");
++    ok(!ret, "exit code %lu\n", ret);
++    ok(GetFileAttributesA(path_of("dst", "link")) == INVALID_FILE_ATTRIBUTES, "the folder is copied\n");
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /MOVE /SL");
++    ok(ret == 1, "exit code %lu\n", ret);
++    ok(is_link("dst", "link"), "the folder is no link\n");
++    ok(is_link("dst", "flink"), "the file is no link\n");
++    ok(GetFileAttributesA(path_of("src", "")) == INVALID_FILE_ATTRIBUTES, "the source is still there\n");
++    check_entry("real", &file, 6, 'f', 0);
++
++    /* The program of Windows deletes what is in the folder that the link leads to, also with /XJ. */
++    CreateDirectoryA(path_of("src", ""), NULL);
++    ret = run_folders("BASE\\src", "BASE\\dst", "/MIR");
++    ok(ret == 2, "exit code %lu\n", ret);
++    ok(GetFileAttributesA(path_of("dst", "link")) == INVALID_FILE_ATTRIBUTES, "the link is still there\n");
++    ok(GetFileAttributesA(path_of("dst", "flink")) == INVALID_FILE_ATTRIBUTES, "the link is still there\n");
++    if (winetest_platform_is_wine) check_entry("real", &file, 6, 'f', 0);
++}
++
++/* the lines of an output that are the same each time: no dates, no speeds, no empty lines, BASE for the folder */
++static char *normalize(const char *text)
++{
++    char *ret = calloc(1, 2 * strlen(text) + 1), *dst = ret;
++    const char *end, *first, *p;
++    size_t len = strlen(base);
++
++    for (; *text; text = *end ? end + 1 : end)
++    {
++        if (!(end = strchr(text, '\n'))) end = text + strlen(text);
++        for (first = text; first < end && isspace((unsigned char)*first); first++) ;
++        if (first == end) continue;
++        if (!strncmp(first, "Started :", 9) || !strncmp(first, "Ended :", 7) || !strncmp(first, "Times :", 7) ||
++            !strncmp(first, "Speed :", 7)) continue;
++        p = text;
++        if (end - p > 25 && p[4] == '/' && !strncmp(p + 20, "ERROR ", 6)) p += 20; /* after a date */
++        while (p < end)
++        {
++            if (!_strnicmp(p, base, len))
++            {
++                dst += sprintf(dst, "BASE");
++                p += len;
++            }
++            else *dst++ = *p++;
++        }
++        while (dst[-1] == '\r') dst--;
++        *dst++ = '\n';
++    }
++    *dst = 0;
++    return ret;
++}
++
++static void check_text(const char *text, const char *expected)
++{
++    static const char message[] = "MESSAGE ";
++    char *normal = normalize(text), *p = normal, system[512];
++    unsigned int line = 1;
++
++    while (*expected || *p)
++    {
++        size_t len = strcspn(expected, "\n"), have = strcspn(p, "\n"), wanted_len = len;
++        const char *wanted = expected;
++
++        if (!strncmp(expected, message, sizeof(message) - 1)) /* the words of the system for this error */
++        {
++            wanted = system;
++            wanted_len = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
++                                        atoi(expected + sizeof(message) - 1), 0, system, sizeof(system), NULL);
++            while (wanted_len && isspace((unsigned char)system[wanted_len - 1])) wanted_len--;
++        }
++        if (wanted_len != have || memcmp(wanted, p, have))
++        {
++            ok(0, "line %u: expected %s, got %s\n", line, wine_dbgstr_an(wanted, wanted_len), wine_dbgstr_an(p, have));
++            break;
++        }
++        expected += len + (expected[len] == '\n');
++        p += have + (p[have] == '\n');
++        line++;
++    }
++    ok(!*expected && !*p, "the output differs\n");
++    free(normal);
++}
++
++/* What robocopy of Windows 11 prints. The text stops where only the usage is left. */
++static const struct
++{
++    const char *source, *destination, *options;
++    DWORD ret;
++    BOOL locked; /* another program has a.txt open */
++    const char *text;
++}
++outputs[] =
++{
++    {
++        "BASE\\src", "BASE\\dst", "/E", 3, FALSE,
++        "-------------------------------------------------------------------------------\n"
++        "   ROBOCOPY     ::     Robust File Copy for Windows                              \n"
++        "-------------------------------------------------------------------------------\n"
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /S /E /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       9\textra.txt\n"
++        "\t    New File  \t\t      10\ta.txt\r100%  \n"
++        "\t    New File  \t\t    2000\tb.log\r100%  \n"
++        "\t    New File  \t\t   1.4 m\tbig.dat\r 69%  \r100%  \n"
++        "\t    New File  \t\t       1\thid.txt\r100%  \n"
++        "\t    Newer     \t\t       5\tnewer.txt\r100%  \n"
++        "\t    Older     \t\t       5\tolder.txt\r100%  \n"
++        "\t    New File  \t\t       3\tro.txt\r100%  \n"
++        "\t    Changed   \t\t       7\tsize.txt\r100%  \n"
++        "\t    New File  \t\t       0\twith space.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tmore.txt\n"
++        "\t    New File  \t\t      30\tc.txt\r100%  \n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t    New File  \t\t      40\td.txt\r100%  \n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         1\n"
++        "   Files :        13        11         2         0         0         2\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        10\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/MIR", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /S /E /DCOPY:DA /COPY:DAT /PURGE /MIR /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       1\tx.txt\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\y\\\n"
++        "\t  *EXTRA File \t\t       2\tz.txt\n"
++        "\t  *EXTRA File \t\t       9\textra.txt\n"
++        "\t    New File  \t\t      10\ta.txt\r100%  \n"
++        "\t    New File  \t\t    2000\tb.log\r100%  \n"
++        "\t    New File  \t\t   1.4 m\tbig.dat\r 69%  \r100%  \n"
++        "\t    New File  \t\t       1\thid.txt\r100%  \n"
++        "\t    Newer     \t\t       5\tnewer.txt\r100%  \n"
++        "\t    Older     \t\t       5\tolder.txt\r100%  \n"
++        "\t    New File  \t\t       3\tro.txt\r100%  \n"
++        "\t    Changed   \t\t       7\tsize.txt\r100%  \n"
++        "\t    New File  \t\t       0\twith space.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tmore.txt\n"
++        "\t    New File  \t\t      30\tc.txt\r100%  \n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t    New File  \t\t      40\td.txt\r100%  \n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         2\n"
++        "   Files :        13        11         2         0         0         4\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        13\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/L /MIR", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /L /S /E /DCOPY:DA /COPY:DAT /PURGE /MIR /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       1\tx.txt\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\y\\\n"
++        "\t  *EXTRA File \t\t       2\tz.txt\n"
++        "\t  *EXTRA File \t\t       9\textra.txt\n"
++        "\t    New File  \t\t      10\ta.txt\n"
++        "\t    New File  \t\t    2000\tb.log\n"
++        "\t    New File  \t\t   1.4 m\tbig.dat\n"
++        "\t    New File  \t\t       1\thid.txt\n"
++        "\t    Newer     \t\t       5\tnewer.txt\n"
++        "\t    Older     \t\t       5\tolder.txt\n"
++        "\t    New File  \t\t       3\tro.txt\n"
++        "\t    Changed   \t\t       7\tsize.txt\n"
++        "\t    New File  \t\t       0\twith space.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tmore.txt\n"
++        "\t    New File  \t\t      30\tc.txt\n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t    New File  \t\t      40\td.txt\n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         2\n"
++        "   Files :        13        11         2         0         0         4\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        13\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /V", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /V /S /E /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       9\textra.txt\n"
++        "\t      modified\t\t       5\tsame.txt\n"
++        "\t    New File  \t\t      10\ta.txt\r100%  \n"
++        "\t    New File  \t\t    2000\tb.log\r100%  \n"
++        "\t    New File  \t\t   1.4 m\tbig.dat\r 69%  \r100%  \n"
++        "\t    New File  \t\t       1\thid.txt\r100%  \n"
++        "\t    Newer     \t\t       5\tnewer.txt\r100%  \n"
++        "\t    Older     \t\t       5\tolder.txt\r100%  \n"
++        "\t    New File  \t\t       3\tro.txt\r100%  \n"
++        "\t    Changed   \t\t       7\tsize.txt\r100%  \n"
++        "\t    New File  \t\t       0\twith space.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tmore.txt\n"
++        "\t       tweaked\t\t       4\ttweak.txt\n"
++        "\t    New File  \t\t      30\tc.txt\r100%  \n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t    New File  \t\t      40\td.txt\r100%  \n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         1\n"
++        "   Files :        13        11         2         0         0         2\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        10\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /X", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /X /S /E /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       9\textra.txt\n"
++        "\t    New File  \t\t      10\ta.txt\r100%  \n"
++        "\t    New File  \t\t    2000\tb.log\r100%  \n"
++        "\t    New File  \t\t   1.4 m\tbig.dat\r 69%  \r100%  \n"
++        "\t    New File  \t\t       1\thid.txt\r100%  \n"
++        "\t    Newer     \t\t       5\tnewer.txt\r100%  \n"
++        "\t    Older     \t\t       5\tolder.txt\r100%  \n"
++        "\t    New File  \t\t       3\tro.txt\r100%  \n"
++        "\t    Changed   \t\t       7\tsize.txt\r100%  \n"
++        "\t    New File  \t\t       0\twith space.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tmore.txt\n"
++        "\t    New File  \t\t      30\tc.txt\r100%  \n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t    New File  \t\t      40\td.txt\r100%  \n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         1\n"
++        "   Files :        13        11         2         0         0         2\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        10\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/MIR /NFL", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /NFL /S /E /DCOPY:DA /COPY:DAT /PURGE /MIR /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       1\tx.txt\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\y\\\n"
++        "\t  *EXTRA File \t\t       2\tz.txt\n"
++        "\t  *EXTRA File \t\t       9\textra.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tmore.txt\n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         2\n"
++        "   Files :        13        11         2         0         0         4\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        13\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/MIR /NDL", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /NDL /S /E /DCOPY:DA /COPY:DAT /PURGE /MIR /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       1\tBASE\\dst\\exdir\\x.txt\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\y\\\n"
++        "\t  *EXTRA File \t\t       2\tBASE\\dst\\exdir\\y\\z.txt\n"
++        "\t  *EXTRA File \t\t       9\tBASE\\dst\\extra.txt\n"
++        "\t    New File  \t\t      10\tBASE\\src\\a.txt\r100%  \n"
++        "\t    New File  \t\t    2000\tBASE\\src\\b.log\r100%  \n"
++        "\t    New File  \t\t   1.4 m\tBASE\\src\\big.dat\r 69%  \r100%  \n"
++        "\t    New File  \t\t       1\tBASE\\src\\hid.txt\r100%  \n"
++        "\t    Newer     \t\t       5\tBASE\\src\\newer.txt\r100%  \n"
++        "\t    Older     \t\t       5\tBASE\\src\\older.txt\r100%  \n"
++        "\t    New File  \t\t       3\tBASE\\src\\ro.txt\r100%  \n"
++        "\t    Changed   \t\t       7\tBASE\\src\\size.txt\r100%  \n"
++        "\t    New File  \t\t       0\tBASE\\src\\with space.txt\n"
++        "\t  *EXTRA File \t\t       1\tBASE\\dst\\sub\\more.txt\n"
++        "\t    New File  \t\t      30\tBASE\\src\\sub\\c.txt\r100%  \n"
++        "\t    New File  \t\t      40\tBASE\\src\\sub\\deep\\d.txt\r100%  \n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         2\n"
++        "   Files :        13        11         2         0         0         4\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        13\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /BYTES /MAX:100", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /BYTES /S /E /DCOPY:DA /COPY:DAT /MAX:100 /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       9\textra.txt\n"
++        "\t    New File  \t\t      10\ta.txt\r100%  \n"
++        "\t    New File  \t\t       1\thid.txt\r100%  \n"
++        "\t    Newer     \t\t       5\tnewer.txt\r100%  \n"
++        "\t    Older     \t\t       5\tolder.txt\r100%  \n"
++        "\t    New File  \t\t       3\tro.txt\r100%  \n"
++        "\t    Changed   \t\t       7\tsize.txt\r100%  \n"
++        "\t    New File  \t\t       0\twith space.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tmore.txt\n"
++        "\t    New File  \t\t      30\tc.txt\r100%  \n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t    New File  \t\t      40\td.txt\r100%  \n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         1\n"
++        "   Files :        13         9         4         0         0         2\n"
++        "   Bytes :   1502110       101   1502009         0         0        10\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /NS", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /NS /S /E /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t            \tBASE\\src\\\n"
++        "\t*EXTRA Dir  \tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t\textra.txt\n"
++        "\t    New File  \t\t\ta.txt\r100%  \n"
++        "\t    New File  \t\t\tb.log\r100%  \n"
++        "\t    New File  \t\t\tbig.dat\r 69%  \r100%  \n"
++        "\t    New File  \t\t\thid.txt\r100%  \n"
++        "\t    Newer     \t\t\tnewer.txt\r100%  \n"
++        "\t    Older     \t\t\tolder.txt\r100%  \n"
++        "\t    New File  \t\t\tro.txt\r100%  \n"
++        "\t    Changed   \t\t\tsize.txt\r100%  \n"
++        "\t    New File  \t\t\twith space.txt\n"
++        "\t  New Dir   \tBASE\\src\\empty\\\n"
++        "\t            \tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t\tmore.txt\n"
++        "\t    New File  \t\t\tc.txt\r100%  \n"
++        "\t  New Dir   \tBASE\\src\\sub\\deep\\\n"
++        "\t    New File  \t\t\td.txt\r100%  \n"
++        "\t  New Dir   \tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         1\n"
++        "   Files :        13        11         2         0         0         2\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        10\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /NC", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /NC /S /E /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t      10\tBASE\\src\\\n"
++        "\t      -1\tBASE\\dst\\exdir\\\n"
++        "\t  \t\t       9\textra.txt\n"
++        "\t  \t\t      10\ta.txt\r100%  \n"
++        "\t  \t\t    2000\tb.log\r100%  \n"
++        "\t  \t\t   1.4 m\tbig.dat\r 69%  \r100%  \n"
++        "\t  \t\t       1\thid.txt\r100%  \n"
++        "\t  \t\t       5\tnewer.txt\r100%  \n"
++        "\t  \t\t       5\tolder.txt\r100%  \n"
++        "\t  \t\t       3\tro.txt\r100%  \n"
++        "\t  \t\t       7\tsize.txt\r100%  \n"
++        "\t  \t\t       0\twith space.txt\n"
++        "\t       0\tBASE\\src\\empty\\\n"
++        "\t       2\tBASE\\src\\sub\\\n"
++        "\t  \t\t       1\tmore.txt\n"
++        "\t  \t\t      30\tc.txt\r100%  \n"
++        "\t       1\tBASE\\src\\sub\\deep\\\n"
++        "\t  \t\t      40\td.txt\r100%  \n"
++        "\t       0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         1\n"
++        "   Files :        13        11         2         0         0         2\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        10\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /NFL /NDL /NJH /NJS /NC /NS /NP", 3, FALSE,
++        ""
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /NFL /NDL /NJH /NJS", 3, FALSE,
++        ""
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/MIR /NFL /NDL /NJH /NJS /NP", 3, FALSE,
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       1\tBASE\\dst\\exdir\\x.txt\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\y\\\n"
++        "\t  *EXTRA File \t\t       2\tBASE\\dst\\exdir\\y\\z.txt\n"
++        "\t  *EXTRA File \t\t       9\tBASE\\dst\\extra.txt\n"
++        "\t  *EXTRA File \t\t       1\tBASE\\dst\\sub\\more.txt\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /NP /NFL", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /NFL /S /E /DCOPY:DA /COPY:DAT /NP /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         1\n"
++        "   Files :        13        11         2         0         0         2\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        10\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /XF *.txt /XD sub /R:0", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "Exc Files : *.txt\n"
++        " Exc Dirs : sub\n"
++        "  Options : *.* /S /E /DCOPY:DA /COPY:DAT /R:0 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t    New File  \t\t    2000\tb.log\r100%  \n"
++        "\t    New File  \t\t   1.4 m\tbig.dat\r 69%  \r100%  \n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         3         1         2         0         0         1\n"
++        "   Files :        10         2         8         0         0         1\n"
++        "   Bytes :    1.43 m    1.43 m        36         0         0         9\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /MOVE /XD deep", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        " Exc Dirs : deep\n"
++        "  Options : *.* /S /E /DCOPY:DA /COPY:DAT /MOVE /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       9\textra.txt\n"
++        "\t    New File  \t\t      10\ta.txt\r100%  \n"
++        "\t    New File  \t\t    2000\tb.log\r100%  \n"
++        "\t    New File  \t\t   1.4 m\tbig.dat\r 69%  \r100%  \n"
++        "\t    New File  \t\t       1\thid.txt\r100%  \n"
++        "\t    Newer     \t\t       5\tnewer.txt\r100%  \n"
++        "\t    Older     \t\t       5\tolder.txt\r100%  \n"
++        "\t    New File  \t\t       3\tro.txt\r100%  \n"
++        "\t    Changed   \t\t       7\tsize.txt\r100%  \n"
++        "\t    New File  \t\t       0\twith space.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tmore.txt\n"
++        "\t    New File  \t\t      30\tc.txt\r100%  \n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         2         3         0         0         1\n"
++        "   Files :        12        10         2         0         0         2\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        10\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/MIR /FP /NFL", 3, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /FP /NFL /S /E /DCOPY:DA /COPY:DAT /PURGE /MIR /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       1\tBASE\\dst\\exdir\\x.txt\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\y\\\n"
++        "\t  *EXTRA File \t\t       2\tBASE\\dst\\exdir\\y\\z.txt\n"
++        "\t  *EXTRA File \t\t       9\tBASE\\dst\\extra.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tBASE\\dst\\sub\\more.txt\n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         2\n"
++        "   Files :        13        11         2         0         0         4\n"
++        "   Bytes :    1.43 m    1.43 m         9         0         0        13\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /BADOPT", 16, FALSE,
++        "   Source - BASE\\src\\\n"
++        "     Dest - BASE\\dst\\\n"
++        "    Files : \n"
++        "  Options : /S /E /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "ERROR : Invalid Parameter #4 : \"/BADOPT\"\n"
++        "       Simple Usage :: ROBOCOPY source destination /MIR\n"
++    },
++    {
++        "BASE\\missing", "BASE\\dst", "/E", 16, FALSE,
++        "   Source : BASE\\missing\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /S /E /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "ERROR 2 (0x00000002) Accessing Source Directory BASE\\missing\\\n"
++        "MESSAGE 2\n"
++    },
++    {
++        "BASE\\src", "", "", 16, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest - \n"
++        "    Files : *.*\n"
++        "  Options : *.* /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "ERROR : No Destination Directory Specified.\n"
++        "       Simple Usage :: ROBOCOPY source destination /MIR\n"
++    },
++    {
++        "", "", "", 16, FALSE,
++        "       Simple Usage :: ROBOCOPY source destination /MIR\n"
++    },
++    {
++        "BASE\\src\\a.txt", "BASE\\dst", "/E", 16, FALSE,
++        "   Source : BASE\\src\\a.txt\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /S /E /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "ERROR 267 (0x0000010B) Accessing Source Directory BASE\\src\\a.txt\\\n"
++        "MESSAGE 267\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst\\same.txt", "/E", 16, FALSE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\same.txt\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /S /E /DCOPY:DA /COPY:DAT /R:1000000 /W:30 \n"
++        "------------------------------------------------------------------------------\n"
++        "ERROR 267 (0x0000010B) Accessing Destination Directory BASE\\dst\\same.txt\\\n"
++        "MESSAGE 267\n"
++    },
++    {
++        "BASE\\src", "BASE\\dst", "/E /R:0 /W:0", 11, TRUE,
++        "   Source : BASE\\src\\\n"
++        "     Dest : BASE\\dst\\\n"
++        "    Files : *.*\n"
++        "  Options : *.* /S /E /DCOPY:DA /COPY:DAT /R:0 /W:0 \n"
++        "------------------------------------------------------------------------------\n"
++        "\t                  10\tBASE\\src\\\n"
++        "\t*EXTRA Dir        -1\tBASE\\dst\\exdir\\\n"
++        "\t  *EXTRA File \t\t       9\textra.txt\n"
++        "\t    New File  \t\t      10\ta.txt\n"
++        "ERROR 32 (0x00000020) Copying File BASE\\src\\a.txt\n"
++        "MESSAGE 32\n"
++        "\t    New File  \t\t    2000\tb.log\r100%  \n"
++        "\t    New File  \t\t   1.4 m\tbig.dat\r 69%  \r100%  \n"
++        "\t    New File  \t\t       1\thid.txt\r100%  \n"
++        "\t    Newer     \t\t       5\tnewer.txt\r100%  \n"
++        "\t    Older     \t\t       5\tolder.txt\r100%  \n"
++        "\t    New File  \t\t       3\tro.txt\r100%  \n"
++        "\t    Changed   \t\t       7\tsize.txt\r100%  \n"
++        "\t    New File  \t\t       0\twith space.txt\n"
++        "\t  New Dir          0\tBASE\\src\\empty\\\n"
++        "\t                   2\tBASE\\src\\sub\\\n"
++        "\t  *EXTRA File \t\t       1\tmore.txt\n"
++        "\t    New File  \t\t      30\tc.txt\r100%  \n"
++        "\t  New Dir          1\tBASE\\src\\sub\\deep\\\n"
++        "\t    New File  \t\t      40\td.txt\r100%  \n"
++        "\t  New Dir          0\tBASE\\src\\sub\\none\\\n"
++        "------------------------------------------------------------------------------\n"
++        "               Total    Copied   Skipped  Mismatch    FAILED    Extras\n"
++        "    Dirs :         5         3         2         0         0         1\n"
++        "   Files :        13        10         2         0         1         2\n"
++        "   Bytes :    1.43 m    1.43 m         9         0        10        10\n"
++    },
++};
++
++static void test_output(void)
++{
++    static const char header[] = "------------", usage[] = "Simple Usage";
++    char *text, *start, *p;
++    unsigned int i, line;
++    HANDLE lock;
++    DWORD ret, size;
++
++    if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
++    {
++        skip("the texts are in another language\n");
++        return;
++    }
++    for (i = 0; i < ARRAY_SIZE(outputs); i++)
++    {
++        winetest_push_context("%s %s %s", outputs[i].source, outputs[i].destination, outputs[i].options);
++        create_trees();
++        lock = outputs[i].locked ? CreateFileA(path_of("src", "a.txt"), GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL) : 0;
++        ret = run_folders(outputs[i].source, outputs[i].destination, outputs[i].options);
++        ok(ret == outputs[i].ret, "exit code %lu, expected %lu\n", ret, outputs[i].ret);
++        if (lock) CloseHandle(lock);
++        text = read_file(path_of("", "output"), &size);
++        start = text;
++        if (strncmp(outputs[i].text, header, sizeof(header) - 1)) /* the name of the program is only in one of them */
++        {
++            for (line = 0; line < 4 && !strncmp(start + strspn(start, "\r\n"), header, sizeof(header) - 1) + line; line++)
++            {
++                start += strspn(start, "\r\n");
++                start += strcspn(start, "\n");
++                if (line == 2) break;
++            }
++        }
++        if ((p = strstr(start, usage))) p[strcspn(p, "\n")] = 0;
++        check_text(start, outputs[i].text);
++        free(text);
++        winetest_pop_context();
++    }
++}
++
++static void test_log(void)
++{
++    static const char *const plain = "/E /NJH /NJS /LOG:BASE\\log", *const more = "/E /NJH /NJS /LOG+:BASE\\log";
++    DWORD ret, size, second;
++    char *text;
++
++    create_trees();
++    ret = run_folders("BASE\\src", "BASE\\dst", plain);
++    ok(ret == 3, "exit code %lu\n", ret);
++    text = read_file(path_of("", "output"), &size);
++    ok(!strstr(text, "b.log"), "the files are in the output too\n");
++    ok(strstr(text, " Log File : ") != NULL, "the output does not name the log\n");
++    free(text);
++    text = read_file(path_of("", "log"), &size);
++    ok(text && strstr(text, "b.log\r100%"), "the files are not in the log\n");
++    free(text);
++
++    ret = run_folders("BASE\\src", "BASE\\dst", more);
++    ok(ret == 2, "exit code %lu\n", ret);
++    text = read_file(path_of("", "log"), &second);
++    ok(second > size && strstr(text, "b.log\r100%"), "the log starts again\n");
++    free(text);
++    ret = run_folders("BASE\\src", "BASE\\dst", plain);
++    ok(ret == 2, "exit code %lu\n", ret);
++    text = read_file(path_of("", "log"), &second);
++    ok(second < size && !strstr(text, "b.log"), "the log goes on\n");
++    free(text);
++
++    create_trees();
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /NJH /NJS /TEE /LOG:BASE\\log");
++    ok(ret == 3, "exit code %lu\n", ret);
++    text = read_file(path_of("", "output"), &size);
++    ok(strstr(text, "b.log\r100%") != NULL, "the files are not in the output\n");
++    free(text);
++
++    create_trees();
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /NJH /NJS /UNILOG:BASE\\log");
++    ok(ret == 3, "exit code %lu\n", ret);
++    text = read_file(path_of("", "log"), &size);
++    ok(text && size > 2 && !memcmp(text, "\xff\xfe", 2), "the log is not in UTF-16\n");
++    ok(text && wcsstr((WCHAR *)text, L"b.log\r100%"), "the files are not in the log\n");
++    free(text);
++
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E /LOG:BASE\\no\\log");
++    ok(ret == 16, "exit code %lu\n", ret);
++}
++
++static void test_names(void)
++{
++    static const WCHAR name[] = L"\x00fcml\x00e4ut \x65e5\x672c.txt";
++    WCHAR path[2 * MAX_PATH], folder[MAX_PATH];
++    HANDLE file;
++    DWORD ret;
++
++    create_trees();
++    MultiByteToWideChar(CP_ACP, 0, base, -1, folder, ARRAY_SIZE(folder));
++    swprintf(path, ARRAY_SIZE(path), L"%s\\src\\%s", folder, name);
++    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
++    ok(file != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
++    CloseHandle(file);
++    ret = run_folders("BASE\\src", "BASE\\dst", "/E");
++    ok(ret == 3, "exit code %lu\n", ret);
++    swprintf(path, ARRAY_SIZE(path), L"%s\\dst\\%s", folder, name);
++    ok(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES, "the file was not copied\n");
++}
++
++START_TEST(robocopy)
++{
++    char temp[MAX_PATH];
++    DWORD ret;
++
++    GetTempPathA(ARRAY_SIZE(temp), temp);
++    GetLongPathNameA(temp, temp, ARRAY_SIZE(temp));
++    sprintf(base, "%srobocopy.%lx", temp, GetCurrentProcessId());
++    CreateDirectoryA(base, NULL);
++    ret = run("/?");
++    if (ret == ~0u) win_skip("robocopy is not there\n");
++    else
++    {
++        ok(ret == 16, "exit code %lu\n", ret);
++        test_files();
++        test_attributes();
++        test_empty_copies();
++        test_other_folders();
++        test_second_copy();
++        test_security();
++        test_links();
++        test_output();
++        test_log();
++        test_names();
++    }
++    delete_all();
++}
