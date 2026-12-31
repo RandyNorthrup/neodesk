@@ -3582,7 +3582,7 @@ DRILLS = [
     ),
     Drill(
         "settings-network-adblock",
-        "Settings > Network wires the Ad blocker switch, updated date, and allowed sites to neodesk_core::adblock (#344)",
+        "Settings > Network wires the ad blocker switch, updated date, and allowed sites to the ad blocker (#344)",
         "crates/neodesk-shell/src/settings/connected/pages/network.rs",
         "        adblock::switch(on, self.adblock_run.as_ref()).map_err(|err| SettingError::new(err.0))",
         "        let _ = on;\n        Ok(())",
