@@ -292,6 +292,7 @@ PY
 		105-kernelbase-appinit-dlls.patch \
 		106-win32-compat-native-apis.patch \
 		123-file-attributes.patch \
+		128-win32-dpi-and-d3dkmt-priority.patch \
 		133-comdlg32-native-file-dialog.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
