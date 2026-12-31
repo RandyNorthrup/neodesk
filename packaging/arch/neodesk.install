@@ -12,6 +12,11 @@ find_network_devices() {
 }
 
 post_install() {
+	# The firewall's files, also in an installation image, where nothing runs yet.
+	if command -v firewall-offline-cmd >/dev/null 2>&1; then
+		firewall-offline-cmd --add-service=neodesk-pcvr >/dev/null 2>&1 || true
+	fi
+	find_network_devices /var/lib/neodesk || true
 	if [ -d /run/systemd/system ]; then
 		# Clean legacy default.target.wants symlinks before enabling under graphical-session.target (#134).
 		systemctl --global disable \
@@ -98,10 +103,6 @@ post_install() {
 			udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || true
 			udevadm trigger --subsystem-match=i2c-dev --action=change >/dev/null 2>&1 || true
 		fi
-		if command -v firewall-offline-cmd >/dev/null 2>&1; then
-			firewall-offline-cmd --add-service=neodesk-pcvr >/dev/null 2>&1 || true
-		fi
-		find_network_devices /var/lib/neodesk || true
 		if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld.service 2>/dev/null; then
 			firewall-cmd --reload >/dev/null 2>&1 || true
 		fi
