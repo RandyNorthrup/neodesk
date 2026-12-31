@@ -1,0 +1,680 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 05:50:00 -0800
+Subject: [PATCH 1/2] server, ntdll: Delete and move symbolic links themselves, not what they lead to.
+
+A program that opens a link with FILE_OPEN_REPARSE_POINT got the file or
+folder that the link leads to. Deleting a link deleted the real file,
+moving it moved the real file and left a dead link behind. A folder link
+was listed with the tag of WSL links, which programs do not know, and
+through a handle it was a normal folder with all its files. So Python,
+Node.js, C++, rmdir /s, del /s, the shell and others went into it and
+deleted what was there. In a Wine prefix the folders Documents, Pictures,
+Desktop and others are such links.
+
+Keep the name of the link itself in the server and use it to delete and
+rename. Report folder links as symbolic links, with their target, and
+list no files in them when the link itself was opened. Don't go into
+links in shell32, cmd, scrrun and advpack. Windows does go into them in
+two cases (FileSystemObject.DeleteFolder and DelNode), but no program
+wants that.
+
+is_dir_empty() read from where the last user of the directory stopped,
+so that a directory with files could be taken for an empty one. Start at
+the beginning. A reparse tag for directories with files (0x10000000) is
+accepted for them, as in Windows 10 and later.
+
+diff --git a/dlls/advpack/files.c b/dlls/advpack/files.c
+index 753be02..a10e443 100644
+--- a/dlls/advpack/files.c
++++ b/dlls/advpack/files.c
+@@ -320,7 +320,8 @@ static HRESULT DELNODE_recurse_dirtree(LPWSTR fname, DWORD flags)
+         BOOL done = TRUE;
+         int fname_len = lstrlenW(fname);
+ 
+-        if (!(flags & ADN_DEL_IF_EMPTY))
++        /* of a link only the link goes, not what is in the folder it leads to */
++        if (!(flags & ADN_DEL_IF_EMPTY) && !(fattrs & FILE_ATTRIBUTE_REPARSE_POINT))
+         {
+             /* Generate a path with wildcard suitable for iterating */
+             if (fname_len && fname[fname_len-1] != '\\') fname[fname_len++] = '\\';
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 8d42b6d..5207f97 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1673,6 +1673,25 @@ static BOOL fd_is_mount_point( int fd, const struct stat *st )
+ static unsigned int server_get_unix_name( HANDLE handle, char **unix_name );
+ 
+ 
++/* check if a handle was opened for a symbolic link to a directory, and not for the directory it leads to;
++ * unix_name returns the name of the link */
++static BOOL is_dir_symlink( HANDLE handle, int fd, unsigned int options, char **unix_name )
++{
++    struct stat st;
++    char *name;
++    BOOL ret;
++
++    if (!(options & FILE_OPEN_REPARSE_POINT)) return FALSE;
++    if (fstat( fd, &st ) || !S_ISDIR( st.st_mode )) return FALSE;
++    if (server_get_unix_name( handle, &name )) return FALSE;
++
++    ret = !lstat( name, &st ) && S_ISLNK( st.st_mode );
++    if (ret && unix_name) *unix_name = name;
++    else free( name );
++    return ret;
++}
++
++
+ /* get the stat info and file attributes for a file (by file descriptor) */
+ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
+                              struct stat *st, ULONG *attr, ULONG *reparse_tag )
+@@ -1694,6 +1713,11 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
+             *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
+             if (reparse_tag) *reparse_tag = IO_REPARSE_TAG_MOUNT_POINT;
+         }
++        if (is_dir_symlink( handle, fd, options, NULL ))
++        {
++            *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
++            if (reparse_tag) *reparse_tag = IO_REPARSE_TAG_SYMLINK;
++        }
+     }
+ 
+     attr_len = xattr_fget( fd, XATTR_REPARSE, buffer, sizeof(buffer) );
+@@ -1792,7 +1816,7 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
+         if (S_ISDIR( st->st_mode ))
+         {
+             *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
+-            if (reparse_tag) *reparse_tag = IO_REPARSE_TAG_LX_SYMLINK;
++            if (reparse_tag) *reparse_tag = IO_REPARSE_TAG_SYMLINK;
+         }
+     }
+     else if (S_ISDIR( st->st_mode ) && (parent_path = malloc( len + 4 )))
+@@ -2758,7 +2782,8 @@ static int name_compare( const void *a, const void *b )
+  *
+  * Initialize the cached directory contents.
+  */
+-static NTSTATUS init_cached_dir_data( struct dir_data **data_ret, int fd, const UNICODE_STRING *mask )
++static NTSTATUS init_cached_dir_data( struct dir_data **data_ret, int fd, const UNICODE_STRING *mask,
++                                      BOOL is_link )
+ {
+     struct dir_data *data;
+     struct stat st;
+@@ -2767,7 +2792,16 @@ static NTSTATUS init_cached_dir_data( struct dir_data **data_ret, int fd, const
+ 
+     if (!(data = calloc( 1, sizeof(*data) ))) return STATUS_NO_MEMORY;
+ 
+-    if ((status = read_directory_data( data, fd, mask )))
++    if (is_link)
++    {
++        /* a link has no entries of its own; those of the directory it leads to are not listed,
++         * so that nobody who walks through the links themselves ends up there */
++        if (append_entry( data, ".", NULL, mask ) && append_entry( data, "..", NULL, mask )) status = STATUS_SUCCESS;
++        else status = STATUS_NO_MEMORY;
++    }
++    else status = read_directory_data( data, fd, mask );
++
++    if (status)
+     {
+         free_dir_data( data );
+         return status;
+@@ -2827,7 +2861,7 @@ static BOOLEAN ustring_equal( const UNICODE_STRING *a, const UNICODE_STRING *b )
+  *
+  * Retrieve the cached directory data, or initialize it if necessary.
+  */
+-static unsigned int get_cached_dir_data( HANDLE handle, struct dir_data **data_ret, int fd,
++static unsigned int get_cached_dir_data( HANDLE handle, struct dir_data **data_ret, int fd, unsigned int options,
+                                          const UNICODE_STRING *mask, BOOLEAN restart_scan )
+ {
+     unsigned int i;
+@@ -2883,7 +2917,8 @@ static unsigned int get_cached_dir_data( HANDLE handle, struct dir_data **data_r
+ 
+     if (!dir_data_cache[entry])
+     {
+-        status = init_cached_dir_data( &dir_data_cache[entry], fd, mask );
++        status = init_cached_dir_data( &dir_data_cache[entry], fd, mask,
++                                       is_dir_symlink( handle, fd, options, NULL ));
+         if (status == STATUS_NO_SUCH_FILE && !fresh_handle) status = STATUS_NO_MORE_FILES;
+     }
+ 
+@@ -2904,7 +2939,7 @@ NTSTATUS WINAPI NtQueryDirectoryFile( HANDLE handle, HANDLE event, PIO_APC_ROUTI
+     int cwd, fd, needs_close;
+     enum server_fd_type type;
+     struct dir_data *data;
+-    unsigned int status;
++    unsigned int status, options;
+ 
+     TRACE("(%p %p %p %p %p %p 0x%08x 0x%08x 0x%08x %s 0x%08x\n",
+           handle, event, apc_routine, apc_context, io, buffer,
+@@ -2942,7 +2977,7 @@ NTSTATUS WINAPI NtQueryDirectoryFile( HANDLE handle, HANDLE event, PIO_APC_ROUTI
+     }
+     if (!buffer) return STATUS_ACCESS_VIOLATION;
+ 
+-    if ((status = server_get_unix_fd( handle, FILE_LIST_DIRECTORY, &fd, &needs_close, &type, NULL )))
++    if ((status = server_get_unix_fd( handle, FILE_LIST_DIRECTORY, &fd, &needs_close, &type, &options )))
+         return status;
+ 
+     if (type != FD_TYPE_DIR)
+@@ -2959,7 +2994,7 @@ NTSTATUS WINAPI NtQueryDirectoryFile( HANDLE handle, HANDLE event, PIO_APC_ROUTI
+     cwd = open( ".", O_RDONLY );
+     if (fchdir( fd ) != -1)
+     {
+-        if (!(status = get_cached_dir_data( handle, &data, fd, mask, restart_scan )))
++        if (!(status = get_cached_dir_data( handle, &data, fd, options, mask, restart_scan )))
+         {
+             union file_directory_info *last_info = NULL;
+ 
+@@ -4763,6 +4798,76 @@ static NTSTATUS resolve_reparse_point( int fd, int root_fd, OBJECT_ATTRIBUTES *a
+ }
+ 
+ 
++/***********************************************************************
++ *           get_symlink_reparse_data
++ *
++ * Build the reparse point data for the symbolic link that a handle was opened for.
++ */
++static NTSTATUS get_symlink_reparse_data( const char *unix_name, void *buffer, ULONG size, ULONG_PTR *ret_size )
++{
++    REPARSE_DATA_BUFFER *data;
++    ULONG print_pos = 4, target_len, print_len, data_size;
++    const char *dir_end;
++    char *target, *path;
++    WCHAR *nt_name;
++    NTSTATUS status;
++    ssize_t len;
++
++    if (!size) return STATUS_INVALID_USER_BUFFER;
++    if (size < sizeof(REPARSE_GUID_DATA_BUFFER)) return STATUS_BUFFER_TOO_SMALL;
++
++    if (!(target = malloc( PATH_MAX ))) return STATUS_NO_MEMORY;
++    if ((len = readlink( unix_name, target, PATH_MAX - 1 )) == -1)
++    {
++        free( target );
++        return errno == EINVAL ? STATUS_NOT_A_REPARSE_POINT : errno_to_status( errno );
++    }
++    target[len] = 0;
++
++    if (target[0] != '/' && (dir_end = strrchr( unix_name, '/' )))
++    {
++        size_t dir_len = dir_end + 1 - unix_name;
++
++        if ((path = malloc( dir_len + len + 1 )))
++        {
++            memcpy( path, unix_name, dir_len );
++            strcpy( path + dir_len, target );
++        }
++        free( target );
++        if (!(target = path)) return STATUS_NO_MEMORY;
++    }
++
++    status = unix_to_nt_file_name( target, &nt_name, FILE_OPEN );
++    free( target );
++    if (status) return status;
++
++    /* the name to show is the one without the \??\ prefix, if there is a drive for it */
++    target_len = wcslen( nt_name );
++    if (target_len < 6 || nt_name[5] != ':') print_pos = 0;
++    print_len = target_len - print_pos;
++
++    data_size = offsetof( REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer.PathBuffer[target_len + print_len] );
++    if (data_size > MAXIMUM_REPARSE_DATA_BUFFER_SIZE || !(data = calloc( 1, data_size )))
++    {
++        free( nt_name );
++        return STATUS_NO_MEMORY;
++    }
++    data->ReparseTag = IO_REPARSE_TAG_SYMLINK;
++    data->ReparseDataLength = data_size - offsetof( REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer );
++    data->SymbolicLinkReparseBuffer.SubstituteNameOffset = print_len * sizeof(WCHAR);
++    data->SymbolicLinkReparseBuffer.SubstituteNameLength = target_len * sizeof(WCHAR);
++    data->SymbolicLinkReparseBuffer.PrintNameLength = print_len * sizeof(WCHAR);
++    memcpy( data->SymbolicLinkReparseBuffer.PathBuffer, nt_name + print_pos, print_len * sizeof(WCHAR) );
++    memcpy( data->SymbolicLinkReparseBuffer.PathBuffer + print_len, nt_name, target_len * sizeof(WCHAR) );
++    free( nt_name );
++
++    *ret_size = min( size, data_size );
++    memcpy( buffer, data, *ret_size );
++    free( data );
++    return size < data_size ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
++}
++
++
+ /***********************************************************************
+  *           find_drive_nt_root
+  */
+@@ -7338,6 +7443,7 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+     int fd, needs_close;
+     ULONG_PTR size = 0;
+     NTSTATUS status;
++    char *link_name = NULL;
+ 
+     TRACE( "(%p,%p,%p,%p,%p,0x%08x,%p,0x%08x,%p,0x%08x)\n",
+            handle, event, apc, apc_context, io, code,
+@@ -7348,6 +7454,7 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+     status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options );
+     if (status && status != STATUS_BAD_DEVICE_TYPE)
+         return status;
++    if (!status && code == FSCTL_GET_REPARSE_POINT) is_dir_symlink( handle, fd, options, &link_name );
+     if (needs_close) close( fd );
+ 
+     ignore_server_ioctl_struct_holes( code, in_buffer, in_size );
+@@ -7416,6 +7523,14 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+         break;
+     }
+ 
++    case FSCTL_GET_REPARSE_POINT:
++        if (!link_name)
++            return server_ioctl_file( handle, event, apc, apc_context, io, code,
++                                      in_buffer, in_size, out_buffer, out_size );
++        status = get_symlink_reparse_data( link_name, out_buffer, out_size, &size );
++        free( link_name );
++        break;
++
+     case FSCTL_SET_SPARSE:
+         TRACE("FSCTL_SET_SPARSE: Ignoring request\n");
+         status = STATUS_SUCCESS;
+diff --git a/dlls/scrrun/filesystem.c b/dlls/scrrun/filesystem.c
+index 8232041..d0e25ed 100644
+--- a/dlls/scrrun/filesystem.c
++++ b/dlls/scrrun/filesystem.c
+@@ -2704,7 +2704,7 @@ static HRESULT WINAPI folder_Delete(IFolder *iface, VARIANT_BOOL force)
+ {
+     struct folder *This = impl_from_IFolder(iface);
+     WCHAR path[MAX_PATH];
+-    DWORD len;
++    DWORD len, attributes;
+     HRESULT hr;
+ 
+     TRACE("(%p)->(%x)\n", This, force);
+@@ -2718,13 +2718,17 @@ static HRESULT WINAPI folder_Delete(IFolder *iface, VARIANT_BOOL force)
+     path[len + 1] = '*';
+     path[len + 2] = 0;
+ 
+-    hr = delete_file(path, len + 2, force);
+-    if (FAILED(hr))
+-        return hr;
++    attributes = GetFileAttributesW(This->path);
++    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_REPARSE_POINT))
++    {
++        hr = delete_file(path, len + 2, force);
++        if (FAILED(hr))
++            return hr;
+ 
+-    hr = delete_folder(path, len + 2, force);
+-    if (FAILED(hr))
+-        return hr;
++        hr = delete_folder(path, len + 2, force);
++        if (FAILED(hr))
++            return hr;
++    }
+ 
+     if (!RemoveDirectoryW(This->path))
+     {
+@@ -3976,16 +3980,19 @@ static HRESULT delete_folder(const WCHAR *folder, DWORD folder_len, VARIANT_BOOL
+         path[len+name_len+1] = '*';
+         path[len+name_len+2] = 0;
+ 
+-        hr = delete_file(path, len+name_len+2, force);
+-        if(FAILED(hr)) {
+-            FindClose(f);
+-            return hr;
+-        }
++        /* only the link goes, not what is in the folder it leads to */
++        if(!(ffd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
++            hr = delete_file(path, len+name_len+2, force);
++            if(FAILED(hr)) {
++                FindClose(f);
++                return hr;
++            }
+ 
+-        hr = delete_folder(path, len+name_len+2, force);
+-        if(FAILED(hr)) {
+-            FindClose(f);
+-            return hr;
++            hr = delete_folder(path, len+name_len+2, force);
++            if(FAILED(hr)) {
++                FindClose(f);
++                return hr;
++            }
+         }
+ 
+         path[len+name_len] = 0;
+diff --git a/dlls/shell32/shlfileop.c b/dlls/shell32/shlfileop.c
+index 3f4d441..52448fd 100644
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -344,6 +344,13 @@ HRESULT WINAPI SHIsFileAvailableOffline(LPCWSTR path, LPDWORD status)
+     return E_FAIL;
+ }
+ 
++static BOOL is_link(const WCHAR *path)
++{
++    DWORD attributes = GetFileAttributesW(path);
++
++    return attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_REPARSE_POINT;
++}
++
+ /**************************************************************************
+  * SHELL_DeleteDirectory()  [internal]
+  *
+@@ -357,6 +364,13 @@ static DWORD SHELL_DeleteDirectoryW(HWND hwnd, LPCWSTR pszDir, BOOL bShowUI)
+     WIN32_FIND_DATAW wfd;
+     WCHAR   szTemp[MAX_PATH];
+ 
++    /* only the link goes, not what is in the folder it leads to */
++    if (is_link(pszDir))
++    {
++        if (bShowUI && !SHELL_ConfirmDialogW(hwnd, ASK_DELETE_FOLDER, pszDir, NULL)) return ERROR_SUCCESS;
++        return SHNotifyRemoveDirectoryW(pszDir);
++    }
++
+     PathCombineW(szTemp, pszDir, L"*");
+     hFind = FindFirstFileW(szTemp, &wfd);
+ 
+@@ -1151,6 +1165,20 @@ static DWORD copy_move_dir(FILE_OPERATION *op, const WCHAR *dir, const WCHAR *ta
+     if (op->req->fFlags & FOF_FILESONLY)
+         return ERROR_SUCCESS;
+ 
++    /* a link moves by itself, what is in the folder it leads to stays there */
++    if (op->req->wFunc == FO_MOVE && is_link(dir))
++    {
++        if (MoveFileExW(dir, target, 0)) return ERROR_SUCCESS;
++        if ((ret = GetLastError()) != ERROR_NOT_SAME_DEVICE) return ret;
++
++        /* another drive gets a copy of the folder instead */
++        op->req->wFunc = FO_COPY;
++        ret = copy_move_dir(op, dir, target);
++        op->req->wFunc = FO_MOVE;
++        if (ret == ERROR_SUCCESS && !RemoveDirectoryW(dir)) ret = GetLastError();
++        return ret;
++    }
++
+     PathCombineW(buffer, dir, L"*.*");
+     file_entry_init(&from_dir, buffer, INVALID_FILE_ATTRIBUTES, TRUE);
+     file_entry_init(&to_dir, target, GetFileAttributesW(target), FALSE);
+diff --git a/programs/cmd/builtins.c b/programs/cmd/builtins.c
+index 04a0d9a..57f8ac9 100644
+--- a/programs/cmd/builtins.c
++++ b/programs/cmd/builtins.c
+@@ -1493,7 +1493,9 @@ static BOOL WCMD_delete_one (const WCHAR *thisArg) {
+         DIRECTORY_STACK *lastEntry = NULL;
+ 
+         do {
++          /* what is in the folder that a link leads to stays */
+           if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
++              !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+               (lstrcmpW(fd.cFileName, L"..") != 0) && (lstrcmpW(fd.cFileName, L".") != 0)) {
+ 
+             DIRECTORY_STACK *nextDir;
+diff --git a/programs/cmd/directory.c b/programs/cmd/directory.c
+index abc0f0d..45499d5 100644
+--- a/programs/cmd/directory.c
++++ b/programs/cmd/directory.c
+@@ -235,6 +235,18 @@ static void WCMD_getfileowner(WCHAR *filename, WCHAR *owner, int ownerlen) {
+     return;
+ }
+ 
++/* the name does not have to end with a null; the other one can follow right behind it */
++static void print_reparse_name(const WCHAR *buffer, USHORT offset, USHORT len)
++{
++    WCHAR *name;
++
++    if (!(name = malloc(len + sizeof(WCHAR)))) return;
++    memcpy(name, buffer + offset / sizeof(WCHAR), len);
++    name[len / sizeof(WCHAR)] = 0;
++    WCMD_output(L" [%1]", name);
++    free(name);
++}
++
+ static void output_reparse_target(const WCHAR *dir, const WCHAR *filename)
+ {
+     char buffer[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
+@@ -257,13 +269,13 @@ static void output_reparse_target(const WCHAR *dir, const WCHAR *filename)
+     {
+         if (data->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
+         {
+-            size_t offset = data->MountPointReparseBuffer.PrintNameOffset / sizeof(WCHAR);
+-            WCMD_output(L" [%1]", data->MountPointReparseBuffer.PathBuffer + offset);
++            print_reparse_name(data->MountPointReparseBuffer.PathBuffer,
++                    data->MountPointReparseBuffer.PrintNameOffset, data->MountPointReparseBuffer.PrintNameLength);
+         }
+         else if (data->ReparseTag == IO_REPARSE_TAG_SYMLINK)
+         {
+-            size_t offset = data->SymbolicLinkReparseBuffer.PrintNameOffset / sizeof(WCHAR);
+-            WCMD_output(L" [%1]", data->SymbolicLinkReparseBuffer.PathBuffer + offset);
++            print_reparse_name(data->SymbolicLinkReparseBuffer.PathBuffer,
++                    data->SymbolicLinkReparseBuffer.PrintNameOffset, data->SymbolicLinkReparseBuffer.PrintNameLength);
+         }
+     }
+     else
+diff --git a/server/fd.c b/server/fd.c
+index 523cb55..44efd80 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -1106,13 +1106,52 @@ static void device_destroy( struct object *obj )
+ /****************************************************************/
+ /* inode functions */
+ 
++/* the links in dosdevices are drives ("c:") and their devices ("c::") */
++static int is_drive_name( const char *name )
++{
++    const char *base = strrchr( name, '/' );
++
++    base = base ? base + 1 : name;
++    return base[0] && base[1] == ':' && (!base[2] || (base[2] == ':' && !base[3]));
++}
++
++/* get the real name of a file; when the link itself was asked for, only the folders before it are resolved */
++static char *get_real_name( const char *path, unsigned int options )
++{
++    char *dir, *real, *name, *ret = NULL;
++    struct stat st;
++    size_t len;
++
++    if (!(options & FILE_OPEN_REPARSE_POINT) || !(dir = strdup( path ))) return realpath( path, NULL );
++
++    for (len = strlen( dir ); len > 1 && dir[len - 1] == '/'; len--) dir[len - 1] = 0;
++    if (lstat( dir, &st ) || !S_ISLNK( st.st_mode ) || is_drive_name( dir ) || !(name = strrchr( dir, '/' )))
++    {
++        free( dir );
++        return realpath( path, NULL );
++    }
++    *name++ = 0;
++    if ((real = realpath( *dir ? dir : "/", NULL )) && (ret = malloc( strlen( real ) + strlen( name ) + 2 )))
++        sprintf( ret, "%s/%s", strcmp( real, "/" ) ? real : "", name );
++    free( real );
++    free( dir );
++    return ret;
++}
++
++/* check if a name from get_real_name() is that of a link */
++static int is_link_name( const char *name )
++{
++    struct stat st;
++    return name && !lstat( name, &st ) && S_ISLNK( st.st_mode );
++}
++
+ static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
+ {
+     /* make sure it is still the same file */
+     struct stat st;
+     if (!stat( fd->unix_name, &st ) && st.st_dev == inode->device->dev && st.st_ino == inode->ino)
+     {
+-        if (S_ISDIR(st.st_mode)) rmdir( fd->unix_name );
++        if (S_ISDIR(st.st_mode) && !is_link_name( fd->unix_name )) rmdir( fd->unix_name );
+         else unlink( fd->unix_name );
+     }
+ }
+@@ -1225,9 +1264,9 @@ static void inode_add_closed_fd( struct inode *inode, struct closed_fd *fd )
+         list_add_head( &inode->closed, &fd->entry );
+     }
+     else if ((fd->disp_flags & FILE_DISPOSITION_DELETE) &&
+-        (fd->disp_flags & FILE_DISPOSITION_POSIX_SEMANTICS))
++        ((fd->disp_flags & FILE_DISPOSITION_POSIX_SEMANTICS) || is_link_name( fd->unix_name )))
+     {
+-        /* close the fd and unlink it at once */
++        /* close the fd and unlink it at once; a link does not wait for others that use the file it leads to */
+         if (fd->unix_fd != -1) close( fd->unix_fd );
+         unlink_closed_fd( inode, fd );
+         free( fd->unix_name );
+@@ -1988,6 +2027,12 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+         flags &= ~(O_CREAT | O_EXCL | O_TRUNC);
+     }
+ 
++    /* a link that is opened itself makes room for the new file; what it leads to stays as it is */
++    if ((options & FILE_OPEN_REPARSE_POINT) && (flags & O_CREAT) && (flags & O_TRUNC) &&
++        is_link_name( name ) && !is_drive_name( name ) &&
++        (stat( name, &st ) ? errno == ENOENT : S_ISREG( st.st_mode )))
++        unlink( name );
++
+     if ((access & FILE_UNIX_WRITE_ACCESS) && !(options & FILE_DIRECTORY_FILE))
+     {
+         if (access & FILE_UNIX_READ_ACCESS) rw_mode = O_RDWR;
+@@ -2033,7 +2078,7 @@ skip_open_fail:
+     fd->unix_name = NULL;
+     if ((path = dup_fd_name( root, name )))
+     {
+-        fd->unix_name = realpath( path, NULL );
++        fd->unix_name = get_real_name( path, options );
+         free( path );
+     }
+ 
+@@ -2060,7 +2105,8 @@ skip_open_fail:
+ 
+         if ((path = dup_fd_name( root, name )))
+         {
+-            fd->unix_name = realpath( path, NULL );
++            free( fd->unix_name );
++            fd->unix_name = get_real_name( path, options );
+             free( path );
+         }
+ 
+@@ -2092,7 +2138,7 @@ skip_open_fail:
+ 
+         /* can't unlink files if we don't have permission to access */
+         if ((options & FILE_DELETE_ON_CLOSE) && !(flags & O_CREAT) &&
+-            !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)))
++            !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) && !is_link_name( fd->unix_name ))
+         {
+             set_error( STATUS_CANNOT_DELETE );
+             goto error;
+@@ -2393,6 +2439,7 @@ static int is_dir_empty( int fd )
+         return -1;
+     }
+ 
++    rewinddir( dir );  /* the position is shared with the other uses of the directory */
+     empty = 1;
+     while (empty && (de = readdir( dir )))
+     {
+@@ -2511,6 +2558,7 @@ static int xattr_fremove( int filedes, const char *name )
+ 
+ static void set_reparse_point( struct fd *fd, struct async *async )
+ {
++    const REPARSE_DATA_BUFFER *data = get_req_data();
+     char *reparse_name;
+     struct stat st;
+     size_t len;
+@@ -2527,7 +2575,16 @@ static void set_reparse_point( struct fd *fd, struct async *async )
+         return;
+     }
+ 
+-    if (S_ISDIR(st.st_mode) && !is_dir_empty( fd->unix_fd ))
++    /* the data would end up on what the link leads to */
++    if (is_link_name( fd->unix_name ))
++    {
++        set_error( STATUS_ACCESS_DENIED );
++        return;
++    }
++
++    /* the tag tells if a directory with such data can have files */
++    if (S_ISDIR(st.st_mode) && !is_dir_empty( fd->unix_fd ) &&
++        !(get_req_data_size() >= sizeof(data->ReparseTag) && IsReparseTagDirectory( data->ReparseTag )))
+     {
+         set_error( STATUS_DIRECTORY_NOT_EMPTY );
+         return;
+@@ -2825,7 +2882,7 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
+         return;
+     }
+ 
+-    if (flags & FILE_DISPOSITION_DELETE)
++    if ((flags & FILE_DISPOSITION_DELETE) && !is_link_name( fd->unix_name ))
+     {
+         struct fd *fd_ptr;
+ 
+@@ -2886,6 +2943,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+     struct inode *inode;
+     struct stat st, st2;
+     char *name;
++    int is_link;
+     const unsigned int replace = flags & FILE_RENAME_REPLACE_IF_EXISTS;
+ 
+     if (!fd->inode || !fd->unix_name)
+@@ -2929,9 +2987,20 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+         goto failed;
+     }
+ 
++    is_link = is_link_name( name );
++
+     if (!stat( name, &st ))
+     {
+-        if (!fstat( fd->unix_fd, &st2 ) && st.st_ino == st2.st_ino && st.st_dev == st2.st_dev)
++        int is_same = !fstat( fd->unix_fd, &st2 ) && st.st_ino == st2.st_ino && st.st_dev == st2.st_dev;
++
++        /* a link is not the same as the file it leads to, or as another link to that file */
++        if (is_same && (is_link || is_link_name( fd->unix_name )))
++        {
++            char *real_name = get_real_name( name, FILE_OPEN_REPARSE_POINT );
++            is_same = real_name && !strcmp( real_name, fd->unix_name );
++            free( real_name );
++        }
++        if (is_same)
+         {
+             if (create_link && !replace) set_error( STATUS_OBJECT_NAME_COLLISION );
+             free( name );
+@@ -2952,15 +3021,15 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+         }
+ 
+         /* read-only files cannot be replaced */
+-        if (!(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) &&
++        if (!is_link && !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) &&
+             !(flags & FILE_RENAME_IGNORE_READONLY_ATTRIBUTE))
+         {
+             set_error( STATUS_ACCESS_DENIED );
+             goto failed;
+         }
+ 
+-        /* can't replace an opened file */
+-        if ((inode = get_inode( st.st_dev, st.st_ino, -1 )))
++        /* can't replace an opened file; a link does not count as opened when the file it leads to is */
++        if (!is_link && (inode = get_inode( st.st_dev, st.st_ino, -1 )))
+         {
+             int is_empty = list_empty( &inode->open );
+             release_object( inode );
+@@ -2982,6 +3051,11 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+             }
+         }
+     }
++    else if (is_link && !replace)  /* it leads nowhere, but it is there */
++    {
++        set_error( STATUS_OBJECT_NAME_COLLISION );
++        goto failed;
++    }
+ 
+     if (create_link)
+     {
+@@ -2997,7 +3071,8 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+         goto failed;
+     }
+ 
+-    if (is_file_executable( fd->unix_name ) != is_file_executable( name ) && !fstat( fd->unix_fd, &st ))
++    is_link = is_link_name( name );
++    if (!is_link && is_file_executable( fd->unix_name ) != is_file_executable( name ) && !fstat( fd->unix_fd, &st ))
+     {
+         if (is_file_executable( name ))
+             /* set executable bit where read bit is set */
+@@ -3010,7 +3085,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+     free( fd->nt_name );
+     fd->nt_name = dup_nt_name( root, nt_name, &fd->nt_namelen );
+     free( fd->unix_name );
+-    fd->closed->unix_name = fd->unix_name = realpath( name, NULL );
++    fd->closed->unix_name = fd->unix_name = get_real_name( name, is_link ? FILE_OPEN_REPARSE_POINT : 0 );
+     free( name );
+     if (!fd->unix_name)
+         set_error( STATUS_NO_MEMORY );

@@ -74,6 +74,12 @@ impl Place {
         }
     }
 
+    /// Whether the item at `uri` is listed here: directly in this folder (search results find it by themselves).
+    #[must_use]
+    pub fn lists(&self, uri: &str) -> bool {
+        self.file().is_some_and(|folder| gio::File::for_uri(uri).has_parent(Some(&folder)))
+    }
+
     /// Whether it is the Recycle Bin.
     #[must_use]
     pub fn is_trash(&self) -> bool {
@@ -258,6 +264,21 @@ mod tests {
 
     fn drives() -> Vec<DriveInfo> {
         vec![drive('C', "Local Disk", "/"), drive('E', "USB DISK", "/run/media/u/USB")]
+    }
+
+    #[test]
+    fn an_item_is_listed_only_in_the_folder_it_is_in() {
+        let downloads = Place::path(Path::new("/home/u/Downloads"));
+        assert!(downloads.lists("file:///home/u/Downloads/photos"));
+        assert!(downloads.lists("file:///home/u/Downloads/G%C3%A4rten%20100%25"));
+        assert!(!downloads.lists("file:///home/u/Downloads/photos/one.jpg"), "deeper");
+        assert!(!downloads.lists("file:///home/u/Downloads"), "the folder itself");
+        assert!(!downloads.lists("file:///home/u/Downloads2/photos"));
+        assert!(Place::path(Path::new("/")).lists("file:///etc"));
+        let search = Place::Search { root: "file:///home/u/Downloads".to_owned(), query: "x".to_owned() };
+        for place in [Place::Home, Place::Settings, Place::Network(None), search] {
+            assert!(!place.lists("file:///home/u/Downloads/photos"), "{place:?}");
+        }
     }
 
     #[test]

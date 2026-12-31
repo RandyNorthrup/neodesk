@@ -866,9 +866,11 @@ fn encode_reg_logfontw(face: &str, height_px: i32, font_weight: i32) -> String {
 }
 
 /// Fonts that Windows apps take characters from which the font of the text does not have, in this order
-/// (`FontLink\SystemLink`, `file,family`). All but the last one come with `noto-fonts` and `noto-fonts-cjk`. The emoji are
-/// last because some of them are plain symbols in the fonts before (#194).
-const LINKED_FONTS: [&str; 74] = [
+/// (`FontLink\SystemLink`, `file,family`). The first 73 come with `noto-fonts` and `noto-fonts-cjk`; `NeoDesk Emoji`
+/// follows them because some emoji are plain symbols in Noto (#194); `Plangothic P1` and `Plangothic P2`
+/// (`plangothic-fonts-neodesk`) sit strictly last for CJK Unified Ideographs Extensions B–I (`U+20000`–`U+3FFFF`) so
+/// they never shadow BMP CJK in Noto or emoji in `NeoDesk Emoji` (#200).
+const LINKED_FONTS: [&str; 76] = [
     "NotoSansCJK-Regular.ttc,Noto Sans CJK JP",
     "NotoSansCJK-Regular.ttc,Noto Sans CJK SC",
     "NotoSansCJK-Regular.ttc,Noto Sans CJK KR",
@@ -943,6 +945,8 @@ const LINKED_FONTS: [&str; 74] = [
     "NotoSansSiddham-Regular.ttf,Noto Sans Siddham",
     "NotoSerifDivesAkuru-Regular.ttf,Noto Serif Dives Akuru",
     "NeoDeskEmoji.ttf,NeoDesk Emoji",
+    "PlangothicP1-Regular.ttf,Plangothic P1",
+    "PlangothicP2-Regular.ttf,Plangothic P2",
 ];
 
 /// Generate a pure-text `.reg` file configuring graphics driver (`wayland`/`x11`), disabling
@@ -2089,6 +2093,19 @@ mod tests {
         }
         let emoji = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/os/fonts/neodesk-win/wine/NeoDeskEmoji.ttf");
         assert!(emoji.is_file());
+        let noto_cjk =
+            LINKED_FONTS.iter().position(|e| e.starts_with("NotoSansCJK-Regular.ttc,")).expect("Noto Sans CJK entry");
+        let emoji_pos =
+            LINKED_FONTS.iter().position(|e| *e == "NeoDeskEmoji.ttf,NeoDesk Emoji").expect("NeoDesk Emoji entry");
+        let p1 = LINKED_FONTS
+            .iter()
+            .position(|e| *e == "PlangothicP1-Regular.ttf,Plangothic P1")
+            .expect("Plangothic P1 entry");
+        let p2 = LINKED_FONTS
+            .iter()
+            .position(|e| *e == "PlangothicP2-Regular.ttf,Plangothic P2")
+            .expect("Plangothic P2 entry");
+        assert!(noto_cjk < emoji_pos && emoji_pos < p1 && p1 < p2);
     }
 
     #[test]
