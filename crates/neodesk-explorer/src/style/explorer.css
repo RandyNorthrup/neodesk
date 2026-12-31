@@ -1058,7 +1058,46 @@ window.explorer-dialog headerbar {
   background: transparent;
   box-shadow: none;
   border-bottom: 1px solid var(--DividerStrokeColorDefaultBrush);
-  color: var(--TextFillColorPrimary);
+  color: var(--TextFillColorPrimaryBrush);
+}
+
+window.explorer-chooser headerbar {
+  background: var(--SolidBackgroundFillColorSecondaryBrush);
+  box-shadow: none;
+  border-bottom: 1px solid var(--DividerStrokeColorDefaultBrush);
+  color: var(--TextFillColorPrimaryBrush);
+}
+
+window.explorer-chooser headerbar windowcontrols > button {
+  color: var(--TextFillColorPrimaryBrush);
+}
+
+window.explorer dropdown popover > contents {
+  background: var(--AcrylicBackgroundFillColorDefaultBrush-TintColor);
+  border: 1px solid var(--SurfaceStrokeColorDefaultBrush);
+  border-radius: var(--OverlayCornerRadius);
+  padding: 4px;
+  color: var(--MenuFlyoutItemForeground);
+}
+
+window.explorer dropdown popover scrolledwindow,
+window.explorer dropdown popover listview {
+  background: transparent;
+  color: var(--MenuFlyoutItemForeground);
+}
+
+window.explorer dropdown popover listview > row {
+  background: transparent;
+  color: var(--MenuFlyoutItemForeground);
+  border-radius: var(--ControlCornerRadius);
+  padding: 6px 10px;
+  min-height: 28px;
+}
+
+window.explorer dropdown popover listview > row:hover,
+window.explorer dropdown popover listview > row:selected {
+  background: var(--MenuFlyoutItemBackgroundPointerOver);
+  color: var(--MenuFlyoutItemForegroundPointerOver);
 }
 
 window.explorer-dialog entry,

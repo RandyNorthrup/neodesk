@@ -28,6 +28,8 @@ PORTAL_BUS = "org.freedesktop.impl.portal.desktop.neodesk"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
 CHOOSER_IFACE = "org.freedesktop.impl.portal.FileChooser"
 REQUEST_IFACE = "org.freedesktop.impl.portal.Request"
+NEODESK_CHOOSER_IFACE = "org.neodesk.FileChooser"
+NEODESK_REQUEST_IFACE = "org.neodesk.FileChooser.Request"
 CALL_TIMEOUT_MS = 15_000
 JOIN_TIMEOUT_S = 20.0
 RESPONSE_OK = 0
@@ -247,5 +249,204 @@ def test_file_chooser_open_save_cancel_and_request_close(tmp_path: Path) -> None
             assert code == RESPONSE_OTHER
             assert results == {}
             assert explorer.wait(lambda: "Remote Close" not in explorer.titles())
+        finally:
+            bus.close_sync(None)
+
+
+def _start_neodesk_choose(
+    env: dict[str, str],
+    title: str,
+    options: dict[str, GLib.Variant],
+) -> tuple[threading.Thread, dict[str, Any], threading.Event]:
+    """Invoke ``org.neodesk.FileChooser.Choose`` and wait for its ``Response`` signal on a worker thread."""
+    box: dict[str, Any] = {}
+    ready = threading.Event()
+
+    def run() -> None:
+        bus = _session_bus(env)
+        loop = GLib.MainLoop()
+        got: dict[str, Any] = {}
+        sub_id = 0
+        try:
+
+            def on_response(
+                _conn: Gio.DBusConnection,
+                _sender: str | None,
+                path: str,
+                _iface: str,
+                _sig: str,
+                params: GLib.Variant,
+            ) -> None:
+                if path == box.get("request_path"):
+                    got["result"] = params.unpack()
+                    loop.quit()
+
+            sub_id = bus.signal_subscribe(
+                PORTAL_BUS,
+                NEODESK_REQUEST_IFACE,
+                "Response",
+                None,
+                None,
+                Gio.DBusSignalFlags.NONE,
+                on_response,
+            )
+            reply = bus.call_sync(
+                PORTAL_BUS,
+                PORTAL_PATH,
+                NEODESK_CHOOSER_IFACE,
+                "Choose",
+                GLib.Variant("(ssa{sv})", ("", title, options)),
+                GLib.VariantType("(o)"),
+                Gio.DBusCallFlags.NONE,
+                CALL_TIMEOUT_MS,
+                None,
+            )
+            box["request_path"] = str(reply.unpack()[0])
+            ready.set()
+
+            timed_out = False
+
+            def on_timeout() -> bool:
+                nonlocal timed_out
+                timed_out = True
+                loop.quit()
+                return False
+
+            timeout_id = GLib.timeout_add(int(JOIN_TIMEOUT_S * 1000), on_timeout)
+            loop.run()
+            if not timed_out:
+                GLib.source_remove(timeout_id)
+            if "result" in got:
+                box["result"] = got["result"]
+            else:
+                box["error"] = TimeoutError(f"timed out waiting for Response on {box['request_path']}")
+        except Exception as exc:  # noqa: BLE001 - capture D-Bus thread error to re-raise on test thread
+            box["error"] = exc
+            ready.set()
+        finally:
+            if sub_id:
+                bus.signal_unsubscribe(sub_id)
+            bus.close_sync(None)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    assert ready.wait(timeout=JOIN_TIMEOUT_S), "Choose() did not return a request object path"
+    return thread, box, ready
+
+
+def test_neodesk_chooser_focus_nonexistent_quotes_and_sender_isolation(tmp_path: Path) -> None:
+    """Typing starts in File name / Folder, allow_nonexistent and quoted names round-trip, and Close checks sender."""
+    with explorer_driver.running(tmp_path, open_window=False) as explorer:
+        bus = _session_bus(explorer.shell.env)
+        try:
+            assert explorer.wait(lambda: _wait_bus_name(bus, PORTAL_BUS)), "portal bus name was never owned"
+            docs = explorer.home / "Documents"
+            md_filter = GLib.Variant("a(sa(us))", [("Markdown", [(0, "*.md")])])
+
+            # 1. Open dialog: typing a file hidden by *.md works right away without clicking File name first.
+            t, box, _ = _start_neodesk_choose(
+                explorer.shell.env,
+                "Open Hidden File",
+                {
+                    "is_save": GLib.Variant("b", False),
+                    "current_folder": _byte_path(docs),
+                    "filters": md_filter,
+                    "windows_paths": GLib.Variant("b", True),
+                },
+            )
+            _wait_window(explorer, "Open Hidden File", lambda: explorer.has("notes.md"))
+            assert not explorer.has("report.txt"), "glob filter *.md should hide report.txt from the list"
+            explorer.type("report.txt")
+            explorer.key("Return")
+            code, results = _finish_call(t, box)
+            assert code == RESPONSE_OK
+            assert results["uris"] == [(docs / "report.txt").as_uri()]
+            assert "quoted" not in results
+
+            # 2. Open dialog with allow_nonexistent accepts a typed name that does not exist on disk.
+            t, box, _ = _start_neodesk_choose(
+                explorer.shell.env,
+                "Open Nonexistent",
+                {
+                    "is_save": GLib.Variant("b", False),
+                    "allow_nonexistent": GLib.Variant("b", True),
+                    "current_folder": _byte_path(docs),
+                    "windows_paths": GLib.Variant("b", True),
+                },
+            )
+            _wait_window(explorer, "Open Nonexistent", lambda: explorer.has("notes.md"))
+            explorer.type("nofile.q")
+            explorer.key("Return")
+            code, results = _finish_call(t, box)
+            assert code == RESPONSE_OK
+            assert results["uris"] == [(docs / "nofile.q").as_uri()]
+
+            # 3. Save dialog with caller_handles_extension + caller_handles_overwrite strips quotes,
+            #    sets quoted=True, and does not append *.md.
+            t, box, _ = _start_neodesk_choose(
+                explorer.shell.env,
+                "Save Quoted",
+                {
+                    "is_save": GLib.Variant("b", True),
+                    "caller_handles_extension": GLib.Variant("b", True),
+                    "caller_handles_overwrite": GLib.Variant("b", True),
+                    "windows_paths": GLib.Variant("b", True),
+                    "current_folder": _byte_path(docs),
+                    "filters": md_filter,
+                },
+            )
+            _wait_window(explorer, "Save Quoted", lambda: explorer.has("Save", "button"))
+            explorer.type('"quoted.zz"')
+            explorer.key("Return")
+            code, results = _finish_call(t, box)
+            assert code == RESPONSE_OK
+            assert results["uris"] == [(docs / "quoted.zz").as_uri()]
+            assert results.get("quoted") is True
+
+            # 4. Folder picker starts focused in Folder: so typing Projects selects Documents/Projects.
+            t, box, _ = _start_neodesk_choose(
+                explorer.shell.env,
+                "Pick Folder Typed",
+                {
+                    "is_save": GLib.Variant("b", False),
+                    "directory": GLib.Variant("b", True),
+                    "current_folder": _byte_path(docs),
+                    "windows_paths": GLib.Variant("b", True),
+                },
+            )
+            _wait_window(explorer, "Pick Folder Typed", lambda: explorer.has("Projects"))
+            explorer.type("Projects")
+            explorer.key("Return")
+            code, results = _finish_call(t, box)
+            assert code == RESPONSE_OK
+            assert results["uris"] == [(docs / "Projects").as_uri()]
+
+            # 5. A different bus peer cannot Close() another caller's request.
+            t, box, _ = _start_neodesk_choose(
+                explorer.shell.env,
+                "Protected Request",
+                {
+                    "is_save": GLib.Variant("b", False),
+                    "current_folder": _byte_path(docs),
+                },
+            )
+            _wait_window(explorer, "Protected Request", lambda: explorer.has("Cancel", "button"))
+            req_path = box["request_path"]
+            with pytest.raises(GLib.Error):
+                bus.call_sync(
+                    PORTAL_BUS,
+                    req_path,
+                    NEODESK_REQUEST_IFACE,
+                    "Close",
+                    None,
+                    None,
+                    Gio.DBusCallFlags.NONE,
+                    CALL_TIMEOUT_MS,
+                    None,
+                )
+            _click_button(explorer, "Cancel")
+            code, results = _finish_call(t, box)
+            assert code == RESPONSE_CANCELLED
+            assert results == {}
         finally:
             bus.close_sync(None)

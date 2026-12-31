@@ -21,7 +21,9 @@ use crate::chrome;
 use crate::dialogs;
 use crate::mica::Mica;
 use crate::model::FilterFn;
-use crate::portal::{self, ChoiceOption, ChooserKind, ChooserOutcome, ChooserRequest, FileFilter};
+use crate::portal::{
+    self, ChoiceOption, ChooserKind, ChooserOutcome, ChooserPolicy, ChooserRequest, FileFilter, PathSyntax,
+};
 use crate::services::{Change, Services};
 use crate::sidebar::{self, Entry, Sidebar};
 use crate::strings;
@@ -63,6 +65,7 @@ pub struct ChooserWindow {
     back_btn: gtk::Button,
     forward_btn: gtk::Button,
     up_btn: gtk::Button,
+    crumb_scroller: gtk::ScrolledWindow,
     crumbs: gtk::Box,
     path_entry: gtk::Entry,
     search_entry: gtk::Entry,
@@ -74,6 +77,8 @@ pub struct ChooserWindow {
     mica: Rc<Mica>,
     done: RefCell<Option<DoneCallback>>,
     closed_by_portal: Cell<bool>,
+    name_edited_by_user: Cell<bool>,
+    updating_name_entry: Cell<bool>,
     me: RefCell<Weak<ChooserWindow>>,
 }
 
@@ -124,6 +129,7 @@ struct HeaderWidgets {
     back_btn: gtk::Button,
     forward_btn: gtk::Button,
     up_btn: gtk::Button,
+    crumb_scroller: gtk::ScrolledWindow,
     crumbs: gtk::Box,
     path_entry: gtk::Entry,
     search_entry: gtk::Entry,
@@ -197,6 +203,7 @@ impl ChooserWindow {
             back_btn: header.back_btn,
             forward_btn: header.forward_btn,
             up_btn: header.up_btn,
+            crumb_scroller: header.crumb_scroller,
             crumbs: header.crumbs,
             path_entry: header.path_entry,
             search_entry: header.search_entry,
@@ -208,6 +215,8 @@ impl ChooserWindow {
             mica,
             done: RefCell::new(Some(Box::new(on_done))),
             closed_by_portal: Cell::new(false),
+            name_edited_by_user: Cell::new(false),
+            updating_name_entry: Cell::new(false),
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
@@ -226,23 +235,48 @@ impl ChooserWindow {
         );
         this.wire_events();
         this.apply_filter();
+        this.wire_presentation();
+        this
+    }
 
-        if let Some(parent_handle) = this.request.wayland_parent_handle().map(str::to_owned) {
-            this.window.connect_map(move |win| {
-                let _ = attach_wayland_parent(win, &parent_handle);
+    fn wire_presentation(self: &Rc<Self>) {
+        let parent_handle = self.request.wayland_parent_handle().map(str::to_owned);
+        let weak_map = Rc::downgrade(self);
+        self.window.connect_map(move |win| {
+            if let Some(handle) = parent_handle.as_deref() {
+                let _ = attach_wayland_parent(win, handle);
+            }
+            if let Some(this) = weak_map.upgrade() {
+                this.scroll_crumbs_to_end();
+            }
+        });
+        if self.request.kind != ChooserKind::SaveFiles {
+            let focused_once = Cell::new(false);
+            let weak_active = Rc::downgrade(self);
+            self.window.connect_is_active_notify(move |win| {
+                if win.is_active()
+                    && !focused_once.replace(true)
+                    && let Some(this) = weak_active.upgrade()
+                    && !this.name_edited_by_user.get()
+                {
+                    this.focus_name_entry();
+                }
             });
         }
 
-        let start_dir = this.request.initial_folder().unwrap_or_else(|| this.services.dirs.home.clone());
-        this.tab.navigate(Place::path(&start_dir));
-        this.sync_primary_sensitivity();
-        this.window.present();
-        if this.request.kind == ChooserKind::SaveFile {
-            this.focus_save_name();
+        let start_dir = self.request.initial_folder().unwrap_or_else(|| self.services.dirs.home.clone());
+        self.tab.navigate(Place::path(&start_dir));
+        self.sync_primary_sensitivity();
+        if self.request.kind == ChooserKind::SaveFiles {
+            self.window.present();
+            self.tab.focus_view();
         } else {
-            this.tab.focus_view();
+            // Set initial focus before and after `present()` so typing immediately lands in
+            // "File name:" / "Folder:" for Open, Save, and folder picker dialogs alike.
+            self.focus_name_entry();
+            self.window.present();
+            self.focus_name_entry();
         }
-        this
     }
 
     /// Close the window because the portal invoked `org.freedesktop.impl.portal.Request.Close()`.
@@ -335,6 +369,9 @@ impl ChooserWindow {
         let weak = Rc::downgrade(self);
         self.name_entry.connect_changed(move |_| {
             if let Some(this) = weak.upgrade() {
+                if !this.updating_name_entry.get() {
+                    this.name_edited_by_user.set(true);
+                }
                 this.sync_primary_sensitivity();
             }
         });
@@ -438,6 +475,9 @@ impl ChooserWindow {
         let keep = Rc::clone(self);
         self.window.connect_close_request(move |_| {
             if !keep.closed_by_portal.get() {
+                let display = WidgetExt::display(&keep.window);
+                keep.window.set_visible(false);
+                display.flush();
                 keep.finish(ChooserOutcome::Cancelled);
             }
             glib::Propagation::Proceed
@@ -478,14 +518,30 @@ impl ChooserWindow {
             sidebar.select(&place);
         }
         self.rebuild_breadcrumbs();
-        if self.request.directory || self.request.kind == ChooserKind::SaveFiles {
+        if self.request.directory {
             let dir = self.current_dir();
             let label = dir
                 .file_name()
                 .map_or_else(|| dir.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
-            self.name_entry.set_text(&label);
+            self.name_entry.set_placeholder_text(Some(&label));
+            if !self.name_edited_by_user.get() {
+                self.set_name_entry_auto("");
+            }
+        } else if self.request.kind == ChooserKind::SaveFiles && !self.name_edited_by_user.get() {
+            let dir = self.current_dir();
+            let label = dir
+                .file_name()
+                .map_or_else(|| dir.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+            self.set_name_entry_auto(&label);
         }
         self.sync_primary_sensitivity();
+    }
+
+    fn set_name_entry_auto(&self, text: &str) {
+        self.updating_name_entry.set(true);
+        self.name_entry.set_text(text);
+        self.updating_name_entry.set(false);
+        self.name_edited_by_user.set(false);
     }
 
     fn rebuild_breadcrumbs(&self) {
@@ -510,6 +566,16 @@ impl ChooserWindow {
             });
             self.crumbs.append(&btn);
         }
+        self.scroll_crumbs_to_end();
+    }
+
+    fn scroll_crumbs_to_end(&self) {
+        let scroller = self.crumb_scroller.clone();
+        glib::idle_add_local_once(move || {
+            let adj = scroller.hadjustment();
+            let target = (adj.upper() - adj.page_size()).max(adj.lower());
+            adj.set_value(target);
+        });
     }
 
     fn begin_path_edit(&self) {
@@ -531,32 +597,28 @@ impl ChooserWindow {
         match self.request.kind {
             ChooserKind::OpenFile if self.request.directory => {
                 if let Some(folder) = selected.iter().find(|i| i.is_dir) {
-                    self.name_entry.set_text(&folder.name);
-                } else {
-                    let dir = self.current_dir();
-                    let label = dir
-                        .file_name()
-                        .map_or_else(|| dir.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
-                    self.name_entry.set_text(&label);
+                    self.set_name_entry_auto(&folder.name);
+                } else if !self.name_edited_by_user.get() {
+                    self.set_name_entry_auto("");
                 }
             }
             ChooserKind::OpenFile => {
                 let files: Vec<&str> = selected.iter().filter(|i| !i.is_dir).map(|i| i.name.as_str()).collect();
                 if files.len() == 1 {
-                    self.name_entry.set_text(files[0]);
+                    self.set_name_entry_auto(files[0]);
                 } else if files.len() > 1 {
                     let quoted: Vec<String> = files.iter().map(|n| format!("\"{n}\"")).collect();
-                    self.name_entry.set_text(&quoted.join(" "));
+                    self.set_name_entry_auto(&quoted.join(" "));
                 }
             }
             ChooserKind::SaveFile => {
                 if let Some(file) = selected.iter().find(|i| !i.is_dir) {
-                    self.name_entry.set_text(&file.name);
+                    self.set_name_entry_auto(&file.name);
                 }
             }
             ChooserKind::SaveFiles => {
                 if let Some(folder) = selected.iter().find(|i| i.is_dir) {
-                    self.name_entry.set_text(&folder.name);
+                    self.set_name_entry_auto(&folder.name);
                 }
             }
         }
@@ -575,11 +637,11 @@ impl ChooserWindow {
             && !self.request.directory
             && let Some(path) = &item.path
         {
-            self.accept_paths(std::slice::from_ref(path));
+            self.accept_paths(std::slice::from_ref(path), false);
         } else if self.request.kind == ChooserKind::SaveFile {
-            self.name_entry.set_text(&item.name);
+            self.set_name_entry_auto(&item.name);
             if let Some(path) = &item.path {
-                self.confirm_save_path(path.clone());
+                self.confirm_save_path(path.clone(), false);
             } else {
                 self.confirm();
             }
@@ -596,15 +658,19 @@ impl ChooserWindow {
         self.primary_btn.set_sensitive(ready);
     }
 
-    fn focus_save_name(&self) {
+    fn focus_name_entry(&self) {
         let text = self.name_entry.text();
-        let stem_end = text
-            .rfind('.')
-            .filter(|&dot| dot > 0)
-            .and_then(|dot| i32::try_from(text[..dot].chars().count()).ok())
-            .unwrap_or(-1);
+        let sel_end = if self.request.kind == ChooserKind::SaveFile {
+            text.rfind('.')
+                .filter(|&dot| dot > 0)
+                .and_then(|dot| i32::try_from(text[..dot].chars().count()).ok())
+                .unwrap_or(-1)
+        } else {
+            -1
+        };
+        GtkWindowExt::set_focus(&self.window, Some(&self.name_entry));
         self.name_entry.grab_focus();
-        self.name_entry.select_region(0, stem_end);
+        self.name_entry.select_region(0, sel_end);
     }
 
     fn confirm(&self) {
@@ -616,7 +682,42 @@ impl ChooserWindow {
         }
     }
 
+    fn resolve_typed(&self, raw: &str) -> PathBuf {
+        resolve_entry_path(&self.current_dir(), raw, &self.request.policy)
+    }
+
+    fn show_missing_alert(&self, title: &str, message: &str) {
+        let body = gtk::Label::new(Some(message));
+        body.set_wrap(true);
+        body.set_xalign(0.0);
+        let weak = self.me.borrow().clone();
+        dialogs::staying(self.window.upcast_ref(), title, body.upcast_ref(), &[("OK", true)], move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.focus_name_entry();
+            }
+            true
+        });
+    }
+
     fn confirm_open_directory(&self) {
+        let typed = self.name_entry.text();
+        let trimmed = typed.trim();
+        if self.name_edited_by_user.get() && !trimmed.is_empty() {
+            let (tokens, quoted) = parse_typed_names(trimmed, self.request.multiple);
+            if tokens.is_empty() {
+                return;
+            }
+            let resolved: Vec<PathBuf> = tokens.iter().map(|tok| self.resolve_typed(tok)).collect();
+            if self.request.policy.allow_nonexistent || resolved.iter().all(|p| p.is_dir()) {
+                self.accept_paths(&resolved, quoted);
+            } else {
+                self.show_missing_alert(
+                    "Folder not found",
+                    &format!("The folder \"{trimmed}\" does not exist. Check the folder name and try again."),
+                );
+            }
+            return;
+        }
         let selected_dirs: Vec<PathBuf> =
             self.tab.selected().into_iter().filter(|item| item.is_dir).filter_map(|item| item.path.clone()).collect();
         let paths = if selected_dirs.is_empty() {
@@ -626,16 +727,22 @@ impl ChooserWindow {
         } else {
             vec![selected_dirs[0].clone()]
         };
-        self.accept_paths(&paths);
+        self.accept_paths(&paths, false);
     }
 
     fn confirm_open_file(&self) {
+        let typed = self.name_entry.text();
+        let trimmed = typed.trim();
+        if self.name_edited_by_user.get() && !trimmed.is_empty() {
+            self.confirm_open_typed(trimmed);
+            return;
+        }
         let selected = self.tab.selected();
         let selected_files: Vec<PathBuf> =
             selected.iter().filter(|i| !i.is_dir).filter_map(|i| i.path.clone()).collect();
         if !selected_files.is_empty() {
             let paths = if self.request.multiple { selected_files } else { vec![selected_files[0].clone()] };
-            self.accept_paths(&paths);
+            self.accept_paths(&paths, false);
             return;
         }
         if selected.len() == 1 && selected[0].is_dir {
@@ -645,16 +752,42 @@ impl ChooserWindow {
             }
             return;
         }
-        let typed = self.name_entry.text();
-        let trimmed = typed.trim();
-        if trimmed.is_empty() {
+        if !trimmed.is_empty() {
+            self.confirm_open_typed(trimmed);
+        }
+    }
+
+    fn confirm_open_typed(&self, trimmed: &str) {
+        let (tokens, quoted) = parse_typed_names(trimmed, self.request.multiple);
+        if tokens.is_empty() {
             return;
         }
-        let candidate = resolve_entry_path(&self.current_dir(), trimmed);
-        if candidate.is_dir() {
-            self.tab.navigate(Place::path(&candidate));
-        } else if candidate.exists() {
-            self.accept_paths(&[candidate]);
+        if tokens.len() == 1 {
+            let candidate = self.resolve_typed(&tokens[0]);
+            if candidate.is_dir() {
+                self.set_name_entry_auto("");
+                self.tab.navigate(Place::path(&candidate));
+                self.focus_name_entry();
+                return;
+            }
+            if candidate.exists() || self.request.policy.allow_nonexistent {
+                self.accept_paths(&[candidate], quoted);
+                return;
+            }
+            self.show_missing_alert(
+                "File not found",
+                &format!("\"{}\" could not be found. Check the file name and try again.", tokens[0]),
+            );
+            return;
+        }
+        let resolved: Vec<PathBuf> = tokens.iter().map(|tok| self.resolve_typed(tok)).collect();
+        if self.request.policy.allow_nonexistent || resolved.iter().all(|p| p.exists() && !p.is_dir()) {
+            self.accept_paths(&resolved, quoted);
+        } else {
+            self.show_missing_alert(
+                "File not found",
+                &format!("One or more files in \"{trimmed}\" could not be found. Check the names and try again."),
+            );
         }
     }
 
@@ -664,38 +797,47 @@ impl ChooserWindow {
         if trimmed.is_empty() {
             return;
         }
+        let (tokens, quoted) = parse_typed_names(trimmed, false);
+        let Some(clean) = tokens.first() else { return };
         let selected = self.tab.selected();
         let selected_file =
             selected.iter().find(|i| !i.is_dir).and_then(|i| i.path.as_deref().map(|p| (i.name.as_str(), p)));
         let filter = self.current_filter();
-        let default_ext = filter.as_ref().and_then(FileFilter::default_extension);
+        let default_ext = if self.request.policy.caller_handles_extension || quoted {
+            None
+        } else {
+            filter.as_ref().and_then(FileFilter::default_extension)
+        };
         let candidate = resolve_save_candidate(
             matches!(self.tab.place(), Place::Search { .. }),
             &self.current_dir(),
             selected_file,
-            trimmed,
+            clean,
             default_ext,
+            &self.request.policy,
         );
-        self.confirm_save_path(candidate);
+        self.confirm_save_path(candidate, quoted);
     }
 
-    fn confirm_save_path(&self, candidate: PathBuf) {
+    fn confirm_save_path(&self, candidate: PathBuf, quoted: bool) {
         if candidate.is_dir() {
+            self.set_name_entry_auto("");
             self.tab.navigate(Place::path(&candidate));
+            self.focus_name_entry();
+            return;
+        }
+        if self.request.policy.caller_handles_overwrite {
+            self.accept_paths(&[candidate], quoted);
             return;
         }
         if !save_candidate_parent_exists(&candidate) {
             let missing = candidate
                 .parent()
                 .map_or_else(|| candidate.to_string_lossy().into_owned(), |d| d.to_string_lossy().into_owned());
-            let body = gtk::Label::new(Some(&format!(
-                "The folder \"{missing}\" does not exist. Choose an existing folder and try again."
-            )));
-            body.set_wrap(true);
-            body.set_xalign(0.0);
-            dialogs::staying(self.window.upcast_ref(), "Folder not found", body.upcast_ref(), &[("OK", true)], |_| {
-                true
-            });
+            self.show_missing_alert(
+                "Folder not found",
+                &format!("The folder \"{missing}\" does not exist. Choose an existing folder and try again."),
+            );
             return;
         }
         if candidate.exists() {
@@ -718,14 +860,14 @@ impl ChooserWindow {
                     if pressed == Some(1)
                         && let Some(this) = weak.upgrade()
                     {
-                        this.accept_paths(std::slice::from_ref(&target));
+                        this.accept_paths(std::slice::from_ref(&target), quoted);
                     }
                     true
                 },
             );
             return;
         }
-        self.accept_paths(&[candidate]);
+        self.accept_paths(&[candidate], quoted);
     }
 
     fn confirm_save_files(&self) {
@@ -737,7 +879,7 @@ impl ChooserWindow {
             .and_then(|item| item.path.clone())
             .unwrap_or_else(|| self.current_dir());
         let resolved = portal::resolve_save_files(&folder, &self.request.save_files);
-        self.accept_paths(&resolved);
+        self.accept_paths(&resolved, false);
     }
 
     fn prompt_new_folder(&self) {
@@ -769,7 +911,7 @@ impl ChooserWindow {
         );
     }
 
-    fn accept_paths(&self, paths: &[PathBuf]) {
+    fn accept_paths(&self, paths: &[PathBuf], quoted: bool) {
         let uris = portal::normalize_file_uris(paths);
         if uris.is_empty() {
             return;
@@ -780,14 +922,27 @@ impl ChooserWindow {
             current_filter: self.current_filter(),
             choices,
             writable: self.request.kind == ChooserKind::OpenFile,
+            quoted,
         };
-        self.finish(outcome);
-        self.window.close();
+        self.finish_and_close(outcome);
     }
 
     fn cancel(&self) {
-        self.finish(ChooserOutcome::Cancelled);
+        self.finish_and_close(ChooserOutcome::Cancelled);
+    }
+
+    /// Hide and destroy the Wayland toplevel before emitting the D-Bus reply so the compositor
+    /// immediately returns keyboard focus to the calling app's parent window.
+    fn finish_and_close(&self, outcome: ChooserOutcome) {
+        let done = self.done.borrow_mut().take();
+        self.closed_by_portal.set(true);
+        let display = WidgetExt::display(&self.window);
+        self.window.set_visible(false);
         self.window.close();
+        display.flush();
+        if let Some(done) = done {
+            done(outcome);
+        }
     }
 
     fn finish(&self, outcome: ChooserOutcome) {
@@ -825,9 +980,188 @@ fn attach_wayland_parent(window: &gtk::ApplicationWindow, handle: &str) -> bool 
     }
 }
 
-fn resolve_entry_path(current_dir: &Path, typed: &str) -> PathBuf {
+/// Parse user-typed filename text into one or more path tokens plus whether double quotes were used.
+fn parse_typed_names(trimmed: &str, allow_multiple: bool) -> (Vec<String>, bool) {
+    if trimmed.is_empty() {
+        return (Vec::new(), false);
+    }
+    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+        && !inner.contains('"')
+    {
+        let clean = inner.trim();
+        return if clean.is_empty() { (Vec::new(), true) } else { (vec![clean.to_owned()], true) };
+    }
+    if allow_multiple && trimmed.starts_with('"') {
+        let mut tokens = Vec::new();
+        let mut chars = trimmed.chars().peekable();
+        let mut ok = true;
+        while let Some(&ch) = chars.peek() {
+            if ch.is_whitespace() {
+                chars.next();
+                continue;
+            }
+            if ch != '"' {
+                ok = false;
+                break;
+            }
+            chars.next();
+            let mut item = String::new();
+            let mut closed = false;
+            for next in chars.by_ref() {
+                if next == '"' {
+                    closed = true;
+                    break;
+                }
+                item.push(next);
+            }
+            if !closed {
+                ok = false;
+                break;
+            }
+            if !item.is_empty() {
+                tokens.push(item);
+            }
+        }
+        if ok && !tokens.is_empty() {
+            return (tokens, true);
+        }
+    }
+    (vec![trimmed.to_owned()], false)
+}
+
+fn infer_dosdevices(current_dir: &Path, explicit: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = explicit
+        && dir.is_dir()
+    {
+        return Some(dir.to_path_buf());
+    }
+    for ancestor in current_dir.ancestors() {
+        if ancestor.file_name().is_some_and(|n| n == "drive_c")
+            && let Some(parent) = ancestor.parent()
+        {
+            let dos = parent.join("dosdevices");
+            if dos.is_dir() {
+                return Some(dos);
+            }
+        }
+    }
+    None
+}
+
+fn drive_root_for(drive: char, current_dir: &Path, wine_dosdevices: Option<&Path>) -> Option<PathBuf> {
+    let lower = drive.to_ascii_lowercase();
+    if let Some(dos) = infer_dosdevices(current_dir, wine_dosdevices) {
+        let link = dos.join(format!("{lower}:"));
+        if let Ok(target) = std::fs::canonicalize(&link) {
+            return Some(target);
+        }
+        if let Ok(raw_target) = std::fs::read_link(&link) {
+            let joined = if raw_target.is_absolute() { raw_target } else { dos.join(raw_target) };
+            return Some(normalize_lexical(&joined));
+        }
+    }
+    if lower == 'z' {
+        return Some(PathBuf::from("/"));
+    }
+    None
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::RootDir => out.push("/"),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                let _ = out.pop();
+            }
+            std::path::Component::Normal(seg) => out.push(seg),
+            std::path::Component::Prefix(p) => out.push(p.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() { PathBuf::from("/") } else { out }
+}
+
+fn resolve_windows_segments(base: &Path, segments: &[&str]) -> PathBuf {
+    let mut cur = normalize_lexical(base);
+    let mut idx = 0;
+    while idx < segments.len() {
+        let seg = segments[idx];
+        idx += 1;
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            let _ = cur.pop();
+            continue;
+        }
+        let exact = cur.join(seg);
+        if exact.symlink_metadata().is_ok() {
+            cur = exact;
+            continue;
+        }
+        let matched = std::fs::read_dir(&cur).ok().and_then(|entries| {
+            entries.flatten().find_map(|entry| {
+                let name = entry.file_name();
+                let name_str = name.to_str()?;
+                if name_str.eq_ignore_ascii_case(seg) || name_str.to_lowercase() == seg.to_lowercase() {
+                    Some(entry.path())
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(found) = matched {
+            cur = found;
+        } else {
+            cur.push(seg);
+            for rest in &segments[idx..] {
+                if !rest.is_empty() && *rest != "." {
+                    if *rest == ".." {
+                        let _ = cur.pop();
+                    } else {
+                        cur.push(rest);
+                    }
+                }
+            }
+            break;
+        }
+    }
+    cur
+}
+
+fn resolve_entry_path(current_dir: &Path, typed: &str, policy: &ChooserPolicy) -> PathBuf {
+    if policy.path_syntax == PathSyntax::Windows {
+        let wine_dosdevices = policy.wine_dosdevices.as_deref();
+        let bytes = typed.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            let drive = char::from(bytes[0]);
+            let rest = &typed[2..];
+            let rooted = rest.starts_with('\\') || rest.starts_with('/');
+            if let Some(root) = drive_root_for(drive, current_dir, wine_dosdevices) {
+                let base = if rooted || !current_dir.starts_with(&root) { root } else { current_dir.to_path_buf() };
+                let segs: Vec<&str> = rest.split(['\\', '/']).collect();
+                return resolve_windows_segments(&base, &segs);
+            }
+        }
+        if let Some(rest) = typed.strip_prefix('\\') {
+            let root = current_dir
+                .ancestors()
+                .find(|a| a.file_name().is_some_and(|n| n == "drive_c"))
+                .map(Path::to_path_buf)
+                .or_else(|| drive_root_for('c', current_dir, wine_dosdevices))
+                .unwrap_or_else(|| PathBuf::from("/"));
+            let segs: Vec<&str> = rest.split(['\\', '/']).collect();
+            return resolve_windows_segments(&root, &segs);
+        }
+        if !typed.starts_with('/') {
+            let segs: Vec<&str> = typed.split(['\\', '/']).collect();
+            return resolve_windows_segments(current_dir, &segs);
+        }
+    }
     let path = Path::new(typed);
-    if path.is_absolute() { path.to_path_buf() } else { current_dir.join(path) }
+    let joined = if path.is_absolute() { path.to_path_buf() } else { current_dir.join(path) };
+    normalize_lexical(&joined)
 }
 
 fn build_header(request: &ChooserRequest) -> HeaderWidgets {
@@ -847,7 +1181,7 @@ fn build_header(request: &ChooserRequest) -> HeaderWidgets {
     crumbs.add_css_class("explorer-breadcrumbs");
     crumbs.set_valign(gtk::Align::Center);
     let crumb_scroller = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .hscrollbar_policy(gtk::PolicyType::External)
         .vscrollbar_policy(gtk::PolicyType::Never)
         .hexpand(true)
         .child(&crumbs)
@@ -886,6 +1220,7 @@ fn build_header(request: &ChooserRequest) -> HeaderWidgets {
         back_btn,
         forward_btn,
         up_btn,
+        crumb_scroller,
         crumbs,
         path_entry,
         search_entry,
@@ -914,7 +1249,7 @@ fn build_footer(request: &ChooserRequest) -> FooterWidgets {
     if let Some(initial) = request.initial_name() {
         name_entry.set_text(&initial);
     }
-    if request.directory || request.kind == ChooserKind::SaveFiles {
+    if request.kind == ChooserKind::SaveFiles {
         name_entry.set_editable(false);
     }
     input_row.append(&name_entry);
@@ -987,6 +1322,7 @@ fn resolve_save_candidate(
     selected_file: Option<(&str, &Path)>,
     trimmed: &str,
     default_ext: Option<&str>,
+    policy: &ChooserPolicy,
 ) -> PathBuf {
     if in_search
         && let Some((sel_name, sel_path)) = selected_file
@@ -994,7 +1330,7 @@ fn resolve_save_candidate(
     {
         return sel_path.to_path_buf();
     }
-    let mut candidate = resolve_entry_path(current_dir, trimmed);
+    let mut candidate = resolve_entry_path(current_dir, trimmed, policy);
     if !candidate.is_dir()
         && candidate.extension().is_none()
         && !trimmed.ends_with('.')
@@ -1031,17 +1367,62 @@ mod tests {
     fn resolve_save_candidate_preserves_search_result_parent_and_applies_default_ext() {
         let root = Path::new("/tmp/docs");
         let nested = Path::new("/tmp/docs/A/report.txt");
+        let posix = ChooserPolicy::default();
+        let win = ChooserPolicy { path_syntax: PathSyntax::Windows, ..ChooserPolicy::default() };
 
         assert_eq!(
-            resolve_save_candidate(true, root, Some(("report.txt", nested)), "report.txt", Some("txt")),
+            resolve_save_candidate(true, root, Some(("report.txt", nested)), "report.txt", Some("txt"), &posix),
             nested.to_path_buf()
         );
         assert_eq!(
-            resolve_save_candidate(true, root, Some(("report.txt", nested)), "other", Some("txt")),
+            resolve_save_candidate(true, root, Some(("report.txt", nested)), "other", Some("txt"), &posix),
             PathBuf::from("/tmp/docs/other.txt")
         );
-        assert_eq!(resolve_save_candidate(false, root, None, "draft", Some("md")), PathBuf::from("/tmp/docs/draft.md"));
-        assert_eq!(resolve_save_candidate(false, root, None, "draft.", Some("md")), PathBuf::from("/tmp/docs/draft."));
+        assert_eq!(
+            resolve_save_candidate(false, root, None, "draft", Some("md"), &posix),
+            PathBuf::from("/tmp/docs/draft.md")
+        );
+        assert_eq!(
+            resolve_save_candidate(false, root, None, "draft.", Some("md"), &posix),
+            PathBuf::from("/tmp/docs/draft.")
+        );
+        assert_eq!(resolve_save_candidate(false, root, None, "new", None, &win), PathBuf::from("/tmp/docs/new"));
+    }
+
+    #[test]
+    fn parse_typed_names_handles_single_and_multi_quotes() {
+        assert_eq!(parse_typed_names("\"quoted.zz\"", false), (vec!["quoted.zz".to_owned()], true));
+        assert_eq!(parse_typed_names("two words.txt", true), (vec!["two words.txt".to_owned()], false));
+        assert_eq!(
+            parse_typed_names("\"one.txt\" \"two words.txt\"", true),
+            (vec!["one.txt".to_owned(), "two words.txt".to_owned()], true)
+        );
+        assert_eq!(parse_typed_names("\"\"", false), (Vec::<String>::new(), true));
+    }
+
+    #[test]
+    fn resolve_entry_path_handles_windows_relative_and_drive_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let drive_c = dir.path().join("drive_c");
+        let dosdevices = dir.path().join("dosdevices");
+        let win_dir = drive_c.join("windows");
+        let work_dir = drive_c.join("fdq").join("fdt");
+        std::fs::create_dir_all(&win_dir).expect("mkdir windows");
+        std::fs::create_dir_all(&work_dir).expect("mkdir fdt");
+        std::fs::create_dir_all(&dosdevices).expect("mkdir dosdevices");
+        std::fs::write(win_dir.join("win.ini"), b"[fonts]\n").expect("write win.ini");
+        std::os::unix::fs::symlink("../drive_c", dosdevices.join("c:")).expect("symlink c:");
+
+        let policy = ChooserPolicy {
+            path_syntax: PathSyntax::Windows,
+            wine_dosdevices: Some(dosdevices),
+            ..ChooserPolicy::default()
+        };
+
+        assert_eq!(resolve_entry_path(&work_dir, r"..\up", &policy), drive_c.join("fdq").join("up"));
+        assert_eq!(resolve_entry_path(&work_dir, r"C:\Windows\win.ini", &policy), win_dir.join("win.ini"));
+        assert_eq!(resolve_entry_path(&work_dir, "NEW.TXT", &policy), work_dir.join("NEW.TXT"));
+        assert_eq!(resolve_entry_path(&work_dir, "new.", &policy), work_dir.join("new."));
     }
 
     #[test]
