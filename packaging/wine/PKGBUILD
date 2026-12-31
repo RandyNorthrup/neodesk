@@ -312,7 +312,8 @@ PY
 		126-msi-admin-install.patch \
 		127-msi-feature-selection.patch \
 		129-msi-installed-folders.patch \
-		132-win32u-window-metrics.patch; do
+		132-win32u-window-metrics.patch \
+		134-user32-message-boxes.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"

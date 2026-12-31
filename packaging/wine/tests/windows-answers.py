@@ -46,6 +46,7 @@ LIBRARIES = {
     "start-minimized": ["-lgdi32"],
     "window-metrics": ["-Wl,--major-subsystem-version=6,--minor-subsystem-version=0"],
     "window-metrics-old": ["-Wl,--major-subsystem-version=5,--minor-subsystem-version=2"],
+    "message-box": ["-lgdi32"],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
@@ -708,6 +709,31 @@ for 192 DPI: border 2, padded border 8, fonts have names: 1
 for 96 DPI without the padded border: refused
 frame 8, padded border 0
 for 192 DPI: frame 5, padded border 8
+""",
+    "message-box": """OK (memory in order): line/title/line/The file cannot be opened./line/OK   /line/
+Yes, No, Cancel (memory in order): line/title/line/The file cannot be opened./line/Yes   No   Cancel   /line/
+Abort, Retry, Ignore (memory in order): line/title/line/The file cannot be opened./line/Abort   Retry   Ignore   /line/
+Help (memory in order): line/title/line/The file cannot be opened./line/Cancel   Try Again   Continue   Help   /line/
+OK: 2=1 3=1 4=1 5=1 6=1 7=1 10=1 11=1, the close button: 1
+OK, Cancel: 1=1 2=2 3=3 4=4 5=5 6=6 7=7 10=10 11=11, the close button: 2
+Abort, Retry, Ignore: 3=3 4=4 5=5 6=6 7=7 10=10 11=11, the close button: nothing
+Yes, No, Cancel: 2=2 3=3 4=4 5=5 6=6 7=7 10=10 11=11, the close button: 2
+Yes, No: 3=3 4=4 5=5 6=6 7=7 10=10 11=11, the close button: nothing
+Retry, Cancel: 2=2 3=3 4=4 5=5 6=6 7=7 10=10 11=11, the close button: 2
+Cancel, Try Again, Continue: 2=2 3=3 4=4 5=5 6=6 7=7 10=10 11=11, the close button: 2
+OK, 100 ms: gives 1
+Yes, No, 100 ms: gives 32000
+Yes, No, 0 ms: stays open
+Help tells the owner: size right, type 1, control 9, item the box, context 55
+Help calls the program: size right, type 1, control 9, item the box, context 55
+Help calls the program: size right, type 1, control 9, item the box, context 55
+one line: right
+one line with an icon: right
+three lines: right
+three lines with an icon: right
+1000 letters: right
+1000 letters with an icon: right
+6000 letters: right
 """,
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.

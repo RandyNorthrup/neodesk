@@ -1,0 +1,1088 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 12:50:00 -0800
+Subject: [PATCH] user32, win32u: Message boxes, dialog places and default window sizes as on Windows.
+
+Ctrl+C in a message box wrote behind the end of the memory for the text, and
+the program crashed later. The size of the text is now computed from the
+buttons that are there.
+
+What a message box looks like and how it answers was measured on Windows 11
+with message fonts from 11 to 29 pixels, and follows these rules:
+
+- Its font is the font for messages, one pixel smaller, and all distances are
+  dialog units of this font. A text that would make the box higher than the
+  work area gets a wider box.
+- It opens in the middle of the monitor, one button of the title further to
+  the right and down for every message box that is already open.
+- The only button of MB_OK has the id IDCANCEL, so Esc and the close button
+  answer it. Without a cancel button there is no close button, and Esc does
+  nothing. The answer of MB_OK is always IDOK.
+- WM_COMMAND with IDABORT, IDRETRY, IDIGNORE, IDYES, IDNO, IDTRYAGAIN or
+  IDCONTINUE closes every box with that answer.
+- MessageBoxTimeout() has its time limit and answers 32000 after it.
+- The Help button, F1 and WM_HELP reach the owner or the callback, with the
+  help id of the box.
+- Types above MB_CANCELTRYCONTINUE fail with ERROR_INVALID_MSGBOX_STYLE.
+- MB_RIGHT and MB_RTLREADING align and mirror the box.
+
+Dialogs open on the monitor of their owner, or of the active window. They are
+moved onto its work area, with a small distance from the bottom only.
+DS_CENTERMOUSE centers a dialog like DS_CENTER; the mouse makes no difference.
+
+The default size of a window was too small by the position of its monitor, so
+a window with an owner on the second monitor could be 170 pixels wide. It now
+reaches to 3/4 of that monitor's work area.
+
+packaging/wine/tests/message-box.c in NeoDesk compares message boxes with
+Windows.
+
+diff --git a/dlls/user32/controls.h b/dlls/user32/controls.h
+index 343fbaf..17de797 100644
+--- a/dlls/user32/controls.h
++++ b/dlls/user32/controls.h
+@@ -154,6 +154,7 @@ typedef struct tagDIALOGINFO
+ #define DF_END  0x0001
+ 
+ extern DIALOGINFO *DIALOG_get_info( HWND hwnd, BOOL create );
++extern void DIALOG_fit_work_area( RECT *rect, const RECT *work );
+ extern INT DIALOG_DoDialogBox( HWND hwnd, HWND owner );
+ 
+ HRGN set_control_clipping( HDC hdc, const RECT *rect );
+diff --git a/dlls/user32/dialog.c b/dlls/user32/dialog.c
+index 3ebcacd..4d8018c 100644
+--- a/dlls/user32/dialog.c
++++ b/dlls/user32/dialog.c
+@@ -503,6 +503,16 @@ static UINT neutron_dialog_dpi( const DLG_TEMPLATE *template, HWND owner )
+     return dpi;
+ }
+ 
++/* Move a dialog so that it is on the work area of a monitor, with its left and top edge when it is too large. Windows
++ * keeps a small distance from the bottom, but not from the other edges. */
++void DIALOG_fit_work_area( RECT *rect, const RECT *work )
++{
++    int bottom = work->bottom - GetSystemMetrics( SM_CYFIXEDFRAME ) - GetSystemMetrics( SM_CYBORDER );
++
++    OffsetRect( rect, min( work->right - rect->right, 0 ), min( bottom - rect->bottom, 0 ));
++    OffsetRect( rect, max( work->left - rect->left, 0 ), max( work->top - rect->top, 0 ));
++}
++
+ /***********************************************************************
+  *           DIALOG_CreateIndirect
+  *       Creates a dialog box window
+@@ -620,23 +630,18 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
+     }
+     else
+     {
+-        HMONITOR monitor = 0;
++        /* the monitor of the owner or of the active window, also for a dialog that wants to be on another one */
++        HWND beside = owner ? owner : GetActiveWindow();
+         MONITORINFO mon_info;
+ 
+         mon_info.cbSize = sizeof(mon_info);
+-        if (template.style & DS_CENTER)
++        /* Windows doesn't look at the mouse for DS_CENTERMOUSE */
++        if (template.style & (DS_CENTER | DS_CENTERMOUSE))
+         {
+-            monitor = MonitorFromWindow( owner ? owner : GetActiveWindow(), MONITOR_DEFAULTTOPRIMARY );
+-            GetMonitorInfoW( monitor, &mon_info );
++            GetMonitorInfoW( MonitorFromWindow( beside, MONITOR_DEFAULTTOPRIMARY ), &mon_info );
+             pos.x = (mon_info.rcWork.left + mon_info.rcWork.right - size.cx) / 2;
+             pos.y = (mon_info.rcWork.top + mon_info.rcWork.bottom - size.cy) / 2;
+         }
+-        else if (template.style & DS_CENTERMOUSE)
+-        {
+-            GetCursorPos( &pos );
+-            monitor = MonitorFromPoint( pos, MONITOR_DEFAULTTOPRIMARY );
+-            GetMonitorInfoW( monitor, &mon_info );
+-        }
+         else
+         {
+             if (!(template.style & WS_CHILD) && neutron_dlg_client_origin()) pos.x = pos.y = 0;
+@@ -646,22 +651,12 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
+         }
+         if ( !(template.style & WS_CHILD) )
+         {
+-            INT dX, dY;
+-
+-            /* try to fit it into the desktop */
+-
+-            if (!monitor)
+-            {
+-                SetRect( &rect, pos.x, pos.y, pos.x + size.cx, pos.y + size.cy );
+-                monitor = MonitorFromRect( &rect, MONITOR_DEFAULTTOPRIMARY );
+-                GetMonitorInfoW( monitor, &mon_info );
+-            }
+-            if ((dX = pos.x + size.cx + GetSystemMetrics(SM_CXDLGFRAME) - mon_info.rcWork.right) > 0)
+-                pos.x -= dX;
+-            if ((dY = pos.y + size.cy + GetSystemMetrics(SM_CYDLGFRAME) - mon_info.rcWork.bottom) > 0)
+-                pos.y -= dY;
+-            if( pos.x < mon_info.rcWork.left ) pos.x = mon_info.rcWork.left;
+-            if( pos.y < mon_info.rcWork.top ) pos.y = mon_info.rcWork.top;
++            SetRect( &rect, pos.x, pos.y, pos.x + size.cx, pos.y + size.cy );
++            GetMonitorInfoW( beside ? MonitorFromWindow( beside, MONITOR_DEFAULTTOPRIMARY )
++                                    : MonitorFromRect( &rect, MONITOR_DEFAULTTOPRIMARY ), &mon_info );
++            DIALOG_fit_work_area( &rect, &mon_info.rcWork );
++            pos.x = rect.left;
++            pos.y = rect.top;
+         }
+     }
+ 
+diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
+index d537578..9b6ae0a 100644
+--- a/dlls/user32/msgbox.c
++++ b/dlls/user32/msgbox.c
+@@ -28,6 +28,7 @@
+ #include "winternl.h"
+ #include "dlgs.h"
+ #include "user_private.h"
++#include "controls.h"
+ #include "resources.h"
+ #include "wine/debug.h"
+ 
+@@ -46,6 +47,39 @@ static const int buttonOrder[10] = { IDYES, IDNO, IDOK, IDABORT, IDRETRY,
+                                  IDCANCEL, IDIGNORE, IDTRYAGAIN,
+                                  IDCONTINUE, IDHELP };
+ 
++/* The buttons of every type, by the number of the type */
++static const int typeButtons[][3] =
++{
++    { IDOK },                               /* MB_OK */
++    { IDOK, IDCANCEL },                     /* MB_OKCANCEL */
++    { IDABORT, IDRETRY, IDIGNORE },         /* MB_ABORTRETRYIGNORE */
++    { IDYES, IDNO, IDCANCEL },              /* MB_YESNOCANCEL */
++    { IDYES, IDNO },                        /* MB_YESNO */
++    { IDRETRY, IDCANCEL },                  /* MB_RETRYCANCEL */
++    { IDCANCEL, IDTRYAGAIN, IDCONTINUE },   /* MB_CANCELTRYCONTINUE */
++};
++
++/* What the dialog procedure gets from MessageBoxIndirect and MessageBoxTimeout */
++struct msgbox_params
++{
++    const MSGBOXPARAMSW *box;
++    DWORD timeout;              /* in milliseconds, 0 or INFINITE for none */
++};
++
++/* What a message box keeps while it is open, in a property of its window */
++struct msgbox_data
++{
++    HHOOK          hook;
++    MSGBOXCALLBACK help_callback;
++    int            bar_y;       /* top of the bar with the buttons */
++};
++static const WCHAR msgbox_dataW[] = L"WINE_MSGBOX_DATA";
++
++#define MSGBOX_TIMER 1
++#define IDTIMEOUT    32000      /* the answer when the time of MessageBoxTimeout is over */
++
++static LRESULT CALLBACK msg_hook_proc( int code, WPARAM wparam, LPARAM lparam );
++
+ static BOOL CALLBACK MSGBOX_EnumProc(HWND hwnd, LPARAM lParam)
+ {
+     struct ThreadWindows *threadWindows = (struct ThreadWindows *)lParam;
+@@ -63,24 +97,219 @@ static BOOL CALLBACK MSGBOX_EnumProc(HWND hwnd, LPARAM lParam)
+    return TRUE;
+ }
+ 
+-static void MSGBOX_OnInit(HWND hwnd, LPMSGBOXPARAMSW lpmb)
++static BOOL MSGBOX_HasButton( UINT type, int id )
++{
++    int i;
++
++    for (i = 0; i < ARRAY_SIZE(typeButtons[0]); i++)
++        if (typeButtons[type & MB_TYPEMASK][i] == id) return TRUE;
++    return id == IDHELP && (type & MB_HELP);
++}
++
++/* Windows places the parts of a message box in dialog units of its font. Sizes that come from the text or the icon are
++ * rounded to these units too. */
++static int MSGBOX_UnitsX( const SIZE *base, int units )
++{
++    return MulDiv( units, base->cx, 4 );
++}
++
++static int MSGBOX_UnitsY( const SIZE *base, int units )
++{
++    return MulDiv( units, base->cy, 8 );
++}
++
++static int MSGBOX_RoundX( const SIZE *base, int pixels )
++{
++    return MSGBOX_UnitsX( base, MulDiv( pixels, 4, base->cx ));
++}
++
++static int MSGBOX_RoundY( const SIZE *base, int pixels )
+ {
+-    HFONT hPrevFont;
+-    RECT rect;
+-    HWND hItem;
++    return MSGBOX_UnitsY( base, MulDiv( pixels, 8, base->cy ));
++}
++
++/* The font of a message box is the one of messages, one pixel smaller, and its dialog units are the ones of that font. */
++static void MSGBOX_SetFont( HWND hwnd )
++{
++    DIALOGINFO *info = DIALOG_get_info( hwnd, FALSE );
++    HFONT font, prev_font;
++    LOGFONTW lf;
++    SIZE base;
++    HDC hdc;
++
++    if (!info || !GetObjectW( info->hUserFont, sizeof(lf), &lf ) || lf.lfHeight >= -1) return;
++    lf.lfHeight++;
++    if (!(font = CreateFontIndirectW( &lf ))) return;
++    DeleteObject( info->hUserFont );
++    info->hUserFont = font;
++
++    hdc = NtUserGetDC( hwnd );
++    prev_font = SelectObject( hdc, font );
++    if ((base.cx = GdiGetCharDimensions( hdc, NULL, &base.cy )))
++    {
++        info->xBaseUnit = base.cx;
++        info->yBaseUnit = base.cy;
++    }
++    SelectObject( hdc, prev_font );
++    NtUserReleaseDC( hwnd, hdc );
++}
++
++/* The message boxes of all programs that are open, together with the one that asks */
++static BOOL CALLBACK MSGBOX_CountProc( HWND hwnd, LPARAM lparam )
++{
++    if (GetPropW( hwnd, msgbox_dataW )) ++*(int *)lparam;
++    return TRUE;
++}
++
++/* Sizes and places as measured on Windows 11 with message fonts of 11 to 29 pixels (#403). */
++static void MSGBOX_Layout( HWND hwnd, const MSGBOXPARAMSW *lpmb, struct msgbox_data *data, const WCHAR *text )
++{
++    UINT dpi = GetDpiForWindow( hwnd ), type = lpmb->dwStyle;
++    int i, count = 0, open_boxes = 0, focus = (type & MB_DEFMASK) >> 8, buttons_cx, button_cx, step;
++    int margin_x, margin_y, frame, icon_cx = 0, icon_cy = 0, icon_space = 0, limit, widest;
++    int text_cy, inner_cx, content_cy, content_units, client_cx, client_cy, title_cy, x, y;
++    const DIALOGINFO *info = DIALOG_get_info( hwnd, FALSE );
++    NONCLIENTMETRICSW metrics;
++    MONITORINFO monitor;
++    HFONT caption_font, prev_font;
++    RECT rect, client, bounds;
++    HWND item, buttons[4];
++    SIZE base;
+     HDC hdc;
+-    int i, buttons;
+-    int bspace, bw, bh, theight, tleft, wwidth, wheight, wleft, wtop, bpos;
+-    int borheight, borwidth, iheight, ileft, iwidth, twidth, tiheight;
+-    NONCLIENTMETRICSW nclm;
+-    HMONITOR monitor;
+-    MONITORINFO mon_info;
+-    LPCWSTR lpszText;
++
++    metrics.cbSize = sizeof(metrics);
++    SystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi );
++    monitor.cbSize = sizeof(monitor);
++    GetMonitorInfoW( MonitorFromWindow( lpmb->hwndOwner ? lpmb->hwndOwner : GetActiveWindow(),
++                                        MONITOR_DEFAULTTOPRIMARY ), &monitor );
++    GetWindowRect( hwnd, &bounds );
++    GetClientRect( hwnd, &client );
++
++    hdc = NtUserGetDC( hwnd );
++    prev_font = SelectObject( hdc, info->hUserFont );
++    base.cx = info->xBaseUnit;
++    base.cy = info->yBaseUnit;
++    margin_x = MSGBOX_UnitsX( &base, 14 );
++    margin_y = MSGBOX_UnitsY( &base, 14 );
++    frame = 2 * GetSystemMetricsForDpi( SM_CXFIXEDFRAME, dpi );
++
++    /* the buttons all have the width of the widest one */
++    button_cx = MSGBOX_UnitsX( &base, 50 );
++    for (i = 0; i < ARRAY_SIZE(buttonOrder) && count < ARRAY_SIZE(buttons); i++)
++    {
++        WCHAR name[128];
++
++        if (!(item = GetDlgItem( hwnd, buttonOrder[i] ))) continue;
++        buttons[count++] = item;
++        if (!GetWindowTextW( item, name, ARRAY_SIZE(name) )) continue;
++        SetRectEmpty( &rect );
++        DrawTextW( hdc, name, -1, &rect, DT_SINGLELINE | DT_CALCRECT );
++        button_cx = max( button_cx, rect.right + MSGBOX_UnitsX( &base, 10 ));
++    }
++    step = button_cx + MSGBOX_UnitsX( &base, 5 );
++    buttons_cx = count * step - MSGBOX_UnitsX( &base, 5 );
++
++    if (type & MB_ICONMASK)
++    {
++        icon_cx = GetSystemMetricsForDpi( SM_CXICON, dpi );
++        icon_cy = GetSystemMetricsForDpi( SM_CYICON, dpi );
++        icon_space = icon_cx + MSGBOX_UnitsX( &base, 12 );
++    }
++
++    /* a text that would make the box higher than the screen gets a wider box */
++    limit = widest = MSGBOX_UnitsX( &base, 278 ) - frame;
++    title_cy = GetSystemMetricsForDpi( SM_CYCAPTION, dpi ) + 2 * GetSystemMetricsForDpi( SM_CYFIXEDFRAME, dpi );
++    for (i = 0; ; i++)
++    {
++        SetRect( &rect, 0, 0, max( limit - 2 * margin_x - icon_space, 1 ), 0 );
++        DrawTextW( hdc, text, -1, &rect, DT_LEFT | DT_EXPANDTABS | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX |
++                   DT_EDITCONTROL );
++        text_cy = max( rect.bottom, 1 );
++        content_cy = max( text_cy, icon_cy );
++        content_units = MulDiv( content_cy, 8, base.cy );
++        client_cy = MSGBOX_UnitsY( &base, content_units + 54 );
++        if (client_cy + title_cy <= monitor.rcWork.bottom - monitor.rcWork.top) break;
++        if (i == 2) break;
++        limit = max( limit, (monitor.rcMonitor.right - monitor.rcMonitor.left) * (i ? 7 : 5) / 8 - frame );
++    }
++    inner_cx = max( buttons_cx, rect.right + icon_space );
++
++    /* the title makes the box wider, but not wider than a text does */
++    if ((i = GetWindowTextLengthW( hwnd )))
++    {
++        WCHAR *title = HeapAlloc( GetProcessHeap(), 0, (i + 1) * sizeof(WCHAR) );
++
++        if (title && GetWindowTextW( hwnd, title, i + 1 ) && (caption_font = CreateFontIndirectW( &metrics.lfCaptionFont )))
++        {
++            SelectObject( hdc, caption_font );
++            SetRectEmpty( &rect );
++            DrawTextW( hdc, title, -1, &rect, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT );
++            SelectObject( hdc, info->hUserFont );
++            DeleteObject( caption_font );
++            i = min( rect.right + 2 * GetSystemMetricsForDpi( SM_CXSIZE, dpi ), widest );
++            inner_cx = max( inner_cx, i - 2 * margin_x );
++        }
++        HeapFree( GetProcessHeap(), 0, title );
++    }
++    SelectObject( hdc, prev_font );
++    NtUserReleaseDC( hwnd, hdc );
++
++    client_cx = MSGBOX_RoundX( &base, inner_cx + 2 * margin_x );
++    data->bar_y = content_cy + 2 * margin_y;
++
++    /* in the middle of the screen, one button of the title further for every message box that is open already */
++    EnumWindows( MSGBOX_CountProc, (LPARAM)&open_boxes );
++    x = monitor.rcMonitor.left + (monitor.rcMonitor.right - monitor.rcMonitor.left - inner_cx - 2 * margin_x) / 2 +
++        (open_boxes - 1) * GetSystemMetricsForDpi( SM_CXSIZE, dpi );
++    y = monitor.rcMonitor.top + (monitor.rcMonitor.bottom - monitor.rcMonitor.top - client_cy -
++        GetSystemMetricsForDpi( SM_CYCAPTION, dpi ) - 2 * GetSystemMetricsForDpi( SM_CYBORDER, dpi )) / 2 +
++        (open_boxes - 1) * GetSystemMetricsForDpi( SM_CYSIZE, dpi );
++    SetRect( &rect, 0, 0, bounds.right - bounds.left - client.right + client_cx,
++             bounds.bottom - bounds.top - client.bottom + client_cy );
++    OffsetRect( &rect, MSGBOX_RoundX( &base, x ), MSGBOX_RoundY( &base, y ));
++    DIALOG_fit_work_area( &rect, &monitor.rcWork );
++    NtUserSetWindowPos( hwnd, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
++                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++
++    x = MSGBOX_UnitsX( &base, 7 );
++    if (type & MB_ICONMASK)
++    {
++        NtUserSetWindowPos( GetDlgItem( hwnd, MSGBOX_IDICON ), 0, margin_x, margin_y, 0, 0,
++                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++        x = MSGBOX_RoundX( &base, margin_x + icon_cx + MSGBOX_UnitsX( &base, 5 ));
++    }
++    NtUserSetWindowPos( GetDlgItem( hwnd, MSGBOX_IDTEXT ), 0, x,
++                        MSGBOX_RoundY( &base, margin_y + (content_cy - text_cy) / 2 ),
++                        MSGBOX_UnitsX( &base, MulDiv( inner_cx - icon_space, 4, base.cx ) + 1 ),
++                        MSGBOX_UnitsY( &base, MulDiv( text_cy, 8, base.cy ) + 1 ),
++                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++
++    x = inner_cx + margin_x + frame - buttons_cx;
++    y = MSGBOX_UnitsY( &base, content_units + 32 + MulDiv( 4, 8, base.cy ));
++    for (i = 0; i < count; i++)
++        NtUserSetWindowPos( buttons[i], 0, MSGBOX_RoundX( &base, x + i * step ), y, button_cx, margin_y,
++                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++
++    if (focus >= count) focus = 0;
++    NtUserSetFocus( buttons[focus] );
++    SendMessageW( buttons[focus], BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE );
++}
++
++static BOOL MSGBOX_OnInit( HWND hwnd, const struct msgbox_params *params )
++{
++    const MSGBOXPARAMSW *lpmb = params->box;
++    BOOL rtl = (lpmb->dwStyle & MB_RTLREADING) != 0, right = (lpmb->dwStyle & MB_RIGHT) != 0;
++    struct msgbox_data *data;
++    HWND item, first = 0;
+     WCHAR *buffer = NULL;
+-    const WCHAR *ptr;
++    const WCHAR *text, *ptr;
++    HICON icon = 0;
++    HFONT font;
++    int i;
+ 
+-    nclm.cbSize = sizeof(nclm);
+-    SystemParametersInfoW (SPI_GETNONCLIENTMETRICS, 0, &nclm, 0);
++    if (!(data = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*data) ))) return FALSE;
++    data->help_callback = lpmb->lpfnMsgBoxCallback;
++    SetPropW( hwnd, msgbox_dataW, data );
+ 
+     if (!IS_INTRESOURCE(lpmb->lpszCaption)) {
+        SetWindowTextW(hwnd, lpmb->lpszCaption);
+@@ -99,15 +328,16 @@ static void MSGBOX_OnInit(HWND hwnd, LPMSGBOXPARAMSW lpmb)
+     }
+     if (IS_INTRESOURCE(lpmb->lpszText)) {
+         UINT len = LoadStringW( lpmb->hInstance, LOWORD(lpmb->lpszText), (LPWSTR)&ptr, 0 );
+-        lpszText = buffer = HeapAlloc( GetProcessHeap(), 0, (len + 1) * sizeof(WCHAR) );
++        text = buffer = HeapAlloc( GetProcessHeap(), 0, (len + 1) * sizeof(WCHAR) );
+         if (buffer)
+         {
+             memcpy( buffer, ptr, len * sizeof(WCHAR) );
+             buffer[len] = 0;
+         }
+     } else {
+-       lpszText = lpmb->lpszText;
++       text = lpmb->lpszText;
+     }
++    if (!text) text = L"";
+ 
+     /* handle modal message boxes */
+     if (lpmb->dwStyle & MB_TASKMODAL && lpmb->hwndOwner == NULL)
+@@ -117,210 +347,82 @@ static void MSGBOX_OnInit(HWND hwnd, LPMSGBOXPARAMSW lpmb)
+     else if (lpmb->dwStyle & MB_TOPMOST)
+         NtUserSetWindowPos( hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE );
+ 
+-    TRACE_(msgbox)("%s\n", debugstr_w(lpszText));
+-    SetWindowTextW(GetDlgItem(hwnd, MSGBOX_IDTEXT), lpszText);
++    TRACE_(msgbox)("%s\n", debugstr_w(text));
++
++    MSGBOX_SetFont( hwnd );
++    font = (HFONT)SendMessageW( hwnd, WM_GETFONT, 0, 0 );
+ 
+     /* Remove not selected buttons and assign the WS_GROUP style to the first button */
+-    hItem = 0;
+-    switch(lpmb->dwStyle & MB_TYPEMASK) {
+-    case MB_OK:
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDCANCEL));
+-	/* fall through */
+-    case MB_OKCANCEL:
+-	hItem = GetDlgItem(hwnd, IDOK);
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDABORT));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDRETRY));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDIGNORE));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDYES));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDNO));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDTRYAGAIN));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDCONTINUE));
+-	break;
+-    case MB_ABORTRETRYIGNORE:
+-	hItem = GetDlgItem(hwnd, IDABORT);
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDOK));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDCANCEL));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDYES));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDNO));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDCONTINUE));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDTRYAGAIN));
+-	break;
+-    case MB_YESNO:
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDCANCEL));
+-	/* fall through */
+-    case MB_YESNOCANCEL:
+-	hItem = GetDlgItem(hwnd, IDYES);
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDOK));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDABORT));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDRETRY));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDIGNORE));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDCONTINUE));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDTRYAGAIN));
+-	break;
+-    case MB_RETRYCANCEL:
+-	hItem = GetDlgItem(hwnd, IDRETRY);
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDOK));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDABORT));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDIGNORE));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDYES));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDNO));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDCONTINUE));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDTRYAGAIN));
+-	break;
+-    case MB_CANCELTRYCONTINUE:
+-	hItem = GetDlgItem(hwnd, IDCANCEL);
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDOK));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDABORT));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDIGNORE));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDYES));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDNO));
+-	NtUserDestroyWindow(GetDlgItem(hwnd, IDRETRY));
++    for (i = 0; i < ARRAY_SIZE(buttonOrder); i++)
++    {
++        item = GetDlgItem( hwnd, buttonOrder[i] );
++        if (!MSGBOX_HasButton( lpmb->dwStyle, buttonOrder[i] )) NtUserDestroyWindow( item );
++        else
++        {
++            SendMessageW( item, WM_SETFONT, (WPARAM)font, FALSE );
++            if (!first) first = item;
++        }
+     }
+-
+-    if (hItem) SetWindowLongW(hItem, GWL_STYLE, GetWindowLongW(hItem, GWL_STYLE) | WS_GROUP);
++    SetWindowLongW( first, GWL_STYLE, GetWindowLongW( first, GWL_STYLE ) | WS_GROUP );
++    /* The only button answers to Esc and to the close button of the title. A box without a cancel button can't be
++     * closed that way at all. */
++    if ((lpmb->dwStyle & MB_TYPEMASK) == MB_OK) SetWindowLongPtrW( first, GWLP_ID, IDCANCEL );
++    if (!GetDlgItem( hwnd, IDCANCEL )) NtUserDeleteMenu( NtUserGetSystemMenu( hwnd, FALSE ), SC_CLOSE, MF_BYCOMMAND );
++
++    item = GetDlgItem( hwnd, MSGBOX_IDTEXT );
++    SendMessageW( item, WM_SETFONT, (WPARAM)font, FALSE );
++    /* from right to left the window is mirrored, so left and right change places */
++    if (rtl != right) SetWindowLongW( item, GWL_STYLE, GetWindowLongW( item, GWL_STYLE ) | SS_RIGHT );
++    if (right && !rtl) SetWindowLongW( item, GWL_EXSTYLE, GetWindowLongW( item, GWL_EXSTYLE ) | WS_EX_RIGHT );
++    SetWindowTextW( item, text );
+ 
+     /* Set the icon */
+     switch(lpmb->dwStyle & MB_ICONMASK) {
+     case MB_ICONEXCLAMATION:
+-	SendDlgItemMessageW(hwnd, MSGBOX_IDICON, STM_SETICON,
+-			    (WPARAM)LoadIconW(0, (LPWSTR)IDI_EXCLAMATION), 0);
+-	break;
++        icon = LoadIconW( 0, (LPWSTR)IDI_EXCLAMATION );
++        break;
+     case MB_ICONQUESTION:
+-	SendDlgItemMessageW(hwnd, MSGBOX_IDICON, STM_SETICON,
+-			    (WPARAM)LoadIconW(0, (LPWSTR)IDI_QUESTION), 0);
+-	break;
++        icon = LoadIconW( 0, (LPWSTR)IDI_QUESTION );
++        break;
+     case MB_ICONASTERISK:
+-	SendDlgItemMessageW(hwnd, MSGBOX_IDICON, STM_SETICON,
+-			    (WPARAM)LoadIconW(0, (LPWSTR)IDI_ASTERISK), 0);
+-	break;
++        icon = LoadIconW( 0, (LPWSTR)IDI_ASTERISK );
++        break;
+     case MB_ICONHAND:
+-      SendDlgItemMessageW(hwnd, MSGBOX_IDICON, STM_SETICON,
+-			    (WPARAM)LoadIconW(0, (LPWSTR)IDI_HAND), 0);
+-      break;
++        icon = LoadIconW( 0, (LPWSTR)IDI_HAND );
++        break;
+     case MB_USERICON:
+-      SendDlgItemMessageW(hwnd, MSGBOX_IDICON, STM_SETICON,
+-			  (WPARAM)LoadIconW(lpmb->hInstance, lpmb->lpszIcon), 0);
+-      break;
+-    default:
+-	/* By default, Windows 95/98/NT do not associate an icon to message boxes.
+-         * So wine should do the same.
+-         */
+-	break;
+-    }
+-
+-    /* Remove Help button unless MB_HELP supplied */
+-    if (!(lpmb->dwStyle & MB_HELP)) {
+-        NtUserDestroyWindow(GetDlgItem(hwnd, IDHELP));
+-    }
+-
+-    /* Position everything */
+-    GetWindowRect(hwnd, &rect);
+-    borheight = rect.bottom - rect.top;
+-    borwidth  = rect.right - rect.left;
+-    GetClientRect(hwnd, &rect);
+-    borheight -= rect.bottom - rect.top;
+-    borwidth  -= rect.right - rect.left;
+-
+-    /* Get the icon height */
+-    GetWindowRect(GetDlgItem(hwnd, MSGBOX_IDICON), &rect);
+-    MapWindowPoints(0, hwnd, (LPPOINT)&rect, 2);
+-    if (!(lpmb->dwStyle & MB_ICONMASK))
+-    {
+-        rect.bottom = rect.top;
+-        rect.right = rect.left;
+-    }
+-    iheight = rect.bottom - rect.top;
+-    ileft = rect.left;
+-    iwidth = rect.right - ileft;
+-
+-    hdc = NtUserGetDC(hwnd);
+-    hPrevFont = SelectObject( hdc, (HFONT)SendMessageW( hwnd, WM_GETFONT, 0, 0 ));
+-
+-    /* Get the number of visible buttons and their size */
+-    bh = bw = 1; /* Minimum button sizes */
+-    for (buttons = 0, i = IDOK; i <= IDCONTINUE; i++)
+-    {
+-        if (i == IDCLOSE) continue; /* No CLOSE button */
+-	hItem = GetDlgItem(hwnd, i);
+-	if (GetWindowLongW(hItem, GWL_STYLE) & WS_VISIBLE)
+-	{
+-	    WCHAR buttonText[1024];
+-	    int w, h;
+-	    buttons++;
+-	    if (GetWindowTextW(hItem, buttonText, 1024))
+-	    {
+-		DrawTextW( hdc, buttonText, -1, &rect, DT_LEFT | DT_EXPANDTABS | DT_CALCRECT);
+-		h = rect.bottom - rect.top;
+-		w = rect.right - rect.left;
+-		if (h > bh) bh = h;
+-		if (w > bw)  bw = w ;
+-	    }
+-	}
++        icon = LoadIconW( lpmb->hInstance, lpmb->lpszIcon );
++        break;
+     }
+-    /* Windows 11 MessageBox proportions: crisp 23px+ buttons, 75px min width, 8px gap,
+-     * generous white content region above a #F0F0F0 right-aligned button bar (#150). */
+-    bh = max(bh + 10, 23);
+-    bw = max(bw + 28, 75);
+-    bspace = 8;
+-
+-    /* Get the text size */
+-    GetClientRect(GetDlgItem(hwnd, MSGBOX_IDTEXT), &rect);
+-    rect.top = rect.left = rect.bottom = 0;
+-    DrawTextW(hdc, lpszText, -1, &rect,
+-              DT_LEFT | DT_EXPANDTABS | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+-    ileft = 24;
+-    tleft = iwidth ? (ileft + iwidth + 12) : ileft;
+-    {
+-        int btns_total = buttons ? (bw * buttons + bspace * (buttons - 1)) : 0;
+-        int client_w = max(tleft + rect.right + 24, btns_total + 48);
+-        int bar_pad = 11;
+-        twidth = max(rect.right, client_w - tleft - 24);
+-        theight = rect.bottom;
+-
+-        SelectObject(hdc, hPrevFont);
+-        NtUserReleaseDC( hwnd, hdc );
+-
+-        tiheight = max(iheight, theight) + 48;
+-        wwidth  = client_w + borwidth;
+-        wheight = tiheight + bh + bar_pad * 2 + borheight;
+-        SetPropW( hwnd, L"WINE_MSGBOX_BAR_Y", (HANDLE)(INT_PTR)tiheight );
+-
+-        /* Message boxes are always desktop centered, so query desktop size and center window */
+-        monitor = MonitorFromWindow(lpmb->hwndOwner ? lpmb->hwndOwner : GetActiveWindow(), MONITOR_DEFAULTTOPRIMARY);
+-        mon_info.cbSize = sizeof(mon_info);
+-        GetMonitorInfoW(monitor, &mon_info);
+-        wleft = (mon_info.rcWork.left + mon_info.rcWork.right - wwidth) / 2;
+-        wtop = (mon_info.rcWork.top + mon_info.rcWork.bottom - wheight) / 2;
+-
+-        /* Resize and center the window */
+-        NtUserSetWindowPos( hwnd, 0, wleft, wtop, wwidth, wheight,
+-                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
+-
+-        /* Position the icon */
+-        NtUserSetWindowPos( GetDlgItem(hwnd, MSGBOX_IDICON), 0, ileft, (tiheight - iheight) / 2, 0, 0,
+-                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++    item = GetDlgItem( hwnd, MSGBOX_IDICON );
++    if (lpmb->dwStyle & MB_ICONMASK) SendMessageW( item, STM_SETICON, (WPARAM)icon, 0 );
++    else NtUserDestroyWindow( item );
+ 
+-        /* Position the text */
+-        NtUserSetWindowPos( GetDlgItem(hwnd, MSGBOX_IDTEXT), 0, tleft, (tiheight - theight) / 2, twidth, theight,
+-                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++    MSGBOX_Layout( hwnd, lpmb, data, text );
++    HeapFree( GetProcessHeap(), 0, buffer );
+ 
+-        /* Right-align buttons inside the #F0F0F0 bottom bar */
+-        bpos = client_w - 12 - btns_total;
+-        for (buttons = i = 0; i < ARRAY_SIZE(buttonOrder); i++) {
+-            hItem = GetDlgItem(hwnd, buttonOrder[i]);
+-            if (GetWindowLongW(hItem, GWL_STYLE) & WS_VISIBLE) {
+-                if (buttons++ == ((lpmb->dwStyle & MB_DEFMASK) >> 8)) {
+-                    NtUserSetFocus(hItem);
+-                    SendMessageW( hItem, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE );
+-                }
+-                NtUserSetWindowPos( hItem, 0, bpos, tiheight + bar_pad, bw, bh,
+-                                    SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW );
+-                bpos += bw + bspace;
+-            }
+-        }
+-    }
++    data->hook = SetWindowsHookExA( WH_MSGFILTER, msg_hook_proc, NULL, GetCurrentThreadId() );
++    if (params->timeout && params->timeout != INFINITE)
++        NtUserSetTimer( hwnd, MSGBOX_TIMER, params->timeout, NULL, TIMERV_DEFAULT_COALESCING );
++    if (lpmb->dwStyle & (MB_SETFOREGROUND | MB_SYSTEMMODAL)) NtUserSetForegroundWindow( hwnd );
++    return TRUE;
++}
+ 
+-    HeapFree( GetProcessHeap(), 0, buffer );
++/* The Help button and F1: the program that opened the box gets to know */
++static void MSGBOX_Help( HWND hwnd )
++{
++    struct msgbox_data *data = GetPropW( hwnd, msgbox_dataW );
++    HWND owner = GetWindow( hwnd, GW_OWNER );
++    HELPINFO info;
++
++    info.cbSize       = sizeof(info);
++    info.iContextType = HELPINFO_WINDOW;
++    info.iCtrlId      = IDHELP;
++    info.hItemHandle  = hwnd;
++    info.dwContextId  = NtUserGetWindowContextHelpId( hwnd );
++    NtUserGetCursorPos( &info.MousePos );
++    if (data && data->help_callback) data->help_callback( &info );
++    else if (owner) SendMessageW( owner, WM_HELP, 0, (LPARAM)&info );
+ }
+ 
+ static void MSGBOX_CopyToClipbaord( HWND hwnd )
+@@ -341,9 +443,16 @@ static void MSGBOX_CopyToClipbaord( HWND hwnd )
+     Button(s) Text. OK
+     ---------------------------
+     */
+-    int len = ((wcslen(carriage) * 3) + (wcslen(line) * 4) + lenTitle + lenMsg) * sizeof(WCHAR);
+-    WCHAR *text = malloc(len);
+-    if(text)
++    int len = wcslen(carriage) * 3 + wcslen(line) * 4 + lenTitle + lenMsg;
++    WCHAR *text;
++
++    for (i = 0; i < ARRAY_SIZE(buttonOrder); i++)
++    {
++        HWND hItem = GetDlgItem(hwnd, buttonOrder[i]);
++        if (GetWindowLongW(hItem, GWL_STYLE) & WS_VISIBLE)
++            len += GetWindowTextLengthW(hItem) + wcslen(spaces);
++    }
++    if ((text = malloc(len * sizeof(WCHAR))))
+     {
+         lstrcpyW(text, line);
+         if (GetWindowTextW(hwnd, text + lstrlenW(text), lenTitle))
+@@ -379,7 +488,7 @@ static void MSGBOX_CopyToClipbaord( HWND hwnd )
+             lstrcatW(text, carriage);
+             lstrcatW(text, line);
+ 
+-            hMem = GlobalAlloc(GMEM_MOVEABLE|GMEM_DDESHARE|GMEM_ZEROINIT, (len + 1) * sizeof(WCHAR));
++            hMem = GlobalAlloc(GMEM_MOVEABLE|GMEM_DDESHARE|GMEM_ZEROINIT, (wcslen(text) + 1) * sizeof(WCHAR));
+             data = GlobalLock(hMem);
+             lstrcpyW(data, text);
+             GlobalUnlock(hMem);
+@@ -394,20 +503,23 @@ static void MSGBOX_CopyToClipbaord( HWND hwnd )
+     }
+ }
+ 
+-HHOOK msghook_handle;
+-
+-LRESULT CALLBACK msg_hook_proc(int nCode, WPARAM wParam, LPARAM lParam)
++/* Ctrl+C and Ctrl+Insert copy the message box, whatever part of it has the focus */
++static LRESULT CALLBACK msg_hook_proc( int code, WPARAM wparam, LPARAM lparam )
+ {
+-    MSG *msg = (MSG *)lParam;
+-    if (nCode == MSGF_DIALOGBOX && msg->message == WM_KEYUP)
++    const MSG *msg = (const MSG *)lparam;
++    struct msgbox_data *data = NULL;
++    HWND hwnd = 0;
++
++    if (code == MSGF_DIALOGBOX)
+     {
+-        if ( (msg->wParam == 'C' || msg->wParam == 'c') && (NtUserGetKeyState(VK_CONTROL) & 0x8000))
+-        {
+-            MSGBOX_CopyToClipbaord(GetParent(msg->hwnd));
+-        }
++        hwnd = msg->hwnd;
++        if (!(data = GetPropW( hwnd, msgbox_dataW ))) data = GetPropW( hwnd = GetParent( hwnd ), msgbox_dataW );
+     }
++    if (data && msg->message == WM_KEYDOWN && (msg->wParam == 'C' || msg->wParam == VK_INSERT) &&
++        (NtUserGetKeyState( VK_CONTROL ) & 0x8000))
++        MSGBOX_CopyToClipbaord( hwnd );
+ 
+-    return NtUserCallNextHookEx(msghook_handle, nCode, wParam, lParam);
++    return NtUserCallNextHookEx( 0, code, wparam, lparam );
+ }
+ 
+ /**************************************************************************
+@@ -418,14 +530,14 @@ LRESULT CALLBACK msg_hook_proc(int nCode, WPARAM wParam, LPARAM lParam)
+ static INT_PTR CALLBACK MSGBOX_DlgProc( HWND hwnd, UINT message,
+                                         WPARAM wParam, LPARAM lParam )
+ {
++  struct msgbox_data *data = GetPropW( hwnd, msgbox_dataW );
++
+   switch(message) {
+    case WM_INITDIALOG:
+    {
+-       LPMSGBOXPARAMSW mbp = (LPMSGBOXPARAMSW)lParam;
+-       NtUserSetWindowContextHelpId(hwnd, mbp->dwContextHelpId);
+-       MSGBOX_OnInit(hwnd, mbp);
+-       SetPropA(hwnd, "WINE_MSGBOX_HELPCALLBACK", mbp->lpfnMsgBoxCallback);
+-       msghook_handle = SetWindowsHookExA(WH_MSGFILTER, msg_hook_proc, NULL, GetCurrentThreadId());
++       const struct msgbox_params *params = (const struct msgbox_params *)lParam;
++       NtUserSetWindowContextHelpId( hwnd, params->box->dwContextHelpId );
++       if (!MSGBOX_OnInit( hwnd, params )) EndDialog( hwnd, 0 );
+        break;
+    }
+    case WM_COPY:
+@@ -437,12 +549,11 @@ static INT_PTR CALLBACK MSGBOX_DlgProc( HWND hwnd, UINT message,
+    {
+        HDC hdc = (HDC)wParam;
+        RECT rc, top_rc, bot_rc;
+-       int bar_y = (int)(INT_PTR)GetPropW( hwnd, L"WINE_MSGBOX_BAR_Y" );
+        GetClientRect( hwnd, &rc );
+-       if (bar_y > 0 && bar_y < rc.bottom)
++       if (data && data->bar_y > 0 && data->bar_y < rc.bottom)
+        {
+-           top_rc = rc; top_rc.bottom = bar_y;
+-           bot_rc = rc; bot_rc.top = bar_y;
++           top_rc = rc; top_rc.bottom = data->bar_y;
++           bot_rc = rc; bot_rc.top = data->bar_y;
+            FillRect( hdc, &top_rc, GetSysColorBrush( COLOR_WINDOW ) );
+            FillRect( hdc, &bot_rc, GetSysColorBrush( COLOR_BTNFACE ) );
+            return TRUE;
+@@ -457,44 +568,43 @@ static INT_PTR CALLBACK MSGBOX_DlgProc( HWND hwnd, UINT message,
+        return (INT_PTR)GetSysColorBrush( COLOR_WINDOW );
+    }
+    case WM_DESTROY:
+-       RemovePropW( hwnd, L"WINE_MSGBOX_BAR_Y" );
+-       NtUserUnhookWindowsHookEx(msghook_handle);
++       if (!data) break;
++       RemovePropW( hwnd, msgbox_dataW );
++       NtUserUnhookWindowsHookEx( data->hook );
++       HeapFree( GetProcessHeap(), 0, data );
+        break;
+ 
+    case WM_COMMAND:
+-    switch (LOWORD(wParam))
+-    {
+-     case IDOK:
+-     case IDCANCEL:
+-     case IDABORT:
+-     case IDRETRY:
+-     case IDIGNORE:
+-     case IDYES:
+-     case IDNO:
+-     case IDTRYAGAIN:
+-     case IDCONTINUE:
+-      EndDialog(hwnd, wParam);
+-      break;
+-     case IDHELP:
+-      FIXME("Help button not supported yet\n");
+-      break;
+-    }
+-    break;
+-
+-    case WM_HELP:
+-    {
+-        MSGBOXCALLBACK callback = (MSGBOXCALLBACK)GetPropA(hwnd, "WINE_MSGBOX_HELPCALLBACK");
+-        HELPINFO hi;
++       switch (LOWORD(wParam))
++       {
++       case IDOK:
++       case IDCANCEL:
++           /* Enter, Esc and the close button send these also when there is no such button */
++           if (!GetDlgItem( hwnd, LOWORD(wParam) )) break;
++           /* fall through */
++       case IDABORT:
++       case IDRETRY:
++       case IDIGNORE:
++       case IDYES:
++       case IDNO:
++       case IDTRYAGAIN:
++       case IDCONTINUE:
++           /* programs that send one of these get it as the answer, even when the box does not have the button */
++           EndDialog( hwnd, LOWORD(wParam) );
++           break;
++       case IDHELP:
++           MSGBOX_Help( hwnd );
++           break;
++       }
++       break;
+ 
+-        memcpy(&hi, (void *)lParam, sizeof(hi));
+-        hi.dwContextId = NtUserGetWindowContextHelpId(hwnd);
++   case WM_TIMER:
++       EndDialog( hwnd, IDTIMEOUT );
++       break;
+ 
+-        if (callback)
+-            callback(&hi);
+-        else
+-            SendMessageW(GetWindow(hwnd, GW_OWNER), WM_HELP, 0, (LPARAM)&hi);
+-	break;
+-   }
++   case WM_HELP:
++       MSGBOX_Help( hwnd );
++       return TRUE;
+ 
+    default:
+      /* Ok. Ignore all the other messages */
+@@ -505,6 +615,58 @@ static INT_PTR CALLBACK MSGBOX_DlgProc( HWND hwnd, UINT message,
+ }
+ 
+ 
++static int MSGBOX_Show( const MSGBOXPARAMSW *msgbox, DWORD timeout )
++{
++    struct msgbox_params params = { msgbox, timeout };
++    DLGTEMPLATE *template;
++    HRSRC hRes;
++    int ret;
++    UINT i;
++    struct ThreadWindows threadWindows;
++
++    if ((msgbox->dwStyle & MB_TYPEMASK) >= ARRAY_SIZE(typeButtons))
++    {
++        SetLastError( ERROR_INVALID_MSGBOX_STYLE );
++        return 0;
++    }
++    if (!(hRes = FindResourceExW(user32_module, (LPWSTR)RT_DIALOG, L"MSGBOX", msgbox->dwLanguageId)))
++    {
++        if (!msgbox->dwLanguageId ||
++            !(hRes = FindResourceExW(user32_module, (LPWSTR)RT_DIALOG, L"MSGBOX", LANG_NEUTRAL)))
++            return 0;
++    }
++    if (!(template = HeapAlloc( GetProcessHeap(), 0, SizeofResource( user32_module, hRes ))))
++        return 0;
++    memcpy( template, LoadResource( user32_module, hRes ), SizeofResource( user32_module, hRes ));
++    if (msgbox->dwStyle & (MB_SETFOREGROUND | MB_SYSTEMMODAL)) template->style |= DS_SETFOREGROUND;
++    if (msgbox->dwStyle & MB_RTLREADING) template->dwExtendedStyle |= WS_EX_LAYOUTRTL;
++    else if (msgbox->dwStyle & MB_RIGHT) template->dwExtendedStyle |= WS_EX_RIGHT;
++
++    if ((msgbox->dwStyle & MB_TASKMODAL) && (msgbox->hwndOwner==NULL))
++    {
++        threadWindows.numHandles = 0;
++        threadWindows.numAllocs = 10;
++        threadWindows.handles = HeapAlloc(GetProcessHeap(), 0, 10*sizeof(HWND));
++        EnumThreadWindows(GetCurrentThreadId(), MSGBOX_EnumProc, (LPARAM)&threadWindows);
++    }
++
++    NtUserModifyUserStartupInfoFlags( STARTF_USESHOWWINDOW, 0 );
++    ret=DialogBoxIndirectParamW(msgbox->hInstance, template,
++                                msgbox->hwndOwner, MSGBOX_DlgProc, (LPARAM)&params);
++    /* a box that only has OK has no other answer, however it was closed */
++    if (ret > 0 && (msgbox->dwStyle & MB_TYPEMASK) == MB_OK) ret = IDOK;
++
++    if ((msgbox->dwStyle & MB_TASKMODAL) && (msgbox->hwndOwner==NULL))
++    {
++        for (i = 0; i < threadWindows.numHandles; i++)
++            NtUserEnableWindow(threadWindows.handles[i], TRUE);
++        HeapFree(GetProcessHeap(), 0, threadWindows.handles);
++    }
++    HeapFree( GetProcessHeap(), 0, template );
++    return ret;
++}
++
++
+ /**************************************************************************
+  *		MessageBoxA (USER32.@)
+  */
+@@ -573,8 +735,25 @@ INT WINAPI MessageBoxExW( HWND hWnd, LPCWSTR text, LPCWSTR title,
+ INT WINAPI MessageBoxTimeoutA( HWND hWnd, LPCSTR text, LPCSTR title,
+                                UINT type, WORD langid, DWORD timeout )
+ {
+-    FIXME("timeout not supported (%lu)\n", timeout);
+-    return MessageBoxExA( hWnd, text, title, type, langid );
++    MSGBOXPARAMSW msgbox = { sizeof(msgbox) };
++    UNICODE_STRING textW, titleW;
++    int ret;
++
++    if (IS_INTRESOURCE(text)) textW.Buffer = (WCHAR *)text;
++    else RtlCreateUnicodeStringFromAsciiz( &textW, text );
++    if (IS_INTRESOURCE(title)) titleW.Buffer = (WCHAR *)title;
++    else RtlCreateUnicodeStringFromAsciiz( &titleW, title );
++
++    msgbox.hwndOwner = hWnd;
++    msgbox.lpszText = textW.Buffer;
++    msgbox.lpszCaption = titleW.Buffer;
++    msgbox.dwStyle = type;
++    msgbox.dwLanguageId = langid;
++    ret = MSGBOX_Show( &msgbox, timeout );
++
++    if (!IS_INTRESOURCE(text)) RtlFreeUnicodeString( &textW );
++    if (!IS_INTRESOURCE(title)) RtlFreeUnicodeString( &titleW );
++    return ret;
+ }
+ 
+ /**************************************************************************
+@@ -583,8 +762,14 @@ INT WINAPI MessageBoxTimeoutA( HWND hWnd, LPCSTR text, LPCSTR title,
+ INT WINAPI MessageBoxTimeoutW( HWND hWnd, LPCWSTR text, LPCWSTR title,
+                                UINT type, WORD langid, DWORD timeout )
+ {
+-    FIXME("timeout not supported (%lu)\n", timeout);
+-    return MessageBoxExW( hWnd, text, title, type, langid );
++    MSGBOXPARAMSW msgbox = { sizeof(msgbox) };
++
++    msgbox.hwndOwner = hWnd;
++    msgbox.lpszText = text;
++    msgbox.lpszCaption = title;
++    msgbox.dwStyle = type;
++    msgbox.dwLanguageId = langid;
++    return MSGBOX_Show( &msgbox, timeout );
+ }
+ 
+ /**************************************************************************
+@@ -639,38 +824,5 @@ INT WINAPI MessageBoxIndirectA( LPMSGBOXPARAMSA msgbox )
+  */
+ INT WINAPI MessageBoxIndirectW( LPMSGBOXPARAMSW msgbox )
+ {
+-    LPVOID tmplate;
+-    HRSRC hRes;
+-    int ret;
+-    UINT i;
+-    struct ThreadWindows threadWindows;
+-
+-    if (!(hRes = FindResourceExW(user32_module, (LPWSTR)RT_DIALOG, L"MSGBOX", msgbox->dwLanguageId)))
+-    {
+-        if (!msgbox->dwLanguageId ||
+-            !(hRes = FindResourceExW(user32_module, (LPWSTR)RT_DIALOG, L"MSGBOX", LANG_NEUTRAL)))
+-            return 0;
+-    }
+-    if (!(tmplate = LoadResource(user32_module, hRes)))
+-        return 0;
+-
+-    if ((msgbox->dwStyle & MB_TASKMODAL) && (msgbox->hwndOwner==NULL))
+-    {
+-        threadWindows.numHandles = 0;
+-        threadWindows.numAllocs = 10;
+-        threadWindows.handles = HeapAlloc(GetProcessHeap(), 0, 10*sizeof(HWND));
+-        EnumThreadWindows(GetCurrentThreadId(), MSGBOX_EnumProc, (LPARAM)&threadWindows);
+-    }
+-
+-    NtUserModifyUserStartupInfoFlags( STARTF_USESHOWWINDOW, 0 );
+-    ret=DialogBoxIndirectParamW(msgbox->hInstance, tmplate,
+-                                msgbox->hwndOwner, MSGBOX_DlgProc, (LPARAM)msgbox);
+-
+-    if ((msgbox->dwStyle & MB_TASKMODAL) && (msgbox->hwndOwner==NULL))
+-    {
+-        for (i = 0; i < threadWindows.numHandles; i++)
+-            NtUserEnableWindow(threadWindows.handles[i], TRUE);
+-        HeapFree(GetProcessHeap(), 0, threadWindows.handles);
+-    }
+-    return ret;
++    return MSGBOX_Show( msgbox, 0 );
+ }
+diff --git a/dlls/user32/resources.h b/dlls/user32/resources.h
+index 381cb08..dd610c8 100644
+--- a/dlls/user32/resources.h
++++ b/dlls/user32/resources.h
+@@ -25,7 +25,7 @@
+ 
+ #define MDI_IDC_LISTBOX         100
+ #define IDS_MDI_MOREWINDOWS     13
+-#define MSGBOX_IDICON           stc1
++#define MSGBOX_IDICON           20
+ #define MSGBOX_IDTEXT           0xffff
+ #define IDS_ERROR               2
+ #define IDS_STRING_OK           800
+diff --git a/dlls/user32/user32.rc b/dlls/user32/user32.rc
+index d3c1f3e..a772dae 100644
+--- a/dlls/user32/user32.rc
++++ b/dlls/user32/user32.rc
+@@ -83,9 +83,8 @@ STRINGTABLE
+ }
+ 
+ MSGBOX DIALOG 100, 80, 216, 168
+-STYLE DS_MODALFRAME | DS_NOIDLEMSG | DS_SETFONT | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
++STYLE DS_ABSALIGN | DS_MODALFRAME | DS_NOIDLEMSG | DS_SETFONT | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+ BEGIN
+-    ICON "", MSGBOX_IDICON, 8, 20, 16, 16, WS_CHILD | WS_VISIBLE
+     PUSHBUTTON "&Yes", IDYES, 16, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+     PUSHBUTTON "&No", IDNO, 74, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+     PUSHBUTTON "&Abort", IDABORT, 132, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+@@ -96,7 +95,8 @@ BEGIN
+     PUSHBUTTON "&Try Again", IDTRYAGAIN, 422, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+     PUSHBUTTON "&Continue", IDCONTINUE, 480, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+     PUSHBUTTON "Help", IDHELP, 538, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+-    LTEXT "", MSGBOX_IDTEXT, 32, 4, 176, 48, WS_CHILD | WS_VISIBLE | WS_GROUP | SS_NOPREFIX
++    ICON "", MSGBOX_IDICON, 8, 20, 16, 16, WS_CHILD | WS_VISIBLE | WS_GROUP
++    LTEXT "", MSGBOX_IDTEXT, 32, 4, 176, 48, WS_CHILD | WS_VISIBLE | WS_GROUP | SS_NOPREFIX | SS_EDITCONTROL
+ END
+ 
+ MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index ad3db78..c5ab994 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -8229,8 +8229,8 @@ static void fix_cs_coordinates( CREATESTRUCTW *cs, INT *sw )
+             }
+             else
+             {
+-                cs->cx = (mon_info.rcWork.right - mon_info.rcWork.left) * 3 / 4 - cs->x;
+-                cs->cy = (mon_info.rcWork.bottom - mon_info.rcWork.top) * 3 / 4 - cs->y;
++                cs->cx = mon_info.rcWork.left + (mon_info.rcWork.right - mon_info.rcWork.left) * 3 / 4 - cs->x;
++                cs->cy = mon_info.rcWork.top + (mon_info.rcWork.bottom - mon_info.rcWork.top) * 3 / 4 - cs->y;
+             }
+         }
+         /* neither x nor cx are default. Check the y values.
+@@ -8240,7 +8240,7 @@ static void fix_cs_coordinates( CREATESTRUCTW *cs, INT *sw )
+         else if (is_default_coord( cs->cy ))
+         {
+             FIXME( "Strange use of CW_USEDEFAULT in cy\n" );
+-            cs->cy = (mon_info.rcWork.bottom - mon_info.rcWork.top) * 3 / 4 - cs->y;
++            cs->cy = mon_info.rcWork.top + (mon_info.rcWork.bottom - mon_info.rcWork.top) * 3 / 4 - cs->y;
+         }
+     }
+ }
