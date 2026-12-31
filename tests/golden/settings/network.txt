@@ -3,8 +3,8 @@ BASIC
  Current connection
   Info 'Active network'
   Info 'IP & DNS'
-  Choice 'Network profile' — Controls firewalld zone: Public blocks inbound LAN traffic; Private allows home sharing & printers
-    · 'public': Public (Untrusted — blocks LAN discovery)
+  Choice 'Network profile' — Controls firewalld zone: Public finds printers and hides shared files; Private allows home sharing
+    · 'public': Public (Untrusted — hides shared files)
     · 'home': Private (Home / Work — trusted LAN)
   Info 'Wi-Fi password'
   Action 'Show Wi-Fi password' — Shows or hides the current Wi-Fi network's passphrase above (use the bar Wi-Fi menu for a scannable QR code) destructive=False
