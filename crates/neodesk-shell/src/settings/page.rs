@@ -73,6 +73,7 @@ struct RowActionWidgets {
     widget: gtk::Widget,
     button: gtk::Button,
     entry: Option<gtk::Widget>,
+    last_submitted: Rc<RefCell<Option<String>>>,
 }
 
 /// Live GTK widgets of one line inside a [`Kind::Rows`] list.
@@ -679,7 +680,8 @@ impl Page {
         }
     }
 
-    /// Clear and hide the inline entry of a row action that succeeded, keeping focus on its button (`#362`).
+    /// Clear and hide the inline entry of a row action that succeeded when its text still matches the
+    /// submitted value, preserving any newer draft the user typed while the action ran (`#362`).
     fn clear_action_entry(&self, action_id: ActionIdOf) {
         let widgets = self.inner.widgets.borrow();
         for widget in widgets.values() {
@@ -689,12 +691,16 @@ impl Page {
                         if action.action_id.get() == action_id
                             && let Some(entry) = &action.entry
                         {
-                            let had_focus = entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
-                            entry.set_property("text", "");
-                            if had_focus {
-                                action.button.grab_focus();
+                            let submitted = action.last_submitted.borrow_mut().take();
+                            let current = entry.property::<glib::GString>("text").to_string();
+                            if submitted.as_deref() == Some(current.as_str()) {
+                                let had_focus = entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
+                                entry.set_property("text", "");
+                                if had_focus {
+                                    action.button.grab_focus();
+                                }
+                                entry.set_visible(false);
                             }
-                            entry.set_visible(false);
                         }
                     }
                 }
@@ -1549,14 +1555,15 @@ impl Page {
         (self.inner.send)(Command::Set { page: self.inner.id.clone(), control: id, input, editing: self.editing() });
     }
 
-    fn row_action(&self, action: ActionIdOf, text: String) {
+    fn row_action(&self, action: ActionIdOf, text: String) -> bool {
         // Ignore repeated clicks/presses while the exact same row action is still running so "Back up now",
         // "Repair", or "Remove" cannot queue duplicate executions (`#362`).
         if self.inner.expected.borrow().iter().any(|p| matches!(p, PendingCommand::RowAction(id) if *id == action)) {
-            return;
+            return false;
         }
         self.inner.expected.borrow_mut().push_back(PendingCommand::RowAction(action));
         (self.inner.send)(Command::RowAction { page: self.inner.id.clone(), action, text, editing: self.editing() });
+        true
     }
 
     /// Block auto-repeated Enter/Space presses AND pointer clicks within `gtk-double-click-time` of appearance from
@@ -2153,13 +2160,14 @@ impl Page {
             None
         };
         let action_id = Rc::new(Cell::new(action.id));
+        let last_submitted: Rc<RefCell<Option<String>>> = Rc::default();
         let Some(hint) = &action.text_hint else {
             let (page, id_cell) = (self.clone(), Rc::clone(&action_id));
             button.connect_clicked(move |_| {
                 if click_blocked.as_ref().is_some_and(|b| b.replace(false)) {
                     return;
                 }
-                page.row_action(id_cell.get(), String::new());
+                let _ = page.row_action(id_cell.get(), String::new());
             });
             return RowActionWidgets {
                 view: action.clone(),
@@ -2167,6 +2175,7 @@ impl Page {
                 widget: button.clone().upcast(),
                 button,
                 entry: None,
+                last_submitted,
             };
         };
         let holder = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -2179,7 +2188,8 @@ impl Page {
         entry.set_property("placeholder-text", hint.as_str());
         a11y::name(&entry, &format!("{hint} for {}", row.title), None);
         let text_of = |entry: &gtk::Widget| entry.property::<glib::GString>("text").to_string();
-        let (page, field, id_cell) = (self.clone(), entry.clone(), Rc::clone(&action_id));
+        let (page, field, id_cell, sent_btn) =
+            (self.clone(), entry.clone(), Rc::clone(&action_id), Rc::clone(&last_submitted));
         button.connect_clicked(move |_| {
             if click_blocked.as_ref().is_some_and(|b| b.replace(false)) {
                 return;
@@ -2189,10 +2199,18 @@ impl Page {
                 field.grab_focus();
                 return;
             }
-            page.row_action(id_cell.get(), text_of(&field));
+            let submitted = text_of(&field);
+            if page.row_action(id_cell.get(), submitted.clone()) {
+                sent_btn.replace(Some(submitted));
+            }
         });
-        let (page, id_cell) = (self.clone(), Rc::clone(&action_id));
-        let activated = move |field: &gtk::Widget| page.row_action(id_cell.get(), text_of(field));
+        let (page, id_cell, sent_act) = (self.clone(), Rc::clone(&action_id), Rc::clone(&last_submitted));
+        let activated = move |field: &gtk::Widget| {
+            let submitted = text_of(field);
+            if page.row_action(id_cell.get(), submitted.clone()) {
+                sent_act.replace(Some(submitted));
+            }
+        };
         if let Some(password) = entry.downcast_ref::<gtk::PasswordEntry>() {
             password.connect_activate(move |field| activated(field.upcast_ref()));
         } else if let Some(plain) = entry.downcast_ref::<gtk::Entry>() {
@@ -2200,7 +2218,14 @@ impl Page {
         }
         holder.append(&entry);
         holder.append(&button);
-        RowActionWidgets { view: action.clone(), action_id, widget: holder.upcast(), button, entry: Some(entry) }
+        RowActionWidgets {
+            view: action.clone(),
+            action_id,
+            widget: holder.upcast(),
+            button,
+            entry: Some(entry),
+            last_submitted,
+        }
     }
 }
 
