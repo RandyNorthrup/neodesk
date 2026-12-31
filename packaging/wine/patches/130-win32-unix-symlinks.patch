@@ -1838,67 +1838,11 @@ index 3c61802..d16f652 100644
  extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
                                 int *needs_close, enum server_fd_type *type, unsigned int *options );
  extern int wine_server_receive_fd( obj_handle_t *handle );
-diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
-index 5727780..6108899 100644
---- a/include/wine/server_protocol.h
-+++ b/include/wine/server_protocol.h
-@@ -5717,6 +5717,19 @@ struct set_fd_name_info_reply
- 
- 
- 
-+struct set_fd_symlink_request
-+{
-+    struct request_header __header;
-+    obj_handle_t handle;
-+    /* VARARG(target,string); */
-+};
-+struct set_fd_symlink_reply
-+{
-+    struct reply_header __header;
-+};
-+
-+
-+
- struct set_fd_eof_info_request
- {
-     struct request_header __header;
-@@ -6585,6 +6598,7 @@ enum request
-     REQ_set_fd_completion_mode,
-     REQ_set_fd_disp_info,
-     REQ_set_fd_name_info,
-+    REQ_set_fd_symlink,
-     REQ_set_fd_eof_info,
-     REQ_get_window_layered_info,
-     REQ_set_window_layered_info,
-@@ -6904,6 +6918,7 @@ union generic_request
-     struct set_fd_completion_mode_request set_fd_completion_mode_request;
-     struct set_fd_disp_info_request set_fd_disp_info_request;
-     struct set_fd_name_info_request set_fd_name_info_request;
-+    struct set_fd_symlink_request set_fd_symlink_request;
-     struct set_fd_eof_info_request set_fd_eof_info_request;
-     struct get_window_layered_info_request get_window_layered_info_request;
-     struct set_window_layered_info_request set_window_layered_info_request;
-@@ -7221,6 +7236,7 @@ union generic_reply
-     struct set_fd_completion_mode_reply set_fd_completion_mode_reply;
-     struct set_fd_disp_info_reply set_fd_disp_info_reply;
-     struct set_fd_name_info_reply set_fd_name_info_reply;
-+    struct set_fd_symlink_reply set_fd_symlink_reply;
-     struct set_fd_eof_info_reply set_fd_eof_info_reply;
-     struct get_window_layered_info_reply get_window_layered_info_reply;
-     struct set_window_layered_info_reply set_window_layered_info_reply;
-@@ -7260,6 +7276,6 @@ union generic_reply
-     struct release_kept_inproc_sync_reply release_kept_inproc_sync_reply;
- };
- 
--#define SERVER_PROTOCOL_VERSION 951
-+#define SERVER_PROTOCOL_VERSION 952
- 
- #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..d4bc4ff 100644
+index b9e8bac..cc748bb 100644
 --- a/server/fd.c
 +++ b/server/fd.c
-@@ -1145,6 +1145,57 @@ static int is_link_name( const char *name )
+@@ -1145,6 +1145,64 @@ static int is_link_name( const char *name )
      return name && !lstat( name, &st ) && S_ISLNK( st.st_mode );
  }
  
@@ -1953,10 +1897,17 @@ index b9e8bac..d4bc4ff 100644
 +    return target_st && S_ISDIR( target_st->st_mode );
 +}
 +
++static int fd_is_dir_object( const struct fd *fd, const struct stat *st )
++{
++    if (is_link_handle( fd ) && !is_drive_name( fd->unix_name ))
++        return symlink_is_dir( fd->unix_name, S_ISLNK(st->st_mode) ? NULL : st );
++    return S_ISDIR(st->st_mode);
++}
++
  /* check if both names are in the same directory */
  static int is_same_dir( const char *name1, const char *name2 )
  {
-@@ -1221,6 +1272,11 @@ static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
+@@ -1221,6 +1279,11 @@ static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
          if (S_ISDIR(st.st_mode) && !is_link_name( fd->unix_name )) rmdir( fd->unix_name );
          else unlink( fd->unix_name );
      }
@@ -1968,7 +1919,7 @@ index b9e8bac..d4bc4ff 100644
  }
  
  /* close all pending file descriptors in the closed list */
-@@ -1757,12 +1813,20 @@ static unsigned int check_sharing( struct fd *fd, unsigned int access, unsigned
+@@ -1757,12 +1820,20 @@ static unsigned int check_sharing( struct fd *fd, unsigned int access, unsigned
      fd->access = access;
      fd->sharing = sharing;
  
@@ -1994,7 +1945,7 @@ index b9e8bac..d4bc4ff 100644
      }
  
      if (((access & read_access) && !(existing_sharing & FILE_SHARE_READ)) ||
-@@ -2100,7 +2164,9 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+@@ -2100,7 +2171,9 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
          (stat( name, &st ) ? errno == ENOENT : S_ISREG( st.st_mode )))
          unlink( name );
  
@@ -2005,7 +1956,7 @@ index b9e8bac..d4bc4ff 100644
      {
          if (access & FILE_UNIX_READ_ACCESS) rw_mode = O_RDWR;
          else rw_mode = O_WRONLY;
-@@ -2138,6 +2204,27 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+@@ -2138,6 +2211,27 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
                  goto skip_open_fail;
          }
  
@@ -2033,7 +1984,7 @@ index b9e8bac..d4bc4ff 100644
          if (fd->unix_fd == -1)
          {
              /* check for trailing slash on file path */
-@@ -2165,8 +2252,8 @@ skip_open_fail:
+@@ -2165,8 +2259,8 @@ skip_open_fail:
          fstat( fd->unix_fd, &st );
      *mode = st.st_mode;
  
@@ -2044,38 +1995,22 @@ index b9e8bac..d4bc4ff 100644
      {
          unsigned int err;
          struct inode *inode = get_inode( st.st_dev, st.st_ino, fd->unix_fd );
-@@ -2195,16 +2282,21 @@ skip_open_fail:
-         list_add_head( &inode->open, &fd->inode_entry );
+@@ -2196,12 +2290,12 @@ skip_open_fail:
          closed_fd = NULL;
  
--        /* check directory options */
+         /* check directory options */
 -        if ((options & FILE_DIRECTORY_FILE) && !S_ISDIR(st.st_mode))
--        {
--            set_error( STATUS_NOT_A_DIRECTORY );
--            goto error;
--        }
--        if ((options & FILE_NON_DIRECTORY_FILE) && S_ISDIR(st.st_mode))
-+        /* check directory options (preserve Windows symlink kind even when dangling or target kind changed) */
++        if ((options & FILE_DIRECTORY_FILE) && !fd_is_dir_object( fd, &st ))
          {
--            set_error( STATUS_FILE_IS_A_DIRECTORY );
--            goto error;
-+            int is_dir_obj = (is_link_handle( fd ) && !is_drive_name( fd->unix_name )) ?
-+                symlink_is_dir( fd->unix_name, S_ISLNK(st.st_mode) ? NULL : &st ) :
-+                S_ISDIR(st.st_mode);
-+            if ((options & FILE_DIRECTORY_FILE) && !is_dir_obj)
-+            {
-+                set_error( STATUS_NOT_A_DIRECTORY );
-+                goto error;
-+            }
-+            if ((options & FILE_NON_DIRECTORY_FILE) && is_dir_obj)
-+            {
-+                set_error( STATUS_FILE_IS_A_DIRECTORY );
-+                goto error;
-+            }
+             set_error( STATUS_NOT_A_DIRECTORY );
+             goto error;
          }
-         if ((err = check_sharing( fd, access, sharing, flags, options )))
+-        if ((options & FILE_NON_DIRECTORY_FILE) && S_ISDIR(st.st_mode))
++        if ((options & FILE_NON_DIRECTORY_FILE) && fd_is_dir_object( fd, &st ))
          {
-@@ -2632,6 +2724,37 @@ static int xattr_fremove( int filedes, const char *name )
+             set_error( STATUS_FILE_IS_A_DIRECTORY );
+             goto error;
+@@ -2632,6 +2726,37 @@ static int xattr_fremove( int filedes, const char *name )
  #endif
  }
  
@@ -2113,7 +2048,7 @@ index b9e8bac..d4bc4ff 100644
  static void set_reparse_point( struct fd *fd, struct async *async )
  {
      const REPARSE_DATA_BUFFER *data = get_req_data();
-@@ -2651,10 +2774,59 @@ static void set_reparse_point( struct fd *fd, struct async *async )
+@@ -2651,10 +2776,59 @@ static void set_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -2175,7 +2110,7 @@ index b9e8bac..d4bc4ff 100644
          return;
      }
  
-@@ -2754,13 +2926,6 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
+@@ -2754,13 +2928,6 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -2189,7 +2124,7 @@ index b9e8bac..d4bc4ff 100644
      if (get_req_data_size() != sizeof(REPARSE_DATA_BUFFER) || data->ReparseDataLength)
      {
          set_error( STATUS_IO_REPARSE_DATA_INVALID );
-@@ -2773,6 +2938,63 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
+@@ -2773,6 +2940,63 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -2253,7 +2188,7 @@ index b9e8bac..d4bc4ff 100644
      if (!(base_name = mem_alloc( len )))
          return;
      memcpy( base_name, fd->unix_name, len - 1 );
-@@ -3513,6 +3735,204 @@ DECL_HANDLER(set_fd_name_info)
+@@ -3513,6 +3737,204 @@ DECL_HANDLER(set_fd_name_info)
      if (root_fd) release_object( root_fd );
  }
  
@@ -2476,81 +2411,3 @@ index 164805d..22e9f33 100644
  /* set fd eof information */
  @REQ(set_fd_eof_info)
      obj_handle_t handle;        /* handle to a file or directory */
-diff --git a/server/request_handlers.h b/server/request_handlers.h
-index aa02992..29f5b12 100644
---- a/server/request_handlers.h
-+++ b/server/request_handlers.h
-@@ -282,6 +282,7 @@ DECL_HANDLER(add_fd_completion);
- DECL_HANDLER(set_fd_completion_mode);
- DECL_HANDLER(set_fd_disp_info);
- DECL_HANDLER(set_fd_name_info);
-+DECL_HANDLER(set_fd_symlink);
- DECL_HANDLER(set_fd_eof_info);
- DECL_HANDLER(get_window_layered_info);
- DECL_HANDLER(set_window_layered_info);
-@@ -598,6 +599,7 @@ static const req_handler req_handlers[REQ_NB_REQUESTS] =
-     (req_handler)req_set_fd_completion_mode,
-     (req_handler)req_set_fd_disp_info,
-     (req_handler)req_set_fd_name_info,
-+    (req_handler)req_set_fd_symlink,
-     (req_handler)req_set_fd_eof_info,
-     (req_handler)req_get_window_layered_info,
-     (req_handler)req_set_window_layered_info,
-@@ -2242,6 +2244,8 @@ C_ASSERT( offsetof(struct set_fd_name_info_request, namelen) == 20 );
- C_ASSERT( offsetof(struct set_fd_name_info_request, link) == 24 );
- C_ASSERT( offsetof(struct set_fd_name_info_request, flags) == 28 );
- C_ASSERT( sizeof(struct set_fd_name_info_request) == 32 );
-+C_ASSERT( offsetof(struct set_fd_symlink_request, handle) == 12 );
-+C_ASSERT( sizeof(struct set_fd_symlink_request) == 16 );
- C_ASSERT( offsetof(struct set_fd_eof_info_request, handle) == 12 );
- C_ASSERT( offsetof(struct set_fd_eof_info_request, eof) == 16 );
- C_ASSERT( sizeof(struct set_fd_eof_info_request) == 24 );
-diff --git a/server/request_trace.h b/server/request_trace.h
-index abcf880..41a933b 100644
---- a/server/request_trace.h
-+++ b/server/request_trace.h
-@@ -3208,6 +3208,12 @@ static void dump_set_fd_name_info_request( const struct set_fd_name_info_request
-     dump_varargs_string( ", filename=", cur_size );
- }
- 
-+static void dump_set_fd_symlink_request( const struct set_fd_symlink_request *req )
-+{
-+    fprintf( stderr, " handle=%04x", req->handle );
-+    dump_varargs_string( ", target=", cur_size );
-+}
-+
- static void dump_set_fd_eof_info_request( const struct set_fd_eof_info_request *req )
- {
-     fprintf( stderr, " handle=%04x", req->handle );
-@@ -3850,6 +3856,7 @@ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
-     (dump_func)dump_set_fd_completion_mode_request,
-     (dump_func)dump_set_fd_disp_info_request,
-     (dump_func)dump_set_fd_name_info_request,
-+    (dump_func)dump_set_fd_symlink_request,
-     (dump_func)dump_set_fd_eof_info_request,
-     (dump_func)dump_get_window_layered_info_request,
-     (dump_func)dump_set_window_layered_info_request,
-@@ -4167,6 +4174,7 @@ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
-     NULL,
-     NULL,
-     NULL,
-+    NULL,
-     (dump_func)dump_get_window_layered_info_reply,
-     NULL,
-     (dump_func)dump_alloc_user_handle_reply,
-@@ -4482,6 +4490,7 @@ static const char * const req_names[REQ_NB_REQUESTS] =
-     "set_fd_completion_mode",
-     "set_fd_disp_info",
-     "set_fd_name_info",
-+    "set_fd_symlink",
-     "set_fd_eof_info",
-     "get_window_layered_info",
-     "set_window_layered_info",
-@@ -4601,6 +4610,7 @@ static const struct
-     { "INVALID_USER_BUFFER",         STATUS_INVALID_USER_BUFFER },
-     { "IO_REPARSE_DATA_INVALID",     STATUS_IO_REPARSE_DATA_INVALID },
-     { "IO_REPARSE_TAG_INVALID",      STATUS_IO_REPARSE_TAG_INVALID },
-+    { "IO_REPARSE_TAG_MISMATCH",     STATUS_IO_REPARSE_TAG_MISMATCH },
-     { "IO_TIMEOUT",                  STATUS_IO_TIMEOUT },
-     { "KERNEL_APC",                  STATUS_KERNEL_APC },
-     { "KEY_DELETED",                 STATUS_KEY_DELETED },
