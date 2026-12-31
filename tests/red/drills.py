@@ -3507,6 +3507,15 @@ DRILLS = [
         r"prefers_edid_preferred_mode_then_highest_resolution_and_refresh",
     ),
     Drill(
+        "neodesk-comp-dragged-window-is-whole",
+        "a window is not cut off at the tile it is dragged out of",
+        "crates/neodesk-comp/src/layout.rs",
+        "    if dragged { Rectangle::new(win_loc, tile.size) } else { tile }",
+        "    if dragged && win_loc == tile.loc { Rectangle::new(win_loc, tile.size) } else { tile }",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "layout::tests"),
+        r"a_dragged_window_takes_its_tile_along",
+    ),
+    Drill(
         "compat-pe-icon-extraction",
         "pure-Rust PE inspector extracts the highest-resolution RT_GROUP_ICON / RT_ICON resource cleanly",
         "crates/neodesk-compat-core/src/pe.rs",
