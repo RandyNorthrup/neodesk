@@ -36,8 +36,24 @@ read-only folders, enforce STATUS_CANNOT_DELETE on plain deletion when
 FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE is not set, and copy template folder
 attributes in CreateDirectoryExW.
 
+diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+index 9e66fcf..436fe7b 100644
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -661,8 +661,9 @@ done:
+     basic_info.LastAccessTime = info.LastAccessTime;
+     basic_info.LastWriteTime = info.LastWriteTime;
+     basic_info.ChangeTime = info.ChangeTime;
+-    basic_info.FileAttributes = info.FileAttributes &
+-                                (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
++    basic_info.FileAttributes = (info.FileAttributes &
++                                (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) |
++                                FILE_ATTRIBUTE_ARCHIVE;
+     NtSetInformationFile( h2, &io, &basic_info, sizeof(basic_info), FileBasicInformation );
+     HeapFree( GetProcessHeap(), 0, buffer );
+     CloseHandle( h1 );
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..cececb6 100644
+index 9cd9044..06a9899 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
 @@ -1560,7 +1560,7 @@ static void test_file_basic_information(void)
@@ -76,7 +92,7 @@ index 9cd9044..cececb6 100644
      ok( !info.ReparseTag, "got reparse tag %#lx\n", info.ReparseTag );
  
      CloseHandle( h );
-@@ -5067,6 +5067,490 @@ static void test_readonly_file_attributes(void)
+@@ -5067,6 +5067,503 @@ static void test_readonly_file_attributes(void)
      DeleteFileW( path );
  }
  
@@ -471,11 +487,24 @@ index 9cd9044..cececb6 100644
 +        DeleteFileW( ads_base );
 +    }
 +
-+    /* Cleared Archive combined with READONLY + HIDDEN */
++    /* Cleared Archive combined with READONLY + HIDDEN, plus CopyFileW preserving ARCHIVE on destination */
 +    ret = SetFileAttributesW( path, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN );
 +    ok( ret, "SetFileAttributesW(RO|H) failed: %lu\n", GetLastError() );
 +    attr = GetFileAttributesW( path ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
 +    ok( attr == (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN), "expected RO|H, got %#lx\n", attr );
++    {
++        WCHAR copy_dst[MAX_PATH];
++        swprintf( copy_dst, ARRAY_SIZE(copy_dst), L"%sntdll_arc_copy_%lu.txt", temp, GetCurrentProcessId() );
++        SetFileAttributesW( copy_dst, FILE_ATTRIBUTE_NORMAL );
++        DeleteFileW( copy_dst );
++        ret = CopyFileW( path, copy_dst, FALSE );
++        ok( ret, "CopyFileW(RO|H source) failed: %lu\n", GetLastError() );
++        attr = GetFileAttributesW( copy_dst ) & ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
++        ok( attr == (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE),
++            "CopyFileW(RO|H source) expected RO|H|A, got %#lx\n", attr );
++        SetFileAttributesW( copy_dst, FILE_ATTRIBUTE_NORMAL );
++        DeleteFileW( copy_dst );
++    }
 +    SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
 +    DeleteFileW( path );
 +
@@ -567,7 +596,7 @@ index 9cd9044..cececb6 100644
  static void test_read_write(void)
  {
      static const char contents[14] = "1234567890abcd";
-@@ -7052,7 +7536,7 @@ static void test_reparse_points(void)
+@@ -7052,7 +7549,7 @@ static void test_reparse_points(void)
      ok( ret == TRUE, "got error %lu\n", GetLastError() );
  
      ret = GetFileAttributesW( path );
@@ -576,7 +605,7 @@ index 9cd9044..cececb6 100644
          "got attributes %#x\n", ret );
  
      ret = GetFileAttributesW( path2 );
-@@ -7529,6 +8013,7 @@ START_TEST(file)
+@@ -7529,6 +8026,7 @@ START_TEST(file)
      test_file_stat_information();
      test_dotfile_file_attributes();
      test_readonly_file_attributes();
@@ -1631,7 +1660,7 @@ index 3c61802..f9e6af3 100644
  
  #endif /* __NTDLL_UNIX_PRIVATE_H */
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..8c92d53 100644
+index b9e8bac..b95efb6 100644
 --- a/server/fd.c
 +++ b/server/fd.c
 @@ -1106,6 +1106,11 @@ static void device_destroy( struct object *obj )
@@ -1670,7 +1699,7 @@ index b9e8bac..8c92d53 100644
          }
      }
      else  /* special file */
-@@ -2942,6 +2949,130 @@ static struct fd *get_handle_fd_obj( struct process *process, obj_handle_t handl
+@@ -2942,6 +2949,134 @@ static struct fd *get_handle_fd_obj( struct process *process, obj_handle_t handl
  }
  
  /* set disposition for the fd */
@@ -1736,10 +1765,15 @@ index b9e8bac..8c92d53 100644
 +
 +static void path_clear_noarchive( const char *path )
 +{
-+    const char *matched_name = path;
 +    int fd = open( path, O_RDONLY | O_NOFOLLOW );
 +
-+    if (fd == -1 && errno == ENOENT)
++    if (fd != -1)
++    {
++        fd_clear_noarchive_single( fd, path );
++        close( fd );
++        return;
++    }
++    if (errno == ENOENT)
 +    {
 +        const char *slash = strrchr( path, '/' );
 +        if (slash && slash[1])
@@ -1759,7 +1793,11 @@ index b9e8bac..8c92d53 100644
 +                        if (!strcasecmp( de->d_name, slash + 1 ))
 +                        {
 +                            fd = openat( dirfd( dir ), de->d_name, O_RDONLY | O_NOFOLLOW );
-+                            matched_name = de->d_name;
++                            if (fd != -1)
++                            {
++                                fd_clear_noarchive_single( fd, de->d_name );
++                                close( fd );
++                            }
 +                            break;
 +                        }
 +                    }
@@ -1768,11 +1806,6 @@ index b9e8bac..8c92d53 100644
 +                free( dir_path );
 +            }
 +        }
-+    }
-+    if (fd != -1)
-+    {
-+        fd_clear_noarchive_single( fd, matched_name );
-+        close( fd );
 +    }
 +}
 +
@@ -1801,7 +1834,7 @@ index b9e8bac..8c92d53 100644
  static void set_fd_disposition( struct fd *fd, unsigned int flags )
  {
      struct stat st;
-@@ -2985,8 +3116,14 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
+@@ -2985,8 +3120,14 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
                  return;
              }
          }
@@ -1817,7 +1850,7 @@ index b9e8bac..8c92d53 100644
              switch (is_dir_empty( fd->unix_fd ))
              {
              case -1:
-@@ -3144,6 +3281,8 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -3144,6 +3285,8 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
      {
          if (link( fd->unix_name, name ))
              file_set_error();
@@ -1826,7 +1859,7 @@ index b9e8bac..8c92d53 100644
          free( name );
          return;
      }
-@@ -3155,6 +3294,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -3155,6 +3298,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
      }
  
      is_link = is_link_name( name );
@@ -1834,7 +1867,7 @@ index b9e8bac..8c92d53 100644
      if (!is_link && is_file_executable( fd->unix_name ) != is_file_executable( name ) && !fstat( fd->unix_fd, &st ))
      {
          if (is_file_executable( name ))
-@@ -3210,8 +3350,13 @@ static void set_fd_eof( struct fd *fd, file_pos_t eof )
+@@ -3210,8 +3354,13 @@ static void set_fd_eof( struct fd *fd, file_pos_t eof )
              }
          }
          if (ftruncate( fd->unix_fd, eof ) == -1) file_set_error();
