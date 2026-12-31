@@ -394,6 +394,7 @@ pub fn ask_output(action: &[&str], what: &str, run: StatusRunner<'_>) -> Result<
     let reason = pkexec_reason(code).map_or_else(
         || {
             let message = stripped.strip_prefix(HELPER_PREFIX).unwrap_or(stripped);
+            let message = message.strip_prefix("failed: ").unwrap_or(message); // `what` says so
             if message.is_empty() { format!("exit {code}") } else { message.to_owned() }
         },
         str::to_owned,

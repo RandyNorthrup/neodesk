@@ -355,7 +355,7 @@ impl CalcWindow {
 
         let modes = gtk::StringList::new(&["Standard", "Scientific", "Programmer", "Date", "Converter"]);
         let mode_drop = gtk::DropDown::new(Some(modes), gtk::Expression::NONE);
-        mode_drop.update_property(&[gtk::accessible::Property::Label("Calculator mode")]);
+        neodesk_core::a11y::label_dropdown(&mode_drop, "Calculator mode", None);
 
         let history_toggle = gtk::ToggleButton::builder()
             .icon_name("document-open-recent-symbolic")
@@ -1259,15 +1259,21 @@ fn build_converter_page() -> gtk::Box {
         .build();
     let swap_btn = gtk::Button::builder().label("⇅ Swap Units").css_classes(["calc-key", "fn-key"]).build();
 
-    card.append(
-        &gtk::Label::builder().label("CATEGORY").halign(gtk::Align::Start).css_classes(["panel-label"]).build(),
-    );
+    let cat_lbl =
+        gtk::Label::builder().label("CATEGORY").halign(gtk::Align::Start).css_classes(["panel-label"]).build();
+    let from_lbl = gtk::Label::builder().label("FROM").halign(gtk::Align::Start).css_classes(["panel-label"]).build();
+    let to_lbl = gtk::Label::builder().label("TO").halign(gtk::Align::Start).css_classes(["panel-label"]).build();
+    neodesk_core::a11y::label_dropdown_with(&cat_drop, &cat_lbl, None);
+    neodesk_core::a11y::label_dropdown_with(&from_drop, &from_lbl, None);
+    neodesk_core::a11y::label_dropdown_with(&to_drop, &to_lbl, None);
+
+    card.append(&cat_lbl);
     card.append(&cat_drop);
-    card.append(&gtk::Label::builder().label("FROM").halign(gtk::Align::Start).css_classes(["panel-label"]).build());
+    card.append(&from_lbl);
     card.append(&from_drop);
     card.append(&input_entry);
     card.append(&swap_btn);
-    card.append(&gtk::Label::builder().label("TO").halign(gtk::Align::Start).css_classes(["panel-label"]).build());
+    card.append(&to_lbl);
     card.append(&to_drop);
     card.append(&output_lbl);
     page.append(&card);

@@ -134,7 +134,7 @@ enum Widget {
     Group {
         holder: gtk::Box,
         empty: String,
-        live_children: RefCell<Vec<(ControlId, gtk::Box)>>,
+        live_children: RefCell<Vec<(ControlId, gtk::Box, gtk::Widget)>>,
         empty_label: RefCell<Option<gtk::Label>>,
     },
     Arrangement {
@@ -154,10 +154,27 @@ enum Widget {
     Button,
 }
 
+struct RowAnchor {
+    section: String,
+    label: String,
+    row: gtk::Widget,
+    focus_target: gtk::Widget,
+    advanced: bool,
+    pinned: bool,
+    group_id: Option<ControlId>,
+}
+
+struct GroupMeta {
+    section: String,
+    advanced: bool,
+    pinned: bool,
+}
+
 struct Inner {
     id: String,
     root: gtk::Box,
     pinned: gtk::Box,
+    scroller: gtk::ScrolledWindow,
     body: gtk::Box,
     message: gtk::Label,
     message_timer: RefCell<Option<glib::SourceId>>,
@@ -168,6 +185,15 @@ struct Inner {
     widgets: RefCell<HashMap<ControlId, Widget>>,
     /// The sliders' rows, shown or hidden by what each reads ([`Value::Hidden`]).
     slider_rows: RefCell<HashMap<ControlId, gtk::Box>>,
+    /// Indexed row anchors for search result navigation (`#314`).
+    anchors: RefCell<Vec<RowAnchor>>,
+    /// Section/advanced metadata for each `Widget::Group` so rebuilt child rows register anchors (`#314`).
+    group_meta: RefCell<HashMap<ControlId, GroupMeta>>,
+    /// The `"Advanced"` expander, if this page has Advanced sections.
+    advanced_expander: RefCell<Option<gtk::Expander>>,
+    /// Currently highlighted row widget (if any) and its auto-clear timer.
+    highlighted_row: RefCell<Option<gtk::Widget>>,
+    highlight_timer: RefCell<Option<glib::SourceId>>,
     /// Rows with wide controls (text entries, dropdowns, sliders, meters) that stack vertically on compact sheets.
     stackable_rows: RefCell<HashMap<ControlId, gtk::Box>>,
     /// Row title labels that wrap only on compact portrait/zoomed sheets (keeping desktop measurement exact).
@@ -248,6 +274,7 @@ impl Page {
                 id: id.to_owned(),
                 root: root.clone(),
                 pinned,
+                scroller,
                 body,
                 message: message.clone(),
                 message_timer: RefCell::new(None),
@@ -257,6 +284,11 @@ impl Page {
                 send,
                 widgets: RefCell::new(HashMap::new()),
                 slider_rows: RefCell::new(HashMap::new()),
+                anchors: RefCell::new(Vec::new()),
+                group_meta: RefCell::new(HashMap::new()),
+                advanced_expander: RefCell::new(None),
+                highlighted_row: RefCell::new(None),
+                highlight_timer: RefCell::new(None),
                 stackable_rows: RefCell::new(HashMap::new()),
                 row_labels: RefCell::new(HashMap::new()),
                 detail_labels: RefCell::new(HashMap::new()),
@@ -422,7 +454,7 @@ impl Page {
         let mut has_pinned = false;
         let body = &self.inner.body;
         for section in &view.basic {
-            if let Some(section_box) = self.build_section(section, &mut has_pinned) {
+            if let Some(section_box) = self.build_section(section, false, &mut has_pinned) {
                 body.append(&section_box);
             }
         }
@@ -430,17 +462,87 @@ impl Page {
             let holder = gtk::Box::new(gtk::Orientation::Vertical, 16);
             holder.set_margin_top(10);
             for section in &view.advanced {
-                if let Some(section_box) = self.build_section(section, &mut has_pinned) {
+                if let Some(section_box) = self.build_section(section, true, &mut has_pinned) {
                     holder.append(&section_box);
                 }
             }
             let expander = gtk::Expander::builder().label("Advanced").child(&holder).build();
             expander.add_css_class("settings-advanced-card");
             a11y::name(&expander, &format!("Advanced {} settings", view.title), None);
+            self.inner.advanced_expander.replace(Some(expander.clone()));
             body.append(&expander);
         }
         self.inner.has_pinned.set(has_pinned);
         self.sync_pinned_visibility();
+    }
+
+    /// Reveal, scroll into view, temporarily highlight, and focus a specific setting row (`#314`).
+    pub fn focus_row(&self, section: &str, label: &str, advanced: bool) {
+        let anchor = {
+            let anchors = self.inner.anchors.borrow();
+            anchors
+                .iter()
+                .find(|a| a.section == section && a.label == label && a.advanced == advanced)
+                .or_else(|| anchors.iter().find(|a| a.label == label && a.advanced == advanced))
+                .or_else(|| anchors.iter().find(|a| a.label.eq_ignore_ascii_case(label)))
+                .map(|a| (a.row.clone(), a.focus_target.clone(), a.advanced, a.pinned))
+        };
+        let Some((row, focus_target, is_advanced, pinned)) = anchor else { return };
+        if is_advanced && let Some(expander) = self.inner.advanced_expander.borrow().as_ref() {
+            expander.set_expanded(true);
+        }
+        self.clear_highlight();
+        row.add_css_class("settings-row-highlight");
+        self.inner.highlighted_row.replace(Some(row.clone()));
+        let weak = Rc::downgrade(&self.inner);
+        let timer = glib::timeout_add_local_once(std::time::Duration::from_millis(2200), move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.highlight_timer.replace(None);
+                Self { inner }.clear_highlight();
+            }
+        });
+        self.inner.highlight_timer.replace(Some(timer));
+
+        let scroll_and_focus = |inner: &Rc<Inner>, row: &gtk::Widget, focus_target: &gtk::Widget, pinned: bool| {
+            if !inner.shown.get() {
+                return;
+            }
+            if pinned {
+                inner.scroller.vadjustment().set_value(0.0);
+            } else if let Some(bounds) = row.compute_bounds(&inner.body) {
+                let vadj = inner.scroller.vadjustment();
+                let max_scroll = (vadj.upper() - vadj.page_size()).max(0.0);
+                let target = (f64::from(bounds.y()) - vadj.page_size() * 0.25).clamp(0.0, max_scroll);
+                vadj.set_value(target);
+            }
+            if !focus_target.grab_focus() {
+                row.child_focus(gtk::DirectionType::TabForward);
+            }
+        };
+
+        let weak_idle = Rc::downgrade(&self.inner);
+        let (row_idle, focus_idle) = (row.clone(), focus_target.clone());
+        glib::idle_add_local_once(move || {
+            if let Some(inner) = weak_idle.upgrade() {
+                scroll_and_focus(&inner, &row_idle, &focus_idle, pinned);
+            }
+        });
+        // Re-apply scroll once layout completes after a stack switch or Advanced expander reveal.
+        let weak_settle = Rc::downgrade(&self.inner);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+            if let Some(inner) = weak_settle.upgrade() {
+                scroll_and_focus(&inner, &row, &focus_target, pinned);
+            }
+        });
+    }
+
+    fn clear_highlight(&self) {
+        if let Some(timer) = self.inner.highlight_timer.borrow_mut().take() {
+            timer.remove();
+        }
+        if let Some(prev) = self.inner.highlighted_row.borrow_mut().take() {
+            prev.remove_css_class("settings-row-highlight");
+        }
     }
 
     fn sync_pinned_visibility(&self) {
@@ -473,7 +575,8 @@ impl Page {
             return;
         }
         if !shown {
-            // Clear any banner and held-key state when closing Settings or switching to another page (`#363`).
+            // Clear any banner, search highlight, and held-key state when closing Settings or switching pages (`#363`).
+            self.clear_highlight();
             self.show_message(None);
             self.inner.keys_held.borrow_mut().clear();
             self.inner.last_key_was_repeat.set(false);
@@ -699,7 +802,7 @@ impl Page {
         }
     }
 
-    fn build_section(&self, section: &SectionView, has_pinned: &mut bool) -> Option<gtk::Box> {
+    fn build_section(&self, section: &SectionView, advanced: bool, has_pinned: &mut bool) -> Option<gtk::Box> {
         let mut scrolling_rows: Vec<gtk::Box> = Vec::new();
         for control in &section.controls {
             match &control.kind {
@@ -709,6 +812,15 @@ impl Page {
                     let canvas = self.widget(control);
                     let description = (!control.description.is_empty()).then_some(control.description.as_str());
                     a11y::name(&canvas, &control.label, description);
+                    self.inner.anchors.borrow_mut().push(RowAnchor {
+                        section: section.title.clone(),
+                        label: control.label.clone(),
+                        row: canvas.clone(),
+                        focus_target: canvas.clone(),
+                        advanced,
+                        pinned: true,
+                        group_id: None,
+                    });
                     self.inner.pinned.append(&canvas);
                     *has_pinned = true;
                 }
@@ -724,17 +836,53 @@ impl Page {
                     row.add_css_class("settings-row");
                     row.add_css_class("settings-row-wide");
                     row.append(&grid_widget);
+                    self.inner.anchors.borrow_mut().push(RowAnchor {
+                        section: section.title.clone(),
+                        label: control.label.clone(),
+                        row: row.clone().upcast(),
+                        focus_target: grid_widget,
+                        advanced,
+                        pinned: false,
+                        group_id: None,
+                    });
                     scrolling_rows.push(row);
                 }
                 Kind::Text { .. } if control.label.eq_ignore_ascii_case("Search apps") => {
                     // Keep the Installed apps search bar pinned cleanly above the scrolling app list.
-                    let pinned_row = self.row(control);
+                    let (pinned_row, focus_target) = self.build_row(control);
                     pinned_row.remove_css_class("settings-row");
                     pinned_row.add_css_class("settings-pinned-row");
+                    self.inner.anchors.borrow_mut().push(RowAnchor {
+                        section: section.title.clone(),
+                        label: control.label.clone(),
+                        row: pinned_row.clone().upcast(),
+                        focus_target,
+                        advanced,
+                        pinned: true,
+                        group_id: None,
+                    });
                     self.inner.pinned.append(&pinned_row);
                     *has_pinned = true;
                 }
-                _ => scrolling_rows.push(self.row(control)),
+                _ => {
+                    let (row, focus_target) = self.build_row(control);
+                    if matches!(control.kind, Kind::Group { .. }) {
+                        self.inner
+                            .group_meta
+                            .borrow_mut()
+                            .insert(control.id, GroupMeta { section: section.title.clone(), advanced, pinned: false });
+                    }
+                    self.inner.anchors.borrow_mut().push(RowAnchor {
+                        section: section.title.clone(),
+                        label: control.label.clone(),
+                        row: row.clone().upcast(),
+                        focus_target,
+                        advanced,
+                        pinned: false,
+                        group_id: None,
+                    });
+                    scrolling_rows.push(row);
+                }
             }
         }
         if scrolling_rows.is_empty() {
@@ -762,7 +910,7 @@ impl Page {
         Some(holder)
     }
 
-    fn row(&self, control: &ControlView) -> gtk::Box {
+    fn build_row(&self, control: &ControlView) -> (gtk::Box, gtk::Widget) {
         // A live list (networks, devices, apps) can be taller than the window: its label goes above it, where it
         // stays in view, and the list takes the full width.
         let row = gtk::Box::new(gtk::Orientation::Horizontal, ROW_SPACING);
@@ -812,12 +960,16 @@ impl Page {
         row.append(&text);
         let widget = self.widget(control);
         let description = (!control.description.is_empty()).then_some(control.description.as_str());
-        a11y::name(&widget, &control.label, description);
+        if let Some(dropdown) = widget.downcast_ref::<gtk::DropDown>() {
+            a11y::dropdown_labelled_by(dropdown, &title, description);
+        } else {
+            a11y::name(&widget, &control.label, description);
+        }
         row.append(&widget);
         if matches!(control.kind, Kind::Slider { .. }) {
             self.inner.slider_rows.borrow_mut().insert(control.id, row.clone());
         }
-        row
+        (row, widget)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1473,7 +1625,7 @@ impl Page {
                 }
             }
             Some(Widget::Group { live_children, .. }) => {
-                let nested: Vec<ControlId> = live_children.borrow().iter().map(|(cid, _)| *cid).collect();
+                let nested: Vec<ControlId> = live_children.borrow().iter().map(|(cid, _, _)| *cid).collect();
                 for child_id in nested {
                     self.remove_control(child_id);
                 }
@@ -1492,18 +1644,34 @@ impl Page {
             ),
             _ => return,
         };
-        let mut old_by_id: HashMap<ControlId, gtk::Box> = old_children.into_iter().collect();
-        let mut new_live: Vec<(ControlId, gtk::Box)> = Vec::with_capacity(views.len());
+        let mut old_by_id: HashMap<ControlId, (gtk::Box, gtk::Widget)> =
+            old_children.into_iter().map(|(cid, row, focus)| (cid, (row, focus))).collect();
+        let mut new_live: Vec<(ControlId, gtk::Box, gtk::Widget)> = Vec::with_capacity(views.len());
+        self.inner.anchors.borrow_mut().retain(|a| a.group_id != Some(id));
+        let meta = self.inner.group_meta.borrow().get(&id).map(|m| (m.section.clone(), m.advanced, m.pinned));
         for view in views {
-            let row = old_by_id.remove(&view.id).unwrap_or_else(|| self.row(view));
-            new_live.push((view.id, row));
+            let (child_row, focus_target) = old_by_id.remove(&view.id).unwrap_or_else(|| self.build_row(view));
+            if let Some((section, advanced, pinned)) = &meta
+                && !view.label.trim().is_empty()
+            {
+                self.inner.anchors.borrow_mut().push(RowAnchor {
+                    section: section.clone(),
+                    label: view.label.clone(),
+                    row: child_row.clone().upcast(),
+                    focus_target: focus_target.clone(),
+                    advanced: *advanced,
+                    pinned: *pinned,
+                    group_id: Some(id),
+                });
+            }
+            new_live.push((view.id, child_row, focus_target));
         }
 
         let (desired, next_empty_label): (Vec<gtk::Widget>, Option<gtk::Label>) = if !new_live.is_empty() {
             if let Some(row) = holder.parent() {
                 row.set_visible(true);
             }
-            (new_live.iter().map(|(_, r)| r.clone().upcast()).collect(), None)
+            (new_live.iter().map(|(_, r, _)| r.clone().upcast()).collect(), None)
         } else if !empty.is_empty() {
             if let Some(row) = holder.parent() {
                 row.set_visible(true);
@@ -1519,7 +1687,7 @@ impl Page {
             (Vec::new(), None)
         };
 
-        let target_rows: Vec<gtk::Box> = new_live.iter().map(|(_, r)| r.clone()).collect();
+        let target_rows: Vec<gtk::Box> = new_live.iter().map(|(_, r, _)| r.clone()).collect();
         let holder_for_focus = holder.clone();
         let hides_row = new_live.is_empty() && empty.is_empty();
         reconcile_children_after(&holder, None, &desired, |old_idx, _| {

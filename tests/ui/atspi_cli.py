@@ -11,6 +11,8 @@ Usage (inside the session's environment, with its accessibility bus running):
                                         button after the row's title)
     atspi_cli.py PID focus NAME [ROLE]  give the showing node called NAME the keyboard focus
 
+A node that is not there yet is waited for: a window that is being changed has moments without some of its nodes.
+
 The behaviour scenarios of the native desktop process drive it through this, its requests and simulated input,
 and read the results here, on screen and in its files: nothing reaches into the process.
 """
@@ -26,6 +28,7 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib  # noqa: E402
 
 FIND_TIMEOUT_S = 10.0
+REACH_TIMEOUT_S = 5.0
 POLL_S = 0.1
 
 
@@ -106,7 +109,7 @@ def actionable(accessible: Atspi.Accessible) -> bool:
     return accessible.get_action_iface() is not None and Atspi.Action.get_n_actions(accessible) > 0
 
 
-def reach(nodes: Nodes, how: str, name: str, role: str | None, anchor: str | None) -> int:
+def reach(nodes: Nodes, how: str, name: str, role: str | None, anchor: str | None) -> bool:
     """Act on (``how`` "act") or focus the first showing node called ``name`` (of ``role``; after ``anchor``)."""
     after = anchor is None
     for accessible, found in nodes:
@@ -117,26 +120,37 @@ def reach(nodes: Nodes, how: str, name: str, role: str | None, anchor: str | Non
             continue
         if how == "act" and actionable(accessible):
             print(json.dumps({"done": Atspi.Action.do_action(accessible, 0), "role": found["role"]}))
-            return 0
+            return True
         if how == "focus" and accessible.get_component_iface() is not None:
             print(json.dumps({"done": Atspi.Component.grab_focus(accessible), "role": found["role"]}))
-            return 0
-    print(json.dumps({"error": f"nothing showing called {name!r} can be reached"}))
-    return 1
+            return True
+    return False
+
+
+def reach_soon(app: Atspi.Accessible, how: str, name: str, role: str | None, anchor: str | None) -> int:
+    """``reach`` as soon as the node is there; 1 after ``REACH_TIMEOUT_S``."""
+    deadline = time.monotonic() + REACH_TIMEOUT_S
+    while not reach(walk(app), how, name, role, anchor):
+        if time.monotonic() > deadline:
+            print(json.dumps({"error": f"nothing showing called {name!r} can be reached"}))
+            return 1
+        time.sleep(POLL_S)
+        app.clear_cache()
+    return 0
 
 
 def main() -> int:
     Atspi.init()
     pid, command, words = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
-    nodes = walk(application(pid))
+    app = application(pid)
     if command == "dump":
-        for _accessible, found in nodes:
+        for _accessible, found in walk(app):
             print(json.dumps(found))
         return 0
     if command in {"act", "focus"}:
-        return reach(nodes, command, words[0], words[1] if len(words) > 1 else None, None)
+        return reach_soon(app, command, words[0], words[1] if len(words) > 1 else None, None)
     if command == "act-after":
-        return reach(nodes, "act", words[1], None, words[0])
+        return reach_soon(app, "act", words[1], None, words[0])
     msg = f"unknown command {command!r}"
     raise SystemExit(msg)
 

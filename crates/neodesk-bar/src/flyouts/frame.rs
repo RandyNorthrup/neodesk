@@ -1503,9 +1503,7 @@ impl Menu {
         }
         panel.append(&scroller);
         if let Some(bottom) = &spec.bottom_widget {
-            let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
-            sep.add_css_class("flyout-sep");
-            panel.append(&sep);
+            panel.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
             panel.append(bottom);
         }
         if !spec.footer_actions.is_empty() {
@@ -1867,6 +1865,33 @@ mod tests {
         assert!(fit("A very long device name that goes on", 28).ends_with('…'));
         assert_eq!(fit("Short", 28), "Short");
         assert_eq!([None, Some(0), Some(1), Some(25), Some(74), Some(100)].map(bar_count), [0, 0, 1, 2, 3, 4]);
+    }
+
+    /// GTK draws a widget whose style class has no rule in its own colors, which match no theme.
+    #[test]
+    fn every_style_class_of_a_flyout_has_a_rule() {
+        const OF_GTK: [&str; 1] = ["destructive-action"];
+        let folder = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/flyouts");
+        let mut sources = String::new();
+        for file in std::fs::read_dir(folder).unwrap() {
+            sources += &std::fs::read_to_string(file.unwrap().path()).unwrap();
+        }
+        let rules: String = sources.lines().chain(CSS.lines()).filter(|line| line.starts_with("window.")).collect();
+        let used: Vec<&str> = sources
+            .split("add_css_class(\"")
+            .skip(1)
+            .filter_map(|rest| rest.split_once("\")").map(|(class, _)| class))
+            .filter(|class| !class.contains(|c: char| c.is_whitespace() || c == '\\'))
+            .collect();
+        assert!(used.contains(&"section"), "{used:?}");
+        let without_rule: Vec<&str> = used
+            .into_iter()
+            .filter(|class| !OF_GTK.contains(class))
+            .filter(|class| {
+                !rules.split(&format!(".{class}")).skip(1).any(|rest| rest.starts_with([' ', '.', ':', ',']))
+            })
+            .collect();
+        assert_eq!(without_rule, Vec::<&str>::new());
     }
 
     #[test]

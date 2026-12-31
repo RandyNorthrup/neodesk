@@ -53,7 +53,7 @@ impl Drop for ChildGuard {
 }
 
 fn find_workspace_binaries() -> Option<(PathBuf, PathBuf, PathBuf)> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR")?);
     let root = manifest_dir.parent()?.parent()?;
     for profile in ["release", "debug"] {
         let dir = root.join("target").join(profile);

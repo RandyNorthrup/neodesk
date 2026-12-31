@@ -941,7 +941,7 @@ fn build_session_pill(cfg: &GreeterConfig, sessions: &[SessionEntry]) -> gtk::Dr
     if let Some(pos) = sessions.iter().position(|s| s.name.eq_ignore_ascii_case(&cfg.default_session)) {
         session_drop.set_selected(u32::try_from(pos).unwrap_or(0));
     }
-    session_drop.update_property(&[gtk::accessible::Property::Label("Desktop session")]);
+    neodesk_core::a11y::label_dropdown(&session_drop, "Desktop session", None);
     session_drop
 }
 

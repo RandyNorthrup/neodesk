@@ -35,6 +35,7 @@ wayland-protocols-wlr.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+neodesk-test-program = { path = "../neodesk-test-program" }
 tempfile.workspace = true
 
 [lints]

@@ -1611,6 +1611,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodesk-adblock"
+version = "0.2.11"
+dependencies = [
+ "neodesk-core",
+ "nix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "neodesk-bar"
 version = "0.2.11"
 dependencies = [
@@ -1715,6 +1726,8 @@ dependencies = [
  "gio",
  "gio-unix",
  "glib",
+ "gtk4",
+ "neodesk-test-program",
  "nix",
  "serde",
  "serde_json",
@@ -1799,6 +1812,7 @@ version = "0.2.11"
 dependencies = [
  "neodesk-core",
  "neodesk-pam",
+ "neodesk-test-program",
  "rustix 1.1.6",
  "tempfile",
 ]
@@ -1866,6 +1880,7 @@ name = "neodesk-pam"
 version = "0.2.11"
 dependencies = [
  "libc",
+ "neodesk-test-program",
  "tempfile",
 ]
 
@@ -1894,6 +1909,7 @@ dependencies = [
  "indexmap",
  "libsecret",
  "neodesk-core",
+ "neodesk-test-program",
  "nix",
  "rusqlite",
  "serde",
@@ -1945,6 +1961,7 @@ dependencies = [
  "neodesk-indexer",
  "neodesk-pam",
  "neodesk-services",
+ "neodesk-test-program",
  "nix",
  "num-bigint",
  "num-integer",
@@ -1998,6 +2015,13 @@ dependencies = [
 [[package]]
 name = "neodesk-test-glass"
 version = "0.2.11"
+
+[[package]]
+name = "neodesk-test-program"
+version = "0.2.11"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "neodesk-view"
@@ -3327,8 +3351,6 @@ dependencies = [
 [[package]]
 name = "wayland-backend"
 version = "0.3.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
 dependencies = [
  "cc",
  "downcast-rs",

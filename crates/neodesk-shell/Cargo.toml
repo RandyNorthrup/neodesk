@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 neodesk-compat-core = { path = "../neodesk-compat-core" }
-neodesk-core = { path = "../neodesk-core" }
+neodesk-core = { path = "../neodesk-core", features = ["gtk"] }
 neodesk-indexer = { path = "../neodesk-indexer" }
 neodesk-pam = { path = "../neodesk-pam" }
 neodesk-services = { path = "../neodesk-services" }
@@ -46,6 +46,7 @@ wayland-protocols.workspace = true
 bitflags.workspace = true
 
 [dev-dependencies]
+neodesk-test-program = { path = "../neodesk-test-program" }
 tempfile.workspace = true
 # examples/copy_probe.rs: ext-image-copy-capture
 wayland-protocols = { workspace = true, features = ["staging"] }

@@ -11,7 +11,8 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::page::{self, Page};
-use super::view::{Command, Effect, QuestionId, QuestionView};
+use super::search::{self, RowTarget, SearchResult};
+use super::view::{Command, Effect, QuestionId, QuestionView, SearchItem};
 use super::{PAGES, PageInfo};
 use crate::ui::{a11y, overlay::Overlay, prompt};
 
@@ -147,6 +148,19 @@ pub const CSS: &str = "
 .settings-row:hover {
   background: rgba(255, 255, 255, 0.035);
 }
+.settings-row-highlight {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: inset 3px 0 0 var(--neodesk-accent);
+}
+.settings-search-result-title {
+  font-size: 9.5pt;
+  font-weight: 600;
+}
+.settings-search-result-subtitle {
+  font-size: 8pt;
+  opacity: 0.68;
+}
 .settings-row-wide { padding: 14px 16px; }
 .settings-row-sep {
   min-height: 1px;
@@ -273,7 +287,13 @@ const HARDWARE_ADAPTIVE_PAGES: &[&str] = &["keyboard", "power", "lock", "display
 struct Inner {
     surface: Overlay,
     search: gtk::SearchEntry,
+    sidebar_stack: gtk::Stack,
     list: gtk::ListBox,
+    results_list: gtk::ListBox,
+    empty_search: gtk::Label,
+    search_index: RefCell<Vec<SearchItem>>,
+    search_results: RefCell<Vec<SearchResult>>,
+    index_requested: Cell<bool>,
     header_icon: gtk::Image,
     header_title: gtk::Label,
     header_group: gtk::Label,
@@ -307,6 +327,7 @@ struct Pending {
     page: String,
     /// Open Settings when it is ready (an opening), or only switch to it.
     present: bool,
+    focus_row: Option<RowTarget>,
     on_shown: Option<OnShown>,
 }
 
@@ -441,19 +462,6 @@ impl Settings {
         list.add_css_class("settings-sidebar");
         list.add_css_class("settings-sidebar-list");
         a11y::name(&list, "Settings pages", None);
-        let empty_search = gtk::Label::builder()
-            .label("No matching settings")
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .wrap(true)
-            .justify(gtk::Justification::Center)
-            .margin_start(12)
-            .margin_end(12)
-            .margin_top(24)
-            .margin_bottom(24)
-            .build();
-        empty_search.add_css_class("dim-label");
-        list.set_placeholder(Some(&empty_search));
         for info in PAGES {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             let icon = gtk::Image::from_icon_name(info.icon);
@@ -481,38 +489,36 @@ impl Settings {
                 row.set_header(None::<&gtk::Widget>);
             }
         });
-        let search_filter = Rc::new(RefCell::new(String::new()));
-        {
-            let query_ref = Rc::clone(&search_filter);
-            list.set_filter_func(move |row| {
-                let q = query_ref.borrow();
-                if q.is_empty() {
-                    return true;
-                }
-                usize::try_from(row.index()).ok().and_then(|i| PAGES.get(i)).is_some_and(|info| {
-                    info.title.to_ascii_lowercase().contains(q.as_str())
-                        || info.group.to_ascii_lowercase().contains(q.as_str())
-                        || info.keywords.to_ascii_lowercase().contains(q.as_str())
-                })
-            });
-            let list_for_search = list.clone();
-            let query_ref = Rc::clone(&search_filter);
-            let empty_for_search = empty_search.clone();
-            search.connect_search_changed(move |entry| {
-                let raw = entry.text();
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    empty_for_search.set_label("No matching settings");
-                } else {
-                    empty_for_search.set_label(&format!("No results for \u{201c}{trimmed}\u{201d}"));
-                }
-                *query_ref.borrow_mut() = trimmed.to_ascii_lowercase();
-                list_for_search.invalidate_filter();
-                list_for_search.invalidate_headers();
-            });
-        }
+        let results_list =
+            gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).activate_on_single_click(true).build();
+        results_list.add_css_class("settings-sidebar");
+        results_list.add_css_class("settings-sidebar-list");
+        a11y::name(&results_list, "Search results", None);
+        let empty_search = gtk::Label::builder()
+            .label("No matching settings")
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(24)
+            .margin_bottom(24)
+            .build();
+        empty_search.add_css_class("dim-label");
+        results_list.set_placeholder(Some(&empty_search));
+
+        let sidebar_stack = gtk::Stack::builder()
+            .hhomogeneous(false)
+            .vhomogeneous(false)
+            .transition_type(gtk::StackTransitionType::None)
+            .build();
+        sidebar_stack.add_named(&list, Some("pages"));
+        sidebar_stack.add_named(&results_list, Some("results"));
+        sidebar_stack.set_visible_child_name("pages");
+
         let sidebar_scroll = gtk::ScrolledWindow::builder()
-            .child(&list)
+            .child(&sidebar_stack)
             .vexpand(true)
             .propagate_natural_height(false)
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -520,6 +526,7 @@ impl Settings {
         sidebar_scroll.set_overflow(gtk::Overflow::Hidden);
         sidebar_scroll.add_css_class("settings-sidebar-scroll");
         list.set_adjustment(Some(&sidebar_scroll.vadjustment()));
+        results_list.set_adjustment(Some(&sidebar_scroll.vadjustment()));
         sidebar.append(&sidebar_scroll);
         let (compact_bar, compact_dropdown, compact_close) = build_compact_bar();
         sheet.append(&compact_bar);
@@ -583,12 +590,40 @@ impl Settings {
             glib::Propagation::Proceed
         });
         list.add_controller(sidebar_keys);
+        let results_keys = gtk::EventControllerKey::new();
+        results_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let content_for_results_tab = content_pane.clone();
+        let search_for_results_tab = search.clone();
+        results_keys.connect_key_pressed(move |_, key, _, state| {
+            let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            if key == gtk::gdk::Key::ISO_Left_Tab || (key == gtk::gdk::Key::Tab && shift) {
+                search_for_results_tab.grab_focus();
+                return glib::Propagation::Stop;
+            }
+            if key == gtk::gdk::Key::Tab {
+                content_for_results_tab.child_focus(gtk::DirectionType::TabForward);
+                return glib::Propagation::Stop;
+            }
+            if key == gtk::gdk::Key::Escape {
+                search_for_results_tab.set_text("");
+                search_for_results_tab.grab_focus();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        results_list.add_controller(results_keys);
         surface.set_child(&sheet);
         let settings = Self {
             inner: Rc::new(Inner {
                 surface: surface.clone(),
                 search: search.clone(),
+                sidebar_stack,
                 list,
+                results_list,
+                empty_search,
+                search_index: RefCell::new(Vec::new()),
+                search_results: RefCell::new(Vec::new()),
+                index_requested: Cell::new(false),
                 header_icon,
                 header_title,
                 header_group,
@@ -646,6 +681,114 @@ impl Settings {
                 Self { inner }.selected(row);
             }
         });
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.search.connect_search_changed(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.refresh_search_results();
+            }
+        });
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.search.connect_activate(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                let win = Self { inner };
+                // Flush GTK SearchEntry's 150 ms debounce before activating the top hit.
+                win.refresh_search_results();
+                if let Some(first) = win.inner.results_list.row_at_index(0) {
+                    win.activate_search_result(&first);
+                }
+            }
+        });
+        let search_keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(&self.inner);
+        search_keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Down
+                && let Some(inner) = weak.upgrade()
+                && inner.sidebar_stack.visible_child_name().as_deref() == Some("results")
+                && let Some(first) = inner.results_list.row_at_index(0)
+            {
+                inner.results_list.select_row(Some(&first));
+                first.grab_focus();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.inner.search.add_controller(search_keys);
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.results_list.connect_row_activated(move |_, row| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.activate_search_result(row);
+            }
+        });
+    }
+
+    fn ensure_search_index(&self) {
+        if !self.inner.index_requested.replace(true) {
+            (self.inner.send)(Command::Index);
+        }
+    }
+
+    fn clear_search_results_list(&self) {
+        // Remove only ListBoxRow items so GTK's placeholder widget (`empty_search`) stays attached.
+        while let Some(row) = self.inner.results_list.row_at_index(0) {
+            self.inner.results_list.remove(&row);
+        }
+    }
+
+    fn refresh_search_results(&self) {
+        let raw = self.inner.search.text();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.inner.empty_search.set_label("No matching settings");
+            self.inner.search_results.borrow_mut().clear();
+            self.clear_search_results_list();
+            self.inner.sidebar_stack.set_visible_child_name("pages");
+            return;
+        }
+        self.ensure_search_index();
+        self.inner.empty_search.set_label(&format!("No results for \u{201c}{trimmed}\u{201d}"));
+        let results = {
+            let index = self.inner.search_index.borrow();
+            search::search(trimmed, &index, &PAGES)
+        };
+        if self.inner.sidebar_stack.visible_child_name().as_deref() == Some("results")
+            && *self.inner.search_results.borrow() == results
+        {
+            return;
+        }
+        let selected_idx = self.inner.results_list.selected_row().and_then(|r| usize::try_from(r.index()).ok());
+        let had_focus = GtkWindowExt::focus(self.inner.surface.window()).is_some_and(|w| {
+            w == *self.inner.results_list.upcast_ref::<gtk::Widget>() || w.is_ancestor(&self.inner.results_list)
+        });
+        let next_selected =
+            preserve_selection_index(&self.inner.search_results.borrow(), selected_idx, &results, had_focus);
+        self.clear_search_results_list();
+        for result in &results {
+            self.inner.results_list.append(&search_result_row(result));
+        }
+        *self.inner.search_results.borrow_mut() = results;
+        self.inner.sidebar_stack.set_visible_child_name("results");
+        if let Some(row) =
+            next_selected.and_then(|idx| i32::try_from(idx).ok()).and_then(|i| self.inner.results_list.row_at_index(i))
+        {
+            self.inner.results_list.select_row(Some(&row));
+            if had_focus {
+                row.grab_focus();
+            }
+        } else if had_focus {
+            self.inner.search.grab_focus();
+        }
+    }
+
+    fn activate_search_result(&self, row: &gtk::ListBoxRow) {
+        let result = usize::try_from(row.index()).ok().and_then(|i| self.inner.search_results.borrow().get(i).cloned());
+        let Some(result) = result else { return };
+        match result {
+            SearchResult::Page(info) => self.show_page(info.id),
+            SearchResult::Setting(item) => self.show_page_and_focus(
+                &item.page_id,
+                RowTarget { section: item.section, label: item.label, advanced: item.advanced },
+            ),
+        }
     }
 
     /// The layer surface.
@@ -747,7 +890,12 @@ impl Settings {
         {
             self.invalidate_page(page_id);
         }
-        self.show_page_then(page_id, false, None);
+        self.show_page_then(page_id, false, None, None);
+    }
+
+    /// Show `page_id` and jump straight to `target` (expanding Advanced if needed, scrolling into view, highlighting).
+    fn show_page_and_focus(&self, page_id: &str, target: RowTarget) {
+        self.show_page_then(page_id, false, Some(target), None);
     }
 
     /// Show `page_id` once it is built and read (Settings opened too when `present`); then tell `on_shown`.
@@ -755,11 +903,11 @@ impl Settings {
     /// The Python window built a page within the key that first showed it, and nothing else ran meanwhile. Here
     /// Settings' thread builds and reads it while the desktop goes on; until its first reading is in, the page on
     /// show stays (or Settings stays closed), so no frame shows a page without its values.
-    fn show_page_then(&self, page_id: &str, present: bool, on_shown: Option<OnShown>) {
+    fn show_page_then(&self, page_id: &str, present: bool, focus_row: Option<RowTarget>, on_shown: Option<OnShown>) {
         let Some((shown, just_created)) = self.page_entry(page_id) else { return };
         if !shown.is_ready() {
             let already_waiting = self.inner.pending.borrow().as_ref().is_some_and(|p| p.page == page_id);
-            self.inner.pending.replace(Some(Pending { page: page_id.to_owned(), present, on_shown }));
+            self.inner.pending.replace(Some(Pending { page: page_id.to_owned(), present, focus_row, on_shown }));
             if !just_created && !already_waiting {
                 // Re-trigger build if an unready page was left behind after an interrupted close/eviction.
                 (self.inner.send)(Command::Build(page_id.to_owned()));
@@ -769,6 +917,7 @@ impl Settings {
         self.inner.pending.replace(None); // a later request goes before an earlier one still waiting
         if present {
             self.inner.surface.open();
+            self.ensure_search_index();
             if !self.inner.preparing.replace(true) {
                 shown.mark_prepared(); // one chain: from here, each page built prepares the next
                 self.prepare_next(); // Settings is in use: its other pages are built while the user looks
@@ -805,7 +954,9 @@ impl Settings {
             self.inner.list.select_row(Some(row));
         }
         shown.set_shown(self.is_open());
-        if (hidden_focus || present)
+        if let Some(target) = focus_row {
+            shown.focus_row(&target.section, &target.label, target.advanced);
+        } else if (hidden_focus || present)
             && let Some(row) = row
         {
             // Focus the selected page row in the sidebar instead of auto-focusing the search entry on open,
@@ -837,17 +988,20 @@ impl Settings {
         self.inner.preparing.set(false);
         self.inner.shown_once.set(false);
         self.inner.pending.replace(None);
+        self.inner.search_index.borrow_mut().clear();
+        self.inner.index_requested.set(false);
         crate::memory::settle();
     }
 
     /// Open Settings on `page_id` (default: the page shown last, or the first).
     fn open(&self, page_id: Option<&str>, on_shown: OnShown) {
         self.cancel_reclaim();
+        self.ensure_search_index();
         let page = page_id.map_or_else(|| self.asked().1, str::to_owned);
         if Self::is_hardware_adaptive(&page) && !self.is_open() {
             self.invalidate_page(&page);
         }
-        self.show_page_then(&page, true, Some(on_shown));
+        self.show_page_then(&page, true, None, Some(on_shown));
     }
 
     /// Open (on `page_id`) or close; returns whether it is now open (`on_shown` is told when the page is on
@@ -947,6 +1101,26 @@ impl Settings {
                     page.fill(&view);
                 }
             }
+            Effect::SearchIndex(items) => {
+                *self.inner.search_index.borrow_mut() = items;
+                if !self.inner.search.text().trim().is_empty() {
+                    self.refresh_search_results();
+                }
+            }
+            Effect::PageSearchItems { page, items } => {
+                let mut index = self.inner.search_index.borrow_mut();
+                if let Some(pos) = index.iter().position(|item| item.page_id == page) {
+                    index.retain(|item| item.page_id != page);
+                    let insert_at = pos.min(index.len());
+                    index.splice(insert_at..insert_at, items);
+                } else if self.inner.index_requested.get() {
+                    index.extend(items);
+                }
+                drop(index);
+                if !self.inner.search.text().trim().is_empty() {
+                    self.refresh_search_results();
+                }
+            }
             Effect::Readings { page: id, message, readings } => {
                 let page = self.inner.pages.borrow().get(&id).cloned();
                 let Some(page) = page else { return };
@@ -958,7 +1132,7 @@ impl Settings {
                 }
                 if waiting && page.is_ready() {
                     if let Some(pending) = self.inner.pending.take() {
-                        self.show_page_then(&pending.page, pending.present, pending.on_shown);
+                        self.show_page_then(&pending.page, pending.present, pending.focus_row, pending.on_shown);
                     }
                 } else if !self.inner.realized.get() && !self.is_open() && page.is_ready() {
                     self.realize_later();
@@ -1025,6 +1199,71 @@ impl Settings {
     }
 }
 
+/// Build a single sidebar row widget for a [`SearchResult`].
+fn search_result_row(result: &SearchResult) -> gtk::ListBoxRow {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let (icon_name, title_text, subtitle_text, a11y_label) = match result {
+        SearchResult::Page(info) => (info.icon, info.title.to_owned(), info.group.to_owned(), info.title.to_owned()),
+        SearchResult::Setting(item) => {
+            let subtitle = if item.section.is_empty() || item.section.eq_ignore_ascii_case(&item.page_title) {
+                item.page_title.clone()
+            } else {
+                format!("{} \u{00b7} {}", item.page_title, item.section)
+            };
+            let a11y_name = format!("{}, {}", item.label, item.page_title);
+            (item.page_icon.as_str(), item.label.clone(), subtitle, a11y_name)
+        }
+    };
+    let icon = gtk::Image::from_icon_name(icon_name);
+    icon.set_pixel_size(16);
+    icon.set_valign(gtk::Align::Center);
+    row.append(&icon);
+
+    let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).hexpand(true).build();
+    let title = gtk::Label::builder()
+        .label(&title_text)
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .width_chars(1)
+        .build();
+    title.add_css_class("settings-search-result-title");
+    text.append(&title);
+    let subtitle = gtk::Label::builder()
+        .label(&subtitle_text)
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .width_chars(1)
+        .build();
+    subtitle.add_css_class("settings-search-result-subtitle");
+    text.append(&subtitle);
+    row.append(&text);
+
+    let list_row = gtk::ListBoxRow::new();
+    list_row.set_child(Some(&row));
+    a11y::name(&list_row, &a11y_label, None);
+    list_row
+}
+
+/// Pick which row in `next` should stay selected after a live search-results refresh (for example,
+/// when background pages finish indexing while the user is navigating `results_list` with the keyboard).
+fn preserve_selection_index(
+    prev: &[SearchResult],
+    prev_idx: Option<usize>,
+    next: &[SearchResult],
+    had_focus: bool,
+) -> Option<usize> {
+    let idx = prev_idx?;
+    if next.is_empty() {
+        return None;
+    }
+    if let Some(prev_item) = prev.get(idx)
+        && let Some(pos) = next.iter().position(|item| item == prev_item)
+    {
+        return Some(pos);
+    }
+    had_focus.then(|| idx.min(next.len() - 1))
+}
+
 /// Pure helper for [`Settings::asked`]: while a page is still reading to open Settings (`present == true`),
 /// a follow-up request sees Settings as open on that pending page.
 fn asked_state(is_open: bool, current: String, pending: Option<(bool, &str)>) -> (bool, String) {
@@ -1036,12 +1275,52 @@ fn asked_state(is_open: bool, current: String, pending: Option<(bool, &str)>) ->
 
 #[cfg(test)]
 mod tests {
-    use super::asked_state;
+    use super::{SearchResult, asked_state, preserve_selection_index};
+    use crate::settings::PAGES;
+    use crate::settings::view::SearchItem;
+
+    fn sample_setting(page_id: &str, label: &str) -> SearchResult {
+        SearchResult::Setting(SearchItem {
+            page_id: page_id.to_owned(),
+            page_title: page_id.to_owned(),
+            page_icon: "preferences-system-symbolic".to_owned(),
+            section: "General".to_owned(),
+            label: label.to_owned(),
+            description: String::new(),
+            advanced: false,
+        })
+    }
 
     #[test]
     fn pending_open_counts_as_open_for_follow_up_requests() {
         assert_eq!(asked_state(false, "appearance".to_owned(), Some((true, "dock"))), (true, "dock".to_owned()));
         assert_eq!(asked_state(false, "appearance".to_owned(), Some((false, "dock"))), (false, "dock".to_owned()));
         assert_eq!(asked_state(true, "appearance".to_owned(), None), (true, "appearance".to_owned()));
+    }
+
+    #[test]
+    fn preserve_selection_tracks_selected_item_across_background_index_updates() {
+        let a = SearchResult::Page(&PAGES[0]);
+        let b = sample_setting("display", "Text size");
+        let c = sample_setting("appearance", "Font scale");
+        let inserted = sample_setting("accessibility", "Large text");
+
+        let prev = vec![a.clone(), b.clone(), c.clone()];
+        let next = vec![a, inserted, b, c];
+
+        // Selected item `c` moved from index 2 to index 3 as a newly indexed page arrived.
+        assert_eq!(preserve_selection_index(&prev, Some(2), &next, true), Some(3));
+        assert_eq!(preserve_selection_index(&prev, Some(2), &next, false), Some(3));
+    }
+
+    #[test]
+    fn preserve_selection_clamps_only_when_results_list_had_focus() {
+        let prev = vec![sample_setting("display", "Text size"), sample_setting("sound", "Alert volume")];
+        let next = vec![sample_setting("network", "Wi-Fi")];
+
+        assert_eq!(preserve_selection_index(&prev, Some(1), &next, true), Some(0));
+        assert_eq!(preserve_selection_index(&prev, Some(1), &next, false), None);
+        assert_eq!(preserve_selection_index(&prev, Some(1), &[], true), None);
+        assert_eq!(preserve_selection_index(&prev, None, &next, true), None);
     }
 }

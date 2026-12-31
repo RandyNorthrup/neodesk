@@ -37,19 +37,81 @@ __declspec(dllexport) HRESULT WINAPI CoRegisterActivationFilter(IActivationFilte
     return S_OK;
 }
 
-/* SetFileShortName needs SeRestorePrivilege on Windows; ordinary users get this failure and
- * Office carries on. mso.dll calls it while creating scratch files. */
+/* Names of DLLs are ASCII. lstrcmpiA() compares by the user's locale rules, costing ~28 ms per
+ * Windows app startup across patch_module(); plain ASCII folding eliminates that overhead (#198). */
+static int ieq(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        char x = *a, y = *b;
+        if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
+        if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+        if (x != y) return 0;
+        if (!x) return 1;
+    }
+}
+
+static BOOL is_valid_8dot3_w(LPCWSTR name)
+{
+    int base_len = 0, ext_len = 0;
+    BOOL seen_dot = FALSE;
+    const WCHAR *p;
+
+    if (!name || !*name || name[0] == '.') return FALSE;
+    for (p = name; *p; p++) {
+        WCHAR ch = *p;
+        if (ch <= 0x20 || ch == '\\' || ch == '/' || ch == ':' || ch == '*' ||
+            ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|' ||
+            ch == '+' || ch == ',' || ch == ';' || ch == '=' || ch == '[' || ch == ']')
+            return FALSE;
+        if (ch == '.') {
+            if (seen_dot || base_len == 0) return FALSE;
+            seen_dot = TRUE;
+            continue;
+        }
+        if (seen_dot) {
+            if (++ext_len > 3) return FALSE;
+        } else if (++base_len > 8) {
+            return FALSE;
+        }
+    }
+    if (p[-1] == '.') return FALSE;
+    return base_len > 0 && (!seen_dot || ext_len > 0);
+}
+
+/* Fallback SetFileShortNameW/A matching Windows 11 handle and 8.3 validation when running on
+ * older wine-neodesk builds without patch 106 (#198). */
 static BOOL WINAPI my_SetFileShortNameW(HANDLE file, LPCWSTR name)
 {
-    (void)file; (void)name;
-    SetLastError(ERROR_PRIVILEGE_NOT_HELD);
-    return FALSE;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!file || file == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(file, &info)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (!is_valid_8dot3_w(name)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return TRUE;
 }
 static BOOL WINAPI my_SetFileShortNameA(HANDLE file, LPCSTR name)
 {
-    (void)file; (void)name;
-    SetLastError(ERROR_PRIVILEGE_NOT_HELD);
-    return FALSE;
+    BY_HANDLE_FILE_INFORMATION info;
+    WCHAR wbuf[32];
+    int len;
+    if (!file || file == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(file, &info)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (!name) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    len = MultiByteToWideChar(CP_ACP, 0, name, -1, wbuf, (int)(sizeof(wbuf) / sizeof(wbuf[0])));
+    if (len <= 0 || !is_valid_8dot3_w(wbuf)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 /* Windows 8+ packaged-app query; report "no packages" (ERROR_SUCCESS with zero results), which is
@@ -96,20 +158,68 @@ struct patch { const char *dll; const char *fn; void *repl; };
  * helper raise 0xC06D007F and the app dies. GetProcAddress is hooked (see my_GetProcAddress) to
  * fall back to these when the real lookup fails. */
 
-/* user32: place a popup of `size` at `anchor`, kept inside the monitor's work area. */
+/* user32: fallback CalculatePopupWindowPosition matching Windows 11 alignment, work-area clamp
+ * before exclude-rect avoidance, flag validation, and last-error rules on older Wine builds (#198). */
 static BOOL WINAPI my_CalculatePopupWindowPosition(const POINT *anchor, const SIZE *size, UINT flags, RECT *exclude, RECT *pos)
 {
-    (void)flags; (void)exclude;
-    if (!anchor || !size || !pos) return FALSE;
-    MONITORINFO mi; mi.cbSize = sizeof(mi);
-    HMONITOR mon = MonitorFromPoint(*anchor, MONITOR_DEFAULTTONEAREST);
-    RECT work = { 0, 0, 1920, 1080 };
-    if (mon && GetMonitorInfoW(mon, &mi)) work = mi.rcWork;
-    LONG x = anchor->x, y = anchor->y;
-    if (x + size->cx > work.right) x = work.right - size->cx;
-    if (y + size->cy > work.bottom) y = work.bottom - size->cy;
-    if (x < work.left) x = work.left;
-    if (y < work.top) y = work.top;
+    MONITORINFO mi;
+    HMONITOR mon;
+    RECT bounds = { 0, 0, 1920, 1080 };
+    LONG x, y;
+
+    if (!anchor) return FALSE;
+    if ((flags & 0x200) || (flags & ~0x1ffffu)) {
+        SetLastError(ERROR_INVALID_FLAGS);
+        return FALSE;
+    }
+    if (!size || !pos || size->cx < 0 || size->cy < 0) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    mi.cbSize = sizeof(mi);
+    mon = MonitorFromPoint(*anchor, MONITOR_DEFAULTTONEAREST);
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+        BOOL in_work = anchor->x >= mi.rcWork.left && anchor->x < mi.rcWork.right &&
+                       anchor->y >= mi.rcWork.top && anchor->y < mi.rcWork.bottom;
+        bounds = ((flags & 0x10000u) || in_work) ? mi.rcWork : mi.rcMonitor;
+    }
+
+    if (flags & TPM_RIGHTALIGN) x = anchor->x - size->cx;
+    else if (flags & TPM_CENTERALIGN) x = anchor->x - size->cx / 2;
+    else x = anchor->x;
+
+    if (flags & TPM_BOTTOMALIGN) y = anchor->y - size->cy;
+    else if (flags & TPM_VCENTERALIGN) y = anchor->y - size->cy / 2;
+    else y = anchor->y;
+
+    if (x + size->cx > bounds.right) x = bounds.right - size->cx;
+    if (y + size->cy > bounds.bottom) y = bounds.bottom - size->cy;
+    if (x < bounds.left) x = bounds.left;
+    if (y < bounds.top) y = bounds.top;
+
+    if (exclude && exclude->left < exclude->right && exclude->top < exclude->bottom &&
+        x < exclude->right && x + size->cx > exclude->left &&
+        y < exclude->bottom && y + size->cy > exclude->top) {
+        if (flags & TPM_VERTICAL) {
+            if (flags & TPM_BOTTOMALIGN) {
+                if (exclude->top - size->cy >= bounds.top) y = exclude->top - size->cy;
+                else if (exclude->bottom + size->cy <= bounds.bottom) y = exclude->bottom;
+            } else {
+                if (exclude->bottom + size->cy <= bounds.bottom) y = exclude->bottom;
+                else if (exclude->top - size->cy >= bounds.top) y = exclude->top - size->cy;
+            }
+        } else {
+            if (flags & TPM_RIGHTALIGN) {
+                if (exclude->left - size->cx >= bounds.left) x = exclude->left - size->cx;
+                else if (exclude->right + size->cx <= bounds.right) x = exclude->right;
+            } else {
+                if (exclude->right + size->cx <= bounds.right) x = exclude->right;
+                else if (exclude->left - size->cx >= bounds.left) x = exclude->left - size->cx;
+            }
+        }
+    }
+
     pos->left = x; pos->top = y; pos->right = x + size->cx; pos->bottom = y + size->cy;
     return TRUE;
 }
@@ -229,6 +339,7 @@ typedef DWORD (WINAPI *pGetModuleFileNameA_t)(HMODULE, LPSTR, DWORD);
 static pGetModuleFileNameA_t real_GetModuleFileNameA;
 static HMODULE g_ntdll;
 static BOOL g_expose_compat;
+static BOOL g_native_wine_apis;
 
 #ifndef GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
 #define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT 0x00000002
@@ -270,6 +381,7 @@ static BOOL is_system_caller(void *ret_addr)
            contains_ci(path, "\\usr\\lib\\wine\\");
 }
 
+static BOOL handled_natively_by_wine(const char *dll, const char *fn);
 static const struct patch *wrapped_lookup(HMODULE h, LPCSTR name);
 static const struct patch *wrapped_lookup_ordinal(HMODULE h, WORD ordinal);
 /* MS365_TRACE_MODULE=<dll>: log every export lookup into that module and every failed lookup
@@ -314,7 +426,7 @@ static FARPROC WINAPI my_GetProcAddress(HMODULE h, LPCSTR name)
     char mod[128] = "";
     if (real_GetModuleBaseNameA) real_GetModuleBaseNameA(GetCurrentProcess(), h, mod, sizeof(mod));
     for (size_t i = 0; i < NDELAYPATCHES; i++) {
-        if (lstrcmpiA(mod, DELAYPATCHES[i].dll) == 0 && strcmp(name, DELAYPATCHES[i].fn) == 0) {
+        if (ieq(mod, DELAYPATCHES[i].dll) && strcmp(name, DELAYPATCHES[i].fn) == 0) {
             char buf[256]; wsprintfA(buf, "ms365 ole32 shim: GetProcAddress fallback %s!%s", mod, name); OutputDebugStringA(buf);
             return (FARPROC)DELAYPATCHES[i].repl;
         }
@@ -1045,7 +1157,7 @@ static int own_borders(void)
     if (g_own_borders < 0) {
         char v[32] = "";
         if (GetEnvironmentVariableA("MS365_OWN_BORDERS", v, sizeof(v))) g_own_borders = v[0] == '1';
-        else g_own_borders = GetEnvironmentVariableA("WINE_GRAPHICS_DRIVER", v, sizeof(v)) && lstrcmpiA(v, "wayland") == 0;
+        else g_own_borders = GetEnvironmentVariableA("WINE_GRAPHICS_DRIVER", v, sizeof(v)) && ieq(v, "wayland");
     }
     return g_own_borders;
 }
@@ -2393,27 +2505,29 @@ static struct wrapmod { const char *dll; HMODULE h; } WRAPMODS[] = {
  * Wine's msi.spec keeps the same ordinals. Map the ones we wrap back to names. */
 static const char *ordinal_name(const char *dll, WORD ordinal)
 {
-    if (lstrcmpiA(dll, "msi.dll") == 0) {
+    if (ieq(dll, "msi.dll")) {
         if (ordinal == 111) return "MsiQueryFeatureStateW";
         if (ordinal == 173) return "MsiGetComponentPathW";
         if (ordinal == 294) return "MsiGetComponentPathExW";
     }
     /* react-native-win32 (the licensing dialog) links d2d1 #1, D2D1CreateFactory in both d2d1s */
-    if (lstrcmpiA(dll, "d2d1.dll") == 0 && ordinal == 1) return "D2D1CreateFactory";
+    if (ieq(dll, "d2d1.dll") && ordinal == 1) return "D2D1CreateFactory";
     /* Office links all of oleaut32 by ordinal; Wine's oleaut32.spec keeps Windows' numbering */
-    if (lstrcmpiA(dll, "oleaut32.dll") == 0) {
+    if (ieq(dll, "oleaut32.dll")) {
         if (ordinal == 161) return "LoadTypeLib";
         if (ordinal == 162) return "LoadRegTypeLib";
         if (ordinal == 183) return "LoadTypeLibEx";
     }
     return NULL;
 }
+static BOOL handled_natively_by_wine(const char *dll, const char *fn);
 static const struct patch *wrapped_lookup(HMODULE h, LPCSTR name)
 {
     for (size_t m = 0; m < NWRAPMODS; m++) {
         if (!WRAPMODS[m].h || WRAPMODS[m].h != h) continue;
+        if (handled_natively_by_wine(WRAPMODS[m].dll, name)) return NULL;
         for (size_t i = 0; i < NPATCHES; i++)
-            if (strcmp(PATCHES[i].fn, name) == 0 && lstrcmpiA(PATCHES[i].dll, WRAPMODS[m].dll) == 0) return &PATCHES[i];
+            if (strcmp(PATCHES[i].fn, name) == 0 && ieq(PATCHES[i].dll, WRAPMODS[m].dll)) return &PATCHES[i];
         return NULL;
     }
     return NULL;
@@ -2438,13 +2552,24 @@ static void dbg(const char *what, const char *mod, const char *fn)
     OutputDebugStringA(buf);
 }
 
-static int ieq(const char *a, const char *b) { return lstrcmpiA(a, b) == 0; }
+/* Wine 11.10.272-7+ implements these universal Win32 APIs natively for both 64-bit and 32-bit
+ * processes (patch 106), so skip redundant IAT/code patching when running on it while staying
+ * backward-compatible on older wine-neodesk builds. */
+static BOOL handled_natively_by_wine(const char *dll, const char *fn)
+{
+    if (!g_native_wine_apis) return FALSE;
+    return (ieq(dll, "oleacc.dll") && strncmp(fn, "CreateStdAccessibleProxy", 24) == 0) ||
+           (ieq(dll, "kernel32.dll") &&
+            (strcmp(fn, "SetFileShortNameW") == 0 || strcmp(fn, "SetFileShortNameA") == 0 ||
+             strcmp(fn, "FindPackagesByPackageFamily") == 0 || strcmp(fn, "SetThreadpoolTimerEx") == 0 ||
+             strcmp(fn, "GetDllDirectoryW") == 0 || strcmp(fn, "GetDllDirectoryA") == 0));
+}
 
 /* Rewrite import slots of one module. */
 static void note_module(HMODULE h, const char *modname)
 {
     for (size_t m = 0; m < NWRAPMODS; m++) {
-        if (lstrcmpiA(modname, WRAPMODS[m].dll) != 0) continue;
+        if (!ieq(modname, WRAPMODS[m].dll)) continue;
         if (m == 0) {
             real_WinHttpSetOption = (pWinHttpSetOption)real_GetProcAddress(h, "WinHttpSetOption");
             real_WinHttpQueryOption = (pWinHttpQueryOption)real_GetProcAddress(h, "WinHttpQueryOption");
@@ -2453,21 +2578,21 @@ static void note_module(HMODULE h, const char *modname)
             real_InternetSetOptionA = (pInternetSetOption)real_GetProcAddress(h, "InternetSetOptionA");
             real_InternetQueryOptionW = (pInternetQueryOption)real_GetProcAddress(h, "InternetQueryOptionW");
             real_InternetQueryOptionA = (pInternetQueryOption)real_GetProcAddress(h, "InternetQueryOptionA");
-        } else if (lstrcmpiA(WRAPMODS[m].dll, "user32.dll") == 0) {
+        } else if (ieq(WRAPMODS[m].dll, "user32.dll")) {
             real_CreateWindowExW = (pCreateWindowExW)real_GetProcAddress(h, "CreateWindowExW");
-        } else if (lstrcmpiA(WRAPMODS[m].dll, "d2d1.dll") == 0) {
+        } else if (ieq(WRAPMODS[m].dll, "d2d1.dll")) {
             real_D2D1CreateFactory = (pD2D1CreateFactory)real_GetProcAddress(h, "D2D1CreateFactory");
-        } else if (lstrcmpiA(WRAPMODS[m].dll, "dwrite.dll") == 0) {
+        } else if (ieq(WRAPMODS[m].dll, "dwrite.dll")) {
             real_DWriteCreateFactory = (pDWriteCreateFactory)real_GetProcAddress(h, "DWriteCreateFactory");
-        } else if (lstrcmpiA(WRAPMODS[m].dll, "crypt32.dll") == 0) {
+        } else if (ieq(WRAPMODS[m].dll, "crypt32.dll")) {
             real_CertGetCertificateChain = (pCertGetCertificateChain)real_GetProcAddress(h, "CertGetCertificateChain");
-        } else if (lstrcmpiA(WRAPMODS[m].dll, "oleaut32.dll") == 0) {
+        } else if (ieq(WRAPMODS[m].dll, "oleaut32.dll")) {
             real_LoadTypeLibEx = (pLoadTypeLibEx)real_GetProcAddress(h, "LoadTypeLibEx");
             real_LoadTypeLib = (pLoadTypeLib)real_GetProcAddress(h, "LoadTypeLib");
             real_LoadRegTypeLib = (pLoadRegTypeLib)real_GetProcAddress(h, "LoadRegTypeLib");
-        } else if (lstrcmpiA(WRAPMODS[m].dll, "xmllite.dll") == 0) {
+        } else if (ieq(WRAPMODS[m].dll, "xmllite.dll")) {
             real_CreateXmlWriter = (pCreateXmlWriter)real_GetProcAddress(h, "CreateXmlWriter");
-        } else if (lstrcmpiA(WRAPMODS[m].dll, "msi.dll") == 0) {
+        } else if (ieq(WRAPMODS[m].dll, "msi.dll")) {
             real_MsiQueryFeatureStateW = (pMsiQueryFeatureStateW)real_GetProcAddress(h, "MsiQueryFeatureStateW");
             real_MsiGetComponentPathExW = (pMsiGetComponentPathExW)real_GetProcAddress(h, "MsiGetComponentPathExW");
             real_MsiGetComponentPathW = (pMsiGetComponentPathW)real_GetProcAddress(h, "MsiGetComponentPathW");
@@ -2523,6 +2648,7 @@ static void patch_module(HMODULE h, const char *modname)
             }
             for (size_t i = 0; i < NPATCHES; i++) {
                 if (!ieq(dll, PATCHES[i].dll) || strcmp(fn, PATCHES[i].fn) != 0) continue;
+                if (handled_natively_by_wine(dll, fn)) break;
                 if ((void *)iat->u1.Function == PATCHES[i].repl) break;
                 DWORD old;
                 if (!VirtualProtect(&iat->u1.Function, sizeof(void *), PAGE_READWRITE, &old)) { dbg("VirtualProtect failed", modname, fn); break; }
@@ -2561,6 +2687,7 @@ static void patch_stubs(HMODULE h, const char *modname)
 {
     for (size_t i = 0; i < NSTUBPATCHES; i++) {
         if (!ieq(modname, STUBPATCHES[i].dll)) continue;
+        if (handled_natively_by_wine(modname, STUBPATCHES[i].fn)) continue;
         BYTE *fn = find_export(h, STUBPATCHES[i].fn);
         if (!fn) { dbg("stub export not found", modname, STUBPATCHES[i].fn); continue; }
         if (fn[0] == 0x48 && fn[1] == 0xB8 && fn[10] == 0xFF && fn[11] == 0xE0) continue; /* done */
@@ -2640,7 +2767,7 @@ static void CALLBACK on_dll_notify(ULONG reason, const LDR_NOTIFY_DATA *data, vo
     char name[128] = "?";
     if (data->BaseDllName && data->BaseDllName->Buffer)
         WideCharToMultiByte(CP_ACP, 0, data->BaseDllName->Buffer, data->BaseDllName->Length / 2, name, sizeof(name) - 1, NULL, NULL);
-    if (g_trace_mod_name[0] && lstrcmpiA(name, g_trace_mod_name) == 0) g_trace_mod = (HMODULE)data->DllBase;
+    if (g_trace_mod_name[0] && ieq(name, g_trace_mod_name)) g_trace_mod = (HMODULE)data->DllBase;
     note_module((HMODULE)data->DllBase, name);
     patch_module((HMODULE)data->DllBase, name);
     patch_stubs((HMODULE)data->DllBase, name);
@@ -2681,20 +2808,27 @@ static void *notify_cookie;
  * and as ms365shim.dll through AppInit_DLLs, so that processes that never touch ole32 (Excel)
  * still get the shim. Whichever instance comes first does the patching; the other stays passive. */
 __declspec(dllexport) int ms365_shim_present = 1;
+__declspec(dllexport) volatile LONG ms365_shim_active = 0;
 static BOOL other_instance_active(HINSTANCE inst)
 {
     char path[MAX_PATH]; const char *base;
     if (!GetModuleFileNameA(inst, path, sizeof(path))) return FALSE;
     base = strrchr(path, '\\'); base = base ? base + 1 : path;
-    const char *other = (lstrcmpiA(base, "neodesk_compat_shim.dll") == 0
-        || lstrcmpiA(base, "neodesk_office_shim.dll") == 0
-        || lstrcmpiA(base, "ms365shim.dll") == 0)
+    const char *other = (ieq(base, "neodesk_compat_shim.dll")
+        || ieq(base, "neodesk_office_shim.dll")
+        || ieq(base, "ms365shim.dll"))
         ? "ole32.dll"
         : "neodesk_compat_shim.dll";
     HMODULE h = GetModuleHandleA(other);
-    if (!h && lstrcmpiA(other, "neodesk_compat_shim.dll") == 0) h = GetModuleHandleA("neodesk_office_shim.dll");
-    if (!h && lstrcmpiA(other, "neodesk_compat_shim.dll") == 0) h = GetModuleHandleA("ms365shim.dll");
-    return h && h != inst && GetProcAddress(h, "ms365_shim_present") != NULL;
+    if (!h && ieq(other, "neodesk_compat_shim.dll")) h = GetModuleHandleA("neodesk_office_shim.dll");
+    if (!h && ieq(other, "neodesk_compat_shim.dll")) h = GetModuleHandleA("ms365shim.dll");
+    if (!h || h == inst) return FALSE;
+    /* Check the runtime activation flag, not mere export presence: when user32 loads
+     * neodesk_compat_shim.dll via AppInit_DLLs in a process that statically imports ole32.dll,
+     * ole32.dll is already mapped into memory even though its DllMain has not run yet. */
+    volatile LONG *active = (volatile LONG *)GetProcAddress(h, "ms365_shim_active");
+    if (active) return InterlockedCompareExchange((LONG *)active, 0, 0) != 0;
+    return GetProcAddress(h, "ms365_shim_present") != NULL;
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
@@ -2713,11 +2847,13 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         real_GetModuleFileNameA = (pGetModuleFileNameA_t)GetProcAddress(k32, "GetModuleFileNameA");
         real_GetDllDirectoryA = (pGetDllDirectoryA)GetProcAddress(k32, "GetDllDirectoryA");
         real_GetDllDirectoryW = (pGetDllDirectoryW)GetProcAddress(k32, "GetDllDirectoryW");
+        g_native_wine_apis = (GetProcAddress(k32, "SetFileShortNameW") != NULL);
         char expose_buf[16];
         if (GetEnvironmentVariableA("NEODESK_EXPOSE_COMPAT", expose_buf, sizeof(expose_buf)) > 0 &&
             expose_buf[0] != '0' && expose_buf[0] != '\0')
             g_expose_compat = TRUE;
         if (other_instance_active(inst)) { OutputDebugStringA("ms365 ole32 shim: second instance, passive"); return TRUE; }
+        InterlockedExchange((LONG *)&ms365_shim_active, 1);
         GetEnvironmentVariableA("MS365_TRACE_MODULE", g_trace_mod_name, sizeof(g_trace_mod_name));
         HMODULE ntdll = g_ntdll;
         pLdrRegisterDllNotification reg = ntdll ? (pLdrRegisterDllNotification)GetProcAddress(ntdll, "LdrRegisterDllNotification") : NULL;

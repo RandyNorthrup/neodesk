@@ -32,7 +32,8 @@ use serde_json::{Value, json};
 use zbus::{Array, Dict, ObjectPath, OwnedVariant, Signature, Structure, Variant as ZVariant};
 
 fn cases() -> Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/settings_connected_cases.json");
+    let file = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../tests/conformance/settings_connected_cases.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
 }
 
@@ -182,9 +183,10 @@ fn pipewire_state_reads_as_the_reference_read_it() {
 }
 
 fn recorder(calls: &Rc<RefCell<Vec<Vec<String>>>>) -> Runner {
-    let dump =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/pipewire/dump.json"))
-            .unwrap();
+    let dump = fs::read_to_string(
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/fixtures/pipewire/dump.json"),
+    )
+    .unwrap();
     let calls = Rc::clone(calls);
     Rc::new(move |args: &[&str]| {
         if args == ["pw-dump"] {

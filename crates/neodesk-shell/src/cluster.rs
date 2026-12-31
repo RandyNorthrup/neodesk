@@ -1939,9 +1939,15 @@ fn build_pooling_card(cfg: &ClusterConfig) -> PoolingWidgets {
     // 1. Node Role row (responsive horizontal -> vertical when narrow).
     let role_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
     let role_text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    role_text.append(&wrap_label("Node Role", "cl-row-title"));
+    let role_title = wrap_label("Node Role", "cl-row-title");
+    role_text.append(&role_title);
     role_text.append(&wrap_label("Choose whether this device coordinates or contributes hardware", "cl-subtitle"));
     let role_dropdown = build_role_dropdown(cfg.role);
+    crate::ui::a11y::dropdown_labelled_by(
+        &role_dropdown,
+        &role_title,
+        Some("Choose whether this device coordinates or contributes hardware"),
+    );
     role_dropdown.set_valign(gtk::Align::Center);
     role_row.append(&role_text);
     role_row.append(&role_dropdown);
