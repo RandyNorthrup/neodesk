@@ -1,8 +1,8 @@
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..9cfac75 100644
+index 9cd9044..350123e 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
-@@ -7343,6 +7343,510 @@ out:
+@@ -7343,6 +7343,763 @@ out:
      CloseHandle( temp_dir );
  }
  
@@ -494,6 +494,259 @@ index 9cd9044..9cfac75 100644
 +        ok( RemoveDirectoryW( folder ), "RemoveDirectoryW(recreated folder) failed: %lu\n", GetLastError() );
 +    }
 +
++    /* Duplicate handle coherence across FSCTL_DELETE_REPARSE_POINT (no stale cached Unix fd) */
++    {
++        WCHAR dup_target[MAX_PATH], dup_link[MAX_PATH];
++        HANDLE th, h1, h2;
++        DWORD wr;
++        FILE_BASIC_INFORMATION fbi;
++        FILE_STANDARD_INFORMATION fsi;
++        REPARSE_DATA_BUFFER del_buf;
++
++        swprintf( dup_target, ARRAY_SIZE(dup_target), L"%s\\dup_target.txt", base );
++        swprintf( dup_link, ARRAY_SIZE(dup_link), L"%s\\dup_link.txt", base );
++        th = CreateFileW( dup_target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++        ok( th != INVALID_HANDLE_VALUE, "create dup_target failed: %lu\n", GetLastError() );
++        ok( WriteFile( th, "0123456789abcdef", 16, &wr, NULL ) && wr == 16, "write dup_target failed\n" );
++        CloseHandle( th );
++
++        ok( CreateSymbolicLinkW( dup_link, L"dup_target.txt", 0 ), "create dup_link failed: %lu\n", GetLastError() );
++        h1 = CreateFileW( dup_link, GENERIC_READ | GENERIC_WRITE,
++                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        ok( h1 != INVALID_HANDLE_VALUE, "open dup_link failed: %lu\n", GetLastError() );
++        ok( DuplicateHandle( GetCurrentProcess(), h1, GetCurrentProcess(), &h2, 0, FALSE, DUPLICATE_SAME_ACCESS ),
++            "DuplicateHandle dup_link failed: %lu\n", GetLastError() );
++
++        /* Populate metadata queries on both handles before rebinding h1 */
++        memset( &fbi, 0, sizeof(fbi) );
++        status = pNtQueryInformationFile( h1, &io, &fbi, sizeof(fbi), FileBasicInformation );
++        ok( !status && (fbi.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT), "h1 before delete: %#lx %#lx\n", status, fbi.FileAttributes );
++        memset( &fbi, 0, sizeof(fbi) );
++        status = pNtQueryInformationFile( h2, &io, &fbi, sizeof(fbi), FileBasicInformation );
++        ok( !status && (fbi.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT), "h2 before delete: %#lx %#lx\n", status, fbi.FileAttributes );
++
++        memset( &del_buf, 0, sizeof(del_buf) );
++        del_buf.ReparseTag = IO_REPARSE_TAG_SYMLINK;
++        status = NtFsControlFile( h1, NULL, NULL, NULL, &io, FSCTL_DELETE_REPARSE_POINT,
++                                  &del_buf, sizeof(del_buf), NULL, 0 );
++        ok( !status, "FSCTL_DELETE_REPARSE_POINT on dup_link failed: %#lx\n", status );
++
++        /* h2 must observe the rebound 0-byte regular file, not the stale 16-byte target fd */
++        memset( &fbi, 0, sizeof(fbi) );
++        status = pNtQueryInformationFile( h2, &io, &fbi, sizeof(fbi), FileBasicInformation );
++        ok( !status && !(fbi.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT),
++            "h2 after delete still saw reparse point: st=%#lx attr=%#lx\n", status, fbi.FileAttributes );
++        memset( &fsi, 0, sizeof(fsi) );
++        status = pNtQueryInformationFile( h2, &io, &fsi, sizeof(fsi), FileStandardInformation );
++        ok( !status && fsi.EndOfFile.QuadPart == 0,
++            "h2 after delete saw stale target size: st=%#lx size=%I64d\n", status, fsi.EndOfFile.QuadPart );
++
++        CloseHandle( h2 );
++        CloseHandle( h1 );
++        ok( DeleteFileW( dup_link ), "DeleteFileW(dup_link) failed: %lu\n", GetLastError() );
++        ok( DeleteFileW( dup_target ), "DeleteFileW(dup_target) failed: %lu\n", GetLastError() );
++    }
++
++    /* Protected-DACL two-token enforcement across SET / post-SET / retarget / DELETE */
++    {
++        SID_IDENTIFIER_AUTHORITY world_auth = { SECURITY_WORLD_SID_AUTHORITY };
++        PSID world_sid = NULL, chosen_sid = NULL;
++        PTOKEN_GROUPS groups = NULL;
++        HANDLE proc_tok = NULL, base_imp = NULL, imp_tok = NULL;
++        BOOL is_member = FALSE, ret_tok;
++        DWORD gsize = 0, gi;
++
++        AllocateAndInitializeSid( &world_auth, 1, SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0, 0, &world_sid );
++        ret_tok = OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &proc_tok );
++        ok( ret_tok, "OpenProcessToken failed: %lu\n", GetLastError() );
++        ret_tok = ret_tok && DuplicateTokenEx( proc_tok, TOKEN_DUPLICATE | TOKEN_IMPERSONATE | TOKEN_QUERY,
++                                               NULL, SecurityImpersonation, TokenImpersonation, &base_imp );
++        ok( ret_tok, "DuplicateTokenEx(imp) failed: %lu\n", GetLastError() );
++        if (ret_tok)
++        {
++            GetTokenInformation( base_imp, TokenGroups, NULL, 0, &gsize );
++            groups = gsize ? HeapAlloc( GetProcessHeap(), 0, gsize ) : NULL;
++            if (groups && GetTokenInformation( base_imp, TokenGroups, groups, gsize, &gsize ))
++            {
++                for (gi = 0; gi < groups->GroupCount; gi++)
++                {
++                    if ((groups->Groups[gi].Attributes & SE_GROUP_ENABLED) &&
++                        !(groups->Groups[gi].Attributes & (SE_GROUP_LOGON_ID | SE_GROUP_INTEGRITY)))
++                    {
++                        if (!chosen_sid || (world_sid && EqualSid( chosen_sid, world_sid )))
++                            chosen_sid = groups->Groups[gi].Sid;
++                        if (!world_sid || !EqualSid( groups->Groups[gi].Sid, world_sid ))
++                            break;
++                    }
++                }
++            }
++            ok( chosen_sid != NULL, "no enabled group SID in current token\n" );
++            if (chosen_sid)
++            {
++                SID_AND_ATTRIBUTES disable_sid;
++                disable_sid.Sid = chosen_sid;
++                disable_sid.Attributes = 0;
++                ok( CheckTokenMembership( base_imp, chosen_sid, &is_member ) && is_member,
++                    "base_imp missing chosen_sid\n" );
++                ret_tok = CreateRestrictedToken( base_imp, 0, 1, &disable_sid, 0, NULL, 0, NULL, &imp_tok );
++                ok( ret_tok, "CreateRestrictedToken failed: %lu\n", GetLastError() );
++                if (ret_tok)
++                {
++                    char acl_buf[256];
++                    PACL dacl = (PACL)acl_buf;
++                    SECURITY_DESCRIPTOR sd;
++                    SECURITY_ATTRIBUTES sa;
++                    WCHAR sec_target[MAX_PATH], sec_target2[MAX_PATH], sec_link1[MAX_PATH], sec_link2[MAX_PATH];
++                    char rdb_storage[1024];
++                    REPARSE_DATA_BUFFER *rdb = (REPARSE_DATA_BUFFER *)rdb_storage;
++                    REPARSE_DATA_BUFFER del_buf;
++                    HANDLE th, lh, rh;
++                    DWORD wr, ret_len;
++
++                    is_member = TRUE;
++                    ok( CheckTokenMembership( imp_tok, chosen_sid, &is_member ) && !is_member,
++                        "restricted token still has chosen_sid enabled\n" );
++
++                ok( InitializeSecurityDescriptor( &sd, SECURITY_DESCRIPTOR_REVISION ), "init sd\n" );
++                ok( InitializeAcl( dacl, sizeof(acl_buf), ACL_REVISION ), "init acl\n" );
++                ok( AddAccessAllowedAce( dacl, ACL_REVISION, FILE_ALL_ACCESS, chosen_sid ), "add group ace\n" );
++                ok( SetSecurityDescriptorDacl( &sd, TRUE, dacl, FALSE ), "set dacl\n" );
++                ok( SetSecurityDescriptorControl( &sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED ), "protect dacl\n" );
++                sa.nLength = sizeof(sa);
++                sa.lpSecurityDescriptor = &sd;
++                sa.bInheritHandle = FALSE;
++
++                swprintf( sec_target, ARRAY_SIZE(sec_target), L"%s\\sec_target.txt", base );
++                swprintf( sec_target2, ARRAY_SIZE(sec_target2), L"%s\\sec_target2.txt", base );
++                swprintf( sec_link1, ARRAY_SIZE(sec_link1), L"%s\\sec_link_preset.txt", base );
++                swprintf( sec_link2, ARRAY_SIZE(sec_link2), L"%s\\sec_link_postset.txt", base );
++
++                th = CreateFileW( sec_target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++                ok( th != INVALID_HANDLE_VALUE, "create sec_target failed: %lu\n", GetLastError() );
++                ok( WriteFile( th, "target1", 7, &wr, NULL ), "write sec_target\n" );
++                CloseHandle( th );
++                th = CreateFileW( sec_target2, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++                ok( th != INVALID_HANDLE_VALUE, "create sec_target2 failed: %lu\n", GetLastError() );
++                ok( WriteFile( th, "target2", 7, &wr, NULL ), "write sec_target2\n" );
++                CloseHandle( th );
++
++                /* Case 1: file created with protected DACL, then converted via FSCTL_SET_REPARSE_POINT */
++                lh = CreateFileW( sec_link1, GENERIC_READ | GENERIC_WRITE | WRITE_DAC | DELETE,
++                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                  &sa, CREATE_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++                ok( lh != INVALID_HANDLE_VALUE, "create sec_link1 failed: %lu\n", GetLastError() );
++                {
++                    const WCHAR *rel = L"sec_target.txt";
++                    ULONG rbytes = (ULONG)(wcslen( rel ) * sizeof(WCHAR));
++                    ULONG dlen = offsetof( REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer.PathBuffer ) + rbytes * 2;
++                    memset( rdb, 0, dlen );
++                    rdb->ReparseTag = IO_REPARSE_TAG_SYMLINK;
++                    rdb->ReparseDataLength = (USHORT)(dlen - offsetof( REPARSE_DATA_BUFFER, GenericReparseBuffer ));
++                    rdb->SymbolicLinkReparseBuffer.SubstituteNameOffset = 0;
++                    rdb->SymbolicLinkReparseBuffer.SubstituteNameLength = (USHORT)rbytes;
++                    rdb->SymbolicLinkReparseBuffer.PrintNameOffset = (USHORT)rbytes;
++                    rdb->SymbolicLinkReparseBuffer.PrintNameLength = (USHORT)rbytes;
++                    rdb->SymbolicLinkReparseBuffer.Flags = SYMLINK_FLAG_RELATIVE;
++                    memcpy( rdb->SymbolicLinkReparseBuffer.PathBuffer, rel, rbytes );
++                    memcpy( rdb->SymbolicLinkReparseBuffer.PathBuffer + wcslen( rel ), rel, rbytes );
++                    ok( DeviceIoControl( lh, FSCTL_SET_REPARSE_POINT, rdb, dlen, NULL, 0, &ret_len, NULL ),
++                        "set symlink on protected sec_link1 failed: %lu\n", GetLastError() );
++                }
++                CloseHandle( lh );
++
++                /* Restricted token can access target, MUST be denied mutating protected sec_link1 */
++                ok( ImpersonateLoggedOnUser( imp_tok ), "impersonate restricted token\n" );
++                rh = CreateFileW( sec_target, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
++                                  NULL, OPEN_EXISTING, 0, NULL );
++                ok( rh != INVALID_HANDLE_VALUE, "restricted token should access sec_target: %lu\n", GetLastError() );
++                if (rh != INVALID_HANDLE_VALUE) CloseHandle( rh );
++
++                rh = CreateFileW( sec_link1, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES,
++                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                  NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++                ok( rh == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
++                    "restricted token opened protected sec_link1: h=%p err=%lu\n", rh, GetLastError() );
++                if (rh != INVALID_HANDLE_VALUE) CloseHandle( rh );
++                ok( RevertToSelf(), "revert after case 1\n" );
++
++                /* Case 2: real Unix symlink created first, then protected DACL applied via SetFileSecurityW */
++                ok( CreateSymbolicLinkW( sec_link2, L"sec_target.txt", 0 ), "create sec_link2 failed: %lu\n", GetLastError() );
++                lh = CreateFileW( sec_link2, WRITE_DAC | READ_CONTROL,
++                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                  NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++                ok( lh != INVALID_HANDLE_VALUE, "open sec_link2 for WRITE_DAC failed: %lu\n", GetLastError() );
++                ok( SetKernelObjectSecurity( lh, DACL_SECURITY_INFORMATION, &sd ),
++                    "SetKernelObjectSecurity on real Unix symlink sec_link2 failed: %lu\n", GetLastError() );
++                CloseHandle( lh );
++
++                ok( ImpersonateLoggedOnUser( imp_tok ), "impersonate for case 2\n" );
++                /* Target must remain accessible (DACL did not leak onto sec_target) */
++                rh = CreateFileW( sec_target, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
++                                  NULL, OPEN_EXISTING, 0, NULL );
++                ok( rh != INVALID_HANDLE_VALUE, "sec_target DACL was corrupted by link SetSecurityObject: %lu\n", GetLastError() );
++                if (rh != INVALID_HANDLE_VALUE) CloseHandle( rh );
++                /* Link itself must deny restricted token */
++                rh = CreateFileW( sec_link2, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES,
++                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                  NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++                ok( rh == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
++                    "restricted token opened post-protected sec_link2: h=%p err=%lu\n", rh, GetLastError() );
++                if (rh != INVALID_HANDLE_VALUE) CloseHandle( rh );
++                ok( RevertToSelf(), "revert after case 2\n" );
++
++                /* Case 3: retargeting protected sec_link2 & FSCTL_DELETE_REPARSE_POINT must preserve DACL */
++                lh = CreateFileW( sec_link2, GENERIC_READ | GENERIC_WRITE,
++                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                  NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++                ok( lh != INVALID_HANDLE_VALUE, "privileged open sec_link2 failed: %lu\n", GetLastError() );
++                {
++                    const WCHAR *rel2 = L"sec_target2.txt";
++                    ULONG rbytes = (ULONG)(wcslen( rel2 ) * sizeof(WCHAR));
++                    ULONG dlen = offsetof( REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer.PathBuffer ) + rbytes * 2;
++                    memset( rdb, 0, dlen );
++                    rdb->ReparseTag = IO_REPARSE_TAG_SYMLINK;
++                    rdb->ReparseDataLength = (USHORT)(dlen - offsetof( REPARSE_DATA_BUFFER, GenericReparseBuffer ));
++                    rdb->SymbolicLinkReparseBuffer.SubstituteNameOffset = 0;
++                    rdb->SymbolicLinkReparseBuffer.SubstituteNameLength = (USHORT)rbytes;
++                    rdb->SymbolicLinkReparseBuffer.PrintNameOffset = (USHORT)rbytes;
++                    rdb->SymbolicLinkReparseBuffer.PrintNameLength = (USHORT)rbytes;
++                    rdb->SymbolicLinkReparseBuffer.Flags = SYMLINK_FLAG_RELATIVE;
++                    memcpy( rdb->SymbolicLinkReparseBuffer.PathBuffer, rel2, rbytes );
++                    memcpy( rdb->SymbolicLinkReparseBuffer.PathBuffer + wcslen( rel2 ), rel2, rbytes );
++                    ok( DeviceIoControl( lh, FSCTL_SET_REPARSE_POINT, rdb, dlen, NULL, 0, &ret_len, NULL ),
++                        "retarget protected sec_link2 failed: %lu\n", GetLastError() );
++                }
++                memset( &del_buf, 0, sizeof(del_buf) );
++                del_buf.ReparseTag = IO_REPARSE_TAG_SYMLINK;
++                status = NtFsControlFile( lh, NULL, NULL, NULL, &io, FSCTL_DELETE_REPARSE_POINT,
++                                          &del_buf, sizeof(del_buf), NULL, 0 );
++                ok( !status, "FSCTL_DELETE_REPARSE_POINT on protected sec_link2 failed: %#lx\n", status );
++                CloseHandle( lh );
++
++                ok( ImpersonateLoggedOnUser( imp_tok ), "impersonate for case 3\n" );
++                rh = CreateFileW( sec_link2, FILE_WRITE_DATA,
++                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                  NULL, OPEN_EXISTING, 0, NULL );
++                ok( rh == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
++                    "restricted token opened sec_link2 after DELETE_REPARSE_POINT: h=%p err=%lu\n", rh, GetLastError() );
++                if (rh != INVALID_HANDLE_VALUE) CloseHandle( rh );
++                ok( RevertToSelf(), "revert after case 3\n" );
++
++                ok( DeleteFileW( sec_link1 ), "DeleteFileW(sec_link1) failed: %lu\n", GetLastError() );
++                ok( DeleteFileW( sec_link2 ), "DeleteFileW(sec_link2) failed: %lu\n", GetLastError() );
++                ok( DeleteFileW( sec_target ), "DeleteFileW(sec_target) failed: %lu\n", GetLastError() );
++                ok( DeleteFileW( sec_target2 ), "DeleteFileW(sec_target2) failed: %lu\n", GetLastError() );
++            }
++                if (imp_tok) CloseHandle( imp_tok );
++            }
++            if (groups) HeapFree( GetProcessHeap(), 0, groups );
++            if (base_imp) CloseHandle( base_imp );
++        }
++        if (proc_tok) CloseHandle( proc_tok );
++        if (world_sid) FreeSid( world_sid );
++    }
++
 +    ok( RemoveDirectoryW( abs_sym ), "RemoveDirectoryW(dangling abs_sym) failed: %lu\n", GetLastError() );
 +    ok( DeleteFileW( flnk ), "DeleteFileW(dangling flnk) failed: %lu\n", GetLastError() );
 +    ok( DeleteFileW( abs_flnk ), "DeleteFileW(dangling abs_flnk) failed: %lu\n", GetLastError() );
@@ -513,7 +766,7 @@ index 9cd9044..9cfac75 100644
  static void test_set_io_completion_ex(void)
  {
      HANDLE completion, completion_reserve, apc_reserve;
-@@ -7538,5 +8042,6 @@ START_TEST(file)
+@@ -7538,5 +8295,6 @@ START_TEST(file)
      test_flush_buffers_file();
      test_mailslot_name();
      test_reparse_points();
@@ -521,7 +774,7 @@ index 9cd9044..9cfac75 100644
      test_file_map_large_size();
  }
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index a818b15..d6dc2e5 100644
+index a818b15..1665095 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
 @@ -1679,31 +1679,129 @@ static BOOL fd_is_mount_point( int fd, const struct stat *st )
@@ -1019,7 +1272,7 @@ index a818b15..d6dc2e5 100644
      free( nt_name );
  
      *ret_size = min( size, data_size );
-@@ -5046,6 +5371,538 @@ static NTSTATUS get_symlink_reparse_data( const char *unix_name, void *buffer, U
+@@ -5046,6 +5371,574 @@ static NTSTATUS get_symlink_reparse_data( const char *unix_name, void *buffer, U
      return size < data_size ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
  }
  
@@ -1545,6 +1798,7 @@ index a818b15..d6dc2e5 100644
 +    SERVER_START_REQ( set_fd_symlink )
 +    {
 +        req->handle = wine_server_obj_handle( handle );
++        req->flags = 0;
 +        wine_server_add_data( req, unix_target, strlen( unix_target ) );
 +        status = wine_server_call( req );
 +    }
@@ -1555,10 +1809,45 @@ index a818b15..d6dc2e5 100644
 +    return status;
 +}
 +
++NTSTATUS file_materialize_symlink_for_sd( HANDLE handle, unsigned int access )
++{
++    unsigned int options = 0;
++    char *link_name = NULL;
++    char rdb_buf[16384];
++    ULONG_PTR rdb_len = 0;
++    NTSTATUS status;
++    int fd, needs_close;
++
++    if (!access) return STATUS_SUCCESS;
++    if (server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options ))
++        return STATUS_SUCCESS;
++    if (!(options & FILE_OPEN_REPARSE_POINT) || !is_symlink( handle, fd, options, &link_name ))
++    {
++        if (needs_close) close( fd );
++        return STATUS_SUCCESS;
++    }
++    if (needs_close) close( fd );
++
++    status = get_symlink_reparse_data( link_name, rdb_buf, sizeof(rdb_buf), &rdb_len );
++    free( link_name );
++    if (status) return status;
++
++    SERVER_START_REQ( set_fd_symlink )
++    {
++        req->handle = wine_server_obj_handle( handle );
++        req->flags = 0x80000000u | (access & (WRITE_DAC | WRITE_OWNER | ACCESS_SYSTEM_SECURITY));
++        wine_server_add_data( req, rdb_buf, rdb_len );
++        status = wine_server_call( req );
++    }
++    SERVER_END_REQ;
++    if (!status) server_invalidate_fd_cache( handle );
++    return status;
++}
++
  
  /***********************************************************************
   *           find_drive_nt_root
-@@ -6089,11 +6946,33 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+@@ -6089,11 +6982,33 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
          {
              const FILE_BASIC_INFORMATION *info = ptr;
              LARGE_INTEGER mtime, atime;
@@ -1593,7 +1882,7 @@ index a818b15..d6dc2e5 100644
              if (server_get_unix_name( handle, &unix_name )) unix_name = NULL;
  
              mtime.QuadPart = info->LastWriteTime.QuadPart == -1 ? 0 : info->LastWriteTime.QuadPart;
-@@ -7553,6 +8432,12 @@ NTSTATUS WINAPI NtDeviceIoControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUT
+@@ -7553,6 +8468,12 @@ NTSTATUS WINAPI NtDeviceIoControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUT
          status = tape_DeviceIoControl( handle, event, apc, apc_context, io, code,
                                         in_buffer, in_size, out_buffer, out_size );
          break;
@@ -1606,7 +1895,7 @@ index a818b15..d6dc2e5 100644
      }
  
      if (status == STATUS_NOT_SUPPORTED || status == STATUS_BAD_DEVICE_TYPE)
-@@ -7620,7 +8505,18 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7620,7 +8541,18 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
      status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options );
      if (status && status != STATUS_BAD_DEVICE_TYPE)
          return status;
@@ -1626,7 +1915,7 @@ index a818b15..d6dc2e5 100644
      if (needs_close) close( fd );
  
      ignore_server_ioctl_struct_holes( code, in_buffer, in_size );
-@@ -7697,6 +8593,13 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7697,6 +8629,13 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
          free( link_name );
          break;
  
@@ -1640,7 +1929,7 @@ index a818b15..d6dc2e5 100644
      case FSCTL_SET_SPARSE:
          TRACE("FSCTL_SET_SPARSE: Ignoring request\n");
          status = STATUS_SUCCESS;
-@@ -8601,6 +9504,120 @@ static void *put_object_type_info( OBJECT_TYPE_INFORMATION *p, struct object_typ
+@@ -8601,6 +9540,120 @@ static void *put_object_type_info( OBJECT_TYPE_INFORMATION *p, struct object_typ
  /**************************************************************************
   *           NtQueryObject   (NTDLL.@)
   */
@@ -1761,7 +2050,7 @@ index a818b15..d6dc2e5 100644
  NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_class,
                                 void *ptr, ULONG len, ULONG *used_len )
  {
-@@ -8670,6 +9687,38 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+@@ -8670,6 +9723,38 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
              }
          }
          SERVER_END_REQ;
@@ -1800,6 +2089,29 @@ index a818b15..d6dc2e5 100644
          break;
      }
  
+diff --git a/dlls/ntdll/unix/security.c b/dlls/ntdll/unix/security.c
+index dd8cc35..a9d6535 100644
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -1083,6 +1083,18 @@ NTSTATUS WINAPI NtSetSecurityObject( HANDLE handle, SECURITY_INFORMATION info, P
+     if (info & (SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION)) sd->control |= SE_SACL_PRESENT;
+     if (info & DACL_SECURITY_INFORMATION) sd->control |= SE_DACL_PRESENT;
+ 
++    {
++        unsigned int req_access = 0;
++        if (info & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION)) req_access |= WRITE_OWNER;
++        if (info & (DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION)) req_access |= WRITE_DAC;
++        if (info & SACL_SECURITY_INFORMATION) req_access |= ACCESS_SYSTEM_SECURITY;
++        if (req_access && (status = file_materialize_symlink_for_sd( handle, req_access )))
++        {
++            free( objattr );
++            return status;
++        }
++    }
++
+     SERVER_START_REQ( set_security_object )
+     {
+         req->handle = wine_server_obj_handle( handle );
 diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
 index 9ec876f..6e54727 100644
 --- a/dlls/ntdll/unix/server.c
@@ -1827,28 +2139,55 @@ index 9ec876f..6e54727 100644
   *           server_get_unix_fd
   *
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
-index 3c61802..d16f652 100644
+index 3c61802..0682da7 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -254,6 +254,7 @@ extern unsigned int server_wait( const union select_op *select_op, data_size_t s
+@@ -254,6 +254,8 @@ extern unsigned int server_wait( const union select_op *select_op, data_size_t s
  extern unsigned int server_wait_for_object( HANDLE handle, BOOL alertable, const LARGE_INTEGER *timeout );
  extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
                                                union apc_result *result );
 +extern void server_invalidate_fd_cache( HANDLE handle );
++extern NTSTATUS file_materialize_symlink_for_sd( HANDLE handle, unsigned int access );
  extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
                                 int *needs_close, enum server_fd_type *type, unsigned int *options );
  extern int wine_server_receive_fd( obj_handle_t *handle );
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..cc748bb 100644
+index b9e8bac..f8eb4f7 100644
 --- a/server/fd.c
 +++ b/server/fd.c
-@@ -1145,6 +1145,64 @@ static int is_link_name( const char *name )
+@@ -154,6 +154,7 @@ struct fd
+     unsigned int         no_fd_status;/* status to return when unix_fd is -1 */
+     unsigned int         cacheable :1;/* can the fd be cached on the client side? */
+     unsigned int         fs_locks :1; /* can we use filesystem locks for this fd? */
++    unsigned int         has_explicit_sd :1; /* explicit Windows SD was written to this object */
+     int                  poll_index;  /* index of fd in poll array */
+     struct async_queue   read_q;      /* async readers of this fd */
+     struct async_queue   write_q;     /* async writers of this fd */
+@@ -1145,6 +1146,82 @@ static int is_link_name( const char *name )
      return name && !lstat( name, &st ) && S_ISLNK( st.st_mode );
  }
  
 +static int is_link_handle( const struct fd *fd )
 +{
 +    return (fd->options & FILE_OPEN_REPARSE_POINT) && is_link_name( fd->unix_name );
++}
++
++int is_fd_symlink_handle( struct fd *fd, mode_t *mode, uid_t *uid )
++{
++    struct stat st;
++
++    if (!fd || !(fd->options & FILE_OPEN_REPARSE_POINT) || !fd->unix_name || is_drive_name( fd->unix_name ))
++        return 0;
++    if (lstat( fd->unix_name, &st ) == -1 || !S_ISLNK( st.st_mode ))
++        return 0;
++    if (mode) *mode = st.st_mode;
++    if (uid) *uid = st.st_uid;
++    return 1;
++}
++
++void set_fd_explicit_sd( struct fd *fd )
++{
++    if (fd) fd->has_explicit_sd = 1;
 +}
 +
 +/* junctions are stored as absolute symlinks ending with "/." (including "/." for root) */
@@ -1907,7 +2246,7 @@ index b9e8bac..cc748bb 100644
  /* check if both names are in the same directory */
  static int is_same_dir( const char *name1, const char *name2 )
  {
-@@ -1221,6 +1279,11 @@ static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
+@@ -1221,6 +1298,11 @@ static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
          if (S_ISDIR(st.st_mode) && !is_link_name( fd->unix_name )) rmdir( fd->unix_name );
          else unlink( fd->unix_name );
      }
@@ -1919,7 +2258,7 @@ index b9e8bac..cc748bb 100644
  }
  
  /* close all pending file descriptors in the closed list */
-@@ -1757,12 +1820,20 @@ static unsigned int check_sharing( struct fd *fd, unsigned int access, unsigned
+@@ -1757,12 +1839,20 @@ static unsigned int check_sharing( struct fd *fd, unsigned int access, unsigned
      fd->access = access;
      fd->sharing = sharing;
  
@@ -1945,7 +2284,31 @@ index b9e8bac..cc748bb 100644
      }
  
      if (((access & read_access) && !(existing_sharing & FILE_SHARE_READ)) ||
-@@ -2100,7 +2171,9 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+@@ -1850,6 +1940,7 @@ static struct fd *alloc_fd_object(void)
+     fd->nt_namelen = 0;
+     fd->cacheable  = 0;
+     fd->fs_locks   = 1;
++    fd->has_explicit_sd = 0;
+     fd->poll_index = -1;
+     fd->completion = NULL;
+     fd->comp_flags = 0;
+@@ -1892,6 +1983,7 @@ struct fd *alloc_pseudo_fd( const struct fd_ops *fd_user_ops, struct object *use
+     fd->unix_fd    = -1;
+     fd->cacheable  = 0;
+     fd->fs_locks   = 0;
++    fd->has_explicit_sd = 0;
+     fd->poll_index = -1;
+     fd->completion = NULL;
+     fd->comp_flags = 0;
+@@ -1920,6 +2012,7 @@ struct fd *dup_fd_object( struct fd *orig, unsigned int access, unsigned int sha
+ 
+     fd->options    = options;
+     fd->cacheable  = orig->cacheable;
++    fd->has_explicit_sd = orig->has_explicit_sd;
+ 
+     if (orig->unix_name)
+     {
+@@ -2100,7 +2193,9 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
          (stat( name, &st ) ? errno == ENOENT : S_ISREG( st.st_mode )))
          unlink( name );
  
@@ -1956,7 +2319,7 @@ index b9e8bac..cc748bb 100644
      {
          if (access & FILE_UNIX_READ_ACCESS) rw_mode = O_RDWR;
          else rw_mode = O_WRONLY;
-@@ -2138,6 +2211,27 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+@@ -2138,6 +2233,27 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
                  goto skip_open_fail;
          }
  
@@ -1984,7 +2347,7 @@ index b9e8bac..cc748bb 100644
          if (fd->unix_fd == -1)
          {
              /* check for trailing slash on file path */
-@@ -2165,8 +2259,8 @@ skip_open_fail:
+@@ -2165,8 +2281,8 @@ skip_open_fail:
          fstat( fd->unix_fd, &st );
      *mode = st.st_mode;
  
@@ -1995,7 +2358,14 @@ index b9e8bac..cc748bb 100644
      {
          unsigned int err;
          struct inode *inode = get_inode( st.st_dev, st.st_ino, fd->unix_fd );
-@@ -2196,12 +2290,12 @@ skip_open_fail:
+@@ -2191,17 +2307,18 @@ skip_open_fail:
+         closed_fd->disp_flags = 0;
+         fd->inode = inode;
+         fd->closed = closed_fd;
+-        fd->cacheable = !inode->device->removable;
++        fd->cacheable = !inode->device->removable && !(options & FILE_OPEN_REPARSE_POINT) &&
++                        !is_link_name( fd->unix_name );
+         list_add_head( &inode->open, &fd->inode_entry );
          closed_fd = NULL;
  
          /* check directory options */
@@ -2010,7 +2380,7 @@ index b9e8bac..cc748bb 100644
          {
              set_error( STATUS_FILE_IS_A_DIRECTORY );
              goto error;
-@@ -2632,6 +2726,37 @@ static int xattr_fremove( int filedes, const char *name )
+@@ -2632,6 +2749,107 @@ static int xattr_fremove( int filedes, const char *name )
  #endif
  }
  
@@ -2040,15 +2410,85 @@ index b9e8bac..cc748bb 100644
 +    fd->unix_fd = fd->closed->unix_fd = new_fd;
 +    fd->unix_name = fd->closed->unix_name = new_name;
 +    fd->inode = new_inode;
-+    fd->cacheable = !new_inode->device->removable;
++    fd->cacheable = 0;
++    if (fd->user)
++    {
++        free( fd->user->sd );
++        fd->user->sd = NULL;
++    }
 +    list_add_head( &new_inode->open, &fd->inode_entry );
 +    return 1;
++}
++
++#define WINE_XATTR_SD_NAME "user.wine.sd"
++#define SET_FD_SYMLINK_PLACEHOLDER 0x80000000u
++
++static int fd_has_xattr_sd( int unix_fd )
++{
++    char probe[1];
++    return xattr_fget( unix_fd, WINE_XATTR_SD_NAME, probe, sizeof(probe) ) >= 0 || errno == ERANGE;
++}
++
++static int replace_symlink_with_placeholder( struct fd *fd, const struct stat *st,
++                                             const void *reparse_data, data_size_t reparse_len )
++{
++    int is_dir = symlink_is_dir( fd->unix_name, S_ISLNK( st->st_mode ) ? NULL : st );
++    size_t len = strlen( fd->unix_name );
++    char *reparse_name;
++    struct stat new_st;
++    int new_fd;
++
++    if (!(reparse_name = mem_alloc( len + 2 ))) return 0;
++    memcpy( reparse_name, fd->unix_name, len );
++    strcpy( reparse_name + len, "?" );
++
++    if (is_dir)
++    {
++        if (mkdir( reparse_name, 0777 ) == -1)
++        {
++            file_set_error();
++            free( reparse_name );
++            return 0;
++        }
++        new_fd = open( reparse_name, O_RDONLY );
++    }
++    else
++    {
++        new_fd = open( reparse_name, O_CREAT | O_EXCL | O_RDWR, 0666 );
++    }
++    if (new_fd == -1)
++    {
++        file_set_error();
++        if (is_dir) rmdir( reparse_name );
++        free( reparse_name );
++        return 0;
++    }
++    if (xattr_fset( new_fd, XATTR_REPARSE, reparse_data, reparse_len ) < 0 ||
++        fstat( new_fd, &new_st ) == -1)
++    {
++        file_set_error();
++        close( new_fd );
++        if (is_dir) rmdir( reparse_name );
++        else unlink( reparse_name );
++        free( reparse_name );
++        return 0;
++    }
++    if (unlink( fd->unix_name ) == -1)
++    {
++        file_set_error();
++        close( new_fd );
++        if (is_dir) rmdir( reparse_name );
++        else unlink( reparse_name );
++        free( reparse_name );
++        return 0;
++    }
++    return fd_rebind( fd, new_fd, &new_st, reparse_name );
 +}
 +
  static void set_reparse_point( struct fd *fd, struct async *async )
  {
      const REPARSE_DATA_BUFFER *data = get_req_data();
-@@ -2651,10 +2776,59 @@ static void set_reparse_point( struct fd *fd, struct async *async )
+@@ -2651,10 +2869,10 @@ static void set_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -2057,60 +2497,11 @@ index b9e8bac..cc748bb 100644
      if (is_link_name( fd->unix_name ))
      {
 -        set_error( STATUS_ACCESS_DENIED );
-+        int is_dir = symlink_is_dir( fd->unix_name, S_ISLNK( st.st_mode ) ? NULL : &st );
-+        int new_fd;
-+        struct stat new_st;
-+
-+        len = strlen( fd->unix_name );
-+        if (!(reparse_name = mem_alloc( len + 2 ))) return;
-+        memcpy( reparse_name, fd->unix_name, len );
-+        strcpy( reparse_name + len, "?" );
-+
-+        if (is_dir)
-+        {
-+            if (mkdir( reparse_name, 0777 ) == -1)
-+            {
-+                file_set_error();
-+                free( reparse_name );
-+                return;
-+            }
-+            new_fd = open( reparse_name, O_RDONLY );
-+        }
-+        else
-+        {
-+            new_fd = open( reparse_name, O_CREAT | O_EXCL | O_RDWR, 0666 );
-+        }
-+        if (new_fd == -1)
-+        {
-+            file_set_error();
-+            if (is_dir) rmdir( reparse_name );
-+            free( reparse_name );
-+            return;
-+        }
-+        if (xattr_fset( new_fd, XATTR_REPARSE, get_req_data(), get_req_data_size() ) < 0 ||
-+            fstat( new_fd, &new_st ) == -1)
-+        {
-+            file_set_error();
-+            close( new_fd );
-+            if (is_dir) rmdir( reparse_name );
-+            else unlink( reparse_name );
-+            free( reparse_name );
-+            return;
-+        }
-+        if (unlink( fd->unix_name ) == -1)
-+        {
-+            file_set_error();
-+            close( new_fd );
-+            if (is_dir) rmdir( reparse_name );
-+            else unlink( reparse_name );
-+            free( reparse_name );
-+            return;
-+        }
-+        fd_rebind( fd, new_fd, &new_st, reparse_name );
++        replace_symlink_with_placeholder( fd, &st, get_req_data(), get_req_data_size() );
          return;
      }
  
-@@ -2754,13 +2928,6 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
+@@ -2754,13 +2972,6 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -2124,7 +2515,7 @@ index b9e8bac..cc748bb 100644
      if (get_req_data_size() != sizeof(REPARSE_DATA_BUFFER) || data->ReparseDataLength)
      {
          set_error( STATUS_IO_REPARSE_DATA_INVALID );
-@@ -2773,6 +2940,63 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
+@@ -2773,6 +2984,63 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -2188,11 +2579,11 @@ index b9e8bac..cc748bb 100644
      if (!(base_name = mem_alloc( len )))
          return;
      memcpy( base_name, fd->unix_name, len - 1 );
-@@ -3513,6 +3737,204 @@ DECL_HANDLER(set_fd_name_info)
+@@ -3513,6 +3781,241 @@ DECL_HANDLER(set_fd_name_info)
      if (root_fd) release_object( root_fd );
  }
  
-+/* replace a file or empty directory with a unix symbolic link */
++/* replace a file or empty directory with a unix symbolic link (or materialize a link placeholder) */
 +DECL_HANDLER(set_fd_symlink)
 +{
 +    struct fd *fd;
@@ -2203,7 +2594,34 @@ index b9e8bac..cc748bb 100644
 +    int was_link, is_dir, new_fd = -1;
 +    size_t len;
 +
-+    if (!target_len || memchr( req_target, 0, target_len ))
++    if (req->flags & SET_FD_SYMLINK_PLACEHOLDER)
++    {
++        unsigned int access = req->flags & (WRITE_DAC | WRITE_OWNER | ACCESS_SYSTEM_SECURITY);
++
++        if (!access || target_len < offsetof( REPARSE_DATA_BUFFER, GenericReparseBuffer ))
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return;
++        }
++        if (!(fd = get_handle_fd_obj( current->process, req->handle, access ))) return;
++        if (!fd->unix_name || !fd->inode || !fd->closed || is_drive_name( fd->unix_name ))
++        {
++            set_error( STATUS_OBJECT_TYPE_MISMATCH );
++            release_object( fd );
++            return;
++        }
++        if (is_link_name( fd->unix_name ))
++        {
++            if (fstat( fd->unix_fd, &st ) == -1)
++                file_set_error();
++            else
++                replace_symlink_with_placeholder( fd, &st, req_target, target_len );
++        }
++        release_object( fd );
++        return;
++    }
++
++    if (req->flags || !target_len || memchr( req_target, 0, target_len ))
 +    {
 +        set_error( STATUS_INVALID_PARAMETER );
 +        return;
@@ -2225,6 +2643,16 @@ index b9e8bac..cc748bb 100644
 +    was_link = is_link_name( fd->unix_name );
 +    len = strlen( fd->unix_name );
 +    if (!was_link && len > 1 && fd->unix_name[len - 1] == '?')
++    {
++        set_error( STATUS_NOT_SUPPORTED );
++        release_object( fd );
++        return;
++    }
++    /* Keep files/dirs with an explicit Windows security descriptor on a same-inode placeholder
++     * because Linux symlinks cannot carry user.wine.sd or chmod permissions. Also avoid rebinding
++     * a cacheable handle when duplicate handles exist that may hold a cached Unix fd. */
++    if (!was_link && (fd->has_explicit_sd || fd_has_xattr_sd( fd->unix_fd ) ||
++                      (fd->cacheable && fd->user && fd->user->handle_count > 1)))
 +    {
 +        set_error( STATUS_NOT_SUPPORTED );
 +        release_object( fd );
@@ -2393,18 +2821,116 @@ index b9e8bac..cc748bb 100644
  /* set fd eof information */
  DECL_HANDLER(set_fd_eof_info)
  {
+diff --git a/server/file.c b/server/file.c
+index d1bdc71..746f73d 100644
+--- a/server/file.c
++++ b/server/file.c
+@@ -103,6 +103,7 @@ struct file
+ 
+ static void file_dump( struct object *obj, int verbose );
+ static struct fd *file_get_fd( struct object *obj );
++static struct security_descriptor *get_xattr_sd( int fd );
+ static struct security_descriptor *file_get_sd( struct object *obj );
+ static int file_set_sd( struct object *obj, const struct security_descriptor *sd, unsigned int set_info );
+ static struct object *file_lookup_name( struct object *obj, struct unicode_str *name,
+@@ -378,6 +379,23 @@ static struct object *create_file( struct fd *root, const char *nameptr, data_si
+     else
+         obj = create_file_obj( fd, access, mode, sd );
+ 
++    /* Enforce explicit Windows DACLs (user.wine.sd) on existing files/dirs/reparse placeholders */
++    if (obj && !sd && create != FILE_CREATE && !is_fd_symlink_handle( fd, NULL, NULL ))
++    {
++        struct security_descriptor *xattr_sd = get_xattr_sd( get_unix_fd( fd ) );
++        if (xattr_sd)
++        {
++            unsigned int check_access = access;
++            free( obj->sd );
++            obj->sd = xattr_sd;
++            if (!check_object_access( NULL, obj, &check_access ))
++            {
++                release_object( obj );
++                obj = NULL;
++            }
++        }
++    }
++
+     release_object( fd );
+ 
+ done:
+@@ -534,8 +552,24 @@ struct security_descriptor *get_file_sd( struct object *obj, struct fd *fd, mode
+ {
+     int unix_fd = get_unix_fd( fd );
+     struct stat st;
++    mode_t lmode;
++    uid_t luid;
+     struct security_descriptor *sd;
+ 
++    if (is_fd_symlink_handle( fd, &lmode, &luid ))
++    {
++        if (obj->sd && *mode == lmode && *uid == luid)
++            return obj->sd;
++        sd = mode_to_sd( 0777, security_unix_uid_to_sid( luid ),
++                         token_get_primary_group( current->process->token ));
++        if (!sd) return obj->sd;
++        *mode = lmode;
++        *uid = luid;
++        free( obj->sd );
++        obj->sd = sd;
++        return sd;
++    }
++
+     if (unix_fd == -1 || fstat( unix_fd, &st ) == -1)
+         return obj->sd;
+ 
+@@ -659,7 +693,13 @@ int set_file_sd( struct object *obj, struct fd *fd, mode_t *mode, uid_t *uid,
+     struct stat st;
+     mode_t new_mode;
+ 
+-    if (!set_info || unix_fd == -1 || fstat( unix_fd, &st ) == -1) return 1;
++    if (!set_info) return 1;
++    if (is_fd_symlink_handle( fd, NULL, NULL ))
++    {
++        set_error( STATUS_NOT_SUPPORTED );
++        return 0;
++    }
++    if (unix_fd == -1 || fstat( unix_fd, &st ) == -1) return 1;
+     if (!obj->sd) get_file_sd( obj, fd, mode, uid );
+ 
+     /* calculate the new sd, save to a temporary variable before assigning */
+@@ -712,6 +752,7 @@ int set_file_sd( struct object *obj, struct fd *fd, mode_t *mode, uid_t *uid,
+ 
+         /* extended attributes are set after the file mode, to ensure it stays in sync */
+         set_xattr_sd( unix_fd, new_sd );
++        set_fd_explicit_sd( fd );
+ 
+         free( obj->sd );
+         obj->sd = new_sd;
+diff --git a/server/file.h b/server/file.h
+index d516681..bdf9bd1 100644
+--- a/server/file.h
++++ b/server/file.h
+@@ -171,6 +171,8 @@ extern void file_set_error(void);
+ extern struct security_descriptor *mode_to_sd( mode_t mode, const struct sid *user, const struct sid *group );
+ extern mode_t sd_to_mode( const struct security_descriptor *sd, const struct sid *owner );
+ extern int is_file_executable( const char *name );
++extern int is_fd_symlink_handle( struct fd *fd, mode_t *mode, uid_t *uid );
++extern void set_fd_explicit_sd( struct fd *fd );
+ extern int set_file_sd( struct object *obj, struct fd *fd, mode_t *mode, uid_t *uid,
+                         const struct security_descriptor *sd, unsigned int set_info );
+ extern struct security_descriptor *get_file_sd( struct object *obj, struct fd *fd, mode_t *mode,
 diff --git a/server/protocol.def b/server/protocol.def
-index 164805d..22e9f33 100644
+index 164805d..1bcf080 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
-@@ -4027,6 +4027,13 @@ struct handle_info
+@@ -4027,6 +4027,14 @@ struct handle_info
  @END
  
  
-+/* replace a file or empty directory with a unix symbolic link */
++/* replace a file or empty directory with a unix symbolic link (or materialize a placeholder) */
 +@REQ(set_fd_symlink)
 +    obj_handle_t handle;          /* handle to a file or directory */
-+    VARARG(target,string);        /* unix symlink target */
++    unsigned int flags;           /* 0 = create symlink, bit 31 = materialize placeholder + required access */
++    VARARG(target,bytes);         /* unix symlink target or REPARSE_DATA_BUFFER */
 +@END
 +
 +
