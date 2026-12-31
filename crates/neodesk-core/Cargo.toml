@@ -18,7 +18,7 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 gio.workspace = true
-glib.workspace = true
+glib = { workspace = true, features = ["v2_68"] }
 gio-unix.workspace = true
 gtk = { workspace = true, optional = true }
 fancy-regex.workspace = true

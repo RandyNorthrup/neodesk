@@ -704,7 +704,7 @@ impl Launcher {
             }
             _ => launching::open_target(&row.target, &mut launching::spawn_here),
         };
-        report(opened);
+        report_opening(opened);
         if row.kind != Kind::Search
             && let Err(err) = self.inner.usage.borrow_mut().record(&row.key, state::now())
         {
@@ -773,5 +773,17 @@ async fn read_reply(session: &soup::Session, message: &soup::Message) -> Option<
 fn report(result: std::io::Result<()>) {
     if let Err(err) = result {
         glib::g_warning!("neodesk-shell", "the launcher could not open it: {err}");
+    }
+}
+
+/// [`report`], and a notice: the launcher has closed, so nothing else would say that nothing opens.
+fn report_opening(result: std::io::Result<()>) {
+    let Err(err) = result else { return };
+    glib::g_warning!("neodesk-shell", "the launcher could not open it: {err}");
+    // on a thread of its own: this process is the notices' server and answers here
+    let told =
+        std::thread::Builder::new().name("launcher-notice".to_owned()).spawn(move || launching::tell_not_opened(&err));
+    if let Err(err) = told {
+        glib::g_warning!("neodesk-shell", "the launcher could not say so: {err}");
     }
 }

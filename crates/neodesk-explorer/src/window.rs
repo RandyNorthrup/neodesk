@@ -18,8 +18,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::compositor::hyprland::Hyprland;
-use neodesk_core::launching;
 use neodesk_core::restrictions::AccountRestrictions;
+use neodesk_core::{launching, web_shortcut};
 use neodesk_explorer_core::address::{self, Place, TRASH_URI};
 use neodesk_explorer_core::drives::DriveKind;
 use neodesk_explorer_core::item::Item;
@@ -774,7 +774,7 @@ impl Window {
                     self.selection_changed();
                 }
             }
-            tab::Event::Activated(item) => self.open_items_in(tab, &[item]),
+            tab::Event::Activated(items) => self.open_items_in(tab, &items),
             tab::Event::NewTab(place) => self.add_tab(place, false),
             tab::Event::Menu(item, widget, x, y) => {
                 self.set_secondary_active(false);
@@ -853,20 +853,7 @@ impl Window {
             _ => return, // no longer a program: nothing is run
         };
         if let Err(err) = result {
-            let detail = err.to_string();
-            dialogs::confirm(
-                self.window.upcast_ref(),
-                strings::OPEN,
-                &format!(
-                    "{detail}\n\nNo installed app is configured to open this file type. Would you like to find one in the App Store?"
-                ),
-                "Open App Store",
-                move |open_store| {
-                    if open_store {
-                        let _ = launching::spawn_here(&["neodesk-store".to_owned()]);
-                    }
-                },
-            );
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string());
         }
     }
 
@@ -1360,15 +1347,42 @@ impl Window {
                 self.add_tab(place, false);
             }
         }
-        for file in items.iter().filter(|i| !i.is_dir) {
-            self.open_file(&file.uri);
+        let files: Vec<&str> = items.iter().filter(|i| !i.is_dir).map(|i| i.uri.as_str()).collect();
+        self.open_files(&files);
+    }
+
+    /// Open `uris`. An app gets all of its files at once and in this order: started once for each, it would take them
+    /// in the order in which its copies happen to come up.
+    fn open_files(&self, uris: &[&str]) {
+        let policy = AccountRestrictions::load_current_user();
+        let mut together: Vec<(gio::AppInfo, Vec<String>)> = Vec::new();
+        let mut others = Vec::new();
+        for &uri in uris {
+            match app_of(uri, &policy) {
+                Some(app) if uris.len() > 1 => match together.iter_mut().find(|(known, _)| known.equal(&app)) {
+                    Some((_, files)) => files.push(uri.to_owned()),
+                    None => together.push((app, vec![uri.to_owned()])),
+                },
+                _ => others.push(uri),
+            }
+        }
+        for (app, files) in together {
+            self.open_with(&app, &files);
+        }
+        self.select_app(&others.into_iter().filter(|uri| !self.open_known(uri)).collect::<Vec<_>>());
+    }
+
+    /// Open a file, or ask for an app when none is installed for it.
+    fn open_file(&self, uri: &str) {
+        if !self.open_known(uri) {
+            self.select_app(&[uri]);
         }
     }
 
     /// Open a file (OPS-18, `OpenItemAction` → `NavigationHelpers.OpenPath`): disk images mount straight into File
     /// Explorer as virtual drives, programs run in their folder, launchers start their app, and everything else opens
-    /// with its default app.
-    fn open_file(&self, uri: &str) {
+    /// with its default app. `false` when no installed app opens it.
+    fn open_known(&self, uri: &str) -> bool {
         let file = gio::File::for_uri(uri);
         let policy = AccountRestrictions::load_current_user();
         if let Some(path) = file.path() {
@@ -1378,7 +1392,7 @@ impl Window {
                     "Access Restricted",
                     &restriction_denied_message(&path, &policy),
                 );
-                return;
+                return true;
             }
             if path.is_file() && neodesk_core::drives::is_mountable_disk_image(&path) {
                 if policy.enabled && !policy.files.allow_external_drives {
@@ -1387,38 +1401,21 @@ impl Window {
                         "Access Restricted",
                         "Mounting external or virtual disk images is disabled for this account by your administrator.",
                     );
-                    return;
+                    return true;
                 }
                 self.mount_and_open_image(path);
-                return;
+                return true;
             }
             if path.is_file() && archive::is_archive(&path) {
                 self.open_archive_path(path);
-                return;
+                return true;
             }
             // If a ZIP-subclassed document (.docx, .odt, .epub) falls back to File Explorer because
             // no office suite or e-book reader is installed yet, offer the App Store instead of looping (#123).
             if path.is_file() {
                 let (ctype, _) = gio::content_type_guess(Some(&path), None);
-                if gio::AppInfo::default_for_type(&ctype, false)
-                    .and_then(|app| app.id())
-                    .is_some_and(|id| id == "org.neodesk.FileExplorer.desktop")
-                {
-                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("file");
-                    dialogs::confirm(
-                        self.window.upcast_ref(),
-                        strings::OPEN,
-                        &format!(
-                            "No installed app is configured to open .{ext} files yet. Would you like to find an app in the App Store?"
-                        ),
-                        "Open App Store",
-                        move |open_store| {
-                            if open_store {
-                                let _ = launching::spawn_here(&["neodesk-store".to_owned()]);
-                            }
-                        },
-                    );
-                    return;
+                if gio::AppInfo::default_for_type(&ctype, false).is_some_and(|app| is_this_app(&app)) {
+                    return false;
                 }
             }
         }
@@ -1431,7 +1428,7 @@ impl Window {
                         "Access Restricted",
                         &format!("Launching '{id}' is restricted by your administrator."),
                     );
-                    return;
+                    return true;
                 }
                 launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &[])
             }
@@ -1443,37 +1440,70 @@ impl Window {
                         "Access Restricted",
                         &format!("Running '{name}' is restricted by your administrator."),
                     );
-                    return;
+                    return true;
                 }
                 let folder = path.parent().map_or_else(|| std::path::PathBuf::from("/"), std::path::Path::to_owned);
                 launching::spawn_in(&[path.to_string_lossy().into_owned()], &folder)
             }
             _ => launching::open_target(uri, &mut launching::spawn_here),
         };
-        if let Err(err) = result {
-            let detail = err.to_string();
-            dialogs::confirm(
-                self.window.upcast_ref(),
-                strings::OPEN,
-                &format!(
-                    "{detail}\n\nNo installed app is configured to open this file type. Would you like to find one in the App Store?"
-                ),
-                "Open App Store",
-                move |open_store| {
-                    if open_store {
-                        let _ = launching::spawn_here(&["neodesk-store".to_owned()]);
-                    }
-                },
-            );
+        match result {
+            Ok(()) => {}
+            // an app is missing for the file itself, not for the address that a shortcut leads to
+            Err(err)
+                if err.kind() == std::io::ErrorKind::Unsupported
+                    && !file.path().is_some_and(|path| web_shortcut::is_shortcut(&path)) =>
+            {
+                return false;
+            }
+            Err(err) => dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string()),
+        }
+        true
+    }
+
+    /// No installed app opens the files at `uris`: choose one for each type of them, or look for one in the App Store.
+    fn select_app(&self, uris: &[&str]) {
+        let mut types: Vec<(String, Vec<&str>)> = Vec::new();
+        for uri in uris {
+            let content_type = opened_as(&gio::File::for_uri(uri)).unwrap_or_default();
+            match types.iter_mut().find(|(known, _)| *known == content_type) {
+                Some((_, same)) => same.push(uri),
+                None => types.push((content_type, vec![uri])),
+            }
+        }
+        for (content_type, same) in types {
+            let name = gio::File::for_uri(same[0]).basename();
+            let title = match name.as_deref().and_then(|name| name.extension()?.to_str()) {
+                _ if same.len() > 1 => {
+                    strings::with_texts(strings::SELECT_AN_APP_FOR_FILES, &[&same.len().to_string()])
+                }
+                Some(extension) => strings::with_texts(strings::SELECT_AN_APP_FOR, &[extension]),
+                None => strings::SELECT_AN_APP.to_owned(),
+            };
+            self.choose_app(&title, &content_type, same.into_iter().map(str::to_owned).collect(), true);
         }
     }
 
-    fn open_with(&self, app: &gio::AppInfo, items: &[Rc<Item>]) {
-        let files: Vec<String> = items.iter().map(|i| i.uri.clone()).collect();
+    /// Open `files`, the first of which is of `content_type`, with an app that the user chooses (OPS-19).
+    fn choose_app(&self, title: &str, content_type: &str, files: Vec<String>, store: bool) {
+        let (weak, of_type) = (self.me.borrow().clone(), content_type.to_owned());
+        dialogs::choose_app(self.window.upcast_ref(), title, content_type, store, move |chosen| match chosen {
+            dialogs::Chosen::App { app, always } => {
+                if always {
+                    let _ = app.set_as_default_for_type(&of_type); // mimeapps.list: Windows' "Always use this app"
+                }
+                if let Some(window) = weak.upgrade() {
+                    window.open_with(&app, &files);
+                }
+            }
+            dialogs::Chosen::Store => _ = launching::spawn_here(&["neodesk-store".to_owned()]),
+        });
+    }
+
+    fn open_with(&self, app: &gio::AppInfo, files: &[String]) {
         let desktop_file = app.id().and_then(|id| gio_unix::DesktopAppInfo::new(&id)).and_then(|d| d.filename());
         let result = if let Some(path) = desktop_file {
-            launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &files)
-                .map_err(|e| e.to_string())
+            launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, files).map_err(|e| e.to_string())
         } else {
             let uris: Vec<&str> = files.iter().map(String::as_str).collect();
             app.launch_uris(&uris, None::<&gio::AppLaunchContext>).map_err(|e| e.to_string())
@@ -2268,22 +2298,15 @@ impl Window {
         });
         self.add_with_text("open-with", |w, id| {
             if let (Some(tab), Some(app)) = (w.tab(), gio_unix::DesktopAppInfo::new(&id)) {
-                w.open_with(app.upcast_ref(), &tab.selected());
+                w.open_with(app.upcast_ref(), &uris_of(&tab.selected()));
             }
         });
         self.add_action("choose-app", |w| {
             let Some(tab) = w.tab() else { return };
             let items = tab.selected();
             let Some(first) = items.first() else { return };
-            let (weak, content_type) = (Rc::downgrade(w), first.content_type.clone());
-            dialogs::choose_app(w.window.upcast_ref(), &first.content_type.clone(), move |app, always| {
-                if always {
-                    let _ = app.set_as_default_for_type(&content_type); // mimeapps.list: Windows' "Always use this app"
-                }
-                if let Some(window) = weak.upgrade() {
-                    window.open_with(&app, &items);
-                }
-            });
+            let content_type = opened_as(&gio::File::for_uri(&first.uri)).unwrap_or_else(|| first.content_type.clone());
+            w.choose_app(strings::CHOOSE_ANOTHER_APP, &content_type, uris_of(&items), false);
         });
         self.add_action("pin", |w| w.each_selected(|s, i| s.pins.pin(&i.uri)));
         self.add_action("unpin", |w| w.each_selected(|s, i| s.pins.unpin(&i.uri)));
@@ -3263,7 +3286,7 @@ fn wire_split_events(me: &Rc<Window>, tab: &Rc<Tab>) {
                     window.selection_changed();
                 }
             }
-            tab::Event::Activated(item) => window.open_items_in(tab, &[item]),
+            tab::Event::Activated(items) => window.open_items_in(tab, &items),
             tab::Event::NewTab(place) => window.add_tab(place, false),
             tab::Event::Menu(item, widget, x, y) => {
                 window.set_secondary_active(true);
@@ -3998,6 +4021,35 @@ fn copyable(uri: &str) -> bool {
     !NOT_COPYABLE.iter().any(|place| gio::File::for_uri(place).equal(&file))
 }
 
+fn is_this_app(app: &gio::AppInfo) -> bool {
+    app.id().is_some_and(|id| id == "org.neodesk.FileExplorer.desktop")
+}
+
+/// The app that opens the file at `uri`, if opening it is nothing more than starting its default app.
+fn app_of(uri: &str, policy: &AccountRestrictions) -> Option<gio::AppInfo> {
+    let file = gio::File::for_uri(uri);
+    let path = file.path().filter(|path| path.is_file())?;
+    let does_more = !is_path_permitted(policy, &path)
+        || neodesk_core::drives::is_mountable_disk_image(&path)
+        || archive::is_archive(&path)
+        || web_shortcut::is_shortcut(&path)
+        || program_kind(&file).is_some();
+    let app = (!does_more).then(|| file.query_default_handler(gio::Cancellable::NONE).ok()).flatten()?;
+    (!is_this_app(&app)).then_some(app)
+}
+
+/// The type that `file` is opened as, by what it holds. A listing goes by the names, which is quicker but not enough
+/// for all: a video and a program in TypeScript both end in `.ts`.
+fn opened_as(file: &gio::File) -> Option<String> {
+    let info =
+        file.query_info(gio::FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE, NOFOLLOW_NONE, gio::Cancellable::NONE).ok()?;
+    info.content_type().map(|content_type| content_type.to_string())
+}
+
+fn uris_of(items: &[Rc<Item>]) -> Vec<String> {
+    items.iter().map(|item| item.uri.clone()).collect()
+}
+
 /// A menu's item that opens `menu`, with the icon called `icon`.
 fn submenu(label: &str, icon: &str, menu: &gio::Menu) -> gio::MenuItem {
     let item = gio::MenuItem::new_submenu(Some(label), menu);
@@ -4011,7 +4063,8 @@ fn open_section(item: &Item, place: &Place) -> gio::Menu {
     open.append(Some(strings::OPEN), Some("win.open"));
     if !item.is_dir {
         let with = gio::Menu::new();
-        for app in gio::AppInfo::recommended_for_type(&item.content_type) {
+        let content_type = opened_as(&gio::File::for_uri(&item.uri)).unwrap_or_else(|| item.content_type.clone());
+        for app in gio::AppInfo::recommended_for_type(&content_type) {
             if let Some(id) = app.id() {
                 let entry = gio::MenuItem::new(Some(&app.display_name()), None);
                 entry.set_action_and_target_value(Some("win.open-with"), Some(&id.to_variant()));

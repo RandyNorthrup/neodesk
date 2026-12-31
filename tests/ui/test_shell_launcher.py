@@ -24,6 +24,8 @@ pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
 VISITS = 20_000  # a well used browser: reading and weighing these used to hold the launcher up
 SEARCH_URL = "https://www.google.com/search?q="
+# what opens files and pages: without an app for it, nothing is started
+LISTED = "[Default Applications]\ntext/plain=test-browser.desktop\nx-scheme-handler/https=test-browser.desktop\n"
 
 
 def field(shell: Shell) -> dict[str, object] | None:
@@ -55,8 +57,9 @@ def usage(shell: Shell) -> dict[str, int]:
 
 
 def test_the_launcher_finds_selects_opens_and_closes(tmp_path: Path) -> None:
-    with running(tmp_path, config(QUIET)) as shell:
+    with running(tmp_path, config(QUIET), apps={"mimeapps.list": LISTED}) as shell:
         index(shell, ["browser-notes.txt"])
+        (shell.home / "browser-notes.txt").write_text("notes\n", encoding="utf-8")
         assert shell.request("launcher", query="") == {"open": True}
         assert wait_for(lambda: is_open(shell)), "the launcher opens with its search"
         found = field(shell)

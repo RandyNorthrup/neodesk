@@ -343,7 +343,7 @@ impl ChooserWindow {
             match event {
                 Event::Moved => this.on_moved(),
                 Event::Selection => this.on_selection(),
-                Event::Activated(item) => this.on_activated(&item),
+                Event::Activated(items) => this.on_activated(&items),
                 Event::NewTab(place) => this.tab.navigate(place),
                 Event::Home
                 | Event::Menu(..)
@@ -509,7 +509,11 @@ impl ChooserWindow {
         self.sync_primary_sensitivity();
     }
 
-    fn on_activated(&self, item: &Rc<Item>) {
+    fn on_activated(&self, items: &[Rc<Item>]) {
+        let [item] = items else {
+            self.confirm();
+            return;
+        };
         if item.is_dir {
             let target = item.target_uri.clone().unwrap_or_else(|| item.uri.clone());
             self.tab.navigate(Place::Folder(target));

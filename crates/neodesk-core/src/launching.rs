@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use gio::prelude::*;
 
-use crate::process;
+use crate::{process, web_shortcut};
 
 /// What every started program runs inside: its own transient scope under app.slice, collected when it ends.
 pub const SYSTEMD_RUN: [&str; 7] =
@@ -29,6 +29,10 @@ pub const DBUS_TIMEOUT_MS: i32 = 5000;
 pub const COPY_TIMEOUT: Duration = Duration::from_secs(3);
 const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
 const FILE_MANAGER_PATH: &str = "/org/freedesktop/FileManager1";
+const NOTICES: &str = "org.freedesktop.Notifications";
+const NOTICES_PATH: &str = "/org/freedesktop/Notifications";
+/// The server's own time.
+const NOTICE_TIMEOUT_MS: i32 = -1;
 
 /// Something that starts a command (tests record the commands instead).
 pub type Spawner<'a> = &'a mut dyn FnMut(&[String]) -> io::Result<()>;
@@ -506,18 +510,89 @@ fn launch_app_with_policy(
     run(&argv)
 }
 
-/// Open a path or URL with its default application.
+/// Whether an app opens a path or an address: an error that says why not ([`default_app`]; tests say it themselves).
+type Lookup<'a> = &'a dyn Fn(&str) -> io::Result<()>;
+
+/// [`Lookup`] of the apps that are installed. `gio open` looks for the same app, but it only tells its own output when
+/// there is none.
+fn default_app(target: &str) -> io::Result<()> {
+    let file = gio::File::for_commandline_arg(target);
+    let Err(err) = file.query_default_handler(gio::Cancellable::NONE) else { return Ok(()) };
+    if err.matches(gio::IOErrorEnum::NotFound) {
+        return Err(io::Error::new(io::ErrorKind::NotFound, err.message().to_owned()));
+    }
+    // what neither has an app for its type nor for its scheme
+    let what = if file.is_native() {
+        file.basename().unwrap_or_default().to_string_lossy().into_owned()
+    } else {
+        target.to_owned()
+    };
+    Err(io::Error::new(io::ErrorKind::Unsupported, format!("No installed app can open “{what}”.")))
+}
+
+/// Open a path or URL with its default application; a shortcut to a web page opens the page.
 ///
 /// # Errors
-/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions, or whatever `run` reports.
+/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions, [`io::ErrorKind::Unsupported`]
+/// when no installed app opens it, what [`web_shortcut::address`] says of a shortcut, or whatever `run` reports.
 pub fn open_target(target: &str, run: Spawner<'_>) -> io::Result<()> {
     let policy = crate::restrictions::AccountRestrictions::load_current_user();
-    open_target_with_policy(&policy, target, run)
+    open_target_with_policy(&policy, target, &default_app, run)
+}
+
+/// Open the page that the shortcut `file` leads to, whatever its name ends in.
+///
+/// # Errors
+/// As [`open_target`].
+pub fn open_shortcut(file: &str, run: Spawner<'_>) -> io::Result<()> {
+    let policy = crate::restrictions::AccountRestrictions::load_current_user();
+    open_shortcut_with_policy(&policy, Path::new(file), &default_app, run)
+}
+
+fn open_shortcut_with_policy(
+    policy: &crate::restrictions::AccountRestrictions,
+    file: &Path,
+    lookup: Lookup<'_>,
+    run: Spawner<'_>,
+) -> io::Result<()> {
+    if policy.enabled && !policy.is_path_allowed(file) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("Access to '{}' is restricted by your administrator.", file.display()),
+        ));
+    }
+    let address = web_shortcut::address(file)?;
+    check_site(policy, &address)?;
+    lookup(&address)?;
+    run(&strings(&["gio", "open", &address]))
+}
+
+/// Refuse the address of a website that this account may not open. The web filter would stop the browser, too, but nobody
+/// would be told why.
+fn check_site(policy: &crate::restrictions::AccountRestrictions, address: &str) -> io::Result<()> {
+    let is_web = address
+        .split_once(':')
+        .is_some_and(|(scheme, _)| ["http", "https"].iter().any(|web| scheme.eq_ignore_ascii_case(web)));
+    if !policy.web_filter_active() || !is_web {
+        return Ok(());
+    }
+    // browsers take a backslash for a slash
+    let address = address.replace('\\', "/");
+    let host = glib::Uri::parse(&address, glib::UriFlags::NONE).ok().and_then(|uri| uri.host()).unwrap_or_default();
+    if !host.is_empty() && policy.is_domain_allowed(&host) {
+        return Ok(());
+    }
+    let site = if host.is_empty() { &address } else { host.as_str() };
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("Access to '{site}' is restricted by your administrator."),
+    ))
 }
 
 fn open_target_with_policy(
     policy: &crate::restrictions::AccountRestrictions,
     target: &str,
+    lookup: Lookup<'_>,
     run: Spawner<'_>,
 ) -> io::Result<()> {
     if policy.enabled {
@@ -530,7 +605,40 @@ fn open_target_with_policy(
             ));
         }
     }
+    if let Some(path) = gio::File::for_commandline_arg(target).path().filter(|path| web_shortcut::is_shortcut(path)) {
+        return open_shortcut_with_policy(policy, &path, lookup, run);
+    }
+    check_site(policy, target)?;
+    lookup(target)?;
     run(&strings(&["gio", "open", target]))
+}
+
+/// Say in a notice why something could not be opened, where no window can. It waits for the answer of the notices'
+/// server: the desktop process, which is that server, calls it on another thread.
+pub fn tell_not_opened(err: &io::Error) {
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return };
+    let actions: Vec<String> = Vec::new();
+    let notice = glib::Variant::tuple_from_iter([
+        "NeoDesk".to_variant(),
+        0_u32.to_variant(),
+        "dialog-warning-symbolic".to_variant(),
+        "This could not be opened".to_variant(),
+        err.to_string().to_variant(),
+        actions.to_variant(),
+        glib::VariantDict::new(None).end(),
+        NOTICE_TIMEOUT_MS.to_variant(),
+    ]);
+    let _ = bus.call_sync(
+        Some(NOTICES),
+        NOTICES_PATH,
+        NOTICES,
+        "Notify",
+        Some(&notice),
+        None,
+        gio::DBusCallFlags::NONE,
+        DBUS_TIMEOUT_MS,
+        gio::Cancellable::NONE,
+    );
 }
 
 /// Put `text` on the clipboard.
@@ -605,10 +713,12 @@ pub fn reveal_on(bus: Result<gio::DBusConnection, glib::Error>, path: &str, run:
             gio::Cancellable::NONE,
         )
     });
-    match shown {
-        Ok(_) => Ok(()),
-        Err(_) => open_target(&python_parent(path), run),
+    if shown.is_ok() {
+        return Ok(());
     }
+    let policy = crate::restrictions::AccountRestrictions::load_current_user();
+    // folders always have an app: File Explorer itself
+    open_target_with_policy(&policy, &python_parent(path), &|_| Ok(()), run)
 }
 
 #[cfg(test)]
@@ -648,7 +758,8 @@ mod tests {
             Ok(())
         };
         launch_app("demo.desktop", &mut record, &["/tmp/a.txt".to_owned()]).unwrap();
-        open_target("https://example.com", &mut record).unwrap();
+        let anyone = crate::restrictions::AccountRestrictions::default();
+        open_target_with_policy(&anyone, "https://example.com", &|_| Ok(()), &mut record).unwrap();
         let err_bus = Err(glib::Error::new(gio::IOErrorEnum::Failed, "no bus"));
         reveal_on(err_bus, "/home/u/Documents/report.pdf", &mut record).unwrap();
 
@@ -888,6 +999,45 @@ mod tests {
     }
 
     #[test]
+    fn a_website_that_the_account_may_not_open_is_refused() {
+        use crate::restrictions::{AccountRestrictions, WebRestrictionMode};
+
+        let any = |_: &str| Ok(());
+        let filtered = AccountRestrictions {
+            enabled: true,
+            web_mode: WebRestrictionMode::Blocklist,
+            blocked_domains: vec!["blocked.example".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        let folder = tempfile::tempdir().expect("tempdir");
+        let shortcut = folder.path().join("page.url");
+        let mut run = |_: &[String]| Ok(());
+        for (address, allowed) in [
+            ("https://example.com/blocked.example", true),
+            ("mailto:a@blocked.example", true),
+            ("https://blocked.example", false),
+            ("HTTP://WWW.Blocked.Example:8080/a", false),
+            ("https://example.com@blocked.example/", false),
+            ("https://blocked.example\\@example.com/", false),
+            ("https:///no-host", false),
+        ] {
+            std::fs::write(&shortcut, format!("[InternetShortcut]\r\nURL={address}\r\n")).expect("shortcut");
+            let results = [
+                open_target_with_policy(&filtered, address, &any, &mut run),
+                open_shortcut_with_policy(&filtered, &shortcut, &any, &mut run),
+            ];
+            for result in results {
+                assert_eq!(
+                    result.map_err(|err| err.kind()).err(),
+                    (!allowed).then_some(io::ErrorKind::PermissionDenied),
+                    "{address}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn compat_delegation_policy_paths_and_clipboard_helpers_are_enforced() {
         use crate::restrictions::{AccountRestrictions, AppRestrictionMode, FileRestrictions};
 
@@ -947,11 +1097,15 @@ mod tests {
         launch_app_with_policy(&restricted, "demo.desktop", &mut record, &["/tmp/public.txt".to_owned()])
             .expect("allowed path launches");
 
-        let err = open_target_with_policy(&restricted, "file:///srv/private/doc.txt", &mut record).unwrap_err();
+        let any = |_: &str| Ok(());
+        let err = open_target_with_policy(&restricted, "file:///srv/private/doc.txt", &any, &mut record).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
-        let err = open_target_with_policy(&restricted, "/run/media/guest/usb/file.txt", &mut record).unwrap_err();
+        let err = open_target_with_policy(&restricted, "/run/media/guest/usb/file.txt", &any, &mut record).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
-        open_target_with_policy(&restricted, "https://example.com", &mut record).expect("allowed url opens");
+        let shortcut = Path::new("/srv/private/page.url");
+        let err = open_shortcut_with_policy(&restricted, shortcut, &any, &mut record).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        open_target_with_policy(&restricted, "https://example.com", &any, &mut record).expect("allowed url opens");
         assert_eq!(recorded.len(), 2);
 
         // `default_terminal` fallback scan when `xdg-terminals.list` is absent.

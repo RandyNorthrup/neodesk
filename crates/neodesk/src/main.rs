@@ -162,6 +162,8 @@ enum Native {
     Diag(diag::DiagOptions),
     /// `explorer [PATH…]`: File Explorer opens a window on the paths (as given; made absolute when sent).
     Explorer(Vec<String>),
+    /// `open-link FILE…`: open the web pages that Internet shortcuts (`.url`, `.webloc`) lead to.
+    OpenLink(Vec<String>),
     /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
     View(Vec<String>),
     /// `notes`: Apple Notes-style native GTK 4 Notes app runs in this process's place.
@@ -316,6 +318,9 @@ fn parse(args: &[String]) -> Option<Native> {
         ["bar", "menubar", action] => Native::BarMenuBar(one_of(action, MENUBAR_ACTIONS)?),
         ["explorer", paths @ ..] if paths.iter().all(|w| !w.starts_with('-')) => {
             Native::Explorer(paths.iter().map(|w| (*w).to_owned()).collect())
+        }
+        ["open-link", files @ ..] if !files.is_empty() && files.iter().all(|w| !w.starts_with('-')) => {
+            Native::OpenLink(files.iter().map(|w| (*w).to_owned()).collect())
         }
         ["view", files @ ..] => Native::View(files.iter().map(|w| (*w).to_owned()).collect()),
         ["notes"] => Native::Notes,
@@ -869,6 +874,20 @@ fn resolve_drive_args(args: &[String]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// Open the web page that each of `files` leads to. It is started by a click on such a file, so what goes wrong is
+/// also said in a notice.
+fn open_links(files: &[String]) -> u8 {
+    let mut code = EXIT_OK;
+    for file in files {
+        if let Err(err) = launching::open_shortcut(file, &mut launching::spawn_here) {
+            complain(&err.to_string());
+            launching::tell_not_opened(&err);
+            code = EXIT_FAILED;
+        }
+    }
+    code
 }
 
 fn drives_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
@@ -2359,6 +2378,7 @@ fn run(args: &[String]) -> u8 {
         Native::Bar => return beside(BAR, &[]),
         Native::BarMenuBar(action) => return bar_menubar_command(action),
         Native::DevicesList { include_hidden, json } => return devices_list_command(*include_hidden, *json),
+        Native::OpenLink(files) => return open_links(&resolve_drive_args(files)),
         Native::View(files) => return beside(VIEW, &resolve_drive_args(files)),
         Native::Notes => return beside(NOTES, &[]),
         Native::Calculator => return beside(CALCULATOR, &[]),
@@ -2401,6 +2421,7 @@ fn run(args: &[String]) -> u8 {
         | Native::Bar
         | Native::BarMenuBar(_)
         | Native::DevicesList { .. }
+        | Native::OpenLink(_)
         | Native::View(_)
         | Native::Notes
         | Native::Calculator
@@ -2901,7 +2922,8 @@ mod tests {
     fn help_is_handled_natively() {
         assert_eq!(parse(&words("--help")), Some(Native::Help(None)));
         assert_eq!(parse(&words("-h")), Some(Native::Help(None)));
-        for cmd in ["theme", "settings", "view", "warm", "bar", "explorer", "screenshot", "store", "snap"] {
+        for cmd in ["theme", "settings", "view", "open-link", "warm", "bar", "explorer", "screenshot", "store", "snap"]
+        {
             assert_eq!(parse(&words(&format!("{cmd} --help"))), Some(Native::Help(Some(cmd.to_owned()))));
             assert_eq!(parse(&words(&format!("{cmd} -h"))), Some(Native::Help(Some(cmd.to_owned()))));
         }
@@ -2924,6 +2946,8 @@ mod tests {
             "theme apply --unknown",
             "migrate --bar --desktop",
             "migrate --unknown",
+            "open-link",
+            "open-link -x",
             "indexer",
             "indexer nope",
             "indexer search -x",

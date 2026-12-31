@@ -270,6 +270,10 @@ pub const FILE_TOO_LARGE: &str = "The following items are too large to be copied
 pub const NO_TERMINAL: &str = "No terminal is installed."; // explorer: Windows always has one (cmd.exe)
 pub const CANNOT_FIND: &str = "File Explorer can't find '{0}'. Check the spelling and try again."; // explorer: Windows' "Windows can't find …" (explorer.exe given a path that is not there)
 pub const ALWAYS_USE: &str = "Always use this app"; // explorer: OPS-19, Windows' "Open with" picker wording
+pub const SELECT_AN_APP: &str = "Select an app to open this file"; // explorer: OPS-19, the picker's title
+pub const SELECT_AN_APP_FOR: &str = "Select an app to open this .{0} file"; // explorer: OPS-19, the picker's title
+pub const SELECT_AN_APP_FOR_FILES: &str = "Select an app to open these {0} files"; // explorer: OPS-19, the picker's title
+pub const OPEN_APP_STORE: &str = "Open App Store"; // explorer: OPS-19, the picker's way to an app not installed yet
 
 // Settings (SET-00…SET-ADV): its pages, their cards and their choices.
 pub const SETTINGS: &str = "Settings"; // resw: Settings
