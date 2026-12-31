@@ -21,7 +21,7 @@ use super::context::{Desktop, Outbox};
 use super::controls::{Control, PageSpec, RowRun, Section};
 use super::view::{
     ActionId, Command, ControlId, ControlView, Effect, Input, Kind, PageView, Reading, RowActionView, RowView,
-    SectionView, Status, StatusMessage, Value,
+    SearchItem, SectionView, Status, StatusMessage, Value,
 };
 
 /// Builds every page (and what the pages share: backends, agents) on Settings' thread.
@@ -192,6 +192,31 @@ struct Registry {
     out: Outbox,
 }
 
+/// Extract searchable setting row entries from a page's Basic and Advanced sections.
+fn search_items(spec: &PageSpec, basic: &[Section], advanced: &[Section]) -> Vec<SearchItem> {
+    let mut items = Vec::new();
+    for (is_advanced, sections) in [(false, basic), (true, advanced)] {
+        for section in sections {
+            for control in &section.controls {
+                let label = control.label();
+                if label.trim().is_empty() {
+                    continue;
+                }
+                items.push(SearchItem {
+                    page_id: spec.id.clone(),
+                    page_title: spec.title.clone(),
+                    page_icon: spec.icon.clone(),
+                    section: section.title.clone(),
+                    label: label.to_owned(),
+                    description: control.description().to_owned(),
+                    advanced: is_advanced,
+                });
+            }
+        }
+    }
+    items
+}
+
 impl Registry {
     fn new(desktop: Rc<Desktop>, specs: Vec<PageSpec>, out: Outbox) -> Self {
         Self { desktop, specs, built: RefCell::new(HashMap::new()), out }
@@ -200,6 +225,7 @@ impl Registry {
     fn handle(&self, command: Command) {
         match command {
             Command::Build(page) => self.build(&page),
+            Command::Index => self.index_all(),
             Command::Refresh { page, editing } => self.refresh(&page, Status::Keep, &editing),
             Command::Set { page, control, input, editing } => {
                 let result = self.apply(&page, control, input);
@@ -234,6 +260,17 @@ impl Registry {
         self.built.borrow().get(page).and_then(|b| b.controls.get(&id).cloned())
     }
 
+    /// Build the full row-level search index across all Settings pages (`#314`).
+    fn index_all(&self) {
+        let mut items = Vec::new();
+        for spec in &self.specs {
+            let basic = (spec.basic)();
+            let advanced = (spec.advanced)();
+            items.extend(search_items(spec, &basic, &advanced));
+        }
+        self.out.send(Effect::SearchIndex(items));
+    }
+
     /// Build (or rebuild after idle eviction) `page`: its sections, then a first refresh.
     fn build(&self, page: &str) {
         // Pages are evicted from the GTK stack after 60 s idle to reclaim RAM, then rebuilt on next open:
@@ -243,10 +280,14 @@ impl Registry {
         self.built.borrow_mut().remove(page);
         let Some(spec) = self.specs.iter().find(|s| s.id == page).cloned() else { return };
         let mut built = Built::new();
-        let basic = built.sections((spec.basic)());
-        let advanced = built.sections((spec.advanced)());
+        let basic_raw = (spec.basic)();
+        let advanced_raw = (spec.advanced)();
+        let items = search_items(&spec, &basic_raw, &advanced_raw);
+        let basic = built.sections(basic_raw);
+        let advanced = built.sections(advanced_raw);
         self.built.borrow_mut().insert(page.to_owned(), built);
         self.out.send(Effect::Page(PageView { id: spec.id.clone(), title: spec.title.clone(), basic, advanced }));
+        self.out.send(Effect::PageSearchItems { page: spec.id.clone(), items });
         self.refresh(page, Status::Keep, &[]);
     }
 
@@ -487,5 +528,53 @@ mod tests {
             second.iter().any(|e| matches!(e, Effect::Readings { page, .. } if page == "appearance")),
             "rebuilding an evicted page must emit Effect::Readings"
         );
+    }
+
+    #[test]
+    fn command_index_collects_basic_and_advanced_setting_rows() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let root = std::env::temp_dir().join("neodesk-settings-index-test");
+        let dirs = XdgDirs {
+            home: root.clone(),
+            config_home: root.join("config"),
+            cache_home: root.join("cache"),
+            state_home: root.join("state"),
+            data_home: root.join("data"),
+            runtime_dir: None,
+        };
+        let desktop = Desktop::new(dirs, out.clone());
+        let spec = PageSpec {
+            id: "display".to_owned(),
+            title: "Display".to_owned(),
+            icon: "video-display-symbolic".to_owned(),
+            basic: Rc::new(|| {
+                vec![Section::new(
+                    "Display settings",
+                    vec![build::toggle("Night light", Rc::new(|| Ok(false)), Rc::new(|_| Ok(())), "Warm colors")],
+                )]
+            }),
+            advanced: Rc::new(|| {
+                vec![Section::new(
+                    "Night light schedule",
+                    vec![build::toggle("Follow schedule", Rc::new(|| Ok(false)), Rc::new(|_| Ok(())), "By clock")],
+                )]
+            }),
+        };
+        let registry = Registry::new(desktop, vec![spec], out);
+        registry.handle(Command::Index);
+        let mut indexed = Vec::new();
+        while let Ok(eff) = rx.try_recv() {
+            if let Effect::SearchIndex(items) = eff {
+                indexed = items;
+            }
+        }
+        assert_eq!(indexed.len(), 2);
+        assert_eq!(indexed[0].label, "Night light");
+        assert_eq!(indexed[0].description, "Warm colors");
+        assert!(!indexed[0].advanced);
+        assert_eq!(indexed[1].label, "Follow schedule");
+        assert_eq!(indexed[1].section, "Night light schedule");
+        assert!(indexed[1].advanced);
     }
 }
