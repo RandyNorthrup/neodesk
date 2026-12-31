@@ -2591,7 +2591,7 @@ impl NeoDeskComp {
         });
         if super_held {
             crate::handlers::focus_at(self, self.pointer_location);
-            if let Some(addr) = self.focused_window_address() {
+            if let Some(addr) = self.blocked_window_under_pointer().or_else(|| self.focused_window_address()) {
                 self.super_chord_dirty = true;
                 let mode = if button == BTN_LEFT {
                     GrabMode::Move
@@ -2631,6 +2631,15 @@ impl NeoDeskComp {
             }
         }
         false
+    }
+
+    /// The window under the pointer if the focus is in the modal dialog that blocks it: it can be moved all the same.
+    fn blocked_window_under_pointer(&self) -> Option<String> {
+        let (window, _) = self.window_under_on_output(self.pointer_location)?;
+        let idx = self.windows.iter().position(|m| m.window == window)?;
+        let dialog = self.with_modal_dialogs(idx).pop()?;
+        (self.focused_window_address().as_ref() == Some(&self.windows[dialog].address))
+            .then(|| self.windows[idx].address.clone())
     }
 
     /// Reap dead Wayland clipboard and primary selections immediately after any client disconnects
@@ -5042,7 +5051,7 @@ impl NeoDeskComp {
             }
             let workspace = self.windows[idx].workspace.clone();
             if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
-                self.space.map_element(window, pending.location, false);
+                self.space.relocate_element(&window, pending.location);
                 self.needs_redraw = true;
             }
         }
@@ -5120,7 +5129,7 @@ impl NeoDeskComp {
             }
             let workspace = self.windows[idx].workspace.clone();
             if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
-                self.space.map_element(window, pending.location, false);
+                self.space.relocate_element(&window, pending.location);
                 self.needs_redraw = true;
             }
         }
@@ -5155,7 +5164,12 @@ impl NeoDeskComp {
             border_sibling: None,
             button,
         });
-        self.space.raise_element(&window, true);
+        // The window goes over its neighbors, and its dialogs stay on top of it.
+        let mut family = self.with_dialogs(idx);
+        family.sort_by_key(|member| (*member != idx, self.windows[*member].focus_rank));
+        for member in family {
+            self.space.raise_element(&self.windows[member].window, false);
+        }
         self.update_border_hover_cursor();
         true
     }
@@ -5193,7 +5207,7 @@ impl NeoDeskComp {
                         m.floating_pos = Some(next_loc);
                     }
                 }
-                self.space.map_element(window, next_loc, false);
+                self.space.relocate_element(&window, next_loc);
             }
             GrabMode::Resize { top, bottom, left, right } => {
                 let area = self.workspace_area(&workspace);

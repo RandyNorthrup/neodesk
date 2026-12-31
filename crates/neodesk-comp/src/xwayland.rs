@@ -272,7 +272,7 @@ impl XwmHandler for NeoDeskComp {
     ) {
         let found = self.space.elements().find(|w| w.x11_surface().is_some_and(|x| x == &surface)).cloned();
         if let Some(win) = found {
-            self.space.map_element(win, without_shadow(&surface, geometry).loc, false);
+            self.space.relocate_element(&win, without_shadow(&surface, geometry).loc);
         }
         self.needs_redraw = true;
     }

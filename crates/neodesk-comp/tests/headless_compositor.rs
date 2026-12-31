@@ -774,6 +774,8 @@ fn map_test_surface(
 wayland_client::delegate_noop!(ProtoClient: ignore wl_region::WlRegion);
 wayland_client::delegate_noop!(ProtoClient: ignore xdg_wm_dialog_v1::XdgWmDialogV1);
 wayland_client::delegate_noop!(ProtoClient: ignore xdg_dialog_v1::XdgDialogV1);
+wayland_client::delegate_noop!(SmoothScrollClient: ignore xdg_wm_dialog_v1::XdgWmDialogV1);
+wayland_client::delegate_noop!(SmoothScrollClient: ignore xdg_dialog_v1::XdgDialogV1);
 
 /// An app that ends while it has the keyboard, with its window destroyed before its surface and its keyboard (`#345`).
 ///
@@ -5553,6 +5555,11 @@ struct SmoothScrollClient {
     /// How many drags were canceled, and how many ended with a drop.
     drags_canceled: usize,
     drops: usize,
+    dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
+    /// The surface under the pointer.
+    pointer_focus: Option<wayland_client::backend::ObjectId>,
+    /// The size each window was asked for last.
+    sizes: std::collections::HashMap<wayland_client::backend::ObjectId, (i32, i32)>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for SmoothScrollClient {
@@ -5570,6 +5577,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for SmoothScrollClient {
                 "wl_shm" => state.shm = Some(reg.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.wm_base = Some(reg.bind(name, version.min(2), qh, ())),
                 "wl_seat" => state.seat = Some(reg.bind(name, version.min(8), qh, ())),
+                "xdg_wm_dialog_v1" => state.dialogs = Some(reg.bind(name, 1, qh, ())),
                 "zwlr_virtual_pointer_manager_v1" => state.vptr_mgr = Some(reg.bind(name, version.min(2), qh, ())),
                 "wl_data_device_manager" => state.data_manager = Some(reg.bind(name, version.min(3), qh, ())),
                 _ => {}
@@ -5656,13 +5664,16 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for SmoothScrollClient {
 }
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for SmoothScrollClient {
     fn event(
-        _: &mut Self,
-        _: &xdg_toplevel::XdgToplevel,
-        _: xdg_toplevel::Event,
+        state: &mut Self,
+        toplevel: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
+            state.sizes.insert(toplevel.id(), (width, height));
+        }
     }
 }
 impl Dispatch<wl_seat::WlSeat, ()> for SmoothScrollClient {
@@ -5714,6 +5725,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for SmoothScrollClient {
             } => {
                 state.scroll.stopped = true;
             }
+            wl_pointer::Event::Enter { surface, .. } => state.pointer_focus = Some(surface.id()),
+            wl_pointer::Event::Leave { .. } => state.pointer_focus = None,
             wl_pointer::Event::Frame => {
                 let scroll = std::mem::take(&mut state.scroll);
                 if scroll != VerticalScroll::default() {
@@ -6918,6 +6931,120 @@ fn dialogs_open_beside_each_other_and_stay_there() -> TestResult {
     assert_eq!(at("fourth")?, beside(0), "the middle is free again");
     assert_eq!((at("second")?, at("third")?), (beside(1), beside(2)), "nothing moves when a dialog closes");
     drop(third);
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// A dialog stays on top of its window when that window gets another size or is moved (#411).
+#[test]
+fn a_dialog_stays_on_its_window_when_the_tiles_change() -> TestResult {
+    use std::os::unix::fs::FileExt as _;
+    const WINDOW: u8 = 0x40;
+    const DIALOG: u8 = 0xc0;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-stack";
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<SmoothScrollClient>();
+    let qh = queue.handle();
+    let mut app = SmoothScrollClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut app)?;
+    queue.roundtrip(&mut app)?;
+    let comp = app.compositor.clone().ok_or("missing wl_compositor")?;
+    let shm = app.shm.clone().ok_or("missing wl_shm")?;
+    let wm = app.wm_base.clone().ok_or("missing xdg_wm_base")?;
+    let vptr = app.vptr_mgr.as_ref().ok_or("missing virtual pointer")?.create_virtual_pointer(None, &qh, ());
+
+    let paint = |surface: &wl_surface::WlSurface, (w, h): (i32, i32), shade: u8| -> TestResult {
+        let file = tempfile::tempfile()?;
+        file.write_all_at(&vec![shade; usize::try_from(w * h * 4)?], 0)?;
+        let pool = shm.create_pool(std::os::fd::AsFd::as_fd(&file), w * h * 4, &qh, ());
+        surface.attach(Some(&pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ())), 0, 0);
+        surface.commit();
+        Ok(())
+    };
+    let open = |title: &str,
+                parent: Option<&xdg_toplevel::XdgToplevel>,
+                size: Option<(i32, i32)>,
+                app: &mut _,
+                queue: &mut EventQueue<SmoothScrollClient>| {
+        let surface = comp.create_surface(&qh, ());
+        let toplevel = wm.get_xdg_surface(&surface, &qh, ()).get_toplevel(&qh, ());
+        toplevel.set_title(title.to_owned());
+        toplevel.set_parent(parent);
+        surface.commit();
+        queue.roundtrip(app)?;
+        let shade = if parent.is_some() { DIALOG } else { WINDOW };
+        paint(&surface, size.or_else(|| app.sizes.get(&toplevel.id()).copied()).ok_or("no size")?, shade)?;
+        queue.roundtrip(app)?;
+        Ok::<_, Box<dyn Error>>((surface, toplevel))
+    };
+    let middle = |title: &str| -> Result<(u32, u32), Box<dyn Error>> {
+        let windows = client.wire_windows()?;
+        let w = windows.iter().find(|w| w.title == title).ok_or("no such window")?;
+        Ok((u32::try_from(w.x + w.width / 2)?, u32::try_from(w.y + w.height / 2)?))
+    };
+    let hover = |(x, y): (u32, u32), app: &mut _, queue: &mut EventQueue<_>| -> TestResult {
+        vptr.motion_absolute(1, x, y, 1280, 800);
+        vptr.frame();
+        queue.roundtrip(app)?;
+        Ok(())
+    };
+    // Super and a drag; what is on the screen at the dialog's place meanwhile.
+    let drag = |from, to, app: &mut _, queue: &mut EventQueue<_>| -> Result<u8, Box<dyn Error>> {
+        let (x, y) = middle("question")?;
+        hover(from, app, queue)?;
+        client.inject_key(125, true)?;
+        vptr.button(2, 0x110, wl_pointer::ButtonState::Pressed);
+        hover(to, app, queue)?;
+        let place = (i32::try_from(x)?, i32::try_from(y)?, 4, 4);
+        let seen = screencopy_blocking(&runtime.join(wayland_name), "HEADLESS-1", Some(place), false)?;
+        vptr.button(3, 0x110, wl_pointer::ButtonState::Released);
+        hover(to, app, queue)?;
+        client.inject_key(125, false)?;
+        Ok(seen.pixels[0])
+    };
+
+    let (editor, editor_top) = open("editor", None, None, &mut app, &mut queue)?;
+    let (question, question_top) = open("question", Some(&editor_top), Some((300, 200)), &mut app, &mut queue)?;
+    hover(middle("question")?, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(question.id()));
+
+    // Another window takes half of the monitor. The editor draws itself in its new size a moment later.
+    let full = app.sizes[&editor_top.id()];
+    open("other", None, None, &mut app, &mut queue)?;
+    let half = app.sizes[&editor_top.id()];
+    assert!(half.0 < full.0, "{full:?} -> {half:?}");
+    paint(&editor, half, WINDOW)?;
+    queue.roundtrip(&mut app)?;
+    hover(middle("other")?, &mut app, &mut queue)?;
+    let on_question = middle("question")?;
+    hover(on_question, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(question.id()), "the dialog is behind its window");
+
+    // The editor is dragged a little, with the pointer beside its dialog.
+    let beside = (on_question.0, on_question.1 - 150);
+    hover(beside, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(editor.id()));
+    assert_eq!(drag(beside, (beside.0 + 3, beside.1), &mut app, &mut queue)?, DIALOG);
+    hover(on_question, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(question.id()), "the dialog is behind its window after the drag");
+
+    // A window that its dialog blocks can still be put in another place.
+    app.dialogs.as_ref().ok_or("missing xdg_wm_dialog_v1")?.get_xdg_dialog(&question_top, &qh, ()).set_modal();
+    let (left, right) = (middle("editor")?, middle("other")?);
+    drag(beside, right, &mut app, &mut queue)?;
+    assert_eq!((middle("editor")?, middle("other")?), (right, left));
+    hover(middle("question")?, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(question.id()));
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
