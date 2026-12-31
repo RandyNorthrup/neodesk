@@ -230,6 +230,7 @@ impl DockPage {
                 let conn_r = conn.clone();
                 let connected_r = connected.clone();
                 let primary_r = primary.clone();
+                let key = format!("display:{conn}");
                 let page_w = Rc::clone(self);
                 toggle(
                     &label,
@@ -240,6 +241,7 @@ impl DockPage {
                     set(move |on: bool| page_w.set_display_enabled(&conn, on)),
                     "Show the dock on this display",
                 )
+                .with_key(key)
             })
             .collect())
     }

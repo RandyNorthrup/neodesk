@@ -71,6 +71,8 @@ pub fn options(pairs: &[(&str, &str)]) -> Options {
 pub struct Toggle {
     /// Its label.
     pub label: String,
+    /// Optional stable backend identity for dynamic groups (`#362`).
+    pub key: Option<String>,
     /// The current state.
     pub get: Get<bool>,
     /// Applies a new state.
@@ -84,6 +86,8 @@ pub struct Toggle {
 pub struct Choice {
     /// Its label.
     pub label: String,
+    /// Optional stable backend identity for dynamic groups (`#362`).
+    pub key: Option<String>,
     /// The options, read on every refresh.
     pub options: Get<Options>,
     /// The current value.
@@ -99,6 +103,8 @@ pub struct Choice {
 pub struct Slider {
     /// Its label.
     pub label: String,
+    /// Optional stable backend identity for dynamic groups (`#362`).
+    pub key: Option<String>,
     /// The lowest value.
     pub minimum: f64,
     /// The highest value.
@@ -546,6 +552,31 @@ impl Control {
         }
     }
 
+    /// Optional stable backend identity used to reconcile dynamic [`Control::Group`] children across refreshes,
+    /// even when generated labels renumber or share the same display text (`#362`).
+    #[must_use]
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            Self::Toggle(c) => c.key.as_deref(),
+            Self::Choice(c) => c.key.as_deref(),
+            Self::Slider(c) => c.key.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Attach a stable backend identity key to a dynamic group child control (`#362`).
+    #[must_use]
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        let key = Some(key.into());
+        match &mut self {
+            Self::Toggle(c) => c.key = key,
+            Self::Choice(c) => c.key = key,
+            Self::Slider(c) => c.key = key,
+            _ => {}
+        }
+        self
+    }
+
     /// The Python control class's name (`Toggle`, `Choice` …), as the structure goldens write it.
     #[must_use]
     pub fn kind(&self) -> &'static str {
@@ -576,7 +607,7 @@ pub mod build {
 
     /// `c.Toggle(label, get, set, description)`.
     pub fn toggle(label: &str, get: Get<bool>, set: Set<bool>, description: &str) -> Control {
-        Control::Toggle(Toggle { label: label.to_owned(), get, set, description: description.to_owned() })
+        Control::Toggle(Toggle { label: label.to_owned(), key: None, get, set, description: description.to_owned() })
     }
 
     /// `c.Choice(label, options, get, set, description)`.
@@ -587,7 +618,14 @@ pub mod build {
         set: Set<String>,
         description: &str,
     ) -> Control {
-        Control::Choice(Choice { label: label.to_owned(), options, get, set, description: description.to_owned() })
+        Control::Choice(Choice {
+            label: label.to_owned(),
+            key: None,
+            options,
+            get,
+            set,
+            description: description.to_owned(),
+        })
     }
 
     /// `c.Slider(label, minimum, maximum, step, get, set, unit=, description=)`.
@@ -604,6 +642,7 @@ pub mod build {
     ) -> Control {
         Control::Slider(Slider {
             label: label.to_owned(),
+            key: None,
             minimum,
             maximum,
             step,

@@ -1048,6 +1048,120 @@ DRILLS = [
         _pytest("tests/ui/test_shell_settings.py", "-k", "same_files"),
         r"the native process's own keys|the same files, byte for byte",
     ),
+    Drill(
+        "settings-list-refresh-keeps-focus-and-password",
+        "live Settings refreshes keep half-typed row passwords, focus, and scroll position (#362)",
+        "crates/neodesk-shell/src/settings/page.rs",
+        (
+            "    if let Some((old_idx, focused_widget)) = leaving_focus\n"
+            "        && let Some(target) = focus_on_leave(old_idx, &focused_widget)\n"
+            "    {\n"
+            "        target.grab_focus();\n"
+            "    }\n"
+        ),
+        "    let _ = (&leaving_focus, &focus_on_leave);\n",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "list_refresh_keeps_password_focus_and_scroll_position"),
+        r"FAILED tests/ui/test_shell_settings.py::test_list_refresh_keeps_password_focus_and_scroll_position",
+    ),
+    Drill(
+        "settings-held-enter-never-confirms-uninstall",
+        "holding Enter on Uninstall switches to Really uninstall without confirming by key repeat (#362)",
+        "crates/neodesk-shell/src/settings/page.rs",
+        (
+            "            if activates && weak.upgrade().is_some_and(|inner| inner.last_key_was_repeat.get()) {\n"
+            "                return glib::Propagation::Stop;\n"
+            "            }\n"
+        ),
+        "            let _ = (activates, &weak);\n",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "held_enter_on_uninstall_does_not_confirm_really_uninstall"),
+        r"held Return auto-confirmed uninstall|first press armed Really uninstall",
+    ),
+    Drill(
+        "settings-messages-dismiss-and-clear",
+        "Settings error banners clear when closing or switching pages and notices auto-dismiss (#363)",
+        "crates/neodesk-shell/src/settings/page.rs",
+        (
+            "            self.clear_highlight();\n"
+            "            self.show_message(None);\n"
+            "            self.inner.keys_held.borrow_mut().clear();\n"
+        ),
+        ("            self.clear_highlight();\n            self.inner.keys_held.borrow_mut().clear();\n"),
+        _pytest("tests/ui/test_shell_settings.py", "-k", "messages_clear_and_saved_text_field_updates_while_focused"),
+        r"error survived switching|error came back after closing",
+    ),
+    Drill(
+        "settings-saved-field-updates-while-focused",
+        "saving a Settings text field re-reads its value while the field still has keyboard focus (#364)",
+        "crates/neodesk-shell/src/settings/service.rs",
+        "                    editing.retain(|id| *id != control);\n",
+        "                    let _ = &control;\n",
+        (
+            CARGO,
+            "test",
+            "--locked",
+            "-p",
+            "neodesk-shell",
+            "--lib",
+            "settings::service::tests::set_rereads_focused_text_field_when_saved_and_preserves_when_refused",
+        ),
+        r"set_rereads_focused_text_field_when_saved_and_preserves_when_refused.*FAILED",
+    ),
+    Drill(
+        "settings-group-refreshes-stream-closures",
+        "dynamic Settings groups refresh underlying closures under kept ControlIds when labels match (#362)",
+        "crates/neodesk-shell/src/settings/service.rs",
+        "                    built.controls.insert(existing.id, control);\n",
+        "                    let _ = control;\n",
+        (
+            CARGO,
+            "test",
+            "--locked",
+            "-p",
+            "neodesk-shell",
+            "--lib",
+            "settings::service::tests::group_keeps_control_ids_and_replaces_stale_stream_closures",
+        ),
+        r"group_keeps_control_ids_and_replaces_stale_stream_closures.*FAILED",
+    ),
+    Drill(
+        "settings-duplicate-title-retires-action-ids",
+        "rows with duplicate titles retire old ActionIds so a queued press cannot delete a surviving sibling (#362)",
+        "crates/neodesk-shell/src/settings/service.rs",
+        (
+            "                let unique_stable = prev_title_counts.get(&row.title).copied() == Some(1)\n"
+            "                    && new_title_counts.get(&row.title).copied() == Some(1);\n"
+        ),
+        "                let unique_stable = true;\n",
+        (
+            CARGO,
+            "test",
+            "--locked",
+            "-p",
+            "neodesk-shell",
+            "--lib",
+            "settings::service::tests::duplicate_title_rows_retire_old_action_ids_on_removal_and_reorder",
+        ),
+        r"duplicate_title_rows_retire_old_action_ids_on_removal_and_reorder.*FAILED",
+    ),
+    Drill(
+        "settings-double-click-never-confirms-uninstall",
+        "double-clicking Uninstall does not confirm Really uninstall within gtk-double-click-time (#362)",
+        "crates/neodesk-shell/src/settings/page.rs",
+        (
+            "            if armed_at.elapsed() < std::time::Duration::from_millis(double_click_ms) {\n"
+            "                blocked_ptr.set(true);\n"
+            "                gesture.set_state(gtk::EventSequenceState::Claimed);\n"
+            "            } else {\n"
+        ),
+        (
+            "            if armed_at.elapsed() < std::time::Duration::from_millis(0) {\n"
+            "                let _ = (gesture, double_click_ms);\n"
+            "                blocked_ptr.set(true);\n"
+            "            } else {\n"
+        ),
+        _pytest("tests/ui/test_shell_settings.py", "-k", "held_enter_on_uninstall_does_not_confirm_really_uninstall"),
+        r"double-click auto-confirmed uninstall",
+    ),
     # Glass over a light wallpaper (the owner's report of 2026-11-23): tests/ui/test_glass.py on a nested Hyprland.
     Drill(
         "glass-power-menu-frost",
