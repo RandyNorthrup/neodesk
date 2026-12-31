@@ -45,7 +45,7 @@ use smithay::wayland::shm::with_buffer_contents_mut;
 use wayland_protocols::ext::image_copy_capture::v1::server::ext_image_copy_capture_frame_v1::FailureReason;
 use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::Flags as ScreencopyFlags;
 
-use crate::backend::surface_cursor_hotspot;
+use crate::backend::{LayerPart, surface_cursor_hotspot};
 use crate::blur::{BlurElement, BlurMarker, BlurShaders, layer_uses_fullscreen_glass_blur};
 use crate::cursor::CursorThemeCache;
 use crate::protocols::{PendingCapture, PendingScreencopy};
@@ -401,19 +401,22 @@ fn push_capture_layer_elements(
     out: &mut Vec<CaptureOutputElement>,
     markers: &mut Vec<BlurMarker>,
 ) {
-    for layer in crate::backend::ordered_layers_front_to_back(layer_map, target) {
+    for (layer, part) in crate::backend::layer_parts_front_to_back(layer_map, target) {
         let Some(geo) = layer_map.layer_geometry(layer) else { continue };
         let origin: Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
         let surface = layer.wl_surface();
-        let fullscreen_blur = layer_uses_fullscreen_glass_blur(layer.namespace());
-        for (popup, popup_offset) in PopupManager::popups_for_surface(surface) {
-            let offset: Point<i32, Physical> = (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
-            push_capture_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
+        if part == LayerPart::Popups {
+            for (popup, popup_offset) in PopupManager::popups_for_surface(surface) {
+                let offset: Point<i32, Physical> =
+                    (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
+                push_capture_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
+            }
+            continue;
         }
         let before = markers.len();
         let surf_start = out.len();
         push_capture_surface_tree(surface, origin, scale, renderer, out, markers);
-        if fullscreen_blur {
+        if layer_uses_fullscreen_glass_blur(layer.namespace()) {
             if let Some(m) = markers.get_mut(before) {
                 m.masked = false;
             } else {

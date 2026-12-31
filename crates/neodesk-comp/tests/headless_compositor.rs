@@ -3293,6 +3293,14 @@ struct MenuApp {
 
 type Menu = (wl_surface::WlSurface, xdg_surface::XdgSurface, xdg_popup::XdgPopup);
 
+/// What a menu belongs to.
+#[derive(Clone, Copy)]
+enum MenuOf<'a> {
+    Window,
+    Menu(&'a Menu),
+    Panel(&'a zwlr_layer_surface_v1::ZwlrLayerSurfaceV1),
+}
+
 impl MenuApp {
     fn open(socket: &Path, title: &str, size: (i32, i32), bgra: [u8; 4]) -> Result<Self, Box<dyn Error>> {
         let conn = Connection::from_socket(UnixStream::connect(socket)?)?;
@@ -3329,10 +3337,10 @@ impl MenuApp {
         Ok(())
     }
 
-    /// Open a 160x120 menu at `(x, y)` of the window or of `parent`.
+    /// Open a 160x120 menu at `(x, y)` of `parent`.
     fn menu(
         &mut self,
-        parent: Option<&Menu>,
+        parent: MenuOf<'_>,
         (x, y): (i32, i32),
         bgra: [u8; 4],
         grab: bool,
@@ -3346,7 +3354,15 @@ impl MenuApp {
         positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
         let surface = self.state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
         let xdg_surface = xdg.get_xdg_surface(&surface, &qh, ());
-        let popup = xdg_surface.get_popup(Some(parent.map_or(&self.window, |menu| &menu.1)), &positioner, &qh, ());
+        let above = match parent {
+            MenuOf::Window => Some(&self.window),
+            MenuOf::Menu(menu) => Some(&menu.1),
+            MenuOf::Panel(_) => None,
+        };
+        let popup = xdg_surface.get_popup(above, &positioner, &qh, ());
+        if let MenuOf::Panel(panel) = parent {
+            panel.get_popup(&popup);
+        }
         if grab {
             popup.grab(self.state.seat.as_ref().ok_or("no wl_seat")?, 1);
         }
@@ -3354,6 +3370,27 @@ impl MenuApp {
         self.queue.roundtrip(&mut self.state)?;
         self.show(&surface, (160, 120), bgra)?;
         Ok((surface, xdg_surface, popup))
+    }
+
+    /// Show a panel of one color that covers `anchor`'s edges, and reserves `reserved` pixels there.
+    fn panel(
+        &mut self,
+        (place, namespace): (zwlr_layer_shell_v1::Layer, &str),
+        anchor: zwlr_layer_surface_v1::Anchor,
+        (size, reserved): ((i32, i32), i32),
+        bgra: [u8; 4],
+    ) -> Result<(wl_surface::WlSurface, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1), Box<dyn Error>> {
+        let qh = self.queue.handle();
+        let surface = self.state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
+        let shell = self.state.layer_shell.as_ref().ok_or("no layer shell")?;
+        let layer = shell.get_layer_surface(&surface, None, place, namespace.to_owned(), &qh, ());
+        layer.set_size(u32::try_from(size.0)?, u32::try_from(size.1)?);
+        layer.set_anchor(anchor);
+        layer.set_exclusive_zone(reserved);
+        surface.commit();
+        self.queue.roundtrip(&mut self.state)?;
+        self.show(&surface, size, bgra)?;
+        Ok((surface, layer))
     }
 
     fn click(&mut self, (x, y): (i32, i32)) -> TestResult {
@@ -3407,7 +3444,7 @@ fn menus_are_in_front_of_every_window_and_close_with_a_click_into_another_app() 
     };
 
     // The menu reaches over the other app's window, which is in front of its own one.
-    let menu = app.menu(None, (width - 40, 80), GREEN, true)?;
+    let menu = app.menu(MenuOf::Window, (width - 40, 80), GREEN, true)?;
     let over_other = (x + width + 60, y + 100);
     assert_eq!(color_at(over_other)?, GREEN, "a menu is in front of every window");
     app.click(over_other)?;
@@ -3416,7 +3453,7 @@ fn menus_are_in_front_of_every_window_and_close_with_a_click_into_another_app() 
     assert_eq!(app.closed()?, [], "a click into its own app is the app's to handle");
 
     // A menu of the menu closes with it, and first.
-    let nested = app.menu(Some(&menu), (100, 60), WHITE, true)?;
+    let nested = app.menu(MenuOf::Menu(&menu), (100, 60), WHITE, true)?;
     let in_other = (other_x + 400, y + 500);
     other.click(in_other)?;
     assert_eq!(app.closed()?, [nested.2.id(), menu.2.id()]);
@@ -3431,7 +3468,7 @@ fn menus_are_in_front_of_every_window_and_close_with_a_click_into_another_app() 
     // The keyboard goes to another app, for example with Alt+Tab, or to nothing on an empty workspace.
     for to_empty_workspace in [false, true] {
         app.click((x + 50, y + 300))?;
-        let menu = app.menu(None, (width - 40, 80), GREEN, true)?;
+        let menu = app.menu(MenuOf::Window, (width - 40, 80), GREEN, true)?;
         assert_eq!(app.closed()?, []);
         if to_empty_workspace {
             client.switch_workspace("5")?;
@@ -3445,19 +3482,12 @@ fn menus_are_in_front_of_every_window_and_close_with_a_click_into_another_app() 
 
     // The bar and the desktop close it, though they don't take the keyboard. A panel in front of everything, such as
     // the on-screen keyboard, leaves it open. A tooltip, for which its app asked for nothing, stays in any case.
-    let qh = other.queue.handle();
-    let shell = other.state.layer_shell.clone().ok_or("no layer shell")?;
     for (place, closes) in [(zwlr_layer_shell_v1::Layer::Top, true), (zwlr_layer_shell_v1::Layer::Overlay, false)] {
         app.click((x + 50, y + 300))?;
-        let menu = app.menu(None, (width - 40, 80), GREEN, true)?;
-        let tooltip = app.menu(None, (20, 300), WHITE, false)?;
-        let panel = other.state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
-        let layer = shell.get_layer_surface(&panel, None, place, "panel".to_owned(), &qh, ());
-        layer.set_size(200, 100);
-        layer.set_anchor(zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Right);
-        panel.commit();
-        other.queue.roundtrip(&mut other.state)?;
-        other.show(&panel, (200, 100), WHITE)?;
+        let menu = app.menu(MenuOf::Window, (width - 40, 80), GREEN, true)?;
+        let tooltip = app.menu(MenuOf::Window, (20, 300), WHITE, false)?;
+        let corner = zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Right;
+        let (panel, layer) = other.panel((place, "panel"), corner, ((200, 100), 0), WHITE)?;
         other.click((1180, 750))?;
         assert_eq!(app.closed()?, if closes { vec![menu.2.id()] } else { vec![] }, "{place:?}");
         assert_eq!(color_at((x + 40, y + 320))?, WHITE, "a tooltip is up to its app");
@@ -3473,6 +3503,64 @@ fn menus_are_in_front_of_every_window_and_close_with_a_click_into_another_app() 
     }
 
     client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The tray's tooltips lay behind the strip below the bar (#370).
+#[test]
+fn a_tooltip_of_the_bar_is_in_front_of_the_strip_below_it_and_nothing_covers_the_password_prompt() -> TestResult {
+    const BAR: [u8; 4] = [240, 40, 20, 255];
+    const STRIP: [u8; 4] = [30, 40, 240, 255];
+    const TOOLTIP: [u8; 4] = [20, 230, 30, 255];
+    const PROMPT: [u8; 4] = [255, 255, 255, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-bar-popups";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--width", "1280", "--height", "800"],
+    )?;
+    let socket = runtime.join(name);
+    let mut app = MenuApp::open(&socket, "Behind", (600, 700), [90, 90, 90, 255])?;
+    let color_at = |(x, y): (i32, i32)| -> Result<[u8; 4], Box<dyn Error>> {
+        thread::sleep(Duration::from_millis(60));
+        let shot = screencopy_blocking(&socket, "HEADLESS-1", None, false)?;
+        let at = usize::try_from((y * i32::try_from(shot.width)? + x) * 4)?;
+        Ok([shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2], shot.pixels[at + 3]])
+    };
+
+    let top = zwlr_layer_surface_v1::Anchor::Top;
+    let (bar_surface, bar) = app.panel((zwlr_layer_shell_v1::Layer::Top, "bar"), top, ((1280, 30), 30), BAR)?;
+    let (strip_surface, _strip) =
+        app.panel((zwlr_layer_shell_v1::Layer::Top, "strip"), top, ((1280, 30), 30), STRIP)?;
+    assert_eq!((color_at((600, 15))?, color_at((600, 45))?), (BAR, STRIP), "the strip is below the bar");
+    let tooltip = app.menu(MenuOf::Panel(&bar), (560, 25), TOOLTIP, false)?;
+    assert_eq!(color_at((600, 45))?, TOOLTIP, "in front of the strip");
+    assert_eq!(color_at((600, 100))?, TOOLTIP, "and of the windows");
+    app.click((600, 45))?;
+    assert_eq!(app.state.last_pointer_surface, Some(tooltip.0.id()), "the pointer finds what is drawn");
+    app.click((300, 45))?;
+    assert_eq!(app.state.last_pointer_surface, Some(strip_surface.id()));
+    app.click((300, 15))?;
+    assert_eq!(app.state.last_pointer_surface, Some(bar_surface.id()));
+
+    // Panels in front of everything: a menu of Settings, but the password prompt is in front of that.
+    let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+    let middle = zwlr_layer_surface_v1::Anchor::empty();
+    let (_settings_surface, settings) = app.panel((overlay, "neodesk-settings"), middle, ((800, 600), -1), BAR)?;
+    let (prompt_surface, _prompt) = app.panel((overlay, "neodesk-polkit"), middle, ((400, 300), -1), PROMPT)?;
+    let _menu = app.menu(MenuOf::Panel(&settings), (120, 200), TOOLTIP, false)?;
+    assert_eq!(color_at((380, 400))?, TOOLTIP, "beside the prompt");
+    assert_eq!(color_at((500, 400))?, PROMPT, "nothing covers the prompt");
+    app.click((500, 400))?;
+    assert_eq!(app.state.last_pointer_surface, Some(prompt_surface.id()), "or takes its clicks");
+
+    NeoDeskComp::new(&control).exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
 }

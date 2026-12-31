@@ -68,7 +68,7 @@ use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 
 use crate::CompConfig;
 use crate::backend::{
-    LOCKED_BLACK_RGBA, bind_wayland, cleanup_sockets, dispatch_input, greeter_child_exited, socket_paths,
+    LOCKED_BLACK_RGBA, LayerPart, bind_wayland, cleanup_sockets, dispatch_input, greeter_child_exited, socket_paths,
     spawn_greeter_child, stop_greeter_child, surface_cursor_hotspot,
 };
 use crate::cursor::CursorThemeCache;
@@ -157,20 +157,22 @@ fn push_layer_elements<'a>(
     out: &mut Vec<DrmElement<'a>>,
     markers: &mut Vec<BlurMarker>,
 ) {
-    for layer in crate::backend::ordered_layers_front_to_back(layer_map, target) {
+    for (layer, part) in crate::backend::layer_parts_front_to_back(layer_map, target) {
         let Some(geo) = layer_map.layer_geometry(layer) else { continue };
         let origin: smithay::utils::Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
         let surface = layer.wl_surface();
-        let fullscreen_blur = layer_uses_fullscreen_glass_blur(layer.namespace());
-        for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(surface) {
-            let offset: smithay::utils::Point<i32, Physical> =
-                (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
-            push_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
+        if part == LayerPart::Popups {
+            for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(surface) {
+                let offset: smithay::utils::Point<i32, Physical> =
+                    (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
+                push_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
+            }
+            continue;
         }
         let before = markers.len();
         let surf_start = out.len();
         push_surface_tree(surface, origin, scale, renderer, out, markers);
-        if fullscreen_blur {
+        if layer_uses_fullscreen_glass_blur(layer.namespace()) {
             if let Some(m) = markers.get_mut(before) {
                 m.masked = false;
             } else {
