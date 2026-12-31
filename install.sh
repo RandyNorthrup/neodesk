@@ -284,6 +284,14 @@ configure_neodesk_update_repo() {
 	fi
 }
 
+# Arch packages that NeoDesk builds itself because they need a fix, where they are newer than Arch's.
+install_own_builds() {
+	echo "==> Taking NeoDesk's fixed builds of system packages where they are newer..."
+	if ! sudo /usr/lib/neodesk/neodesk-helper own-builds; then
+		echo "    Not possible now. The next system update tries again."
+	fi
+}
+
 configure_multilib_and_32bit() {
 	echo "==> Ensuring 32-bit Windows & Vulkan runtime support ([multilib] + [neodesk])..."
 	enable_multilib_repo
@@ -536,6 +544,7 @@ install_win11_icons
 install_powershell
 install_plangothic_fonts
 install_ggml_rpc
+install_own_builds
 configure_services
 
 echo "==> Verifying installation..."

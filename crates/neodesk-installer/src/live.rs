@@ -2162,6 +2162,11 @@ fn install_missing_target_packages(
         }
         run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Q", "neodesk"], None)
             .map_err(|err| format!("post-install check failed: neodesk package missing ({err})"))?;
+        // NeoDesk's fixed builds of Arch packages, where they are newer. A later system update does the same.
+        let own_builds = [TARGET_MOUNT, "/usr/lib/neodesk/neodesk-helper", "own-builds"];
+        if let Err(err) = run_logged("/usr/bin/arch-chroot", &own_builds, None) {
+            log_line(&format!("NeoDesk's own builds of system packages come with the next update: {err}"));
+        }
         let _ = fs::remove_dir_all(&pkg_dir);
     }
     Ok(())
