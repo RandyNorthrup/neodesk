@@ -1,0 +1,501 @@
+== 1a
+case 1
+returned 1, error 0
+file C:\fdq\fdt\one.txt|||
+offset 23 extension 27 filter 1 flags 00081800
+title one.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 1b
+case 1
+returned 1, error 0
+file C:\fdq\fdt\one.txt|||
+offset 23 extension 27 filter 1 flags 00081800
+title one.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 1c
+case 1
+returned 1, error 0
+file C:\fdq\fdt\picture.png|||
+offset 23 extension 31 filter 1 flags 00081800
+title picture.png
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 2a
+case 2
+returned 1, error 0
+file C:\fdq\fdt|one.txt|two words.txt|||
+offset 23 extension 0 filter 3 flags 00080200
+title 
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 2b
+case 2
+returned 1, error 0
+file C:\fdq\fdt\one.txt|||
+offset 23 extension 27 filter 3 flags 00080200
+title one.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 3a
+case 3
+returned 1, error 0
+file C:\fdq\fdt\ one.txt other.dat|||
+offset 24 extension 0 filter 3 flags 00000200
+title 
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\FDQ\FDT
+rc 0 
+
+== 3b
+case 3
+returned 1, error 0
+file C:\fdq\fdt\one.txt|||
+offset 23 extension 27 filter 3 flags 00000200
+title one.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 4a
+case 4
+returned 1, error 0
+file C:\Users\user\Documents\new.txt|||
+offset 30 extension 34 filter 1 flags 00080002
+title new.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Users\user\Documents
+rc 0 
+
+== 4b
+case 4
+returned 1, error 0
+file C:\Users\user\Documents\new.dat|||
+offset 30 extension 34 filter 1 flags 00080402
+title new.dat
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Users\user\Documents
+rc 0 
+
+== 4c
+case 4
+returned 1, error 0
+file C:\Users\user\Documents\new..txt|||
+offset 30 extension 35 filter 1 flags 00080002
+title new..txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Users\user\Documents
+rc 0 
+
+== 4d
+case 4
+returned 1, error 0
+file C:\Users\user\Documents\new.txt|||
+offset 30 extension 34 filter 1 flags 00080002
+title new.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Users\user\Documents
+rc 0 
+
+== 4e
+case 4
+returned 1, error 0
+file C:\Users\user\Documents\new file.v2.txt|||
+offset 30 extension 42 filter 1 flags 00080002
+title new file.v2.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Users\user\Documents
+rc 0 
+
+== 4f
+case 4
+returned 1, error 0
+file C:\Users\user\up.txt|||
+offset 20 extension 23 filter 1 flags 00080002
+title up.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Users\user
+rc 0 
+
+== 4g
+case 4
+returned 1, error 0
+file C:\Users\user\new.png|||
+offset 20 extension 24 filter 1 flags 00080402
+title new.png
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Users\user
+rc 0 
+
+== 4h
+case 4
+returned 1, error 0
+file C:\Users\user\quoted.zz|||
+offset 20 extension 27 filter 1 flags 00080402
+title quoted.zz
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Users\user
+rc 0 
+
+== 4i
+case 4
+returned 1, error 0
+file C:\Users\user\a.b.c|||
+offset 20 extension 24 filter 1 flags 00080402
+title a.b.c
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Users\user
+rc 0 
+
+== 4j
+case 4
+returned 1, error 0
+file C:\fdq\fdt\NEW.TXT|||
+offset 23 extension 27 filter 1 flags 00080002
+title NEW.TXT
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 4k
+
+== 5a
+case 5
+returned 0, error 3003
+file |||
+offset 23 extension 27 filter 1 flags 00080000
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 6a
+case 6
+returned 1, error 0
+file C:\fdq\fdt\three|||
+offset 23 extension 0 filter 3 flags 00080408
+title three
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 7a
+case 7
+returned 1, error 0
+file C:\fdq\fdt\pic.png|||
+offset 23 extension 27 filter 2 flags 00080400
+title pic.png
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 7b
+case 7
+returned 1, error 0
+file C:\fdq\fdt\pic.jpg|||
+offset 23 extension 27 filter 2 flags 00080400
+title pic.jpg
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 7c
+case 7
+returned 1, error 0
+file C:\fdq\fdt\pic.gif|||
+offset 23 extension 27 filter 2 flags 00080400
+title pic.gif
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 8a
+case 8
+returned 1, error 0
+file C:\fdq\fdt\nofile.q|||
+offset 23 extension 30 filter 3 flags 00080104
+title nofile.q
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 8b
+case 8
+returned 1, error 0
+file C:\Windows\win.ini|||
+offset 11 extension 15 filter 3 flags 00080104
+title win.ini
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\Windows
+rc 0 
+
+== 9a
+case 9
+returned 1, error 0
+file C:\fdq\fdt\x.txt|||
+offset 23 extension 25 filter 0 flags 00080000
+title x.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 9b
+case 9
+returned 1, error 0
+file C:\fdq\fdt\x.y.txt|||
+offset 23 extension 27 filter 0 flags 00080000
+title x.y.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 11a
+case 11
+options at start 00001808
+OnTypeChange 1
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\one.txt
+Show 00000000
+type index 1
+name (none)
+GetResult 00000000
+  result C:\fdq\fdt\one.txt
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 12a
+case 12
+options at start 00001808
+OnTypeChange 1
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 8000ffff
+Show 00000000
+type index 1
+name (none)
+GetResults 00000000
+  item C:\fdq\fdt\one.txt
+  item C:\fdq\fdt\two words.txt
+GetResult 8000ffff
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 12b
+case 12
+options at start 00001808
+OnTypeChange 1
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\one.txt
+Show 00000000
+type index 1
+name (none)
+GetResults 00000000
+  item C:\fdq\fdt\one.txt
+GetResult 00000000
+  result C:\fdq\fdt\one.txt
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 13a
+case 13
+options at start 00001808
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\inner
+Show 00000000
+type index 0
+name (none)
+GetResult 00000000
+  result C:\fdq\fdt\inner
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 14a
+case 14
+options at start 0000880a
+OnTypeChange 1
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\new.txt
+Show 00000000
+type index 1
+name (none)
+GetResult 00000000
+  result C:\fdq\fdt\new.txt
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 14b
+case 14
+options at start 0000880a
+OnTypeChange 1
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\new.dat
+Show 00000000
+type index 1
+name (none)
+GetResult 00000000
+  result C:\fdq\fdt\new.dat
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 14c
+case 14
+options at start 0000880a
+OnTypeChange 1
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\new.png
+Show 00000000
+type index 1
+name (none)
+GetResult 00000000
+  result C:\fdq\fdt\new.png
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 15a
+case 15
+options at start 0000880a
+OnTypeChange 1
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\new
+Show 00000000
+type index 1
+name draft
+GetResult 00000000
+  result C:\fdq\fdt\new
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 16a
+case 16
+options at start 0000880a
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\draft.txt
+Show 00000000
+type index 0
+name draft.txt
+GetResult 00000000
+  result C:\fdq\fdt\draft.txt
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 17a
+case 17
+returned 1, error 0
+file C:\fdq\fdt\draft.txt|||
+offset 23 extension 29 filter 1 flags 00080002
+title draft.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 19a
+case 19
+options at start 0000880a
+OnTypeChange 1
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\new.png.txt
+Show 00000000
+type index 1
+name (none)
+GetResult 00000000
+  result C:\fdq\fdt\new.png.txt
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 19b
+case 19
+options at start 0000880a
+OnTypeChange 1
+OnFolderChanging C:\fdq\fdt
+OnFolderChange C:\fdq\fdt
+OnSelectionChange
+OnFileOk GetResult 00000000
+  result C:\fdq\fdt\new.dat.txt
+Show 00000000
+type index 1
+name (none)
+GetResult 00000000
+  result C:\fdq\fdt\new.dat.txt
+folder C:\fdq\fdt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq
+rc 0 
+
+== 20a
+case 20
+returned 1, error 0
+file C:\fdq\fdt\new.txt|||
+offset 23 extension 27 filter 3 flags 00080000
+title new.txt
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
+== 20b
+case 20
+returned 1, error 0
+file C:\fdq\fdt\new.qq|||
+offset 23 extension 27 filter 3 flags 00080400
+title new.qq
+owner while open: disabled, timer ran yes; now enabled, in front 1
+folder now C:\fdq\fdt
+rc 0 
+
