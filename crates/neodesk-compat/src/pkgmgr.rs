@@ -1207,6 +1207,7 @@ fn finalize_pkg_registration(
     }
 
     save_manifest(pfx, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
+    crate::open_files::refresh_later(&manifest.app_id);
 
     // Install native CLI wrapper shims for declared commands and console executables.
     let tag = format!("{}:{pkg_id}", source.as_str());
