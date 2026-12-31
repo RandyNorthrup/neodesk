@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      include_gtk4:
+        description: 'Rebuild the gtk4 package (after a change in packaging/gtk4 or a new version in Arch)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -38,6 +43,7 @@ jobs:
       NEODESK_CHANNEL: ${{ inputs.channel || 'stable' }}
       NEODESK_ARCH: x86_64
       NEODESK_BUILD_WINE: ${{ inputs.include_wine && '1' || '0' }}
+      NEODESK_BUILD_GTK4: ${{ inputs.include_gtk4 && '1' || '0' }}
     steps:
       - name: Enable [multilib] and install base build dependencies
         run: |
@@ -71,6 +77,7 @@ jobs:
             CARGO_BUILD_JOBS=2 \
             NEODESK_CHANNEL="$NEODESK_CHANNEL" \
             NEODESK_BUILD_WINE="$NEODESK_BUILD_WINE" \
+            NEODESK_BUILD_GTK4="$NEODESK_BUILD_GTK4" \
             NEODESK_BUILD_DISPLAYLINK=0 \
             NEODESK_SKIP_INDEX=1 \
             bash -euo pipefail -c 'git config --global --add safe.directory "$1" && cd "$1" && ./packaging/repo/build-repo.sh /tmp/neodesk-pkgs' _ "$GITHUB_WORKSPACE"

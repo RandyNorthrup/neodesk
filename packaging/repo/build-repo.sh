@@ -117,6 +117,13 @@ if [ "${NEODESK_BUILD_MESA:-0}" = "1" ]; then
 	)
 fi
 
+if [ "${NEODESK_BUILD_GTK4:-0}" = "1" ]; then
+	echo "==> Building gtk4 Arch package (Arch's GTK 4 with NeoDesk's fix for cut letters)..."
+	mkdir -p "$work/gtk4"
+	cp -R "$root/packaging/gtk4/." "$work/gtk4/"
+	(cd "$work/gtk4" && makepkg --syncdeps --noconfirm)
+fi
+
 # Pinned audited AUR commit SHAs for optional DisplayLink rebuilds (`C-1` — never build unpinned AUR HEAD).
 EVDI_AUR_COMMIT="9f1f2b56b06cd24b89ff8411cec96122eb6f157b"
 DISPLAYLINK_AUR_COMMIT="8b49499d8f59f494c3b28580c5a361fd66ca0a9a"
@@ -220,6 +227,9 @@ if [ -d "$work/wine-neodesk" ]; then
 fi
 if [ -d "$work/opencl-mesa-neodesk" ]; then
 	cp "$work"/opencl-mesa-neodesk/opencl-mesa-neodesk-*.pkg.tar.zst "$out_dir/"
+fi
+if [ -d "$work/gtk4" ]; then
+	cp "$work"/gtk4/gtk4-*.pkg.tar.zst "$out_dir/"
 fi
 if [ -d "$work/evdi-dkms" ]; then
 	cp "$work"/evdi-dkms/evdi-dkms-[0-9]*.pkg.tar.zst "$out_dir/"

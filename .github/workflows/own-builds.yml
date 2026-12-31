@@ -1,0 +1,54 @@
+name: Own builds of Arch packages
+
+# NeoDesk builds a few Arch packages itself because they need a fix (packaging/gtk4). When Arch has a new version,
+# systems take Arch's, without the fix, until NeoDesk's is built again. This opens an issue on the day it happens.
+
+on:
+  schedule:
+    - cron: "43 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: own-builds
+  cancel-in-progress: false
+
+jobs:
+  behind:
+    name: Compare with Arch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open an issue when Arch has another version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          behind="$(python3 packaging/repo/own_builds_behind.py)"
+          if [ -z "$behind" ]; then
+            echo "Every own build is made from Arch's current version."
+            exit 0
+          fi
+          title="Build NeoDesk's own Arch packages again: Arch has new versions"
+          open="$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')"
+          if [ -n "$open" ]; then
+            echo "Issue #$open is open for this: $behind"
+            exit 0
+          fi
+          {
+            printf '%s\n\n' "$behind"
+            echo "Until then, systems have Arch's build without NeoDesk's fix. To do: raise the version in the PKGBUILD"
+            echo "(its first lines say how), then run the \"Publish Signed NeoDesk OS Update Repository\" workflow with"
+            echo "\"Rebuild the gtk4 package\"."
+          } >body.md
+          gh issue create --title "$title" --body-file body.md

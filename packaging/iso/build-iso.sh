@@ -80,6 +80,23 @@ else
 	iso_glob="neodesk-os-[0-9]*.iso"
 fi
 
+# Arch packages that NeoDesk builds itself (`OWN_BUILDS` in the helper) go onto the ISO when they are newer than Arch's.
+own_builds=(gtk4)
+mkdir -p "$work/db"
+pacman --config "$profile/pacman.conf" --dbpath "$work/db" -Sy >/dev/null
+version_of() {
+	pacman --config "$profile/pacman.conf" --dbpath "$work/db" -Sddp --print-format %v "$1" 2>/dev/null || true
+}
+for own_build in "${own_builds[@]}"; do
+	ours="$(version_of "neodesk/$own_build")"
+	arch_version="$(version_of "extra/$own_build")"
+	if [ -n "$ours" ] && [ "$(vercmp "$ours" "$arch_version")" -gt 0 ]; then
+		echo "==> $own_build $ours comes from [neodesk] (Arch has $arch_version)"
+		sed -i "/^$own_build\$/d" "$profile/packages.x86_64"
+		printf 'neodesk/%s\n' "$own_build" >>"$profile/packages.x86_64"
+	fi
+done
+
 mkdir -p "$out_dir" "$work/iso-out"
 mkarchiso -v -w "$work/archiso-work" -o "$work/iso-out" "$profile"
 

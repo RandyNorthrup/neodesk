@@ -15,6 +15,7 @@ mod gpu_ops;
 mod keyring_ops;
 mod maint_ops;
 mod migrate_ops;
+mod own_builds;
 mod restrictions_ops;
 mod security_ops;
 mod snapshot_ops;
@@ -176,6 +177,7 @@ struct Environment<'a> {
     resolved_dropin_dir: PathBuf,
     nm_conf_dir: PathBuf,
     drive_share_root: PathBuf,
+    ask: own_builds::Ask,
     #[cfg(test)]
     use_mock_stdin_exec: bool,
     run: &'a mut Runner<'a>,
@@ -248,11 +250,19 @@ impl<'a> Environment<'a> {
             resolved_dropin_dir: PathBuf::from("/etc/systemd/resolved.conf.d"),
             nm_conf_dir: PathBuf::from("/etc/NetworkManager/conf.d"),
             drive_share_root: PathBuf::from(neodesk_core::drive_share::RUNTIME_DIR),
+            ask: system_ask,
             #[cfg(test)]
             use_mock_stdin_exec: false,
             run,
         }
     }
+}
+
+/// What a program prints, in the C locale; nothing when it fails.
+fn system_ask(argv: &[&str]) -> Option<String> {
+    let (program, rest) = argv.split_first()?;
+    let done = Command::new(program).args(rest).env("LC_ALL", "C").output().ok()?;
+    done.status.success().then(|| String::from_utf8_lossy(&done.stdout).into_owned())
 }
 
 fn system_run(argv: &[&str]) -> i32 {
@@ -949,6 +959,10 @@ fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), HelperError
 /// single Polkit-authenticated transaction.
 fn system_upgrade(env: &mut Environment<'_>) -> i32 {
     let code = (env.run)(&[PACMAN, "-Syu", "--noconfirm"]);
+    if code == 0 {
+        // The upgrade is complete without them: a failure here must not look like a failed upgrade.
+        let _ = own_builds::take(env);
+    }
     if code == 0 && !env.is_test_mock() && Path::new(FWUPDMGR).is_file() {
         // Best-effort LVFS firmware update; fwupdmgr returns 2 when nothing is pending, so never
         // fail the OS update transaction over firmware availability.
@@ -1121,6 +1135,7 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
     match words.as_slice() {
         ["install-package", name] => Ok(if install_package(name, env)? == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["install-system-components"] => Ok(if install_system_components(env) == 0 { EXIT_OK } else { EXIT_FAILED }),
+        ["own-builds"] => Ok(if own_builds::take(env) == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["system-upgrade"] => Ok(if system_upgrade(env) == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["configure-neodesk-repo", channel] => {
             configure_neodesk_repo(channel, env)?;
@@ -1677,6 +1692,7 @@ mod tests {
             resolved_dropin_dir: root.join("etc/systemd/resolved.conf.d"),
             nm_conf_dir: root.join("etc/NetworkManager/conf.d"),
             drive_share_root: root.join("run-drive-share"),
+            ask: |_| None,
             use_mock_stdin_exec: true,
             run,
         }
