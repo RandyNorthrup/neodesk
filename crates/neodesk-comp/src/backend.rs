@@ -53,6 +53,7 @@ use crate::cursor::CursorThemeCache;
 use crate::drm;
 use crate::handlers::focus_at;
 use crate::ipc;
+use crate::smooth_scroll::Turn;
 use crate::state::{ClientState, NeoDeskComp};
 use crate::{BackendKind, CompConfig};
 
@@ -1120,15 +1121,12 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             let raw_v120_h = event.amount_v120(Axis::Horizontal);
             let raw_v120_v = event.amount_v120(Axis::Vertical);
             let is_wheel = matches!(source, AxisSource::Wheel | AxisSource::WheelTilt);
-            let mut h = event
-                .amount(Axis::Horizontal)
-                .unwrap_or_else(|| raw_v120_h.unwrap_or(0.0) * crate::smooth_scroll::PX_PER_DETENT / 120.0);
-            let mut v = event
-                .amount(Axis::Vertical)
-                .unwrap_or_else(|| raw_v120_v.unwrap_or(0.0) * crate::smooth_scroll::PX_PER_DETENT / 120.0);
-            if is_wheel && state.input_prefs.smooth_scroll && (h != 0.0 || v != 0.0) {
-                enqueue_smooth_wheel(state, h, v, time);
+            let turn = |axis, units: Option<f64>| Turn::new(event.amount(axis).unwrap_or(0.0), units.unwrap_or(0.0));
+            let (x, y) = (turn(Axis::Horizontal, raw_v120_h), turn(Axis::Vertical, raw_v120_v));
+            if is_wheel && state.input_prefs.smooth_scroll && !(x.is_zero() && y.is_zero()) {
+                enqueue_smooth_wheel(state, x, y, time);
             } else {
+                let (mut h, mut v) = (x.px, y.px);
                 if !is_wheel {
                     let factor = state.input_prefs.touchpad_scroll_factor;
                     h *= factor;
@@ -1279,11 +1277,10 @@ pub(crate) fn later(time: InputTime, passed: Duration) -> InputTime {
     InputTime::from_micros(time.micros().saturating_add(u64::try_from(passed.as_micros()).unwrap_or(0)))
 }
 
-/// Queue a discrete mouse wheel delta into the 120 Hz smooth-scroll interpolator (`H235`), emit the
-/// immediate zero-latency first sub-step, and arm the on-demand calloop tick timer if idle.
-pub fn enqueue_smooth_wheel(state: &mut NeoDeskComp, h: f64, v: f64, time: InputTime) {
+/// Let the page glide after a turn of the wheel (`H235`): the first step goes out now, a timer sends the others.
+pub fn enqueue_smooth_wheel(state: &mut NeoDeskComp, x: Turn, y: Turn, time: InputTime) {
     let base_instant = std::time::Instant::now();
-    let (step, should_arm) = state.smooth_scroller.enqueue(h, v, base_instant);
+    let (step, should_arm) = state.smooth_scroller.enqueue(x, y, base_instant);
     emit_smooth_scroll_step(state, step, time);
     if should_arm {
         let _ = state.loop_handle.insert_source(
@@ -1337,24 +1334,13 @@ fn emit_smooth_scroll_step(state: &mut NeoDeskComp, step: crate::smooth_scroll::
     if !step.has_events() {
         return;
     }
-    let mut frame = AxisFrame::new(time).source(AxisSource::Continuous);
-    if step.dx != 0.0 {
-        frame = frame.value(Axis::Horizontal, step.dx);
-    }
-    if step.dy != 0.0 {
-        frame = frame.value(Axis::Vertical, step.dy);
-    }
+    // What a high-resolution wheel sends: never pixels without wheel units, and no stop (#406).
+    let mut frame = AxisFrame::new(time).source(AxisSource::Wheel);
     if step.v120_x != 0 {
-        frame = frame.v120(Axis::Horizontal, step.v120_x);
+        frame = frame.value(Axis::Horizontal, step.dx).v120(Axis::Horizontal, step.v120_x);
     }
     if step.v120_y != 0 {
-        frame = frame.v120(Axis::Vertical, step.v120_y);
-    }
-    if step.stop_x {
-        frame = frame.stop(Axis::Horizontal);
-    }
-    if step.stop_y {
-        frame = frame.stop(Axis::Vertical);
+        frame = frame.value(Axis::Vertical, step.dy).v120(Axis::Vertical, step.v120_y);
     }
     if let Some(pointer) = state.seat.get_pointer() {
         pointer.axis(state, frame);

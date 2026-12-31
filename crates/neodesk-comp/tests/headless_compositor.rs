@@ -5516,6 +5516,15 @@ fn xdg_toplevel_icon_abrupt_client_disconnect_never_panics_compositor() -> TestR
     Ok(())
 }
 
+/// What one `wl_pointer.frame` says about vertical scrolling.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct VerticalScroll {
+    source: Option<wl_pointer::AxisSource>,
+    px: f64,
+    units: i32,
+    stopped: bool,
+}
+
 #[derive(Default)]
 struct SmoothScrollClient {
     compositor: Option<wl_compositor::WlCompositor>,
@@ -5525,9 +5534,9 @@ struct SmoothScrollClient {
     pointer: Option<wl_pointer::WlPointer>,
     vptr_mgr: Option<ZwlrVirtualPointerManagerV1>,
     configured: bool,
-    axis_values: Vec<f64>,
-    axis_clicks: i32,
-    axis_stops: usize,
+    /// The scrolling of each `wl_pointer.frame`, and what came of the next one so far.
+    scrolls: Vec<VerticalScroll>,
+    scroll: VerticalScroll,
     /// Serial of the last button press.
     press_serial: Option<u32>,
     data_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
@@ -5680,25 +5689,28 @@ impl Dispatch<wl_pointer::WlPointer, ()> for SmoothScrollClient {
                 value,
                 ..
             } => {
-                state.axis_values.push(value);
+                state.scroll.px += value;
             }
-            wl_pointer::Event::AxisDiscrete {
-                axis: wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll),
-                discrete,
-            } => {
-                state.axis_clicks += discrete;
+            wl_pointer::Event::AxisSource { axis_source } => {
+                state.scroll.source = axis_source.into_result().ok();
             }
             wl_pointer::Event::AxisValue120 {
                 axis: wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll),
                 value120,
             } => {
-                state.axis_clicks += value120 / 120;
+                state.scroll.units += value120;
             }
             wl_pointer::Event::AxisStop {
                 axis: wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll),
                 ..
             } => {
-                state.axis_stops += 1;
+                state.scroll.stopped = true;
+            }
+            wl_pointer::Event::Frame => {
+                let scroll = std::mem::take(&mut state.scroll);
+                if scroll != VerticalScroll::default() {
+                    state.scrolls.push(scroll);
+                }
             }
             wl_pointer::Event::Button {
                 serial,
@@ -5937,6 +5949,23 @@ fn the_picture_of_a_drag_follows_the_pointer_until_the_drop() -> TestResult {
     Ok(())
 }
 
+/// The steps of one turn of the wheel, up to the one that makes them `done`.
+fn wait_for_scroll(
+    queue: &mut EventQueue<SmoothScrollClient>,
+    st: &mut SmoothScrollClient,
+    done: impl Fn(&[VerticalScroll]) -> bool,
+) -> Result<Vec<VerticalScroll>, Box<dyn Error>> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !done(&st.scrolls) {
+        queue.roundtrip(st)?;
+        thread::sleep(Duration::from_millis(12));
+    }
+    // Nothing may come after the end.
+    thread::sleep(Duration::from_millis(60));
+    queue.roundtrip(st)?;
+    Ok(std::mem::take(&mut st.scrolls))
+}
+
 #[test]
 fn smooth_scroll_default_on_eases_wheel_and_live_reloads_off() -> TestResult {
     use std::os::fd::AsFd;
@@ -5985,70 +6014,67 @@ fn smooth_scroll_default_on_eases_wheel_and_live_reloads_off() -> TestResult {
     vptr.frame();
     queue.roundtrip(&mut st)?;
 
-    // 1. Default config has smooth_scroll = true: a single 45.0 px discrete wheel notch MUST ease
-    //    across multiple sub-frames and conserve 100% of total scroll distance. Programs have two requests for it (#404).
+    let units = |scrolls: &[VerticalScroll]| scrolls.iter().map(|s| s.units).sum::<i32>();
+
+    // 1. Smooth scrolling is on by default: three clicks (45 px) come in many small steps, and all of them arrive.
+    //    Programs have two requests for it (#404). Each step is one of a wheel: wheel units, pixels to match, and no
+    //    stop. GTK takes pixels without units for a finger, and waits for it to lift (#406).
     for in_clicks in [false, true] {
-        st.axis_values.clear();
-        st.axis_stops = 0;
         if in_clicks {
             vptr.axis_discrete(300, wl_pointer::Axis::VerticalScroll, 45.0, 3);
         } else {
             vptr.axis(20, wl_pointer::Axis::VerticalScroll, 45.0);
         }
         vptr.frame();
-        let deadline = Instant::now() + Duration::from_millis(450);
-        while Instant::now() < deadline && st.axis_stops == 0 {
-            queue.roundtrip(&mut st)?;
-            thread::sleep(Duration::from_millis(12));
+        let scrolls = wait_for_scroll(&mut queue, &mut st, |scrolls| units(scrolls) >= 360)?;
+        assert!(scrolls.len() >= 4, "smooth scrolling needs steps (in clicks: {in_clicks}): {scrolls:?}");
+        for scroll in &scrolls {
+            assert!(
+                scroll.source == Some(wl_pointer::AxisSource::Wheel)
+                    && scroll.units != 0
+                    && !scroll.stopped
+                    && (scroll.px - f64::from(scroll.units) / 8.0).abs() < 0.01,
+                "not a step of a wheel (in clicks: {in_clicks}): {scroll:?}"
+            );
         }
-        let smooth_frames = st.axis_values.len();
-        let smooth_total: f64 = st.axis_values.iter().sum();
-        assert!(
-            smooth_frames >= 4,
-            "default smooth_scroll=true must deliver multiple eased axis frames, got {smooth_frames} ({:?}, in clicks: \
-             {in_clicks})",
-            st.axis_values
-        );
-        assert!(
-            (smooth_total - 45.0).abs() < 0.05,
-            "smooth_scroll must conserve total scroll delta (expected 45.0, got {smooth_total:.3})"
-        );
-        assert!(st.axis_stops >= 1, "smooth_scroll must emit wl_pointer::axis_stop upon settling");
+        assert_eq!(units(&scrolls), 360, "in clicks: {in_clicks}");
+        let px: f64 = scrolls.iter().map(|s| s.px).sum();
+        assert!((px - 45.0).abs() < 0.01, "45 px became {px} (in clicks: {in_clicks})");
     }
 
-    // 2. Persist smooth_scroll = false in $XDG_STATE_HOME/neodesk/hyprland-settings.json and live-reload:
-    //    the next wheel notch MUST deliver a single uninterpolated 45.0 px frame immediately.
+    // 2. A finger passes as it is, and its end arrives.
+    vptr.axis_source(wl_pointer::AxisSource::Finger);
+    vptr.axis(400, wl_pointer::Axis::VerticalScroll, 7.0);
+    vptr.frame();
+    vptr.axis_source(wl_pointer::AxisSource::Finger);
+    vptr.axis_stop(410, wl_pointer::Axis::VerticalScroll);
+    vptr.frame();
+    let finger = VerticalScroll { source: Some(wl_pointer::AxisSource::Finger), ..VerticalScroll::default() };
+    assert_eq!(
+        wait_for_scroll(&mut queue, &mut st, |scrolls| scrolls.iter().any(|s| s.stopped))?,
+        [VerticalScroll { px: 7.0, ..finger }, VerticalScroll { stopped: true, ..finger }]
+    );
+
+    // 3. Turned off in the settings, and read again: the same turn arrives in one piece, with its clicks.
     let settings_dir = state_home.join("neodesk");
     std::fs::create_dir_all(&settings_dir)?;
     std::fs::write(settings_dir.join("hyprland-settings.json"), r#"{"config":{"input":{"smooth_scroll":false}}}"#)?;
     client.reload_config()?;
-    st.axis_values.clear();
-    st.axis_stops = 0;
-
-    vptr.axis(500, wl_pointer::Axis::VerticalScroll, 45.0);
-    vptr.frame();
-    queue.roundtrip(&mut st)?;
-    thread::sleep(Duration::from_millis(60));
-    queue.roundtrip(&mut st)?;
-    assert_eq!(
-        st.axis_values.len(),
-        1,
-        "smooth_scroll=false must emit exactly 1 raw axis frame, got {:?}",
-        st.axis_values
-    );
-    assert!((st.axis_values[0] - 45.0).abs() < 0.01);
-
-    // The same in clicks: apps that count the clicks of a wheel get their number too.
-    st.axis_values.clear();
-    st.axis_clicks = 0;
-    vptr.axis_discrete(600, wl_pointer::Axis::VerticalScroll, 45.0, 3);
-    vptr.frame();
-    queue.roundtrip(&mut st)?;
-    thread::sleep(Duration::from_millis(60));
-    queue.roundtrip(&mut st)?;
-    assert_eq!(st.axis_values.len(), 1, "a turn in clicks must scroll too, got {:?}", st.axis_values);
-    assert!((st.axis_values[0] - 45.0).abs() < 0.01);
-    assert_eq!(st.axis_clicks, 3);
+    for in_clicks in [false, true] {
+        if in_clicks {
+            vptr.axis_discrete(600, wl_pointer::Axis::VerticalScroll, 45.0, 3);
+        } else {
+            vptr.axis(500, wl_pointer::Axis::VerticalScroll, 45.0);
+        }
+        vptr.frame();
+        let whole =
+            VerticalScroll { source: Some(wl_pointer::AxisSource::Wheel), px: 45.0, units: 360, stopped: false };
+        assert_eq!(
+            wait_for_scroll(&mut queue, &mut st, |scrolls| !scrolls.is_empty())?,
+            [whole],
+            "in clicks: {in_clicks}"
+        );
+    }
 
     top.destroy();
     xdg.destroy();

@@ -72,6 +72,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::server::{
     zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
 };
 
+use crate::smooth_scroll::{Turn, UNITS_PER_DETENT};
 use crate::state::NeoDeskComp;
 
 /// Standard 256-entry per-channel gamma ramp size advertised to Night Light clients.
@@ -1447,50 +1448,96 @@ impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for NeoDeskComp {
         match request {
             zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointer { id, .. }
             | zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointerWithOutput { id, .. } => {
-                let _ = data_init.init(id, ());
+                let _ = data_init.init(id, VirtualPointerData::default());
             }
             _ => {}
         }
     }
 }
 
-/// Scroll by `value` pixels, which are `clicks` clicks of a wheel (0 when the program does not say).
-fn turn_virtual_wheel(
-    state: &mut NeoDeskComp,
-    time: InputTime,
-    axis: WEnum<wl_pointer::Axis>,
-    value: f64,
-    clicks: i32,
-) {
-    let axis = match axis {
-        WEnum::Value(wl_pointer::Axis::HorizontalScroll) => Axis::Horizontal,
-        _ => Axis::Vertical,
-    };
-    if state.input_prefs.smooth_scroll && value != 0.0 {
-        let (h, v) = if axis == Axis::Horizontal { (value, 0.0) } else { (0.0, value) };
-        crate::backend::enqueue_smooth_wheel(state, h, v, time);
-        return;
-    }
-    let mut frame = AxisFrame::new(time).source(AxisSource::Wheel);
-    if value != 0.0 {
-        frame = frame.value(axis, value);
-    }
-    if clicks != 0 {
-        frame = frame.v120(axis, clicks.saturating_mul(120));
-    }
-    if let Some(pointer) = state.seat.get_pointer() {
-        pointer.axis(state, frame);
+/// What a program said about scrolling with its virtual pointer since the last `frame`.
+#[derive(Debug, Default)]
+pub struct VirtualPointerData {
+    scroll: Mutex<VirtualScroll>,
+}
+
+impl VirtualPointerData {
+    fn scroll(&self) -> std::sync::MutexGuard<'_, VirtualScroll> {
+        self.scroll.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
-impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
+#[derive(Debug, Default)]
+struct VirtualScroll {
+    source: Option<AxisSource>,
+    time: Option<InputTime>,
+    x: VirtualAxis,
+    y: VirtualAxis,
+}
+
+#[derive(Debug, Default)]
+struct VirtualAxis {
+    px: f64,
+    clicks: i32,
+    stopped: bool,
+}
+
+impl VirtualScroll {
+    fn axis(&mut self, axis: WEnum<wl_pointer::Axis>) -> &mut VirtualAxis {
+        match axis {
+            WEnum::Value(wl_pointer::Axis::HorizontalScroll) => &mut self.x,
+            _ => &mut self.y,
+        }
+    }
+
+    /// Send it to the program under the pointer. A wheel glides like a real one. A finger, or anything else that
+    /// moves without clicks, has done that already and tells when it stops.
+    fn send(self, state: &mut NeoDeskComp) {
+        let Some(time) = self.time else { return };
+        let mut frame = AxisFrame::new(time);
+        if let Some(source @ (AxisSource::Finger | AxisSource::Continuous)) = self.source {
+            frame = frame.source(source);
+            for (axis, said) in [(Axis::Horizontal, &self.x), (Axis::Vertical, &self.y)] {
+                if said.px != 0.0 {
+                    frame = frame.value(axis, said.px);
+                }
+                if said.stopped {
+                    frame = frame.stop(axis);
+                }
+            }
+        } else {
+            let turn = |said: &VirtualAxis| Turn::new(said.px, f64::from(said.clicks) * UNITS_PER_DETENT);
+            let (x, y) = (turn(&self.x), turn(&self.y));
+            if x.is_zero() && y.is_zero() {
+                return;
+            }
+            if state.input_prefs.smooth_scroll {
+                crate::backend::enqueue_smooth_wheel(state, x, y, time);
+                return;
+            }
+            frame = frame.source(AxisSource::Wheel);
+            for (axis, turn) in [(Axis::Horizontal, x), (Axis::Vertical, y)] {
+                if !turn.is_zero() {
+                    #[allow(clippy::cast_possible_truncation)] // some clicks, far from the limits
+                    let units = turn.units.round() as i32;
+                    frame = frame.value(axis, turn.px).v120(axis, units);
+                }
+            }
+        }
+        if let Some(pointer) = state.seat.get_pointer() {
+            pointer.axis(state, frame);
+        }
+    }
+}
+
+impl Dispatch<ZwlrVirtualPointerV1, VirtualPointerData> for NeoDeskComp {
     #[allow(clippy::too_many_lines)] // single match over all virtual pointer request kinds
     fn request(
         state: &mut Self,
         _client: &Client,
         _resource: &ZwlrVirtualPointerV1,
         request: zwlr_virtual_pointer_v1::Request,
-        _data: &(),
+        data: &VirtualPointerData,
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
@@ -1579,13 +1626,33 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 }
                 state.needs_redraw = true;
             }
+            zwlr_virtual_pointer_v1::Request::AxisSource { axis_source } => {
+                data.scroll().source = match axis_source {
+                    WEnum::Value(wl_pointer::AxisSource::Finger) => Some(AxisSource::Finger),
+                    WEnum::Value(wl_pointer::AxisSource::Continuous) => Some(AxisSource::Continuous),
+                    _ => Some(AxisSource::Wheel),
+                };
+            }
             zwlr_virtual_pointer_v1::Request::Axis { time, axis, value } => {
-                turn_virtual_wheel(state, InputTime::from_millis(time), axis, value, 0);
+                let mut scroll = data.scroll();
+                scroll.time = Some(InputTime::from_millis(time));
+                scroll.axis(axis).px += value;
             }
             zwlr_virtual_pointer_v1::Request::AxisDiscrete { time, axis, value, discrete } => {
-                turn_virtual_wheel(state, InputTime::from_millis(time), axis, value, discrete);
+                let mut scroll = data.scroll();
+                scroll.time = Some(InputTime::from_millis(time));
+                let axis = scroll.axis(axis);
+                axis.px += value;
+                axis.clicks = axis.clicks.saturating_add(discrete);
+            }
+            zwlr_virtual_pointer_v1::Request::AxisStop { time, axis } => {
+                let mut scroll = data.scroll();
+                scroll.time = Some(InputTime::from_millis(time));
+                scroll.axis(axis).stopped = true;
             }
             zwlr_virtual_pointer_v1::Request::Frame => {
+                let scroll = std::mem::take(&mut *data.scroll());
+                scroll.send(state);
                 if let Some(pointer) = state.seat.get_pointer() {
                     pointer.frame(state);
                 }
