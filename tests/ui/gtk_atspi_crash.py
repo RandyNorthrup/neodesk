@@ -18,12 +18,14 @@ shown (see ``neodesk_shell::dock::window::Dock::new``).
 """
 
 import sys
+import time
 
 import gi
 
 ROOT = "/org/a11y/atspi/accessible/root"
 ACCESSIBLE = "org.a11y.atspi.Accessible"
 TIMEOUT_MS = 5000
+POLL_S = 0.02
 
 
 def app() -> None:
@@ -61,7 +63,12 @@ def client() -> None:
         reply = bus.call_sync(name, ROOT, ACCESSIBLE, method, args, None, Gio.DBusCallFlags.NONE, TIMEOUT_MS, None)
         return reply.unpack()
 
-    apps = call("org.a11y.atspi.Registry", "GetChildren", None)[0]  # type: ignore[index]
+    # GTK registers with the accessibility bus on its own time, after the window is shown and "ready" is printed.
+    deadline = time.monotonic() + TIMEOUT_MS / 1000
+    while not (apps := call("org.a11y.atspi.Registry", "GetChildren", None)[0]):  # type: ignore[index]
+        if time.monotonic() > deadline:
+            sys.exit(f"no app on the accessibility bus after {TIMEOUT_MS} ms")
+        time.sleep(POLL_S)
     name = apps[-1][0]
     try:
         print("answered", call(name, "GetChildAtIndex", GLib.Variant("(i)", (1,))), flush=True)
