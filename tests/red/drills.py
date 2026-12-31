@@ -3513,6 +3513,15 @@ DRILLS = [
         r"atomic_session_lock_stays_locked_if_lock_client_crashes_without_unlocking",
     ),
     Drill(
+        "neodesk-comp-session-after-a-crash",
+        "a session ends what is left of an earlier one, and clears its failed starts, before it starts its services",
+        "crates/neodesk-comp/src/drm.rs",
+        '    commands.push(vec!["--user", "reset-failed"]);\n',
+        "",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "drm::tests"),
+        r"a_session_after_a_crash_starts_from_nothing",
+    ),
+    Drill(
         "neodesk-comp-menus-close",
         "a menu closes with a click on the bar, on the desktop, or into another app",
         "crates/neodesk-comp/src/handlers.rs",
