@@ -1903,10 +1903,10 @@ index 0000000..16ef20d
 +#endif /* __COMDLG32_NEODESK_CHOOSER_H */
 diff --git a/dlls/comdlg32/portal.c b/dlls/comdlg32/portal.c
 new file mode 100644
-index 0000000..79bb03d
+index 0000000..ff0b7d8
 --- /dev/null
 +++ b/dlls/comdlg32/portal.c
-@@ -0,0 +1,1359 @@
+@@ -0,0 +1,1458 @@
 +/*
 + * Native XDG FileChooser portal backend for comdlg32
 + *
@@ -1941,6 +1941,7 @@ index 0000000..79bb03d
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <strings.h>
 +#include <sys/stat.h>
 +#include <unistd.h>
 +
@@ -2686,12 +2687,29 @@ index 0000000..79bb03d
 +    return TRUE;
 +}
 +
-+static BOOL verify_trusted_portal_owner(DBusConnection *conn, const char *owner)
++static BOOL desktop_env_includes_neodesk(void)
 +{
-+    static const char *const allowed_paths[] = {
-+        "/usr/lib/xdg-desktop-portal",
-+        "/usr/libexec/xdg-desktop-portal",
-+    };
++    const char *env = getenv("XDG_CURRENT_DESKTOP");
++    const char *p = env;
++
++    if (!env || !env[0]) return FALSE;
++    while (*p)
++    {
++        const char *colon = strchr(p, ':');
++        size_t len = colon ? (size_t)(colon - p) : strlen(p);
++        if (len == 7 && !strncasecmp(p, "NeoDesk", 7))
++            return TRUE;
++        if (!colon) break;
++        p = colon + 1;
++    }
++    return FALSE;
++}
++
++static BOOL verify_trusted_owner_paths(DBusConnection *conn, const char *owner,
++                                       const char *const *allowed_paths,
++                                       const char *const *allowed_dirs,
++                                       size_t path_count)
++{
 +    dbus_uint32_t uid = 0, pid = 0;
 +    char proc_exe[64], exe_path[PATH_MAX];
 +    struct stat exe_st, path_st, dir_st;
@@ -2724,11 +2742,11 @@ index 0000000..79bb03d
 +    if (!S_ISREG(exe_st.st_mode) || exe_st.st_uid != 0 || (exe_st.st_mode & (S_IWGRP | S_IWOTH)))
 +        return FALSE;
 +
-+    for (i = 0; i < sizeof(allowed_paths) / sizeof(allowed_paths[0]); i++)
++    for (i = 0; i < path_count; i++)
 +    {
 +        if (!strcmp(exe_path, allowed_paths[i]))
 +        {
-+            matched_dir = (i == 0) ? "/usr/lib" : "/usr/libexec";
++            matched_dir = allowed_dirs[i];
 +            break;
 +        }
 +    }
@@ -2745,13 +2763,62 @@ index 0000000..79bb03d
 +    return TRUE;
 +}
 +
-+static BOOL get_trusted_portal_owner(DBusConnection *conn, char *out, size_t out_cap)
++static BOOL verify_trusted_portal_owner(DBusConnection *conn, const char *owner)
 +{
++    static const char *const allowed_paths[] = {
++        "/usr/lib/xdg-desktop-portal",
++        "/usr/libexec/xdg-desktop-portal",
++    };
++    static const char *const allowed_dirs[] = {
++        "/usr/lib",
++        "/usr/libexec",
++    };
++    return verify_trusted_owner_paths(conn, owner, allowed_paths, allowed_dirs,
++                                      sizeof(allowed_paths) / sizeof(allowed_paths[0]));
++}
++
++static BOOL verify_trusted_neodesk_backend(DBusConnection *conn, char *out_owner, size_t out_cap)
++{
++    static const char *const allowed_paths[] = {
++        "/usr/bin/neodesk-explorer",
++    };
++    static const char *const allowed_dirs[] = {
++        "/usr/bin",
++    };
++    char owner[128];
++
++    if (out_owner && out_cap) out_owner[0] = 0;
++    if (!get_bus_name_owner(conn, "org.freedesktop.impl.portal.desktop.neodesk", owner, sizeof(owner)))
++        return !desktop_env_includes_neodesk();
++
++    if (!verify_trusted_owner_paths(conn, owner, allowed_paths, allowed_dirs,
++                                    sizeof(allowed_paths) / sizeof(allowed_paths[0])))
++        return FALSE;
++
++    if (out_owner && out_cap)
++    {
++        size_t len = strlen(owner);
++        if (len + 1 > out_cap) return FALSE;
++        memcpy(out_owner, owner, len + 1);
++    }
++    return TRUE;
++}
++
++static BOOL get_trusted_portal_owner(DBusConnection *conn, char *out, size_t out_cap,
++                                     char *backend_out, size_t backend_cap)
++{
++    if (backend_out && backend_cap) backend_out[0] = 0;
 +    if (!get_bus_name_owner(conn, "org.freedesktop.portal.Desktop", out, out_cap))
 +        return FALSE;
 +    if (!verify_trusted_portal_owner(conn, out))
 +    {
 +        out[0] = 0;
++        return FALSE;
++    }
++    if (!verify_trusted_neodesk_backend(conn, backend_out, backend_cap))
++    {
++        out[0] = 0;
++        if (backend_out && backend_cap) backend_out[0] = 0;
 +        return FALSE;
 +    }
 +    return TRUE;
@@ -2845,11 +2912,12 @@ index 0000000..79bb03d
 +        goto unavailable;
 +
 +    {
-+        char token[64], portal_owner[128], match[384], owner_match[384];
++        char token[64], portal_owner[128], backend_owner[128], match[384], owner_match[384];
 +        const char *returned_path = NULL;
 +        const char *reply_sender = NULL;
 +
-+        if (!get_trusted_portal_owner(conn, portal_owner, sizeof(portal_owner)))
++        if (!get_trusted_portal_owner(conn, portal_owner, sizeof(portal_owner),
++                                      backend_owner, sizeof(backend_owner)))
 +            goto unavailable;
 +
 +        generate_handle_token(token, sizeof(token), req->id);
@@ -2867,6 +2935,15 @@ index 0000000..79bb03d
 +                 "member='NameOwnerChanged',arg0='%s',arg2=''",
 +                 portal_owner);
 +        p_dbus_bus_add_match(conn, owner_match, &err);
++        if (p_dbus_error_is_set(&err))
++        {
++            p_dbus_error_free(&err);
++            goto unavailable;
++        }
++        p_dbus_bus_add_match(conn,
++                             "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
++                             "member='NameOwnerChanged',arg0='org.freedesktop.impl.portal.desktop.neodesk'",
++                             &err);
 +        if (p_dbus_error_is_set(&err))
 +        {
 +            p_dbus_error_free(&err);
@@ -2943,6 +3020,21 @@ index 0000000..79bb03d
 +                            p_dbus_message_unref(incoming);
 +                            continue;
 +                        }
++                        if (backend_owner[0])
++                        {
++                            char cur_backend[128];
++                            if (!verify_trusted_neodesk_backend(conn, cur_backend, sizeof(cur_backend)) ||
++                                strcmp(cur_backend, backend_owner) != 0)
++                            {
++                                p_dbus_message_unref(incoming);
++                                goto unavailable;
++                            }
++                        }
++                        else if (!verify_trusted_neodesk_backend(conn, NULL, 0))
++                        {
++                            p_dbus_message_unref(incoming);
++                            goto unavailable;
++                        }
 +                        parse_portal_response(req, incoming);
 +                        p_dbus_message_unref(incoming);
 +                        goto done;
@@ -2971,6 +3063,13 @@ index 0000000..79bb03d
 +                                {
 +                                    p_dbus_message_unref(incoming);
 +                                    goto cancelled;
++                                }
++                                if (changed_name &&
++                                    !strcmp(changed_name, "org.freedesktop.impl.portal.desktop.neodesk") &&
++                                    (!new_owner || strcmp(new_owner, backend_owner) != 0))
++                                {
++                                    p_dbus_message_unref(incoming);
++                                    goto unavailable;
 +                                }
 +                            }
 +                        }
@@ -3037,7 +3136,7 @@ index 0000000..79bb03d
 +    p_dbus_connection_set_exit_on_disconnect(conn, FALSE);
 +    {
 +        char portal_owner[128];
-+        ok = get_trusted_portal_owner(conn, portal_owner, sizeof(portal_owner));
++        ok = get_trusted_portal_owner(conn, portal_owner, sizeof(portal_owner), NULL, 0);
 +    }
 +    p_dbus_connection_close(conn);
 +    p_dbus_connection_unref(conn);

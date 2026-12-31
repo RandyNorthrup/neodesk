@@ -622,6 +622,10 @@ impl ActiveRequest {
     }
 }
 
+/// Flags used to own `PORTAL_BUS_NAME`: refuse replacement so another session-bus peer cannot
+/// hijack `org.freedesktop.impl.portal.desktop.neodesk` while File Explorer is serving it.
+const PORTAL_BUS_OWNER_FLAGS: gio::BusNameOwnerFlags = gio::BusNameOwnerFlags::DO_NOT_QUEUE;
+
 /// Own `org.freedesktop.impl.portal.desktop.neodesk` on the session bus and handle `FileChooser` requests.
 pub fn serve(explorer: &Rc<Explorer>) -> Option<gio::OwnerId> {
     let chooser_node = gio::DBusNodeInfo::for_xml(FILE_CHOOSER_XML).ok()?;
@@ -638,7 +642,7 @@ pub fn serve(explorer: &Rc<Explorer>) -> Option<gio::OwnerId> {
     let id = gio::bus_own_name(
         gio::BusType::Session,
         PORTAL_BUS_NAME,
-        gio::BusNameOwnerFlags::ALLOW_REPLACEMENT | gio::BusNameOwnerFlags::REPLACE,
+        PORTAL_BUS_OWNER_FLAGS,
         move |connection, _| {
             let weak = weak.clone();
             let request_iface = request_iface.clone();
@@ -875,5 +879,12 @@ mod tests {
             resolved,
             vec![dir.path().join("report (1).pdf"), dir.path().join("report (2).pdf"), dir.path().join("fresh.txt"),]
         );
+    }
+
+    #[test]
+    fn portal_bus_name_flags_disallow_replacement() {
+        assert!(!PORTAL_BUS_OWNER_FLAGS.contains(gio::BusNameOwnerFlags::ALLOW_REPLACEMENT));
+        assert!(!PORTAL_BUS_OWNER_FLAGS.contains(gio::BusNameOwnerFlags::REPLACE));
+        assert!(PORTAL_BUS_OWNER_FLAGS.contains(gio::BusNameOwnerFlags::DO_NOT_QUEUE));
     }
 }
