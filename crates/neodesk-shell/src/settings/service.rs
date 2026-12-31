@@ -618,9 +618,10 @@ impl Registry {
             for control in controls {
                 let label = control.label().to_owned();
                 let occ = *seen_labels.entry(label.clone()).and_modify(|n| *n += 1).or_insert(0);
-                let same_label_count = prev_label_counts.get(&label).copied() == new_label_counts.get(&label).copied();
+                let unique_stable = prev_label_counts.get(&label).copied() == Some(1)
+                    && new_label_counts.get(&label).copied() == Some(1);
                 let key = (label, occ);
-                let reusable = same_label_count
+                let reusable = unique_stable
                     && old_by_key.get(&key).is_some_and(|existing| {
                         built
                             .controls
@@ -1153,6 +1154,92 @@ mod tests {
         let _ = drain(&mut rx);
         assert_eq!(removed.borrow().as_slice(), ["A"]);
         assert_eq!(items.borrow().as_slice(), ["B"]);
+    }
+
+    #[test]
+    fn duplicate_label_group_children_retire_control_ids_on_reorder() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let desktop = Desktop::new(test_dirs("dup-group"), out.clone());
+        let order: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(vec!["card-1", "card-2"]));
+        let written: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
+        let (order_ref, written_ref) = (Rc::clone(&order), Rc::clone(&written));
+        let spec = PageSpec {
+            id: "sound".to_owned(),
+            title: "Sound".to_owned(),
+            icon: "audio-speakers-symbolic".to_owned(),
+            basic: Rc::new(move || {
+                let (order, written) = (Rc::clone(&order_ref), Rc::clone(&written_ref));
+                vec![Section::new(
+                    "Hardware",
+                    vec![build::group(
+                        "Profiles",
+                        Rc::new(move || {
+                            let cards = order.borrow().clone();
+                            let mut controls = Vec::new();
+                            for card in cards {
+                                let written_c = Rc::clone(&written);
+                                controls.push(build::slider(
+                                    "USB Audio",
+                                    0.0,
+                                    100.0,
+                                    1.0,
+                                    Rc::new(|| Ok(50.0)),
+                                    Rc::new(move |_| {
+                                        written_c.borrow_mut().push(card);
+                                        Ok(())
+                                    }),
+                                    "%",
+                                    "",
+                                ));
+                            }
+                            Ok(controls)
+                        }),
+                        "No devices",
+                        "",
+                    )],
+                )]
+            }),
+            advanced: Rc::new(Vec::new),
+        };
+        let registry = Registry::new(desktop, vec![spec], out);
+        let extract_ids = |effects: Vec<Effect>| {
+            effects
+                .into_iter()
+                .find_map(|e| match e {
+                    Effect::Readings { readings, .. } => readings.into_iter().find_map(|(_, r)| match r {
+                        Ok(Value::Group { rebuilt, .. }) => {
+                            rebuilt.map(|views| views.into_iter().map(|v| v.id).collect::<Vec<_>>())
+                        }
+                        _ => None,
+                    }),
+                    _ => None,
+                })
+                .expect("group views")
+        };
+
+        registry.handle(Command::Build("sound".to_owned()));
+        let ids1 = extract_ids(drain(&mut rx));
+        assert_eq!(ids1.len(), 2);
+
+        // Reorder two identically labeled group children ("USB Audio"): both old ControlIds must retire so a
+        // queued Set for card-1 cannot silently mutate card-2.
+        order.borrow_mut().reverse();
+        registry.handle(Command::Refresh { page: "sound".to_owned(), editing: Vec::new() });
+        let ids2 = extract_ids(drain(&mut rx));
+        assert_eq!(ids2.len(), 2);
+        assert_ne!(ids2[0], ids1[0]);
+        assert_ne!(ids2[1], ids1[1]);
+
+        // Stale Set on old card-1 ControlId is ignored cleanly.
+        registry.handle(Command::Set {
+            page: "sound".to_owned(),
+            control: ids1[0],
+            input: Input::Number(75.0),
+            editing: Vec::new(),
+        });
+        let _ = drain(&mut rx);
+        assert_eq!(written.borrow().as_slice(), Vec::<&str>::new());
     }
 
     #[test]
