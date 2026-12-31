@@ -1,0 +1,62 @@
+new file                                                       ok        0x20
+NORMAL set                                                     ok        0x80
+renamed                                                        ok        0x20
+moved over a file                                              ok        0x20
+moved to a folder                                              ok        0x20
+renamed to another case                                        ok        0x20
+hard link made: file                                           ok        0x20
+  link                                                         ok        0x20
+other link deleted                                             ok        0x80
+opened for writing                                             ok        0x80
+0 bytes written                                                ok        0x80
+same bytes written, still open                                 ok        0x80
+  closed                                                       ok        0x20
+SetEndOfFile, same size                                        ok        0x20
+SetEndOfFile, larger                                           ok        0x20
+FileAllocationInfo                                             ok        0x20
+TRUNCATE_EXISTING                                              ok        0x20
+CREATE_ALWAYS                                                  ok        0x20
+written through a mapping                                      ok        0x80
+stream written                                                 ok        0x20
+write time set                                                 ok        0x80
+other times set                                                ok        0x80
+written, then time set                                         ok        0x20
+NORMAL and times by handle                                     ok        0x80
+  then written                                                 ok        0x80
+written, NORMAL set, closed                                    ok        0x80
+made sparse                                                    ok        0x200
+zeroed                                                         ok        0x220
+copied over a file without it                                  ok        0x20
+copied to a new file                                           ok        0x20
+read-only file copied                                          ok        0x21
+ReplaceFile, both without it                                   ok        0x20
+GetTempFileName                                                ok        0x20
+read by cmd                                                    ok        0x80
+written by another program                                     ok        0x20
+attrib -a                                                      ok        0x80
+xcopy /m: source                                               ok        0x80
+  copy                                                         ok        0x20
+HIDDEN set                                                     ok        0x2
+  written                                                      ok        0x22
+READONLY set                                                   ok        0x1
+0 set                                                          ok        0x80
+folder READONLY                                                ok        0x11
+folder RHSA                                                    ok        0x37
+  file made in it                                              ok        0x37
+  renamed                                                      ok        0x11
+  as a template                                                ok        0x11
+  RemoveDirectory                                                        0x11
+    error 5
+  rmdir                                                                  0x11
+    error 0
+  rmdir /s /q                                                  ok        0xffffffff
+xcopy /e of a read-only folder                                 ok        0x30
+xcopy /e /k                                                    ok        0x11
+robocopy /e                                                    ok        0x11
+robocopy /mir, extra read-only folder                          ok        0xffffffff
+Remove-Item -Recurse                                                     0x11
+    error 0
+Remove-Item -Recurse -Force                                    ok        0xffffffff
+shell copy of a read-only folder                               ok        0x11
+  shell delete                                                 ok        0xffffffff
+  shell delete                                                 ok        0xffffffff
