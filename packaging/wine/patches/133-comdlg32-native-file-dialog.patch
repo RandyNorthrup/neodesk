@@ -1459,10 +1459,10 @@ index 0000000..2f4ca12
 +#endif /* __COMDLG32_NEODESK_CHOOSER_H */
 diff --git a/dlls/comdlg32/portal.c b/dlls/comdlg32/portal.c
 new file mode 100644
-index 0000000..d39df44
+index 0000000..14d4df0
 --- /dev/null
 +++ b/dlls/comdlg32/portal.c
-@@ -0,0 +1,1164 @@
+@@ -0,0 +1,1290 @@
 +/*
 + * Native XDG FileChooser portal backend for comdlg32
 + *
@@ -1490,6 +1490,7 @@ index 0000000..d39df44
 +#include "config.h"
 +
 +#include <errno.h>
++#include <fcntl.h>
 +#include <dlfcn.h>
 +#include <limits.h>
 +#include <pthread.h>
@@ -1529,6 +1530,7 @@ index 0000000..d39df44
 +    DO_FUNC(dbus_error_init); \
 +    DO_FUNC(dbus_error_is_set); \
 +    DO_FUNC(dbus_message_get_path); \
++    DO_FUNC(dbus_message_get_sender); \
 +    DO_FUNC(dbus_message_get_type); \
 +    DO_FUNC(dbus_message_is_signal); \
 +    DO_FUNC(dbus_message_iter_append_basic); \
@@ -1635,6 +1637,7 @@ index 0000000..d39df44
 +    BOOL close_sent;
 +    BOOL worker_done;
 +    BOOL direct_backend;
++    char *portal_owner;
 +    char *request_path;
 +};
 +
@@ -1673,6 +1676,7 @@ index 0000000..d39df44
 +    {
 +        free_req_data(&req->data);
 +        free(req->result_buf);
++        free(req->portal_owner);
 +        free(req->request_path);
 +        pthread_cond_destroy(&req->done_cond);
 +        pthread_mutex_destroy(&req->lock);
@@ -2143,11 +2147,104 @@ index 0000000..d39df44
 +    pthread_mutex_unlock(&req->lock);
 +}
 +
++static BOOL get_bus_name_owner(DBusConnection *conn, const char *well_known, char *out, size_t out_cap)
++{
++    DBusMessage *msg, *reply;
++    DBusMessageIter args;
++    DBusError err;
++    const char *owner = NULL;
++    size_t len;
++
++    if (!conn || !well_known || !out || out_cap < 4) return FALSE;
++    out[0] = 0;
++    msg = p_dbus_message_new_method_call("org.freedesktop.DBus",
++                                         "/org/freedesktop/DBus",
++                                         "org.freedesktop.DBus",
++                                         "GetNameOwner");
++    if (!msg) return FALSE;
++    p_dbus_message_iter_init_append(msg, &args);
++    if (!p_dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &well_known))
++    {
++        p_dbus_message_unref(msg);
++        return FALSE;
++    }
++
++    p_dbus_error_init(&err);
++    reply = p_dbus_connection_send_with_reply_and_block(conn, msg, 5000, &err);
++    p_dbus_message_unref(msg);
++    if (!reply || p_dbus_error_is_set(&err))
++    {
++        p_dbus_error_free(&err);
++        if (reply) p_dbus_message_unref(reply);
++        return FALSE;
++    }
++    if (p_dbus_message_iter_init(reply, &args) &&
++        p_dbus_message_iter_get_arg_type(&args) == DBUS_TYPE_STRING)
++    {
++        p_dbus_message_iter_get_basic(&args, &owner);
++    }
++    if (!owner || owner[0] != ':')
++    {
++        p_dbus_message_unref(reply);
++        return FALSE;
++    }
++    len = strlen(owner);
++    if (len + 1 > out_cap)
++    {
++        p_dbus_message_unref(reply);
++        return FALSE;
++    }
++    memcpy(out, owner, len + 1);
++    p_dbus_message_unref(reply);
++    return TRUE;
++}
++
++static void generate_handle_token(char *buf, size_t cap, UINT64 req_id)
++{
++    unsigned char rnd[16];
++    BOOL got_rnd = FALSE;
++    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
++
++    if (fd >= 0)
++    {
++        size_t pos = 0;
++        while (pos < sizeof(rnd))
++        {
++            ssize_t n = read(fd, rnd + pos, sizeof(rnd) - pos);
++            if (n <= 0)
++            {
++                if (n < 0 && errno == EINTR) continue;
++                break;
++            }
++            pos += (size_t)n;
++        }
++        close(fd);
++        got_rnd = (pos == sizeof(rnd));
++    }
++
++    if (got_rnd && cap >= 41)
++    {
++        static const char hex[] = "0123456789abcdef";
++        size_t i;
++        memcpy(buf, "neodesk_", 8);
++        for (i = 0; i < sizeof(rnd); i++)
++        {
++            buf[8 + i * 2] = hex[(rnd[i] >> 4) & 0x0f];
++            buf[8 + i * 2 + 1] = hex[rnd[i] & 0x0f];
++        }
++        buf[8 + sizeof(rnd) * 2] = 0;
++        return;
++    }
++    snprintf(buf, cap, "neodesk_comdlg_%u_%llu",
++             (unsigned int)getpid(), (unsigned long long)req_id);
++}
++
 +static void send_close_request(DBusConnection *conn, struct portal_request *req)
 +{
 +    DBusMessage *close_msg;
-+    const char *dest = req->direct_backend ?
-+        "org.freedesktop.impl.portal.desktop.neodesk" : "org.freedesktop.portal.Desktop";
++    const char *dest = req->portal_owner ? req->portal_owner :
++        (req->direct_backend ?
++         "org.freedesktop.impl.portal.desktop.neodesk" : "org.freedesktop.portal.Desktop");
 +    const char *iface = req->direct_backend ?
 +        "org.freedesktop.impl.portal.Request" : "org.freedesktop.portal.Request";
 +
@@ -2179,7 +2276,8 @@ index 0000000..d39df44
 +    conn = p_dbus_bus_get_private(DBUS_BUS_SESSION, &err);
 +    if (!conn)
 +    {
-+        WARN("failed to connect to session bus: %s\n", err.message ? err.message : "unknown");
++        /* Note: portal_worker_thread is a raw pthread with no Wine TEB; never call Wine WARN/TRACE here. */
++        p_dbus_error_free(&err);
 +        pthread_mutex_lock(&req->lock);
 +        req->state = NEODESK_PORTAL_STATE_UNAVAILABLE;
 +        pthread_mutex_unlock(&req->lock);
@@ -2205,18 +2303,26 @@ index 0000000..d39df44
 +
 +    if (has_desktop)
 +    {
-+        char token[64], match[256];
++        char token[64], portal_owner[128], match[384];
 +        const char *returned_path = NULL;
++        const char *reply_sender = NULL;
 +
-+        snprintf(token, sizeof(token), "neodesk_comdlg_%u_%llu",
-+                 (unsigned int)getpid(), (unsigned long long)req->id);
++        if (!get_bus_name_owner(conn, "org.freedesktop.portal.Desktop", portal_owner, sizeof(portal_owner)))
++            goto unavailable;
++
++        generate_handle_token(token, sizeof(token), req->id);
 +        snprintf(match, sizeof(match),
-+                 "type='signal',interface='org.freedesktop.portal.Request',member='Response'");
++                 "type='signal',sender='%s',interface='org.freedesktop.portal.Request',member='Response'",
++                 portal_owner);
 +        p_dbus_bus_add_match(conn, match, &err);
-+        if (p_dbus_error_is_set(&err)) p_dbus_error_free(&err);
++        if (p_dbus_error_is_set(&err))
++        {
++            p_dbus_error_free(&err);
++            goto unavailable;
++        }
 +        p_dbus_connection_flush(conn);
 +
-+        msg = p_dbus_message_new_method_call("org.freedesktop.portal.Desktop",
++        msg = p_dbus_message_new_method_call(portal_owner,
 +                                             "/org/freedesktop/portal/desktop",
 +                                             "org.freedesktop.portal.FileChooser", method);
 +        if (!msg) goto unavailable;
@@ -2231,8 +2337,15 @@ index 0000000..d39df44
 +        msg = NULL;
 +        if (!reply || p_dbus_error_is_set(&err))
 +        {
-+            WARN("portal %s call failed: %s\n", method, err.message ? err.message : "no reply");
 +            p_dbus_error_free(&err);
++            if (reply) { p_dbus_message_unref(reply); reply = NULL; }
++            goto unavailable;
++        }
++        reply_sender = p_dbus_message_get_sender(reply);
++        if (!reply_sender || strcmp(reply_sender, portal_owner) != 0)
++        {
++            p_dbus_message_unref(reply);
++            reply = NULL;
 +            goto unavailable;
 +        }
 +        if (p_dbus_message_iter_init(reply, &args) &&
@@ -2249,6 +2362,7 @@ index 0000000..d39df44
 +
 +        pthread_mutex_lock(&req->lock);
 +        req->direct_backend = FALSE;
++        req->portal_owner = strdup(portal_owner);
 +        req->request_path = strdup(returned_path);
 +        pthread_mutex_unlock(&req->lock);
 +        p_dbus_message_unref(reply);
@@ -2268,9 +2382,16 @@ index 0000000..d39df44
 +            {
 +                if (p_dbus_message_is_signal(incoming, "org.freedesktop.portal.Request", "Response"))
 +                {
++                    const char *sig_sender = p_dbus_message_get_sender(incoming);
 +                    const char *sig_path = p_dbus_message_get_path(incoming);
 +                    if (sig_path && req->request_path && !strcmp(sig_path, req->request_path))
 +                    {
++                        if (!sig_sender || strcmp(sig_sender, portal_owner) != 0)
++                        {
++                            /* Reject forged signals from any other peer on the session bus */
++                            p_dbus_message_unref(incoming);
++                            continue;
++                        }
 +                        parse_portal_response(req, incoming);
 +                        p_dbus_message_unref(incoming);
 +                        goto done;
@@ -2291,21 +2412,26 @@ index 0000000..d39df44
 +    else
 +    {
 +        /* Direct fallback to org.freedesktop.impl.portal.desktop.neodesk when xdg-desktop-portal is absent */
-+        char handle_path[128];
++        char token[64], portal_owner[128], handle_path[160];
 +        const char *handle_ptr = handle_path;
 +        const char *app_id = "org.neodesk.WindowsApp";
 +        DBusPendingCall *pending = NULL;
 +
++        if (!get_bus_name_owner(conn, "org.freedesktop.impl.portal.desktop.neodesk",
++                                portal_owner, sizeof(portal_owner)))
++            goto unavailable;
++
++        generate_handle_token(token, sizeof(token), req->id);
 +        snprintf(handle_path, sizeof(handle_path),
-+                 "/org/freedesktop/portal/desktop/request/neodesk_%u_%llu",
-+                 (unsigned int)getpid(), (unsigned long long)req->id);
++                 "/org/freedesktop/portal/desktop/request/%s", token);
 +
 +        pthread_mutex_lock(&req->lock);
 +        req->direct_backend = TRUE;
++        req->portal_owner = strdup(portal_owner);
 +        req->request_path = strdup(handle_path);
 +        pthread_mutex_unlock(&req->lock);
 +
-+        msg = p_dbus_message_new_method_call("org.freedesktop.impl.portal.desktop.neodesk",
++        msg = p_dbus_message_new_method_call(portal_owner,
 +                                             "/org/freedesktop/portal/desktop",
 +                                             "org.freedesktop.impl.portal.FileChooser", method);
 +        if (!msg) goto unavailable;
@@ -2904,209 +3030,3 @@ index b515c87..6a0cade 100644
      BOOL neutron_modal;
      BOOL neutron_modal_unsent;   /* NEUTRON dialog-proto keep-focus: modal for Win32, not sent (wmfix) */
      BOOL neutron_unmin_token;   /* NEUTRON unminimize-activate: an activation was asked for this xdg_toplevel */
-diff --git a/dlls/winewayland.drv/xdg-foreign-unstable-v2.xml b/dlls/winewayland.drv/xdg-foreign-unstable-v2.xml
-new file mode 100644
-index 0000000..cc3271d
---- /dev/null
-+++ b/dlls/winewayland.drv/xdg-foreign-unstable-v2.xml
-@@ -0,0 +1,200 @@
-+<?xml version="1.0" encoding="UTF-8"?>
-+<protocol name="xdg_foreign_unstable_v2">
-+
-+  <copyright>
-+    Copyright © 2015-2016 Red Hat Inc.
-+
-+    Permission is hereby granted, free of charge, to any person obtaining a
-+    copy of this software and associated documentation files (the "Software"),
-+    to deal in the Software without restriction, including without limitation
-+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
-+    and/or sell copies of the Software, and to permit persons to whom the
-+    Software is furnished to do so, subject to the following conditions:
-+
-+    The above copyright notice and this permission notice (including the next
-+    paragraph) shall be included in all copies or substantial portions of the
-+    Software.
-+
-+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
-+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-+    DEALINGS IN THE SOFTWARE.
-+  </copyright>
-+
-+  <description summary="Protocol for exporting xdg surface handles">
-+    This protocol specifies a way for making it possible to reference a surface
-+    of a different client. With such a reference, a client can, by using the
-+    interfaces provided by this protocol, manipulate the relationship between
-+    its own surfaces and the surface of some other client. For example, stack
-+    some of its own surface above the other clients surface.
-+
-+    In order for a client A to get a reference of a surface of client B, client
-+    B must first export its surface using xdg_exporter.export_toplevel. Upon
-+    doing this, client B will receive a handle (a unique string) that it may
-+    share with client A in some way (for example D-Bus). After client A has
-+    received the handle from client B, it may use xdg_importer.import_toplevel
-+    to create a reference to the surface client B just exported. See the
-+    corresponding requests for details.
-+
-+    A possible use case for this is out-of-process dialogs. For example when a
-+    sandboxed client without file system access needs the user to select a file
-+    on the file system, given sandbox environment support, it can export its
-+    surface, passing the exported surface handle to an unsandboxed process that
-+    can show a file browser dialog and stack it above the sandboxed client's
-+    surface.
-+
-+    Warning! The protocol described in this file is experimental and backward
-+    incompatible changes may be made. Backward compatible changes may be added
-+    together with the corresponding interface version bump. Backward
-+    incompatible changes are done by bumping the version number in the protocol
-+    and interface names and resetting the interface version. Once the protocol
-+    is to be declared stable, the 'z' prefix and the version number in the
-+    protocol and interface names are removed and the interface version number is
-+    reset.
-+  </description>
-+
-+  <interface name="zxdg_exporter_v2" version="1">
-+    <description summary="interface for exporting surfaces">
-+      A global interface used for exporting surfaces that can later be imported
-+      using xdg_importer.
-+    </description>
-+
-+    <request name="destroy" type="destructor">
-+      <description summary="destroy the xdg_exporter object">
-+	Notify the compositor that the xdg_exporter object will no longer be
-+	used.
-+      </description>
-+    </request>
-+
-+    <enum name="error">
-+      <description summary="error values">
-+        These errors can be emitted in response to invalid xdg_exporter
-+        requests.
-+      </description>
-+      <entry name="invalid_surface" value="0" summary="surface is not an xdg_toplevel"/>
-+    </enum>
-+
-+    <request name="export_toplevel">
-+      <description summary="export a toplevel surface">
-+	The export_toplevel request exports the passed surface so that it can later be
-+	imported via xdg_importer. When called, a new xdg_exported object will
-+	be created and xdg_exported.handle will be sent immediately. See the
-+	corresponding interface and event for details.
-+
-+	A surface may be exported multiple times, and each exported handle may
-+	be used to create an xdg_imported multiple times. Only xdg_toplevel
-+        equivalent surfaces may be exported, otherwise an invalid_surface
-+        protocol error is sent.
-+      </description>
-+      <arg name="id" type="new_id" interface="zxdg_exported_v2"
-+	   summary="the new xdg_exported object"/>
-+      <arg name="surface" type="object" interface="wl_surface"
-+	   summary="the surface to export"/>
-+    </request>
-+  </interface>
-+
-+  <interface name="zxdg_importer_v2" version="1">
-+    <description summary="interface for importing surfaces">
-+      A global interface used for importing surfaces exported by xdg_exporter.
-+      With this interface, a client can create a reference to a surface of
-+      another client.
-+    </description>
-+
-+    <request name="destroy" type="destructor">
-+      <description summary="destroy the xdg_importer object">
-+	Notify the compositor that the xdg_importer object will no longer be
-+	used.
-+      </description>
-+    </request>
-+
-+    <request name="import_toplevel">
-+      <description summary="import a toplevel surface">
-+	The import_toplevel request imports a surface from any client given a handle
-+	retrieved by exporting said surface using xdg_exporter.export_toplevel.
-+	When called, a new xdg_imported object will be created. This new object
-+	represents the imported surface, and the importing client can
-+	manipulate its relationship using it. See xdg_imported for details.
-+      </description>
-+      <arg name="id" type="new_id" interface="zxdg_imported_v2"
-+	   summary="the new xdg_imported object"/>
-+      <arg name="handle" type="string"
-+	   summary="the exported surface handle"/>
-+    </request>
-+  </interface>
-+
-+  <interface name="zxdg_exported_v2" version="1">
-+    <description summary="an exported surface handle">
-+      An xdg_exported object represents an exported reference to a surface. The
-+      exported surface may be referenced as long as the xdg_exported object not
-+      destroyed. Destroying the xdg_exported invalidates any relationship the
-+      importer may have established using xdg_imported.
-+    </description>
-+
-+    <request name="destroy" type="destructor">
-+      <description summary="unexport the exported surface">
-+	Revoke the previously exported surface. This invalidates any
-+	relationship the importer may have set up using the xdg_imported created
-+	given the handle sent via xdg_exported.handle.
-+      </description>
-+    </request>
-+
-+    <event name="handle">
-+      <description summary="the exported surface handle">
-+	The handle event contains the unique handle of this exported surface
-+	reference. It may be shared with any client, which then can use it to
-+	import the surface by calling xdg_importer.import_toplevel. A handle
-+	may be used to import the surface multiple times.
-+      </description>
-+      <arg name="handle" type="string" summary="the exported surface handle"/>
-+    </event>
-+  </interface>
-+
-+  <interface name="zxdg_imported_v2" version="1">
-+    <description summary="an imported surface handle">
-+      An xdg_imported object represents an imported reference to surface exported
-+      by some client. A client can use this interface to manipulate
-+      relationships between its own surfaces and the imported surface.
-+    </description>
-+
-+    <enum name="error">
-+      <description summary="error values">
-+        These errors can be emitted in response to invalid xdg_imported
-+        requests.
-+      </description>
-+      <entry name="invalid_surface" value="0" summary="surface is not an xdg_toplevel"/>
-+    </enum>
-+
-+    <request name="destroy" type="destructor">
-+      <description summary="destroy the xdg_imported object">
-+	Notify the compositor that it will no longer use the xdg_imported
-+	object. Any relationship that may have been set up will at this point
-+	be invalidated.
-+      </description>
-+    </request>
-+
-+    <request name="set_parent_of">
-+      <description summary="set as the parent of some surface">
-+        Set the imported surface as the parent of some surface of the client.
-+        The passed surface must be an xdg_toplevel equivalent, otherwise an
-+        invalid_surface protocol error is sent. Calling this function sets up
-+        a surface to surface relation with the same stacking and positioning
-+        semantics as xdg_toplevel.set_parent.
-+      </description>
-+      <arg name="surface" type="object" interface="wl_surface"
-+	   summary="the child surface"/>
-+    </request>
-+
-+    <event name="destroyed">
-+      <description summary="the imported surface handle has been destroyed">
-+	The imported surface handle has been destroyed and any relationship set
-+	up has been invalidated. This may happen for various reasons, for
-+	example if the exported surface or the exported surface handle has been
-+	destroyed, if the handle used for importing was invalid.
-+      </description>
-+    </event>
-+  </interface>
-+
-+</protocol>
