@@ -1,16 +1,7 @@
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..094e430 100644
+index 9cd9044..f0274d8 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
-@@ -6612,7 +6612,7 @@ static void test_reparse_points(void)
- 
-     RtlInitUnicodeString( &nameW, L"testreparse_dirlink" );
-     status = NtCreateFile( &handle2, GENERIC_ALL, &attr, &io, NULL, 0, 0, FILE_OPEN, 0, NULL, 0 );
--    todo_wine ok( status == STATUS_NOT_A_DIRECTORY || broken(!status) /* < Win10 1709 */, "got %#lx\n", status );
-+    ok( status == STATUS_NOT_A_DIRECTORY || broken(!status) /* < Win10 1709 */, "got %#lx\n", status );
-     if (!status) NtClose( handle2 );
- 
-     swprintf( path, ARRAY_SIZE(path), L"%stestreparse_dir2", temp_path );
 @@ -6973,7 +6973,7 @@ static void test_reparse_points(void)
      ok( tag_info.ReparseTag == IO_REPARSE_TAG_SYMLINK, "got tag %#lx\n", tag_info.ReparseTag );
      status = NtQueryInformationFile( handle2, &io, &std_info, sizeof(std_info), FileStandardInformation );
@@ -20,7 +11,7 @@ index 9cd9044..094e430 100644
      ok( !std_info.EndOfFile.QuadPart, "got eof %#I64x\n", std_info.EndOfFile.QuadPart );
      ok( std_info.NumberOfLinks == 2, "got %lu links\n", std_info.NumberOfLinks );
      ok( !std_info.Directory, "got directory %u\n", std_info.Directory );
-@@ -7343,6 +7343,1120 @@ out:
+@@ -7343,6 +7343,1275 @@ out:
      CloseHandle( temp_dir );
  }
  
@@ -890,18 +881,22 @@ index 9cd9044..094e430 100644
 +
 +                    swprintf( sec_ro, ARRAY_SIZE(sec_ro), L"%s\\sec_ro_max.txt", base );
 +                    DeleteFileW( sec_ro );
-+                    lh = CreateFileW( sec_ro, GENERIC_READ | GENERIC_WRITE | WRITE_DAC,
++                    lh = CreateFileW( sec_ro, GENERIC_READ | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER,
 +                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 +                                      NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
 +                    ok( lh != INVALID_HANDLE_VALUE, "create sec_ro failed: %lu\n", GetLastError() );
 +                    ok( WriteFile( lh, "keep-ro!", 8, &wr, NULL ) && wr == 8, "write sec_ro failed\n" );
 +                    ok( InitializeAcl( ro_dacl, sizeof(ro_acl_buf), ACL_REVISION ), "InitializeAcl(ro) failed\n" );
++                    ok( AddAccessAllowedAce( ro_dacl, ACL_REVISION, FILE_ALL_ACCESS, chosen_sid ),
++                        "AddAccessAllowedAce(ro chosen) failed\n" );
 +                    ok( AddAccessAllowedAce( ro_dacl, ACL_REVISION,
 +                                             FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, world_sid ),
 +                        "AddAccessAllowedAce(ro) failed\n" );
 +                    ok( InitializeSecurityDescriptor( &ro_sd, SECURITY_DESCRIPTOR_REVISION ), "InitSD(ro) failed\n" );
++                    ok( SetSecurityDescriptorOwner( &ro_sd, chosen_sid, FALSE ), "SetSDOwner(ro) failed\n" );
 +                    ok( SetSecurityDescriptorDacl( &ro_sd, TRUE, ro_dacl, FALSE ), "SetSDDacl(ro) failed\n" );
-+                    ok( SetKernelObjectSecurity( lh, DACL_SECURITY_INFORMATION, &ro_sd ), "SetKernelObjectSecurity(ro) failed\n" );
++                    ok( SetKernelObjectSecurity( lh, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &ro_sd ),
++                        "SetKernelObjectSecurity(ro) failed\n" );
 +                    CloseHandle( lh );
 +
 +                    ok( ImpersonateLoggedOnUser( imp_tok ), "impersonate for case 4\n" );
@@ -950,6 +945,69 @@ index 9cd9044..094e430 100644
 +                    }
 +                    SetFileAttributesW( sec_ro, FILE_ATTRIBUTE_NORMAL );
 +                    ok( DeleteFileW( sec_ro ), "DeleteFileW(sec_ro) failed: %lu\n", GetLastError() );
++
++                    /* Case 5: FILE_OVERWRITE with write-allowed but NO WRITE_DAC must preserve existing DACL */
++                    {
++                        WCHAR sec_ow[MAX_PATH];
++                        BYTE ow_acl_buf[128], open_acl_buf[128];
++                        ACL *ow_dacl = (ACL *)ow_acl_buf, *open_dacl = (ACL *)open_acl_buf;
++                        SECURITY_DESCRIPTOR ow_sd, open_sd;
++                        UNICODE_STRING nt_ow;
++                        OBJECT_ATTRIBUTES oa_ow;
++                        IO_STATUS_BLOCK io_ow;
++                        HANDLE how = NULL;
++
++                        swprintf( sec_ow, ARRAY_SIZE(sec_ow), L"%s\\sec_overwrite_dacl.txt", base );
++                        DeleteFileW( sec_ow );
++                        lh = CreateFileW( sec_ow, GENERIC_READ | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER,
++                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                          NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++                        ok( lh != INVALID_HANDLE_VALUE, "create sec_ow failed: %lu\n", GetLastError() );
++                        ok( InitializeAcl( ow_dacl, sizeof(ow_acl_buf), ACL_REVISION ), "InitAcl(ow) failed\n" );
++                        ok( AddAccessAllowedAce( ow_dacl, ACL_REVISION, FILE_ALL_ACCESS, chosen_sid ),
++                            "AddAce(ow chosen) failed\n" );
++                        ok( AddAccessAllowedAce( ow_dacl, ACL_REVISION,
++                                                 FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES |
++                                                 FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, world_sid ),
++                            "AddAce(ow world) failed\n" );
++                        ok( InitializeSecurityDescriptor( &ow_sd, SECURITY_DESCRIPTOR_REVISION ), "InitSD(ow) failed\n" );
++                        ok( SetSecurityDescriptorOwner( &ow_sd, chosen_sid, FALSE ), "SetOwner(ow) failed\n" );
++                        ok( SetSecurityDescriptorDacl( &ow_sd, TRUE, ow_dacl, FALSE ), "SetDacl(ow) failed\n" );
++                        ok( SetKernelObjectSecurity( lh, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &ow_sd ),
++                            "SetSec(ow) failed\n" );
++                        CloseHandle( lh );
++
++                        ok( InitializeAcl( open_dacl, sizeof(open_acl_buf), ACL_REVISION ), "InitAcl(open) failed\n" );
++                        ok( AddAccessAllowedAce( open_dacl, ACL_REVISION, FILE_ALL_ACCESS, world_sid ), "AddAce(open) failed\n" );
++                        ok( InitializeSecurityDescriptor( &open_sd, SECURITY_DESCRIPTOR_REVISION ), "InitSD(open) failed\n" );
++                        ok( SetSecurityDescriptorDacl( &open_sd, TRUE, open_dacl, FALSE ), "SetDacl(open) failed\n" );
++
++                        ok( ImpersonateLoggedOnUser( imp_tok ), "impersonate for case 5\n" );
++                        ok( RtlDosPathNameToNtPathName_U( sec_ow, &nt_ow, NULL, NULL ), "DosToNt(sec_ow) failed\n" );
++                        InitializeObjectAttributes( &oa_ow, &nt_ow, OBJ_CASE_INSENSITIVE, 0, &open_sd );
++                        status = NtCreateFile( &how, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
++                                               &oa_ow, &io_ow, NULL, FILE_ATTRIBUTE_NORMAL,
++                                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                               FILE_OVERWRITE, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0 );
++                        RtlFreeUnicodeString( &nt_ow );
++                        ok( !status, "restricted FILE_OVERWRITE on write-allowed sec_ow failed: %#lx\n", status );
++                        if (!status) CloseHandle( how );
++
++                        rh = CreateFileW( sec_ow, FILE_EXECUTE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                          NULL, OPEN_EXISTING, 0, NULL );
++                        ok( rh == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
++                            "FILE_OVERWRITE replaced protected DACL! FILE_EXECUTE succeeded: h=%p err=%lu\n",
++                            rh, GetLastError() );
++                        if (rh != INVALID_HANDLE_VALUE) CloseHandle( rh );
++                        rh = CreateFileW( sec_ow, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                          NULL, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, NULL );
++                        ok( rh == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
++                            "FILE_OVERWRITE replaced protected DACL! DELETE succeeded: h=%p err=%lu\n",
++                            rh, GetLastError() );
++                        if (rh != INVALID_HANDLE_VALUE) CloseHandle( rh );
++                        ok( RevertToSelf(), "revert after case 5\n" );
++                        ok( DeleteFileW( sec_ow ), "DeleteFileW(sec_ow) failed: %lu\n", GetLastError() );
++                    }
 +                }
 +
 +                ok( DeleteFileW( sec_link1 ), "DeleteFileW(sec_link1) failed: %lu\n", GetLastError() );
@@ -1122,6 +1180,94 @@ index 9cd9044..094e430 100644
 +        DeleteFileW( short_t );
 +    }
 +
++    /* Relative symlink with parent traversal after missing component (missing\..\file.txt) must follow Windows lexical collapse */
++    {
++        WCHAR lex_link[MAX_PATH], lex_target[MAX_PATH];
++        HANDLE lh;
++        char buf[16];
++        DWORD rd = 0;
++
++        swprintf( lex_target, ARRAY_SIZE(lex_target), L"%s\\lex_ok.txt", base );
++        swprintf( lex_link, ARRAY_SIZE(lex_link), L"%s\\lex_link.txt", base );
++        DeleteFileW( lex_link );
++        DeleteFileW( lex_target );
++        lh = CreateFileW( lex_target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++        ok( lh != INVALID_HANDLE_VALUE, "create lex_target failed: %lu\n", GetLastError() );
++        WriteFile( lh, "lexok", 5, &nw, NULL );
++        CloseHandle( lh );
++
++        ok( CreateSymbolicLinkW( lex_link, L"no_such_dir\\..\\lex_ok.txt", SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE ) ||
++            CreateSymbolicLinkW( lex_link, L"no_such_dir\\..\\lex_ok.txt", 0 ),
++            "create lex_link failed: %lu\n", GetLastError() );
++        lh = CreateFileW( lex_link, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++        ok( lh != INVALID_HANDLE_VALUE && ReadFile( lh, buf, sizeof(buf), &rd, NULL ) && rd == 5 && !memcmp( buf, "lexok", 5 ),
++            "missing\\..\\lex_ok.txt did not resolve lexically (h=%p err=%lu rd=%lu)\n", lh, GetLastError(), rd );
++        if (lh != INVALID_HANDLE_VALUE) CloseHandle( lh );
++        DeleteFileW( lex_link );
++        DeleteFileW( lex_target );
++    }
++
++    /* Junction (mount point) custom PrintName and empty PrintName must round-trip losslessly */
++    {
++        WCHAR jpn_dir[MAX_PATH], jpn_sub[MAX_PATH];
++        const WCHAR *cust_jp = L"custom_junc_display";
++        HANDLE jh;
++
++        swprintf( jpn_dir, ARRAY_SIZE(jpn_dir), L"%s\\junc_pn_test", base );
++        swprintf( jpn_sub, ARRAY_SIZE(jpn_sub), L"\\??\\%s", folder );
++        RemoveDirectoryW( jpn_dir );
++        ok( CreateDirectoryW( jpn_dir, NULL ), "create jpn_dir failed: %lu\n", GetLastError() );
++        jh = CreateFileW( jpn_dir, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        ok( jh != INVALID_HANDLE_VALUE, "open jpn_dir failed: %lu\n", GetLastError() );
++        if (jh != INVALID_HANDLE_VALUE)
++        {
++            ULONG sb = wcslen( jpn_sub ) * sizeof(WCHAR), pb = wcslen( cust_jp ) * sizeof(WCHAR);
++            ULONG sz = offsetof( REPARSE_DATA_BUFFER, MountPointReparseBuffer.PathBuffer ) + sb + pb + 2 * sizeof(WCHAR);
++            REPARSE_DATA_BUFFER *rdb = calloc( 1, sz );
++            rdb->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;
++            rdb->ReparseDataLength = sz - offsetof( REPARSE_DATA_BUFFER, MountPointReparseBuffer );
++            rdb->MountPointReparseBuffer.SubstituteNameOffset = 0;
++            rdb->MountPointReparseBuffer.SubstituteNameLength = sb;
++            rdb->MountPointReparseBuffer.PrintNameOffset = sb + sizeof(WCHAR);
++            rdb->MountPointReparseBuffer.PrintNameLength = pb;
++            memcpy( rdb->MountPointReparseBuffer.PathBuffer, jpn_sub, sb );
++            memcpy( rdb->MountPointReparseBuffer.PathBuffer + wcslen( jpn_sub ) + 1, cust_jp, pb );
++            status = NtFsControlFile( jh, NULL, NULL, NULL, &io, FSCTL_SET_REPARSE_POINT, rdb, sz, NULL, 0 );
++            ok( !status, "SET_REPARSE_POINT(junc custom PrintName) failed: %#lx\n", status );
++            free( rdb );
++
++            memset( rbuf, 0, sizeof(rbuf) );
++            status = NtFsControlFile( jh, NULL, NULL, NULL, &io, FSCTL_GET_REPARSE_POINT, NULL, 0, rbuf, sizeof(rbuf) );
++            ok( !status, "GET_REPARSE_POINT(junc custom PrintName) failed: %#lx\n", status );
++            ok( out->MountPointReparseBuffer.PrintNameLength == pb &&
++                !memcmp( out->MountPointReparseBuffer.PathBuffer + out->MountPointReparseBuffer.PrintNameOffset / sizeof(WCHAR),
++                         cust_jp, pb ),
++                "junction custom PrintName was not preserved (len=%u)\n", out->MountPointReparseBuffer.PrintNameLength );
++
++            sz = offsetof( REPARSE_DATA_BUFFER, MountPointReparseBuffer.PathBuffer ) + sb + 2 * sizeof(WCHAR);
++            rdb = calloc( 1, sz );
++            rdb->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;
++            rdb->ReparseDataLength = sz - offsetof( REPARSE_DATA_BUFFER, MountPointReparseBuffer );
++            rdb->MountPointReparseBuffer.SubstituteNameOffset = 0;
++            rdb->MountPointReparseBuffer.SubstituteNameLength = sb;
++            rdb->MountPointReparseBuffer.PrintNameOffset = sb + sizeof(WCHAR);
++            rdb->MountPointReparseBuffer.PrintNameLength = 0;
++            memcpy( rdb->MountPointReparseBuffer.PathBuffer, jpn_sub, sb );
++            status = NtFsControlFile( jh, NULL, NULL, NULL, &io, FSCTL_SET_REPARSE_POINT, rdb, sz, NULL, 0 );
++            ok( !status, "SET_REPARSE_POINT(junc empty PrintName) failed: %#lx\n", status );
++            free( rdb );
++
++            memset( rbuf, 0, sizeof(rbuf) );
++            status = NtFsControlFile( jh, NULL, NULL, NULL, &io, FSCTL_GET_REPARSE_POINT, NULL, 0, rbuf, sizeof(rbuf) );
++            ok( !status, "GET_REPARSE_POINT(junc empty PrintName) failed: %#lx\n", status );
++            ok( out->MountPointReparseBuffer.PrintNameLength == 0,
++                "junction empty PrintName was not preserved (len=%u)\n", out->MountPointReparseBuffer.PrintNameLength );
++            CloseHandle( jh );
++        }
++        RemoveDirectoryW( jpn_dir );
++    }
++
 +    ok( RemoveDirectoryW( abs_sym ), "RemoveDirectoryW(dangling abs_sym) failed: %lu\n", GetLastError() );
 +    ok( DeleteFileW( flnk ), "DeleteFileW(dangling flnk) failed: %lu\n", GetLastError() );
 +    ok( DeleteFileW( abs_flnk ), "DeleteFileW(dangling abs_flnk) failed: %lu\n", GetLastError() );
@@ -1141,7 +1287,7 @@ index 9cd9044..094e430 100644
  static void test_set_io_completion_ex(void)
  {
      HANDLE completion, completion_reserve, apc_reserve;
-@@ -7538,5 +8652,6 @@ START_TEST(file)
+@@ -7538,5 +8807,6 @@ START_TEST(file)
      test_flush_buffers_file();
      test_mailslot_name();
      test_reparse_points();
@@ -1149,7 +1295,7 @@ index 9cd9044..094e430 100644
      test_file_map_large_size();
  }
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index a818b15..38bff13 100644
+index a818b15..4dcc38e 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
 @@ -1679,31 +1679,129 @@ static BOOL fd_is_mount_point( int fd, const struct stat *st )
@@ -1493,19 +1639,11 @@ index a818b15..38bff13 100644
      }
  
      if (!name_len)  /* empty name -> drive root doesn't exist */
-@@ -4851,199 +5081,965 @@ static NTSTATUS resolve_reparse_point( int fd, int root_fd, OBJECT_ATTRIBUTES *a
-     unsigned int remainder_len = name_len - (nt_pos + reparse_len);
-     REPARSE_DATA_BUFFER *data;
-     NTSTATUS status;
--    int size;
-+    int size;
-+
-+    if (reparse_count++ >= MAXIMUM_REPARSE_COUNT)
-+    {
-+        WARN( "too many reparse points\n" );
-+        return STATUS_REPARSE_POINT_NOT_RESOLVED;
-+    }
-+
+@@ -4859,191 +5089,990 @@ static NTSTATUS resolve_reparse_point( int fd, int root_fd, OBJECT_ATTRIBUTES *a
+         return STATUS_REPARSE_POINT_NOT_RESOLVED;
+     }
+ 
+-    if (!(data = malloc( MAXIMUM_REPARSE_DATA_BUFFER_SIZE ))) return STATUS_NO_MEMORY;
 +    if (!(data = malloc( MAXIMUM_REPARSE_DATA_BUFFER_SIZE ))) return STATUS_NO_MEMORY;
 +
 +    if ((size = xattr_fget( fd, XATTR_REPARSE, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE )) < 0)
@@ -1941,6 +2079,8 @@ index a818b15..38bff13 100644
 +    }
 +    rel_buf[0] = 0;
 +
++    {
++    BOOL seen_named = FALSE;
 +    pos = 0;
 +    while (pos < target_len)
 +    {
@@ -1968,13 +2108,15 @@ index a818b15..38bff13 100644
 +        }
 +        if (clen == 2 && target[pos] == '.' && target[pos + 1] == '.')
 +        {
-+            if (depth == 0) goto fail;
++            /* Windows collapses foo\..\bar lexically; Linux resolves foo on disk first. Keep on xattr fallback. */
++            if (seen_named || depth == 0) goto fail;
 +            depth--;
 +            strcpy( comp_unix, ".." );
 +        }
 +        else
 +        {
 +            if (target[pos + clen - 1] == '.') goto fail;
++            seen_named = TRUE;
 +            depth++;
 +            if (cur_fd == -1 || !find_dir_component_ci( cur_fd, target + pos, clen, comp_unix, sizeof(comp_unix) ))
 +            {
@@ -2017,6 +2159,7 @@ index a818b15..38bff13 100644
 +            }
 +            break;
 +        }
++    }
 +    }
 +
 +    if (!rel_len) goto fail;
@@ -2267,23 +2410,17 @@ index a818b15..38bff13 100644
 +    char *link_name = NULL, *unix_target = NULL;
 +    struct stat link_st;
 +    NTSTATUS status;
- 
--    if (reparse_count++ >= MAXIMUM_REPARSE_COUNT)
--    {
--        WARN( "too many reparse points\n" );
--        return STATUS_REPARSE_POINT_NOT_RESOLVED;
--    }
++
 +    if (!in_buffer || in_size < offsetof( REPARSE_DATA_BUFFER, GenericReparseBuffer ))
 +        return STATUS_NOT_SUPPORTED;
 +    if (data->ReparseTag != IO_REPARSE_TAG_SYMLINK && data->ReparseTag != IO_REPARSE_TAG_MOUNT_POINT)
 +        return STATUS_NOT_SUPPORTED;
  
--    if (!(data = malloc( MAXIMUM_REPARSE_DATA_BUFFER_SIZE ))) return STATUS_NO_MEMORY;
+-    if ((size = xattr_fget( fd, XATTR_REPARSE, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE )) < 0)
 +    if (fstat( fd, &link_st ) == -1) return STATUS_NOT_SUPPORTED;
 +    if (!S_ISDIR( link_st.st_mode ) && !S_ISREG( link_st.st_mode ) && !S_ISLNK( link_st.st_mode ))
 +        return STATUS_NOT_SUPPORTED;
- 
--    if ((size = xattr_fget( fd, XATTR_REPARSE, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE )) < 0)
++
 +    if (server_get_unix_name( handle, &link_name ) || !link_name || is_drive_unix_name( link_name ))
      {
 -        ERR( "failed to read: %s\n", strerror(errno) );
@@ -2307,11 +2444,21 @@ index a818b15..38bff13 100644
      }
  
 -    switch (data->ReparseTag)
+-    {
+-    case IO_REPARSE_TAG_SYMLINK:
 +    if (data->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
      {
--    case IO_REPARSE_TAG_SYMLINK:
+-        const WCHAR *target = data->SymbolicLinkReparseBuffer.PathBuffer
+-                        + data->SymbolicLinkReparseBuffer.SubstituteNameOffset / sizeof(WCHAR);
+-        USHORT target_len = data->SymbolicLinkReparseBuffer.SubstituteNameLength / sizeof(WCHAR);
+-
+-        if (data->SymbolicLinkReparseBuffer.Flags & SYMLINK_FLAG_RELATIVE)
 +        if (!want_dir)
-+        {
+         {
+-            unsigned int collapsed_len;
+-            WCHAR *new_nt_name;
+-
+-            TRACE( "target %s\n", debugstr_wn(target, target_len) );
 +            free( link_name );
 +            return STATUS_NOT_SUPPORTED;
 +        }
@@ -2331,21 +2478,61 @@ index a818b15..38bff13 100644
 +        }
 +        target = data->MountPointReparseBuffer.PathBuffer +
 +                 data->MountPointReparseBuffer.SubstituteNameOffset / sizeof(WCHAR);
++        {
++            ULONG print_bytes = data->MountPointReparseBuffer.PrintNameLength;
++            ULONG print_off = data->MountPointReparseBuffer.PrintNameOffset;
++            ULONG tlen = target_bytes / sizeof(WCHAR), plen, i;
++            const WCHAR *pname;
+ 
+-            if (!target_len)
++            if (!print_bytes || (print_bytes & 1) || (print_off & 1) || hdr_size + print_off + print_bytes > in_size ||
++                tlen < 4 || target[0] != '\\' || target[1] != '?' || target[2] != '?' || target[3] != '\\')
+             {
+-                free( data );
+-                return STATUS_IO_REPARSE_DATA_INVALID;
++                free( link_name );
++                return STATUS_NOT_SUPPORTED;
+             }
+-
+-            if (!(new_nt_name = malloc( (nt_pos + target_len + 1 + remainder_len + 1) * sizeof(WCHAR) )))
++            pname = data->MountPointReparseBuffer.PathBuffer + print_off / sizeof(WCHAR);
++            plen = print_bytes / sizeof(WCHAR);
++            if (plen != tlen - 4 || memcmp( pname, target + 4, print_bytes ))
+             {
+-                free( data );
+-                return STATUS_NO_MEMORY;
++                free( link_name );
++                return STATUS_NOT_SUPPORTED;
+             }
+-
+-            memcpy( new_nt_name, name, nt_pos * sizeof(WCHAR) );
+-            memcpy( new_nt_name + nt_pos, target, target_len * sizeof(WCHAR) );
+-
+-            if ((status = collapse_relative_symlink( new_nt_name, nt_pos + target_len,
+-                                                     &collapsed_len, &nt_pos, *unix_name, &pos )))
++            for (i = 0; i < plen; i++)
+             {
+-                if (attr->RootDirectory)
++                if (pname[i] == '/')
+                 {
+-                    /* FIXME: it's legal to unwind past the root directory (but
+-                     * not past the volume root), which we can't detect here.
+-                     * We need to retrieve the whole NT name */
+-                    FIXME( "attempt to unwind past root directory %s\n", debugstr_wn(target, target_len) );
++                    free( link_name );
++                    return STATUS_NOT_SUPPORTED;
+                 }
+-                free( new_nt_name );
+-                free( data );
+-                return status;
+             }
++        }
 +    }
 +    else
-     {
--        const WCHAR *target = data->SymbolicLinkReparseBuffer.PathBuffer
--                        + data->SymbolicLinkReparseBuffer.SubstituteNameOffset / sizeof(WCHAR);
--        USHORT target_len = data->SymbolicLinkReparseBuffer.SubstituteNameLength / sizeof(WCHAR);
--
--        if (data->SymbolicLinkReparseBuffer.Flags & SYMLINK_FLAG_RELATIVE)
++    {
 +        hdr_size = offsetof( REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer.PathBuffer );
 +        if (in_size < hdr_size)
-         {
--            unsigned int collapsed_len;
--            WCHAR *new_nt_name;
--
--            TRACE( "target %s\n", debugstr_wn(target, target_len) );
++        {
 +            free( link_name );
 +            return STATUS_NOT_SUPPORTED;
 +        }
@@ -2365,53 +2552,29 @@ index a818b15..38bff13 100644
 +            ULONG tlen = target_bytes / sizeof(WCHAR), plen, exp_len, i;
 +            const WCHAR *pname, *exp_print;
  
--            if (!target_len)
-+            if (!print_bytes || (print_bytes & 1) || (print_off & 1) || hdr_size + print_off + print_bytes > in_size)
-             {
--                free( data );
--                return STATUS_IO_REPARSE_DATA_INVALID;
-+                free( link_name );
-+                return STATUS_NOT_SUPPORTED;
-             }
--
--            if (!(new_nt_name = malloc( (nt_pos + target_len + 1 + remainder_len + 1) * sizeof(WCHAR) )))
-+            pname = data->SymbolicLinkReparseBuffer.PathBuffer + print_off / sizeof(WCHAR);
-+            plen = print_bytes / sizeof(WCHAR);
-+            if (is_relative)
-             {
--                free( data );
--                return STATUS_NO_MEMORY;
-+                exp_print = target;
-+                exp_len = tlen;
-             }
--
--            memcpy( new_nt_name, name, nt_pos * sizeof(WCHAR) );
--            memcpy( new_nt_name + nt_pos, target, target_len * sizeof(WCHAR) );
--
--            if ((status = collapse_relative_symlink( new_nt_name, nt_pos + target_len,
--                                                     &collapsed_len, &nt_pos, *unix_name, &pos )))
-+            else if (tlen >= 4 && target[0] == '\\' && target[1] == '?' && target[2] == '?' && target[3] == '\\')
-             {
--                if (attr->RootDirectory)
--                {
--                    /* FIXME: it's legal to unwind past the root directory (but
--                     * not past the volume root), which we can't detect here.
--                     * We need to retrieve the whole NT name */
--                    FIXME( "attempt to unwind past root directory %s\n", debugstr_wn(target, target_len) );
--                }
--                free( new_nt_name );
--                free( data );
--                return status;
-+                exp_print = target + 4;
-+                exp_len = tlen - 4;
-             }
--
 -            if (remainder_len)
-+            else
++            if (!print_bytes || (print_bytes & 1) || (print_off & 1) || hdr_size + print_off + print_bytes > in_size)
              {
 -                if (new_nt_name[collapsed_len - 1] != '\\')
 -                    new_nt_name[collapsed_len++] = '\\';
 -                memcpy( new_nt_name + collapsed_len, remainder, remainder_len * sizeof(WCHAR) );
++                free( link_name );
++                return STATUS_NOT_SUPPORTED;
++            }
++            pname = data->SymbolicLinkReparseBuffer.PathBuffer + print_off / sizeof(WCHAR);
++            plen = print_bytes / sizeof(WCHAR);
++            if (is_relative)
++            {
++                exp_print = target;
++                exp_len = tlen;
++            }
++            else if (tlen >= 4 && target[0] == '\\' && target[1] == '?' && target[2] == '?' && target[3] == '\\')
++            {
++                exp_print = target + 4;
++                exp_len = tlen - 4;
++            }
++            else
++            {
 +                free( link_name );
 +                return STATUS_NOT_SUPPORTED;
 +            }
@@ -2607,7 +2770,7 @@ index a818b15..38bff13 100644
  }
  
  
-@@ -6089,11 +7085,33 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+@@ -6089,11 +7118,33 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
          {
              const FILE_BASIC_INFORMATION *info = ptr;
              LARGE_INTEGER mtime, atime;
@@ -2642,7 +2805,7 @@ index a818b15..38bff13 100644
              if (server_get_unix_name( handle, &unix_name )) unix_name = NULL;
  
              mtime.QuadPart = info->LastWriteTime.QuadPart == -1 ? 0 : info->LastWriteTime.QuadPart;
-@@ -7553,6 +8571,12 @@ NTSTATUS WINAPI NtDeviceIoControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUT
+@@ -7553,6 +8604,12 @@ NTSTATUS WINAPI NtDeviceIoControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUT
          status = tape_DeviceIoControl( handle, event, apc, apc_context, io, code,
                                         in_buffer, in_size, out_buffer, out_size );
          break;
@@ -2655,7 +2818,7 @@ index a818b15..38bff13 100644
      }
  
      if (status == STATUS_NOT_SUPPORTED || status == STATUS_BAD_DEVICE_TYPE)
-@@ -7620,7 +8644,18 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7620,7 +8677,18 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
      status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options );
      if (status && status != STATUS_BAD_DEVICE_TYPE)
          return status;
@@ -2675,7 +2838,7 @@ index a818b15..38bff13 100644
      if (needs_close) close( fd );
  
      ignore_server_ioctl_struct_holes( code, in_buffer, in_size );
-@@ -7697,6 +8732,13 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -7697,6 +8765,13 @@ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
          free( link_name );
          break;
  
@@ -2689,7 +2852,7 @@ index a818b15..38bff13 100644
      case FSCTL_SET_SPARSE:
          TRACE("FSCTL_SET_SPARSE: Ignoring request\n");
          status = STATUS_SUCCESS;
-@@ -8601,6 +9643,120 @@ static void *put_object_type_info( OBJECT_TYPE_INFORMATION *p, struct object_typ
+@@ -8601,6 +9676,120 @@ static void *put_object_type_info( OBJECT_TYPE_INFORMATION *p, struct object_typ
  /**************************************************************************
   *           NtQueryObject   (NTDLL.@)
   */
@@ -2810,7 +2973,7 @@ index a818b15..38bff13 100644
  NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_class,
                                 void *ptr, ULONG len, ULONG *used_len )
  {
-@@ -8638,6 +9794,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+@@ -8638,6 +9827,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
      case ObjectNameInformation:
      {
          OBJECT_NAME_INFORMATION *p = ptr;
@@ -2818,7 +2981,7 @@ index a818b15..38bff13 100644
  
          SERVER_START_REQ( get_object_name )
          {
-@@ -8645,6 +9802,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+@@ -8645,6 +9835,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
              if (len > sizeof(*p) + sizeof(WCHAR))
                  wine_server_set_reply( req, p + 1, len - sizeof(*p) - sizeof(WCHAR) );
              status = wine_server_call( req );
@@ -2826,7 +2989,7 @@ index a818b15..38bff13 100644
              if (status == STATUS_SUCCESS)
              {
                  if (!reply->total)  /* no name */
-@@ -8670,6 +9828,87 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+@@ -8670,6 +9861,87 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
              }
          }
          SERVER_END_REQ;
@@ -2976,7 +3139,7 @@ index 3c61802..ba62403 100644
                                 int *needs_close, enum server_fd_type *type, unsigned int *options );
  extern int wine_server_receive_fd( obj_handle_t *handle );
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..72caa6f 100644
+index b9e8bac..150f200 100644
 --- a/server/fd.c
 +++ b/server/fd.c
 @@ -100,6 +100,7 @@
@@ -3477,10 +3640,273 @@ index b9e8bac..72caa6f 100644
      if (!(base_name = mem_alloc( len )))
          return;
      memcpy( base_name, fd->unix_name, len - 1 );
-@@ -3513,6 +3845,270 @@ DECL_HANDLER(set_fd_name_info)
+@@ -3513,6 +3845,539 @@ DECL_HANDLER(set_fd_name_info)
      if (root_fd) release_object( root_fd );
  }
  
++static int utf16_to_utf8_path( const WCHAR *src, size_t wlen, char *dst, size_t dst_cap, int slash_conv )
++{
++    size_t i = 0, out = 0;
++
++    while (i < wlen)
++    {
++        unsigned int cp = src[i++];
++        if (!cp) return -1;
++        if (cp >= 0xd800 && cp <= 0xdbff)
++        {
++            if (i >= wlen || src[i] < 0xdc00 || src[i] > 0xdfff) return -1;
++            cp = 0x10000 + (((cp - 0xd800) << 10) | (src[i++] - 0xdc00));
++        }
++        else if (cp >= 0xdc00 && cp <= 0xdfff) return -1;
++        if (slash_conv && cp == '\\') cp = '/';
++        if (cp < 0x80)
++        {
++            if (out + 1 >= dst_cap) return -1;
++            dst[out++] = (char)cp;
++        }
++        else if (cp < 0x800)
++        {
++            if (out + 2 >= dst_cap) return -1;
++            dst[out++] = (char)(0xc0 | (cp >> 6));
++            dst[out++] = (char)(0x80 | (cp & 0x3f));
++        }
++        else if (cp < 0x10000)
++        {
++            if (out + 3 >= dst_cap) return -1;
++            dst[out++] = (char)(0xe0 | (cp >> 12));
++            dst[out++] = (char)(0x80 | ((cp >> 6) & 0x3f));
++            dst[out++] = (char)(0x80 | (cp & 0x3f));
++        }
++        else
++        {
++            if (out + 4 >= dst_cap) return -1;
++            dst[out++] = (char)(0xf0 | (cp >> 18));
++            dst[out++] = (char)(0x80 | ((cp >> 12) & 0x3f));
++            dst[out++] = (char)(0x80 | ((cp >> 6) & 0x3f));
++            dst[out++] = (char)(0x80 | (cp & 0x3f));
++        }
++    }
++    dst[out] = 0;
++    return (int)out;
++}
++
++static int normalize_abs_unix_path( const char *in, char *out, size_t cap )
++{
++    const char *p = in;
++    size_t len = 0;
++
++    if (!in || in[0] != '/' || cap < 2) return 0;
++    out[len++] = '/';
++    out[len] = 0;
++    while (*p)
++    {
++        const char *seg;
++        size_t slen;
++        while (*p == '/') p++;
++        if (!*p) break;
++        seg = p;
++        while (*p && *p != '/') p++;
++        slen = (size_t)(p - seg);
++        if (slen == 1 && seg[0] == '.') continue;
++        if (slen == 2 && seg[0] == '.' && seg[1] == '.')
++        {
++            if (len > 1)
++            {
++                while (len > 1 && out[len - 1] != '/') len--;
++                if (len > 1) len--;
++                out[len] = 0;
++            }
++            continue;
++        }
++        if (len > 1)
++        {
++            if (len + 1 >= cap) return 0;
++            out[len++] = '/';
++        }
++        if (len + slen >= cap) return 0;
++        memcpy( out + len, seg, slen );
++        len += slen;
++        out[len] = 0;
++    }
++    return 1;
++}
++
++/* Verify that client-supplied reparse_data in SET_FD_SYMLINK_PLACEHOLDER matches the server's real on-disk symlink. */
++static int verify_symlink_reparse_matches( const char *link_unix_name, const void *reparse_data, data_size_t reparse_len )
++{
++    const REPARSE_DATA_BUFFER *rdb = reparse_data;
++    char raw[4096], sub_utf8[4096], raw_abs[4096], norm_raw[4096], client_abs[4096], norm_client[4096];
++    const WCHAR *sub_w, *print_w, *exp_print_w;
++    unsigned int sub_off, sub_bytes, print_off, print_bytes, hdr_size, exp_print_len;
++    int is_mount, is_rel = 0;
++    ssize_t len;
++
++    if (!link_unix_name || !reparse_data || reparse_len < offsetof( REPARSE_DATA_BUFFER, GenericReparseBuffer ))
++        return 0;
++    if (rdb->ReparseDataLength > reparse_len - offsetof( REPARSE_DATA_BUFFER, GenericReparseBuffer ))
++        return 0;
++
++    len = readlink( link_unix_name, raw, sizeof(raw) - 1 );
++    if (len <= 0) return 0;
++    raw[len] = 0;
++
++    if (symlink_is_file_target( link_unix_name ))
++    {
++        if (len > 4 && !memcmp( raw, "././", 4 ) && !strchr( raw + 4, '/' ))
++        {
++            memmove( raw, raw + 4, (size_t)(len - 4 + 1) );
++            len -= 4;
++        }
++        else
++        {
++            char *slash = strrchr( raw, '/' );
++            if (slash && slash >= raw + 2 && slash[-1] == '.' && slash[-2] == '/')
++            {
++                memmove( slash - 1, slash + 1, strlen( slash + 1 ) + 1 );
++                len -= 2;
++            }
++        }
++    }
++
++    is_mount = (len >= 2 && raw[len - 2] == '/' && raw[len - 1] == '.');
++    if (is_mount)
++    {
++        if (len == 2) { raw[1] = 0; len = 1; }
++        else
++        {
++            len -= 2;
++            raw[len] = 0;
++            while (len > 1 && raw[len - 1] == '/') raw[--len] = 0;
++        }
++    }
++    else
++    {
++        while (len > 1 && raw[len - 1] == '/') raw[--len] = 0;
++    }
++
++    if (rdb->ReparseTag != (is_mount ? IO_REPARSE_TAG_MOUNT_POINT : IO_REPARSE_TAG_SYMLINK))
++        return 0;
++
++    if (is_mount)
++    {
++        hdr_size = offsetof( REPARSE_DATA_BUFFER, MountPointReparseBuffer.PathBuffer );
++        if (reparse_len < hdr_size) return 0;
++        sub_off = rdb->MountPointReparseBuffer.SubstituteNameOffset;
++        sub_bytes = rdb->MountPointReparseBuffer.SubstituteNameLength;
++        print_off = rdb->MountPointReparseBuffer.PrintNameOffset;
++        print_bytes = rdb->MountPointReparseBuffer.PrintNameLength;
++        sub_w = rdb->MountPointReparseBuffer.PathBuffer + sub_off / sizeof(WCHAR);
++        print_w = rdb->MountPointReparseBuffer.PathBuffer + print_off / sizeof(WCHAR);
++    }
++    else
++    {
++        hdr_size = offsetof( REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer.PathBuffer );
++        if (reparse_len < hdr_size) return 0;
++        is_rel = (rdb->SymbolicLinkReparseBuffer.Flags & SYMLINK_FLAG_RELATIVE) != 0;
++        sub_off = rdb->SymbolicLinkReparseBuffer.SubstituteNameOffset;
++        sub_bytes = rdb->SymbolicLinkReparseBuffer.SubstituteNameLength;
++        print_off = rdb->SymbolicLinkReparseBuffer.PrintNameOffset;
++        print_bytes = rdb->SymbolicLinkReparseBuffer.PrintNameLength;
++        sub_w = rdb->SymbolicLinkReparseBuffer.PathBuffer + sub_off / sizeof(WCHAR);
++        print_w = rdb->SymbolicLinkReparseBuffer.PathBuffer + print_off / sizeof(WCHAR);
++    }
++
++    if (!sub_bytes || (sub_bytes & 1) || (sub_off & 1) || (print_bytes & 1) || (print_off & 1) ||
++        hdr_size + sub_off + sub_bytes > reparse_len || hdr_size + print_off + print_bytes > reparse_len)
++        return 0;
++
++    if (!is_rel && sub_bytes >= 12 && sub_w[0] == '\\' && sub_w[1] == '?' && sub_w[2] == '?' &&
++        sub_w[3] == '\\' && sub_w[5] == ':')
++    {
++        exp_print_w = sub_w + 4;
++        exp_print_len = sub_bytes / sizeof(WCHAR) - 4;
++    }
++    else
++    {
++        exp_print_w = sub_w;
++        exp_print_len = sub_bytes / sizeof(WCHAR);
++    }
++    if (print_bytes != exp_print_len * sizeof(WCHAR) || memcmp( print_w, exp_print_w, print_bytes ))
++        return 0;
++
++    if (utf16_to_utf8_path( sub_w, sub_bytes / sizeof(WCHAR), sub_utf8, sizeof(sub_utf8), 1 ) < 0)
++        return 0;
++
++    if (is_rel)
++    {
++        size_t slen = strlen( sub_utf8 );
++        if (is_mount || raw[0] == '/') return 0;
++        while (slen > 1 && sub_utf8[slen - 1] == '/') sub_utf8[--slen] = 0;
++        return !strcmp( sub_utf8, raw );
++    }
++
++    if (strlen( sub_utf8 ) < 7 || sub_utf8[0] != '/' || sub_utf8[1] != '?' || sub_utf8[2] != '?' ||
++        sub_utf8[3] != '/' || !((sub_utf8[4] >= 'A' && sub_utf8[4] <= 'Z') || (sub_utf8[4] >= 'a' && sub_utf8[4] <= 'z')) ||
++        sub_utf8[5] != ':' || sub_utf8[6] != '/')
++        return 0;
++
++    {
++        char dev_rel[32], proc_path[64], drive_real[4096];
++        char drive_ch = (sub_utf8[4] >= 'A' && sub_utf8[4] <= 'Z') ? (char)(sub_utf8[4] - 'A' + 'a') : sub_utf8[4];
++        const char *rest = sub_utf8 + 7;
++        int dfd;
++        ssize_t dlen;
++
++        snprintf( dev_rel, sizeof(dev_rel), "dosdevices/%c:", drive_ch );
++        dfd = openat( config_dir_fd, dev_rel, O_RDONLY | O_DIRECTORY | O_CLOEXEC );
++        if (dfd == -1) return 0;
++        snprintf( proc_path, sizeof(proc_path), "/proc/self/fd/%d", dfd );
++        dlen = readlink( proc_path, drive_real, sizeof(drive_real) - 1 );
++        close( dfd );
++        if (dlen <= 0)
++        {
++            if (!realpath( dev_rel, drive_real )) return 0;
++        }
++        else drive_real[dlen] = 0;
++
++        if (*rest)
++        {
++            if (!strcmp( drive_real, "/" ))
++            {
++                if (snprintf( client_abs, sizeof(client_abs), "/%s", rest ) >= (int)sizeof(client_abs)) return 0;
++            }
++            else if (snprintf( client_abs, sizeof(client_abs), "%s/%s", drive_real, rest ) >= (int)sizeof(client_abs))
++                return 0;
++        }
++        else
++        {
++            if (strlen( drive_real ) >= sizeof(client_abs)) return 0;
++            strcpy( client_abs, drive_real );
++        }
++    }
++
++    if (raw[0] != '/')
++    {
++        const char *dir_end = strrchr( link_unix_name, '/' );
++        size_t dlen = dir_end ? (size_t)(dir_end - link_unix_name + 1) : 0;
++        if (!dlen || dlen + (size_t)len >= sizeof(raw_abs)) return 0;
++        memcpy( raw_abs, link_unix_name, dlen );
++        memcpy( raw_abs + dlen, raw, (size_t)len + 1 );
++    }
++    else
++    {
++        if ((size_t)len >= sizeof(raw_abs)) return 0;
++        memcpy( raw_abs, raw, (size_t)len + 1 );
++    }
++
++    if (!normalize_abs_unix_path( raw_abs, norm_raw, sizeof(norm_raw) ) ||
++        !normalize_abs_unix_path( client_abs, norm_client, sizeof(norm_client) ))
++        return 0;
++
++    if (!strcmp( norm_raw, norm_client )) return 1;
++    {
++        char rr[4096], rc[4096];
++        if (realpath( norm_raw, rr ) && realpath( norm_client, rc ) && !strcmp( rr, rc ))
++            return 1;
++    }
++    return 0;
++}
++
 +/* replace a file or empty directory with a unix symbolic link (or materialize a link placeholder) */
 +DECL_HANDLER(set_fd_symlink)
 +{
@@ -3526,6 +3952,12 @@ index b9e8bac..72caa6f 100644
 +        }
 +        if (is_link_name( fd->unix_name ))
 +        {
++            if (!verify_symlink_reparse_matches( fd->unix_name, req_target, reparse_len ))
++            {
++                set_error( STATUS_ACCESS_DENIED );
++                release_object( fd );
++                return;
++            }
 +            if (fstat( fd->unix_fd, &st ) == -1)
 +            {
 +                file_set_error();
@@ -3749,7 +4181,7 @@ index b9e8bac..72caa6f 100644
  DECL_HANDLER(set_fd_eof_info)
  {
 diff --git a/server/file.c b/server/file.c
-index d1bdc71..f46c012 100644
+index d1bdc71..0489515 100644
 --- a/server/file.c
 +++ b/server/file.c
 @@ -103,6 +103,7 @@ struct file
@@ -3772,7 +4204,7 @@ index d1bdc71..f46c012 100644
 -        obj = create_file_obj( fd, access, mode, sd );
 +    {
 +        const struct security_descriptor *apply_sd =
-+            (create != FILE_OPEN && get_error() != STATUS_OBJECT_NAME_EXISTS) ? sd : NULL;
++            ((flags & O_CREAT) && get_error() != STATUS_OBJECT_NAME_EXISTS) ? sd : NULL;
 +        if (S_ISDIR(mode))
 +            obj = create_dir_obj( fd, access, mode, apply_sd );
 +        else if (S_ISCHR(mode) && is_serial_fd( fd ))
