@@ -1514,10 +1514,10 @@ index 0000000..2f4ca12
 +#endif /* __COMDLG32_NEODESK_CHOOSER_H */
 diff --git a/dlls/comdlg32/portal.c b/dlls/comdlg32/portal.c
 new file mode 100644
-index 0000000..6d94232
+index 0000000..1ecec17
 --- /dev/null
 +++ b/dlls/comdlg32/portal.c
-@@ -0,0 +1,1337 @@
+@@ -0,0 +1,1232 @@
 +/*
 + * Native XDG FileChooser portal backend for comdlg32
 + *
@@ -1572,12 +1572,10 @@ index 0000000..6d94232
 +    DO_FUNC(dbus_bus_get_unique_name); \
 +    DO_FUNC(dbus_bus_name_has_owner); \
 +    DO_FUNC(dbus_connection_close); \
-+    DO_FUNC(dbus_connection_dispatch); \
 +    DO_FUNC(dbus_connection_flush); \
 +    DO_FUNC(dbus_connection_pop_message); \
 +    DO_FUNC(dbus_connection_read_write); \
 +    DO_FUNC(dbus_connection_send); \
-+    DO_FUNC(dbus_connection_send_with_reply); \
 +    DO_FUNC(dbus_connection_send_with_reply_and_block); \
 +    DO_FUNC(dbus_connection_set_exit_on_disconnect); \
 +    DO_FUNC(dbus_connection_unref); \
@@ -1600,10 +1598,6 @@ index 0000000..6d94232
 +    DO_FUNC(dbus_message_iter_recurse); \
 +    DO_FUNC(dbus_message_new_method_call); \
 +    DO_FUNC(dbus_message_unref); \
-+    DO_FUNC(dbus_pending_call_cancel); \
-+    DO_FUNC(dbus_pending_call_get_completed); \
-+    DO_FUNC(dbus_pending_call_steal_reply); \
-+    DO_FUNC(dbus_pending_call_unref); \
 +    DO_FUNC(dbus_threads_init_default)
 +
 +#define DO_FUNC(f) static typeof(f) *p_##f
@@ -1691,7 +1685,6 @@ index 0000000..6d94232
 +    BOOL cancel_requested;
 +    BOOL close_sent;
 +    BOOL worker_done;
-+    BOOL direct_backend;
 +    char *portal_owner;
 +    char *request_path;
 +};
@@ -2306,15 +2299,11 @@ index 0000000..6d94232
 +static void send_close_request(DBusConnection *conn, struct portal_request *req)
 +{
 +    DBusMessage *close_msg;
-+    const char *dest = req->portal_owner ? req->portal_owner :
-+        (req->direct_backend ?
-+         "org.freedesktop.impl.portal.desktop.neodesk" : "org.freedesktop.portal.Desktop");
-+    const char *iface = req->direct_backend ?
-+        "org.freedesktop.impl.portal.Request" : "org.freedesktop.portal.Request";
 +
-+    if (!req->request_path || req->close_sent) return;
++    if (!req->portal_owner || !req->request_path || req->close_sent) return;
 +    req->close_sent = TRUE;
-+    close_msg = p_dbus_message_new_method_call(dest, req->request_path, iface, "Close");
++    close_msg = p_dbus_message_new_method_call(req->portal_owner, req->request_path,
++                                               "org.freedesktop.portal.Request", "Close");
 +    if (close_msg)
 +    {
 +        p_dbus_connection_send(conn, close_msg, NULL);
@@ -2332,7 +2321,7 @@ index 0000000..6d94232
 +    const char *method = (req->data.flags & NEODESK_PORTAL_FLAG_SAVE) ? "SaveFile" : "OpenFile";
 +    const char *parent = req->data.parent_window ? req->data.parent_window : "";
 +    const char *title = req->data.title ? req->data.title : "";
-+    dbus_bool_t has_desktop = FALSE, has_neodesk = FALSE;
++    dbus_bool_t has_desktop = FALSE;
 +    DBusMessage *msg = NULL, *reply = NULL;
 +    DBusMessageIter args;
 +
@@ -2352,20 +2341,8 @@ index 0000000..6d94232
 +    has_desktop = p_dbus_bus_name_has_owner(conn, "org.freedesktop.portal.Desktop", &err);
 +    if (p_dbus_error_is_set(&err)) { p_dbus_error_free(&err); has_desktop = FALSE; }
 +    if (!has_desktop)
-+    {
-+        has_neodesk = p_dbus_bus_name_has_owner(conn, "org.freedesktop.impl.portal.desktop.neodesk", &err);
-+        if (p_dbus_error_is_set(&err)) { p_dbus_error_free(&err); has_neodesk = FALSE; }
-+    }
++        goto unavailable;
 +
-+    if (!has_desktop && !has_neodesk)
-+    {
-+        pthread_mutex_lock(&req->lock);
-+        req->state = NEODESK_PORTAL_STATE_UNAVAILABLE;
-+        pthread_mutex_unlock(&req->lock);
-+        goto done;
-+    }
-+
-+    if (has_desktop)
 +    {
 +        char token[64], portal_owner[128], match[384], owner_match[384];
 +        const char *returned_path = NULL;
@@ -2435,7 +2412,6 @@ index 0000000..6d94232
 +        }
 +
 +        pthread_mutex_lock(&req->lock);
-+        req->direct_backend = FALSE;
 +        req->portal_owner = strdup(portal_owner);
 +        req->request_path = strdup(returned_path);
 +        pthread_mutex_unlock(&req->lock);
@@ -2511,87 +2487,6 @@ index 0000000..6d94232
 +            if (!p_dbus_connection_read_write(conn, 50)) goto cancelled;
 +        }
 +    }
-+    else
-+    {
-+        /* Direct fallback to org.freedesktop.impl.portal.desktop.neodesk when xdg-desktop-portal is absent */
-+        char token[64], portal_owner[128], handle_path[160];
-+        const char *handle_ptr = handle_path;
-+        const char *app_id = "org.neodesk.WindowsApp";
-+        DBusPendingCall *pending = NULL;
-+
-+        if (!get_bus_name_owner(conn, "org.freedesktop.impl.portal.desktop.neodesk",
-+                                portal_owner, sizeof(portal_owner)))
-+            goto unavailable;
-+
-+        generate_handle_token(token, sizeof(token), req->id);
-+        snprintf(handle_path, sizeof(handle_path),
-+                 "/org/freedesktop/portal/desktop/request/%s", token);
-+
-+        pthread_mutex_lock(&req->lock);
-+        req->direct_backend = TRUE;
-+        req->portal_owner = strdup(portal_owner);
-+        req->request_path = strdup(handle_path);
-+        pthread_mutex_unlock(&req->lock);
-+
-+        msg = p_dbus_message_new_method_call(portal_owner,
-+                                             "/org/freedesktop/portal/desktop",
-+                                             "org.freedesktop.impl.portal.FileChooser", method);
-+        if (!msg) goto unavailable;
-+        p_dbus_message_iter_init_append(msg, &args);
-+        if (!p_dbus_message_iter_append_basic(&args, DBUS_TYPE_OBJECT_PATH, &handle_ptr) ||
-+            !p_dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &app_id) ||
-+            !p_dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &parent) ||
-+            !p_dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &title) ||
-+            !append_options_dict(&args, &req->data, NULL))
-+            goto unavailable;
-+
-+        if (!p_dbus_connection_send_with_reply(conn, msg, &pending, 86400000) || !pending)
-+            goto unavailable;
-+        p_dbus_connection_flush(conn);
-+        p_dbus_message_unref(msg);
-+        msg = NULL;
-+
-+        for (;;)
-+        {
-+            BOOL want_cancel;
-+
-+            if (p_dbus_pending_call_get_completed(pending))
-+            {
-+                reply = p_dbus_pending_call_steal_reply(pending);
-+                p_dbus_pending_call_unref(pending);
-+                pending = NULL;
-+                if (!reply || p_dbus_message_get_type(reply) == DBUS_MESSAGE_TYPE_ERROR)
-+                {
-+                    if (reply) p_dbus_message_unref(reply);
-+                    goto unavailable;
-+                }
-+                parse_portal_response(req, reply);
-+                p_dbus_message_unref(reply);
-+                goto done;
-+            }
-+
-+            pthread_mutex_lock(&req->lock);
-+            want_cancel = req->cancel_requested;
-+            if (want_cancel) send_close_request(conn, req);
-+            pthread_mutex_unlock(&req->lock);
-+
-+            if (want_cancel)
-+            {
-+                p_dbus_pending_call_cancel(pending);
-+                p_dbus_pending_call_unref(pending);
-+                goto cancelled;
-+            }
-+
-+            if (!p_dbus_connection_read_write(conn, 50))
-+            {
-+                p_dbus_pending_call_cancel(pending);
-+                p_dbus_pending_call_unref(pending);
-+                goto cancelled;
-+            }
-+            while (p_dbus_connection_dispatch(conn) == DBUS_DISPATCH_DATA_REMAINS) ;
-+        }
-+    }
-+
 +unavailable:
 +    if (msg) p_dbus_message_unref(msg);
 +    pthread_mutex_lock(&req->lock);
