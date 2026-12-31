@@ -1,0 +1,680 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 08:20:00 -0800
+Subject: [PATCH] win32u, user32, uxtheme: Fix a hang when asking for the window fonts, and add the padded border.
+
+get_font_entry() held a lock while it looked up the full name of a font. If
+the program had not used the display before, the lookup loaded the display
+driver, and the driver asks for the same fonts. So a program hung if
+SystemParametersInfo(SPI_GETNONCLIENTMETRICS) was its first call into user32.
+The entry is now put together in a copy, and the lock is only held while the
+finished entry is stored.
+
+The frame of a window has two parts since Windows Vista: the border and the
+padded border. How Windows 11 reports them depends on the subsystem version in
+the program's header:
+
+- Version 6 or later: iBorderWidth 1, iPaddedBorderWidth 4, SM_CXFRAME 4 and
+  SM_CXPADDEDBORDER 4.
+- Older: iBorderWidth 5, iPaddedBorderWidth 0, SM_CXFRAME 8 and
+  SM_CXPADDEDBORDER 0.
+
+SystemParametersInfoForDpi() and GetSystemMetricsForDpi() give the first
+answer to every program. Wine mixed the two answers.
+
+SPI_SETNONCLIENTMETRICS now stores both parts. With the old size of the
+structure the border is the whole frame, and Windows keeps as much of it
+padded as before. A border is at least 1. Other sizes of the structure are
+refused.
+
+The tests describe what Windows 11 does.
+
+diff --git a/dlls/user32/sysparams.c b/dlls/user32/sysparams.c
+index da0e9f4..2c02b73 100644
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -310,7 +310,8 @@ BOOL WINAPI SystemParametersInfoA( UINT uiAction, UINT uiParam,
+         if (lpnmA && (lpnmA->cbSize == sizeof(NONCLIENTMETRICSA) ||
+                       lpnmA->cbSize == FIELD_OFFSET(NONCLIENTMETRICSA, iPaddedBorderWidth)))
+         {
+-            tmp.cbSize = sizeof(NONCLIENTMETRICSW);
++            tmp.cbSize = lpnmA->cbSize == sizeof(NONCLIENTMETRICSA) ? sizeof(NONCLIENTMETRICSW) :
++                         FIELD_OFFSET(NONCLIENTMETRICSW, iPaddedBorderWidth);
+             SYSPARAMS_NonClientMetrics32ATo32W( lpnmA, &tmp );
+             ret = SystemParametersInfoW( uiAction, uiParam, &tmp, fuWinIni );
+         }
+diff --git a/dlls/user32/tests/sysparams.c b/dlls/user32/tests/sysparams.c
+index 6c973e3..4acbd78 100644
+--- a/dlls/user32/tests/sysparams.c
++++ b/dlls/user32/tests/sysparams.c
+@@ -814,11 +814,10 @@ static void test_SPI_SETBORDER( void )                 /*      6 */
+ {
+     BOOL rc;
+     UINT old_border;
+-    NONCLIENTMETRICSA ncmsave;
+-    INT CaptionWidth,
+-        PaddedBorderWidth;
++    NONCLIENTMETRICSA ncmsave, ncm;
++    INT CaptionWidth;
+ 
+-    ncmsave.cbSize = FIELD_OFFSET(NONCLIENTMETRICSA, iPaddedBorderWidth);
++    ncmsave.cbSize = sizeof(ncmsave);
+     rc=SystemParametersInfoA( SPI_GETNONCLIENTMETRICS, 0, &ncmsave, 0);
+     if( !rc) {
+         win_skip("SPI_GETNONCLIENTMETRICS is not available\n");
+@@ -837,16 +836,13 @@ static void test_SPI_SETBORDER( void )                 /*      6 */
+     rc=SystemParametersInfoA( SPI_GETBORDER, 0, &old_border, 0 );
+     if (!test_error_msg(rc,"SPI_{GET,SET}BORDER"))
+         return;
+-    /* FIXME: include new PaddedBorderWidth parameter */
+-    PaddedBorderWidth = ncmsave.iBorderWidth - old_border;
+-    if( PaddedBorderWidth){
+-        win_skip( "Cannot reliably restore border width yet (PaddedBorderWidth = %d)\n",
+-                PaddedBorderWidth);
+-        return;
+-    }
+-    /* This will restore sane values if the test hang previous run. */
+-    if ( old_border == 7 || old_border == 20 )
+-        old_border = 1;
++    /* The two parts of the frame are added up for programs that are marked for an old Windows. */
++    ncmsave.iPaddedBorderWidth += ncmsave.iBorderWidth - old_border;
++    ncmsave.iBorderWidth = old_border;
++    ncm = ncmsave;
++    ncm.iPaddedBorderWidth = 0;
++    rc=SystemParametersInfoA( SPI_SETNONCLIENTMETRICS, 0, &ncm, SPIF_UPDATEINIFILE );
++    ok(rc, "SystemParametersInfoA: rc=%d err=%ld\n", rc, GetLastError());
+ 
+     /* win2k3 fails if you set the same border twice, or if size is 0 */
+     if (!test_setborder(2,  1, dpi)) return;
+@@ -4678,6 +4674,191 @@ static void test_LOGFONT_charset(void)
+     ok(ncm.lfSmCaptionFont.lfCharSet == DEFAULT_CHARSET, "got %d\n", ncm.lfSmCaptionFont.lfCharSet);
+ }
+ 
++static BOOL knows_padded_border(void)
++{
++    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)GetModuleHandleW( NULL );
++    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)((const char *)dos + dos->e_lfanew);
++
++    return nt->OptionalHeader.MajorSubsystemVersion >= 6;
++}
++
++static void check_border( unsigned int line, int border, int padded )
++{
++    NONCLIENTMETRICSW ncm;
++    int val = 0, frame = 3 + border;
++    BOOL ret;
++
++    if (pSystemParametersInfoForDpi)
++    {
++        /* the same for every program */
++        memset( &ncm, 0xcc, sizeof(ncm) );
++        ncm.cbSize = sizeof(ncm);
++        ret = pSystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi );
++        ok_(__FILE__, line)( ret, "SystemParametersInfoForDpi failed\n" );
++        ok_(__FILE__, line)( ncm.iBorderWidth == border && ncm.iPaddedBorderWidth == padded, "got %d+%d for a DPI\n",
++                             ncm.iBorderWidth, ncm.iPaddedBorderWidth );
++    }
++
++    ret = SystemParametersInfoW( SPI_GETBORDER, 0, &val, 0 );
++    ok_(__FILE__, line)( ret && val == border, "got ret %d, border %d\n", ret, val );
++
++    if (!knows_padded_border())
++    {
++        frame += padded;
++        border += padded;
++        padded = 0;
++    }
++    memset( &ncm, 0xcc, sizeof(ncm) );
++    ncm.cbSize = sizeof(ncm);
++    ret = SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0 );
++    ok_(__FILE__, line)( ret, "SystemParametersInfoW failed\n" );
++    ok_(__FILE__, line)( ncm.iBorderWidth == border && ncm.iPaddedBorderWidth == padded, "got %d+%d\n",
++                         ncm.iBorderWidth, ncm.iPaddedBorderWidth );
++
++    memset( &ncm, 0xcc, sizeof(ncm) );
++    ncm.cbSize = FIELD_OFFSET( NONCLIENTMETRICSW, iPaddedBorderWidth );
++    ret = SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0 );
++    ok_(__FILE__, line)( ret, "SystemParametersInfoW failed\n" );
++    ok_(__FILE__, line)( ncm.iBorderWidth == border && ncm.iPaddedBorderWidth == 0xcccccccc, "got %d+%#x\n",
++                         ncm.iBorderWidth, ncm.iPaddedBorderWidth );
++
++    val = GetSystemMetrics( SM_CXPADDEDBORDER );
++    ok_(__FILE__, line)( val == padded, "got padded border %d\n", val );
++    val = GetSystemMetrics( SM_CXFRAME );
++    ok_(__FILE__, line)( val == frame, "got frame width %d\n", val );
++    val = GetSystemMetrics( SM_CYFRAME );
++    ok_(__FILE__, line)( val == frame, "got frame height %d\n", val );
++}
++
++static void test_padded_border(void)
++{
++    /* the size, what is set, what comes out of it */
++    static const struct { BOOL full; int border, padded, new_border, new_padded; } tests[] =
++    {
++        { TRUE,  3, 4, 3, 4 },
++        { TRUE,  3, 0, 3, 0 },
++        { TRUE,  1, 9, 1, 9 },
++        { TRUE,  7, 2, 7, 2 },
++        { FALSE, 3, 0, 1, 2 },
++        { FALSE, 7, 0, 5, 2 },
++        { FALSE, 2, 0, 1, 1 },
++        { TRUE,  0, 0, 1, 0 },
++        { FALSE, 0, 0, 1, 0 },
++        { FALSE, 1, 0, 1, 0 },
++    };
++    static const int bad_sizes[] = { 0, 4, sizeof(NONCLIENTMETRICSW) - 8, sizeof(NONCLIENTMETRICSW) + 4 };
++    NONCLIENTMETRICSW orig, ncm;
++    unsigned int i;
++    BOOL ret;
++
++    for (i = 0; i < ARRAY_SIZE(bad_sizes); i++)
++    {
++        memset( &ncm, 0xcc, sizeof(ncm) );
++        ncm.cbSize = bad_sizes[i];
++        ret = SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0 );
++        ok( !ret, "size %u worked\n", bad_sizes[i] );
++        ok( ncm.iBorderWidth == 0xcccccccc, "size %u: got border %#x\n", bad_sizes[i], ncm.iBorderWidth );
++        if (!pSystemParametersInfoForDpi) continue;
++        ret = pSystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi );
++        ok( !ret, "size %u worked for a DPI\n", bad_sizes[i] );
++        ok( ncm.iBorderWidth == 0xcccccccc, "size %u: got border %#x\n", bad_sizes[i], ncm.iBorderWidth );
++    }
++
++    if (!pSystemParametersInfoForDpi) return;
++    ncm.cbSize = FIELD_OFFSET( NONCLIENTMETRICSW, iPaddedBorderWidth );
++    ret = pSystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0, dpi );
++    ok( !ret, "the size without the padded border worked for a DPI\n" );
++
++    if (dpi != USER_DEFAULT_SCREEN_DPI) return;
++    orig.cbSize = sizeof(orig);
++    ret = pSystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, sizeof(orig), &orig, 0, dpi );
++    ok( ret, "SystemParametersInfoForDpi failed\n" );
++    check_border( __LINE__, orig.iBorderWidth, orig.iPaddedBorderWidth );
++
++    for (i = 0; i < ARRAY_SIZE(tests); i++)
++    {
++        winetest_push_context( "test %u", i );
++        ncm = orig;
++        ncm.cbSize = tests[i].full ? sizeof(ncm) : FIELD_OFFSET( NONCLIENTMETRICSW, iPaddedBorderWidth );
++        ncm.iBorderWidth = tests[i].border;
++        ncm.iPaddedBorderWidth = tests[i].padded;
++        ret = SystemParametersInfoW( SPI_SETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0 );
++        ok( ret, "SystemParametersInfoW failed\n" );
++        check_border( __LINE__, tests[i].new_border, tests[i].new_padded );
++        winetest_pop_context();
++    }
++
++    ret = SystemParametersInfoW( SPI_SETNONCLIENTMETRICS, sizeof(orig), &orig, 0 );
++    ok( ret, "SystemParametersInfoW failed\n" );
++    check_border( __LINE__, orig.iBorderWidth, orig.iPaddedBorderWidth );
++}
++
++/* the fonts as the very first thing a program asks user32 for, from one or several threads */
++static DWORD WINAPI first_call_thread( void *arg )
++{
++    NONCLIENTMETRICSW ncm = { .cbSize = sizeof(ncm) };
++    LOGFONTW font = { 0 };
++    BOOL ret;
++
++    if (arg) WaitForSingleObject( arg, INFINITE );
++    ret = SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0 );
++    ok( ret, "SystemParametersInfoW failed\n" );
++    ok( ncm.lfCaptionFont.lfFaceName[0], "no name for the caption font\n" );
++    ok( ncm.lfSmCaptionFont.lfFaceName[0], "no name for the small caption font\n" );
++    ok( ncm.lfMenuFont.lfFaceName[0], "no name for the menu font\n" );
++    ok( ncm.lfStatusFont.lfFaceName[0], "no name for the status font\n" );
++    ok( ncm.lfMessageFont.lfFaceName[0], "no name for the message font\n" );
++    ret = SystemParametersInfoW( SPI_GETICONTITLELOGFONT, sizeof(font), &font, 0 );
++    ok( ret, "SystemParametersInfoW failed\n" );
++    ok( font.lfFaceName[0], "no name for the icon title font\n" );
++    return 0;
++}
++
++static void test_first_call_child( unsigned int count )
++{
++    HANDLE threads[8], event;
++    unsigned int i;
++    DWORD ret;
++
++    if (count == 1)
++    {
++        first_call_thread( NULL );
++        return;
++    }
++    event = CreateEventW( NULL, TRUE, FALSE, NULL );
++    for (i = 0; i < count; i++) threads[i] = CreateThread( NULL, 0, first_call_thread, event, 0, NULL );
++    SetEvent( event );
++    ret = WaitForMultipleObjects( count, threads, TRUE, 20000 );
++    ok( ret < count, "the threads did not end, got %#lx\n", ret );
++    for (i = 0; i < count; i++) CloseHandle( threads[i] );
++    CloseHandle( event );
++}
++
++static void test_first_call( char **argv )
++{
++    static const unsigned int counts[] = { 1, 8 };
++    PROCESS_INFORMATION info;
++    char cmdline[MAX_PATH];
++    unsigned int i;
++    DWORD ret;
++
++    for (i = 0; i < ARRAY_SIZE(counts); i++)
++    {
++        STARTUPINFOA startup = { .cb = sizeof(startup) };
++
++        sprintf( cmdline, "\"%s\" sysparams first_call %u", argv[0], counts[i] );
++        ret = CreateProcessA( NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &info );
++        ok( ret, "CreateProcess failed, error %lu\n", GetLastError() );
++        if (!ret) continue;
++        ret = WaitForSingleObject( info.hProcess, 30000 );
++        ok( !ret, "%u threads: the process hangs\n", counts[i] );
++        if (ret) TerminateProcess( info.hProcess, 1 );
++        else wait_child_process( &info );
++        CloseHandle( info.hThread );
++        CloseHandle( info.hProcess );
++    }
++}
++
+ START_TEST(sysparams)
+ {
+     int argc;
+@@ -4712,6 +4893,14 @@ START_TEST(sysparams)
+     pAreDpiAwarenessContextsEqual = (void*)GetProcAddress(hdll, "AreDpiAwarenessContextsEqual");
+     pGetDpiFromDpiAwarenessContext = (void*)GetProcAddress(hdll, "GetDpiFromDpiAwarenessContext");
+ 
++    argc = winetest_get_mainargs(&argv);
++    if (argc > 3 && !strcmp( argv[2], "first_call" ))
++    {
++        /* before any other call into user32 */
++        test_first_call_child( atoi( argv[3] ) );
++        return;
++    }
++
+     hInstance = GetModuleHandleA( NULL );
+     hdc = GetDC(0);
+     dpi = GetDeviceCaps( hdc, LOGPIXELSY);
+@@ -4722,7 +4911,6 @@ START_TEST(sysparams)
+     if (!SystemParametersInfoA( SPI_SETBEEP, TRUE, 0, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE ) &&
+         GetLastError()==ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION) return;
+ 
+-    argc = winetest_get_mainargs(&argv);
+     strict=(argc >= 3 && strcmp(argv[2],"strict")==0);
+ 
+     if (argc > 3 && !strcmp( argv[2], "SetProcessDpiAwarenessContext" ))
+@@ -4733,7 +4921,9 @@ START_TEST(sysparams)
+ 
+     trace("dpi %d real_dpi %d, strict %d\n", dpi, real_dpi, strict);
+ 
++    test_first_call( argv );
+     test_LOGFONT_charset();
++    test_padded_border();
+ 
+     trace("testing GetSystemMetrics with your current desktop settings\n");
+     test_GetSystemMetrics( );
+diff --git a/dlls/uxtheme/msstyles.c b/dlls/uxtheme/msstyles.c
+index 3628bd7..adaafd2 100644
+--- a/dlls/uxtheme/msstyles.c
++++ b/dlls/uxtheme/msstyles.c
+@@ -778,8 +778,9 @@ static inline void parse_init_nonclient (struct PARSENONCLIENTSTATE* state)
+ 
+     memset (state, 0, sizeof (*state));
+     state->metrics.cbSize = sizeof (NONCLIENTMETRICSW);
+-    SystemParametersInfoW (SPI_GETNONCLIENTMETRICS, sizeof (NONCLIENTMETRICSW),
+-        &state->metrics, 0);
++    /* the variant with a DPI has the padded border on its own for every program */
++    SystemParametersInfoForDpi (SPI_GETNONCLIENTMETRICS, sizeof (NONCLIENTMETRICSW),
++        &state->metrics, 0, USER_DEFAULT_SCREEN_DPI);
+     SystemParametersInfoW (SPI_GETICONTITLELOGFONT, sizeof (LOGFONTW),
+         &state->iconTitleFont, 0);
+ 
+diff --git a/dlls/uxtheme/system.c b/dlls/uxtheme/system.c
+index f05e314..45b39bf 100644
+--- a/dlls/uxtheme/system.c
++++ b/dlls/uxtheme/system.c
+@@ -259,8 +259,9 @@ static BOOL UXTHEME_GetSystemMetrics(struct system_metrics *metrics)
+ 
+     memset(&metrics->non_client_metrics, 0, sizeof(metrics->non_client_metrics));
+     metrics->non_client_metrics.cbSize = sizeof(metrics->non_client_metrics);
+-    if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics->non_client_metrics),
+-                               &metrics->non_client_metrics, 0))
++    /* the variant with a DPI has the padded border on its own for every program */
++    if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics->non_client_metrics),
++                                    &metrics->non_client_metrics, 0, USER_DEFAULT_SCREEN_DPI))
+         goto done;
+     memset(&metrics->icon_title_font, 0, sizeof(metrics->icon_title_font));
+     if (!SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(metrics->icon_title_font),
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index ff62dbd..78feff6 100644
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -6199,100 +6199,71 @@ static void normalize_nonclientmetrics( NONCLIENTMETRICSW *pncm)
+     release_display_dc( hdc );
+ }
+ 
+-/* load a font (binary) parameter from the registry */
+-/* NEUTRON sysfont-entry-lock: load_entry() marks an entry loaded as soon as it has read the registry, but a font
+- * entry is only complete once get_font_entry() has converted the height and looked up the face's full name (a font
+- * enumeration). A second thread asking in that window got the entry with an EMPTY face name: SPI_GETNONCLIENTMETRICS
+- * returned lfMessageFont / lfMenuFont / lfStatusFont with lfFaceName "" (lab probe: a different entry in each of 5
+- * starts of one prefix). Windows never returns an empty face. The font entries are loaded, read and written under
+- * one lock. Kill switch NEUTRON_SYSFONT_ENTRY_LOCK=0. */
+-static pthread_mutex_t sysfont_entry_lock = PTHREAD_MUTEX_INITIALIZER;
+-static BOOL neutron_sysfont_entry_lock(void)
+-{
+-    static int on = -1;
+-    if (on < 0)
+-    {
+-        const char *e = getenv( "NEUTRON_SYSFONT_ENTRY_LOCK" );
+-        on = !(e && e[0] == '0');
+-        if (!on) ERR( "neutron-gateresolved: NEUTRON_SYSFONT_ENTRY_LOCK = 0 (environment)\n" );
+-    }
+-    return on;
+-}
+-
+-static BOOL get_font_entry_unlocked( union sysparam_all_entry *entry, UINT int_param, void *ptr_param, UINT dpi );
++/* Any thread can ask for a font at any time, and must never see an entry that is only half filled in. So an entry is
++ * put together in a copy and stored in one go. The lock is not held while the name is looked up: that can load the
++ * display driver, which asks for the same fonts itself. */
++static pthread_mutex_t font_entry_lock = PTHREAD_MUTEX_INITIALIZER;
+ 
++/* load a font (binary) parameter from the registry */
+ static BOOL get_font_entry( union sysparam_all_entry *entry, UINT int_param, void *ptr_param, UINT dpi )
+ {
+-    BOOL ret;
+-
+-    if (!neutron_sysfont_entry_lock()) return get_font_entry_unlocked( entry, int_param, ptr_param, dpi );
+-    pthread_mutex_lock( &sysfont_entry_lock );
+-    ret = get_font_entry_unlocked( entry, int_param, ptr_param, dpi );
+-    pthread_mutex_unlock( &sysfont_entry_lock );
+-    return ret;
+-}
+-
+-static BOOL get_font_entry_unlocked( union sysparam_all_entry *entry, UINT int_param, void *ptr_param, UINT dpi )
+-{
++    union sysparam_all_entry copy;
+     LOGFONTW font;
+ 
+     if (!ptr_param) return FALSE;
+ 
+-    if (!entry->hdr.loaded)
++    pthread_mutex_lock( &font_entry_lock );
++    copy = *entry;
++    pthread_mutex_unlock( &font_entry_lock );
++
++    if (!copy.hdr.loaded)
+     {
+-        switch (load_entry( &entry->hdr, &font, sizeof(font) ))
++        switch (load_entry( &copy.hdr, &font, sizeof(font) ))
+         {
+         case sizeof(font):
+             font.lfCharSet = DEFAULT_CHARSET;
+             if (font.lfHeight > 0) /* positive height value means points ( inch/72 ) */
+                 font.lfHeight = -muldiv( font.lfHeight, USER_DEFAULT_SCREEN_DPI, 72 );
+-            entry->font.val = font;
++            copy.font.val = font;
+             break;
+         case sizeof(LOGFONT16): /* win9x-winME format */
+-            logfont16to32( (LOGFONT16 *)&font, &entry->font.val );
+-            entry->font.val.lfCharSet = DEFAULT_CHARSET;
+-            if (entry->font.val.lfHeight > 0)
+-                entry->font.val.lfHeight = -muldiv( entry->font.val.lfHeight, USER_DEFAULT_SCREEN_DPI, 72 );
++            logfont16to32( (LOGFONT16 *)&font, &copy.font.val );
++            copy.font.val.lfCharSet = DEFAULT_CHARSET;
++            if (copy.font.val.lfHeight > 0)
++                copy.font.val.lfHeight = -muldiv( copy.font.val.lfHeight, USER_DEFAULT_SCREEN_DPI, 72 );
+             break;
+         default:
+             WARN( "Unknown format in key %s value %s\n",
+-                  debugstr_a( parameter_key_names[entry->hdr.base_key] ),
+-                  debugstr_a( entry->hdr.regval ));
++                  debugstr_a( parameter_key_names[copy.hdr.base_key] ),
++                  debugstr_a( copy.hdr.regval ));
+             /* fall through */
+         case 0: /* use the default GUI font */
+             NtGdiExtGetObjectW( GetStockObject( DEFAULT_GUI_FONT ), sizeof(font), &font );
+             font.lfCharSet = DEFAULT_CHARSET;
+             font.lfHeight = map_from_system_dpi( font.lfHeight );
+-            font.lfWeight = entry->font.weight;
+-            entry->font.val = font;
++            font.lfWeight = copy.font.weight;
++            copy.font.val = font;
+             break;
+         }
+-        get_real_fontname( &entry->font.val, entry->font.fullname );
+-        entry->hdr.loaded = TRUE;
++        get_real_fontname( &copy.font.val, copy.font.fullname );
++        copy.hdr.loaded = TRUE;
++
++        pthread_mutex_lock( &font_entry_lock );
++        if (entry->hdr.loaded) copy = *entry;  /* another thread was faster, or has set a new font */
++        else *entry = copy;
++        pthread_mutex_unlock( &font_entry_lock );
+     }
+-    font = entry->font.val;
++    font = copy.font.val;
+     font.lfHeight = map_to_dpi( font.lfHeight, dpi );
+-    lstrcpyW( font.lfFaceName, entry->font.fullname );
++    lstrcpyW( font.lfFaceName, copy.font.fullname );
+     *(LOGFONTW *)ptr_param = font;
+     return TRUE;
+ }
+ 
+-static BOOL set_font_entry_unlocked( union sysparam_all_entry *entry, UINT int_param, void *ptr_param, UINT flags );
+-
+ /* set a font (binary) parameter in the registry */
+ static BOOL set_font_entry( union sysparam_all_entry *entry, UINT int_param, void *ptr_param, UINT flags )
+ {
+-    BOOL ret;
+-
+-    if (!neutron_sysfont_entry_lock()) return set_font_entry_unlocked( entry, int_param, ptr_param, flags );
+-    pthread_mutex_lock( &sysfont_entry_lock );  /* NEUTRON sysfont-entry-lock: see get_font_entry */
+-    ret = set_font_entry_unlocked( entry, int_param, ptr_param, flags );
+-    pthread_mutex_unlock( &sysfont_entry_lock );
+-    return ret;
+-}
+-
+-static BOOL set_font_entry_unlocked( union sysparam_all_entry *entry, UINT int_param, void *ptr_param, UINT flags )
+-{
++    WCHAR fullname[LF_FACESIZE];
+     LOGFONTW font;
+     WCHAR *ptr;
+ 
+@@ -6304,9 +6275,13 @@ static BOOL set_font_entry_unlocked( union sysparam_all_entry *entry, UINT int_p
+     if (font.lfHeight < 0) font.lfHeight = map_from_system_dpi( font.lfHeight );
+ 
+     if (!save_entry( &entry->hdr, &font, sizeof(font), REG_BINARY, flags )) return FALSE;
++    get_real_fontname( &font, fullname );
++
++    pthread_mutex_lock( &font_entry_lock );
+     entry->font.val = font;
+-    get_real_fontname( &entry->font.val, entry->font.fullname );
++    lstrcpyW( entry->font.fullname, fullname );
+     entry->hdr.loaded = TRUE;
++    pthread_mutex_unlock( &font_entry_lock );
+     return TRUE;
+ }
+ 
+@@ -6451,7 +6426,7 @@ static TWIPS_ENTRY( ICONHORIZONTALSPACING, -1125, METRICS_KEY, "IconSpacing" );
+ static TWIPS_ENTRY( ICONVERTICALSPACING, -1125, METRICS_KEY, "IconVerticalSpacing" );
+ static TWIPS_ENTRY( MENUHEIGHT, -270, METRICS_KEY, "MenuHeight" );
+ static TWIPS_ENTRY( MENUWIDTH, -270, METRICS_KEY, "MenuWidth" );
+-static TWIPS_ENTRY( PADDEDBORDERWIDTH, 0, METRICS_KEY, "PaddedBorderWidth" );
++static TWIPS_ENTRY( PADDEDBORDERWIDTH, -60, METRICS_KEY, "PaddedBorderWidth" );
+ static TWIPS_ENTRY( SCROLLHEIGHT, -240, METRICS_KEY, "ScrollHeight" );
+ static TWIPS_ENTRY( SCROLLWIDTH, -240, METRICS_KEY, "ScrollWidth" );
+ static TWIPS_ENTRY( SMCAPTIONHEIGHT, -225, METRICS_KEY, "SmCaptionHeight" );
+@@ -6621,36 +6596,24 @@ static union sysparam_all_entry * const default_entries[] =
+     (union sysparam_all_entry *)&entry_AUDIODESC_ON,
+ };
+ 
+-/* NEUTRON padded-border. WHAT HE SAW (Photoshop 2027, KDE Plasma Wayland, his Windows 11 PC = known-good): "there is still
+- * some mismatched edge thickness around the corners and the bottom bar going inward too". Photoshop's window (AdobeOwl,
+- * Windows 11 DWM title bar) paints its content background inset by SM_CXSIZEFRAME + SM_CXPADDEDBORDER and places its
+- * docks at a fixed 7 px (168 dpi). Wine never implemented SM_CXPADDEDBORDER (0; every prefix also carries Wine's
+- * "PaddedBorderWidth"="0"), so the background began 2 px left of the left dock and 2 px right of the right one: a dark
+- * 2 px strip inside the light frame on both sides, from 12 px below the title bar to 27 px above the bottom, where the
+- * frame stepped back to its full width (lab, 168 dpi, 241 and 241fx alike).
+- * WINDOWS: SM_CXPADDEDBORDER and NONCLIENTMETRICS.iPaddedBorderWidth are the "PaddedBorderWidth" value, default -60
+- * twips = 4 px at 96 dpi; his Windows 11 (216 dpi, probe dwmcap2): AdjustWindowRectExForDpi frame 14 = SM_CXSIZEFRAME 5
+- * + SM_CXPADDEDBORDER 9.
+- * HERE: both report the registry value when it is not 0, else Windows' default (-60 twips) at the asked dpi. Restored
+- * frames Wine computes stay as they were. SM_CXMAXIMIZED/SM_CYMAXIMIZED already add the padded border, so a maximized
+- * window now has Windows' overhang (12 px at 168 dpi, was 5): lab probe cf.exe, a standard window's client = the work
+- * area before and after, a Chromium-style window (own WM_NCCALCSIZE, maximized inset SM_CXSIZEFRAME +
+- * SM_CXPADDEDBORDER) = the work area before and after. Kill switch: NEUTRON_PADDED_BORDER=0 (the metric 0 and
+- * NONCLIENTMETRICS the registry value, as before). */
+-static BOOL neutron_padded_border_on(void)
++/* Windows Vista added a second, padded part to the frame of a window. Programs that are marked for an older Windows
++ * don't know it. They get it as a part of the border, except from the functions that take a DPI, which are newer. */
++static BOOL knows_padded_border(void)
+ {
+-    static int on = -1;
+-    if (on < 0) { const char *e = getenv( "NEUTRON_PADDED_BORDER" ); on = !(e && e[0] == '0'); }
+-    return on;
++    return NtCurrentTeb()->Peb->ImageSubSystemMajorVersion >= 6;
+ }
+ 
+-static UINT neutron_padded_border( UINT dpi )
++static UINT get_padded_border( UINT dpi )
+ {
+-    UINT val = 0;
++    int val = 0;
+ 
+     get_entry_dpi( &entry_PADDEDBORDERWIDTH, 0, &val, dpi );
+-    if (val) return val;
+-    return muldiv( 60, dpi, 1440 );
++    return max( val, 0 );
++}
++
++static BOOL is_nonclient_metrics_size( const NONCLIENTMETRICSW *metrics )
++{
++    return metrics->cbSize == sizeof(*metrics) || metrics->cbSize == FIELD_OFFSET( NONCLIENTMETRICSW, iPaddedBorderWidth );
+ }
+ 
+ /***********************************************************************
+@@ -6857,7 +6820,7 @@ BOOL WINAPI NtUserSystemParametersInfoForDpi( UINT action, UINT val, PVOID ptr,
+     {
+         NONCLIENTMETRICSW *ncm = ptr;
+ 
+-        if (!ncm) break;
++        if (!ncm || ncm->cbSize != sizeof(*ncm)) break;
+         ret = get_entry_dpi( &entry_BORDER, 0, &ncm->iBorderWidth, dpi ) &&
+               get_entry_dpi( &entry_SCROLLWIDTH, 0, &ncm->iScrollWidth, dpi ) &&
+               get_entry_dpi( &entry_SCROLLHEIGHT, 0, &ncm->iScrollHeight, dpi ) &&
+@@ -6872,11 +6835,7 @@ BOOL WINAPI NtUserSystemParametersInfoForDpi( UINT action, UINT val, PVOID ptr,
+               get_entry_dpi( &entry_MENULOGFONT, 0, &ncm->lfMenuFont, dpi ) &&
+               get_entry_dpi( &entry_STATUSLOGFONT, 0, &ncm->lfStatusFont, dpi ) &&
+               get_entry_dpi( &entry_MESSAGELOGFONT, 0, &ncm->lfMessageFont, dpi );
+-        if (ret && ncm->cbSize == sizeof(NONCLIENTMETRICSW))
+-        {
+-            if (neutron_padded_border_on()) ncm->iPaddedBorderWidth = neutron_padded_border( dpi );  /* NEUTRON padded-border */
+-            else ret = get_entry_dpi( &entry_PADDEDBORDERWIDTH, 0, &ncm->iPaddedBorderWidth, dpi );
+-        }
++        if (ret) ncm->iPaddedBorderWidth = get_padded_border( dpi );
+         normalize_nonclientmetrics( ncm );
+         break;
+     }
+@@ -6968,7 +6927,7 @@ BOOL WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT w
+         if (*(INT*)ptr < 1) *(INT*)ptr = 1;
+         break;
+     case SPI_SETBORDER:
+-        ret = set_entry( &entry_BORDER, val, ptr, winini );
++        ret = set_entry( &entry_BORDER, max( (int)val, 1 ), ptr, winini );
+         break;
+     case SPI_GETKEYBOARDSPEED:
+         ret = get_entry( &entry_KEYBOARDSPEED, val, ptr );
+@@ -7080,12 +7039,10 @@ BOOL WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT w
+     case SPI_GETNONCLIENTMETRICS:
+     {
+         NONCLIENTMETRICSW *nm = ptr;
+-        int padded_border;
+ 
+-        if (!ptr) return FALSE;
++        if (!ptr || !is_nonclient_metrics_size( nm )) return FALSE;
+ 
+         ret = get_entry( &entry_BORDER, 0, &nm->iBorderWidth ) &&
+-              get_entry( &entry_PADDEDBORDERWIDTH, 0, &padded_border ) &&
+               get_entry( &entry_SCROLLWIDTH, 0, &nm->iScrollWidth ) &&
+               get_entry( &entry_SCROLLHEIGHT, 0, &nm->iScrollHeight ) &&
+               get_entry( &entry_CAPTIONWIDTH, 0, &nm->iCaptionWidth ) &&
+@@ -7099,25 +7056,38 @@ BOOL WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT w
+               get_entry( &entry_MENULOGFONT, 0, &nm->lfMenuFont ) &&
+               get_entry( &entry_STATUSLOGFONT, 0, &nm->lfStatusFont ) &&
+               get_entry( &entry_MESSAGELOGFONT, 0, &nm->lfMessageFont );
++        normalize_nonclientmetrics( nm );
+         if (ret)
+         {
+-            nm->iBorderWidth += padded_border;
+-            if (nm->cbSize == sizeof(NONCLIENTMETRICSW)) nm->iPaddedBorderWidth = 0;
++            int padded_border = get_padded_border( get_system_dpi() );
++
++            if (!knows_padded_border())
++            {
++                nm->iBorderWidth += padded_border;
++                padded_border = 0;
++            }
++            if (nm->cbSize == sizeof(*nm)) nm->iPaddedBorderWidth = padded_border;
+         }
+-        normalize_nonclientmetrics( nm );
+         break;
+     }
+     case SPI_SETNONCLIENTMETRICS:
+     {
+         LPNONCLIENTMETRICSW nm = ptr;
+-        int padded_border;
+ 
+-        if (nm && (nm->cbSize == sizeof(NONCLIENTMETRICSW) ||
+-                     nm->cbSize == FIELD_OFFSET(NONCLIENTMETRICSW, iPaddedBorderWidth)))
++        if (nm && is_nonclient_metrics_size( nm ))
+         {
+-            get_entry( &entry_PADDEDBORDERWIDTH, 0, &padded_border );
++            int border = max( nm->iBorderWidth, 1 ), padded_border;
++
++            if (nm->cbSize == sizeof(*nm)) padded_border = max( nm->iPaddedBorderWidth, 0 );
++            else
++            {
++                /* the border is the whole frame here, keep as much of it padded as before */
++                padded_border = min( get_padded_border( get_system_dpi() ), border - 1 );
++                border -= padded_border;
++            }
+ 
+-            ret = set_entry( &entry_BORDER, nm->iBorderWidth - padded_border, NULL, winini ) &&
++            ret = set_entry( &entry_BORDER, border, NULL, winini ) &&
++                  set_entry( &entry_PADDEDBORDERWIDTH, padded_border, NULL, winini ) &&
+                   set_entry( &entry_SCROLLWIDTH, nm->iScrollWidth, NULL, winini ) &&
+                   set_entry( &entry_SCROLLHEIGHT, nm->iScrollHeight, NULL, winini ) &&
+                   set_entry( &entry_CAPTIONWIDTH, nm->iCaptionWidth, NULL, winini ) &&
+@@ -7816,8 +7786,8 @@ int get_system_metrics( int index )
+         ncm.cbSize = sizeof(ncm);
+         NtUserSystemParametersInfo( SPI_GETNONCLIENTMETRICS, 0, &ncm, 0 );
+         return ncm.iMenuHeight + 1;
+-    case SM_CXPADDEDBORDER:  /* NEUTRON padded-border */
+-        return neutron_padded_border_on() ? neutron_padded_border( get_system_dpi() ) : 0;
++    case SM_CXPADDEDBORDER:
++        return knows_padded_border() ? get_padded_border( get_system_dpi() ) : 0;
+     case SM_CXFULLSCREEN:
+         /* NEUTRON: as Windows, the primary work area's width (see get_primary_work_rect) */
+         if (get_primary_work_rect( get_thread_dpi(), &rect )) return rect.right - rect.left;
+@@ -7864,10 +7834,12 @@ int get_system_metrics( int index )
+     case SM_CXFRAME:
+         get_entry( &entry_BORDER, 0, &ret );
+         ret = max( ret, 1 );
++        if (!knows_padded_border()) ret += get_padded_border( get_system_dpi() );
+         return get_system_metrics( SM_CXDLGFRAME ) + ret;
+     case SM_CYFRAME:
+         get_entry( &entry_BORDER, 0, &ret );
+         ret = max( ret, 1 );
++        if (!knows_padded_border()) ret += get_padded_border( get_system_dpi() );
+         return get_system_metrics( SM_CYDLGFRAME ) + ret;
+     case SM_CXMINTRACK:
+         return get_system_metrics( SM_CXMIN );
+@@ -8084,8 +8056,8 @@ int get_system_metrics_for_dpi( int index, unsigned int dpi )
+         ncm.cbSize = sizeof(ncm);
+         NtUserSystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, 0, &ncm, 0, dpi );
+         return ncm.iCaptionHeight;
+-    case SM_CXPADDEDBORDER:  /* NEUTRON padded-border */
+-        return neutron_padded_border_on() ? neutron_padded_border( dpi ) : 0;
++    case SM_CXPADDEDBORDER:
++        return get_padded_border( dpi );
+     case SM_CXFRAME:
+         get_entry_dpi( &entry_BORDER, 0, &ret, dpi );
+         ret = max( ret, 1 );

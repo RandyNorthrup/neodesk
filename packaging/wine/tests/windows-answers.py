@@ -36,9 +36,12 @@ LIBRARIES = {
     "text-drawing": ["-lgdi32", "-lusp10"],
     "scaled-text": ["-lgdi32"],
     "attributes": ["-lntdll"],
+    "window-metrics": ["-Wl,--major-subsystem-version=6,--minor-subsystem-version=0"],
+    "window-metrics-old": ["-Wl,--major-subsystem-version=5,--minor-subsystem-version=2"],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
+SAME_SOURCE = {"window-metrics-old": "window-metrics"}
 
 
 def names_in(program: str) -> list[str]:
@@ -257,6 +260,24 @@ copy over a file: 0 1 2 3 4 5 6 7
 overwrite: 0 1 2 3 4 5 6 7
 replace a read-only file: 0 1 2 3 4 5 6 7
 """,
+    "window-metrics": """first call: border 1, padded border 4, fonts have names: 1
+without the padded border: border 1, padded border not touched, fonts have names: 1
+a wrong size: refused
+for 96 DPI: border 1, padded border 4, fonts have names: 1
+for 192 DPI: border 2, padded border 8, fonts have names: 1
+for 96 DPI without the padded border: refused
+frame 4, padded border 4
+for 192 DPI: frame 5, padded border 8
+""",
+    "window-metrics-old": """first call: border 5, padded border 0, fonts have names: 1
+without the padded border: border 5, padded border not touched, fonts have names: 1
+a wrong size: refused
+for 96 DPI: border 1, padded border 4, fonts have names: 1
+for 192 DPI: border 2, padded border 8, fonts have names: 1
+for 96 DPI without the padded border: refused
+frame 8, padded border 0
+for 192 DPI: frame 5, padded border 8
+""",
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.
 EMPTIED_BY_WINDOWS = re.compile("^(script|DelNode):$", re.MULTILINE)
@@ -272,7 +293,7 @@ def build(folder: Path) -> None:
         if compiler is None:
             sys.exit(f"windows-answers.py needs {architecture}-w64-mingw32-gcc")
         for name, libraries in LIBRARIES.items():
-            source = PROBES / f"{name}.c"
+            source = PROBES / f"{SAME_SOURCE.get(name, name)}.c"
             program = folder / f"{name}-{architecture}.exe"
             command = [compiler, "-Wall", "-Wextra", "-Werror", str(source), *libraries, "-o", str(program)]
             subprocess.run(command, check=True)  # noqa: S603
