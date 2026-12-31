@@ -240,6 +240,7 @@ struct ProtoClient {
     seat: Option<wl_seat::WlSeat>,
     vptr_mgr: Option<ZwlrVirtualPointerManagerV1>,
     pointer_presses: u32,
+    last_pointer_serial: u32,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
@@ -289,10 +290,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for ProtoClient {
         _: &QueueHandle<Self>,
     ) {
         if let wl_pointer::Event::Button {
-            state: wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed), ..
+            serial,
+            state: wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed),
+            ..
         } = event
         {
             state.pointer_presses += 1;
+            state.last_pointer_serial = serial;
         }
     }
 }
@@ -4597,12 +4601,143 @@ fn maximize_covers_work_area_and_restores_on_unmaximize_or_sibling_focus() -> Te
     surf_dlg.destroy();
     a.queue.roundtrip(&mut a.st)?;
 
-    // 4. Focus Terminal from dock/IPC: Editor leaves maximized automatically.
+    // 4. Focus Terminal from dock/IPC: tiles show while Editor keeps its stored maximized flag (`#304`).
     let term_win = client.windows()?.into_iter().find(|w| w.title == "Terminal").ok_or("missing Terminal window")?;
+    let ed_win = client.windows()?.into_iter().find(|w| w.title == "Editor").ok_or("missing Editor window")?;
     client.focus_window(&term_win)?;
     a.queue.roundtrip(&mut a.st)?;
-    assert!(!a.st.last_configure_states.contains(&max_state), "focusing sibling must unmaximize Editor");
+    assert!(!a.st.last_configure_states.contains(&max_state), "focusing non-maximized sibling must show tiles");
     assert_eq!(a.st.last_configure_size, (tiled_frame_a.2, tiled_frame_a.3));
+    // Test item 3a: acking the tile configure settles pending_tile_loc immediately even if client commits 8px smaller.
+    let _buf_a_slightly_small = commit_shm_buffer(&surf_a, &a.shm, &qh, tiled_frame_a.2 - 8, tiled_frame_a.3 - 8)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert_eq!(
+        frame_of(&client, "Editor")?.0,
+        tiled_frame_a.0,
+        "acked tile configure must relocate immediately without waiting for timeout"
+    );
+
+    // 5. Alt+Tab / Dock focus back to Editor brings it back maximized; maximizing Terminal too lets
+    //    Alt+Tab switch between two maximized windows with zero resize (`#304`).
+    client.focus_window(&ed_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(a.st.last_configure_states.contains(&max_state), "IPC focus back to Editor must restore maximized");
+    let _buf_max3 = commit_shm_buffer(&surf_a, &a.shm, &qh, 1280, 800)?;
+    a.queue.roundtrip(&mut a.st)?;
+    top_b.set_maximized();
+    b.queue.roundtrip(&mut b.st)?;
+    assert!(b.st.last_configure_states.contains(&max_state));
+    let _buf_b_max = commit_shm_buffer(&surf_b, &b.shm, &qh_b, 1280, 800)?;
+    b.queue.roundtrip(&mut b.st)?;
+    client.focus_window(&ed_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    b.queue.roundtrip(&mut b.st)?;
+    assert!(
+        a.st.last_configure_states.contains(&max_state) && b.st.last_configure_states.contains(&max_state),
+        "Alt+Tab between two maximized windows must keep both maximized"
+    );
+    assert_eq!(frame_of(&client, "Editor")?, (0, 0, 1280, 800));
+    assert_eq!(frame_of(&client, "Terminal")?, (0, 0, 1280, 800));
+
+    // Minimize maximized Editor, then restore via IPC: comes back maximized (`#304`).
+    client.minimise_window(&ed_win)?;
+    client.focus_window(&ed_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(
+        a.st.last_configure_states.contains(&max_state),
+        "restoring minimized maximized window must keep maximized"
+    );
+
+    // 6. Dragging a maximized window from the right part of its title bar restores and places it under the pointer (`#304`).
+    let vptr2 =
+        a.st.vptr_mgr.as_ref().ok_or("missing zwlr_virtual_pointer_manager_v1")?.create_virtual_pointer(None, &qh, ());
+    a.queue.roundtrip(&mut a.st)?;
+    vptr2.motion_absolute(70, 1000, 20, 1280, 800);
+    vptr2.frame();
+    vptr2.button(80, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr2.frame();
+    a.queue.roundtrip(&mut a.st)?;
+    let seat_a = a.st.seat.as_ref().ok_or("missing wl_seat")?;
+    top_a._move(seat_a, a.st.last_pointer_serial);
+    a.queue.roundtrip(&mut a.st)?;
+    let drag_frame = frame_of(&client, "Editor")?;
+    assert!(
+        drag_frame.0 > 300 && drag_frame.0 < 1000 && drag_frame.0 + tiled_frame_a.2 >= 1000,
+        "drag-unmaximize at x=1000 must jump restored window under pointer, got {drag_frame:?}"
+    );
+    vptr2.button(90, 0x110, wl_pointer::ButtonState::Released);
+    vptr2.frame();
+    a.queue.roundtrip(&mut a.st)?;
+
+    // 7. With Terminal unmaximized (tiles shown) and Editor maximized again -> focus Terminal (tiles shown)
+    //    -> clicking directly into Editor's visible tile clears Editor's stored maximized flag (`#304`).
+    top_b.unset_maximized();
+    b.queue.roundtrip(&mut b.st)?;
+    let _buf_b_tiled =
+        commit_shm_buffer(&surf_b, &b.shm, &qh_b, b.st.last_configure_size.0, b.st.last_configure_size.1)?;
+    b.queue.roundtrip(&mut b.st)?;
+    top_a.set_maximized();
+    a.queue.roundtrip(&mut a.st)?;
+    let _buf_a_max4 = commit_shm_buffer(&surf_a, &a.shm, &qh, 1280, 800)?;
+    a.queue.roundtrip(&mut a.st)?;
+    client.focus_window(&term_win)?;
+    a.queue.roundtrip(&mut a.st)?;
+    let _buf_a_tiled2 = commit_shm_buffer(&surf_a, &a.shm, &qh, tiled_frame_a.2, tiled_frame_a.3)?;
+    a.queue.roundtrip(&mut a.st)?;
+    let click_x = u32::try_from(tiled_frame_a.0 + tiled_frame_a.2 / 2)?;
+    let click_y = u32::try_from(tiled_frame_a.1 + tiled_frame_a.3 / 2)?;
+    vptr2.motion_absolute(100, click_x, click_y, 1280, 800);
+    vptr2.frame();
+    vptr2.button(110, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr2.frame();
+    vptr2.button(120, 0x110, wl_pointer::ButtonState::Released);
+    vptr2.frame();
+    a.queue.roundtrip(&mut a.st)?;
+    assert!(
+        !a.st.last_configure_states.contains(&max_state),
+        "clicking directly into a visible tile must clear the stored maximized flag"
+    );
+
+    // 8. Start a 3rd window maximized over two tiled windows; when a tiled sibling commits its
+    //    newly split buffer, `relocate_element` must NOT raise the sibling above the maximized window (`#304`).
+    let mut c = connect_proto(&runtime.join(wayland_name))?;
+    let qh_c = c.queue.handle();
+    let _ptr_c = c.st.seat.as_ref().ok_or("missing wl_seat")?.get_pointer(&qh_c, ());
+    let surf_c = c.comp.create_surface(&qh_c, ());
+    let xdg_c = c.wm.get_xdg_surface(&surf_c, &qh_c, ());
+    let top_c = xdg_c.get_toplevel(&qh_c, ());
+    top_c.set_title("StartMax".to_owned());
+    top_c.set_maximized();
+    surf_c.commit();
+    c.queue.roundtrip(&mut c.st)?;
+    assert_eq!(c.st.last_configure_size, (1280, 800));
+    let _buf_c = commit_shm_buffer(&surf_c, &c.shm, &qh_c, 1280, 800)?;
+    c.queue.roundtrip(&mut c.st)?;
+    // Sibling B now receives and commits its resized 3-window tile buffer AFTER StartMax is already on top.
+    b.queue.roundtrip(&mut b.st)?;
+    let _buf_b_resplit =
+        commit_shm_buffer(&surf_b, &b.shm, &qh_b, b.st.last_configure_size.0, b.st.last_configure_size.1)?;
+    b.queue.roundtrip(&mut b.st)?;
+    let c_presses_before = c.st.pointer_presses;
+    let b_frame = frame_of(&client, "Terminal")?;
+    let probe_x = u32::try_from(b_frame.0 + b_frame.2 / 2)?;
+    let probe_y = u32::try_from(b_frame.1 + b_frame.3 / 2)?;
+    vptr2.motion_absolute(130, probe_x, probe_y, 1280, 800);
+    vptr2.frame();
+    vptr2.button(140, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr2.frame();
+    vptr2.button(150, 0x110, wl_pointer::ButtonState::Released);
+    vptr2.frame();
+    a.queue.roundtrip(&mut a.st)?;
+    c.queue.roundtrip(&mut c.st)?;
+    assert!(
+        c.st.pointer_presses > c_presses_before,
+        "maximized window must stay above tiled sibling after sibling commits resized buffer"
+    );
+    vptr2.destroy();
+    top_c.destroy();
+    xdg_c.destroy();
+    surf_c.destroy();
 
     top_b.destroy();
     xdg_b.destroy();

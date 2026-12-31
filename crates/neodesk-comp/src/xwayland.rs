@@ -146,10 +146,21 @@ impl XwmHandler for NeoDeskComp {
     fn new_override_redirect_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
 
     fn map_window_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        let starts_maximized = surface.is_maximized()
+            || self.x11_active.as_ref().is_some_and(|x| x.window_wants_maximized(surface.window_id()));
+        if starts_maximized {
+            let _ = surface.set_maximized(true);
+        }
         let _ = surface.set_mapped(true);
         let work_area = self.usable_work_area();
         let current = surface.last_configure();
-        let geo = if current.size.w > 0 && current.size.h > 0 { current } else { work_area };
+        let geo = if starts_maximized {
+            work_area
+        } else if current.size.w > 0 && current.size.h > 0 {
+            current
+        } else {
+            work_area
+        };
         let _ = surface.configure(geo);
         let starts_minimised = surface.hints().is_some_and(|h| matches!(h.initial_state, Some(WmHintsState::Iconic)));
         self.register_window(Window::new_x11_window(surface.clone()));
@@ -255,7 +266,7 @@ impl XwmHandler for NeoDeskComp {
             }
         }
         if let Some(managed) = self.windows.iter().find(|m| m.is_visible() && m.window.x11_surface() == Some(&surface))
-            && (managed.maximized || managed.fullscreen)
+            && (managed.fullscreen || self.is_window_displayed_maximized(&managed.address))
             && !self.window_is_floating_child(managed)
             && let Some(rect) = managed.tile_rect
         {
@@ -276,7 +287,7 @@ impl XwmHandler for NeoDeskComp {
     ) {
         let found = self.space.elements().find(|w| w.x11_surface().is_some_and(|x| x == &surface)).cloned();
         if let Some(win) = found {
-            self.space.map_element(win, without_shadow(&surface, geometry).loc, false);
+            self.place_window_in_space(&win, without_shadow(&surface, geometry).loc);
         }
         self.needs_redraw = true;
     }
