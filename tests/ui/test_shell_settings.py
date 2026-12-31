@@ -33,6 +33,7 @@ from tests.ui.settings_scenery import (
     MONITORS,
     NM_BUS,
     NM_PATH,
+    PIPEWIRE_DUMP,
     RECORDING_S,
     TIMEDATE,
     TIMEDATE_PATH,
@@ -818,4 +819,101 @@ def test_dropdown_fields_announce_name_and_value_to_screen_readers(tmp_path: Pat
         )
         assert node(shell, "Resolution", ("combo box",)) is not None, (
             "Resolution combo box must retain its field name after switching monitor"
+        )
+
+
+def test_sound_app_volumes_keep_focus_on_same_stream_when_earlier_stream_ends(tmp_path: Path) -> None:
+    """When an earlier stream of the same app ends, focus and keyboard edits stay on the same stream (#362)."""
+    home = tmp_path / "home"
+    prepare_home(home)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    dump_path = tmp_path / "pw-dump.json"
+    events_path = tmp_path / "pactl-events"
+    events_path.write_text("", encoding="utf-8")
+
+    base_nodes = [
+        n
+        for n in json.loads(PIPEWIRE_DUMP.read_text(encoding="utf-8"))
+        if not (
+            isinstance(n, dict)
+            and ((n.get("info") or {}).get("props") or {}).get("media.class") == "Stream/Output/Audio"
+        )
+    ]
+
+    def stream_node(node_id: int) -> dict[str, Any]:
+        return {
+            "id": node_id,
+            "type": "PipeWire:Interface:Node",
+            "info": {
+                "props": {
+                    "media.class": "Stream/Output/Audio",
+                    "node.name": f"player-{node_id}",
+                    "application.name": "Player",
+                },
+                "params": {"Props": [{"volume": 1.0}, {"channelVolumes": [1.0, 1.0], "mute": False}]},
+            },
+        }
+
+    def write_streams(ids: list[int]) -> None:
+        tmp = dump_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(base_nodes + [stream_node(i) for i in ids]), encoding="utf-8")
+        tmp.replace(dump_path)
+
+    write_streams([71, 72, 73])
+    stand_ins = programs()
+    stand_ins["pw-dump"] = f"#!/bin/sh\ncat '{dump_path}'\n"
+    stand_ins["pactl"] = (
+        "#!/bin/sh\n"
+        'if [ "$1" = subscribe ]; then exec /usr/bin/python3 -u -c '
+        '\'import sys, time; f = open(sys.argv[1], encoding="utf-8")\n'
+        "while True:\n"
+        "    line = f.readline()\n"
+        '    if line: print(line, end="", flush=True)\n'
+        "    else: time.sleep(0.05)' "
+        f"'{events_path}'; fi\n"
+        "exit 0\n"
+    )
+    with (
+        scenery(tmp_path) as world,
+        running(
+            tmp_path,
+            CONFIG,
+            extra_env=world.env() | {"NEODESK_TEST_TOOLS": str(tools)},
+            programs=stand_ins,
+            prepare=world.prepare,
+        ) as shell,
+    ):
+        open_page(shell, "sound", "Output device")
+        assert wait_for(lambda: node(shell, "Advanced Sound settings") is not None)
+        assert shell.act("Advanced Sound settings")
+        assert wait_for(lambda: node(shell, "Player 2", ("slider",)) is not None)
+        assert wait_for(lambda: node(shell, "Player 3", ("slider",)) is not None)
+
+        # Focus Player 2 (stream 72) and nudge its volume down once.
+        tab_to(shell, "Player 2", ("slider",))
+        shell.key("Left")
+
+        def vol_targets() -> list[str]:
+            return [c[1] for c in calls(tools, "wpctl") if len(c) >= 3 and c[0] == "set-volume"]
+
+        assert wait_for(lambda: vol_targets() == ["72"]), f"expected stream 72 first: {vol_targets()!r}"
+
+        # Wait past SoundPage's 250 ms pw-dump snapshot TTL, then end stream 71 so streams 72 and 73 renumber.
+        time.sleep(0.35)
+        write_streams([72, 73])
+        with events_path.open("a", encoding="utf-8") as fh:
+            fh.write("Event 'remove' on sink-input #71\n")
+            fh.flush()
+
+        assert wait_for(lambda: node(shell, "Player 3", ("slider",)) is None), "Player 3 row disappeared"
+        assert wait_for(lambda: (f := focused_node(shell)) is not None and f["name"] == "Player 1"), (
+            f"focus did not stay on stream 72 as Player 1: {focused_node(shell)!r}"
+        )
+
+        # Pressing Left again with zero clicks must keep adjusting stream 72, never jumping to stream 73.
+        shell.key("Left")
+        assert wait_for(lambda: len(vol_targets()) >= 2), f"second Left never invoked wpctl: {vol_targets()!r}"
+        assert vol_targets() == ["72", "72"], (
+            f"after earlier stream ended, keyboard adjusted wrong stream: {vol_targets()!r}"
         )

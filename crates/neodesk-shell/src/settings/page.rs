@@ -1634,6 +1634,55 @@ impl Page {
         }
     }
 
+    /// Refresh a reused dynamic row's visible title, description, accessible name, and action text in place
+    /// when a keyed control's label or description changes (e.g., renumbered streams) without recreating its widget.
+    fn update_row_text(&self, view: &ControlView, focus_target: &gtk::Widget) {
+        let title = self.inner.row_labels.borrow().get(&view.id).cloned();
+        if let Some(title) = title.as_ref() {
+            if title.label().as_str() != view.label {
+                title.set_label(&view.label);
+            }
+            let existing_detail = self.inner.detail_labels.borrow().get(&view.id).cloned();
+            if !view.description.is_empty() {
+                if let Some(detail) = existing_detail {
+                    if detail.label().as_str() != view.description {
+                        detail.set_label(&view.description);
+                    }
+                    detail.set_visible(true);
+                } else if let Some(text_box) = title.parent().and_downcast::<gtk::Box>() {
+                    let compact = self.inner.compact.get();
+                    let detail = gtk::Label::builder()
+                        .label(view.description.as_str())
+                        .xalign(0.0)
+                        .wrap(true)
+                        .wrap_mode(gtk::pango::WrapMode::WordChar)
+                        .width_chars(if compact { 1 } else { -1 })
+                        .build();
+                    detail.add_css_class("settings-detail");
+                    text_box.append(&detail);
+                    self.inner.detail_labels.borrow_mut().insert(view.id, detail);
+                }
+            } else if let Some(detail) = existing_detail {
+                detail.set_label("");
+                detail.set_visible(false);
+            }
+        }
+        let description = (!view.description.is_empty()).then_some(view.description.as_str());
+        if let Some(dropdown) = focus_target.downcast_ref::<gtk::DropDown>()
+            && let Some(title) = title.as_ref()
+        {
+            a11y::dropdown_labelled_by(dropdown, title, description);
+        } else {
+            a11y::name(focus_target, &view.label, description);
+        }
+        if matches!(view.kind, Kind::Action { .. })
+            && let Some(button) = focus_target.downcast_ref::<gtk::Button>()
+            && button.label().as_deref() != Some(view.label.as_str())
+        {
+            button.set_label(&view.label);
+        }
+    }
+
     fn rebuild_group(&self, id: ControlId, views: &[ControlView]) {
         let (holder, empty, old_children, empty_label) = match self.inner.widgets.borrow().get(&id) {
             Some(Widget::Group { holder, empty, live_children, empty_label }) => (
@@ -1650,7 +1699,12 @@ impl Page {
         self.inner.anchors.borrow_mut().retain(|a| a.group_id != Some(id));
         let meta = self.inner.group_meta.borrow().get(&id).map(|m| (m.section.clone(), m.advanced, m.pinned));
         for view in views {
-            let (child_row, focus_target) = old_by_id.remove(&view.id).unwrap_or_else(|| self.build_row(view));
+            let (child_row, focus_target) = if let Some((row, focus)) = old_by_id.remove(&view.id) {
+                self.update_row_text(view, &focus);
+                (row, focus)
+            } else {
+                self.build_row(view)
+            };
             if let Some((section, advanced, pinned)) = &meta
                 && !view.label.trim().is_empty()
             {

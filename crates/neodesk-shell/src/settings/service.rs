@@ -626,7 +626,12 @@ impl Registry {
                             .get(&existing.id)
                             .is_some_and(|prev_ctrl| same_control_shape(prev_ctrl, &control))
                     });
-                let (child_id, view) = if reusable && let Some(existing) = old_by_key.remove(&key) {
+                let (child_id, view) = if reusable && let Some(mut existing) = old_by_key.remove(&key) {
+                    if existing.view.label != control.label() || existing.view.description != control.description() {
+                        control.label().clone_into(&mut existing.view.label);
+                        control.description().clone_into(&mut existing.view.description);
+                        structure_changed = true;
+                    }
                     built.controls.insert(existing.id, control);
                     reused_ids.insert(existing.id);
                     (existing.id, existing.view)
@@ -685,10 +690,12 @@ fn group_key(control: &Control) -> GroupKey {
     }
 }
 
-/// Whether two [`Control`]s produce identical GTK widgets (same label, description, and static kind configuration),
-/// so an existing widget and [`ControlId`] can be kept while its closures are refreshed.
+/// Whether two [`Control`]s produce compatible GTK widgets (same static kind configuration, plus matching
+/// label/description for unkeyed controls), so an existing widget and [`ControlId`] can be kept while its
+/// closures — and, for keyed controls, its label/description — are refreshed in place.
 fn same_control_shape(old: &Control, new: &Control) -> bool {
-    if old.label() != new.label() || old.description() != new.description() {
+    let keyed_match = old.key().is_some() && old.key() == new.key();
+    if !keyed_match && (old.label() != new.label() || old.description() != new.description()) {
         return false;
     }
     match (old, new) {
@@ -1305,14 +1312,12 @@ mod tests {
             advanced: Rc::new(Vec::new),
         };
         let registry = Registry::new(desktop, vec![spec], out);
-        let extract_ids = |effects: Vec<Effect>| {
+        let extract_views = |effects: &[Effect]| {
             effects
-                .into_iter()
+                .iter()
                 .find_map(|e| match e {
-                    Effect::Readings { readings, .. } => readings.into_iter().find_map(|(_, r)| match r {
-                        Ok(Value::Group { rebuilt, .. }) => {
-                            rebuilt.map(|views| views.into_iter().map(|v| v.id).collect::<Vec<_>>())
-                        }
+                    Effect::Readings { readings, .. } => readings.iter().find_map(|(_, r)| match r {
+                        Ok(Value::Group { rebuilt, .. }) => rebuilt.clone(),
                         _ => None,
                     }),
                     _ => None,
@@ -1321,16 +1326,26 @@ mod tests {
         };
 
         registry.handle(Command::Build("sound".to_owned()));
-        let ids1 = extract_ids(drain(&mut rx));
+        let ids1: Vec<_> = extract_views(&drain(&mut rx)).iter().map(|v| v.id).collect();
         assert_eq!(ids1.len(), 3);
 
-        // Stream 10 vanishes; streams 20 and 30 renumber from "Firefox 2"/"Firefox 3" to "Firefox 1"/"Firefox 2".
-        // Stream 10's old ControlId must retire rather than inheriting stream 20's setter.
+        // Stream 10 vanishes; streams 20 and 30 renumber to "Firefox 1"/"Firefox 2" while keeping their ControlIds.
         streams.borrow_mut().remove(0);
         registry.handle(Command::Refresh { page: "sound".to_owned(), editing: Vec::new() });
-        let ids2 = extract_ids(drain(&mut rx));
-        assert_eq!(ids2.len(), 2);
-        assert!(!ids2.contains(&ids1[0]));
+        let effects2 = drain(&mut rx);
+        let views2 = extract_views(&effects2);
+        assert_eq!(views2.iter().map(|v| v.id).collect::<Vec<_>>(), vec![ids1[1], ids1[2]]);
+        assert_eq!(views2.iter().map(|v| v.label.as_str()).collect::<Vec<_>>(), vec!["Firefox 1", "Firefox 2"]);
+        let search_labels: Vec<String> = effects2
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Effect::PageSearchItems { items, .. } => Some(items.iter().map(|i| i.label.clone()).collect()),
+                _ => None,
+            })
+            .expect("updated search items");
+        assert!(search_labels.contains(&"Firefox 1".to_owned()) && search_labels.contains(&"Firefox 2".to_owned()));
+        assert!(!search_labels.contains(&"Firefox 3".to_owned()));
 
         // A queued Set targeting vanished stream 10's old ControlId must be dropped, never mutating stream 20.
         registry.handle(Command::Set {
@@ -1340,7 +1355,17 @@ mod tests {
             editing: Vec::new(),
         });
         let _ = drain(&mut rx);
-        assert_eq!(written.borrow().as_slice(), Vec::<i64>::new());
+        assert!(written.borrow().is_empty());
+
+        // Subsequent Set on stream 20's preserved ControlId still mutates stream 20 (never stream 30).
+        registry.handle(Command::Set {
+            page: "sound".to_owned(),
+            control: ids1[1],
+            input: Input::Number(60.0),
+            editing: Vec::new(),
+        });
+        let _ = drain(&mut rx);
+        assert_eq!(written.borrow().as_slice(), &[20]);
     }
 
     #[test]
