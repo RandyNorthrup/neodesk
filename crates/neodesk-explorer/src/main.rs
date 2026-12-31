@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Randy Northrup
 
 //! `neodesk-explorer`: File Explorer's resident process (`neodesk-explorer.service` starts it; `neodesk explorer`
-//! reaches it through `$XDG_RUNTIME_DIR/neodesk-explorer.sock`, or starts it with `--open` when it is not running).
+//! reaches it through `$XDG_RUNTIME_DIR/neodesk-explorer.sock`, or with `--open`, which starts it when needed).
 //!
 //! It stays running with no window open, as `explorer.exe` does (Q18), so a key reaches a drawn window in a few
 //! milliseconds. SIGTERM and SIGINT end it cleanly (the socket is removed); if the compositor goes away, GTK closes
@@ -23,6 +23,7 @@ mod dnd;
 mod fonts;
 mod format_dialog;
 mod general_page;
+mod handover;
 mod home;
 mod icons;
 mod jobs;
@@ -57,12 +58,13 @@ mod window;
 
 use std::cell::RefCell;
 use std::os::fd::AsRawFd;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use neodesk_core::ipc::{self, Listening};
+use neodesk_core::ipc;
 use neodesk_core::paths;
 
 /// The application id (the branding rule: `org.neodesk.FileExplorer`).
@@ -166,20 +168,11 @@ fn main() -> ExitCode {
         Ok(socket) => socket,
         Err(err) => return fail(&err.to_string()),
     };
-    let listening = match Listening::at(&socket) {
-        Ok(listening) => Rc::new(listening),
-        Err(err) => {
-            // already running: hand the request over, as a second copy of explorer.exe would
-            if let Some(paths) = open {
-                let request =
-                    ipc::Request::new("open").with("paths", paths).with("started", started.unwrap_or_default());
-                return match ipc::call(&socket, &request, ipc::DEFAULT_TIMEOUT) {
-                    Ok(_) => ExitCode::SUCCESS,
-                    Err(refused) => fail(&refused.to_string()),
-                };
-            }
-            return fail(&err.to_string());
-        }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let listening = match handover::resident(&socket, open.as_deref(), &cwd, started) {
+        Ok(Some(listening)) => Rc::new(listening),
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(err) => return fail(&err.to_string()),
     };
     // File Explorer IS the `org.freedesktop.impl.portal.desktop.neodesk` backend: disable GTK's own portal client
     // before `gtk::init()` so it never deadlocks for 75 s waiting on `xdg-desktop-portal` to activate itself.

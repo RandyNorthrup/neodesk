@@ -112,8 +112,6 @@ const TERMINAL: &str = "neodesk-terminal";
 const COMP: &str = "neodesk-comp";
 /// The native Windows App Installer & Game Mode runtime manager (`neodesk compat`), beside this command.
 const COMPAT: &str = "neodesk-compat";
-/// What File Explorer is asked to do: open a window on the paths (none: Home).
-const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
 const EXPLORER_OPEN_OPTION: &str = "--open";
 
@@ -443,28 +441,11 @@ fn surface(dirs: &XdgDirs, request: Request) -> u8 {
     }
 }
 
-/// `path` as File Explorer is sent it: a URI (`scheme:…`) or an absolute path unchanged, anything else taken from
-/// `cwd`, as a shell user means it.
-fn absolute(path: &str, cwd: &Path) -> String {
-    let scheme = path.split_once(':').is_some_and(|(scheme, _)| {
-        let mut chars = scheme.chars();
-        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-    });
-    if scheme || path.starts_with('/') { path.to_owned() } else { cwd.join(path).display().to_string() }
-}
-
-/// File Explorer's `open` request for `paths`.
-fn explorer_request(paths: &[String], cwd: &Path) -> Request {
-    let sent: Vec<Value> = paths.iter().map(|p| Value::String(absolute(p, cwd))).collect();
-    Request::new(EXPLORER_OPEN).with("paths", Value::Array(sent))
-}
-
 /// Ask the resident File Explorer to open a window; when none is running, it starts here, in this process's place,
 /// and opens the window itself.
 fn explorer(dirs: &XdgDirs, paths: &[String]) -> u8 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    let request = explorer_request(paths, &cwd);
+    let request = ipc::open_request(paths, &cwd);
     let socket = match dirs.socket(ipc::EXPLORER_SOCKET) {
         Ok(socket) => socket,
         Err(err) => {
@@ -474,7 +455,7 @@ fn explorer(dirs: &XdgDirs, paths: &[String]) -> u8 {
     };
     match ipc::call(&socket, &with_start(request.clone()), UI_REQUEST_TIMEOUT) {
         Ok(_) => EXIT_OK,
-        Err(IpcError::Io(err)) if not_running(&err) => {
+        Err(err) if err.is_not_running() => {
             let sent = request.args.get("paths").and_then(Value::as_array).cloned().unwrap_or_default();
             let words: Vec<String> = std::iter::once(EXPLORER_OPEN_OPTION.to_owned())
                 .chain(sent.iter().filter_map(Value::as_str).map(str::to_owned))
@@ -496,10 +477,6 @@ fn timed_out(err: &io::Error) -> bool {
     matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
-fn not_running(err: &io::Error) -> bool {
-    matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
-}
-
 /// Toggle, enable, disable, or inspect NeoDesk Game Mode (`Super+G`).
 ///
 /// Routes through `neodesk-warm` so the frosted-glass Game Mode OSD pill appears alongside updating
@@ -516,7 +493,7 @@ fn game_mode_command(dirs: &XdgDirs, action: &str) -> u8 {
             }
             return EXIT_OK;
         }
-        Err(IpcError::Io(err)) if not_running(&err) => {}
+        Err(err) if err.is_not_running() => {}
         Err(IpcError::Io(err)) if timed_out(&err) => {
             complain("the warm host did not answer in time");
             return EXIT_FAILED;
@@ -567,7 +544,7 @@ fn osd(dirs: &XdgDirs, action: &str) -> u8 {
     match ipc::call(&socket, &with_start(Request::new("osd").with("action", action)), ipc::DEFAULT_TIMEOUT) {
         Ok(_) => EXIT_OK,
         // no desktop process: the native one makes the change itself, without a card
-        Err(IpcError::Io(err)) if not_running(&err) => beside(SHELL, &["osd".to_owned(), action.to_owned()]),
+        Err(err) if err.is_not_running() => beside(SHELL, &["osd".to_owned(), action.to_owned()]),
         Err(IpcError::Io(err)) if timed_out(&err) => {
             complain("the warm host did not answer in time");
             EXIT_FAILED
@@ -2962,25 +2939,6 @@ mod tests {
         ] {
             assert_eq!(parse(&words(line)), None, "{line:?}");
         }
-    }
-
-    #[test]
-    fn explorer_paths_are_sent_absolute_and_uris_as_given() {
-        let cwd = Path::new("/home/me/work");
-        assert_eq!(absolute("Documents", cwd), "/home/me/work/Documents");
-        assert_eq!(absolute("./a b/c", cwd), "/home/me/work/./a b/c");
-        assert_eq!(absolute("/etc", cwd), "/etc");
-        assert_eq!(absolute("file:///tmp/x", cwd), "file:///tmp/x");
-        assert_eq!(absolute("trash:///", cwd), "trash:///");
-        assert_eq!(absolute("sftp://host/srv", cwd), "sftp://host/srv");
-        assert_eq!(absolute(r"C:\home\me", cwd), r"C:\home\me", "File Explorer reads drive letters itself");
-        assert_eq!(absolute("1:2", cwd), "/home/me/work/1:2", "a scheme starts with a letter");
-        assert_eq!(absolute("a b:c", cwd), "/home/me/work/a b:c", "a scheme has no spaces");
-        assert_eq!(
-            explorer_request(&words("Pictures trash:///"), cwd),
-            Request::new("open").with("paths", serde_json::json!(["/home/me/work/Pictures", "trash:///"]))
-        );
-        assert_eq!(explorer_request(&[], cwd), Request::new("open").with("paths", serde_json::json!([])));
     }
 
     #[test]
