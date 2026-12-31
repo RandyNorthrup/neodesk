@@ -750,12 +750,33 @@ impl Settings {
             let index = self.inner.search_index.borrow();
             search::search(trimmed, &index, &PAGES)
         };
+        if self.inner.sidebar_stack.visible_child_name().as_deref() == Some("results")
+            && *self.inner.search_results.borrow() == results
+        {
+            return;
+        }
+        let selected_idx = self.inner.results_list.selected_row().and_then(|r| usize::try_from(r.index()).ok());
+        let had_focus = GtkWindowExt::focus(self.inner.surface.window()).is_some_and(|w| {
+            w == *self.inner.results_list.upcast_ref::<gtk::Widget>() || w.is_ancestor(&self.inner.results_list)
+        });
+        let next_selected =
+            preserve_selection_index(&self.inner.search_results.borrow(), selected_idx, &results, had_focus);
         self.clear_search_results_list();
         for result in &results {
             self.inner.results_list.append(&search_result_row(result));
         }
         *self.inner.search_results.borrow_mut() = results;
         self.inner.sidebar_stack.set_visible_child_name("results");
+        if let Some(row) =
+            next_selected.and_then(|idx| i32::try_from(idx).ok()).and_then(|i| self.inner.results_list.row_at_index(i))
+        {
+            self.inner.results_list.select_row(Some(&row));
+            if had_focus {
+                row.grab_focus();
+            }
+        } else if had_focus {
+            self.inner.search.grab_focus();
+        }
     }
 
     fn activate_search_result(&self, row: &gtk::ListBoxRow) {
@@ -1221,6 +1242,26 @@ fn search_result_row(result: &SearchResult) -> gtk::ListBoxRow {
     list_row
 }
 
+/// Pick which row in `next` should stay selected after a live search-results refresh (for example,
+/// when background pages finish indexing while the user is navigating `results_list` with the keyboard).
+fn preserve_selection_index(
+    prev: &[SearchResult],
+    prev_idx: Option<usize>,
+    next: &[SearchResult],
+    had_focus: bool,
+) -> Option<usize> {
+    let idx = prev_idx?;
+    if next.is_empty() {
+        return None;
+    }
+    if let Some(prev_item) = prev.get(idx)
+        && let Some(pos) = next.iter().position(|item| item == prev_item)
+    {
+        return Some(pos);
+    }
+    had_focus.then(|| idx.min(next.len() - 1))
+}
+
 /// Pure helper for [`Settings::asked`]: while a page is still reading to open Settings (`present == true`),
 /// a follow-up request sees Settings as open on that pending page.
 fn asked_state(is_open: bool, current: String, pending: Option<(bool, &str)>) -> (bool, String) {
@@ -1232,12 +1273,52 @@ fn asked_state(is_open: bool, current: String, pending: Option<(bool, &str)>) ->
 
 #[cfg(test)]
 mod tests {
-    use super::asked_state;
+    use super::{SearchResult, asked_state, preserve_selection_index};
+    use crate::settings::PAGES;
+    use crate::settings::view::SearchItem;
+
+    fn sample_setting(page_id: &str, label: &str) -> SearchResult {
+        SearchResult::Setting(SearchItem {
+            page_id: page_id.to_owned(),
+            page_title: page_id.to_owned(),
+            page_icon: "preferences-system-symbolic".to_owned(),
+            section: "General".to_owned(),
+            label: label.to_owned(),
+            description: String::new(),
+            advanced: false,
+        })
+    }
 
     #[test]
     fn pending_open_counts_as_open_for_follow_up_requests() {
         assert_eq!(asked_state(false, "appearance".to_owned(), Some((true, "dock"))), (true, "dock".to_owned()));
         assert_eq!(asked_state(false, "appearance".to_owned(), Some((false, "dock"))), (false, "dock".to_owned()));
         assert_eq!(asked_state(true, "appearance".to_owned(), None), (true, "appearance".to_owned()));
+    }
+
+    #[test]
+    fn preserve_selection_tracks_selected_item_across_background_index_updates() {
+        let a = SearchResult::Page(&PAGES[0]);
+        let b = sample_setting("display", "Text size");
+        let c = sample_setting("appearance", "Font scale");
+        let inserted = sample_setting("accessibility", "Large text");
+
+        let prev = vec![a.clone(), b.clone(), c.clone()];
+        let next = vec![a, inserted, b, c];
+
+        // Selected item `c` moved from index 2 to index 3 as a newly indexed page arrived.
+        assert_eq!(preserve_selection_index(&prev, Some(2), &next, true), Some(3));
+        assert_eq!(preserve_selection_index(&prev, Some(2), &next, false), Some(3));
+    }
+
+    #[test]
+    fn preserve_selection_clamps_only_when_results_list_had_focus() {
+        let prev = vec![sample_setting("display", "Text size"), sample_setting("sound", "Alert volume")];
+        let next = vec![sample_setting("network", "Wi-Fi")];
+
+        assert_eq!(preserve_selection_index(&prev, Some(1), &next, true), Some(0));
+        assert_eq!(preserve_selection_index(&prev, Some(1), &next, false), None);
+        assert_eq!(preserve_selection_index(&prev, Some(1), &[], true), None);
+        assert_eq!(preserve_selection_index(&prev, None, &next, true), None);
     }
 }
