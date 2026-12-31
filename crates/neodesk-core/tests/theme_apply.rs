@@ -51,7 +51,7 @@ fn home() -> Desktop {
 /// The user's files from the theme fixtures, and a small Papirus-Dark.
 fn desktop() -> Desktop {
     let desktop = home();
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/theme");
+    let fixtures = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/fixtures/theme");
     for (rel, fixture) in USER_FILES {
         let target = desktop.dirs.config_home.join(rel);
         fs::create_dir_all(target.parent().unwrap()).unwrap();

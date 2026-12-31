@@ -344,6 +344,15 @@ DRILLS = [
         r"indexer_runs_at_low_priority.*FAILED",
     ),
     Drill(
+        "rust-tests-read-their-own-tree",
+        "a Rust test reads the files of the tree it runs in, not of the tree it was compiled in",
+        "crates/neodesk-core/tests/conformance.rs",
+        'Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())',
+        'Path::new(env!("CARGO_MANIFEST_DIR"))',
+        _pytest("tests/unit/test_rust_tests.py"),
+        r"FAILED tests/unit/test_rust_tests.py::test_no_test_has_the_path_of_its_tree_built_in",
+    ),
+    Drill(
         "indexer-command-refusal",
         "`neodesk indexer rebuild` reports a refusal (an invalid config) as a message, not a traceback",
         "crates/neodesk-indexer/src/main.rs",
