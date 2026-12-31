@@ -230,6 +230,25 @@ pub fn this_process_started() -> Option<f64> {
     process_started("self", Path::new("/proc"))
 }
 
+/// The request that has File Explorer open `paths`, meant as in the folder `cwd`: the resident process runs in another
+/// one.
+#[must_use]
+pub fn open_request(paths: &[String], cwd: &Path) -> Request {
+    let sent: Vec<String> = paths.iter().map(|path| absolute(path, cwd)).collect();
+    Request::new("open").with("paths", sent)
+}
+
+/// `path` as File Explorer is sent it: a URI (`scheme:…`) or an absolute path unchanged, anything else taken from
+/// `cwd`, as a shell user means it.
+fn absolute(path: &str, cwd: &Path) -> String {
+    let scheme = path.split_once(':').is_some_and(|(scheme, _)| {
+        let mut chars = scheme.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    });
+    if scheme || path.starts_with('/') { path.to_owned() } else { cwd.join(path).display().to_string() }
+}
+
 /// Send `request` to the socket at `path` and return the result.
 ///
 /// # Errors
@@ -354,6 +373,25 @@ impl Drop for Listening {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_paths_are_sent_absolute_and_uris_as_given() {
+        let cwd = Path::new("/home/me/work");
+        assert_eq!(absolute("Documents", cwd), "/home/me/work/Documents");
+        assert_eq!(absolute("./a b/c", cwd), "/home/me/work/./a b/c");
+        assert_eq!(absolute("/etc", cwd), "/etc");
+        assert_eq!(absolute("file:///tmp/x", cwd), "file:///tmp/x");
+        assert_eq!(absolute("trash:///", cwd), "trash:///");
+        assert_eq!(absolute("sftp://host/srv", cwd), "sftp://host/srv");
+        assert_eq!(absolute(r"C:\home\me", cwd), r"C:\home\me", "File Explorer reads drive letters itself");
+        assert_eq!(absolute("1:2", cwd), "/home/me/work/1:2", "a scheme starts with a letter");
+        assert_eq!(absolute("a b:c", cwd), "/home/me/work/a b:c", "a scheme has no spaces");
+        assert_eq!(
+            open_request(&["Pictures".to_owned(), "trash:///".to_owned()], cwd),
+            Request::new("open").with("paths", json!(["/home/me/work/Pictures", "trash:///"]))
+        );
+        assert_eq!(open_request(&[], cwd), Request::new("open").with("paths", json!([])));
+    }
 
     #[test]
     fn messages_are_framed_as_python_frames_them() {

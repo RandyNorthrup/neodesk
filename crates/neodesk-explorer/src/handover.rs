@@ -23,13 +23,17 @@ const START_TIMEOUT: Duration = Duration::from_secs(20);
 const TRY_EVERY: Duration = Duration::from_millis(10);
 
 /// This process as the resident one, listening at `socket`. None when another one is: it has got the folders of `open`,
-/// which this process was `started` for.
+/// which this process was `started` for in the folder `cwd`.
 ///
 /// # Errors
 /// The socket can't be made, or what the other process says to the folders.
-pub fn resident(socket: &Path, open: Option<&[String]>, started: Option<f64>) -> Result<Option<Listening>, IpcError> {
-    let request =
-        open.map(|paths| Request::new("open").with("paths", paths).with("started", started.unwrap_or_default()));
+pub fn resident(
+    socket: &Path,
+    open: Option<&[String]>,
+    cwd: &Path,
+    started: Option<f64>,
+) -> Result<Option<Listening>, IpcError> {
+    let request = open.map(|paths| ipc::open_request(paths, cwd).with("started", started.unwrap_or_default()));
     if let Some(request) = &request
         && hand_over(socket, request, start_service)?
     {
@@ -149,6 +153,20 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_is_meant_from_where_the_command_was_given() {
+        let scratch = tempfile::tempdir().unwrap();
+        let socket = scratch.path().join("explorer.sock");
+        let (heard, requests) = mpsc::channel();
+        explorer(socket.clone(), Duration::ZERO, Ok(Value::Null), heard);
+        while !socket.exists() {
+            std::thread::sleep(TRY_EVERY);
+        }
+        let open = ["./Documents".to_owned(), "trash:///".to_owned()];
+        assert!(resident(&socket, Some(&open), Path::new("/home/me"), None).unwrap().is_none());
+        assert_eq!(requests.recv().unwrap()["paths"], serde_json::json!(["/home/me/./Documents", "trash:///"]));
+    }
+
+    #[test]
     fn without_a_service_this_process_is_the_resident_one() {
         let scratch = tempfile::tempdir().unwrap();
         assert!(!hand_over(&scratch.path().join("explorer.sock"), &Request::new("open"), || false).unwrap());
@@ -158,14 +176,15 @@ mod tests {
     fn a_service_that_finds_another_resident_process_ends_without_a_failure() {
         let scratch = tempfile::tempdir().unwrap();
         let socket = scratch.path().join("explorer.sock");
-        let first = resident(&socket, None, None).unwrap();
+        let cwd = Path::new("/");
+        let first = resident(&socket, None, cwd, None).unwrap();
         assert!(first.is_some());
-        assert!(resident(&socket, None, None).unwrap().is_none());
+        assert!(resident(&socket, None, cwd, None).unwrap().is_none());
         drop(first);
-        assert!(resident(&socket, None, None).unwrap().is_some());
+        assert!(resident(&socket, None, cwd, None).unwrap().is_some());
         let file = scratch.path().join("file");
         std::fs::write(&file, "").unwrap();
-        assert!(resident(&file.join("explorer.sock"), None, None).is_err());
+        assert!(resident(&file.join("explorer.sock"), None, cwd, None).is_err());
     }
 
     #[test]

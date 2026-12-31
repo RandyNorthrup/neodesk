@@ -58,6 +58,7 @@ mod window;
 
 use std::cell::RefCell;
 use std::os::fd::AsRawFd;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 
@@ -167,7 +168,8 @@ fn main() -> ExitCode {
         Ok(socket) => socket,
         Err(err) => return fail(&err.to_string()),
     };
-    let listening = match handover::resident(&socket, open.as_deref(), started) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let listening = match handover::resident(&socket, open.as_deref(), &cwd, started) {
         Ok(Some(listening)) => Rc::new(listening),
         Ok(None) => return ExitCode::SUCCESS,
         Err(err) => return fail(&err.to_string()),
