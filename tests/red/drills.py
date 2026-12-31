@@ -3478,6 +3478,15 @@ DRILLS = [
         r"the desktop goes on when an app ends",
     ),
     Drill(
+        "neodesk-comp-touch-cancel",
+        "neodesk-comp cancels a finger in the app that has it when a long press or a swipe takes that finger",
+        "crates/neodesk-comp/src/touch.rs",
+        "    for (slot, location) in state.touch_gestures.fingers() {",
+        "    for (slot, location) in state.touch_gestures.fingers().into_iter().skip(usize::MAX) {",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "touch::tests"),
+        r"canceled each time, and no finger lifted",
+    ),
+    Drill(
         "neodesk-comp-drm-preferred-mode",
         "neodesk-comp bare-metal DRM/KMS selects EDID preferred mode before higher-pixel non-preferred modes",
         "crates/neodesk-comp/src/drm.rs",

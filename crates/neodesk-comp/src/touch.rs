@@ -254,6 +254,11 @@ impl TouchGestureTracker {
         pinch_end
     }
 
+    /// Every finger that is down, and where it is.
+    fn fingers(&self) -> Vec<(TouchSlot, Point<f64, Logical>)> {
+        self.fingers.iter().map(|(slot, track)| (*slot, track.current)).collect()
+    }
+
     /// Cancel all active touch gesture tracking.
     pub fn on_cancel(&mut self) -> Option<PinchTransition> {
         self.fingers.clear();
@@ -363,14 +368,26 @@ fn emit_pinch_transition(state: &mut NeoDeskComp, transition: PinchTransition, t
     }
 }
 
+/// Take the fingers that are down away from the apps: an app that has one hears that its touch is canceled, and nothing
+/// more of it.
+fn cancel_in_apps(state: &mut NeoDeskComp) {
+    state.touch_slots.clear();
+    let Some(touch) = state.seat.get_touch() else {
+        return;
+    };
+    // smithay leaves out a finger that did nothing since the last frame, so each one moves to where it already is.
+    let time = u32::try_from(state.start_time.elapsed().as_millis()).unwrap_or(0);
+    for (slot, location) in state.touch_gestures.fingers() {
+        touch.motion(state, None, &MotionEvent { slot, location, time });
+    }
+    touch.cancel(state);
+}
+
 fn synthesize_right_click(state: &mut NeoDeskComp, location: Point<f64, Logical>) {
     if state.is_locked() {
         return;
     }
-    if let Some(touch) = state.seat.get_touch() {
-        touch.cancel(state);
-    }
-    state.touch_slots.clear();
+    cancel_in_apps(state);
     state.pointer_location = location;
     state.sync_cursor_surface_output();
     let under = crate::backend::surface_under(state, location);
@@ -440,10 +457,7 @@ pub(crate) fn motion<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchM
     if state.input_prefs.touch_gestures_enabled
         && let Some(act) = action
     {
-        if let Some(touch) = state.seat.get_touch() {
-            touch.cancel(state);
-        }
-        state.touch_slots.clear();
+        cancel_in_apps(state);
         execute_touch_action(state, act);
         state.needs_redraw = true;
         return;
@@ -476,12 +490,9 @@ pub(crate) fn up<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchUpEve
 
 /// The touch sequence was cancelled: every finger is gone.
 pub(crate) fn cancel(state: &mut NeoDeskComp) {
-    state.touch_slots.clear();
+    cancel_in_apps(state);
     if let Some(transition) = state.touch_gestures.on_cancel() {
         emit_pinch_transition(state, transition, 0);
-    }
-    if let Some(touch) = state.seat.get_touch() {
-        touch.cancel(state);
     }
 }
 
@@ -496,6 +507,7 @@ pub(crate) fn frame(state: &mut NeoDeskComp) {
 mod tests {
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
@@ -508,7 +520,7 @@ mod tests {
     use wayland_client::protocol::{
         wl_buffer, wl_compositor, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch,
     };
-    use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+    use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum};
     use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
     use super::*;
@@ -656,6 +668,7 @@ mod tests {
         Motion { x: f64, y: f64 },
         Up,
         Frame,
+        Canceled,
     }
 
     /// A real Wayland client with one window and a touch device.
@@ -725,6 +738,7 @@ mod tests {
                 wl_touch::Event::Motion { x, y, .. } => Touched::Motion { x, y },
                 wl_touch::Event::Up { .. } => Touched::Up,
                 wl_touch::Event::Frame => Touched::Frame,
+                wl_touch::Event::Cancel => Touched::Canceled,
                 _ => return,
             };
             state.touched.push(touched);
@@ -768,25 +782,28 @@ mod tests {
     wayland_client::delegate_noop!(Client: ignore wl_buffer::WlBuffer);
     wayland_client::delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
 
-    /// The client's side: map one 200x100 window, say so, then collect touch events until a finger lifted and its
-    /// frame closed.
-    fn run_client(stream: UnixStream, mapped: &mpsc::Sender<()>) -> Result<Vec<Touched>, String> {
+    fn connect(stream: UnixStream) -> Result<(Client, EventQueue<Client>), String> {
         let conn = Connection::from_socket(stream).map_err(|e| e.to_string())?;
         let mut queue = conn.new_event_queue::<Client>();
-        let qh = queue.handle();
-        let _registry = conn.display().get_registry(&qh, ());
+        let _registry = conn.display().get_registry(&queue.handle(), ());
         let mut client = Client::default();
         queue.roundtrip(&mut client).map_err(|e| e.to_string())?;
         queue.roundtrip(&mut client).map_err(|e| e.to_string())?;
         if client.touch.is_none() {
             return Err("the seat offers no touch device".to_owned());
         }
+        Ok((client, queue))
+    }
+
+    /// Map one 200x100 window.
+    fn map_window(client: &mut Client, queue: &mut EventQueue<Client>) -> Result<(), String> {
+        let qh = queue.handle();
         let surface = client.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
         let xdg = client.wm_base.as_ref().ok_or("no xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
         let toplevel = xdg.get_toplevel(&qh, ());
         toplevel.set_title("touch target".to_owned());
         surface.commit();
-        queue.roundtrip(&mut client).map_err(|e| e.to_string())?;
+        queue.roundtrip(client).map_err(|e| e.to_string())?;
         let (width, height): (i32, i32) = (200, 100);
         let file = tempfile::tempfile().map_err(|e| e.to_string())?;
         file.set_len(u64::try_from(width * height * 4).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -799,8 +816,15 @@ mod tests {
         let buffer = pool.create_buffer(0, width, height, width * 4, wl_shm::Format::Argb8888, &qh, ());
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
-        client.surface = Some(surface.clone());
-        queue.roundtrip(&mut client).map_err(|e| e.to_string())?;
+        client.surface = Some(surface);
+        queue.roundtrip(client).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// The client's side: map a window, say so, then collect touch events until a finger lifted and its frame closed.
+    fn run_client(stream: UnixStream, mapped: &mpsc::Sender<()>) -> Result<Vec<Touched>, String> {
+        let (mut client, mut queue) = connect(stream)?;
+        map_window(&mut client, &mut queue)?;
         mapped.send(()).map_err(|e| e.to_string())?;
         let deadline = Instant::now() + WAIT;
         while !(client.touched.contains(&Touched::Up) && client.touched.last() == Some(&Touched::Frame)) {
@@ -903,6 +927,107 @@ mod tests {
         assert!(close(*mx, 32.4) && close(*my, 15.6), "moved to ({mx}, {my})");
         assert_eq!(state.focused_output_name.as_deref(), Some("DP-1"), "the touched monitor has focus");
         assert!(state.touch_slots.is_empty(), "no finger is left down");
+        Ok(())
+    }
+
+    /// The client's side: map a window, say so, then collect touch events until `is_over`.
+    fn run_touched_client(
+        stream: UnixStream,
+        mapped: &mpsc::Sender<()>,
+        is_over: &AtomicBool,
+    ) -> Result<Vec<Touched>, String> {
+        let (mut client, mut queue) = connect(stream)?;
+        map_window(&mut client, &mut queue)?;
+        mapped.send(()).map_err(|e| e.to_string())?;
+        loop {
+            let is_last = is_over.load(Ordering::Acquire);
+            queue.roundtrip(&mut client).map_err(|e| e.to_string())?;
+            if is_last {
+                return Ok(client.touched);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn an_app_hears_nothing_more_of_a_finger_that_the_compositor_took() -> Result<(), Box<dyn std::error::Error>> {
+        let mut event_loop: EventLoop<'static, NeoDeskComp> = EventLoop::try_new()?;
+        let mut display: Display<NeoDeskComp> = Display::new()?;
+        let tmp = tempfile::tempdir()?;
+        let mut state = NeoDeskComp::new(
+            display.handle(),
+            event_loop.handle(),
+            event_loop.get_signal(),
+            "wayland-cancel-test".to_owned(),
+            tmp.path().join("comp.sock"),
+            tmp.path().join("events.sock"),
+        );
+        state.input_prefs = crate::input_prefs::InputPreferences::default();
+        state.add_output_with_phys("DP-1", "touch display", 1920, 1080, 60_000, 1.0, (344, 194));
+        let (server_end, client_end) = UnixStream::pair()?;
+        display.handle().insert_client(server_end, Arc::new(ClientState::default()))?;
+        let (mapped_tx, mapped) = mpsc::channel();
+        let is_over = Arc::new(AtomicBool::new(false));
+        let app = std::thread::spawn({
+            let is_over = Arc::clone(&is_over);
+            move || run_touched_client(client_end, &mapped_tx, &is_over)
+        });
+        let mut run = |state: &mut NeoDeskComp, is_done: &dyn Fn(&NeoDeskComp) -> bool| {
+            let deadline = Instant::now() + WAIT;
+            while !is_done(state) {
+                assert!(Instant::now() < deadline, "not done within {WAIT:?}");
+                event_loop.dispatch(Duration::from_millis(1), state)?;
+                display.dispatch_clients(state)?;
+                display.flush_clients()?;
+            }
+            Ok::<(), Box<dyn std::error::Error>>(())
+        };
+        // Each finger is at a fraction of the display, and each event has a frame of its own, as from a touchscreen.
+        let touch = |state: &mut NeoDeskComp, slot, event: fn(Finger) -> InputEvent<TouchInput>, x| {
+            let finger = |slot| Finger { panel: "event9", slot, x, y: 0.05 };
+            crate::backend::dispatch_input::<TouchInput>(state, event(finger(slot)), |_| {});
+            crate::backend::dispatch_input::<TouchInput>(state, InputEvent::TouchFrame { event: finger(slot) }, |_| {});
+        };
+        run(&mut state, &|_| mapped.try_recv().is_ok())?;
+
+        // A long press becomes a right click.
+        touch(&mut state, 0, |event| InputEvent::TouchDown { event }, 0.05);
+        run(&mut state, &|state| state.touch_gestures.long_press_fired)?;
+        touch(&mut state, 0, |event| InputEvent::TouchUp { event }, 0.05);
+        // The touchscreen itself gives up, as when a palm lies on it.
+        touch(&mut state, 0, |event| InputEvent::TouchDown { event }, 0.05);
+        touch(&mut state, 0, |event| InputEvent::TouchCancel { event }, 0.05);
+        // Three fingers go to the next workspace.
+        let workspace = state.active_workspace.clone();
+        for slot in 0..3 {
+            touch(&mut state, slot, |event| InputEvent::TouchDown { event }, 0.08);
+        }
+        for slot in 0..3 {
+            touch(&mut state, slot, |event| InputEvent::TouchMotion { event }, 0.02);
+        }
+        assert_ne!(state.active_workspace, workspace, "the fingers swiped");
+        for slot in 0..3 {
+            touch(&mut state, slot, |event| InputEvent::TouchUp { event }, 0.02);
+        }
+        is_over.store(true, Ordering::Release);
+        run(&mut state, &|_| app.is_finished())?;
+
+        let mut received = app.join().map_err(|_| "the app's thread panicked")??;
+        received.retain(|event| !matches!(event, Touched::Frame | Touched::Motion { .. }));
+        let is_as_expected = matches!(
+            received.as_slice(),
+            [
+                Touched::Down { .. },
+                Touched::Canceled,
+                Touched::Down { .. },
+                Touched::Canceled,
+                Touched::Down { .. },
+                Touched::Down { .. },
+                Touched::Down { .. },
+                Touched::Canceled,
+            ]
+        );
+        assert!(is_as_expected, "canceled each time, and no finger lifted: {received:?}");
         Ok(())
     }
 
