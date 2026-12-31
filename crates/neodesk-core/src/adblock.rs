@@ -283,6 +283,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)] // only when a crate next to this one asks for GLib 2.68; what replaces it is missing otherwise
     fn a_list_shows_the_day_it_was_made_where_the_user_is() {
         let made = made_at("2026-12-31T02:12:00.781Z").unwrap();
         for (zone, day) in [("-08:00", "Dec 30, 2026"), ("+01:00", "Dec 31, 2026")] {
