@@ -181,23 +181,23 @@ typedef void (WINAPI *pVkDestroyDevice)(void *, const void *);
 static BOOL test_d3dkmt_vulkan_device(pD3DKMTSetProcessSchedulingPriorityClass fn_set)
 {
     HMODULE vk = LoadLibraryW(L"vulkan-1.dll");
-    if (!vk) return TRUE; /* No Vulkan loader in minimal environment */
+    if (!vk) return FALSE;
     pVkCreateInstance fn_ci = (pVkCreateInstance)(void *)GetProcAddress(vk, "vkCreateInstance");
     pVkDestroyInstance fn_di = (pVkDestroyInstance)(void *)GetProcAddress(vk, "vkDestroyInstance");
     pVkEnumeratePhysicalDevices fn_epd = (pVkEnumeratePhysicalDevices)(void *)GetProcAddress(vk, "vkEnumeratePhysicalDevices");
     pVkCreateDevice fn_cd = (pVkCreateDevice)(void *)GetProcAddress(vk, "vkCreateDevice");
     pVkDestroyDevice fn_dd = (pVkDestroyDevice)(void *)GetProcAddress(vk, "vkDestroyDevice");
-    if (!fn_ci || !fn_di || !fn_epd || !fn_cd || !fn_dd) return TRUE;
+    if (!fn_ci || !fn_di || !fn_epd || !fn_cd || !fn_dd) return FALSE;
 
     MiniVkInstanceCreateInfo ici;
     memset(&ici, 0, sizeof(ici));
     ici.sType = 1; /* VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO */
     void *inst = NULL;
-    if (fn_ci(&ici, NULL, &inst) != 0 || !inst) return TRUE;
+    if (fn_ci(&ici, NULL, &inst) != 0 || !inst) return FALSE;
 
     unsigned int count = 0;
     void *phys[8];
-    BOOL ok = TRUE;
+    BOOL ok = FALSE;
     if (fn_epd(inst, &count, NULL) == 0 && count > 0) {
         if (count > 8) count = 8;
         if (fn_epd(inst, &count, phys) == 0 && count > 0) {
@@ -216,13 +216,14 @@ static BOOL test_d3dkmt_vulkan_device(pD3DKMTSetProcessSchedulingPriorityClass f
 
             /* Exercise both LOW (IDLE=0) and elevated HIGH (4, with automatic NOT_PERMITTED fallback). */
             LONG classes[2] = { 0, 4 };
+            ok = TRUE;
             for (int i = 0; i < 2; i++) {
                 void *dev = NULL;
                 if (fn_set(GetCurrentProcess(), classes[i]) != 0) { ok = FALSE; break; }
                 if (fn_cd(phys[0], &dci, NULL, &dev) != 0 || !dev) { ok = FALSE; break; }
                 fn_dd(dev, NULL);
             }
-            fn_set(GetCurrentProcess(), 2);
+            if (fn_set(GetCurrentProcess(), 2) != 0) ok = FALSE;
         }
     }
     fn_di(inst, NULL);
