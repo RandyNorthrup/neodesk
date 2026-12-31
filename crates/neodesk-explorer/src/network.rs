@@ -963,6 +963,7 @@ pub fn show_map_network_drive_dialog<F>(
     lbl_letter.set_size_request(76, -1);
     let dropdown = gtk::DropDown::from_strings(&str_refs);
     dropdown.set_selected(0);
+    neodesk_core::a11y::label_dropdown_with(&dropdown, &lbl_letter, None);
     row_letter.append(&lbl_letter);
     row_letter.append(&dropdown);
     body.append(&row_letter);

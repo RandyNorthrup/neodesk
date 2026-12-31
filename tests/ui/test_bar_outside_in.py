@@ -376,6 +376,12 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
         drive.hyprland.answers.update(workspaces_answers("HEADLESS-1", (1, 2, 3), 3))
         drive.hyprland.send("workspace>>3")
         say(results, "new workspaces get buttons", wait(lambda: drive.item("3") is not None))
+        pause(0.8)
+        say(
+            results,
+            "the preview stays hidden while the pointer rests on the clicked button",
+            tooltip_box(drive) is None,
+        )
         # The tray
         say(results, "an empty tray takes no room", not [n for n in drive.find("image") if n["window"] == 0])
         app = TrayApp(session_connection(drive))
@@ -777,11 +783,13 @@ def clicked(app: TrayApp) -> list[str]:
 
 
 def open_menu(drive: Drive) -> tuple[float, float]:
-    """Right-click the tray icon once it is drawn; where the icon is."""
+    """Rest on the tray icon (so its hover pin appears), then right-click its center (#270)."""
     assert wait(lambda: icon_box(drive)[2] > 0)
     icon_x, icon_y = icon_centre(drive)
+    drive.pointer(icon_x, icon_y)
+    pause(0.3)
     drive.click(icon_x, icon_y, button=3)
-    assert wait(lambda: menu_names(drive))
+    assert wait(lambda: bool(menu_names(drive)) and drive.shot().lit_box(BAR_HEIGHT, HEIGHT) is not None)
     return icon_x, icon_y
 
 
@@ -800,7 +808,11 @@ def test_the_tray_menu(implementation: str, tmp_path: Path) -> None:
         open_menu(drive)
         left, right, top = menu_box(drive)
         say(results, "the menu is GTK 3's size for this layout", right - left == MENU_WIDTH)
-        say(results, "its items are the layout's, the hidden one left out", menu_names(drive) == MENU_NAMES)
+        say(
+            results,
+            "its items are the layout's, the hidden one left out",
+            wait(lambda: menu_names(drive) == MENU_NAMES),
+        )
         roles = {str(n["name"]): n for n in drive.tree() if n.get("role") in MENU_ROLES}
         mute, away = roles["Mute"], roles["Away"]
         say(results, "a check item is a checkbox menu item for screen readers", mute["role"] == "check menu item")
@@ -816,10 +828,13 @@ def test_the_tray_menu(implementation: str, tmp_path: Path) -> None:
         pause(SUBMENU_WAIT_S)
         say(results, "a disabled item cannot be chosen", clicked(app) == [] and menu_names(drive) != [])
         drive.pointer(left + 30, row_y(top, 2))
-        pause(SUBMENU_WAIT_S)
-        say(results, "resting on an item with a submenu opens it after GTK 3's delay", "Settings" in menu_names(drive))
+        say(
+            results,
+            "resting on an item with a submenu opens it after GTK 3's delay",
+            wait(lambda: "Settings" in menu_names(drive)),
+        )
         say(results, "and the app is told it opened", wait(lambda: "Event(5, 'opened', 0, 0)" in app.calls))
-        say(results, "its item stays selected in the menu", highlighted(drive, left, top) == [2])
+        say(results, "its item stays selected in the menu", wait(lambda: highlighted(drive, left, top) == [2]))
         drive.pointer(left + 30, top + MENU_BORDER + MENU_PADDING + MENU_ITEM)  # the separator
         gone = lambda: "Settings" not in menu_names(drive) and highlighted(drive, left, top) == []  # noqa: E731
         say(results, "moving onto a separator closes the submenu and selects nothing", wait(gone))
@@ -895,3 +910,116 @@ def test_the_menus_and_tooltips_render(tmp_path: Path) -> None:
     native = pictures("native", tmp_path / "native")
     assert all(len(set(pixels)) > 1 for pixels in native.values()), "every popup drew onto the output"
     assert native["menu"] != native["menu with its submenu, its item selected"], "the submenu changed what is drawn"
+
+
+def test_tray_hover_pin_does_not_cover_icon_or_drop_clicks(tmp_path: Path) -> None:
+    """Resting on a tray icon shows its corner pin without taking icon clicks or dropping pin non-left clicks (#270)."""
+    results: list[str] = []
+    with running_bar("native", tmp_path, pinned_tray=("chatmon",)) as drive:
+        app = TrayApp(session_connection(drive))
+        app.export()
+        app.register()
+        assert wait(lambda: icon_box(drive)[2] >= 14)
+
+        # Rest on the icon center (0.3 s) so the hover pin appears, then left-click and right-click
+        # across the center and the top-right quadrant where the old pin overlapped the icon.
+        def activates() -> int:
+            return sum(1 for c in app.calls if c.startswith("Activate("))
+
+        cx, cy = icon_centre(drive)
+        for dx, dy in ((0, 0), (3, -3), (6, -6)):
+            before_act = activates()
+            drive.pointer(cx + dx, cy + dy)
+            pause(0.3)
+            drive.click(cx + dx, cy + dy, button=1)
+            say(
+                results,
+                f"bar icon left-click ({dx:+d},{dy:+d}) after hover activates app",
+                wait(lambda: activates() > before_act),  # noqa: B023 - evaluated synchronously before next iteration
+            )
+            say(results, f"bar icon stays pinned after ({dx:+d},{dy:+d}) left-click", icon_box(drive)[2] >= 14)
+
+            drive.pointer(cx + dx, cy + dy)
+            pause(0.3)
+            drive.click(cx + dx, cy + dy, button=3)
+            say(
+                results,
+                f"bar icon right-click ({dx:+d},{dy:+d}) after hover opens menu",
+                wait(lambda: bool(menu_names(drive))),
+            )
+            drive.click(300, 500)
+            assert wait(lambda: not menu_names(drive))
+
+        # The corner pin sits outside the 16x16 icon at the tile's top-right (`+13 px` right of icon
+        # center, `-8 px` above icon center). Non-left clicks on the pin belong to the icon.
+        bx, by, bw, _bh = icon_box(drive)
+        pin_x, pin_y = bx + bw + 4, max(2, by - 1)
+        drive.pointer(cx, cy)
+        pause(0.3)
+        drive.pointer(pin_x, pin_y)
+        pause(0.1)
+        drive.click(pin_x, pin_y, button=3)
+        say(results, "right-clicking the corner pin opens the icon menu", wait(lambda: bool(menu_names(drive))))
+        drive.click(300, 500)
+        assert wait(lambda: not menu_names(drive))
+
+        before_sec = sum(1 for c in app.calls if c.startswith("SecondaryActivate("))
+        drive.pointer(cx, cy)
+        pause(0.3)
+        drive.pointer(pin_x, pin_y)
+        pause(0.1)
+        drive.click(pin_x, pin_y, button=2)
+        say(
+            results,
+            "middle-clicking the corner pin triggers SecondaryActivate",
+            wait(lambda: sum(1 for c in app.calls if c.startswith("SecondaryActivate(")) > before_sec),
+        )
+        say(results, "non-left clicks on pin keep icon pinned", icon_box(drive)[2] >= 14)
+
+        # Left-clicking the corner pin unpins the icon into the hidden drawer.
+        drive.pointer(cx, cy)
+        pause(0.3)
+        drive.pointer(pin_x, pin_y)
+        pause(0.1)
+        drive.click(pin_x, pin_y, button=1)
+        say(results, "left-clicking the corner pin moves icon to hidden drawer", wait(lambda: icon_box(drive)[2] == 0))
+
+        # Open the hidden drawer and verify the exact same hover + left/right behavior on hidden tiles.
+        chevron = drive.item("Hidden background tray icons")
+        assert chevron is not None, drive.tree()
+        drive.click(*centre(chevron))
+        say(results, "hidden drawer shows the unpinned tray icon", wait(lambda: icon_box(drive)[2] >= 14))
+        pause(0.25)  # let the 190 ms horizontal slide settle before clicking
+        hcx, hcy = icon_centre(drive)
+        before_act = sum(1 for c in app.calls if c.startswith("Activate("))
+        drive.pointer(hcx, hcy)
+        pause(0.3)
+        drive.click(hcx, hcy, button=1)
+        say(
+            results,
+            "hidden icon left-click after hover activates app",
+            wait(lambda: sum(1 for c in app.calls if c.startswith("Activate(")) > before_act),
+        )
+        drive.pointer(hcx, hcy)
+        pause(0.3)
+        drive.click(hcx, hcy, button=3)
+        say(results, "hidden icon right-click after hover opens menu", wait(lambda: bool(menu_names(drive))))
+        drive.click(300, 500)
+        assert wait(lambda: not menu_names(drive))
+
+        # Left-clicking the corner pin on the hidden tile pins the icon back to the bar.
+        hbx, hby, hbw, _hbh = icon_box(drive)
+        hpin_x, hpin_y = hbx + hbw + 4, max(2, hby - 1)
+        drive.pointer(hcx, hcy)
+        pause(0.3)
+        drive.pointer(hpin_x, hpin_y)
+        pause(0.1)
+        drive.click(hpin_x, hpin_y, button=1)
+        say(
+            results,
+            "left-clicking hidden icon pin returns icon to bar and hides chevron",
+            wait(lambda: drive.item("Hidden background tray icons") is None and icon_box(drive)[2] >= 14),
+        )
+        assert drive.alive()
+    failed = [line for line in results if not line.endswith(": True")]
+    assert not failed, "; ".join(failed)

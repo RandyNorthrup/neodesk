@@ -660,7 +660,7 @@ fn build_output_elements<'a>(
         let managed = state.windows.iter().find(|m| m.window == *window);
         let fullscreen = managed.is_some_and(|m| m.fullscreen);
         let undecorated_popup = managed.is_some_and(crate::state::ManagedWindow::is_undecorated_popup);
-        let tile_clip = managed.filter(|m| !m.fullscreen).and_then(|m| m.tile_rect);
+        let tile_clip = managed.and_then(|m| state.tile_on_screen(m, win_loc));
         let transition = managed.filter(|m| !m.fullscreen).and_then(|m| m.transition);
         let address = managed.map_or_else(String::new, |m| m.address.clone());
         let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);

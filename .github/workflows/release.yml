@@ -129,7 +129,8 @@ jobs:
           lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text(encoding="utf-8"))
           components = []
           for pkg in lock.get("package", []):
-              if not pkg.get("source"):
+              changed = pathlib.Path("third-party", pkg["name"]).is_dir()
+              if not pkg.get("source") and not changed:
                   continue
               comp = {
                   "type": "library",
@@ -139,6 +140,8 @@ jobs:
               }
               if pkg.get("checksum"):
                   comp["hashes"] = [{"alg": "SHA-256", "content": pkg["checksum"]}]
+              if changed:
+                  comp["pedigree"] = {"notes": "The published crate with changes: third-party/README.md"}
               components.append(comp)
           now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
           sbom = {

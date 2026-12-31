@@ -51,7 +51,7 @@ fn dump_installed_apps_for_the_parent() {
 
 #[test]
 fn every_environment_lists_what_the_reference_listed() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+    let root = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests");
     let fixtures = root.join("fixtures/desktop-entries").canonicalize().unwrap();
     let cases: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("conformance/desktop_entries_cases.json")).unwrap())

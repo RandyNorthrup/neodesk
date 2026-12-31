@@ -6,11 +6,17 @@
 use gtk::prelude::*;
 
 /// Give `widget` the accessible name `label` (and a description, when there is one).
+///
+/// For [`gtk::DropDown`], binds `Relation::LabelledBy` to `label` so screen readers announce the
+/// field name alongside the selected option without repeating the value (`#315`).
 pub fn name(widget: &impl IsA<gtk::Accessible>, label: &str, description: Option<&str>) {
-    widget.update_property(&[gtk::accessible::Property::Label(label)]);
-    if let Some(description) = description.filter(|d| !d.is_empty()) {
-        widget.update_property(&[gtk::accessible::Property::Description(description)]);
-    }
+    neodesk_core::a11y::name(widget, label, description);
+}
+
+/// Bind `dropdown`'s accessible name to an existing visible `label` widget via `Relation::LabelledBy`
+/// (`#315`).
+pub fn dropdown_labelled_by(dropdown: &gtk::DropDown, label: &impl IsA<gtk::Accessible>, description: Option<&str>) {
+    neodesk_core::a11y::label_dropdown_with(dropdown, label, description);
 }
 
 /// The CSS class that turns a widget's animations off (read by the stylesheet).

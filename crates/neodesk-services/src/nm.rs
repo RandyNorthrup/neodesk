@@ -41,7 +41,8 @@ const IP6_CONFIG: &str = "org.freedesktop.NetworkManager.IP6Config";
 const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 /// NetworkManager `Update2` flag: save to disk (`NM_SETTINGS_UPDATE2_FLAG_TO_DISK`).
 pub const UPDATE2_TO_DISK: u32 = 0x1;
-/// Default `firewalld` zone for untrusted public networks (blocks LAN discovery & inbound services).
+/// Default `firewalld` zone for untrusted public networks: finds printers, hides shared files, and blocks other inbound
+/// services.
 pub const ZONE_PUBLIC: &str = "public";
 /// `firewalld` zone for trusted private networks (home/work LAN discovery, `AirPrint`, SMB).
 pub const ZONE_PRIVATE: &str = "home";
