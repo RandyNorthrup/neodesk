@@ -679,10 +679,10 @@ index 1ad0f12..cef8a4a 100644
  extern BOOL neutron_pm_move_dpi_enabled(void);
  extern HMONITOR monitor_from_window( HWND hwnd, UINT flags, UINT dpi );
 diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
-index da865ff..beca5e6 100644
+index da865ff..ad3db78 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
-@@ -3248,6 +3248,97 @@ static BOOL neutron_dpichg_skip_unplaced(void)
+@@ -3248,6 +3248,103 @@ static BOOL neutron_dpichg_skip_unplaced(void)
   * on the 1080-tall screen. Sent after the move (the previous order), the notification came too late for that.
   * A maximized window keeps its monitor's maximized rect, the move's rect, as its suggestion (pm-move-monitor);
   * the caller's size, which is the compositor's frame for a KWin move, is what the move then applies. */
@@ -705,7 +705,7 @@ index da865ff..beca5e6 100644
 +}
 +
 +static void apply_inherited_dpi_change( HWND hwnd, RECT base_rect, UINT old_dpi, UINT new_dpi, UINT new_raw,
-+                                        HWND new_src, HMONITOR new_src_mon )
++                                        HWND new_src, HMONITOR new_src_mon, BOOL recalc_frame )
 +{
 +    UINT context = get_window_dpi_awareness_context( hwnd );
 +    BOOL is_v2 = NTUSER_DPI_CONTEXT_GET_VERSION( context ) >= 2;
@@ -750,6 +750,12 @@ index da865ff..beca5e6 100644
 +    if (is_v2) neutron_dpi_notify_children( hwnd, WM_DPICHANGED_BEFOREPARENT, TRUE, 0 );
 +    send_message( hwnd, WM_DPICHANGED, MAKELONG( new_dpi, new_dpi ), (LPARAM)&suggested );
 +    if (is_v2) neutron_dpi_notify_children( hwnd, WM_DPICHANGED_AFTERPARENT, FALSE, 0 );
++    if (recalc_frame)
++    {
++        NtUserSetWindowPos( hwnd, 0, 0, 0, 0, 0,
++                            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
++        RtlSetLastWin32Error( 0 );
++    }
 +}
 +
 +/* Check whether an active InheritWindowMonitor source was destroyed or moved to another monitor.
@@ -780,7 +786,7 @@ index da865ff..beca5e6 100644
  static void pm_move_dpi_changed( HWND hwnd, RECT pending, UINT old_raw, UINT raw, UINT swp_flags )
  {
      RECT suggested = pending, old_rect;
-@@ -3608,17 +3699,24 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+@@ -3608,17 +3705,24 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
       * ONLY to steer monitor_from_window so get_maximized_rect targets the surface's real output. Window
       * DPI/scale is left to position + #1's compositor-preferred-scale path. */
      monitor_override = 0;
@@ -816,7 +822,7 @@ index da865ff..beca5e6 100644
      neutron_geom_log( "APPLY-old", hwnd, &old_rects.window, &old_rects.client );   /* NEUTRON avenue-3: resize issued */
      neutron_geom_log( "APPLY-new", hwnd, &new_rects->window, &new_rects->client ); /* to canvas-chain window */
      neutron_mask_trace( hwnd, swp_flags, &old_rects.window, &new_rects->window );  /* NEUTRON mask-storm delta */
-@@ -6145,11 +6243,24 @@ BOOL set_window_pos( WINDOWPOS *winpos, int parent_x, int parent_y )
+@@ -6145,11 +6249,26 @@ BOOL set_window_pos( WINDOWPOS *winpos, int parent_x, int parent_y )
           * its main window from the 175% to the 100% screen, became 1544x1064 instead of 1544x972 (92 px taller than the
           * 1048 px work area allows) and Media Composer saved that size for every later start.
           * Kill switch NEUTRON_PM_MOVE_AFTER=0. */
@@ -835,7 +841,9 @@ index da865ff..beca5e6 100644
 +                UINT ctx = get_window_dpi_awareness_context( winpos->hwnd );
 +                own_dpi = monitor_dpi_from_rect( pending, NTUSER_DPI_CONTEXT_GET_DPI( ctx ), &own_raw );
 +                pm_move_dpi_enter_rect( winpos->hwnd, pending, &pm_move_scope );
-+                apply_inherited_dpi_change( winpos->hwnd, pending, stale_dpi, own_dpi, own_raw, 0, 0 );
++                apply_inherited_dpi_change( winpos->hwnd, pending, stale_dpi, own_dpi, own_raw, 0, 0, FALSE );
++                if (stale_dpi && own_dpi && stale_dpi != own_dpi)
++                    winpos->flags |= SWP_FRAMECHANGED;
 +            }
 +            else if ((winpos->flags & SWP_NOSENDCHANGING) && neutron_pm_move_after())
 +                pm_move_dpi_keep( &pm_move_scope );
@@ -846,7 +854,7 @@ index da865ff..beca5e6 100644
      }
  
      if (!calc_winpos( winpos, &old_rects, &new_rects )) goto done;
-@@ -8413,11 +8524,14 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
+@@ -8413,11 +8532,14 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
      /* send WM_NCCREATE */
  
      TRACE( "hwnd %p cs %d,%d %dx%d %s\n", hwnd, cs.x, cs.y, cs.cx, cs.cy, debugstr_window_rects(&new_rects) );
@@ -861,7 +869,7 @@ index da865ff..beca5e6 100644
  
      /* create default IME window */
  
-@@ -9222,6 +9336,111 @@ HWND WINAPI NtUserSetTaskmanWindow( HWND hwnd )
+@@ -9222,6 +9344,111 @@ HWND WINAPI NtUserSetTaskmanWindow( HWND hwnd )
      return hwnd;
  }
  
@@ -950,7 +958,7 @@ index da865ff..beca5e6 100644
 +    {
 +        UINT own_raw = 0;
 +        UINT own_dpi = monitor_dpi_from_rect( base_rect, 0, &own_raw );
-+        apply_inherited_dpi_change( hwnd, base_rect, old_dpi, own_dpi, own_raw, 0, 0 );
++        apply_inherited_dpi_change( hwnd, base_rect, old_dpi, own_dpi, own_raw, 0, 0, TRUE );
 +        return TRUE;
 +    }
 +
@@ -965,7 +973,7 @@ index da865ff..beca5e6 100644
 +        src_dpi = get_win_monitor_dpi( inherit, &src_raw );
 +        src_mon = monitor_from_window( inherit_root, MONITOR_DEFAULTTONEAREST, 0 );
 +        if (!src_dpi || !src_mon || src_dpi == old_dpi) return TRUE;
-+        apply_inherited_dpi_change( hwnd, base_rect, old_dpi, src_dpi, src_raw, inherit_root, src_mon );
++        apply_inherited_dpi_change( hwnd, base_rect, old_dpi, src_dpi, src_raw, inherit_root, src_mon, TRUE );
 +    }
 +    return TRUE;
 +}
