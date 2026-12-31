@@ -29,12 +29,19 @@ struct Installed {
     theme: Option<Theme>,
     providers: Vec<(gdk::Display, gtk::CssProvider, &'static str, u32)>,
     chrome_providers: Vec<(gdk::Display, gtk::CssProvider)>,
+    tooltip_providers: Vec<(gdk::Display, gtk::CssProvider)>,
     keys: Vec<(gdk::Display, &'static str)>,
 }
 
 thread_local! {
     static STATE: RefCell<Installed> = const {
-        RefCell::new(Installed { theme: None, providers: Vec::new(), chrome_providers: Vec::new(), keys: Vec::new() })
+        RefCell::new(Installed {
+            theme: None,
+            providers: Vec::new(),
+            chrome_providers: Vec::new(),
+            tooltip_providers: Vec::new(),
+            keys: Vec::new(),
+        })
     };
     /// Keeps `org.gnome.desktop.interface` `gio::Settings` instances alive so live font/icon changes fire (`#163`).
     static INTERFACE_SETTINGS: RefCell<Vec<gio::Settings>> = const { RefCell::new(Vec::new()) };
@@ -116,9 +123,32 @@ pub fn install_app_chrome(display: &gdk::Display) {
         if let Some(theme) = state.theme.as_ref() {
             provider.load_from_string(&neodesk_css::render_app_chrome(theme));
         }
+        // `render_app_chrome` includes `render_tooltip_css`, so retire any standalone tooltip provider on this display.
+        state.tooltip_providers.retain(|(d, old)| {
+            if d == display {
+                gtk::style_context_remove_provider_for_display(d, old);
+                false
+            } else {
+                true
+            }
+        });
         gtk::style_context_add_provider_for_display(display, &provider, APPLICATION);
         state.chrome_providers.push((display.clone(), provider));
     });
+}
+
+fn ensure_tooltips_locked(state: &mut Installed, display: &gdk::Display) {
+    if state.chrome_providers.iter().any(|(d, _)| d == display)
+        || state.tooltip_providers.iter().any(|(d, _)| d == display)
+    {
+        return;
+    }
+    let provider = gtk::CssProvider::new();
+    if let Some(theme) = state.theme.as_ref() {
+        provider.load_from_string(&neodesk_css::render_tooltip_css(theme));
+    }
+    gtk::style_context_add_provider_for_display(display, &provider, APPLICATION);
+    state.tooltip_providers.push((display.clone(), provider));
 }
 
 fn rose_gold() -> Option<Theme> {
@@ -145,6 +175,7 @@ pub fn install(display: &gdk::Display, key: &'static str, css: &'static str, pri
         if state.theme.is_none() {
             state.theme = rose_gold();
         }
+        ensure_tooltips_locked(state, display);
         let provider = gtk::CssProvider::new();
         provider.load_from_string(&coloured(css, state.theme.as_ref()));
         gtk::style_context_add_provider_for_display(display, &provider, priority);
@@ -186,6 +217,13 @@ pub fn use_theme(theme: Theme) {
             sync_color_scheme(display, Some(&theme));
             let fresh = gtk::CssProvider::new();
             fresh.load_from_string(&neodesk_css::render_app_chrome(&theme));
+            gtk::style_context_remove_provider_for_display(display, provider);
+            gtk::style_context_add_provider_for_display(display, &fresh, APPLICATION);
+            *provider = fresh;
+        }
+        for (display, provider) in &mut state.tooltip_providers {
+            let fresh = gtk::CssProvider::new();
+            fresh.load_from_string(&neodesk_css::render_tooltip_css(&theme));
             gtk::style_context_remove_provider_for_display(display, provider);
             gtk::style_context_add_provider_for_display(display, &fresh, APPLICATION);
             *provider = fresh;

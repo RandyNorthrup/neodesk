@@ -10,11 +10,11 @@ use std::time::Duration;
 use glib::translate::IntoGlib;
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use neodesk_core::app_theme;
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
+use neodesk_core::paths;
 use neodesk_core::responsive::{self, WidthTier};
-use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
-use neodesk_core::theme::{model as theme_model, recolour};
-use neodesk_core::{config, paths};
+use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 
 use crate::store::{
     CHECKBOX_CHECKED, DB_FILENAME, Folder, FolderFilter, Note, NoteStore, export_markdown, format_timestamp, stats,
@@ -126,26 +126,7 @@ window.notes-app.tier-ultrawide .notes-editor { padding: 18px 48px 32px 48px; }
 
 /// Install the unified NeoDesk app chrome and theme-recoloured Notes stylesheet on `display`.
 pub fn install_style(display: &gdk::Display) {
-    let theme_name = paths::resolve()
-        .ok()
-        .and_then(|dirs| config::load(&dirs.config_file()).ok())
-        .map_or_else(|| "slate".to_owned(), |c| c.appearance.theme);
-    let theme = theme_model::builtin(&theme_name).or_else(|_| theme_model::builtin("slate")).ok();
-    let scheme = if theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4) {
-        gtk::InterfaceColorScheme::Light
-    } else {
-        gtk::InterfaceColorScheme::Dark
-    };
-    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
-    if let Some(theme) = theme.as_ref() {
-        let chrome = gtk::CssProvider::new();
-        chrome.load_from_string(&neodesk_css::render_app_chrome(theme));
-        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-    let css = theme.as_ref().and_then(|t| recolour::recolour(CSS, t).ok()).unwrap_or_else(|| CSS.to_owned());
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(&css);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    app_theme::install(display, CSS, "slate", "neodesk-notes");
 }
 
 /// Top-level 3-pane NeoDesk Notes window controller.

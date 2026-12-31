@@ -9,7 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-neodesk-core = { path = "../neodesk-core" }
+neodesk-core = { path = "../neodesk-core", features = ["gtk"] }
 gtk.workspace = true
 glib.workspace = true
 gio.workspace = true

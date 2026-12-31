@@ -7,6 +7,8 @@
 #[cfg(feature = "gtk")]
 pub mod a11y;
 pub mod adblock;
+#[cfg(feature = "gtk")]
+pub mod app_theme;
 pub mod appmenu;
 pub mod biometric;
 pub mod cluster;
