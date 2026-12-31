@@ -29,7 +29,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use gtk4::prelude::*;
-use gtk4::{gdk, glib};
+use gtk4::{gdk, gio, glib};
+use neodesk_core::adblock;
 use zbus::{OwnedVariant, Variant};
 
 use super::frame::{
@@ -153,7 +154,7 @@ fn build_interface_picker(card: &gtk4::Box, adapters: &[Device], current: &str) 
     if let Some(pos) = adapters.iter().position(|d| d.interface == current) {
         dropdown.set_selected(u32::try_from(pos).unwrap_or(0));
     }
-    dropdown.update_property(&[gtk4::accessible::Property::Label("Wi-Fi interface")]);
+    neodesk_core::a11y::label_dropdown_with(&dropdown, &lbl, None);
     row.append(&lbl);
     row.append(&dropdown);
     card.append(&row);
@@ -202,7 +203,7 @@ fn build_hidden_form(adapters: &[Device], current_iface: &str, initial_sec: Opti
         _ => 0_u32,
     };
     security.set_selected(initial_idx);
-    security.update_property(&[gtk4::accessible::Property::Label("Wi-Fi security")]);
+    neodesk_core::a11y::label_dropdown_with(&security, &sec_lbl, None);
     sec_row.append(&sec_lbl);
     sec_row.append(&security);
     card.append(&sec_row);
@@ -271,7 +272,7 @@ fn build_enterprise_form(ssid: &str, sec: &str, adapters: &[Device], current_ifa
     eap_lbl.add_css_class("setting-label");
     let eap_labels: Vec<&str> = EAP_CHOICES.iter().map(|(_, _, lbl)| *lbl).collect();
     let eap = gtk4::DropDown::from_strings(&eap_labels);
-    eap.update_property(&[gtk4::accessible::Property::Label("EAP authentication method")]);
+    neodesk_core::a11y::label_dropdown_with(&eap, &eap_lbl, None);
     eap_row.append(&eap_lbl);
     eap_row.append(&eap);
     card.append(&eap_row);
@@ -491,6 +492,9 @@ struct Other {
 /// Starts a program in a scope of its own.
 pub type Spawn = Rc<dyn Fn(&[String])>;
 
+/// Runs a privileged helper command for the ad blocker off the GTK main thread.
+pub type AdblockRunner = Arc<dyn Fn(&[String]) -> Result<(i32, String), String> + Send + Sync>;
+
 /// What a chosen profile does in a follow-up flyout.
 type Then = Rc<dyn Fn(&NetworkFlyout, &Profile)>;
 
@@ -505,6 +509,10 @@ pub struct Desktop {
     pub internal: (HashSet<String>, HashSet<String>),
     /// Whether a program is installed.
     pub installed: Rc<dyn Fn(&str) -> bool>,
+    /// Where the ad blocker's status files live (`/` in production, a temp folder in tests).
+    pub adblock_files: adblock::Files,
+    /// Runs `neodesk-helper` for the ad blocker (`helper::run_status` in production, a recorder in tests).
+    pub adblock_run: AdblockRunner,
 }
 
 fn installed(name: &str) -> bool {
@@ -531,6 +539,8 @@ impl Default for Desktop {
             }),
             internal: internal_links(Path::new(SYS_NET)),
             installed: Rc::new(installed),
+            adblock_files: adblock::Files::default(),
+            adblock_run: Arc::new(neodesk_core::helper::run_status),
         }
     }
 }
@@ -548,6 +558,7 @@ struct Inner {
     monitor_caps: RefCell<HashMap<String, bool>>,
     ap_caps: RefCell<HashMap<String, bool>>,
     listener: Cell<Option<u64>>,
+    adblock_watch: RefCell<Vec<gio::FileMonitor>>,
     rescan_timer: RefCell<Option<glib::SourceId>>,
     rescan_cancelled: Cell<bool>,
 }
@@ -586,6 +597,7 @@ impl NetworkFlyout {
             monitor_caps: RefCell::new(HashMap::new()),
             ap_caps: RefCell::new(HashMap::new()),
             listener: Cell::new(None),
+            adblock_watch: RefCell::new(Vec::new()),
             rescan_timer: RefCell::new(None),
             rescan_cancelled: Cell::new(false),
         }));
@@ -603,7 +615,7 @@ impl NetworkFlyout {
             }),
         });
         spec.settings_page = Some("network");
-        spec.bottom_widget = flyout.build_quick_hotspot_widget();
+        spec.bottom_widget = Some(flyout.build_bottom_sections());
         let menu = Menu::new(NAME, anchor, spec);
         let weak = Rc::downgrade(&flyout.0);
         menu.flyout().on_close(Rc::new(move |action| {
@@ -794,7 +806,7 @@ impl NetworkFlyout {
         let profile_dd = gtk4::DropDown::from_strings(&profile_refs);
         profile_dd.set_hexpand(true);
         profile_dd.set_valign(gtk4::Align::Center);
-        profile_dd.update_property(&[gtk4::accessible::Property::Label("Hotspot profile")]);
+        neodesk_core::a11y::label_dropdown_with(&profile_dd, &prof_label, None);
         let initial_idx =
             store.borrow().profiles.iter().position(|p| p.id == store.borrow().active_profile_id).unwrap_or(0);
         profile_dd.set_selected(u32::try_from(initial_idx).unwrap_or(0));
@@ -1038,6 +1050,119 @@ impl NetworkFlyout {
         }
 
         Some(section.upcast())
+    }
+
+    /// Bottom controls pinned below the network list: Wi-Fi Hotspot (when an AP-capable Wi-Fi
+    /// adapter is available) and the system-wide Ad blocker switch (`#344`).
+    fn build_bottom_sections(&self) -> gtk4::Widget {
+        let container = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        if let Some(hotspot) = self.build_quick_hotspot_widget() {
+            container.append(&hotspot);
+        }
+        container.append(&self.build_adblock_widget());
+        container.upcast()
+    }
+
+    /// Native `AD BLOCKER` section pinned next to Wi-Fi Hotspot in the Network flyout (`#344`).
+    ///
+    /// Reads the current on/off state synchronously from files, runs the helper switch off the GTK
+    /// main thread via [`gio::spawn_blocking`], and updates the switch's visual state only once
+    /// the switch finishes. It also follows a change made elsewhere (Settings) while the flyout is open.
+    fn build_adblock_widget(&self) -> gtk4::Widget {
+        let is_on = self.0.desktop.adblock_files.status().on;
+        let section = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+
+        let heading = gtk4::Label::builder().label("AD BLOCKER").xalign(0.0).build();
+        heading.add_css_class("section");
+        section.append(&heading);
+
+        let row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(10)
+            .valign(gtk4::Align::Center)
+            .build();
+        row.add_css_class("hotspot-row");
+
+        let title =
+            gtk4::Label::builder().label("Ad blocker").xalign(0.0).hexpand(true).valign(gtk4::Align::Center).build();
+        title.add_css_class("control-label");
+
+        let status_lbl = gtk4::Label::builder()
+            .label(if is_on { "On" } else { "Off" })
+            .xalign(1.0)
+            .valign(gtk4::Align::Center)
+            .build();
+        status_lbl.add_css_class("control-value");
+
+        let toggle_sw = gtk4::Switch::builder().active(is_on).state(is_on).valign(gtk4::Align::Center).build();
+        toggle_sw.update_property(&[gtk4::accessible::Property::Label("Ad blocker")]);
+
+        row.append(&title);
+        row.append(&status_lbl);
+        row.append(&toggle_sw);
+        section.append(&row);
+
+        let updating = Rc::new(Cell::new(false));
+        let show = {
+            let (updating, status) = (Rc::clone(&updating), status_lbl.clone());
+            move |sw: &gtk4::Switch, on: bool| {
+                updating.set(true);
+                sw.set_state(on);
+                sw.set_active(on);
+                updating.set(false);
+                status.set_label(if on { "On" } else { "Off" });
+            }
+        };
+        let (files, following, weak_sw) = (self.0.desktop.adblock_files.clone(), show.clone(), toggle_sw.downgrade());
+        self.0.adblock_watch.replace(self.0.desktop.adblock_files.watch(move || {
+            // While it is being switched from here, the end of that shows the state.
+            if let Some(sw) = weak_sw.upgrade().filter(gtk4::Switch::is_sensitive) {
+                following(&sw, files.status().on);
+            }
+        }));
+
+        let weak = self.weak();
+        let status_sw = status_lbl;
+        toggle_sw.connect_state_set(move |sw, desired| {
+            if updating.get() {
+                return glib::Propagation::Proceed;
+            }
+            let Some(inner) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let flyout = NetworkFlyout(inner);
+            sw.set_sensitive(false);
+            status_sw.set_label(if desired { "Turning on…" } else { "Turning off…" });
+            let sw_done = sw.clone();
+            let show = show.clone();
+            let files = flyout.0.desktop.adblock_files.clone();
+            let runner = Arc::clone(&flyout.0.desktop.adblock_run);
+            dbus::spawn(async move {
+                let res = gio::spawn_blocking(move || {
+                    let result = adblock::switch(desired, runner.as_ref());
+                    let actual = files.status().on;
+                    (result, actual)
+                })
+                .await;
+                let (actual, error_msg) = match res {
+                    Ok((Ok(()), actual)) => (actual, None),
+                    Ok((Err(err), actual)) => (actual, Some(err.0)),
+                    Err(_) => (
+                        flyout.0.desktop.adblock_files.status().on,
+                        Some("Ad blocker switch did not finish".to_owned()),
+                    ),
+                };
+                show(&sw_done, actual);
+                sw_done.set_sensitive(true);
+                // The switch shows that it worked; a notification would only cover the flyout.
+                if let Some(msg) = error_msg {
+                    flyout.say("Ad blocker", &msg, true);
+                }
+            });
+            glib::Propagation::Stop
+        });
+
+        section.upcast()
     }
 
     /// The menu.
@@ -2138,8 +2263,7 @@ impl NetworkFlyout {
             copy_btn.add_css_class("pill");
             let pw_owned = password.to_owned();
             copy_btn.connect_clicked(move |btn| {
-                let _ = neodesk_core::launching::copy_text(&pw_owned);
-                btn.set_label("Copied");
+                btn.set_label(copy_result(&neodesk_core::launching::copy_secret(&pw_owned)));
             });
             buttons.append(&copy_btn);
         }
@@ -2295,7 +2419,7 @@ impl NetworkFlyout {
                 if priv_mode {
                     "Private (Home / Work): allows LAN discovery, printers & file sharing"
                 } else {
-                    "Public (Untrusted): hides this device and blocks inbound LAN traffic"
+                    "Public (Untrusted): finds printers, hides shared files & blocks other inbound LAN traffic"
                 }
             };
             let zone_hint = gtk4::Label::builder().label(zone_desc(is_private)).xalign(0.0).wrap(true).build();
@@ -2375,8 +2499,7 @@ impl NetworkFlyout {
             copy_btn.add_css_class("pill");
             copy_btn.add_css_class("primary");
             copy_btn.connect_clicked(move |btn| {
-                let _ = neodesk_core::launching::copy_text(&pw_copy);
-                btn.set_label("Copied");
+                btn.set_label(copy_result(&neodesk_core::launching::copy_secret(&pw_copy)));
             });
             buttons.append(&copy_btn);
         }
@@ -2476,8 +2599,7 @@ impl NetworkFlyout {
         copy_btn.connect_clicked(move |btn| {
             let text = copy_summary.borrow().clone();
             if !text.is_empty() {
-                let _ = neodesk_core::launching::copy_text(&text);
-                btn.set_label("Copied");
+                btn.set_label(copy_result(&neodesk_core::launching::copy_text(&text)));
             }
         });
 
@@ -2663,6 +2785,11 @@ impl NetworkFlyout {
         self.0.follow_up.replace(Some(menu.clone()));
         menu.open();
     }
+}
+
+/// What a "Copy" button says after its click.
+fn copy_result(copied: &std::io::Result<()>) -> &'static str {
+    if copied.is_ok() { "Copied" } else { "Could not copy" }
 }
 
 fn build_wifi_qr_card(ssid: &str, password: Option<&str>, sec_text: &str) -> Option<gtk4::Box> {

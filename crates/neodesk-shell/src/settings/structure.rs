@@ -112,8 +112,9 @@ pub fn render(spec: &PageSpec) -> String {
 /// The file cannot be read (a test's failure).
 #[must_use]
 pub fn golden(name: &str) -> String {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/settings").join(format!("{name}.txt"));
+    let path = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../tests/golden/settings")
+        .join(format!("{name}.txt"));
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 
@@ -160,7 +161,7 @@ mod tests {
                 assert!(!title.contains(term), "Settings page '{}' title contains forbidden term '{term}'", page.id);
             }
         }
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/settings");
+        let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/golden/settings");
         for entry in std::fs::read_dir(&dir).expect("read golden settings dir").flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("txt") {

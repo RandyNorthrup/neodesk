@@ -6,11 +6,14 @@
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
+from gi.repository import GLib
 
+from tests.ui.bar_drive import answering
 from tests.ui.harness import headless_sway
 
 pytestmark = pytest.mark.ui
@@ -18,6 +21,7 @@ pytestmark = pytest.mark.ui
 HELPER = Path(__file__).with_name("show_layer.py")
 MAP_TIMEOUT_S = 10.0
 SETTLE_S = 0.3
+ANSWER_S = 2.0  # how long the bar waits for an app's answer
 RED = (255, 0, 0)
 
 
@@ -36,6 +40,14 @@ def _pixel(ppm: bytes, x: int, y: int) -> tuple[int, int, int]:
     data = ppm[header_end + 1 :]
     offset = (y * width + x) * 3
     return data[offset], data[offset + 1], data[offset + 2]
+
+
+def test_fake_apps_answer_while_the_test_is_busy() -> None:
+    """The bar waits 2 s for an app: a test that looks at the screen for longer must not keep its fake app silent."""
+    answered = threading.Event()
+    with answering():
+        GLib.idle_add(answered.set)  # a call for the fake app, handled by GLib's main context like D-Bus calls
+        assert answered.wait(ANSWER_S), "a fake app does not answer while the test is busy"
 
 
 def test_layer_surface_is_rendered(tmp_path: Path) -> None:

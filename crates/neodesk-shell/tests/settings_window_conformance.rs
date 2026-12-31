@@ -18,7 +18,8 @@ use neodesk_shell::settings::window::unknown_page;
 use serde_json::Value;
 
 fn cases() -> Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/settings_window_cases.json");
+    let file = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../tests/conformance/settings_window_cases.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
 }
 

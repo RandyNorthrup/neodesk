@@ -17,7 +17,7 @@ gio.workspace = true
 glib.workspace = true
 gtk.workspace = true
 neodesk-compat-core = { path = "../neodesk-compat-core" }
-neodesk-core = { path = "../neodesk-core" }
+neodesk-core = { path = "../neodesk-core", features = ["gtk"] }
 neodesk-services = { path = "../neodesk-services" }
 serde_json.workspace = true
 

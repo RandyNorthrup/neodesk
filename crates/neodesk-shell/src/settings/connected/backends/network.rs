@@ -3029,15 +3029,13 @@ fn profiles_of(nm: &Nm, kinds: Option<&[&str]>) -> Vec<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn nmcli(folder: &Path, script: &str) -> String {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static SEQ: AtomicUsize = AtomicUsize::new(0);
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
         let path = folder.join(format!("nmcli-{id}"));
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(&path, &format!("#!/bin/sh\n{script}\n")).unwrap();
         path.display().to_string()
     }
 
@@ -3259,9 +3257,11 @@ mod tests {
         assert_eq!(vpn_protocol_label("vpn", Some("org.freedesktop.NetworkManager.strongswan")), "IKEv2 / IPsec");
         assert_eq!(vpn_protocol_label("vpn", Some("org.freedesktop.NetworkManager.openconnect")), "OpenConnect");
         let fake_wg = home.path().join("wg");
-        std::fs::write(&fake_wg, "#!/bin/sh\nif [ \"$1\" = genkey ]; then echo PRIV123; else echo PUB456; fi\n")
-            .unwrap();
-        std::fs::set_permissions(&fake_wg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(
+            &fake_wg,
+            "#!/bin/sh\nif [ \"$1\" = genkey ]; then echo PRIV123; else echo PUB456; fi\n",
+        )
+        .unwrap();
         assert_eq!(
             generate_wireguard_keypair_with(&fake_wg.display().to_string()),
             Ok(("PRIV123".to_owned(), "PUB456".to_owned()))

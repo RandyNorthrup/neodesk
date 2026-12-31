@@ -152,7 +152,7 @@ fn drop_down(choices: &[&str], name: &str) -> gtk::DropDown {
     let choice = gtk::DropDown::from_strings(choices);
     choice.set_size_request(CHOICE_WIDTH, -1);
     choice.set_valign(gtk::Align::Center);
-    choice.update_property(&[gtk::accessible::Property::Label(name)]);
+    neodesk_core::a11y::label_dropdown(&choice, name, None);
     choice
 }
 

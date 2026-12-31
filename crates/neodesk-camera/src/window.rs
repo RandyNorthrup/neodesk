@@ -754,7 +754,7 @@ fn build_header(
     let cam_list_factory = build_ellipsizing_dropdown_factory(36, 12);
     cam_drop.set_factory(Some(&cam_factory));
     cam_drop.set_list_factory(Some(&cam_list_factory));
-    cam_drop.update_property(&[gtk::accessible::Property::Label("Select camera")]);
+    neodesk_core::a11y::label_dropdown(&cam_drop, "Select camera", None);
     header.set_title_widget(Some(&cam_drop));
 
     let mirror_btn = gtk::ToggleButton::builder()
@@ -767,7 +767,7 @@ fn build_header(
 
     let timer_labels: Vec<&str> = TIMER_OPTIONS.iter().map(|(l, _)| *l).collect();
     let timer_drop = gtk::DropDown::new(Some(gtk::StringList::new(&timer_labels)), gtk::Expression::NONE);
-    timer_drop.update_property(&[gtk::accessible::Property::Label("Countdown timer")]);
+    neodesk_core::a11y::label_dropdown(&timer_drop, "Countdown timer", None);
     header.pack_end(&timer_drop);
 
     let folder_btn =

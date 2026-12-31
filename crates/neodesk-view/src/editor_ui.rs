@@ -291,7 +291,7 @@ fn build_stroke_selector(state: &Rc<RefCell<EditorState>>) -> gtk::DropDown {
     let labels: Vec<&str> = STROKE_SIZES.iter().map(|(l, _)| *l).collect();
     let drop = gtk::DropDown::new(Some(gtk::StringList::new(&labels)), gtk::Expression::NONE);
     drop.set_selected(1);
-    drop.update_property(&[gtk::accessible::Property::Label("Stroke thickness")]);
+    neodesk_core::a11y::label_dropdown(&drop, "Stroke thickness", None);
     let st = Rc::clone(state);
     drop.connect_selected_notify(move |dd| {
         st.borrow_mut().stroke_idx = usize::try_from(dd.selected()).unwrap_or(1);

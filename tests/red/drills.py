@@ -280,6 +280,33 @@ DRILLS = [
         r"did not reflect the change within the budget \(native\)",
     ),
     Drill(
+        "native-index-replaced-folder",
+        "AC-INDEX-1 (native): nothing of a folder stays in the index when another one takes its name at once",
+        "crates/neodesk-indexer/src/service.rs",
+        "            self.removals_below.insert(path.to_owned());\n        }\n",
+        "        }\n",
+        _pytest("tests/integration/test_indexer_follow.py", "-k", "replaced_at_once"),
+        r"plan\.txt went with the old folder",
+    ),
+    Drill(
+        "native-index-removal-cost",
+        "AC-INDEX-4 (native): removing a file does not read the whole index",
+        "crates/neodesk-indexer/src/store.rs",
+        'const REMOVE_BELOW: &str = "DELETE FROM entries WHERE path > ? AND path < ?";',
+        'const REMOVE_BELOW: &str = "DELETE FROM entries WHERE substr(path, 1) > ? AND substr(path, 1) < ?";',
+        ("cargo", "test", "-p", "neodesk-indexer", "--lib"),
+        r"a_change_does_not_read_the_whole_index",
+    ),
+    Drill(
+        "native-index-scan-writes",
+        "AC-INDEX-4 (native): a scan writes only what is different",
+        "crates/neodesk-indexer/src/store.rs",
+        "     WHERE lname <> excluded.lname OR is_dir",
+        "     WHERE lname = excluded.lname OR is_dir",
+        ("cargo", "test", "-p", "neodesk-indexer", "--lib"),
+        r"nothing changed",
+    ),
+    Drill(
         "native-index-exclusion",
         "AC-INDEX-2 (native): configured exclusions leave the folder and its contents out",
         "crates/neodesk-indexer/src/walker.rs",
@@ -342,6 +369,15 @@ DRILLS = [
         "Nice=0\n",
         ("cargo", "test", "--locked", "-p", "neodesk-core", "--test", "systemd_units", "indexer_runs_at_low_priority"),
         r"indexer_runs_at_low_priority.*FAILED",
+    ),
+    Drill(
+        "rust-tests-read-their-own-tree",
+        "a Rust test reads the files of the tree it runs in, not of the tree it was compiled in",
+        "crates/neodesk-core/tests/conformance.rs",
+        'Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())',
+        'Path::new(env!("CARGO_MANIFEST_DIR"))',
+        _pytest("tests/unit/test_rust_tests.py"),
+        r"FAILED tests/unit/test_rust_tests.py::test_no_test_has_the_path_of_its_tree_built_in",
     ),
     Drill(
         "indexer-command-refusal",
@@ -654,6 +690,15 @@ DRILLS = [
         r"the tray item's menu could not be read",
     ),
     Drill(
+        "bar-test-apps-answer",
+        "AC-BAR-3 (tests): fake apps answer the bar while a test looks at the screen, however long that takes",
+        "tests/ui/bar_drive.py",
+        "threading.Thread(target=loop.run, daemon=True)",
+        "threading.Thread(target=time.sleep, args=(0,), daemon=True)",
+        _pytest("tests/ui/test_harness.py", "-k", "fake_apps"),
+        r"a fake app does not answer while the test is busy",
+    ),
+    Drill(
         "native-bar-tray-submenu-closes-safely",
         "AC-BAR-3 (native): moving off a tray submenu's item closes the submenu without crashing the bar",
         "crates/neodesk-bar/src/traymenu.rs",
@@ -886,7 +931,11 @@ DRILLS = [
         "settings-keyboard-follows-the-page",
         "the keyboard leaves a page that goes away instead of typing into it unseen (native)",
         "crates/neodesk-shell/src/settings/window.rs",
+        "            // so stray keystrokes never filter the sidebar unexpectedly (click Search or press Ctrl+F"
+        " to search).\n"
         "            row.grab_focus();\n",
+        "            // so stray keystrokes never filter the sidebar unexpectedly (click Search or press Ctrl+F"
+        " to search).\n"
         "            drop(row);\n",
         _pytest("tests/ui/test_shell_settings.py", "-k", "keyboard_follows and native"),
         r"AssertionError",
@@ -3455,6 +3504,92 @@ DRILLS = [
         r"atomic_session_lock_stays_locked_if_lock_client_crashes_without_unlocking",
     ),
     Drill(
+        "neodesk-comp-app-ends-with-keyboard",
+        "neodesk-comp goes on when an app ends while the desktop is still telling it about its windows (#345)",
+        "third-party/wayland-backend/src/sys/server_impl/mod.rs",
+        """                        let (Ok(sender), Ok(object)) =
+                            (self.get_client(id.clone()), self.get_client(o.id.clone()))
+                        else {
+                            unsafe { free_arrays(message_desc.signature, &argument_list) };
+                            return Err(InvalidId);
+                        };
+                        if sender.id.ptr != object.id.ptr {
+                            panic!("Attempting to send an event with objects from wrong client.");
+                        }
+                        if !same_interface(next_interface, o.id.interface) {""",
+        """                        let (sender, object) =
+                            (self.get_client(id.clone()).unwrap(), self.get_client(o.id.clone()).unwrap());
+                        if sender.id.ptr != object.id.ptr {
+                            panic!("Attempting to send an event with objects from wrong client.");
+                        }
+                        if !same_interface(next_interface, o.id.interface) {""",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "an_app_that_ends"),
+        r"the desktop goes on when an app ends",
+    ),
+    Drill(
+        "neodesk-comp-touch-cancel",
+        "neodesk-comp cancels a finger in the app that has it when a long press or a swipe takes that finger",
+        "crates/neodesk-comp/src/touch.rs",
+        "    for (slot, location) in state.touch_gestures.fingers() {",
+        "    for (slot, location) in state.touch_gestures.fingers().into_iter().skip(usize::MAX) {",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "touch::tests"),
+        r"canceled each time, and no finger lifted",
+    ),
+    Drill(
+        "firewall-finds-network-devices",
+        "the package lets the answers of printers and computers on the network through the firewall, once",
+        "packaging/arch/neodesk.install",
+        "	if firewall-offline-cmd --zone=public --add-service=mdns >/dev/null 2>&1 &&",
+        "	if firewall-offline-cmd --zone=public --add-service=ssh >/dev/null 2>&1 &&",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--test", "install_script"),
+        r"the_firewall_lets_printers_answer_and_an_administrator_can_close_it_again",
+    ),
+    Drill(
+        "adblock-allowed-names-win",
+        "the ad blocker never blocks a name that the user allows (#344)",
+        "crates/neodesk-adblock/src/list.rs",
+        "        !self.allowed.cover(&name) && (name == FIREFOX_OWN_LOOKUP || self.blocked.cover(&name))",
+        "        name == FIREFOX_OWN_LOOKUP || self.blocked.cover(&name)",
+        (CARGO, "test", "-p", "neodesk-adblock", "--locked", "--lib", "list::tests"),
+        r"an_allowed_name_and_everything_below_it_is_never_blocked",
+    ),
+    Drill(
+        "adblock-watchdog-is-told",
+        "a stuck ad blocker is noticed: the service tells systemd's watchdog that it works (#344)",
+        "crates/neodesk-adblock/src/service.rs",
+        """            manager.tell("WATCHDOG=1");""",
+        """            manager.tell("STATUS=");""",
+        (CARGO, "test", "-p", "neodesk-adblock", "--locked", "--test", "program", "the_service_answers"),
+        r"never told WATCHDOG=1",
+    ),
+    Drill(
+        "adblock-bad-list-is-refused",
+        "an update that blocks names people need, or that is far too short, never replaces the block list (#344)",
+        "crates/neodesk-adblock/src/update.rs",
+        "    let names = check(&list, now)?;",
+        "    let names = check(&list, now).unwrap_or(0);",
+        (CARGO, "test", "-p", "neodesk-adblock", "--locked", "--test", "program", "an_update_replaces"),
+        r"far too short",
+    ),
+    Drill(
+        "helper-dns-auto-keeps-the-ad-blocker",
+        "switching encrypted DNS off leaves the lookups that the ad blocker needs in place (#344)",
+        "crates/neodesk-helper/src/security_ops.rs",
+        "        if !env.adblock_files.status().on {",
+        "        if true {",
+        (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "adblock_ops::tests"),
+        r"encrypted_dns_and_the_ad_blocker_leave_each_other_running",
+    ),
+    Drill(
+        "settings-network-adblock",
+        "Settings > Network wires the ad blocker switch, updated date, and allowed sites to the ad blocker (#344)",
+        "crates/neodesk-shell/src/settings/connected/pages/network.rs",
+        "        adblock::switch(on, self.adblock_run.as_ref()).map_err(|err| SettingError::new(err.0))",
+        "        let _ = on;\n        Ok(())",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::connected::pages::network::tests"),
+        r"ad_blocker_switch_updated_date_and_allowed_sites_reach_adblock_core",
+    ),
+    Drill(
         "neodesk-comp-drm-preferred-mode",
         "neodesk-comp bare-metal DRM/KMS selects EDID preferred mode before higher-pixel non-preferred modes",
         "crates/neodesk-comp/src/drm.rs",
@@ -3462,6 +3597,15 @@ DRILLS = [
         "        .max_by_key(|&(_, m)| (false, u64::from(m.width) * u64::from(m.height), m.vrefresh_hz))",
         (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "drm::tests"),
         r"prefers_edid_preferred_mode_then_highest_resolution_and_refresh",
+    ),
+    Drill(
+        "neodesk-comp-dragged-window-is-whole",
+        "a window is not cut off at the tile it is dragged out of",
+        "crates/neodesk-comp/src/layout.rs",
+        "    if dragged { Rectangle::new(win_loc, tile.size) } else { tile }",
+        "    if dragged && win_loc == tile.loc { Rectangle::new(win_loc, tile.size) } else { tile }",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "layout::tests"),
+        r"a_dragged_window_takes_its_tile_along",
     ),
     Drill(
         "compat-pe-icon-extraction",

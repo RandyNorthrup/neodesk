@@ -1,6 +1,6 @@
 # Native rewrite: the brief every component follows
 
-> **Archived Historical Brief (Rewrite Completed):** The pure native Rust rewrite is **100% complete** across **29** workspace crates (`20` packaged binaries) using `gtk4-layer-shell 0.9` with zero Python runtime dependencies (`src/neodesk/` has been completely removed and `neodesk migrate` is pure Rust). The rules below are preserved solely as historical context for the November–December 2026 rewrite; current contributor guidelines live in [`AGENTS.md`](../../AGENTS.md) and [`CONTRIBUTING.md`](../../CONTRIBUTING.md).
+> **Archived Historical Brief (Rewrite Completed):** The pure native Rust rewrite is **100% complete** across **30** workspace crates (`21` packaged binaries) using `gtk4-layer-shell 0.9` with zero Python runtime dependencies (`src/neodesk/` has been completely removed and `neodesk migrate` is pure Rust). The rules below are preserved solely as historical context for the November–December 2026 rewrite; current contributor guidelines live in [`AGENTS.md`](../../AGENTS.md) and [`CONTRIBUTING.md`](../../CONTRIBUTING.md).
 
 NeoDesk was rewritten as native Rust binaries (owner decision, 2026-11-21: "fully native: full rewrite").
 The Python implementation in `src/neodesk/` served as the **specification**: the native code does exactly what it does:

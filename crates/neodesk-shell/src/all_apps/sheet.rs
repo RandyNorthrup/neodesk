@@ -807,9 +807,10 @@ impl Face {
         a11y::name(&search, &placeholder, None);
         controls.append(&search);
         let labels: Vec<&str> = Sort::ALL.iter().map(|s| s.label()).collect();
+        let sort_label = gtk::Label::new(Some("Sort"));
         let sort_menu = gtk::DropDown::from_strings(&labels);
-        a11y::name(&sort_menu, "Sort", None);
-        controls.append(&gtk::Label::new(Some("Sort")));
+        a11y::dropdown_labelled_by(&sort_menu, &sort_label, None);
+        controls.append(&sort_label);
         controls.append(&sort_menu);
         body.append(&controls);
         let chip_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -826,10 +827,11 @@ impl Face {
             .collect();
         body.append(&chip_row);
         let category_bar = gtk::Box::builder().spacing(8).visible(false).build();
-        category_bar.append(&gtk::Label::new(Some("Category")));
+        let category_label = gtk::Label::new(Some("Category"));
+        category_bar.append(&category_label);
         let category_menu = gtk::DropDown::from_strings(&cat_labels);
         category_menu.set_hexpand(true);
-        a11y::name(&category_menu, "Filter by category", None);
+        a11y::dropdown_labelled_by(&category_menu, &category_label, None);
         category_bar.append(&category_menu);
         body.append(&category_bar);
         let confirm = gtk::Box::builder().spacing(12).visible(false).build();

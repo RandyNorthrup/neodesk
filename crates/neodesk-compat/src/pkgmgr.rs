@@ -1784,10 +1784,11 @@ fn resolve_choco_helper_module() -> Result<PathBuf, String> {
             return Ok(dev);
         }
     }
-    let manifest_dev =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/os/powershell/neodesk-choco-helpers.psm1");
-    if manifest_dev.is_file() {
-        return Ok(manifest_dev);
+    if let Some(in_crate) = std::env::var_os("CARGO_MANIFEST_DIR") {
+        let dev = Path::new(&in_crate).join("../../data/os/powershell/neodesk-choco-helpers.psm1");
+        if dev.is_file() {
+            return Ok(dev);
+        }
     }
     Err(format!("Chocolatey PowerShell helper module not found at {SYSTEM_CHOCO_HELPERS}"))
 }

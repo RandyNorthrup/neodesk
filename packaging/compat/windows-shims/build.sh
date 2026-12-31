@@ -73,6 +73,7 @@ EXPORTS
     GetEnvironmentVariableA
     GetEnvironmentVariableW
     GetFileAttributesW
+    GetFileInformationByHandle
     GetFileSize
     GetFileSizeEx
     GetLastError
