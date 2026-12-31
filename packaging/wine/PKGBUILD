@@ -288,7 +288,9 @@ PY
 		101-find-letter-case.patch \
 		102-gdi32-text-of-several-fonts.patch \
 		103-win32u-text-lines.patch \
-		104-uniscribe-vowel-syllables.patch; do
+		104-uniscribe-vowel-syllables.patch \
+		105-kernelbase-appinit-dlls.patch \
+		106-win32-compat-native-apis.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
