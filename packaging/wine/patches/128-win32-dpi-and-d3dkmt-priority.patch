@@ -1,3 +1,58 @@
+From: Randy Northrup <randy@neodesk.org>
+Subject: [PATCH] server, win32u, wow64win, user32, gdi32: Implement EnableNonClientDpiScaling, InheritWindowMonitor, and D3DKMT process scheduling priority APIs (#349)
+
+Implements the Win32 DPI and D3DKMT process scheduling priority APIs
+natively in Wine for both 64-bit and 32-bit WoW64 processes, backed by
+wineserver process-owned state and connected to host Vulkan queue global
+priority scheduling, matching Windows 11 (10.0.26300) measurements:
+
+- EnableNonClientDpiScaling (user32 -> NtUserEnableNonClientDpiScaling):
+  tracks WM_NCCREATE dispatch via WIN_IN_NCCREATE and returns TRUE (with
+  GetLastError unchanged) only inside WM_NCCREATE on a per-monitor DPI
+  aware thread, recording WIN_NC_DPI_SCALING for PMv1 non-client DPI
+  scaling; returns FALSE with ERROR_INVALID_WINDOW_HANDLE for NULL,
+  invalid, or destroyed handles, and FALSE with LastError unchanged
+  outside WM_NCCREATE, for non-PM-aware threads, desktop, or other-thread
+  windows.
+- InheritWindowMonitor (user32 -> NtUserInheritWindowMonitor):
+  validates hwnd (rejecting NULL/invalid with ERROR_INVALID_WINDOW_HANDLE
+  and desktop/other-process with FALSE and unchanged LastError) and
+  non-NULL inherit (rejecting invalid with ERROR_INVALID_WINDOW_HANDLE),
+  returning TRUE with no effect for child windows or non-per-monitor-aware
+  threads. For per-monitor top-level windows (visible, hidden, and popups),
+  immediately adopts the source window's effective DPI (chaining if the
+  source itself inherits) across GetDpiForWindow, AdjustWindowRectExForDpi,
+  and WS_CHILD descendants while leaving GetWindowRect, MonitorFromWindow,
+  maximize target, and owned popups unchanged; sends WM_GETDPISCALEDSIZE,
+  WM_DPICHANGED_BEFOREPARENT, WM_DPICHANGED (same top-left, scaled size),
+  and WM_DPICHANGED_AFTERPARENT for PMv2 and WM_DPICHANGED only for PMv1.
+  Keeps inherited DPI across moves/resizes/hide/show while the source stays
+  alive on its original monitor, reverts permanently on the next move or
+  resize after the source moves to another monitor or is destroyed, and
+  reverts immediately on InheritWindowMonitor(a, NULL) or (a, a).
+- WoW64 / Unix-PE message marshaling (dlls/win32u/message.c,
+  dlls/wow64win/user.c): registers WM_DPICHANGED (RECT *) and
+  WM_GETDPISCALEDSIZE (SIZE * in/out) in message_pointer_flags,
+  pack/unpack/reply/callback marshalers, and packed_result_32to64 so 32-bit
+  WoW64 apps receive the real suggested RECT and can return custom scaled
+  SIZE values.
+- D3DKMTSetProcessSchedulingPriorityClass / GetProcessSchedulingPriorityClass
+  (gdi32 -> win32u -> wineserver process->gpu_priority -> win32u Vulkan):
+  stores per-process GPU scheduling priority directly on struct process
+  in wineserver (initialized to NORMAL=2), with get_process_gpu_priority
+  and set_process_gpu_priority placed right after get_process_dpi_context
+  in server/protocol.def (cleanly stacking with patch 130 at --fuzz=0).
+  Enforces Windows 11 handle and access checks, supports full cross-process
+  set/get, preserves GetLastError, and applies non-default priorities to
+  host Vulkan device queues via VK_KHR_global_priority /
+  VK_EXT_global_priority in win32u_vkCreateDevice (with graceful fallback
+  on VK_ERROR_NOT_PERMITTED / VK_ERROR_INITIALIZATION_FAILED).
+- D3DKMTSetProcessSchedulingPriorityBand / GetProcessSchedulingPriorityBand
+  (gdi32 -> NtGdiDdDDISet/GetProcessSchedulingPriorityBand):
+  single pointer parameter (4 bytes on 32-bit stdcall) returning
+  STATUS_ACCESS_DENIED with GetLastError unchanged.
+
+---
 diff --git a/dlls/gdi32/gdi32.spec b/dlls/gdi32/gdi32.spec
 index efe123b..cdb4ede 100644
 --- a/dlls/gdi32/gdi32.spec
