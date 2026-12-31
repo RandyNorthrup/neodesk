@@ -895,9 +895,11 @@ DRILLS = [
         "settings-keyboard-follows-the-page",
         "the keyboard leaves a page that goes away instead of typing into it unseen (native)",
         "crates/neodesk-shell/src/settings/window.rs",
-        "            // so stray keystrokes never filter the sidebar unexpectedly (click Search or press Ctrl+F to search).\n"
+        "            // so stray keystrokes never filter the sidebar unexpectedly (click Search or press Ctrl+F"
+        " to search).\n"
         "            row.grab_focus();\n",
-        "            // so stray keystrokes never filter the sidebar unexpectedly (click Search or press Ctrl+F to search).\n"
+        "            // so stray keystrokes never filter the sidebar unexpectedly (click Search or press Ctrl+F"
+        " to search).\n"
         "            drop(row);\n",
         _pytest("tests/ui/test_shell_settings.py", "-k", "keyboard_follows and native"),
         r"AssertionError",
