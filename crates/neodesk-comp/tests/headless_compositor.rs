@@ -706,6 +706,47 @@ fn map_test_window(
     Ok(TestWindow { surface, _xdg_surface: xdg_surface, toplevel, buffer, _file: file })
 }
 
+/// A new window has no picture for a while, seconds for a slow app. Until then the keyboard stays where it is.
+#[test]
+fn a_new_window_gets_the_focus_with_its_first_picture() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let wayland_name = "wayland-neodesk-focus";
+    let (mut guard, control_sock, _) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), wayland_name, "1")?;
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+    let client = NeoDeskComp::new(&control_sock);
+    let active_title = || -> Result<Option<String>, Box<dyn Error>> { Ok(client.active_window()?.map(|w| w.title)) };
+
+    let first = map_test_window(&mut proto, &mut queue, &qh, "First")?;
+    assert_eq!(active_title()?.as_deref(), Some("First"));
+
+    let surface = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let xdg_surface = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surface.get_toplevel(&qh, ());
+    toplevel.set_title("Second".to_owned());
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(active_title()?.as_deref(), Some("First"), "the new window has no picture yet");
+    let second = client.windows()?.into_iter().find(|w| w.title == "Second").ok_or("window not listed")?;
+    client.focus_window(&second)?;
+    assert_eq!(active_title()?.as_deref(), Some("First"), "not even when it asks for the focus");
+
+    surface.attach(Some(&first.buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(active_title()?.as_deref(), Some("Second"), "it is visible now");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
 /// The window titled `title`'s frame `(x, y, width, height)` as the compositor reports it.
 fn frame_of(client: &NeoDeskComp, title: &str) -> Result<(i32, i32, i32, i32), Box<dyn Error>> {
     let window = client.wire_windows()?.into_iter().find(|w| w.title == title).ok_or("window not listed")?;

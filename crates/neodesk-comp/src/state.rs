@@ -195,6 +195,8 @@ pub struct ManagedWindow {
     pub fullscreen: bool,
     /// Monotonic focus counter (higher = more recently focused).
     pub focus_rank: u64,
+    /// The window was to get the focus before its first picture arrived; it gets it with that picture (`#166`).
+    pub focus_when_shown: bool,
     /// First non-empty app ID observed when the window mapped.
     pub initial_class: String,
     /// `ext-foreign-toplevel-list-v1` handle broadcast to bars/docks/switchers.
@@ -243,6 +245,12 @@ impl ManagedWindow {
     #[must_use]
     pub const fn is_visible(&self) -> bool {
         !self.minimised && !matches!(self.mapping, SurfaceMappingState::Unmapped)
+    }
+
+    /// Whether this window can have the keyboard: it is visible and its first picture has arrived (`#166`).
+    #[must_use]
+    pub const fn can_take_focus(&self) -> bool {
+        self.is_visible() && !matches!(self.mapping, SurfaceMappingState::PendingInitialBuffer)
     }
 
     /// Whether this window is currently unmapped via a Wayland null-buffer commit.
@@ -2191,6 +2199,7 @@ impl NeoDeskComp {
             minimised: false,
             fullscreen: false,
             focus_rank: rank,
+            focus_when_shown: false,
             initial_class: String::new(),
             foreign_handle: None,
             last_frame: None,
@@ -2219,8 +2228,9 @@ impl NeoDeskComp {
         // Capture looks windows up by the foreign-toplevel identifier, so the IPC stable id must be that value.
         managed.stable_id = handle.identifier();
         managed.foreign_handle = Some(handle);
+        let shown = managed.can_take_focus();
         self.windows.push(managed);
-        self.space.map_element(window, (0, 0), true);
+        self.space.map_element(window, (0, 0), shown);
         self.sync_space();
         let wire = self.windows.iter().find(|w| w.address == address).map(|m| self.wire_window_for(m));
         if target_ws == self.active_workspace {
@@ -2276,7 +2286,12 @@ impl NeoDeskComp {
                 self.windows[idx].mapping = SurfaceMappingState::Mapped;
                 let win = self.windows[idx].window.clone();
                 self.space.raise_element(&win, false);
-                self.relayout_workspace();
+                if std::mem::take(&mut self.windows[idx].focus_when_shown) {
+                    let address = self.windows[idx].address.clone();
+                    self.focus_window_by_address(&address);
+                } else {
+                    self.relayout_workspace();
+                }
                 self.needs_redraw = true;
             } else {
                 self.windows[idx].mapping = SurfaceMappingState::Mapped;
@@ -3540,7 +3555,7 @@ impl NeoDeskComp {
     pub fn active_wire_window(&self) -> Option<WireWindow> {
         self.windows
             .iter()
-            .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
+            .filter(|m| m.can_take_focus() && m.workspace == self.active_workspace)
             .max_by_key(|m| m.focus_rank)
             .map(|m| self.wire_window_for(m))
     }
@@ -3656,6 +3671,13 @@ impl NeoDeskComp {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
+        if self.windows[idx].mapping == SurfaceMappingState::PendingInitialBuffer {
+            // Typing must not go to a window that nobody can see yet (`#166`): the window in use keeps the
+            // keyboard until this one has a picture. It may already draw that picture as the active window.
+            self.windows[idx].focus_when_shown = true;
+            self.windows[idx].window.set_activated(true);
+            return true;
+        }
         let target_ws = self.windows[idx].workspace.clone();
         if self.windows[idx].minimised {
             self.windows[idx].minimised = false;
@@ -5001,12 +5023,12 @@ impl NeoDeskComp {
         let next = self
             .windows
             .iter()
-            .filter(|m| m.is_visible() && !m.is_auxiliary_tiny() && m.workspace == self.active_workspace)
+            .filter(|m| m.can_take_focus() && !m.is_auxiliary_tiny() && m.workspace == self.active_workspace)
             .max_by_key(|m| m.focus_rank)
             .or_else(|| {
                 self.windows
                     .iter()
-                    .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
+                    .filter(|m| m.can_take_focus() && m.workspace == self.active_workspace)
                     .max_by_key(|m| m.focus_rank)
             })
             .map(|m| (m.address.clone(), m.window.clone(), self.wire_window_for(m)));
@@ -5033,7 +5055,7 @@ impl NeoDeskComp {
     pub fn focused_window_address(&self) -> Option<String> {
         self.windows
             .iter()
-            .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
+            .filter(|m| m.can_take_focus() && m.workspace == self.active_workspace)
             .max_by_key(|m| m.focus_rank)
             .map(|m| m.address.clone())
     }
@@ -5181,7 +5203,7 @@ impl NeoDeskComp {
         let visible: Vec<String> = self
             .windows
             .iter()
-            .filter(|m| m.is_visible() && m.workspace == workspace)
+            .filter(|m| m.can_take_focus() && m.workspace == workspace)
             .map(|m| m.address.clone())
             .collect();
         if visible.len() < 2 {
@@ -5224,7 +5246,7 @@ impl NeoDeskComp {
             let other_active = self
                 .windows
                 .iter()
-                .filter(|m| m.is_visible() && !m.is_auxiliary_tiny() && m.workspace == other_ws)
+                .filter(|m| m.can_take_focus() && !m.is_auxiliary_tiny() && m.workspace == other_ws)
                 .max_by_key(|m| m.focus_rank)
                 .map(|m| m.address.clone());
             if let Some(other_addr) = other_active {
