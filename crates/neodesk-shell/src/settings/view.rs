@@ -223,11 +223,32 @@ pub enum Status {
 /// One control's reading in a refresh: its value, or the problem that kept it from being read.
 pub type Reading = (ControlId, Result<Value, String>);
 
+/// One indexed setting row from a page, used by Settings search (`#314`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchItem {
+    /// Page id (`"accessibility"`, `"display"`, …).
+    pub page_id: String,
+    /// Page display title.
+    pub page_title: String,
+    /// Page icon name.
+    pub page_icon: String,
+    /// Section title containing the setting row.
+    pub section: String,
+    /// Control label.
+    pub label: String,
+    /// Control description (`""` for none).
+    pub description: String,
+    /// Whether the setting row lives inside the page's `"Advanced"` expander.
+    pub advanced: bool,
+}
+
 /// What the user did, or the window asks, sent to Settings' thread.
 #[derive(Debug, Clone)]
 pub enum Command {
     /// Build `page` (its layout comes back as [`Effect::Page`]).
     Build(String),
+    /// Build the full search index across every Settings page (`#314`).
+    Index,
     /// Read every control of `page`; `editing` are the text fields being typed in.
     Refresh {
         /// The page.
@@ -347,6 +368,15 @@ impl Answer {
 pub enum Effect {
     /// A page's layout, built.
     Page(PageView),
+    /// The complete list of indexed setting rows across every page (`#314`).
+    SearchIndex(Vec<SearchItem>),
+    /// Updated search items for a single rebuilt page (keeps hardware-adaptive pages live in search).
+    PageSearchItems {
+        /// The page id.
+        page: String,
+        /// The page's current setting rows.
+        items: Vec<SearchItem>,
+    },
     /// A page's controls read, after its status line was set.
     Readings {
         /// The page.

@@ -502,3 +502,48 @@ def test_brightness_shows_only_for_the_screen_it_lights(tmp_path: Path) -> None:
         choose(shell, ACER, "Up")
         assert wait_for(lambda: node(shell, "2560 \u00d7 1600", MENU) is not None), "the built-in screen again"
         assert wait_for(brightness), "its Brightness row is back"
+
+
+def test_settings_search_finds_individual_rows_in_any_word_order_and_opens_them(tmp_path: Path) -> None:
+    """Settings search finds individual settings by name/description in any word order and opens their row (#314)."""
+    with session(tmp_path, None) as run:
+        shell = run.shell
+        open_page(shell, "appearance", "Theme")
+
+        # 1. Setting name search: "text size" -> Accessibility -> Text size
+        tab_to(shell, "Search settings", TEXT_ROLES)
+        shell.type("text size")
+        assert wait_for(lambda: node(shell, "Text size, Accessibility", ("list item",)) is not None), (
+            "search finds the Text size row on Accessibility"
+        )
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "Text size") is not None), "activating the result opens Accessibility"
+
+        # 2. Multi-word description search in reversed word order: "rotation screen" -> Display -> Orientation
+        tab_to(shell, "Search settings", TEXT_ROLES)
+        shell.key("Escape")
+        shell.type("rotation screen")
+        assert wait_for(lambda: node(shell, "Orientation, Display", ("list item",)) is not None), (
+            "multi-word any-order search matches Orientation via its 'Screen rotation' description"
+        )
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "Orientation") is not None), "activating the result opens Display"
+
+        # 3. Advanced setting search: expands Advanced section automatically and shows the row
+        tab_to(shell, "Search settings", TEXT_ROLES)
+        shell.key("Escape")
+        shell.type("login screen theme")
+        assert wait_for(lambda: node(shell, "Login screen theme, Lock & login", ("list item",)) is not None), (
+            "search finds settings inside Advanced sections"
+        )
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "Login screen theme") is not None), (
+            "activating an Advanced search result opens Lock & login and expands Advanced"
+        )
+
+        # 4. Clearing search restores the grouped page list
+        tab_to(shell, "Search settings", TEXT_ROLES)
+        shell.key("Escape")
+        assert wait_for(lambda: node(shell, "Appearance", ("list item",)) is not None), (
+            "clearing search returns to the normal sidebar page list"
+        )

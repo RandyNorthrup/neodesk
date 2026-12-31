@@ -33,6 +33,7 @@ pub mod controls;
 pub mod interface;
 pub mod page;
 pub mod personal;
+pub mod search;
 pub mod service;
 #[cfg(test)]
 pub mod structure;
