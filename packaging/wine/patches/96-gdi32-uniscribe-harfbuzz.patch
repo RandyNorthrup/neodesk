@@ -1,0 +1,3910 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Mon, 28 Dec 2026 23:55:00 -0800
+Subject: [PATCH 1/2] gdi32: Join and place the letters of all scripts as Windows does.
+
+Uniscribe had its own code for shaping, with rules for about 30 scripts.
+Of 17,748 words in 39 languages it gave the glyphs of Windows for 69 %
+and also their places for 55 %. Khmer, Burmese, Kannada, Malayalam,
+Tibetan and others were joined and ordered wrong, and 130 scripts were
+unknown, so their text was not shaped at all.
+
+Shape and place complex text with HarfBuzz, which the rest of the desktop
+uses as well (harfbuzz.c, through a Unix call). shaper.c turns its
+answers into those that Windows gives: clusters, attributes, widths and
+the order for right-to-left text. Without HarfBuzz the old code stays in
+use. scripts.h adds the scripts that Windows knows and their properties.
+Now it is 96 % and 94 %.
+
+Labels threw the places away: ExtTextOut() drew the glyphs one after the
+other, so marks stood beside their letters in every font that has the
+script itself, and accents that are written as separate characters were
+not even shaped. Draw and measure all text that needs shaping in the way
+that text fields already do. GetTextExtentExPoint() fits whole letters.
+
+ScriptCPtoX(), ScriptXtoCP() and the fCharStop of ScriptBreak() follow
+the rules of Windows, so that the cursor does not stop inside a letter or
+an emoji. The old code even stopped between the two halves of an emoji.
+Unlike Windows, an emoji of several characters (a flag, a family, a skin
+color) counts as one.
+
+Keep the caches that a program has released for the next text in the same
+font, because most programs release them after every text. Measuring a
+text that was shown before takes 0.5 microseconds instead of 12 to 61, a
+new one 13 to 19 instead of 15 to 68 (only Burmese takes longer).
+
+Several threads can use the same cache of a font. When two of them opened
+a font at once, the entry of the wrong one was removed from the list and
+the freed one stayed in it, so programs crashed. Tables, lists and widths
+were visible to other threads before they were complete. BREAK_line()
+could write behind the end for a text that ends with a bracket, and the
+glyph of an emoji was stored for another character.
+
+diff --git a/configure.ac b/configure.ac
+index 3d98452..f7e68d8 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -34,6 +34,7 @@ AC_ARG_WITH(dbus,      AS_HELP_STRING([--without-dbus],[do not use DBus (dynamic
+ AC_ARG_WITH(ffmpeg,    AS_HELP_STRING([--without-ffmpeg],[do not use the FFmpeg library]))
+ AC_ARG_WITH(fontconfig,AS_HELP_STRING([--without-fontconfig],[do not use fontconfig]))
+ AC_ARG_WITH(freetype,  AS_HELP_STRING([--without-freetype],[do not use the FreeType library]))
++AC_ARG_WITH(harfbuzz,  AS_HELP_STRING([--without-harfbuzz],[do not use HarfBuzz for shaping text]))
+ AC_ARG_WITH(gettext,   AS_HELP_STRING([--without-gettext],[do not use gettext]))
+ AC_ARG_WITH(gettextpo, AS_HELP_STRING([--with-gettextpo],[use the GetTextPO library to rebuild po files]),
+             [if test "x$withval" = "xno"; then ac_cv_header_gettext_po_h=no; fi])
+@@ -1689,6 +1690,17 @@ WINE_ERROR_WITH(freetype,[test "x$ac_cv_lib_soname_freetype" = x],
+                 [FreeType ${notice_platform}development files not found. Fonts will not be built.],
+                 [enable_fonts])
+ 
++dnl **** Check for HarfBuzz ****
++if test "x$with_harfbuzz" != "xno"
++then
++    WINE_PACKAGE_FLAGS(HARFBUZZ,[harfbuzz],[-lharfbuzz],,,
++        [AC_CHECK_HEADER([hb-ot.h],
++                         [WINE_CHECK_SONAME(harfbuzz,hb_shape,,[HARFBUZZ_CFLAGS=""],[$HARFBUZZ_LIBS])],
++                         [HARFBUZZ_CFLAGS=""])])
++fi
++WINE_NOTICE_WITH(harfbuzz,[test "x$ac_cv_lib_soname_harfbuzz" = "x"],
++                 [HarfBuzz ${notice_platform}development files not found, letters of many languages will not be joined correctly.])
++
+ dnl **** Check for pthread functions ****
+ WINE_CHECK_LIB_FUNCS(\
+         pthread_getthreadid_np,
+diff --git a/dlls/gdi32/Makefile.in b/dlls/gdi32/Makefile.in
+index 61a23f1..253b93d 100644
+--- a/dlls/gdi32/Makefile.in
++++ b/dlls/gdi32/Makefile.in
+@@ -1,8 +1,10 @@
+ EXTRADEFS = -D_GDI32_
+ MODULE    = gdi32.dll
++UNIXLIB   = gdi32.so
+ IMPORTLIB = gdi32
+ IMPORTS   = user32 advapi32 win32u
+ DELAYIMPORTS = winspool
++UNIX_CFLAGS = $(HARFBUZZ_CFLAGS)
+ 
+ VER_FILEDESCRIPTION_STR = "Wine graphics library"
+ 
+@@ -21,11 +23,13 @@ SOURCES = \
+ 	uniscribe/bracket.c \
+ 	uniscribe/breaking.c \
+ 	uniscribe/direction.c \
++	uniscribe/harfbuzz.c \
+ 	uniscribe/indic.c \
+ 	uniscribe/indicsyllable.c \
+ 	uniscribe/linebreak.c \
+ 	uniscribe/mirror.c \
+ 	uniscribe/opentype.c \
+ 	uniscribe/shape.c \
++	uniscribe/shaper.c \
+ 	uniscribe/shaping.c \
+ 	uniscribe/usp10.c
+diff --git a/dlls/gdi32/gdi_private.h b/dlls/gdi32/gdi_private.h
+index 42488f9..2b8bc39 100644
+--- a/dlls/gdi32/gdi_private.h
++++ b/dlls/gdi32/gdi_private.h
+@@ -299,6 +299,7 @@ static inline int get_dib_info_size( const BITMAPINFO *info, UINT coloruse )
+ extern HMODULE gdi32_module;
+ 
+ /* usp10.c: text that needs shaping and is not in the selected font */
++extern BOOL text_needs_shaping( const WCHAR *str, INT count );
+ extern BOOL text_out_with_fallback( HDC hdc, INT x, INT y, UINT flags, const RECT *rect, const WCHAR *str, INT count,
+                                     const INT *dx, BOOL rtl );
+ extern BOOL text_extent_with_fallback( HDC hdc, const WCHAR *str, INT count, INT max_ext, INT *nfit, INT *dxs,
+diff --git a/dlls/gdi32/text.c b/dlls/gdi32/text.c
+index 20345e3..866361d 100644
+--- a/dlls/gdi32/text.c
++++ b/dlls/gdi32/text.c
+@@ -352,8 +352,7 @@ static BOOL BIDI_Reorder( HDC hDC,               /* [in] Display DC */
+                           UINT *lpOrder,         /* [out] Logical -> Visual order map */
+                           WORD **lpGlyphs,       /* [out] reordered, mirrored, shaped glyphs to display */
+                           INT *cGlyphs,          /* [out] number of glyphs generated */
+-                          WORD **cluster_map,    /* [out] cluster map for returned glyphs */
+-                          BOOL *need_fallback )  /* [out] the text needs shaping, the font doesn't have it */
++                          WORD **cluster_map )   /* [out] cluster map for returned glyphs */
+ {
+     WORD *chartype = NULL;
+     BYTE *levels = NULL;
+@@ -380,7 +379,6 @@ static BOOL BIDI_Reorder( HDC hDC,               /* [in] Display DC */
+ 
+     memset(&Control, 0, sizeof(Control));
+     memset(&State, 0, sizeof(State));
+-    if (need_fallback) *need_fallback = FALSE;
+     if (lpGlyphs)
+         *lpGlyphs = NULL;
+ 
+@@ -644,16 +642,8 @@ static BOOL BIDI_Reorder( HDC hDC,               /* [in] Display DC */
+                     cMaxGlyphs *= 2;
+                     res = ScriptShape(hDC, &psc, text, cChars, cMaxGlyphs, &curItem->a, run_glyphs, cluster_map, psva, &cOutGlyphs);
+                 }
+-                if (!res && need_fallback)
+-                {
+-                    /* a character without a glyph can still be in another font */
+-                    for (k = 0; k < cChars; k++)
+-                        if (text[k] > 0x20 && !run_glyphs[cluster_map[k]]) break;
+-                    if (k < cChars) res = USP_E_SCRIPT_NOT_IN_FONT;
+-                }
+                 if (res)
+                 {
+-                    if (need_fallback) *need_fallback = TRUE;
+                     if (res == USP_E_SCRIPT_NOT_IN_FONT)
+                         TRACE("Unable to shape with currently selected font\n");
+                     else
+@@ -987,34 +977,27 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
+ 
+     if (!(flags & (ETO_GLYPH_INDEX | ETO_IGNORELANGUAGE)) && count > 0)
+     {
+-        UINT bidi_flags;
++        const BOOL rtl = (dc_attr->text_align & TA_RTLREADING) || (flags & ETO_RTLREADING);
+         int glyphs_count;
+-        BOOL did_reorder, need_fallback;
+-
+-        bidi_flags = (dc_attr->text_align & TA_RTLREADING) || (flags & ETO_RTLREADING)
+-            ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR;
+-
+-        reordered = (count <= ARRAY_SIZE(stack_reord))
+-            ? stack_reord
+-            : HeapAlloc( GetProcessHeap(), 0, count * sizeof(WCHAR) );
++        BOOL did_reorder = FALSE;
+ 
+-        did_reorder = BIDI_Reorder( hdc, str, count, GCP_REORDER, bidi_flags,
+-                                    reordered, reordered ? count : 0, NULL,
+-                                    &glyphs, &glyphs_count, NULL, &need_fallback );
+-        if (need_fallback)
++        if (rtl || text_needs_shaping( str, count ))
+         {
+             /* the text is already in the metafile */
+             UINT64 emf = dc_attr->emf;
+ 
+             dc_attr->emf = 0;
+-            ret = text_out_with_fallback( hdc, x, y, flags, rect, str, count, dx, bidi_flags == WINE_GCPW_FORCE_RTL );
++            ret = text_out_with_fallback( hdc, x, y, flags, rect, str, count, dx, rtl );
+             dc_attr->emf = emf;
+-            if (ret)
+-            {
+-                if (reordered && reordered != stack_reord) HeapFree( GetProcessHeap(), 0, reordered );
+-                HeapFree( GetProcessHeap(), 0, glyphs );
+-                return TRUE;
+-            }
++            if (ret) return TRUE;
++
++            reordered = (count <= ARRAY_SIZE(stack_reord))
++                ? stack_reord
++                : HeapAlloc( GetProcessHeap(), 0, count * sizeof(WCHAR) );
++
++            did_reorder = BIDI_Reorder( hdc, str, count, GCP_REORDER, rtl ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR,
++                                        reordered, reordered ? count : 0, NULL,
++                                        &glyphs, &glyphs_count, NULL );
+         }
+         if (did_reorder)
+         {
+@@ -1259,7 +1242,7 @@ DWORD WINAPI GetCharacterPlacementW( HDC hdc, const WCHAR *str, INT count, INT m
+     else
+     {
+         BIDI_Reorder( NULL, str, count, flags, WINE_GCPW_FORCE_LTR, result->lpOutString,
+-                      set_cnt, result->lpOrder, NULL, NULL, NULL, NULL );
++                      set_cnt, result->lpOrder, NULL, NULL, NULL );
+     }
+ 
+     if (flags & GCP_USEKERNING)
+@@ -1431,35 +1414,26 @@ BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max
+     unsigned int i, j;
+     DC_ATTR *dc_attr;
+     int glyphs_count;
+-    UINT bidi_flags;
+-    BOOL ret = TRUE, need_fallback;
++    BOOL ret = TRUE, rtl;
+ 
+     if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+     if (count < 0) return FALSE;
+ 
+-    bidi_flags = dc_attr->text_align & TA_RTLREADING ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR;
+-    bidi_flags |= WINE_GCPW_DISABLE_REORDERING;
+-
+     if (nfit) *nfit = 0;
+ 
+-    BIDI_Reorder( hdc, str, count, GCP_REORDER, bidi_flags, NULL, 0, NULL,
+-                  &glyphs, &glyphs_count, &cluster_map, &need_fallback );
+-
+-    if (need_fallback)
++    rtl = (dc_attr->text_align & TA_RTLREADING) != 0;
++    if (count && (rtl || text_needs_shaping( str, count )))
+     {
+         UINT64 emf = dc_attr->emf;
+ 
+         dc_attr->emf = 0;
+-        ret = text_extent_with_fallback( hdc, str, count, max_ext, nfit, dxs, size,
+-                                         (dc_attr->text_align & TA_RTLREADING) != 0 );
++        ret = text_extent_with_fallback( hdc, str, count, max_ext, nfit, dxs, size, rtl );
+         dc_attr->emf = emf;
+-        if (ret)
+-        {
+-            HeapFree( GetProcessHeap(), 0, glyphs );
+-            HeapFree( GetProcessHeap(), 0, cluster_map );
+-            return TRUE;
+-        }
++        if (ret) return TRUE;
+         ret = TRUE;
++
++        BIDI_Reorder( hdc, str, count, GCP_REORDER, (rtl ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR) | WINE_GCPW_DISABLE_REORDERING,
++                      NULL, 0, NULL, &glyphs, &glyphs_count, &cluster_map );
+     }
+ 
+     if (glyphs)
+diff --git a/dlls/gdi32/uniscribe/bidi.c b/dlls/gdi32/uniscribe/bidi.c
+index db82c4f..1da8930 100644
+--- a/dlls/gdi32/uniscribe/bidi.c
++++ b/dlls/gdi32/uniscribe/bidi.c
+@@ -163,6 +163,13 @@ static void classify(const WCHAR *string, WORD *chartype, DWORD count, const SCR
+ 
+     for (i = 0; i < count; ++i)
+     {
++        if (i + 1 < count && IS_SURROGATE_PAIR( string[i], string[i + 1] ))
++        {
++            UINT ch = 0x10000 + ((string[i] - 0xd800) << 10) + (string[i + 1] - 0xdc00);
++            chartype[i] = chartype[i + 1] = get_table_entry_32( bidi_direction_table, ch );
++            i++;
++            continue;
++        }
+         chartype[i] = get_table_entry_32( bidi_direction_table, string[i] );
+         if (c->fLegacyBidiClass && chartype[i] == ES)
+         {
+diff --git a/dlls/gdi32/uniscribe/breaking.c b/dlls/gdi32/uniscribe/breaking.c
+index ea2ed45..614b1f0 100644
+--- a/dlls/gdi32/uniscribe/breaking.c
++++ b/dlls/gdi32/uniscribe/breaking.c
+@@ -73,6 +73,140 @@ static inline void else_break(short* before, short class)
+     if (*before == 0)  *before = class;
+ }
+ 
++struct char_range
++{
++    UINT first, last;
++};
++
++#define RANGE(first, last) { first, last },
++static const struct char_range mark_ranges[] = { MARK_RANGES };
++static const struct char_range pictographic_ranges[] = { PICTOGRAPHIC_RANGES };
++#undef RANGE
++
++static BOOL is_in_ranges( UINT ch, const struct char_range *ranges, int count )
++{
++    int min = 0, max = count - 1;
++
++    while (min <= max)
++    {
++        const int pos = (min + max) / 2;
++
++        if (ch < ranges[pos].first) max = pos - 1;
++        else if (ch > ranges[pos].last) min = pos + 1;
++        else return TRUE;
++    }
++    return FALSE;
++}
++
++BOOL is_mark( UINT ch )
++{
++    return is_in_ranges( ch, mark_ranges, ARRAY_SIZE(mark_ranges) );
++}
++
++static BOOL is_pictographic( UINT ch )
++{
++    return is_in_ranges( ch, pictographic_ranges, ARRAY_SIZE(pictographic_ranges) );
++}
++
++static BOOL is_regional_indicator( UINT ch )
++{
++    return ch >= 0x1f1e6 && ch <= 0x1f1ff;
++}
++
++/* signs that tie the next letter to the one before */
++static BOOL is_virama( UINT ch )
++{
++    switch (ch)
++    {
++    case 0x094d:  /* Devanagari */
++    case 0x09cd:  /* Bengali */
++    case 0x0a4d:  /* Gurmukhi */
++    case 0x0acd:  /* Gujarati */
++    case 0x0b4d:  /* Oriya */
++    case 0x0c4d:  /* Telugu */
++    case 0x0ccd:  /* Kannada */
++    case 0x0d4d:  /* Malayalam */
++    case 0x0dca:  /* Sinhala */
++    case 0x1039:  /* Myanmar */
++    case 0x17d2:  /* Khmer */
++    case 0x1b44:  /* Balinese */
++    case 0xa9c0:  /* Javanese */
++    case 0x11133: /* Chakma */
++    case 0x1134d: /* Grantha */
++        return TRUE;
++    default:
++        return FALSE;
++    }
++}
++
++/* the character that ends before index, which is moved to its start; 0 at the start of the text */
++static UINT previous_char( const WCHAR *chars, int *index )
++{
++    if (!*index) return 0;
++    --*index;
++    if (*index && IS_SURROGATE_PAIR( chars[*index - 1], chars[*index] ))
++    {
++        --*index;
++        return 0x10000 + ((chars[*index] - 0xd800) << 10) + (chars[*index + 1] - 0xdc00);
++    }
++    return chars[*index];
++}
++
++/* Does the character belong to the letter before, so that the cursor does not stop between them? These are the rules
++ * of Windows, but the parts of an emoji stay together, too (UAX #29, GB11 to GB13). */
++static BOOL joins_previous( const WCHAR *chars, int count, int index )
++{
++    UINT ch = chars[index], prev, before;
++    int pos = index;
++    WORD type;
++
++    if (!index) return FALSE;
++    if (IS_LOW_SURROGATE( ch ) && IS_HIGH_SURROGATE( chars[index - 1] )) return TRUE;
++    if (index + 1 < count && IS_SURROGATE_PAIR( ch, chars[index + 1] ))
++        ch = 0x10000 + ((ch - 0xd800) << 10) + (chars[index + 1] - 0xdc00);
++
++    prev = previous_char( chars, &pos );
++    before = previous_char( chars, &pos );
++    if (prev == ' ' || prev == 0xa0) return FALSE;
++
++    if (is_mark( ch )) return TRUE;
++    if (ch >= 0xe0020 && ch <= 0xe007f) return TRUE; /* tags, for example of the flag of Scotland */
++    if (ch == 0x0e33 || ch == 0x0eb3) return TRUE;   /* Thai and Lao sara am */
++    if (ch == 0x200d) return TRUE;
++    if (ch == 0x200c) return is_virama( prev ) || (prev >= 0x0900 && prev <= 0x0dff && !is_mark( prev ));
++
++    if (prev == 0x200d)
++    {
++        if (is_virama( before )) prev = before;
++        else if (is_pictographic( ch ))
++        {
++            while (is_mark( before ) || (before >= 0x1f3fb && before <= 0x1f3ff)) before = previous_char( chars, &pos );
++            return is_pictographic( before );
++        }
++    }
++    if (is_virama( prev )) /* and a letter of the same script */
++        return prev >> 8 == ch >> 8 &&
++               (ch >= 0x10000 || (GetStringTypeW( CT_CTYPE1, &chars[index], 1, &type ) && (type & C1_ALPHA)));
++    if (prev == 0x0bcd) /* Tamil has only two such letters: k.ssa and shrii */
++        return (ch == 0x0bb7 && before == 0x0b95) ||
++               (ch == 0x0bb0 && (before == 0x0bb8 || before == 0x0bb6) && index + 1 < count && chars[index + 1] == 0x0bc0);
++
++    if (ch >= 0x1f3fb && ch <= 0x1f3ff) return is_pictographic( prev ); /* color of the skin */
++    if (is_regional_indicator( ch ) && is_regional_indicator( prev ))
++    {
++        BOOL second = TRUE;
++
++        /* two of them are a flag */
++        while (is_regional_indicator( before ))
++        {
++            second = !second;
++            before = previous_char( chars, &pos );
++        }
++        return second;
++    }
++    return FALSE;
++}
++
+ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la)
+ {
+     int i,j;
+@@ -91,7 +225,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
+ 
+         memset(&la[i],0,sizeof(SCRIPT_LOGATTR));
+ 
+-        la[i].fCharStop = TRUE;
++        la[i].fCharStop = !joins_previous( chars, count, i );
+         switch (break_class[i])
+         {
+             case b_BK:
+@@ -99,9 +233,6 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
+             case b_SP:
+                 la[i].fWhiteSpace = TRUE;
+                 break;
+-            case b_CM:
+-                la[i].fCharStop = FALSE;
+-                break;
+         }
+     }
+ 
+@@ -223,14 +354,15 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
+                     else_break(&break_before[i+1],b_x);
+                     i++;
+                 }
+-                else_break(&break_before[i+1],b_x);
++                if (i < count-1)
++                    else_break(&break_before[i+1],b_x);
+                 break;
+             /* LB15 */
+             case b_QU:
+                 j = i+1;
+-                while (j < count-1 && break_class[j] == b_SP)
++                while (j < count && break_class[j] == b_SP)
+                     j++;
+-                if (break_class[j] == b_OP)
++                if (j < count && break_class[j] == b_OP)
+                 {
+                     for (; j > i; j--)
+                         else_break(&break_before[j],b_x);
+@@ -241,7 +373,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
+                 j = i-1;
+                 while(j > 0 && break_class[j] == b_SP)
+                     j--;
+-                if (break_class[j] == b_CL || break_class[j] == b_CP)
++                if (j >= 0 && (break_class[j] == b_CL || break_class[j] == b_CP))
+                 {
+                     for (j++; j <= i; j++)
+                         else_break(&break_before[j],b_x);
+@@ -252,7 +384,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
+                 j = i+1;
+                 while (j < count && break_class[j] == b_SP)
+                     j++;
+-                if (break_class[j] == b_B2)
++                if (j < count && break_class[j] == b_B2)
+                 {
+                     for (; j > i; j--)
+                         else_break(&break_before[j],b_x);
+diff --git a/dlls/gdi32/uniscribe/harfbuzz.c b/dlls/gdi32/uniscribe/harfbuzz.c
+new file mode 100644
+index 0000000..64e55b9
+--- /dev/null
++++ b/dlls/gdi32/uniscribe/harfbuzz.c
+@@ -0,0 +1,449 @@
++/*
++ * Shaping of text with HarfBuzz
++ *
++ * Copyright 2026 Randy Northrup
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#if 0
++#pragma makedep unix
++#endif
++
++#include "config.h"
++
++#include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++#include <pthread.h>
++#include <dlfcn.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "unixlib.h"
++#include "wine/debug.h"
++
++#ifdef SONAME_LIBHARFBUZZ
++
++#include <hb.h>
++#include <hb-ot.h>
++
++WINE_DEFAULT_DEBUG_CHANNEL(uniscribe);
++
++#define HB_FUNCS \
++    X(hb_blob_create) \
++    X(hb_buffer_add_codepoints) \
++    X(hb_buffer_add_utf16) \
++    X(hb_buffer_allocation_successful) \
++    X(hb_buffer_create) \
++    X(hb_buffer_destroy) \
++    X(hb_buffer_get_glyph_infos) \
++    X(hb_buffer_get_glyph_positions) \
++    X(hb_buffer_get_script) \
++    X(hb_buffer_guess_segment_properties) \
++    X(hb_buffer_set_direction) \
++    X(hb_buffer_set_flags) \
++    X(hb_buffer_set_invisible_glyph) \
++    X(hb_buffer_set_language) \
++    X(hb_buffer_set_script) \
++    X(hb_face_create_for_tables) \
++    X(hb_face_destroy) \
++    X(hb_font_create) \
++    X(hb_font_create_sub_font) \
++    X(hb_font_destroy) \
++    X(hb_font_funcs_create) \
++    X(hb_font_funcs_set_glyph_h_advance_func) \
++    X(hb_font_funcs_set_nominal_glyph_func) \
++    X(hb_font_set_funcs) \
++    X(hb_font_set_ppem) \
++    X(hb_font_set_scale) \
++    X(hb_language_from_string) \
++    X(hb_ot_tag_to_language) \
++    X(hb_ot_tag_to_script) \
++    X(hb_shape)
++
++#define X(name) static typeof(name) *p_##name;
++HB_FUNCS
++#undef X
++
++/* HarfBuzz counts in 1/64 of a pixel, so that several small shifts do not add up to an error */
++#define UNITS_PER_PIXEL 64
++
++/* glyph numbers are passed as private characters when only places are asked for */
++#define FIRST_GLYPH_CHARACTER 0xf0000
++
++#define ZWNJ 0x200c
++#define ZWJ  0x200d
++
++struct shape_font
++{
++    struct shape_create_font_params params;
++    hb_font_t *text;                /* finds glyphs and places */
++    hb_font_t *glyphs;              /* only finds places */
++    struct shape_text_params *run;  /* the call that is active, the caller makes sure that it is one */
++};
++
++static hb_font_funcs_t *text_funcs, *glyph_funcs;
++static BOOL loaded;
++
++static void *address( UINT64 value )
++{
++    return (void *)(UINT_PTR)value;
++}
++
++static hb_position_t get_advance( hb_font_t *hb_font, void *data, hb_codepoint_t glyph, void *user )
++{
++    struct shape_font *font = data;
++    struct shape_text_params *run = font->run;
++    const INT *advances = address( font->params.advances );
++    WORD *missing;
++    UINT32 i;
++
++    if (glyph >= font->params.glyph_count) return 0;
++    if (advances[glyph] != SHAPE_NO_ADVANCE) return advances[glyph] * UNITS_PER_PIXEL;
++
++    missing = address( run->missing );
++    for (i = 0; i < run->missing_count; i++) if (missing[i] == glyph) return 0;
++    if (run->missing_count < run->max_missing) missing[run->missing_count++] = glyph;
++    return 0;
++}
++
++static hb_bool_t get_glyph_of_glyph_character( hb_font_t *hb_font, void *data, hb_codepoint_t character,
++                                               hb_codepoint_t *glyph, void *user )
++{
++    if (character < FIRST_GLYPH_CHARACTER || character > FIRST_GLYPH_CHARACTER + 0xffff) return FALSE;
++    *glyph = character - FIRST_GLYPH_CHARACTER;
++    return TRUE;
++}
++
++static void load_harfbuzz(void)
++{
++    void *library;
++
++    if (!(library = dlopen( SONAME_LIBHARFBUZZ, RTLD_NOW )))
++    {
++        ERR( "Could not load %s: %s\n", SONAME_LIBHARFBUZZ, dlerror() );
++        return;
++    }
++
++#define X(name) if (!(p_##name = dlsym( library, #name ))) { ERR( "Could not find %s\n", #name ); return; }
++    HB_FUNCS
++#undef X
++
++    text_funcs = p_hb_font_funcs_create();
++    p_hb_font_funcs_set_glyph_h_advance_func( text_funcs, get_advance, NULL, NULL );
++    glyph_funcs = p_hb_font_funcs_create();
++    p_hb_font_funcs_set_glyph_h_advance_func( glyph_funcs, get_advance, NULL, NULL );
++    p_hb_font_funcs_set_nominal_glyph_func( glyph_funcs, get_glyph_of_glyph_character, NULL, NULL );
++    loaded = TRUE;
++}
++
++static hb_blob_t *get_table( struct shape_font *font, hb_tag_t tag, BOOL only_places )
++{
++    enum shape_table table;
++
++    switch (tag)
++    {
++    case HB_TAG('c','m','a','p'): if (only_places) return NULL; table = SHAPE_TABLE_CMAP; break;
++    case HB_TAG('G','S','U','B'): if (only_places) return NULL; table = SHAPE_TABLE_GSUB; break;
++    case HB_TAG('G','D','E','F'): table = SHAPE_TABLE_GDEF; break;
++    case HB_TAG('G','P','O','S'): table = SHAPE_TABLE_GPOS; break;
++    case HB_TAG('h','e','a','d'): table = SHAPE_TABLE_HEAD; break;
++    case HB_TAG('m','a','x','p'): table = SHAPE_TABLE_MAXP; break;
++    default: return NULL;
++    }
++    if (!font->params.table_sizes[table]) return NULL;
++    return p_hb_blob_create( address( font->params.tables[table] ), font->params.table_sizes[table],
++                             HB_MEMORY_MODE_READONLY, NULL, NULL );
++}
++
++static hb_blob_t *get_text_table( hb_face_t *face, hb_tag_t tag, void *data )
++{
++    return get_table( data, tag, FALSE );
++}
++
++static hb_blob_t *get_glyphs_table( hb_face_t *face, hb_tag_t tag, void *data )
++{
++    return get_table( data, tag, TRUE );
++}
++
++static hb_font_t *create_hb_font( struct shape_font *font, hb_reference_table_func_t tables, hb_font_funcs_t *funcs )
++{
++    int scale = font->params.ppem * UNITS_PER_PIXEL;
++    hb_face_t *face = p_hb_face_create_for_tables( tables, font, NULL );
++    hb_font_t *parent = p_hb_font_create( face ), *hb_font;
++
++    p_hb_font_set_scale( parent, scale, scale );
++    p_hb_font_set_ppem( parent, font->params.ppem, font->params.ppem );
++    hb_font = p_hb_font_create_sub_font( parent );
++    p_hb_font_set_funcs( hb_font, funcs, font, NULL );
++    p_hb_font_destroy( parent );
++    p_hb_face_destroy( face );
++    return hb_font;
++}
++
++static NTSTATUS shape_create_font( void *args )
++{
++    static pthread_once_t once = PTHREAD_ONCE_INIT;
++    struct shape_create_font_params *params = args;
++    struct shape_font *font;
++
++    pthread_once( &once, load_harfbuzz );
++    if (!loaded) return STATUS_NOT_SUPPORTED;
++
++    if (!(font = calloc( 1, sizeof(*font) ))) return STATUS_NO_MEMORY;
++    font->params = *params;
++    font->text = create_hb_font( font, get_text_table, text_funcs );
++    font->glyphs = create_hb_font( font, get_glyphs_table, glyph_funcs );
++    params->font = (UINT_PTR)font;
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS shape_release_font( void *args )
++{
++    struct shape_release_font_params *params = args;
++    struct shape_font *font = address( params->font );
++
++    p_hb_font_destroy( font->text );
++    p_hb_font_destroy( font->glyphs );
++    free( font );
++    return STATUS_SUCCESS;
++}
++
++/* scripts whose combining characters are not reported as marks by Windows */
++static BOOL is_indic( hb_script_t script )
++{
++    switch (script)
++    {
++    case HB_SCRIPT_DEVANAGARI:
++    case HB_SCRIPT_BENGALI:
++    case HB_SCRIPT_GURMUKHI:
++    case HB_SCRIPT_GUJARATI:
++    case HB_SCRIPT_ORIYA:
++    case HB_SCRIPT_TAMIL:
++    case HB_SCRIPT_TELUGU:
++    case HB_SCRIPT_KANNADA:
++    case HB_SCRIPT_MALAYALAM:
++        return TRUE;
++    default:
++        return FALSE;
++    }
++}
++
++/* signs that tie the next letter to the one before, also if the font has no special form for the two */
++static BOOL is_virama( const WCHAR *text, UINT32 index )
++{
++    switch (text[index])
++    {
++    case 0x094d:  /* Devanagari */
++    case 0x09cd:  /* Bengali */
++    case 0x0a4d:  /* Gurmukhi */
++    case 0x0acd:  /* Gujarati */
++    case 0x0b4d:  /* Oriya */
++    case 0x0c4d:  /* Telugu */
++    case 0x0ccd:  /* Kannada */
++    case 0x0d4d:  /* Malayalam */
++    case 0x0dca:  /* Sinhala */
++    case 0x17d2:  /* Khmer */
++        return TRUE;
++    case 0xdd33:  /* Chakma, U+11133 */
++        return index && text[index - 1] == 0xd804;
++    case 0xdf4d:  /* Grantha, U+1134D */
++        return index && text[index - 1] == 0xd804;
++    default:
++        return FALSE;
++    }
++}
++
++/* The clusters of HarfBuzz are those of the letters as a reader sees them. Windows makes some of them larger. */
++static void get_clusters( const WCHAR *text, UINT32 length, const hb_glyph_info_t *infos, UINT32 count, UINT32 *starts )
++{
++    UINT32 i;
++
++    for (i = 0; i < length; i++) starts[i] = 0;
++    for (i = 0; i < count; i++) if (infos[i].cluster < length) starts[infos[i].cluster] = 1;
++
++    /* first a mark at every start, then the start for every character */
++    if (length) starts[0] = 0;
++    for (i = 1; i < length; i++)
++    {
++        if (!starts[i]) starts[i] = starts[i - 1];
++        else if (text[i] == ZWJ || is_virama( text, i - 1 ) || (i > 1 && text[i - 1] == ZWJ && is_virama( text, i - 2 )))
++            starts[i] = starts[i - 1];
++        else starts[i] = i;
++    }
++}
++
++static void add_text( hb_buffer_t *buffer, const struct shape_text_params *params )
++{
++    static const uint16_t joiner = ZWJ;
++    const WCHAR *text = address( params->text );
++    UINT32 i;
++
++    if (params->flags & SHAPE_FLAG_GLYPHS)
++    {
++        for (i = 0; i < params->length; i++)
++        {
++            hb_codepoint_t character = FIRST_GLYPH_CHARACTER + text[i];
++            p_hb_buffer_add_codepoints( buffer, &character, 1, 0, 1 );
++        }
++        return;
++    }
++
++    /* text of length 0 only sets what is before or after */
++    if (params->flags & SHAPE_FLAG_LINK_BEFORE) p_hb_buffer_add_utf16( buffer, &joiner, 1, 1, 0 );
++    p_hb_buffer_add_utf16( buffer, (const uint16_t *)text, params->length, 0, params->length );
++    if (params->flags & SHAPE_FLAG_LINK_AFTER) p_hb_buffer_add_utf16( buffer, &joiner, 1, 0, 0 );
++}
++
++static INT32 to_pixels( hb_position_t value )
++{
++    return (value + UNITS_PER_PIXEL / 2) >> 6;
++}
++
++static NTSTATUS shape_text( void *args )
++{
++    struct shape_text_params *params = args;
++    struct shape_font *font = address( params->font );
++    struct shape_glyph *glyphs = address( params->glyphs );
++    WORD *clusters = address( params->clusters );
++    const hb_glyph_position_t *positions;
++    hb_script_t script = HB_SCRIPT_INVALID;
++    const BOOL rtl = !!(params->flags & SHAPE_FLAG_RTL);
++    /* HarfBuzz returns the glyphs from left to right */
++    const BOOL reverse = rtl && (params->flags & SHAPE_FLAG_LOGICAL_ORDER);
++    const hb_glyph_info_t *infos;
++    UINT32 i, *starts = NULL, *first = NULL;
++    unsigned int count;
++    hb_buffer_t *buffer;
++    NTSTATUS status = STATUS_SUCCESS;
++
++    params->missing_count = params->glyph_count = 0;
++
++    buffer = p_hb_buffer_create();
++    add_text( buffer, params );
++    if (params->script) script = p_hb_ot_tag_to_script( params->script );
++    if (script != HB_SCRIPT_INVALID) p_hb_buffer_set_script( buffer, script );
++    p_hb_buffer_set_language( buffer, params->language ? p_hb_ot_tag_to_language( params->language )
++                                                       : p_hb_language_from_string( "und", -1 ));
++    p_hb_buffer_set_direction( buffer, rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR );
++    p_hb_buffer_guess_segment_properties( buffer );
++    p_hb_buffer_set_invisible_glyph( buffer, params->blank_glyph );
++    /* a mark without a letter gets a dotted circle, also at the start */
++    p_hb_buffer_set_flags( buffer, (params->flags & SHAPE_FLAG_GLYPHS) ? HB_BUFFER_FLAG_DO_NOT_INSERT_DOTTED_CIRCLE
++                                                                       : HB_BUFFER_FLAG_BOT );
++
++    font->run = params;
++    p_hb_shape( (params->flags & SHAPE_FLAG_GLYPHS) ? font->glyphs : font->text, buffer, NULL, 0 );
++    font->run = NULL;
++
++    infos = p_hb_buffer_get_glyph_infos( buffer, &count );
++    positions = p_hb_buffer_get_glyph_positions( buffer, &count );
++    params->glyph_count = count;
++
++    if (!p_hb_buffer_allocation_successful( buffer )) status = STATUS_NO_MEMORY;
++    else if (params->missing_count) status = STATUS_MORE_PROCESSING_REQUIRED;
++    else if (count > params->max_glyphs) status = STATUS_BUFFER_TOO_SMALL;
++    if (status) goto done;
++
++    for (i = 0; i < count; i++)
++    {
++        const UINT32 from = reverse ? count - 1 - i : i;
++
++        glyphs[i].glyph   = infos[from].codepoint;
++        glyphs[i].advance = to_pixels( positions[from].x_advance );
++        glyphs[i].x       = to_pixels( positions[from].x_offset );
++        glyphs[i].y       = to_pixels( positions[from].y_offset );
++        glyphs[i].cluster_start = 0;
++        glyphs[i].mark    = 0;
++    }
++    if (params->flags & SHAPE_FLAG_GLYPHS) goto done;
++
++    if (!(starts = malloc( 2 * params->length * sizeof(*starts) )))
++    {
++        status = STATUS_NO_MEMORY;
++        goto done;
++    }
++    first = starts + params->length;
++    get_clusters( address( params->text ), params->length, infos, count, starts );
++
++    /* the glyph of the first character stands for the cluster: the left one, from right to left the right one */
++    for (i = 0; i < params->length; i++) first[i] = count;
++    for (i = 0; i < count; i++)
++    {
++        const UINT32 glyph = rtl ? count - 1 - i : i;
++        const UINT32 start = starts[infos[glyph].cluster];
++
++        if (first[start] == count) first[start] = reverse ? i : glyph;
++    }
++    for (i = 0; i < params->length; i++)
++    {
++        /* a cluster always has a glyph, HarfBuzz merges those that lose it */
++        clusters[i] = first[starts[i]];
++        if (clusters[i] < count) glyphs[clusters[i]].cluster_start = 1;
++    }
++
++    script = p_hb_buffer_get_script( buffer );
++    for (i = 0; i < count; i++)
++        glyphs[i].mark = !glyphs[i].advance && (!is_indic( script ) || glyphs[i].glyph == params->blank_glyph);
++
++done:
++    free( starts );
++    p_hb_buffer_destroy( buffer );
++    TRACE( "%u characters, %u glyphs, status %#x\n", params->length, params->glyph_count, (int)status );
++    return status;
++}
++
++#else /* SONAME_LIBHARFBUZZ */
++
++static NTSTATUS shape_create_font( void *args )
++{
++    return STATUS_NOT_SUPPORTED;
++}
++
++static NTSTATUS shape_release_font( void *args )
++{
++    return STATUS_NOT_SUPPORTED;
++}
++
++static NTSTATUS shape_text( void *args )
++{
++    return STATUS_NOT_SUPPORTED;
++}
++
++#endif /* SONAME_LIBHARFBUZZ */
++
++const unixlib_entry_t __wine_unix_call_funcs[] =
++{
++    shape_create_font,
++    shape_release_font,
++    shape_text,
++};
++
++C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_shape_funcs_count );
++
++#ifdef _WIN64
++
++/* the structures are the same for 32-bit programs */
++const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
++{
++    shape_create_font,
++    shape_release_font,
++    shape_text,
++};
++
++C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_shape_funcs_count );
++
++#endif /* _WIN64 */
+diff --git a/dlls/gdi32/uniscribe/opentype.c b/dlls/gdi32/uniscribe/opentype.c
+index 4f7e28c..17dd3cf 100644
+--- a/dlls/gdi32/uniscribe/opentype.c
++++ b/dlls/gdi32/uniscribe/opentype.c
+@@ -623,24 +623,38 @@ typedef struct {
+  * CMAP
+  **********/
+ 
++/* The lists of scripts, languages and features are made once, and then all threads can read them. */
++static SRWLOCK lists_lock = SRWLOCK_INIT;
++
++static BOOL is_initialized(const BOOL *initialized)
++{
++    return ReadAcquire((const LONG *)initialized);
++}
++
++static void set_initialized(BOOL *initialized)
++{
++    WriteRelease((LONG *)initialized, TRUE);
++}
++
++/* Several threads can use a cache at the same time, so set the pointer when the table is complete. */
++BOOL OpenType_LoadTable(HDC hdc, DWORD tag, void **table)
++{
++    DWORD length = NtGdiGetFontData(hdc, tag, 0, NULL, 0);
++    void *data;
++
++    if (length == GDI_ERROR || !(data = malloc(length))) return FALSE;
++    NtGdiGetFontData(hdc, tag, 0, data, length);
++    TRACE("Loaded table %s of %lu bytes\n", debugstr_an((const char *)&tag, 4), length);
++    if (InterlockedCompareExchangePointer(table, data, NULL)) free(data);
++    return TRUE;
++}
++
+ static VOID *load_CMAP_format12_table(HDC hdc, ScriptCache *psc)
+ {
+     CMAP_Header *CMAP_Table = NULL;
+-    int length;
+     int i;
+ 
+-    if (!psc->CMAP_Table)
+-    {
+-        length = NtGdiGetFontData(hdc, CMAP_TAG , 0, NULL, 0);
+-        if (length != GDI_ERROR)
+-        {
+-            psc->CMAP_Table = malloc(length);
+-            NtGdiGetFontData(hdc, CMAP_TAG , 0, psc->CMAP_Table, length);
+-            TRACE("Loaded cmap table of %i bytes\n",length);
+-        }
+-        else
+-            return NULL;
+-    }
++    if (!psc->CMAP_Table && !OpenType_LoadTable(hdc, CMAP_TAG, &psc->CMAP_Table)) return NULL;
+ 
+     CMAP_Table = psc->CMAP_Table;
+ 
+@@ -2675,8 +2689,15 @@ static void _initialize_script_cache(ScriptCache *script_cache)
+     const GPOS_Header *gpos_header;
+     const GSUB_Header *gsub_header;
+ 
++    if (is_initialized(&script_cache->scripts_initialized))
++        return;
++
++    AcquireSRWLockExclusive(&lists_lock);
+     if (script_cache->scripts_initialized)
++    {
++        ReleaseSRWLockExclusive(&lists_lock);
+         return;
++    }
+ 
+     if ((gsub_header = script_cache->GSUB_Table))
+         usp10_script_cache_add_script_list(script_cache, USP10_SCRIPT_TABLE_GSUB,
+@@ -2686,7 +2707,8 @@ static void _initialize_script_cache(ScriptCache *script_cache)
+         usp10_script_cache_add_script_list(script_cache, USP10_SCRIPT_TABLE_GPOS,
+                 (const OT_ScriptList *)((const BYTE *)gpos_header + GET_BE_WORD(gpos_header->ScriptList)));
+ 
+-    script_cache->scripts_initialized = TRUE;
++    set_initialized(&script_cache->scripts_initialized);
++    ReleaseSRWLockExclusive(&lists_lock);
+ }
+ 
+ HRESULT OpenType_GetFontScriptTags(ScriptCache *psc, OPENTYPE_TAG searchingFor, int cMaxTags, OPENTYPE_TAG *pScriptTags, int *pcTags)
+@@ -2792,15 +2814,23 @@ static void _initialize_language_cache(LoadedScript *script)
+ {
+     const OT_Script *list;
+ 
++    if (is_initialized(&script->languages_initialized))
++        return;
++
++    AcquireSRWLockExclusive(&lists_lock);
+     if (script->languages_initialized)
++    {
++        ReleaseSRWLockExclusive(&lists_lock);
+         return;
++    }
+ 
+     if ((list = script->table[USP10_SCRIPT_TABLE_GSUB]))
+         usp10_script_add_language_list(script, USP10_LANGUAGE_TABLE_GSUB, list);
+     if ((list = script->table[USP10_SCRIPT_TABLE_GPOS]))
+         usp10_script_add_language_list(script, USP10_LANGUAGE_TABLE_GPOS, list);
+ 
+-    script->languages_initialized = TRUE;
++    set_initialized(&script->languages_initialized);
++    ReleaseSRWLockExclusive(&lists_lock);
+ }
+ 
+ HRESULT OpenType_GetFontLanguageTags(ScriptCache *psc, OPENTYPE_TAG script_tag, OPENTYPE_TAG searchingFor, int cMaxTags, OPENTYPE_TAG *pLanguageTags, int *pcTags)
+@@ -2896,8 +2926,15 @@ static void _initialize_feature_cache(ScriptCache *psc, LoadedLanguage *language
+     const OT_FeatureList *feature_list;
+     const OT_LangSys *lang;
+ 
++    if (is_initialized(&language->features_initialized))
++        return;
++
++    AcquireSRWLockExclusive(&lists_lock);
+     if (language->features_initialized)
++    {
++        ReleaseSRWLockExclusive(&lists_lock);
+         return;
++    }
+ 
+     if ((lang = language->table[USP10_LANGUAGE_TABLE_GSUB]))
+     {
+@@ -2911,7 +2948,8 @@ static void _initialize_feature_cache(ScriptCache *psc, LoadedLanguage *language
+         usp10_language_add_feature_list(language, FEATURE_GPOS_TABLE, lang, feature_list);
+     }
+ 
+-    language->features_initialized = TRUE;
++    set_initialized(&language->features_initialized);
++    ReleaseSRWLockExclusive(&lists_lock);
+ }
+ 
+ HRESULT OpenType_GetFontFeatureTags(ScriptCache *psc, OPENTYPE_TAG script_tag, OPENTYPE_TAG language_tag, BOOL filtered, OPENTYPE_TAG searchingFor, char tableType, int cMaxTags, OPENTYPE_TAG *pFeatureTags, int *pcTags, LoadedFeature** feature)
+diff --git a/dlls/gdi32/uniscribe/scripts.h b/dlls/gdi32/uniscribe/scripts.h
+new file mode 100644
+index 0000000..9ddc98b
+--- /dev/null
++++ b/dlls/gdi32/uniscribe/scripts.h
+@@ -0,0 +1,845 @@
++/* Scripts that are not in the table of usp10.c */
++/* Ranges, tags and directions are from Scripts.txt, PropertyValueAliases.txt, DerivedBidiClass.txt and emoji-data.txt of Unicode 18.0.0 */
++
++/* name, tag, level (1: right to left, 2: digits that run left to right in such text), is numeric, needs shaping,
++ * has clusters with more than one place for the cursor, has no spaces between words */
++#define MORE_SCRIPTS \
++    SCRIPT( Coptic, 'c','o','p','t', 0, 0, 0, 0, 0 ) \
++    SCRIPT( Samaritan, 's','a','m','r', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Mandaic, 'm','a','n','d', 1, 0, 1, 1, 0 ) \
++    SCRIPT( Tagalog, 't','g','l','g', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Hanunoo, 'h','a','n','o', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Buhid, 'b','u','h','d', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Tagbanwa, 't','a','g','b', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Limbu, 'l','i','m','b', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Limbu_Numeric, 'l','i','m','b', 0, 1, 1, 0, 0 ) \
++    SCRIPT( Buginese, 'b','u','g','i', 0, 0, 1, 1, 1 ) \
++    SCRIPT( Tai_Tham, 'l','a','n','a', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Balinese, 'b','a','l','i', 0, 0, 1, 1, 1 ) \
++    SCRIPT( Sundanese, 's','u','n','d', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Sundanese_Numeric, 's','u','n','d', 0, 1, 1, 0, 0 ) \
++    SCRIPT( Batak, 'b','a','t','k', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Lepcha, 'l','e','p','c', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Lepcha_Numeric, 'l','e','p','c', 0, 1, 1, 0, 0 ) \
++    SCRIPT( Ol_Chiki, 'o','l','c','k', 0, 0, 0, 0, 0 ) \
++    SCRIPT( Ol_Chiki_Numeric, 'o','l','c','k', 0, 1, 0, 0, 0 ) \
++    SCRIPT( Glagolitic, 'g','l','a','g', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Lisu, 'l','i','s','u', 0, 0, 0, 0, 0 ) \
++    SCRIPT( Bamum, 'b','a','m','u', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Syloti_Nagri, 's','y','l','o', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Saurashtra, 's','a','u','r', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Saurashtra_Numeric, 's','a','u','r', 0, 1, 1, 0, 0 ) \
++    SCRIPT( Kayah_Li, 'k','a','l','i', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Kayah_Li_Numeric, 'k','a','l','i', 0, 1, 1, 0, 0 ) \
++    SCRIPT( Rejang, 'r','j','n','g', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Javanese, 'j','a','v','a', 0, 0, 1, 1, 1 ) \
++    SCRIPT( Cham, 'c','h','a','m', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Tai_Viet, 't','a','v','t', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Meetei_Mayek, 'm','t','e','i', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Linear_B, 'l','i','n','b', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Lycian, 'l','y','c','i', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Carian, 'c','a','r','i', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Old_Italic, 'i','t','a','l', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Gothic, 'g','o','t','h', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Old_Permic, 'p','e','r','m', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Ugaritic, 'u','g','a','r', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Old_Persian, 'x','p','e','o', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Shavian, 's','h','a','w', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Osage, 'o','s','g','e', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Elbasan, 'e','l','b','a', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Caucasian_Albanian, 'a','g','h','b', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Vithkuqi, 'v','i','t','h', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Todhri, 't','o','d','r', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Linear_A, 'l','i','n','a', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Cypriot, 'c','p','r','t', 1, 0, 1, 1, 0 ) \
++    SCRIPT( Imperial_Aramaic, 'a','r','m','i', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Palmyrene, 'p','a','l','m', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Nabataean, 'n','b','a','t', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Hatran, 'h','a','t','r', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Phoenician, 'p','h','n','x', 1, 0, 1, 1, 0 ) \
++    SCRIPT( Lydian, 'l','y','d','i', 1, 0, 1, 1, 0 ) \
++    SCRIPT( Sidetic, 's','i','d','t', 1, 0, 1, 1, 0 ) \
++    SCRIPT( Meroitic_Hieroglyphs, 'm','e','r','o', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Meroitic_Cursive, 'm','e','r','c', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Kharoshthi, 'k','h','a','r', 1, 0, 1, 1, 0 ) \
++    SCRIPT( Old_South_Arabian, 's','a','r','b', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Old_North_Arabian, 'n','a','r','b', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Manichaean, 'm','a','n','i', 1, 0, 1, 1, 0 ) \
++    SCRIPT( Avestan, 'a','v','s','t', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Inscriptional_Parthian, 'p','r','t','i', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Inscriptional_Pahlavi, 'p','h','l','i', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Psalter_Pahlavi, 'p','h','l','p', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Old_Turkic, 'o','r','k','h', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Old_Hungarian, 'h','u','n','g', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Hanifi_Rohingya, 'r','o','h','g', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Hanifi_Rohingya_Numeric, 'r','o','h','g', 2, 0, 1, 0, 0 ) \
++    SCRIPT( Garay, 'g','a','r','a', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Garay_Numeric, 'g','a','r','a', 2, 0, 1, 0, 0 ) \
++    SCRIPT( Yezidi, 'y','e','z','i', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Old_Sogdian, 's','o','g','o', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Sogdian, 's','o','g','d', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Old_Uyghur, 'o','u','g','r', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Chorasmian, 'c','h','r','s', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Elymaic, 'e','l','y','m', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Brahmi, 'b','r','a','h', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Kaithi, 'k','t','h','i', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Sora_Sompeng, 's','o','r','a', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Chakma, 'c','a','k','m', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Mahajani, 'm','a','h','j', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Sharada, 's','h','r','d', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Khojki, 'k','h','o','j', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Multani, 'm','u','l','t', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Khudawadi, 's','i','n','d', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Grantha, 'g','r','a','n', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Tulu_Tigalari, 't','u','t','g', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Newa, 'n','e','w','a', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Tirhuta, 't','i','r','h', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Siddham, 's','i','d','d', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Modi, 'm','o','d','i', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Takri, 't','a','k','r', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Ahom, 'a','h','o','m', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Ahom_Numeric, 'a','h','o','m', 0, 1, 1, 0, 0 ) \
++    SCRIPT( Dogra, 'd','o','g','r', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Warang_Citi, 'w','a','r','a', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Dives_Akuru, 'd','i','a','k', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Nandinagari, 'n','a','n','d', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Zanabazar_Square, 'z','a','n','b', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Soyombo, 's','o','y','o', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Pau_Cin_Hau, 'p','a','u','c', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Sunuwar, 's','u','n','u', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Bhaiksuki, 'b','h','k','s', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Marchen, 'm','a','r','c', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Masaram_Gondi, 'g','o','n','m', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Gunjala_Gondi, 'g','o','n','g', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Tolong_Siki, 't','o','l','s', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Makasar, 'm','a','k','a', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Kawi, 'k','a','w','i', 0, 0, 1, 1, 1 ) \
++    SCRIPT( Cuneiform, 'x','s','u','x', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Proto_Cuneiform, 'p','c','u','n', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Cypro_Minoan, 'c','p','m','n', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Egyptian_Hieroglyphs, 'e','g','y','p', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Anatolian_Hieroglyphs, 'h','l','u','w', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Gurung_Khema, 'g','u','k','h', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Mro, 'm','r','o','o', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Tangsa, 't','n','s','a', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Bassa_Vah, 'b','a','s','s', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Pahawh_Hmong, 'h','m','n','g', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Kirat_Rai, 'k','r','a','i', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Medefaidrin, 'm','e','d','f', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Beria_Erfe, 'b','e','r','f', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Miao, 'p','l','r','d', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Tangut, 't','a','n','g', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Nushu, 'n','s','h','u', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Khitan_Small_Script, 'k','i','t','s', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Jurchen, 'j','u','r','c', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Duployan, 'd','u','p','l', 0, 0, 1, 1, 0 ) \
++    SCRIPT( SignWriting, 's','g','n','w', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Nyiakeng_Puachue_Hmong, 'h','m','n','p', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Toto, 't','o','t','o', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Wancho, 'w','c','h','o', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Nag_Mundari, 'n','a','g','m', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Ol_Onal, 'o','n','a','o', 0, 0, 1, 0, 0 ) \
++    SCRIPT( Tai_Yo, 't','a','y','o', 0, 0, 1, 1, 0 ) \
++    SCRIPT( Mende_Kikakui, 'm','e','n','d', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Adlam, 'a','d','l','m', 1, 0, 1, 0, 0 ) \
++    SCRIPT( Seal, 's','e','a','l', 0, 0, 1, 1, 0 ) \
++
++/* sorted */
++#define MORE_SCRIPT_RANGES \
++    RANGE( Samaritan, 0x0800, 0x083e ) \
++    RANGE( Mandaic, 0x0840, 0x085e ) \
++    RANGE( Syriac, 0x0860, 0x086a ) \
++    RANGE( Arabic, 0x0870, 0x088f ) \
++    RANGE( Arabic_Numeric, 0x0890, 0x0891 ) \
++    RANGE( Arabic, 0x0897, 0x08ff ) \
++    RANGE( Runic, 0x16f1, 0x16f8 ) \
++    RANGE( Tagalog, 0x1700, 0x171f ) \
++    RANGE( Hanunoo, 0x1720, 0x1734 ) \
++    RANGE( Buhid, 0x1740, 0x1753 ) \
++    RANGE( Tagbanwa, 0x1760, 0x1773 ) \
++    RANGE( Limbu, 0x1900, 0x1945 ) \
++    RANGE( Limbu_Numeric, 0x1946, 0x194f ) \
++    RANGE( Buginese, 0x1a00, 0x1a1f ) \
++    RANGE( Tai_Tham, 0x1a20, 0x1aad ) \
++    RANGE( Diacritical, 0x1ab0, 0x1af0 ) \
++    RANGE( Balinese, 0x1b00, 0x1b7f ) \
++    RANGE( Sundanese, 0x1b80, 0x1baf ) \
++    RANGE( Sundanese_Numeric, 0x1bb0, 0x1bb9 ) \
++    RANGE( Sundanese, 0x1bba, 0x1bbf ) \
++    RANGE( Batak, 0x1bc0, 0x1bff ) \
++    RANGE( Lepcha, 0x1c00, 0x1c3f ) \
++    RANGE( Lepcha_Numeric, 0x1c40, 0x1c49 ) \
++    RANGE( Lepcha, 0x1c4d, 0x1c4f ) \
++    RANGE( Ol_Chiki_Numeric, 0x1c50, 0x1c59 ) \
++    RANGE( Ol_Chiki, 0x1c5a, 0x1c7f ) \
++    RANGE( Cyrillic, 0x1c80, 0x1c8a ) \
++    RANGE( Georgian, 0x1c90, 0x1cbf ) \
++    RANGE( Sundanese, 0x1cc0, 0x1cc7 ) \
++    RANGE( Diacritical, 0x20d0, 0x20f0 ) \
++    RANGE( Glagolitic, 0x2c00, 0x2c5f ) \
++    RANGE( Coptic, 0x2c80, 0x2cff ) \
++    RANGE( Lisu, 0xa4d0, 0xa4ff ) \
++    RANGE( Bamum, 0xa6a0, 0xa6f7 ) \
++    RANGE( Syloti_Nagri, 0xa800, 0xa82c ) \
++    RANGE( Saurashtra, 0xa880, 0xa8cf ) \
++    RANGE( Saurashtra_Numeric, 0xa8d0, 0xa8d9 ) \
++    RANGE( Kayah_Li_Numeric, 0xa900, 0xa909 ) \
++    RANGE( Kayah_Li, 0xa90a, 0xa92f ) \
++    RANGE( Rejang, 0xa930, 0xa95f ) \
++    RANGE( Javanese, 0xa980, 0xa9df ) \
++    RANGE( Myanmar, 0xa9e0, 0xa9fe ) \
++    RANGE( Cham, 0xaa00, 0xaa5f ) \
++    RANGE( Tai_Viet, 0xaa80, 0xaadf ) \
++    RANGE( Meetei_Mayek, 0xaae0, 0xaaf6 ) \
++    RANGE( Ethiopic, 0xab01, 0xab2e ) \
++    RANGE( Latin, 0xab30, 0xab64 ) \
++    RANGE( Greek, 0xab65, 0xab65 ) \
++    RANGE( Latin, 0xab66, 0xab6d ) \
++    RANGE( Cherokee, 0xab70, 0xabbf ) \
++    RANGE( Meetei_Mayek, 0xabc0, 0xabf9 ) \
++    RANGE( Diacritical, 0xfe00, 0xfe0f ) \
++    RANGE( Linear_B, 0x10000, 0x100fa ) \
++    RANGE( Greek, 0x10140, 0x1018e ) \
++    RANGE( Greek, 0x101a0, 0x101a0 ) \
++    RANGE( Diacritical, 0x101fd, 0x101fd ) \
++    RANGE( Lycian, 0x10280, 0x1029c ) \
++    RANGE( Carian, 0x102a0, 0x102d0 ) \
++    RANGE( Diacritical, 0x102e0, 0x102e0 ) \
++    RANGE( Old_Italic, 0x10300, 0x1032f ) \
++    RANGE( Gothic, 0x10330, 0x1034a ) \
++    RANGE( Old_Permic, 0x10350, 0x1037a ) \
++    RANGE( Ugaritic, 0x10380, 0x1039f ) \
++    RANGE( Old_Persian, 0x103a0, 0x103d5 ) \
++    RANGE( Shavian, 0x10450, 0x1047f ) \
++    RANGE( Osage, 0x104b0, 0x104fb ) \
++    RANGE( Elbasan, 0x10500, 0x10527 ) \
++    RANGE( Caucasian_Albanian, 0x10530, 0x1056f ) \
++    RANGE( Vithkuqi, 0x10570, 0x105bc ) \
++    RANGE( Todhri, 0x105c0, 0x105f3 ) \
++    RANGE( Linear_A, 0x10600, 0x10767 ) \
++    RANGE( Latin, 0x10780, 0x107bf ) \
++    RANGE( Cypriot, 0x10800, 0x1083f ) \
++    RANGE( Imperial_Aramaic, 0x10840, 0x1085f ) \
++    RANGE( Palmyrene, 0x10860, 0x1087f ) \
++    RANGE( Nabataean, 0x10880, 0x108af ) \
++    RANGE( Hatran, 0x108e0, 0x108ff ) \
++    RANGE( Phoenician, 0x10900, 0x1091f ) \
++    RANGE( Lydian, 0x10920, 0x1093f ) \
++    RANGE( Sidetic, 0x10940, 0x10959 ) \
++    RANGE( Meroitic_Hieroglyphs, 0x10980, 0x1099f ) \
++    RANGE( Meroitic_Cursive, 0x109a0, 0x109ff ) \
++    RANGE( Kharoshthi, 0x10a00, 0x10a58 ) \
++    RANGE( Old_South_Arabian, 0x10a60, 0x10a7f ) \
++    RANGE( Old_North_Arabian, 0x10a80, 0x10a9f ) \
++    RANGE( Manichaean, 0x10ac0, 0x10af6 ) \
++    RANGE( Avestan, 0x10b00, 0x10b3f ) \
++    RANGE( Inscriptional_Parthian, 0x10b40, 0x10b5f ) \
++    RANGE( Inscriptional_Pahlavi, 0x10b60, 0x10b7f ) \
++    RANGE( Psalter_Pahlavi, 0x10b80, 0x10baf ) \
++    RANGE( Old_Turkic, 0x10c00, 0x10c48 ) \
++    RANGE( Old_Hungarian, 0x10c80, 0x10cff ) \
++    RANGE( Hanifi_Rohingya, 0x10d00, 0x10d27 ) \
++    RANGE( Hanifi_Rohingya_Numeric, 0x10d30, 0x10d39 ) \
++    RANGE( Garay_Numeric, 0x10d40, 0x10d49 ) \
++    RANGE( Garay, 0x10d4a, 0x10d8f ) \
++    RANGE( Arabic_Numeric, 0x10e60, 0x10e7e ) \
++    RANGE( Yezidi, 0x10e80, 0x10eb1 ) \
++    RANGE( Arabic, 0x10ec2, 0x10eff ) \
++    RANGE( Old_Sogdian, 0x10f00, 0x10f27 ) \
++    RANGE( Sogdian, 0x10f30, 0x10f59 ) \
++    RANGE( Old_Uyghur, 0x10f70, 0x10f89 ) \
++    RANGE( Chorasmian, 0x10fb0, 0x10fcb ) \
++    RANGE( Elymaic, 0x10fe0, 0x10ff6 ) \
++    RANGE( Brahmi, 0x11000, 0x1107f ) \
++    RANGE( Kaithi, 0x11080, 0x110cd ) \
++    RANGE( Sora_Sompeng, 0x110d0, 0x110f9 ) \
++    RANGE( Chakma, 0x11100, 0x11147 ) \
++    RANGE( Mahajani, 0x11150, 0x11176 ) \
++    RANGE( Sharada, 0x11180, 0x111df ) \
++    RANGE( Sinhala, 0x111e1, 0x111f4 ) \
++    RANGE( Khojki, 0x11200, 0x11241 ) \
++    RANGE( Multani, 0x11280, 0x112a9 ) \
++    RANGE( Khudawadi, 0x112b0, 0x112f9 ) \
++    RANGE( Grantha, 0x11300, 0x11339 ) \
++    RANGE( Diacritical, 0x1133b, 0x1133b ) \
++    RANGE( Grantha, 0x1133c, 0x11374 ) \
++    RANGE( Tulu_Tigalari, 0x11380, 0x113e2 ) \
++    RANGE( Newa, 0x11400, 0x11461 ) \
++    RANGE( Tirhuta, 0x11480, 0x114d9 ) \
++    RANGE( Siddham, 0x11580, 0x115dd ) \
++    RANGE( Modi, 0x11600, 0x11659 ) \
++    RANGE( Mongolian, 0x11660, 0x1166c ) \
++    RANGE( Takri, 0x11680, 0x116c9 ) \
++    RANGE( Myanmar, 0x116d0, 0x116e3 ) \
++    RANGE( Ahom, 0x11700, 0x1172b ) \
++    RANGE( Ahom_Numeric, 0x11730, 0x11739 ) \
++    RANGE( Ahom, 0x1173a, 0x11746 ) \
++    RANGE( Dogra, 0x11800, 0x1183b ) \
++    RANGE( Warang_Citi, 0x118a0, 0x118ff ) \
++    RANGE( Dives_Akuru, 0x11900, 0x11959 ) \
++    RANGE( Nandinagari, 0x119a0, 0x119e4 ) \
++    RANGE( Zanabazar_Square, 0x11a00, 0x11a47 ) \
++    RANGE( Soyombo, 0x11a50, 0x11aa2 ) \
++    RANGE( Canadian, 0x11ab0, 0x11abf ) \
++    RANGE( Pau_Cin_Hau, 0x11ac0, 0x11af8 ) \
++    RANGE( Devanagari, 0x11b00, 0x11b0a ) \
++    RANGE( Sharada, 0x11b60, 0x11b67 ) \
++    RANGE( Sunuwar, 0x11bc0, 0x11bf9 ) \
++    RANGE( Bhaiksuki, 0x11c00, 0x11c6c ) \
++    RANGE( Marchen, 0x11c70, 0x11cb6 ) \
++    RANGE( Masaram_Gondi, 0x11d00, 0x11d59 ) \
++    RANGE( Gunjala_Gondi, 0x11d60, 0x11da9 ) \
++    RANGE( Tolong_Siki, 0x11db0, 0x11de9 ) \
++    RANGE( Bengali, 0x11df0, 0x11df1 ) \
++    RANGE( Makasar, 0x11ee0, 0x11ef8 ) \
++    RANGE( Kawi, 0x11f00, 0x11f5a ) \
++    RANGE( Lisu, 0x11fb0, 0x11fb0 ) \
++    RANGE( Tamil, 0x11fc0, 0x11fff ) \
++    RANGE( Cuneiform, 0x12000, 0x125a7 ) \
++    RANGE( Proto_Cuneiform, 0x125a8, 0x1264b ) \
++    RANGE( Cuneiform, 0x1264c, 0x12686 ) \
++    RANGE( Cypro_Minoan, 0x12f90, 0x12ff2 ) \
++    RANGE( Egyptian_Hieroglyphs, 0x13000, 0x143fa ) \
++    RANGE( Anatolian_Hieroglyphs, 0x14400, 0x14646 ) \
++    RANGE( Gurung_Khema, 0x16100, 0x16139 ) \
++    RANGE( Bamum, 0x16800, 0x16a38 ) \
++    RANGE( Mro, 0x16a40, 0x16a6f ) \
++    RANGE( Tangsa, 0x16a70, 0x16ac9 ) \
++    RANGE( Bassa_Vah, 0x16ad0, 0x16af5 ) \
++    RANGE( Pahawh_Hmong, 0x16b00, 0x16b8f ) \
++    RANGE( Kirat_Rai, 0x16d40, 0x16d79 ) \
++    RANGE( Medefaidrin, 0x16e40, 0x16e9a ) \
++    RANGE( Beria_Erfe, 0x16ea0, 0x16ed3 ) \
++    RANGE( Miao, 0x16f00, 0x16f9f ) \
++    RANGE( Tangut, 0x16fe0, 0x16fe0 ) \
++    RANGE( Nushu, 0x16fe1, 0x16fe1 ) \
++    RANGE( Khitan_Small_Script, 0x16fe4, 0x16fe4 ) \
++    RANGE( Tangut, 0x17000, 0x18aff ) \
++    RANGE( Khitan_Small_Script, 0x18b00, 0x18cff ) \
++    RANGE( Tangut, 0x18d00, 0x18df2 ) \
++    RANGE( Jurchen, 0x18e00, 0x191d2 ) \
++    RANGE( Kana, 0x1aff0, 0x1b168 ) \
++    RANGE( Nushu, 0x1b170, 0x1b2fb ) \
++    RANGE( Duployan, 0x1bc00, 0x1bc9f ) \
++    RANGE( Diacritical, 0x1cf00, 0x1cf46 ) \
++    RANGE( Diacritical, 0x1d127, 0x1d128 ) \
++    RANGE( Diacritical, 0x1d167, 0x1d169 ) \
++    RANGE( Diacritical, 0x1d17b, 0x1d18b ) \
++    RANGE( Diacritical, 0x1d1aa, 0x1d1ad ) \
++    RANGE( Greek, 0x1d200, 0x1d245 ) \
++    RANGE( Diacritical, 0x1d25b, 0x1d25c ) \
++    RANGE( SignWriting, 0x1d800, 0x1daaf ) \
++    RANGE( Latin, 0x1df00, 0x1dff2 ) \
++    RANGE( Greek, 0x1dff3, 0x1dff4 ) \
++    RANGE( Latin, 0x1dff5, 0x1dfff ) \
++    RANGE( Glagolitic, 0x1e000, 0x1e02a ) \
++    RANGE( Cyrillic, 0x1e030, 0x1e08f ) \
++    RANGE( Nyiakeng_Puachue_Hmong, 0x1e100, 0x1e14f ) \
++    RANGE( Toto, 0x1e290, 0x1e2ae ) \
++    RANGE( Wancho, 0x1e2c0, 0x1e2ff ) \
++    RANGE( Nag_Mundari, 0x1e4d0, 0x1e4f9 ) \
++    RANGE( Ol_Onal, 0x1e5d0, 0x1e5ff ) \
++    RANGE( Tai_Yo, 0x1e6c0, 0x1e6ff ) \
++    RANGE( Ethiopic, 0x1e7e0, 0x1e7fe ) \
++    RANGE( Mende_Kikakui, 0x1e800, 0x1e8d6 ) \
++    RANGE( Adlam, 0x1e900, 0x1e95f ) \
++    RANGE( Arabic, 0x1ee00, 0x1eef1 ) \
++    RANGE( Kana, 0x1f200, 0x1f200 ) \
++    RANGE( Seal, 0x3d000, 0x3fc3f ) \
++    RANGE( Diacritical, 0xe0100, 0xe01ef ) \
++
++/* characters of the categories Mn, Mc and Me, sorted */
++#define MARK_RANGES \
++    RANGE( 0x0300, 0x036f ) \
++    RANGE( 0x0483, 0x0489 ) \
++    RANGE( 0x0591, 0x05bd ) \
++    RANGE( 0x05bf, 0x05bf ) \
++    RANGE( 0x05c1, 0x05c2 ) \
++    RANGE( 0x05c4, 0x05c5 ) \
++    RANGE( 0x05c7, 0x05c9 ) \
++    RANGE( 0x0610, 0x061a ) \
++    RANGE( 0x064b, 0x065f ) \
++    RANGE( 0x0670, 0x0670 ) \
++    RANGE( 0x06d6, 0x06dc ) \
++    RANGE( 0x06df, 0x06e4 ) \
++    RANGE( 0x06e7, 0x06e8 ) \
++    RANGE( 0x06ea, 0x06ed ) \
++    RANGE( 0x0711, 0x0711 ) \
++    RANGE( 0x0730, 0x074a ) \
++    RANGE( 0x07a6, 0x07b0 ) \
++    RANGE( 0x07eb, 0x07f3 ) \
++    RANGE( 0x07fd, 0x07fd ) \
++    RANGE( 0x0816, 0x0819 ) \
++    RANGE( 0x081b, 0x0823 ) \
++    RANGE( 0x0825, 0x0827 ) \
++    RANGE( 0x0829, 0x082d ) \
++    RANGE( 0x0859, 0x085b ) \
++    RANGE( 0x0897, 0x089f ) \
++    RANGE( 0x08ca, 0x08e1 ) \
++    RANGE( 0x08e3, 0x0903 ) \
++    RANGE( 0x093a, 0x093c ) \
++    RANGE( 0x093e, 0x094f ) \
++    RANGE( 0x0951, 0x0957 ) \
++    RANGE( 0x0962, 0x0963 ) \
++    RANGE( 0x0981, 0x0983 ) \
++    RANGE( 0x09bc, 0x09bc ) \
++    RANGE( 0x09be, 0x09c4 ) \
++    RANGE( 0x09c7, 0x09c8 ) \
++    RANGE( 0x09cb, 0x09cd ) \
++    RANGE( 0x09d7, 0x09d7 ) \
++    RANGE( 0x09e2, 0x09e3 ) \
++    RANGE( 0x09fe, 0x09fe ) \
++    RANGE( 0x0a01, 0x0a03 ) \
++    RANGE( 0x0a3c, 0x0a3c ) \
++    RANGE( 0x0a3e, 0x0a42 ) \
++    RANGE( 0x0a47, 0x0a48 ) \
++    RANGE( 0x0a4b, 0x0a4d ) \
++    RANGE( 0x0a51, 0x0a51 ) \
++    RANGE( 0x0a70, 0x0a71 ) \
++    RANGE( 0x0a75, 0x0a75 ) \
++    RANGE( 0x0a81, 0x0a83 ) \
++    RANGE( 0x0abc, 0x0abc ) \
++    RANGE( 0x0abe, 0x0ac5 ) \
++    RANGE( 0x0ac7, 0x0ac9 ) \
++    RANGE( 0x0acb, 0x0acd ) \
++    RANGE( 0x0ae2, 0x0ae3 ) \
++    RANGE( 0x0afa, 0x0aff ) \
++    RANGE( 0x0b01, 0x0b03 ) \
++    RANGE( 0x0b3c, 0x0b3c ) \
++    RANGE( 0x0b3e, 0x0b44 ) \
++    RANGE( 0x0b47, 0x0b48 ) \
++    RANGE( 0x0b4b, 0x0b4d ) \
++    RANGE( 0x0b53, 0x0b57 ) \
++    RANGE( 0x0b62, 0x0b63 ) \
++    RANGE( 0x0b82, 0x0b82 ) \
++    RANGE( 0x0bbe, 0x0bc2 ) \
++    RANGE( 0x0bc6, 0x0bc8 ) \
++    RANGE( 0x0bca, 0x0bcd ) \
++    RANGE( 0x0bd7, 0x0bd7 ) \
++    RANGE( 0x0c00, 0x0c04 ) \
++    RANGE( 0x0c3c, 0x0c3c ) \
++    RANGE( 0x0c3e, 0x0c44 ) \
++    RANGE( 0x0c46, 0x0c48 ) \
++    RANGE( 0x0c4a, 0x0c4d ) \
++    RANGE( 0x0c55, 0x0c56 ) \
++    RANGE( 0x0c62, 0x0c63 ) \
++    RANGE( 0x0c81, 0x0c83 ) \
++    RANGE( 0x0cbc, 0x0cbc ) \
++    RANGE( 0x0cbe, 0x0cc4 ) \
++    RANGE( 0x0cc6, 0x0cc8 ) \
++    RANGE( 0x0cca, 0x0ccd ) \
++    RANGE( 0x0cd5, 0x0cd6 ) \
++    RANGE( 0x0ce2, 0x0ce3 ) \
++    RANGE( 0x0cf3, 0x0cf3 ) \
++    RANGE( 0x0d00, 0x0d03 ) \
++    RANGE( 0x0d3b, 0x0d3c ) \
++    RANGE( 0x0d3e, 0x0d44 ) \
++    RANGE( 0x0d46, 0x0d48 ) \
++    RANGE( 0x0d4a, 0x0d4d ) \
++    RANGE( 0x0d57, 0x0d57 ) \
++    RANGE( 0x0d62, 0x0d63 ) \
++    RANGE( 0x0d81, 0x0d83 ) \
++    RANGE( 0x0dca, 0x0dca ) \
++    RANGE( 0x0dcf, 0x0dd4 ) \
++    RANGE( 0x0dd6, 0x0dd6 ) \
++    RANGE( 0x0dd8, 0x0ddf ) \
++    RANGE( 0x0df2, 0x0df3 ) \
++    RANGE( 0x0e31, 0x0e31 ) \
++    RANGE( 0x0e34, 0x0e3a ) \
++    RANGE( 0x0e47, 0x0e4e ) \
++    RANGE( 0x0eb1, 0x0eb1 ) \
++    RANGE( 0x0eb4, 0x0ebc ) \
++    RANGE( 0x0ec8, 0x0ece ) \
++    RANGE( 0x0f18, 0x0f19 ) \
++    RANGE( 0x0f35, 0x0f35 ) \
++    RANGE( 0x0f37, 0x0f37 ) \
++    RANGE( 0x0f39, 0x0f39 ) \
++    RANGE( 0x0f3e, 0x0f3f ) \
++    RANGE( 0x0f71, 0x0f84 ) \
++    RANGE( 0x0f86, 0x0f87 ) \
++    RANGE( 0x0f8d, 0x0f97 ) \
++    RANGE( 0x0f99, 0x0fbc ) \
++    RANGE( 0x0fc6, 0x0fc6 ) \
++    RANGE( 0x102b, 0x103e ) \
++    RANGE( 0x1056, 0x1059 ) \
++    RANGE( 0x105e, 0x1060 ) \
++    RANGE( 0x1062, 0x1064 ) \
++    RANGE( 0x1067, 0x106d ) \
++    RANGE( 0x1071, 0x1074 ) \
++    RANGE( 0x1082, 0x108d ) \
++    RANGE( 0x108f, 0x108f ) \
++    RANGE( 0x109a, 0x109d ) \
++    RANGE( 0x135d, 0x135f ) \
++    RANGE( 0x1712, 0x1715 ) \
++    RANGE( 0x1732, 0x1734 ) \
++    RANGE( 0x1752, 0x1753 ) \
++    RANGE( 0x1772, 0x1773 ) \
++    RANGE( 0x17b4, 0x17d3 ) \
++    RANGE( 0x17dd, 0x17dd ) \
++    RANGE( 0x180b, 0x180d ) \
++    RANGE( 0x180f, 0x180f ) \
++    RANGE( 0x1885, 0x1886 ) \
++    RANGE( 0x18a9, 0x18a9 ) \
++    RANGE( 0x1920, 0x192b ) \
++    RANGE( 0x1930, 0x193b ) \
++    RANGE( 0x1a17, 0x1a1b ) \
++    RANGE( 0x1a55, 0x1a5e ) \
++    RANGE( 0x1a60, 0x1a7c ) \
++    RANGE( 0x1a7f, 0x1a7f ) \
++    RANGE( 0x1ab0, 0x1af0 ) \
++    RANGE( 0x1b00, 0x1b04 ) \
++    RANGE( 0x1b34, 0x1b44 ) \
++    RANGE( 0x1b6b, 0x1b73 ) \
++    RANGE( 0x1b80, 0x1b82 ) \
++    RANGE( 0x1ba1, 0x1bad ) \
++    RANGE( 0x1be6, 0x1bf3 ) \
++    RANGE( 0x1c24, 0x1c37 ) \
++    RANGE( 0x1cd0, 0x1cd2 ) \
++    RANGE( 0x1cd4, 0x1ce8 ) \
++    RANGE( 0x1ced, 0x1ced ) \
++    RANGE( 0x1cf4, 0x1cf4 ) \
++    RANGE( 0x1cf7, 0x1cf9 ) \
++    RANGE( 0x1dc0, 0x1dff ) \
++    RANGE( 0x20d0, 0x20f0 ) \
++    RANGE( 0x2cef, 0x2cf1 ) \
++    RANGE( 0x2d7f, 0x2d7f ) \
++    RANGE( 0x2de0, 0x2dff ) \
++    RANGE( 0x302a, 0x302f ) \
++    RANGE( 0x3099, 0x309a ) \
++    RANGE( 0xa66f, 0xa672 ) \
++    RANGE( 0xa674, 0xa67d ) \
++    RANGE( 0xa69e, 0xa69f ) \
++    RANGE( 0xa6f0, 0xa6f1 ) \
++    RANGE( 0xa802, 0xa802 ) \
++    RANGE( 0xa806, 0xa806 ) \
++    RANGE( 0xa80b, 0xa80b ) \
++    RANGE( 0xa823, 0xa827 ) \
++    RANGE( 0xa82c, 0xa82c ) \
++    RANGE( 0xa880, 0xa881 ) \
++    RANGE( 0xa8b4, 0xa8c5 ) \
++    RANGE( 0xa8e0, 0xa8f1 ) \
++    RANGE( 0xa8ff, 0xa8ff ) \
++    RANGE( 0xa926, 0xa92d ) \
++    RANGE( 0xa947, 0xa953 ) \
++    RANGE( 0xa980, 0xa983 ) \
++    RANGE( 0xa9b3, 0xa9c0 ) \
++    RANGE( 0xa9e5, 0xa9e5 ) \
++    RANGE( 0xaa29, 0xaa36 ) \
++    RANGE( 0xaa43, 0xaa43 ) \
++    RANGE( 0xaa4c, 0xaa4d ) \
++    RANGE( 0xaa7b, 0xaa7d ) \
++    RANGE( 0xaab0, 0xaab0 ) \
++    RANGE( 0xaab2, 0xaab4 ) \
++    RANGE( 0xaab7, 0xaab8 ) \
++    RANGE( 0xaabe, 0xaabf ) \
++    RANGE( 0xaac1, 0xaac1 ) \
++    RANGE( 0xaaeb, 0xaaef ) \
++    RANGE( 0xaaf5, 0xaaf6 ) \
++    RANGE( 0xabe3, 0xabea ) \
++    RANGE( 0xabec, 0xabed ) \
++    RANGE( 0xfb1e, 0xfb1e ) \
++    RANGE( 0xfe00, 0xfe0f ) \
++    RANGE( 0xfe20, 0xfe2f ) \
++    RANGE( 0x101fd, 0x101fd ) \
++    RANGE( 0x102e0, 0x102e0 ) \
++    RANGE( 0x10376, 0x1037a ) \
++    RANGE( 0x10a01, 0x10a03 ) \
++    RANGE( 0x10a05, 0x10a06 ) \
++    RANGE( 0x10a0c, 0x10a0f ) \
++    RANGE( 0x10a38, 0x10a3a ) \
++    RANGE( 0x10a3f, 0x10a3f ) \
++    RANGE( 0x10ae5, 0x10ae6 ) \
++    RANGE( 0x10d24, 0x10d27 ) \
++    RANGE( 0x10d69, 0x10d6d ) \
++    RANGE( 0x10eab, 0x10eac ) \
++    RANGE( 0x10ecb, 0x10ecf ) \
++    RANGE( 0x10ef0, 0x10eff ) \
++    RANGE( 0x10f46, 0x10f50 ) \
++    RANGE( 0x10f82, 0x10f85 ) \
++    RANGE( 0x11000, 0x11002 ) \
++    RANGE( 0x11038, 0x11046 ) \
++    RANGE( 0x11070, 0x11070 ) \
++    RANGE( 0x11073, 0x11074 ) \
++    RANGE( 0x1107f, 0x11082 ) \
++    RANGE( 0x110b0, 0x110ba ) \
++    RANGE( 0x110c2, 0x110c2 ) \
++    RANGE( 0x11100, 0x11102 ) \
++    RANGE( 0x11127, 0x11134 ) \
++    RANGE( 0x11145, 0x11146 ) \
++    RANGE( 0x11173, 0x11173 ) \
++    RANGE( 0x11180, 0x11182 ) \
++    RANGE( 0x111b3, 0x111c0 ) \
++    RANGE( 0x111c9, 0x111cc ) \
++    RANGE( 0x111ce, 0x111cf ) \
++    RANGE( 0x1122c, 0x11237 ) \
++    RANGE( 0x1123e, 0x1123e ) \
++    RANGE( 0x11241, 0x11241 ) \
++    RANGE( 0x112df, 0x112ea ) \
++    RANGE( 0x11300, 0x11303 ) \
++    RANGE( 0x1133b, 0x1133c ) \
++    RANGE( 0x1133e, 0x11344 ) \
++    RANGE( 0x11347, 0x11348 ) \
++    RANGE( 0x1134b, 0x1134d ) \
++    RANGE( 0x11357, 0x11357 ) \
++    RANGE( 0x11362, 0x11363 ) \
++    RANGE( 0x11366, 0x1136c ) \
++    RANGE( 0x11370, 0x11374 ) \
++    RANGE( 0x113b8, 0x113c0 ) \
++    RANGE( 0x113c2, 0x113c2 ) \
++    RANGE( 0x113c5, 0x113c5 ) \
++    RANGE( 0x113c7, 0x113ca ) \
++    RANGE( 0x113cc, 0x113d0 ) \
++    RANGE( 0x113d2, 0x113d2 ) \
++    RANGE( 0x113e1, 0x113e2 ) \
++    RANGE( 0x11435, 0x11446 ) \
++    RANGE( 0x1145e, 0x1145e ) \
++    RANGE( 0x114b0, 0x114c3 ) \
++    RANGE( 0x115af, 0x115b5 ) \
++    RANGE( 0x115b8, 0x115c0 ) \
++    RANGE( 0x115dc, 0x115dd ) \
++    RANGE( 0x11630, 0x11640 ) \
++    RANGE( 0x116ab, 0x116b7 ) \
++    RANGE( 0x1171d, 0x1172b ) \
++    RANGE( 0x1182c, 0x1183a ) \
++    RANGE( 0x11930, 0x11935 ) \
++    RANGE( 0x11937, 0x11938 ) \
++    RANGE( 0x1193b, 0x1193e ) \
++    RANGE( 0x11940, 0x11940 ) \
++    RANGE( 0x11942, 0x11943 ) \
++    RANGE( 0x119d1, 0x119d7 ) \
++    RANGE( 0x119da, 0x119e0 ) \
++    RANGE( 0x119e4, 0x119e4 ) \
++    RANGE( 0x11a01, 0x11a0a ) \
++    RANGE( 0x11a33, 0x11a39 ) \
++    RANGE( 0x11a3b, 0x11a3e ) \
++    RANGE( 0x11a47, 0x11a47 ) \
++    RANGE( 0x11a51, 0x11a5b ) \
++    RANGE( 0x11a8a, 0x11a99 ) \
++    RANGE( 0x11b60, 0x11b67 ) \
++    RANGE( 0x11c2f, 0x11c36 ) \
++    RANGE( 0x11c38, 0x11c3f ) \
++    RANGE( 0x11c92, 0x11ca7 ) \
++    RANGE( 0x11ca9, 0x11cb6 ) \
++    RANGE( 0x11d31, 0x11d36 ) \
++    RANGE( 0x11d3a, 0x11d3a ) \
++    RANGE( 0x11d3c, 0x11d3d ) \
++    RANGE( 0x11d3f, 0x11d45 ) \
++    RANGE( 0x11d47, 0x11d47 ) \
++    RANGE( 0x11d8a, 0x11d8e ) \
++    RANGE( 0x11d90, 0x11d91 ) \
++    RANGE( 0x11d93, 0x11d97 ) \
++    RANGE( 0x11df0, 0x11df0 ) \
++    RANGE( 0x11ef3, 0x11ef6 ) \
++    RANGE( 0x11f00, 0x11f01 ) \
++    RANGE( 0x11f03, 0x11f03 ) \
++    RANGE( 0x11f34, 0x11f3a ) \
++    RANGE( 0x11f3e, 0x11f42 ) \
++    RANGE( 0x11f5a, 0x11f5a ) \
++    RANGE( 0x13440, 0x13440 ) \
++    RANGE( 0x13447, 0x13455 ) \
++    RANGE( 0x1611e, 0x1612f ) \
++    RANGE( 0x16af0, 0x16af4 ) \
++    RANGE( 0x16b30, 0x16b36 ) \
++    RANGE( 0x16f4f, 0x16f4f ) \
++    RANGE( 0x16f51, 0x16f87 ) \
++    RANGE( 0x16f8f, 0x16f92 ) \
++    RANGE( 0x16fe4, 0x16fe4 ) \
++    RANGE( 0x16ff0, 0x16ff1 ) \
++    RANGE( 0x1bc9d, 0x1bc9e ) \
++    RANGE( 0x1cf00, 0x1cf2d ) \
++    RANGE( 0x1cf30, 0x1cf46 ) \
++    RANGE( 0x1d127, 0x1d128 ) \
++    RANGE( 0x1d165, 0x1d169 ) \
++    RANGE( 0x1d16d, 0x1d172 ) \
++    RANGE( 0x1d17b, 0x1d182 ) \
++    RANGE( 0x1d185, 0x1d18b ) \
++    RANGE( 0x1d1aa, 0x1d1ad ) \
++    RANGE( 0x1d242, 0x1d244 ) \
++    RANGE( 0x1d250, 0x1d252 ) \
++    RANGE( 0x1d25b, 0x1d25c ) \
++    RANGE( 0x1d25f, 0x1d25f ) \
++    RANGE( 0x1d280, 0x1d281 ) \
++    RANGE( 0x1da00, 0x1da36 ) \
++    RANGE( 0x1da3b, 0x1da6c ) \
++    RANGE( 0x1da75, 0x1da75 ) \
++    RANGE( 0x1da84, 0x1da84 ) \
++    RANGE( 0x1da9b, 0x1da9f ) \
++    RANGE( 0x1daa1, 0x1daaf ) \
++    RANGE( 0x1e000, 0x1e006 ) \
++    RANGE( 0x1e008, 0x1e018 ) \
++    RANGE( 0x1e01b, 0x1e021 ) \
++    RANGE( 0x1e023, 0x1e024 ) \
++    RANGE( 0x1e026, 0x1e02a ) \
++    RANGE( 0x1e08f, 0x1e08f ) \
++    RANGE( 0x1e130, 0x1e136 ) \
++    RANGE( 0x1e2ae, 0x1e2ae ) \
++    RANGE( 0x1e2ec, 0x1e2ef ) \
++    RANGE( 0x1e4ec, 0x1e4ef ) \
++    RANGE( 0x1e5ee, 0x1e5ef ) \
++    RANGE( 0x1e6e3, 0x1e6e3 ) \
++    RANGE( 0x1e6e6, 0x1e6e6 ) \
++    RANGE( 0x1e6ee, 0x1e6ef ) \
++    RANGE( 0x1e6f5, 0x1e6f5 ) \
++    RANGE( 0x1e8d0, 0x1e8d6 ) \
++    RANGE( 0x1e944, 0x1e94a ) \
++    RANGE( 0xe0100, 0xe01ef ) \
++
++/* characters with the property Extended_Pictographic, sorted */
++#define PICTOGRAPHIC_RANGES \
++    RANGE( 0x00a9, 0x00a9 ) \
++    RANGE( 0x00ae, 0x00ae ) \
++    RANGE( 0x203c, 0x203c ) \
++    RANGE( 0x2049, 0x2049 ) \
++    RANGE( 0x2122, 0x2122 ) \
++    RANGE( 0x2139, 0x2139 ) \
++    RANGE( 0x2194, 0x2199 ) \
++    RANGE( 0x21a9, 0x21aa ) \
++    RANGE( 0x231a, 0x231b ) \
++    RANGE( 0x2328, 0x2328 ) \
++    RANGE( 0x23cf, 0x23cf ) \
++    RANGE( 0x23e9, 0x23f3 ) \
++    RANGE( 0x23f8, 0x23fa ) \
++    RANGE( 0x24c2, 0x24c2 ) \
++    RANGE( 0x25aa, 0x25ab ) \
++    RANGE( 0x25b6, 0x25b6 ) \
++    RANGE( 0x25c0, 0x25c0 ) \
++    RANGE( 0x25fb, 0x25fe ) \
++    RANGE( 0x2600, 0x2604 ) \
++    RANGE( 0x260e, 0x260e ) \
++    RANGE( 0x2611, 0x2611 ) \
++    RANGE( 0x2614, 0x2615 ) \
++    RANGE( 0x2618, 0x2618 ) \
++    RANGE( 0x261d, 0x261d ) \
++    RANGE( 0x2620, 0x2620 ) \
++    RANGE( 0x2622, 0x2623 ) \
++    RANGE( 0x2626, 0x2626 ) \
++    RANGE( 0x262a, 0x262a ) \
++    RANGE( 0x262e, 0x262f ) \
++    RANGE( 0x2638, 0x263a ) \
++    RANGE( 0x2640, 0x2640 ) \
++    RANGE( 0x2642, 0x2642 ) \
++    RANGE( 0x2648, 0x2653 ) \
++    RANGE( 0x265f, 0x2660 ) \
++    RANGE( 0x2663, 0x2663 ) \
++    RANGE( 0x2665, 0x2666 ) \
++    RANGE( 0x2668, 0x2668 ) \
++    RANGE( 0x267b, 0x267b ) \
++    RANGE( 0x267e, 0x267f ) \
++    RANGE( 0x2692, 0x2697 ) \
++    RANGE( 0x2699, 0x2699 ) \
++    RANGE( 0x269b, 0x269c ) \
++    RANGE( 0x26a0, 0x26a1 ) \
++    RANGE( 0x26a7, 0x26a7 ) \
++    RANGE( 0x26aa, 0x26ab ) \
++    RANGE( 0x26b0, 0x26b1 ) \
++    RANGE( 0x26bd, 0x26be ) \
++    RANGE( 0x26c4, 0x26c5 ) \
++    RANGE( 0x26c8, 0x26c8 ) \
++    RANGE( 0x26ce, 0x26cf ) \
++    RANGE( 0x26d1, 0x26d1 ) \
++    RANGE( 0x26d3, 0x26d4 ) \
++    RANGE( 0x26e9, 0x26ea ) \
++    RANGE( 0x26f0, 0x26f5 ) \
++    RANGE( 0x26f7, 0x26fa ) \
++    RANGE( 0x26fd, 0x26fd ) \
++    RANGE( 0x2702, 0x2702 ) \
++    RANGE( 0x2705, 0x2705 ) \
++    RANGE( 0x2708, 0x270d ) \
++    RANGE( 0x270f, 0x270f ) \
++    RANGE( 0x2712, 0x2712 ) \
++    RANGE( 0x2714, 0x2714 ) \
++    RANGE( 0x2716, 0x2716 ) \
++    RANGE( 0x271d, 0x271d ) \
++    RANGE( 0x2721, 0x2721 ) \
++    RANGE( 0x2728, 0x2728 ) \
++    RANGE( 0x2733, 0x2734 ) \
++    RANGE( 0x2744, 0x2744 ) \
++    RANGE( 0x2747, 0x2747 ) \
++    RANGE( 0x274c, 0x274c ) \
++    RANGE( 0x274e, 0x274e ) \
++    RANGE( 0x2753, 0x2755 ) \
++    RANGE( 0x2757, 0x2757 ) \
++    RANGE( 0x2763, 0x2764 ) \
++    RANGE( 0x2795, 0x2797 ) \
++    RANGE( 0x27a1, 0x27a1 ) \
++    RANGE( 0x27b0, 0x27b0 ) \
++    RANGE( 0x27bf, 0x27bf ) \
++    RANGE( 0x2934, 0x2935 ) \
++    RANGE( 0x2b05, 0x2b07 ) \
++    RANGE( 0x2b1b, 0x2b1c ) \
++    RANGE( 0x2b50, 0x2b50 ) \
++    RANGE( 0x2b55, 0x2b55 ) \
++    RANGE( 0x3030, 0x3030 ) \
++    RANGE( 0x303d, 0x303d ) \
++    RANGE( 0x3297, 0x3297 ) \
++    RANGE( 0x3299, 0x3299 ) \
++    RANGE( 0x1f004, 0x1f004 ) \
++    RANGE( 0x1f02c, 0x1f02f ) \
++    RANGE( 0x1f094, 0x1f09f ) \
++    RANGE( 0x1f0af, 0x1f0b0 ) \
++    RANGE( 0x1f0c0, 0x1f0c0 ) \
++    RANGE( 0x1f0cf, 0x1f0d0 ) \
++    RANGE( 0x1f0f6, 0x1f0ff ) \
++    RANGE( 0x1f170, 0x1f171 ) \
++    RANGE( 0x1f17e, 0x1f17f ) \
++    RANGE( 0x1f18e, 0x1f18e ) \
++    RANGE( 0x1f191, 0x1f19a ) \
++    RANGE( 0x1f1af, 0x1f1e5 ) \
++    RANGE( 0x1f201, 0x1f20f ) \
++    RANGE( 0x1f21a, 0x1f21a ) \
++    RANGE( 0x1f22f, 0x1f22f ) \
++    RANGE( 0x1f232, 0x1f23a ) \
++    RANGE( 0x1f23c, 0x1f23f ) \
++    RANGE( 0x1f249, 0x1f25f ) \
++    RANGE( 0x1f266, 0x1f321 ) \
++    RANGE( 0x1f324, 0x1f393 ) \
++    RANGE( 0x1f396, 0x1f397 ) \
++    RANGE( 0x1f399, 0x1f39b ) \
++    RANGE( 0x1f39e, 0x1f3f0 ) \
++    RANGE( 0x1f3f3, 0x1f3f5 ) \
++    RANGE( 0x1f3f7, 0x1f3fa ) \
++    RANGE( 0x1f400, 0x1f4fd ) \
++    RANGE( 0x1f4ff, 0x1f53d ) \
++    RANGE( 0x1f549, 0x1f54e ) \
++    RANGE( 0x1f550, 0x1f567 ) \
++    RANGE( 0x1f56f, 0x1f570 ) \
++    RANGE( 0x1f573, 0x1f57a ) \
++    RANGE( 0x1f587, 0x1f587 ) \
++    RANGE( 0x1f58a, 0x1f58d ) \
++    RANGE( 0x1f590, 0x1f590 ) \
++    RANGE( 0x1f595, 0x1f596 ) \
++    RANGE( 0x1f5a4, 0x1f5a5 ) \
++    RANGE( 0x1f5a8, 0x1f5a8 ) \
++    RANGE( 0x1f5b1, 0x1f5b2 ) \
++    RANGE( 0x1f5bc, 0x1f5bc ) \
++    RANGE( 0x1f5c2, 0x1f5c4 ) \
++    RANGE( 0x1f5d1, 0x1f5d3 ) \
++    RANGE( 0x1f5dc, 0x1f5de ) \
++    RANGE( 0x1f5e1, 0x1f5e1 ) \
++    RANGE( 0x1f5e3, 0x1f5e3 ) \
++    RANGE( 0x1f5e8, 0x1f5e8 ) \
++    RANGE( 0x1f5ef, 0x1f5ef ) \
++    RANGE( 0x1f5f3, 0x1f5f3 ) \
++    RANGE( 0x1f5fa, 0x1f64f ) \
++    RANGE( 0x1f680, 0x1f6c5 ) \
++    RANGE( 0x1f6cb, 0x1f6d2 ) \
++    RANGE( 0x1f6d5, 0x1f6e5 ) \
++    RANGE( 0x1f6e9, 0x1f6e9 ) \
++    RANGE( 0x1f6eb, 0x1f6f0 ) \
++    RANGE( 0x1f6f3, 0x1f6ff ) \
++    RANGE( 0x1f7dc, 0x1f7f0 ) \
++    RANGE( 0x1f80c, 0x1f80f ) \
++    RANGE( 0x1f848, 0x1f84f ) \
++    RANGE( 0x1f85a, 0x1f85f ) \
++    RANGE( 0x1f888, 0x1f88f ) \
++    RANGE( 0x1f8ae, 0x1f8af ) \
++    RANGE( 0x1f8bc, 0x1f8bf ) \
++    RANGE( 0x1f8c2, 0x1f8cf ) \
++    RANGE( 0x1f8d9, 0x1f8ff ) \
++    RANGE( 0x1f90c, 0x1f93a ) \
++    RANGE( 0x1f93c, 0x1f945 ) \
++    RANGE( 0x1f947, 0x1f9ff ) \
++    RANGE( 0x1fa58, 0x1fa5f ) \
++    RANGE( 0x1fa6e, 0x1faff ) \
++    RANGE( 0x1fc00, 0x1fffd ) \
++
+diff --git a/dlls/gdi32/uniscribe/shape.c b/dlls/gdi32/uniscribe/shape.c
+index baee7e3..bc3c6bd 100644
+--- a/dlls/gdi32/uniscribe/shape.c
++++ b/dlls/gdi32/uniscribe/shape.c
+@@ -544,6 +544,12 @@ static const ScriptShapeData ShapingData[] =
+     {{ thai_features, 1}, {thai_gpos_features, 3}, NULL, 0, ContextualShape_Thai, ShapeCharGlyphProp_Thai},
+ };
+ 
++static const ScriptShapeData *get_shaping_data(enum usp10_script script)
++{
++    /* the scripts of scripts.h have no code of their own here */
++    return &ShapingData[script < ARRAY_SIZE(ShapingData) ? script : Script_Undefined];
++}
++
+ extern scriptData scriptInformation[];
+ 
+ static int GSUB_apply_feature_all_lookups(const void *header, LoadedFeature *feature,
+@@ -578,15 +584,15 @@ static OPENTYPE_TAG get_opentype_script(HDC hdc, const SCRIPT_ANALYSIS *psa,
+ 
+     if (script_cache->userScript)
+     {
+-        if (try_new && ShapingData[psa->eScript].newOtTag
++        if (try_new && get_shaping_data(psa->eScript)->newOtTag
+                 && script_cache->userScript == scriptInformation[psa->eScript].scriptTag)
+-            return ShapingData[psa->eScript].newOtTag;
++            return get_shaping_data(psa->eScript)->newOtTag;
+ 
+         return script_cache->userScript;
+     }
+ 
+-    if (try_new && ShapingData[psa->eScript].newOtTag)
+-        return ShapingData[psa->eScript].newOtTag;
++    if (try_new && get_shaping_data(psa->eScript)->newOtTag)
++        return get_shaping_data(psa->eScript)->newOtTag;
+ 
+     if (scriptInformation[psa->eScript].scriptTag)
+         return scriptInformation[psa->eScript].scriptTag;
+@@ -666,53 +672,14 @@ static INT apply_GSUB_feature_to_glyph(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCach
+     return GSUB_apply_feature_all_lookups(psc->GSUB_Table, feature, glyphs, index, write_dir, glyph_count);
+ }
+ 
+-static VOID *load_gsub_table(HDC hdc)
+-{
+-    VOID* GSUB_Table = NULL;
+-    int length = NtGdiGetFontData(hdc, MS_MAKE_TAG('G', 'S', 'U', 'B'), 0, NULL, 0);
+-    if (length != GDI_ERROR)
+-    {
+-        GSUB_Table = malloc(length);
+-        NtGdiGetFontData(hdc, MS_MAKE_TAG('G', 'S', 'U', 'B'), 0, GSUB_Table, length);
+-        TRACE("Loaded GSUB table of %i bytes\n",length);
+-    }
+-    return GSUB_Table;
+-}
+-
+-static VOID *load_gpos_table(HDC hdc)
+-{
+-    VOID* GPOS_Table = NULL;
+-    int length = NtGdiGetFontData(hdc, MS_MAKE_TAG('G', 'P', 'O', 'S'), 0, NULL, 0);
+-    if (length != GDI_ERROR)
+-    {
+-        GPOS_Table = malloc(length);
+-        NtGdiGetFontData(hdc, MS_MAKE_TAG('G', 'P', 'O', 'S'), 0, GPOS_Table, length);
+-        TRACE("Loaded GPOS table of %i bytes\n",length);
+-    }
+-    return GPOS_Table;
+-}
+-
+-static VOID *load_gdef_table(HDC hdc)
+-{
+-    VOID* GDEF_Table = NULL;
+-    int length = NtGdiGetFontData(hdc, MS_MAKE_TAG('G', 'D', 'E', 'F'), 0, NULL, 0);
+-    if (length != GDI_ERROR)
+-    {
+-        GDEF_Table = malloc(length);
+-        NtGdiGetFontData(hdc, MS_MAKE_TAG('G', 'D', 'E', 'F'), 0, GDEF_Table, length);
+-        TRACE("Loaded GDEF table of %i bytes\n",length);
+-    }
+-    return GDEF_Table;
+-}
+-
+ static VOID load_ot_tables(HDC hdc, ScriptCache *psc)
+ {
+     if (!psc->GSUB_Table)
+-        psc->GSUB_Table = load_gsub_table(hdc);
++        OpenType_LoadTable(hdc, MS_MAKE_TAG('G','S','U','B'), &psc->GSUB_Table);
+     if (!psc->GPOS_Table)
+-        psc->GPOS_Table = load_gpos_table(hdc);
++        OpenType_LoadTable(hdc, MS_MAKE_TAG('G','P','O','S'), &psc->GPOS_Table);
+     if (!psc->GDEF_Table)
+-        psc->GDEF_Table = load_gdef_table(hdc);
++        OpenType_LoadTable(hdc, MS_MAKE_TAG('G','D','E','F'), &psc->GDEF_Table);
+ }
+ 
+ int SHAPE_does_GSUB_feature_apply_to_chars(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc,
+@@ -888,7 +855,7 @@ static inline BOOL get_GSUB_Indic2(SCRIPT_ANALYSIS *psa, ScriptCache *psc)
+     HRESULT hr;
+     int count = 0;
+ 
+-    hr = OpenType_GetFontScriptTags(psc, ShapingData[psa->eScript].newOtTag, 1, &tag, &count);
++    hr = OpenType_GetFontScriptTags(psc, get_shaping_data(psa->eScript)->newOtTag, 1, &tag, &count);
+ 
+     return(SUCCEEDED(hr));
+ }
+@@ -2941,7 +2908,7 @@ static void ShapeCharGlyphProp_Default( ScriptCache* psc, SCRIPT_ANALYSIS* psa,
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3031,7 +2998,7 @@ static void ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3109,7 +3076,7 @@ static void ShapeCharGlyphProp_Hebrew( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3155,7 +3122,7 @@ static void ShapeCharGlyphProp_Thai( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3197,7 +3164,7 @@ static void ShapeCharGlyphProp_None( HDC hdc, ScriptCache* psc, SCRIPT_ANALYSIS*
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3228,7 +3195,7 @@ static void ShapeCharGlyphProp_Tibet( HDC hdc, ScriptCache* psc, SCRIPT_ANALYSIS
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3270,7 +3237,7 @@ static void ShapeCharGlyphProp_BaseIndic( HDC hdc, ScriptCache *psc, SCRIPT_ANAL
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3407,8 +3374,8 @@ void SHAPE_CharGlyphProp(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const
+ {
+     load_ot_tables(hdc, psc);
+ 
+-    if (ShapingData[psa->eScript].charGlyphPropProc)
+-        ShapingData[psa->eScript].charGlyphPropProc(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp);
++    if (get_shaping_data(psa->eScript)->charGlyphPropProc)
++        get_shaping_data(psa->eScript)->charGlyphPropProc(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp);
+     else
+         ShapeCharGlyphProp_Default(psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp);
+ }
+@@ -3417,8 +3384,8 @@ HRESULT SHAPE_ContextualShaping(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
+ {
+     load_ot_tables(hdc, psc);
+ 
+-    if (ShapingData[psa->eScript].contextProc)
+-        return ShapingData[psa->eScript].contextProc(hdc, psc, psa, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, pwLogClust);
++    if (get_shaping_data(psa->eScript)->contextProc)
++        return get_shaping_data(psa->eScript)->contextProc(hdc, psc, psa, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, pwLogClust);
+     return S_OK;
+ }
+ 
+@@ -3450,14 +3417,14 @@ static void SHAPE_ApplyOpenTypeFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYS
+ void SHAPE_ApplyDefaultOpentypeFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, INT cChars, WORD *pwLogClust)
+ {
+ const TEXTRANGE_PROPERTIES *rpRangeProperties;
+-rpRangeProperties = &ShapingData[psa->eScript].defaultTextRange;
++rpRangeProperties = &get_shaping_data(psa->eScript)->defaultTextRange;
+ 
+     SHAPE_ApplyOpenTypeFeatures(hdc, psc, psa, pwOutGlyphs, pcGlyphs, cMaxGlyphs, cChars, rpRangeProperties, pwLogClust);
+ }
+ 
+ void SHAPE_ApplyOpenTypePositions(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WORD* pwGlyphs, INT cGlyphs, int *piAdvance, GOFFSET *pGoffset )
+ {
+-    const TEXTRANGE_PROPERTIES *rpRangeProperties = &ShapingData[psa->eScript].defaultGPOSTextRange;
++    const TEXTRANGE_PROPERTIES *rpRangeProperties = &get_shaping_data(psa->eScript)->defaultGPOSTextRange;
+     int i;
+ 
+     load_ot_tables(hdc, psc);
+@@ -3485,16 +3452,16 @@ HRESULT SHAPE_CheckFontForRequiredFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANA
+     LoadedFeature *feature;
+     int i;
+ 
+-    if (!ShapingData[psa->eScript].requiredFeatures)
++    if (!get_shaping_data(psa->eScript)->requiredFeatures)
+         return S_OK;
+ 
+     load_ot_tables(hdc, psc);
+ 
+     /* we need to have at least one of the required features */
+     i = 0;
+-    while (ShapingData[psa->eScript].requiredFeatures[i])
++    while (get_shaping_data(psa->eScript)->requiredFeatures[i])
+     {
+-        feature = load_OT_feature(hdc, psa, psc, FEATURE_ALL_TABLES, ShapingData[psa->eScript].requiredFeatures[i]);
++        feature = load_OT_feature(hdc, psa, psc, FEATURE_ALL_TABLES, get_shaping_data(psa->eScript)->requiredFeatures[i]);
+         if (feature)
+             return S_OK;
+         i++;
+diff --git a/dlls/gdi32/uniscribe/shaper.c b/dlls/gdi32/uniscribe/shaper.c
+new file mode 100644
+index 0000000..3b34782
+--- /dev/null
++++ b/dlls/gdi32/uniscribe/shaper.c
+@@ -0,0 +1,368 @@
++/*
++ * Shaping of text with HarfBuzz: the part that knows Uniscribe
++ *
++ * Copyright 2026 Randy Northrup
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdarg.h>
++#include <stdlib.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "wingdi.h"
++#include "winnls.h"
++#include "ntgdi.h"
++#include "usp10.h"
++
++#include "usp10_internal.h"
++#include "unixlib.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(uniscribe);
++
++/* ScriptPlace() is given glyphs, but some places depend on the characters. So remember the last results. */
++#define SHAPED_RUNS 32
++
++struct shaped_run
++{
++    struct shape_glyph *glyphs;
++    UINT count;
++    enum usp10_script script;
++    OPENTYPE_TAG tag;
++    OPENTYPE_TAG language;
++};
++
++struct shaper
++{
++    UINT64 font;
++    void *tables[SHAPE_TABLE_COUNT];
++    INT *advances;
++    UINT glyph_count;
++    struct shaped_run runs[SHAPED_RUNS];
++    unsigned int next_run;
++};
++
++extern const scriptData scriptInformation[];
++
++static BOOL harfbuzz_is_missing;
++
++static UINT32 harfbuzz_tag( OPENTYPE_TAG tag )
++{
++    return RtlUlongByteSwap( tag );
++}
++
++BOOL SHAPER_IsUsed( const SCRIPT_ANALYSIS *psa )
++{
++    if (harfbuzz_is_missing || psa->fNoGlyphIndex || psa->eScript == Script_Control) return FALSE;
++    return scriptInformation[psa->eScript].props.fComplex || psa->eScript == Script_Armenian;
++}
++
++static void free_shaper( struct shaper *shaper )
++{
++    struct shape_release_font_params params = { shaper->font };
++    unsigned int i;
++
++    if (shaper->font) UNIX_CALL( shape_release_font, &params );
++    for (i = 0; i < SHAPED_RUNS; i++) free( shaper->runs[i].glyphs );
++    for (i = 0; i < SHAPE_TABLE_COUNT; i++) free( shaper->tables[i] );
++    free( shaper->advances );
++    free( shaper );
++}
++
++void SHAPER_Release( ScriptCache *psc )
++{
++    if (psc->shaper) free_shaper( psc->shaper );
++    psc->shaper = NULL;
++}
++
++/* must be called with the lock */
++static HRESULT load_shaper( HDC hdc, ScriptCache *psc )
++{
++    static const DWORD tags[SHAPE_TABLE_COUNT] =
++    {
++        [SHAPE_TABLE_CMAP] = MS_MAKE_TAG('c','m','a','p'),
++        [SHAPE_TABLE_GDEF] = MS_MAKE_TAG('G','D','E','F'),
++        [SHAPE_TABLE_GPOS] = MS_MAKE_TAG('G','P','O','S'),
++        [SHAPE_TABLE_GSUB] = MS_MAKE_TAG('G','S','U','B'),
++        [SHAPE_TABLE_HEAD] = MS_MAKE_TAG('h','e','a','d'),
++        [SHAPE_TABLE_MAXP] = MS_MAKE_TAG('m','a','x','p'),
++    };
++    struct shape_create_font_params params = { 0 };
++    struct shaper *shaper;
++    const BYTE *maxp;
++    NTSTATUS status;
++    unsigned int i;
++
++    if (psc->shaper) return S_OK;
++    if (harfbuzz_is_missing || !psc->otm) return E_NOTIMPL;
++    if (!hdc) return E_PENDING;
++
++    if (!__wine_unixlib_handle && __wine_init_unix_call())
++    {
++        WARN( "The Unix library is missing.\n" );
++        harfbuzz_is_missing = TRUE;
++        return E_NOTIMPL;
++    }
++
++    if (!(shaper = calloc( 1, sizeof(*shaper) ))) return E_OUTOFMEMORY;
++    for (i = 0; i < SHAPE_TABLE_COUNT; i++)
++    {
++        DWORD size = NtGdiGetFontData( hdc, tags[i], 0, NULL, 0 );
++
++        if (size == GDI_ERROR || !size) continue;
++        if (!(shaper->tables[i] = malloc( size ))) goto no_memory;
++        if (NtGdiGetFontData( hdc, tags[i], 0, shaper->tables[i], size ) != size) continue;
++        params.tables[i] = (UINT_PTR)shaper->tables[i];
++        params.table_sizes[i] = size;
++    }
++
++    maxp = shaper->tables[SHAPE_TABLE_MAXP];
++    if (params.table_sizes[SHAPE_TABLE_MAXP] >= 6) shaper->glyph_count = (maxp[4] << 8) | maxp[5];
++    if (!(shaper->advances = malloc( (shaper->glyph_count + 1) * sizeof(*shaper->advances) ))) goto no_memory;
++    for (i = 0; i < shaper->glyph_count; i++) shaper->advances[i] = SHAPE_NO_ADVANCE;
++
++    params.advances = (UINT_PTR)shaper->advances;
++    params.glyph_count = shaper->glyph_count;
++    params.ppem = psc->tm.tmHeight - psc->tm.tmInternalLeading;
++    if ((status = UNIX_CALL( shape_create_font, &params )))
++    {
++        if (status == STATUS_NO_MEMORY) goto no_memory;
++        harfbuzz_is_missing = TRUE;
++        free_shaper( shaper );
++        return E_NOTIMPL;
++    }
++    shaper->font = params.font;
++    psc->shaper = shaper;
++    return S_OK;
++
++no_memory:
++    free_shaper( shaper );
++    return E_OUTOFMEMORY;
++}
++
++/* must be called with the lock */
++static HRESULT shape( HDC hdc, ScriptCache *psc, struct shape_text_params *params )
++{
++    struct shaper *shaper = psc->shaper;
++    NTSTATUS status;
++    WORD missing[64];
++    unsigned int i;
++
++    params->font = shaper->font;
++    params->missing = (UINT_PTR)missing;
++    params->max_missing = ARRAY_SIZE(missing);
++
++    while ((status = UNIX_CALL( shape_text, params )) == STATUS_MORE_PROCESSING_REQUIRED)
++    {
++        if (!hdc) return E_PENDING;
++        for (i = 0; i < params->missing_count; i++)
++        {
++            ABC abc;
++
++            if (!USP10_GetGlyphWidths( hdc, psc, missing[i], &abc )) return S_FALSE;
++            shaper->advances[missing[i]] = abc.abcA + abc.abcB + abc.abcC;
++        }
++    }
++    switch (status)
++    {
++    case STATUS_SUCCESS: return S_OK;
++    case STATUS_BUFFER_TOO_SMALL:
++    case STATUS_NO_MEMORY: return E_OUTOFMEMORY;
++    default: return E_FAIL;
++    }
++}
++
++static UINT32 shape_flags( const SCRIPT_ANALYSIS *psa )
++{
++    UINT32 flags = 0;
++
++    if (psa->fRTL) flags |= SHAPE_FLAG_RTL;
++    if (psa->fLogicalOrder) flags |= SHAPE_FLAG_LOGICAL_ORDER;
++    if (psa->fLinkBefore) flags |= SHAPE_FLAG_LINK_BEFORE;
++    if (psa->fLinkAfter) flags |= SHAPE_FLAG_LINK_AFTER;
++    return flags;
++}
++
++static void set_tags( const ScriptCache *psc, const SCRIPT_ANALYSIS *psa, struct shape_text_params *params )
++{
++    params->script = harfbuzz_tag( psc->userScript ? psc->userScript : scriptInformation[psa->eScript].scriptTag );
++    params->language = harfbuzz_tag( psc->userLang );
++}
++
++/* must be called with the lock */
++static void remember_run( ScriptCache *psc, const SCRIPT_ANALYSIS *psa, const struct shape_glyph *glyphs, UINT count )
++{
++    struct shaped_run *run = &psc->shaper->runs[psc->shaper->next_run];
++
++    free( run->glyphs );
++    run->count = 0;
++    if (!(run->glyphs = malloc( count * sizeof(*glyphs) ))) return;
++    memcpy( run->glyphs, glyphs, count * sizeof(*glyphs) );
++    run->count = count;
++    run->script = psa->eScript;
++    run->tag = psc->userScript;
++    run->language = psc->userLang;
++    psc->shaper->next_run = (psc->shaper->next_run + 1) % SHAPED_RUNS;
++}
++
++/* must be called with the lock */
++static const struct shape_glyph *find_run( const ScriptCache *psc, const SCRIPT_ANALYSIS *psa,
++                                           const WORD *glyphs, UINT count )
++{
++    unsigned int i, j;
++
++    for (i = 1; i <= SHAPED_RUNS; i++)
++    {
++        const struct shaped_run *run = &psc->shaper->runs[(psc->shaper->next_run + SHAPED_RUNS - i) % SHAPED_RUNS];
++
++        if (!run->glyphs || run->count != count || run->script != psa->eScript ||
++            run->tag != psc->userScript || run->language != psc->userLang) continue;
++        for (j = 0; j < count; j++) if (run->glyphs[j].glyph != glyphs[j]) break;
++        if (j == count) return run->glyphs;
++    }
++    return NULL;
++}
++
++/***********************************************************************
++ *           SHAPER_Shape
++ *
++ * Finds the glyphs of a text. E_NOTIMPL: use the code of shape.c.
++ */
++HRESULT SHAPER_Shape( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR *chars, INT char_count,
++                      INT max_glyphs, WORD *log_clust, SCRIPT_CHARPROP *char_props, WORD *out_glyphs,
++                      SCRIPT_GLYPHPROP *glyph_props, INT *glyph_count )
++{
++    struct shape_text_params params = { 0 };
++    struct shape_glyph *glyphs;
++    WORD *clusters;
++    unsigned int i;
++    HRESULT hr;
++
++    glyphs = malloc( max_glyphs * sizeof(*glyphs) );
++    clusters = malloc( char_count * sizeof(*clusters) );
++    if (!glyphs || !clusters)
++    {
++        free( clusters );
++        free( glyphs );
++        return E_OUTOFMEMORY;
++    }
++
++    params.text = (UINT_PTR)chars;
++    params.length = char_count;
++    params.flags = shape_flags( psa );
++    params.blank_glyph = psc->sfp.wgBlank;
++    params.max_glyphs = max_glyphs;
++    params.glyphs = (UINT_PTR)glyphs;
++    params.clusters = (UINT_PTR)clusters;
++    set_tags( psc, psa, &params );
++
++    AcquireSRWLockExclusive( &psc->shaper_lock );
++    if ((hr = load_shaper( hdc, psc )) == S_OK && (hr = shape( hdc, psc, &params )) == S_OK)
++        remember_run( psc, psa, glyphs, params.glyph_count );
++    ReleaseSRWLockExclusive( &psc->shaper_lock );
++
++    if (hr == S_OK)
++    {
++        *glyph_count = params.glyph_count;
++        for (i = 0; i < params.glyph_count; i++)
++        {
++            out_glyphs[i] = glyphs[i].glyph;
++            memset( &glyph_props[i].sva, 0, sizeof(glyph_props[i].sva) );
++            glyph_props[i].sva.uJustification = SCRIPT_JUSTIFY_CHARACTER;
++            glyph_props[i].sva.fClusterStart = 1;
++        }
++
++        /* that is only for the justification, it knows less about clusters */
++        memcpy( log_clust, clusters, char_count * sizeof(*clusters) );
++        SHAPE_CharGlyphProp( hdc, psc, psa, chars, char_count, out_glyphs, *glyph_count, log_clust,
++                             char_props, glyph_props );
++
++        memcpy( log_clust, clusters, char_count * sizeof(*clusters) );
++        for (i = 0; i < params.glyph_count; i++)
++        {
++            const BOOL blank = glyphs[i].glyph == psc->sfp.wgBlank;
++
++            glyph_props[i].sva.fClusterStart = glyphs[i].cluster_start;
++            glyph_props[i].sva.fDiacritic = glyphs[i].mark && !blank;
++            glyph_props[i].sva.fZeroWidth = glyphs[i].mark;
++        }
++    }
++
++    free( clusters );
++    free( glyphs );
++    return hr;
++}
++
++/***********************************************************************
++ *           SHAPER_Place
++ *
++ * Finds the places of glyphs. E_NOTIMPL: use the code of shape.c.
++ */
++HRESULT SHAPER_Place( HDC hdc, ScriptCache *psc, const SCRIPT_ANALYSIS *psa, const WORD *glyphs,
++                      const SCRIPT_GLYPHPROP *glyph_props, INT count, INT *advances, GOFFSET *offsets )
++{
++    const struct shape_glyph *places;
++    struct shape_glyph *own = NULL;
++    HRESULT hr;
++    INT i;
++
++    AcquireSRWLockExclusive( &psc->shaper_lock );
++    if ((hr = load_shaper( hdc, psc )) == S_OK && !(places = find_run( psc, psa, glyphs, count )))
++    {
++        struct shape_text_params params = { 0 };
++
++        if ((places = own = malloc( count * sizeof(*own) )))
++        {
++            WORD *reversed = NULL;
++
++            params.text = (UINT_PTR)glyphs;
++            params.length = count;
++            /* HarfBuzz wants the first glyph first and returns the left one first */
++            if (psa->fRTL && !psa->fLogicalOrder && (reversed = malloc( count * sizeof(*reversed) )))
++            {
++                for (i = 0; i < count; i++) reversed[i] = glyphs[count - 1 - i];
++                params.text = (UINT_PTR)reversed;
++            }
++            params.flags = SHAPE_FLAG_GLYPHS | (psa->fRTL ? SHAPE_FLAG_RTL : 0) |
++                           (psa->fLogicalOrder ? SHAPE_FLAG_LOGICAL_ORDER : 0);
++            params.max_glyphs = count;
++            params.glyphs = (UINT_PTR)own;
++            set_tags( psc, psa, &params );
++            hr = shape( hdc, psc, &params );
++            if (hr == S_OK && params.glyph_count != count) hr = E_FAIL;
++            free( reversed );
++        }
++        else hr = E_OUTOFMEMORY;
++    }
++
++    if (hr == S_OK)
++    {
++        for (i = 0; i < count; i++)
++        {
++            if (advances) advances[i] = glyph_props[i].sva.fZeroWidth ? 0 : places[i].advance;
++            /* the x axis goes with the text in logical order */
++            offsets[i].du = psa->fRTL && psa->fLogicalOrder ? -places[i].x : places[i].x;
++            offsets[i].dv = places[i].y;
++        }
++    }
++    ReleaseSRWLockExclusive( &psc->shaper_lock );
++    free( own );
++    return hr;
++}
+diff --git a/dlls/gdi32/uniscribe/unixlib.h b/dlls/gdi32/uniscribe/unixlib.h
+new file mode 100644
+index 0000000..2ecd755
+--- /dev/null
++++ b/dlls/gdi32/uniscribe/unixlib.h
+@@ -0,0 +1,103 @@
++/*
++ * Shaping of text with HarfBuzz: interface of the Unix library
++ *
++ * Copyright 2026 Randy Northrup
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_USP10_UNIXLIB_H
++#define __WINE_USP10_UNIXLIB_H
++
++#include <stdarg.h>
++#include "windef.h"
++#include "winbase.h"
++#include "wine/unixlib.h"
++
++/* Addresses are 64-bit numbers here, so that the structures are the same for 32-bit programs. */
++
++enum shape_table
++{
++    SHAPE_TABLE_CMAP,
++    SHAPE_TABLE_GDEF,
++    SHAPE_TABLE_GPOS,
++    SHAPE_TABLE_GSUB,
++    SHAPE_TABLE_HEAD,
++    SHAPE_TABLE_MAXP,
++    SHAPE_TABLE_COUNT
++};
++
++#define SHAPE_NO_ADVANCE ((INT)0x80000000) /* the width of this glyph is not known yet */
++
++struct shape_create_font_params
++{
++    UINT64 tables[SHAPE_TABLE_COUNT];       /* must stay valid until the font is released */
++    UINT32 table_sizes[SHAPE_TABLE_COUNT];
++    UINT64 advances;                        /* const INT[glyph_count]: widths of GDI, or SHAPE_NO_ADVANCE */
++    UINT32 glyph_count;
++    INT32  ppem;
++    UINT64 font;                            /* out */
++};
++
++struct shape_release_font_params
++{
++    UINT64 font;
++};
++
++struct shape_glyph
++{
++    INT32  advance;
++    INT32  x;
++    INT32  y;
++    UINT16 glyph;
++    UINT8  cluster_start;
++    UINT8  mark;                            /* takes no room, belongs to the glyph before */
++};
++
++#define SHAPE_FLAG_RTL            0x01
++#define SHAPE_FLAG_LOGICAL_ORDER  0x02      /* first glyph first, also from right to left */
++#define SHAPE_FLAG_LINK_BEFORE    0x04
++#define SHAPE_FLAG_LINK_AFTER     0x08
++#define SHAPE_FLAG_GLYPHS         0x10      /* the text consists of glyphs: only find their places */
++
++struct shape_text_params
++{
++    UINT64 font;
++    UINT64 text;                            /* const WCHAR[length] */
++    UINT32 length;
++    UINT32 script;                          /* OpenType tags, 0: find out, or the default */
++    UINT32 language;
++    UINT32 flags;
++    UINT32 blank_glyph;
++    UINT32 max_glyphs;
++    UINT64 glyphs;                          /* struct shape_glyph[max_glyphs] */
++    UINT64 clusters;                        /* WORD[length], first glyph for every character */
++    UINT64 missing;                         /* WORD[max_missing], glyphs whose width is needed */
++    UINT32 max_missing;
++    UINT32 missing_count;                   /* out */
++    UINT32 glyph_count;                     /* out */
++};
++
++enum shape_funcs
++{
++    unix_shape_create_font,
++    unix_shape_release_font,
++    unix_shape_text,
++    unix_shape_funcs_count
++};
++
++#define UNIX_CALL( func, params ) WINE_UNIX_CALL( unix_ ## func, params )
++
++#endif /* __WINE_USP10_UNIXLIB_H */
+diff --git a/dlls/gdi32/uniscribe/usp10.c b/dlls/gdi32/uniscribe/usp10.c
+index 9d7b947..591c8da 100644
+--- a/dlls/gdi32/uniscribe/usp10.c
++++ b/dlls/gdi32/uniscribe/usp10.c
+@@ -233,7 +233,7 @@ script_ranges[] =
+     { Script_Ideograph  ,0x3220, 0x325f,  0, 0},
+     { Script_Hangul     ,0x3260, 0x327f,  0, 0},
+     { Script_Ideograph  ,0x3280, 0x32ef,  0, 0},
+-    { Script_Kana       ,0x32d0, 0x31ff,  0, 0},
++    { Script_Kana       ,0x32d0, 0x32ff,  0, 0},
+     /* CJK Compatibility: U+3300–U+33FF*/
+     { Script_Kana       ,0x3300, 0x3357,  0, 0},
+     { Script_Ideograph  ,0x3358, 0x33ff,  0, 0},
+@@ -254,10 +254,10 @@ script_ranges[] =
+     { Script_Phags_pa,   0xa840, 0xa87f, 0, 0},
+     /* Devanagari Extended: U+A8E0-U+A8FF */
+     { Script_Devanagari, 0xa8e0, 0xa8ff, Script_Devanagari_Numeric, 0},
+-    /* Myanmar Extended-A: U+AA60–U+AA7F */
+-    { Script_Myanmar,    0xaa60,  0xaa7f, Script_Myanmar_Numeric, 0},
+     /* Hangul Jamo Extended-A: U+A960–U+A97F */
+     { Script_Hangul,     0xa960, 0xa97f,  0, 0},
++    /* Myanmar Extended-A: U+AA60–U+AA7F */
++    { Script_Myanmar,    0xaa60,  0xaa7f, Script_Myanmar_Numeric, 0},
+     /* Hangul Syllables: U+AC00–U+D7A3 */
+     { Script_Hangul,     0xac00, 0xd7a3,  0, 0},
+     /* Hangul Jamo Extended-B: U+D7B0–U+D7FF */
+@@ -299,6 +299,13 @@ script_ranges[] =
+     { Script_MathAlpha,  0x1D400, 0x1D7FF,  0, 0},
+ };
+ 
++static const struct usp10_script_range more_script_ranges[] =
++{
++#define RANGE(name, first, last) { Script_##name, first, last, 0, 0 },
++    MORE_SCRIPT_RANGES
++#undef RANGE
++};
++
+ /* this must be in order so that the index matches the Script value */
+ const scriptData scriptInformation[] = {
+     {{SCRIPT_UNDEFINED, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+@@ -359,7 +366,7 @@ const scriptData scriptInformation[] = {
+      {LANG_TIBETAN, 1, 1, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+      MS_MAKE_TAG('t','i','b','t'), L"Microsoft Himalaya"},
+     {{Script_Phags_pa, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+-     {LANG_MONGOLIAN, 0, 1, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0},
++     {LANG_MONGOLIAN, 0, 1, 0, 1, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+      MS_MAKE_TAG('p','h','a','g'), L"Microsoft PhagsPa"},
+     {{Script_Thai, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+      {LANG_THAI, 0, 1, 1, 1, THAI_CHARSET, 0, 0, 1, 0, 1, 0, 0, 0, 1},
+@@ -464,16 +471,16 @@ const scriptData scriptInformation[] = {
+      {0x53, 1, 1, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+      MS_MAKE_TAG('k','h','m','r'), L"DaunPenh"},
+     {{Script_CJK_Han, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+-     {LANG_ENGLISH, 0, 0, 0, 0, ANSI_CHARSET, 0, 0, 0, 0, 0, 0, 1, 0, 0},
++     {LANG_ENGLISH, 0, 0, 0, 1, ANSI_CHARSET, 0, 0, 0, 0, 0, 0, 1, 0, 0},
+      MS_MAKE_TAG('h','a','n','i'), L"SimSun"},
+     {{Script_Ideograph, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+-     {LANG_ENGLISH, 0, 0, 0, 0, ANSI_CHARSET, 0, 0, 0, 0, 0, 0, 1, 0, 0},
++     {LANG_ENGLISH, 0, 0, 0, 1, ANSI_CHARSET, 0, 0, 0, 0, 0, 0, 1, 0, 0},
+      MS_MAKE_TAG('h','a','n','i'), L""},
+     {{Script_Bopomofo, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+      {LANG_ENGLISH, 0, 0, 0, 0, ANSI_CHARSET, 0, 0, 0, 0, 0, 0, 1, 0, 0},
+      MS_MAKE_TAG('b','o','p','o'), L""},
+     {{Script_Kana, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+-     {LANG_ENGLISH, 0, 0, 0, 0, ANSI_CHARSET, 0, 0, 0, 0, 0, 0, 1, 0, 0},
++     {LANG_ENGLISH, 0, 0, 0, 1, ANSI_CHARSET, 0, 0, 0, 0, 0, 0, 1, 0, 0},
+      MS_MAKE_TAG('k','a','n','a'), L"SimSun"},
+     {{Script_Hangul, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+      {LANG_KOREAN, 0, 1, 0, 1, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 1, 0, 0},
+@@ -497,7 +504,7 @@ const scriptData scriptInformation[] = {
+      {0, 0, 1, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+      MS_MAKE_TAG('t','f','n','g'), L"Ebrima"},
+     {{Script_NKo, 1, 1, 0, 0, 0, 0, { 1,0,0,0,0,0,0,0,0,0,0}},
+-     {0, 0, 1, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0},
++     {0, 0, 1, 0, 1, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+      MS_MAKE_TAG('n','k','o',' '), L"Ebrima"},
+     {{Script_Vai, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+      {0, 0, 1, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+@@ -547,6 +554,12 @@ const scriptData scriptInformation[] = {
+     {{Script_Thai_Currency, 0, 0, 0, 0, 0, 0, { 0,0,0,0,0,0,0,0,0,0,0}},
+      {LANG_THAI, 0, 1, 0, 0, THAI_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+      MS_MAKE_TAG('t','h','a','i'), L"Microsoft Sans Serif"},
++#define SCRIPT(name, tag1, tag2, tag3, tag4, level, numeric, complex, caret, no_spaces) \
++    {{Script_##name, (level) & 1, (level) != 0, 0, 0, 0, 0, { level,0,0,0,0,0,0,0,0,0,0}}, \
++     {0, numeric, complex, no_spaces, caret, DEFAULT_CHARSET, 0, 0, 0, 0, 0, 0, 0, 0, 0}, \
++     MS_MAKE_TAG(tag1, tag2, tag3, tag4), L""},
++    MORE_SCRIPTS
++#undef SCRIPT
+ };
+ 
+ static const SCRIPT_PROPERTIES *script_props[] =
+@@ -591,7 +604,10 @@ static const SCRIPT_PROPERTIES *script_props[] =
+     &scriptInformation[74].props, &scriptInformation[75].props,
+     &scriptInformation[76].props, &scriptInformation[77].props,
+     &scriptInformation[78].props, &scriptInformation[79].props,
+-    &scriptInformation[80].props, &scriptInformation[81].props
++    &scriptInformation[80].props, &scriptInformation[81].props,
++#define SCRIPT(name, tag1, tag2, tag3, tag4, level, numeric, complex, caret, no_spaces) &scriptInformation[Script_##name].props,
++    MORE_SCRIPTS
++#undef SCRIPT
+ };
+ 
+ static CRITICAL_SECTION cs_script_cache;
+@@ -604,6 +620,12 @@ static CRITICAL_SECTION_DEBUG cs_script_cache_dbg =
+ static CRITICAL_SECTION cs_script_cache = { &cs_script_cache_dbg, -1, 0, 0, 0, 0 };
+ static struct list script_cache_list = LIST_INIT(script_cache_list);
+ 
++/* Most programs release the cache after every text. To make a new one means to read the tables of the font again,
++ * so keep the last ones. They belong to a realized font, so a change of the fonts does not matter. */
++#define MAX_UNUSED_SCRIPT_CACHES 16
++static struct list unused_script_cache_list = LIST_INIT(unused_script_cache_list);
++static unsigned int unused_script_cache_count;
++
+ struct fallback_font;
+ 
+ typedef struct {
+@@ -750,39 +772,87 @@ static inline WORD get_cache_glyph(SCRIPT_CACHE *psc, DWORD c)
+     return block[(c % 0x10000) & GLYPH_BLOCK_MASK];
+ }
+ 
+-static inline WORD set_cache_glyph(SCRIPT_CACHE *psc, WCHAR c, WORD glyph)
++/* Several threads can use a cache at the same time. The first one that has made a block keeps it. */
++static void *get_cache_block(void **block, size_t count, size_t size)
+ {
+-    CacheGlyphPage **page = &((ScriptCache *)*psc)->page[c / 0x10000];
+-    WORD **block;
+-    if (!*page && !(*page = calloc(1, sizeof(CacheGlyphPage)))) return 0;
++    void *own, *other;
+ 
+-    block = &(*page)->glyphs[(c % 0x10000) >> GLYPH_BLOCK_SHIFT];
+-    if (!*block && !(*block = calloc(GLYPH_BLOCK_SIZE, sizeof(WORD)))) return 0;
+-    return ((*block)[(c % 0x10000) & GLYPH_BLOCK_MASK] = glyph);
++    if (*block || !(own = calloc(count, size))) return *block;
++    if (!(other = InterlockedCompareExchangePointer(block, own, NULL))) return own;
++    free(own);
++    return other;
+ }
+ 
+-static inline BOOL get_cache_glyph_widths(SCRIPT_CACHE *psc, WORD glyph, ABC *abc)
++static inline WORD set_cache_glyph(SCRIPT_CACHE *psc, DWORD c, WORD glyph)
+ {
+-    static const ABC nil;
+-    ABC *block = ((ScriptCache *)*psc)->widths[glyph >> GLYPH_BLOCK_SHIFT];
++    CacheGlyphPage *page = get_cache_block((void **)&((ScriptCache *)*psc)->page[c / 0x10000], 1, sizeof(*page));
++    WORD *block;
++
++    if (!page) return 0;
++    block = get_cache_block((void **)&page->glyphs[(c % 0x10000) >> GLYPH_BLOCK_SHIFT], GLYPH_BLOCK_SIZE, sizeof(*block));
++    if (!block) return 0;
++    return (block[(c % 0x10000) & GLYPH_BLOCK_MASK] = glyph);
++}
+ 
+-    if (!block || !memcmp(&block[glyph & GLYPH_BLOCK_MASK], &nil, sizeof(ABC))) return FALSE;
+-    memcpy(abc, &block[glyph & GLYPH_BLOCK_MASK], sizeof(ABC));
++/* set in abcB, which is written last, so that no thread reads the widths before all of them are there */
++#define WIDTHS_ARE_KNOWN 0x80000000
++
++static inline BOOL get_cache_glyph_widths(SCRIPT_CACHE *psc, WORD glyph, ABC *abc)
++{
++    const ABC *block = ((ScriptCache *)*psc)->widths[glyph >> GLYPH_BLOCK_SHIFT];
++    UINT width;
++
++    if (!block) return FALSE;
++    block += glyph & GLYPH_BLOCK_MASK;
++    width = ReadAcquire((const LONG *)&block->abcB);
++    if (!(width & WIDTHS_ARE_KNOWN)) return FALSE;
++    abc->abcA = block->abcA;
++    abc->abcB = width & ~WIDTHS_ARE_KNOWN;
++    abc->abcC = block->abcC;
+     return TRUE;
+ }
+ 
+-static inline BOOL set_cache_glyph_widths(SCRIPT_CACHE *psc, WORD glyph, ABC *abc)
++static inline void set_cache_glyph_widths(SCRIPT_CACHE *psc, WORD glyph, const ABC *abc)
++{
++    ABC *block;
++
++    if (abc->abcB & WIDTHS_ARE_KNOWN) return;
++    block = get_cache_block((void **)&((ScriptCache *)*psc)->widths[glyph >> GLYPH_BLOCK_SHIFT], GLYPH_BLOCK_SIZE, sizeof(*block));
++    if (!block) return;
++    block += glyph & GLYPH_BLOCK_MASK;
++    block->abcA = abc->abcA;
++    block->abcC = abc->abcC;
++    WriteRelease((LONG *)&block->abcB, abc->abcB | WIDTHS_ARE_KNOWN);
++}
++
++/* widths of a glyph, hdc is needed if they are not in the cache */
++BOOL USP10_GetGlyphWidths(HDC hdc, ScriptCache *sc, WORD glyph, ABC *abc)
+ {
+-    ABC **block = &((ScriptCache *)*psc)->widths[glyph >> GLYPH_BLOCK_SHIFT];
++    SCRIPT_CACHE cache = sc, *psc = &cache;
+ 
+-    if (!*block && !(*block = calloc(GLYPH_BLOCK_SIZE, sizeof(ABC)))) return FALSE;
+-    memcpy(&(*block)[glyph & GLYPH_BLOCK_MASK], abc, sizeof(ABC));
++    if (get_cache_glyph_widths(psc, glyph, abc)) return TRUE;
++    if (get_cache_pitch_family(psc) & TMPF_TRUETYPE)
++    {
++        if (!GetCharABCWidthsI(hdc, glyph, 1, NULL, abc)) return FALSE;
++    }
++    else
++    {
++        INT width;
++        if (!GetCharWidthI(hdc, glyph, 1, NULL, &width)) return FALSE;
++        abc->abcB = width;
++        abc->abcA = abc->abcC = 0;
++    }
++    set_cache_glyph_widths(psc, glyph, abc);
+     return TRUE;
+ }
+ 
++static void free_script_cache(ScriptCache *sc);
++
+ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
+ {
+-    ScriptCache *sc;
++    struct font_realization_info info = { .size = sizeof(info) };
++    TEXTMETRICW tm;
++    ScriptCache *sc, *other;
+     unsigned size;
+     LOGFONTW lf;
+ 
+@@ -811,12 +881,33 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
+     }
+     LeaveCriticalSection(&cs_script_cache);
+ 
+-    if (!(sc = calloc(1, sizeof(ScriptCache)))) return E_OUTOFMEMORY;
+-    if (!GetTextMetricsW(hdc, &sc->tm))
++    if (!GetTextMetricsW(hdc, &tm)) return E_INVALIDARG;
++    if (!NtGdiGetRealizationInfo(hdc, &info)) info.cache_num = 0;
++
++    if (info.cache_num)
+     {
+-        free(sc);
+-        return E_INVALIDARG;
++        EnterCriticalSection(&cs_script_cache);
++        LIST_FOR_EACH_ENTRY(sc, &unused_script_cache_list, ScriptCache, entry)
++        {
++            /* the metrics depend on the mapping mode, too */
++            if (sc->font_number == info.cache_num && !memcmp(&sc->lf, &lf, sizeof(lf)) && !memcmp(&sc->tm, &tm, sizeof(tm)))
++            {
++                list_remove(&sc->entry);
++                unused_script_cache_count--;
++                sc->refcount = 1;
++                sc->old_widths = TRUE;
++                list_add_head(&script_cache_list, &sc->entry);
++                LeaveCriticalSection(&cs_script_cache);
++                *psc = sc;
++                return S_OK;
++            }
++        }
++        LeaveCriticalSection(&cs_script_cache);
+     }
++
++    if (!(sc = calloc(1, sizeof(ScriptCache)))) return E_OUTOFMEMORY;
++    sc->tm = tm;
++    sc->font_number = info.cache_num;
+     size = GetOutlineTextMetricsW(hdc, 0, NULL);
+     if (size)
+     {
+@@ -827,29 +918,26 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
+     sc->sfnt = (NtGdiGetFontData(hdc, MS_MAKE_TAG('h','e','a','d'), 0, NULL, 0) != GDI_ERROR);
+     if (!set_cache_font_properties(hdc, sc))
+     {
+-        free(sc);
++        free_script_cache(sc);
+         return E_INVALIDARG;
+     }
+     sc->lf = lf;
+     sc->refcount = 1;
+-    *psc = sc;
+ 
+     EnterCriticalSection(&cs_script_cache);
+-    list_add_head(&script_cache_list, &sc->entry);
+-    LIST_FOR_EACH_ENTRY(sc, &script_cache_list, ScriptCache, entry)
++    LIST_FOR_EACH_ENTRY(other, &script_cache_list, ScriptCache, entry)
+     {
+-        if (sc != *psc && !memcmp(&sc->lf, &lf, sizeof(lf)))
+-        {
+-            /* Another thread won the race. Use their cache instead of ours */
+-            list_remove(&sc->entry);
+-            sc->refcount++;
+-            LeaveCriticalSection(&cs_script_cache);
+-            free(*psc);
+-            *psc = sc;
+-            return S_OK;
+-        }
++        if (memcmp(&other->lf, &lf, sizeof(lf))) continue;
++        /* Another thread won the race. Use its cache instead of ours. */
++        other->refcount++;
++        LeaveCriticalSection(&cs_script_cache);
++        free_script_cache(sc);
++        *psc = other;
++        return S_OK;
+     }
++    list_add_head(&script_cache_list, &sc->entry);
+     LeaveCriticalSection(&cs_script_cache);
++    *psc = sc;
+     TRACE("<- %p\n", sc);
+     return S_OK;
+ }
+@@ -932,7 +1020,9 @@ static enum usp10_script get_char_script(const WCHAR *str, unsigned int index,
+         ch = str[index];
+ 
+     if (!(range = bsearch(&ch, script_ranges, ARRAY_SIZE(script_ranges),
+-            sizeof(*script_ranges), usp10_compare_script_range)))
++            sizeof(*script_ranges), usp10_compare_script_range)) &&
++        !(range = bsearch(&ch, more_script_ranges, ARRAY_SIZE(more_script_ranges),
++            sizeof(*more_script_ranges), usp10_compare_script_range)))
+         return (*consumed == 2) ? Script_Surrogates : Script_Undefined;
+ 
+     if (range->numericScript && (type & C1_DIGIT || type2 == C2_ARABICNUMBER))
+@@ -982,6 +1072,48 @@ int USP10_FindGlyphInLogClust(const WORD* pwLogClust, int cChars, WORD target)
+     return k;
+ }
+ 
++static void free_script_cache(ScriptCache *sc)
++{
++    unsigned int i;
++    INT n;
++
++    for (i = 0; i < GLYPH_MAX / GLYPH_BLOCK_SIZE; i++)
++    {
++        free(sc->widths[i]);
++    }
++    for (i = 0; i < NUM_PAGES; i++)
++    {
++        unsigned int j;
++        if (sc->page[i])
++            for (j = 0; j < GLYPH_MAX / GLYPH_BLOCK_SIZE; j++)
++                free(sc->page[i]->glyphs[j]);
++        free(sc->page[i]);
++    }
++    SHAPER_Release(sc);
++    free(sc->GSUB_Table);
++    free(sc->GDEF_Table);
++    free(sc->CMAP_Table);
++    free(sc->GPOS_Table);
++    for (n = 0; n < sc->script_count; n++)
++    {
++        int j;
++        for (j = 0; j < sc->scripts[n].language_count; j++)
++        {
++            int k;
++            for (k = 0; k < sc->scripts[n].languages[j].feature_count; k++)
++                free(sc->scripts[n].languages[j].features[k].lookups);
++            free(sc->scripts[n].languages[j].features);
++        }
++        for (j = 0; j < sc->scripts[n].default_language.feature_count; j++)
++            free(sc->scripts[n].default_language.features[j].lookups);
++        free(sc->scripts[n].default_language.features);
++        free(sc->scripts[n].languages);
++    }
++    free(sc->scripts);
++    free(sc->otm);
++    free(sc);
++}
++
+ /***********************************************************************
+  *      ScriptFreeCache (USP10.@)
+  *
+@@ -1001,54 +1133,30 @@ HRESULT WINAPI ScriptFreeCache(SCRIPT_CACHE *psc)
+     if (psc && *psc)
+     {
+         ScriptCache *sc = *psc;
+-        unsigned int i;
+-        INT n;
++
++        *psc = NULL;
+ 
+         EnterCriticalSection(&cs_script_cache);
+         if (--sc->refcount > 0)
+         {
+             LeaveCriticalSection(&cs_script_cache);
+-            *psc = NULL;
+             return S_OK;
+         }
+         list_remove(&sc->entry);
+-        LeaveCriticalSection(&cs_script_cache);
+-
+-        for (i = 0; i < GLYPH_MAX / GLYPH_BLOCK_SIZE; i++)
++        if (sc->font_number)
+         {
+-            free(sc->widths[i]);
+-        }
+-        for (i = 0; i < NUM_PAGES; i++)
+-        {
+-            unsigned int j;
+-            if (sc->page[i])
+-                for (j = 0; j < GLYPH_MAX / GLYPH_BLOCK_SIZE; j++)
+-                    free(sc->page[i]->glyphs[j]);
+-            free(sc->page[i]);
+-        }
+-        free(sc->GSUB_Table);
+-        free(sc->GDEF_Table);
+-        free(sc->CMAP_Table);
+-        free(sc->GPOS_Table);
+-        for (n = 0; n < sc->script_count; n++)
+-        {
+-            int j;
+-            for (j = 0; j < sc->scripts[n].language_count; j++)
++            list_add_head(&unused_script_cache_list, &sc->entry);
++            sc = NULL;
++            if (++unused_script_cache_count > MAX_UNUSED_SCRIPT_CACHES)
+             {
+-                int k;
+-                for (k = 0; k < sc->scripts[n].languages[j].feature_count; k++)
+-                    free(sc->scripts[n].languages[j].features[k].lookups);
+-                free(sc->scripts[n].languages[j].features);
++                sc = LIST_ENTRY(list_tail(&unused_script_cache_list), ScriptCache, entry);
++                list_remove(&sc->entry);
++                unused_script_cache_count--;
+             }
+-            for (j = 0; j < sc->scripts[n].default_language.feature_count; j++)
+-                free(sc->scripts[n].default_language.features[j].lookups);
+-            free(sc->scripts[n].default_language.features);
+-            free(sc->scripts[n].languages);
+         }
+-        free(sc->scripts);
+-        free(sc->otm);
+-        free(sc);
+-        *psc = NULL;
++        LeaveCriticalSection(&cs_script_cache);
++
++        if (sc) free_script_cache(sc);
+     }
+     return S_OK;
+ }
+@@ -1259,6 +1367,21 @@ static BOOL script_is_numeric(enum usp10_script script)
+     return scriptInformation[script].props.fNumeric;
+ }
+ 
++static SCRIPT_ANALYSIS get_script_analysis(enum usp10_script script, WCHAR ch, BOOL same_level, WORD level)
++{
++    SCRIPT_ANALYSIS a = scriptInformation[script].a;
++    WORD type = 0;
++
++    /* All characters have the same, even level. So this one has no direction of its own, such as the Arabic comma.
++     * Only a mark that stands alone goes with its script. */
++    if (same_level && a.fRTL && GetStringTypeW(CT_CTYPE3, &ch, 1, &type) && !(type & C3_NONSPACING))
++    {
++        a.fRTL = a.fLayoutRTL = 0;
++        a.s.uBidiLevel = level;
++    }
++    return a;
++}
++
+ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
+                 int cMaxItems, const SCRIPT_CONTROL *psControl,
+                 const SCRIPT_STATE *psState, SCRIPT_ITEM *pItems,
+@@ -1284,6 +1407,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
+     BOOL  new_run;
+     WORD layoutRTL = 0;
+     BOOL forceLevels = FALSE;
++    BOOL same_level = FALSE;
+     unsigned int consumed = 0;
+     HRESULT res = E_OUTOFMEMORY;
+ 
+@@ -1430,6 +1554,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
+             overrides = NULL;
+             levels = NULL;
+             layout_levels = NULL;
++            same_level = TRUE;
+         }
+         else
+         {
+@@ -1557,7 +1682,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
+     }
+ 
+     pItems[index].iCharPos = 0;
+-    pItems[index].a = scriptInformation[scripts[cnt]].a;
++    pItems[index].a = get_script_analysis(scripts[cnt], pwcInChars[cnt], same_level, baselevel);
+     if (pScriptTags)
+         pScriptTags[index] = scriptInformation[scripts[cnt]].scriptTag;
+ 
+@@ -1663,7 +1788,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
+             pItems[index].iCharPos = cnt;
+             memset(&pItems[index].a, 0, sizeof(SCRIPT_ANALYSIS));
+ 
+-            pItems[index].a = scriptInformation[New_Script].a;
++            pItems[index].a = get_script_analysis(New_Script, pwcInChars[cnt], same_level, baselevel);
+             if (pScriptTags)
+                 pScriptTags[index] = scriptInformation[New_Script].scriptTag;
+             if (levels)
+@@ -2840,6 +2965,26 @@ static int get_item_width(const StringAnalysis *analysis, int item, int extra)
+     return width;
+ }
+ 
++/* Can the text only be shown right with ScriptShape() and ScriptPlace()? */
++BOOL text_needs_shaping(const WCHAR *str, INT count)
++{
++    unsigned int i, consumed;
++
++    for (i = 0; i < count; i++)
++    {
++        const WCHAR ch = str[i];
++
++        if (ch < 0x0300) continue;
++        if (ch >= 0x0370 && ch <= 0x0482) continue; /* Greek, Cyrillic */
++        if (IS_HIGH_SURROGATE(ch) || IS_LOW_SURROGATE(ch) || is_mark(ch)) return TRUE;
++        if (ch >= 0x2e80 && ch <= 0xa4cf) continue; /* Chinese, Japanese, Yi */
++        if (ch >= 0xac00 && ch <= 0xd7a3) continue; /* Korean */
++        if (scriptInformation[get_char_script(str, i, count, &consumed)].props.fComplex) return TRUE;
++    }
++    return FALSE;
++}
++
++
+ BOOL text_out_with_fallback(HDC hdc, INT x, INT y, UINT flags, const RECT *rect, const WCHAR *str, INT count,
+                             const INT *dx, BOOL rtl)
+ {
+@@ -2880,7 +3025,7 @@ BOOL text_out_with_fallback(HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
+ 
+     base_x = x;
+     base_y = y;
+-    if ((align & TA_CENTER) == TA_CENTER) pos = -width / 2;
++    if ((align & TA_CENTER) == TA_CENTER) pos = -(width + 1) / 2;
+     else if ((align & TA_CENTER) == TA_RIGHT) pos = -width;
+     if ((align & TA_BASELINE) != TA_BASELINE)
+     {
+@@ -2956,12 +3101,25 @@ BOOL text_extent_with_fallback(HDC hdc, const WCHAR *str, INT count, INT max_ext
+             for (j = 0; j < analysis->glyphs[i].numGlyphs; j++) analysis->glyphs[i].piAdvance[j] += extra;
+ 
+     ScriptStringGetLogicalWidths(text->ssa, widths);
+-    for (i = 0; i < count; i++)
++    for (i = 0; i < analysis->numItems; i++)
+     {
+-        pos += widths[i];
+-        if (nfit && pos > max_ext) break;
+-        fit++;
+-        if (dxs) dxs[i] = pos;
++        const WORD *clusters = analysis->glyphs[i].pwLogClust;
++        const int start = analysis->pItem[i].iCharPos, end = analysis->pItem[i + 1].iCharPos;
++        int next, width;
++
++        /* a letter fits as a whole or not at all */
++        for (j = start; j < end; j = next)
++        {
++            for (next = j, width = 0; next < end && clusters[next - start] == clusters[j - start]; next++) width += widths[next];
++            if (nfit && pos + width > max_ext) break;
++            for (; j < next; j++)
++            {
++                pos += widths[j];
++                if (dxs) dxs[j] = pos;
++            }
++            fit = next;
++        }
++        if (j < end) break;
+     }
+     if (nfit) *nfit = fit;
+     if (size)
+@@ -3220,6 +3378,30 @@ static inline int get_glyph_cluster_advance(const int* piAdvance, const SCRIPT_V
+     return advance;
+ }
+ 
++/* The characters and the width of the cluster at a character. The widths of a right-to-left run are reversed. */
++static void get_cursor_cluster(const WORD *clusters, int char_count, int glyph_count, const int *advances,
++                               BOOL reversed, int first_char, int *cluster_size, int *cluster_width)
++{
++    int next = first_char + 1, glyph, end;
++
++    while (next < char_count && clusters[next] == clusters[first_char]) next++;
++    *cluster_size = next - first_char;
++
++    if (reversed)
++    {
++        glyph = next < char_count ? clusters[next] + 1 : 0;
++        end = clusters[first_char] + 1;
++    }
++    else
++    {
++        glyph = clusters[first_char];
++        end = next < char_count ? clusters[next] : glyph_count;
++    }
++
++    *cluster_width = 0;
++    for (; glyph < min(end, glyph_count); glyph++) *cluster_width += advances[glyph];
++}
++
+ /***********************************************************************
+  *      ScriptCPtoX (USP10.@)
+  *
+@@ -3234,199 +3416,38 @@ HRESULT WINAPI ScriptCPtoX(int iCP,
+                            const SCRIPT_ANALYSIS *psa,
+                            int *piX)
+ {
+-    int item;
+-    float iPosX;
+-    int iSpecial = -1;
+-    int iCluster = -1;
+-    int clust_size = 1;
+-    float special_size = 0.0;
+-    int iMaxPos = 0;
+-    int advance = 0;
+-    BOOL rtl = FALSE;
++    const BOOL reversed = psa->fRTL && !psa->fLogicalOrder;
++    int i, size, width, x = 0, total = 0;
+ 
+     TRACE("(%d,%d,%d,%d,%p,%p,%p,%p,%p)\n",
+           iCP, fTrailing, cChars, cGlyphs, pwLogClust, psva, piAdvance,
+           psa, piX);
+ 
+-    if (psa->fRTL && ! psa->fLogicalOrder)
+-        rtl = TRUE;
+-
+-    if (fTrailing)
+-        iCP++;
+-
+-    if (rtl)
+-    {
+-        int max_clust = pwLogClust[0];
+-
+-        for (item=0; item < cGlyphs; item++)
+-            if (pwLogClust[item] > max_clust)
+-            {
+-                ERR("We do not handle non reversed clusters properly\n");
+-                break;
+-            }
+-
+-        iMaxPos = 0;
+-        for (item = max_clust; item >=0; item --)
+-            iMaxPos += piAdvance[item];
+-    }
+-
+-    iPosX = 0.0;
+-    for (item=0; item < iCP && item < cChars; item++)
++    for (i = 0; i < cChars; i += size)
+     {
+-        if (iSpecial == -1 && (iCluster == -1 || iCluster+clust_size <= item))
++        get_cursor_cluster(pwLogClust, cChars, cGlyphs, piAdvance, reversed, i, &size, &width);
++        if (iCP >= i + size)
++            x += width;
++        else if (iCP >= i)
+         {
+-            int check;
+-            int clust = pwLogClust[item];
+-
+-            iCluster = -1;
+-            clust_size = get_cluster_size(pwLogClust, cChars, item, 1, &iCluster,
+-                                          &check);
+-
+-            advance = get_glyph_cluster_advance(piAdvance, psva, pwLogClust, cGlyphs, cChars, clust, rtl ? -1 : 1);
+-
+-            if (check >= cChars && !iMaxPos)
+-            {
+-                int glyph;
+-                for (glyph = clust; glyph < cGlyphs; glyph++)
+-                    special_size += get_glyph_cluster_advance(piAdvance, psva, pwLogClust, cGlyphs, cChars, glyph, 1);
+-                iSpecial = item;
+-                special_size /= (cChars - item);
+-                iPosX += special_size;
+-            }
+-            else
+-            {
+-                if (scriptInformation[psa->eScript].props.fNeedsCaretInfo)
+-                {
+-                    clust_size --;
+-                    if (clust_size == 0)
+-                        iPosX += advance;
+-                }
+-                else
+-                    iPosX += advance / (float)clust_size;
+-            }
+-        }
+-        else if (iSpecial != -1)
+-            iPosX += special_size;
+-        else /* (iCluster != -1) */
+-        {
+-            int adv = get_glyph_cluster_advance(piAdvance, psva, pwLogClust, cGlyphs, cChars, pwLogClust[iCluster], rtl ? -1 : 1);
++            /* The cursor does not stop inside a cluster of these scripts. */
+             if (scriptInformation[psa->eScript].props.fNeedsCaretInfo)
+-            {
+-                clust_size --;
+-                if (clust_size == 0)
+-                    iPosX += adv;
+-            }
++                x += fTrailing ? width : 0;
++            else if (reversed) /* round to the left */
++                x += ((iCP - i + !!fTrailing) * width + size - 1) / size;
+             else
+-                iPosX += adv / (float)clust_size;
++                x += (iCP - i + !!fTrailing) * width / size;
+         }
++        total += width;
+     }
+ 
+-    if (iMaxPos > 0)
+-    {
+-        iPosX = iMaxPos - iPosX;
+-        if (iPosX < 0)
+-            iPosX = 0;
+-    }
+-
+-    *piX = iPosX;
++    *piX = reversed ? total - x : x;
+     TRACE("*piX=%d\n", *piX);
+     return S_OK;
+ }
+ 
+-/* Count the number of characters in a cluster and its starting index*/
+-static inline BOOL get_cluster_data(const WORD *pwLogClust, int cChars, int cluster_index, int *cluster_size, int *start_index)
+-{
+-    int size = 0;
+-    int i;
+-
+-    for (i = 0; i < cChars; i++)
+-    {
+-        if (pwLogClust[i] == cluster_index)
+-        {
+-            if (!size && start_index)
+-            {
+-                *start_index = i;
+-                if (!cluster_size)
+-                    return TRUE;
+-            }
+-            size++;
+-        }
+-        else if (size) break;
+-    }
+-    if (cluster_size)
+-        *cluster_size = size;
+-
+-    return (size > 0);
+-}
+-
+-/*
+-    To handle multi-glyph clusters we need to find all the glyphs that are
+-    represented in the cluster. This involves finding the glyph whose
+-    index is the cluster index as well as whose glyph indices are greater than
+-    our cluster index but not part of a new cluster.
+-
+-    Then we sum all those glyphs' advances.
+-*/
+-static inline int get_cluster_advance(const int* piAdvance,
+-                                      const SCRIPT_VISATTR *psva,
+-                                      const WORD *pwLogClust, int cGlyphs,
+-                                      int cChars, int cluster, int direction)
+-{
+-    int glyph_start;
+-    int glyph_end;
+-    int i, advance;
+-
+-    if (direction > 0)
+-        i = 0;
+-    else
+-        i = (cChars - 1);
+-
+-    for (glyph_start = -1, glyph_end = -1; i < cChars && i >= 0 && (glyph_start < 0 || glyph_end < 0); i+=direction)
+-    {
+-        if (glyph_start < 0 && pwLogClust[i] != cluster) continue;
+-        if (pwLogClust[i] == cluster && glyph_start < 0) glyph_start = pwLogClust[i];
+-        if (glyph_start >= 0 && glyph_end < 0 && pwLogClust[i] != cluster) glyph_end = pwLogClust[i];
+-    }
+-    if (glyph_end < 0)
+-    {
+-        if (direction > 0)
+-            glyph_end = cGlyphs;
+-        else
+-        {
+-            /* Don't fully understand multi-glyph reversed clusters yet,
+-             * do they occur for real or just in our test? */
+-            FIXME("multi-glyph reversed clusters found\n");
+-            glyph_end = glyph_start + 1;
+-        }
+-    }
+-
+-    /* Check for fClusterStart, finding this generally would mean a malformed set of data */
+-    for (i = glyph_start+1; i< glyph_end; i++)
+-    {
+-        if (psva[i].fClusterStart)
+-        {
+-            glyph_end = i;
+-            break;
+-        }
+-    }
+-
+-    for (advance = 0, i = glyph_start; i < glyph_end; i++)
+-        advance += piAdvance[i];
+-
+-    return advance;
+-}
+-
+-
+ /***********************************************************************
+  *      ScriptXtoCP (USP10.@)
+- *
+- * Basic algorithm :
+- *  Use piAdvance to find the cluster we are looking at.
+- *  Find the character that is the first character of the cluster.
+- *  That is our base piCP.
+- *  If the script snaps to cluster boundaries (Hebrew, Indic, Thai) then we
+- *  are good. Otherwise if the cluster is larger than 1 glyph we need to
+- *  determine how far through the cluster to advance the cursor.
+  */
+ HRESULT WINAPI ScriptXtoCP(int iX,
+                            int cChars,
+@@ -3438,170 +3459,62 @@ HRESULT WINAPI ScriptXtoCP(int iX,
+                            int *piCP,
+                            int *piTrailing)
+ {
+-    int direction = 1;
+-    int iPosX;
+-    int i;
+-    int glyph_index, cluster_index;
+-    int cluster_size;
++    const BOOL reversed = psa->fRTL && !psa->fLogicalOrder;
++    const BOOL snap = scriptInformation[psa->eScript].props.fNeedsCaretInfo;
++    int i, size, width, x = iX, total = 0;
+ 
+     TRACE("(%d,%d,%d,%p,%p,%p,%p,%p,%p)\n",
+           iX, cChars, cGlyphs, pwLogClust, psva, piAdvance,
+           psa, piCP, piTrailing);
+ 
+-    if (psa->fRTL && ! psa->fLogicalOrder)
+-        direction = -1;
+-
+-    /* Handle an iX < 0 */
+-    if (iX < 0)
++    for (i = 0; i < cChars; i += size)
+     {
+-        if (direction < 0)
+-        {
+-            *piCP = cChars;
+-            *piTrailing = 0;
+-        }
+-        else
+-        {
+-            *piCP = -1;
+-            *piTrailing = 1;
+-        }
+-        return S_OK;
++        get_cursor_cluster(pwLogClust, cChars, cGlyphs, piAdvance, reversed, i, &size, &width);
++        total += width;
+     }
+ 
+-    /* Looking for non-reversed clusters in a reversed string */
+-    if (direction < 0)
+-    {
+-        int max_clust = pwLogClust[0];
+-        for (i=0; i< cChars; i++)
+-            if (pwLogClust[i] > max_clust)
+-            {
+-                FIXME("We do not handle non reversed clusters properly\n");
+-                break;
+-            }
+-    }
++    /* count from the start of the text */
++    if (reversed) x = total - x;
+ 
+-    /* find the glyph_index based in iX */
+-    if (direction > 0)
++    if (x < 0)
+     {
+-        for (glyph_index = -1, iPosX = iX; iPosX >=0 && glyph_index < cGlyphs; iPosX -= piAdvance[glyph_index+1], glyph_index++)
+-            ;
++        *piCP = -1;
++        *piTrailing = 1;
+     }
+-    else
++    else if (x > total || (x == total && !(reversed && snap)))
+     {
+-        for (glyph_index = -1, iPosX = iX; iPosX > 0 && glyph_index < cGlyphs; iPosX -= piAdvance[glyph_index+1], glyph_index++)
+-            ;
++        *piCP = cChars;
++        *piTrailing = 0;
+     }
+-
+-    TRACE("iPosX %i ->  glyph_index %i (%i)\n", iPosX, glyph_index, cGlyphs);
+-
+-    *piTrailing = 0;
+-    if (glyph_index >= 0 && glyph_index < cGlyphs)
++    else
+     {
+-        /* find the cluster */
+-        if (direction > 0 )
+-            for (i = 0, cluster_index = pwLogClust[0]; i < cChars && pwLogClust[i] <= glyph_index; cluster_index=pwLogClust[i++])
+-                ;
+-        else
+-            for (i = 0, cluster_index = pwLogClust[0]; i < cChars && pwLogClust[i] >= glyph_index; cluster_index=pwLogClust[i++])
+-                ;
+-
+-        TRACE("cluster_index %i\n", cluster_index);
+-
+-        if (direction < 0 && iPosX >= 0 && glyph_index != cluster_index)
++        *piCP = 0;
++        *piTrailing = 0;
++        for (i = 0; i < cChars; i += size)
+         {
+-            /* We are off the end of the string */
+-            *piCP = -1;
+-            *piTrailing = 1;
+-            return S_OK;
+-        }
+-
+-        get_cluster_data(pwLogClust, cChars, cluster_index, &cluster_size, &i);
+-
+-        TRACE("first char index %i\n",i);
+-        if (scriptInformation[psa->eScript].props.fNeedsCaretInfo)
+-        {
+-            /* Check trailing */
+-            if (glyph_index != cluster_index ||
+-                (direction > 0 && abs(iPosX) <= (piAdvance[glyph_index] / 2)) ||
+-                (direction < 0 && abs(iPosX) >= (piAdvance[glyph_index] / 2)))
+-                *piTrailing = cluster_size;
+-        }
+-        else
+-        {
+-            if (cluster_size > 1)
++            get_cursor_cluster(pwLogClust, cChars, cGlyphs, piAdvance, reversed, i, &size, &width);
++            if (x >= width && i + size < cChars)
+             {
+-                /* Be part way through the glyph cluster based on size and position */
+-                int cluster_advance = get_cluster_advance(piAdvance, psva, pwLogClust, cGlyphs, cChars, cluster_index, direction);
+-                double cluster_part_width = cluster_advance / (float)cluster_size;
+-                double adv;
+-                int part_index;
+-
+-                /* back up to the beginning of the cluster */
+-                for (adv = iPosX, part_index = cluster_index; part_index <= glyph_index; part_index++)
+-                    adv += piAdvance[part_index];
+-                if (adv > iX) adv = iX;
+-
+-                TRACE("Multi-char cluster, no snap\n");
+-                TRACE("cluster size %i, pre-cluster iPosX %f\n",cluster_size, adv);
+-                TRACE("advance %i divides into %f per char\n", cluster_advance, cluster_part_width);
+-                if (direction > 0)
+-                {
+-                    for (part_index = 0; adv >= 0; adv-=cluster_part_width, part_index++)
+-                        ;
+-                    if (part_index) part_index--;
+-                }
+-                else
+-                {
+-                    for (part_index = 0; adv > 0; adv-=cluster_part_width, part_index++)
+-                        ;
+-                    if (part_index > cluster_size)
+-                    {
+-                        adv += cluster_part_width;
+-                        part_index=cluster_size;
+-                    }
+-                }
+-
+-                TRACE("base_char %i part_index %i, leftover advance %f\n",i, part_index, adv);
+-
+-                if (direction > 0)
+-                    i += part_index;
+-                else
+-                    i += (cluster_size - part_index);
+-
+-                /* Check trailing */
+-                if ((direction > 0 && fabs(adv) <= (cluster_part_width / 2.0)) ||
+-                    (direction < 0 && adv && fabs(adv) >= (cluster_part_width / 2.0)))
+-                    *piTrailing = 1;
++                x -= width;
++                continue;
+             }
+-            else
++            if (snap) /* the cursor does not stop inside a cluster of these scripts */
+             {
+-                /* Check trailing */
+-                if ((direction > 0 && abs(iPosX) <= (piAdvance[glyph_index] / 2)) ||
+-                    (direction < 0 && abs(iPosX) >= (piAdvance[glyph_index] / 2)))
+-                    *piTrailing = 1;
++                *piCP = i;
++                if (reversed ? 2 * x >= width : 2 * x > width) *piTrailing = size;
+             }
+-        }
+-    }
+-    else
+-    {
+-        TRACE("Point falls outside of string\n");
+-        if (glyph_index < 0)
+-            i = cChars-1;
+-        else /* (glyph_index >= cGlyphs) */
+-            i = cChars;
+-
+-        /* If not snapping in the reverse direction (such as Hebrew) Then 0
+-           point flow to the next character */
+-        if (direction < 0)
+-        {
+-            if (!scriptInformation[psa->eScript].props.fNeedsCaretInfo && abs(iPosX) == piAdvance[glyph_index])
+-                i++;
+             else
+-                *piTrailing = 1;
++            {
++                /* every character has the same part of the width */
++                const int part = width ? min(x * size / width, size - 1) : 0;
++
++                *piCP = i + part;
++                *piTrailing = 2 * (x * size - part * width) >= width;
++            }
++            break;
+         }
+     }
+ 
+-    *piCP = i;
+-
+     TRACE("*piCP=%d\n", *piCP);
+     TRACE("*piTrailing=%d\n", *piTrailing);
+     return S_OK;
+@@ -3671,6 +3584,32 @@ HRESULT WINAPI ScriptIsComplex(const WCHAR *chars, int len, DWORD flag)
+     return S_FALSE;
+ }
+ 
++/* A font that has none of the characters is not the right one for the text: another font has to be used (#154). */
++static HRESULT find_any_glyph(HDC hdc, SCRIPT_CACHE *psc, const WCHAR *chars, int count)
++{
++    BOOL missing = FALSE;
++    int i;
++
++    for (i = 0; i < count; i++)
++    {
++        DWORD ch = decode_surrogate_pair(chars, i, count);
++        WORD glyph;
++
++        if (!ch) ch = chars[i];
++        else i++;
++        if (ch <= 0x20) continue;
++        if (!(glyph = get_cache_glyph(psc, ch)))
++        {
++            if (!hdc) return E_PENDING;
++            if (OpenType_CMAP_GetGlyphIndex(hdc, *psc, ch, &glyph, 0) == GDI_ERROR) return S_FALSE;
++            set_cache_glyph(psc, ch, glyph);
++        }
++        if (glyph) return S_OK;
++        missing = TRUE;
++    }
++    return missing ? USP_E_SCRIPT_NOT_IN_FONT : S_OK;
++}
++
+ /***********************************************************************
+  *      ScriptShapeOpenType (USP10.@)
+  *
+@@ -3762,6 +3701,14 @@ HRESULT WINAPI ScriptShapeOpenType( HDC hdc, SCRIPT_CACHE *psc,
+         WCHAR *rChars;
+         if ((hr = SHAPE_CheckFontForRequiredFeatures(hdc, (ScriptCache *)*psc, psa)) != S_OK) return hr;
+ 
++        if (SHAPER_IsUsed(psa))
++        {
++            if ((hr = find_any_glyph(hdc, psc, pwcChars, cChars)) != S_OK) return hr;
++            hr = SHAPER_Shape(hdc, *psc, psa, pwcChars, cChars, cMaxGlyphs, pwLogClust, pCharProps,
++                              pwOutGlyphs, pOutGlyphProps, pcGlyphs);
++            if (hr != E_NOTIMPL) return hr;
++        }
++
+         if (!(rChars = calloc(cChars, sizeof(*rChars))))
+             return E_OUTOFMEMORY;
+ 
+@@ -3963,6 +3910,42 @@ HRESULT WINAPI ScriptShape(HDC hdc, SCRIPT_CACHE *psc, const WCHAR *pwcChars,
+     return hr;
+ }
+ 
++static HRESULT get_glyph_abc(HDC hdc, SCRIPT_CACHE *psc, const SCRIPT_ANALYSIS *psa, WORD index, ABC *abc)
++{
++    HRESULT hr = S_OK;
++    WORD glyph = index;
++
++    if (hdc) ((ScriptCache *)*psc)->old_widths = FALSE;
++    else if (((ScriptCache *)*psc)->old_widths) return E_PENDING;
++
++    if (psa->fNoGlyphIndex)
++    {
++        if (FAILED(hr = ScriptGetCMap(hdc, psc, &index, 1, 0, &glyph))) return hr;
++    }
++
++    if (hr == S_FALSE)
++    {
++        if (!hdc) return E_PENDING;
++        if (get_cache_pitch_family(psc) & TMPF_TRUETYPE)
++        {
++            if (!GetCharABCWidthsW(hdc, index, index, abc)) return S_FALSE;
++        }
++        else
++        {
++            INT width;
++            if (!GetCharWidth32W(hdc, index, index, &width)) return S_FALSE;
++            abc->abcB = width;
++            abc->abcA = abc->abcC = 0;
++        }
++    }
++    else if (!get_cache_glyph_widths(psc, glyph, abc))
++    {
++        if (!hdc) return E_PENDING;
++        if (!USP10_GetGlyphWidths(hdc, *psc, glyph, abc)) return S_FALSE;
++    }
++    return S_OK;
++}
++
+ /***********************************************************************
+  *      ScriptPlaceOpenType (USP10.@)
+  *
+@@ -4003,8 +3986,9 @@ HRESULT WINAPI ScriptPlaceOpenType( HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS
+                                     GOFFSET *pGoffset, ABC *pABC
+ )
+ {
++    int i, width, *advances = piAdvance, *own_advances = NULL;
++    ABC abc;
+     HRESULT hr;
+-    int i;
+     static int once = 0;
+ 
+     TRACE("(%p, %p, %p, %s, %s, %p, %p, %d, %s, %p, %p, %d, %p, %p, %d, %p %p %p)\n",
+@@ -4025,75 +4009,48 @@ HRESULT WINAPI ScriptPlaceOpenType( HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS
+     ((ScriptCache *)*psc)->userLang = tagLangSys;
+ 
+     if (pABC) memset(pABC, 0, sizeof(ABC));
++    if (!cGlyphs) return S_OK;
++    if (!piAdvance && !(advances = own_advances = malloc(cGlyphs * sizeof(*advances)))) return E_OUTOFMEMORY;
++
+     for (i = 0; i < cGlyphs; i++)
+     {
+-        WORD glyph;
+-        ABC abc;
+-
+         /* FIXME: set to more reasonable values */
+         pGoffset[i].du = pGoffset[i].dv = 0;
++        advances[i] = 0;
+ 
+-        if (pGlyphProps[i].sva.fZeroWidth)
+-        {
+-            abc.abcA = abc.abcB = abc.abcC = 0;
+-            if (piAdvance) piAdvance[i] = 0;
+-            continue;
+-        }
++        if (pGlyphProps[i].sva.fZeroWidth) continue;
+ 
+-        if (psa->fNoGlyphIndex)
+-        {
+-            if (FAILED(hr = ScriptGetCMap(hdc, psc, &pwGlyphs[i], 1, 0, &glyph))) return hr;
+-        }
+-        else
+-        {
+-            hr = S_OK;
+-            glyph = pwGlyphs[i];
+-        }
++        if ((hr = get_glyph_abc(hdc, psc, psa, pwGlyphs[i], &abc)) != S_OK) goto done;
++        advances[i] = abc.abcA + abc.abcB + abc.abcC;
++    }
+ 
+-        if (hr == S_FALSE)
+-        {
+-            if (!hdc) return E_PENDING;
+-            if (get_cache_pitch_family(psc) & TMPF_TRUETYPE)
+-            {
+-                if (!GetCharABCWidthsW(hdc, pwGlyphs[i], pwGlyphs[i], &abc)) return S_FALSE;
+-            }
+-            else
+-            {
+-                INT width;
+-                if (!GetCharWidth32W(hdc, pwGlyphs[i], pwGlyphs[i], &width)) return S_FALSE;
+-                abc.abcB = width;
+-                abc.abcA = abc.abcC = 0;
+-            }
+-        }
+-        else if (!get_cache_glyph_widths(psc, glyph, &abc))
+-        {
+-            if (!hdc) return E_PENDING;
+-            if (get_cache_pitch_family(psc) & TMPF_TRUETYPE)
+-            {
+-                if (!GetCharABCWidthsI(hdc, glyph, 1, NULL, &abc)) return S_FALSE;
+-            }
+-            else
+-            {
+-                INT width;
+-                if (!GetCharWidthI(hdc, glyph, 1, NULL, &width)) return S_FALSE;
+-                abc.abcB = width;
+-                abc.abcA = abc.abcC = 0;
+-            }
+-            set_cache_glyph_widths(psc, glyph, &abc);
+-        }
+-        if (pABC)
+-        {
+-            pABC->abcA += abc.abcA;
+-            pABC->abcB += abc.abcB;
+-            pABC->abcC += abc.abcC;
+-        }
+-        if (piAdvance) piAdvance[i] = abc.abcA + abc.abcB + abc.abcC;
++    hr = E_NOTIMPL;
++    if (((ScriptCache *)*psc)->sfnt && SHAPER_IsUsed(psa))
++        hr = SHAPER_Place(hdc, *psc, psa, pwGlyphs, pGlyphProps, cGlyphs, advances, pGoffset);
++    if (hr == E_NOTIMPL)
++    {
++        SHAPE_ApplyOpenTypePositions(hdc, (ScriptCache *)*psc, psa, pwGlyphs, cGlyphs, advances, pGoffset);
++        hr = S_OK;
+     }
+ 
+-    SHAPE_ApplyOpenTypePositions(hdc, (ScriptCache *)*psc, psa, pwGlyphs, cGlyphs, piAdvance, pGoffset);
++    if (hr == S_OK && pABC)
++    {
++        const BOOL reversed = psa->fRTL && !psa->fLogicalOrder;
++        ABC last;
++
++        /* the space before the first and after the last glyph of the text, and the rest */
++        if ((hr = get_glyph_abc(hdc, psc, psa, pwGlyphs[reversed ? cGlyphs - 1 : 0], &abc)) != S_OK) goto done;
++        if ((hr = get_glyph_abc(hdc, psc, psa, pwGlyphs[reversed ? 0 : cGlyphs - 1], &last)) != S_OK) goto done;
++        for (i = 0, width = 0; i < cGlyphs; i++) width += advances[i];
++        pABC->abcA = abc.abcA;
++        pABC->abcC = last.abcC;
++        pABC->abcB = width - pABC->abcA - pABC->abcC;
++        TRACE("Total for run: abcA=%d, abcB=%d, abcC=%d\n", pABC->abcA, pABC->abcB, pABC->abcC);
++    }
+ 
+-    if (pABC) TRACE("Total for run: abcA=%d, abcB=%d, abcC=%d\n", pABC->abcA, pABC->abcB, pABC->abcC);
+-    return S_OK;
++done:
++    free(own_advances);
++    return hr;
+ }
+ 
+ /***********************************************************************
+diff --git a/dlls/gdi32/uniscribe/usp10_internal.h b/dlls/gdi32/uniscribe/usp10_internal.h
+index d144647..a3aa12f 100644
+--- a/dlls/gdi32/uniscribe/usp10_internal.h
++++ b/dlls/gdi32/uniscribe/usp10_internal.h
+@@ -27,6 +27,8 @@
+             ( (ULONG)_x2 <<  8 ) |     \
+               (ULONG)_x1         )
+ 
++#include "scripts.h"
++
+ enum usp10_script
+ {
+     Script_Undefined = 0x00,
+@@ -124,6 +126,9 @@ enum usp10_script
+     Script_Hebrew_Currency = 0x4f,
+     Script_Vietnamese_Currency = 0x50,
+     Script_Thai_Currency = 0x51,
++#define SCRIPT(name, tag1, tag2, tag3, tag4, level, numeric, complex, caret, no_spaces) Script_##name,
++    MORE_SCRIPTS
++#undef SCRIPT
+ };
+ 
+ #define GLYPH_BLOCK_SHIFT 8
+@@ -188,6 +193,8 @@ typedef struct {
+ typedef struct {
+     struct list entry;
+     DWORD refcount;
++    BOOL old_widths;   /* the widths are from an earlier use, ScriptPlace() must still ask for a device context */
++    DWORD font_number; /* of the realized font, never used again for another one; 0 if unknown */
+     LOGFONTW lf;
+     TEXTMETRICW tm;
+     OUTLINETEXTMETRICW *otm;
+@@ -207,6 +214,9 @@ typedef struct {
+ 
+     OPENTYPE_TAG userScript;
+     OPENTYPE_TAG userLang;
++
++    SRWLOCK shaper_lock;
++    struct shaper *shaper;
+ } ScriptCache;
+ 
+ typedef struct _scriptData
+@@ -272,6 +282,15 @@ HRESULT SHAPE_CheckFontForRequiredFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANA
+ void SHAPE_CharGlyphProp(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR *pwcChars,
+                          const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust,
+                          SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp);
++BOOL SHAPER_IsUsed(const SCRIPT_ANALYSIS *psa);
++HRESULT SHAPER_Shape(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR *chars, INT char_count,
++                     INT max_glyphs, WORD *log_clust, SCRIPT_CHARPROP *char_props, WORD *out_glyphs,
++                     SCRIPT_GLYPHPROP *glyph_props, INT *glyph_count);
++HRESULT SHAPER_Place(HDC hdc, ScriptCache *psc, const SCRIPT_ANALYSIS *psa, const WORD *glyphs,
++                     const SCRIPT_GLYPHPROP *glyph_props, INT count, INT *advances, GOFFSET *offsets);
++void SHAPER_Release(ScriptCache *psc);
++BOOL USP10_GetGlyphWidths(HDC hdc, ScriptCache *psc, WORD glyph, ABC *abc);
++
+ INT SHAPE_does_GSUB_feature_apply_to_chars(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc,
+                                            const WCHAR *chars, INT write_dir, INT count,
+                                            const char* feature);
+@@ -291,8 +310,10 @@ void Indic_ParseSyllables(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc, const
+                           unsigned int cChar, IndicSyllable **syllables, int *syllable_count,
+                           lexical_function lex, BOOL modern);
+ 
++BOOL is_mark(UINT ch);
+ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la);
+ 
++BOOL OpenType_LoadTable(HDC hdc, DWORD tag, void **table);
+ DWORD OpenType_CMAP_GetGlyphIndex(HDC hdc, ScriptCache *psc, DWORD utf32c, LPWORD pgi, DWORD flags);
+ void OpenType_GDEF_UpdateGlyphProps(ScriptCache *psc, const WORD *pwGlyphs, const WORD cGlyphs,
+                                     WORD *pwLogClust, const WORD cChars, SCRIPT_GLYPHPROP *pGlyphProp);
+diff --git a/include/config.h.in b/include/config.h.in
+index 5cdbaa7..e1897b5 100644
+--- a/include/config.h.in
++++ b/include/config.h.in
+@@ -771,6 +771,9 @@
+ /* Define to the soname of the libgssapi_krb5 library. */
+ #undef SONAME_LIBGSSAPI_KRB5
+ 
++/* Define to the soname of the libharfbuzz library. */
++#undef SONAME_LIBHARFBUZZ
++
+ /* Define to the soname of the libkrb5 library. */
+ #undef SONAME_LIBKRB5
+ 

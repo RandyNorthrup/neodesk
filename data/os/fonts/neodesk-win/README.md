@@ -18,8 +18,11 @@ Free fonts with the character widths and line heights that Windows 11 reports, s
 | Arial Narrow | NeoDesk Narrow | Liberation Sans Narrow 1.07.6 | GPL 2 with font exception |
 | Georgia | NeoDesk Book | Gelasio | OFL |
 | Comic Sans MS | NeoDesk Comic | Comic Relief | OFL |
+| emoji in one color | NeoDesk Emoji | Noto Emoji Regular | OFL |
 
-What was changed in each font:
+Most Windows apps draw text with GDI, which cannot use color fonts. NeoDesk Emoji is the normal weight of the variable font [Noto Emoji](https://github.com/google/fonts/tree/main/ofl/notoemoji) (`fonttools varLib.instancer NotoEmoji.ttf wght=400`) with another name, nothing else is changed. It is in the folder `wine`, which only the package `wine-neodesk` installs: Linux apps have color emoji, and there this font would take the place of other symbols.
+
+What was changed in each of the other fonts:
 - `VDMX` table with the line height for every size from 1 to 255 px, as measured on Windows 11 with `GetTextMetrics()`
 - ascent, descent and line gap as on Windows
 - widths of single characters that differed, up to 6% of the font size

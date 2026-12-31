@@ -112,6 +112,7 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "powershell-neodesk",
     "base-devel",
     "paru",
+    "plangothic-fonts-neodesk",
     "wine-mono",
     "wine-gecko",
     "winetricks",
