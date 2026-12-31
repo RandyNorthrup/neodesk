@@ -1,0 +1,131 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 11:45:00 -0800
+Subject: [PATCH] win32u: Prefer the fonts that a program brings to replacements.
+
+A program can load a font of its own whose name is that of a font that
+NeoDesk replaces (HKCU\Software\Wine\Fonts\Replacements), such as
+Georgia. Its font was stored with that name and then never looked at: the
+program got the replacement (#261).
+
+Take the faces of the program first, and from the replacement only the
+styles that the program did not bring, as Windows does it with an
+installed font of the same name.
+
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index f63d0ab..d6b4e7b 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -920,16 +920,47 @@ static struct gdi_font_face *find_face_from_full_name( const WCHAR *full_name )
+     return WINE_RB_ENTRY_VALUE( entry, struct gdi_font_face, full_name_entry );
+ }
+ 
+-static const struct list *get_family_face_list( const struct gdi_font_family *family )
++/* does the family have a face of its own with the style of this one? */
++static BOOL family_has_own_style( const struct gdi_font_family *family, const struct gdi_font_face *face )
+ {
+-    return family->replacement ? &family->replacement->faces : &family->faces;
++    struct gdi_font_face *own;
++
++    LIST_FOR_EACH_ENTRY( own, &family->faces, struct gdi_font_face, entry )
++        if (own->scalable && !((own->ntmFlags ^ face->ntmFlags) & (NTM_BOLD | NTM_ITALIC))) return TRUE;
++    return FALSE;
+ }
+ 
++/* A program can add a font of its own to a family that is only there as a replacement. As on Windows it gets its own
++ * faces then, and the replacement only gives the styles that the program didn't bring. */
++static struct gdi_font_face *next_family_face( const struct gdi_font_family *family, struct gdi_font_face *face )
++{
++    BOOL own = !face || face->family == family;
++    const struct list *list = own ? &family->faces : &family->replacement->faces;
++    struct list *ptr = face ? list_next( list, &face->entry ) : list_head( list );
++
++    for (;;)
++    {
++        if (!ptr)
++        {
++            if (!own || !family->replacement) return NULL;
++            own = FALSE;
++            list = &family->replacement->faces;
++            if (!(ptr = list_head( list ))) return NULL;
++        }
++        face = LIST_ENTRY( ptr, struct gdi_font_face, entry );
++        if (own || !family_has_own_style( family, face )) return face;
++        ptr = list_next( list, ptr );
++    }
++}
++
++#define FOR_EACH_FAMILY_FACE( face, family ) \
++    for (face = next_family_face( family, NULL ); face; face = next_family_face( family, face ))
++
+ static struct gdi_font_face *family_find_face_from_filename( struct gdi_font_family *family, const WCHAR *file_name )
+ {
+     struct gdi_font_face *face;
+     const WCHAR *file;
+-    LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
++    FOR_EACH_FAMILY_FACE( face, family )
+     {
+         if (!face->file) continue;
+         file = wcsrchr(face->file, '\\');
+@@ -972,7 +1003,7 @@ static struct gdi_font_face *find_face_from_filename( const WCHAR *file_name, co
+        link to its regular face. NEUTRON_FONTLINK_REPLACEMENT=0 restores file-only matching. */
+     if (family->replacement && neutron_fontlink_replacement())
+     {
+-        LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
++        FOR_EACH_FAMILY_FACE( face, family )
+         {
+             if (!face->file || (face->ntmFlags & (NTM_ITALIC | NTM_BOLD))) continue;
+             face->refcount++;
+@@ -2161,7 +2192,7 @@ static void populate_system_links( const WCHAR *name, const WCHAR * const *value
+         if (!(value = get_gdi_font_subst( *values, -1, NULL ))) value = *values;
+         if (!(family = find_family_from_name( value ))) continue;
+         /* use first extant filename for this Family */
+-        LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
++        FOR_EACH_FAMILY_FACE( face, family )
+         {
+             if (!face->file) continue;
+             file = wcsrchr(face->file, '\\');
+@@ -2322,7 +2353,7 @@ static struct gdi_font_face *find_best_matching_face( const struct gdi_font_fami
+     int bd = lf->lfWeight > 550;
+     int height = lf->lfHeight;
+ 
+-    LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
++    FOR_EACH_FAMILY_FACE( face, family )
+     {
+         int italic = !!(face->ntmFlags & NTM_ITALIC);
+         int bold = !!(face->ntmFlags & NTM_BOLD);
+@@ -2373,7 +2404,7 @@ static struct gdi_font_face *find_matching_face_by_name( const WCHAR *name, cons
+ 
+     /* search by full face name */
+     WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+-        LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
++        FOR_EACH_FAMILY_FACE( face, family )
+             if (!facename_compare( face->full_name, name, LF_FACESIZE - 1 ) &&
+                 can_select_face( face, fs, can_use_bitmap ))
+                 return face;
+@@ -3544,7 +3575,7 @@ static BOOL family_matches( struct gdi_font_family *family, const WCHAR *face_na
+     struct gdi_font_face *face;
+ 
+     if (!facename_compare( face_name, family->family_name, LF_FACESIZE - 1 )) return TRUE;
+-    LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
++    FOR_EACH_FAMILY_FACE( face, family )
+         if (!facename_compare( face_name, face->full_name, LF_FACESIZE - 1 )) return TRUE;
+     return FALSE;
+ }
+@@ -3650,7 +3681,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
+         WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+         {
+             if (!family_matches(family, face_name)) continue;
+-            LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
++            FOR_EACH_FAMILY_FACE( face, family )
+             {
+                 if (!face_matches( family->family_name, face, face_name )) continue;
+                 if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, orig_name ))
+@@ -3663,7 +3694,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
+         TRACE( "charset %d\n", charset );
+         WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+         {
+-            face = LIST_ENTRY( list_head(get_family_face_list(family)), struct gdi_font_face, entry );
++            if (!(face = next_family_face( family, NULL ))) continue;
+             if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, NULL ))
+                 return FALSE; /* enum_face_charsets() unlocked font_lock */
+ 	}

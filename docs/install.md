@@ -51,7 +51,7 @@ cd neodesk
 
 - **OS & Compositor:** Arch Linux (or NeoDesk OS ISO) running NeoDesk's native **`neodesk-comp`** Wayland compositor (Hyprland remains supported as an optional backend via `[compositor] backend = "auto"`)
 - **Runtime Libraries (installed automatically by `PKGBUILD`):**
-  `glib2`, `gtk4>=4.24`, `gtk4-layer-shell`, `cairo`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber`, `graphene`, `gdk-pixbuf2`, `pango`, `fontconfig`, `freetype2`, `harfbuzz`, `pixman`, `sqlite`, `libsoup3`, `libseccomp`, `pam`, `noto-fonts-emoji`
+  `glib2`, `gtk4>=4.24`, `gtk4-layer-shell`, `cairo`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber`, `graphene`, `gdk-pixbuf2`, `pango`, `fontconfig`, `freetype2`, `harfbuzz`, `pixman`, `sqlite`, `libsoup3`, `libseccomp`, `pam`, `noto-fonts-emoji`, `app-fonts-neodesk` (from NeoDesk's own repository, or built from `packaging/app-fonts`)
 - **Build Dependency:** `rust` (edition 2024, MSRV 1.99)
 - **Recommended Optional Packages:**
   - `apfs-fuse` / `libfvde` (if restoring data from macOS APFS or FileVault 2 encrypted drives during onboarding or `neodesk setup --restore`; Windows BitLocker & Linux LUKS2 work out of the box via `cryptsetup`)
@@ -69,6 +69,8 @@ git clone https://github.com/RandyNorthrup/neodesk.git
 cd neodesk
 version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
 work=$(mktemp -d)
+cp -R packaging/app-fonts "$work/"
+(cd "$work/app-fonts" && makepkg --syncdeps --install --needed)
 cp packaging/arch/PKGBUILD "$work/"
 git archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk-$version.tar.gz" HEAD
 (cd "$work" && CARGO_BUILD_JOBS=1 makepkg --syncdeps --install)

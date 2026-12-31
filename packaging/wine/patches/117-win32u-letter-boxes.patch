@@ -1,0 +1,917 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 22:00:00 -0800
+Subject: [PATCH] win32u: Give letters the boxes, slant, and boldness of Windows.
+
+The box of a letter, and the space before and after its ink, was the box of
+its outline, rounded outward. Windows takes the pixels whose center lies in
+the letter, so its boxes are up to two pixels smaller.
+
+When a font has no italic or bold style, GDI makes one. Slanted letters
+leaned less than on Windows, and their box and their space were those of the
+upright letter, so programs cut off the tops of them. Their widths lost what
+the font says about single sizes. Bold letters became thicker by a part of
+their size on all sides. Windows draws the same letter again one pixel
+further to the right, and for each 50 pixels of the letter size once more to
+the right and up, and takes a smaller letter so that it doesn't get higher. Its
+width is one pixel more than that of the smaller letter, or of the normal
+one if the font gives the widths itself or has them scaled. The fonts of
+NeoDesk need tables with widths also in place of fonts that have none, so
+they say in a table of their own which of the two it is. Marks without a
+width have none as bold ones either, nor do letters that are so narrow that
+their width is rounded down to 0.
+
+Letters are only cut off at the height of the line when the text isn't
+turned. Thin strokes in black and white don't get lost any more.
+
+The rules come from comparing 8,640 pictures of letters, 2,700 widths, and
+turned, mirrored, and stretched text with Windows 11. Not covered are text
+with a width of its own, and the emboldened outline of text that is turned
+by other than right angles.
+
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+index c69137e..a063b8a 100644
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -207,6 +207,14 @@ typedef struct {
+     FT_Pos size, x_ppem, y_ppem;
+ } My_FT_Bitmap_Size;
+ 
++/* advance widths of all glyphs in pixels, from the hdmx table */
++struct device_widths
++{
++    int checked;
++    UINT count;
++    BYTE *widths;
++};
++
+ struct font_private_data
+ {
+     FT_Face ft_face;
+@@ -217,12 +225,13 @@ struct font_private_data
+     FT_Size mono_size;    /* NEUTRON: second size object, used for the MONO loads of an instructed face */
+     int mono_size_failed; /* NEUTRON: it could not be made; MONO loads use the main size */
+     FT_Pos stem;          /* NEUTRON: natural vertical stem width at this size (26.6), 0 if unknown */
+-    int device_checked;   /* device_widths is valid */
+-    UINT device_count;    /* number of glyphs in device_widths */
+-    BYTE *device_widths;  /* advance widths of all glyphs at this size in pixels, from the hdmx table */
++    struct device_widths device[2];  /* at the size of the font, and at that of the smaller letters of a bold one */
+     int linear_checked;   /* linear_sizes is valid */
+     UINT linear_count;    /* number of glyphs in linear_sizes */
+     BYTE *linear_sizes;   /* the size from which on each glyph has a width that isn't hinted, from the LTSH table */
++    int bold_checked;     /* bold_sizes is valid */
++    UINT bold_count;      /* number of glyphs in bold_sizes, the last one stands for all others */
++    BYTE *bold_sizes;     /* the size from which on the width of a bold glyph comes from the normal one */
+ };
+ 
+ static inline FT_Face get_ft_face( struct gdi_font *font )
+@@ -1742,7 +1751,9 @@ static void freetype_destroy_font( struct gdi_font *font )
+ 
+     if (data->ft_face) pFT_Done_Face( data->ft_face );
+     if (data->mapping) unmap_font_file( data->mapping );
+-    free( data->device_widths );
++    free( data->device[0].widths );
++    free( data->device[1].widths );
++    free( data->bold_sizes );
+     free( data->linear_sizes );
+     free( data );
+ }
+@@ -2189,6 +2200,14 @@ static DWORD get_ttc_offset( FT_Face ft_face, UINT face_index )
+     return GET_BE_DWORD( offset );
+ }
+ 
++/* When Windows makes letters bold itself, it draws each one several times: one pixel further to the right, and for
++ * each 50 pixels of the letter size after the first 50, one more pixel to the right and one up. The letters are smaller
++ * by as many pixels, so that they stay as high as they were. */
++static int get_bold_steps( const struct gdi_font *font )
++{
++    return font->fake_bold && font->scalable ? (max( font->ppem, 1 ) - 1) / 50 : 0;
++}
++
+ /*************************************************************
+  * freetype_load_font
+  */
+@@ -2242,7 +2261,7 @@ static BOOL freetype_load_font( struct gdi_font *font )
+     if (font->scalable)
+     {
+         set_font_size( font, ft_face );
+-        height = font->ppem;
++        height = font->ppem - get_bold_steps( font );
+         font->ttc_item_offset = get_ttc_offset( ft_face, font->face_index );
+         font->otm.otmEMSquare = ft_face->units_per_EM;
+     }
+@@ -2393,6 +2412,26 @@ enum matrices_index
+     matrix_unrotated
+ };
+ 
++/* Windows makes the letters of a bold font smaller before it widens them: it takes one pixel off each number of the
++ * matrix from the letter to the device for each 50 pixels. The letters have their smaller size already. */
++static void adjust_bold_matrix( FT_Matrix *matrix, int ppem, int steps )
++{
++    FT_Fixed *numbers[] = { &matrix->xx, &matrix->xy, &matrix->yx, &matrix->yy };
++    int i;
++
++    for (i = 0; i < ARRAY_SIZE(numbers); i++)
++    {
++        LONGLONG pixels = (LONGLONG)labs( *numbers[i] ) * ppem;
++
++        if (pixels > 1 << 16) pixels -= (pixels - (1 << 16)) / (50 << 16) << 16;
++        pixels = (pixels + (ppem - steps) / 2) / (ppem - steps);
++        *numbers[i] = *numbers[i] < 0 ? -pixels : pixels;
++    }
++}
++
++/* how far Windows moves a point to the right for its height when it slants letters itself, 16.16 */
++#define SLANT 0x5700
++
+ static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical, const MAT2 *user_transform,
+                                           FT_Matrix matrices[3] )
+ {
+@@ -2431,7 +2470,7 @@ static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical,
+     {
+         FT_Matrix slant_mat;
+         slant_mat.xx = (1 << 16);
+-        slant_mat.xy = (1 << 16) >> 2;
++        slant_mat.xy = SLANT;
+         slant_mat.yx = 0;
+         slant_mat.yy = (1 << 16);
+ 
+@@ -2446,7 +2485,13 @@ static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical,
+         FT_Matrix rotation_mat;
+         FT_Vector angle;
+ 
+-        pFT_Vector_Unit( &angle, pFT_MulDiv( 1 << 16, font->lf.lfOrientation, 10 ) );
++        switch ((font->lf.lfOrientation % 3600 + 3600) % 3600)  /* no rounding for the usual directions */
++        {
++        case 900:  angle.x = 0; angle.y = 1 << 16; break;
++        case 1800: angle.x = -(1 << 16); angle.y = 0; break;
++        case 2700: angle.x = 0; angle.y = -(1 << 16); break;
++        default: pFT_Vector_Unit( &angle, pFT_MulDiv( 1 << 16, font->lf.lfOrientation, 10 ) ); break;
++        }
+         rotation_mat.xx =  angle.x;
+         rotation_mat.xy = -angle.y;
+         rotation_mat.yx =  angle.y;
+@@ -2493,33 +2538,60 @@ static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical,
+         needs_transform = TRUE;
+     }
+ 
++    if (needs_transform && get_bold_steps( font ))
++        for (i = 0; i < 3; i++) adjust_bold_matrix( &matrices[i], font->ppem, get_bold_steps( font ) );
++
+     return needs_transform ? matrices : NULL;
+ }
+ 
+-static BOOL get_bold_glyph_outline(FT_GlyphSlot glyph, LONG ppem, FT_Glyph_Metrics *metrics)
++/* Is slanting the only thing that happens to the letters? Their widths and hints are those of upright ones then. */
++static BOOL is_only_slanted( const struct gdi_font *font, BOOL vertical, const MAT2 *user_transform )
+ {
+-    FT_Error err;
+-    FT_Pos strength;
+-    FT_BBox bbox;
++    return font->fake_italic && !font->aveWidth && font->scale_y == 1 && !vertical && !user_transform &&
++           !(font->scalable && font->lf.lfOrientation % 3600) && is_identity_FMAT2( &font->matrix );
++}
+ 
+-    if(glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+-        return FALSE;
++/* The directions to the end of the line and to the line above on the device, when the text runs along one of the axes.
++ * The y axis points up. */
++static BOOL get_text_directions( const FT_Matrix *matrices, POINT *right, POINT *up )
++{
++    static const FT_Fixed tolerance = 1 << 6;
++    const FT_Matrix *m;
+ 
+-    strength = pFT_MulDiv(ppem, 1 << 6, 24);
+-    err = pFT_Outline_Embolden(&glyph->outline, strength);
+-    if(err) {
+-        TRACE("FT_Ouline_Embolden returns %d\n", err);
+-        return FALSE;
++    right->x = 1; right->y = 0;
++    up->x = 0; up->y = 1;
++    if (!matrices) return TRUE;
++
++    m = &matrices[matrix_hori];
++    if (labs( m->yx ) < tolerance)
++    {
++        right->x = (m->xx > 0) - (m->xx < 0);
++        up->y = (m->yy > 0) - (m->yy < 0);
++    }
++    else if (labs( m->xx ) < tolerance)
++    {
++        right->x = up->y = 0;
++        right->y = (m->yx > 0) - (m->yx < 0);
++        up->x = (m->xy > 0) - (m->xy < 0);
+     }
++    else return FALSE;
++    return (right->x || right->y) && (up->x || up->y);
++}
++
++/* Make the outline of a letter bold. The left and the lower edge stay in place. */
++static void embolden_outline( FT_GlyphSlot glyph, int right, int up, FT_Glyph_Metrics *metrics )
++{
++    FT_BBox bbox;
++
++    if (pFT_Outline_EmboldenXY( &glyph->outline, right << 6, up << 6 )) return;
+ 
+-    pFT_Outline_Get_CBox(&glyph->outline, &bbox);
++    pFT_Outline_Get_CBox( &glyph->outline, &bbox );
+     metrics->width = bbox.xMax - bbox.xMin;
+     metrics->height = bbox.yMax - bbox.yMin;
+     metrics->horiBearingX = bbox.xMin;
+     metrics->horiBearingY = bbox.yMax;
+     metrics->vertBearingX = metrics->horiBearingX - metrics->horiAdvance / 2;
+     metrics->vertBearingY = (metrics->vertAdvance - metrics->height) / 2;
+-    return TRUE;
+ }
+ 
+ static inline BYTE get_max_level( UINT format )
+@@ -2533,7 +2605,8 @@ static inline BYTE get_max_level( UINT format )
+     return 255;
+ }
+ 
+-static FT_Vector get_exact_advance( struct gdi_font *font, FT_Pos base_advance, const FT_Matrix *transMat )
++static FT_Vector get_exact_advance( struct gdi_font *font, FT_Pos base_advance, FT_Pos bold_advance,
++                                    const FT_Matrix *transMat )
+ {
+     FT_Vector adv;
+     FT_Fixed em_scale = 0;
+@@ -2571,11 +2644,11 @@ static FT_Vector get_exact_advance( struct gdi_font *font, FT_Pos base_advance,
+         }
+     }
+ 
+-    if (font->fake_bold) {
++    if (bold_advance) {
+         if (!transMat)
+-            adv.x += 1 << 6;
++            adv.x += bold_advance;
+         else {
+-            FT_Vector fake_bold_adv, vec = { 1 << 6, 0 };
++            FT_Vector fake_bold_adv, vec = { bold_advance, 0 };
+             pFT_Vector_Transform(&vec, transMat);
+             fake_bold_adv = normalize_vector(&vec);
+             adv.x += fake_bold_adv.x;
+@@ -2586,10 +2659,10 @@ static FT_Vector get_exact_advance( struct gdi_font *font, FT_Pos base_advance,
+     return adv;
+ }
+ 
+-static FT_Vector get_advance_metric( struct gdi_font *font, FT_Pos base_advance,
++static FT_Vector get_advance_metric( struct gdi_font *font, FT_Pos base_advance, FT_Pos bold_advance,
+                                      const FT_Matrix *transMat )
+ {
+-    FT_Vector adv = get_exact_advance( font, base_advance, transMat );
++    FT_Vector adv = get_exact_advance( font, base_advance, bold_advance, transMat );
+ 
+     /* the way to the next letter of a turned text can go in any direction, so there is no side to round to */
+     if (adv.y || adv.x < 0)
+@@ -2649,16 +2722,96 @@ static FT_BBox get_transformed_bbox( const FT_Glyph_Metrics *metrics, const FT_M
+     return bbox;
+ }
+ 
++/* Round the edges of a letter in one direction. Windows takes the points whose center lies inside. */
++static void round_edges( FT_Pos *low, FT_Pos *high, int unit )
++{
++    *low = (*low + unit - 1 - unit / 2) & -unit;
++    *high = max( (*high + unit / 2) & -unit, *low + unit );  /* thin lines keep one point */
++    *low &= -64;
++    *high = (*high + 63) & -64;
++}
++
++/* The pixels of a letter. Smoothed letters have several points in each pixel, their distance is the unit.
++ * With a base line, the box lies along it and not along the axes of the device. */
++static FT_BBox get_ink_box( const FT_Outline *outline, const FT_Glyph_Metrics *metrics, const FT_Matrix *matrix,
++                            const FT_Vector *base_line, int unit )
++{
++    FT_BBox box = { LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN };
++    int i;
++
++    for (i = 0; i < outline->n_points; i++)
++    {
++        FT_Vector point = outline->points[i], cut = point;
++
++        cut.y = max( min( point.y, metrics->horiBearingY ), metrics->horiBearingY - metrics->height );
++        if (matrix)
++        {
++            pFT_Vector_Transform( &point, matrix );
++            pFT_Vector_Transform( &cut, matrix );
++        }
++        if (base_line) point.x = pFT_MulFix( point.x, base_line->x ) + pFT_MulFix( point.y, base_line->y );
++        box.xMin = min( box.xMin, point.x );
++        box.xMax = max( box.xMax, point.x );
++        box.yMin = min( box.yMin, cut.y );
++        box.yMax = max( box.yMax, cut.y );
++    }
++    round_edges( &box.xMin, &box.xMax, unit );
++    round_edges( &box.yMin, &box.yMax, unit );
++    return box;
++}
++
++/* The distance between the points of a letter that Windows looks at, in 1/64 pixels. For the screen, Wine smooths
++ * letters by the exact area, so that no part of them can be left out. */
++static int get_point_distance( UINT format )
++{
++    switch (format)
++    {
++    case GGO_GRAY2_BITMAP: return 32;
++    case GGO_GRAY4_BITMAP: return 16;
++    case GGO_GRAY8_BITMAP: return 8;
++    case WINE_GGO_GRAY16_BITMAP:
++    case WINE_GGO_HRGB_BITMAP:
++    case WINE_GGO_HBGR_BITMAP:
++    case WINE_GGO_VRGB_BITMAP:
++    case WINE_GGO_VBGR_BITMAP: return 1;
++    default: return 64;
++    }
++}
++
++/* The space before the ink of a letter and the width of the ink, along the base line */
++static void get_ink_widths( const FT_Outline *outline, const FT_Glyph_Metrics *metrics, const FT_Matrix *matrices,
++                            int bold, ABC *abc )
++{
++    const FT_Matrix *matrix = matrices ? &matrices[matrix_unrotated] : NULL;
++    INT advance = abc->abcA + abc->abcB + abc->abcC;
++    FT_BBox box;
++
++    if (matrix && (matrix->yx || matrix->xx < 0))
++    {
++        FT_Vector base_line = { matrix->xx, matrix->yx };
++        FT_Pos length = pFT_Vector_Length( &base_line );
++
++        base_line.x = pFT_MulDiv( base_line.x, 1 << 16, length );
++        base_line.y = pFT_MulDiv( base_line.y, 1 << 16, length );
++        box = get_ink_box( outline, metrics, matrix, &base_line, get_point_distance( GGO_METRICS ) );
++    }
++    else box = get_ink_box( outline, metrics, matrix, NULL, get_point_distance( GGO_METRICS ) );
++
++    abc->abcA = box.xMin >> 6;
++    abc->abcB = ((box.xMax - box.xMin) >> 6) + bold;
++    abc->abcC = advance - abc->abcA - abc->abcB;
++}
++
+ static void compute_metrics( struct gdi_font *font, FT_BBox bbox, const FT_Glyph_Metrics *metrics,
+                              BOOL vertical, BOOL vertical_metrics, const FT_Matrix *matrices,
+-                             GLYPHMETRICS *gm, ABC *abc )
++                             FT_Pos bold_advance, GLYPHMETRICS *gm, ABC *abc )
+ {
+     FT_Vector adv, vec, origin;
+     FT_Fixed base_advance = vertical_metrics ? metrics->vertAdvance : metrics->horiAdvance;
+ 
+     if (!matrices)
+     {
+-        adv = get_advance_metric( font, base_advance, NULL );
++        adv = get_advance_metric( font, base_advance, bold_advance, NULL );
+         gm->gmCellIncX = adv.x >> 6;
+         gm->gmCellIncY = 0;
+         origin.x = bbox.xMin;
+@@ -2691,12 +2844,12 @@ static void compute_metrics( struct gdi_font *font, FT_BBox bbox, const FT_Glyph
+             lsb = metrics->horiBearingX;
+         }
+ 
+-        adv = get_advance_metric( font, base_advance, &matrices[matrix_hori] );
++        adv = get_advance_metric( font, base_advance, bold_advance, &matrices[matrix_hori] );
+         gm->gmCellIncX = adv.x >> 6;
+         gm->gmCellIncY = adv.y >> 6;
+ 
+         /* Round the width and not its parts along the axes of the device. The turned vector can be 1/64 too long. */
+-        adv = get_exact_advance( font, base_advance, &matrices[matrix_unrotated] );
++        adv = get_exact_advance( font, base_advance, bold_advance, &matrices[matrix_unrotated] );
+         if (adv.y || adv.x < 0) adv.x = (pFT_Vector_Length( &adv ) + 62) & -64;
+         else adv.x = (adv.x + 63) & -64;
+         adv.y = 0;
+@@ -2731,17 +2884,75 @@ static void compute_metrics( struct gdi_font *font, FT_BBox bbox, const FT_Glyph
+ 
+ static const BYTE masks[8] = {0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01};
+ 
++/* Does the ink of a picture in black and white reach all sides? */
++static BOOL fills_box( const BYTE *buf, int width, int height, int pitch )
++{
++    BOOL left = FALSE, right = FALSE, top = FALSE, bottom = FALSE;
++    int x, y;
++
++    for (y = 0; y < height; y++)
++    {
++        left |= !!(buf[y * pitch] & masks[0]);
++        right |= !!(buf[y * pitch + (width - 1) / 8] & masks[(width - 1) % 8]);
++    }
++    for (x = 0; x < width; x++)
++    {
++        top |= !!(buf[x / 8] & masks[x % 8]);
++        bottom |= !!(buf[(height - 1) * pitch + x / 8] & masks[x % 8]);
++    }
++    return left && right && top && bottom;
++}
++
++/* Draw an outline in black and white. Where a stroke is too thin to cover the center of a pixel, Windows draws one all
++ * the same, whatever the font says about it. FreeType takes sometimes the pixel next to the box for that: move it to
++ * the edge, so that nothing gets lost. It leaves out the ends of lines, if it isn't told to draw them. */
++static void draw_mono_outline( FT_Outline *outline, int width, int height, int pitch, BYTE *buf )
++{
++    int x, y, wide_pitch = ((width + 2 + 31) >> 5) << 2;
++    FT_Bitmap bitmap = { 0 };
++
++    if (!(bitmap.buffer = malloc( (height + 2) * wide_pitch ))) return;
++    bitmap.width = width + 2;
++    bitmap.rows = height + 2;
++    bitmap.pitch = wide_pitch;
++    bitmap.pixel_mode = FT_PIXEL_MODE_MONO;
++    pFT_Outline_Translate( outline, 64, 64 );
++    outline->flags &= ~(FT_OUTLINE_IGNORE_DROPOUTS | FT_OUTLINE_INCLUDE_STUBS);
++    outline->flags |= FT_OUTLINE_HIGH_PRECISION | FT_OUTLINE_SMART_DROPOUTS;
++
++    for (;;)
++    {
++        /* Note: FreeType will only set 'black' bits for us. */
++        memset( bitmap.buffer, 0, (height + 2) * wide_pitch );
++        memset( buf, 0, height * pitch );
++        pFT_Outline_Get_Bitmap( library, outline, &bitmap );
++
++        for (y = 0; y < height + 2; y++)
++        {
++            const BYTE *src = bitmap.buffer + y * wide_pitch;
++            BYTE *dst = buf + (min( max( y, 1 ), height ) - 1) * pitch;
++
++            for (x = 0; x < width + 2; x++)
++            {
++                int to = min( max( x, 1 ), width ) - 1;
++                if (src[x / 8] & masks[x % 8]) dst[to / 8] |= masks[to % 8];
++            }
++        }
++        if ((outline->flags & FT_OUTLINE_INCLUDE_STUBS) || fills_box( buf, width, height, pitch )) break;
++        outline->flags |= FT_OUTLINE_INCLUDE_STUBS;
++    }
++    free( bitmap.buffer );
++}
++
+ static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
+-                                    BOOL fake_bold, const FT_Matrix *matrices,
+-                                    DWORD buflen, BYTE *buf )
++                                    const FT_Matrix *matrices, DWORD buflen, BYTE *buf )
+ {
+     DWORD width  = (bbox.xMax - bbox.xMin ) >> 6;
+     DWORD height = (bbox.yMax - bbox.yMin ) >> 6;
+     DWORD pitch  = ((width + 31) >> 5) << 2;
+     DWORD needed = pitch * height;
+-    FT_Bitmap ft_bitmap;
+     BYTE *src, *dst;
+-    INT w, h, x;
++    INT w, h;
+ 
+     if (!buf || !buflen) return needed;
+     if (!needed) return GDI_ERROR;  /* empty glyph */
+@@ -2752,41 +2963,23 @@ static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
+     case FT_GLYPH_FORMAT_BITMAP:
+         src = glyph->bitmap.buffer;
+         dst = buf;
++        memset( buf, 0, buflen );
+         w = min( pitch, (glyph->bitmap.width + 7) >> 3 );
+         h = min( height, glyph->bitmap.rows );
+         while (h--)
+         {
+-            if (!fake_bold)
+-                memcpy( dst, src, w );
+-            else
+-            {
+-                dst[0] = 0;
+-                for (x = 0; x < w; x++)
+-                {
+-                    dst[x] = (dst[x] & 0x80) | (src[x] >> 1) | src[x];
+-                    if (x + 1 < pitch)
+-                        dst[x + 1] = (src[x] & 0x01) << 7;
+-                }
+-            }
++            memcpy( dst, src, w );
+             src += glyph->bitmap.pitch;
+             dst += pitch;
+         }
+         break;
+ 
+     case FT_GLYPH_FORMAT_OUTLINE:
+-        ft_bitmap.width = width;
+-        ft_bitmap.rows = height;
+-        ft_bitmap.pitch = pitch;
+-        ft_bitmap.pixel_mode = FT_PIXEL_MODE_MONO;
+-        ft_bitmap.buffer = buf;
+-
+         if (matrices)
+             pFT_Outline_Transform( &glyph->outline, &matrices[matrix_vert] );
+         pFT_Outline_Translate( &glyph->outline, -bbox.xMin, -bbox.yMin );
+ 
+-        /* Note: FreeType will only set 'black' bits for us. */
+-        memset( buf, 0, buflen );
+-        pFT_Outline_Get_Bitmap( library, &glyph->outline, &ft_bitmap );
++        draw_mono_outline( &glyph->outline, width, height, pitch, buf );
+         break;
+ 
+     default:
+@@ -2798,8 +2991,7 @@ static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
+ }
+ 
+ static DWORD get_antialias_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT format,
+-                                         BOOL fake_bold, const FT_Matrix *matrices,
+-                                         DWORD buflen, BYTE *buf )
++                                         const FT_Matrix *matrices, DWORD buflen, BYTE *buf )
+ {
+     DWORD width  = (bbox.xMax - bbox.xMin ) >> 6;
+     DWORD height = (bbox.yMax - bbox.yMin ) >> 6;
+@@ -2828,11 +3020,7 @@ static DWORD get_antialias_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT
+         {
+             for (x = 0; x < w; x++)
+             {
+-                if (src[x / 8] & masks[x % 8])
+-                {
+-                    dst[x] = max_level;
+-                    if (fake_bold && x + 1 < pitch) dst[x + 1] = max_level;
+-                }
++                if (src[x / 8] & masks[x % 8]) dst[x] = max_level;
+             }
+             src += glyph->bitmap.pitch;
+             dst += pitch;
+@@ -2876,8 +3064,7 @@ static DWORD get_antialias_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT
+ }
+ 
+ static DWORD get_subpixel_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT format,
+-                                        BOOL fake_bold, const FT_Matrix *matrices,
+-                                        GLYPHMETRICS *gm, DWORD buflen, BYTE *buf )
++                                        const FT_Matrix *matrices, GLYPHMETRICS *gm, DWORD buflen, BYTE *buf )
+ {
+     DWORD width  = (bbox.xMax - bbox.xMin ) >> 6;
+     DWORD height = (bbox.yMax - bbox.yMin ) >> 6;
+@@ -2905,11 +3092,7 @@ static DWORD get_subpixel_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT f
+         {
+             for (x = 0; x < w; x++)
+             {
+-                if ( src[x / 8] & masks[x % 8] )
+-                {
+-                    ((unsigned int *)dst)[x] = ~0u;
+-                    if (fake_bold && x + 1 < width) ((unsigned int *)dst)[x + 1] = ~0u;
+-                }
++                if ( src[x / 8] & masks[x % 8] ) ((unsigned int *)dst)[x] = ~0u;
+             }
+             src += glyph->bitmap.pitch;
+             dst += pitch;
+@@ -3217,6 +3400,73 @@ static unsigned int get_bezier_glyph_outline(FT_Outline *outline, unsigned int b
+     return needed;
+ }
+ 
++/* Add to each dot of a line the dots before it. The line has count dots at start, start + step, start + 2 * step... */
++static void widen_line( BYTE *buf, int start, int step, int count, int width, BOOL bits, int max_level )
++{
++    int i, sum = 0;
++
++#define GET_DOT(i) (bits ? !!(buf[(start + (i) * step) / 8] & masks[(start + (i) * step) % 8]) \
++                         : buf[start + (i) * step])
++    for (i = max( count - 1 - width, 0 ); i < count; i++) sum += GET_DOT( i );
++    for (i = count - 1; i >= 0; i--)
++    {
++        int pos = start + i * step, dot = GET_DOT( i );
++
++        if (!bits) buf[pos] = min( sum, max_level );
++        else if (sum) buf[pos / 8] |= masks[pos % 8];
++        sum -= dot;
++        if (i > width) sum += GET_DOT( i - 1 - width );
++    }
++#undef GET_DOT
++}
++
++/* Draw a letter again and again up to a number of pixels further in a direction */
++static void widen_letter( BYTE *buf, const GLYPHMETRICS *gm, UINT format, POINT direction, int pixels )
++{
++    int width = gm->gmBlackBoxX, height = gm->gmBlackBoxY, pitch, x_step = 1, channels = 1, max_level = 255, line, i;
++    BOOL bits = FALSE;
++
++    switch (format)
++    {
++    case GGO_BITMAP:
++        pitch = (((width + 31) >> 5) << 2) * 8;
++        bits = TRUE;
++        break;
++    case GGO_GRAY2_BITMAP:
++    case GGO_GRAY4_BITMAP:
++    case GGO_GRAY8_BITMAP:
++    case WINE_GGO_GRAY16_BITMAP:
++        pitch = (width + 3) / 4 * 4;
++        max_level = get_max_level( format );
++        break;
++    default:
++        x_step = channels = 4;
++        pitch = width * 4;
++        break;
++    }
++
++    for (i = 0; i < channels; i++)
++    {
++        if (direction.x)
++            for (line = 0; line < height; line++)
++                widen_line( buf, line * pitch + i + (direction.x > 0 ? 0 : (width - 1) * x_step),
++                            direction.x > 0 ? x_step : -x_step, width, pixels, bits, max_level );
++        else  /* the first line is the top one */
++            for (line = 0; line < width; line++)
++                widen_line( buf, line * x_step + i + (direction.y > 0 ? (height - 1) * pitch : 0),
++                            direction.y > 0 ? -pitch : pitch, height, pixels, bits, max_level );
++    }
++}
++
++/* Make the box of a letter bigger in a direction */
++static void widen_box( FT_BBox *box, POINT direction, int pixels )
++{
++    if (direction.x < 0) box->xMin -= pixels << 6;
++    if (direction.x > 0) box->xMax += pixels << 6;
++    if (direction.y < 0) box->yMin -= pixels << 6;
++    if (direction.y > 0) box->yMax += pixels << 6;
++}
++
+ static FT_Int get_load_flags( UINT format )
+ {
+     FT_Int load_flags = FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH;
+@@ -3406,7 +3656,8 @@ static FT_Pos get_bw_hinted_advance( struct gdi_font *font, FT_Face ft_face, FT_
+     FT_Size main_size = activate_mono_size( font, ft_face );
+     FT_Pos advance = 0;
+ 
+-    if (!pFT_Load_Glyph( ft_face, glyph, FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH | FT_LOAD_TARGET_MONO | FT_LOAD_NO_BITMAP ) &&
++    if (!pFT_Load_Glyph( ft_face, glyph, FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH | FT_LOAD_TARGET_MONO |
++                         FT_LOAD_NO_BITMAP | FT_LOAD_COMPUTE_METRICS ) &&
+         ft_face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+         advance = ft_face->glyph->metrics.horiAdvance;
+     if (main_size) pFT_Activate_Size( main_size );
+@@ -3461,21 +3712,44 @@ static FT_Pos get_natural_stem( struct gdi_font *font, FT_Face ft_face )
+     return data->stem;
+ }
+ 
+-/* The advance (26.6) that the font gives for the glyph at this size in its horizontal device metrics, 0 if there is
++/* Is the width of a bold glyph that of the normal one plus a pixel, and not that of the smaller letter that it is made
++ * of? On Windows this follows from tables with widths. NeoDesk's own fonts say it themselves: they need such tables
++ * also in place of fonts whose hints give the widths. 0 if the font doesn't say it. */
++static int get_bold_width_size( struct gdi_font *font, FT_UInt glyph )
++{
++    struct font_private_data *data = font->private;
++
++    if (!data->bold_checked)
++    {
++        struct { WORD version; WORD count; } header;
++        UINT size;
++
++        data->bold_checked = 1;
++        if (freetype_get_font_data( font, ND_BOLD_TAG, 0, &header, sizeof(header) ) != sizeof(header)) return 0;
++        size = GET_BE_WORD( header.count );
++        if (!size || !(data->bold_sizes = malloc( size ))) return 0;
++        if (freetype_get_font_data( font, ND_BOLD_TAG, sizeof(header), data->bold_sizes, size ) == size)
++            data->bold_count = size;
++    }
++    return data->bold_count ? max( data->bold_sizes[min( glyph, data->bold_count - 1 )], 1 ) : 0;
++}
++
++/* The advance (26.6) that the font gives for the glyph at a size in its horizontal device metrics, 0 if there is
+  * none. Windows takes it for every quality, and FreeType doesn't read the table when it only hints vertically. */
+-static FT_Pos get_device_advance( struct gdi_font *font, FT_Face ft_face, FT_UInt glyph )
++static FT_Pos get_device_advance( struct gdi_font *font, FT_Face ft_face, FT_UInt glyph, UINT ppem )
+ {
+     struct font_private_data *data = font->private;
++    struct device_widths *device = &data->device[ppem != font->ppem];
+ 
+-    if (!data->device_checked)
++    if (!device->checked)
+     {
+         struct { WORD version; WORD count; DWORD size; } header;
+-        FT_UShort ppem = ft_face->size->metrics.x_ppem;
+         BYTE record[2];
+         UINT i, size;
+ 
+-        data->device_checked = 1;
+-        if (ppem != ft_face->size->metrics.y_ppem || ppem > 255) return 0;  /* a record has one byte for its size */
++        device->checked = 1;
++        if (ft_face->size->metrics.x_ppem != ft_face->size->metrics.y_ppem) return 0;
++        if (ppem > 255) return 0;  /* a record has one byte for its size */
+         if (freetype_get_font_data( font, MS_HDMX_TAG, 0, &header, sizeof(header) ) != sizeof(header)) return 0;
+         size = GET_BE_DWORD( header.size );
+         if (size <= sizeof(record) || size > sizeof(record) + 0xffff + 3) return 0;
+@@ -3484,18 +3758,27 @@ static FT_Pos get_device_advance( struct gdi_font *font, FT_Face ft_face, FT_UIn
+             if (freetype_get_font_data( font, MS_HDMX_TAG, sizeof(header) + i * size, record, sizeof(record) ) != sizeof(record)) break;
+             if (record[0] < ppem) continue;
+             if (record[0] > ppem) break;  /* the sizes are in rising order */
+-            if (!(data->device_widths = malloc( size - sizeof(record) ))) break;
+-            if (freetype_get_font_data( font, MS_HDMX_TAG, sizeof(header) + i * size + sizeof(record), data->device_widths,
++            if (!(device->widths = malloc( size - sizeof(record) ))) break;
++            if (freetype_get_font_data( font, MS_HDMX_TAG, sizeof(header) + i * size + sizeof(record), device->widths,
+                                         size - sizeof(record) ) == size - sizeof(record))
+-                data->device_count = min( size - sizeof(record), ft_face->num_glyphs );
++                device->count = min( size - sizeof(record), ft_face->num_glyphs );
+             break;
+         }
+-        TRACE( "device widths of %u glyphs at %u ppem\n", data->device_count, ppem );
++        TRACE( "device widths of %u glyphs at %u ppem\n", device->count, ppem );
+     }
+-    if (glyph >= data->device_count) return 0;
++    if (glyph >= device->count) return 0;
+     /* This is also the byte for every larger width. Windows takes it as it is, and wide letters overlap. */
+-    if (data->device_widths[glyph] == 255) return 0;
+-    return data->device_widths[glyph] << 6;
++    if (device->widths[glyph] == 255) return 0;
++    return device->widths[glyph] << 6;
++}
++
++/* Does the table of get_device_advance say that the glyph has no width? */
++static BOOL is_device_advance_zero( const struct gdi_font *font, FT_UInt glyph, UINT ppem )
++{
++    const struct font_private_data *data = font->private;
++    const struct device_widths *device = &data->device[ppem != font->ppem];
++
++    return glyph < device->count && !device->widths[glyph];
+ }
+ 
+ /* Is the advance of the glyph the width in font units times the scale of the font, whatever the hinted outline says?
+@@ -3584,7 +3867,13 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+     BOOL vertical_metrics, one_advance, linear_advance;
+     FT_Pos strike_advance = 0, compat_advance = 0, device_advance = 0, stem = 0;
+     FT_Size main_size = NULL;
+-    BOOL mono_load = FALSE;
++    BOOL mono_load = FALSE, level, turned;
++    int bold_right = 0, bold_up = 0, bold_size = 0, bold_advance = 0, width_size = font->ppem;
++    const int steps = get_bold_steps( font );
++    BOOL no_advance = FALSE;
++    FT_Pos advance;
++    POINT right, up;
++    UINT ret;
+ 
+     TRACE("%p, %04x, %08x, %p, %08x, %p, %p\n", font, glyph, format, lpgm, buflen, buf, lpmat);
+ 
+@@ -3599,19 +3888,27 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+     if (one_advance) load_flags = (load_flags & ~FT_LOAD_TARGET_( 15 )) | FT_LOAD_TARGET_LIGHT;
+ 
+     matrices = get_transform_matrices( font, tategaki, lpmat, transform_matrices );
++    level = !matrices || is_only_slanted( font, tategaki, lpmat );
+ 
+     vertical_metrics = (tategaki && FT_HAS_VERTICAL(ft_face));
+ 
+-    if (!(load_flags & FT_LOAD_NO_HINTING) && !matrices && !vertical_metrics && FT_IS_SFNT( ft_face ) &&
+-        (device_advance = get_device_advance( font, ft_face, glyph )))
+-        stem = get_natural_stem( font, ft_face );
++    if (font->fake_bold && (bold_size = get_bold_width_size( font, glyph )) && font->ppem < bold_size)
++        width_size -= steps;
++
++    if (!(load_flags & FT_LOAD_NO_HINTING) && level && !vertical_metrics && FT_IS_SFNT( ft_face ))
++    {
++        if ((device_advance = get_device_advance( font, ft_face, glyph, width_size )))
++            stem = get_natural_stem( font, ft_face );
++        else no_advance = is_device_advance_zero( font, glyph, width_size );
++    }
+ 
+-    linear_advance = !device_advance && !vertical_metrics && !(load_flags & FT_LOAD_NO_HINTING) &&
+-                     FT_IS_SCALABLE( ft_face ) && has_linear_advance( font, ft_face, glyph );
++    linear_advance = !device_advance && !no_advance && !vertical_metrics && !(load_flags & FT_LOAD_NO_HINTING) &&
++                     FT_IS_SCALABLE( ft_face ) &&
++                     (has_linear_advance( font, ft_face, glyph ) || (steps && bold_size && font->ppem >= bold_size));
+ 
+-    if (one_advance && !matrices && !vertical_metrics && format != GGO_BITMAP)
++    if (one_advance && level && !vertical_metrics && format != GGO_BITMAP)
+         strike_advance = get_strike_advance( ft_face, glyph );
+-    else if (!one_advance && !(load_flags & FT_LOAD_NO_HINTING) && !matrices && !vertical_metrics &&
++    else if (!one_advance && !(load_flags & FT_LOAD_NO_HINTING) && level && !vertical_metrics &&
+              neutron_tt_hinted_advance() && face_has_tt_instructions( font, ft_face ))
+     {
+         if (!is_subpixel_format( format ) || !neutron_tt_cleartype_image())
+@@ -3622,7 +3919,7 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+         else
+         {
+             stem = get_natural_stem( font, ft_face );
+-            if (device_advance) compat_advance = device_advance;
++            if (device_advance) compat_advance = steps ? 0 : device_advance;
+             else if (!linear_advance) compat_advance = get_bw_hinted_advance( font, ft_face, glyph );
+         }
+     }
+@@ -3630,6 +3927,7 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+     if (matrices || format != GGO_BITMAP) load_flags |= FT_LOAD_NO_BITMAP;
+     if (vertical_metrics) load_flags |= FT_LOAD_VERTICAL_LAYOUT;
+     if (linear_advance) load_flags |= FT_LOAD_LINEAR_DESIGN;
++    if (level) load_flags |= FT_LOAD_COMPUTE_METRICS;  /* get_device_advance has looked into the table with widths */
+ 
+     if (mono_load) main_size = activate_mono_size( font, ft_face );
+     err = pFT_Load_Glyph(ft_face, glyph, load_flags & FT_LOAD_NO_HINTING ? load_flags : load_flags | FT_LOAD_PEDANTIC);
+@@ -3650,20 +3948,40 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+     if (strike_advance) metrics.horiAdvance = strike_advance;
+     else if (linear_advance && ft_face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+         metrics.horiAdvance = pFT_MulFix( ft_face->glyph->linearHoriAdvance, font->em_scale ) << 6;
+-    if (device_advance && metrics.horiAdvance != device_advance) compat_advance = device_advance;
++    if (no_advance) metrics.horiAdvance = 0;
++    else if (device_advance && steps) metrics.horiAdvance = device_advance;  /* the outline is smaller */
++    else if (device_advance && metrics.horiAdvance != device_advance) compat_advance = device_advance;
+     if (compat_advance) fit_glyph_to_advance( ft_face->glyph, &metrics, compat_advance, stem );
+-    if(font->fake_bold) {
+-        if (!get_bold_glyph_outline(ft_face->glyph, font->ppem, &metrics) && metrics.width)
+-            metrics.width += 1 << 6;
++    if (font->fake_bold)
++    {
++        /* Marks without a width have none as bold ones either, nor do narrow letters whose width is rounded down to 0
++         * in a small size. If the font turns its instructions off in such a size, the width isn't rounded yet, and the
++         * bold letter is a pixel wide. NeoDesk's own fonts have the widths of such fonts below their bold size. */
++        advance = vertical_metrics ? metrics.vertAdvance : metrics.horiAdvance;
++        if (!advance && font->ppem < bold_size) advance = ft_face->glyph->linearHoriAdvance;
++        if (advance) bold_advance = 1 << 6;
++    }
++    if (font->fake_bold && metrics.width)
++    {
++        bold_up = get_bold_steps( font );
++        bold_right = bold_up + 1;
++        if (ft_face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) metrics.width += bold_right << 6;
++    }
++    turned = !get_text_directions( matrices, &right, &up );
++    if (turned && bold_right)
++    {
++        embolden_outline( ft_face->glyph, bold_right, bold_up, &metrics );
++        bold_right = bold_up = 0;
+     }
+ 
+     /* Some poorly-created fonts contain glyphs that exceed the boundaries set
+      * by the text metrics. The proper behavior is to clip the glyph metrics to
+-     * fit within the maximums specified in the text metrics. */
+-    if (freetype_set_outline_text_metrics(base_font) ||
+-        freetype_set_bitmap_text_metrics(base_font)) {
++     * fit within the maximums specified in the text metrics. Windows does that only for text that isn't turned. */
++    if (!turned && !right.y &&
++        (freetype_set_outline_text_metrics(base_font) ||
++         freetype_set_bitmap_text_metrics(base_font))) {
+         TEXTMETRICW *ptm = &base_font->otm.otmTextMetrics;
+-        INT top = min( metrics.horiBearingY, ptm->tmAscent << 6 );
++        INT top = min( metrics.horiBearingY, (ptm->tmAscent - bold_up) << 6 );
+         INT bottom = max( metrics.horiBearingY - metrics.height, -(ptm->tmDescent << 6) );
+         /* An accent of a linked font can lie completely outside of them: nothing is left then. */
+         if (bottom > top) bottom = top;
+@@ -3674,8 +3992,24 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+         /* metrics.width = min( metrics.width, ptm->tmMaxCharWidth << 6 ); */
+     }
+ 
+-    bbox = get_transformed_bbox( &metrics, matrices );
+-    compute_metrics( font, bbox, &metrics, tategaki, vertical_metrics, matrices, lpgm, abc );
++    if (ft_face->glyph->format == FT_GLYPH_FORMAT_OUTLINE && ft_face->glyph->outline.n_points)
++    {
++        FT_Outline *outline = &ft_face->glyph->outline;
++
++        bbox = get_ink_box( outline, &metrics, matrices ? &matrices[matrix_vert] : NULL, NULL,
++                            get_point_distance( format ) );
++        widen_box( &bbox, right, bold_right );
++        widen_box( &bbox, up, bold_up );
++        compute_metrics( font, bbox, &metrics, tategaki, vertical_metrics, matrices, bold_advance, lpgm, abc );
++        if (!tategaki) get_ink_widths( outline, &metrics, matrices, bold_right, abc );
++        if (bold_right && (format == GGO_NATIVE || format == GGO_BEZIER))
++            embolden_outline( ft_face->glyph, bold_right, bold_up, &metrics );
++    }
++    else
++    {
++        bbox = get_transformed_bbox( &metrics, matrices );
++        compute_metrics( font, bbox, &metrics, tategaki, vertical_metrics, matrices, bold_advance, lpgm, abc );
++    }
+ 
+     switch (format)
+     {
+@@ -3683,22 +4017,22 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+         return 1;  /* FIXME */
+ 
+     case GGO_BITMAP:
+-        return get_mono_glyph_bitmap( ft_face->glyph, bbox, font->fake_bold,
+-                                      matrices, buflen, buf );
++        ret = get_mono_glyph_bitmap( ft_face->glyph, bbox, matrices, buflen, buf );
++        break;
+ 
+     case GGO_GRAY2_BITMAP:
+     case GGO_GRAY4_BITMAP:
+     case GGO_GRAY8_BITMAP:
+     case WINE_GGO_GRAY16_BITMAP:
+-        return get_antialias_glyph_bitmap( ft_face->glyph, bbox, format, font->fake_bold,
+-                                           matrices, buflen, buf );
++        ret = get_antialias_glyph_bitmap( ft_face->glyph, bbox, format, matrices, buflen, buf );
++        break;
+ 
+     case WINE_GGO_HRGB_BITMAP:
+     case WINE_GGO_HBGR_BITMAP:
+     case WINE_GGO_VRGB_BITMAP:
+     case WINE_GGO_VBGR_BITMAP:
+-        return get_subpixel_glyph_bitmap( ft_face->glyph, bbox, format, font->fake_bold,
+-                                          matrices, lpgm, buflen, buf );
++        ret = get_subpixel_glyph_bitmap( ft_face->glyph, bbox, format, matrices, lpgm, buflen, buf );
++        break;
+ 
+     case GGO_NATIVE:
+         if (ft_face->glyph->format == ft_glyph_format_outline)
+@@ -3744,6 +4078,13 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+         FIXME("Unsupported format %d\n", format);
+ 	return GDI_ERROR;
+     }
++
++    if (bold_right && ret && ret != GDI_ERROR && buf && buflen)
++    {
++        widen_letter( buf, lpgm, format, right, bold_right );
++        if (bold_up) widen_letter( buf, lpgm, format, up, bold_up );
++    }
++    return ret;
+ }
+ 
+ /*************************************************************
+diff --git a/dlls/win32u/ntgdi_private.h b/dlls/win32u/ntgdi_private.h
+index d916d89..76243dc 100644
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -326,6 +326,7 @@ struct gdi_font
+ #define MS_HDMX_TAG MS_MAKE_TAG('h', 'd', 'm', 'x')
+ #define MS_VDMX_TAG MS_MAKE_TAG('V', 'D', 'M', 'X')
+ #define MS_LTSH_TAG MS_MAKE_TAG('L', 'T', 'S', 'H')
++#define ND_BOLD_TAG MS_MAKE_TAG('N', 'D', 'b', 'd')
+ 
+ #define FS_DBCS_MASK (FS_JISJAPAN | FS_CHINESESIMP | FS_WANSUNG | FS_CHINESETRAD | FS_JOHAB)
+ 

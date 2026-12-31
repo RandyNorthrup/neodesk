@@ -37,6 +37,7 @@ depends=(
 	'glibc'
 	'harfbuzz'
 	'plangothic-fonts-neodesk'
+	'app-fonts-neodesk'
 	'libpcap'
 	'libunwind'
 	'libx11'
@@ -291,6 +292,19 @@ PY
 		104-uniscribe-vowel-syllables.patch \
 		105-kernelbase-appinit-dlls.patch \
 		106-win32-compat-native-apis.patch \
+		107-win32u-device-widths.patch \
+		108-win32u-own-fonts-first.patch \
+		109-win32u-stand-in-fonts.patch \
+		110-dwrite-font-names.patch \
+		111-dwrite-font-cache.patch \
+		112-win32u-font-list.patch \
+		113-win32u-added-fonts.patch \
+		114-win32u-font-weights.patch \
+		115-win32u-font-numbers.patch \
+		116-win32u-line-heights.patch \
+		117-win32u-letter-boxes.patch \
+		119-dwrite-all-font-names.patch \
+		120-win32u-fonts-for-character-sets.patch \
 		123-file-attributes.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
@@ -471,25 +485,13 @@ package() {
 	# NeoDesk does not set up or know. NeoDesk opens Windows files itself (org.neodesk.Compat.desktop).
 	rm -rf "$pkgdir/usr/share/applications"
 
-	# Remove Wine's regular-only arial.ttf, times.ttf, and cour.ttf stubs (#153) — they lack
-	# bold/italic faces and override our metric-exact NeoDesk Sans/Serif/Mono font family.
-	rm -f "$pkgdir/usr/share/wine/fonts/arial.ttf" \
-		"$pkgdir/usr/share/wine/fonts/times.ttf" \
-		"$pkgdir/usr/share/wine/fonts/cour.ttf"
-
-	# Install NeoDesk's 32 Windows-11-metric-matched OFL fonts + licenses (#155), and the emoji for text (#194),
-	# which only Wine gets: in Linux apps it would replace other symbols.
-	local win_fonts_src=""
-	if [ -d "${startdir}/neodesk-win" ]; then
-		win_fonts_src="${startdir}/neodesk-win"
-	elif [ -d "${startdir}/../../data/os/fonts/neodesk-win" ]; then
-		win_fonts_src="${startdir}/../../data/os/fonts/neodesk-win"
-	else
-		echo "ERROR: NeoDesk Windows fonts directory not found under ${startdir}" >&2
-		return 1
-	fi
-	install -Dm644 -t "$pkgdir/usr/share/wine/fonts" "$win_fonts_src/"*.ttf "$win_fonts_src/wine/"*.ttf
-	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/fonts" "$win_fonts_src/licenses/"*.txt "$win_fonts_src/wine/"*.txt
+	# NeoDesk's own fonts take the place of these: Arial, Times New Roman, and Courier New without bold and italic (#153),
+	# a YaHei without them, a Tahoma whose bold has thin Cyrillic letters (#253), and symbol fonts that are mostly empty (#257).
+	rm -f "$pkgdir"/usr/share/wine/fonts/{arial,times,cour,msyh,tahoma,tahomabd,webdings,wingding}.ttf
+	# Wine looks for these before the fonts of the system are there. The emoji for text are only for Wine (#194): in Linux
+	# apps they would replace other symbols.
+	ln -s -t "$pkgdir/usr/share/wine/fonts" /usr/share/fonts/app-fonts-neodesk/{tahoma,tahomabd,webdings,wingding}.ttf \
+		/usr/share/app-fonts-neodesk/wine/NeoDeskEmoji.ttf
 
 	# Install open-source scalable OpenType-SVG color emoji font (CC-BY 4.0) so creative apps
 	# requiring vector emoji outlines (e.g. Adobe CoolType script 0x21) work out of the box.

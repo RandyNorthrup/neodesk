@@ -1,0 +1,2564 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 16:40:00 -0800
+Subject: [PATCH] dwrite: Name, group and replace fonts as Windows does.
+
+A font has up to four names for its family and style. DirectWrite sorts
+fonts into families by weight, width and slope, and for that it takes
+words like "Semibold", "Narrow" or "Oblique" out of the names. Wine had
+a short list of such words and other rules for what is left, so that
+families were called differently, had other members, or lacked the bold
+and slanted styles that DirectWrite adds.
+
+Do what Windows 11 does. The words and rules were found by giving
+Windows some 8,000 fonts with made-up names and reading what it calls
+them; no code or table of Windows was looked at.
+
+CreateFontFromLOGFONT finds a font by the names that GDI knows, also in
+other languages, and prefers the weight that was asked for.
+
+For characters that the font of a text does not have, take the fonts
+that Windows takes, in its order, which depends on the language. The
+short list that was there had no fonts for emoji, arrows, math signs and
+some scripts.
+
+diff --git a/dlls/dwrite/analyzer.c b/dlls/dwrite/analyzer.c
+index dc43494..658db37 100644
+--- a/dlls/dwrite/analyzer.c
++++ b/dlls/dwrite/analyzer.c
+@@ -224,6 +224,23 @@ const char *debugstr_sa_script(UINT16 script)
+     return script < Script_LastId ? debugstr_fourcc(dwritescripts_properties[script].props.isoScriptCode) : "undefined";
+ }
+ 
++/* What Windows 11 shows as emoji; the signs between them come from the symbol font */
++#define EMOJI_RANGES \
++    "2139, 231A-231B, 2328, 23CF, 23E9-23F3, 23F8-23FA, 25FD-25FE, 2600-2604, 260E, 2611, 2614-2615, " \
++    "2618, 2620, 2622-2623, 2626, 262A, 262E-262F, 2638-263A, 2640, 2642, 2648-2653, 265F, 2668, 267B, " \
++    "267E-267F, 2692-2697, 2699, 269B-269C, 26A0-26A1, 26A7, 26AA-26AB, 26B0-26B1, 26BD-26BE, 26C4-26C5, " \
++    "26C8, 26CE-26CF, 26D1, 26D3-26D4, 26E9-26EA, 26F0-26F5, 26F7-26F8, 26FA, 26FD, 2702, 2705, " \
++    "2708-270C, 270F, 2712, 2714, 2716, 271D, 2721, 2728, 2733-2734, 2744, 2747, 274C, 274E, 2753-2755, " \
++    "2757, 2763-2764, 2795-2797, 27A1, 27B0, 27BF, 2B1B-2B1C, 2B50, 2B55, 1F18E, 1F191-1F19A, " \
++    "1F1E6-1F1FF, 1F201, 1F21A, 1F22F, 1F232-1F236, 1F238-1F23A, 1F250-1F251, 1F300-1F321, 1F324-1F393, " \
++    "1F396-1F397, 1F399-1F39B, 1F39E-1F3F0, 1F3F3-1F3F5, 1F3F7-1F4FD, 1F4FF-1F53D, 1F549-1F54E, " \
++    "1F550-1F567, 1F56F-1F570, 1F573-1F57A, 1F587, 1F58A-1F58D, 1F590, 1F595-1F596, 1F5A4-1F5A5, 1F5A8, " \
++    "1F5B1-1F5B2, 1F5BC, 1F5C2-1F5C4, 1F5D1-1F5D3, 1F5DC-1F5DE, 1F5E1, 1F5E3, 1F5E8, 1F5EF, 1F5F3, " \
++    "1F5FA-1F64F, 1F680-1F6C5, 1F6CB-1F6D2, 1F6D5-1F6D7, 1F6DC-1F6E5, 1F6E9, 1F6EB-1F6EC, 1F6F0, " \
++    "1F6F3-1F6FC, 1F7E0-1F7EB, 1F7F0, 1F90C-1F93A, 1F93C-1F945, 1F947-1F9FF, 1FA70-1FA7C, 1FA80-1FA88, " \
++    "1FA90-1FABD, 1FABF-1FAC5, 1FACE-1FADB, 1FAE0-1FAE8, 1FAF0-1FAF8"
++#define EMOJI_FAMILIES L"Segoe UI Emoji, Segoe UI Symbol, Noto Sans Symbols 2"
++
+ static const struct fallback_description
+ {
+     const char *ranges;
+@@ -232,155 +249,1040 @@ static const struct fallback_description
+ }
+ system_fallback_config[] =
+ {
+-    /* Latin, Combining Diacritical Marks */
+-    { "0000-007F, 0080-00FF, 0100-017F, 0180-024F, "
+-      "0250-02AF, 02B0-02FF, 0300-036F", L"Tahoma" },
++    /* For every range the families that Windows 11 uses there, then those that have the rest of the characters. */
++
++    { EMOJI_RANGES, EMOJI_FAMILIES },
++
++    /* Narrow No-Break Space */
++    { "202F", L"Mongolian Baiti, Segoe UI" },
++
++    /* Basic Latin, Latin-1 Supplement, Latin Extended-A, Latin Extended-B, IPA Extensions, Spacing Modifier
++       Letters, Combining Diacritical Marks, Greek and Coptic, Cyrillic, Cyrillic Supplement, Hebrew, Georgian,
++       Georgian Extended, Phonetic Extensions, Phonetic Extensions Supplement, Latin Extended Additional, Greek
++       Extended, Superscripts and Subscripts, Latin Extended-C, Georgian Supplement, Cyrillic Extended-A, Cyrillic
++       Extended-B, Modifier Tone Letters, Latin Extended-E, Alphabetic Presentation Forms, Specials */
++    { "0000-052F, 0590-05FF, 10A0-10FF, 1C90-1CBF, 1D00-1DBF, 1E00-1FFF, 2070-209F, 2C60-2C7F, 2D00-2D2F, "
++      "2DE0-2DFF, A640-A69F, A700-A71F, AB30-AB6F, FB00-FB4F, FFF0-FFFF",
++      L"Segoe UI" },
++
++    /* Armenian */
++    { "0530-058F", L"Segoe UI, Calibri" },
++
++    /* Arabic, Arabic Supplement, Arabic Extended-A, Arabic Presentation Forms-B */
++    { "0600-06FF, 0750-077F, 08A0-08FF, FE70-FEFF", L"Segoe UI, Noto Sans Arabic" },
++
++    /* Syriac */
++    { "0700-074F", L"Segoe UI Historic, Noto Sans Syriac" },
++
++    /* Thaana */
++    { "0780-07BF", L"MV Boli, Noto Sans Thaana" },
++
++    /* NKo */
++    { "07C0-07FF", L"Ebrima, Noto Sans NKo" },
++
++    /* Samaritan */
++    { "0800-083F", L"Sans Serif Collection, Noto Sans Samaritan" },
++
++    /* Mandaic */
++    { "0840-085F", L"Sans Serif Collection, Noto Sans Mandaic" },
++
++    /* Devanagari, Devanagari Extended */
++    { "0900-097F, A8E0-A8FF", L"Nirmala UI, Noto Sans Devanagari" },
++
++    /* Bengali */
++    { "0980-09FF", L"Nirmala UI, Noto Sans Bengali" },
++
++    /* Gurmukhi */
++    { "0A00-0A7F", L"Nirmala UI, Noto Sans Gurmukhi" },
++
++    /* Gujarati */
++    { "0A80-0AFF", L"Nirmala UI, Noto Sans Gujarati" },
++
++    /* Oriya */
++    { "0B00-0B7F", L"Nirmala UI, Noto Sans Oriya" },
++
++    /* Tamil */
++    { "0B80-0BFF", L"Nirmala UI, Noto Sans Tamil" },
++
++    /* Telugu */
++    { "0C00-0C7F", L"Nirmala UI, Noto Sans Telugu" },
++
++    /* Kannada */
++    { "0C80-0CFF", L"Nirmala UI, Noto Sans Kannada" },
++
++    /* Malayalam */
++    { "0D00-0D7F", L"Nirmala UI, Noto Sans Malayalam" },
++
++    /* Sinhala, Sinhala Archaic Numbers */
++    { "0D80-0DFF, 111E0-111FF", L"Nirmala UI, Noto Sans Sinhala" },
++
++    /* Thai */
++    { "0E00-0E7F", L"Leelawadee UI, Noto Sans Thai" },
++
++    /* Lao */
++    { "0E80-0EFF", L"Leelawadee UI, Noto Sans Lao" },
++
++    /* Tibetan */
++    { "0F00-0FFF", L"Microsoft Himalaya, Noto Serif Tibetan" },
++
++    /* Myanmar, Myanmar Extended-B, Myanmar Extended-A */
++    { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Myanmar Text, Noto Sans Myanmar" },
++
++    /* Hangul Jamo, Hangul Compatibility Jamo, Hangul Jamo Extended-A, Hangul Syllables, Hangul Jamo Extended-B */
++    { "1100-11FF, 3130-318F, A960-A97F, AC00-D7FF", L"Malgun Gothic, Noto Sans CJK KR" },
++
++    /* Ethiopic, Ethiopic Supplement, Ethiopic Extended, Ethiopic Extended-A, Ethiopic Extended-B */
++    { "1200-139F, 2D80-2DDF, AB00-AB2F, 1E7E0-1E7FF", L"Ebrima, Noto Sans Ethiopic" },
++
++    /* Cherokee, Cherokee Supplement */
++    { "13A0-13FF, AB70-ABBF", L"Gadugi, Noto Sans Cherokee" },
++
++    /* Unified Canadian Aboriginal Syllabics, Unified Canadian Aboriginal Syllabics Extended, Unified Canadian
++       Aboriginal Syllabics Extended-A */
++    { "1400-167F, 18B0-18FF, 11AB0-11ABF", L"Gadugi, Noto Sans Canadian Aboriginal" },
++
++    /* Ogham */
++    { "1680-169F", L"Segoe UI Historic, Noto Sans Ogham" },
++
++    /* Runic */
++    { "16A0-16FF", L"Segoe UI Historic, Noto Sans Runic" },
++
++    /* Tagalog */
++    { "1700-171F", L"Sans Serif Collection, Noto Sans Tagalog" },
++
++    /* Hanunoo */
++    { "1720-173F", L"Sans Serif Collection, Noto Sans Hanunoo" },
++
++    /* Buhid */
++    { "1740-175F", L"Sans Serif Collection, Noto Sans Buhid" },
++
++    /* Tagbanwa */
++    { "1760-177F", L"Sans Serif Collection, Noto Sans Tagbanwa" },
++
++    /* Khmer, Khmer Symbols */
++    { "1780-17FF, 19E0-19FF", L"Leelawadee UI, Noto Sans Khmer" },
++
++    /* Mongolian, Mongolian Supplement */
++    { "1800-18AF, 11660-1167F", L"Mongolian Baiti, Noto Sans Mongolian" },
++
++    /* Limbu */
++    { "1900-194F", L"Sans Serif Collection, Noto Sans Limbu" },
++
++    /* Tai Le */
++    { "1950-197F", L"Microsoft Tai Le, Noto Sans Tai Le" },
++
++    /* New Tai Lue */
++    { "1980-19DF", L"Microsoft New Tai Lue, Noto Sans New Tai Lue" },
++
++    /* Buginese */
++    { "1A00-1A1F", L"Leelawadee UI, Noto Sans Buginese" },
++
++    /* Tai Tham */
++    { "1A20-1AAF", L"Sans Serif Collection, Noto Sans Tai Tham" },
++
++    /* Combining Diacritical Marks Extended, Cyrillic Extended-C */
++    { "1AB0-1AFF, 1C80-1C8F", L"Sans Serif Collection, Noto Sans" },
++
++    /* Balinese */
++    { "1B00-1B7F", L"Sans Serif Collection, Noto Sans Balinese" },
++
++    /* Sundanese, Sundanese Supplement */
++    { "1B80-1BBF, 1CC0-1CCF", L"Sans Serif Collection, Noto Sans Sundanese" },
++
++    /* Batak */
++    { "1BC0-1BFF", L"Sans Serif Collection, Noto Sans Batak" },
++
++    /* Lepcha */
++    { "1C00-1C4F", L"Sans Serif Collection, Noto Sans Lepcha" },
++
++    /* Ol Chiki */
++    { "1C50-1C7F", L"Nirmala UI, Noto Sans Ol Chiki" },
++
++    /* Vedic Extensions */
++    { "1CD0-1CFF", L"Nirmala UI, Noto Sans Devanagari, Noto Sans Bengali, Noto Sans Nandinagari" },
++
++    /* Combining Diacritical Marks Supplement */
++    { "1DC0-1DFF", L"Segoe UI, Ebrima, Sans Serif Collection, Noto Sans" },
++
++    /* General Punctuation */
++    { "2000-206F", L"Segoe UI, Segoe UI Symbol, Mongolian Baiti, Noto Sans Math" },
++
++    /* Currency Symbols */
++    { "20A0-20CF", L"Segoe UI, Noto Naskh Arabic" },
++
++    /* Combining Diacritical Marks for Symbols */
++    { "20D0-20FF", L"Segoe UI Symbol, Noto Sans Symbols, Noto Sans Math" },
++
++    /* Letterlike Symbols */
++    { "2100-214F", L"Segoe UI, Segoe UI Symbol, Noto Sans Math" },
++
++    /* Number Forms */
++    { "2150-218F", L"Segoe UI, Yu Gothic UI, Noto Sans Symbols" },
++
++    /* Arrows, Miscellaneous Symbols, Dingbats */
++    { "2190-21FF, 2600-27BF",
++      L"Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, Noto Sans Math" },
++
++    /* Mathematical Operators, Geometric Shapes */
++    { "2200-22FF, 25A0-25FF", L"Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Math" },
++
++    /* Miscellaneous Technical */
++    { "2300-23FF", L"Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, Noto Sans Math, Noto Sans Mono" },
++
++    /* Control Pictures, Optical Character Recognition, Braille Patterns, Yijing Hexagram Symbols, Tai Xuan Jing
++       Symbols, Mahjong Tiles, Domino Tiles, Playing Cards, Ornamental Dingbats, Transport and Map Symbols,
++       Supplemental Arrows-C, Supplemental Symbols and Pictographs */
++    { "2400-245F, 2800-28FF, 4DC0-4DFF, 1D300-1D35F, 1F000-1F0FF, 1F650-1F6FF, 1F800-1F9FF",
++      L"Segoe UI Symbol, Noto Sans Symbols 2" },
++
++    /* Enclosed Alphanumerics */
++    { "2460-24FF", L"Segoe UI, Segoe UI Symbol, Noto Sans Symbols" },
++
++    /* Box Drawing, Block Elements, Miscellaneous Mathematical Symbols-A, Supplemental Arrows-A, Supplemental
++       Arrows-B, Miscellaneous Mathematical Symbols-B, Supplemental Mathematical Operators, Mathematical
++       Alphanumeric Symbols */
++    { "2500-259F, 27C0-27FF, 2900-2AFF, 1D400-1D7FF", L"Segoe UI Symbol, Noto Sans Math" },
++
++    /* Miscellaneous Symbols and Arrows */
++    { "2B00-2BFF", L"Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Math" },
++
++    /* Glagolitic */
++    { "2C00-2C5F", L"Segoe UI Historic, Noto Sans Glagolitic" },
++
++    /* Coptic */
++    { "2C80-2CFF", L"Segoe UI Historic, Noto Sans Coptic" },
++
++    /* Tifinagh */
++    { "2D30-2D7F", L"Ebrima, Noto Sans Tifinagh" },
++
++    /* Supplemental Punctuation */
++    { "2E00-2E7F", L"Segoe UI, Segoe UI Symbol" },
++
++    /* CJK Radicals Supplement, Kangxi Radicals, Hiragana, Katakana, Kanbun, Katakana Phonetic Extensions */
++    { "2E80-2FDF, 3040-30FF, 3190-319F, 31F0-31FF", L"Yu Gothic UI, Noto Sans CJK JP" },
++
++    /* Ideographic Description Characters */
++    { "2FF0-2FFF", L"Microsoft YaHei UI, Noto Sans CJK JP" },
++
++    /* CJK Symbols and Punctuation */
++    { "3000-303F", L"Yu Gothic UI, Microsoft YaHei UI, Noto Sans CJK JP" },
++
++    /* Bopomofo, Bopomofo Extended, CJK Strokes, Vertical Forms, CJK Compatibility Forms, Small Form Variants */
++    { "3100-312F, 31A0-31EF, FE10-FE1F, FE30-FE6F", L"Microsoft JhengHei UI, Noto Sans CJK JP" },
++
++    /* Enclosed CJK Letters and Months */
++    { "3200-32FF", L"Segoe UI Symbol, Yu Gothic UI, Malgun Gothic, Noto Sans CJK JP" },
++
++    /* CJK Compatibility */
++    { "3300-33FF", L"Segoe UI Symbol, Yu Gothic UI, Noto Sans CJK JP" },
++
++    /* CJK Unified Ideographs Extension A, CJK Unified Ideographs */
++    { "3400-4DBF, 4E00-9FFF",
++      L"Yu Gothic UI, Microsoft YaHei UI, Microsoft JhengHei UI, Noto Sans CJK JP, Plangothic P1" },
++
++    /* Yi Syllables, Yi Radicals */
++    { "A000-A4CF", L"Microsoft Yi Baiti, Noto Sans Yi" },
++
++    /* Lisu */
++    { "A4D0-A4FF", L"Segoe UI, Noto Sans Lisu" },
++
++    /* Vai */
++    { "A500-A63F", L"Ebrima, Noto Sans Vai" },
++
++    /* Bamum */
++    { "A6A0-A6FF", L"Ebrima, Noto Sans Bamum" },
++
++    /* Latin Extended-D */
++    { "A720-A7FF", L"Segoe UI, Arial, Adwaita Mono" },
++
++    /* Syloti Nagri */
++    { "A800-A82F", L"Sans Serif Collection, Noto Sans Syloti Nagri" },
++
++    /* Common Indic Number Forms */
++    { "A830-A83F", L"Nirmala UI, Noto Sans Modi" },
++
++    /* Phags-pa */
++    { "A840-A87F", L"Microsoft PhagsPa, Noto Sans PhagsPa" },
++
++    /* Saurashtra */
++    { "A880-A8DF", L"Sans Serif Collection, Noto Sans Saurashtra" },
++
++    /* Kayah Li */
++    { "A900-A92F", L"Sans Serif Collection, Noto Sans Kayah Li" },
++
++    /* Rejang */
++    { "A930-A95F", L"Sans Serif Collection, Noto Sans Rejang" },
++
++    /* Javanese */
++    { "A980-A9DF", L"Javanese Text, Noto Sans Javanese" },
++
++    /* Cham */
++    { "AA00-AA5F", L"Sans Serif Collection, Noto Sans Cham" },
++
++    /* Tai Viet */
++    { "AA80-AADF", L"Sans Serif Collection, Noto Sans Tai Viet" },
++
++    /* Meetei Mayek Extensions, Meetei Mayek */
++    { "AAE0-AAFF, ABC0-ABFF", L"Sans Serif Collection, Noto Sans Meetei Mayek" },
++
++    /* CJK Compatibility Ideographs, Halfwidth and Fullwidth Forms */
++    { "F900-FAFF, FF00-FFEF", L"Yu Gothic UI, Microsoft JhengHei UI, Noto Sans CJK JP" },
++
++    /* Arabic Presentation Forms-A */
++    { "FB50-FDFF", L"Segoe UI, Arial Unicode MS, Noto Sans Arabic" },
++
++    /* Combining Half Marks */
++    { "FE20-FE2F", L"Segoe UI, Segoe UI Symbol, Sans Serif Collection, Noto Sans" },
++
++    /* Linear B Syllabary, Linear B Ideograms, Aegean Numbers */
++    { "10000-1013F", L"Sans Serif Collection, Noto Sans Linear B" },
++
++    /* Lycian */
++    { "10280-1029F", L"Segoe UI Historic, Noto Sans Lycian" },
++
++    /* Carian */
++    { "102A0-102DF", L"Segoe UI Historic, Noto Sans Carian" },
++
++    /* Coptic Epact Numbers */
++    { "102E0-102FF", L"Sans Serif Collection, Noto Sans Coptic" },
++
++    /* Old Italic */
++    { "10300-1032F", L"Segoe UI Historic, Noto Sans Old Italic" },
++
++    /* Gothic */
++    { "10330-1034F", L"Segoe UI Historic, Noto Sans Gothic" },
++
++    /* Old Permic */
++    { "10350-1037F", L"Sans Serif Collection, Noto Sans Old Permic" },
++
++    /* Ugaritic */
++    { "10380-1039F", L"Segoe UI Historic, Noto Sans Ugaritic" },
++
++    /* Old Persian */
++    { "103A0-103DF", L"Segoe UI Historic, Noto Sans Old Persian" },
++
++    /* Deseret */
++    { "10400-1044F", L"Segoe UI Symbol, Noto Sans Deseret" },
++
++    /* Shavian */
++    { "10450-1047F", L"Segoe UI Historic, Noto Sans Shavian" },
++
++    /* Osmanya */
++    { "10480-104AF", L"Ebrima, Noto Sans Osmanya" },
++
++    /* Osage */
++    { "104B0-104FF", L"Gadugi, Noto Sans Osage" },
++
++    /* Elbasan */
++    { "10500-1052F", L"Sans Serif Collection, Noto Sans Elbasan" },
++
++    /* Caucasian Albanian */
++    { "10530-1056F", L"Sans Serif Collection, Noto Sans Caucasian Albanian" },
++
++    /* Vithkuqi */
++    { "10570-105BF", L"Sans Serif Collection, Noto Sans Vithkuqi" },
++
++    /* Linear A */
++    { "10600-1077F", L"Sans Serif Collection, Noto Sans Linear A" },
++
++    /* Latin Extended-F, Latin Extended-G */
++    { "10780-107BF, 1DF00-1DFFF", L"Calibri, Sans Serif Collection, Noto Sans" },
++
++    /* Cypriot Syllabary */
++    { "10800-1083F", L"Segoe UI Historic, Noto Sans Cypriot" },
++
++    /* Imperial Aramaic */
++    { "10840-1085F", L"Segoe UI Historic, Noto Sans Imperial Aramaic" },
++
++    /* Palmyrene */
++    { "10860-1087F", L"Sans Serif Collection, Noto Sans Palmyrene" },
++
++    /* Nabataean */
++    { "10880-108AF", L"Sans Serif Collection, Noto Sans Nabataean" },
++
++    /* Hatran */
++    { "108E0-108FF", L"Sans Serif Collection, Noto Sans Hatran" },
++
++    /* Phoenician */
++    { "10900-1091F", L"Segoe UI Historic, Noto Sans Phoenician" },
++
++    /* Lydian */
++    { "10920-1093F", L"Segoe UI Historic, Noto Sans Lydian" },
++
++    /* Meroitic Hieroglyphs */
++    { "10980-1099F", L"Sans Serif Collection, Noto Sans Meroitic" },
++
++    /* Meroitic Cursive */
++    { "109A0-109FF", L"Sans Serif Collection, Segoe UI Historic, Noto Sans Meroitic" },
++
++    /* Kharoshthi */
++    { "10A00-10A5F", L"Segoe UI Historic, Noto Sans Kharoshthi" },
++
++    /* Old South Arabian */
++    { "10A60-10A7F", L"Segoe UI Historic, Noto Sans Old South Arabian" },
++
++    /* Old North Arabian */
++    { "10A80-10A9F", L"Sans Serif Collection, Noto Sans Old North Arabian" },
++
++    /* Manichaean */
++    { "10AC0-10AFF", L"Sans Serif Collection, Noto Sans Manichaean" },
++
++    /* Avestan */
++    { "10B00-10B3F", L"Sans Serif Collection, Noto Sans Avestan" },
++
++    /* Inscriptional Parthian */
++    { "10B40-10B5F", L"Segoe UI Historic, Noto Sans Inscriptional Parthian" },
++
++    /* Inscriptional Pahlavi */
++    { "10B60-10B7F", L"Segoe UI Historic, Noto Sans Inscriptional Pahlavi" },
++
++    /* Psalter Pahlavi */
++    { "10B80-10BAF", L"Sans Serif Collection, Noto Sans Psalter Pahlavi" },
++
++    /* Old Turkic */
++    { "10C00-10C4F", L"Segoe UI Historic, Noto Sans Old Turkic" },
++
++    /* Old Hungarian */
++    { "10C80-10CFF", L"Sans Serif Collection, Noto Sans Old Hungarian" },
++
++    /* Hanifi Rohingya */
++    { "10D00-10D3F", L"Sans Serif Collection, Noto Sans Hanifi Rohingya" },
++
++    /* Yezidi */
++    { "10E80-10EBF", L"Sans Serif Collection, Noto Serif Yezidi" },
++
++    /* Old Sogdian */
++    { "10F00-10F2F", L"Sans Serif Collection, Noto Sans Old Sogdian" },
++
++    /* Sogdian */
++    { "10F30-10F6F", L"Sans Serif Collection, Noto Sans Sogdian" },
++
++    /* Old Uyghur */
++    { "10F70-10FAF", L"Sans Serif Collection, Noto Serif Old Uyghur" },
++
++    /* Chorasmian */
++    { "10FB0-10FDF", L"Sans Serif Collection, Noto Sans Chorasmian" },
++
++    /* Elymaic */
++    { "10FE0-10FFF", L"Sans Serif Collection, Noto Sans Elymaic" },
++
++    /* Brahmi */
++    { "11000-1107F", L"Segoe UI Historic, Noto Sans Brahmi" },
++
++    /* Kaithi */
++    { "11080-110CF", L"Sans Serif Collection, Noto Sans Kaithi" },
++
++    /* Sora Sompeng */
++    { "110D0-110FF", L"Nirmala UI, Noto Sans Sora Sompeng" },
++
++    /* Chakma */
++    { "11100-1114F", L"Nirmala UI, Noto Sans Chakma" },
++
++    /* Mahajani */
++    { "11150-1117F", L"Sans Serif Collection, Noto Sans Mahajani" },
++
++    /* Sharada */
++    { "11180-111DF", L"Sans Serif Collection, Noto Sans Sharada" },
++
++    /* Khojki */
++    { "11200-1124F", L"Sans Serif Collection, Noto Sans Khojki" },
++
++    /* Multani */
++    { "11280-112AF", L"Sans Serif Collection, Noto Sans Multani" },
++
++    /* Khudawadi */
++    { "112B0-112FF", L"Sans Serif Collection, Noto Sans Khudawadi" },
++
++    /* Grantha */
++    { "11300-1137F", L"Sans Serif Collection, Noto Sans Grantha" },
++
++    /* Newa */
++    { "11400-1147F", L"Sans Serif Collection, Noto Sans Newa" },
++
++    /* Tirhuta */
++    { "11480-114DF", L"Sans Serif Collection, Noto Sans Tirhuta" },
++
++    /* Siddham */
++    { "11580-115FF", L"Sans Serif Collection, Noto Sans Siddham" },
++
++    /* Modi */
++    { "11600-1165F", L"Sans Serif Collection, Noto Sans Modi" },
++
++    /* Takri */
++    { "11680-116CF", L"Sans Serif Collection, Noto Sans Takri" },
++
++    /* Ahom */
++    { "11700-1174F", L"Sans Serif Collection, Noto Serif Ahom" },
++
++    /* Dogra */
++    { "11800-1184F", L"Sans Serif Collection, Noto Serif Dogra" },
++
++    /* Warang Citi */
++    { "118A0-118FF", L"Sans Serif Collection, Noto Sans Warang Citi" },
++
++    /* Dives Akuru */
++    { "11900-1195F", L"Sans Serif Collection, Noto Serif Dives Akuru" },
++
++    /* Nandinagari */
++    { "119A0-119FF", L"Sans Serif Collection, Noto Sans Nandinagari" },
++
++    /* Zanabazar Square */
++    { "11A00-11A4F", L"Sans Serif Collection, Noto Sans Zanabazar Square" },
+ 
+-    /* Cyrillic, Cyrillic Supplement */
+-    { "0400-052F",              L"Tahoma" },
++    /* Soyombo */
++    { "11A50-11AAF", L"Sans Serif Collection, Noto Sans Soyombo" },
+ 
+-    { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian" },
++    /* Pau Cin Hau */
++    { "11AC0-11AFF", L"Sans Serif Collection, Noto Sans Pau Cin Hau" },
+ 
+-    { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew" },
++    /* Bhaiksuki */
++    { "11C00-11C6F", L"Sans Serif Collection, Noto Sans Bhaiksuki" },
+ 
+-    { "0600-06FF, 0750-077F, "
+-      "08A0-08FF, FB50-FDCF, "
+-      "FDF0-FDFF, FE70-FEFE",   L"Noto Sans Arabic" },
+-
+-    { "0700-074F",              L"Noto Sans Syriac" },
+-    { "0780-07BF",              L"Noto Sans Thaana" },
+-    { "07C0-07FF",              L"Noto Sans NKo" },
+-    { "0800-083F",              L"Noto Sans Samaritan" },
+-    { "0840-085F",              L"Noto Sans Mandaic" },
+-
+-    { "0900-097F",              L"Noto Sans Devanagari" },
+-    { "0980-09FF",              L"Noto Sans Bengali" },
+-    { "0A00-0A7F",              L"Noto Sans Gurmukhi" },
+-    { "0A80-0AFF",              L"Noto Sans Gujarati" },
+-    { "0B00-0B7F",              L"Noto Sans Oriya" },
+-    { "0B80-0BFF",              L"Noto Sans Tamil" },
+-    { "0C00-0C7F",              L"Noto Sans Telugu" },
+-    { "0C80-0CFF",              L"Noto Sans Kannada" },
+-    { "0D00-0D7F",              L"Noto Sans Malayalam" },
+-    { "0D80-0DFF",              L"Noto Sans Sinhala" },
+-
+-    { "0E00-0E7F",              L"Noto Sans Thai" },
+-    { "0E80-0EFF",              L"Noto Sans Lao" },
+-
+-    { "0F00-0FFF",              L"Noto Serif Tibetan" },
++    /* Marchen */
++    { "11C70-11CBF", L"Sans Serif Collection, Noto Sans Marchen" },
+ 
+-    { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar" },
+-
+-    { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian" },
+-
+-    /* Hangul Jamo               - 1100-11FF
+-       Hangul Compatibility Jamo - 3130-318F
+-       Enc. CJK (Paren Hangul)   - 3200-321F
+-       Enc. CJK (Circled Hangul) - 3260-327F
+-       Hangul Jamo Extended-A    - A960-A97F
+-       Hangul Syllables          - AC00-D7AF
+-       Hangul Jamo Extended-B    - D7B0-D7FF */
++    /* Masaram Gondi */
++    { "11D00-11D5F", L"Sans Serif Collection, Noto Sans Masaram Gondi" },
+ 
+-    { "1100-11FF, 3130-318F, "
+-      "3200-321F, 3260-327F, "
+-      "A960-A97F, AC00-D7FF, "
+-      "D7B0-D7FF",              L"Noto Sans CJK KR" },
++    /* Gunjala Gondi */
++    { "11D60-11DAF", L"Sans Serif Collection, Noto Sans Gunjala Gondi" },
+ 
+-    { "1680-169F",              L"Noto Sans Ogham" },
++    /* Makasar */
++    { "11EE0-11EFF", L"Sans Serif Collection, Noto Serif Makasar" },
+ 
+-    { "16A0-16FF",              L"Noto Sans Runic" },
++    /* Kawi */
++    { "11F00-11F5F", L"Sans Serif Collection, Noto Sans Kawi" },
+ 
+-    { "1700-171F",              L"Noto Sans Tagalog" },
+-    { "1720-173F",              L"Noto Sans Hanunoo" },
+-    { "1740-175F",              L"Noto Sans Buhid" },
+-    { "1760-177F",              L"Noto Sans Tagbanwa" },
++    /* Tamil Supplement */
++    { "11FC0-11FFF", L"Sans Serif Collection, Noto Sans Tamil Supplement" },
+ 
+-    { "1800-18AF, 202F, 11660-1167F", L"Noto Sans Mongolian" },
++    /* Cuneiform, Cuneiform Numbers and Punctuation */
++    { "12000-1247F", L"Segoe UI Historic, Noto Sans Cuneiform" },
+ 
+-    { "1900-194F",              L"Noto Sans Limbu" },
+-    { "1950-197F",              L"Noto Sans Tai Le" },
+-    { "1980-19DF",              L"Noto Sans New Tai Lue" },
+-    { "1A00-1A1F",              L"Noto Sans Buginese" },
+-    { "1A20-1AAF",              L"Noto Sans Tai Tham" },
+-    { "1B00-1B7F",              L"Noto Sans Balinese" },
+-    { "1B80-1BBF, 1CC0-1CCF",   L"Noto Sans Sundanese" },
+-    { "1BC0-1BFF",              L"Noto Sans Batak" },
+-    { "1C00-1C4F",              L"Noto Sans Lepcha" },
+-    { "1C50-1C7F",              L"Noto Sans Ol Chiki" },
++    /* Cypro-Minoan */
++    { "12F90-12FFF", L"Sans Serif Collection, Noto Sans Cypro Minoan" },
+ 
+-    /* Miscellaneous Symbols - 2600-26FF */
+-    { "2600-26FF",              L"Noto Sans Symbols2, Noto Sans Symbols" },
++    /* Egyptian Hieroglyphs */
++    { "13000-1342F", L"Segoe UI Historic, Noto Sans Egyptian Hieroglyphs" },
+ 
+-    /* Dingbats - 2700-27BF */
+-    { "2700-27BF",              L"Noto Sans Symbols2, Noto Sans Symbols 2" },
++    /* Egyptian Hieroglyph Format Controls */
++    { "13430-1345F", L"Segoe UI Historic" },
+ 
+-    { "2C80-2CFF",              L"Noto Sans Coptic" },
+-    { "2D30-2D7F",              L"Noto Sans Tifinagh" },
++    /* Anatolian Hieroglyphs */
++    { "14400-1467F", L"Sans Serif Collection, Noto Sans Anatolian Hieroglyphs" },
+ 
+-    /* CJK Radicals Supplement - 2E80-2EFF */
++    /* Bamum Supplement */
++    { "16800-16A3F", L"Segoe UI Historic, Noto Sans Bamum" },
+ 
+-    { "2E80-2EFF",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "2E80-2EFF",              L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "2E80-2EFF",              L"Noto Sans CJK KR", L"ko" },
++    /* Mro */
++    { "16A40-16A6F", L"Sans Serif Collection, Noto Sans Mro" },
+ 
+-    /* CJK Symbols and Punctuation - 3000-303F
+-       Hiragana                    - 3040-309F
+-       Katakana                    - 30A0-30FF
+-       Katakana Phonetic Ext.      - 31F0-31FF */
++    /* Tangsa */
++    { "16A70-16ACF", L"Sans Serif Collection, Noto Sans Tangsa" },
+ 
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK KR", L"ko" },
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK JP" },
+-
+-    /* CJK Unified Ext A - 3400-4DBF
+-       CJK Unified       - 4E00-9FFF */
++    /* Bassa Vah */
++    { "16AD0-16AFF", L"Sans Serif Collection, Noto Sans Bassa Vah" },
+ 
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK KR", L"ko" },
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK JP" },
+-
+-    { "A000-A4CF",              L"Noto Sans Yi" },
+-    { "A4D0-A4FF",              L"Noto Sans Lisu" },
+-    { "A500-A63F",              L"Noto Sans Vai" },
+-    { "A6A0-A6FF, 16800-16A38", L"Noto Sans Bamum" },
+-    { "A800-A82F",              L"Noto Sans Syloti Nagri" },
+-    { "A840-A87F",              L"Noto Sans PhagsPa" },
+-    { "A880-A8DF",              L"Noto Sans Saurashtra" },
+-    { "A900-A92F",              L"Noto Sans Kayah Li" },
+-    { "A930-A95F",              L"Noto Sans Rejang" },
+-    { "A980-A9DF",              L"Noto Sans Javanese" },
+-    { "AA00-AA5F",              L"Noto Sans Cham" },
+-
+-    /* CJK Compatibility Ideographs - F900-FAFF */
+-
+-    { "F900-FAFF",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "F900-FAFF",              L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "F900-FAFF",              L"Noto Sans CJK KR", L"ko" },
+-    { "F900-FAFF",              L"Noto Sans CJK JP" },
++    /* Pahawh Hmong */
++    { "16B00-16B8F", L"Sans Serif Collection, Noto Sans Pahawh Hmong" },
+ 
+-    /* Vertical Forms - FE10-FE1F */
++    /* Medefaidrin */
++    { "16E40-16E9F", L"Sans Serif Collection, Noto Sans Medefaidrin" },
+ 
+-    { "FE10-FE1F",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "FE10-FE1F",              L"Noto Sans CJK KR", L"ko" },
+-    { "FE10-FE1F",              L"Noto Sans CJK TC" },
++    /* Miao */
++    { "16F00-16F9F", L"Sans Serif Collection, Noto Sans Miao" },
+ 
+-    /* CJK Compatibility Forms - FE30-FE4F
+-       Small Form Variants     - FE50-FE6F */
++    /* Ideographic Symbols and Punctuation, Nushu */
++    { "16FE0-16FFF, 1B170-1B2FF", L"Sans Serif Collection, Noto Sans Nushu" },
+ 
+-    { "FE30-FE6F",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "FE30-FE6F",              L"Noto Sans CJK KR", L"ko" },
+-    { "FE30-FE6F",              L"Noto Sans CJK JP", L"ja" },
+-    { "FE30-FE6F",              L"Noto Sans CJK TC" },
++    /* Kana Supplement */
++    { "1B000-1B0FF", L"Yu Gothic UI, Noto Serif Hentaigana" },
++
++    /* Duployan, Shorthand Format Controls */
++    { "1BC00-1BCAF", L"Sans Serif Collection, Noto Sans Duployan" },
++
++    /* Byzantine Musical Symbols, Ancient Greek Musical Notation */
++    { "1D000-1D0FF, 1D200-1D24F", L"Sans Serif Collection, Noto Music" },
++
++    /* Musical Symbols */
++    { "1D100-1D1FF", L"Segoe UI Symbol, Noto Music" },
++
++    /* Mayan Numerals */
++    { "1D2E0-1D2FF", L"Sans Serif Collection, Noto Sans Symbols 2" },
++
++    /* Nyiakeng Puachue Hmong */
++    { "1E100-1E14F", L"Sans Serif Collection, Noto Serif NP Hmong" },
++
++    /* Toto */
++    { "1E290-1E2BF", L"Sans Serif Collection, Noto Serif Toto" },
++
++    /* Wancho */
++    { "1E2C0-1E2FF", L"Sans Serif Collection, Noto Sans Wancho" },
++
++    /* Nag Mundari */
++    { "1E4D0-1E4FF", L"Sans Serif Collection, Noto Sans Nag Mundari" },
++
++    /* Mende Kikakui */
++    { "1E800-1E8DF", L"Sans Serif Collection, Noto Sans Mende Kikakui" },
++
++    /* Adlam */
++    { "1E900-1E95F", L"Ebrima, Noto Sans Adlam" },
++
++    /* Indic Siyaq Numbers */
++    { "1EC70-1ECBF", L"Sans Serif Collection, Noto Sans Indic Siyaq Numbers" },
++
++    /* Ottoman Siyaq Numbers */
++    { "1ED00-1ED4F", L"Sans Serif Collection, Noto Serif Ottoman Siyaq" },
++
++    /* Enclosed Alphanumeric Supplement, Alchemical Symbols */
++    { "1F100-1F1FF, 1F700-1F77F", L"Segoe UI Symbol, Noto Sans Symbols, Noto Sans Symbols 2" },
++
++    /* Enclosed Ideographic Supplement */
++    { "1F200-1F2FF", L"Segoe UI Symbol, Noto Sans CJK JP" },
++
++    /* Miscellaneous Symbols and Pictographs */
++    { "1F300-1F5FF", L"Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols" },
++
++    /* Geometric Shapes Extended */
++    { "1F780-1F7FF", L"Segoe UI Symbol, Noto Sans Math, Noto Sans Symbols 2" },
++
++    /* CJK Unified Ideographs Extension B, CJK Unified Ideographs Extension C */
++    { "20000-2A6DF, 2A700-2B73F", L"MingLiU-ExtB, SimSun-ExtB, Noto Sans CJK JP, Plangothic P1" },
++
++    /* CJK Unified Ideographs Extension D */
++    { "2B740-2B81F", L"MingLiU-ExtB, Noto Sans CJK JP, Plangothic P1" },
++
++    /* CJK Unified Ideographs Extension E, CJK Unified Ideographs Extension F */
++    { "2B820-2EBEF", L"SimSun-ExtB, Noto Sans CJK JP, Plangothic P1" },
++
++    /* CJK Unified Ideographs Extension I */
++    { "2EBF0-2EE5F", L"SimSun-ExtG, Plangothic P1" },
++
++    /* CJK Compatibility Ideographs Supplement */
++    { "2F800-2FA1F", L"Yu Gothic UI, MingLiU-ExtB, Noto Sans CJK JP, Plangothic P1" },
++
++    /* CJK Unified Ideographs Extension G */
++    { "30000-3134F", L"SimSun-ExtG, Noto Sans CJK JP, Plangothic P2" },
++
++    /* CJK Unified Ideographs Extension H */
++    { "31350-323AF", L"SimSun-ExtG, Plangothic P2" },
++
++    { EMOJI_RANGES, EMOJI_FAMILIES, L"ja" },
++
++    /* Narrow No-Break Space */
++    { "202F", L"Mongolian Baiti, Segoe UI", L"ja" },
++
++    /* General Punctuation */
++    { "2000-206F", L"Yu Gothic UI, Segoe UI, Segoe UI Symbol, Mongolian Baiti, Noto Sans Math", L"ja" },
++
++    /* Superscripts and Subscripts */
++    { "2070-209F", L"Yu Gothic UI, Segoe UI", L"ja" },
++
++    /* Currency Symbols */
++    { "20A0-20CF", L"Yu Gothic UI, Segoe UI, Noto Naskh Arabic", L"ja" },
++
++    /* Letterlike Symbols */
++    { "2100-214F", L"Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Math", L"ja" },
++
++    /* Number Forms */
++    { "2150-218F", L"Yu Gothic UI, Segoe UI, Noto Sans Symbols", L"ja" },
++
++    /* Arrows, Miscellaneous Symbols */
++    { "2190-21FF, 2600-26FF",
++      L"Yu Gothic UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, Noto Sans Math", L"ja" },
++
++    /* Mathematical Operators, Geometric Shapes */
++    { "2200-22FF, 25A0-25FF",
++      L"Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Math", L"ja" },
++
++    /* Miscellaneous Technical */
++    { "2300-23FF",
++      L"Yu Gothic UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, Noto Sans Math, "
++      L"Noto Sans Mono", L"ja" },
++
++    /* Enclosed Alphanumerics, CJK Compatibility */
++    { "2460-24FF, 3300-33FF", L"Yu Gothic UI, Noto Sans CJK JP", L"ja" },
++
++    /* Box Drawing, Block Elements */
++    { "2500-259F", L"Yu Gothic UI, Segoe UI Symbol, Noto Sans Math", L"ja" },
++
++    /* Dingbats */
++    { "2700-27BF",
++      L"Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, "
++      L"Noto Sans Math", L"ja" },
++
++    /* Enclosed CJK Letters and Months */
++    { "3200-32FF", L"Yu Gothic UI, Segoe UI Symbol, Malgun Gothic, Noto Sans CJK JP", L"ja" },
++
++    /* CJK Compatibility Forms, Small Form Variants */
++    { "FE30-FE6F", L"Yu Gothic UI, Microsoft JhengHei UI, Noto Sans CJK JP", L"ja" },
++
++    /* CJK Unified Ideographs Extension B */
++    { "20000-2A6DF", L"Yu Gothic UI, MingLiU-ExtB, SimSun-ExtB, Noto Sans CJK JP, Plangothic P1", L"ja" },
++
++    { EMOJI_RANGES, EMOJI_FAMILIES, L"ko" },
++
++    /* Narrow No-Break Space */
++    { "202F", L"Mongolian Baiti, Segoe UI", L"ko" },
++
++    /* General Punctuation */
++    { "2000-206F", L"Malgun Gothic, Segoe UI, Segoe UI Symbol, Mongolian Baiti, Noto Sans Math", L"ko" },
++
++    /* Superscripts and Subscripts */
++    { "2070-209F", L"Malgun Gothic, Segoe UI", L"ko" },
++
++    /* Currency Symbols */
++    { "20A0-20CF", L"Malgun Gothic, Segoe UI, Noto Naskh Arabic", L"ko" },
++
++    /* Letterlike Symbols */
++    { "2100-214F", L"Malgun Gothic, Segoe UI, Segoe UI Symbol, Noto Sans Math", L"ko" },
++
++    /* Number Forms */
++    { "2150-218F", L"Malgun Gothic, Segoe UI, Yu Gothic UI, Noto Sans Symbols", L"ko" },
++
++    /* Arrows */
++    { "2190-21FF",
++      L"Malgun Gothic, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, Noto Sans Math", L"ko" },
++
++    /* Mathematical Operators, Geometric Shapes */
++    { "2200-22FF, 25A0-25FF",
++      L"Malgun Gothic, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Math", L"ko" },
++
++    /* Miscellaneous Technical */
++    { "2300-23FF",
++      L"Malgun Gothic, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, Noto Sans Math, "
++      L"Noto Sans Mono", L"ko" },
++
++    /* Enclosed Alphanumerics */
++    { "2460-24FF", L"Malgun Gothic, Segoe UI, Segoe UI Symbol, Noto Sans Symbols", L"ko" },
++
++    /* Box Drawing, Block Elements */
++    { "2500-259F", L"Malgun Gothic, Segoe UI Symbol, Noto Sans Math", L"ko" },
++
++    /* Miscellaneous Symbols */
++    { "2600-26FF",
++      L"Malgun Gothic, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, "
++      L"Noto Sans Math", L"ko" },
++
++    /* CJK Radicals Supplement, Kangxi Radicals, Kanbun, Katakana Phonetic Extensions */
++    { "2E80-2FDF, 3190-319F, 31F0-31FF", L"Yu Gothic UI, Noto Sans CJK KR", L"ko" },
++
++    /* Ideographic Description Characters */
++    { "2FF0-2FFF", L"Microsoft YaHei UI, Noto Sans CJK KR", L"ko" },
++
++    /* CJK Symbols and Punctuation */
++    { "3000-303F", L"Malgun Gothic, Yu Gothic UI, Microsoft YaHei UI, Noto Sans CJK KR", L"ko" },
++
++    /* Hiragana, Katakana, Halfwidth and Fullwidth Forms */
++    { "3040-30FF, FF00-FFEF", L"Malgun Gothic, Yu Gothic UI, Noto Sans CJK KR", L"ko" },
++
++    /* Bopomofo, Bopomofo Extended, CJK Strokes, Small Form Variants */
++    { "3100-312F, 31A0-31EF, FE50-FE6F", L"Microsoft JhengHei UI, Noto Sans CJK KR", L"ko" },
++
++    /* Enclosed CJK Letters and Months, CJK Compatibility */
++    { "3200-33FF", L"Malgun Gothic, Segoe UI Symbol, Yu Gothic UI, Noto Sans CJK KR", L"ko" },
++
++    /* CJK Unified Ideographs Extension A */
++    { "3400-4DBF", L"Malgun Gothic, Microsoft YaHei UI, Noto Sans CJK KR, Plangothic P1", L"ko" },
++
++    /* CJK Unified Ideographs */
++    { "4E00-9FFF",
++      L"Malgun Gothic, Microsoft YaHei UI, Microsoft JhengHei UI, Noto Sans CJK KR, Plangothic P1", L"ko" },
++
++    /* CJK Compatibility Ideographs */
++    { "F900-FAFF", L"Malgun Gothic, Yu Gothic UI, Microsoft JhengHei UI, Noto Sans CJK KR", L"ko" },
++
++    /* Vertical Forms, CJK Compatibility Forms */
++    { "FE10-FE1F, FE30-FE4F", L"Malgun Gothic, Microsoft JhengHei UI, Noto Sans CJK KR", L"ko" },
++
++    /* Enclosed Ideographic Supplement */
++    { "1F200-1F2FF", L"Segoe UI Symbol, Noto Sans CJK KR", L"ko" },
++
++    /* CJK Unified Ideographs Extension B, CJK Unified Ideographs Extension C */
++    { "20000-2A6DF, 2A700-2B73F", L"MingLiU-ExtB, SimSun-ExtB, Noto Sans CJK KR, Plangothic P1", L"ko" },
++
++    /* CJK Unified Ideographs Extension D */
++    { "2B740-2B81F", L"MingLiU-ExtB, Noto Sans CJK KR, Plangothic P1", L"ko" },
++
++    /* CJK Unified Ideographs Extension E, CJK Unified Ideographs Extension F */
++    { "2B820-2EBEF", L"SimSun-ExtB, Noto Sans CJK KR, Plangothic P1", L"ko" },
++
++    /* CJK Compatibility Ideographs Supplement */
++    { "2F800-2FA1F", L"Yu Gothic UI, MingLiU-ExtB, Noto Sans CJK KR, Plangothic P1", L"ko" },
++
++    /* CJK Unified Ideographs Extension G */
++    { "30000-3134F", L"SimSun-ExtG, Noto Sans CJK KR, Plangothic P2", L"ko" },
++
++    { EMOJI_RANGES, EMOJI_FAMILIES, L"zh-Hans" },
++
++    /* Narrow No-Break Space */
++    { "202F", L"Mongolian Baiti, Segoe UI", L"zh-Hans" },
++
++    /* General Punctuation */
++    { "2000-206F",
++      L"Microsoft YaHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Mongolian Baiti, "
++      L"Noto Sans Math", L"zh-Hans" },
++
++    /* Superscripts and Subscripts */
++    { "2070-209F", L"Microsoft YaHei UI, Yu Gothic UI, Segoe UI", L"zh-Hans" },
++
++    /* Currency Symbols */
++    { "20A0-20CF", L"Microsoft YaHei UI, Yu Gothic UI, Segoe UI, Noto Naskh Arabic", L"zh-Hans" },
++
++    /* Letterlike Symbols */
++    { "2100-214F", L"Microsoft YaHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Math", L"zh-Hans" },
++
++    /* Number Forms */
++    { "2150-218F", L"Microsoft YaHei UI, Yu Gothic UI, Noto Sans Symbols", L"zh-Hans" },
++
++    /* Arrows, Miscellaneous Symbols */
++    { "2190-21FF, 2600-26FF",
++      L"Microsoft YaHei UI, Yu Gothic UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, "
++      L"Noto Sans Math", L"zh-Hans" },
++
++    /* Mathematical Operators, Geometric Shapes */
++    { "2200-22FF, 25A0-25FF",
++      L"Microsoft YaHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, "
++      L"Noto Sans Math", L"zh-Hans" },
++
++    /* Miscellaneous Technical */
++    { "2300-23FF",
++      L"Microsoft YaHei UI, Yu Gothic UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, "
++      L"Noto Sans Math, Noto Sans Mono", L"zh-Hans" },
++
++    /* Enclosed Alphanumerics */
++    { "2460-24FF", L"Microsoft YaHei UI, Yu Gothic UI, Noto Sans CJK SC", L"zh-Hans" },
++
++    /* Box Drawing, Block Elements */
++    { "2500-259F", L"Microsoft YaHei UI, Segoe UI Symbol, Noto Sans Math", L"zh-Hans" },
++
++    /* Dingbats */
++    { "2700-27BF",
++      L"Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, Noto Sans Symbols, "
++      L"Noto Sans Math", L"zh-Hans" },
++
++    /* CJK Radicals Supplement, Ideographic Description Characters, CJK Symbols and Punctuation, Hiragana,
++       Katakana, Bopomofo, Kanbun, Bopomofo Extended, Katakana Phonetic Extensions, Vertical Forms, CJK
++       Compatibility Forms, Small Form Variants */
++    { "2E80-2EFF, 2FF0-312F, 3190-31BF, 31F0-31FF, FE10-FE1F, FE30-FE6F",
++      L"Microsoft YaHei UI, Noto Sans CJK SC", L"zh-Hans" },
++
++    /* Kangxi Radicals */
++    { "2F00-2FDF", L"Yu Gothic UI, Noto Sans CJK SC", L"zh-Hans" },
++
++    /* CJK Strokes */
++    { "31C0-31EF", L"Microsoft JhengHei UI, Noto Sans CJK SC", L"zh-Hans" },
++
++    /* Enclosed CJK Letters and Months */
++    { "3200-32FF",
++      L"Microsoft YaHei UI, Yu Gothic UI, Segoe UI Symbol, Malgun Gothic, Noto Sans CJK SC", L"zh-Hans" },
++
++    /* CJK Compatibility, CJK Compatibility Ideographs */
++    { "3300-33FF, F900-FAFF",
++      L"Microsoft YaHei UI, Yu Gothic UI, Microsoft JhengHei UI, Noto Sans CJK SC", L"zh-Hans" },
++
++    /* CJK Unified Ideographs Extension A, CJK Unified Ideographs */
++    { "3400-4DBF, 4E00-9FFF", L"Microsoft YaHei UI, Noto Sans CJK SC, Plangothic P1", L"zh-Hans" },
+ 
+     /* Halfwidth and Fullwidth Forms */
+-    { "FF00-FFEF",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "FF00-FFEF",              L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "FF00-FFEF",              L"Noto Sans CJK KR", L"ko" },
+-    { "FF00-FFEF",              L"Noto Sans CJK JP" },
++    { "FF00-FFEF", L"Microsoft YaHei UI, Microsoft JhengHei UI, Noto Sans CJK SC", L"zh-Hans" },
++
++    /* Enclosed Ideographic Supplement */
++    { "1F200-1F2FF", L"Segoe UI Symbol, Noto Sans CJK SC", L"zh-Hans" },
++
++    /* CJK Unified Ideographs Extension B, CJK Unified Ideographs Extension E, CJK Unified Ideographs Extension F */
++    { "20000-2A6DF, 2B820-2EBEF", L"SimSun-ExtB, Noto Sans CJK SC, Plangothic P1", L"zh-Hans" },
++
++    /* CJK Unified Ideographs Extension C */
++    { "2A700-2B73F", L"MingLiU-ExtB, SimSun-ExtB, Noto Sans CJK SC, Plangothic P1", L"zh-Hans" },
++
++    /* CJK Unified Ideographs Extension D */
++    { "2B740-2B81F", L"MingLiU-ExtB, Noto Sans CJK SC, Plangothic P1", L"zh-Hans" },
++
++    /* CJK Compatibility Ideographs Supplement */
++    { "2F800-2FA1F", L"Yu Gothic UI, MingLiU-ExtB, Noto Sans CJK SC, Plangothic P1", L"zh-Hans" },
++
++    /* CJK Unified Ideographs Extension G */
++    { "30000-3134F", L"SimSun-ExtG, Noto Sans CJK SC, Plangothic P2", L"zh-Hans" },
++
++    { EMOJI_RANGES, EMOJI_FAMILIES, L"zh-Hant" },
++
++    /* Narrow No-Break Space */
++    { "202F", L"Mongolian Baiti, Segoe UI", L"zh-Hant" },
++
++    /* General Punctuation */
++    { "2000-206F",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Mongolian Baiti, "
++      L"Noto Sans Math", L"zh-Hant" },
++
++    /* Superscripts and Subscripts */
++    { "2070-209F", L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI", L"zh-Hant" },
++
++    /* Currency Symbols */
++    { "20A0-20CF", L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Noto Naskh Arabic", L"zh-Hant" },
++
++    /* Letterlike Symbols */
++    { "2100-214F",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Math", L"zh-Hant" },
++
++    /* Number Forms */
++    { "2150-218F", L"Microsoft JhengHei UI, Yu Gothic UI, Noto Sans Symbols", L"zh-Hant" },
++
++    /* Arrows, Miscellaneous Symbols */
++    { "2190-21FF, 2600-26FF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI Symbol, Noto Sans Symbols 2, "
++      L"Noto Sans Symbols, Noto Sans Math", L"zh-Hant" },
++
++    /* Mathematical Operators, Geometric Shapes */
++    { "2200-22FF, 25A0-25FF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, "
++      L"Noto Sans Math", L"zh-Hant" },
++
++    /* Miscellaneous Technical */
++    { "2300-23FF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI Symbol, Noto Sans Symbols 2, "
++      L"Noto Sans Symbols, Noto Sans Math, Noto Sans Mono", L"zh-Hant" },
++
++    /* Enclosed Alphanumerics, CJK Compatibility, CJK Compatibility Ideographs */
++    { "2460-24FF, 3300-33FF, F900-FAFF", L"Microsoft JhengHei UI, Yu Gothic UI, Noto Sans CJK TC", L"zh-Hant" },
++
++    /* Box Drawing */
++    { "2500-257F", L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI Symbol, Noto Sans Math", L"zh-Hant" },
++
++    /* Block Elements */
++    { "2580-259F", L"Microsoft JhengHei UI, Segoe UI Symbol, Noto Sans Math", L"zh-Hant" },
++
++    /* Dingbats */
++    { "2700-27BF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, "
++      L"Noto Sans Symbols, Noto Sans Math", L"zh-Hant" },
++
++    /* CJK Radicals Supplement, CJK Symbols and Punctuation, Hiragana, Katakana, Bopomofo, Kanbun, Bopomofo
++       Extended, CJK Strokes, Katakana Phonetic Extensions, Vertical Forms, CJK Compatibility Forms, Small Form
++       Variants, Halfwidth and Fullwidth Forms */
++    { "2E80-2EFF, 3000-312F, 3190-31FF, FE10-FE1F, FE30-FE6F, FF00-FFEF",
++      L"Microsoft JhengHei UI, Noto Sans CJK TC", L"zh-Hant" },
++
++    /* Kangxi Radicals */
++    { "2F00-2FDF", L"Yu Gothic UI, Noto Sans CJK TC", L"zh-Hant" },
++
++    /* Ideographic Description Characters */
++    { "2FF0-2FFF", L"Microsoft YaHei UI, Noto Sans CJK TC", L"zh-Hant" },
++
++    /* Enclosed CJK Letters and Months */
++    { "3200-32FF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI Symbol, Malgun Gothic, Noto Sans CJK TC", L"zh-Hant" },
++
++    /* CJK Unified Ideographs Extension A, CJK Unified Ideographs */
++    { "3400-4DBF, 4E00-9FFF",
++      L"Microsoft JhengHei UI, Microsoft YaHei UI, Noto Sans CJK TC, Plangothic P1", L"zh-Hant" },
++
++    /* Enclosed Ideographic Supplement */
++    { "1F200-1F2FF", L"Segoe UI Symbol, Noto Sans CJK TC", L"zh-Hant" },
++
++    /* CJK Unified Ideographs Extension B, CJK Unified Ideographs Extension C */
++    { "20000-2A6DF, 2A700-2B73F", L"MingLiU-ExtB, SimSun-ExtB, Noto Sans CJK TC, Plangothic P1", L"zh-Hant" },
++
++    /* CJK Unified Ideographs Extension D */
++    { "2B740-2B81F", L"MingLiU-ExtB, Noto Sans CJK TC, Plangothic P1", L"zh-Hant" },
++
++    /* CJK Unified Ideographs Extension E, CJK Unified Ideographs Extension F */
++    { "2B820-2EBEF", L"SimSun-ExtB, Noto Sans CJK TC, Plangothic P1", L"zh-Hant" },
++
++    /* CJK Compatibility Ideographs Supplement */
++    { "2F800-2FA1F", L"Yu Gothic UI, MingLiU-ExtB, Noto Sans CJK TC, Plangothic P1", L"zh-Hant" },
+ 
+-    { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
++    /* CJK Unified Ideographs Extension G */
++    { "30000-3134F", L"SimSun-ExtG, Noto Sans CJK TC, Plangothic P2", L"zh-Hant" },
++
++    { EMOJI_RANGES, EMOJI_FAMILIES, L"zh-HK" },
++
++    /* Narrow No-Break Space */
++    { "202F", L"Mongolian Baiti, Segoe UI", L"zh-HK" },
++
++    /* General Punctuation */
++    { "2000-206F",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Mongolian Baiti, "
++      L"Noto Sans Math", L"zh-HK" },
++
++    /* Superscripts and Subscripts */
++    { "2070-209F", L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI", L"zh-HK" },
++
++    /* Currency Symbols */
++    { "20A0-20CF", L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Noto Naskh Arabic", L"zh-HK" },
++
++    /* Letterlike Symbols */
++    { "2100-214F", L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Math", L"zh-HK" },
++
++    /* Number Forms */
++    { "2150-218F", L"Microsoft JhengHei UI, Yu Gothic UI, Noto Sans Symbols", L"zh-HK" },
++
++    /* Arrows, Miscellaneous Symbols */
++    { "2190-21FF, 2600-26FF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI Symbol, Noto Sans Symbols 2, "
++      L"Noto Sans Symbols, Noto Sans Math", L"zh-HK" },
++
++    /* Mathematical Operators, Geometric Shapes */
++    { "2200-22FF, 25A0-25FF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, "
++      L"Noto Sans Math", L"zh-HK" },
++
++    /* Miscellaneous Technical */
++    { "2300-23FF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI Symbol, Noto Sans Symbols 2, "
++      L"Noto Sans Symbols, Noto Sans Math, Noto Sans Mono", L"zh-HK" },
++
++    /* Enclosed Alphanumerics, CJK Compatibility, CJK Compatibility Ideographs */
++    { "2460-24FF, 3300-33FF, F900-FAFF", L"Microsoft JhengHei UI, Yu Gothic UI, Noto Sans CJK HK", L"zh-HK" },
++
++    /* Box Drawing */
++    { "2500-257F", L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI Symbol, Noto Sans Math", L"zh-HK" },
++
++    /* Block Elements */
++    { "2580-259F", L"Microsoft JhengHei UI, Segoe UI Symbol, Noto Sans Math", L"zh-HK" },
++
++    /* Dingbats */
++    { "2700-27BF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI, Segoe UI Symbol, Noto Sans Symbols 2, "
++      L"Noto Sans Symbols, Noto Sans Math", L"zh-HK" },
++
++    /* CJK Radicals Supplement, CJK Symbols and Punctuation, Hiragana, Katakana, Bopomofo, Kanbun, Bopomofo
++       Extended, CJK Strokes, Katakana Phonetic Extensions, Vertical Forms, CJK Compatibility Forms, Small Form
++       Variants, Halfwidth and Fullwidth Forms */
++    { "2E80-2EFF, 3000-312F, 3190-31FF, FE10-FE1F, FE30-FE6F, FF00-FFEF",
++      L"Microsoft JhengHei UI, Noto Sans CJK HK", L"zh-HK" },
++
++    /* Kangxi Radicals */
++    { "2F00-2FDF", L"Yu Gothic UI, Noto Sans CJK HK", L"zh-HK" },
++
++    /* Ideographic Description Characters */
++    { "2FF0-2FFF", L"Microsoft YaHei UI, Noto Sans CJK HK", L"zh-HK" },
++
++    /* Enclosed CJK Letters and Months */
++    { "3200-32FF",
++      L"Microsoft JhengHei UI, Yu Gothic UI, Segoe UI Symbol, Malgun Gothic, Noto Sans CJK HK", L"zh-HK" },
++
++    /* CJK Unified Ideographs Extension A, CJK Unified Ideographs */
++    { "3400-4DBF, 4E00-9FFF",
++      L"Microsoft JhengHei UI, Microsoft YaHei UI, Noto Sans CJK HK, Plangothic P1", L"zh-HK" },
++
++    /* Enclosed Ideographic Supplement */
++    { "1F200-1F2FF", L"Segoe UI Symbol, Noto Sans CJK HK", L"zh-HK" },
++
++    /* CJK Unified Ideographs Extension B, CJK Unified Ideographs Extension C */
++    { "20000-2A6DF, 2A700-2B73F", L"MingLiU_HKSCS-ExtB, SimSun-ExtB, Noto Sans CJK HK, Plangothic P1", L"zh-HK" },
++
++    /* CJK Unified Ideographs Extension D */
++    { "2B740-2B81F", L"MingLiU_HKSCS-ExtB, Plangothic P1", L"zh-HK" },
++
++    /* CJK Unified Ideographs Extension E, CJK Unified Ideographs Extension F */
++    { "2B820-2EBEF", L"SimSun-ExtB, Noto Sans CJK HK, Plangothic P1", L"zh-HK" },
++
++    /* CJK Compatibility Ideographs Supplement */
++    { "2F800-2FA1F", L"Yu Gothic UI, MingLiU_HKSCS-ExtB, Noto Sans CJK HK, Plangothic P1", L"zh-HK" },
++
++    /* CJK Unified Ideographs Extension G */
++    { "30000-3134F", L"SimSun-ExtG, Noto Sans CJK HK, Plangothic P2", L"zh-HK" },
+ };
+ 
+ struct text_source_context
+@@ -580,6 +1482,38 @@ static struct fallback_data system_fallback =
+     .locales = LIST_INIT(system_fallback.locales),
+ };
+ 
++/* The system's fonts depend on the language only for Japanese, Korean, and Chinese. */
++static struct fallback_locale * system_fallback_get_locale(const WCHAR *name)
++{
++    static const struct
++    {
++        const WCHAR *prefix;
++        const WCHAR *locale;
++    }
++    locales[] =
++    {
++        { L"ja", L"ja" },
++        { L"ko", L"ko" },
++        { L"zh-HK", L"zh-HK" },
++        { L"zh-Hans", L"zh-Hans" },
++        { L"zh-CN", L"zh-Hans" },
++        { L"zh-SG", L"zh-Hans" },
++        { L"zh-Hant", L"zh-Hant" },
++        { L"zh-TW", L"zh-Hant" },
++        { L"zh-MO", L"zh-Hant" },
++    };
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(locales); ++i)
++    {
++        size_t len = wcslen(locales[i].prefix);
++        if (!wcsnicmp(name, locales[i].prefix, len) && (!name[len] || name[len] == '-'))
++            return font_fallback_get_locale(&system_fallback.locales, locales[i].locale, true);
++    }
++
++    return font_fallback_get_locale(&system_fallback.locales, L"", true);
++}
++
+ static void release_fallback_mapping(struct fallback_mapping *mapping)
+ {
+     unsigned int i;
+@@ -2528,7 +3462,10 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
+     if (!locale_name) locale_name = L"";
+ 
+     /* Lookup locale entry once, if specific locale is missing neutral one will be returned. */
+-    locale = font_fallback_get_locale(&data->locales, locale_name, true);
++    if (data == &system_fallback)
++        locale = system_fallback_get_locale(locale_name);
++    else
++        locale = font_fallback_get_locale(&data->locales, locale_name, true);
+ 
+     if (FAILED(hr = text_source_context_init(&context, source, position, length))) return hr;
+ 
+@@ -3088,8 +4025,8 @@ static BOOL WINAPI dwrite_system_fallback_initonce(INIT_ONCE *once, void *param,
+     IDWriteFontFallbackBuilder *builder_iface;
+     unsigned int range_count, families_count;
+     IDWriteFactory7 *factory = param;
+-    DWRITE_UNICODE_RANGE ranges[16];
+-    WCHAR *families[4], *str;
++    DWRITE_UNICODE_RANGE ranges[128];
++    WCHAR *families[8], *str;
+     HRESULT hr;
+     size_t i;
+ 
+diff --git a/dlls/dwrite/dwrite_private.h b/dlls/dwrite/dwrite_private.h
+index e94a264..0eaa0f3 100644
+--- a/dlls/dwrite/dwrite_private.h
++++ b/dlls/dwrite/dwrite_private.h
+@@ -281,6 +281,7 @@ enum font_flags
+     FONTFACE_NO_KERNING_PAIRS     = 0x00000010,
+     FONTFACE_VERTICAL_VARIANTS    = 0x00000020,
+     FONTFACE_NO_VERTICAL_VARIANTS = 0x00000040,
++    FONT_HAS_WWS_NAMES            = 0x00000080, /* names are already sorted by weight, stretch, and style */
+ };
+ 
+ struct dwrite_cmap;
+@@ -435,6 +436,7 @@ extern void release_system_fallback_data(void);
+ extern HRESULT create_fontfallback_builder(IDWriteFactory7 *factory, IDWriteFontFallbackBuilder **builder);
+ extern HRESULT create_matching_font(IDWriteFontCollection *collection, const WCHAR *family, DWRITE_FONT_WEIGHT weight,
+         DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch, REFIID riid, void **obj);
++extern HRESULT create_font_from_logfont(IDWriteFontCollection *collection, const LOGFONTW *logfont, IDWriteFont **font);
+ extern HRESULT create_fontfacereference(IDWriteFactory7 *factory, IDWriteFontFile *file, UINT32 face_index,
+         DWRITE_FONT_SIMULATIONS simulations, DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 axis_values_count,
+         IDWriteFontFaceReference1 **reference);
+@@ -613,6 +615,7 @@ extern void opentype_get_font_typo_metrics(struct file_stream_desc *stream_desc,
+         unsigned int *descent);
+ extern HRESULT opentype_get_font_info_strings(const struct file_stream_desc *stream_desc,
+         DWRITE_INFORMATIONAL_STRING_ID id, IDWriteLocalizedStrings **strings);
++extern BOOL opentype_has_wws_names(const struct file_stream_desc *stream_desc);
+ extern HRESULT opentype_get_font_familyname(const struct file_stream_desc *desc, DWRITE_FONT_FAMILY_MODEL family_model,
+         IDWriteLocalizedStrings **names);
+ extern HRESULT opentype_get_font_facename(struct file_stream_desc*,WCHAR*,IDWriteLocalizedStrings**);
+diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
+index d1ffe94..5a7b590 100644
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -404,8 +404,6 @@ struct dwrite_font_data
+     LOGFONTW lf;
+ 
+     /* used to mark font as tested when scanning for simulation candidate */
+-    unsigned int bold_sim_tested : 1;
+-    unsigned int oblique_sim_tested : 1;
+ };
+ 
+ struct dwrite_fontfamily_data
+@@ -3881,6 +3879,7 @@ struct name_token {
+     const WCHAR *ptr;
+     INT len;     /* token length */
+     INT fulllen; /* full length including following separators */
++    int suffix;      /* length of a following "face", with the separator */
+ };
+ 
+ static inline BOOL is_name_separator_char(WCHAR ch)
+@@ -3914,7 +3913,11 @@ static BOOL match_pattern_list(struct list *tokens, const struct name_pattern *p
+ 
+                 if (!wcsnicmp(token->ptr, pattern->part1, len_part1))
+                 {
+-                    if (match) *match = *token;
++                    if (match)
++                    {
++                        *match = *token;
++                        match->len += token->suffix;
++                    }
+                     list_remove(&token->entry);
+                     free(token);
+                     return TRUE;
+@@ -3939,7 +3942,11 @@ static BOOL match_pattern_list(struct list *tokens, const struct name_pattern *p
+                         continue;
+ 
+                     /* combined string match */
+-                    if (match) *match = *token;
++                    if (match)
++                    {
++                        *match = *token;
++                        match->len += token->suffix;
++                    }
+                     list_remove(&token->entry);
+                     free(token);
+                     return TRUE;
+@@ -3952,7 +3959,7 @@ static BOOL match_pattern_list(struct list *tokens, const struct name_pattern *p
+                 next_entry = list_next(tokens, &token->entry);
+                 if (next_entry) {
+                     next_token = LIST_ENTRY(next_entry, struct name_token, entry);
+-                    if (next_token->len != len_part1)
++                    if (next_token->len != len_part1 || next_token->suffix)
+                         continue;
+ 
+                     if (wcsnicmp(token->ptr, pattern->part2, len_part2))
+@@ -3964,7 +3971,7 @@ static BOOL match_pattern_list(struct list *tokens, const struct name_pattern *p
+                     /* both parts matched, remove tokens */
+                     if (match) {
+                         match->ptr = next_token->ptr;
+-                        match->len = (token->ptr - next_token->ptr) + token->len;
++                        match->len = (token->ptr - next_token->ptr) + token->len + token->suffix;
+                     }
+                     list_remove(&token->entry);
+                     list_remove(&next_token->entry);
+@@ -3985,34 +3992,42 @@ static BOOL match_pattern_list(struct list *tokens, const struct name_pattern *p
+ 
+ static DWRITE_FONT_STYLE font_extract_style(struct list *tokens, DWRITE_FONT_STYLE style, struct name_token *match)
+ {
+-    static const struct name_pattern italic_patterns[] =
++    static const struct
+     {
+-        { L"ita" },
+-        { L"ital" },
+-        { L"italic" },
+-        { L"cursive" },
+-        { L"kursiv" },
+-        { NULL }
+-    };
+-
+-    static const struct name_pattern oblique_patterns[] =
++        const WCHAR *name;
++        DWRITE_FONT_STYLE style;
++    }
++    patterns[] =
+     {
+-        { L"inclined" },
+-        { L"oblique" },
+-        { L"backslanted" },
+-        { L"backslant" },
+-        { L"slanted" },
+-        { NULL }
++        { L"ita", DWRITE_FONT_STYLE_ITALIC },
++        { L"ital", DWRITE_FONT_STYLE_ITALIC },
++        { L"italic", DWRITE_FONT_STYLE_ITALIC },
++        { L"cursive", DWRITE_FONT_STYLE_ITALIC },
++        { L"kursiv", DWRITE_FONT_STYLE_ITALIC },
++        { L"inclined", DWRITE_FONT_STYLE_OBLIQUE },
++        { L"oblique", DWRITE_FONT_STYLE_OBLIQUE },
++        { L"backslanted", DWRITE_FONT_STYLE_OBLIQUE },
++        { L"backslant", DWRITE_FONT_STYLE_OBLIQUE },
++        { L"slanted", DWRITE_FONT_STYLE_OBLIQUE },
+     };
++    struct name_token *token;
++    unsigned int i;
+ 
+-    /* italic patterns first */
+-    if (match_pattern_list(tokens, italic_patterns, match))
+-        return DWRITE_FONT_STYLE_ITALIC;
+-
+-    /* oblique patterns */
+-    if (match_pattern_list(tokens, oblique_patterns, match))
+-        return DWRITE_FONT_STYLE_OBLIQUE;
++    /* the last of these words counts, the list starts with the last word */
++    LIST_FOR_EACH_ENTRY(token, tokens, struct name_token, entry)
++    {
++        for (i = 0; i < ARRAY_SIZE(patterns); ++i)
++        {
++            if (token->len != wcslen(patterns[i].name) || wcsnicmp(token->ptr, patterns[i].name, token->len)) continue;
++            *match = *token;
++            list_remove(&token->entry);
++            free(token);
++            return patterns[i].style;
++        }
++    }
+ 
++    match->ptr = NULL;
++    match->len = 0;
+     return style;
+ }
+ 
+@@ -4113,7 +4128,7 @@ static DWRITE_FONT_STRETCH font_extract_stretch(struct list *tokens, DWRITE_FONT
+     return stretch;
+ }
+ 
+-static DWRITE_FONT_WEIGHT font_extract_weight(struct list *tokens, DWRITE_FONT_WEIGHT weight,
++static DWRITE_FONT_WEIGHT font_match_weight(struct list *tokens, DWRITE_FONT_WEIGHT weight,
+     struct name_token *match)
+ {
+     static const struct name_pattern thin_patterns[] =
+@@ -4132,12 +4147,6 @@ static DWRITE_FONT_WEIGHT font_extract_weight(struct list *tokens, DWRITE_FONT_W
+         { NULL }
+     };
+ 
+-    static const struct name_pattern semilight_patterns[] =
+-    {
+-        { L"semi", L"light" },
+-        { NULL }
+-    };
+-
+     static const struct name_pattern demibold_patterns[] =
+     {
+         { L"semi", L"bold" },
+@@ -4205,18 +4214,12 @@ static DWRITE_FONT_WEIGHT font_extract_weight(struct list *tokens, DWRITE_FONT_W
+         { NULL }
+     };
+ 
+-    /* FIXME: allow optional 'face' suffix, separated or not. It's removed together with
+-       matching pattern. */
+-
+     if (match_pattern_list(tokens, thin_patterns, match))
+         return DWRITE_FONT_WEIGHT_THIN;
+ 
+     if (match_pattern_list(tokens, extralight_patterns, match))
+         return DWRITE_FONT_WEIGHT_EXTRA_LIGHT;
+ 
+-    if (match_pattern_list(tokens, semilight_patterns, match))
+-        return DWRITE_FONT_WEIGHT_SEMI_LIGHT;
+-
+     if (match_pattern_list(tokens, demibold_patterns, match))
+         return DWRITE_FONT_WEIGHT_DEMI_BOLD;
+ 
+@@ -4255,6 +4258,55 @@ static DWRITE_FONT_WEIGHT font_extract_weight(struct list *tokens, DWRITE_FONT_W
+     return weight;
+ }
+ 
++/* The name of a weight can end with "face", as in "Boldface" or "Bold Face". */
++static void fontname_detach_face_suffix(struct list *tokens)
++{
++    static const WCHAR faceW[] = L"face";
++    const int face_len = ARRAY_SIZE(faceW) - 1;
++    struct name_token *token, *token2;
++
++    LIST_FOR_EACH_ENTRY_SAFE_REV(token, token2, tokens, struct name_token, entry)
++    {
++        struct list *prev = list_next(tokens, &token->entry);
++
++        if (token->len < face_len || wcsnicmp(token->ptr + token->len - face_len, faceW, face_len)) continue;
++        if (token->len > face_len)
++        {
++            token->len -= face_len;
++            token->suffix = face_len;
++        }
++        else if (prev && !LIST_ENTRY(prev, struct name_token, entry)->suffix)
++        {
++            struct name_token *word = LIST_ENTRY(prev, struct name_token, entry);
++
++            word->suffix = token->ptr + token->len - (word->ptr + word->len);
++            word->fulllen += token->fulllen;
++            list_remove(&token->entry);
++            free(token);
++        }
++    }
++}
++
++static void fontname_attach_face_suffix(struct list *tokens)
++{
++    struct name_token *token;
++
++    LIST_FOR_EACH_ENTRY(token, tokens, struct name_token, entry)
++    {
++        token->len += token->suffix;
++        token->suffix = 0;
++    }
++}
++
++static DWRITE_FONT_WEIGHT font_extract_weight(struct list *tokens, DWRITE_FONT_WEIGHT weight,
++    struct name_token *match)
++{
++    fontname_detach_face_suffix(tokens);
++    weight = font_match_weight(tokens, weight, match);
++    fontname_attach_face_suffix(tokens);
++    return weight;
++}
++
+ struct knownweight_entry
+ {
+     const WCHAR *nameW;
+@@ -4280,15 +4332,14 @@ static BOOL is_known_weight_value(DWRITE_FONT_WEIGHT weight, WCHAR *nameW)
+     static const struct knownweight_entry knownweights[] =
+     {
+         { L"Thin",        DWRITE_FONT_WEIGHT_THIN },
+-        { L"Extra Light", DWRITE_FONT_WEIGHT_EXTRA_LIGHT },
++        { L"ExtraLight",  DWRITE_FONT_WEIGHT_EXTRA_LIGHT },
+         { L"Light",       DWRITE_FONT_WEIGHT_LIGHT },
+-        { L"Semi Light",  DWRITE_FONT_WEIGHT_SEMI_LIGHT },
+         { L"Medium",      DWRITE_FONT_WEIGHT_MEDIUM },
+-        { L"Demi Bold",   DWRITE_FONT_WEIGHT_DEMI_BOLD },
++        { L"SemiBold",    DWRITE_FONT_WEIGHT_DEMI_BOLD },
+         { L"Bold",        DWRITE_FONT_WEIGHT_BOLD },
+-        { L"Extra Bold",  DWRITE_FONT_WEIGHT_EXTRA_BOLD },
++        { L"ExtraBold",   DWRITE_FONT_WEIGHT_EXTRA_BOLD },
+         { L"Black",       DWRITE_FONT_WEIGHT_BLACK },
+-        { L"Extra Black", DWRITE_FONT_WEIGHT_EXTRA_BLACK }
++        { L"ExtraBlack",  DWRITE_FONT_WEIGHT_EXTRA_BLACK }
+     };
+     const struct knownweight_entry *ptr;
+ 
+@@ -4310,7 +4361,7 @@ static inline void font_name_token_to_str(const struct name_token *name, WCHAR *
+ }
+ 
+ /* Modifies facenameW string, and returns pointer to regular term that was removed */
+-static const WCHAR *facename_remove_regular_term(WCHAR *facenameW, INT len)
++static void facename_remove_regular_term(WCHAR *facenameW, WCHAR *regularW)
+ {
+     static const WCHAR *regular_patterns[] =
+     {
+@@ -4319,40 +4370,31 @@ static const WCHAR *facename_remove_regular_term(WCHAR *facenameW, INT len)
+         L"Regular",
+         L"Roman",
+         L"Upright",
+-        NULL
+     };
++    int pos = wcslen(facenameW);
++    unsigned int i;
+ 
+-    const WCHAR *regular_ptr = NULL, *ptr;
+-    int i = 0;
+-
+-    if (len == -1)
+-        len = wcslen(facenameW);
++    if (regularW) *regularW = 0;
+ 
+     /* remove rightmost regular variant from face name */
+-    while (!regular_ptr && (ptr = regular_patterns[i++]))
++    while (--pos >= 0)
+     {
+-        int pattern_len = wcslen(ptr);
+-        WCHAR *src;
++        for (i = 0; i < ARRAY_SIZE(regular_patterns); ++i)
++        {
++            int len = wcslen(regular_patterns[i]);
++            const WCHAR *next = facenameW + pos + len;
+ 
+-        if (pattern_len > len)
+-            continue;
++            if (wcsnicmp(facenameW + pos, regular_patterns[i], len)) continue;
++            if (regularW) lstrcpynW(regularW, facenameW + pos, len + 1);
+ 
+-        src = facenameW + len - pattern_len;
+-        while (src >= facenameW)
+-        {
+-            if (!wcsnicmp(src, ptr, pattern_len))
+-            {
+-                memmove(src, src + pattern_len, (len - pattern_len - (src - facenameW) + 1)*sizeof(WCHAR));
+-                len = wcslen(facenameW);
+-                regular_ptr = ptr;
+-                break;
+-            }
+-            else
+-                src--;
++            /* with the separators on both sides */
++            while (is_name_separator_char(*next)) ++next;
++            while (pos && is_name_separator_char(facenameW[pos - 1])) --pos;
++            if (pos && *next) facenameW[pos++] = ' ';
++            memmove(facenameW + pos, next, (wcslen(next) + 1) * sizeof(WCHAR));
++            return;
+         }
+     }
+-
+-    return regular_ptr;
+ }
+ 
+ static void fontname_tokenize(struct list *tokens, const WCHAR *nameW)
+@@ -4368,6 +4410,7 @@ static void fontname_tokenize(struct list *tokens, const WCHAR *nameW)
+         token->ptr = ptr;
+         token->len = 0;
+         token->fulllen = 0;
++        token->suffix = 0;
+ 
+         while (*ptr && !is_name_separator_char(*ptr)) {
+             token->len++;
+@@ -4385,52 +4428,142 @@ static void fontname_tokenize(struct list *tokens, const WCHAR *nameW)
+     }
+ }
+ 
++/* A word that was removed from the list takes the separators on both sides with it. */
+ static void fontname_tokens_to_str(struct list *tokens, WCHAR *nameW)
+ {
+     struct name_token *token, *token2;
+     LIST_FOR_EACH_ENTRY_SAFE_REV(token, token2, tokens, struct name_token, entry) {
++        BOOL last, removed;
+         int len;
+ 
+         list_remove(&token->entry);
+ 
+-        /* don't include last separator */
+-        len = list_empty(tokens) ? token->len : token->fulllen;
++        last = list_empty(tokens);
++        removed = last ? token->ptr[token->fulllen] : token->ptr + token->fulllen != token2->ptr;
++        len = removed ? token->len : token->fulllen;
+         memcpy(nameW, token->ptr, len * sizeof(WCHAR));
+         nameW += len;
++        if (removed && !last) *nameW++ = ' ';
+ 
+         free(token);
+     }
+     *nameW = 0;
+ }
+ 
+-static BOOL font_apply_differentiation_rules(struct dwrite_font_data *font, WCHAR *familyW, WCHAR *faceW)
++/* Length of the number that a face name starts with, as in "45 Light" or "430 Regular". */
++static int facename_get_number(const WCHAR *name)
++{
++    int len = 0;
++
++    while (name[len] >= '0' && name[len] <= '9') ++len;
++    return (len == 2 || len == 3) && (!name[len] || is_name_separator_char(name[len])) ? len : 0;
++}
++
++/* Such a number has a digit for the weight, one for the width and, with three digits, one for the slant. It isn't
++   a part of the name if it says the same as the style of the font. Univers and Frutiger started with two digits,
++   where the one for the width says the slant too. */
++static BOOL is_style_number(const WCHAR *number, int len, const struct dwrite_font_data *font)
+ {
+-    struct name_token stretch_name, weight_name, style_name;
+-    WCHAR familynameW[255], facenameW[255], finalW[255];
++    BOOL slanted = font->style != DWRITE_FONT_STYLE_NORMAL;
++    int normal, weight, width;
++
++    if (len == 3 && number[0] == '0')
++    {
++        ++number;
++        --len;
++    }
++
++    weight = number[0] - '0';
++    width = number[1] - '0';
++    normal = len == 3 ? 4 : 5;
++
++    if (weight < normal - 3) return FALSE;
++    if (weight < normal && font->weight >= DWRITE_FONT_WEIGHT_NORMAL) return FALSE;
++    if (weight > 5 && font->weight <= DWRITE_FONT_WEIGHT_NORMAL) return FALSE;
++    if (weight >= normal && weight <= 5
++            && (font->weight < DWRITE_FONT_WEIGHT_NORMAL || font->weight > DWRITE_FONT_WEIGHT_MEDIUM)) return FALSE;
++
++    if (len == 3)
++    {
++        if (number[2] != (slanted ? '1' : '0')) return FALSE;
++        if (width == 1 || width == 2) return font->stretch < DWRITE_FONT_STRETCH_NORMAL;
++        if (width == 3) return font->stretch == DWRITE_FONT_STRETCH_NORMAL;
++        return width == 4 && font->stretch > DWRITE_FONT_STRETCH_NORMAL;
++    }
++
++    if (!(width & 1) && !slanted) return FALSE;
++    switch (width)
++    {
++        case 3:
++        case 4:
++            return font->stretch > DWRITE_FONT_STRETCH_NORMAL;
++        case 5:
++        case 6:
++            return font->stretch == DWRITE_FONT_STRETCH_NORMAL;
++        case 7:
++        case 8:
++            return font->stretch < DWRITE_FONT_STRETCH_NORMAL;
++        case 9:
++            return font->stretch <= DWRITE_FONT_STRETCH_EXTRA_CONDENSED;
++        default:
++            return FALSE;
++    }
++}
++
++static BOOL name_has_words(const WCHAR *name, const WCHAR *words)
++{
++    size_t len = wcslen(words);
++    const WCHAR *ptr;
++
++    for (ptr = name; *ptr; ++ptr)
++    {
++        if (!wcsnicmp(ptr, words, len) && (ptr == name || is_name_separator_char(ptr[-1]))
++                && (!ptr[len] || is_name_separator_char(ptr[len])))
++            return TRUE;
++    }
++
++    return FALSE;
++}
++
++#define MAX_FONT_NAME 255
++
++static BOOL font_apply_differentiation_rules(struct dwrite_font_data *font, WCHAR familyW[MAX_FONT_NAME],
++        WCHAR faceW[MAX_FONT_NAME])
++{
++    struct name_token stretch_name, weight_name, style_name, *first, *token;
++    /* the names of a family and a face can be as long as the buffers of the caller, and there may be a new space */
++    WCHAR familynameW[2 * MAX_FONT_NAME], facenameW[MAX_FONT_NAME], finalW[2 * MAX_FONT_NAME + 1];
+     WCHAR weightW[32], stretchW[32], styleW[32];
+-    const WCHAR *regular_ptr = NULL;
++    const WCHAR *number = NULL;
++    WCHAR regularW[16];
+     DWRITE_FONT_STRETCH stretch;
+     DWRITE_FONT_WEIGHT weight;
+     struct list tokens;
+-    int len;
++    int number_len = 0;
+ 
+     /* remove leading and trailing spaces from family and face name */
+     trim_spaces(familyW, familynameW);
+-    len = trim_spaces(faceW, facenameW);
++    trim_spaces(faceW, facenameW);
+ 
+     /* remove rightmost regular variant from face name */
+-    regular_ptr = facename_remove_regular_term(facenameW, len);
++    facename_remove_regular_term(facenameW, regularW);
+ 
+-    /* append face name to family name, FIXME check if face name is a substring of family name */
+-    if (*facenameW)
++    /* append face name to family name, unless it is there already */
++    if (*facenameW && !name_has_words(familynameW, facenameW))
+     {
+         wcscat(familynameW, L" ");
++        number = familynameW + wcslen(familynameW);
+         wcscat(familynameW, facenameW);
++        number_len = facename_get_number(facenameW);
+     }
+ 
+     /* tokenize with " .-_" */
+     fontname_tokenize(&tokens, familynameW);
+ 
++    /* the first word always belongs to the family, tokens are in reversed order */
++    first = list_empty(&tokens) ? NULL : LIST_ENTRY(list_tail(&tokens), struct name_token, entry);
++    if (first) list_remove(&first->entry);
++
+     /* extract and resolve style */
+     font->style = font_extract_style(&tokens, font->style, &style_name);
+ 
+@@ -4444,7 +4577,8 @@ static BOOL font_apply_differentiation_rules(struct dwrite_font_data *font, WCHA
+     if (weight != font->weight)
+     {
+         if (!(weight < DWRITE_FONT_WEIGHT_NORMAL && font->weight < DWRITE_FONT_WEIGHT_NORMAL) &&
+-            !(weight > DWRITE_FONT_WEIGHT_MEDIUM && font->weight > DWRITE_FONT_WEIGHT_MEDIUM) &&
++            !(weight >= DWRITE_FONT_WEIGHT_MEDIUM && font->weight > DWRITE_FONT_WEIGHT_MEDIUM &&
++              font->weight != DWRITE_FONT_WEIGHT_BOLD) &&
+             !((weight == DWRITE_FONT_WEIGHT_NORMAL && font->weight == DWRITE_FONT_WEIGHT_MEDIUM) ||
+               (weight == DWRITE_FONT_WEIGHT_MEDIUM && font->weight == DWRITE_FONT_WEIGHT_NORMAL)) &&
+             !(abs((int)weight - (int)font->weight) <= 150 &&
+@@ -4468,11 +4602,29 @@ static BOOL font_apply_differentiation_rules(struct dwrite_font_data *font, WCHA
+         }
+     }
+ 
+-    /* FIXME: cleanup face name from possible 2-3 digit prefixes */
++    if (number_len && !is_style_number(number, number_len, font))
++        number_len = 0;
++
++    if (number_len)
++    {
++        LIST_FOR_EACH_ENTRY(token, &tokens, struct name_token, entry)
++        {
++            if (token->ptr != number) continue;
++            list_remove(&token->entry);
++            free(token);
++            break;
++        }
++    }
+ 
+     /* get final combined string from what's left in token list, list is released */
++    if (first) list_add_tail(&tokens, &first->entry);
+     fontname_tokens_to_str(&tokens, finalW);
+ 
++    /* the separators stay as they are if no word was removed */
++    if (!style_name.ptr && !stretch_name.ptr && !weight_name.ptr && !number_len)
++        wcscpy(finalW, familynameW);
++    finalW[MAX_FONT_NAME - 1] = 0;
++
+     if (!wcscmp(familyW, finalW))
+         return FALSE;
+ 
+@@ -4488,9 +4640,9 @@ static BOOL font_apply_differentiation_rules(struct dwrite_font_data *font, WCHA
+     /* for known weight values use appropriate names */
+     else if (is_known_weight_value(font->weight, weightW)) {
+     }
+-    /* use Wnnn format as a fallback in case weight is not one of known values */
++    /* use the number in case weight is not one of known values */
+     else
+-        swprintf(weightW, ARRAY_SIZE(weightW), L"W%d", font->weight);
++        swprintf(weightW, ARRAY_SIZE(weightW), L"%d", font->weight);
+ 
+     /* resolved stretch name */
+     if (stretch_name.ptr)
+@@ -4504,15 +4656,15 @@ static BOOL font_apply_differentiation_rules(struct dwrite_font_data *font, WCHA
+         static const WCHAR *stretchnamesW[] =
+         {
+             NULL, /* DWRITE_FONT_STRETCH_UNDEFINED */
+-            L"Ultra Condensed",
+-            L"Extra Condensed",
++            L"UltraCondensed",
++            L"ExtraCondensed",
+             L"Condensed",
+-            L"Semi Condensed",
++            L"SemiCondensed",
+             NULL, /* DWRITE_FONT_STRETCH_NORMAL */
+-            L"Semi Expanded",
++            L"SemiExpanded",
+             L"Expanded",
+-            L"Extra Expanded",
+-            L"Ultra Expanded"
++            L"ExtraExpanded",
++            L"UltraExpanded"
+         };
+         wcscpy(stretchW, stretchnamesW[font->stretch]);
+     }
+@@ -4528,7 +4680,7 @@ static BOOL font_apply_differentiation_rules(struct dwrite_font_data *font, WCHA
+ 
+     /* use Regular match if it was found initially */
+     if (!*weightW && !*stretchW && !*styleW)
+-        wcscpy(faceW, regular_ptr ? regular_ptr : L"Regular");
++        wcscpy(faceW, *regularW ? regularW : L"Regular");
+     else
+     {
+         faceW[0] = 0;
+@@ -4552,6 +4704,28 @@ static BOOL font_apply_differentiation_rules(struct dwrite_font_data *font, WCHA
+     return TRUE;
+ }
+ 
++/* If the family that is left is the one that GDI knows, the face has the name that GDI knows, too: with the typographic names
++   "Fam" and "Text Light" it is "Light" in the family "Fam Text", but "Regular" if that is also the name of the GDI family. */
++static void font_use_gdi_face_name(const struct file_stream_desc *stream_desc, const WCHAR *familyW, WCHAR *faceW,
++        unsigned int size)
++{
++    IDWriteLocalizedStrings *family = NULL, *face = NULL;
++    WCHAR nameW[255];
++
++    opentype_get_font_info_strings(stream_desc, DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES, &family);
++    opentype_get_font_info_strings(stream_desc, DWRITE_INFORMATIONAL_STRING_WIN32_SUBFAMILY_NAMES, &face);
++
++    if (family && face)
++    {
++        fontstrings_get_en_string(family, nameW, ARRAY_SIZE(nameW));
++        if (!wcscmp(nameW, familyW))
++            fontstrings_get_en_string(face, faceW, size);
++    }
++
++    if (family) IDWriteLocalizedStrings_Release(family);
++    if (face) IDWriteLocalizedStrings_Release(face);
++}
++
+ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMILY_MODEL family_model,
+         struct dwrite_font_data **ret)
+ {
+@@ -4572,7 +4746,7 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
+     struct file_stream_desc stream_desc;
+     struct dwrite_font_props props;
+     struct dwrite_font_data *data;
+-    WCHAR familyW[255], faceW[255];
++    WCHAR familyW[MAX_FONT_NAME], faceW[MAX_FONT_NAME], typographicW[MAX_FONT_NAME];
+     HRESULT hr;
+ 
+     *ret = NULL;
+@@ -4611,9 +4785,17 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
+     fontstrings_get_en_string(data->family_names, familyW, ARRAY_SIZE(familyW));
+     fontstrings_get_en_string(data->names, faceW, ARRAY_SIZE(faceW));
+ 
++    if (opentype_has_wws_names(&stream_desc))
++        data->flags |= FONT_HAS_WWS_NAMES;
++
++    /* Style words that are left in such names belong to the family, as in "Noto Sans Old Italic". */
+     if (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE
++            && !(data->flags & FONT_HAS_WWS_NAMES)
+             && font_apply_differentiation_rules(data, familyW, faceW))
+     {
++        fontstrings_get_en_string(data->family_names, typographicW, ARRAY_SIZE(typographicW));
++        if (wcscmp(typographicW, familyW))
++            font_use_gdi_face_name(&stream_desc, familyW, faceW, ARRAY_SIZE(faceW));
+         set_en_localizedstring(data->family_names, familyW);
+         set_en_localizedstring(data->names, faceW);
+     }
+@@ -4631,6 +4813,14 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
+     return S_OK;
+ }
+ 
++/* For a copy: it gets its own character map and strings when these are needed. */
++static void font_data_reset(struct dwrite_font_data *data)
++{
++    memset(&data->cmap, 0, sizeof(data->cmap));
++    memset(data->info_strings, 0, sizeof(data->info_strings));
++    data->facename = NULL;
++}
++
+ static HRESULT init_font_data_from_font(const struct dwrite_font_data *src, DWRITE_FONT_SIMULATIONS simulations,
+         const WCHAR *facenameW, struct dwrite_font_data **ret)
+ {
+@@ -4648,7 +4838,7 @@ static HRESULT init_font_data_from_font(const struct dwrite_font_data *src, DWRI
+         data->weight = DWRITE_FONT_WEIGHT_BOLD;
+     if (simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE)
+         data->style = DWRITE_FONT_STYLE_OBLIQUE;
+-    memset(data->info_strings, 0, sizeof(data->info_strings));
++    font_data_reset(data);
+     data->names = NULL;
+     IDWriteFontFile_AddRef(data->file);
+     IDWriteLocalizedStrings_AddRef(data->family_names);
+@@ -4678,146 +4868,280 @@ static HRESULT init_fontfamily_data(IDWriteLocalizedStrings *familyname, struct
+     return S_OK;
+ }
+ 
+-static void fontfamily_add_bold_simulated_face(struct dwrite_fontfamily_data *family)
++/* The words that are left of the name of a face, and the one for the simulation. The tokens are released. */
++static void facename_from_tokens(struct list *tokens, const WCHAR *term, WCHAR *facename, unsigned int count)
+ {
+-    size_t i, j, heaviest;
++    WCHAR nameW[MAX_FONT_NAME + 2]; /* there may be a new space */
++    size_t start, len;
++
++    fontname_tokens_to_str(tokens, nameW);
++    start = wcsspn(nameW, L" ");
++    len = wcslen(nameW);
++    while (len > start && nameW[len - 1] == ' ') --len;
++    nameW[len] = 0;
++
++    if (swprintf(facename, count, L"%s%s%s", nameW + start, len > start ? L" " : L"", term) < 0)
++        facename[count - 1] = 0;
++}
+ 
+-    for (i = 0; i < family->count; ++i)
++/* The name of a face with simulated weight has only Bold as weight term. Black, for example, and semilight aren't removed. */
++static void font_get_bold_facename(const struct dwrite_font_data *data, WCHAR *facename, unsigned int count)
++{
++    static const struct name_pattern weightsim_patterns[] =
+     {
+-        DWRITE_FONT_WEIGHT weight = family->fonts[i]->weight;
+-        heaviest = i;
++        { L"extra", L"light" },
++        { L"ext", L"light" },
++        { L"ultra", L"light" },
++        { L"semi", L"bold" },
++        { L"demi", L"bold" },
++        { L"bold" },
++        { L"thin" },
++        { L"light" },
++        { L"medium" },
++        { L"demi" },
++        { NULL }
++    };
++    WCHAR initialW[MAX_FONT_NAME];
++    struct list tokens;
+ 
+-        if (family->fonts[i]->bold_sim_tested)
+-            continue;
++    fontstrings_get_en_string(data->names, initialW, ARRAY_SIZE(initialW));
++    facename_remove_regular_term(initialW, NULL);
++    fontname_tokenize(&tokens, initialW);
++    fontname_detach_face_suffix(&tokens);
++    match_pattern_list(&tokens, weightsim_patterns, NULL);
++    fontname_attach_face_suffix(&tokens);
++    facename_from_tokens(&tokens, L"Bold", facename, count);
++}
+ 
+-        family->fonts[i]->bold_sim_tested = 1;
+-        for (j = i; j < family->count; ++j)
+-        {
+-            if (family->fonts[j]->bold_sim_tested)
+-                continue;
+-
+-            if ((family->fonts[i]->style == family->fonts[j]->style) &&
+-                (family->fonts[i]->stretch == family->fonts[j]->stretch)) {
+-                if (family->fonts[j]->weight > weight) {
+-                    weight = family->fonts[j]->weight;
+-                    heaviest = j;
+-                }
+-                family->fonts[j]->bold_sim_tested = 1;
+-            }
+-        }
++static void font_get_oblique_facename(const struct dwrite_font_data *data, WCHAR *facename, unsigned int count)
++{
++    WCHAR initialW[MAX_FONT_NAME];
++    struct list tokens;
+ 
+-        if (weight >= DWRITE_FONT_WEIGHT_SEMI_LIGHT && weight <= 550)
++    fontstrings_get_en_string(data->names, initialW, ARRAY_SIZE(initialW));
++    facename_remove_regular_term(initialW, NULL);
++    fontname_tokenize(&tokens, initialW);
++    facename_from_tokens(&tokens, L"Oblique", facename, count);
++}
++
++/* Replaces the data of a font with a simulated variant of it. */
++static HRESULT font_simulate(struct dwrite_font *font, DWRITE_FONT_SIMULATIONS simulation)
++{
++    struct dwrite_font_data *data;
++    WCHAR facename[255];
++    HRESULT hr;
++
++    if (simulation == DWRITE_FONT_SIMULATIONS_BOLD)
++        font_get_bold_facename(font->data, facename, ARRAY_SIZE(facename));
++    else
++        font_get_oblique_facename(font->data, facename, ARRAY_SIZE(facename));
++
++    if (FAILED(hr = init_font_data_from_font(font->data, simulation, facename, &data))) return hr;
++
++    if (simulation == DWRITE_FONT_SIMULATIONS_BOLD)
++        data->lf.lfWeight = FW_BOLD;
++    else
++        data->lf.lfItalic = 1;
++
++    release_font_data(font->data);
++    font->data = data;
++    font->style = data->style;
++    return S_OK;
++}
++
++static BOOL font_has_full_name(struct dwrite_font_data *data, const WCHAR *name)
++{
++    struct file_stream_desc stream_desc = { .face_type = data->face_type, .face_index = data->face_index };
++    IDWriteLocalizedStrings *strings;
++    BOOL exists, found = FALSE;
++    WCHAR buffer[256];
++    UINT32 i;
++
++    /* The full name starts with the family, no need to read the names of all other files. */
++    if (wcsnicmp(name, data->lf.lfFaceName, wcslen(data->lf.lfFaceName))) return FALSE;
++
++    if (FAILED(get_font_info_strings(&stream_desc, data->file, DWRITE_INFORMATIONAL_STRING_FULL_NAME,
++            data->info_strings, &strings, &exists)) || !exists)
++        return FALSE;
++
++    for (i = 0; i < IDWriteLocalizedStrings_GetCount(strings) && !found; ++i)
++        found = SUCCEEDED(IDWriteLocalizedStrings_GetString(strings, i, buffer, ARRAY_SIZE(buffer))) && !wcsicmp(buffer, name);
++    IDWriteLocalizedStrings_Release(strings);
++
++    return found;
++}
++
++/* GDI makes a font bold if it is lighter than the requested weight by more than this, ... */
++#define GDI_BOLD_SIMULATION_DIFFERENCE 150
++/* ... and this is how much heavier it gets. */
++#define GDI_BOLD_SIMULATION_WEIGHT 120
++
++static BOOL font_needs_gdi_bold(const struct dwrite_font_data *data, LONG weight)
++{
++    return weight > (LONG)data->weight + GDI_BOLD_SIMULATION_DIFFERENCE;
++}
++
++static unsigned int font_get_gdi_penalty(const struct dwrite_font_data *data, const LOGFONTW *logfont)
++{
++    LONG weight = data->weight;
++
++    if (font_needs_gdi_bold(data, logfont->lfWeight)) weight += GDI_BOLD_SIMULATION_WEIGHT;
++    return abs(logfont->lfWeight - weight) / 4 + (!logfont->lfItalic != (data->style == DWRITE_FONT_STYLE_NORMAL)) * 1000;
++}
++
++/* Fonts have two names in GDI: that of a family with at most four styles, and their full name. */
++HRESULT create_font_from_logfont(IDWriteFontCollection *iface, const LOGFONTW *logfont, IDWriteFont **ret)
++{
++    struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3((IDWriteFontCollection3 *)iface);
++    struct dwrite_font_data *best = NULL;
++    size_t i, j, best_family = 0, best_font = 0;
++    unsigned int pass, penalty, best_penalty = 0;
++    struct dwrite_fontfamily *family;
++    struct dwrite_font *font;
++    HRESULT hr;
++
++    *ret = NULL;
++
++    for (pass = 0; pass < 2 && !best && *logfont->lfFaceName; ++pass)
++    {
++        for (i = 0; i < collection->count; ++i)
+         {
+-            static const struct name_pattern weightsim_patterns[] =
++            for (j = 0; j < collection->family_data[i]->count; ++j)
+             {
+-                { L"extra", L"light" },
+-                { L"ext", L"light" },
+-                { L"ultra", L"light" },
+-                { L"semi", L"light" },
+-                { L"semi", L"bold" },
+-                { L"demi", L"bold" },
+-                { L"bold" },
+-                { L"thin" },
+-                { L"light" },
+-                { L"medium" },
+-                { L"demi" },
+-                { NULL }
+-            };
+-
+-            WCHAR facenameW[255], initialW[255];
+-            struct dwrite_font_data *boldface;
+-            struct list tokens;
+-
+-            /* add Bold simulation based on heaviest face data */
+-
+-            /* Simulated face name should only contain Bold as weight term,
+-               so remove existing regular and weight terms. */
+-            fontstrings_get_en_string(family->fonts[heaviest]->names, initialW, ARRAY_SIZE(initialW));
+-            facename_remove_regular_term(initialW, -1);
+-
+-            /* remove current weight pattern */
+-            fontname_tokenize(&tokens, initialW);
+-            match_pattern_list(&tokens, weightsim_patterns, NULL);
+-            fontname_tokens_to_str(&tokens, facenameW);
+-
+-            /* Bold suffix for new name */
+-            if (*facenameW) wcscat(facenameW, L" ");
+-            wcscat(facenameW, L"Bold");
+-
+-            if (init_font_data_from_font(family->fonts[heaviest], DWRITE_FONT_SIMULATIONS_BOLD, facenameW, &boldface) == S_OK) {
+-                boldface->bold_sim_tested = 1;
+-                boldface->lf.lfWeight += (FW_BOLD - FW_REGULAR) / 2 + 1;
+-                fontfamily_add_font(family, boldface);
++                struct dwrite_font_data *data = collection->family_data[i]->fonts[j];
++
++                if (data->simulations) continue;
++                if (!pass && wcsicmp(data->lf.lfFaceName, logfont->lfFaceName)) continue;
++                if (pass && !font_has_full_name(data, logfont->lfFaceName)) continue;
++
++                penalty = font_get_gdi_penalty(data, logfont);
++                if (best && (penalty > best_penalty || (penalty == best_penalty && data->weight >= best->weight))) continue;
++
++                best = data;
++                best_penalty = penalty;
++                best_family = i;
++                best_font = j;
+             }
+         }
+     }
++
++    if (!best) return DWRITE_E_NOFONT;
++
++    if (FAILED(hr = create_fontfamily(collection, best_family, &family))) return hr;
++    hr = create_font(family, best_font, (IDWriteFont3 **)ret);
++    IDWriteFontFamily2_Release(&family->IDWriteFontFamily2_iface);
++    if (FAILED(hr)) return hr;
++
++    font = unsafe_impl_from_IDWriteFont(*ret);
++    if (font_needs_gdi_bold(best, logfont->lfWeight)) hr = font_simulate(font, DWRITE_FONT_SIMULATIONS_BOLD);
++    if (SUCCEEDED(hr) && logfont->lfItalic && best->style == DWRITE_FONT_STYLE_NORMAL)
++        hr = font_simulate(font, DWRITE_FONT_SIMULATIONS_OBLIQUE);
++
++    if (FAILED(hr))
++    {
++        IDWriteFont_Release(*ret);
++        *ret = NULL;
++    }
++
++    return hr;
+ }
+ 
+-static void fontfamily_add_oblique_simulated_face(struct dwrite_fontfamily_data *family)
++static void fontfamily_add_simulated_face(struct dwrite_fontfamily_data *family, const struct dwrite_font_data *font,
++        DWRITE_FONT_SIMULATIONS simulation)
+ {
+-    size_t i, j;
++    struct dwrite_font_data *data;
++    WCHAR facenameW[255];
+ 
+-    for (i = 0; i < family->count; ++i)
+-    {
+-        UINT32 regular = ~0u, oblique = ~0u;
+-        struct dwrite_font_data *obliqueface;
+-        WCHAR facenameW[255];
++    if (simulation == DWRITE_FONT_SIMULATIONS_BOLD)
++        font_get_bold_facename(font, facenameW, ARRAY_SIZE(facenameW));
++    else
++        font_get_oblique_facename(font, facenameW, ARRAY_SIZE(facenameW));
+ 
+-        if (family->fonts[i]->oblique_sim_tested)
+-            continue;
++    if (FAILED(init_font_data_from_font(font, simulation, facenameW, &data))) return;
+ 
+-        family->fonts[i]->oblique_sim_tested = 1;
+-        if (family->fonts[i]->style == DWRITE_FONT_STYLE_NORMAL)
+-            regular = i;
+-        else if (family->fonts[i]->style == DWRITE_FONT_STYLE_OBLIQUE)
+-            oblique = i;
++    if (simulation == DWRITE_FONT_SIMULATIONS_BOLD)
++        data->lf.lfWeight += (FW_BOLD - FW_REGULAR) / 2 + 1;
++    else
++        data->lf.lfItalic = 1;
+ 
+-        /* find regular style with same weight/stretch values */
+-        for (j = i; j < family->count; ++j)
+-        {
+-            if (family->fonts[j]->oblique_sim_tested)
+-                continue;
++    if (FAILED(fontfamily_add_font(family, data))) release_font_data(data);
++}
+ 
+-            if ((family->fonts[i]->weight == family->fonts[j]->weight) &&
+-                (family->fonts[i]->stretch == family->fonts[j]->stretch)) {
++/* The heaviest face of each style and stretch gets a bold variant, unless it is bold itself or lighter than semilight.
++   If several faces are the heaviest, for example Regular and Book, each of them gets one. */
++static void fontfamily_add_bold_simulated_faces(struct dwrite_fontfamily_data *family)
++{
++    size_t count = family->count, i, j;
+ 
+-                family->fonts[j]->oblique_sim_tested = 1;
+-                if (regular == ~0 && family->fonts[j]->style == DWRITE_FONT_STYLE_NORMAL)
+-                    regular = j;
++    for (i = 0; i < count; ++i)
++    {
++        const struct dwrite_font_data *font = family->fonts[i];
+ 
+-                if (oblique == ~0 && family->fonts[j]->style == DWRITE_FONT_STYLE_OBLIQUE)
+-                    oblique = j;
+-            }
++        if (font->weight < DWRITE_FONT_WEIGHT_SEMI_LIGHT || font->weight > 550) continue;
+ 
+-            if (regular != ~0u && oblique != ~0u)
+-                break;
++        for (j = 0; j < count; ++j)
++        {
++            if (family->fonts[j]->style == font->style && family->fonts[j]->stretch == font->stretch
++                    && family->fonts[j]->weight > font->weight) break;
+         }
++        if (j == count) fontfamily_add_simulated_face(family, font, DWRITE_FONT_SIMULATIONS_BOLD);
++    }
++}
+ 
+-        /* no regular variant for this weight/stretch pair, nothing to base simulated face on */
+-        if (regular == ~0u)
+-            continue;
++/* Each upright face gets an oblique variant, unless there is one with its weight and stretch. An italic one doesn't count. */
++static void fontfamily_add_oblique_simulated_faces(struct dwrite_fontfamily_data *family)
++{
++    size_t count = family->count, i, j;
+ 
+-        /* regular face exists, and corresponding oblique is present as well, nothing to do */
+-        if (oblique != ~0u)
+-            continue;
++    for (i = 0; i < count; ++i)
++    {
++        const struct dwrite_font_data *font = family->fonts[i];
++
++        if (font->style != DWRITE_FONT_STYLE_NORMAL) continue;
+ 
+-        /* add oblique simulation based on this regular face */
++        for (j = 0; j < count; ++j)
++        {
++            if (family->fonts[j]->style == DWRITE_FONT_STYLE_OBLIQUE && family->fonts[j]->stretch == font->stretch
++                    && family->fonts[j]->weight == font->weight) break;
++        }
++        if (j == count) fontfamily_add_simulated_face(family, font, DWRITE_FONT_SIMULATIONS_OBLIQUE);
++    }
++}
++
++static int font_data_compare(const struct dwrite_font_data *left, const struct dwrite_font_data *right)
++{
++    if (!left->simulations != !right->simulations) return left->simulations ? 1 : -1;
++    if (left->weight != right->weight) return left->weight < right->weight ? -1 : 1;
++    if (left->style != right->style) return left->style < right->style ? -1 : 1;
++    if (left->stretch == right->stretch) return 0;
++    if (left->stretch == DWRITE_FONT_STRETCH_NORMAL) return -1;
++    if (right->stretch == DWRITE_FONT_STRETCH_NORMAL) return 1;
++    return left->stretch < right->stretch ? -1 : 1;
++}
+ 
+-        /* remove regular term if any, append 'Oblique' */
+-        fontstrings_get_en_string(family->fonts[regular]->names, facenameW, ARRAY_SIZE(facenameW));
+-        facename_remove_regular_term(facenameW, -1);
++/* Programs list the faces in this order: first the real ones, and then by weight, style, and stretch. Equal ones stay in
++   the order in which they were added. */
++static void fontfamily_sort_faces(struct dwrite_fontfamily_data *family)
++{
++    size_t i, j;
+ 
+-        if (*facenameW) wcscat(facenameW, L" ");
+-        wcscat(facenameW, L"Oblique");
++    for (i = 1; i < family->count; ++i)
++    {
++        struct dwrite_font_data *font = family->fonts[i];
+ 
+-        if (init_font_data_from_font(family->fonts[regular], DWRITE_FONT_SIMULATIONS_OBLIQUE, facenameW, &obliqueface) == S_OK) {
+-            obliqueface->oblique_sim_tested = 1;
+-            obliqueface->lf.lfItalic = 1;
+-            fontfamily_add_font(family, obliqueface);
+-        }
++        for (j = i; j && font_data_compare(family->fonts[j - 1], font) > 0; --j)
++            family->fonts[j] = family->fonts[j - 1];
++        family->fonts[j] = font;
+     }
+ }
+ 
++static void fontfamily_add_simulated_faces(struct dwrite_fontfamily_data *family)
++{
++    fontfamily_add_bold_simulated_faces(family);
++    fontfamily_add_oblique_simulated_faces(family);
++    fontfamily_sort_faces(family);
++}
++
+ static BOOL fontcollection_add_replacement(struct dwrite_fontcollection *collection, const WCHAR *target_name,
+     const WCHAR *replacement_name)
+ {
+@@ -5078,8 +5402,7 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
+     {
+         for (i = 0; i < collection->count; ++i)
+         {
+-            fontfamily_add_bold_simulated_face(collection->family_data[i]);
+-            fontfamily_add_oblique_simulated_face(collection->family_data[i]);
++            fontfamily_add_simulated_faces(collection->family_data[i]);
+         }
+     }
+ 
+@@ -5272,8 +5595,7 @@ HRESULT get_eudc_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3
+     /* EUDC collection offers simulated faces too */
+     for (i = 0; i < collection->count; ++i)
+     {
+-        fontfamily_add_bold_simulated_face(collection->family_data[i]);
+-        fontfamily_add_oblique_simulated_face(collection->family_data[i]);
++        fontfamily_add_simulated_faces(collection->family_data[i]);
+     }
+ 
+     return S_OK;
+diff --git a/dlls/dwrite/gdiinterop.c b/dlls/dwrite/gdiinterop.c
+index 336c44c..e4bcde9 100644
+--- a/dlls/dwrite/gdiinterop.c
++++ b/dlls/dwrite/gdiinterop.c
+@@ -860,10 +860,6 @@ static HRESULT WINAPI gdiinterop1_CreateFontFromLOGFONT(IDWriteGdiInterop1 *ifac
+     LOGFONTW const *logfont, IDWriteFontCollection *collection, IDWriteFont **font)
+ {
+     struct gdiinterop *interop = impl_from_IDWriteGdiInterop1(iface);
+-    IDWriteFontFamily *family;
+-    DWRITE_FONT_STYLE style;
+-    BOOL exists = FALSE;
+-    UINT32 index;
+     HRESULT hr;
+ 
+     TRACE("%p, %p, %p, %p.\n", iface, logfont, collection, font);
+@@ -882,24 +878,7 @@ static HRESULT WINAPI gdiinterop1_CreateFontFromLOGFONT(IDWriteGdiInterop1 *ifac
+         }
+     }
+ 
+-    hr = IDWriteFontCollection_FindFamilyName(collection, logfont->lfFaceName, &index, &exists);
+-    if (FAILED(hr))
+-        goto done;
+-
+-    if (!exists) {
+-        hr = DWRITE_E_NOFONT;
+-        goto done;
+-    }
+-
+-    hr = IDWriteFontCollection_GetFontFamily(collection, index, &family);
+-    if (FAILED(hr))
+-        goto done;
+-
+-    style = logfont->lfItalic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+-    hr = IDWriteFontFamily_GetFirstMatchingFont(family, logfont->lfWeight, DWRITE_FONT_STRETCH_NORMAL, style, font);
+-    IDWriteFontFamily_Release(family);
+-
+-done:
++    hr = create_font_from_logfont(collection, logfont, font);
+     IDWriteFontCollection_Release(collection);
+     return hr;
+ }
+diff --git a/dlls/dwrite/opentype.c b/dlls/dwrite/opentype.c
+index 9adeeb6..4549a3d 100644
+--- a/dlls/dwrite/opentype.c
++++ b/dlls/dwrite/opentype.c
+@@ -2125,22 +2125,23 @@ void opentype_get_font_properties(const struct file_stream_desc *stream_desc, st
+         USHORT usWidthClass = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, usWidthClass));
+         const void *panose;
+ 
+-        if (usWidthClass > DWRITE_FONT_STRETCH_UNDEFINED && usWidthClass <= DWRITE_FONT_STRETCH_ULTRA_EXPANDED)
+-            props->stretch = usWidthClass;
++        if (usWidthClass > DWRITE_FONT_STRETCH_UNDEFINED)
++            props->stretch = min(usWidthClass, DWRITE_FONT_STRETCH_ULTRA_EXPANDED);
+ 
+         if (usWeightClass >= 1 && usWeightClass <= 9)
+             usWeightClass *= 100;
+ 
+-        if (usWeightClass > DWRITE_FONT_WEIGHT_ULTRA_BLACK)
+-            props->weight = DWRITE_FONT_WEIGHT_ULTRA_BLACK;
+-        else if (usWeightClass > 0)
+-            props->weight = usWeightClass;
++        props->weight = max(1, min(usWeightClass, 999));
++        if ((fsSelection & OS2_FSSELECTION_BOLD) && props->weight <= DWRITE_FONT_WEIGHT_MEDIUM)
++            props->weight = DWRITE_FONT_WEIGHT_BOLD;
+ 
+         if (version >= 4 && (fsSelection & OS2_FSSELECTION_OBLIQUE))
+             props->style = DWRITE_FONT_STYLE_OBLIQUE;
+         else if (fsSelection & OS2_FSSELECTION_ITALIC)
+             props->style = DWRITE_FONT_STYLE_ITALIC;
+         props->lf.lfItalic = !!(fsSelection & OS2_FSSELECTION_ITALIC);
++        if (fsSelection & OS2_FSSELECTION_WWS)
++            props->flags |= FONT_HAS_WWS_NAMES;
+ 
+         if ((panose = table_read_ensure(&os2, FIELD_OFFSET(struct tt_os2, panose), sizeof(props->panose))))
+             memcpy(&props->panose, panose, sizeof(props->panose));
+@@ -2647,6 +2648,36 @@ HRESULT opentype_get_font_info_strings(const struct file_stream_desc *stream_des
+     return S_OK;
+ }
+ 
++/* A font has WWS names only if both the family and the face have one. A single one is ignored. */
++static BOOL opentype_name_table_has_wws_names(const struct dwrite_fonttable *name)
++{
++    static const enum OPENTYPE_STRING_ID ids[] = { OPENTYPE_STRING_WWS_FAMILY_NAME, OPENTYPE_STRING_WWS_SUBFAMILY_NAME };
++    IDWriteLocalizedStrings *strings;
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(ids); ++i)
++    {
++        if (FAILED(opentype_get_font_strings_from_id(name, ids[i], &strings)))
++            return FALSE;
++        IDWriteLocalizedStrings_Release(strings);
++    }
++
++    return TRUE;
++}
++
++BOOL opentype_has_wws_names(const struct file_stream_desc *stream_desc)
++{
++    struct dwrite_fonttable name;
++    BOOL ret;
++
++    opentype_get_font_table(stream_desc, MS_NAME_TAG, &name);
++    ret = opentype_name_table_has_wws_names(&name);
++    if (name.context)
++        IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, name.context);
++
++    return ret;
++}
++
+ HRESULT opentype_get_font_familyname(const struct file_stream_desc *stream_desc, DWRITE_FONT_FAMILY_MODEL family_model,
+         IDWriteLocalizedStrings **names)
+ {
+@@ -2664,34 +2695,18 @@ HRESULT opentype_get_font_familyname(const struct file_stream_desc *stream_desc,
+         OPENTYPE_STRING_FAMILY_NAME,
+         ~0u,
+     };
+-    struct dwrite_fonttable os2, name;
++    struct dwrite_fonttable name;
+     const unsigned int *id;
+-    BOOL try_wws_name;
+     HRESULT hr;
+ 
+-    opentype_get_font_table(stream_desc, MS_OS2_TAG, &os2);
+     opentype_get_font_table(stream_desc, MS_NAME_TAG, &name);
+ 
+     *names = NULL;
+ 
+-    if (family_model == DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC)
+-    {
+-        id = typographic_candidates;
+-    }
+-    else
+-    {
+-        /* FamilyName locating order is WWS Family Name -> Preferred Family Name -> Family Name. If font claims to
+-           have 'Preferred Family Name' in WWS format, then WWS name is not used. */
+-
+-        opentype_get_font_table(stream_desc, MS_OS2_TAG, &os2);
+-        /* If Preferred Family doesn't conform to WWS model try WWS name. */
+-        try_wws_name = os2.data && !(table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, fsSelection)) & OS2_FSSELECTION_WWS);
+-        if (os2.context)
+-            IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, os2.context);
+-
+-        id = wws_candidates;
+-        if (!try_wws_name) id++;
+-    }
++    /* The WWS name comes first, also in fonts that claim to have the typographic name in this format. */
++    id = family_model == DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC ? typographic_candidates : wws_candidates;
++    if (id == wws_candidates && !opentype_name_table_has_wws_names(&name))
++        id++;
+ 
+     while (*id != ~0u)
+     {
+@@ -2706,27 +2721,20 @@ HRESULT opentype_get_font_familyname(const struct file_stream_desc *stream_desc,
+     return hr;
+ }
+ 
+-/* FaceName locating order is WWS Face Name -> Preferred Face Name -> Face Name. If font claims to
+-   have 'Preferred Face Name' in WWS format, then WWS name is not used. */
++/* FaceName locating order is WWS Face Name -> Preferred Face Name -> Face Name. */
+ HRESULT opentype_get_font_facename(struct file_stream_desc *stream_desc, WCHAR *lfname, IDWriteLocalizedStrings **names)
+ {
+-    struct dwrite_fonttable os2, name;
++    struct dwrite_fonttable name;
+     IDWriteLocalizedStrings *lfnames;
+-    UINT16 fsselection;
+     HRESULT hr;
+ 
+-    opentype_get_font_table(stream_desc, MS_OS2_TAG, &os2);
+     opentype_get_font_table(stream_desc, MS_NAME_TAG, &name);
+ 
+     *names = NULL;
+ 
+-    /* if Preferred Family doesn't conform to WWS model try WWS name */
+-    fsselection = os2.data ? table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, fsSelection)) : 0;
+-    if (os2.data && !(fsselection & OS2_FSSELECTION_WWS))
++    hr = E_FAIL;
++    if (opentype_name_table_has_wws_names(&name))
+         hr = opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_WWS_SUBFAMILY_NAME, names);
+-    else
+-        hr = E_FAIL;
+-
+     if (FAILED(hr))
+         hr = opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_TYPOGRAPHIC_SUBFAMILY_NAME, names);
+     if (FAILED(hr))
+@@ -2765,8 +2773,6 @@ HRESULT opentype_get_font_facename(struct file_stream_desc *stream_desc, WCHAR *
+         IDWriteLocalizedStrings_Release(lfnames);
+     }
+ 
+-    if (os2.context)
+-        IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, os2.context);
+     if (name.context)
+         IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, name.context);
+ 
+diff --git a/dlls/dwrite/tests/layout.c b/dlls/dwrite/tests/layout.c
+index e1e250e..61b0036 100644
+--- a/dlls/dwrite/tests/layout.c
++++ b/dlls/dwrite/tests/layout.c
+@@ -5619,12 +5619,10 @@ static void test_system_fallback(void)
+         if (!font) continue;
+ 
+         get_font_name(font, name, ARRAY_SIZE(name));
+-        todo_wine
+         ok(is_font_name_match(name, tests[i].name), "%u: unexpected name %s.\n", i, wine_dbgstr_w(name));
+ 
+         hr = IDWriteFont_HasCharacter(font, g_source[0], &exists);
+         ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+-        todo_wine
+         ok(exists, "%s missing character %#x\n", wine_dbgstr_w(name), g_source[0]);
+ 
+         IDWriteFont_Release(font);

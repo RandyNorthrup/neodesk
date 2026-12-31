@@ -1,0 +1,352 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 13:20:00 -0800
+Subject: [PATCH] win32u: Real fonts before those that stand in for them.
+
+NeoDesk and Wine have fonts that stand in for fonts of Windows and have
+their names. If the user installs the real font, or a program brings it,
+both have the same family and style, and Wine kept the one with the
+higher version, or the first one.
+
+Mark the stand-ins by the maker's mark in the file ("NEOD", "Wine"), keep
+both, and use the stand-in only for styles without a real font. A font
+that a program adds itself is never a stand-in.
+
+The list of fonts in the registry then has the real font too, since many
+programs read the files from there. What the list had before is kept in
+"Hidden Fonts" and comes back when the real font is gone.
+
+Linux programs get the stand-ins from the folder app-fonts-neodesk, with
+names of their own. Leave that folder out: Windows programs have the same
+fonts in C:\windows\Fonts, with the names of Windows, and would show
+each of them twice.
+
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index d6b4e7b..a32c734 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -920,18 +920,23 @@ static struct gdi_font_face *find_face_from_full_name( const WCHAR *full_name )
+     return WINE_RB_ENTRY_VALUE( entry, struct gdi_font_face, full_name_entry );
+ }
+ 
+-/* does the family have a face of its own with the style of this one? */
++/* does the family have a face of its own with the style of this one, a real one if this one is of the family itself? */
+ static BOOL family_has_own_style( const struct gdi_font_family *family, const struct gdi_font_face *face )
+ {
+     struct gdi_font_face *own;
+ 
+     LIST_FOR_EACH_ENTRY( own, &family->faces, struct gdi_font_face, entry )
+-        if (own->scalable && !((own->ntmFlags ^ face->ntmFlags) & (NTM_BOLD | NTM_ITALIC))) return TRUE;
++    {
++        if (!own->scalable || ((own->ntmFlags ^ face->ntmFlags) & (NTM_BOLD | NTM_ITALIC))) continue;
++        if (face->family != family || !(own->flags & ADDFONT_STAND_IN)) return TRUE;
++    }
+     return FALSE;
+ }
+ 
+ /* A program can add a font of its own to a family that is only there as a replacement. As on Windows it gets its own
+- * faces then, and the replacement only gives the styles that the program didn't bring. */
++ * faces then, and the replacement only gives the styles that the program didn't bring. A font of NeoDesk or Wine that
++ * stands in for a Windows font is only used as long as there is no real one, wherever that comes from and however old
++ * it is. */
+ static struct gdi_font_face *next_family_face( const struct gdi_font_family *family, struct gdi_font_face *face )
+ {
+     BOOL own = !face || face->family == family;
+@@ -948,7 +953,7 @@ static struct gdi_font_face *next_family_face( const struct gdi_font_family *fam
+             if (!(ptr = list_head( list ))) return NULL;
+         }
+         face = LIST_ENTRY( ptr, struct gdi_font_face, entry );
+-        if (own || !family_has_own_style( family, face )) return face;
++        if ((own && !(face->flags & ADDFONT_STAND_IN)) || !family_has_own_style( family, face )) return face;
+         ptr = list_next( list, ptr );
+     }
+ }
+@@ -1192,7 +1197,7 @@ static int remove_font( const WCHAR *file, const void *data, DWORD flags )
+         LIST_FOR_EACH_ENTRY_SAFE( face, face_next, &family->faces, struct gdi_font_face, entry )
+         {
+             if (!file != !face->file) continue;
+-            if (LOWORD(face->flags) != LOWORD(flags)) continue;
++            if ((LOWORD(face->flags) & ~ADDFONT_STAND_IN) != LOWORD(flags)) continue;
+             if (file ? !wcsicmp( face->file, file ) : face->data_ptr == data)
+             {
+                 TRACE( "removing matching face %s refcount %d\n", debugstr_w(face->file), face->refcount );
+@@ -1253,6 +1258,13 @@ static BOOL neutron_same_style_slot( const struct gdi_font_face *f1, const struc
+            !((f1->ntmFlags ^ f2->ntmFlags) & (NTM_BOLD | NTM_ITALIC));
+ }
+ 
++/* is one of them the real font and the other one its stand-in? Then both stay, see next_family_face(). */
++static BOOL is_font_and_stand_in( const struct gdi_font_face *f1, const struct gdi_font_face *f2 )
++{
++    if (f1->file && f2->file && !wcsicmp( f1->file, f2->file )) return FALSE;
++    return (f1->flags ^ f2->flags) & ADDFONT_STAND_IN;
++}
++
+ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_font_family *family )
+ {
+     struct gdi_font_face *cursor;
+@@ -1262,7 +1274,7 @@ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_f
+         LIST_FOR_EACH_ENTRY( cursor, &family->faces, struct gdi_font_face, entry )
+         {
+             if (cursor->flags & ADDFONT_EXTERNAL_FONT) continue;
+-            if (!neutron_same_style_slot( face, cursor )) continue;
++            if (!neutron_same_style_slot( face, cursor ) || is_font_and_stand_in( face, cursor )) continue;
+             TRACE( "prefix font %s (version %x) keeps family %s style slot, skipping external %s (version %x)\n",
+                    debugstr_w(cursor->file), cursor->version, debugstr_w(family->family_name),
+                    debugstr_w(face->file), face->version );
+@@ -1272,7 +1284,7 @@ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_f
+ 
+     LIST_FOR_EACH_ENTRY( cursor, &family->faces, struct gdi_font_face, entry )
+     {
+-        if (faces_equal( face, cursor ))
++        if (faces_equal( face, cursor ) && !is_font_and_stand_in( face, cursor ))
+         {
+             TRACE( "Already loaded face %s in family %s, original version %x, new version %x\n",
+                    debugstr_w(face->full_name), debugstr_w(family->family_name),
+@@ -1316,7 +1328,17 @@ static BOOL insert_face_in_family_list( struct gdi_font_face *face, struct gdi_f
+     TRACE( "Adding face %s in family %s from %s\n", debugstr_w(face->full_name),
+            debugstr_w(family->family_name), debugstr_w(face->file) );
+     list_add_before( &cursor->entry, &face->entry );
+-    if (face->scalable) wine_rb_put( &face_full_name_tree, face->full_name, &face->full_name_entry );
++    if (face->scalable)
++    {
++        struct gdi_font_face *known = find_face_from_full_name( face->full_name );
++
++        if (known && (known->flags & ADDFONT_STAND_IN) && !(face->flags & ADDFONT_STAND_IN))
++        {
++            wine_rb_replace( &face_full_name_tree, &known->full_name_entry, &face->full_name_entry );
++            memset( &known->full_name_entry, 0, sizeof(known->full_name_entry) );
++        }
++        else wine_rb_put( &face_full_name_tree, face->full_name, &face->full_name_entry );
++    }
+     face->family = family;
+     family->refcount++;
+     face->refcount++;
+@@ -1441,7 +1463,8 @@ static void load_face_from_cache( HKEY hkey_family, struct gdi_font_family *fami
+         if (info->Type == REG_BINARY && info->DataLength > sizeof(*cached))
+         {
+             ((DWORD *)cached)[info->DataLength / sizeof(DWORD)] = 0;
+-            if (skip_known && find_face_from_full_name( cached->full_name )) continue;
++            if (skip_known && (face = find_face_from_full_name( cached->full_name )) &&
++                (!(face->flags & ADDFONT_STAND_IN) || (cached->flags & ADDFONT_STAND_IN))) continue;
+             if ((face = create_face( family, name, cached->full_name,
+                                      cached->full_name + lstrlenW(cached->full_name) + 1,
+                                      NULL, 0, cached->index, cached->fs, cached->ntmflags, cached->weight,
+@@ -6876,12 +6899,38 @@ struct external_key
+ {
+     struct list entry;
+     WCHAR       value[LF_FULLFACESIZE + 12];
++    WCHAR       file[1024];
+ };
+ 
++/* get the file that a list of fonts has for a font */
++static BOOL get_font_file( HKEY hkey, const WCHAR *value, WCHAR *file, DWORD size )
++{
++    char buffer[2048];
++    KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
++    DWORD len = query_reg_value( hkey, value, info, sizeof(buffer) );
++
++    if (!len || len >= size || info->Type != REG_SZ) return FALSE;
++    memcpy( file, info->Data, len );
++    file[len / sizeof(WCHAR)] = 0;
++    return TRUE;
++}
++
++/* remove an external font from a list of fonts; what the list had before comes back */
++static void unlist_external_font( HKEY fonts_key, HKEY hidden_key, const struct external_key *key )
++{
++    WCHAR file[1024];
++
++    if (!get_font_file( fonts_key, key->value, file, sizeof(file) ) || wcsicmp( file, key->file )) return;
++    if (get_font_file( hidden_key, key->value, file, sizeof(file) ))
++        set_reg_value( fonts_key, key->value, REG_SZ, file, (lstrlenW(file) + 1) * sizeof(WCHAR) );
++    else
++        reg_delete_value( fonts_key, key->value );
++}
++
+ static void update_external_font_keys(void)
+ {
+     struct list external_keys = LIST_INIT(external_keys);
+-    HKEY winnt_key = 0, win9x_key = 0;
++    HKEY winnt_key = 0, win9x_key = 0, hidden_key;
+     struct gdi_font_family *family;
+     struct external_key *key, *next;
+     struct gdi_font_face *face;
+@@ -6889,10 +6938,12 @@ static void update_external_font_keys(void)
+     WCHAR value[LF_FULLFACESIZE + 12], *tmp, *path;
+     char buffer[2048];
+     KEY_VALUE_FULL_INFORMATION *info = (KEY_VALUE_FULL_INFORMATION *)buffer;
+-    WCHAR *file;
++    WCHAR *file, listed[1024], external[1024];
+     HKEY hkey;
+ 
+     static const WCHAR external_fontsW[] = {'E','x','t','e','r','n','a','l',' ','F','o','n','t','s'};
++    /* what the list had before an external font of the same name; it comes back when that font is gone */
++    static const WCHAR hidden_fontsW[] = {'H','i','d','d','e','n',' ','F','o','n','t','s'};
+ 
+     winnt_key = reg_create_key( NULL, fonts_winnt_config_keyW, sizeof(fonts_winnt_config_keyW), 0, NULL );
+     win9x_key = reg_create_key( NULL, fonts_win9x_config_keyW, sizeof(fonts_win9x_config_keyW), 0, NULL );
+@@ -6901,22 +6952,25 @@ static void update_external_font_keys(void)
+ 
+     if (!(hkey = reg_create_key( wine_fonts_key, external_fontsW, sizeof(external_fontsW), 0, NULL )))
+         return;
++    hidden_key = reg_create_key( wine_fonts_key, hidden_fontsW, sizeof(hidden_fontsW), 0, NULL );
+ 
+     while (reg_enum_value( hkey, i++, info, sizeof(buffer), value, LF_FULLFACESIZE * sizeof(WCHAR) ))
+     {
+         if (info->Type != REG_SZ) continue;
+ 
+         path = get_nt_path( (WCHAR *)(buffer + info->DataOffset) );
++        file = (WCHAR *)(buffer + info->DataOffset);
++        if (!get_font_file( winnt_key, value, listed, sizeof(listed) )) listed[0] = 0;
+         if ((tmp = wcsrchr( value, ' ' )) && !facename_compare( tmp, true_type_suffixW, -1 )) *tmp = 0;
+         if ((face = find_face_from_full_name( value )))
+         {
+             if (!wcsicmp( face->file, path ))
+             {
+-                face->flags |= ADDFONT_EXTERNAL_FOUND;
++                if (!wcsicmp( listed, file )) face->flags |= ADDFONT_EXTERNAL_FOUND;
+                 free( path );
+                 continue;
+             }
+-            if (!(face->flags & ADDFONT_EXTERNAL_FONT))
++            if (!(face->flags & (ADDFONT_EXTERNAL_FONT | ADDFONT_STAND_IN)))
+             {
+                 free( path );
+                 continue;
+@@ -6925,14 +6979,16 @@ static void update_external_font_keys(void)
+         if (tmp && !*tmp) *tmp = ' ';
+         if (!(key = malloc( sizeof(*key) ))) break;
+         lstrcpyW( key->value, value );
++        lstrcpynW( key->file, file, ARRAY_SIZE(key->file) );
+         list_add_tail( &external_keys, &key->entry );
+         free( path );
+     }
+ 
+     LIST_FOR_EACH_ENTRY_SAFE( key, next, &external_keys, struct external_key, entry )
+     {
+-        reg_delete_value( win9x_key, key->value );
+-        reg_delete_value( winnt_key, key->value );
++        unlist_external_font( win9x_key, hidden_key, key );
++        unlist_external_font( winnt_key, hidden_key, key );
++        reg_delete_value( hidden_key, key->value );
+         reg_delete_value( hkey, key->value );
+         list_remove( &key->entry );
+         free( key );
+@@ -6957,6 +7013,10 @@ static void update_external_font_keys(void)
+             else
+                 file = face->file;
+ 
++            if (get_font_file( winnt_key, value, listed, sizeof(listed) ) && wcsicmp( listed, file ) &&
++                !(get_font_file( hkey, value, external, sizeof(external) ) && !wcsicmp( listed, external )))
++                set_reg_value( hidden_key, value, REG_SZ, listed, (lstrlenW(listed) + 1) * sizeof(WCHAR) );
++
+             len = (lstrlenW(file) + 1) * sizeof(WCHAR);
+             set_reg_value( winnt_key, value, REG_SZ, file, len );
+             set_reg_value( win9x_key, value, REG_SZ, file, len );
+@@ -6965,6 +7025,7 @@ static void update_external_font_keys(void)
+     }
+     NtClose( win9x_key );
+     NtClose( winnt_key );
++    NtClose( hidden_key );
+     NtClose( hkey );
+ }
+ 
+@@ -6974,6 +7035,7 @@ static void load_registry_fonts(void)
+     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
+     KEY_VALUE_FULL_INFORMATION *enum_info = (KEY_VALUE_FULL_INFORMATION *)value_buffer;
+     WCHAR value[LF_FULLFACESIZE + 12], *tmp, *path;
++    struct gdi_font_face *face;
+     DWORD i = 0, dlen;
+     HKEY hkey;
+ 
+@@ -6993,7 +7055,7 @@ static void load_registry_fonts(void)
+     {
+         if (enum_info->Type != REG_SZ) continue;
+         if ((tmp = wcsrchr( value, ' ' )) && !facename_compare( tmp, true_type_suffixW, -1 )) *tmp = 0;
+-        if (find_face_from_full_name( value )) continue;
++        if ((face = find_face_from_full_name( value )) && !(face->flags & ADDFONT_STAND_IN)) continue;
+         if (tmp && !*tmp) *tmp = ' ';
+ 
+         if (!(dlen = query_reg_value( hkey, value, info, sizeof(value_buffer) )) ||
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+index 0199d26..d7036e6 100644
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -886,6 +886,7 @@ struct unix_face
+ {
+     FT_Face ft_face;
+     BOOL scalable;
++    BOOL stand_in;
+     UINT num_faces;
+     WCHAR *family_name;
+     WCHAR *second_name;
+@@ -932,7 +933,7 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
+     if (opentype_get_ttc_sfnt_v1( data_ptr, data_size, face_index, &face_count, &ttc_sfnt_v1 ) &&
+         opentype_get_tt_name_v0( data_ptr, data_size, ttc_sfnt_v1, &tt_name_v0 ) &&
+         opentype_get_properties( data_ptr, data_size, ttc_sfnt_v1, &This->font_version,
+-                                 &This->fs, &This->ntm_flags, &This->weight ))
++                                 &This->fs, &This->ntm_flags, &This->weight, &This->stand_in ))
+     {
+         struct family_names_data family_names;
+         struct face_name_data style_name;
+@@ -1073,6 +1074,7 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
+     }
+ 
+     if (!HIWORD( flags )) flags |= ADDFONT_AA_FLAGS( default_aa_flags );
++    if (unix_face->stand_in && !(flags & ADDFONT_ADD_RESOURCE)) flags |= ADDFONT_STAND_IN;
+ 
+     ret = add_gdi_face( unix_face->family_name, unix_face->second_name, unix_face->style_name, unix_face->full_name,
+                         file, data_ptr, data_size, face_index, unix_face->fs, unix_face->ntm_flags, unix_face->weight,
+@@ -1344,6 +1346,8 @@ static void fontconfig_add_fonts_from_dir_list( FcConfig *config, FcStrList *dir
+     while ((dir = pFcStrListNext( dir_list )))
+     {
+         if (pFcStrSetMember( done_set, dir )) continue;
++        /* stand-ins for Windows fonts under names for Linux programs, a Windows program has them in its own Fonts folder */
++        if (!strcmp( (const char *)dir, "/usr/share/fonts/app-fonts-neodesk" )) continue;
+ 
+         TRACE( "adding fonts from %s\n", dir );
+         if (!(cache = pFcDirCacheRead( dir, FcFalse, config ))) continue;
+diff --git a/dlls/win32u/ntgdi_private.h b/dlls/win32u/ntgdi_private.h
+index a11abe6..98c9429 100644
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -332,6 +332,7 @@ struct gdi_font
+ #define ADDFONT_ADD_RESOURCE  0x08  /* added through AddFontResource */
+ #define ADDFONT_VERTICAL_FONT 0x10
+ #define ADDFONT_EXTERNAL_FOUND 0x20
++#define ADDFONT_STAND_IN      0x40  /* a font of NeoDesk or Wine with the name of a Windows font */
+ #define ADDFONT_AA_FLAGS(flags) ((flags) << 16)
+ 
+ struct font_backend_funcs
+@@ -392,7 +393,8 @@ extern BOOL opentype_enum_full_names( const struct tt_name_v0 *tt_name_v0,
+                                       opentype_enum_names_cb callback, void *user );
+ 
+ extern BOOL opentype_get_properties( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
+-                                     DWORD *version, FONTSIGNATURE *fs, DWORD *ntm_flags, UINT *weight );
++                                     DWORD *version, FONTSIGNATURE *fs, DWORD *ntm_flags, UINT *weight,
++                                     BOOL *stand_in );
+ 
+ /* gdiobj.c */
+ extern HGDIOBJ alloc_gdi_handle( struct gdi_obj_header *obj, DWORD type,
+diff --git a/dlls/win32u/opentype.c b/dlls/win32u/opentype.c
+index b841e07..d283a92 100644
+--- a/dlls/win32u/opentype.c
++++ b/dlls/win32u/opentype.c
+@@ -724,7 +724,8 @@ BOOL opentype_enum_full_names( const struct tt_name_v0 *header, opentype_enum_na
+ }
+ 
+ BOOL opentype_get_properties( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
+-                              DWORD *version, FONTSIGNATURE *fs, DWORD *ntm_flags, UINT *weight )
++                              DWORD *version, FONTSIGNATURE *fs, DWORD *ntm_flags, UINT *weight,
++                              BOOL *stand_in )
+ {
+     const struct tt_os2_v1 *tt_os2_v1;
+     const struct tt_head *tt_head;
+@@ -763,6 +764,8 @@ BOOL opentype_get_properties( const void *data, size_t size, const struct ttc_sf
+     if (selection & OS2_FSSELECTION_REGULAR) flags |= NTM_REGULAR;
+     if (flags == 0) flags = NTM_REGULAR;
+     *weight = GET_BE_WORD( tt_os2_v1->usWeightClass );
++    *stand_in = !memcmp( tt_os2_v1->achVendID, "NEOD", sizeof(tt_os2_v1->achVendID) ) ||
++                !memcmp( tt_os2_v1->achVendID, "Wine", sizeof(tt_os2_v1->achVendID) );
+ 
+     if (opentype_get_table_ptr( data, size, ttc_sfnt_v1, MS_CFF__TAG, &cff_header, &table_size ))
+         flags |= NTM_PS_OPENTYPE;

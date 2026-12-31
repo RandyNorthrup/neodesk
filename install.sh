@@ -200,6 +200,24 @@ install_plangothic_fonts() {
 	sudo pacman -U --noconfirm "$pg_work"/plangothic-fonts-neodesk-*.pkg.tar.zst
 }
 
+install_app_fonts() {
+	if [ -f /usr/share/fonts/app-fonts-neodesk/NeoDeskUI.ttf ]; then
+		return 0
+	fi
+	echo "==> Installing the fonts for Windows apps (app-fonts-neodesk)..."
+	if sudo pacman -Sy --noconfirm --needed app-fonts-neodesk >/dev/null 2>&1; then
+		return 0
+	fi
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/app-fonts/PKGBUILD" ]; then
+		cp -R "$SCRIPT_DIR/packaging/app-fonts" "$WORK/"
+	else
+		curl -fsSL "https://github.com/$REPO/archive/refs/heads/main.tar.gz" |
+			bsdtar -xf - -C "$WORK" --strip-components=2 '*/packaging/app-fonts'
+	fi
+	(cd "$WORK/app-fonts" && makepkg --syncdeps --noconfirm)
+	sudo pacman -U --noconfirm "$WORK"/app-fonts/app-fonts-neodesk-*.pkg.tar.zst
+}
+
 install_ggml_rpc() {
 	if [ -f /usr/lib/ggml/libggml-rpc.so ] && [ -x /usr/bin/ggml-rpc-server ]; then
 		return 0
@@ -533,6 +551,8 @@ configure_services() {
 
 enable_multilib_repo
 configure_neodesk_update_repo
+# The neodesk package depends on these fonts.
+install_app_fonts
 if [ "$MODE" = "source" ]; then
 	install_from_source
 else

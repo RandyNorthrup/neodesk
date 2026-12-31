@@ -30,6 +30,12 @@ trap 'rm -rf "$work"' EXIT
 version="$(sed -n 's/^pkgver=//p' "$root/packaging/arch/PKGBUILD")"
 pkgrel="$(sed -n 's/^pkgrel=//p' "$root/packaging/arch/PKGBUILD")"
 
+echo "==> Building app-fonts-neodesk Arch package..."
+cp -R "$root/packaging/app-fonts" "$work/"
+(cd "$work/app-fonts" && makepkg --syncdeps --noconfirm)
+# The neodesk package depends on it, and the repository may not have it yet.
+sudo pacman -U --noconfirm --needed "$work"/app-fonts/app-fonts-neodesk-*.pkg.tar.zst
+
 echo "==> Building neodesk ($version) Arch package..."
 mkdir -p "$work/neodesk"
 cp "$root/packaging/arch/PKGBUILD" "$root/packaging/arch/neodesk.install" "$work/neodesk/"
@@ -99,7 +105,8 @@ if [ "${NEODESK_BUILD_WINE:-0}" = "1" ]; then
 	cp "$root/packaging/wine/PKGBUILD" "$root/packaging/wine/ATTRIBUTION.md" "$work/wine-neodesk/"
 	cp -R "$root/packaging/wine/patches" "$work/wine-neodesk/"
 	cp -R "$root/packaging/compat/windows-shims" "$work/wine-neodesk/"
-	cp -R "$root/data/os/fonts/neodesk-win" "$work/wine-neodesk/"
+	# Its other font package may not be in the repository yet.
+	sudo pacman -U --noconfirm --needed "$work"/plangothic/plangothic-fonts-neodesk-*.pkg.tar.zst
 	(
 		cd "$work/wine-neodesk"
 		CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm
@@ -216,6 +223,7 @@ cp "$work"/neodesk-live/neodesk-live-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/powershell/powershell-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/plangothic/plangothic-fonts-neodesk-*.pkg.tar.zst "$out_dir/"
+cp "$work"/app-fonts/app-fonts-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/ggml-rpc/ggml-rpc-neodesk-*.pkg.tar.zst "$out_dir/"
 if [ -d "$work/neodesk-keyring" ]; then
 	cp "$work"/neodesk-keyring/neodesk-keyring-*.pkg.tar.zst "$out_dir/"

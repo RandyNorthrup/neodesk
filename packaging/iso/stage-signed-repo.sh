@@ -55,6 +55,7 @@ want = {
     "win11-icon-theme-neodesk",
     "powershell-neodesk",
     "plangothic-fonts-neodesk",
+    "app-fonts-neodesk",
 }
 if flavor == "full":
     want.update({
