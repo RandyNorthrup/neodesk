@@ -1,8 +1,8 @@
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..350123e 100644
+index 9cd9044..b71d224 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
-@@ -7343,6 +7343,763 @@ out:
+@@ -7343,6 +7343,851 @@ out:
      CloseHandle( temp_dir );
  }
  
@@ -545,7 +545,70 @@ index 9cd9044..350123e 100644
 +        CloseHandle( h2 );
 +        CloseHandle( h1 );
 +        ok( DeleteFileW( dup_link ), "DeleteFileW(dup_link) failed: %lu\n", GetLastError() );
++
++        /* Independent second CreateFileW(FILE_FLAG_OPEN_REPARSE_POINT) must also stay coherent on rebind */
++        ok( CreateSymbolicLinkW( dup_link, L"dup_target.txt", 0 ), "recreate dup_link failed: %lu\n", GetLastError() );
++        h1 = CreateFileW( dup_link, GENERIC_READ | GENERIC_WRITE,
++                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        h2 = CreateFileW( dup_link, FILE_READ_ATTRIBUTES | SYNCHRONIZE,
++                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++        ok( h1 != INVALID_HANDLE_VALUE && h2 != INVALID_HANDLE_VALUE, "open independent link handles failed: %lu\n", GetLastError() );
++        memset( &del_buf, 0, sizeof(del_buf) );
++        del_buf.ReparseTag = IO_REPARSE_TAG_SYMLINK;
++        status = NtFsControlFile( h1, NULL, NULL, NULL, &io, FSCTL_DELETE_REPARSE_POINT,
++                                  &del_buf, sizeof(del_buf), NULL, 0 );
++        ok( !status, "FSCTL_DELETE_REPARSE_POINT (independent) failed: %#lx\n", status );
++        memset( &fbi, 0, sizeof(fbi) );
++        status = pNtQueryInformationFile( h2, &io, &fbi, sizeof(fbi), FileBasicInformation );
++        ok( !status && !(fbi.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT),
++            "independent h2 still saw reparse point: st=%#lx attr=%#lx\n", status, fbi.FileAttributes );
++        memset( &fsi, 0, sizeof(fsi) );
++        status = pNtQueryInformationFile( h2, &io, &fsi, sizeof(fsi), FileStandardInformation );
++        ok( !status && fsi.EndOfFile.QuadPart == 0,
++            "independent h2 saw stale target size: st=%#lx size=%I64d\n", status, fsi.EndOfFile.QuadPart );
++        CloseHandle( h2 );
++        CloseHandle( h1 );
++        ok( DeleteFileW( dup_link ), "DeleteFileW(dup_link 2) failed: %lu\n", GetLastError() );
 +        ok( DeleteFileW( dup_target ), "DeleteFileW(dup_target) failed: %lu\n", GetLastError() );
++    }
++
++    /* NtQueryObject(ObjectNameInformation) sizing query on short link -> longer target */
++    {
++        WCHAR long_dir[MAX_PATH], long_tgt[MAX_PATH], short_lnk[MAX_PATH];
++        HANDLE lh;
++        ULONG need = 0, need2 = 0;
++        OBJECT_NAME_INFORMATION *oni;
++
++        swprintf( long_dir, ARRAY_SIZE(long_dir), L"%s\\very_long_target_subdir_for_sizing_query", base );
++        swprintf( long_tgt, ARRAY_SIZE(long_tgt), L"%s\\long_target_filename_for_sizing.txt", long_dir );
++        swprintf( short_lnk, ARRAY_SIZE(short_lnk), L"%s\\s", base );
++        ok( CreateDirectoryW( long_dir, NULL ), "create long_dir failed: %lu\n", GetLastError() );
++        lh = CreateFileW( long_tgt, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++        ok( lh != INVALID_HANDLE_VALUE, "create long_tgt failed: %lu\n", GetLastError() );
++        CloseHandle( lh );
++        ok( CreateSymbolicLinkW( short_lnk, L"very_long_target_subdir_for_sizing_query\\long_target_filename_for_sizing.txt", 0 ),
++            "create short_lnk failed: %lu\n", GetLastError() );
++
++        lh = CreateFileW( short_lnk, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, 0, NULL );
++        ok( lh != INVALID_HANDLE_VALUE, "open short_lnk failed: %lu\n", GetLastError() );
++        status = NtQueryObject( lh, ObjectNameInformation, NULL, 0, &need );
++        ok( status == STATUS_INFO_LENGTH_MISMATCH && need > sizeof(*oni),
++            "sizing NtQueryObject got st=%#lx need=%lu\n", status, need );
++        oni = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, need );
++        ok( oni != NULL, "alloc oni failed\n" );
++        status = NtQueryObject( lh, ObjectNameInformation, oni, need, &need2 );
++        ok( status == STATUS_SUCCESS, "NtQueryObject with exact sizing buffer failed: %#lx (need=%lu need2=%lu)\n",
++            status, need, need2 );
++        ok( oni->Name.Buffer && wcsstr( oni->Name.Buffer, L"long_target_filename_for_sizing.txt" ) != NULL,
++            "NtQueryObject did not return resolved long target\n" );
++        HeapFree( GetProcessHeap(), 0, oni );
++        CloseHandle( lh );
++        ok( DeleteFileW( short_lnk ), "DeleteFileW(short_lnk) failed: %lu\n", GetLastError() );
++        ok( DeleteFileW( long_tgt ), "DeleteFileW(long_tgt) failed: %lu\n", GetLastError() );
++        ok( RemoveDirectoryW( long_dir ), "RemoveDirectoryW(long_dir) failed: %lu\n", GetLastError() );
 +    }
 +
 +    /* Protected-DACL two-token enforcement across SET / post-SET / retarget / DELETE */
@@ -724,6 +787,13 @@ index 9cd9044..350123e 100644
 +                ok( !status, "FSCTL_DELETE_REPARSE_POINT on protected sec_link2 failed: %#lx\n", status );
 +                CloseHandle( lh );
 +
++                /* Write content as privileged token, then verify restricted CREATE_ALWAYS does NOT truncate */
++                lh = CreateFileW( sec_link2, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                  NULL, OPEN_EXISTING, 0, NULL );
++                ok( lh != INVALID_HANDLE_VALUE, "privileged write open sec_link2 failed: %lu\n", GetLastError() );
++                ok( WriteFile( lh, "keep-me!", 8, &wr, NULL ) && wr == 8, "write sec_link2 content failed\n" );
++                CloseHandle( lh );
++
 +                ok( ImpersonateLoggedOnUser( imp_tok ), "impersonate for case 3\n" );
 +                rh = CreateFileW( sec_link2, FILE_WRITE_DATA,
 +                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -731,7 +801,25 @@ index 9cd9044..350123e 100644
 +                ok( rh == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
 +                    "restricted token opened sec_link2 after DELETE_REPARSE_POINT: h=%p err=%lu\n", rh, GetLastError() );
 +                if (rh != INVALID_HANDLE_VALUE) CloseHandle( rh );
++                rh = CreateFileW( sec_link2, GENERIC_WRITE,
++                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                  NULL, CREATE_ALWAYS, 0, NULL );
++                ok( rh == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
++                    "restricted token CREATE_ALWAYS opened sec_link2: h=%p err=%lu\n", rh, GetLastError() );
++                if (rh != INVALID_HANDLE_VALUE) CloseHandle( rh );
 +                ok( RevertToSelf(), "revert after case 3\n" );
++
++                /* Verify content was NOT truncated by the denied CREATE_ALWAYS */
++                {
++                    char vbuf[16];
++                    DWORD rd = 0;
++                    lh = CreateFileW( sec_link2, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                      NULL, OPEN_EXISTING, 0, NULL );
++                    ok( lh != INVALID_HANDLE_VALUE, "privileged verify open sec_link2 failed: %lu\n", GetLastError() );
++                    ok( ReadFile( lh, vbuf, sizeof(vbuf), &rd, NULL ) && rd == 8 && !memcmp( vbuf, "keep-me!", 8 ),
++                        "denied CREATE_ALWAYS truncated protected sec_link2 (rd=%lu)\n", rd );
++                    CloseHandle( lh );
++                }
 +
 +                ok( DeleteFileW( sec_link1 ), "DeleteFileW(sec_link1) failed: %lu\n", GetLastError() );
 +                ok( DeleteFileW( sec_link2 ), "DeleteFileW(sec_link2) failed: %lu\n", GetLastError() );
@@ -766,7 +854,7 @@ index 9cd9044..350123e 100644
  static void test_set_io_completion_ex(void)
  {
      HANDLE completion, completion_reserve, apc_reserve;
-@@ -7538,5 +8295,6 @@ START_TEST(file)
+@@ -7538,5 +8383,6 @@ START_TEST(file)
      test_flush_buffers_file();
      test_mailslot_name();
      test_reparse_points();
@@ -774,7 +862,7 @@ index 9cd9044..350123e 100644
      test_file_map_large_size();
  }
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index a818b15..1665095 100644
+index a818b15..90ef738 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
 @@ -1679,31 +1679,129 @@ static BOOL fd_is_mount_point( int fd, const struct stat *st )
@@ -2050,7 +2138,23 @@ index a818b15..1665095 100644
  NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_class,
                                 void *ptr, ULONG len, ULONG *used_len )
  {
-@@ -8670,6 +9723,38 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+@@ -8638,6 +9691,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+     case ObjectNameInformation:
+     {
+         OBJECT_NAME_INFORMATION *p = ptr;
++        ULONG raw_total = 0;
+ 
+         SERVER_START_REQ( get_object_name )
+         {
+@@ -8645,6 +9699,7 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
+             if (len > sizeof(*p) + sizeof(WCHAR))
+                 wine_server_set_reply( req, p + 1, len - sizeof(*p) - sizeof(WCHAR) );
+             status = wine_server_call( req );
++            raw_total = reply->total;
+             if (status == STATUS_SUCCESS)
+             {
+                 if (!reply->total)  /* no name */
+@@ -8670,6 +9725,77 @@ NTSTATUS WINAPI NtQueryObject( HANDLE handle, OBJECT_INFORMATION_CLASS info_clas
              }
          }
          SERVER_END_REQ;
@@ -2085,6 +2189,45 @@ index a818b15..1665095 100644
 +                }
 +            }
 +            free( unix_name );
++        }
++        else if ((status == STATUS_INFO_LENGTH_MISMATCH || status == STATUS_BUFFER_OVERFLOW) &&
++                 used_len && raw_total >= 7 * sizeof(WCHAR))
++        {
++            WCHAR *raw_buf = malloc( raw_total + sizeof(WCHAR) );
++            if (raw_buf)
++            {
++                unsigned int raw_status;
++                ULONG raw_res = 0;
++                SERVER_START_REQ( get_object_name )
++                {
++                    req->handle = wine_server_obj_handle( handle );
++                    wine_server_set_reply( req, raw_buf, raw_total );
++                    raw_status = wine_server_call( req );
++                    if (raw_status == STATUS_SUCCESS) raw_res = wine_server_reply_size( reply );
++                }
++                SERVER_END_REQ;
++                if (raw_status == STATUS_SUCCESS && raw_res >= 7 * sizeof(WCHAR) &&
++                    raw_buf[0] == '\\' && raw_buf[1] == '?' &&
++                    raw_buf[2] == '?' && raw_buf[3] == '\\' &&
++                    ((raw_buf[4] >= 'A' && raw_buf[4] <= 'Z') ||
++                     (raw_buf[4] >= 'a' && raw_buf[4] <= 'z')) &&
++                    raw_buf[5] == ':' && raw_buf[6] == '\\')
++                {
++                    char *unix_name = NULL;
++                    raw_buf[raw_res / sizeof(WCHAR)] = 0;
++                    if (!server_get_unix_name( handle, &unix_name ) && unix_name && unix_name[0] == '/')
++                    {
++                        WCHAR *resolved = resolve_final_nt_name( raw_buf, raw_res / sizeof(WCHAR), unix_name );
++                        if (resolved)
++                        {
++                            *used_len = sizeof(*p) + (wcslen( resolved ) + 1) * sizeof(WCHAR);
++                            free( resolved );
++                        }
++                    }
++                    free( unix_name );
++                }
++                free( raw_buf );
++            }
 +        }
          break;
      }
@@ -2152,7 +2295,7 @@ index 3c61802..0682da7 100644
                                 int *needs_close, enum server_fd_type *type, unsigned int *options );
  extern int wine_server_receive_fd( obj_handle_t *handle );
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..f8eb4f7 100644
+index b9e8bac..38fea2d 100644
 --- a/server/fd.c
 +++ b/server/fd.c
 @@ -154,6 +154,7 @@ struct fd
@@ -2258,7 +2401,14 @@ index b9e8bac..f8eb4f7 100644
  }
  
  /* close all pending file descriptors in the closed list */
-@@ -1757,12 +1839,20 @@ static unsigned int check_sharing( struct fd *fd, unsigned int access, unsigned
+@@ -1754,15 +1836,27 @@ static unsigned int check_sharing( struct fd *fd, unsigned int access, unsigned
+     unsigned int existing_access = 0;
+     struct fd *fd_ptr;
+ 
++    /* Enforce explicit Windows DACL (user.wine.sd) before sharing checks, FILE_DELETE_ON_CLOSE, or ftruncate(0) */
++    if (!(open_flags & O_EXCL) && !is_link_handle( fd ) && !check_fd_xattr_sd_access( fd->unix_fd, access ))
++        return STATUS_ACCESS_DENIED;
++
      fd->access = access;
      fd->sharing = sharing;
  
@@ -2284,7 +2434,7 @@ index b9e8bac..f8eb4f7 100644
      }
  
      if (((access & read_access) && !(existing_sharing & FILE_SHARE_READ)) ||
-@@ -1850,6 +1940,7 @@ static struct fd *alloc_fd_object(void)
+@@ -1850,6 +1944,7 @@ static struct fd *alloc_fd_object(void)
      fd->nt_namelen = 0;
      fd->cacheable  = 0;
      fd->fs_locks   = 1;
@@ -2292,7 +2442,7 @@ index b9e8bac..f8eb4f7 100644
      fd->poll_index = -1;
      fd->completion = NULL;
      fd->comp_flags = 0;
-@@ -1892,6 +1983,7 @@ struct fd *alloc_pseudo_fd( const struct fd_ops *fd_user_ops, struct object *use
+@@ -1892,6 +1987,7 @@ struct fd *alloc_pseudo_fd( const struct fd_ops *fd_user_ops, struct object *use
      fd->unix_fd    = -1;
      fd->cacheable  = 0;
      fd->fs_locks   = 0;
@@ -2300,7 +2450,7 @@ index b9e8bac..f8eb4f7 100644
      fd->poll_index = -1;
      fd->completion = NULL;
      fd->comp_flags = 0;
-@@ -1920,6 +2012,7 @@ struct fd *dup_fd_object( struct fd *orig, unsigned int access, unsigned int sha
+@@ -1920,6 +2016,7 @@ struct fd *dup_fd_object( struct fd *orig, unsigned int access, unsigned int sha
  
      fd->options    = options;
      fd->cacheable  = orig->cacheable;
@@ -2308,7 +2458,7 @@ index b9e8bac..f8eb4f7 100644
  
      if (orig->unix_name)
      {
-@@ -2100,7 +2193,9 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+@@ -2100,7 +2197,9 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
          (stat( name, &st ) ? errno == ENOENT : S_ISREG( st.st_mode )))
          unlink( name );
  
@@ -2319,7 +2469,7 @@ index b9e8bac..f8eb4f7 100644
      {
          if (access & FILE_UNIX_READ_ACCESS) rw_mode = O_RDWR;
          else rw_mode = O_WRONLY;
-@@ -2138,6 +2233,27 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+@@ -2138,6 +2237,27 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
                  goto skip_open_fail;
          }
  
@@ -2347,7 +2497,7 @@ index b9e8bac..f8eb4f7 100644
          if (fd->unix_fd == -1)
          {
              /* check for trailing slash on file path */
-@@ -2165,8 +2281,8 @@ skip_open_fail:
+@@ -2165,8 +2285,8 @@ skip_open_fail:
          fstat( fd->unix_fd, &st );
      *mode = st.st_mode;
  
@@ -2358,7 +2508,7 @@ index b9e8bac..f8eb4f7 100644
      {
          unsigned int err;
          struct inode *inode = get_inode( st.st_dev, st.st_ino, fd->unix_fd );
-@@ -2191,17 +2307,18 @@ skip_open_fail:
+@@ -2191,17 +2311,18 @@ skip_open_fail:
          closed_fd->disp_flags = 0;
          fd->inode = inode;
          fd->closed = closed_fd;
@@ -2380,13 +2530,36 @@ index b9e8bac..f8eb4f7 100644
          {
              set_error( STATUS_FILE_IS_A_DIRECTORY );
              goto error;
-@@ -2632,6 +2749,107 @@ static int xattr_fremove( int filedes, const char *name )
+@@ -2632,6 +2753,145 @@ static int xattr_fremove( int filedes, const char *name )
  #endif
  }
  
++static void rebind_single_fd( struct fd *target, struct inode *new_inode, int new_unix_fd, char *new_unix_name )
++{
++    if (target->poll_index != -1) set_fd_events( target, -1 );
++    remove_fd_locks( target );
++    list_remove( &target->inode_entry );
++    if (target->unix_fd != -1) close( target->unix_fd );
++    if (target->inode) release_object( target->inode );
++    free( target->unix_name );
++    target->unix_fd = target->closed->unix_fd = new_unix_fd;
++    target->unix_name = target->closed->unix_name = new_unix_name;
++    target->inode = (struct inode *)grab_object( new_inode );
++    target->cacheable = 0;
++    if (target->user)
++    {
++        free( target->user->sd );
++        target->user->sd = NULL;
++    }
++    list_add_head( &new_inode->open, &target->inode_entry );
++}
++
 +static int fd_rebind( struct fd *fd, int new_fd, const struct stat *new_st, char *new_name )
 +{
++    struct inode *old_inode = fd->inode;
 +    struct inode *new_inode;
++    char *old_name = NULL;
++    int rebind_peers;
 +
 +    if (!fd->closed)
 +    {
@@ -2401,22 +2574,37 @@ index b9e8bac..f8eb4f7 100644
 +        free( new_name );
 +        return 0;
 +    }
-+    if (fd->poll_index != -1) set_fd_events( fd, -1 );
-+    remove_fd_locks( fd );
-+    list_remove( &fd->inode_entry );
-+    if (fd->unix_fd != -1) close( fd->unix_fd );
-+    if (fd->inode) release_object( fd->inode );
-+    free( fd->unix_name );
-+    fd->unix_fd = fd->closed->unix_fd = new_fd;
-+    fd->unix_name = fd->closed->unix_name = new_name;
-+    fd->inode = new_inode;
-+    fd->cacheable = 0;
-+    if (fd->user)
++
++    rebind_peers = old_inode && old_inode != new_inode &&
++                   (fd->options & FILE_OPEN_REPARSE_POINT) && fd->unix_name;
++    if (rebind_peers)
 +    {
-+        free( fd->user->sd );
-+        fd->user->sd = NULL;
++        old_name = strdup( fd->unix_name );
++        grab_object( old_inode );
 +    }
-+    list_add_head( &new_inode->open, &fd->inode_entry );
++
++    rebind_single_fd( fd, new_inode, new_fd, new_name );
++
++    if (old_name)
++    {
++        struct fd *peer, *next;
++        LIST_FOR_EACH_ENTRY_SAFE( peer, next, &old_inode->open, struct fd, inode_entry )
++        {
++            int peer_fd;
++            char *peer_name;
++            if (peer == fd || !peer->closed) continue;
++            if (!(peer->options & FILE_OPEN_REPARSE_POINT) || !peer->unix_name) continue;
++            if (strcmp( peer->unix_name, old_name )) continue;
++            peer_fd = dup( new_fd );
++            if (peer_fd == -1) continue;
++            peer_name = strdup( new_name );
++            if (!peer_name) { close( peer_fd ); continue; }
++            rebind_single_fd( peer, new_inode, peer_fd, peer_name );
++        }
++        free( old_name );
++    }
++    if (rebind_peers) release_object( old_inode );
++    release_object( new_inode );
 +    return 1;
 +}
 +
@@ -2488,7 +2676,7 @@ index b9e8bac..f8eb4f7 100644
  static void set_reparse_point( struct fd *fd, struct async *async )
  {
      const REPARSE_DATA_BUFFER *data = get_req_data();
-@@ -2651,10 +2869,10 @@ static void set_reparse_point( struct fd *fd, struct async *async )
+@@ -2651,10 +2911,10 @@ static void set_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -2501,7 +2689,7 @@ index b9e8bac..f8eb4f7 100644
          return;
      }
  
-@@ -2754,13 +2972,6 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
+@@ -2754,13 +3014,6 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -2515,7 +2703,7 @@ index b9e8bac..f8eb4f7 100644
      if (get_req_data_size() != sizeof(REPARSE_DATA_BUFFER) || data->ReparseDataLength)
      {
          set_error( STATUS_IO_REPARSE_DATA_INVALID );
-@@ -2773,6 +2984,63 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
+@@ -2773,6 +3026,63 @@ static void delete_reparse_point( struct fd *fd, struct async *async )
          return;
      }
  
@@ -2579,7 +2767,7 @@ index b9e8bac..f8eb4f7 100644
      if (!(base_name = mem_alloc( len )))
          return;
      memcpy( base_name, fd->unix_name, len - 1 );
-@@ -3513,6 +3781,241 @@ DECL_HANDLER(set_fd_name_info)
+@@ -3513,6 +3823,241 @@ DECL_HANDLER(set_fd_name_info)
      if (root_fd) release_object( root_fd );
  }
  
@@ -2822,7 +3010,7 @@ index b9e8bac..f8eb4f7 100644
  DECL_HANDLER(set_fd_eof_info)
  {
 diff --git a/server/file.c b/server/file.c
-index d1bdc71..746f73d 100644
+index d1bdc71..47e89c4 100644
 --- a/server/file.c
 +++ b/server/file.c
 @@ -103,6 +103,7 @@ struct file
@@ -2833,31 +3021,27 @@ index d1bdc71..746f73d 100644
  static struct security_descriptor *file_get_sd( struct object *obj );
  static int file_set_sd( struct object *obj, const struct security_descriptor *sd, unsigned int set_info );
  static struct object *file_lookup_name( struct object *obj, struct unicode_str *name,
-@@ -378,6 +379,23 @@ static struct object *create_file( struct fd *root, const char *nameptr, data_si
-     else
-         obj = create_file_obj( fd, access, mode, sd );
+@@ -529,13 +530,44 @@ static struct security_descriptor *get_xattr_sd( int fd )
+     return sd;
+ }
  
-+    /* Enforce explicit Windows DACLs (user.wine.sd) on existing files/dirs/reparse placeholders */
-+    if (obj && !sd && create != FILE_CREATE && !is_fd_symlink_handle( fd, NULL, NULL ))
-+    {
-+        struct security_descriptor *xattr_sd = get_xattr_sd( get_unix_fd( fd ) );
-+        if (xattr_sd)
-+        {
-+            unsigned int check_access = access;
-+            free( obj->sd );
-+            obj->sd = xattr_sd;
-+            if (!check_object_access( NULL, obj, &check_access ))
-+            {
-+                release_object( obj );
-+                obj = NULL;
-+            }
-+        }
-+    }
++int check_fd_xattr_sd_access( int unix_fd, unsigned int access )
++{
++    struct security_descriptor *xattr_sd;
++    unsigned int mapped;
++    int ret;
 +
-     release_object( fd );
- 
- done:
-@@ -534,8 +552,24 @@ struct security_descriptor *get_file_sd( struct object *obj, struct fd *fd, mode
++    if (unix_fd == -1) return 1;
++    xattr_sd = get_xattr_sd( unix_fd );
++    if (!xattr_sd) return 1;
++    mapped = map_access( access, &file_type.mapping );
++    ret = token_check_sd_access( NULL, xattr_sd, &file_type.mapping, mapped );
++    free( xattr_sd );
++    return ret;
++}
++
+ struct security_descriptor *get_file_sd( struct object *obj, struct fd *fd, mode_t *mode,
+                                          uid_t *uid )
  {
      int unix_fd = get_unix_fd( fd );
      struct stat st;
@@ -2882,7 +3066,7 @@ index d1bdc71..746f73d 100644
      if (unix_fd == -1 || fstat( unix_fd, &st ) == -1)
          return obj->sd;
  
-@@ -659,7 +693,13 @@ int set_file_sd( struct object *obj, struct fd *fd, mode_t *mode, uid_t *uid,
+@@ -659,7 +691,13 @@ int set_file_sd( struct object *obj, struct fd *fd, mode_t *mode, uid_t *uid,
      struct stat st;
      mode_t new_mode;
  
@@ -2897,7 +3081,7 @@ index d1bdc71..746f73d 100644
      if (!obj->sd) get_file_sd( obj, fd, mode, uid );
  
      /* calculate the new sd, save to a temporary variable before assigning */
-@@ -712,6 +752,7 @@ int set_file_sd( struct object *obj, struct fd *fd, mode_t *mode, uid_t *uid,
+@@ -712,6 +750,7 @@ int set_file_sd( struct object *obj, struct fd *fd, mode_t *mode, uid_t *uid,
  
          /* extended attributes are set after the file mode, to ensure it stays in sync */
          set_xattr_sd( unix_fd, new_sd );
@@ -2906,15 +3090,16 @@ index d1bdc71..746f73d 100644
          free( obj->sd );
          obj->sd = new_sd;
 diff --git a/server/file.h b/server/file.h
-index d516681..bdf9bd1 100644
+index d516681..14c1813 100644
 --- a/server/file.h
 +++ b/server/file.h
-@@ -171,6 +171,8 @@ extern void file_set_error(void);
+@@ -171,6 +171,9 @@ extern void file_set_error(void);
  extern struct security_descriptor *mode_to_sd( mode_t mode, const struct sid *user, const struct sid *group );
  extern mode_t sd_to_mode( const struct security_descriptor *sd, const struct sid *owner );
  extern int is_file_executable( const char *name );
 +extern int is_fd_symlink_handle( struct fd *fd, mode_t *mode, uid_t *uid );
 +extern void set_fd_explicit_sd( struct fd *fd );
++extern int check_fd_xattr_sd_access( int unix_fd, unsigned int access );
  extern int set_file_sd( struct object *obj, struct fd *fd, mode_t *mode, uid_t *uid,
                          const struct security_descriptor *sd, unsigned int set_info );
  extern struct security_descriptor *get_file_sd( struct object *obj, struct fd *fd, mode_t *mode,
@@ -2937,3 +3122,42 @@ index 164805d..1bcf080 100644
  /* set fd eof information */
  @REQ(set_fd_eof_info)
      obj_handle_t handle;        /* handle to a file or directory */
+diff --git a/server/security.h b/server/security.h
+index f4dff67..d75514c 100644
+--- a/server/security.h
++++ b/server/security.h
+@@ -122,6 +122,8 @@ static inline struct ace *set_ace( struct ace *ace, const struct sid *sid, unsig
+ extern void security_set_thread_token( struct thread *thread, obj_handle_t handle );
+ extern const struct sid *security_unix_uid_to_sid( uid_t uid );
+ extern int check_object_access( struct token *token, struct object *obj, unsigned int *access );
++extern int token_check_sd_access( struct token *token, const struct security_descriptor *sd,
++                                  const struct generic_map *mapping, unsigned int access );
+ 
+ static inline int thread_single_check_privilege( struct thread *thread, struct luid priv )
+ {
+diff --git a/server/token.c b/server/token.c
+index 0abdf6b..c410f4b 100644
+--- a/server/token.c
++++ b/server/token.c
+@@ -1117,6 +1117,21 @@ int check_object_access(struct token *token, struct object *obj, unsigned int *a
+     return res;
+ }
+ 
++int token_check_sd_access( struct token *token, const struct security_descriptor *sd,
++                           const struct generic_map *mapping, unsigned int access )
++{
++    unsigned int granted = 0, status = STATUS_SUCCESS;
++    int res;
++
++    if (!sd) return TRUE;
++    if (!token)
++        token = current->token ? current->token : current->process->token;
++    res = token_access_check( token, sd, access, NULL, NULL, mapping, &granted, &status ) == STATUS_SUCCESS &&
++          status == STATUS_SUCCESS;
++    if (!res) set_error( STATUS_ACCESS_DENIED );
++    return res;
++}
++
+ 
+ /* create a security token */
+ DECL_HANDLER(create_token)
