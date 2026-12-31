@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Randy Northrup
  *
- * Verifies the universal Win32 APIs implemented natively in Wine (patch 106) work in both 64-bit
- * and 32-bit processes without any AppInit or ole32 shim loaded (issue #198). Used by run.sh.
+ * Verifies the universal Win32 APIs implemented natively in Wine (patches 106, 128) work in both 64-bit
+ * and 32-bit processes without any AppInit or ole32 shim loaded (issues #198, #349). Used by run.sh.
  */
 #include <stdio.h>
+#include <string.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <oleacc.h>
 
 typedef BOOL (WINAPI *pCalculatePopupWindowPosition)(const POINT *, const SIZE *, UINT, RECT *, RECT *);
@@ -65,8 +67,178 @@ static BOOL probe_nc_dpi_in_nccreate(pSetThreadDpiAwarenessContext set_ctx, DPI_
     return g_nc_dpi_called && (g_nc_dpi_ret == expect_ret) && (g_nc_dpi_err == 0x4321);
 }
 
+static int run_d3dkmt_child(const WCHAR *ready_name, const WCHAR *go_name, const WCHAR *done_name)
+{
+    HMODULE g32 = LoadLibraryW(L"gdi32.dll");
+    pD3DKMTSetProcessSchedulingPriorityClass fn_set =
+        (pD3DKMTSetProcessSchedulingPriorityClass)(void *)GetProcAddress(g32, "D3DKMTSetProcessSchedulingPriorityClass");
+    pD3DKMTGetProcessSchedulingPriorityClass fn_get =
+        (pD3DKMTGetProcessSchedulingPriorityClass)(void *)GetProcAddress(g32, "D3DKMTGetProcessSchedulingPriorityClass");
+    HANDLE ev_ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, ready_name);
+    HANDLE ev_go = OpenEventW(SYNCHRONIZE, FALSE, go_name);
+    HANDLE ev_done = OpenEventW(EVENT_MODIFY_STATE, FALSE, done_name);
+    LONG prio = -1;
+    int rc = 1;
+
+    if (!fn_set || !fn_get || !ev_ready || !ev_go || !ev_done) goto out;
+    if (fn_get(GetCurrentProcess(), &prio) != 0 || prio != 2) goto out;
+    SetEvent(ev_ready);
+    if (WaitForSingleObject(ev_go, 10000) != WAIT_OBJECT_0) goto out;
+    /* Must see HIGH (4) assigned remotely by parent via a PROCESS_SET_INFORMATION-only handle. */
+    prio = -1;
+    if (fn_get(GetCurrentProcess(), &prio) != 0 || prio != 4) goto out;
+    /* Update self to IDLE (0) so parent can observe the cross-process update back. */
+    if (fn_set(GetCurrentProcess(), 0) != 0) goto out;
+    SetEvent(ev_done);
+    rc = 0;
+out:
+    if (ev_ready) CloseHandle(ev_ready);
+    if (ev_go) CloseHandle(ev_go);
+    if (ev_done) CloseHandle(ev_done);
+    return rc;
+}
+
+static BOOL test_d3dkmt_cross_process(pD3DKMTSetProcessSchedulingPriorityClass fn_set,
+                                      pD3DKMTGetProcessSchedulingPriorityClass fn_get)
+{
+    WCHAR exe[MAX_PATH];
+    WCHAR ev_ready_name[64], ev_go_name[64], ev_done_name[64];
+    WCHAR cmdline[MAX_PATH + 256];
+    HANDLE ev_ready = NULL, ev_go = NULL, ev_done = NULL;
+    HANDLE h_set_only = NULL, h_qry_only = NULL;
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    DWORD pid = GetCurrentProcessId();
+    DWORD child_rc = 99;
+    LONG self_prio = -1, child_prio = -1, tmp = 55;
+    BOOL ok = FALSE;
+
+    if (!fn_set || !fn_get || !GetModuleFileNameW(NULL, exe, MAX_PATH)) return FALSE;
+    swprintf(ev_ready_name, 64, L"NeoDeskD3dkmtReady_%lu", (unsigned long)pid);
+    swprintf(ev_go_name, 64, L"NeoDeskD3dkmtGo_%lu", (unsigned long)pid);
+    swprintf(ev_done_name, 64, L"NeoDeskD3dkmtDone_%lu", (unsigned long)pid);
+
+    ev_ready = CreateEventW(NULL, TRUE, FALSE, ev_ready_name);
+    ev_go = CreateEventW(NULL, TRUE, FALSE, ev_go_name);
+    ev_done = CreateEventW(NULL, TRUE, FALSE, ev_done_name);
+    if (!ev_ready || !ev_go || !ev_done) goto out;
+
+    /* Set parent to BELOW_NORMAL (1) so cross-process calls cannot confuse parent and child state. */
+    if (fn_set(GetCurrentProcess(), 1) != 0) goto out;
+
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+    swprintf(cmdline, MAX_PATH + 256, L"\"%ls\" --child-d3dkmt %ls %ls %ls",
+             exe, ev_ready_name, ev_go_name, ev_done_name);
+    if (!CreateProcessW(exe, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) goto out;
+
+    if (WaitForSingleObject(ev_ready, 10000) != WAIT_OBJECT_0) goto wait_child;
+
+    h_set_only = OpenProcess(PROCESS_SET_INFORMATION, FALSE, pi.dwProcessId);
+    h_qry_only = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pi.dwProcessId);
+    if (!h_set_only || !h_qry_only) goto wait_child;
+
+    /* Set child to HIGH (4) through a PROCESS_SET_INFORMATION-only handle; parent must remain 1. */
+    if (fn_set(h_set_only, 4) != 0) goto wait_child;
+    if (fn_get(h_set_only, &tmp) != (LONG)0xC0000022 || tmp != 55) goto wait_child;
+    if (fn_set(h_qry_only, 3) != (LONG)0xC0000022) goto wait_child;
+    if (fn_get(GetCurrentProcess(), &self_prio) != 0 || self_prio != 1) goto wait_child;
+    if (fn_get(h_qry_only, &child_prio) != 0 || child_prio != 4) goto wait_child;
+
+    /* Wake child; child asserts GetCurrentProcess() == 4, then sets self to IDLE (0). */
+    SetEvent(ev_go);
+    if (WaitForSingleObject(ev_done, 10000) != WAIT_OBJECT_0) goto wait_child;
+    child_prio = -1;
+    if (fn_get(h_qry_only, &child_prio) != 0 || child_prio != 0) goto wait_child;
+
+wait_child:
+    SetEvent(ev_go);
+    if (WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0 &&
+        GetExitCodeProcess(pi.hProcess, &child_rc) && child_rc == 0 && child_prio == 0)
+        ok = TRUE;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+out:
+    if (h_set_only) CloseHandle(h_set_only);
+    if (h_qry_only) CloseHandle(h_qry_only);
+    if (ev_ready) CloseHandle(ev_ready);
+    if (ev_go) CloseHandle(ev_go);
+    if (ev_done) CloseHandle(ev_done);
+    return ok;
+}
+
+/* Minimal Vulkan 1.0 structs for verifying win32u_vkCreateDevice applies process GPU priority cleanly. */
+typedef struct { int sType; const void *pNext; unsigned int flags; const void *pApp; unsigned int layerCount; const char *const *layers; unsigned int extCount; const char *const *exts; } MiniVkInstanceCreateInfo;
+typedef struct { int sType; const void *pNext; unsigned int flags; unsigned int queueFamilyIndex; unsigned int queueCount; const float *pQueuePriorities; } MiniVkDeviceQueueCreateInfo;
+typedef struct { int sType; const void *pNext; unsigned int flags; unsigned int queueCreateInfoCount; const MiniVkDeviceQueueCreateInfo *pQueueCreateInfos; unsigned int layerCount; const char *const *layers; unsigned int extCount; const char *const *exts; const void *pEnabledFeatures; } MiniVkDeviceCreateInfo;
+typedef int (WINAPI *pVkCreateInstance)(const MiniVkInstanceCreateInfo *, const void *, void **);
+typedef void (WINAPI *pVkDestroyInstance)(void *, const void *);
+typedef int (WINAPI *pVkEnumeratePhysicalDevices)(void *, unsigned int *, void **);
+typedef int (WINAPI *pVkCreateDevice)(void *, const MiniVkDeviceCreateInfo *, const void *, void **);
+typedef void (WINAPI *pVkDestroyDevice)(void *, const void *);
+
+static BOOL test_d3dkmt_vulkan_device(pD3DKMTSetProcessSchedulingPriorityClass fn_set)
+{
+    HMODULE vk = LoadLibraryW(L"vulkan-1.dll");
+    if (!vk) return TRUE; /* No Vulkan loader in minimal environment */
+    pVkCreateInstance fn_ci = (pVkCreateInstance)(void *)GetProcAddress(vk, "vkCreateInstance");
+    pVkDestroyInstance fn_di = (pVkDestroyInstance)(void *)GetProcAddress(vk, "vkDestroyInstance");
+    pVkEnumeratePhysicalDevices fn_epd = (pVkEnumeratePhysicalDevices)(void *)GetProcAddress(vk, "vkEnumeratePhysicalDevices");
+    pVkCreateDevice fn_cd = (pVkCreateDevice)(void *)GetProcAddress(vk, "vkCreateDevice");
+    pVkDestroyDevice fn_dd = (pVkDestroyDevice)(void *)GetProcAddress(vk, "vkDestroyDevice");
+    if (!fn_ci || !fn_di || !fn_epd || !fn_cd || !fn_dd) return TRUE;
+
+    MiniVkInstanceCreateInfo ici;
+    memset(&ici, 0, sizeof(ici));
+    ici.sType = 1; /* VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO */
+    void *inst = NULL;
+    if (fn_ci(&ici, NULL, &inst) != 0 || !inst) return TRUE;
+
+    unsigned int count = 0;
+    void *phys[8];
+    BOOL ok = TRUE;
+    if (fn_epd(inst, &count, NULL) == 0 && count > 0) {
+        if (count > 8) count = 8;
+        if (fn_epd(inst, &count, phys) == 0 && count > 0) {
+            float qprio = 1.0f;
+            MiniVkDeviceQueueCreateInfo qci;
+            memset(&qci, 0, sizeof(qci));
+            qci.sType = 2; /* VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO */
+            qci.queueFamilyIndex = 0;
+            qci.queueCount = 1;
+            qci.pQueuePriorities = &qprio;
+            MiniVkDeviceCreateInfo dci;
+            memset(&dci, 0, sizeof(dci));
+            dci.sType = 3; /* VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO */
+            dci.queueCreateInfoCount = 1;
+            dci.pQueueCreateInfos = &qci;
+
+            /* Exercise both LOW (IDLE=0) and elevated HIGH (4, with automatic NOT_PERMITTED fallback). */
+            LONG classes[2] = { 0, 4 };
+            for (int i = 0; i < 2; i++) {
+                void *dev = NULL;
+                if (fn_set(GetCurrentProcess(), classes[i]) != 0) { ok = FALSE; break; }
+                if (fn_cd(phys[0], &dci, NULL, &dev) != 0 || !dev) { ok = FALSE; break; }
+                fn_dd(dev, NULL);
+            }
+            fn_set(GetCurrentProcess(), 2);
+        }
+    }
+    fn_di(inst, NULL);
+    return ok;
+}
+
 int main(void)
 {
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc == 5 && wcscmp(argv[1], L"--child-d3dkmt") == 0) {
+        int rc = run_d3dkmt_child(argv[2], argv[3], argv[4]);
+        LocalFree(argv);
+        return rc;
+    }
+    if (argv) LocalFree(argv);
     int fails = 0;
     HWND w = CreateWindowExW(0, L"STATIC", L"native", 0, 0, 0, 40, 40, HWND_MESSAGE, NULL, NULL, NULL);
     HMODULE u32 = GetModuleHandleW(L"user32.dll");
@@ -300,11 +472,14 @@ int main(void)
     if (h_lim) CloseHandle(h_lim);
     if (h_qry) CloseHandle(h_qry);
 
-    BOOL prio_ok = prio_init && prio_range && prio_bad_class && prio_bad_hdl && prio_access;
+    BOOL prio_xproc = test_d3dkmt_cross_process(fn_set_prio, fn_get_prio);
+    BOOL prio_vk = test_d3dkmt_vulkan_device(fn_set_prio);
+
+    BOOL prio_ok = prio_init && prio_range && prio_bad_class && prio_bad_hdl && prio_access && prio_xproc && prio_vk;
     printf("D3DKMTProcessSchedulingPriorityClass: %s\n", prio_ok ? "ok" : "FAIL");
     if (!prio_ok) {
-        printf("  init=%d range=%d bad_cls=%d bad_hdl=%d access=%d\n",
-               prio_init, prio_range, prio_bad_class, prio_bad_hdl, prio_access);
+        printf("  init=%d range=%d bad_cls=%d bad_hdl=%d access=%d xproc=%d vk=%d\n",
+               prio_init, prio_range, prio_bad_class, prio_bad_hdl, prio_access, prio_xproc, prio_vk);
         fails++;
     }
 

@@ -22,8 +22,8 @@ trap cleanup EXIT
 x86_64-w64-mingw32-gcc -Wall -Wextra -Werror "$SOURCES/window-threads.c" -o "$WORK/window-threads.exe"
 x86_64-w64-mingw32-gcc -Wall -Wextra -Werror "$SOURCES/appinit-without-ole32.c" -luser32 -o "$WORK/appinit-without-ole32.exe"
 x86_64-w64-mingw32-gcc -Wall -Wextra -Werror "$SOURCES/appinit-with-ole32.c" -luser32 -lole32 -o "$WORK/appinit-with-ole32.exe"
-x86_64-w64-mingw32-gcc -Wall -Wextra -Werror "$SOURCES/native-win32-apis.c" -luser32 -lgdi32 -loleacc -luuid -o "$WORK/native-win32-apis-64.exe"
-i686-w64-mingw32-gcc -Wall -Wextra -Werror "$SOURCES/native-win32-apis.c" -luser32 -lgdi32 -loleacc -luuid -o "$WORK/native-win32-apis-32.exe"
+x86_64-w64-mingw32-gcc -Wall -Wextra -Werror "$SOURCES/native-win32-apis.c" -luser32 -lgdi32 -lshell32 -loleacc -luuid -o "$WORK/native-win32-apis-64.exe"
+i686-w64-mingw32-gcc -Wall -Wextra -Werror "$SOURCES/native-win32-apis.c" -luser32 -lgdi32 -lshell32 -loleacc -luuid -o "$WORK/native-win32-apis-32.exe"
 
 timeout 60 "$WINE" wineboot --init
 cp --remove-destination "$SHIMS"/{ole32,ole32_wine,neodesk_compat_shim}.dll "$WINEPREFIX/drive_c/windows/system32/"

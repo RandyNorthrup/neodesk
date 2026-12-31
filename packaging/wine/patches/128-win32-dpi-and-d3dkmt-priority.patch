@@ -1,9 +1,10 @@
 From: Randy Northrup <randy@neodesk.org>
-Subject: [PATCH] win32u, wow64win, user32, gdi32: Implement EnableNonClientDpiScaling, InheritWindowMonitor, and D3DKMT process scheduling priority APIs (#349)
+Subject: [PATCH] server, win32u, wow64win, user32, gdi32: Implement EnableNonClientDpiScaling, InheritWindowMonitor, and D3DKMT process scheduling priority APIs (#349)
 
 Implements the Win32 DPI and D3DKMT process scheduling priority APIs
-natively in Wine for both 64-bit and 32-bit WoW64 processes, matching
-Windows 11 (10.0.26300) measurements:
+natively in Wine for both 64-bit and 32-bit WoW64 processes, backed by
+wineserver process-owned state and connected to host Vulkan queue global
+priority scheduling, matching Windows 11 (10.0.26300) measurements:
 
 - EnableNonClientDpiScaling (user32 -> NtUserEnableNonClientDpiScaling):
   tracks WM_NCCREATE dispatch via WIN_IN_NCCREATE and returns TRUE (with
@@ -20,12 +21,19 @@ Windows 11 (10.0.26300) measurements:
   propagating any monitor override and returning TRUE with LastError
   unchanged.
 - D3DKMTSetProcessSchedulingPriorityClass / GetProcessSchedulingPriorityClass
-  (gdi32 -> NtGdiDdDDISet/GetProcessSchedulingPriorityClass):
-  validates process handle (STATUS_INVALID_HANDLE before class check,
-  STATUS_OBJECT_TYPE_MISMATCH for non-process handles, STATUS_ACCESS_DENIED
-  when PROCESS_QUERY_INFORMATION / PROCESS_SET_INFORMATION is missing),
-  validates priority class 0..=5 (STATUS_INVALID_PARAMETER, leaving stored
-  class unchanged), defaults to NORMAL (2), and preserves GetLastError.
+  (gdi32 -> win32u -> wineserver process->gpu_priority -> win32u Vulkan):
+  stores per-process GPU scheduling priority directly on struct process
+  in wineserver (initialized to NORMAL=2), with get_process_gpu_priority
+  and set_process_gpu_priority appended at the end of server/protocol.def
+  so existing request numbers stay unchanged. Enforces Windows 11 handle
+  and access checks (STATUS_INVALID_HANDLE before range check,
+  STATUS_OBJECT_TYPE_MISMATCH for thread handles, STATUS_ACCESS_DENIED
+  without PROCESS_QUERY_INFORMATION / PROCESS_SET_INFORMATION,
+  STATUS_INVALID_PARAMETER for classes outside 0..=5), supports full
+  cross-process set/get across processes, preserves GetLastError, and
+  applies non-default priorities to host Vulkan device queues via
+  VK_KHR_global_priority / VK_EXT_global_priority in win32u_vkCreateDevice
+  (with graceful fallback on VK_ERROR_NOT_PERMITTED).
 - D3DKMTSetProcessSchedulingPriorityBand / GetProcessSchedulingPriorityBand
   (gdi32 -> NtGdiDdDDISet/GetProcessSchedulingPriorityBand):
   single pointer parameter (4 bytes on 32-bit stdcall) returning
@@ -93,64 +101,21 @@ Windows 11 (10.0.26300) measurements:
  # @ stub InitializeInputDeviceInjection
 --- a/dlls/win32u/d3dkmt.c
 +++ b/dlls/win32u/d3dkmt.c
-@@ -818,6 +818,152 @@
+@@ -818,6 +818,81 @@
      return STATUS_SUCCESS;
  }
  
-+struct process_sched_priority
++D3DKMT_SCHEDULINGPRIORITYCLASS get_current_process_gpu_priority(void)
 +{
-+    DWORD pid;
-+    D3DKMT_SCHEDULINGPRIORITYCLASS priority;
-+};
++    D3DKMT_SCHEDULINGPRIORITYCLASS cur = D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL;
 +
-+static struct process_sched_priority process_sched_priorities[64];
-+static size_t process_sched_priority_count;
-+static size_t process_sched_priority_next;
-+
-+static NTSTATUS validate_sched_process( HANDLE process, ACCESS_MASK access, DWORD *pid_out )
-+{
-+    NTSTATUS status;
-+    DWORD pid = 0;
-+
-+    if (process == GetCurrentProcess())
++    SERVER_START_REQ( get_process_gpu_priority )
 +    {
-+        *pid_out = GetCurrentProcessId();
-+        return STATUS_SUCCESS;
-+    }
-+    if (!process) return STATUS_INVALID_HANDLE;
-+
-+    SERVER_START_REQ( get_process_info )
-+    {
-+        req->handle = wine_server_obj_handle( process );
-+        status = wine_server_call( req );
-+        if (!status) pid = reply->pid;
++        req->handle = wine_server_obj_handle( GetCurrentProcess() );
++        if (!wine_server_call( req )) cur = reply->priority;
 +    }
 +    SERVER_END_REQ;
-+    if (status && status != STATUS_ACCESS_DENIED) return status;
-+
-+    if (access == PROCESS_SET_INFORMATION)
-+    {
-+        SERVER_START_REQ( set_process_info )
-+        {
-+            req->handle = wine_server_obj_handle( process );
-+            req->mask = 0;
-+            status = wine_server_call( req );
-+        }
-+        SERVER_END_REQ;
-+        if (status) return status;
-+        *pid_out = pid;
-+        return STATUS_SUCCESS;
-+    }
-+
-+    if (status) return status;
-+    {
-+        OBJECT_BASIC_INFORMATION info;
-+        status = NtQueryObject( process, ObjectBasicInformation, &info, sizeof(info), NULL );
-+        if (status) return status;
-+        if (!(info.GrantedAccess & access)) return STATUS_ACCESS_DENIED;
-+    }
-+    *pid_out = pid;
-+    return STATUS_SUCCESS;
++    return cur;
 +}
 +
 +/******************************************************************************
@@ -159,41 +124,19 @@ Windows 11 (10.0.26300) measurements:
 +NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS priority )
 +{
 +    NTSTATUS status;
-+    DWORD pid;
-+    size_t i;
 +
 +    TRACE( "(%p, %d)\n", process, priority );
 +
-+    if ((status = validate_sched_process( process, PROCESS_SET_INFORMATION, &pid ))) return status;
-+    if ((int)priority < D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE ||
-+        (int)priority > D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME)
-+        return STATUS_INVALID_PARAMETER;
-+    if (!pid) return STATUS_SUCCESS;
++    if (!process) return STATUS_INVALID_HANDLE;
 +
-+    pthread_mutex_lock( &d3dkmt_lock );
-+    for (i = 0; i < process_sched_priority_count; i++)
++    SERVER_START_REQ( set_process_gpu_priority )
 +    {
-+        if (process_sched_priorities[i].pid == pid)
-+        {
-+            process_sched_priorities[i].priority = priority;
-+            pthread_mutex_unlock( &d3dkmt_lock );
-+            return STATUS_SUCCESS;
-+        }
++        req->handle = wine_server_obj_handle( process );
++        req->priority = priority;
++        status = wine_server_call( req );
 +    }
-+    if (process_sched_priority_count < ARRAY_SIZE(process_sched_priorities))
-+    {
-+        process_sched_priorities[process_sched_priority_count].pid = pid;
-+        process_sched_priorities[process_sched_priority_count].priority = priority;
-+        process_sched_priority_count++;
-+    }
-+    else
-+    {
-+        size_t slot = process_sched_priority_next++ % ARRAY_SIZE(process_sched_priorities);
-+        process_sched_priorities[slot].pid = pid;
-+        process_sched_priorities[slot].priority = priority;
-+    }
-+    pthread_mutex_unlock( &d3dkmt_lock );
-+    return STATUS_SUCCESS;
++    SERVER_END_REQ;
++    return status;
 +}
 +
 +/******************************************************************************
@@ -203,26 +146,20 @@ Windows 11 (10.0.26300) measurements:
 +{
 +    D3DKMT_SCHEDULINGPRIORITYCLASS cur = D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL;
 +    NTSTATUS status;
-+    DWORD pid;
-+    size_t i;
 +
 +    TRACE( "(%p, %p)\n", process, priority );
 +
 +    if (!priority) return STATUS_INVALID_PARAMETER;
-+    if ((status = validate_sched_process( process, PROCESS_QUERY_INFORMATION, &pid ))) return status;
++    if (!process) return STATUS_INVALID_HANDLE;
 +
-+    pthread_mutex_lock( &d3dkmt_lock );
-+    for (i = 0; i < process_sched_priority_count; i++)
++    SERVER_START_REQ( get_process_gpu_priority )
 +    {
-+        if (process_sched_priorities[i].pid == pid)
-+        {
-+            cur = process_sched_priorities[i].priority;
-+            break;
-+        }
++        req->handle = wine_server_obj_handle( process );
++        if (!(status = wine_server_call( req ))) cur = reply->priority;
 +    }
-+    pthread_mutex_unlock( &d3dkmt_lock );
-+    *priority = cur;
-+    return STATUS_SUCCESS;
++    SERVER_END_REQ;
++    if (!status) *priority = cur;
++    return status;
 +}
 +
 +/******************************************************************************
@@ -269,6 +206,122 @@ Windows 11 (10.0.26300) measurements:
      if (!(dpi = get_dpi_for_window( hwnd ))) return 0;
      return dpi;
  }
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -1176,6 +1176,93 @@
+     device->queue_count += create_info->queueCount;
+ }
+ 
++static VkQueueGlobalPriority map_d3dkmt_to_vk_global_priority( D3DKMT_SCHEDULINGPRIORITYCLASS prio )
++{
++    switch (prio)
++    {
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE:
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_BELOW_NORMAL:
++        return VK_QUEUE_GLOBAL_PRIORITY_LOW;
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_ABOVE_NORMAL:
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH:
++        return VK_QUEUE_GLOBAL_PRIORITY_HIGH;
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME:
++        return VK_QUEUE_GLOBAL_PRIORITY_REALTIME;
++    case D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL:
++    default:
++        return VK_QUEUE_GLOBAL_PRIORITY_MEDIUM;
++    }
++}
++
++static BOOL queue_has_global_priority( const VkDeviceQueueCreateInfo *queue_info )
++{
++    const VkBaseInStructure *next;
++
++    for (next = queue_info->pNext; next; next = next->pNext)
++        if (next->sType == VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO) return TRUE;
++    return FALSE;
++}
++
++static BOOL apply_process_gpu_priority( struct vulkan_physical_device *physical_device,
++                                        VkDeviceCreateInfo *info, struct mempool *pool )
++{
++    D3DKMT_SCHEDULINGPRIORITYCLASS prio = get_current_process_gpu_priority();
++    VkDeviceQueueGlobalPriorityCreateInfo *prio_infos;
++    VkDeviceQueueCreateInfo *queues;
++    VkQueueGlobalPriority vk_prio;
++    const char *ext_name = NULL;
++    BOOL injected = FALSE, need_ext = TRUE;
++    uint32_t i;
++
++    if (prio == D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL || !info->queueCreateInfoCount) return FALSE;
++
++    if (physical_device->extensions.has_VK_KHR_global_priority)
++        ext_name = VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME;
++    else if (physical_device->extensions.has_VK_EXT_global_priority)
++        ext_name = VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME;
++    else
++        return FALSE;
++
++    vk_prio = map_d3dkmt_to_vk_global_priority( prio );
++    if (!(queues = mem_alloc( pool, info->queueCreateInfoCount * sizeof(*queues) ))) return FALSE;
++    if (!(prio_infos = mem_alloc( pool, info->queueCreateInfoCount * sizeof(*prio_infos) ))) return FALSE;
++
++    memcpy( queues, info->pQueueCreateInfos, info->queueCreateInfoCount * sizeof(*queues) );
++    for (i = 0; i < info->queueCreateInfoCount; i++)
++    {
++        if (queue_has_global_priority( &queues[i] )) continue;
++        prio_infos[i].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO;
++        prio_infos[i].pNext = queues[i].pNext;
++        prio_infos[i].globalPriority = vk_prio;
++        queues[i].pNext = &prio_infos[i];
++        injected = TRUE;
++    }
++    if (!injected) return FALSE;
++
++    for (i = 0; i < info->enabledExtensionCount; i++)
++    {
++        if (!strcmp( info->ppEnabledExtensionNames[i], VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME ) ||
++            !strcmp( info->ppEnabledExtensionNames[i], VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME ))
++        {
++            need_ext = FALSE;
++            break;
++        }
++    }
++    if (need_ext)
++    {
++        const char **extensions;
++        if (!(extensions = mem_alloc( pool, (info->enabledExtensionCount + 1) * sizeof(*extensions) ))) return FALSE;
++        memcpy( extensions, info->ppEnabledExtensionNames, info->enabledExtensionCount * sizeof(*extensions) );
++        extensions[info->enabledExtensionCount++] = ext_name;
++        info->ppEnabledExtensionNames = extensions;
++    }
++
++    info->pQueueCreateInfos = queues;
++    TRACE( "Applying process GPU scheduling priority %d -> VkQueueGlobalPriority %d via %s\n",
++           prio, vk_prio, ext_name );
++    return TRUE;
++}
++
+ static VkResult win32u_vkCreateDevice( VkPhysicalDevice client_physical_device, const VkDeviceCreateInfo *client_create_info,
+                                        const VkAllocationCallbacks *allocator, VkDevice *client_device_ptr )
+ {
+@@ -1207,7 +1294,18 @@
+ 
+     if ((res = convert_device_create_info( physical_device, create_info, &pool, device ))) goto failed;
+     neutron_pace_modes = neutron_pace_device( physical_device, device, create_info, &pool ); /* NEUTRON hidden-pace */
+-    if ((res = instance->p_vkCreateDevice( physical_device->host.physical_device, create_info, NULL /* allocator */, &host_device ))) goto failed;
++    {
++        VkDeviceCreateInfo fallback_info = *create_info;
++        BOOL applied_gpu_prio = apply_process_gpu_priority( physical_device, create_info, &pool );
++        res = instance->p_vkCreateDevice( physical_device->host.physical_device, create_info, NULL /* allocator */, &host_device );
++        if (res == VK_ERROR_NOT_PERMITTED && applied_gpu_prio)
++        {
++            WARN( "Host Vulkan driver rejected global queue priority (%d); retrying with default priority\n", res );
++            *create_info = fallback_info;
++            res = instance->p_vkCreateDevice( physical_device->host.physical_device, create_info, NULL /* allocator */, &host_device );
++        }
++        if (res) goto failed;
++    }
+ 
+     vulkan_object_init_ptr( &device->obj, (UINT_PTR)host_device, &client_device->obj );
+     device->physical_device = physical_device;
 --- a/dlls/win32u/win32u.spec
 +++ b/dlls/win32u/win32u.spec
 @@ -274,8 +274,8 @@
@@ -311,6 +364,16 @@ Windows 11 (10.0.26300) measurements:
  @ stub -syscall NtUserInitAnsiOem
  @ stub -syscall NtUserInitTask
  @ stub -syscall NtUserInitThreadCoreMessagingIocp
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -199,6 +199,7 @@
+ extern UINT monitor_dpi_from_handle( HMONITOR handle, UINT *raw_dpi );
+ extern HMONITOR monitor_handle_from_raw_dpi( UINT want_raw );
+ extern NTSTATUS d3dkmt_query_registry( const LUID *luid, D3DDDI_QUERYREGISTRY_INFO *info, UINT size );
++extern D3DKMT_SCHEDULINGPRIORITYCLASS get_current_process_gpu_priority(void);
+ extern RECT get_primary_monitor_rect( UINT dpi );
+ extern DWORD get_process_layout(void);
+ extern COLORREF get_sys_color( int index );
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
 @@ -8413,11 +8413,14 @@
@@ -538,3 +601,78 @@ Windows 11 (10.0.26300) measurements:
  WINUSERAPI BOOL        WINAPI EnableScrollBar(HWND,UINT,UINT);
  WINUSERAPI BOOL        WINAPI EnableWindow(HWND,BOOL);
  WINUSERAPI BOOL        WINAPI EndDeferWindowPos(HDWP);
+--- a/server/process.c
++++ b/server/process.c
+@@ -682,6 +682,7 @@
+     process->base_priority   = 8;
+     process->disable_boost   = 0;
+     process->dpi_context     = 0;
++    process->gpu_priority    = 2; /* D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL */
+     process->suspend         = 0;
+     process->is_system       = 0;
+     process->debug_children  = 1;
+@@ -1582,6 +1583,33 @@
+     release_object( process );
+ }
+ 
++/* get a process's D3DKMT GPU scheduling priority class */
++DECL_HANDLER(get_process_gpu_priority)
++{
++    struct process *process;
++
++    if ((process = get_process_from_handle( req->handle, PROCESS_QUERY_INFORMATION )))
++    {
++        reply->priority = process->gpu_priority;
++        release_object( process );
++    }
++}
++
++/* set a process's D3DKMT GPU scheduling priority class */
++DECL_HANDLER(set_process_gpu_priority)
++{
++    struct process *process;
++
++    if ((process = get_process_from_handle( req->handle, PROCESS_SET_INFORMATION )))
++    {
++        if (req->priority < 0 || req->priority > 5)
++            set_error( STATUS_INVALID_PARAMETER );
++        else
++            process->gpu_priority = req->priority;
++        release_object( process );
++    }
++}
++
+ /* retrieve debug information about a process */
+ DECL_HANDLER(get_process_debug_info)
+ {
+--- a/server/process.h
++++ b/server/process.h
+@@ -62,6 +62,7 @@
+     int                  base_priority;   /* base priority to calculate thread priority */
+     int                  disable_boost;   /* disable priority boost */
+     unsigned int         dpi_context;     /* NEUTRON xproc-dpi-awareness: DPI awareness context, 0 = never set */
++    int                  gpu_priority;    /* D3DKMT_SCHEDULINGPRIORITYCLASS (default 2 = NORMAL) */
+     int                  suspend;         /* global process suspend count */
+     unsigned int         is_system:1;     /* is it a system process? */
+     unsigned int         debug_children:1;/* also debug all child processes */
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4379,3 +4379,18 @@
+ @REQ(release_kept_inproc_sync)
+     unsigned int serial;        /* serial given to keep_inproc_sync */
+ @END
++
++
++/* Get a process's D3DKMT GPU scheduling priority class (#349) */
++@REQ(get_process_gpu_priority)
++    obj_handle_t handle;        /* process handle */
++@REPLY
++    int          priority;      /* D3DKMT_SCHEDULINGPRIORITYCLASS (0..5) */
++@END
++
++
++/* Set a process's D3DKMT GPU scheduling priority class (#349) */
++@REQ(set_process_gpu_priority)
++    obj_handle_t handle;        /* process handle */
++    int          priority;      /* D3DKMT_SCHEDULINGPRIORITYCLASS (0..5) */
++@END
