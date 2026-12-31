@@ -22,7 +22,7 @@ int main(void)
     HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
     HMODULE acc = LoadLibraryW(L"oleacc.dll");
 
-    /* 1. CalculatePopupWindowPosition clamps to monitor work area when anchor is inside rcWork */
+    /* 1. CalculatePopupWindowPosition: work-area clamp before exclude, alignment preference, error codes */
     pCalculatePopupWindowPosition fn_pop = (pCalculatePopupWindowPosition)(void *)GetProcAddress(u32, "CalculatePopupWindowPosition");
     MONITORINFO mi;
     mi.cbSize = sizeof(mi);
@@ -32,11 +32,31 @@ int main(void)
     POINT anchor = { has_mon ? mi.rcWork.left + 10 : 10, has_mon ? mi.rcWork.bottom - 10 : 100 };
     SIZE sz = { 200, 80 };
     RECT pos = { 0, 0, 0, 0 };
+    /* NULL anchor must return FALSE without changing GetLastError() */
+    SetLastError(0x1234);
+    BOOL null_anchor_ok = fn_pop && !fn_pop(NULL, &sz, 0, NULL, &pos) && GetLastError() == 0x1234;
+    /* Invalid flags 0x200 and 0x20000 must return ERROR_INVALID_FLAGS (1004) */
+    BOOL bad_flags_ok = fn_pop &&
+                        !fn_pop(&anchor, &sz, 0x200, NULL, &pos) && GetLastError() == ERROR_INVALID_FLAGS &&
+                        !fn_pop(&anchor, &sz, 0x20000, NULL, &pos) && GetLastError() == ERROR_INVALID_FLAGS;
+    /* Negative size must return ERROR_INVALID_PARAMETER (87) */
+    SIZE bad_sz = { -1, 80 };
+    BOOL bad_sz_ok = fn_pop && !fn_pop(&anchor, &bad_sz, 0, NULL, &pos) && GetLastError() == ERROR_INVALID_PARAMETER;
+    /* TPM_RIGHTALIGN avoids exclude rectangle to the LEFT first when space exists on both sides */
+    POINT mid = { has_mon ? (mi.rcWork.left + mi.rcWork.right) / 2 : 500, has_mon ? (mi.rcWork.top + mi.rcWork.bottom) / 2 : 400 };
+    RECT excl = { mid.x - 40, mid.y - 40, mid.x + 40, mid.y + 40 };
+    RECT pos_right = { 0, 0, 0, 0 };
+    BOOL right_excl_ok = fn_pop && fn_pop(&mid, &sz, TPM_RIGHTALIGN, &excl, &pos_right) &&
+                         pos_right.right == excl.left;
+    /* TPM_BOTTOMALIGN | TPM_VERTICAL avoids exclude rectangle ABOVE first */
+    RECT pos_bot = { 0, 0, 0, 0 };
+    BOOL bot_excl_ok = fn_pop && fn_pop(&mid, &sz, TPM_BOTTOMALIGN | TPM_VERTICAL, &excl, &pos_bot) &&
+                       pos_bot.bottom == excl.top;
     BOOL pop_ok = fn_pop && fn_pop(&anchor, &sz, 0, NULL, &pos) &&
                   (pos.right - pos.left == 200) && (pos.bottom - pos.top == 80) &&
                   (!has_mon || (pos.top >= mi.rcWork.top && pos.bottom <= mi.rcWork.bottom &&
                                 pos.left >= mi.rcWork.left && pos.right <= mi.rcWork.right)) &&
-                  !fn_pop(NULL, &sz, 0, NULL, &pos) && GetLastError() == ERROR_INVALID_PARAMETER;
+                  null_anchor_ok && bad_flags_ok && bad_sz_ok && right_excl_ok && bot_excl_ok;
     printf("CalculatePopupWindowPosition: %s\n", pop_ok ? "ok" : "FAIL");
     if (!pop_ok) fails++;
 
@@ -54,13 +74,24 @@ int main(void)
     printf("GetDllDirectory: %s\n", gdd_ok ? "ok" : "FAIL");
     if (!gdd_ok) fails++;
 
-    /* 3. SetFileShortNameA/W validates arguments and returns ERROR_PRIVILEGE_NOT_HELD */
+    /* 3. SetFileShortNameA/W matches Windows 11 handle and 8.3 validation rules */
     pSetFileShortNameW fn_sfnw = (pSetFileShortNameW)(void *)GetProcAddress(k32, "SetFileShortNameW");
     pSetFileShortNameA fn_sfna = (pSetFileShortNameA)(void *)GetProcAddress(k32, "SetFileShortNameA");
-    BOOL sfn_ok = fn_sfnw && fn_sfna &&
-                  !fn_sfnw((HANDLE)1, L"SHORT.TXT") && GetLastError() == ERROR_PRIVILEGE_NOT_HELD &&
-                  !fn_sfna((HANDLE)1, "SHORT.TXT") && GetLastError() == ERROR_PRIVILEGE_NOT_HELD &&
+    WCHAR tmp_dir[MAX_PATH], tmp_file[MAX_PATH];
+    HANDLE hf = INVALID_HANDLE_VALUE;
+    if (GetTempPathW(MAX_PATH, tmp_dir) && GetTempFileNameW(tmp_dir, L"sfn", 0, tmp_file)) {
+        hf = CreateFileW(tmp_file, GENERIC_ALL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    }
+    BOOL sfn_ok = fn_sfnw && fn_sfna && hf != INVALID_HANDLE_VALUE &&
+                  fn_sfnw(hf, L"SHORT.TXT") &&
+                  fn_sfna(hf, "SHORT2.TXT") &&
+                  !fn_sfnw(hf, L"LONGFILENAME.TEXT") && GetLastError() == ERROR_INVALID_PARAMETER &&
+                  !fn_sfna(hf, "bad/name.txt") && GetLastError() == ERROR_INVALID_PARAMETER &&
+                  !fn_sfnw((HANDLE)1, L"SHORT.TXT") && GetLastError() == ERROR_INVALID_HANDLE &&
+                  !fn_sfna((HANDLE)1, "SHORT.TXT") && GetLastError() == ERROR_INVALID_HANDLE &&
                   !fn_sfnw(INVALID_HANDLE_VALUE, L"SHORT.TXT") && GetLastError() == ERROR_INVALID_HANDLE;
+    if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
     printf("SetFileShortName: %s\n", sfn_ok ? "ok" : "FAIL");
     if (!sfn_ok) fails++;
 

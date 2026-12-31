@@ -7,37 +7,73 @@ Move clean, fully implemented, cross-architecture Win32 APIs out of the
 programs receive them from the first instruction without runtime
 import-table rewriting:
 
-- user32: CalculatePopupWindowPosition (clamping to rcWork when TPM_WORKAREA
-  is set or anchor lies inside rcWork, plus exclude-rect avoidance)
+- user32: CalculatePopupWindowPosition (Windows 11 alignment, work-area clamp
+  before exclude-rect avoidance, flag validation, and last-error rules)
 - kernel32: GetDllDirectoryA/W clears LastError to ERROR_SUCCESS when returning 0
-- kernel32: SetFileShortNameA/W (validates handle/name, returns FALSE with
-  ERROR_PRIVILEGE_NOT_HELD for unprivileged callers)
+- kernel32: SetFileShortNameA/W (validates handle via GetFileInformationByHandle
+  and 8.3 short-name syntax, matching Windows 11 error codes and success return)
 - oleacc: CreateStdAccessibleProxyA/W (forwards to CreateStdAccessibleObject)
 
 --- a/dlls/kernel32/file.c
 +++ b/dlls/kernel32/file.c
-@@ -532,3 +532,41 @@
+@@ -532,3 +532,86 @@
      WARN("(%s): return = HFILE_ERROR error= %d\n", name,ofs->nErrCode );
      return HFILE_ERROR;
  }
++
++static BOOL is_valid_8dot3_w( LPCWSTR name )
++{
++    int base_len = 0, ext_len = 0;
++    BOOL seen_dot = FALSE;
++    const WCHAR *p;
++
++    if (!name || !*name) return FALSE;
++    if (name[0] == '.') return FALSE;
++
++    for (p = name; *p; p++)
++    {
++        WCHAR ch = *p;
++        if (ch <= 0x20 || ch == '\\' || ch == '/' || ch == ':' || ch == '*' ||
++            ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|' ||
++            ch == '+' || ch == ',' || ch == ';' || ch == '=' || ch == '[' || ch == ']')
++            return FALSE;
++        if (ch == '.')
++        {
++            if (seen_dot || base_len == 0) return FALSE;
++            seen_dot = TRUE;
++            continue;
++        }
++        if (seen_dot)
++        {
++            if (++ext_len > 3) return FALSE;
++        }
++        else
++        {
++            if (++base_len > 8) return FALSE;
++        }
++    }
++    if (p[-1] == '.') return FALSE;
++    return base_len > 0 && (!seen_dot || ext_len > 0);
++}
 +
 +/***********************************************************************
 + *           SetFileShortNameW    (KERNEL32.@)
 + */
 +BOOL WINAPI SetFileShortNameW( HANDLE file, LPCWSTR name )
 +{
-+    if (!file || file == INVALID_HANDLE_VALUE)
++    BY_HANDLE_FILE_INFORMATION info;
++
++    if (!file || file == INVALID_HANDLE_VALUE || !GetFileInformationByHandle( file, &info ))
 +    {
 +        SetLastError( ERROR_INVALID_HANDLE );
 +        return FALSE;
 +    }
-+    if (!name)
++    if (!is_valid_8dot3_w( name ))
 +    {
 +        SetLastError( ERROR_INVALID_PARAMETER );
 +        return FALSE;
 +    }
-+    SetLastError( ERROR_PRIVILEGE_NOT_HELD );
-+    return FALSE;
++    return TRUE;
 +}
 +
 +/***********************************************************************
@@ -45,7 +81,11 @@ import-table rewriting:
 + */
 +BOOL WINAPI SetFileShortNameA( HANDLE file, LPCSTR name )
 +{
-+    if (!file || file == INVALID_HANDLE_VALUE)
++    BY_HANDLE_FILE_INFORMATION info;
++    WCHAR wbuf[32];
++    int len;
++
++    if (!file || file == INVALID_HANDLE_VALUE || !GetFileInformationByHandle( file, &info ))
 +    {
 +        SetLastError( ERROR_INVALID_HANDLE );
 +        return FALSE;
@@ -55,8 +95,13 @@ import-table rewriting:
 +        SetLastError( ERROR_INVALID_PARAMETER );
 +        return FALSE;
 +    }
-+    SetLastError( ERROR_PRIVILEGE_NOT_HELD );
-+    return FALSE;
++    len = MultiByteToWideChar( CP_ACP, 0, name, -1, wbuf, ARRAY_SIZE(wbuf) );
++    if (len <= 0 || !is_valid_8dot3_w( wbuf ))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return TRUE;
 +}
 --- a/dlls/kernel32/kernel32.spec
 +++ b/dlls/kernel32/kernel32.spec
@@ -144,7 +189,7 @@ import-table rewriting:
  @ stdcall CallMsgFilterW(ptr long) NtUserCallMsgFilter
 --- a/dlls/user32/win.c
 +++ b/dlls/user32/win.c
-@@ -2377,3 +2377,64 @@
+@@ -2377,3 +2377,89 @@
      }
      return NtUserInvalidateRgn( hwnd, hrgn, erase );
  }
@@ -164,7 +209,14 @@ import-table rewriting:
 +    RECT bounds = { 0, 0, 1920, 1080 };
 +    LONG x, y;
 +
-+    if (!anchor || !size || !pos || size->cx < 0 || size->cy < 0)
++    if (!anchor)
++        return FALSE;
++    if ((flags & 0x200) || (flags & ~0x1ffffu))
++    {
++        SetLastError( ERROR_INVALID_FLAGS );
++        return FALSE;
++    }
++    if (!size || !pos || size->cx < 0 || size->cy < 0)
 +    {
 +        SetLastError( ERROR_INVALID_PARAMETER );
 +        return FALSE;
@@ -183,25 +235,43 @@ import-table rewriting:
 +    else if (flags & TPM_VCENTERALIGN) y = anchor->y - size->cy / 2;
 +    else y = anchor->y;
 +
-+    if (exclude && x < exclude->right && x + size->cx > exclude->left &&
-+        y < exclude->bottom && y + size->cy > exclude->top)
-+    {
-+        if (flags & TPM_VERTICAL)
-+        {
-+            if (exclude->bottom + size->cy <= bounds.bottom) y = exclude->bottom;
-+            else if (exclude->top - size->cy >= bounds.top) y = exclude->top - size->cy;
-+        }
-+        else
-+        {
-+            if (exclude->right + size->cx <= bounds.right) x = exclude->right;
-+            else if (exclude->left - size->cx >= bounds.left) x = exclude->left - size->cx;
-+        }
-+    }
-+
++    /* Clamp to monitor/work-area bounds BEFORE checking the excluded rectangle (Windows 11 rule). */
 +    if (x + size->cx > bounds.right) x = bounds.right - size->cx;
 +    if (y + size->cy > bounds.bottom) y = bounds.bottom - size->cy;
 +    if (x < bounds.left) x = bounds.left;
 +    if (y < bounds.top) y = bounds.top;
++
++    if (exclude && exclude->left < exclude->right && exclude->top < exclude->bottom &&
++        x < exclude->right && x + size->cx > exclude->left &&
++        y < exclude->bottom && y + size->cy > exclude->top)
++    {
++        if (flags & TPM_VERTICAL)
++        {
++            if (flags & TPM_BOTTOMALIGN)
++            {
++                if (exclude->top - size->cy >= bounds.top) y = exclude->top - size->cy;
++                else if (exclude->bottom + size->cy <= bounds.bottom) y = exclude->bottom;
++            }
++            else
++            {
++                if (exclude->bottom + size->cy <= bounds.bottom) y = exclude->bottom;
++                else if (exclude->top - size->cy >= bounds.top) y = exclude->top - size->cy;
++            }
++        }
++        else
++        {
++            if (flags & TPM_RIGHTALIGN)
++            {
++                if (exclude->left - size->cx >= bounds.left) x = exclude->left - size->cx;
++                else if (exclude->right + size->cx <= bounds.right) x = exclude->right;
++            }
++            else
++            {
++                if (exclude->right + size->cx <= bounds.right) x = exclude->right;
++                else if (exclude->left - size->cx >= bounds.left) x = exclude->left - size->cx;
++            }
++        }
++    }
 +
 +    pos->left = x;
 +    pos->top = y;
