@@ -57,7 +57,7 @@ index b311565..d90d957 100644
  		actctx.cbSize = sizeof(actctx);
  		actctx.hModule = COMDLG32_hInstance;
 diff --git a/dlls/comdlg32/filedlg.c b/dlls/comdlg32/filedlg.c
-index de7e938..7090aeb 100644
+index de7e938..b96e8e2 100644
 --- a/dlls/comdlg32/filedlg.c
 +++ b/dlls/comdlg32/filedlg.c
 @@ -62,6 +62,7 @@
@@ -68,7 +68,7 @@ index de7e938..7090aeb 100644
  #include "cderr.h"
  #include "shellapi.h"
  #include "shlobj.h"
-@@ -532,6 +533,271 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
+@@ -532,6 +533,332 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
   *
   * Call GetFileName95 with this structure and clean the memory.
   */
@@ -202,134 +202,195 @@ index de7e938..7090aeb 100644
 +    req.filters = filters;
 +    req.filter_count = filter_count;
 +
-+    hr = neodesk_run_file_chooser(&req, &res);
-+    if (hr == E_NOTIMPL)
 +    {
-+        free(title_w); free(init_dir_w); free(init_file_w); free(def_ext_w);
-+        for (i = 0; i < owned_str_count; i++) free(owned_filter_strs[i]);
-+        free(owned_filter_strs); free(filters);
-+        return FALSE;
-+    }
++        WCHAR *retry_dir = NULL, *retry_name = NULL;
 +
-+    if (hr != S_OK)
-+    {
-+        COMDLG32_SetCommDlgExtendedError(0);
-+        *ret_out = FALSE;
-+        goto done;
-+    }
-+
-+    if (res.selected_filter < filter_count)
-+    {
-+        if (info->unicode) ofnW->nFilterIndex = res.selected_filter + 1;
-+        else ofnA->nFilterIndex = res.selected_filter + 1;
-+    }
-+
-+    {
-+        const WCHAR *active_spec = NULL;
-+        DWORD cur_idx = info->unicode ? ofnW->nFilterIndex : ofnA->nFilterIndex;
-+        WCHAR *packed_w = NULL;
-+        UINT packed_len = 0; /* WCHAR count including trailing NUL(s) */
-+        WORD file_off = 0, ext_off = 0;
-+        WCHAR target_dir[MAX_PATH];
-+
-+        target_dir[0] = 0;
-+        if (cur_idx > 0 && cur_idx <= filter_count)
-+            active_spec = filters[cur_idx - 1].spec;
-+
-+        if (res.path_count == 1 || !(flags & OFN_ALLOWMULTISELECT))
++        for (;;)
 +        {
-+            WCHAR *single = req.is_save
-+                ? neodesk_apply_save_extension(res.paths[0], def_ext_w, active_spec)
-+                : wcsdup(res.paths[0]);
-+            if (!single)
++            const WCHAR *active_spec = NULL;
++            DWORD cur_idx;
++            WCHAR *packed_w = NULL;
++            UINT packed_len = 0; /* WCHAR count including trailing NUL(s) */
++            WORD file_off = 0, ext_off = 0;
++            WCHAR target_dir[MAX_PATH];
++
++            hr = neodesk_run_file_chooser(&req, &res);
++            if (hr == E_NOTIMPL)
 +            {
++                free(retry_dir); free(retry_name);
++                free(title_w); free(init_dir_w); free(init_file_w); free(def_ext_w);
++                for (i = 0; i < owned_str_count; i++) free(owned_filter_strs[i]);
++                free(owned_filter_strs); free(filters);
++                return FALSE;
++            }
++
++            if (hr != S_OK)
++            {
++                COMDLG32_SetCommDlgExtendedError(0);
 +                *ret_out = FALSE;
-+                goto done;
++                break;
 +            }
-+            packed_w = single;
-+            packed_len = (UINT)wcslen(single) + 1;
-+            lstrcpynW(target_dir, single, ARRAY_SIZE(target_dir));
-+            PathRemoveFileSpecW(target_dir);
-+            {
-+                const WCHAR *fname = PathFindFileNameW(single);
-+                const WCHAR *dot = wcsrchr(fname, '.');
-+                file_off = (WORD)(fname - single);
-+                ext_off = (dot && dot > fname && dot[1]) ? (WORD)(dot + 1 - single) : 0;
-+            }
-+        }
-+        else
-+        {
-+            /* Multi-select: dir\0file1\0file2\0\0 (OFN_EXPLORER) or space-separated */
-+            WCHAR sep_ch = (flags & OFN_EXPLORER) ? 0 : ' ';
-+            size_t dir_len, total_w;
-+            WCHAR *outp;
-+            lstrcpynW(target_dir, res.paths[0], ARRAY_SIZE(target_dir));
-+            PathRemoveFileSpecW(target_dir);
-+            dir_len = wcslen(target_dir);
-+            total_w = dir_len + 1;
-+            for (i = 0; i < res.path_count; i++)
-+                total_w += wcslen(PathFindFileNameW(res.paths[i])) + 1;
-+            total_w += 1; /* double-NUL */
-+            packed_w = calloc(total_w, sizeof(WCHAR));
-+            if (!packed_w) { *ret_out = FALSE; goto done; }
-+            outp = packed_w;
-+            memcpy(outp, target_dir, dir_len * sizeof(WCHAR));
-+            outp += dir_len;
-+            *outp++ = sep_ch;
-+            file_off = (WORD)(dir_len + 1);
-+            for (i = 0; i < res.path_count; i++)
-+            {
-+                const WCHAR *fn = PathFindFileNameW(res.paths[i]);
-+                size_t flen = wcslen(fn);
-+                memcpy(outp, fn, flen * sizeof(WCHAR));
-+                outp += flen;
-+                *outp++ = (i + 1 < res.path_count) ? sep_ch : 0;
-+            }
-+            if (flags & OFN_EXPLORER) *outp++ = 0;
-+            packed_len = (UINT)(outp - packed_w);
-+        }
 +
-+        if (info->unicode)
-+        {
-+            if (!ofnW->lpstrFile || ofnW->nMaxFile < packed_len)
++            if (res.selected_filter < filter_count)
 +            {
-+                if (ofnW->lpstrFile && ofnW->nMaxFile >= 2)
-+                    ofnW->lpstrFile[0] = (WCHAR)min(packed_len, 0xffffu);
-+                COMDLG32_SetCommDlgExtendedError(FNERR_BUFFERTOOSMALL);
-+                free(packed_w);
-+                *ret_out = FALSE;
-+                goto done;
++                if (info->unicode) ofnW->nFilterIndex = res.selected_filter + 1;
++                else ofnA->nFilterIndex = res.selected_filter + 1;
++                req.current_filter = res.selected_filter;
 +            }
-+            memcpy(ofnW->lpstrFile, packed_w, packed_len * sizeof(WCHAR));
-+            ofnW->nFileOffset = file_off;
-+            ofnW->nFileExtension = ext_off;
-+        }
-+        else
-+        {
-+            int needA = WideCharToMultiByte(CP_ACP, 0, packed_w, packed_len, NULL, 0, NULL, NULL);
-+            if (needA <= 0 || !ofnA->lpstrFile || ofnA->nMaxFile < (DWORD)needA)
-+            {
-+                if (ofnA->lpstrFile && ofnA->nMaxFile >= 2 && needA > 0)
-+                    *(WORD *)ofnA->lpstrFile = (WORD)min((DWORD)needA, 0xffffu);
-+                COMDLG32_SetCommDlgExtendedError(FNERR_BUFFERTOOSMALL);
-+                free(packed_w);
-+                *ret_out = FALSE;
-+                goto done;
-+            }
-+            WideCharToMultiByte(CP_ACP, 0, packed_w, packed_len, ofnA->lpstrFile, needA, NULL, NULL);
-+            ofnA->nFileOffset = (WORD)WideCharToMultiByte(CP_ACP, 0, packed_w, file_off, NULL, 0, NULL, NULL);
-+            ofnA->nFileExtension = ext_off
-+                ? (WORD)WideCharToMultiByte(CP_ACP, 0, packed_w, ext_off, NULL, 0, NULL, NULL) : 0;
-+        }
 +
-+        if (target_dir[0] && !(flags & OFN_NOCHANGEDIR))
-+            SetCurrentDirectoryW(target_dir);
-+        free(packed_w);
-+        COMDLG32_SetCommDlgExtendedError(0);
-+        *ret_out = TRUE;
++            target_dir[0] = 0;
++            cur_idx = info->unicode ? ofnW->nFilterIndex : ofnA->nFilterIndex;
++            if (cur_idx > 0 && cur_idx <= filter_count)
++                active_spec = filters[cur_idx - 1].spec;
++
++            if (res.path_count == 1 || !(flags & OFN_ALLOWMULTISELECT))
++            {
++                WCHAR *single = req.is_save
++                    ? neodesk_apply_save_extension(res.paths[0], def_ext_w, active_spec)
++                    : wcsdup(res.paths[0]);
++                if (!single)
++                {
++                    *ret_out = FALSE;
++                    break;
++                }
++                if (req.is_save &&
++                    !neodesk_confirm_save_overwrite(req.owner, req.title, res.paths[0], single,
++                                                    (flags & OFN_OVERWRITEPROMPT) != 0))
++                {
++                    const WCHAR *fname = PathFindFileNameW(single);
++                    lstrcpynW(target_dir, single, ARRAY_SIZE(target_dir));
++                    PathRemoveFileSpecW(target_dir);
++                    free(retry_dir); free(retry_name);
++                    retry_dir = target_dir[0] ? wcsdup(target_dir) : NULL;
++                    retry_name = (fname && *fname) ? wcsdup(fname) : NULL;
++                    if (retry_dir) req.initial_folder = retry_dir;
++                    if (retry_name) req.initial_name = retry_name;
++                    free(single);
++                    neodesk_free_chooser_result(&res);
++                    continue;
++                }
++                packed_w = single;
++                packed_len = (UINT)wcslen(single) + 1;
++                lstrcpynW(target_dir, single, ARRAY_SIZE(target_dir));
++                PathRemoveFileSpecW(target_dir);
++                {
++                    const WCHAR *fname = PathFindFileNameW(single);
++                    const WCHAR *dot = wcsrchr(fname, '.');
++                    file_off = (WORD)(fname - single);
++                    ext_off = (dot && dot > fname && dot[1]) ? (WORD)(dot + 1 - single) : 0;
++                }
++            }
++            else
++            {
++                /* Multi-select: compute longest common directory prefix so selections from
++                 * recursive search subdirectories preserve relative parent directories. */
++                WCHAR sep_ch = (flags & OFN_EXPLORER) ? 0 : ' ';
++                size_t dir_len, rel_off, total_w;
++                WCHAR *outp;
++                BOOL common_ok = TRUE;
++
++                lstrcpynW(target_dir, res.paths[0], ARRAY_SIZE(target_dir));
++                PathRemoveFileSpecW(target_dir);
++                for (i = 1; i < res.path_count; i++)
++                {
++                    for (;;)
++                    {
++                        size_t dlen = wcslen(target_dir);
++                        if (!dlen) { common_ok = FALSE; break; }
++                        if (target_dir[dlen - 1] == '\\')
++                        {
++                            if (!wcsnicmp(res.paths[i], target_dir, dlen)) break;
++                            common_ok = FALSE;
++                            break;
++                        }
++                        if (!wcsnicmp(res.paths[i], target_dir, dlen) && res.paths[i][dlen] == '\\')
++                            break;
++                        if (!PathRemoveFileSpecW(target_dir) || wcslen(target_dir) >= dlen)
++                        {
++                            common_ok = FALSE;
++                            break;
++                        }
++                    }
++                    if (!common_ok) break;
++                }
++
++                if (!common_ok)
++                {
++                    MessageBoxW(req.owner, L"Selected files must be on the same drive.",
++                                req.title ? req.title : L"Open", MB_OK | MB_ICONWARNING);
++                    neodesk_free_chooser_result(&res);
++                    continue;
++                }
++
++                dir_len = wcslen(target_dir);
++                rel_off = (dir_len > 0 && target_dir[dir_len - 1] == '\\') ? dir_len : (dir_len + 1);
++                total_w = dir_len + 1;
++                for (i = 0; i < res.path_count; i++)
++                    total_w += wcslen(res.paths[i] + rel_off) + 1;
++                total_w += 1; /* double-NUL */
++                packed_w = calloc(total_w, sizeof(WCHAR));
++                if (!packed_w) { *ret_out = FALSE; break; }
++                outp = packed_w;
++                memcpy(outp, target_dir, dir_len * sizeof(WCHAR));
++                outp += dir_len;
++                *outp++ = sep_ch;
++                file_off = (WORD)(dir_len + 1);
++                for (i = 0; i < res.path_count; i++)
++                {
++                    const WCHAR *rel = res.paths[i] + rel_off;
++                    size_t rlen = wcslen(rel);
++                    memcpy(outp, rel, rlen * sizeof(WCHAR));
++                    outp += rlen;
++                    *outp++ = (i + 1 < res.path_count) ? sep_ch : 0;
++                }
++                if (flags & OFN_EXPLORER) *outp++ = 0;
++                packed_len = (UINT)(outp - packed_w);
++            }
++
++            if (info->unicode)
++            {
++                if (!ofnW->lpstrFile || ofnW->nMaxFile < packed_len)
++                {
++                    if (ofnW->lpstrFile && ofnW->nMaxFile >= 2)
++                        ofnW->lpstrFile[0] = (WCHAR)min(packed_len, 0xffffu);
++                    COMDLG32_SetCommDlgExtendedError(FNERR_BUFFERTOOSMALL);
++                    free(packed_w);
++                    *ret_out = FALSE;
++                    break;
++                }
++                memcpy(ofnW->lpstrFile, packed_w, packed_len * sizeof(WCHAR));
++                ofnW->nFileOffset = file_off;
++                ofnW->nFileExtension = ext_off;
++            }
++            else
++            {
++                int needA = WideCharToMultiByte(CP_ACP, 0, packed_w, packed_len, NULL, 0, NULL, NULL);
++                if (needA <= 0 || !ofnA->lpstrFile || ofnA->nMaxFile < (DWORD)needA)
++                {
++                    if (ofnA->lpstrFile && ofnA->nMaxFile >= 2 && needA > 0)
++                        *(WORD *)ofnA->lpstrFile = (WORD)min((DWORD)needA, 0xffffu);
++                    COMDLG32_SetCommDlgExtendedError(FNERR_BUFFERTOOSMALL);
++                    free(packed_w);
++                    *ret_out = FALSE;
++                    break;
++                }
++                WideCharToMultiByte(CP_ACP, 0, packed_w, packed_len, ofnA->lpstrFile, needA, NULL, NULL);
++                ofnA->nFileOffset = (WORD)WideCharToMultiByte(CP_ACP, 0, packed_w, file_off, NULL, 0, NULL, NULL);
++                ofnA->nFileExtension = ext_off
++                    ? (WORD)WideCharToMultiByte(CP_ACP, 0, packed_w, ext_off, NULL, 0, NULL, NULL) : 0;
++            }
++
++            if (target_dir[0] && !(flags & OFN_NOCHANGEDIR))
++                SetCurrentDirectoryW(target_dir);
++            free(packed_w);
++            COMDLG32_SetCommDlgExtendedError(0);
++            *ret_out = TRUE;
++            break;
++        }
++        free(retry_dir);
++        free(retry_name);
 +    }
 +
-+done:
 +    neodesk_free_chooser_result(&res);
 +    free(title_w); free(init_dir_w); free(init_file_w); free(def_ext_w);
 +    for (i = 0; i < owned_str_count; i++) free(owned_filter_strs[i]);
@@ -340,7 +401,7 @@ index de7e938..7090aeb 100644
  static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
  {
      WCHAR *current_dir = NULL;
-@@ -545,17 +811,20 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
+@@ -545,17 +872,20 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
          GetCurrentDirectoryW(MAX_PATH, current_dir);
      }
  
@@ -371,7 +432,7 @@ index de7e938..7090aeb 100644
      }
  
      /* set the lpstrFileTitle */
-@@ -3330,6 +3599,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
+@@ -3330,6 +3660,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
      {
        while (S_OK == IEnumIDList_Next(lpeRoot, 1, &pidlTmp, NULL))
        {
@@ -389,7 +450,7 @@ index de7e938..7090aeb 100644
  
  	/* If the unixfs extension is rooted, we don't expand the drives by default */
 diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
-index 632648f..95efb9e 100644
+index 632648f..ae71c68 100644
 --- a/dlls/comdlg32/itemdlg.c
 +++ b/dlls/comdlg32/itemdlg.c
 @@ -32,6 +32,7 @@
@@ -400,7 +461,15 @@ index 632648f..95efb9e 100644
  #include "filedlgbrowser.h"
  
  #include "wine/debug.h"
-@@ -3865,10 +3866,162 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
+@@ -123,6 +124,7 @@ typedef struct FileDialogImpl {
+     IShellItem *psi_folder;
+ 
+     HWND dlg_hwnd;
++    struct neodesk_chooser_cancel *native_cancel;
+     IExplorerBrowser *peb;
+     DWORD ebevents_cookie;
+ 
+@@ -3865,17 +3867,247 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
      return FALSE;
  }
  
@@ -408,8 +477,10 @@ index 632648f..95efb9e 100644
 +{
 +    struct neodesk_chooser_request req;
 +    struct neodesk_chooser_result res;
++    struct neodesk_chooser_cancel cancel;
 +    struct neodesk_chooser_filter *filters = NULL;
 +    LPWSTR folder_path = NULL;
++    WCHAR *retry_folder = NULL, *retry_name = NULL;
 +    IShellItem *init_folder;
 +    HRESULT hr;
 +    UINT i;
@@ -419,6 +490,7 @@ index 632648f..95efb9e 100644
 +        return E_NOTIMPL;
 +
 +    memset(&req, 0, sizeof(req));
++    memset(&cancel, 0, sizeof(cancel));
 +    req.owner = parent;
 +    req.is_save = (This->dlg_type == ITEMDLG_TYPE_SAVE);
 +    req.multiple = !req.is_save && (This->options & FOS_ALLOWMULTISELECT) != 0;
@@ -426,6 +498,7 @@ index 632648f..95efb9e 100644
 +    req.title = This->custom_title;
 +    req.accept_label = This->custom_okbutton;
 +    req.initial_name = This->set_filename;
++    req.cancel = &cancel;
 +
 +    init_folder = This->psi_setfolder ? This->psi_setfolder :
 +                  (This->psi_folder ? This->psi_folder : This->psi_defaultfolder);
@@ -451,8 +524,11 @@ index 632648f..95efb9e 100644
 +    else
 +        req.current_filter = (UINT)-1;
 +
++    This->native_cancel = &cancel;
 +    for (;;)
 +    {
++        BOOL retry_save = FALSE;
++
 +        hr = neodesk_run_file_chooser(&req, &res);
 +        if (hr != S_OK)
 +            break;
@@ -464,28 +540,70 @@ index 632648f..95efb9e 100644
 +            {
 +                This->filetypeindex = new_idx;
 +                events_OnTypeChange(This);
++                if (InterlockedCompareExchange(&cancel.cancelled, 0, 0))
++                {
++                    neodesk_free_chooser_result(&res);
++                    hr = cancel.close_hr;
++                    break;
++                }
 +            }
++            req.current_filter = This->filetypeindex;
 +        }
 +
 +        {
-+            LPITEMIDLIST *pidla = calloc(res.path_count, sizeof(*pidla));
++            LPITEMIDLIST *pidla = NULL;
 +            IShellFolder *psf_desktop = NULL;
 +            const WCHAR *active_spec = (This->filetypeindex < This->filterspec_count)
 +                ? This->filterspecs[This->filetypeindex].pszSpec : NULL;
 +            UINT valid_count = 0;
 +            WCHAR *first_final = NULL;
 +
++            if (req.is_save && res.path_count > 0)
++            {
++                WCHAR *save_final = neodesk_apply_save_extension(res.paths[0], This->default_ext, active_spec);
++                if (!save_final)
++                {
++                    neodesk_free_chooser_result(&res);
++                    hr = E_OUTOFMEMORY;
++                    break;
++                }
++                if (!neodesk_confirm_save_overwrite(parent, This->custom_title, res.paths[0], save_final,
++                                                    (This->options & FOS_OVERWRITEPROMPT) != 0))
++                {
++                    WCHAR dir_buf[MAX_PATH];
++                    const WCHAR *fname = PathFindFileNameW(save_final);
++                    lstrcpynW(dir_buf, save_final, ARRAY_SIZE(dir_buf));
++                    PathRemoveFileSpecW(dir_buf);
++                    free(retry_folder);
++                    free(retry_name);
++                    retry_folder = dir_buf[0] ? wcsdup(dir_buf) : NULL;
++                    retry_name = (fname && *fname) ? wcsdup(fname) : NULL;
++                    if (retry_folder) req.initial_folder = retry_folder;
++                    if (retry_name) req.initial_name = retry_name;
++                    free(save_final);
++                    neodesk_free_chooser_result(&res);
++                    continue;
++                }
++                first_final = save_final;
++            }
++
++            pidla = calloc(res.path_count, sizeof(*pidla));
 +            if (!pidla)
 +            {
++                free(first_final);
 +                neodesk_free_chooser_result(&res);
 +                hr = E_OUTOFMEMORY;
 +                break;
 +            }
 +            for (i = 0; i < res.path_count; i++)
 +            {
-+                WCHAR *final_path = req.is_save
-+                    ? neodesk_apply_save_extension(res.paths[i], This->default_ext, active_spec)
-+                    : wcsdup(res.paths[i]);
++                WCHAR *final_path;
++                if (i == 0 && first_final)
++                    final_path = first_final;
++                else
++                    final_path = req.is_save
++                        ? neodesk_apply_save_extension(res.paths[i], This->default_ext, active_spec)
++                        : wcsdup(res.paths[i]);
 +                if (final_path)
 +                {
 +                    LPITEMIDLIST pidl = SHSimpleIDListFromPath(final_path);
@@ -494,7 +612,7 @@ index 632648f..95efb9e 100644
 +                        pidla[valid_count++] = pidl;
 +                        if (!first_final) first_final = wcsdup(final_path);
 +                    }
-+                    free(final_path);
++                    if (final_path != first_final) free(final_path);
 +                }
 +            }
 +
@@ -518,6 +636,10 @@ index 632648f..95efb9e 100644
 +            if (SUCCEEDED(hr) && first_final)
 +            {
 +                WCHAR dir_buf[MAX_PATH];
++                const WCHAR *fname = PathFindFileNameW(first_final);
++                LocalFree(This->set_filename);
++                This->set_filename = (fname && *fname) ? StrDupW(fname) : NULL;
++
 +                lstrcpynW(dir_buf, first_final, ARRAY_SIZE(dir_buf));
 +                if (!req.pick_folders) PathRemoveFileSpecW(dir_buf);
 +                if (dir_buf[0])
@@ -545,11 +667,25 @@ index 632648f..95efb9e 100644
 +                IShellItemArray_Release(This->psia_results);
 +                This->psia_results = NULL;
 +            }
-+            continue;
++            if (InterlockedCompareExchange(&cancel.cancelled, 0, 0))
++            {
++                hr = cancel.close_hr;
++                break;
++            }
++            retry_save = TRUE;
 +        }
++        else if (InterlockedCompareExchange(&cancel.cancelled, 0, 0))
++        {
++            hr = cancel.close_hr;
++            break;
++        }
++        if (retry_save) continue;
 +        break;
 +    }
++    This->native_cancel = NULL;
 +
++    free(retry_folder);
++    free(retry_name);
 +    free(filters);
 +    if (folder_path) CoTaskMemFree(folder_path);
 +    return hr;
@@ -561,9 +697,10 @@ index 632648f..95efb9e 100644
      INT_PTR res;
 +    HRESULT native_hr;
  
-     if (This->dlg_hwnd)
+-    if (This->dlg_hwnd)
++    if (This->dlg_hwnd || This->native_cancel)
          return E_UNEXPECTED;
-@@ -3876,6 +4029,17 @@ static HRESULT create_dialog(FileDialogImpl *This, HWND parent)
+ 
      if (!GetCurrentActCtx(&This->user_actctx))
          This->user_actctx = INVALID_HANDLE_VALUE;
  
@@ -581,12 +718,24 @@ index 632648f..95efb9e 100644
      if (COMDLG32_hActCtx != INVALID_HANDLE_VALUE)
          ActivateActCtx(COMDLG32_hActCtx, &ctx_cookie);
  
+@@ -4408,6 +4640,11 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
+ 
+     if(This->dlg_hwnd)
+         EndDialog(This->dlg_hwnd, hr);
++    else if (This->native_cancel)
++    {
++        This->native_cancel->close_hr = hr;
++        InterlockedExchange(&This->native_cancel->cancelled, 1);
++    }
+ 
+     return S_OK;
+ }
 diff --git a/dlls/comdlg32/neodesk_chooser.c b/dlls/comdlg32/neodesk_chooser.c
 new file mode 100644
-index 0000000..fecc4a1
+index 0000000..3f4ee56
 --- /dev/null
 +++ b/dlls/comdlg32/neodesk_chooser.c
-@@ -0,0 +1,600 @@
+@@ -0,0 +1,630 @@
 +/*
 + * Native NeoDesk File Explorer dialog bridge for comdlg32 (PE side)
 + *
@@ -907,6 +1056,28 @@ index 0000000..fecc4a1
 +    }
 +}
 +
++BOOL neodesk_confirm_save_overwrite(HWND owner, const WCHAR *title, const WCHAR *orig_path,
++                                    const WCHAR *final_path, BOOL prompt_overwrite)
++{
++    const WCHAR *fname;
++    WCHAR msg[MAX_PATH + 128];
++    DWORD attrs;
++
++    if (!prompt_overwrite || !final_path || !*final_path)
++        return TRUE;
++    if (orig_path && !wcsicmp(orig_path, final_path))
++        return TRUE;
++    attrs = GetFileAttributesW(final_path);
++    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
++        return TRUE;
++
++    fname = PathFindFileNameW(final_path);
++    swprintf(msg, ARRAY_SIZE(msg), L"%s already exists.\nDo you want to replace it?",
++             (fname && *fname) ? fname : final_path);
++    return MessageBoxW(owner, msg, (title && *title) ? title : L"Save As",
++                       MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
++}
++
 +void neodesk_free_chooser_result(struct neodesk_chooser_result *res)
 +{
 +    UINT i;
@@ -1076,6 +1247,14 @@ index 0000000..fecc4a1
 +    {
 +        MSG msg;
 +
++        if (req->cancel && InterlockedCompareExchange(&req->cancel->cancelled, 0, 0))
++        {
++            struct portal_cancel_params cp = { start.request_id };
++            COMDLG32_UNIX_CALL(portal_cancel, &cp);
++            hr = req->cancel->close_hr;
++            break;
++        }
++
 +        if (req->owner && !IsWindow(req->owner))
 +        {
 +            struct portal_cancel_params cp = { start.request_id };
@@ -1189,10 +1368,10 @@ index 0000000..fecc4a1
 +}
 diff --git a/dlls/comdlg32/neodesk_chooser.h b/dlls/comdlg32/neodesk_chooser.h
 new file mode 100644
-index 0000000..a640900
+index 0000000..2f4ca12
 --- /dev/null
 +++ b/dlls/comdlg32/neodesk_chooser.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,81 @@
 +/*
 + * Native NeoDesk File Explorer dialog bridge for comdlg32
 + *
@@ -1227,6 +1406,12 @@ index 0000000..a640900
 +    const WCHAR *spec; /* semicolon-separated Win32 patterns, e.g. L"*.txt;*.log" */
 +};
 +
++struct neodesk_chooser_cancel
++{
++    LONG cancelled;
++    HRESULT close_hr;
++};
++
 +struct neodesk_chooser_request
 +{
 +    HWND owner;
@@ -1240,6 +1425,7 @@ index 0000000..a640900
 +    const struct neodesk_chooser_filter *filters;
 +    UINT filter_count;
 +    UINT current_filter; /* 0-based index, or (UINT)-1 */
++    struct neodesk_chooser_cancel *cancel;
 +};
 +
 +struct neodesk_chooser_result
@@ -1262,13 +1448,17 @@ index 0000000..a640900
 + * returns a newly allocated WCHAR string (free with free()). */
 +WCHAR *neodesk_apply_save_extension(const WCHAR *path, const WCHAR *default_ext, const WCHAR *active_spec);
 +
++/* Prompt before overwriting when extension appending changed the path to an existing file. */
++BOOL neodesk_confirm_save_overwrite(HWND owner, const WCHAR *title, const WCHAR *orig_path,
++                                    const WCHAR *final_path, BOOL prompt_overwrite);
++
 +#endif /* __COMDLG32_NEODESK_CHOOSER_H */
 diff --git a/dlls/comdlg32/portal.c b/dlls/comdlg32/portal.c
 new file mode 100644
-index 0000000..36db922
+index 0000000..5df6a2e
 --- /dev/null
 +++ b/dlls/comdlg32/portal.c
-@@ -0,0 +1,1075 @@
+@@ -0,0 +1,1093 @@
 +/*
 + * Native XDG FileChooser portal backend for comdlg32
 + *
@@ -1431,6 +1621,7 @@ index 0000000..36db922
 +    UINT64 id;
 +    int refcount;
 +    pthread_mutex_t lock;
++    pthread_cond_t done_cond;
 +    struct portal_req_data data;
 +    UINT32 state;
 +    UINT32 selected_filter;
@@ -1438,6 +1629,7 @@ index 0000000..36db922
 +    UINT32 result_len;
 +    BOOL cancel_requested;
 +    BOOL close_sent;
++    BOOL worker_done;
 +    BOOL direct_backend;
 +    char *request_path;
 +};
@@ -1478,6 +1670,7 @@ index 0000000..36db922
 +        free_req_data(&req->data);
 +        free(req->result_buf);
 +        free(req->request_path);
++        pthread_cond_destroy(&req->done_cond);
 +        pthread_mutex_destroy(&req->lock);
 +        free(req);
 +    }
@@ -1892,6 +2085,7 @@ index 0000000..36db922
 +        p_dbus_connection_flush(conn);
 +        p_dbus_message_unref(close_msg);
 +    }
++    pthread_cond_broadcast(&req->done_cond);
 +}
 +
 +static void *portal_worker_thread(void *arg)
@@ -1911,12 +2105,10 @@ index 0000000..36db922
 +    if (!conn)
 +    {
 +        WARN("failed to connect to session bus: %s\n", err.message ? err.message : "unknown");
-+        p_dbus_error_free(&err);
 +        pthread_mutex_lock(&req->lock);
 +        req->state = NEODESK_PORTAL_STATE_UNAVAILABLE;
 +        pthread_mutex_unlock(&req->lock);
-+        release_request(req);
-+        return NULL;
++        goto done;
 +    }
 +    p_dbus_connection_set_exit_on_disconnect(conn, FALSE);
 +
@@ -2117,6 +2309,10 @@ index 0000000..36db922
 +        p_dbus_connection_unref(conn);
 +    }
 +    p_dbus_error_free(&err);
++    pthread_mutex_lock(&req->lock);
++    req->worker_done = TRUE;
++    pthread_cond_broadcast(&req->done_cond);
++    pthread_mutex_unlock(&req->lock);
 +    release_request(req);
 +    return NULL;
 +}
@@ -2170,12 +2366,14 @@ index 0000000..36db922
 +    req = calloc(1, sizeof(*req));
 +    if (!req) return STATUS_NO_MEMORY;
 +    pthread_mutex_init(&req->lock, NULL);
++    pthread_cond_init(&req->done_cond, NULL);
 +    req->refcount = 2; /* one for req_list, one for worker thread */
 +    req->state = NEODESK_PORTAL_STATE_PENDING;
 +    req->selected_filter = NEODESK_PORTAL_NO_FILTER;
 +
 +    if (!parse_req_buf(req_buf, p->req_len, p->flags, &req->data))
 +    {
++        pthread_cond_destroy(&req->done_cond);
 +        pthread_mutex_destroy(&req->lock);
 +        free(req);
 +        return STATUS_INVALID_PARAMETER;
@@ -2273,10 +2471,20 @@ index 0000000..36db922
 +{
 +    struct portal_cancel_params *p = args;
 +    struct portal_request *req = find_and_optionally_remove(p->request_id, TRUE);
++    struct timespec ts;
 +
 +    if (!req) return STATUS_SUCCESS;
++    clock_gettime(CLOCK_REALTIME, &ts);
++    ts.tv_nsec += 500000000L;
++    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000L; }
++
 +    pthread_mutex_lock(&req->lock);
 +    req->cancel_requested = TRUE;
++    while (!req->close_sent && !req->worker_done)
++    {
++        if (pthread_cond_timedwait(&req->done_cond, &req->lock, &ts) == ETIMEDOUT)
++            break;
++    }
 +    pthread_mutex_unlock(&req->lock);
 +    release_request(req); /* drop table ref; worker thread still owns its ref */
 +    return STATUS_SUCCESS;

@@ -150,6 +150,27 @@ impl FileFilter {
             FilterRule::Mime(pattern) => mime_matches(pattern, content_type),
         })
     }
+
+    /// First literal file extension (without leading `.`) from glob rules such as `*.txt`.
+    /// Returns `None` for catch-all filters (`*`, `*.*`) or wildcards in the extension.
+    #[must_use]
+    pub fn default_extension(&self) -> Option<&str> {
+        self.rules.iter().find_map(|rule| {
+            let FilterRule::Glob(pat) = rule else { return None };
+            let ext = pat.strip_prefix("*.")?;
+            if ext.is_empty()
+                || ext.contains('*')
+                || ext.contains('?')
+                || ext.contains('[')
+                || ext.contains('/')
+                || ext.contains('\\')
+                || ext.contains('.')
+            {
+                return None;
+            }
+            Some(ext)
+        })
+    }
 }
 
 /// An extra choice widget requested by the calling app (`a(ssa(ss)s)`).
@@ -819,6 +840,27 @@ mod tests {
         let (code, dict) = cancelled.get::<(u32, HashMap<String, glib::Variant>)>().expect("valid (ua{sv})");
         assert_eq!(code, RESPONSE_CANCELLED);
         assert!(dict.is_empty());
+    }
+
+    #[test]
+    fn default_extension_extracts_literal_glob_and_skips_wildcards() {
+        let text = FileFilter {
+            name: "Text".to_owned(),
+            rules: vec![FilterRule::Glob("*.txt".to_owned()), FilterRule::Glob("*.log".to_owned())],
+        };
+        assert_eq!(text.default_extension(), Some("txt"));
+
+        let all = FileFilter { name: "All".to_owned(), rules: vec![FilterRule::Glob("*".to_owned())] };
+        assert_eq!(all.default_extension(), None);
+
+        let all_dot = FileFilter { name: "All".to_owned(), rules: vec![FilterRule::Glob("*.*".to_owned())] };
+        assert_eq!(all_dot.default_extension(), None);
+
+        let mime_then_glob = FileFilter {
+            name: "Markdown".to_owned(),
+            rules: vec![FilterRule::Mime("text/markdown".to_owned()), FilterRule::Glob("*.md".to_owned())],
+        };
+        assert_eq!(mime_then_glob.default_extension(), Some("md"));
     }
 
     #[test]

@@ -660,10 +660,18 @@ impl ChooserWindow {
         if trimmed.is_empty() {
             return;
         }
-        let candidate = resolve_entry_path(&self.current_dir(), trimmed);
+        let mut candidate = resolve_entry_path(&self.current_dir(), trimmed);
         if candidate.is_dir() {
             self.tab.navigate(Place::path(&candidate));
             return;
+        }
+        if candidate.extension().is_none()
+            && !trimmed.ends_with('.')
+            && let Some(filter) = self.current_filter()
+            && let Some(ext) = filter.default_extension()
+            && let Some(name) = candidate.file_name().and_then(|n| n.to_str())
+        {
+            candidate.set_file_name(format!("{name}.{ext}"));
         }
         if candidate.exists() {
             let file_name = candidate
