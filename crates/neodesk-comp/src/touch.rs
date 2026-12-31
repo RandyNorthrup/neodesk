@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use smithay::backend::input::{
-    AbsolutePositionEvent, ButtonState, Device as _, Event as _, InputBackend, TouchEvent as _, TouchSlot,
+    AbsolutePositionEvent, ButtonState, Device as _, Event as _, InputBackend, InputTime, TouchEvent as _, TouchSlot,
 };
 use smithay::input::pointer::{
     ButtonEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, MotionEvent as PointerMotion,
@@ -20,6 +20,7 @@ use smithay::input::touch::{DownEvent, MotionEvent, UpEvent};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER};
 
+use crate::backend::later;
 use crate::state::NeoDeskComp;
 
 /// The largest relative difference in width or height at which a touch panel and a monitor count as one screen.
@@ -350,7 +351,7 @@ fn execute_touch_action(state: &mut NeoDeskComp, action: TouchAction) {
     }
 }
 
-fn emit_pinch_transition(state: &mut NeoDeskComp, transition: PinchTransition, time: u32) {
+fn emit_pinch_transition(state: &mut NeoDeskComp, transition: PinchTransition, time: InputTime) {
     let Some(pointer) = state.seat.get_pointer() else {
         return;
     };
@@ -391,7 +392,7 @@ fn synthesize_right_click(state: &mut NeoDeskComp, location: Point<f64, Logical>
     state.pointer_location = location;
     state.sync_cursor_surface_output();
     let under = crate::backend::surface_under(state, location);
-    let time = u32::try_from(state.start_time.elapsed().as_millis()).unwrap_or(0);
+    let time = InputTime::now();
     if let Some(pointer) = state.seat.get_pointer() {
         let serial_move = SERIAL_COUNTER.next_serial();
         pointer.motion(state, under, &PointerMotion { location, serial: serial_move, time });
@@ -407,7 +408,7 @@ fn synthesize_right_click(state: &mut NeoDeskComp, location: Point<f64, Logical>
                 button: BTN_RIGHT,
                 state: ButtonState::Released,
                 serial: serial_release,
-                time: time.saturating_add(1),
+                time: later(time, Duration::from_millis(1)),
             },
         );
         pointer.frame(state);
@@ -442,7 +443,7 @@ pub(crate) fn down<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchDow
     let under = crate::backend::surface_under(state, location);
     if let Some(touch) = state.seat.get_touch() {
         let serial = SERIAL_COUNTER.next_serial();
-        touch.down(state, under, &DownEvent { slot, location, serial, time: event.time_msec() });
+        touch.down(state, under, &DownEvent { slot, location, serial, time: event.time() });
     }
     state.sync_touch_osk();
     state.needs_redraw = true;
@@ -465,11 +466,11 @@ pub(crate) fn motion<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchM
     if state.input_prefs.touch_gestures_enabled
         && let Some(transition) = pinch
     {
-        emit_pinch_transition(state, transition, event.time_msec());
+        emit_pinch_transition(state, transition, event.time());
     }
     let under = crate::backend::surface_under(state, location);
     if let Some(touch) = state.seat.get_touch() {
-        touch.motion(state, under, &MotionEvent { slot: event.slot(), location, time: event.time_msec() });
+        touch.motion(state, under, &MotionEvent { slot: event.slot(), location, time: event.time() });
     }
     state.needs_redraw = true;
 }
@@ -479,11 +480,11 @@ pub(crate) fn up<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchUpEve
     let slot = event.slot();
     state.touch_slots.remove(&slot);
     if let Some(transition) = state.touch_gestures.on_up(slot) {
-        emit_pinch_transition(state, transition, event.time_msec());
+        emit_pinch_transition(state, transition, event.time());
     }
     if let Some(touch) = state.seat.get_touch() {
         let serial = SERIAL_COUNTER.next_serial();
-        touch.up(state, &UpEvent { slot, serial, time: event.time_msec() });
+        touch.up(state, &UpEvent { slot, serial, time: event.time() });
     }
     state.sync_touch_osk();
 }
@@ -492,7 +493,7 @@ pub(crate) fn up<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchUpEve
 pub(crate) fn cancel(state: &mut NeoDeskComp) {
     cancel_in_apps(state);
     if let Some(transition) = state.touch_gestures.on_cancel() {
-        emit_pinch_transition(state, transition, 0);
+        emit_pinch_transition(state, transition, InputTime::now());
     }
 }
 
@@ -598,8 +599,8 @@ mod tests {
     }
 
     impl Event<TouchInput> for Finger {
-        fn time(&self) -> u64 {
-            0
+        fn time(&self) -> InputTime {
+            InputTime::from_micros(0)
         }
         fn device(&self) -> Panel {
             Panel(self.panel)
@@ -657,6 +658,9 @@ mod tests {
         type TabletToolProximityEvent = UnusedEvent;
         type TabletToolTipEvent = UnusedEvent;
         type TabletToolButtonEvent = UnusedEvent;
+        type TabletPadButtonEvent = UnusedEvent;
+        type TabletPadRingEvent = UnusedEvent;
+        type TabletPadStripEvent = UnusedEvent;
         type SwitchToggleEvent = UnusedEvent;
         type SpecialEvent = UnusedEvent;
     }

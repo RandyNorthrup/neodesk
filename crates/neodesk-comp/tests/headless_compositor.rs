@@ -252,10 +252,33 @@ struct ProtoClient {
     configure_count: u32,
     last_configure_size: (i32, i32),
     last_configure_states: Vec<u32>,
+    active_toplevels: std::collections::HashSet<wayland_client::backend::ObjectId>,
     close_count: u32,
     locked_count: u32,
     lock_surface_configure_count: u32,
     keyboard_enter_count: u32,
+    /// The surface that has the keyboard.
+    keyboard_focus: Option<wayland_client::backend::ObjectId>,
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } => {
+                state.keyboard_enter_count += 1;
+                state.keyboard_focus = Some(surface.id());
+            }
+            wl_keyboard::Event::Leave { .. } => state.keyboard_focus = None,
+            _ => {}
+        }
+    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
@@ -506,7 +529,7 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for ProtoClient {
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ProtoClient {
     fn event(
         state: &mut Self,
-        _: &xdg_toplevel::XdgToplevel,
+        toplevel: &xdg_toplevel::XdgToplevel,
         event: xdg_toplevel::Event,
         (): &(),
         _: &Connection,
@@ -517,6 +540,11 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ProtoClient {
                 state.last_configure_size = (width, height);
                 state.last_configure_states =
                     states.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes).collect();
+                if state.last_configure_states.contains(&u32::from(xdg_toplevel::State::Activated)) {
+                    state.active_toplevels.insert(toplevel.id());
+                } else {
+                    state.active_toplevels.remove(&toplevel.id());
+                }
             }
             xdg_toplevel::Event::Close => {
                 state.close_count += 1;
@@ -669,7 +697,7 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
 /// One mapped test window and the protocol objects that keep it alive.
 struct TestWindow {
     surface: wl_surface::WlSurface,
-    _xdg_surface: xdg_surface::XdgSurface,
+    xdg_surface: xdg_surface::XdgSurface,
     toplevel: xdg_toplevel::XdgToplevel,
     buffer: wl_buffer::WlBuffer,
     _file: std::fs::File,
@@ -715,25 +743,10 @@ fn map_test_surface(
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     queue.roundtrip(proto)?;
-    Ok(TestWindow { surface, _xdg_surface: xdg_surface, toplevel, buffer, _file: file })
+    Ok(TestWindow { surface, xdg_surface, toplevel, buffer, _file: file })
 }
 
 wayland_client::delegate_noop!(ProtoClient: ignore wl_region::WlRegion);
-
-impl Dispatch<wl_keyboard::WlKeyboard, ()> for ProtoClient {
-    fn event(
-        state: &mut Self,
-        _: &wl_keyboard::WlKeyboard,
-        event: wl_keyboard::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_keyboard::Event::Enter { .. } = event {
-            state.keyboard_enter_count += 1;
-        }
-    }
-}
 
 /// An app that ends while it has the keyboard, with its window destroyed before its surface and its keyboard (`#345`).
 ///
@@ -795,6 +808,122 @@ fn shown_workspaces(client: &NeoDeskComp) -> Result<Vec<(String, String)>, Box<d
     let mut shown: Vec<(String, String)> = list.into_iter().filter(|w| w.active).map(|w| (w.monitor, w.name)).collect();
     shown.sort();
     Ok(shown)
+}
+
+#[test]
+fn a_window_minimises_when_its_app_asks_and_comes_back_with_its_dialogs() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-minimise";
+    let (mut guard, control, _) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), name, "1")?;
+    let client = NeoDeskComp::new(&control);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+    let places = || -> Result<Vec<(String, String)>, Box<dyn Error>> {
+        let mut places: Vec<_> = client.windows()?.into_iter().map(|w| (w.title, w.workspace)).collect();
+        places.sort();
+        Ok(places)
+    };
+    let at = |editor: &str, dialog: &str, player: &str| {
+        [("dialog", dialog), ("editor", editor), ("player", player)].map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec()
+    };
+    let away = neodesk_core::compositor::MINIMISED_WORKSPACE;
+
+    let editor = map_test_window(&mut proto, &mut queue, &qh, "editor")?;
+    let player = map_test_window(&mut proto, &mut queue, &qh, "player")?;
+    let dialog = map_test_window(&mut proto, &mut queue, &qh, "dialog")?;
+    dialog.toplevel.set_parent(Some(&editor.toplevel));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"));
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
+    let beside_editor = frame_of(&client, "player")?;
+
+    editor.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at(away, away, "1"), "its dialog goes with it");
+    assert_ne!(frame_of(&client, "player")?, beside_editor, "the other window gets the place");
+    queue.roundtrip(&mut proto)?;
+    // Wine takes "active" as the sign that its window is no longer minimised.
+    assert_eq!(proto.active_toplevels, [player.toplevel.id()].into(), "a minimised window is not active");
+
+    let editor_window = client.windows()?.into_iter().find(|w| w.title == "editor").ok_or("no window")?;
+    client.restore_window(&editor_window)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"), "its dialog comes back with it");
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into(), "and has the keyboard, as before");
+
+    // A game asks when it loses the keyboard. With its workspace out of sight, it is to come back with the workspace.
+    client.switch_workspace("2")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [].into(), "nothing is active on an empty workspace");
+    player.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"));
+    client.switch_workspace("1")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
+
+    // The same goes for the lock screen.
+    let lock = proto.lock_mgr.as_ref().ok_or("missing ext_session_lock_manager_v1")?.lock(&qh, ());
+    queue.roundtrip(&mut proto)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [].into(), "nothing is active behind the lock screen");
+    player.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"));
+    lock.unlock_and_destroy();
+    queue.roundtrip(&mut proto)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
+
+    // A message that doesn't say which window it belongs to: a window of the same app with a fixed size.
+    let notice = map_test_window(&mut proto, &mut queue, &qh, "notice")?;
+    notice.toplevel.set_min_size(160, 60);
+    notice.toplevel.set_max_size(160, 60);
+    notice.surface.commit();
+    queue.roundtrip(&mut proto)?;
+    for (ask, expected) in [(true, away), (false, "1")] {
+        if ask {
+            editor.toplevel.set_minimized();
+        } else {
+            client.restore_window(&editor_window)?;
+        }
+        queue.roundtrip(&mut proto)?;
+        let mut all = at(expected, expected, "1");
+        all.insert(2, ("notice".to_owned(), expected.to_owned()));
+        assert_eq!(places()?, all);
+    }
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [notice.toplevel.id()].into(), "it had the keyboard last");
+    // The app takes the message away meanwhile.
+    editor.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    notice.surface.attach(None, 0, 0);
+    notice.surface.commit();
+    queue.roundtrip(&mut proto)?;
+    client.restore_window(&editor_window)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into(), "a window that isn't there gets no keyboard");
+    proto.active_toplevels.clear();
+    notice.toplevel.destroy();
+    queue.roundtrip(&mut proto)?;
+
+    for window in [&player, &editor] {
+        window.toplevel.set_minimized();
+    }
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at(away, away, away));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [].into(), "nothing is left to be active");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
 }
 
 #[test]
@@ -4262,6 +4391,8 @@ struct OverlayFocusClient {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard_focus: Option<wayland_client::backend::ObjectId>,
+    /// How often one of the surfaces lost the keyboard.
+    keyboard_losses: u32,
     pointer_focus: Option<wayland_client::backend::ObjectId>,
     configured: Vec<(wayland_client::backend::ObjectId, u32)>,
 }
@@ -4404,6 +4535,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for OverlayFocusClient {
             wl_keyboard::Event::Enter { surface, .. } => state.keyboard_focus = Some(surface.id()),
             wl_keyboard::Event::Leave { surface, .. } if state.keyboard_focus.as_ref() == Some(&surface.id()) => {
                 state.keyboard_focus = None;
+                state.keyboard_losses += 1;
             }
             _ => {}
         }
@@ -4546,6 +4678,73 @@ fn polkit_overlay_keeps_keyboard_and_pointer_focus_over_settings_overlay() -> Te
     assert_eq!(st.keyboard_focus, Some(s_surf.id()), "Closing Polkit modal restores focus to Settings");
 
     vptr.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn the_launcher_keeps_the_keyboard_while_windows_open_and_close() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (dir.path().join("run"), dir.path().join("config"), dir.path().join("state"));
+    let wayland_name = "wayland-neodesk-launcher-keyboard";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // The launcher: a layer surface that has the keyboard to itself.
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue: EventQueue<OverlayFocusClient> = conn.new_event_queue();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut desktop = OverlayFocusClient::default();
+    queue.roundtrip(&mut desktop)?;
+    queue.roundtrip(&mut desktop)?;
+    let surface = desktop.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let shell = desktop.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?;
+    let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+    let launcher = shell.get_layer_surface(&surface, None, overlay, "neodesk-launcher".to_owned(), &qh, ());
+    launcher.set_size(400, 300);
+    launcher.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    surface.commit();
+    queue.roundtrip(&mut desktop)?;
+    let file = tempfile::tempfile()?;
+    file.set_len(400 * 300 * 4)?;
+    let shm = desktop.shm.as_ref().ok_or("missing wl_shm")?;
+    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(&file), 400 * 300 * 4, &qh, ());
+    let buffer = pool.create_buffer(0, 400, 300, 1600, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut desktop)?;
+    assert_eq!(desktop.keyboard_focus, Some(surface.id()));
+
+    // An app opens a window and a second one and closes the second. The launcher draws nothing meanwhile.
+    let apps = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut app_queue = apps.new_event_queue::<ProtoClient>();
+    let app_qh = app_queue.handle();
+    let _app_registry = apps.display().get_registry(&app_qh, ());
+    let mut app = ProtoClient::default();
+    app_queue.roundtrip(&mut app)?;
+    let _keyboard = app.seat.as_ref().ok_or("missing wl_seat")?.get_keyboard(&app_qh, ());
+    let first = map_test_window(&mut app, &mut app_queue, &app_qh, "First")?;
+    let second = map_test_window(&mut app, &mut app_queue, &app_qh, "Second")?;
+    assert_eq!(client.active_window()?.map(|w| w.title).as_deref(), Some("Second"), "the active window");
+    second.toplevel.destroy();
+    second.xdg_surface.destroy();
+    second.surface.destroy();
+    app_queue.roundtrip(&mut app)?;
+    assert_eq!(client.active_window()?.map(|w| w.title).as_deref(), Some("First"), "the active window");
+    queue.roundtrip(&mut desktop)?;
+    assert_eq!((desktop.keyboard_focus.clone(), desktop.keyboard_losses), (Some(surface.id()), 0), "the launcher");
+    assert_eq!(app.keyboard_focus, None, "no key goes to the app");
+
+    // With the launcher closed the active window gets the keyboard.
+    launcher.destroy();
+    surface.destroy();
+    queue.roundtrip(&mut desktop)?;
+    app_queue.roundtrip(&mut app)?;
+    assert_eq!(app.keyboard_focus, Some(first.surface.id()));
+
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

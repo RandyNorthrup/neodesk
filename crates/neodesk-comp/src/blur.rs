@@ -29,6 +29,7 @@ use smithay::reexports::wayland_protocols::ext::background_effect::v1::server::{
 use smithay::reexports::wayland_server::backend::{GlobalId, ObjectId};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
+use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer as BufferCoord, Logical, Physical, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::{RectangleKind, RegionAttributes, get_region_attributes, with_states};
 
@@ -660,6 +661,7 @@ impl<'a> RenderElement<DrmRenderer<'a>> for BlurElement {
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         _opaque_regions: &[Rectangle<i32, Physical>],
+        _cache: Option<&UserDataMap>,
     ) -> Result<(), <DrmRenderer<'a> as smithay::backend::renderer::RendererSuper>::Error> {
         // Only the blur region is painted: damage outside it is left to whatever lies below.
         let clipped: Vec<Rectangle<i32, Physical>> =
@@ -686,6 +688,7 @@ impl RenderElement<GlesRenderer> for BlurElement {
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         _opaque_regions: &[Rectangle<i32, Physical>],
+        _cache: Option<&UserDataMap>,
     ) -> Result<(), <GlesRenderer as smithay::backend::renderer::RendererSuper>::Error> {
         let clipped: Vec<Rectangle<i32, Physical>> =
             damage.iter().flat_map(|d| self.rects.iter().filter_map(move |r| d.intersection(*r))).collect();

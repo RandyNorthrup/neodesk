@@ -19,7 +19,7 @@ use neodesk_core::config;
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
 use smithay::backend::drm::DrmNode;
-use smithay::backend::input::{ButtonState, KeyState};
+use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::desktop::{
     PopupKind, PopupManager, Space, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords,
     layer_map_for_output,
@@ -38,7 +38,8 @@ use smithay::utils::{Clock, IsAlive, Logical, Monotonic, Physical, Point, Rectan
 use smithay::wayland::alpha_modifier::{AlphaModifierState, AlphaModifierSurfaceCachedState};
 use smithay::wayland::commit_timing::{CommitTimerBarrierStateUserData, CommitTimingManagerState, Timestamp};
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorState, TraversalAction, get_parent, with_states, with_surface_tree_downward,
+    CompositorClientState, CompositorState, TraversalAction, get_parent, get_role, with_states,
+    with_surface_tree_downward,
 };
 use smithay::wayland::content_type::ContentTypeState;
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
@@ -64,7 +65,7 @@ use smithay::wayland::selection::ext_data_control::DataControlState as ExtDataCo
 use smithay::wayland::selection::primary_selection::{PrimarySelectionState, set_primary_focus};
 use smithay::wayland::selection::wlr_data_control::DataControlState as WlrDataControlState;
 use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
-use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
+use smithay::wayland::shell::wlr_layer::{LAYER_SURFACE_ROLE, WlrLayerShellState};
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::dialog::XdgDialogState;
 use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, XdgShellState, XdgToplevelSurfaceData};
@@ -80,8 +81,9 @@ use smithay::wayland::xdg_system_bell::XdgSystemBellState;
 use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager;
 use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabState;
 use smithay::wayland::xwayland_shell::XWaylandShellState;
-use smithay::xwayland::X11Wm;
+use smithay::xwayland::{X11Surface, X11Wm};
 
+use crate::backend::later;
 use crate::effects::{EffectsState, WindowTransition};
 use crate::protocols::ProtocolState;
 
@@ -879,6 +881,8 @@ pub struct NeoDeskComp {
     pub xwayland_client: Option<smithay::reexports::wayland_server::Client>,
     /// Active `XWayland` `DISPLAY` string (e.g. `":0"`), exported to spawned clients when running.
     pub xwayland_display: Option<String>,
+    /// Tells X11 apps when a native window is active.
+    pub x11_active: Option<crate::x11_active::ActiveForX11>,
     /// Tracks repeated identical `HiDPI` `X11` `ConfigureRequest` sizes.
     pub(crate) x11_cfg_repeat: Option<X11CfgRepeat>,
     /// Native compositor Game Mode and hardware VRR state.
@@ -946,6 +950,10 @@ pub struct NeoDeskComp {
     pub touchpad_swipe: Option<(u32, f64, f64)>,
     /// True when the most recent user input came from a touchscreen (gates automatic touch OSK show).
     pub last_input_was_touch: bool,
+    /// When the user last clicked or tapped, or pressed a key outside of the windows. `None` once they type in a window.
+    pub asked_at: Option<Instant>,
+    /// The user's keymap, while a virtual keyboard types with another one.
+    pub own_keymap: Option<crate::virtual_keyboard::OwnKeymap>,
     /// True while `neodesk-comp` automatically raised the On-Screen Keyboard for a touch text-input.
     pub osk_auto_shown: bool,
     /// Next numeric window ID.
@@ -1088,6 +1096,7 @@ impl NeoDeskComp {
             xwm: None,
             xwayland_client: None,
             xwayland_display: None,
+            x11_active: None,
             x11_cfg_repeat: None,
             game_mode: GameModeStatus { enabled: game_mode_enabled, vrr_active: false },
             gaps,
@@ -1128,6 +1137,8 @@ impl NeoDeskComp {
             touch_gestures: crate::touch::TouchGestureTracker::default(),
             touchpad_swipe: None,
             last_input_was_touch: false,
+            asked_at: None,
+            own_keymap: None,
             osk_auto_shown: false,
             next_window_id: 1,
             next_focus_rank: 1,
@@ -1201,6 +1212,7 @@ impl NeoDeskComp {
                 subpixel: Subpixel::Unknown,
                 make: "NeoDesk".to_owned(),
                 model: description.to_owned(),
+                serial_number: String::new(),
             },
         );
         let mode = OutputMode { size: (width, height).into(), refresh: refresh_mhz };
@@ -2227,7 +2239,7 @@ impl NeoDeskComp {
         self.sync_space();
         let wire = self.windows.iter().find(|w| w.address == address).map(|m| self.wire_window_for(m));
         if target_ws == self.active_workspace {
-            self.focus_window_by_address(&address);
+            self.focus_window_for_app(&address);
         } else {
             // Keep the user on their current workspace and pulse the background workspace indicator.
             self.mark_workspace_urgent(&target_ws);
@@ -2268,7 +2280,7 @@ impl NeoDeskComp {
                 self.space.map_element(win, (0, 0), true);
                 self.relayout_workspace();
                 let wire = self.wire_window_for(&self.windows[idx]);
-                self.focus_window_by_address(&address);
+                self.focus_window_for_app(&address);
                 self.emit_event(&Event::WindowOpened { window: wire });
                 self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
                 self.needs_redraw = true;
@@ -2321,7 +2333,7 @@ impl NeoDeskComp {
     }
 
     /// Explicitly remove a managed window by its `X11Surface` on `unmapped_window` / `destroyed_window`.
-    pub fn remove_window_by_x11(&mut self, surface: &smithay::xwayland::X11Surface) -> bool {
+    pub fn remove_window_by_x11(&mut self, surface: &X11Surface) -> bool {
         if let Some(idx) = self.windows.iter().position(|m| m.window.x11_surface().is_some_and(|x| x == surface)) {
             self.remove_window_at(idx);
             true
@@ -2349,7 +2361,7 @@ impl NeoDeskComp {
         // When a floating child/modal dialog closes, return keyboard focus directly to its parent window.
         let focused_parent = parent_addr.as_deref().is_some_and(|addr| {
             self.windows.iter().any(|m| m.address == addr && m.is_visible() && m.workspace == self.active_workspace)
-                && self.focus_window_by_address(addr)
+                && self.focus_window_for_app(addr)
         });
         if !focused_parent {
             self.focus_top_on_active_workspace();
@@ -2793,10 +2805,6 @@ impl NeoDeskComp {
         self.windows.iter().find(|w| w.address == handle || w.stable_id == handle)
     }
 
-    fn synthetic_time_msec(&self) -> u32 {
-        u32::try_from(self.start_time.elapsed().as_millis() & 0xffff_ffff).unwrap_or(0)
-    }
-
     fn send_frame_to_window(&self, window: &Window) {
         let Some(output) = self.outputs.first() else {
             return;
@@ -2877,7 +2885,7 @@ impl NeoDeskComp {
         };
         let saved_pos = self.pointer_location;
         let saved_under = crate::backend::surface_under(self, saved_pos);
-        let time = self.synthetic_time_msec();
+        let time = InputTime::now();
         let s1 = SERIAL_COUNTER.next_serial();
         let s2 = SERIAL_COUNTER.next_serial();
         let s3 = SERIAL_COUNTER.next_serial();
@@ -2898,7 +2906,7 @@ impl NeoDeskComp {
 
     fn focus_target_for_window(window: &Window) -> Option<crate::handlers::KeyboardFocusTarget> {
         if let Some(x11) = window.x11_surface() {
-            Some(crate::handlers::KeyboardFocusTarget::X11(x11.clone()))
+            Some(x11.clone().into())
         } else {
             window.wl_surface().map(|s| crate::handlers::KeyboardFocusTarget::Wayland(s.into_owned()))
         }
@@ -2935,7 +2943,7 @@ impl NeoDeskComp {
         };
         let mod_codes: Vec<u32> = modifiers.iter().filter_map(|m| Self::modifier_evdev_code(m)).collect();
         let saved_focus = keyboard.current_focus();
-        let mut time = self.synthetic_time_msec();
+        let mut time = InputTime::now();
         keyboard.set_focus(self, Some(target_focus), SERIAL_COUNTER.next_serial());
         for &mc in &mod_codes {
             keyboard.input::<(), _>(
@@ -2946,7 +2954,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
         }
         keyboard.input::<(), _>(
             self,
@@ -2956,7 +2964,7 @@ impl NeoDeskComp {
             time,
             |_, _, _| FilterResult::Forward,
         );
-        time = time.wrapping_add(1);
+        time = later(time, Duration::from_millis(1));
         keyboard.input::<(), _>(
             self,
             Keycode::new(keycode + 8),
@@ -2965,7 +2973,7 @@ impl NeoDeskComp {
             time,
             |_, _, _| FilterResult::Forward,
         );
-        time = time.wrapping_add(1);
+        time = later(time, Duration::from_millis(1));
         for &mc in mod_codes.iter().rev() {
             keyboard.input::<(), _>(
                 self,
@@ -2975,7 +2983,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
         }
         keyboard.set_focus(self, saved_focus, SERIAL_COUNTER.next_serial());
         self.send_frame_to_window(&window);
@@ -3000,7 +3008,7 @@ impl NeoDeskComp {
             return Err("compositor seat has no keyboard".to_owned());
         };
         let saved_focus = keyboard.current_focus();
-        let mut time = self.synthetic_time_msec();
+        let mut time = InputTime::now();
         keyboard.set_focus(self, Some(target_focus), SERIAL_COUNTER.next_serial());
         for ch in text.chars() {
             if let Some((evdev_code, shift)) = ascii_char_to_evdev(ch) {
@@ -3013,7 +3021,7 @@ impl NeoDeskComp {
                         time,
                         |_, _, _| FilterResult::Forward,
                     );
-                    time = time.wrapping_add(1);
+                    time = later(time, Duration::from_millis(1));
                 }
                 keyboard.input::<(), _>(
                     self,
@@ -3023,7 +3031,7 @@ impl NeoDeskComp {
                     time,
                     |_, _, _| FilterResult::Forward,
                 );
-                time = time.wrapping_add(1);
+                time = later(time, Duration::from_millis(1));
                 keyboard.input::<(), _>(
                     self,
                     Keycode::new(evdev_code + 8),
@@ -3032,7 +3040,7 @@ impl NeoDeskComp {
                     time,
                     |_, _, _| FilterResult::Forward,
                 );
-                time = time.wrapping_add(1);
+                time = later(time, Duration::from_millis(1));
                 if shift {
                     keyboard.input::<(), _>(
                         self,
@@ -3042,7 +3050,7 @@ impl NeoDeskComp {
                         time,
                         |_, _, _| FilterResult::Forward,
                     );
-                    time = time.wrapping_add(1);
+                    time = later(time, Duration::from_millis(1));
                 }
             }
         }
@@ -3059,12 +3067,14 @@ impl NeoDeskComp {
         &mut self,
         keycode: Keycode,
         key_state: KeyState,
-        time: u32,
+        time: InputTime,
         allow_vt_switch: bool,
         mut on_vt_switch: impl FnMut(i32),
     ) {
+        self.use_own_keymap();
         if key_state == KeyState::Pressed {
             self.last_input_was_touch = false;
+            self.note_key_press();
             self.sync_touch_osk();
         }
         let prefs = self.input_prefs.clone();
@@ -3091,7 +3101,7 @@ impl NeoDeskComp {
         &mut self,
         keycode: Keycode,
         key_state: KeyState,
-        time: u32,
+        time: InputTime,
         allow_vt_switch: bool,
         mut on_vt_switch: impl FnMut(i32),
     ) {
@@ -3177,7 +3187,7 @@ impl NeoDeskComp {
             return Err("compositor seat has no keyboard".to_owned());
         }
         self.notify_user_activity();
-        let time = self.synthetic_time_msec();
+        let time = InputTime::now();
         let state = if pressed { KeyState::Pressed } else { KeyState::Released };
         self.dispatch_keyboard_key(Keycode::new(keycode + 8), state, time, false, |_| {});
         if let Some(addr) = self.focused_window_address()
@@ -3206,7 +3216,7 @@ impl NeoDeskComp {
         };
         self.notify_user_activity();
         if let Some((evdev_code, shift)) = ascii_char_to_evdev(ch) {
-            let mut time = self.synthetic_time_msec();
+            let mut time = InputTime::now();
             if shift {
                 keyboard.input::<(), _>(
                     self,
@@ -3216,7 +3226,7 @@ impl NeoDeskComp {
                     time,
                     |_, _, _| FilterResult::Forward,
                 );
-                time = time.wrapping_add(1);
+                time = later(time, Duration::from_millis(1));
             }
             keyboard.input::<(), _>(
                 self,
@@ -3226,7 +3236,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
             keyboard.input::<(), _>(
                 self,
                 Keycode::new(evdev_code + 8),
@@ -3235,7 +3245,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
             if shift {
                 keyboard.input::<(), _>(
                     self,
@@ -3289,7 +3299,7 @@ impl NeoDeskComp {
              }};\n"
         );
         if keyboard.set_keymap_from_string(self, keymap).is_ok() {
-            let mut time = self.synthetic_time_msec();
+            let mut time = InputTime::now();
             keyboard.input::<(), _>(
                 self,
                 Keycode::new(248),
@@ -3298,7 +3308,7 @@ impl NeoDeskComp {
                 time,
                 |_, _, _| FilterResult::Forward,
             );
-            time = time.wrapping_add(1);
+            time = later(time, Duration::from_millis(1));
             keyboard.input::<(), _>(
                 self,
                 Keycode::new(248),
@@ -3332,7 +3342,7 @@ impl NeoDeskComp {
             }
             if a11y_changed {
                 let releases = self.a11y_keys.reset();
-                let ts = self.synthetic_time_msec();
+                let ts = InputTime::now();
                 for (kc, pressed) in releases {
                     let st = if pressed { KeyState::Pressed } else { KeyState::Released };
                     self.dispatch_keyboard_key_raw(Keycode::new(kc), st, ts, false, |_| {});
@@ -3368,6 +3378,7 @@ impl NeoDeskComp {
         let Some(kbd) = self.seat.get_keyboard() else {
             return;
         };
+        self.own_keymap = None;
         kbd.change_repeat_info(self.input_prefs.repeat_rate, self.input_prefs.repeat_delay);
         let layout = self.input_prefs.kb_layout.clone();
         let options = (!self.input_prefs.kb_options.is_empty()).then(|| self.input_prefs.kb_options.clone());
@@ -3656,13 +3667,39 @@ impl NeoDeskComp {
 
     /// Focus a managed window by compositor handle (switching workspaces or restoring from minimised as needed).
     pub fn focus_window_by_address(&mut self, address: &str) -> bool {
-        let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
+        self.activate_window(address, true)
+    }
+
+    /// Make a window the active one because of its app and not because the user went there: it is new, or another one
+    /// was closed. It doesn't get the keyboard while a part of the desktop has it to itself.
+    pub(crate) fn focus_window_for_app(&mut self, address: &str) -> bool {
+        let give_keyboard = !self.layer_keeps_keyboard();
+        self.activate_window(address, give_keyboard)
+    }
+
+    /// Whether a part of the desktop, such as the launcher or a prompt for a password, has the keyboard to itself. It
+    /// keeps it then: what the user types there must not end up in a window that happens to open.
+    fn layer_keeps_keyboard(&mut self) -> bool {
+        let Some(layer) = crate::backend::topmost_exclusive_layer(self) else { return false };
+        if !self.is_locked()
+            && let Some(keyboard) = self.seat.get_keyboard()
+        {
+            keyboard.set_focus(
+                self,
+                Some(crate::handlers::KeyboardFocusTarget::Wayland(layer)),
+                SERIAL_COUNTER.next_serial(),
+            );
+        }
+        true
+    }
+
+    fn activate_window(&mut self, address: &str, give_keyboard: bool) -> bool {
+        let Some(mut idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
         let target_ws = self.windows[idx].workspace.clone();
         if self.windows[idx].minimised {
-            self.windows[idx].minimised = false;
-            self.windows[idx].workspace.clone_from(&self.active_workspace);
+            idx = self.bring_back_minimised(idx);
         } else if target_ws != self.active_workspace {
             if let Some(other_output) = self.output_showing(&target_ws) {
                 self.focus_output(&other_output.name());
@@ -3682,7 +3719,7 @@ impl NeoDeskComp {
         }
         self.relayout_workspace();
         let wire = self.wire_window_for(&self.windows[idx]);
-        self.apply_window_keyboard_focus(&window);
+        self.apply_window_keyboard_focus(&window, give_keyboard);
         self.emit_event(&Event::ActiveWindowChanged {
             address: Some(wire.address),
             wm_class: Some(wire.wm_class),
@@ -3695,31 +3732,19 @@ impl NeoDeskComp {
 
     /// Deliver Wayland keyboard focus and X11 `WM_TAKE_FOCUS` / `_NET_WM_STATE_FOCUSED` activation to
     /// `window` (supporting both native Wayland toplevels and `XWayland` X11 windows).
-    fn apply_window_keyboard_focus(&mut self, window: &Window) {
+    fn apply_window_keyboard_focus(&mut self, window: &Window, give_keyboard: bool) {
         if self.is_locked() {
             return;
         }
-        // Deactivate any previously active X11 windows before activating the new target.
-        for managed in &self.windows {
-            if managed.window != *window
-                && let Some(x11) = managed.window.x11_surface()
-            {
-                let _ = x11.set_activated(false);
-            }
+        self.tell_active_window(Some(window));
+        if let Some(x11) = window.x11_surface()
+            && let Some(xwm) = &mut self.xwm
+        {
+            let _ = xwm.raise_window(x11);
         }
-        if let Some(x11) = window.x11_surface() {
-            let _ = x11.set_activated(true);
-            if let Some(xwm) = &mut self.xwm {
-                let _ = xwm.raise_window(x11);
-            }
-        }
-        if let Some(keyboard) = self.seat.get_keyboard() {
+        if give_keyboard && let Some(keyboard) = self.seat.get_keyboard() {
             if let Some(x11) = window.x11_surface() {
-                keyboard.set_focus(
-                    self,
-                    Some(crate::handlers::KeyboardFocusTarget::X11(x11.clone())),
-                    SERIAL_COUNTER.next_serial(),
-                );
+                keyboard.set_focus(self, Some(x11.clone().into()), SERIAL_COUNTER.next_serial());
             } else if let Some(surface) = window.wl_surface() {
                 keyboard.set_focus(
                     self,
@@ -3730,15 +3755,47 @@ impl NeoDeskComp {
         }
     }
 
-    /// Minimise a window natively without destroying it.
+    /// Tell every window whether it is the active one, also those that are minimised or on a workspace that isn't shown.
+    ///
+    /// A Windows app takes "active" as the sign that it is no longer minimised, so a hidden window must not be told so.
+    fn tell_active_window(&self, active: Option<&Window>) {
+        for managed in &self.windows {
+            managed.window.set_activated(active == Some(&managed.window));
+            if let Some(toplevel) = managed.window.toplevel()
+                && toplevel.is_initial_configure_sent()
+            {
+                toplevel.send_pending_configure();
+            }
+        }
+    }
+
+    /// The window at `idx` and the dialogs that belong to it, their own ones included.
+    fn with_dialogs(&self, idx: usize) -> Vec<usize> {
+        let parents: Vec<_> = self.windows.iter().map(|m| self.parent_address_for_window(&m.window)).collect();
+        let mut family = vec![idx];
+        let mut next = 0;
+        while let Some(&parent) = family.get(next) {
+            let address = Some(&self.windows[parent].address);
+            let dialogs = (0..parents.len()).filter(|i| parents[*i].as_ref() == address && !family.contains(i));
+            family.extend(dialogs.collect::<Vec<_>>());
+            next += 1;
+        }
+        family
+    }
+
+    /// Hide a window and its dialogs without closing them. The dock brings them back.
     pub fn minimise_window_by_address(&mut self, address: &str) -> bool {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
         if !self.windows[idx].minimised {
             self.remember_frames();
-            self.windows[idx].minimised = true;
-            self.space.unmap_elem(&self.windows[idx].window);
+            for idx in self.with_dialogs(idx) {
+                let managed = &mut self.windows[idx];
+                managed.minimised = true;
+                self.space.unmap_elem(&managed.window);
+                crate::xwayland::tell_minimised(&managed.window, true);
+            }
             self.relayout_workspace();
             self.focus_top_on_active_workspace();
             self.needs_redraw = true;
@@ -3746,13 +3803,120 @@ impl NeoDeskComp {
         true
     }
 
+    /// The app of the window that `is_it` finds asks for it to be minimised.
+    ///
+    /// A fullscreen game asks when it loses the keyboard. If that was because its workspace went out of sight or the
+    /// session was locked, the window stays there, and is back when the workspace is or after signing in.
+    pub(crate) fn minimise_for_app(&mut self, is_it: impl Fn(&Window) -> bool) {
+        if let Some(managed) = self.windows.iter().find(|m| is_it(&m.window))
+            && self.output_showing(&managed.workspace).is_some()
+            && !self.is_locked()
+        {
+            let address = managed.address.clone();
+            self.minimise_window_by_address(&address);
+        }
+    }
+
+    /// Bring the minimised window at `idx` onto the active workspace, with the window that it belongs to and all of that
+    /// one's dialogs. The one of them that had the keyboard last is to get it.
+    fn bring_back_minimised(&mut self, idx: usize) -> usize {
+        let mut top = idx;
+        for _ in 0..self.windows.len() {
+            let parent = self.parent_address_for_window(&self.windows[top].window);
+            match self.windows.iter().position(|m| m.minimised && Some(&m.address) == parent.as_ref()) {
+                Some(parent) => top = parent,
+                None => break,
+            }
+        }
+        let family: Vec<usize> = self.with_dialogs(top).into_iter().filter(|i| self.windows[*i].minimised).collect();
+        for &idx in &family {
+            let managed = &mut self.windows[idx];
+            managed.minimised = false;
+            managed.workspace.clone_from(&self.active_workspace);
+            crate::xwayland::tell_minimised(&managed.window, false);
+        }
+        self.sync_space();
+        let shown = family.into_iter().filter(|i| self.windows[*i].is_visible());
+        shown.max_by_key(|i| self.windows[*i].focus_rank).unwrap_or(idx)
+    }
+
+    /// Whether what the user types goes to a window, and not to the launcher, the bar, or another part of the desktop.
+    fn window_has_keyboard(&self) -> bool {
+        match self.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus()) {
+            Some(crate::handlers::KeyboardFocusTarget::Wayland(surface)) => {
+                get_role(&surface) != Some(LAYER_SURFACE_ROLE)
+            }
+            Some(crate::handlers::KeyboardFocusTarget::X11(_)) => true,
+            None => false,
+        }
+    }
+
+    /// An X11 app asks for one of its windows to become the active one, or to be shown again.
+    ///
+    /// It gets that when it is the active app, or when the user has just clicked something, such as its icon in the bar
+    /// or a link. Otherwise it would take the keyboard from someone who is typing. The time in such a request doesn't
+    /// tell, because Wine always sends 0.
+    pub(crate) fn activate_for_x11_app(&mut self, surface: &X11Surface) {
+        let Some(managed) = self.windows.iter().find(|m| m.window.x11_surface() == Some(surface)) else {
+            return;
+        };
+        if self.is_locked() {
+            return;
+        }
+        let address = managed.address.clone();
+        if !managed.minimised && managed.workspace != self.active_workspace {
+            let workspace = managed.workspace.clone();
+            self.mark_workspace_urgent(&workspace);
+            return;
+        }
+        let active = self.focused_window_address();
+        let active = self.windows.iter().find(|m| Some(&m.address) == active.as_ref());
+        let is_active_app = active.and_then(|m| self.client_pid_for(m)).is_some_and(|pid| Some(pid) == surface.pid());
+        if is_active_app || self.user_just_asked() {
+            self.focus_window_for_app(&address);
+        }
+    }
+
+    /// The user presses a key, a real one or one of the on-screen keyboard: in a window they type, and what they clicked
+    /// before that no longer lets an app take the keyboard.
+    pub(crate) fn note_key_press(&mut self) {
+        self.asked_at = (!self.window_has_keyboard()).then(Instant::now);
+    }
+
+    /// Whether the user has just clicked something or used a shortcut that may have led to what an app does now.
+    fn user_just_asked(&self) -> bool {
+        const JUST_NOW: Duration = Duration::from_secs(10);
+        self.asked_at.is_some_and(|at| at.elapsed() <= JUST_NOW)
+    }
+
+    /// The X11 app with the window `surface` has grabbed the keyboard. It has it already if one of the X11 windows does.
+    /// Otherwise the app is one that shows up without a window of its own, such as a menu for a shortcut.
+    pub(crate) fn x11_app_grabs_keyboard(&mut self, surface: &WlSurface) {
+        let Some(keyboard) = self.seat.get_keyboard() else { return };
+        if matches!(keyboard.current_focus(), Some(crate::handlers::KeyboardFocusTarget::X11(_)))
+            || self.is_locked()
+            || crate::backend::topmost_exclusive_layer(self).is_some()
+        {
+            return;
+        }
+        let window =
+            self.space.elements().filter_map(|w| w.x11_surface()).find(|x| x.wl_surface().as_ref() == Some(surface));
+        let Some(window) = window.cloned() else { return };
+        if !window.is_override_redirect() {
+            self.activate_for_x11_app(&window);
+        } else if self.user_just_asked() {
+            keyboard.set_focus(self, Some(window.into()), SERIAL_COUNTER.next_serial());
+        }
+    }
+
     /// Restore a minimised window back onto the active workspace and focus it.
     pub fn restore_window_by_address(&mut self, address: &str) -> bool {
-        let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
+        let Some(managed) = self.windows.iter_mut().find(|w| w.address == address) else {
             return false;
         };
-        self.windows[idx].minimised = false;
-        self.windows[idx].workspace.clone_from(&self.active_workspace);
+        if !managed.minimised {
+            managed.workspace.clone_from(&self.active_workspace);
+        }
         self.focus_window_by_address(address)
     }
 
@@ -3925,12 +4089,14 @@ impl NeoDeskComp {
     /// Find a non-fixed, non-floating tiled window belonging to the same process (PID) on the same
     /// workspace — preferring an earlier window (`other.id < managed.id`) while still matching a main
     /// resizable window opened moments after a fixed-size splash/helper/dialog of the same PID.
+    ///
+    /// A minimised dialog can belong to a minimised window, so that both come back together.
     #[must_use]
     fn same_pid_parent_address(&self, managed: &ManagedWindow) -> Option<String> {
         let pid = self.client_pid_for(managed)?;
         let matches_parent = |other: &&ManagedWindow| {
             other.address != managed.address
-                && other.is_visible()
+                && (other.is_visible() || (managed.minimised && other.minimised))
                 && !other.is_auxiliary_tiny()
                 && !other.is_floating_child()
                 && !other.is_fixed_size()
@@ -3956,7 +4122,7 @@ impl NeoDeskComp {
                 .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == parent_surface.id()))
                 .map(|m| m.address.clone());
         }
-        if let Some(parent_x11) = window.x11_surface().and_then(smithay::xwayland::X11Surface::is_transient_for) {
+        if let Some(parent_x11) = window.x11_surface().and_then(X11Surface::is_transient_for) {
             return self
                 .windows
                 .iter()
@@ -4341,7 +4507,9 @@ impl NeoDeskComp {
                     }
                     self.space.map_element(managed.window.clone(), place_loc, false);
                 } else if let Some(x11) = managed.window.x11_surface() {
-                    let cur = managed.floating_size.unwrap_or_else(|| x11.geometry().size);
+                    let cur = managed
+                        .floating_size
+                        .unwrap_or_else(|| crate::xwayland::without_shadow(x11, x11.last_configure()).size);
                     let w = if cur.w > 0 { cur.w.min(area.size.w.max(1)) } else { (area.size.w / 2).max(1) };
                     let h = if cur.h > 0 { cur.h.min(area.size.h.max(1)) } else { (area.size.h / 2).max(1) };
                     let (raw_x, raw_y) = managed.floating_pos.map_or_else(
@@ -4356,7 +4524,7 @@ impl NeoDeskComp {
                     );
                     self.space.map_element(managed.window.clone(), target_rect.loc, false);
                     let _ = x11.set_maximized(false);
-                    let _ = x11.configure(target_rect);
+                    crate::xwayland::place(x11, target_rect);
                 }
                 pending_updates.push((managed.address.clone(), None));
                 tile_rects.push((managed.address.clone(), None));
@@ -4409,7 +4577,7 @@ impl NeoDeskComp {
                     Self::constrained_placement(rect, area, min_sz, max_sz, tiled_state);
                 let current_loc = self.space.element_location(&managed.window);
                 let current_size = managed.window.geometry().size;
-                let prev_configured_size = toplevel.current_state().size;
+                let prev_configured_size = toplevel.with_committed_state(|state| state.and_then(|state| state.size));
                 let same_output = current_loc.is_some_and(|loc| output_rect.contains(loc));
                 let client_tracks_configure = prev_configured_size.is_some_and(|sz| sz == current_size)
                     || managed.pending_tile_loc.is_some_and(|p| p.size == target_size);
@@ -4507,13 +4675,9 @@ impl NeoDeskComp {
                         (Some((min_w, min_h)), Some((max_w, max_h)))
                             if min_w == max_w && min_h == max_h && min_w > 0 && min_h > 0 =>
                         {
-                            let (loc, sz, _) = Self::constrained_placement(
-                                rect,
-                                area,
-                                (min_w, min_h).into(),
-                                (max_w, max_h).into(),
-                                tiled_state,
-                            );
+                            let bounds = Rectangle::from_size((min_w, min_h).into());
+                            let size = crate::xwayland::without_shadow(x11, bounds).size;
+                            let (loc, sz, _) = Self::constrained_placement(rect, area, size, size, tiled_state);
                             Some(Rectangle::new(loc, sz))
                         }
                         _ => None,
@@ -4543,7 +4707,7 @@ impl NeoDeskComp {
                     ));
                 }
                 let _ = x11.set_maximized(false);
-                let _ = x11.configure(target_rect);
+                crate::xwayland::place(x11, target_rect);
             }
         }
         // Waydroid shares one Android Display 0 across multi-window toplevels and hotplugs it to
@@ -4757,7 +4921,7 @@ impl NeoDeskComp {
             self.space.element_bbox(&window).map_or_else(|| Size::from((640, 480)), |b| b.size)
         };
         if let Some(pointer) = self.seat.get_pointer() {
-            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), self.synthetic_time_msec());
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), InputTime::now());
         }
         self.active_grab = Some(WindowGrab {
             address: address.to_owned(),
@@ -5026,8 +5190,9 @@ impl NeoDeskComp {
                     .max_by_key(|m| m.focus_rank)
             })
             .map(|m| (m.address.clone(), m.window.clone(), self.wire_window_for(m)));
+        let give_keyboard = !self.layer_keeps_keyboard();
         if let Some((_, window, wire)) = next {
-            self.apply_window_keyboard_focus(&window);
+            self.apply_window_keyboard_focus(&window, give_keyboard);
             self.emit_event(&Event::ActiveWindowChanged {
                 address: Some(wire.address),
                 wm_class: Some(wire.wm_class),
@@ -5035,10 +5200,11 @@ impl NeoDeskComp {
                 pid: wire.pid,
             });
         } else {
-            if !self.is_locked() {
+            if give_keyboard && !self.is_locked() {
                 self.clear_keyboard_focus();
             }
             self.emit_event(&Event::ActiveWindowChanged { address: None, wm_class: None, title: None, pid: None });
+            self.tell_active_window(None);
         }
     }
 
@@ -5063,6 +5229,7 @@ impl NeoDeskComp {
             return false;
         };
         crate::log_line(&format!("shortcut {id}: {}", action.to_spec()));
+        self.asked_at = Some(Instant::now());
         self.execute_action(&action);
         true
     }
@@ -5375,13 +5542,14 @@ impl NeoDeskComp {
         self.border_cursor_override = None;
         self.smooth_scroller.cancel();
         let serial = SERIAL_COUNTER.next_serial();
-        let time = self.synthetic_time_msec();
+        let time = InputTime::now();
         self.clear_keyboard_focus();
         if let Some(pointer) = self.seat.get_pointer() {
             pointer.unset_grab(self, serial, time);
             pointer.motion(self, None, &MotionEvent { location: self.pointer_location, serial, time });
             pointer.frame(self);
         }
+        self.tell_active_window(None);
         self.needs_redraw = true;
     }
 

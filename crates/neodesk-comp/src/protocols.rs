@@ -1455,7 +1455,7 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
-        use smithay::backend::input::{Axis, ButtonState};
+        use smithay::backend::input::{Axis, ButtonState, InputTime};
         use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
         use smithay::reexports::wayland_server::protocol::wl_pointer;
         use smithay::utils::{Rectangle, SERIAL_COUNTER};
@@ -1463,6 +1463,7 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
         state.notify_user_activity();
         match request {
             zwlr_virtual_pointer_v1::Request::Motion { time, dx, dy } => {
+                let time = InputTime::from_millis(time);
                 let prev_output = state.output_at_point(state.pointer_location);
                 let pos = crate::backend::clamp_pointer(state, state.pointer_location + Point::from((dx, dy)));
                 state.pointer_location = pos;
@@ -1482,6 +1483,7 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 state.needs_redraw = true;
             }
             zwlr_virtual_pointer_v1::Request::MotionAbsolute { time, x, y, x_extent, y_extent } => {
+                let time = InputTime::from_millis(time);
                 let geo = state
                     .outputs
                     .first()
@@ -1511,6 +1513,7 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 state.needs_redraw = true;
             }
             zwlr_virtual_pointer_v1::Request::Button { time, button, state: btn_state } => {
+                let time = InputTime::from_millis(time);
                 let bstate = match btn_state {
                     WEnum::Value(wl_pointer::ButtonState::Pressed) => ButtonState::Pressed,
                     _ => ButtonState::Released,
@@ -1539,6 +1542,7 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 state.needs_redraw = true;
             }
             zwlr_virtual_pointer_v1::Request::Axis { time, axis, value } => {
+                let time = InputTime::from_millis(time);
                 let (h, v) = match axis {
                     WEnum::Value(wl_pointer::Axis::HorizontalScroll) => (value, 0.0),
                     _ => (0.0, value),

@@ -22,6 +22,7 @@ use smithay::backend::renderer::gles::{
 use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
 use smithay::backend::renderer::multigpu::{Error as MultiError, MultiRenderer};
 use smithay::backend::renderer::utils::{CommitCounter, DamageSet, OpaqueRegions};
+use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer as BufferCoord, Physical, Point, Rectangle, Scale, Transform};
 
 /// The multi-GPU GBM/GLES backend the bare-metal compositor renders with.
@@ -356,12 +357,13 @@ impl<'a> RenderElement<DrmRenderer<'a>> for RoundedSurface<'a> {
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&UserDataMap>,
     ) -> Result<(), <DrmRenderer<'a> as smithay::backend::renderer::RendererSuper>::Error> {
         frame.as_mut().override_default_tex_program(
             self.program.clone(),
             rounded_uniforms(self.clip, dst, self.radius, self.alpha_mul),
         );
-        let drawn = self.inner.draw(frame, src, dst, damage, opaque_regions);
+        let drawn = self.inner.draw(frame, src, dst, damage, opaque_regions, cache);
         frame.as_mut().clear_tex_program_override();
         drawn
     }
@@ -435,6 +437,7 @@ impl<'a> RenderElement<DrmRenderer<'a>> for SnapshotSurface {
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         opaque_regions: &[Rectangle<i32, Physical>],
+        _cache: Option<&UserDataMap>,
     ) -> Result<(), <DrmRenderer<'a> as smithay::backend::renderer::RendererSuper>::Error> {
         let uniforms = rounded_uniforms(dst.to_f64(), dst, self.radius, self.alpha);
         frame
@@ -577,6 +580,7 @@ impl<'a> RenderElement<DrmRenderer<'a>> for Decoration {
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         _opaque_regions: &[Rectangle<i32, Physical>],
+        _cache: Option<&UserDataMap>,
     ) -> Result<(), <DrmRenderer<'a> as smithay::backend::renderer::RendererSuper>::Error> {
         self.draw_gles(frame.as_mut(), src, dst, damage).map_err(MultiError::Render)
     }
