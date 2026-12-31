@@ -580,7 +580,11 @@ impl ChooserWindow {
             self.accept_paths(std::slice::from_ref(path));
         } else if self.request.kind == ChooserKind::SaveFile {
             self.name_entry.set_text(&item.name);
-            self.confirm();
+            if let Some(path) = &item.path {
+                self.confirm_save_path(path.clone());
+            } else {
+                self.confirm();
+            }
         }
     }
 
@@ -660,18 +664,25 @@ impl ChooserWindow {
         if trimmed.is_empty() {
             return;
         }
-        let mut candidate = resolve_entry_path(&self.current_dir(), trimmed);
+        let selected = self.tab.selected();
+        let selected_file =
+            selected.iter().find(|i| !i.is_dir).and_then(|i| i.path.as_deref().map(|p| (i.name.as_str(), p)));
+        let filter = self.current_filter();
+        let default_ext = filter.as_ref().and_then(FileFilter::default_extension);
+        let candidate = resolve_save_candidate(
+            matches!(self.tab.place(), Place::Search { .. }),
+            &self.current_dir(),
+            selected_file,
+            trimmed,
+            default_ext,
+        );
+        self.confirm_save_path(candidate);
+    }
+
+    fn confirm_save_path(&self, candidate: PathBuf) {
         if candidate.is_dir() {
             self.tab.navigate(Place::path(&candidate));
             return;
-        }
-        if candidate.extension().is_none()
-            && !trimmed.ends_with('.')
-            && let Some(filter) = self.current_filter()
-            && let Some(ext) = filter.default_extension()
-            && let Some(name) = candidate.file_name().and_then(|n| n.to_str())
-        {
-            candidate.set_file_name(format!("{name}.{ext}"));
         }
         if candidate.exists() {
             let file_name = candidate
@@ -954,4 +965,51 @@ fn build_choices_row(bar: &gtk::Box, choices: &[ChoiceOption]) -> Vec<ChoiceCont
     }
     bar.append(&row);
     controls
+}
+
+fn resolve_save_candidate(
+    in_search: bool,
+    current_dir: &Path,
+    selected_file: Option<(&str, &Path)>,
+    trimmed: &str,
+    default_ext: Option<&str>,
+) -> PathBuf {
+    if in_search
+        && let Some((sel_name, sel_path)) = selected_file
+        && sel_name == trimmed
+    {
+        return sel_path.to_path_buf();
+    }
+    let mut candidate = resolve_entry_path(current_dir, trimmed);
+    if !candidate.is_dir()
+        && candidate.extension().is_none()
+        && !trimmed.ends_with('.')
+        && let Some(ext) = default_ext
+        && let Some(name) = candidate.file_name().and_then(|n| n.to_str())
+    {
+        candidate.set_file_name(format!("{name}.{ext}"));
+    }
+    candidate
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_save_candidate_preserves_search_result_parent_and_applies_default_ext() {
+        let root = Path::new("/tmp/docs");
+        let nested = Path::new("/tmp/docs/A/report.txt");
+
+        assert_eq!(
+            resolve_save_candidate(true, root, Some(("report.txt", nested)), "report.txt", Some("txt")),
+            nested.to_path_buf()
+        );
+        assert_eq!(
+            resolve_save_candidate(true, root, Some(("report.txt", nested)), "other", Some("txt")),
+            PathBuf::from("/tmp/docs/other.txt")
+        );
+        assert_eq!(resolve_save_candidate(false, root, None, "draft", Some("md")), PathBuf::from("/tmp/docs/draft.md"));
+        assert_eq!(resolve_save_candidate(false, root, None, "draft.", Some("md")), PathBuf::from("/tmp/docs/draft."));
+    }
 }

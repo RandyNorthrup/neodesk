@@ -450,7 +450,7 @@ index de7e938..b96e8e2 100644
  
  	/* If the unixfs extension is rooted, we don't expand the drives by default */
 diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
-index 632648f..ae71c68 100644
+index 632648f..f3e347f 100644
 --- a/dlls/comdlg32/itemdlg.c
 +++ b/dlls/comdlg32/itemdlg.c
 @@ -32,6 +32,7 @@
@@ -469,7 +469,7 @@ index 632648f..ae71c68 100644
      IExplorerBrowser *peb;
      DWORD ebevents_cookie;
  
-@@ -3865,17 +3867,247 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
+@@ -3865,17 +3867,251 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
      return FALSE;
  }
  
@@ -529,6 +529,7 @@ index 632648f..ae71c68 100644
 +    {
 +        BOOL retry_save = FALSE;
 +
++        req.initial_name = retry_name ? retry_name : This->set_filename;
 +        hr = neodesk_run_file_chooser(&req, &res);
 +        if (hr != S_OK)
 +            break;
@@ -639,6 +640,9 @@ index 632648f..ae71c68 100644
 +                const WCHAR *fname = PathFindFileNameW(first_final);
 +                LocalFree(This->set_filename);
 +                This->set_filename = (fname && *fname) ? StrDupW(fname) : NULL;
++                free(retry_name);
++                retry_name = NULL;
++                req.initial_name = This->set_filename;
 +
 +                lstrcpynW(dir_buf, first_final, ARRAY_SIZE(dir_buf));
 +                if (!req.pick_folders) PathRemoveFileSpecW(dir_buf);
@@ -718,7 +722,7 @@ index 632648f..ae71c68 100644
      if (COMDLG32_hActCtx != INVALID_HANDLE_VALUE)
          ActivateActCtx(COMDLG32_hActCtx, &ctx_cookie);
  
-@@ -4408,6 +4640,11 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
+@@ -4408,6 +4644,11 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
  
      if(This->dlg_hwnd)
          EndDialog(This->dlg_hwnd, hr);
@@ -1455,10 +1459,10 @@ index 0000000..2f4ca12
 +#endif /* __COMDLG32_NEODESK_CHOOSER_H */
 diff --git a/dlls/comdlg32/portal.c b/dlls/comdlg32/portal.c
 new file mode 100644
-index 0000000..5df6a2e
+index 0000000..d39df44
 --- /dev/null
 +++ b/dlls/comdlg32/portal.c
-@@ -0,0 +1,1093 @@
+@@ -0,0 +1,1164 @@
 +/*
 + * Native XDG FileChooser portal backend for comdlg32
 + *
@@ -2027,19 +2031,90 @@ index 0000000..5df6a2e
 +                        p_dbus_message_iter_recurse(&var, &st);
 +                        if (p_dbus_message_iter_get_arg_type(&st) == DBUS_TYPE_STRING)
 +                        {
-+                            UINT32 i;
++                            const char **ret_pats = NULL;
++                            dbus_uint32_t *ret_kinds = NULL;
++                            UINT32 ret_count = 0, ret_cap = 0, i, j;
++                            BOOL has_rules = FALSE;
++
 +                            p_dbus_message_iter_get_basic(&st, &fname);
-+                            if (fname)
++                            if (p_dbus_message_iter_next(&st) &&
++                                p_dbus_message_iter_get_arg_type(&st) == DBUS_TYPE_ARRAY)
 +                            {
-+                                for (i = 0; i < req->data.filter_count; i++)
++                                DBusMessageIter rarr;
++                                has_rules = TRUE;
++                                p_dbus_message_iter_recurse(&st, &rarr);
++                                while (p_dbus_message_iter_get_arg_type(&rarr) == DBUS_TYPE_STRUCT)
 +                                {
-+                                    if (req->data.filters[i].name && !strcmp(req->data.filters[i].name, fname))
++                                    DBusMessageIter rule;
++                                    dbus_uint32_t rkind = 0;
++                                    const char *rpat = NULL;
++                                    p_dbus_message_iter_recurse(&rarr, &rule);
++                                    if (p_dbus_message_iter_get_arg_type(&rule) == DBUS_TYPE_UINT32)
 +                                    {
-+                                        sel_filter = i;
-+                                        break;
++                                        p_dbus_message_iter_get_basic(&rule, &rkind);
++                                        if (p_dbus_message_iter_next(&rule) &&
++                                            p_dbus_message_iter_get_arg_type(&rule) == DBUS_TYPE_STRING)
++                                        {
++                                            p_dbus_message_iter_get_basic(&rule, &rpat);
++                                            if (rpat)
++                                            {
++                                                if (ret_count == ret_cap)
++                                                {
++                                                    UINT32 ncap = ret_cap ? ret_cap * 2 : 8;
++                                                    const char **np = realloc(ret_pats, ncap * sizeof(*np));
++                                                    dbus_uint32_t *nk = realloc(ret_kinds, ncap * sizeof(*nk));
++                                                    if (!np || !nk)
++                                                    {
++                                                        if (np) ret_pats = np;
++                                                        if (nk) ret_kinds = nk;
++                                                        break;
++                                                    }
++                                                    ret_pats = np;
++                                                    ret_kinds = nk;
++                                                    ret_cap = ncap;
++                                                }
++                                                ret_kinds[ret_count] = rkind;
++                                                ret_pats[ret_count] = rpat;
++                                                ret_count++;
++                                            }
++                                        }
 +                                    }
++                                    p_dbus_message_iter_next(&rarr);
 +                                }
 +                            }
++                            if (fname)
++                            {
++                                UINT32 name_fallback = NEODESK_PORTAL_NO_FILTER;
++                                for (i = 0; i < req->data.filter_count; i++)
++                                {
++                                    const struct portal_filter *f = &req->data.filters[i];
++                                    const char *expected_name = f->name ? f->name : "";
++                                    if (strcmp(expected_name, fname) != 0) continue;
++                                    if (name_fallback == NEODESK_PORTAL_NO_FILTER) name_fallback = i;
++                                    if (has_rules && ret_count == f->glob_count)
++                                    {
++                                        BOOL rules_match = TRUE;
++                                        for (j = 0; j < ret_count; j++)
++                                        {
++                                            const char *expected_pat = f->globs[j] ? f->globs[j] : "*";
++                                            if (ret_kinds[j] != 0 || strcmp(ret_pats[j], expected_pat) != 0)
++                                            {
++                                                rules_match = FALSE;
++                                                break;
++                                            }
++                                        }
++                                        if (rules_match)
++                                        {
++                                            sel_filter = i;
++                                            break;
++                                        }
++                                    }
++                                }
++                                if (sel_filter == NEODESK_PORTAL_NO_FILTER && !has_rules)
++                                    sel_filter = name_fallback;
++                            }
++                            free(ret_pats);
++                            free(ret_kinds);
 +                        }
 +                    }
 +                }
