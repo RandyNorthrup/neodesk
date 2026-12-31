@@ -12755,10 +12755,6 @@
             [
               "mako",
               "$ROOT/home/.config/mako/config is not UTF-8 text"
-            ],
-            [
-              "hyprland",
-              "$ROOT/home/.config/hypr/hyprland.lua does not exist; NeoDesk themes an existing Lua Hyprland config only"
             ]
           ],
           "calls": [
@@ -12805,10 +12801,6 @@
             [
               "mako",
               "$ROOT/home/.config/mako/config is not UTF-8 text"
-            ],
-            [
-              "hyprland",
-              "$ROOT/home/.config/hypr/hyprland.lua does not exist; NeoDesk themes an existing Lua Hyprland config only"
             ]
           ],
           "calls": [
@@ -12854,12 +12846,7 @@
             "hyprlock",
             "gtk"
           ],
-          "failed": [
-            [
-              "hyprland",
-              "$ROOT/home/.config/hypr/hyprland.lua does not exist; NeoDesk themes an existing Lua Hyprland config only"
-            ]
-          ],
+          "failed": [],
           "calls": [
             [
               "makoctl",
