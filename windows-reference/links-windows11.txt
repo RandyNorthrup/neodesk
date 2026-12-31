@@ -1,0 +1,358 @@
+symlink to a folder, absolute: ok
+relative: ok
+junction: ok
+file, absolute: ok
+file, relative: ok
+up and down: ok
+other case, trailing backslash: ok
+slash: ok
+dot: ok
+link to a link: ok
+rooted: ok
+hidden name: ok
+wrong kind: folder link to a file: ok
+wrong kind: file link to a folder: ok
+root of the drive: ok
+again: error 183
+  da: attributes 0x410
+    find: da attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    symlink to '\??\<root>\t' shown '<root>\t' flags 0
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\da
+  dr: attributes 0x410
+    find: dr attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    symlink to 't' shown 't' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\dr
+  j: attributes 0x410
+    find: j attr 0x410 tag 0xa0000003 size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    junction to '\??\<root>\t' shown '<root>\t' flags 0
+    itself: attr 0x410/0x410 tag 0xa0000003 size 0 links 1 dir 1 time T2 final \\?\<root>\j
+  fa: attributes 0x420
+    find: fa attr 0x420 tag 0xa000000c size 0 time T2
+    ex: attr 0x420 size 0 time T2
+    through: attr 0x20 size 7 time T1 final \\?\<root>\file.txt 'content'
+    symlink to '\??\<root>\file.txt' shown '<root>\file.txt' flags 0
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time T2 final \\?\<root>\fa
+  fr: attributes 0x420
+    find: fr attr 0x420 tag 0xa000000c size 0 time T2
+    ex: attr 0x420 size 0 time T2
+    through: attr 0x20 size 7 time T1 final \\?\<root>\file.txt 'content'
+    symlink to 'file.txt' shown 'file.txt' flags 1
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time T2 final \\?\<root>\fr
+  t\up: attributes 0x420
+    find: up attr 0x420 tag 0xa000000c size 0 time T2
+    ex: attr 0x420 size 0 time T2
+    through: attr 0x20 size 7 time T1 final \\?\<root>\file.txt 'content'
+    symlink to '..\file.txt' shown '..\file.txt' flags 1
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time T2 final \\?\<root>\t\up
+  dc: attributes 0x410
+    find: dc attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    symlink to 'T\' shown 'T\' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\dc
+  ds: attributes 0x410
+    find: ds attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: error 123
+    symlink to 't/sub' shown 't/sub' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\ds
+  dd: attributes 0x410
+    find: dd attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    symlink to '.\t' shown '.\t' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\dd
+  dl: attributes 0x410
+    find: dl attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    symlink to 'da' shown 'da' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\dl
+  dro: attributes 0x410
+    find: dro attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    symlink to '\work\lnt\t' shown '\work\lnt\t' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\dro
+  .hid: attributes 0x410
+    find: .hid attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    symlink to 't' shown 't' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\.hid
+  w1: attributes 0x410
+    find: w1 attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: error 267
+    symlink to 'file.txt' shown 'file.txt' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\w1
+  w2: attributes 0x420
+    find: w2 attr 0x420 tag 0xa000000c size 0 time T2
+    ex: attr 0x420 size 0 time T2
+    through: error 5
+    symlink to 't' shown 't' flags 1
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time T2 final \\?\<root>\w2
+  dz: attributes 0x410
+    find: dz attr 0x410 tag 0xa000000c size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: attr 0x16 size 12288 time new final \\?\C:\ ''
+    symlink to '\??\C:\' shown 'C:\' flags 0
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time new final \\?\<root>\dz
+  da\f.txt: attributes 0x20
+    find: f.txt attr 0x20 tag 0 size 4 time new
+    ex: attr 0x20 size 4 time new
+    through: attr 0x20 size 4 time new final \\?\<root>\t\f.txt 'in t'
+  t: attributes 0x10
+    find: t attr 0x10 tag 0 size 0 time new
+    ex: attr 0x10 size 0 time new
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+  file.txt: attributes 0x20
+    find: file.txt attr 0x20 tag 0 size 7 time T1
+    ex: attr 0x20 size 7 time T1
+    through: attr 0x20 size 7 time T1 final \\?\<root>\file.txt 'content'
+-- attributes
+hidden link: ok
+  fa: attributes 0x402
+    find: fa attr 0x402 tag 0xa000000c size 0 time T2
+    ex: attr 0x402 size 0 time T2
+    through: attr 0x20 size 7 time T1 final \\?\<root>\file.txt 'content'
+    symlink to '\??\<root>\file.txt' shown '<root>\file.txt' flags 0
+    itself: attr 0x402/0x402 tag 0xa000000c size 0 links 1 dir 0 time T2 final \\?\<root>\fa
+  file.txt: attributes 0x20
+    find: file.txt attr 0x20 tag 0 size 7 time T1
+    ex: attr 0x20 size 7 time T1
+    through: attr 0x20 size 7 time T1 final \\?\<root>\file.txt 'content'
+hidden folder link: ok
+  da 0x412 t 0x10
+time set through fr
+  fr: attributes 0x420
+    find: fr attr 0x420 tag 0xa000000c size 0 time T2
+    ex: attr 0x420 size 0 time T2
+    through: attr 0x20 size 7 time T3 final \\?\<root>\file.txt 'content'
+    symlink to 'file.txt' shown 'file.txt' flags 1
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time T2 final \\?\<root>\fr
+-- not there yet
+file: ok
+folder: ok
+absolute: ok
+folder, absolute: ok
+junction: ok
+  n1: attributes 0x420
+    find: n1 attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: error 2
+    symlink to 'later.txt' shown 'later.txt' flags 1
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\n1
+  n2: attributes 0x410
+    find: n2 attr 0x410 tag 0xa000000c size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: error 2
+    symlink to 'later' shown 'later' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time new final \\?\<root>\n2
+  n3: attributes 0x420
+    find: n3 attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: error 2
+    symlink to '\??\<root>\later.txt' shown '<root>\later.txt' flags 0
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\n3
+  n4: attributes 0x410
+    find: n4 attr 0x410 tag 0xa000000c size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: error 2
+    symlink to '\??\<root>\later' shown '<root>\later' flags 0
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time new final \\?\<root>\n4
+  n5: attributes 0x410
+    find: n5 attr 0x410 tag 0xa0000003 size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: error 2
+    junction to '\??\<root>\later' shown '<root>\later' flags 0
+    itself: attr 0x410/0x410 tag 0xa0000003 size 0 links 1 dir 1 time new final \\?\<root>\n5
+made
+  n1: attributes 0x420
+    find: n1 attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: attr 0x20 size 5 time new final \\?\<root>\later.txt 'later'
+    symlink to 'later.txt' shown 'later.txt' flags 1
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\n1
+  n2: attributes 0x410
+    find: n2 attr 0x410 tag 0xa000000c size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: attr 0x10 size 0 time new final \\?\<root>\later ''
+    symlink to 'later' shown 'later' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time new final \\?\<root>\n2
+  n3: attributes 0x420
+    find: n3 attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: attr 0x20 size 5 time new final \\?\<root>\later.txt 'later'
+    symlink to '\??\<root>\later.txt' shown '<root>\later.txt' flags 0
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\n3
+  n4: attributes 0x410
+    find: n4 attr 0x410 tag 0xa000000c size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: attr 0x10 size 0 time new final \\?\<root>\later ''
+    symlink to '\??\<root>\later' shown '<root>\later' flags 0
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time new final \\?\<root>\n4
+  n5: attributes 0x410
+    find: n5 attr 0x410 tag 0xa0000003 size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: attr 0x10 size 0 time new final \\?\<root>\later ''
+    junction to '\??\<root>\later' shown '<root>\later' flags 0
+    itself: attr 0x410/0x410 tag 0xa0000003 size 0 links 1 dir 1 time new final \\?\<root>\n5
+deleted again
+  n1: attributes 0x420
+    find: n1 attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: error 2
+    symlink to 'later.txt' shown 'later.txt' flags 1
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\n1
+  n2: attributes 0x410
+    find: n2 attr 0x410 tag 0xa000000c size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: error 2
+    symlink to 'later' shown 'later' flags 1
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time new final \\?\<root>\n2
+  n5: attributes 0x410
+    find: n5 attr 0x410 tag 0xa0000003 size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: error 2
+    junction to '\??\<root>\later' shown '<root>\later' flags 0
+    itself: attr 0x410/0x410 tag 0xa0000003 size 0 links 1 dir 1 time new final \\?\<root>\n5
+CREATE_ALWAYS through n1: ok
+    later.txt there
+CreateDirectory at n2: error 183
+-- loop
+  o1: attributes 0x420
+    find: o1 attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: error 1921
+    symlink to 'o2' shown 'o2' flags 1
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\o1
+-- move and delete
+relative link moved: ok
+  t\fr2: attributes 0x420
+    find: fr2 attr 0x420 tag 0xa000000c size 0 time T2
+    ex: attr 0x420 size 0 time T2
+    through: error 2
+    symlink to 'file.txt' shown 'file.txt' flags 1
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time T2 final \\?\<root>\t\fr2
+renamed: ok
+  da2: attributes 0x410
+    find: da2 attr 0x410 tag 0xa000000c size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    symlink to '\??\<root>\t' shown '<root>\t' flags 0
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time T2 final \\?\<root>\da2
+junction renamed: ok
+  j2: attributes 0x410
+    find: j2 attr 0x410 tag 0xa0000003 size 0 time T2
+    ex: attr 0x410 size 0 time T2
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    junction to '\??\<root>\t' shown '<root>\t' flags 0
+    itself: attr 0x410/0x410 tag 0xa0000003 size 0 links 1 dir 1 time T2 final \\?\<root>\j2
+DeleteFile of a folder link: error 5
+RemoveDirectory of a file link: error 267
+RemoveDirectory of a folder link: ok
+DeleteFile of a file link: ok
+junction: ok
+file link to nothing: ok
+folder link to nothing: ok
+loop: ok
+    t\f.txt there
+    file.txt there
+    da2 gone
+    fa gone
+    j2 gone
+    n1 gone
+    n4 gone
+    o1 gone
+-- copy
+CopyFile: ok
+  copy: attributes 0x20
+    find: copy attr 0x20 tag 0 size 7 time T3
+    ex: attr 0x20 size 7 time T3
+    through: attr 0x20 size 7 time T3 final \\?\<root>\copy 'content'
+COPY_FILE_COPY_SYMLINK: ok
+  copy2: attributes 0x420
+    find: copy2 attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: attr 0x20 size 7 time T3 final \\?\<root>\file.txt 'content'
+    symlink to '\??\<root>\file.txt' shown '<root>\file.txt' flags 0
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\copy2
+copied over a link: ok
+  copy2: attributes 0x420
+    find: copy2 attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: attr 0x20 size 10 time new final \\?\<root>\file.txt 'other text'
+    symlink to '\??\<root>\file.txt' shown '<root>\file.txt' flags 0
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\copy2
+  file.txt: attributes 0x20
+    find: file.txt attr 0x20 tag 0 size 10 time new
+    ex: attr 0x20 size 10 time new
+    through: attr 0x20 size 10 time new final \\?\<root>\file.txt 'other text'
+written through the link
+  fa: attributes 0x420
+    find: fa attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: attr 0x20 size 3 time new final \\?\<root>\file.txt 'new'
+    symlink to '\??\<root>\file.txt' shown '<root>\file.txt' flags 0
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\fa
+hard link to a link: ok
+  hl: attributes 0x420
+    find: hl attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: attr 0x20 size 7 time new final \\?\<root>\file.txt 'content'
+    symlink to '\??\<root>\file.txt' shown '<root>\file.txt' flags 0
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 2 dir 0 time new final \\?\<root>\hl
+ReplaceFile on a link: error 1464
+  fa: attributes 0x420
+    find: fa attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: attr 0x20 size 7 time new final \\?\<root>\file.txt 'content'
+    symlink to '\??\<root>\file.txt' shown '<root>\file.txt' flags 0
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 2 dir 0 time new final \\?\<root>\fa
+  file.txt: attributes 0x20
+    find: file.txt attr 0x20 tag 0 size 7 time new
+    ex: attr 0x20 size 7 time new
+    through: attr 0x20 size 7 time new final \\?\<root>\file.txt 'content'
+-- trees
+rmdir /s /q: 0
+    c gone
+del /s /q: 0
+    c there
+Remove-Item: 0
+    c gone
+shell delete: 0
+    c gone
+robocopy /mir: 0
+    c there
+    TARGET DAMAGED
+shell move: 0
+  m\dl: attributes 0x410
+    find: dl attr 0x410 tag 0xa000000c size 0 time new
+    ex: attr 0x410 size 0 time new
+    through: attr 0x10 size 0 time new final \\?\<root>\t ''
+    symlink to '\??\<root>\t' shown '<root>\t' flags 0
+    itself: attr 0x410/0x410 tag 0xa000000c size 0 links 1 dir 1 time new final \\?\<root>\m\dl
+  m\fl: attributes 0x420
+    find: fl attr 0x420 tag 0xa000000c size 0 time new
+    ex: attr 0x420 size 0 time new
+    through: attr 0x20 size 7 time new final \\?\<root>\file.txt 'content'
+    symlink to '\??\<root>\file.txt' shown '<root>\file.txt' flags 0
+    itself: attr 0x420/0x420 tag 0xa000000c size 0 links 1 dir 0 time new final \\?\<root>\m\fl
+  after: 0
+    c gone
+  . 0x10 0 0
+  .. 0x10 0 0
+  dang 0x420 0xa000000c 0
+  dangd 0x410 0xa000000c 0
+  dl 0x410 0xa000000c 0
+  fl 0x420 0xa000000c 0
+  j 0x410 0xa0000003 0
+  own 0x20 0 1
+  rl 0x410 0xa000000c 0
