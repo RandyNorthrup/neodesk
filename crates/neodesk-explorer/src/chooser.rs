@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use neodesk_explorer_core::address::Place;
+use neodesk_explorer_core::address::{self, Place};
 use neodesk_explorer_core::drop::Effect;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::sidebar_mode;
@@ -65,6 +65,7 @@ pub struct ChooserWindow {
     up_btn: gtk::Button,
     crumbs: gtk::Box,
     path_entry: gtk::Entry,
+    search_entry: gtk::Entry,
     path_stack: gtk::Stack,
     name_entry: gtk::Entry,
     primary_btn: gtk::Button,
@@ -125,7 +126,9 @@ struct HeaderWidgets {
     up_btn: gtk::Button,
     crumbs: gtk::Box,
     path_entry: gtk::Entry,
+    search_entry: gtk::Entry,
     path_stack: gtk::Stack,
+    search_btn: gtk::Button,
     new_folder_btn: Option<gtk::Button>,
     layout_btn: gtk::Button,
 }
@@ -196,6 +199,7 @@ impl ChooserWindow {
             up_btn: header.up_btn,
             crumbs: header.crumbs,
             path_entry: header.path_entry,
+            search_entry: header.search_entry,
             path_stack: header.path_stack,
             name_entry: footer.name_entry,
             primary_btn: footer.primary_btn,
@@ -213,9 +217,21 @@ impl ChooserWindow {
         paned.set_start_child(Some(&sidebar.widget));
         this.sidebar.replace(Some(sidebar));
 
-        this.wire_controls(header.new_folder_btn, &header.layout_btn, footer.filter_drop, &footer.cancel_btn);
+        this.wire_controls(
+            &header.search_btn,
+            header.new_folder_btn,
+            &header.layout_btn,
+            footer.filter_drop,
+            &footer.cancel_btn,
+        );
         this.wire_events();
         this.apply_filter();
+
+        if let Some(parent_handle) = this.request.wayland_parent_handle().map(str::to_owned) {
+            this.window.connect_map(move |win| {
+                let _ = attach_wayland_parent(win, &parent_handle);
+            });
+        }
 
         let start_dir = this.request.initial_folder().unwrap_or_else(|| this.services.dirs.home.clone());
         this.tab.navigate(Place::path(&start_dir));
@@ -238,6 +254,7 @@ impl ChooserWindow {
 
     fn wire_controls(
         self: &Rc<Self>,
+        search_btn: &gtk::Button,
         new_folder_btn: Option<gtk::Button>,
         layout_btn: &gtk::Button,
         filter_drop: Option<gtk::DropDown>,
@@ -259,6 +276,17 @@ impl ChooserWindow {
         self.up_btn.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.tab.go_up();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        search_btn.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                if this.path_stack.visible_child_name().as_deref() == Some("search") {
+                    this.path_stack.set_visible_child_name("crumbs");
+                    this.tab.focus_view();
+                } else {
+                    this.begin_search();
+                }
             }
         });
         let weak = Rc::downgrade(self);
@@ -310,28 +338,46 @@ impl ChooserWindow {
                 this.sync_primary_sensitivity();
             }
         });
+        self.wire_path_and_search();
+    }
+
+    fn wire_path_and_search(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.path_entry.connect_activate(move |entry| {
             if let Some(this) = weak.upgrade() {
                 let raw = entry.text();
                 let trimmed = raw.trim();
-                let target = if let Ok(dirs) = neodesk_core::paths::resolve() {
-                    if let Some(resolved) = neodesk_core::drives::resolve_drive_path(trimmed, &dirs) {
-                        resolved
-                    } else if trimmed == "~" {
-                        dirs.home
-                    } else if let Some(rest) = trimmed.strip_prefix("~/") {
-                        dirs.home.join(rest)
-                    } else {
-                        PathBuf::from(trimmed)
+                let resolved = address::resolve(
+                    trimmed,
+                    &this.tab.place(),
+                    &this.services.drives.borrow(),
+                    &this.services.dirs.home,
+                );
+                if let Some(place) = resolved {
+                    match place {
+                        Place::Home => this.tab.navigate(Place::path(&this.services.dirs.home)),
+                        Place::Folder(_) | Place::Search { .. } => this.tab.navigate(place),
+                        Place::Settings | Place::Network(_) => {}
                     }
-                } else {
-                    PathBuf::from(trimmed)
-                };
-                if target.is_dir() {
-                    this.tab.navigate(Place::path(&target));
                 }
                 this.path_stack.set_visible_child_name("crumbs");
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.search_entry.connect_activate(move |entry| {
+            if let Some(this) = weak.upgrade() {
+                let query = entry.text().trim().to_owned();
+                if query.is_empty() {
+                    this.path_stack.set_visible_child_name("crumbs");
+                    return;
+                }
+                let root = match this.tab.place() {
+                    Place::Search { root, .. } | Place::Folder(root) => root,
+                    _ => gio::File::for_path(&this.services.dirs.home).uri().to_string(),
+                };
+                this.tab.navigate(Place::Search { root, query });
+                this.path_stack.set_visible_child_name("crumbs");
+                this.tab.focus_view();
             }
         });
     }
@@ -359,8 +405,9 @@ impl ChooserWindow {
         keys.connect_key_pressed(move |_, key, _, state| {
             let Some(this) = weak.upgrade() else { return glib::Propagation::Proceed };
             if key == gdk::Key::Escape {
-                if this.path_stack.visible_child_name().as_deref() == Some("edit") {
+                if matches!(this.path_stack.visible_child_name().as_deref(), Some("edit" | "search")) {
                     this.path_stack.set_visible_child_name("crumbs");
+                    this.tab.focus_view();
                 } else {
                     this.cancel();
                 }
@@ -368,6 +415,12 @@ impl ChooserWindow {
             }
             if state.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::l | gdk::Key::L) {
                 this.begin_path_edit();
+                return glib::Propagation::Stop;
+            }
+            if (state.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::f | gdk::Key::F))
+                || key == gdk::Key::F3
+            {
+                this.begin_search();
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -412,7 +465,9 @@ impl ChooserWindow {
 
     fn current_dir(&self) -> PathBuf {
         match self.tab.place() {
-            Place::Folder(uri) => gio::File::for_uri(&uri).path().unwrap_or_else(|| self.services.dirs.home.clone()),
+            Place::Folder(uri) | Place::Search { root: uri, .. } => {
+                gio::File::for_uri(&uri).path().unwrap_or_else(|| self.services.dirs.home.clone())
+            }
             _ => self.services.dirs.home.clone(),
         }
     }
@@ -441,23 +496,20 @@ impl ChooserWindow {
         while let Some(child) = self.crumbs.first_child() {
             self.crumbs.remove(&child);
         }
-        let dir = self.current_dir();
-        let mut built = PathBuf::new();
-        for (idx, component) in dir.components().enumerate() {
-            built.push(component.as_os_str());
+        let steps = address::steps(&self.tab.place(), &self.services.drives.borrow());
+        for (idx, step) in steps.into_iter().enumerate() {
             if idx > 0 {
                 let sep = gtk::Image::from_icon_name(&crate::icons::name("glyph.chevron"));
                 sep.add_css_class("explorer-crumb-chevron");
                 self.crumbs.append(&sep);
             }
-            let text = component.as_os_str().to_string_lossy().into_owned();
-            let btn = gtk::Button::with_label(&text);
+            let btn = gtk::Button::with_label(&step.name);
             btn.add_css_class("explorer-crumb");
-            let dest = built.clone();
+            let dest = step.place;
             let weak = self.me.borrow().clone();
             btn.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    this.tab.navigate(Place::path(&dest));
+                    this.tab.navigate(dest.clone());
                 }
             });
             self.crumbs.append(&btn);
@@ -465,11 +517,17 @@ impl ChooserWindow {
     }
 
     fn begin_path_edit(&self) {
-        let dir = self.current_dir();
-        self.path_entry.set_text(&dir.to_string_lossy());
+        let place = self.tab.place();
+        self.path_entry.set_text(&address::text(&place, &self.services.drives.borrow()));
         self.path_stack.set_visible_child_name("edit");
         self.path_entry.grab_focus();
         self.path_entry.select_region(0, -1);
+    }
+
+    fn begin_search(&self) {
+        self.path_stack.set_visible_child_name("search");
+        self.search_entry.grab_focus();
+        self.search_entry.select_region(0, -1);
     }
 
     fn on_selection(&self) {
@@ -706,6 +764,34 @@ impl ChooserWindow {
     }
 }
 
+#[allow(unsafe_code)] // two GTK 4 Wayland C API calls guarded by GType check and NUL-free CString
+fn attach_wayland_parent(window: &gtk::ApplicationWindow, handle: &str) -> bool {
+    use std::ffi::{CString, c_char, c_void};
+
+    use gtk::glib::translate::ToGlibPtr;
+
+    unsafe extern "C" {
+        fn gdk_wayland_toplevel_get_type() -> glib::ffi::GType;
+        fn gdk_wayland_toplevel_set_transient_for_exported(
+            toplevel: *mut c_void,
+            parent_handle_str: *const c_char,
+        ) -> glib::ffi::gboolean;
+    }
+
+    let Some(surface) = window.surface() else { return false };
+    let Ok(c_handle) = CString::new(handle) else { return false };
+    let ptr: *mut gdk::ffi::GdkSurface = surface.to_glib_none().0;
+    // SAFETY: `ptr` is a live `GdkSurface` owned by `surface` for the duration of this call; we verify its
+    // runtime GType is `GdkWaylandToplevel` before passing it with a NUL-terminated UTF-8 handle string.
+    unsafe {
+        let wl_type = gdk_wayland_toplevel_get_type();
+        if glib::gobject_ffi::g_type_check_instance_is_a(ptr.cast(), wl_type) == 0 {
+            return false;
+        }
+        gdk_wayland_toplevel_set_transient_for_exported(ptr.cast(), c_handle.as_ptr()) != 0
+    }
+}
+
 fn resolve_entry_path(current_dir: &Path, typed: &str) -> PathBuf {
     let path = Path::new(typed);
     if path.is_absolute() { path.to_path_buf() } else { current_dir.join(path) }
@@ -735,13 +821,19 @@ fn build_header(request: &ChooserRequest) -> HeaderWidgets {
         .build();
 
     let path_entry = gtk::Entry::builder().placeholder_text(strings::PATH_PLACEHOLDER).hexpand(true).build();
+    let search_entry = gtk::Entry::builder().placeholder_text("Search this folder").hexpand(true).build();
     let path_stack = gtk::Stack::new();
     path_stack.add_css_class("explorer-omnibar");
     path_stack.set_hexpand(true);
     path_stack.set_valign(gtk::Align::Center);
     path_stack.add_named(&crumb_scroller, Some("crumbs"));
     path_stack.add_named(&path_entry, Some("edit"));
+    path_stack.add_named(&search_entry, Some("search"));
     bar.append(&path_stack);
+
+    let search_btn = chrome::icon_button("Omnibar.Search", strings::SEARCH, None);
+    search_btn.add_css_class("explorer-nav-button");
+    bar.append(&search_btn);
 
     let new_folder_btn = if request.kind != ChooserKind::OpenFile || request.directory {
         let btn = chrome::icon_button("New.Item", "New Folder", None);
@@ -756,7 +848,19 @@ fn build_header(request: &ChooserRequest) -> HeaderWidgets {
     layout_btn.add_css_class("explorer-nav-button");
     bar.append(&layout_btn);
 
-    HeaderWidgets { bar, back_btn, forward_btn, up_btn, crumbs, path_entry, path_stack, new_folder_btn, layout_btn }
+    HeaderWidgets {
+        bar,
+        back_btn,
+        forward_btn,
+        up_btn,
+        crumbs,
+        path_entry,
+        search_entry,
+        path_stack,
+        search_btn,
+        new_folder_btn,
+        layout_btn,
+    }
 }
 
 fn build_footer(request: &ChooserRequest) -> FooterWidgets {

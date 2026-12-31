@@ -170,6 +170,8 @@ pub struct ChoiceOption {
 pub struct ChooserRequest {
     /// Open, save, or save-multiple.
     pub kind: ChooserKind,
+    /// Optional portal parent window identifier (e.g. `"wayland:<handle>"`).
+    pub parent_window: Option<String>,
     /// Dialog window title.
     pub title: String,
     /// Optional custom accept button label (mnemonics stripped).
@@ -197,6 +199,14 @@ pub struct ChooserRequest {
 }
 
 impl ChooserRequest {
+    /// Validated `xdg-foreign` Wayland parent handle when `parent_window` is `"wayland:<handle>"`.
+    #[must_use]
+    pub fn wayland_parent_handle(&self) -> Option<&str> {
+        let raw = self.parent_window.as_deref()?;
+        let handle = raw.strip_prefix("wayland:")?.trim();
+        if handle.is_empty() || handle.contains('\0') { None } else { Some(handle) }
+    }
+
     /// Label for the primary accept button.
     #[must_use]
     pub fn primary_label(&self) -> &str {
@@ -303,7 +313,14 @@ pub fn decode_byte_name(bytes: &[u8]) -> Option<String> {
 
 /// Parse a `FileChooser` method call's arguments into a [`ChooserRequest`].
 #[must_use]
-pub fn parse_request(kind: ChooserKind, title: &str, options: &HashMap<String, glib::Variant>) -> ChooserRequest {
+pub fn parse_request(
+    kind: ChooserKind,
+    parent_window: &str,
+    title: &str,
+    options: &HashMap<String, glib::Variant>,
+) -> ChooserRequest {
+    let parent_trimmed = parent_window.trim();
+    let parent_window = (!parent_trimmed.is_empty()).then(|| parent_trimmed.to_owned());
     let directory = kind == ChooserKind::OpenFile && option_bool(options, "directory").unwrap_or(false);
     let default_title = match kind {
         ChooserKind::OpenFile if directory => "Select Folder",
@@ -326,6 +343,7 @@ pub fn parse_request(kind: ChooserKind, title: &str, options: &HashMap<String, g
 
     ChooserRequest {
         kind,
+        parent_window,
         title: resolved_title,
         accept_label,
         modal,
@@ -620,7 +638,7 @@ pub fn serve(explorer: &Rc<Explorer>) -> Option<gio::OwnerId> {
                             return;
                         }
                     };
-                    let Some((handle, _app_id, _parent, title, options)) =
+                    let Some((handle, _app_id, parent, title, options)) =
                         parameters
                             .get::<(glib::variant::ObjectPath, String, String, String, HashMap<String, glib::Variant>)>(
                             )
@@ -628,7 +646,7 @@ pub fn serve(explorer: &Rc<Explorer>) -> Option<gio::OwnerId> {
                         invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (osssa{sv})");
                         return;
                     };
-                    let request = parse_request(kind, &title, &options);
+                    let request = parse_request(kind, &parent, &title, &options);
                     dispatch_request(&explorer, &conn, &request_iface, handle.as_str(), request, invocation);
                 })
                 .property(move |_, _, _, _, prop| match prop {
@@ -747,7 +765,9 @@ mod tests {
             .to_variant(),
         );
 
-        let req = parse_request(ChooserKind::OpenFile, "Pick docs", &options);
+        let req = parse_request(ChooserKind::OpenFile, "wayland:handle-42", "Pick docs", &options);
+        assert_eq!(req.parent_window.as_deref(), Some("wayland:handle-42"));
+        assert_eq!(req.wayland_parent_handle(), Some("handle-42"));
         assert_eq!(req.title, "Pick docs");
         assert_eq!(req.primary_label(), "Choose");
         assert!(req.multiple);
@@ -758,6 +778,16 @@ mod tests {
         assert_eq!(req.current_filter, Some(1));
         assert_eq!(req.choices.len(), 1);
         assert_eq!(req.choices[0].id, "encoding");
+
+        let empty_parent = parse_request(ChooserKind::OpenFile, "", "Open", &HashMap::new());
+        assert_eq!(empty_parent.parent_window, None);
+        assert_eq!(empty_parent.wayland_parent_handle(), None);
+
+        let x11_parent = parse_request(ChooserKind::OpenFile, "x11:0x1234", "Open", &HashMap::new());
+        assert_eq!(x11_parent.wayland_parent_handle(), None);
+
+        let nul_parent = parse_request(ChooserKind::OpenFile, "wayland:bad\0handle", "Open", &HashMap::new());
+        assert_eq!(nul_parent.wayland_parent_handle(), None);
     }
 
     #[test]
