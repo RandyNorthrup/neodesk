@@ -2738,6 +2738,16 @@ DRILLS = [
         r"a_window_under_a_still_pointer_is_told_of_it",
     ),
     Drill(
+        "comp-lists-of-protocols-are-given-back",
+        "a program's lists of protocols leave no memory behind in the compositor",
+        "crates/neodesk-comp/src/state.rs",
+        "            fixes_state: FixesState::new::<Self>(&display_handle),",
+        "            fixes_state: {\n                let fixes = FixesState::new::<Self>(&display_handle);\n"
+        "                display_handle.disable_global::<Self>(fixes.global());\n                fixes\n            },",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "lists_of_protocols"),
+        r"lists_of_protocols_that_are_given_back_leave_no_memory_behind",
+    ),
+    Drill(
         "shell-a-resting-pointer-does-not-point",
         "a notification that comes up under a mouse that lies still goes away by itself",
         "crates/neodesk-shell/src/ui/pointing.rs",

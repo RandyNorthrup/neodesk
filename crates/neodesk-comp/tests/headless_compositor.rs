@@ -28,6 +28,7 @@ use smithay::reexports::x11rb::protocol::xproto::{
 };
 use smithay::reexports::x11rb::rust_connection::RustConnection;
 use smithay::reexports::x11rb::wrapper::ConnectionExt as _;
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
     wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
@@ -1495,6 +1496,55 @@ impl Dispatch<wl_registry::WlRegistry, ()> for GlobalCollector {
     }
 }
 
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for GlobalCollector {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+/// The memory process `pid` has written to, in kB.
+fn allocated_kb(pid: u32) -> Result<u64, Box<dyn Error>> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
+    let size = status.lines().find_map(|line| line.strip_prefix("RssAnon:")).ok_or("no RssAnon")?;
+    Ok(size.trim().trim_end_matches(" kB").parse()?)
+}
+
+/// Mesa asks for a new list of protocols every time it looks at a window, and gives it back through `wl_fixes`.
+#[test]
+fn lists_of_protocols_that_are_given_back_leave_no_memory_behind() -> TestResult {
+    const LISTS: u32 = 4000;
+    const KEPT_KB: u64 = 4096; // 4000 lists that stay are 14 MB
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let wayland_name = "wayland-neodesk-registries";
+    let (mut guard, control_sock, _) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), wayland_name, "1")?;
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let take_and_give_back = |lists: u32| -> TestResult {
+        for _ in 0..lists {
+            registry_queue_init::<GlobalCollector>(&conn)?.0.destroy();
+        }
+        conn.roundtrip()?;
+        Ok(())
+    };
+
+    take_and_give_back(LISTS / 10)?; // what the compositor allocates once
+    let before = allocated_kb(guard.child.id())?;
+    take_and_give_back(LISTS)?;
+    let grown = allocated_kb(guard.child.id())?.saturating_sub(before);
+    assert!(grown < KEPT_KB, "{LISTS} lists of protocols left {grown} kB in the compositor");
+
+    NeoDeskComp::new(&control_sock).exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
 #[test]
 fn advertises_complete_desktop_and_gaming_wayland_protocols() -> TestResult {
     let tmp = tempfile::tempdir()?;
@@ -1539,6 +1589,7 @@ fn advertises_complete_desktop_and_gaming_wayland_protocols() -> TestResult {
         "wp_presentation",
         "wp_viewporter",
         "wp_single_pixel_buffer_manager_v1",
+        "wl_fixes",
         "zwlr_screencopy_manager_v1",
         "zwlr_output_manager_v1",
         "zwlr_output_power_manager_v1",

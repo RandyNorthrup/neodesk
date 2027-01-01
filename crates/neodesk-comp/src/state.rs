@@ -52,6 +52,7 @@ use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
 use smithay::wayland::drm_lease::{DrmLease, DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseState, LeaseRejected};
 use smithay::wayland::drm_syncobj::DrmSyncobjState;
 use smithay::wayland::fifo::{FifoBarrierCachedState, FifoManagerState};
+use smithay::wayland::fixes::FixesState;
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
@@ -948,6 +949,9 @@ pub struct NeoDeskComp {
     pub output_manager_state: OutputManagerState,
     /// `wp-viewporter` state.
     pub viewporter_state: ViewporterState,
+    /// `wl_fixes`: graphics drivers and toolkits give their list of protocols back after every look at it; without this
+    /// it stays here until the program ends.
+    pub fixes_state: FixesState,
     /// `wp-single-pixel-buffer-v1` state.
     pub single_pixel_buffer_state: SinglePixelBufferState,
     /// `ext_background_effect_manager_v1` global (frosted-glass blur behind panels).
@@ -1170,6 +1174,7 @@ impl NeoDeskComp {
             a11y_keys: crate::a11y_keys::KeyboardA11yFilter::default(),
             output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&display_handle),
             viewporter_state: ViewporterState::new::<Self>(&display_handle),
+            fixes_state: FixesState::new::<Self>(&display_handle),
             single_pixel_buffer_state: SinglePixelBufferState::new::<Self>(&display_handle),
             background_effect_global: crate::blur::register(&display_handle),
             display_handle,
