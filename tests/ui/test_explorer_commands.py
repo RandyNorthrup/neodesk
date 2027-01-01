@@ -553,9 +553,17 @@ def test_a_program_runs_and_a_launcher_starts_its_app(tmp_path: Path) -> None:
         explorer.key("Return")
         assert explorer.wait(ran.exists), f"it ran: {explorer.shell.launches()}"
         assert ran.read_text(encoding="utf-8").strip() == str(documents), "in its folder"
+        tool_launch = next(cmd for cmd in explorer.shell.launches() if cmd[-1].endswith("/tool.sh"))
+        assert not any(arg.startswith("--unit=") for arg in tool_launch), (
+            f"raw executable keeps a random scope: {tool_launch}"
+        )
         select(explorer, "App")
         explorer.key("Return")
         assert explorer.wait(started.exists), f"its app started: {explorer.shell.launches()}"
+        app_launch = next(cmd for cmd in explorer.shell.launches() if cmd[-1].endswith("/app.desktop"))
+        assert any(re.fullmatch(r"--unit=app-neodesk-app-[0-9a-f]{12}\.scope", arg) for arg in app_launch), (
+            f"desktop entry launch names its scope: {app_launch}"
+        )
 
 
 def test_text_and_an_unmarked_launcher_open_and_do_not_run(tmp_path: Path) -> None:

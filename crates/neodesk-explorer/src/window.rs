@@ -1496,7 +1496,9 @@ impl Window {
                     window.open_with(&app, &files);
                 }
             }
-            dialogs::Chosen::Store => _ = launching::spawn_here(&["neodesk-store".to_owned()]),
+            dialogs::Chosen::Store => {
+                let _ = launching::spawn_here_for_app("org.neodesk.AppStore", &["neodesk-store".to_owned()]);
+            }
         });
     }
 
@@ -1869,7 +1871,7 @@ impl Window {
                 "/usr/bin/pwsh".to_owned(),
                 "-NoLogo".to_owned(),
             ];
-            if let Err(err) = launching::spawn_in(&argv, &folder) {
+            if let Err(err) = launching::spawn_in_for_app("org.neodesk.PowerShell", &argv, &folder) {
                 dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_POWERSHELL, &err.to_string());
             }
         }
@@ -1894,7 +1896,7 @@ impl Window {
             "-File".to_owned(),
             path.to_string_lossy().into_owned(),
         ];
-        if let Err(err) = launching::spawn_in(&argv, parent) {
+        if let Err(err) = launching::spawn_in_for_app("org.neodesk.PowerShell", &argv, parent) {
             dialogs::tell(self.window.upcast_ref(), strings::RUN_WITH_POWERSHELL, &err.to_string());
         }
     }

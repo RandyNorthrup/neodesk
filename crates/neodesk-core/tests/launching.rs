@@ -196,6 +196,34 @@ fn spawn_wraps_in_a_user_scope_passes_the_environment_and_leaves_no_zombie() {
         ["sh", "-c", typed.as_str()],
         "typed text stays one argument"
     );
+    assert!(!args.iter().any(|a| a.starts_with("--unit=")), "raw commands keep a random systemd scope: {args:?}");
+}
+
+#[test]
+fn desktop_app_launches_name_their_systemd_scope() {
+    let scratch = tempfile::tempdir().unwrap();
+    let record = fake_systemd_run(scratch.path());
+    let out = scratch.path().join("ran");
+    let fake_gio = scratch.path().join("fake-bin").join("gio");
+    neodesk_test_program::write_program(&fake_gio, &format!("#!/bin/sh\necho ok > '{}'\n", out.display())).unwrap();
+    let env: HashMap<String, String> =
+        [("PATH".to_owned(), format!("{}:/usr/bin:/bin", scratch.path().join("fake-bin").display()))].into();
+
+    let mut run = |argv: &[String]| launching::spawn(argv, Some(&env));
+    launching::launch_app("/home/u/.local/share/applications/neodesk-win-calc.desktop", &mut run, &[]).unwrap();
+    assert!(spin(|| fs::read_to_string(&out).is_ok_and(|t| t == "ok\n") && zombies().is_empty()));
+
+    let args = recorded(&record);
+    assert_eq!(&args[..5], &SYSTEMD_RUN[1..6]);
+    assert!(
+        args[5].starts_with(r"--unit=app-neodesk-neodesk\x2dwin\x2dcalc-") && args[5].strip_suffix(".scope").is_some(),
+        "expected escaped desktop scope unit before `--`, got: {args:?}"
+    );
+    assert_eq!(
+        &args[6..9],
+        ["--", "gio", "launch"],
+        "desktop launch should pass --unit before -- gio launch: {args:?}"
+    );
 }
 
 #[test]

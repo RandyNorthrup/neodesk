@@ -2857,7 +2857,8 @@ impl MsStoreWindow {
 
     fn launch_app(&self, product_id: &str, title: &str) {
         let desktop = msstore::msstore_desktop_id(product_id);
-        if let Err(err) = neodesk_core::launching::spawn_here(&["gtk-launch".to_owned(), desktop]) {
+        let argv = ["gtk-launch".to_owned(), desktop.clone()];
+        if let Err(err) = neodesk_core::launching::spawn_here_for_app(&desktop, &argv) {
             self.show_notice(&format!("Could not open {title}: {err}"), true);
         }
     }

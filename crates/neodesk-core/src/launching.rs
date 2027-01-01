@@ -10,10 +10,13 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io;
+use std::fmt::Write as _;
+use std::hash::{BuildHasher, Hasher as _};
+use std::io::{self, Read as _};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gio::prelude::*;
@@ -23,6 +26,11 @@ use crate::{process, web_shortcut};
 /// What every started program runs inside: its own transient scope under app.slice, collected when it ends.
 pub const SYSTEMD_RUN: [&str; 7] =
     ["systemd-run", "--user", "--scope", "--slice=app.slice", "--collect", "--quiet", "--"];
+/// Prefix for desktop-launched transient app scopes per the systemd Desktop Environments specification
+/// (`app-<launcher>-<escaped-app-id>-<random>.scope`).
+pub const APP_SCOPE_PREFIX: &str = "app-neodesk-";
+/// Maximum valid systemd unit name length (`UNIT_NAME_MAX - 1`).
+const SYSTEMD_UNIT_MAX_LEN: usize = 255;
 /// How long the file manager may take to answer.
 pub const DBUS_TIMEOUT_MS: i32 = 5000;
 /// How long wl-copy may take.
@@ -91,16 +99,247 @@ fn spawn_reaped(command: &mut Command) -> io::Result<()> {
     Ok(())
 }
 
-/// Start `argv` in its own systemd scope under app.slice (as GNOME does), detached from NeoDesk.
+/// Escape an application ID segment for a systemd unit name (`app-neodesk-<escaped>-<random>.scope`),
+/// matching systemd's unit-name escaping (`systemd-escape` / `xdg-desktop-portal/src/sd-escape.c`).
 ///
-/// In its own scope the program lives on when NeoDesk (or the bar) restarts: a service's own processes are stopped
-/// with it. A thread collects the process the moment it ends, so none is ever left behind as a zombie. `env`
-/// replaces the environment (None: NeoDesk's own, automatically injecting the live `XWayland` `DISPLAY` if missing);
-/// `systemd-run` is looked up in its `PATH`, else in NeoDesk's.
+/// ASCII alphanumeric characters, `:`, `_`, and non-leading `.` stay literal; every other byte
+/// (including `-` -> `\x2d`, leading `.` -> `\x2e`, `@` -> `\x40`, `/` -> `\x2f`, and non-ASCII UTF-8
+/// bytes) is encoded as lowercase `\xNN` so the `-` field delimiters in the scope name remain
+/// unambiguous and `xdg-desktop-portal` unescapes the ID back to the original desktop entry name.
+#[must_use]
+pub fn escape_systemd_unit_segment(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for (idx, &byte) in id.as_bytes().iter().enumerate() {
+        let keep_literal = byte.is_ascii_alphanumeric() || byte == b':' || byte == b'_' || (byte == b'.' && idx > 0);
+        if keep_literal {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "\\x{byte:02x}");
+        }
+    }
+    out
+}
+
+/// Extract the bare XDG desktop entry ID (without `.desktop`) from a `.desktop` path or desktop ID.
 ///
-/// # Errors
-/// `systemd-run` cannot be found or started.
-pub fn spawn<S: std::hash::BuildHasher>(argv: &[String], env: Option<&HashMap<String, String, S>>) -> io::Result<()> {
+/// Subdirectories under `applications/` are joined with `-` per the XDG Desktop Entry Specification
+/// (for example `/usr/share/applications/kde4/kwrite.desktop` -> `kde4-kwrite`). Returns `None` for
+/// empty strings, path traversals, or strings containing NUL bytes.
+#[must_use]
+pub fn desktop_id_from_entry(entry: &str) -> Option<String> {
+    let trimmed = entry.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return None;
+    }
+    let components: Vec<&str> = path
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect();
+    let raw_id = if let Some(pos) = components.iter().rposition(|&part| part == "applications")
+        && pos + 1 < components.len()
+    {
+        components[pos + 1..].join("-")
+    } else {
+        path.file_name()?.to_str()?.to_owned()
+    };
+    let id = raw_id.strip_suffix(".desktop").unwrap_or(&raw_id);
+    if id.is_empty() || id == "." || id == ".." {
+        return None;
+    }
+    Some(id.to_owned())
+}
+
+fn random_scope_suffix() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let mut bytes = [0_u8; 6];
+    let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).is_ok();
+    if !ok {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u32(std::process::id());
+        h.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+        let val = h.finish().to_ne_bytes();
+        bytes.copy_from_slice(&val[..6]);
+    }
+    let mut out = String::with_capacity(12);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// Format a unique systemd transient scope name (`app-neodesk-<escaped-desktop-id>-<random>.scope`)
+/// for `desktop_entry_or_id`, or `None` if the entry is invalid or would exceed systemd's 255-byte
+/// unit name limit.
+#[must_use]
+pub fn app_scope_unit(desktop_entry_or_id: &str) -> Option<String> {
+    let id = desktop_id_from_entry(desktop_entry_or_id)?;
+    let escaped = escape_systemd_unit_segment(&id);
+    let unit = format!("{APP_SCOPE_PREFIX}{escaped}-{}.scope", random_scope_suffix());
+    (unit.len() <= SYSTEMD_UNIT_MAX_LEN).then_some(unit)
+}
+
+/// Parse the current process's systemd unit name from `/proc/self/cgroup` content.
+fn parse_cgroup_unit(cgroup_text: &str) -> Option<String> {
+    let path = cgroup_text
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .or_else(|| cgroup_text.lines().find_map(|line| line.split_once(":name=systemd:").map(|(_, p)| p)))?;
+    let unit = path.trim().rsplit('/').next()?;
+    (!unit.is_empty()).then(|| unit.to_owned())
+}
+
+/// The systemd unit name currently owning this process, read from `/proc/self/cgroup`.
+#[must_use]
+pub fn current_cgroup_unit() -> Option<String> {
+    let raw = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    parse_cgroup_unit(&raw)
+}
+
+/// True when `unit` is a transient app scope or autostart unit belonging to `desktop_entry_or_id`.
+#[must_use]
+pub fn unit_matches_desktop_id(unit: &str, desktop_entry_or_id: &str) -> bool {
+    let Some(id) = desktop_id_from_entry(desktop_entry_or_id) else {
+        return false;
+    };
+    let escaped = escape_systemd_unit_segment(&id);
+    let scope_prefix = format!("{APP_SCOPE_PREFIX}{escaped}-");
+    let autostart_unit = format!("app-{escaped}@autostart.service");
+    (unit.starts_with(&scope_prefix) && unit.strip_suffix(".scope").is_some()) || unit == autostart_unit
+}
+
+/// True when the current process is already running inside a named systemd scope (or autostart unit)
+/// for `desktop_entry_or_id`.
+#[must_use]
+pub fn current_process_in_app_scope(desktop_entry_or_id: &str) -> bool {
+    current_cgroup_unit().is_some_and(|unit| unit_matches_desktop_id(&unit, desktop_entry_or_id))
+}
+
+/// True when a systemd user manager is reachable for `systemd-run --user --scope` in `env`
+/// (or the current process environment when `None`): `$XDG_RUNTIME_DIR/systemd/private` exists
+/// and `DBUS_SESSION_BUS_ADDRESS` is non-empty.
+#[must_use]
+pub fn user_systemd_available_in<S: BuildHasher>(env: Option<&HashMap<String, String, S>>) -> bool {
+    let (runtime_dir, bus) = match env {
+        Some(map) => (map.get("XDG_RUNTIME_DIR").cloned(), map.get("DBUS_SESSION_BUS_ADDRESS").cloned()),
+        None => (std::env::var("XDG_RUNTIME_DIR").ok(), std::env::var("DBUS_SESSION_BUS_ADDRESS").ok()),
+    };
+    bus.is_some_and(|v| !v.is_empty())
+        && runtime_dir.filter(|v| !v.is_empty()).is_some_and(|dir| Path::new(&dir).join("systemd/private").exists())
+}
+
+/// True when a systemd user manager is reachable for `systemd-run --user --scope` in this process.
+#[must_use]
+pub fn user_systemd_available() -> bool {
+    user_systemd_available_in::<std::hash::RandomState>(None)
+}
+
+/// Parse an RFC 3986 URI scheme (`scheme:...`) without relying on GLib feature gates.
+fn uri_scheme(target: &str) -> Option<&str> {
+    let (scheme, _) = target.split_once(':')?;
+    let mut bytes = scheme.bytes();
+    let first = bytes.next()?;
+    if !first.is_ascii_alphabetic() {
+        return None;
+    }
+    bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')).then_some(scheme)
+}
+
+/// Resolve the default `.desktop` application ID that will handle `target` (a file path or URI),
+/// matching what `gio open` launches.
+#[must_use]
+pub fn default_app_id_for_target(target: &str) -> Option<String> {
+    if target.is_empty() {
+        return None;
+    }
+    let app = if let Some(scheme) = uri_scheme(target)
+        && !scheme.eq_ignore_ascii_case("file")
+    {
+        gio::AppInfo::default_for_uri_scheme(scheme)
+    } else {
+        let file = gio::File::for_commandline_arg(target);
+        file.query_default_handler(gio::Cancellable::NONE).ok().or_else(|| {
+            if file.path().is_some_and(|p| p.is_dir()) {
+                gio::AppInfo::default_for_type("inode/directory", false)
+            } else {
+                let (content_type, _) = gio::content_type_guess(Some(target), None::<&[u8]>);
+                gio::AppInfo::default_for_type(&content_type, false)
+            }
+        })
+    }?;
+    let id = app.id()?;
+    desktop_id_from_entry(&id)
+}
+
+/// Infer a desktop entry ID from unmistakably app-oriented command lines (`gio launch`, `gtk-launch`,
+/// `gio open`, `xdg-open`, `neodesk-compat` app launches, and first-party NeoDesk GUI apps).
+/// Arbitrary shell commands and Run-box command lines return `None` and keep a random scope name.
+fn inferred_desktop_id_for_argv(argv: &[String]) -> Option<String> {
+    let prog = Path::new(argv.first()?.as_str()).file_name()?.to_str()?;
+    let rest: Vec<&str> = argv.iter().skip(1).map(String::as_str).collect();
+    match (prog, rest.as_slice()) {
+        ("gio", ["launch", desktop_file, ..]) => desktop_id_from_entry(desktop_file),
+        ("gtk-launch", [desktop_id, ..]) => desktop_id_from_entry(desktop_id),
+        ("gio", ["open", target]) | ("xdg-open", [target]) => default_app_id_for_target(target),
+        ("neodesk-compat", [flag, id, ..]) if matches!(*flag, "--launch" | "launch" | "--launch-in") => {
+            desktop_id_from_entry(&format!("neodesk-win-{id}"))
+        }
+        ("neodesk", ["compat", flag, id, ..]) if matches!(*flag, "--launch" | "launch" | "--launch-in") => {
+            desktop_id_from_entry(&format!("neodesk-win-{id}"))
+        }
+        ("neodesk-compat", ["--launch-android", pkg, ..]) | ("neodesk", ["compat", "--launch-android", pkg, ..]) => {
+            desktop_id_from_entry(&format!("neodesk-android-{pkg}"))
+        }
+        ("neodesk-compat", ["--play-store" | "play-store", ..])
+        | ("neodesk", ["compat", "--play-store" | "play-store", ..]) => Some("org.neodesk.GooglePlayStore".to_owned()),
+        ("neodesk-compat", []) | ("neodesk", ["compat"]) => Some("org.neodesk.Games".to_owned()),
+        ("neodesk-terminal", ..) | ("neodesk", ["terminal", ..]) => Some("org.neodesk.Terminal".to_owned()),
+        ("neodesk-edit", ..) | ("neodesk", ["edit", ..]) => Some("org.neodesk.TextEditor".to_owned()),
+        ("neodesk-store", ["--msstore-app", ..]) | ("neodesk", ["store", "--msstore-app", ..]) => {
+            Some("org.neodesk.MicrosoftStore".to_owned())
+        }
+        ("neodesk-store", ..) | ("neodesk", ["store", ..]) => Some("org.neodesk.AppStore".to_owned()),
+        ("neodesk-camera", ..) | ("neodesk", ["camera", ..]) => Some("org.neodesk.Camera".to_owned()),
+        ("neodesk-player", ..) | ("neodesk", ["play", ..]) => Some("org.neodesk.MediaPlayer".to_owned()),
+        ("neodesk-view", ..) | ("neodesk", ["view", ..]) => Some("org.neodesk.ImageViewer".to_owned()),
+        ("neodesk-notes", ..) | ("neodesk", ["notes", ..]) => Some("org.neodesk.Notes".to_owned()),
+        ("neodesk-calc", ..) | ("neodesk", ["calculator", ..]) => Some("org.neodesk.Calculator".to_owned()),
+        ("neodesk-explorer", ..) | ("neodesk", ["explorer", ..]) => Some("org.neodesk.FileExplorer".to_owned()),
+        ("neodesk-setup", ..) | ("neodesk", ["setup", ..]) => Some("org.neodesk.Setup".to_owned()),
+        _ => None,
+    }
+}
+
+/// Build the `systemd-run` argument list (excluding `argv[0] = "systemd-run"`), optionally naming the
+/// scope `app-neodesk-<escaped-desktop-id>-<random>.scope` before `--`.
+#[must_use]
+pub fn systemd_run_args(argv: &[String], desktop_entry_or_id: Option<&str>) -> Vec<String> {
+    let unit = desktop_entry_or_id
+        .and_then(app_scope_unit)
+        .or_else(|| inferred_desktop_id_for_argv(argv).and_then(|id| app_scope_unit(&id)));
+    let prefix = &SYSTEMD_RUN[1..SYSTEMD_RUN.len() - 1];
+    let mut out = Vec::with_capacity(prefix.len() + usize::from(unit.is_some()) + 1 + argv.len());
+    out.extend(prefix.iter().map(|s| (*s).to_owned()));
+    if let Some(unit) = unit {
+        out.push(format!("--unit={unit}"));
+    }
+    out.push("--".to_owned());
+    out.extend(argv.iter().cloned());
+    out
+}
+
+fn spawn_inner<S: BuildHasher>(
+    argv: &[String],
+    env: Option<&HashMap<String, String, S>>,
+    folder: Option<&Path>,
+    desktop_entry_or_id: Option<&str>,
+) -> io::Result<()> {
     let path_var = env.and_then(|e| e.get("PATH").map(OsString::from)).or_else(|| std::env::var_os("PATH"));
     let program = find_program(SYSTEMD_RUN[0], path_var).ok_or_else(|| {
         io::Error::new(
@@ -109,7 +348,14 @@ pub fn spawn<S: std::hash::BuildHasher>(argv: &[String], env: Option<&HashMap<St
         )
     })?;
     let mut command = Command::new(program);
-    command.args(&SYSTEMD_RUN[1..]).args(argv).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command
+        .args(systemd_run_args(argv, desktop_entry_or_id))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(dir) = folder {
+        command.current_dir(dir);
+    }
     if let Some(env) = env {
         command.env_clear().envs(env);
     } else if std::env::var_os("DISPLAY").is_none_or(|v| v.is_empty())
@@ -120,6 +366,36 @@ pub fn spawn<S: std::hash::BuildHasher>(argv: &[String], env: Option<&HashMap<St
     spawn_reaped(&mut command)
 }
 
+/// Start `argv` in its own systemd scope under app.slice (as GNOME does), detached from NeoDesk.
+///
+/// Desktop-entry invocations (`gio launch`, `gtk-launch`, `gio open`, `xdg-open`, and registered
+/// app launches) automatically name the scope `app-neodesk-<escaped-desktop-id>-<random>.scope` so
+/// portals and Settings can identify the app; arbitrary commands keep a random scope name.
+///
+/// In its own scope the program lives on when NeoDesk (or the bar) restarts: a service's own processes are stopped
+/// with it. A thread collects the process the moment it ends, so none is ever left behind as a zombie. `env`
+/// replaces the environment (None: NeoDesk's own, automatically injecting the live `XWayland` `DISPLAY` if missing);
+/// `systemd-run` is looked up in its `PATH`, else in NeoDesk's.
+///
+/// # Errors
+/// `systemd-run` cannot be found or started.
+pub fn spawn<S: BuildHasher>(argv: &[String], env: Option<&HashMap<String, String, S>>) -> io::Result<()> {
+    spawn_inner(argv, env, None, None)
+}
+
+/// [`spawn`] naming the transient scope after `desktop_entry_or_id`
+/// (`app-neodesk-<escaped-desktop-id>-<random>.scope`).
+///
+/// # Errors
+/// As [`spawn`].
+pub fn spawn_for_app<S: BuildHasher>(
+    desktop_entry_or_id: &str,
+    argv: &[String],
+    env: Option<&HashMap<String, String, S>>,
+) -> io::Result<()> {
+    spawn_inner(argv, env, None, Some(desktop_entry_or_id))
+}
+
 /// [`spawn`] with NeoDesk's own environment, as a [`Spawner`] takes it.
 ///
 /// # Errors
@@ -128,27 +404,28 @@ pub fn spawn_here(argv: &[String]) -> io::Result<()> {
     spawn::<std::hash::RandomState>(argv, None)
 }
 
+/// [`spawn_for_app`] with NeoDesk's own environment.
+///
+/// # Errors
+/// As [`spawn`].
+pub fn spawn_here_for_app(desktop_entry_or_id: &str, argv: &[String]) -> io::Result<()> {
+    spawn_for_app::<std::hash::RandomState>(desktop_entry_or_id, argv, None)
+}
+
 /// [`spawn`] in `folder` (with NeoDesk's own environment): what starts in it, a terminal, works there.
 ///
 /// # Errors
 /// As [`spawn`].
 pub fn spawn_in(argv: &[String], folder: &Path) -> io::Result<()> {
-    let program = find_program(SYSTEMD_RUN[0], std::env::var_os("PATH"))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{} cannot be found", SYSTEMD_RUN[0])))?;
-    let mut command = Command::new(program);
-    command
-        .args(&SYSTEMD_RUN[1..])
-        .args(argv)
-        .current_dir(folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if std::env::var_os("DISPLAY").is_none_or(|v| v.is_empty())
-        && let Some(disp) = resolve_session_display()
-    {
-        command.env("DISPLAY", disp);
-    }
-    spawn_reaped(&mut command)
+    spawn_inner::<std::hash::RandomState>(argv, None, Some(folder), None)
+}
+
+/// [`spawn_in`] naming the transient scope after `desktop_entry_or_id`.
+///
+/// # Errors
+/// As [`spawn`].
+pub fn spawn_in_for_app(desktop_entry_or_id: &str, argv: &[String], folder: &Path) -> io::Result<()> {
+    spawn_inner::<std::hash::RandomState>(argv, None, Some(folder), Some(desktop_entry_or_id))
 }
 
 /// The desktop-entry category of terminals.
@@ -306,7 +583,7 @@ fn resolve_trusted_system_binary(
         return None;
     }
     let p = Path::new(bin);
-    if (bin.contains('/') && !p.is_absolute()) || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+    if (bin.contains('/') && !p.is_absolute()) || p.components().any(|c| matches!(c, Component::ParentDir)) {
         return None;
     }
     if !bin.contains('/')
@@ -368,7 +645,7 @@ fn is_system_desktop_dir(path: &Path) -> bool {
 
 fn is_system_owned_desktop_path(path: &Path) -> bool {
     if !path.is_absolute()
-        || path.components().any(|c| matches!(c, std::path::Component::ParentDir))
+        || path.components().any(|c| matches!(c, Component::ParentDir))
         || !is_system_desktop_dir(path)
     {
         return false;
@@ -530,6 +807,76 @@ fn default_app(target: &str) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, format!("No installed app can open “{what}”.")))
 }
 
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let _ = out.pop();
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    out
+}
+
+/// Refuse an absolute local path when the raw, lexically normalized (`..`), or canonical path is blocked by `policy`.
+fn check_path_policy(policy: &crate::restrictions::AccountRestrictions, path: &Path) -> io::Result<()> {
+    if !policy.enabled || !path.is_absolute() {
+        return Ok(());
+    }
+    let normalized = normalize_lexical_path(path);
+    let allowed = policy.is_path_allowed(path)
+        && policy.is_path_allowed(&normalized)
+        && std::fs::canonicalize(path).map_or(true, |canon| policy.is_path_allowed(&canon));
+    if !allowed {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("Access to '{}' is restricted by your administrator.", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+/// Resolve a `file://` URI or local path string to a [`PathBuf`] (percent-decoding `file://` URIs via GLib).
+fn local_path_for_target(target: &str) -> PathBuf {
+    if uri_scheme(target).is_some_and(|s| s.eq_ignore_ascii_case("file")) {
+        gio::File::for_uri(target)
+            .path()
+            .unwrap_or_else(|| PathBuf::from(target.strip_prefix("file://").unwrap_or(target)))
+    } else {
+        PathBuf::from(target)
+    }
+}
+
+/// Check whether `target` (local path, `file://` URI, web shortcut, or web URL) is permitted under `policy`.
+fn check_open_target_policy_with(policy: &crate::restrictions::AccountRestrictions, target: &str) -> io::Result<()> {
+    if !policy.enabled {
+        return Ok(());
+    }
+    check_site(policy, target)?;
+    let local_path = local_path_for_target(target);
+    check_path_policy(policy, &local_path)?;
+    if web_shortcut::is_shortcut(&local_path)
+        && let Ok(address) = web_shortcut::address(&local_path)
+    {
+        check_site(policy, &address)?;
+    }
+    Ok(())
+}
+
+/// Check whether `target` (path or URL) is permitted under the current user's account restrictions.
+///
+/// # Errors
+/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions.
+pub fn check_open_target_policy(target: &str) -> io::Result<()> {
+    let policy = crate::restrictions::AccountRestrictions::load_current_user();
+    check_open_target_policy_with(&policy, target)
+}
+
 /// Open a path or URL with its default application; a shortcut to a web page opens the page.
 ///
 /// # Errors
@@ -555,12 +902,7 @@ fn open_shortcut_with_policy(
     lookup: Lookup<'_>,
     run: Spawner<'_>,
 ) -> io::Result<()> {
-    if policy.enabled && !policy.is_path_allowed(file) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("Access to '{}' is restricted by your administrator.", file.display()),
-        ));
-    }
+    check_path_policy(policy, file)?;
     let address = web_shortcut::address(file)?;
     check_site(policy, &address)?;
     lookup(&address)?;
@@ -595,22 +937,54 @@ fn open_target_with_policy(
     lookup: Lookup<'_>,
     run: Spawner<'_>,
 ) -> io::Result<()> {
-    if policy.enabled {
-        let local_path = target.strip_prefix("file://").unwrap_or(target);
-        let p = Path::new(local_path);
-        if p.is_absolute() && !policy.is_path_allowed(p) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("Access to '{local_path}' is restricted by your administrator."),
-            ));
-        }
-    }
+    let local_path = local_path_for_target(target);
+    check_path_policy(policy, &local_path)?;
     if let Some(path) = gio::File::for_commandline_arg(target).path().filter(|path| web_shortcut::is_shortcut(path)) {
         return open_shortcut_with_policy(policy, &path, lookup, run);
     }
     check_site(policy, target)?;
     lookup(target)?;
     run(&strings(&["gio", "open", target]))
+}
+
+/// Open `target` in its own named systemd scope when a systemd user manager is reachable, or invoke
+/// `fallback` when user systemd is unavailable or spawning `systemd-run` fails.
+///
+/// Account restriction denials ([`io::ErrorKind::PermissionDenied`]) are always enforced before any
+/// launch attempt and never fall back to `fallback`.
+///
+/// # Errors
+/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions, or whatever
+/// `fallback` reports if the scoped launch cannot run.
+pub fn open_target_or_fallback(target: &str, fallback: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let policy = crate::restrictions::AccountRestrictions::load_current_user();
+    open_target_or_fallback_with_policy(
+        &policy,
+        user_systemd_available(),
+        target,
+        &default_app,
+        &mut spawn_here,
+        fallback,
+    )
+}
+
+fn open_target_or_fallback_with_policy(
+    policy: &crate::restrictions::AccountRestrictions,
+    systemd_available: bool,
+    target: &str,
+    lookup: Lookup<'_>,
+    run: Spawner<'_>,
+    fallback: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    check_open_target_policy_with(policy, target)?;
+    if systemd_available {
+        match open_target_with_policy(policy, target, lookup, run) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => return Err(err),
+            Err(_) => {}
+        }
+    }
+    fallback()
 }
 
 /// Say in a notice why something could not be opened, where no window can. It waits for the answer of the notices'
@@ -724,6 +1098,94 @@ pub fn reveal_on(bus: Result<gio::DBusConnection, glib::Error>, path: &str, run:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn systemd_scope_naming_and_escaping_match_desktop_env_spec() {
+        assert_eq!(escape_systemd_unit_segment("firefox"), "firefox");
+        assert_eq!(escape_systemd_unit_segment("org.neodesk.TextEditor"), "org.neodesk.TextEditor");
+        assert_eq!(escape_systemd_unit_segment("neodesk-win-calc"), r"neodesk\x2dwin\x2dcalc");
+        assert_eq!(escape_systemd_unit_segment(".hidden"), r"\x2ehidden");
+        assert_eq!(escape_systemd_unit_segment("app@1"), r"app\x401");
+        assert_eq!(escape_systemd_unit_segment("a:b_c.d"), "a:b_c.d");
+        assert_eq!(escape_systemd_unit_segment("a b/c"), r"a\x20b\x2fc");
+        assert_eq!(escape_systemd_unit_segment("cafe\u{00e9}"), r"cafe\xc3\xa9");
+
+        assert_eq!(
+            desktop_id_from_entry("/usr/share/applications/org.gnome.Calculator.desktop").as_deref(),
+            Some("org.gnome.Calculator")
+        );
+        assert_eq!(
+            desktop_id_from_entry("/usr/share/applications/kde4/kwrite.desktop").as_deref(),
+            Some("kde4-kwrite")
+        );
+        assert_eq!(
+            desktop_id_from_entry("/home/u/.local/share/applications/neodesk-win-calc.desktop").as_deref(),
+            Some("neodesk-win-calc")
+        );
+        assert_eq!(desktop_id_from_entry("firefox.desktop").as_deref(), Some("firefox"));
+        assert_eq!(desktop_id_from_entry("firefox").as_deref(), Some("firefox"));
+        assert_eq!(desktop_id_from_entry(""), None);
+        assert_eq!(desktop_id_from_entry("../escape.desktop"), None);
+        assert_eq!(desktop_id_from_entry(".desktop"), None);
+
+        let unit = app_scope_unit("/home/u/.local/share/applications/neodesk-win-calc.desktop").expect("valid scope");
+        assert!(unit.starts_with(r"app-neodesk-neodesk\x2dwin\x2dcalc-"), "unit={unit}");
+        assert!(unit.strip_suffix(".scope").is_some(), "unit={unit}");
+        let suffix = unit.strip_prefix(r"app-neodesk-neodesk\x2dwin\x2dcalc-").unwrap().strip_suffix(".scope").unwrap();
+        assert_eq!(suffix.len(), 12);
+        assert!(suffix.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        assert_ne!(app_scope_unit("firefox"), app_scope_unit("firefox"), "distinct launches get unique scopes");
+
+        // Overlong IDs fall back cleanly to None instead of breaking systemd-run.
+        let huge = "a".repeat(300);
+        assert_eq!(app_scope_unit(&huge), None);
+
+        // `parse_cgroup_unit` & `unit_matches_desktop_id` recognize both transient scopes and autostart services.
+        let cg = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-neodesk-neodesk\\x2dwin\\x2dcalc-0123456789ab.scope\n";
+        let parsed = parse_cgroup_unit(cg).expect("parsed unit");
+        assert!(unit_matches_desktop_id(&parsed, "neodesk-win-calc.desktop"));
+        assert!(!unit_matches_desktop_id(&parsed, "org.neodesk.Games.desktop"));
+        assert!(unit_matches_desktop_id("app-neodesk\\x2dwin\\x2dcalc@autostart.service", "neodesk-win-calc"));
+
+        // `systemd_run_args` adds `--unit=` for desktop launches and omits it for arbitrary commands.
+        let plain = systemd_run_args(&strings(&["sh", "-c", "echo hi"]), None);
+        assert_eq!(plain[..SYSTEMD_RUN.len() - 1], SYSTEMD_RUN[1..]);
+        assert!(!plain.iter().any(|a| a.starts_with("--unit=")));
+
+        let gio_launch =
+            systemd_run_args(&strings(&["gio", "launch", "/usr/share/applications/firefox.desktop"]), None);
+        assert_eq!(&gio_launch[..5], &SYSTEMD_RUN[1..6]);
+        assert!(gio_launch[5].starts_with("--unit=app-neodesk-firefox-"));
+        assert!(gio_launch[5].strip_suffix(".scope").is_some());
+        assert_eq!(&gio_launch[6..], &["--", "gio", "launch", "/usr/share/applications/firefox.desktop"]);
+
+        let win_launch = systemd_run_args(&strings(&["neodesk-compat", "--launch", "notepad-pp"]), None);
+        assert!(win_launch[5].starts_with(r"--unit=app-neodesk-neodesk\x2dwin\x2dnotepad\x2dpp-"));
+
+        let android_launch =
+            systemd_run_args(&strings(&["neodesk-compat", "--launch-android", "com.example.app"]), None);
+        assert!(android_launch[5].starts_with(r"--unit=app-neodesk-neodesk\x2dandroid\x2dcom.example.app-"));
+
+        let explicit = systemd_run_args(&strings(&["/usr/bin/custom-tool"]), Some("org.example.Tool.desktop"));
+        assert!(explicit[5].starts_with("--unit=app-neodesk-org.example.Tool-"));
+
+        assert_eq!(uri_scheme("https://example.org"), Some("https"));
+        assert_eq!(uri_scheme("mailto:user@example.org"), Some("mailto"));
+        assert_eq!(uri_scheme("file:///tmp/a.txt"), Some("file"));
+        assert_eq!(uri_scheme("/tmp/a:b.txt"), None);
+        assert_eq!(uri_scheme("1bad://x"), None);
+
+        let sd_dir = tempfile::tempdir().expect("tempdir");
+        let mut sd_env = HashMap::new();
+        sd_env.insert("XDG_RUNTIME_DIR".to_owned(), sd_dir.path().to_string_lossy().into_owned());
+        sd_env.insert("DBUS_SESSION_BUS_ADDRESS".to_owned(), "unix:path=/tmp/bus".to_owned());
+        assert!(!user_systemd_available_in(Some(&sd_env)));
+        std::fs::create_dir_all(sd_dir.path().join("systemd")).expect("mkdir systemd");
+        std::fs::write(sd_dir.path().join("systemd/private"), b"").expect("write private");
+        assert!(user_systemd_available_in(Some(&sd_env)));
+        sd_env.insert("DBUS_SESSION_BUS_ADDRESS".to_owned(), String::new());
+        assert!(!user_systemd_available_in(Some(&sd_env)));
+    }
 
     #[test]
     fn parents_are_pythons() {
@@ -1100,7 +1562,12 @@ mod tests {
         let any = |_: &str| Ok(());
         let err = open_target_with_policy(&restricted, "file:///srv/private/doc.txt", &any, &mut record).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        let err =
+            open_target_with_policy(&restricted, "file:///srv/private/doc%201.txt", &any, &mut record).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         let err = open_target_with_policy(&restricted, "/run/media/guest/usb/file.txt", &any, &mut record).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        let err = open_target_with_policy(&restricted, "/tmp/../srv/private/doc.txt", &any, &mut record).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         let shortcut = Path::new("/srv/private/page.url");
         let err = open_shortcut_with_policy(&restricted, shortcut, &any, &mut record).unwrap_err();
@@ -1143,5 +1610,113 @@ mod tests {
         let err =
             copy_with("hello", &[], Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(1)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn open_target_enforces_web_restrictions_and_never_falls_back_on_denied() {
+        use crate::restrictions::{AccountRestrictions, FileRestrictions, WebRestrictionMode};
+
+        let web_blocklist = AccountRestrictions {
+            enabled: true,
+            web_mode: WebRestrictionMode::Blocklist,
+            blocked_domains: vec!["blocked.example".to_owned()],
+            files: FileRestrictions { blocked_paths: vec!["/srv/private".to_owned()], ..Default::default() },
+            ..Default::default()
+        }
+        .sanitized();
+        let any = |_: &str| Ok(());
+
+        for systemd_avail in [true, false] {
+            for denied in [
+                "https://blocked.example/page",
+                "http://sub.blocked.example:8080/x",
+                r"https:\\blocked.example/",
+                r"https://blocked.example\@allowed.example/",
+                "https://1.2.3.4/ip",
+                "file:///srv/private/secret.txt",
+            ] {
+                let mut fallback_ran = false;
+                let mut spawn_ran = false;
+                let mut run_denied = |_: &[String]| {
+                    spawn_ran = true;
+                    Ok(())
+                };
+                let err = open_target_or_fallback_with_policy(
+                    &web_blocklist,
+                    systemd_avail,
+                    denied,
+                    &any,
+                    &mut run_denied,
+                    || {
+                        fallback_ran = true;
+                        Ok(())
+                    },
+                )
+                .unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "denied={denied} systemd={systemd_avail}");
+                assert!(!spawn_ran, "must not spawn for denied target {denied}");
+                assert!(!fallback_ran, "must never fall back for denied target {denied}");
+            }
+        }
+
+        let mut recorded: Vec<Vec<String>> = Vec::new();
+        let fb_count = std::cell::Cell::new(0_u32);
+        let mut run_ok = |argv: &[String]| {
+            recorded.push(argv.to_vec());
+            Ok(())
+        };
+        let inc = || {
+            fb_count.set(fb_count.get() + 1);
+            Ok(())
+        };
+        open_target_or_fallback_with_policy(&web_blocklist, true, "http://[::1]:8080/cb", &any, &mut run_ok, inc)
+            .expect("loopback ipv6 allowed");
+        assert_eq!(fb_count.get(), 0);
+        open_target_or_fallback_with_policy(&web_blocklist, false, "https://allowed.example/", &any, &mut run_ok, inc)
+            .expect("fallback runs when user systemd unavailable");
+        assert_eq!((fb_count.get(), recorded.len()), (1, 1));
+
+        let mut run_missing = |_: &[String]| Err(io::Error::new(io::ErrorKind::NotFound, "no systemd-run"));
+        open_target_or_fallback_with_policy(
+            &web_blocklist,
+            true,
+            "https://allowed.example/",
+            &any,
+            &mut run_missing,
+            inc,
+        )
+        .expect("fallback runs when systemd-run missing");
+        let mut run_denied = |_: &[String]| Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
+        let err = open_target_or_fallback_with_policy(
+            &web_blocklist,
+            true,
+            "https://allowed.example/",
+            &any,
+            &mut run_denied,
+            inc,
+        )
+        .unwrap_err();
+        assert_eq!((err.kind(), fb_count.get()), (io::ErrorKind::PermissionDenied, 2));
+
+        let block_all =
+            AccountRestrictions { enabled: true, web_mode: WebRestrictionMode::BlockAll, ..Default::default() };
+        assert_eq!(
+            check_open_target_policy_with(&block_all, "https://allowed.example/").unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(check_open_target_policy_with(&block_all, "http://localhost:8080/").is_ok());
+
+        let allowlist = AccountRestrictions {
+            enabled: true,
+            web_mode: WebRestrictionMode::Allowlist,
+            allowed_domains: vec!["khanacademy.org".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        assert!(check_open_target_policy_with(&allowlist, "https://www.khanacademy.org/math").is_ok());
+        assert_eq!(
+            check_open_target_policy_with(&allowlist, "https://other.org/").unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 }
