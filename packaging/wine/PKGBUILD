@@ -316,6 +316,7 @@ PY
 		130-win32-unix-symlinks.patch \
 		131-win32-archive-and-dir-readonly.patch \
 		132-win32u-window-metrics.patch \
+		133-comdlg32-native-file-dialog.patch \
 		134-user32-message-boxes.patch \
 		136-win32u-release-follows-press.patch; do
 		if [ -f "$patch_dir/$p" ]; then

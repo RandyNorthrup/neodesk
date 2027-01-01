@@ -1011,6 +1011,7 @@ window.explorer popover.explorer-teaching-tip > contents {
 
 window.explorer-dialog button.text-button,
 window.explorer-properties-window button.text-button,
+window.explorer-chooser button.explorer-chooser-button,
 window.explorer popover button.text-button,
 window.explorer dropdown > button {
   min-height: 0;
@@ -1028,6 +1029,7 @@ window.explorer dropdown > button {
    the one above (ControlStrokeColorSecondary, 16 % and 9 %). */
 window.fluent-light.explorer-dialog button.text-button,
 window.fluent-light.explorer-properties-window button.text-button,
+window.fluent-light.explorer-chooser button.explorer-chooser-button,
 window.fluent-light.explorer popover button.text-button,
 window.fluent-light.explorer dropdown > button {
   border-bottom-color: alpha(var(--TextFillColorPrimaryBrush), 0.18);
@@ -1035,6 +1037,7 @@ window.fluent-light.explorer dropdown > button {
 
 window.fluent-dark.explorer-dialog button.text-button,
 window.fluent-dark.explorer-properties-window button.text-button,
+window.fluent-dark.explorer-chooser button.explorer-chooser-button,
 window.fluent-dark.explorer popover button.text-button,
 window.fluent-dark.explorer dropdown > button {
   border-top-color: alpha(var(--TextFillColorPrimaryBrush), 0.09);
@@ -1042,6 +1045,7 @@ window.fluent-dark.explorer dropdown > button {
 
 window.explorer-dialog button.text-button:hover,
 window.explorer-properties-window button.text-button:hover,
+window.explorer-chooser button.explorer-chooser-button:hover,
 window.explorer popover button.text-button:hover,
 window.explorer dropdown > button:hover {
   background: var(--ButtonBackgroundPointerOver--winui-themeresources);
@@ -1049,24 +1053,28 @@ window.explorer dropdown > button:hover {
 
 window.explorer-dialog button.text-button:active,
 window.explorer-properties-window button.text-button:active,
+window.explorer-chooser button.explorer-chooser-button:active,
 window.explorer popover button.text-button:active,
 window.explorer dropdown > button:active {
   background: var(--ButtonBackgroundPressed);
 }
 
 window.explorer-dialog button.text-button.suggested-action,
-window.explorer-properties-window button.text-button.suggested-action {
+window.explorer-properties-window button.text-button.suggested-action,
+window.explorer-chooser button.explorer-chooser-button.suggested-action {
   background: var(--AccentButtonBackground);
   color: var(--AccentButtonForeground);
 }
 
 window.explorer-dialog button.text-button.suggested-action:hover,
-window.explorer-properties-window button.text-button.suggested-action:hover {
+window.explorer-properties-window button.text-button.suggested-action:hover,
+window.explorer-chooser button.explorer-chooser-button.suggested-action:hover {
   background: var(--AccentButtonBackgroundPointerOver);
 }
 
 window.explorer-dialog button.text-button.suggested-action:active,
-window.explorer-properties-window button.text-button.suggested-action:active {
+window.explorer-properties-window button.text-button.suggested-action:active,
+window.explorer-chooser button.explorer-chooser-button.suggested-action:active {
   background: var(--AccentButtonBackgroundPressed);
 }
 
@@ -1074,11 +1082,59 @@ window.explorer-dialog headerbar {
   background: transparent;
   box-shadow: none;
   border-bottom: 1px solid var(--DividerStrokeColorDefaultBrush);
-  color: var(--TextFillColorPrimary);
+  color: var(--TextFillColorPrimaryBrush);
+}
+
+window.explorer-chooser headerbar {
+  background: var(--SolidBackgroundFillColorSecondaryBrush);
+  box-shadow: none;
+  border-bottom: 1px solid var(--DividerStrokeColorDefaultBrush);
+  color: var(--TextFillColorPrimaryBrush);
+}
+
+window.explorer-chooser headerbar windowcontrols > button {
+  color: var(--TextFillColorPrimaryBrush);
+}
+
+window.explorer dropdown popover > contents {
+  background: var(--AcrylicBackgroundFillColorDefaultBrush-TintColor);
+  border: 1px solid var(--SurfaceStrokeColorDefaultBrush);
+  border-radius: var(--OverlayCornerRadius);
+  padding: 4px;
+  color: var(--MenuFlyoutItemForeground);
+}
+
+window.explorer dropdown popover scrolledwindow,
+window.explorer dropdown popover listview {
+  background: transparent;
+  color: var(--MenuFlyoutItemForeground);
+}
+
+window.explorer dropdown popover listview > row {
+  background: transparent;
+  color: var(--MenuFlyoutItemForeground);
+  border-radius: var(--ControlCornerRadius);
+  padding: 6px 10px;
+  min-height: 28px;
+}
+
+window.explorer dropdown popover listview > row > box {
+  border-spacing: 12px;
+}
+
+window.explorer dropdown popover listview > row image {
+  margin-left: 12px;
+}
+
+window.explorer dropdown popover listview > row:hover,
+window.explorer dropdown popover listview > row:selected {
+  background: var(--MenuFlyoutItemBackgroundPointerOver);
+  color: var(--MenuFlyoutItemForegroundPointerOver);
 }
 
 window.explorer-dialog entry,
-window.explorer-dialog passwordentry {
+window.explorer-dialog passwordentry,
+window.explorer-chooser .explorer-chooser-footer entry {
   background: var(--TextControlBackground);
   border: 1px solid var(--ControlStrokeColorDefaultBrush);
   border-radius: 6px;
@@ -1087,7 +1143,8 @@ window.explorer-dialog passwordentry {
 }
 
 window.explorer-dialog entry:focus-within,
-window.explorer-dialog passwordentry:focus-within {
+window.explorer-dialog passwordentry:focus-within,
+window.explorer-chooser .explorer-chooser-footer entry:focus-within {
   border-color: var(--AccentButtonBackground);
 }
 
