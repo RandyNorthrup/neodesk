@@ -2757,6 +2757,16 @@ DRILLS = [
         r"lists_of_protocols_that_are_given_back_leave_no_memory_behind",
     ),
     Drill(
+        "comp-a-key-reaches-a-panel-while-no-window-is-open",
+        "what waits for a program is sent before the compositor sleeps, also without any window",
+        "crates/neodesk-comp/src/backend.rs",
+        "        // next thing that happens.\n        let _ = display.borrow_mut().flush_clients();\n",
+        "        // next thing that happens.\n        if !state.windows.is_empty() {\n"
+        "            let _ = display.borrow_mut().flush_clients();\n        }\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "a_key_reaches_a_panel"),
+        r"Enter reached the panel within a second",
+    ),
+    Drill(
         "comp-a-window-over-a-fullscreen-one-keeps-the-pc-awake",
         "an app in front of a fullscreen window is seen, so its wish to keep the screen on counts",
         "crates/neodesk-comp/src/state.rs",

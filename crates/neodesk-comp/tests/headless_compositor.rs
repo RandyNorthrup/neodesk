@@ -5134,6 +5134,59 @@ fn polkit_overlay_keeps_keyboard_and_pointer_focus_over_settings_overlay() -> Te
 }
 
 #[test]
+fn a_key_reaches_a_panel_at_once_while_no_window_is_open() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (dir.path().join("run"), dir.path().join("config"), dir.path().join("state"));
+    let wayland_name = "wayland-neodesk-panel-key";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue: EventQueue<OverlayFocusClient> = conn.new_event_queue();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut panel = OverlayFocusClient::default();
+    queue.roundtrip(&mut panel)?;
+    queue.roundtrip(&mut panel)?;
+    let surface = panel.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let shell = panel.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?;
+    let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+    let layer = shell.get_layer_surface(&surface, None, overlay, "neodesk-power-menu".to_owned(), &qh, ());
+    layer.set_size(400, 300);
+    layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    surface.commit();
+    queue.roundtrip(&mut panel)?;
+    let file = tempfile::tempfile()?;
+    file.set_len(400 * 300 * 4)?;
+    let shm = panel.shm.as_ref().ok_or("missing wl_shm")?;
+    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(&file), 400 * 300 * 4, &qh, ());
+    let buffer = pool.create_buffer(0, 400, 300, 1600, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut panel)?;
+    assert_eq!(panel.keyboard_focus, Some(surface.id()));
+    thread::sleep(Duration::from_millis(300)); // the frame of that commit is over: nothing else wakes the compositor
+
+    // Only listening: a request of the panel would make the compositor send what it holds back.
+    client.inject_key(28, true)?;
+    client.inject_key(28, false)?;
+    let sent = Instant::now();
+    while panel.keys.len() < 2 && sent.elapsed() < Duration::from_secs(1) {
+        if let Some(events) = queue.prepare_read() {
+            let _ = events.read();
+        }
+        queue.dispatch_pending(&mut panel)?;
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(panel.keys, [(28, 1), (28, 0)], "Enter reached the panel within a second");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn the_launcher_keeps_the_keyboard_while_windows_open_and_close() -> TestResult {
     let dir = tempfile::tempdir()?;
     let (runtime, config_home, state_home) =
