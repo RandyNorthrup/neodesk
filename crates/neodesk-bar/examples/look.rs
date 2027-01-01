@@ -26,7 +26,7 @@ use neodesk_bar::flyouts::clock::ClockFlyout;
 use neodesk_bar::flyouts::frame::{Action, Anchor, Cells, Column, Control, Item, Menu, MenuSpec, Section};
 use neodesk_bar::flyouts::{battery, bluetooth, network, sound};
 use neodesk_bar::sources::{Listeners, Workspace, Workspaces};
-use neodesk_bar::text::{BatteryState, BluetoothState, Link, NetworkState, Power, VolumeState};
+use neodesk_bar::text::{BatteryKind, BatterySnapshot, BluetoothState, Link, NetworkState, VolumeState};
 use neodesk_bar::timedate::{Done, TimeSource, TimeState};
 use neodesk_bar::tooltip::Browse;
 use neodesk_bar::window::{self, Bar, Commands, State, Wiring};
@@ -54,7 +54,15 @@ fn state_example(connector: &str) -> State {
         bluetooth: Some(BluetoothState { powered: true, ..BluetoothState::default() }),
         network: NetworkState { link: Link::Wifi, essid: "Wireless".to_owned(), signal: 80, vpn: false },
         volume: Some(VolumeState { percent: 40, muted: false }),
-        battery: Some(BatteryState { capacity: 100, power: Power::Full, hours: 0.0 }),
+        battery: Some(BatterySnapshot {
+            percentage: 100.0,
+            kind: BatteryKind::Full,
+            plugged_in: Some(true),
+            seconds_left: None,
+            power_watts: None,
+            health_percent: None,
+            charge_cycles: None,
+        }),
         notifications: None,
         output: "Built-in Audio Analog Stereo".to_owned(),
     }
@@ -122,20 +130,30 @@ const ICON_SETTLE: Duration = Duration::from_millis(400);
 
 /// Every status icon state (docs/native/bar-icons.md), a row each: the battery, the volume, the network, Bluetooth.
 fn icon_states(connector: &str) -> Vec<State> {
-    let battery = |capacity, power| Some(BatteryState { capacity, power, hours: 0.0 });
+    let battery = |capacity, kind, plugged_in| {
+        Some(BatterySnapshot {
+            percentage: capacity,
+            kind,
+            plugged_in,
+            seconds_left: None,
+            power_watts: None,
+            health_percent: None,
+            charge_cycles: None,
+        })
+    };
     let volume = |percent, muted| Some(VolumeState { percent, muted });
     let wifi = |signal, vpn| NetworkState { link: Link::Wifi, essid: "Wireless".to_owned(), signal, vpn };
     let wired = |vpn| NetworkState { link: Link::Ethernet, essid: String::new(), signal: 0, vpn };
     let on = |device: &str, battery| Some(BluetoothState { powered: true, device: device.to_owned(), battery });
     let off = Some(BluetoothState::default());
     let rows = [
-        (battery(100, Power::Full), volume(40, false), wifi(80, false), on("", None)),
-        (battery(85, Power::Discharging), volume(0, false), wifi(50, false), on("K380", None)),
-        (battery(50, Power::Charging), volume(25, false), wifi(20, false), off.clone()),
-        (battery(20, Power::Discharging), volume(100, false), wifi(90, true), None),
-        (battery(5, Power::Discharging), volume(60, true), wired(false), on("", None)),
-        (battery(15, Power::Charging), None, wired(true), on("Headphones", Some(80))),
-        (battery(72, Power::NotCharging), volume(70, false), NetworkState::offline(), on("", None)),
+        (battery(100.0, BatteryKind::Full, Some(true)), volume(40, false), wifi(80, false), on("", None)),
+        (battery(85.0, BatteryKind::Discharging, Some(false)), volume(0, false), wifi(50, false), on("K380", None)),
+        (battery(50.0, BatteryKind::Charging, Some(true)), volume(25, false), wifi(20, false), off.clone()),
+        (battery(20.0, BatteryKind::Discharging, Some(false)), volume(100, false), wifi(90, true), None),
+        (battery(5.0, BatteryKind::Discharging, Some(false)), volume(60, true), wired(false), on("", None)),
+        (battery(15.0, BatteryKind::Charging, Some(true)), None, wired(true), on("Headphones", Some(80))),
+        (battery(72.0, BatteryKind::NotCharging, Some(true)), volume(70, false), NetworkState::offline(), on("", None)),
     ];
     rows.into_iter()
         .map(|(battery, volume, network, bluetooth)| State {

@@ -16,7 +16,7 @@ use gtk4::subclass::prelude::*;
 
 use neodesk_services::notifications::StateSnapshot;
 
-use crate::text::{BatteryState, BluetoothState, Link, NetworkState, Power, VolumeState};
+use crate::text::{BatteryKind, BatterySnapshot, BluetoothState, Link, NetworkState, VolumeState};
 
 /// At or below this charge the battery's fill turns red (and it is not charging).
 pub const LOW_PERCENT: i64 = 20;
@@ -503,24 +503,32 @@ pub struct Shown {
 
 /// The battery item: "85%" and the battery (hidden without a battery).
 #[must_use]
-pub fn battery(state: Option<&BatteryState>) -> Shown {
+pub fn battery(state: Option<&BatterySnapshot>) -> Shown {
     let Some(state) = state else { return Shown::default() };
-    let charging = state.power == Power::Charging;
-    let plugged = matches!(state.power, Power::Full | Power::Plugged | Power::NotCharging);
-    let how = if charging {
-        "charging"
-    } else if plugged {
-        "plugged in"
-    } else if state.capacity <= LOW_PERCENT {
-        "on battery, low"
-    } else {
-        "on battery"
+    let capacity = i64::from(state.whole_percent());
+    let charging = state.kind == BatteryKind::Charging;
+    let plugged = !charging
+        && (state.plugged_in == Some(true)
+            || (state.plugged_in.is_none() && matches!(state.kind, BatteryKind::Full | BatteryKind::NotCharging)));
+    let status = state.status_text();
+    let mut chars = status.chars();
+    let mut how = match chars.next() {
+        Some(first) => {
+            let mut out = String::with_capacity(status.len());
+            out.extend(first.to_lowercase());
+            out.push_str(chars.as_str());
+            out
+        }
+        None => String::new(),
     };
+    if !charging && !plugged && capacity <= LOW_PERCENT {
+        how.push_str(", low");
+    }
     Shown {
-        glyph: Glyph::Battery { percent: state.capacity, charging, plugged },
-        percent: format!("{}%", state.capacity),
+        glyph: Glyph::Battery { percent: capacity, charging, plugged },
+        percent: format!("{capacity}%"),
         dim_percent: false,
-        spoken: format!("Battery {} %, {how}", state.capacity),
+        spoken: format!("Battery {capacity} %, {how}"),
     }
 }
 
@@ -620,18 +628,49 @@ pub fn notifications_tooltip(state: Option<&StateSnapshot>) -> String {
 mod tests {
     use super::*;
 
-    fn charge(capacity: i64, power: Power) -> BatteryState {
-        BatteryState { capacity, power, hours: 0.0 }
+    fn charge(
+        capacity: f64,
+        kind: BatteryKind,
+        plugged_in: Option<bool>,
+        seconds_left: Option<f64>,
+    ) -> BatterySnapshot {
+        BatterySnapshot {
+            percentage: capacity,
+            kind,
+            plugged_in,
+            seconds_left,
+            power_watts: None,
+            health_percent: None,
+            charge_cycles: None,
+        }
     }
 
     #[test]
     fn the_battery_shows_its_charge_left_of_the_icon_and_says_its_state() {
-        let shown = battery(Some(&charge(85, Power::Charging)));
+        let shown = battery(Some(&charge(85.0, BatteryKind::Charging, Some(true), None)));
         assert_eq!(shown.percent, "85%");
         assert_eq!(shown.glyph, Glyph::Battery { percent: 85, charging: true, plugged: false });
         assert_eq!(shown.spoken, "Battery 85 %, charging");
-        assert_eq!(battery(Some(&charge(100, Power::Full))).spoken, "Battery 100 %, plugged in");
-        assert_eq!(battery(Some(&charge(20, Power::Discharging))).spoken, "Battery 20 %, on battery, low");
+        assert_eq!(
+            battery(Some(&charge(100.0, BatteryKind::Full, Some(true), None))).spoken,
+            "Battery 100 %, plugged in, fully charged"
+        );
+        assert_eq!(
+            battery(Some(&charge(80.0, BatteryKind::NotCharging, Some(true), None))).spoken,
+            "Battery 80 %, plugged in, not charging"
+        );
+        assert_eq!(
+            battery(Some(&charge(50.0, BatteryKind::Discharging, Some(true), None))).spoken,
+            "Battery 50 %, plugged in, but still using the battery"
+        );
+        assert_eq!(
+            battery(Some(&charge(99.0, BatteryKind::Charging, Some(true), Some(30.0)))).spoken,
+            "Battery 99 %, charging, almost full"
+        );
+        assert_eq!(
+            battery(Some(&charge(20.0, BatteryKind::Discharging, Some(false), None))).spoken,
+            "Battery 20 %, on battery, low"
+        );
         assert_eq!(battery(None).glyph, Glyph::None); // no battery: the item is hidden, as Waybar's
     }
 

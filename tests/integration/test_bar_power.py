@@ -90,8 +90,14 @@ def test_the_native_battery_and_power_mode_are_read_and_followed(buses: Buses, t
 
 
 def test_non_bat0_and_multi_battery_sources_are_read_and_followed(buses: Buses, tmp_path: Path) -> None:
-    """Power follows non-BAT0 batteries (e.g. test_battery, BAT1) and combines multiple system batteries (#433)."""
+    """Power follows non-BAT0 batteries (test_battery, BAT1) and combines multiple system batteries (#433, #442)."""
     upower = buses.mock(UPOWER_MOCK, "/org/freedesktop/UPower", system=True)
+    upower.Set(
+        UPOWER_MOCK,
+        "OnBattery",
+        dbus.Boolean(True),
+        dbus_interface="org.freedesktop.DBus.Properties",
+    )
     bat1 = upower.AddDischargingBattery("battery_test_battery", "Test Battery", 50.0, 2 * HOUR)
     upower.SetDeviceProperties(
         bat1,
@@ -166,6 +172,14 @@ def test_non_bat0_and_multi_battery_sources_are_read_and_followed(buses: Buses, 
                 ]
             )
         )
+        # Plugging in an underpowered charger while still discharging switches status cleanly (#442).
+        upower.Set(
+            UPOWER_MOCK,
+            "OnBattery",
+            dbus.Boolean(False),
+            dbus_interface="org.freedesktop.DBus.Properties",
+        )
+        assert spin(lambda: source.info()[1] == ("Status", "Plugged in, but still using the battery, 11 h 20 min left"))
     finally:
         source.close()
 

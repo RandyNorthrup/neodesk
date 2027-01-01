@@ -10,6 +10,7 @@ pub mod adblock;
 #[cfg(feature = "gtk")]
 pub mod app_theme;
 pub mod appmenu;
+pub mod battery;
 pub mod biometric;
 pub mod cluster;
 pub mod cluster_llm;

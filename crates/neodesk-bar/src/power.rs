@@ -9,9 +9,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use neodesk_core::battery::{self, BatteryKind, BatterySnapshot};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::dbus::{self, Props, Subscription};
@@ -352,6 +354,8 @@ pub struct Power {
     pub peripherals: RefCell<Vec<PeripheralBattery>>,
     /// Whether the computer runs on battery (None: UPower did not say).
     pub on_battery: Cell<Option<bool>>,
+    /// True once UPower's `EnumerateDevices` has completed (so empty `battery` means no system battery is present).
+    pub upower_scanned: Cell<bool>,
     /// The power profile (None while power-profiles-daemon is not running).
     pub profile: RefCell<Option<String>>,
     /// An open power flyout.
@@ -374,6 +378,7 @@ impl Power {
             display_device: RefCell::new(Props::new()),
             peripherals: RefCell::new(Vec::new()),
             on_battery: Cell::new(None),
+            upower_scanned: Cell::new(false),
             profile: RefCell::new(None),
             listeners: Listeners::default(),
             subscriptions: RefCell::new(Vec::new()),
@@ -492,6 +497,7 @@ impl Power {
                 }
             }
             power.peripherals.replace(found_peripherals);
+            power.upower_scanned.set(true);
             power.recompute_battery();
             power.listeners.notify();
         });
@@ -599,6 +605,56 @@ impl Power {
             let _ = dbus::call(&bus, (PROFILES, PROFILES_PATH, dbus::PROPERTIES, "Set"), &body, CALL_TIMEOUT).await;
         });
     }
+
+    /// Current system battery snapshot: from UPower when available, else sysfs fallback (`None` if no battery).
+    #[must_use]
+    pub fn snapshot(&self) -> Option<BatterySnapshot> {
+        let props = self.battery.borrow();
+        if let Some(snap) = battery_snapshot(&props, self.on_battery.get()) {
+            return Some(snap);
+        }
+        if self.upower_scanned.get() {
+            return None;
+        }
+        battery::read_sysfs(Path::new(battery::POWER_SUPPLY_DIR))
+    }
+}
+
+/// Convert aggregated UPower battery properties and `OnBattery` flag into a unified [`BatterySnapshot`].
+#[must_use]
+pub fn battery_snapshot(props: &Props, on_battery: Option<bool>) -> Option<BatterySnapshot> {
+    let percentage = nonneg_f64(props, "Percentage")?;
+    let state = state_of(props);
+    let kind = match state {
+        UPOWER_STATE_CHARGING => BatteryKind::Charging,
+        UPOWER_STATE_DISCHARGING => BatteryKind::Discharging,
+        UPOWER_STATE_FULL => BatteryKind::Full,
+        UPOWER_STATE_PENDING_CHARGE => BatteryKind::NotCharging,
+        _ => BatteryKind::Unknown,
+    };
+    let effective_on_battery = on_battery.or_else(|| {
+        props.get("OnBattery").map(|v| match &**v {
+            Variant::Bool(b) => *b,
+            other => dbus::value_number(other).is_some_and(|n| n != 0.0),
+        })
+    });
+    let plugged_in = effective_on_battery.map(|on_bat| !on_bat);
+    let seconds_left = match kind {
+        BatteryKind::Charging => pos_f64(props, "TimeToFull"),
+        BatteryKind::Discharging => pos_f64(props, "TimeToEmpty"),
+        _ if plugged_in == Some(false) => pos_f64(props, "TimeToEmpty"),
+        _ => None,
+    };
+    let power_watts = pos_f64(props, "EnergyRate");
+    let health_percent = pos_f64(props, "Capacity");
+    let charge_cycles = props
+        .get("ChargeCycles")
+        .and_then(|v| match &**v {
+            Variant::Bool(_) => None,
+            other => dbus::value_integer(other),
+        })
+        .filter(|c| *c >= 0);
+    Some(BatterySnapshot { percentage, kind, plugged_in, seconds_left, power_watts, health_percent, charge_cycles })
 }
 
 #[cfg(test)]

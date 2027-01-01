@@ -21,7 +21,6 @@ use zbus::Connection;
 use crate::audio::{self, Audio};
 use crate::bluez::BlueZ;
 use crate::dbus::notify::Notifier;
-use crate::dbus::{self, Subscription};
 use crate::flyouts::battery::BatteryFlyout;
 use crate::flyouts::bluetooth::BluetoothFlyout;
 use crate::flyouts::clock::{self, ClockFlyout};
@@ -43,13 +42,12 @@ use crate::timedate::TimeDate;
 use crate::tooltip::Browse;
 use crate::tray::Tray;
 use crate::window::{self, Bar, Commands, State, Wiring};
-use crate::{battery, log, traymenu};
+use crate::{log, traymenu};
 
 /// The items with a built-in flyout.
 pub const FLYOUT_ITEMS: [&str; 6] = ["clock", "volume", "battery", "bluetooth", "network", "notifications"];
 /// The kernel's capacity also changes without UPower saying so.
 const BATTERY_REFRESH: Duration = Duration::from_secs(60);
-const UPOWER_DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 
 /// Where the bar's state comes from (None: not available here, e.g. no NetworkManager).
 pub struct Feeds {
@@ -144,7 +142,6 @@ struct Inner {
     wiring: RefCell<Option<Wiring>>,
     waiting: RefCell<HashSet<gdk::Monitor>>,
     monitors: gio::ListModel,
-    subscriptions: RefCell<Vec<Subscription>>,
     /// A screen recording's indicator, on every bar.
     recording: Recording,
     /// Live macOS-style microphone / camera privacy dots, on every bar.
@@ -222,13 +219,14 @@ impl Bars {
         } else {
             hyprland.as_ref().map_or_else(Workspaces::default, |h| read_workspaces(h, &Workspaces::default()))
         };
+        let power = Power::new(system_bus.clone());
         let state = State {
             workspaces,
             now: now(),
             bluetooth: None, // known once BlueZ has answered
             network: network.as_ref().map_or_else(NetworkState::offline, |n| nm::network_state(n)),
             volume: None,
-            battery: battery::read(std::path::Path::new(battery::POWER_SUPPLY)),
+            battery: power.snapshot(),
             notifications: None,
             output: String::new(),
         };
@@ -255,7 +253,7 @@ impl Bars {
             tray,
             previews,
             volume: RefCell::new(None),
-            power: Power::new(system_bus.clone()),
+            power,
             notifications: Notifications::new(session_bus.clone()),
             keep_awake: KeepAwake::new(session_bus.clone(), awake_state, awake_lid),
             flyout: RefCell::new(None),
@@ -263,7 +261,6 @@ impl Bars {
             wiring: RefCell::new(None),
             waiting: RefCell::new(HashSet::new()),
             monitors: display.monitors(),
-            subscriptions: RefCell::new(Vec::new()),
             recording: Recording::new(
                 runtime.join(neodesk_core::ipc::RECORDING_FILE),
                 xdg.as_ref().and_then(|x| x.socket(neodesk_core::ipc::WARM_SOCKET).ok()),
@@ -297,7 +294,7 @@ impl Bars {
         }));
         bars.0.volume.replace(Some(volume));
         bars.follow_sources();
-        bars.watch_battery(system_bus.as_ref());
+        bars.watch_battery();
         let wiring = bars.wiring(settings);
         bars.0.wiring.replace(Some(wiring));
         let weak = Rc::downgrade(&bars.0);
@@ -496,35 +493,18 @@ impl Bars {
         }
     }
 
-    /// Call the battery's refresh when UPower reports a change, and every minute in any case.
-    fn watch_battery(&self, bus: Option<&Connection>) {
+    /// Keep the top-bar battery item synced with `self.0.power` (UPower with sysfs fallback) and refresh
+    /// periodically on sysfs-only systems without UPower.
+    fn watch_battery(&self) {
         let weak = Rc::downgrade(&self.0);
         let coalesce = Coalesce::new(Rc::new(move || {
             if let Some(inner) = weak.upgrade() {
-                inner.state.borrow_mut().battery = battery::read(std::path::Path::new(battery::POWER_SUPPLY));
+                inner.state.borrow_mut().battery = inner.power.snapshot();
                 Bars(inner).refresh();
             }
         }));
-        if let Some(bus) = bus {
-            let poke = coalesce.clone();
-            let subscription = dbus::subscribe(
-                bus,
-                dbus::rule(None, Some(dbus::PROPERTIES), Some("PropertiesChanged"), Some(UPOWER_DISPLAY)),
-                move |_| poke.poke(),
-                || {},
-            );
-            self.0.subscriptions.borrow_mut().push(subscription);
-            for signal in ["DeviceAdded", "DeviceRemoved"] {
-                let poke = coalesce.clone();
-                let sub = dbus::subscribe(
-                    bus,
-                    dbus::rule(None, Some("org.freedesktop.UPower"), Some(signal), Some("/org/freedesktop/UPower")),
-                    move |_| poke.poke(),
-                    || {},
-                );
-                self.0.subscriptions.borrow_mut().push(sub);
-            }
-        }
+        let poke = coalesce.clone();
+        let _ = self.0.power.listeners.add(Rc::new(move || poke.poke()));
         glib::timeout_add_local(BATTERY_REFRESH, move || {
             coalesce.poke();
             glib::ControlFlow::Continue
