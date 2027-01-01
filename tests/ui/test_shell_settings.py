@@ -651,3 +651,33 @@ def test_installed_apps_really_uninstall_disarms_and_keeps_modify_aligned(tmp_pa
         )
         assert node(shell, "Really uninstall Demo App", ("button",)) is None
         assert wait_for(lambda: node(shell, "Press Really uninstall to remove Demo App", ("label",)) is None)
+
+        # 6. Double-clicking Uninstall 300 ms apart arms Really uninstall and must NOT trigger uninstall (#391).
+        # Locate the rendered .settings-danger button directly on screen (GTK AT-SPI extents omit CSS padding).
+        screen = shell.screen()
+        danger_px = [
+            (x, y)
+            for y in range(200, 450)
+            for x in range(800, 1200)
+            if screen.at(x, y)[0] > 200 and screen.at(x, y)[1] < 150 and screen.at(x, y)[2] < 160
+        ]
+        assert danger_px, "could not locate rendered Uninstall button on screen"
+        cx = (min(x for x, _ in danger_px) + max(x for x, _ in danger_px)) // 2
+        cy = (min(y for _, y in danger_px) + max(y for _, y in danger_px)) // 2
+        shell.click(cx, cy)
+        time.sleep(0.3)
+        shell.click(cx, cy)
+        assert wait_for(lambda: node(shell, "Really uninstall Demo App", ("button",)) is not None)
+        assert wait_for(lambda: node(shell, "Press Really uninstall to remove Demo App", ("label",)) is not None)
+        time.sleep(0.6)
+        assert node(shell, "Really uninstall Demo App", ("button",)) is not None, (
+            "300 ms double-click must leave Really uninstall armed without starting uninstall"
+        )
+        assert (apps_dir / "neodesk-win-demo.desktop").is_file()
+
+        # 7. A deliberate single click after gtk-double-click-time has elapsed proceeds normally.
+        shell.click(cx, cy)
+        shell.pointer(*PARK)
+        assert wait_for(lambda: node(shell, "Really uninstall Demo App", ("button",)) is None), (
+            "deliberate click after double-click threshold did not invoke Really uninstall"
+        )

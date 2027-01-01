@@ -12,6 +12,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 
@@ -41,6 +42,8 @@ pub const CONFIRM_DISMISS_BASE_MS: u64 = 4_000;
 pub const CONFIRM_DISMISS_BASE_CHARS: usize = 40;
 /// Extra reading time per character beyond [`CONFIRM_DISMISS_BASE_CHARS`].
 pub const CONFIRM_DISMISS_EXTRA_MS_PER_CHAR: u64 = 60;
+/// Fallback double-click threshold (ms) when GTK settings are unavailable (`#391`).
+pub const CONFIRM_DOUBLE_CLICK_FALLBACK_MS: u64 = 400;
 
 /// Sends a command to Settings' thread.
 pub type Send = Rc<dyn Fn(Command)>;
@@ -137,9 +140,11 @@ struct Inner {
     /// Currently highlighted row widget (if any) and its auto-clear timer.
     highlighted_row: RefCell<Option<gtk::Widget>>,
     highlight_timer: RefCell<Option<glib::SourceId>>,
-    /// Auto-disarm timer and hover/focus guards for two-step `"Really uninstall"` confirmation (`#391`).
+    /// Auto-disarm timer and hover/focus/double-click guards for two-step `"Really uninstall"` confirmation (`#391`).
     confirm_timer: RefCell<Option<glib::SourceId>>,
     confirm_owner: Cell<Option<ControlId>>,
+    confirm_armed_row: RefCell<Option<(ControlId, String)>>,
+    confirm_armed_at: Cell<Option<Instant>>,
     confirm_hovered: Cell<bool>,
     confirm_focused: Cell<bool>,
     /// Rows with wide controls (text entries, dropdowns, sliders, meters) that stack vertically on compact sheets.
@@ -231,6 +236,8 @@ impl Page {
                 highlight_timer: RefCell::new(None),
                 confirm_timer: RefCell::new(None),
                 confirm_owner: Cell::new(None),
+                confirm_armed_row: RefCell::new(None),
+                confirm_armed_at: Cell::new(None),
                 confirm_hovered: Cell::new(false),
                 confirm_focused: Cell::new(false),
                 stackable_rows: RefCell::new(Vec::new()),
@@ -371,7 +378,7 @@ impl Page {
         row.add_css_class("settings-row-highlight");
         self.inner.highlighted_row.replace(Some(row.clone()));
         let weak = Rc::downgrade(&self.inner);
-        let timer = glib::timeout_add_local_once(std::time::Duration::from_millis(2200), move || {
+        let timer = glib::timeout_add_local_once(Duration::from_millis(2200), move || {
             if let Some(inner) = weak.upgrade() {
                 inner.highlight_timer.replace(None);
                 Self { inner }.clear_highlight();
@@ -405,7 +412,7 @@ impl Page {
         });
         // Re-apply scroll once layout completes after a stack switch or Advanced expander reveal.
         let weak_settle = Rc::downgrade(&self.inner);
-        glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+        glib::timeout_add_local_once(Duration::from_millis(60), move || {
             if let Some(inner) = weak_settle.upgrade() {
                 scroll_and_focus(&inner, &row, &focus_target, pinned);
             }
@@ -454,8 +461,22 @@ impl Page {
     fn reset_confirm_state(&self) {
         self.cancel_confirm_timer();
         self.inner.confirm_owner.set(None);
+        self.inner.confirm_armed_row.replace(None);
+        self.inner.confirm_armed_at.set(None);
         self.inner.confirm_hovered.set(false);
         self.inner.confirm_focused.set(false);
+    }
+
+    fn confirm_double_click_ms(widget: &impl IsA<gtk::Widget>) -> u64 {
+        u64::try_from(gtk::Settings::for_display(&widget.display()).gtk_double_click_time())
+            .ok()
+            .filter(|&ms| ms > 0)
+            .unwrap_or(CONFIRM_DOUBLE_CLICK_FALLBACK_MS)
+    }
+
+    fn confirm_elapsed_ok(&self, widget: &impl IsA<gtk::Widget>) -> bool {
+        let min_ms = Self::confirm_double_click_ms(widget);
+        self.inner.confirm_armed_at.get().is_none_or(|at| confirm_click_allowed(1, at.elapsed(), min_ms))
     }
 
     fn schedule_confirm_disarm(&self) {
@@ -469,7 +490,7 @@ impl Page {
         }
         let delay = confirm_dismiss_ms(self.inner.message.label().as_str());
         let weak = Rc::downgrade(&self.inner);
-        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
+        let id = glib::timeout_add_local_once(Duration::from_millis(delay), move || {
             let Some(inner) = weak.upgrade() else { return };
             inner.confirm_timer.borrow_mut().take();
             let page = Self { inner };
@@ -511,7 +532,7 @@ impl Page {
                     if shown {
                         let (bar, level) = (bar.clone(), level.clone());
                         timer.replace(Some(glib::timeout_add_local(
-                            std::time::Duration::from_millis(METER_INTERVAL_MS),
+                            Duration::from_millis(METER_INTERVAL_MS),
                             move || {
                                 bar.set_value(level.get());
                                 glib::ControlFlow::Continue
@@ -1448,8 +1469,16 @@ impl Page {
     }
 
     fn fill_rows(&self, id: ControlId, holder: &gtk::Box, empty: &str, rows: &[RowView]) {
-        if self.inner.confirm_owner.get() == Some(id) {
+        let prev_armed = if self.inner.confirm_owner.get() == Some(id) {
+            let saved = (self.inner.confirm_armed_row.borrow().clone(), self.inner.confirm_armed_at.get());
             self.reset_confirm_state();
+            saved
+        } else {
+            (None, None)
+        };
+        if let (Some(key), Some(at)) = prev_armed {
+            self.inner.confirm_armed_row.replace(Some(key));
+            self.inner.confirm_armed_at.set(Some(at));
         }
         while let Some(child) = holder.first_child() {
             holder.remove(&child);
@@ -1462,6 +1491,9 @@ impl Page {
         }
         if self.inner.confirm_owner.get() == Some(id) {
             self.schedule_confirm_disarm();
+        } else {
+            self.inner.confirm_armed_row.replace(None);
+            self.inner.confirm_armed_at.set(None);
         }
     }
 
@@ -1508,6 +1540,64 @@ impl Page {
         line
     }
 
+    fn attach_really_uninstall_guards(&self, control_id: ControlId, row_title: &str, button: &gtk::Button) {
+        self.inner.confirm_owner.set(Some(control_id));
+        let armed_key = (control_id, row_title.to_owned());
+        if self.inner.confirm_armed_row.borrow().as_ref() != Some(&armed_key)
+            || self.inner.confirm_armed_at.get().is_none()
+        {
+            self.inner.confirm_armed_row.replace(Some(armed_key));
+            self.inner.confirm_armed_at.set(Some(Instant::now()));
+        }
+        let click_guard = gtk::GestureClick::new();
+        click_guard.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let guard_inner = Rc::downgrade(&self.inner);
+        click_guard.connect_pressed(move |gesture, n_press, _, _| {
+            let Some(inner) = guard_inner.upgrade() else { return };
+            let min_ms =
+                gesture.widget().map_or(CONFIRM_DOUBLE_CLICK_FALLBACK_MS, |w| Self::confirm_double_click_ms(&w));
+            let elapsed = inner.confirm_armed_at.get().map_or(Duration::MAX, |at| at.elapsed());
+            if !confirm_click_allowed(n_press, elapsed, min_ms) {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        button.add_controller(click_guard);
+
+        let motion = gtk::EventControllerMotion::new();
+        let on_hover_enter = Rc::downgrade(&self.inner);
+        motion.connect_enter(move |_, _, _| {
+            if let Some(inner) = on_hover_enter.upgrade() {
+                inner.confirm_hovered.set(true);
+                Self { inner }.cancel_confirm_timer();
+            }
+        });
+        let on_hover_leave = Rc::downgrade(&self.inner);
+        motion.connect_leave(move |_| {
+            if let Some(inner) = on_hover_leave.upgrade() {
+                inner.confirm_hovered.set(false);
+                Self { inner }.schedule_confirm_disarm();
+            }
+        });
+        button.add_controller(motion);
+
+        let focus = gtk::EventControllerFocus::new();
+        let on_focus_in = Rc::downgrade(&self.inner);
+        focus.connect_enter(move |_| {
+            if let Some(inner) = on_focus_in.upgrade() {
+                inner.confirm_focused.set(true);
+                Self { inner }.cancel_confirm_timer();
+            }
+        });
+        let on_focus_out = Rc::downgrade(&self.inner);
+        focus.connect_leave(move |_| {
+            if let Some(inner) = on_focus_out.upgrade() {
+                inner.confirm_focused.set(false);
+                Self { inner }.schedule_confirm_disarm();
+            }
+        });
+        button.add_controller(focus);
+    }
+
     fn row_button(&self, control_id: ControlId, row: &RowView, action: &RowActionView) -> gtk::Widget {
         let is_uninstall_confirm =
             action.destructive && matches!(action.label.as_str(), "Uninstall" | "Really uninstall");
@@ -1521,46 +1611,19 @@ impl Page {
         if action.destructive {
             button.add_css_class("settings-danger");
             if action.label == "Really uninstall" {
-                self.inner.confirm_owner.set(Some(control_id));
-                let motion = gtk::EventControllerMotion::new();
-                let on_hover_enter = Rc::downgrade(&self.inner);
-                motion.connect_enter(move |_, _, _| {
-                    if let Some(inner) = on_hover_enter.upgrade() {
-                        inner.confirm_hovered.set(true);
-                        Self { inner }.cancel_confirm_timer();
-                    }
-                });
-                let on_hover_leave = Rc::downgrade(&self.inner);
-                motion.connect_leave(move |_| {
-                    if let Some(inner) = on_hover_leave.upgrade() {
-                        inner.confirm_hovered.set(false);
-                        Self { inner }.schedule_confirm_disarm();
-                    }
-                });
-                button.add_controller(motion);
-
-                let focus = gtk::EventControllerFocus::new();
-                let on_focus_in = Rc::downgrade(&self.inner);
-                focus.connect_enter(move |_| {
-                    if let Some(inner) = on_focus_in.upgrade() {
-                        inner.confirm_focused.set(true);
-                        Self { inner }.cancel_confirm_timer();
-                    }
-                });
-                let on_focus_out = Rc::downgrade(&self.inner);
-                focus.connect_leave(move |_| {
-                    if let Some(inner) = on_focus_out.upgrade() {
-                        inner.confirm_focused.set(false);
-                        Self { inner }.schedule_confirm_disarm();
-                    }
-                });
-                button.add_controller(focus);
+                self.attach_really_uninstall_guards(control_id, &row.title, &button);
             }
         }
+        let is_really_uninstall = action.destructive && action.label == "Really uninstall";
         let number = action.id;
         let Some(hint) = &action.text_hint else {
             let page = self.clone();
-            button.connect_clicked(move |_| page.row_action(number, String::new()));
+            button.connect_clicked(move |btn| {
+                if is_really_uninstall && !page.confirm_elapsed_ok(btn) {
+                    return;
+                }
+                page.row_action(number, String::new());
+            });
             return button.upcast();
         };
         let holder = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -1642,6 +1705,14 @@ fn load_thumbnail_async(picture: gtk::Picture, path: String, max_w: i32, max_h: 
     });
 }
 
+/// Whether a click on an armed `"Really uninstall"` confirmation button should execute (`#391`).
+///
+/// Only the first press of a click sequence (`n_press == 1`) after GTK's `gtk-double-click-time` has
+/// elapsed since the button was armed is accepted, so double-clicking `"Uninstall"` never confirms it.
+fn confirm_click_allowed(n_press: i32, elapsed_since_armed: Duration, double_click_ms: u64) -> bool {
+    n_press == 1 && elapsed_since_armed >= Duration::from_millis(double_click_ms)
+}
+
 /// Reading-length-scaled auto-disarm duration for `"Really uninstall"` confirmation notices (`#391`).
 #[must_use]
 fn confirm_dismiss_ms(text: &str) -> u64 {
@@ -1679,7 +1750,9 @@ pub fn moved(items: &[String], index: usize, step: isize) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONFIRM_DISMISS_BASE_MS, confirm_dismiss_ms, moved};
+    use std::time::Duration;
+
+    use super::{CONFIRM_DISMISS_BASE_MS, confirm_click_allowed, confirm_dismiss_ms, moved};
 
     fn list(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
@@ -1700,5 +1773,15 @@ mod tests {
         assert_eq!(confirm_dismiss_ms("Press Really uninstall to remove App"), CONFIRM_DISMISS_BASE_MS);
         let long = "Press Really uninstall to remove A Very Long Application Display Name";
         assert!(confirm_dismiss_ms(long) > CONFIRM_DISMISS_BASE_MS + 1_000);
+    }
+
+    #[test]
+    fn confirm_click_guard_blocks_double_click_and_sub_threshold_clicks() {
+        assert!(!confirm_click_allowed(1, Duration::from_millis(0), 400));
+        assert!(!confirm_click_allowed(1, Duration::from_millis(300), 400));
+        assert!(!confirm_click_allowed(2, Duration::from_millis(300), 400));
+        assert!(!confirm_click_allowed(2, Duration::from_millis(500), 400));
+        assert!(confirm_click_allowed(1, Duration::from_millis(400), 400));
+        assert!(confirm_click_allowed(1, Duration::from_millis(500), 400));
     }
 }
