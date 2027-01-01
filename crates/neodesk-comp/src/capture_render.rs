@@ -316,10 +316,12 @@ fn build_capture_output_elements(
         )));
     }
 
+    let (in_front, behind) = crate::backend::layers_around_windows_on(state, &render_output);
     {
         let layer_map = layer_map_for_output(&render_output);
-        push_capture_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut elements, &mut markers);
-        push_capture_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut elements, &mut markers);
+        for layer in in_front {
+            push_capture_layer_elements(&layer_map, *layer, scale, renderer, &mut elements, &mut markers);
+        }
     }
 
     for (popup, location) in crate::backend::window_popups_front_to_back(state, &render_output) {
@@ -361,8 +363,9 @@ fn build_capture_output_elements(
 
     {
         let layer_map = layer_map_for_output(&render_output);
-        push_capture_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut elements, &mut markers);
-        push_capture_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut elements, &mut markers);
+        for layer in behind {
+            push_capture_layer_elements(&layer_map, *layer, scale, renderer, &mut elements, &mut markers);
+        }
     }
 
     if let Some(shaders) = blur_shaders

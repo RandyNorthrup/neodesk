@@ -2374,6 +2374,42 @@ impl NeoDeskComp {
         false
     }
 
+    /// Whether a fullscreen window on `output` covers what is on the top layer: the bar and the resting dock. At most
+    /// dialogs are in front of it then. What has to be seen over it is on the overlay layer.
+    #[must_use]
+    pub fn panels_are_covered(&self, output: &Output) -> bool {
+        let Some(workspace) = self.output_workspaces.get(&output.name()) else { return false };
+        self.space
+            .elements()
+            .rev()
+            .filter_map(|window| self.windows.iter().find(|m| m.window == *window))
+            .filter(|m| !m.minimised && m.mapping == SurfaceMappingState::Mapped && m.workspace == *workspace)
+            .find(|m| m.fullscreen || !(m.is_auxiliary_tiny() || self.window_is_floating_child(m)))
+            .is_some_and(|m| m.fullscreen)
+    }
+
+    /// Make the window at `idx` fullscreen or not, and tell its app and the desktop. The caller lays the windows out
+    /// again.
+    pub(crate) fn set_fullscreen(&mut self, idx: usize, fullscreen: bool) {
+        let managed = &mut self.windows[idx];
+        if let Some(toplevel) = managed.window.toplevel() {
+            toplevel.with_pending_state(|state| {
+                if fullscreen {
+                    state.states.set(xdg_toplevel::State::Fullscreen);
+                } else {
+                    state.states.unset(xdg_toplevel::State::Fullscreen);
+                }
+            });
+        } else if let Some(x11) = managed.window.x11_surface() {
+            let _ = x11.set_fullscreen(fullscreen);
+        }
+        if managed.fullscreen != fullscreen {
+            managed.fullscreen = fullscreen;
+            let address = managed.address.clone();
+            self.emit_event(&Event::WindowFullscreenChanged { address, fullscreen });
+        }
+    }
+
     /// True when `managed` is mapped with a live buffer, not minimised, on a workspace shown by an active output,
     /// and not covered by another fullscreen window.
     fn is_window_visible_for_idle_inhibit(&self, managed: &ManagedWindow) -> bool {
@@ -2694,10 +2730,8 @@ impl NeoDeskComp {
         }
         let pos = self.pointer_location;
         // Never steal clicks or hover cursors from interactive layer surfaces (bar, dock, launcher, popups).
-        for target_layer in
-            [smithay::wayland::shell::wlr_layer::Layer::Overlay, smithay::wayland::shell::wlr_layer::Layer::Top]
-        {
-            if crate::backend::layer_focus_under(self, pos, target_layer).is_some() {
+        for target_layer in crate::backend::layers_around_windows(self, pos).0 {
+            if crate::backend::layer_focus_under(self, pos, *target_layer).is_some() {
                 return None;
             }
         }
@@ -3873,6 +3907,7 @@ impl NeoDeskComp {
                 mirror_of: meta.and_then(|m| m.mirror_of.clone()),
                 primary: enabled && primary_name.as_deref() == Some(name.as_str()),
                 power: !self.protocols.is_output_powered_off(&name),
+                panels_covered: self.panels_are_covered(output),
             }
         };
         let mut out: Vec<WireMonitor> = self.outputs.iter().map(|o| to_wire(o, true)).collect();
@@ -3989,7 +4024,7 @@ impl NeoDeskComp {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
-        self.windows[idx].fullscreen = false;
+        self.set_fullscreen(idx, false);
         let workspace = self.windows[idx].workspace.clone();
         if workspace != self.active_workspace {
             self.switch_workspace(&workspace);
@@ -5713,21 +5748,9 @@ impl NeoDeskComp {
             }
             Action::ToggleFullscreen => {
                 if let Some(addr) = self.focused_window_address()
-                    && let Some(m) = self.windows.iter_mut().find(|w| w.address == addr)
+                    && let Some(idx) = self.windows.iter().position(|w| w.address == addr)
                 {
-                    m.fullscreen = !m.fullscreen;
-                    let fs = m.fullscreen;
-                    if let Some(toplevel) = m.window.toplevel() {
-                        toplevel.with_pending_state(|state| {
-                            if fs {
-                                state.states.set(xdg_toplevel::State::Fullscreen);
-                            } else {
-                                state.states.unset(xdg_toplevel::State::Fullscreen);
-                            }
-                        });
-                    } else if let Some(x11) = m.window.x11_surface() {
-                        let _ = x11.set_fullscreen(fs);
-                    }
+                    self.set_fullscreen(idx, !self.windows[idx].fullscreen);
                     self.relayout_workspace();
                     self.sync_idle_inhibitors();
                 }

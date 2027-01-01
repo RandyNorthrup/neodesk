@@ -128,6 +128,7 @@ pub fn css(tile_size: i64) -> String {
         "
 .dock-tile {{ border-radius: {radius}px; border-width: {rim}px; padding: 0; min-width: 0; min-height: 0; }}
 .dock-animating .dock-tile {{ backdrop-filter: none; }}
+.dock-tile:focus-visible {{ outline: 2px solid #ffffff; outline-offset: 2px; }}
 .dock-orb {{ background: none; border: none; padding: 0; border-radius: 999px; }}
 .dock-orb:focus-visible {{ box-shadow: 0 0 0 2px #ffffff; }}
 .dock-catcher {{ background: {}; }}
@@ -1253,6 +1254,7 @@ impl Dock {
         }
         self.inner.state.borrow_mut().awake_until = monotonic_s() + wake::WAKE_HOLD_S;
         layer::set_keyboard(&self.inner.window, KeyboardMode::OnDemand);
+        self.inner.window.set_focus_visible(true);
         self.inner.orb_button.grab_focus();
         self.place_orb();
         let weak = self.weak();
@@ -1290,6 +1292,13 @@ impl Dock {
         self.is_open()
     }
 
+    /// [`Self::toggle`] for a key: the ring of the keyboard focus shows which tile Enter opens.
+    #[must_use = "tells whether the dock is now open"]
+    pub fn toggle_with_key(&self) -> bool {
+        self.inner.window.set_focus_visible(true);
+        self.toggle()
+    }
+
     /// Burst the tiles out.
     pub fn open(&self) {
         if self.inner.state.borrow().is_open {
@@ -1298,7 +1307,11 @@ impl Dock {
         // Always refresh open windows right before bursting so the arc & running badges never
         // show a stale app even if a compositor event stream reconnected while resting.
         self.windows_changed();
-        self.inner.state.borrow_mut().is_open = true;
+        {
+            let mut state = self.inner.state.borrow_mut();
+            state.is_open = true;
+            state.was_active = self.inner.window.is_active(); // the wake key gave it the keyboard already
+        }
         layer::set_layer(&self.inner.window, Layer::Overlay); // above the catcher
         self.look_again(); // over a fullscreen window now
         layer::set_keyboard(&self.inner.window, KeyboardMode::OnDemand);
@@ -1511,7 +1524,8 @@ impl Dock {
             if state.is_open || state.full_screen { wake::DockLayer::Overlay } else { wake::DockLayer::Top }
         };
         let on = |test: &dyn Fn(&str) -> bool| output.as_deref().is_some_and(test);
-        let seen = wake::orb_seen(sight.locked(), on(&|o| sight.powered_off(o)), on(&|o| sight.fullscreen(o)), layer);
+        let seen =
+            wake::orb_seen(sight.locked(), on(&|o| sight.powered_off(o)), on(&|o| sight.panels_covered(o)), layer);
         self.inner.orb.set_seen(seen);
     }
 
@@ -1650,7 +1664,7 @@ impl Dock {
             {
                 let mut state = self.inner.state.borrow_mut();
                 state.fold = Fold::Sheet;
-                state.was_active = false;
+                state.was_active = self.inner.window.is_active(); // opened from the open dock
                 if let Some(source) = state.leave.take() {
                     source.remove();
                 }
@@ -2095,7 +2109,7 @@ impl Dock {
     }
 
     fn focus_changed(&self) {
-        if !self.sheet_open() {
+        if !self.is_open() {
             return;
         }
         let window = &self.inner.window;
@@ -2115,9 +2129,17 @@ impl Dock {
 
     fn focus_lost(&self) {
         let window = &self.inner.window;
-        let away = self.sheet_open() && !window.is_active() && self.inner.state.borrow().was_active;
-        if away && !overlay::popover_open(window) {
-            self.close_sheet(); // one of our own menus taking the keyboard does not count
+        let fold = {
+            let state = self.inner.state.borrow();
+            (state.is_open && state.was_active && !window.is_active()).then_some(state.fold)
+        };
+        if overlay::popover_open(window) {
+            return; // one of our own menus taking the keyboard does not count
+        }
+        match fold {
+            Some(Fold::Sheet) => self.close_sheet(),
+            Some(Fold::None) => self.close(),
+            Some(Fold::Gathering) | None => {} // it is closing, or closed
         }
     }
 
@@ -2236,6 +2258,7 @@ impl Dock {
             let focused = buttons.iter().position(gtk::Button::has_focus).unwrap_or(apex);
             let next = if keyval == gtk::gdk::Key::Left { focused.saturating_sub(1) } else { focused + 1 };
             if let Some(button) = buttons.get(next.min(buttons.len().saturating_sub(1))) {
+                self.inner.window.set_focus_visible(true); // opened with the mouse, used with the keys
                 button.grab_focus();
             }
             return true;
@@ -2253,6 +2276,7 @@ mod tests {
         let default = css(56);
         assert!(default.contains(".dock-tile { border-radius: 16px; border-width: 1px;"), "{default}");
         assert!(default.contains("box-shadow: 0 0 4px var(--neodesk-accent)"), "{default}");
+        assert!(default.contains(".dock-tile:focus-visible { outline: 2px solid"), "the keys' place shows: {default}");
         let large = css(72); // 72 / 56 of each
         assert!(large.contains(".dock-tile { border-radius: 20.57px; border-width: 1.29px;"), "{large}");
         assert!(large.contains("box-shadow: 0 0 5.14px var(--neodesk-accent)"), "{large}");

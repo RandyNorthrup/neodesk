@@ -769,6 +769,26 @@ pub(crate) fn layer_parts_front_to_back(
         .collect()
 }
 
+/// The layers in front of the windows on `output` and those behind them, each from the front to the back. A fullscreen
+/// window covers the bar and the resting dock, which are on the top layer.
+///
+/// Drawing, clicks and the keyboard focus all follow this one order.
+pub(crate) fn layers_around_windows_on(state: &NeoDeskComp, output: &Output) -> (&'static [Layer], &'static [Layer]) {
+    if state.panels_are_covered(output) {
+        (&[Layer::Overlay], &[Layer::Top, Layer::Bottom, Layer::Background])
+    } else {
+        (&[Layer::Overlay, Layer::Top], &[Layer::Bottom, Layer::Background])
+    }
+}
+
+/// [`layers_around_windows_on`] the output at `pos`.
+pub(crate) fn layers_around_windows(
+    state: &NeoDeskComp,
+    pos: Point<f64, Logical>,
+) -> (&'static [Layer], &'static [Layer]) {
+    state.output_at(pos).map_or((&[], &[]), |output| layers_around_windows_on(state, &output))
+}
+
 /// Return the single highest-priority mapped (`has_buffer`) layer surface requesting exclusive
 /// keyboard focus across `Layer::Overlay` (with `neodesk-polkit` highest) and `Layer::Top`.
 pub(crate) fn topmost_exclusive_layer(state: &NeoDeskComp) -> Option<WlSurface> {
@@ -871,8 +891,9 @@ pub(crate) fn surface_under(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Op
         let origin = state.space.output_geometry(&output)?.loc.to_f64();
         return state.lock_surfaces.get(&output.name()).map(|ls| (ls.wl_surface().clone(), origin));
     }
-    for layer in [Layer::Overlay, Layer::Top] {
-        if let Some(hit) = layer_surface_under(state, pos, layer) {
+    let (in_front, behind) = layers_around_windows(state, pos);
+    for layer in in_front {
+        if let Some(hit) = layer_surface_under(state, pos, *layer) {
             return Some(hit);
         }
     }
@@ -886,8 +907,8 @@ pub(crate) fn surface_under(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Op
     {
         return Some((surf, (loc + surf_loc).to_f64()));
     }
-    for layer in [Layer::Bottom, Layer::Background] {
-        if let Some(hit) = layer_surface_under(state, pos, layer) {
+    for layer in behind {
+        if let Some(hit) = layer_surface_under(state, pos, *layer) {
             return Some(hit);
         }
     }

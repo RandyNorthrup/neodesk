@@ -85,6 +85,7 @@ struct Inner {
     wayland: RefCell<Option<(Connection, EventQueue<State>)>>,
     state: RefCell<State>,
     fullscreen: RefCell<BTreeSet<String>>,
+    covered: RefCell<BTreeSet<String>>,
     occupied: RefCell<BTreeSet<String>>,
     focused_monitor: RefCell<Option<String>>,
     game_mode: Cell<bool>,
@@ -142,6 +143,7 @@ impl Sight {
             wayland: RefCell::new(None),
             state: RefCell::new(State::default()),
             fullscreen: RefCell::new(BTreeSet::new()),
+            covered: RefCell::new(BTreeSet::new()),
             occupied: RefCell::new(BTreeSet::new()),
             focused_monitor: RefCell::new(None),
             game_mode: Cell::new(false),
@@ -191,10 +193,17 @@ impl Sight {
         connection.flush().map_err(|err| err.to_string())
     }
 
-    /// Whether a fullscreen window covers the panels of the output called `name`.
+    /// Whether the output called `name` shows a fullscreen window.
     #[must_use]
     pub fn fullscreen(&self, name: &str) -> bool {
         self.0.fullscreen.borrow().contains(name)
+    }
+
+    /// Whether a fullscreen window covers the bar and the resting dock of the output called `name`. It doesn't while
+    /// another window is in front of it.
+    #[must_use]
+    pub fn panels_covered(&self, name: &str) -> bool {
+        self.0.covered.borrow().contains(name)
     }
 
     /// Whether ANY connected output currently displays a fullscreen window.
@@ -329,7 +338,8 @@ impl Sight {
             CompEvent::WindowOpened { .. }
             | CompEvent::WindowClosed { .. }
             | CompEvent::WorkspaceChanged { .. }
-            | CompEvent::ActiveWindowChanged { .. } => again.poke(),
+            | CompEvent::ActiveWindowChanged { .. }
+            | CompEvent::WindowFullscreenChanged { .. } => again.poke(),
             CompEvent::GameModeChanged { enabled } => {
                 if let Some(inner) = weak_ev.upgrade()
                     && inner.game_mode.replace(*enabled) != *enabled
@@ -351,6 +361,8 @@ impl Sight {
     fn read_neodesk_fullscreen(&self, comp: &NeoDeskClient) {
         let Ok((workspaces, active)) = comp.workspaces() else { return };
         let Ok(windows) = comp.wire_windows() else { return };
+        let Ok(Reply::Monitors { monitors }) = comp.send(&Request::Monitors) else { return };
+        let covered: BTreeSet<String> = monitors.into_iter().filter(|m| m.panels_covered).map(|m| m.name).collect();
         let active_ws: BTreeSet<&str> =
             workspaces.iter().filter(|w| w.active || w.name == active).map(|w| w.name.as_str()).collect();
         let focused_mon =
@@ -368,10 +380,12 @@ impl Sight {
             }
         }
         let changed = *self.0.fullscreen.borrow() != found_fs
+            || *self.0.covered.borrow() != covered
             || *self.0.occupied.borrow() != found_occ
             || *self.0.focused_monitor.borrow() != focused_mon;
         if changed {
             self.0.fullscreen.replace(found_fs);
+            self.0.covered.replace(covered);
             self.0.occupied.replace(found_occ);
             self.0.focused_monitor.replace(focused_mon);
             self.0.listeners.notify();
@@ -412,6 +426,7 @@ impl Sight {
             }
         };
         if *self.0.fullscreen.borrow() != found_fs || *self.0.occupied.borrow() != found_occ {
+            self.0.covered.replace(found_fs.clone());
             self.0.fullscreen.replace(found_fs);
             self.0.occupied.replace(found_occ);
             self.0.listeners.notify();

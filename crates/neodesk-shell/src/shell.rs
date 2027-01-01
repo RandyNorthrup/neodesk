@@ -1041,7 +1041,7 @@ impl Surfaces {
                 let target = surfaces.dock_for_active_monitor();
                 match args.get("action") {
                     Some(Value::String(action)) if action == "wake" => target.wake(),
-                    Some(Value::String(action)) if action == "toggle" => drop(target.toggle()),
+                    Some(Value::String(action)) if action == "toggle" => drop(target.toggle_with_key()),
                     other => {
                         let shown = other.map_or_else(|| "None".to_owned(), pyvalue::repr);
                         return Err(format!("dock: unknown action {shown} (wake, toggle)"));
