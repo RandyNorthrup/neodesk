@@ -24,6 +24,7 @@ use std::time::Instant;
 use gio_unix::DesktopAppInfo;
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use neodesk_core::bus_names::{OwnedName, WatchedName};
 use neodesk_core::compositor::neodesk::{Event as CompEvent, Reply as CompReply, Request as CompRequest};
 use neodesk_services::compositor::NeoDeskClient;
 use neodesk_services::idle::{LOGIND, LOGIND_MANAGER, LOGIND_PATH, LOGIND_SESSION, session_object_path};
@@ -209,7 +210,7 @@ struct InhibitState {
     portal_inhibits: RefCell<HashMap<String, PortalInhibitEntry>>,
     monitor_sessions: RefCell<HashMap<String, MonitorSessionEntry>>,
     screensaver_inhibits: RefCell<HashMap<u32, ScreenSaverEntry>>,
-    sender_watchers: RefCell<HashMap<String, gio::WatcherId>>,
+    sender_watchers: RefCell<HashMap<String, WatchedName>>,
     next_cookie: Cell<u32>,
     screensaver_active: Cell<bool>,
     active_since: Cell<Option<Instant>>,
@@ -250,12 +251,11 @@ impl InhibitState {
         }
         let state = Rc::downgrade(self);
         let name = sender.to_owned();
-        let watcher = gio::bus_watch_name_on_connection(
+        let watcher = WatchedName::new(
             &self.session_bus,
             sender,
-            gio::BusNameWatcherFlags::NONE,
-            |_, _, _| {},
-            move |_, _| {
+            |_, _| {},
+            move || {
                 if let Some(state) = state.upgrade() {
                     state.release_sender(&name);
                 }
@@ -271,9 +271,14 @@ impl InhibitState {
         let still_active = self.portal_inhibits.borrow().values().any(|e| e.sender == sender)
             || self.monitor_sessions.borrow().values().any(|e| e.sender == sender)
             || self.screensaver_inhibits.borrow().values().any(|e| e.sender == sender);
-        if !still_active && let Some(watcher) = self.sender_watchers.borrow_mut().remove(sender) {
-            gio::bus_unwatch_name(watcher);
+        if !still_active {
+            self.stop_watching(sender);
         }
+    }
+
+    fn stop_watching(&self, sender: &str) {
+        let watcher = self.sender_watchers.borrow_mut().remove(sender);
+        drop(watcher);
     }
 
     fn release_sender(&self, sender: &str) {
@@ -295,9 +300,7 @@ impl InhibitState {
             self.screensaver_inhibits.borrow_mut().remove(&cookie);
         }
 
-        if let Some(watcher) = self.sender_watchers.borrow_mut().remove(sender) {
-            gio::bus_unwatch_name(watcher);
-        }
+        self.stop_watching(sender);
     }
 
     fn release_portal_inhibit(&self, handle: &str) {
@@ -404,9 +407,7 @@ impl InhibitState {
             }
         }
         self.screensaver_inhibits.borrow_mut().clear();
-        for (_, watcher) in self.sender_watchers.borrow_mut().drain() {
-            gio::bus_unwatch_name(watcher);
-        }
+        drop(self.sender_watchers.take());
         self.system_signals.borrow_mut().clear();
         self.compositor.borrow_mut().take();
     }
@@ -416,7 +417,7 @@ impl InhibitState {
 pub struct InhibitRegistrations {
     session_bus: gio::DBusConnection,
     registrations: Vec<gio::RegistrationId>,
-    screensaver_owner: Option<gio::OwnerId>,
+    screensaver_name: Option<OwnedName>,
     state: Rc<InhibitState>,
 }
 
@@ -426,9 +427,7 @@ impl Drop for InhibitRegistrations {
         for reg in self.registrations.drain(..) {
             let _ = self.session_bus.unregister_object(reg);
         }
-        if let Some(owner) = self.screensaver_owner.take() {
-            gio::bus_unown_name(owner);
-        }
+        drop(self.screensaver_name.take());
     }
 }
 
@@ -481,7 +480,7 @@ pub fn register(connection: &gio::DBusConnection, request_iface: &gio::DBusInter
         }
     }
 
-    let mut screensaver_owner = None;
+    let mut screensaver_name = None;
     if let Some(iface) =
         gio::DBusNodeInfo::for_xml(SCREENSAVER_XML).ok().and_then(|n| n.lookup_interface(SCREENSAVER_BUS_NAME))
     {
@@ -497,16 +496,11 @@ pub fn register(connection: &gio::DBusConnection, request_iface: &gio::DBusInter
                 registrations.push(reg);
             }
         }
-        screensaver_owner = Some(gio::bus_own_name_on_connection(
-            connection,
-            SCREENSAVER_BUS_NAME,
-            gio::BusNameOwnerFlags::ALLOW_REPLACEMENT | gio::BusNameOwnerFlags::REPLACE,
-            |_, _| {},
-            |_, _| {},
-        ));
+        let flags = gio::BusNameOwnerFlags::ALLOW_REPLACEMENT | gio::BusNameOwnerFlags::REPLACE;
+        screensaver_name = Some(OwnedName::new(connection, SCREENSAVER_BUS_NAME, flags));
     }
 
-    InhibitRegistrations { session_bus: connection.clone(), registrations, screensaver_owner, state }
+    InhibitRegistrations { session_bus: connection.clone(), registrations, screensaver_name, state }
 }
 
 fn attach_compositor_lock_watcher(state: &Rc<InhibitState>) {

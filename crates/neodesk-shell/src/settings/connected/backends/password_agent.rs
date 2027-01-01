@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use gio::prelude::*;
+use neodesk_core::bus_names::WatchedName;
 use neodesk_services::nm::{self, Nm};
 use zbus::OwnedVariant;
 
@@ -583,7 +584,7 @@ pub struct Agent {
     broker: Rc<Broker>,
     registered: Rc<Cell<bool>>,
     _registration: gio::RegistrationId,
-    _watch: gio::WatcherId,
+    _watch: WatchedName,
 }
 
 impl Agent {
@@ -626,24 +627,23 @@ impl Agent {
         let lost = Rc::clone(&registered);
         let appeared: Rc<RefCell<Option<String>>> = Rc::default();
         let vanished = Rc::clone(&appeared);
-        let watch = gio::bus_watch_name_on_connection(
+        let watch = WatchedName::new(
             bus,
             nm::NM,
-            gio::BusNameWatcherFlags::NONE,
-            move |bus, _name, name_owner| {
+            move |bus, name_owner| {
                 appeared.replace(Some(name_owner.to_owned()));
                 let (appeared, owner, state, first, report) =
                     (Rc::clone(&appeared), Rc::clone(&owner), Rc::clone(&state), Rc::clone(&first), Rc::clone(&report));
-                let (asked, name_owner, on) = (name_owner.to_owned(), name_owner.to_owned(), bus.clone());
-                owned_by(&on, &asked, move |uid| {
+                let (name_owner, on) = (name_owner.to_owned(), bus.clone());
+                owned_by(bus, &name_owner.clone(), move |uid| {
                     if uid != Some(network_manager_uid) || appeared.borrow().as_deref() != Some(name_owner.as_str()) {
                         return; // not NetworkManager (or gone since): libnm registers with no other owner
                     }
                     owner.replace(Some(name_owner));
-                    register(&bus, &state, &first, &report);
+                    register(&on, &state, &first, &report);
                 });
             },
-            move |_bus, _name| {
+            move || {
                 vanished.replace(None);
                 gone.replace(None);
                 lost.set(false);
