@@ -19,7 +19,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
+use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request, WireIdleInhibitor};
 use neodesk_core::compositor::{Backend, Mode, MonitorConfig};
 use smithay::reexports::x11rb::connection::Connection as _;
 use smithay::reexports::x11rb::protocol::xproto::{
@@ -55,6 +55,9 @@ use wayland_protocols::ext::session_lock::v1::client::{
 use wayland_protocols::wp::alpha_modifier::v1::client::{wp_alpha_modifier_surface_v1, wp_alpha_modifier_v1};
 use wayland_protocols::wp::fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+};
 use wayland_protocols::wp::security_context::v1::client::{wp_security_context_manager_v1, wp_security_context_v1};
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 use wayland_protocols::xdg::dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1};
@@ -279,6 +282,10 @@ struct ProtoClient {
     system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
     toplevel_icon_mgr: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
     toplevel_tag_mgr: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
+    idle_inhibit_mgr: Option<ZwpIdleInhibitManagerV1>,
+    idle_notifier: Option<ExtIdleNotifierV1>,
+    idle_idled: usize,
+    idle_resumed: usize,
     advertised_globals: Vec<String>,
     last_activation_token: Option<String>,
     configure_count: u32,
@@ -339,6 +346,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
                 "xdg_system_bell_v1" => state.system_bell = Some(registry.bind(name, 1, qh, ())),
                 "xdg_toplevel_icon_manager_v1" => state.toplevel_icon_mgr = Some(registry.bind(name, 1, qh, ())),
                 "xdg_toplevel_tag_manager_v1" => state.toplevel_tag_mgr = Some(registry.bind(name, 1, qh, ())),
+                "zwp_idle_inhibit_manager_v1" => state.idle_inhibit_mgr = Some(registry.bind(name, 1, qh, ())),
+                "ext_idle_notifier_v1" => state.idle_notifier = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
         }
@@ -8066,6 +8075,221 @@ fn notify_user_activity_ipc_resumes_ext_idle_notify_v1() -> TestResult {
         queue.roundtrip(&mut state)?;
         thread::sleep(Duration::from_millis(20));
     }
+
+    notification.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+impl Dispatch<ZwpIdleInhibitManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwpIdleInhibitManagerV1,
+        _: <ZwpIdleInhibitManagerV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpIdleInhibitorV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwpIdleInhibitorV1,
+        _: <ZwpIdleInhibitorV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtIdleNotifierV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ExtIdleNotifierV1,
+        _: <ExtIdleNotifierV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtIdleNotificationV1, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled => state.idle_idled += 1,
+            ext_idle_notification_v1::Event::Resumed => state.idle_resumed += 1,
+            _ => {}
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // full Wayland zwp_idle_inhibit_manager_v1 visibility & IPC scenario
+fn idle_inhibit_visibility_and_ipc_follow_surface_state() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-idle-inhibit-vis";
+
+    let (mut guard, control_sock, events_sock) =
+        spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let ev_stream = UnixStream::connect(&events_sock)?;
+    ev_stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut ev_reader = BufReader::new(ev_stream);
+    let wait_inhibitor_event = |reader: &mut BufReader<UnixStream>| -> TestResult {
+        let mut line = String::new();
+        for _ in 0..16 {
+            line.clear();
+            reader.read_line(&mut line)?;
+            if serde_json::from_str::<Event>(line.trim())? == Event::IdleInhibitorsChanged {
+                return Ok(());
+            }
+        }
+        Err("did not receive Event::IdleInhibitorsChanged".into())
+    };
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let surface = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let xdg_surf = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surf.get_toplevel(&qh, ());
+    toplevel.set_app_id("org.example.Player".to_owned());
+    toplevel.set_title("Movie.mkv".to_owned());
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let seat = proto.seat.as_ref().ok_or("missing wl_seat")?.clone();
+    let notifier = proto.idle_notifier.as_ref().ok_or("missing ext_idle_notifier_v1")?.clone();
+    let notification = notifier.get_idle_notification(150, &seat, &qh, ());
+    let mgr = proto.idle_inhibit_mgr.as_ref().ok_or("missing zwp_idle_inhibit_manager_v1")?.clone();
+
+    // Creating an inhibitor before attaching a buffer must NOT inhibit idle or report in IPC.
+    let inhib1 = mgr.create_inhibitor(&surface, &qh, ());
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+
+    // Attach a real SHM buffer so the window becomes visible on workspace "1".
+    let (w, h) = (128, 96);
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(w * h * 4)?)?;
+    let pool =
+        proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(std::os::fd::AsFd::as_fd(&file), w * h * 4, &qh, ());
+    let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let expected = vec![WireIdleInhibitor {
+        app_id: "org.example.Player".to_owned(),
+        title: "Movie.mkv".to_owned(),
+        reason: String::new(),
+    }];
+    assert_eq!(client.idle_inhibitors()?, expected);
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // While visible and inhibiting, reset idle activity and verify the 150 ms timer does NOT fire Idled.
+    let _ = client.send(&Request::NotifyUserActivity)?;
+    queue.roundtrip(&mut proto)?;
+    let idled_before = proto.idle_idled;
+    thread::sleep(Duration::from_millis(320));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.idle_idled, idled_before, "visible inhibiting surface must hold off ext-idle-notify Idled");
+
+    // Minimizing the window hides it: IPC drops it and ext-idle-notify MUST fire Idled.
+    let win = client.windows()?.into_iter().next().ok_or("expected mapped window")?;
+    client.minimise_window(&win)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while proto.idle_idled == idled_before {
+        assert!(Instant::now() < deadline, "minimized window still blocked ext-idle-notify Idled");
+        queue.roundtrip(&mut proto)?;
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    // Restoring makes it visible and inhibiting again.
+    client.restore_window(&win)?;
+    assert_eq!(client.idle_inhibitors()?, expected);
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Switching to another workspace hides the window: IPC drops it and Idled fires again.
+    let _ = client.send(&Request::NotifyUserActivity)?;
+    queue.roundtrip(&mut proto)?;
+    let idled_before_ws = proto.idle_idled;
+    client.switch_workspace("2")?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+    let ws_deadline = Instant::now() + Duration::from_secs(3);
+    while proto.idle_idled == idled_before_ws {
+        assert!(Instant::now() < ws_deadline, "window on hidden workspace still blocked ext-idle-notify Idled");
+        queue.roundtrip(&mut proto)?;
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    // Switching back restores visibility.
+    client.switch_workspace("1")?;
+    assert_eq!(client.idle_inhibitors()?, expected);
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Hiding the window with a null-buffer commit removes its inhibitor until remapped.
+    surface.attach(None, 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    toplevel.set_app_id("org.example.Player".to_owned());
+    toplevel.set_title("Movie.mkv".to_owned());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, expected);
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Multiple inhibitors on the same surface stay active until the last one is destroyed.
+    let inhib2 = mgr.create_inhibitor(&surface, &qh, ());
+    queue.roundtrip(&mut proto)?;
+    inhib1.destroy();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, expected, "second inhibitor on same surface must remain active");
+    inhib2.destroy();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Game Mode also appears in Request::IdleInhibitors while enabled.
+    assert_eq!(client.send(&Request::SetGameMode { enabled: true })?, Reply::Ok);
+    assert_eq!(
+        client.idle_inhibitors()?,
+        vec![WireIdleInhibitor {
+            app_id: String::new(),
+            title: "Game Mode".to_owned(),
+            reason: "Keeping screen on".to_owned(),
+        }]
+    );
+    assert_eq!(client.send(&Request::SetGameMode { enabled: false })?, Reply::Ok);
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
 
     notification.destroy();
     client.exit_session()?;

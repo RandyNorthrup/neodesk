@@ -86,9 +86,7 @@ pub fn health_text(battery: Option<&Battery>) -> String {
 }
 
 /// Plain-English summary of what an inhibitor blocks when the app gave no distinct reason.
-fn inhibitor_fallback_detail(what: &str) -> &'static str {
-    let blocks_idle = what.split(':').any(|w| w == "idle");
-    let blocks_sleep = what.split(':').any(|w| w == "sleep");
+fn inhibitor_fallback_detail(blocks_idle: bool, blocks_sleep: bool) -> &'static str {
     match (blocks_idle, blocks_sleep) {
         (true, true) => "Keeping screen on and preventing sleep",
         (true, false) => "Keeping screen on",
@@ -98,26 +96,53 @@ fn inhibitor_fallback_detail(what: &str) -> &'static str {
 }
 
 /// Group active inhibitors by distinct application label with deduplicated plain-English reasons.
+///
+/// When an application holds both a `logind` inhibitor with an explicit reason (for example `sleep:shutdown`)
+/// and a Wayland `zwp_idle_inhibit_manager_v1` surface inhibitor with no separate reason (`idle`), the entries
+/// merge into one row under the application's explicit reason instead of repeating a generic fallback.
 #[must_use]
 pub fn summarize_awake_inhibitors(inhibitors: &[AwakeInhibitor]) -> Vec<(String, String)> {
-    let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
+    struct Entry {
+        label: String,
+        reasons: Vec<String>,
+        blocks_idle: bool,
+        blocks_sleep: bool,
+    }
+    let mut grouped: Vec<Entry> = Vec::new();
     for item in inhibitors {
         let label = if item.who.trim().is_empty() { "Application" } else { item.who.trim() };
         let reason = item.why.trim();
-        let detail = if reason.is_empty() || reason.eq_ignore_ascii_case(label) {
-            inhibitor_fallback_detail(&item.what)
-        } else {
-            reason
-        };
-        if let Some((_, reasons)) = grouped.iter_mut().find(|(who, _)| who == label) {
-            if !reasons.iter().any(|existing| existing == detail) {
-                reasons.push(detail.to_owned());
+        let explicit = (!reason.is_empty() && !reason.eq_ignore_ascii_case(label)).then_some(reason);
+        let blocks_idle = item.what.split(':').any(|w| w == "idle");
+        let blocks_sleep = item.what.split(':').any(|w| w == "sleep");
+        if let Some(entry) = grouped.iter_mut().find(|e| e.label == label) {
+            entry.blocks_idle |= blocks_idle;
+            entry.blocks_sleep |= blocks_sleep;
+            if let Some(r) = explicit
+                && !entry.reasons.iter().any(|existing| existing == r)
+            {
+                entry.reasons.push(r.to_owned());
             }
         } else {
-            grouped.push((label.to_owned(), vec![detail.to_owned()]));
+            grouped.push(Entry {
+                label: label.to_owned(),
+                reasons: explicit.map_or_else(Vec::new, |r| vec![r.to_owned()]),
+                blocks_idle,
+                blocks_sleep,
+            });
         }
     }
-    grouped.into_iter().map(|(label, reasons)| (label, reasons.join(" · "))).collect()
+    grouped
+        .into_iter()
+        .map(|entry| {
+            let text = if entry.reasons.is_empty() {
+                inhibitor_fallback_detail(entry.blocks_idle, entry.blocks_sleep).to_owned()
+            } else {
+                entry.reasons.join(" · ")
+            };
+            (entry.label, text)
+        })
+        .collect()
 }
 
 fn awake_inhibitor_controls_cached(
@@ -465,10 +490,17 @@ mod tests {
         // refreshing the group updates the cached values read by the retained Info getters.
         power.inhibitors.replace(vec![
             AwakeInhibitor { who: "VLC".to_owned(), why: "Streaming live".to_owned(), what: "idle".to_owned() },
-            AwakeInhibitor { who: "Backup".to_owned(), why: "Verifying archive".to_owned(), what: "sleep".to_owned() },
+            AwakeInhibitor { who: "VLC".to_owned(), why: String::new(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "Backup".to_owned(), why: String::new(), what: "sleep".to_owned() },
+            AwakeInhibitor { who: "Backup".to_owned(), why: String::new(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "Game Mode".to_owned(), why: String::new(), what: "idle".to_owned() },
         ]);
-        let _refreshed = (grp.controls)().unwrap();
+        let refreshed = (grp.controls)().unwrap();
         assert_eq!((vlc.get)().unwrap(), "Streaming live");
-        assert_eq!((backup.get)().unwrap(), "Verifying archive");
+        assert_eq!((backup.get)().unwrap(), "Keeping screen on and preventing sleep");
+        assert_eq!(refreshed.len(), 3);
+        let Control::Info(gm) = &refreshed[2] else { panic!("expected Info") };
+        assert_eq!(gm.label, "Game Mode");
+        assert_eq!((gm.get)().unwrap(), "Keeping screen on");
     }
 }

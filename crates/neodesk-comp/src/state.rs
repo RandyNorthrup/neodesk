@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use neodesk_core::compositor::monitors::{
     MonitorStore, PrimaryCandidate, choose_primary_monitor, validate_monitor_config,
 };
-use neodesk_core::compositor::neodesk::{Event, Reply, Request, WireMode, WireMonitor, WireWindow, WireWorkspace};
+use neodesk_core::compositor::neodesk::{
+    Event, Reply, Request, WireIdleInhibitor, WireMode, WireMonitor, WireWindow, WireWorkspace,
+};
 use neodesk_core::compositor::{MINIMISED_WORKSPACE, Mode, MonitorConfig};
 use neodesk_core::config;
 use neodesk_core::paths;
@@ -840,8 +842,10 @@ pub struct NeoDeskComp {
     pub idle_notifier_state: IdleNotifierState<Self>,
     /// `zwp-idle-inhibit-v1` idle inhibition manager state.
     pub idle_inhibit_state: IdleInhibitManagerState,
-    /// Surfaces currently holding an active `zwp_idle_inhibitor_v1`.
-    pub idle_inhibitors: Vec<WlSurface>,
+    /// Surfaces currently holding one or more `zwp_idle_inhibitor_v1` objects (refcounted per surface).
+    pub idle_inhibitors: Vec<(WlSurface, usize)>,
+    /// Last broadcast snapshot of visible compositor-side idle inhibitors so change events fire only on real changes.
+    last_wire_idle_inhibitors: Vec<WireIdleInhibitor>,
     /// `zwp-text-input-v3` state (IME and OSK text insertion).
     pub text_input_state: TextInputManagerState,
     /// `zwp-virtual-keyboard-v1` state (drives NeoDesk's native On-Screen Keyboard).
@@ -1118,6 +1122,7 @@ impl NeoDeskComp {
             idle_notifier_state: IdleNotifierState::new(&display_handle, loop_handle.clone()),
             idle_inhibit_state: IdleInhibitManagerState::new::<Self>(&display_handle),
             idle_inhibitors: Vec::new(),
+            last_wire_idle_inhibitors: Vec::new(),
             text_input_state: TextInputManagerState::new::<Self>(&display_handle),
             virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&display_handle, unsandboxed),
             pointer_constraints_state: PointerConstraintsState::new::<Self>(&display_handle),
@@ -1535,6 +1540,7 @@ impl NeoDeskComp {
         self.relayout_outputs();
         self.protocols.notify_outputs_changed(&self.outputs);
         self.relayout_workspace();
+        self.sync_idle_inhibitors();
         self.needs_redraw = true;
         Some(output)
     }
@@ -2271,6 +2277,7 @@ impl NeoDeskComp {
             }
         }
         self.relayout_workspace();
+        self.sync_idle_inhibitors();
     }
 
     /// Somebody uses the PC: the idle times start again, and screens that are off light up.
@@ -2284,10 +2291,123 @@ impl NeoDeskComp {
         self.idle_notifier_state.notify_activity(&self.seat);
     }
 
-    /// Prune dead idle-inhibitor surfaces and synchronize `ext-idle-notify-v1` inhibition state.
+    /// True when `surface` currently has a committed non-null buffer attached.
+    fn surface_has_buffer(surface: &WlSurface) -> bool {
+        smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| s.buffer().is_some())
+            .unwrap_or(false)
+    }
+
+    /// Resolve a `WlSurface` (possibly a subsurface or `xdg_popup`) up to its root toplevel, layer, or lock surface.
+    fn idle_inhibitor_root_surface(&self, surface: &WlSurface) -> WlSurface {
+        let mut root = surface.clone();
+        for _ in 0..16 {
+            while let Some(parent) = get_parent(&root) {
+                root = parent;
+            }
+            if let Some(popup) = self.popups.find_popup(&root)
+                && let Ok(parent) = find_popup_root_surface(&popup)
+                && parent.id() != root.id()
+            {
+                root = parent;
+                continue;
+            }
+            break;
+        }
+        root
+    }
+
+    /// True when `managed` is completely covered by a different visible fullscreen window on the same workspace.
+    fn is_occluded_by_fullscreen(&self, managed: &ManagedWindow) -> bool {
+        if managed.fullscreen || self.window_is_floating_child(managed) {
+            return false;
+        }
+        self.windows.iter().any(|other| {
+            other.address != managed.address
+                && other.fullscreen
+                && !other.minimised
+                && matches!(other.mapping, SurfaceMappingState::Mapped)
+                && other.workspace == managed.workspace
+        })
+    }
+
+    /// True when `managed` is mapped with a live buffer, not minimised, on a workspace shown by an active output,
+    /// and not covered by another fullscreen window.
+    fn is_window_visible_for_idle_inhibit(&self, managed: &ManagedWindow) -> bool {
+        !managed.minimised
+            && matches!(managed.mapping, SurfaceMappingState::Mapped)
+            && self.output_workspaces.values().any(|ws| *ws == managed.workspace)
+            && !self.is_occluded_by_fullscreen(managed)
+    }
+
+    /// Active compositor-side idle inhibitors currently keeping screens awake (visible `zwp_idle_inhibitor_v1`
+    /// surfaces per the protocol's visibility rule, plus Game Mode when enabled).
+    #[must_use]
+    pub fn wire_idle_inhibitors(&self) -> Vec<WireIdleInhibitor> {
+        let mut active = Vec::new();
+        for (surface, _) in &self.idle_inhibitors {
+            if !surface.alive() || !Self::surface_has_buffer(surface) {
+                continue;
+            }
+            let root = self.idle_inhibitor_root_surface(surface);
+            if self.is_locked() {
+                continue;
+            }
+            if let Some(managed) = self.windows.iter().find(|m| {
+                m.window.toplevel().is_some_and(|t| t.wl_surface().id() == root.id())
+                    || m.window.x11_surface().and_then(X11Surface::wl_surface).is_some_and(|s| s.id() == root.id())
+            }) {
+                if self.is_window_visible_for_idle_inhibit(managed) {
+                    let app_id = {
+                        let current = managed.app_id();
+                        if current.trim().is_empty() { managed.initial_class.clone() } else { current }
+                    };
+                    active.push(WireIdleInhibitor { app_id, title: managed.title(), reason: String::new() });
+                }
+                continue;
+            }
+            let layer_ns = self.outputs.iter().find_map(|output| {
+                let map = layer_map_for_output(output);
+                map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)
+                    .filter(|_| Self::surface_has_buffer(&root))
+                    .map(|layer| layer.namespace().to_owned())
+            });
+            if let Some(ns) = layer_ns {
+                active.push(WireIdleInhibitor { app_id: ns.clone(), title: ns, reason: String::new() });
+            }
+        }
+        if self.game_mode.enabled {
+            active.push(WireIdleInhibitor {
+                app_id: String::new(),
+                title: "Game Mode".to_owned(),
+                reason: "Keeping screen on".to_owned(),
+            });
+        }
+        active
+    }
+
+    fn sync_idle_inhibitors_inner(&mut self, emit_change_event: bool) {
+        self.idle_inhibitors.retain(|(surface, count)| *count > 0 && surface.alive());
+        let active = self.wire_idle_inhibitors();
+        let lock_surface_inhibits = self.is_locked()
+            && self.idle_inhibitors.iter().any(|(surface, _)| {
+                Self::surface_has_buffer(surface) && {
+                    let root = self.idle_inhibitor_root_surface(surface);
+                    self.lock_surfaces.values().any(|ls| ls.wl_surface().id() == root.id())
+                }
+            });
+        self.idle_notifier_state.set_is_inhibited(!active.is_empty() || lock_surface_inhibits);
+        if active != self.last_wire_idle_inhibitors {
+            self.last_wire_idle_inhibitors = active;
+            if emit_change_event {
+                self.emit_event(&Event::IdleInhibitorsChanged);
+            }
+        }
+    }
+
+    /// Prune dead idle-inhibitor surfaces, enforce surface visibility per `zwp_idle_inhibit_manager_v1`,
+    /// synchronize `ext-idle-notify-v1` inhibition state, and notify IPC listeners when the active set changes.
     pub fn sync_idle_inhibitors(&mut self) {
-        self.idle_inhibitors.retain(IsAlive::alive);
-        self.idle_notifier_state.set_is_inhibited(!self.idle_inhibitors.is_empty() || self.game_mode.enabled);
+        self.sync_idle_inhibitors_inner(true);
     }
 
     /// Enable or disable native compositor Game Mode (VRR + Direct Scanout + idle inhibition).
@@ -2296,7 +2416,7 @@ impl NeoDeskComp {
             return;
         }
         self.game_mode.enabled = enabled;
-        self.sync_idle_inhibitors();
+        self.sync_idle_inhibitors_inner(false);
         self.emit_event(&Event::GameModeChanged { enabled });
         self.needs_redraw = true;
     }
@@ -2412,6 +2532,7 @@ impl NeoDeskComp {
                 self.focus_window_for_app(&address);
                 self.emit_event(&Event::WindowOpened { window: wire });
                 self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
+                self.sync_idle_inhibitors();
                 self.needs_redraw = true;
             } else if self.windows[idx].mapping == SurfaceMappingState::PendingInitialBuffer {
                 // First non-null buffer commit (`#120`): the window is now ready to paint at its
@@ -2421,6 +2542,7 @@ impl NeoDeskComp {
                 let win = self.windows[idx].window.clone();
                 self.space.raise_element(&win, false);
                 self.relayout_workspace();
+                self.sync_idle_inhibitors();
                 self.needs_redraw = true;
             } else {
                 self.windows[idx].mapping = SurfaceMappingState::Mapped;
@@ -2443,6 +2565,7 @@ impl NeoDeskComp {
                 self.resync_active_waydroid_display();
             }
             self.focus_top_on_active_workspace();
+            self.sync_idle_inhibitors();
             self.needs_redraw = true;
         } else if self.windows[idx].is_unmapped() {
             // Follow-up null-buffer commit while unmapped (xdg-shell remap handshake): send a fresh
@@ -2494,6 +2617,7 @@ impl NeoDeskComp {
         if !focused_parent {
             self.focus_top_on_active_workspace();
         }
+        self.sync_idle_inhibitors();
         self.needs_redraw = true;
     }
 
@@ -2699,7 +2823,6 @@ impl NeoDeskComp {
     /// Remove any managed window or lock surface whose underlying Wayland object has been destroyed.
     pub fn prune_closed_windows(&mut self) {
         self.lock_surfaces.retain(|_, surface| surface.alive());
-        self.sync_idle_inhibitors();
         let mut closed = Vec::new();
         let mut removed_handles = Vec::new();
         let mut any_removed = false;
@@ -2731,12 +2854,15 @@ impl NeoDeskComp {
             self.focus_top_on_active_workspace();
             self.needs_redraw = true;
         }
+        self.sync_idle_inhibitors();
     }
 
     /// Handle one typed IPC [`Request`] and return its [`Reply`].
     #[allow(clippy::too_many_lines)] // top-level IPC request dispatch table
     pub fn handle_request(&mut self, request: Request, from: Option<Pid>) -> Reply {
-        if !matches!(request, Request::Ping) && (!self.windows.is_empty() || !self.lock_surfaces.is_empty()) {
+        if !matches!(request, Request::Ping)
+            && (!self.windows.is_empty() || !self.lock_surfaces.is_empty() || !self.idle_inhibitors.is_empty())
+        {
             self.prune_closed_windows();
         }
         match request {
@@ -2842,6 +2968,7 @@ impl NeoDeskComp {
             Request::GameModeState => {
                 Reply::GameModeState { enabled: self.game_mode.enabled, vrr_active: self.game_mode.vrr_active }
             }
+            Request::IdleInhibitors => Reply::IdleInhibitors { inhibitors: self.wire_idle_inhibitors() },
             Request::ReloadShortcuts => match ShortcutSet::load_or_default(&self.shortcuts_path) {
                 Ok(loaded) => {
                     self.shortcuts = loaded;
@@ -4056,6 +4183,7 @@ impl NeoDeskComp {
             }
             self.relayout_workspace();
             self.focus_top_on_active_workspace();
+            self.sync_idle_inhibitors();
             self.needs_redraw = true;
         }
         true
@@ -5525,6 +5653,7 @@ impl NeoDeskComp {
                         let _ = x11.set_fullscreen(fs);
                     }
                     self.relayout_workspace();
+                    self.sync_idle_inhibitors();
                 }
             }
             Action::SwitchWorkspace(ws) => self.switch_workspace(ws),
@@ -5866,6 +5995,9 @@ impl NeoDeskComp {
                 handle.send_app_id(&app_id);
                 handle.send_done();
             }
+        }
+        if !self.idle_inhibitors.is_empty() {
+            self.sync_idle_inhibitors();
         }
         if needs_relayout {
             self.relayout_workspace();

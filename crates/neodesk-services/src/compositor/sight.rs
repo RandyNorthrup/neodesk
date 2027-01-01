@@ -338,6 +338,7 @@ impl Sight {
                 }
             }
             CompEvent::EscapePressed
+            | CompEvent::IdleInhibitorsChanged
             | CompEvent::WindowNotResponding { .. }
             | CompEvent::WindowResponding { .. }
             | CompEvent::WorkspaceUrgent { .. }

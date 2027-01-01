@@ -332,6 +332,7 @@ class FakeNeoDeskComp:
         self.events_path = events_path
         self.activity_calls = 0
         self._locked = False
+        self._idle_inhibitors: list[dict[str, str]] = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._event_clients: list[socket.socket] = []
@@ -351,6 +352,36 @@ class FakeNeoDeskComp:
         self._ctrl_thread.start()
         self._ev_thread.start()
 
+    def _reply(self, cmd: str | None) -> dict[str, Any]:
+        with self._lock:
+            if cmd == "lock_state":
+                return {
+                    "status": "lock_state",
+                    "locked": self._locked,
+                    "lock_client_alive": self._locked,
+                }
+            if cmd == "notify_user_activity":
+                self.activity_calls += 1
+                return {"status": "ok"}
+            if cmd == "ping":
+                return {
+                    "status": "pong",
+                    "compositor": "neodesk-comp",
+                    "protocol": 1,
+                    "active_workspace": "1",
+                    "locked": self._locked,
+                }
+            if cmd == "idle_inhibitors":
+                return {"status": "idle_inhibitors", "inhibitors": list(self._idle_inhibitors)}
+        static_replies: dict[str, dict[str, Any]] = {
+            "monitors": {"status": "monitors", "monitors": []},
+            "windows": {"status": "windows", "windows": []},
+            "workspaces": {"status": "workspaces", "workspaces": [], "active": "1"},
+        }
+        if cmd in static_replies:
+            return static_replies[cmd]
+        return {"status": "error", "message": f"unsupported test cmd: {cmd}"}
+
     def _serve_ctrl(self) -> None:
         while not self._stop.is_set():
             try:
@@ -369,20 +400,7 @@ class FakeNeoDeskComp:
                 if not data:
                     continue
                 req = json.loads(data.decode("utf-8"))
-                cmd = req.get("cmd")
-                if cmd == "lock_state":
-                    with self._lock:
-                        reply: dict[str, Any] = {
-                            "status": "lock_state",
-                            "locked": self._locked,
-                            "lock_client_alive": self._locked,
-                        }
-                elif cmd == "notify_user_activity":
-                    with self._lock:
-                        self.activity_calls += 1
-                    reply = {"status": "ok"}
-                else:
-                    reply = {"status": "error", "message": f"unsupported test cmd: {cmd}"}
+                reply = self._reply(req.get("cmd"))
                 conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
 
     def _serve_events(self) -> None:
@@ -404,14 +422,23 @@ class FakeNeoDeskComp:
         payload = (json.dumps({"event": "lock_changed", "locked": locked}) + "\n").encode("utf-8")
         with self._lock:
             self._locked = locked
-            alive: list[socket.socket] = []
-            for client in self._event_clients:
-                try:
-                    client.sendall(payload)
-                    alive.append(client)
-                except OSError:
-                    client.close()
-            self._event_clients = alive
+            self._broadcast_locked(payload)
+
+    def set_idle_inhibitors(self, items: list[dict[str, str]], *, event: dict[str, Any] | None = None) -> None:
+        payload = (json.dumps(event or {"event": "idle_inhibitors_changed"}) + "\n").encode("utf-8")
+        with self._lock:
+            self._idle_inhibitors = list(items)
+            self._broadcast_locked(payload)
+
+    def _broadcast_locked(self, payload: bytes) -> None:
+        alive: list[socket.socket] = []
+        for client in self._event_clients:
+            try:
+                client.sendall(payload)
+                alive.append(client)
+            except OSError:
+                client.close()
+        self._event_clients = alive
 
     def stop(self) -> None:
         self._stop.set()
@@ -843,6 +870,71 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                 explorer_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 explorer_proc.kill()
+        if fake_comp is not None:
+            fake_comp.stop()
+        shutil.rmtree(sock_dir, ignore_errors=True)
+        logind.stop()
+        bus_proc.terminate()
+        bus_proc.wait(timeout=5)
+
+
+def test_settings_power_lists_wayland_and_game_mode_inhibitors_live(tmp_path: Path) -> None:
+    """Settings -> Power merges compositor Wayland idle inhibitors and Game Mode with logind inhibitors live."""
+    bus_proc, sys_address = sandbox.bus_daemon()
+    logind = FakeLogind(sys_address)
+    sock_dir = Path(tempfile.mkdtemp(prefix="ndc-"))
+    fake_comp: FakeNeoDeskComp | None = None
+    try:
+        fake_comp = FakeNeoDeskComp(sock_dir / "comp.sock", sock_dir / "ev.sock")
+        with running(
+            tmp_path,
+            CONFIG,
+            command=[str(SHELL_BINARY)],
+            extra_env={
+                "DBUS_SYSTEM_BUS_ADDRESS": sys_address,
+                "XDG_SESSION_ID": "c1",
+                "NEODESK_COMP_SOCKET": str(fake_comp.control_path),
+                "NEODESK_COMP_EVENTS_SOCKET": str(fake_comp.events_path),
+            },
+        ) as shell:
+            assert wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
+            assert wait_for(fake_comp.has_event_subscriber), "Settings did not subscribe to neodesk-comp events"
+
+            shell.request("settings", page="power")
+            assert wait_for(lambda: bool(shell.showing("Keep awake", "label")))
+
+            # Wayland-only inhibitor (e.g. mpv / SDL game) appears live with "Keeping screen on".
+            fake_comp.set_idle_inhibitors(
+                [{"app_id": "steam_app_1145360", "title": "Hades", "reason": ""}],
+            )
+            assert wait_for(lambda: bool(shell.showing("Hades", "label"))), (
+                f"Settings Power did not display Wayland inhibitor Hades: {shell.tree()}"
+            )
+            assert wait_for(lambda: bool(shell.showing("Keeping screen on", "label"))), (
+                "Settings Power did not show 'Keeping screen on' for Wayland inhibitor"
+            )
+
+            # Game Mode appears live via Event::GameModeChanged.
+            fake_comp.set_idle_inhibitors(
+                [
+                    {"app_id": "steam_app_1145360", "title": "Hades", "reason": ""},
+                    {"app_id": "", "title": "Game Mode", "reason": "Keeping screen on"},
+                ],
+                event={"event": "game_mode_changed", "enabled": True},
+            )
+            assert wait_for(lambda: bool(shell.showing("Game Mode", "label"))), (
+                "Settings Power did not display Game Mode live"
+            )
+
+            # Clearing compositor inhibitors hides both rows live.
+            fake_comp.set_idle_inhibitors([], event={"event": "idle_inhibitors_changed"})
+            assert wait_for(lambda: not shell.showing("Hades", "label")), (
+                "Settings Power did not hide Hades when surface stopped inhibiting"
+            )
+            assert wait_for(lambda: not shell.showing("Game Mode", "label")), (
+                "Settings Power did not hide Game Mode when disabled"
+            )
+    finally:
         if fake_comp is not None:
             fake_comp.stop()
         shutil.rmtree(sock_dir, ignore_errors=True)
