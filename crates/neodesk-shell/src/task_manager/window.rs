@@ -413,8 +413,16 @@ fn build_sheet_pages() -> SheetPages {
         .propagate_natural_height(false)
         .hexpand(true)
         .vexpand(true)
+        .focusable(false)
         .child(&perf_page)
         .build();
+    if let Some(vp) = perf_scroll.child() {
+        vp.set_focusable(false);
+    }
+    perf_page.set_margin_top(6);
+    perf_page.set_margin_bottom(6);
+    perf_page.set_margin_start(6);
+    perf_page.set_margin_end(6);
     for (page, tab) in [
         (proc_page.upcast_ref::<gtk::Widget>(), Tab::Processes),
         (perf_scroll.upcast_ref::<gtk::Widget>(), Tab::Performance),
@@ -424,6 +432,11 @@ fn build_sheet_pages() -> SheetPages {
         (services_page.upcast_ref::<gtk::Widget>(), Tab::Services),
         (health_page.upcast_ref::<gtk::Widget>(), Tab::Health),
     ] {
+        // Leave room inside GtkStack's clipping bounds for 2 px focus outlines + 2 px offset (including HiDPI/fractional scales).
+        page.set_margin_top(6);
+        page.set_margin_bottom(6);
+        page.set_margin_start(6);
+        page.set_margin_end(6);
         stack.add_named(page, Some(tab.id()));
     }
     SheetPages {
@@ -831,6 +844,9 @@ impl TaskManager {
             && let Some(row) = self.inner.sidebar.row_at_index(i)
         {
             self.inner.sidebar.select_row(Some(&row));
+            if self.is_open() && self.inner.sidebar.is_visible() {
+                row.grab_focus();
+            }
         }
         if self.inner.active_tab.get() != tab {
             self.switch_tab(tab);
@@ -1338,7 +1354,7 @@ impl TaskManager {
             let user_lbl = label(&user.user, &[], 0.0);
             user_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
             user_lbl.set_width_chars(1);
-            let sub_lbl = label(&format!("UID {} \u{00b7} {} processes", user.uid, user.processes), &["tm-dim"], 0.0);
+            let sub_lbl = label(&format_user_summary(user.uid, user.processes), &["tm-dim"], 0.0);
             sub_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
             sub_lbl.set_width_chars(1);
             name_col.append(&user_lbl);
@@ -1801,15 +1817,28 @@ fn clear_box(container: &gtk::Box) {
     }
 }
 
+fn format_user_summary(uid: u32, processes: usize) -> String {
+    let noun = if processes == 1 { "process" } else { "processes" };
+    format!("UID {uid} \u{00b7} {processes} {noun}")
+}
+
 fn scrolled_list() -> (gtk::ScrolledWindow, gtk::Box) {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    list.set_margin_top(6);
+    list.set_margin_bottom(6);
+    list.set_margin_start(6);
+    list.set_margin_end(6);
     let scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
         .propagate_natural_width(false)
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .focusable(false)
         .child(&list)
         .build();
+    if let Some(vp) = scroll.child() {
+        vp.set_focusable(false);
+    }
     (scroll, list)
 }
 
@@ -1980,11 +2009,15 @@ fn build_startup_page() -> (gtk::Box, gtk::Box, gtk::Button) {
 
 fn build_users_page() -> (gtk::Box, gtk::Box) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    // Users displays read-only totals with no interactive controls; keep the page and its scroller
+    // out of keyboard focus traversal so Tab moves straight from the Users sidebar row to Close.
+    page.set_can_focus(false);
     let heading = label("Users & Resource Totals", &["tm-heading"], 0.0);
     heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
     heading.set_width_chars(1);
     page.append(&heading);
     let (scroll, list) = scrolled_list();
+    scroll.set_can_focus(false);
     page.append(&scroll);
     (page, list)
 }
@@ -2255,6 +2288,13 @@ mod tests {
         assert_eq!(Tab::parse("security"), Some(Tab::Health));
         assert_eq!(Tab::parse("disks"), Some(Tab::Health));
         assert_eq!(Tab::parse("unknown"), None);
+    }
+
+    #[test]
+    fn user_summary_uses_singular_for_one_process() {
+        assert_eq!(format_user_summary(1000, 0), "UID 1000 \u{00b7} 0 processes");
+        assert_eq!(format_user_summary(1000, 1), "UID 1000 \u{00b7} 1 process");
+        assert_eq!(format_user_summary(1000, 2), "UID 1000 \u{00b7} 2 processes");
     }
 
     #[test]

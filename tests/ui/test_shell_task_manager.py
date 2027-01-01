@@ -104,5 +104,9 @@ def test_task_manager_keyboard_tab_reaches_page_and_arrows_switch_tabs(tmp_path:
         shell.key("Home")
         assert wait_for(lambda: bool(shell.showing("Filter Processes")))
 
-        shell.key("Escape")
+        # Users has no interactive controls, so Tab from its sidebar row goes straight to the close button.
+        assert shell.request("task-manager", tab="users") == {"open": True}
+        assert wait_for(lambda: bool(shell.showing("Users & Resource Totals", "label")))
+        shell.key("Tab")
+        shell.key("Return")
         assert wait_for(lambda: not shell.showing("Task Manager", "label"))
