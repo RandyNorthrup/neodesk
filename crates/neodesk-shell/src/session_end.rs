@@ -22,6 +22,7 @@ use neodesk_core::desktop_entries::WindowApp;
 use neodesk_core::session::Ending;
 use neodesk_services::compositor::NeoDeskClient;
 use neodesk_services::power_actions::{self, Blocker};
+use neodesk_services::wine_session::WineSessionEnd;
 
 use crate::apps::Apps;
 use crate::not_responding::name_of;
@@ -144,6 +145,10 @@ struct Under {
     since: Instant,
     /// Since when no window is left.
     closed: Option<Instant>,
+    /// Running Windows prefixes being ended cleanly after visible windows have closed (`#434`).
+    wine: Option<WineSessionEnd>,
+    /// Whether running Windows prefixes have already been discovered for this session-end attempt.
+    wine_checked: bool,
 }
 
 struct Inner {
@@ -263,6 +268,8 @@ impl SessionEnd {
             closing: Closing::of(&windows),
             since: Instant::now(),
             closed: None,
+            wine: None,
+            wine_checked: false,
         }));
         self.inner.shown.borrow_mut().clear();
         self.inner.fronted.replace(None);
@@ -280,7 +287,20 @@ impl SessionEnd {
 
     /// Stay in the session. Apps that have closed stay closed.
     pub fn cancel(&self) {
-        self.inner.under.replace(None);
+        if let Some(under) = self.inner.under.borrow_mut().take()
+            && let Some(wine) = under.wine
+        {
+            wine.cancel();
+        }
+        self.hide();
+    }
+
+    fn abort(&self) {
+        if let Some(under) = self.inner.under.borrow_mut().take()
+            && let Some(wine) = under.wine
+        {
+            wine.abort();
+        }
         self.hide();
     }
 
@@ -315,16 +335,27 @@ impl SessionEnd {
         } else {
             self.ask_for_blockers();
         }
+        let (wine_done, wine_blockers) = {
+            let mut under = self.inner.under.borrow_mut();
+            if let Some(under) = under.as_mut() {
+                if waited_for(&windows).next().is_none() && !under.wine_checked {
+                    under.wine_checked = true;
+                    under.wine = WineSessionEnd::start_discovered(ending);
+                }
+                let done = under.wine.as_ref().is_none_or(WineSessionEnd::is_done);
+                let wb = under.wine.as_ref().map_or_else(Vec::new, WineSessionEnd::blockers);
+                (done, wb)
+            } else {
+                (true, Vec::new())
+            }
+        };
         let blockers = self.inner.blockers.borrow().clone();
-        let rows = rows(
-            &windows,
-            blockers.as_deref().unwrap_or_default(),
-            &self.inner.hang.borrow(),
-            &self.inner.apps.current().by_window_class,
-        );
-        if rows.is_empty() {
+        let mut all_blockers = blockers.clone().unwrap_or_default();
+        all_blockers.extend(wine_blockers);
+        let rows = rows(&windows, &all_blockers, &self.inner.hang.borrow(), &self.inner.apps.current().by_window_class);
+        if rows.is_empty() && wine_done {
             self.end_when_settled(ending, blockers.is_some());
-        } else if since.elapsed() >= QUIET {
+        } else if !rows.is_empty() && since.elapsed() >= QUIET {
             self.show(ending, rows, &compositor);
         }
     }
@@ -435,7 +466,7 @@ impl SessionEnd {
         let weak = Rc::downgrade(&self.inner);
         go_on.connect_clicked(move |_| {
             Self::with(&weak, |this| {
-                this.cancel();
+                this.abort();
                 power_actions::run_anyway(ending.into());
             });
         });
