@@ -35,6 +35,12 @@ pub const METER_INTERVAL_MS: u64 = 100;
 pub const APP_ICON_PX: i32 = 32;
 /// A text field's width: a path or a font name read whole (GTK's default shows ~20 characters).
 pub const TEXT_WIDTH_CHARS: i32 = 34;
+/// Minimum time before an armed `"Really uninstall"` confirmation disarms when idle (`#391`).
+pub const CONFIRM_DISMISS_BASE_MS: u64 = 4_000;
+/// Character count covered by [`CONFIRM_DISMISS_BASE_MS`].
+pub const CONFIRM_DISMISS_BASE_CHARS: usize = 40;
+/// Extra reading time per character beyond [`CONFIRM_DISMISS_BASE_CHARS`].
+pub const CONFIRM_DISMISS_EXTRA_MS_PER_CHAR: u64 = 60;
 
 /// Sends a command to Settings' thread.
 pub type Send = Rc<dyn Fn(Command)>;
@@ -131,6 +137,11 @@ struct Inner {
     /// Currently highlighted row widget (if any) and its auto-clear timer.
     highlighted_row: RefCell<Option<gtk::Widget>>,
     highlight_timer: RefCell<Option<glib::SourceId>>,
+    /// Auto-disarm timer and hover/focus guards for two-step `"Really uninstall"` confirmation (`#391`).
+    confirm_timer: RefCell<Option<glib::SourceId>>,
+    confirm_owner: Cell<Option<ControlId>>,
+    confirm_hovered: Cell<bool>,
+    confirm_focused: Cell<bool>,
     /// Rows with wide controls (text entries, dropdowns, sliders, meters) that stack vertically on compact sheets.
     stackable_rows: RefCell<Vec<gtk::Box>>,
     /// Row title labels that wrap only on compact portrait/zoomed sheets (keeping desktop measurement exact).
@@ -218,6 +229,10 @@ impl Page {
                 advanced_expander: RefCell::new(None),
                 highlighted_row: RefCell::new(None),
                 highlight_timer: RefCell::new(None),
+                confirm_timer: RefCell::new(None),
+                confirm_owner: Cell::new(None),
+                confirm_hovered: Cell::new(false),
+                confirm_focused: Cell::new(false),
                 stackable_rows: RefCell::new(Vec::new()),
                 row_labels: RefCell::new(Vec::new()),
                 detail_labels: RefCell::new(Vec::new()),
@@ -430,15 +445,63 @@ impl Page {
         (self.inner.send)(Command::Refresh { page: self.inner.id.clone(), editing: self.editing() });
     }
 
+    fn cancel_confirm_timer(&self) {
+        if let Some(id) = self.inner.confirm_timer.borrow_mut().take() {
+            id.remove();
+        }
+    }
+
+    fn reset_confirm_state(&self) {
+        self.cancel_confirm_timer();
+        self.inner.confirm_owner.set(None);
+        self.inner.confirm_hovered.set(false);
+        self.inner.confirm_focused.set(false);
+    }
+
+    fn schedule_confirm_disarm(&self) {
+        self.cancel_confirm_timer();
+        if self.inner.confirm_owner.get().is_none()
+            || !self.inner.shown.get()
+            || self.inner.confirm_hovered.get()
+            || self.inner.confirm_focused.get()
+        {
+            return;
+        }
+        let delay = confirm_dismiss_ms(self.inner.message.label().as_str());
+        let weak = Rc::downgrade(&self.inner);
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.confirm_timer.borrow_mut().take();
+            let page = Self { inner };
+            if page.inner.confirm_owner.get().is_none()
+                || !page.inner.shown.get()
+                || page.inner.confirm_hovered.get()
+                || page.inner.confirm_focused.get()
+            {
+                return;
+            }
+            page.reset_confirm_state();
+            page.inner.expected.borrow_mut().push_back(None);
+            (page.inner.send)(Command::Disarm { page: page.inner.id.clone(), editing: page.editing() });
+        });
+        self.inner.confirm_timer.replace(Some(id));
+    }
+
     /// Settings shows or hides this page (live readings such as the input meter run only while shown).
     pub fn set_shown(&self, shown: bool) {
         if shown == self.inner.shown.replace(shown) {
             return;
         }
+        let had_confirm = !shown && self.inner.confirm_owner.get().is_some();
         if !shown {
             self.clear_highlight();
+            self.reset_confirm_state();
+            self.show_message(None);
         }
         (self.inner.send)(Command::Shown { page: self.inner.id.clone(), shown });
+        if had_confirm {
+            self.refresh();
+        }
         for widget in self.inner.widgets.borrow().values() {
             match widget {
                 Widget::Meter { bar, level, timer } => {
@@ -565,7 +628,7 @@ impl Page {
             (Widget::Items { holder, reorderable }, Value::Items(items)) => {
                 self.fill_items(id, holder, *reorderable, &items);
             }
-            (Widget::Rows { holder, empty }, Value::Rows(rows)) => self.fill_rows(holder, empty, &rows),
+            (Widget::Rows { holder, empty }, Value::Rows(rows)) => self.fill_rows(id, holder, empty, &rows),
             (Widget::Info { value }, Value::Info(text)) => value.set_label(&text),
             (Widget::Arrangement { view }, Value::Arrangement(screens)) => view.refresh(screens),
             (
@@ -1384,7 +1447,10 @@ impl Page {
         }
     }
 
-    fn fill_rows(&self, holder: &gtk::Box, empty: &str, rows: &[RowView]) {
+    fn fill_rows(&self, id: ControlId, holder: &gtk::Box, empty: &str, rows: &[RowView]) {
+        if self.inner.confirm_owner.get() == Some(id) {
+            self.reset_confirm_state();
+        }
         while let Some(child) = holder.first_child() {
             holder.remove(&child);
         }
@@ -1392,11 +1458,14 @@ impl Page {
             holder.append(&gtk::Label::builder().label(empty).xalign(0.0).wrap(true).build());
         }
         for row in rows {
-            holder.append(&self.dynamic_row(row));
+            holder.append(&self.dynamic_row(id, row));
+        }
+        if self.inner.confirm_owner.get() == Some(id) {
+            self.schedule_confirm_disarm();
         }
     }
 
-    fn dynamic_row(&self, row: &RowView) -> gtk::Box {
+    fn dynamic_row(&self, control_id: ControlId, row: &RowView) -> gtk::Box {
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         if !row.icon.is_empty() {
             line.append(&gtk::Image::from_icon_name(&row.icon));
@@ -1432,21 +1501,60 @@ impl Page {
         }
         line.append(&text);
         for action in &row.actions {
-            line.append(&self.row_button(row, action));
+            line.append(&self.row_button(control_id, row, action));
         }
         let name = if row.detail.is_empty() { row.title.clone() } else { format!("{}, {}", row.title, row.detail) };
         a11y::name(&line, &name, None);
         line
     }
 
-    fn row_button(&self, row: &RowView, action: &RowActionView) -> gtk::Widget {
-        let button = gtk::Button::with_label(&action.label);
+    fn row_button(&self, control_id: ControlId, row: &RowView, action: &RowActionView) -> gtk::Widget {
+        let is_uninstall_confirm =
+            action.destructive && matches!(action.label.as_str(), "Uninstall" | "Really uninstall");
+        let button = if is_uninstall_confirm {
+            let alternate = if action.label == "Uninstall" { "Really uninstall" } else { "Uninstall" };
+            confirm_width_button(&action.label, alternate)
+        } else {
+            gtk::Button::with_label(&action.label)
+        };
         a11y::name(&button, &format!("{} {}", action.label, row.title), None);
         if action.destructive {
             button.add_css_class("settings-danger");
-            if matches!(action.label.as_str(), "Uninstall" | "Really uninstall") {
-                // Keep Uninstall / Really uninstall identical width so Modify never shifts left on click (#124).
-                button.set_width_request(124);
+            if action.label == "Really uninstall" {
+                self.inner.confirm_owner.set(Some(control_id));
+                let motion = gtk::EventControllerMotion::new();
+                let on_hover_enter = Rc::downgrade(&self.inner);
+                motion.connect_enter(move |_, _, _| {
+                    if let Some(inner) = on_hover_enter.upgrade() {
+                        inner.confirm_hovered.set(true);
+                        Self { inner }.cancel_confirm_timer();
+                    }
+                });
+                let on_hover_leave = Rc::downgrade(&self.inner);
+                motion.connect_leave(move |_| {
+                    if let Some(inner) = on_hover_leave.upgrade() {
+                        inner.confirm_hovered.set(false);
+                        Self { inner }.schedule_confirm_disarm();
+                    }
+                });
+                button.add_controller(motion);
+
+                let focus = gtk::EventControllerFocus::new();
+                let on_focus_in = Rc::downgrade(&self.inner);
+                focus.connect_enter(move |_| {
+                    if let Some(inner) = on_focus_in.upgrade() {
+                        inner.confirm_focused.set(true);
+                        Self { inner }.cancel_confirm_timer();
+                    }
+                });
+                let on_focus_out = Rc::downgrade(&self.inner);
+                focus.connect_leave(move |_| {
+                    if let Some(inner) = on_focus_out.upgrade() {
+                        inner.confirm_focused.set(false);
+                        Self { inner }.schedule_confirm_disarm();
+                    }
+                });
+                button.add_controller(focus);
             }
         }
         let number = action.id;
@@ -1534,6 +1642,32 @@ fn load_thumbnail_async(picture: gtk::Picture, path: String, max_w: i32, max_h: 
     });
 }
 
+/// Reading-length-scaled auto-disarm duration for `"Really uninstall"` confirmation notices (`#391`).
+#[must_use]
+fn confirm_dismiss_ms(text: &str) -> u64 {
+    let extra = text.chars().count().saturating_sub(CONFIRM_DISMISS_BASE_CHARS) as u64;
+    CONFIRM_DISMISS_BASE_MS.saturating_add(extra.saturating_mul(CONFIRM_DISMISS_EXTRA_MS_PER_CHAR))
+}
+
+/// Build a button sized to the wider of `active_label` and `alternate_label` in the live font & theme,
+/// using a homogeneous `GtkStack` so switching labels never shifts neighboring buttons (`#391`).
+fn confirm_width_button(active_label: &str, alternate_label: &str) -> gtk::Button {
+    let stack = gtk::Stack::builder()
+        .hhomogeneous(true)
+        .vhomogeneous(true)
+        .transition_type(gtk::StackTransitionType::None)
+        .build();
+    let active = gtk::Label::new(Some(active_label));
+    let alternate =
+        gtk::Label::builder().label(alternate_label).accessible_role(gtk::AccessibleRole::Presentation).build();
+    stack.add_named(&active, Some("active"));
+    stack.add_named(&alternate, Some("alternate"));
+    stack.set_visible_child_name("active");
+    let button = gtk::Button::builder().child(&stack).build();
+    button.add_css_class("text-button");
+    button
+}
+
 /// `items` with the item at `index` swapped with its neighbour `step` away (unchanged at either end).
 #[must_use]
 pub fn moved(items: &[String], index: usize, step: isize) -> Vec<String> {
@@ -1545,7 +1679,7 @@ pub fn moved(items: &[String], index: usize, step: isize) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::moved;
+    use super::{CONFIRM_DISMISS_BASE_MS, confirm_dismiss_ms, moved};
 
     fn list(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
@@ -1558,5 +1692,13 @@ mod tests {
         assert_eq!(moved(&items, 1, 1), list(&["a", "c", "b"]));
         assert_eq!(moved(&items, 0, -1), items);
         assert_eq!(moved(&items, 2, 1), items);
+    }
+
+    #[test]
+    fn confirm_dismiss_duration_scales_with_message_length() {
+        assert_eq!(confirm_dismiss_ms(""), CONFIRM_DISMISS_BASE_MS);
+        assert_eq!(confirm_dismiss_ms("Press Really uninstall to remove App"), CONFIRM_DISMISS_BASE_MS);
+        let long = "Press Really uninstall to remove A Very Long Application Display Name";
+        assert!(confirm_dismiss_ms(long) > CONFIRM_DISMISS_BASE_MS + 1_000);
     }
 }

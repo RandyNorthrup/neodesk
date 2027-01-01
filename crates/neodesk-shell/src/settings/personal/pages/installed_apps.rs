@@ -229,12 +229,23 @@ impl InstalledAppsPage {
         Ok(found)
     }
 
+    /// Clear any armed `"Really uninstall"` confirmation (`#391`).
+    pub fn clear_confirmation(&self) -> bool {
+        let mut state = self.state.borrow_mut();
+        let was_armed = !state.confirming.is_empty();
+        state.confirming.clear();
+        was_armed
+    }
+
     /// Edit `app_id` in the Modify section.
     ///
     /// # Errors
     /// Its properties cannot be read.
     pub fn select(&self, app_id: &str) -> Res<String> {
-        app_id.clone_into(&mut self.state.borrow_mut().selected);
+        let mut state = self.state.borrow_mut();
+        state.confirming.clear();
+        app_id.clone_into(&mut state.selected);
+        drop(state);
         Ok(format!("Modifying {}: change it below", self.props()?.name))
     }
 
@@ -288,6 +299,7 @@ impl InstalledAppsPage {
     /// # Errors
     /// None is selected, or the change is not valid or cannot be saved.
     pub fn change(&self, name: &str, value: Property) -> Res<()> {
+        self.state.borrow_mut().confirming.clear();
         let app_id = self.app_id()?;
         let changed = app_overrides::with_value(&self.props()?, name, value).map_err(|err| failed(&err))?;
         self.overrides.write(&app_id, &changed).map_err(|err| failed(&err))
@@ -298,6 +310,7 @@ impl InstalledAppsPage {
     /// # Errors
     /// None is selected, or the override cannot be removed.
     pub fn reset(&self) -> Res<String> {
+        self.state.borrow_mut().confirming.clear();
         self.overrides.reset(&self.app_id()?).map_err(|err| failed(&err))?;
         Ok("Back to the original".to_owned())
     }
@@ -364,7 +377,9 @@ impl InstalledAppsPage {
     fn state_setter(self: &Rc<Self>, apply: fn(&mut State, String)) -> crate::settings::controls::Set<String> {
         let page = Rc::clone(self);
         set(move |value: String| {
-            apply(&mut page.state.borrow_mut(), value);
+            let mut state = page.state.borrow_mut();
+            state.confirming.clear();
+            apply(&mut state, value);
             Ok(())
         })
     }
@@ -460,7 +475,7 @@ impl InstalledAppsPage {
     /// The page.
     #[must_use]
     pub fn spec(self: &Rc<Self>) -> PageSpec {
-        let (basic, advanced) = (Rc::clone(self), Rc::clone(self));
+        let (basic, advanced, leave) = (Rc::clone(self), Rc::clone(self), Rc::clone(self));
         PageSpec::new(
             "installed-apps",
             "Installed apps",
@@ -468,6 +483,9 @@ impl InstalledAppsPage {
             move || basic.basic(),
             move || advanced.advanced(),
         )
+        .with_on_leave(move || {
+            leave.clear_confirmation();
+        })
     }
 }
 
@@ -596,6 +614,37 @@ pub(crate) mod tests {
         assert!(page.remove("big.desktop").is_ok());
         assert_eq!(page.remove("big.desktop"), Err(SettingError::new("com.big.Game was not removed: busy")));
         assert_eq!(page.remove("gone.desktop"), Err(SettingError::new("that app is no longer installed")));
+    }
+
+    #[test]
+    fn uninstall_confirmation_disarms_on_leave_modify_and_filter_changes() {
+        let (page, removed, _home) = page();
+        let spec = page.spec();
+        let viewer_label = |p: &Rc<InstalledAppsPage>| {
+            p.rows().unwrap_or_default().into_iter().find(|r| r.title == "Viewer").map(|r| r.actions[1].label.clone())
+        };
+
+        // 1. PageSpec::on_leave (Settings close, page switch, or expiry) clears armed confirmation.
+        assert_eq!(page.remove("viewer.desktop"), Ok("Press Really uninstall to remove Viewer".to_owned()));
+        assert_eq!(viewer_label(&page).as_deref(), Some("Really uninstall"));
+        (spec.on_leave.as_ref().expect("installed-apps registers on_leave"))();
+        assert_eq!(viewer_label(&page).as_deref(), Some("Uninstall"));
+        // A single click after leaving must only arm again, never remove on the first click.
+        assert_eq!(page.remove("viewer.desktop"), Ok("Press Really uninstall to remove Viewer".to_owned()));
+        assert!(removed.borrow().is_empty());
+
+        // 2. Pressing Modify disarms any pending Uninstall confirmation.
+        assert!(page.select("viewer.desktop").is_ok());
+        assert_eq!(viewer_label(&page).as_deref(), Some("Uninstall"));
+
+        // 3. Changing Search / Sort / Show disarms any pending Uninstall confirmation.
+        assert!(page.remove("viewer.desktop").is_ok());
+        assert_eq!(viewer_label(&page).as_deref(), Some("Really uninstall"));
+        let found = controls(&spec);
+        let Some(Control::Text(search)) = found.get("Search apps") else { panic!("no Search apps") };
+        assert_eq!((search.set)("view".to_owned()), Ok(()));
+        assert_eq!(viewer_label(&page).as_deref(), Some("Uninstall"));
+        assert!(removed.borrow().is_empty());
     }
 
     #[test]

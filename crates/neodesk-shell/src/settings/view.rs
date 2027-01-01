@@ -292,6 +292,13 @@ pub enum Command {
         /// On screen.
         shown: bool,
     },
+    /// Disarm any transient two-step confirmation on `page`, clear its notice, and refresh (`#391`).
+    Disarm {
+        /// The page.
+        page: String,
+        /// Fields not to read afterwards.
+        editing: Vec<ControlId>,
+    },
     /// The user answered (or dismissed: None) a prompt.
     Answer {
         /// The question.

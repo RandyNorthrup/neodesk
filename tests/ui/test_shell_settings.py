@@ -584,3 +584,70 @@ def test_dropdown_fields_announce_name_and_value_to_screen_readers(tmp_path: Pat
         assert node(shell, "Resolution", ("combo box",)) is not None, (
             "Resolution combo box must retain its field name after switching monitor"
         )
+
+
+def test_installed_apps_really_uninstall_disarms_and_keeps_modify_aligned(tmp_path: Path) -> None:
+    """Installed apps disarms Really uninstall on page switch, close, and expiry without shifting Modify (#391)."""
+    with session(tmp_path, None) as run:
+        shell = run.shell
+        apps_dir = tmp_path / "data" / "applications"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        (apps_dir / "neodesk-win-demo.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Demo App\nExec=/usr/bin/true\nIcon=application-x-executable\n",
+            encoding="utf-8",
+        )
+
+        open_page(shell, "installed-apps", "Uninstall Demo App")
+        modify_before = node(shell, "Modify", ("button",))
+        uninstall_before = node(shell, "Uninstall Demo App", ("button",))
+        assert modify_before is not None
+        assert uninstall_before is not None
+        assert modify_before["extents"][1] == uninstall_before["extents"][1]
+        assert node(shell, "Really uninstall", ("label",)) is None, "hidden sizing label must not show in AT-SPI"
+
+        # 1. Arming Really uninstall keeps Modify at the exact same x/width and preserves button width.
+        assert shell.act("Uninstall Demo App", "button")
+        assert wait_for(lambda: node(shell, "Really uninstall Demo App", ("button",)) is not None)
+        assert wait_for(lambda: node(shell, "Press Really uninstall to remove Demo App", ("label",)) is not None)
+        modify_after = node(shell, "Modify", ("button",))
+        really_btn = node(shell, "Really uninstall Demo App", ("button",))
+        assert modify_after is not None
+        assert really_btn is not None
+        assert modify_after["extents"][0] == modify_before["extents"][0], (
+            f"Modify shifted horizontally: before={modify_before['extents']} after={modify_after['extents']}"
+        )
+        assert really_btn["extents"][2] == uninstall_before["extents"][2], (
+            f"Uninstall button width changed: before={uninstall_before['extents']} after={really_btn['extents']}"
+        )
+
+        # 2. Switching away to another page and back disarms Really uninstall and clears the banner.
+        open_page(shell, "about", "Device name")
+        open_page(shell, "installed-apps", "Uninstall Demo App")
+        assert node(shell, "Really uninstall Demo App", ("button",)) is None
+        assert node(shell, "Press Really uninstall to remove Demo App", ("label",)) is None
+
+        # 3. Closing and reopening Settings disarms Really uninstall and clears the banner.
+        assert shell.act("Uninstall Demo App", "button")
+        assert wait_for(lambda: node(shell, "Really uninstall Demo App", ("button",)) is not None)
+        shell.key("Escape")
+        assert wait_for(lambda: node(shell, "Close Settings") is None)
+        open_page(shell, "installed-apps", "Uninstall Demo App")
+        assert node(shell, "Really uninstall Demo App", ("button",)) is None
+        assert node(shell, "Press Really uninstall to remove Demo App", ("label",)) is None
+
+        # 4. Clicking Modify on the row also disarms Really uninstall immediately.
+        assert shell.act("Uninstall Demo App", "button")
+        assert wait_for(lambda: node(shell, "Really uninstall Demo App", ("button",)) is not None)
+        assert shell.act("Modify", "button")
+        assert wait_for(lambda: node(shell, "Uninstall Demo App", ("button",)) is not None)
+        assert node(shell, "Really uninstall Demo App", ("button",)) is None
+
+        # 5. Letting the confirmation notice expire (pointer parked & focus elsewhere) disarms automatically.
+        assert shell.act("Uninstall Demo App", "button")
+        assert wait_for(lambda: node(shell, "Really uninstall Demo App", ("button",)) is not None)
+        assert wait_for(lambda: node(shell, "Press Really uninstall to remove Demo App", ("label",)) is not None)
+        assert wait_for(lambda: node(shell, "Uninstall Demo App", ("button",)) is not None, timeout=8.0), (
+            "Really uninstall did not disarm automatically after confirmation expiry"
+        )
+        assert node(shell, "Really uninstall Demo App", ("button",)) is None
+        assert wait_for(lambda: node(shell, "Press Really uninstall to remove Demo App", ("label",)) is None)

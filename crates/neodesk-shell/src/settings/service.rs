@@ -353,6 +353,10 @@ impl Registry {
                 }
             }
             Command::Shown { page, shown } => self.shown(&page, shown),
+            Command::Disarm { page, editing } => {
+                self.notify_leave(&page);
+                self.refresh(&page, Status::Set(None), &editing);
+            }
             Command::Answer { question, answer } => self.desktop.answered(question, answer),
         }
     }
@@ -411,7 +415,16 @@ impl Registry {
         }
     }
 
+    fn notify_leave(&self, page: &str) {
+        if let Some(on_leave) = self.specs.iter().find(|s| s.id == page).and_then(|s| s.on_leave.as_ref()) {
+            on_leave();
+        }
+    }
+
     fn shown(&self, page: &str, shown: bool) {
+        if !shown {
+            self.notify_leave(page);
+        }
         let meters: Vec<Control> = {
             let mut built = self.built.borrow_mut();
             let Some(built) = built.get_mut(page) else { return };
@@ -593,7 +606,7 @@ mod tests {
 
     use super::{Desktop, Outbox, Registry};
     use crate::settings::controls::{PageSpec, Section, build};
-    use crate::settings::view::{Command, Effect};
+    use crate::settings::view::{Command, Effect, Status};
 
     #[test]
     fn evicted_page_rebuilds_and_emits_page_and_readings_again() {
@@ -620,6 +633,7 @@ mod tests {
                 )]
             }),
             advanced: Rc::new(Vec::new),
+            on_leave: None,
         };
         let registry = Registry::new(desktop, vec![spec], out);
 
@@ -678,6 +692,7 @@ mod tests {
                     vec![build::toggle("Follow schedule", Rc::new(|| Ok(false)), Rc::new(|_| Ok(())), "By clock")],
                 )]
             }),
+            on_leave: None,
         };
         let registry = Registry::new(desktop, vec![spec], out);
         registry.handle(Command::Index);
@@ -763,6 +778,7 @@ mod tests {
                 )]
             }),
             advanced: Rc::new(Vec::new),
+            on_leave: None,
         };
 
         let registry = Registry::new(desktop, vec![spec], out);
@@ -800,5 +816,64 @@ mod tests {
         }
         assert!(page_items.iter().any(|i| i.label == "Brightness"));
         assert!(page_items.iter().any(|i| i.label == "Server / Gateway"));
+    }
+
+    #[test]
+    fn shown_false_and_disarm_invoke_on_leave_and_clear_banner() {
+        use std::cell::Cell;
+
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let root = std::env::temp_dir().join("neodesk-settings-disarm-test");
+        let dirs = XdgDirs {
+            home: root.clone(),
+            config_home: root.join("config"),
+            cache_home: root.join("cache"),
+            state_home: root.join("state"),
+            data_home: root.join("data"),
+            runtime_dir: None,
+        };
+        let desktop = Desktop::new(dirs, out.clone());
+        let armed = Rc::new(Cell::new(true));
+        let armed_leave = Rc::clone(&armed);
+        let armed_read = Rc::clone(&armed);
+        let spec = PageSpec::basic_only("installed-apps", "Installed apps", "view-app-grid-symbolic", move || {
+            let armed_read = Rc::clone(&armed_read);
+            vec![Section::new(
+                "Apps",
+                vec![build::info(
+                    "State",
+                    Rc::new(move || Ok(if armed_read.get() { "armed".to_owned() } else { "idle".to_owned() })),
+                )],
+            )]
+        })
+        .with_on_leave(move || armed_leave.set(false));
+
+        let registry = Registry::new(desktop, vec![spec], out);
+        registry.handle(Command::Build("installed-apps".to_owned()));
+        // Build calls shown(false) before inserting, so re-arm after initial build.
+        armed.set(true);
+        registry.handle(Command::Shown { page: "installed-apps".to_owned(), shown: true });
+        assert!(armed.get());
+
+        // Leaving the page (Settings closed or switched away) disarms immediately.
+        registry.handle(Command::Shown { page: "installed-apps".to_owned(), shown: false });
+        assert!(!armed.get(), "Command::Shown(false) must invoke PageSpec::on_leave");
+
+        // Command::Disarm invokes on_leave and refreshes with Status::Set(None) to hide the banner.
+        armed.set(true);
+        while rx.try_recv().is_ok() {}
+        registry.handle(Command::Disarm { page: "installed-apps".to_owned(), editing: Vec::new() });
+        assert!(!armed.get(), "Command::Disarm must invoke PageSpec::on_leave");
+        let mut saw_clear = false;
+        while let Ok(eff) = rx.try_recv() {
+            if let Effect::Readings { page, message, .. } = eff
+                && page == "installed-apps"
+                && message == Status::Set(None)
+            {
+                saw_clear = true;
+            }
+        }
+        assert!(saw_clear, "Command::Disarm must emit Readings with Status::Set(None)");
     }
 }
