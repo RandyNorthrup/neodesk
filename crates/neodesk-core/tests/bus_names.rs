@@ -64,6 +64,7 @@ fn a_name_is_had_and_followed_until_the_value_is_dropped() {
         wait_until_heard(context, &heard, &[None, unique.clone(), None]);
         drop(watched);
         let (again, _watched) = watch(&other);
+        wait_until_heard(context, &again, &[None]);
         let _owned = OwnedName::new(&one, NAME, gio::BusNameOwnerFlags::NONE);
         wait_until_heard(context, &again, &[None, unique.clone()]);
         assert_eq!(*heard.borrow(), [None, unique, None], "nobody listens there anymore");
