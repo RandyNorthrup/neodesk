@@ -358,7 +358,7 @@ impl CompositorHandler for NeoDeskComp {
             }
         }
 
-        if layer_mapping_changed || self.idle_inhibitors.iter().any(|(s, _)| s.id() == surface.id()) {
+        if layer_mapping_changed || self.has_idle_inhibitor_in_subtree(surface) {
             self.sync_idle_inhibitors();
         }
 
