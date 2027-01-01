@@ -125,6 +125,9 @@ def test_the_power_menu_is_fuzzels_menu_pixel_for_pixel(tmp_path: Path) -> None:
 
 
 def test_the_choices_reach_logind(tmp_path: Path) -> None:
+    def action_calls(address: str) -> list[tuple[str, list[object]]]:
+        return [c for c in logind_calls(address) if c[0] not in ("Inhibit", "ListInhibitors")]
+
     with (
         logind() as address,
         running(tmp_path, config(QUIET, BLACK), extra_env={"DBUS_SYSTEM_BUS_ADDRESS": address}) as shell,
@@ -134,22 +137,22 @@ def test_the_choices_reach_logind(tmp_path: Path) -> None:
         shell.type("sh")
         shell.key("Return")
         assert wait_for(lambda: menu_size(shell) is None), "Enter closes it"
-        assert wait_for(lambda: logind_calls(address) == [("PowerOff", [True])]), "Shut down powers off"
+        assert wait_for(lambda: action_calls(address) == [("PowerOff", [True])]), "Shut down powers off"
 
         open_menu(shell)
         shell.key("Down", "Return")
-        assert wait_for(lambda: len(logind_calls(address)) == 2)
-        assert logind_calls(address)[-1] == ("Suspend", [True]), "Down and Enter suspend"
+        assert wait_for(lambda: len(action_calls(address)) == 2)
+        assert action_calls(address)[-1] == ("Suspend", [True]), "Down and Enter suspend"
 
         open_menu(shell)
         shell.key("Return")
-        assert wait_for(lambda: len(logind_calls(address)) == 3)
-        assert logind_calls(address)[-1] == ("LockSession", ["auto"]), "Enter on Lock locks the session"
+        assert wait_for(lambda: len(action_calls(address)) == 3)
+        assert action_calls(address)[-1] == ("LockSession", ["auto"]), "Enter on Lock locks the session"
 
         open_menu(shell)
         shell.key("Down", "Down", "Return")
-        assert wait_for(lambda: len(logind_calls(address)) == 4)
-        assert logind_calls(address)[-1] == ("Reboot", [True]), "Restart reboots"
+        assert wait_for(lambda: len(action_calls(address)) == 4)
+        assert action_calls(address)[-1] == ("Reboot", [True]), "Restart reboots"
 
         open_menu(shell)
         shell.key("Escape")
@@ -167,8 +170,8 @@ def test_the_choices_reach_logind(tmp_path: Path) -> None:
         shell.pointer(left + 150, top + 60)  # fuzzel follows the pointer only once it has really moved
         shell.click(left + 150, top + ROW_TOP + ROW_HEIGHT + 8)  # onto the second row (Sleep), and click
         assert wait_for(lambda: menu_size(shell) is None), "a click chooses the row under the pointer"
-        assert wait_for(lambda: len(logind_calls(address)) == 5)
-        assert logind_calls(address)[-1] == ("Suspend", [True]), "and the choice runs"
+        assert wait_for(lambda: len(action_calls(address)) == 5)
+        assert action_calls(address)[-1] == ("Suspend", [True]), "and the choice runs"
 
         open_menu(shell)
         shell.click(left + 150, top + 60, "right")

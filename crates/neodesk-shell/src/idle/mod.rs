@@ -21,7 +21,8 @@ use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::compositor::sight::Sight;
 use neodesk_services::idle::{
-    CONFIG_FILE, IdleAction, IdleEvent, IdlePolicy, IdleSettings, LogindIdle, SLEEP_LOCK_TIMEOUT_S, WaylandIdle,
+    CONFIG_FILE, IdleAction, IdleEvent, IdlePolicy, IdleSettings, LogindIdle, PowerButtonAction, SLEEP_LOCK_TIMEOUT_S,
+    WaylandIdle,
 };
 use neodesk_services::power_actions;
 
@@ -113,6 +114,13 @@ impl IdleManager {
     #[must_use]
     pub fn settings(&self) -> IdleSettings {
         self.0.policy.borrow().settings()
+    }
+
+    /// Configured power-button action, reading `idle.toml` fresh when valid so a change in Settings takes effect
+    /// immediately without waiting for the file-monitor settle debounce.
+    #[must_use]
+    pub fn power_button(&self) -> PowerButtonAction {
+        IdleSettings::read_file(&self.0.path).map_or_else(|_| self.settings().power_button, |s| s.power_button)
     }
 
     fn watch_file(&self) {

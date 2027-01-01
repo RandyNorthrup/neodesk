@@ -53,6 +53,10 @@ impl From<Mode> for WireMode {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Wire representation of a [`Monitor`] exchanged with `neodesk-comp`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools)] // independent orthogonal monitor flags exchanged over IPC
@@ -84,6 +88,9 @@ pub struct WireMonitor {
     /// Whether this monitor is the primary (main) display.
     #[serde(default)]
     pub primary: bool,
+    /// Whether display output power (`zwlr_output_power_v1`) is currently on.
+    #[serde(default = "default_true")]
+    pub power: bool,
 }
 
 impl From<WireMonitor> for Monitor {
@@ -122,6 +129,7 @@ impl From<Monitor> for WireMonitor {
             vrr: m.vrr,
             mirror_of: m.mirror_of,
             primary: m.primary,
+            power: true,
         }
     }
 }
@@ -1021,6 +1029,7 @@ mod tests {
             vrr: false,
             mirror_of: None,
             primary: true,
+            power: true,
         };
         let sample_wwin = WireWindow {
             address: "0x1".into(),

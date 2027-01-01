@@ -7,7 +7,8 @@
 //!   `ext-idle-notify-v1` protocol on the process's own Wayland connection, watched on the GLib main loop.
 //! * `systemd-logind` (`org.freedesktop.login1`) provides `BlockInhibited` (respecting `keep-awake.service` and
 //!   other `systemd-inhibit` holders), `PrepareForSleep` (holding a `"sleep"` `"delay"` inhibitor until the lock
-//!   screen is active before suspend), and `Session.Lock` (spawning the lock screen on `loginctl lock-session`). It is
+//!   screen is active before suspend), a session-lifetime `"handle-power-key"` `"block"` inhibitor so NeoDesk owns
+//!   the power button while signed in, and `Session.Lock` (spawning the lock screen on `loginctl lock-session`). It is
 //!   told when the session is locked (`LockedHint`), for programs that ask it.
 //! * The screens are turned off and on with [`crate::compositor::sight::Sight::set_power`].
 
@@ -19,7 +20,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
@@ -54,7 +55,60 @@ const SEAT_VERSION: u32 = 1;
 const IDLE_NOTIFIER_VERSION: u32 = 1;
 const HEADER: &str = "# Written by NeoDesk Settings (Power and Lock & login). Change it there.";
 
-/// Minutes of idleness before each step (`0`: never), and whether going to sleep locks first.
+/// What pressing the PC's power button does while a NeoDesk session is running.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PowerButtonAction {
+    /// Show the frosted-glass power menu (default).
+    #[default]
+    #[serde(rename = "power-menu")]
+    PowerMenu,
+    /// Put the computer to sleep (suspend).
+    #[serde(rename = "suspend")]
+    Sleep,
+    /// Hibernate the computer.
+    #[serde(rename = "hibernate")]
+    Hibernate,
+    /// Close every app gracefully, then shut down.
+    #[serde(rename = "poweroff")]
+    ShutDown,
+    /// Lock the screen.
+    #[serde(rename = "lock")]
+    Lock,
+    /// Do nothing.
+    #[serde(rename = "ignore")]
+    Nothing,
+}
+
+impl PowerButtonAction {
+    /// Stable serialized token stored in `idle.toml` and Settings choice values.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PowerMenu => "power-menu",
+            Self::Sleep => "suspend",
+            Self::Hibernate => "hibernate",
+            Self::ShutDown => "poweroff",
+            Self::Lock => "lock",
+            Self::Nothing => "ignore",
+        }
+    }
+
+    /// Parse a serialized token into a [`PowerButtonAction`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "power-menu" => Some(Self::PowerMenu),
+            "suspend" => Some(Self::Sleep),
+            "hibernate" => Some(Self::Hibernate),
+            "poweroff" => Some(Self::ShutDown),
+            "lock" => Some(Self::Lock),
+            "ignore" => Some(Self::Nothing),
+            _ => None,
+        }
+    }
+}
+
+/// Minutes of idleness before each step (`0`: never), whether going to sleep locks first, and what the power button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdleSettings {
     /// Lock the screen after this many idle minutes (`0` = never).
@@ -65,17 +119,31 @@ pub struct IdleSettings {
     pub sleep_minutes: i64,
     /// Lock the session before suspending.
     pub lock_on_suspend: bool,
+    /// What pressing the power button does while signed in.
+    pub power_button: PowerButtonAction,
 }
 
 impl Default for IdleSettings {
     fn default() -> Self {
-        Self { lock_minutes: 10, screen_off_minutes: 15, sleep_minutes: 0, lock_on_suspend: true }
+        Self {
+            lock_minutes: 10,
+            screen_off_minutes: 15,
+            sleep_minutes: 0,
+            lock_on_suspend: true,
+            power_button: PowerButtonAction::PowerMenu,
+        }
     }
 }
 
 impl IdleSettings {
-    /// Nothing happens when idle or on suspend.
-    pub const OFF: Self = Self { lock_minutes: 0, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: false };
+    /// Nothing happens when idle or on suspend; the power button still shows the power menu by default.
+    pub const OFF: Self = Self {
+        lock_minutes: 0,
+        screen_off_minutes: 0,
+        sleep_minutes: 0,
+        lock_on_suspend: false,
+        power_button: PowerButtonAction::PowerMenu,
+    };
 
     /// Validate all timeouts are within `0..=MAX_MINUTES`.
     ///
@@ -112,8 +180,12 @@ impl IdleSettings {
     #[must_use]
     pub fn render_toml(&self) -> String {
         format!(
-            "{HEADER}\nlock_minutes = {}\nscreen_off_minutes = {}\nsleep_minutes = {}\nlock_on_suspend = {}\n",
-            self.lock_minutes, self.screen_off_minutes, self.sleep_minutes, self.lock_on_suspend
+            "{HEADER}\nlock_minutes = {}\nscreen_off_minutes = {}\nsleep_minutes = {}\nlock_on_suspend = {}\npower_button = \"{}\"\n",
+            self.lock_minutes,
+            self.screen_off_minutes,
+            self.sleep_minutes,
+            self.lock_on_suspend,
+            self.power_button.as_str()
         )
     }
 
@@ -133,6 +205,8 @@ impl IdleSettings {
             sleep_minutes: i64,
             #[serde(default)]
             lock_on_suspend: bool,
+            #[serde(default)]
+            power_button: PowerButtonAction,
         }
         let raw: Raw = toml::from_str(text).map_err(|err| format!("invalid idle configuration: {err}"))?;
         let settings = Self {
@@ -140,6 +214,7 @@ impl IdleSettings {
             screen_off_minutes: raw.screen_off_minutes,
             sleep_minutes: raw.sleep_minutes,
             lock_on_suspend: raw.lock_on_suspend,
+            power_button: raw.power_button,
         };
         settings.validate()?;
         Ok(settings)
@@ -616,10 +691,11 @@ impl Dispatch<ExtIdleNotificationV1, IdleStage> for WaylandState {
     }
 }
 
-/// System D-Bus connection to `org.freedesktop.login1` for sleep delay inhibitors, `PrepareForSleep`,
-/// `Session.Lock` and `BlockInhibited`.
+/// System D-Bus connection to `org.freedesktop.login1` for power-key block inhibitor, sleep delay inhibitors,
+/// `PrepareForSleep`, `Session.Lock` and `BlockInhibited`.
 pub struct LogindIdle {
     bus: RefCell<Option<zbus::Connection>>,
+    power_key_inhibitor: RefCell<Option<OwnedFd>>,
     sleep_inhibitor: RefCell<Option<OwnedFd>>,
     want_sleep_inhibitor: RefCell<bool>,
     locked: Cell<Option<bool>>,
@@ -633,6 +709,7 @@ impl LogindIdle {
     pub fn start(on_event: EventCallback) -> Rc<Self> {
         let logind = Rc::new(Self {
             bus: RefCell::new(None),
+            power_key_inhibitor: RefCell::new(None),
             sleep_inhibitor: RefCell::new(None),
             want_sleep_inhibitor: RefCell::new(false),
             locked: Cell::new(None),
@@ -748,6 +825,23 @@ impl LogindIdle {
 
         self.subscriptions.replace(subs);
 
+        // Hold a handle-power-key block inhibitor for the lifetime of the desktop session so logind
+        // does not power off immediately while NeoDesk handles the power button itself. When the
+        // session exits or crashes, the kernel closes the fd and logind takes the key back.
+        match dbus::call_for::<_, (OwnedFd,)>(
+            &bus,
+            (LOGIND, LOGIND_PATH, LOGIND_MANAGER, "Inhibit"),
+            &("handle-power-key", "NeoDesk", "NeoDesk handles the power button", "block"),
+            CALL_TIMEOUT,
+        )
+        .await
+        {
+            Ok((fd,)) => {
+                self.power_key_inhibitor.replace(Some(fd));
+            }
+            Err(err) => log::warn(&format!("idle manager could not acquire handle-power-key inhibitor: {err}")),
+        }
+
         // Read initial BlockInhibited value
         if let Ok((value,)) = dbus::call_for::<_, (OwnedVariant,)>(
             &bus,
@@ -814,10 +908,37 @@ mod tests {
 
     #[test]
     fn toml_round_trip_and_validation() {
-        let settings =
-            IdleSettings { lock_minutes: 5, screen_off_minutes: 10, sleep_minutes: 30, lock_on_suspend: true };
+        let settings = IdleSettings {
+            lock_minutes: 5,
+            screen_off_minutes: 10,
+            sleep_minutes: 30,
+            lock_on_suspend: true,
+            power_button: PowerButtonAction::Sleep,
+        };
         let rendered = settings.render_toml();
         assert_eq!(IdleSettings::parse_toml(&rendered), Ok(settings));
+
+        // Legacy idle.toml without power_button defaults cleanly to PowerMenu.
+        let legacy = "lock_minutes = 5\nscreen_off_minutes = 10\nsleep_minutes = 30\nlock_on_suspend = true\n";
+        assert_eq!(
+            IdleSettings::parse_toml(legacy),
+            Ok(IdleSettings { power_button: PowerButtonAction::PowerMenu, ..settings })
+        );
+
+        for action in [
+            PowerButtonAction::PowerMenu,
+            PowerButtonAction::Sleep,
+            PowerButtonAction::Hibernate,
+            PowerButtonAction::ShutDown,
+            PowerButtonAction::Lock,
+            PowerButtonAction::Nothing,
+        ] {
+            assert_eq!(PowerButtonAction::parse(action.as_str()), Some(action));
+            let s = IdleSettings { power_button: action, ..IdleSettings::OFF };
+            assert_eq!(IdleSettings::parse_toml(&s.render_toml()), Ok(s));
+        }
+        assert_eq!(PowerButtonAction::parse("reboot"), None);
+        assert!(IdleSettings::parse_toml("power_button = \"reboot\"\n").is_err());
 
         let bad_negative = IdleSettings { lock_minutes: -1, ..settings };
         assert!(bad_negative.validate().is_err());
@@ -834,8 +955,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let path = dir.path().join("neodesk").join(CONFIG_FILE);
         assert_eq!(IdleSettings::read_file(&path), Ok(IdleSettings::OFF));
+        assert_eq!(IdleSettings::OFF.power_button, PowerButtonAction::PowerMenu);
 
-        let saved = IdleSettings { lock_minutes: 2, screen_off_minutes: 5, sleep_minutes: 0, lock_on_suspend: true };
+        let saved = IdleSettings {
+            lock_minutes: 2,
+            screen_off_minutes: 5,
+            sleep_minutes: 0,
+            lock_on_suspend: true,
+            power_button: PowerButtonAction::Hibernate,
+        };
         assert_eq!(IdleSettings::write_file(&path, &saved), Ok(()));
         assert_eq!(IdleSettings::read_file(&path), Ok(saved));
     }
@@ -853,8 +981,13 @@ mod tests {
 
     #[test]
     fn idle_inhibitor_blocks_all_idle_timeouts() {
-        let settings =
-            IdleSettings { lock_minutes: 5, screen_off_minutes: 10, sleep_minutes: 30, lock_on_suspend: true };
+        let settings = IdleSettings {
+            lock_minutes: 5,
+            screen_off_minutes: 10,
+            sleep_minutes: 30,
+            lock_on_suspend: true,
+            power_button: PowerButtonAction::PowerMenu,
+        };
         let mut policy = IdlePolicy::new(settings, false);
         assert_eq!(policy.handle(IdleEvent::InhibitorsChanged(Inhibitors { idle: true, sleep: false })), []);
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::Lock)), []);
@@ -875,8 +1008,13 @@ mod tests {
 
     #[test]
     fn sleep_inhibitor_blocks_only_sleep_timeout() {
-        let settings =
-            IdleSettings { lock_minutes: 5, screen_off_minutes: 10, sleep_minutes: 30, lock_on_suspend: false };
+        let settings = IdleSettings {
+            lock_minutes: 5,
+            screen_off_minutes: 10,
+            sleep_minutes: 30,
+            lock_on_suspend: false,
+            power_button: PowerButtonAction::PowerMenu,
+        };
         let mut policy = IdlePolicy::new(settings, false);
         policy.handle(IdleEvent::InhibitorsChanged(Inhibitors { idle: false, sleep: true }));
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::Lock)), vec![IdleAction::RequestLockSession]);
@@ -891,8 +1029,13 @@ mod tests {
 
     #[test]
     fn only_a_time_that_came_while_held_starts_again() {
-        let settings =
-            IdleSettings { lock_minutes: 5, screen_off_minutes: 10, sleep_minutes: 30, lock_on_suspend: false };
+        let settings = IdleSettings {
+            lock_minutes: 5,
+            screen_off_minutes: 10,
+            sleep_minutes: 30,
+            lock_on_suspend: false,
+            ..IdleSettings::OFF
+        };
         let held = IdleEvent::InhibitorsChanged(Inhibitors { idle: true, sleep: false });
         let free = IdleEvent::InhibitorsChanged(Inhibitors::default());
         let mut policy = IdlePolicy::new(settings, false);
@@ -921,7 +1064,7 @@ mod tests {
 
     #[test]
     fn prepare_for_sleep_locks_before_releasing_inhibitor_and_wakes_dpms() {
-        let settings = IdleSettings { lock_minutes: 0, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: true };
+        let settings = IdleSettings { lock_on_suspend: true, ..IdleSettings::OFF };
         let mut policy = IdlePolicy::new(IdleSettings::OFF, false);
         assert_eq!(
             policy.handle(IdleEvent::Configured(settings)),
@@ -954,7 +1097,7 @@ mod tests {
 
     #[test]
     fn prepare_for_sleep_releases_immediately_when_already_locked() {
-        let settings = IdleSettings { lock_minutes: 0, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: true };
+        let settings = IdleSettings { lock_on_suspend: true, ..IdleSettings::OFF };
         let mut policy = IdlePolicy::new(IdleSettings::OFF, true);
         policy.handle(IdleEvent::Configured(settings));
         assert_eq!(policy.handle(IdleEvent::PrepareForSleep(true)), vec![IdleAction::ReleaseSleepInhibitor]);
@@ -962,7 +1105,7 @@ mod tests {
 
     #[test]
     fn sleep_lock_timeout_releases_inhibitor_so_suspend_never_hangs() {
-        let settings = IdleSettings { lock_minutes: 0, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: true };
+        let settings = IdleSettings { lock_on_suspend: true, ..IdleSettings::OFF };
         let mut policy = IdlePolicy::new(IdleSettings::OFF, false);
         policy.handle(IdleEvent::Configured(settings));
         policy.handle(IdleEvent::PrepareForSleep(true));

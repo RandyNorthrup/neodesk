@@ -49,12 +49,11 @@ BASIC
 ADVANCED
  Buttons
   Choice 'Power button'
-    · 'custom-thing': custom-thing (set elsewhere)
+    · 'power-menu': Show the power menu
     · 'suspend': Sleep
-    · 'lock': Lock the screen
     · 'hibernate': Hibernate
-    · 'suspend-then-hibernate': Sleep, then hibernate
     · 'poweroff': Shut down
+    · 'lock': Lock the screen
     · 'ignore': Do nothing
   Choice 'Sleep key'
     · 'suspend': Sleep

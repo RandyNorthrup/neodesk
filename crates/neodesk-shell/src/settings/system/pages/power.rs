@@ -11,6 +11,8 @@ use std::rc::Rc;
 use neodesk_core::pyvalue;
 use serde_json::Value;
 
+use neodesk_services::idle::PowerButtonAction;
+
 use crate::settings::controls::build::{choice, group, info, slider, toggle};
 use crate::settings::controls::{Control, Options, PageSpec, Res, Section, SettingError, always, fmt_g, get, set};
 use crate::settings::system::backends::idle::{Idle, IdleSettings};
@@ -28,6 +30,15 @@ pub const ACTION_LABELS: [(&str, &str); 6] = [
     ("hibernate", "Hibernate"),
     ("suspend-then-hibernate", "Sleep, then hibernate"),
     ("poweroff", "Shut down"),
+    ("ignore", "Do nothing"),
+];
+/// What the power button can do while signed in (stored per-user, no administrator needed).
+pub const POWER_BUTTON_LABELS: [(&str, &str); 6] = [
+    ("power-menu", "Show the power menu"),
+    ("suspend", "Sleep"),
+    ("hibernate", "Hibernate"),
+    ("poweroff", "Shut down"),
+    ("lock", "Lock the screen"),
     ("ignore", "Do nothing"),
 ];
 /// What an almost empty battery can do.
@@ -207,6 +218,22 @@ impl PowerPage {
         )
     }
 
+    /// A per-user choice for what the power button does while signed in (stored in `idle.toml`, no admin password).
+    fn power_button_choice(&self) -> Control {
+        let (reading, writing) = (Rc::clone(&self.idle), Rc::clone(&self.idle));
+        choice(
+            "Power button",
+            always(|| POWER_BUTTON_LABELS.iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect()),
+            get(move || Ok(reading.read()?.power_button.as_str().to_owned())),
+            set(move |value: String| {
+                let action = PowerButtonAction::parse(&value)
+                    .ok_or_else(|| SettingError(format!("unknown power button action '{value}'")))?;
+                set_idle(&writing, |s| s.power_button = action)
+            }),
+            "",
+        )
+    }
+
     /// Basic settings (hardware-adaptive `H238`: hides Battery & Lid sections on desktops without them).
     #[must_use]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
@@ -298,13 +325,7 @@ impl PowerPage {
     #[must_use]
     pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
         let mut sections = vec![
-            Section::new(
-                "Buttons",
-                vec![
-                    self.button("Power button", "HandlePowerKey", ""),
-                    self.button("Sleep key", "HandleSuspendKey", ""),
-                ],
-            ),
+            Section::new("Buttons", vec![self.power_button_choice(), self.button("Sleep key", "HandleSuspendKey", "")]),
             Section::new(
                 "Locking",
                 vec![idle_choice(
@@ -386,27 +407,29 @@ mod tests {
         (found.choice("Turn the screen off after").set)("5".to_owned()).unwrap();
         (found.choice("Sleep after").set)("60".to_owned()).unwrap();
         (found.choice("Lock the screen after").set)("2".to_owned()).unwrap();
+        assert_eq!((found.choice("Power button").get)().unwrap(), "power-menu");
+        (found.choice("Power button").set)("ignore".to_owned()).unwrap();
         let idle = Idle::new(root.path());
-        let expected =
-            IdleSettings { lock_minutes: 2, screen_off_minutes: 5, sleep_minutes: 60, lock_on_suspend: false };
+        let expected = IdleSettings {
+            lock_minutes: 2,
+            screen_off_minutes: 5,
+            sleep_minutes: 60,
+            lock_on_suspend: false,
+            power_button: PowerButtonAction::Nothing,
+        };
         assert_eq!(idle.read().unwrap(), expected, "nothing configured before");
         (found.choice("When the lid is closed").set)("lock".to_owned()).unwrap();
-        (found.choice("Power button").set)("ignore".to_owned()).unwrap();
         (found.choice("When the battery is almost empty").set)("Hibernate".to_owned()).unwrap();
         (found.slider("Stop charging at").set)(75.9).unwrap();
         let calls: Vec<Vec<String>> = power.calls.borrow().clone();
-        let expected: Vec<Vec<String>> = [
-            &["button", "HandleLidSwitch", "lock"][..],
-            &["button", "HandlePowerKey", "ignore"],
-            &["critical", "Hibernate"],
-            &["charge", "75"],
-        ]
-        .iter()
-        .map(|call| call.iter().map(|c| (*c).to_owned()).collect())
-        .collect();
+        let expected: Vec<Vec<String>> =
+            [&["button", "HandleLidSwitch", "lock"][..], &["critical", "Hibernate"], &["charge", "75"]]
+                .iter()
+                .map(|call| call.iter().map(|c| (*c).to_owned()).collect())
+                .collect();
         assert_eq!(calls, expected);
         let first = |label: &str| (found.choice(label).options)().unwrap()[0].clone();
-        assert_eq!(first("Power button"), ("custom-thing".to_owned(), "custom-thing (set elsewhere)".to_owned()));
+        assert_eq!(first("Power button"), ("power-menu".to_owned(), "Show the power menu".to_owned()));
         assert_eq!(first("When the lid is closed"), ("suspend".to_owned(), "Sleep".to_owned()));
         assert_eq!(
             (found.choice("Sleep after").set)("soon".to_owned()),

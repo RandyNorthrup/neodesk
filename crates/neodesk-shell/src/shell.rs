@@ -24,6 +24,7 @@ use neodesk_core::session::{self, Ending};
 use neodesk_core::theme::model;
 use neodesk_core::{launching, pyvalue};
 use neodesk_services::compositor::Outputs;
+use neodesk_services::idle::PowerButtonAction;
 use neodesk_services::power_actions;
 use serde_json::{Map, Value, json};
 
@@ -209,7 +210,7 @@ struct Surfaces {
     /// Resident OS-wide drive automounter, persistent drive-letter sync & Windows `AutoPlay` toast manager.
     drives: DriveManager,
     /// Native session idle manager (`ext-idle-notify-v1` + `systemd-logind`).
-    _idle: IdleManager,
+    idle: IdleManager,
     /// Native Wayland Night Light manager (`wlr-gamma-control-unstable-v1`).
     _night_light: NightLightManager,
     power_menu: PowerMenu,
@@ -438,7 +439,7 @@ impl Shell {
             _polkit: polkit,
             media,
             drives,
-            _idle: idle,
+            idle,
             _night_light: NightLightManager::start(dirs),
             power_menu,
             session_end,
@@ -941,6 +942,7 @@ impl Surfaces {
                 |s| s.power_menu.window().clone(),
             ),
         );
+        handlers.insert(self.power_button_handler().0, self.power_button_handler().1);
         let surfaces = Rc::clone(self);
         handlers.insert(
             "launcher".to_owned(),
@@ -960,6 +962,63 @@ impl Surfaces {
             ),
         );
         handlers
+    }
+
+    fn power_button_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| {
+            let locked = surfaces.sight.locked() || args.get("locked").and_then(Value::as_bool).unwrap_or(false);
+            let configured = surfaces.idle.power_button();
+            let effective = power_actions::effective_power_button_action(configured, locked);
+            if locked {
+                let sight = surfaces.sight.clone();
+                let turn_screens_off = move || {
+                    if let Err(err) = sight.set_power(false) {
+                        glib::g_warning!("neodesk-shell", "could not turn screens off on locked power press: {err}");
+                    }
+                };
+                match effective {
+                    PowerButtonAction::Sleep => power_actions::run_locked_sleep(turn_screens_off),
+                    PowerButtonAction::Hibernate => power_actions::run_locked_hibernate(turn_screens_off),
+                    PowerButtonAction::Nothing
+                    | PowerButtonAction::PowerMenu
+                    | PowerButtonAction::ShutDown
+                    | PowerButtonAction::Lock => {}
+                }
+                return Ok(json!({"action": effective.as_str(), "locked": true}));
+            }
+            match effective {
+                PowerButtonAction::PowerMenu => {
+                    let open = surfaces.power_menu.toggle();
+                    if open {
+                        surfaces.latency.watch("power-menu", surfaces.power_menu.window(), latency::started_of(args));
+                    }
+                    Ok(json!({"action": effective.as_str(), "locked": false, "open": open}))
+                }
+                PowerButtonAction::Sleep => {
+                    power_actions::run(power_actions::Action::Sleep);
+                    Ok(json!({"action": effective.as_str(), "locked": false}))
+                }
+                PowerButtonAction::Hibernate => {
+                    power_actions::run(power_actions::Action::Hibernate);
+                    Ok(json!({"action": effective.as_str(), "locked": false}))
+                }
+                PowerButtonAction::ShutDown => {
+                    surfaces.session_end.begin(Ending::ShutDown);
+                    Ok(json!({
+                        "action": effective.as_str(),
+                        "locked": false,
+                        "waiting": surfaces.session_end.is_under_way(),
+                    }))
+                }
+                PowerButtonAction::Lock => {
+                    power_actions::run(power_actions::Action::Lock);
+                    Ok(json!({"action": effective.as_str(), "locked": false}))
+                }
+                PowerButtonAction::Nothing => Ok(json!({"action": effective.as_str(), "locked": false})),
+            }
+        });
+        ("power-button".to_owned(), handler)
     }
 
     fn dock_for_active_monitor(&self) -> Dock {

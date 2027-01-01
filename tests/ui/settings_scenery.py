@@ -177,6 +177,7 @@ DROP_INS = (
     "/etc/firewalld",
     "/etc/neodesk",
     "/usr/share/backgrounds/neodesk",
+    "/sys/class/power_supply",
 )
 LOCALE = "en_US.UTF-8"  # the owner's: a 12-hour clock
 # Settings lists the generated locales with `localectl list-locales`, which refuses to run where systemd is not process

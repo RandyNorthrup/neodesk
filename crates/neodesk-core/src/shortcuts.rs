@@ -432,7 +432,7 @@ impl ShortcutSet {
         push("super-tab", "Window Overview", "Super+Tab", false, "neodesk switcher");
         push("switcher-key", "Window Switcher", "XF86LaunchA", false, "neodesk switcher");
         push("launcher-key", "App Launcher Key", "XF86LaunchB", false, "neodesk launcher");
-        push("power-menu", "Power Menu", "XF86PowerOff", false, "neodesk power-menu");
+        push("power-button", "Power Button", "XF86PowerOff", false, "neodesk power-button");
         push("focus-left", "Focus Left Window", "Super+Left", false, "@focus left");
         push("focus-right", "Focus Right Window", "Super+Right", false, "@focus right");
         push("focus-up", "Focus Upper Window", "Super+Up", false, "@focus up");
@@ -738,6 +738,7 @@ mod tests {
         assert_eq!(action(Modifiers::ALT, "Tab").as_deref(), Some("@switch-windows"));
         assert_eq!(action(Modifiers::ALT | Modifiers::SHIFT, "Tab").as_deref(), Some("@switch-windows back"));
         assert_eq!(action(Modifiers::SUPER, "Tab").as_deref(), Some("neodesk switcher"));
+        assert_eq!(action(Modifiers::NONE, "XF86PowerOff").as_deref(), Some("neodesk power-button"));
 
         // Legacy stock `shortcuts.toml` (`task-manager` = `Super+s`) migrates cleanly to `Ctrl+Alt+Delete`.
         let tmp = tempfile::tempdir().expect("tempdir");

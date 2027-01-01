@@ -3253,6 +3253,33 @@ impl NeoDeskComp {
         }
     }
 
+    fn modifiers_from_state(mods: &smithay::input::keyboard::ModifiersState) -> Modifiers {
+        let mut m = Modifiers::NONE;
+        if mods.logo {
+            m |= Modifiers::SUPER;
+        }
+        if mods.ctrl {
+            m |= Modifiers::CTRL;
+        }
+        if mods.alt {
+            m |= Modifiers::ALT;
+        }
+        if mods.shift {
+            m |= Modifiers::SHIFT;
+        }
+        m
+    }
+
+    fn try_locked_power_button(&self, m: Modifiers, name: &str, raw_name: Option<&str>) -> bool {
+        let is_power_key = name.eq_ignore_ascii_case("XF86PowerOff")
+            || raw_name.is_some_and(|raw| raw.eq_ignore_ascii_case("XF86PowerOff"));
+        if self.is_locked() && m == Modifiers::NONE && is_power_key {
+            self.spawn_client(&["neodesk".to_owned(), "power-button".to_owned(), "--locked".to_owned()]);
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn dispatch_keyboard_key_raw(
         &mut self,
         keycode: Keycode,
@@ -3277,19 +3304,7 @@ impl NeoDeskComp {
             let sym = keysym.modified_sym();
             let name = smithay::input::keyboard::xkb::keysym_get_name(sym);
             let raw_name = keysym.raw_syms().first().map(|&s| smithay::input::keyboard::xkb::keysym_get_name(s));
-            let mut m = Modifiers::NONE;
-            if mods.logo {
-                m |= Modifiers::SUPER;
-            }
-            if mods.ctrl {
-                m |= Modifiers::CTRL;
-            }
-            if mods.alt {
-                m |= Modifiers::ALT;
-            }
-            if mods.shift {
-                m |= Modifiers::SHIFT;
-            }
+            let m = Self::modifiers_from_state(mods);
             if allow_vt_switch
                 && key_state == KeyState::Pressed
                 && let Some(vt) = crate::drm::parse_vt_switch_keysym(m, &name)
@@ -3308,6 +3323,9 @@ impl NeoDeskComp {
                 comp.key_reaches_the_switcher(key_state, m);
             }
             if key_state == KeyState::Pressed {
+                if comp.try_locked_power_button(m, &name, raw_name.as_deref()) {
+                    return FilterResult::Intercept(());
+                }
                 if !comp.is_locked() && name.eq_ignore_ascii_case("Escape") {
                     comp.emit_event(&Event::EscapePressed);
                     if comp.dragging.is_some() {
@@ -3688,6 +3706,7 @@ impl NeoDeskComp {
                 vrr: self.protocols.vrr_for(&name),
                 mirror_of: meta.and_then(|m| m.mirror_of.clone()),
                 primary: enabled && primary_name.as_deref() == Some(name.as_str()),
+                power: !self.protocols.is_output_powered_off(&name),
             }
         };
         let mut out: Vec<WireMonitor> = self.outputs.iter().map(|o| to_wire(o, true)).collect();

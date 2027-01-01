@@ -17,6 +17,7 @@
 use glib::prelude::*;
 use neodesk_core::session::Ending;
 
+use crate::idle::PowerButtonAction;
 use crate::log;
 
 const LOGIND: &str = "org.freedesktop.login1";
@@ -39,6 +40,8 @@ pub enum Action {
     Lock,
     /// `systemctl suspend`.
     Sleep,
+    /// `systemctl hibernate`.
+    Hibernate,
     /// `systemctl reboot`.
     Restart,
     /// `systemctl poweroff`.
@@ -52,7 +55,7 @@ impl Action {
     #[must_use]
     pub const fn ending(self) -> Option<Ending> {
         match self {
-            Self::Lock | Self::Sleep => None,
+            Self::Lock | Self::Sleep | Self::Hibernate => None,
             Self::Restart => Some(Ending::Restart),
             Self::ShutDown => Some(Ending::ShutDown),
             Self::LogOut => Some(Ending::LogOut),
@@ -95,6 +98,7 @@ pub fn logind_call(action: Action) -> Option<(&'static str, glib::Variant)> {
     match action {
         Action::Lock => Some(("LockSession", (CURRENT_SESSION,).to_variant())),
         Action::Sleep => Some(("Suspend", (INTERACTIVE,).to_variant())),
+        Action::Hibernate => Some(("Hibernate", (INTERACTIVE,).to_variant())),
         Action::Restart => Some(("Reboot", (INTERACTIVE,).to_variant())),
         Action::ShutDown => Some(("PowerOff", (INTERACTIVE,).to_variant())),
         Action::LogOut => None,
@@ -106,8 +110,69 @@ fn forced_call(action: Action) -> Option<(&'static str, glib::Variant)> {
     match action {
         Action::Restart => Some(("RebootWithFlags", (SKIP_INHIBITORS,).to_variant())),
         Action::ShutDown => Some(("PowerOffWithFlags", (SKIP_INHIBITORS,).to_variant())),
-        Action::Lock | Action::Sleep | Action::LogOut => logind_call(action),
+        Action::Lock | Action::Sleep | Action::Hibernate | Action::LogOut => logind_call(action),
     }
+}
+
+/// What pressing the power button should actually do given the user's `configured` preference and whether the screen
+/// is currently `locked`.
+///
+/// While locked, `Sleep`, `Hibernate`, and `Nothing` stay as chosen; `PowerMenu`, `ShutDown`, and `Lock` become
+/// `Sleep` so a session with unsaved work cannot be ended or prompted from behind the lock screen.
+#[must_use]
+pub const fn effective_power_button_action(configured: PowerButtonAction, locked: bool) -> PowerButtonAction {
+    if !locked {
+        return configured;
+    }
+    match configured {
+        PowerButtonAction::Hibernate => PowerButtonAction::Hibernate,
+        PowerButtonAction::Nothing => PowerButtonAction::Nothing,
+        PowerButtonAction::Sleep
+        | PowerButtonAction::PowerMenu
+        | PowerButtonAction::ShutDown
+        | PowerButtonAction::Lock => PowerButtonAction::Sleep,
+    }
+}
+
+/// Suspend without interactive authorization (used when the screen is locked). If logind reports that suspending is
+/// not allowed without a prompt (`CanSuspend != "yes"`) or refuses `Suspend(false)`, invokes `on_unavailable` (for
+/// example turning screens off via `Sight::set_power(false)`) and leaves the session safely locked without prompting
+/// or losing unsaved work.
+pub fn run_locked_sleep(on_unavailable: impl FnOnce() + 'static) {
+    call_logind_with_flags("CanSuspend", None, gio::DBusCallFlags::NONE, move |result| {
+        let can_suspend = result.ok().and_then(|v| v.get::<(String,)>()).is_some_and(|(s,)| s == "yes");
+        if !can_suspend {
+            log::warn("locked power button: suspend unavailable without interactive authorization");
+            on_unavailable();
+            return;
+        }
+        let params = (false,).to_variant();
+        call_logind_with_flags("Suspend", Some(&params), gio::DBusCallFlags::NONE, move |res| {
+            if let Err(why) = res {
+                log::warn(&format!("logind refused non-interactive Suspend: {why}"));
+                on_unavailable();
+            }
+        });
+    });
+}
+
+/// Hibernate without interactive authorization (used when the screen is locked). Falls back to [`run_locked_sleep`]
+/// (and then `on_unavailable`) when `CanHibernate != "yes"` or `Hibernate(false)` is refused.
+pub fn run_locked_hibernate(on_unavailable: impl FnOnce() + 'static) {
+    call_logind_with_flags("CanHibernate", None, gio::DBusCallFlags::NONE, move |result| {
+        let can_hibernate = result.ok().and_then(|v| v.get::<(String,)>()).is_some_and(|(s,)| s == "yes");
+        if !can_hibernate {
+            run_locked_sleep(on_unavailable);
+            return;
+        }
+        let params = (false,).to_variant();
+        call_logind_with_flags("Hibernate", Some(&params), gio::DBusCallFlags::NONE, move |res| {
+            if let Err(why) = res {
+                log::warn(&format!("logind refused non-interactive Hibernate: {why}"));
+                run_locked_sleep(on_unavailable);
+            }
+        });
+    });
 }
 
 /// Start `action`; logind's answer arrives later and only a failure is logged.
@@ -152,6 +217,15 @@ fn call_logind(
     parameters: Option<&glib::Variant>,
     done: impl FnOnce(Result<glib::Variant, String>) + 'static,
 ) {
+    call_logind_with_flags(method, parameters, gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION, done);
+}
+
+fn call_logind_with_flags(
+    method: &'static str,
+    parameters: Option<&glib::Variant>,
+    flags: gio::DBusCallFlags,
+    done: impl FnOnce(Result<glib::Variant, String>) + 'static,
+) {
     let bus = match gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) {
         Ok(bus) => bus,
         Err(err) => return done(Err(err.message().to_owned())),
@@ -163,7 +237,7 @@ fn call_logind(
         method,
         parameters,
         None,
-        gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+        flags,
         CALL_TIMEOUT_MS,
         gio::Cancellable::NONE,
         move |result| done(result.map_err(|err| crate::players::plain(&err))),
@@ -178,9 +252,30 @@ mod tests {
     fn logind_calls_match_each_action() {
         assert_eq!(logind_call(Action::Lock).map(|(m, _)| m), Some("LockSession"));
         assert_eq!(logind_call(Action::Sleep).map(|(m, _)| m), Some("Suspend"));
+        assert_eq!(logind_call(Action::Hibernate).map(|(m, _)| m), Some("Hibernate"));
         assert_eq!(logind_call(Action::Restart).map(|(m, _)| m), Some("Reboot"));
         assert_eq!(logind_call(Action::ShutDown).map(|(m, _)| m), Some("PowerOff"));
         assert!(logind_call(Action::LogOut).is_none());
+    }
+
+    #[test]
+    fn locked_power_button_never_opens_menu_or_shuts_down() {
+        for action in [
+            PowerButtonAction::PowerMenu,
+            PowerButtonAction::Sleep,
+            PowerButtonAction::Hibernate,
+            PowerButtonAction::ShutDown,
+            PowerButtonAction::Lock,
+            PowerButtonAction::Nothing,
+        ] {
+            assert_eq!(effective_power_button_action(action, false), action);
+        }
+        assert_eq!(effective_power_button_action(PowerButtonAction::PowerMenu, true), PowerButtonAction::Sleep);
+        assert_eq!(effective_power_button_action(PowerButtonAction::ShutDown, true), PowerButtonAction::Sleep);
+        assert_eq!(effective_power_button_action(PowerButtonAction::Lock, true), PowerButtonAction::Sleep);
+        assert_eq!(effective_power_button_action(PowerButtonAction::Sleep, true), PowerButtonAction::Sleep);
+        assert_eq!(effective_power_button_action(PowerButtonAction::Hibernate, true), PowerButtonAction::Hibernate);
+        assert_eq!(effective_power_button_action(PowerButtonAction::Nothing, true), PowerButtonAction::Nothing);
     }
 
     #[test]
