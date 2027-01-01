@@ -62,6 +62,11 @@ const FALLBACK_BUSY_AFTER: Duration = Duration::from_millis(800);
 const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(20);
 /// Maximum time given to `wineboot` to deliver `WM_ENDSESSION(FALSE)` on user Cancel before force-killing it.
 const CANCEL_GRACE: Duration = Duration::from_millis(800);
+/// Maximum time given to `wineboot` to complete Pass 2 (`WM_ENDSESSION(TRUE)`) and Pass 3 (console control events)
+/// after the user overrides blockers via *Anyway* before force-killing it.
+const FORCE_FINISH_GRACE: Duration = Duration::from_secs(12);
+/// Maximum time given to `wineserver -k` / `-w` after *Anyway* before continuing session exit.
+const FLUSH_FORCE_GRACE: Duration = Duration::from_secs(3);
 
 /// A running Wine prefix discovered from `/proc`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -341,15 +346,25 @@ struct PrefixProgress {
 struct SharedState {
     cancelled: AtomicBool,
     force_abort: AtomicBool,
+    force_continue: AtomicBool,
     prefixes: Mutex<Vec<PrefixProgress>>,
 }
 
-fn wait_child_cancellable(child: &mut Child, shared: &SharedState) -> Option<bool> {
+fn wait_child_cancellable(child: &mut Child, shared: &SharedState, force_limit: Option<Duration>) -> Option<bool> {
+    let started = Instant::now();
     loop {
         if shared.cancelled.load(Ordering::SeqCst) || shared.force_abort.load(Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.wait();
             return None;
+        }
+        if let Some(limit) = force_limit
+            && shared.force_continue.load(Ordering::SeqCst)
+            && started.elapsed() >= limit
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Some(false);
         }
         match child.wait_timeout(CHILD_POLL_INTERVAL) {
             Ok(Some(status)) => return Some(status.success()),
@@ -360,11 +375,13 @@ fn wait_child_cancellable(child: &mut Child, shared: &SharedState) -> Option<boo
 }
 
 fn wait_wineboot_cancellable(
+    index: usize,
     child: &mut Child,
     mut stdin: Option<std::process::ChildStdin>,
     shared: &SharedState,
 ) -> Option<bool> {
     let mut cancel_started: Option<Instant> = None;
+    let mut force_started: Option<Instant> = None;
     loop {
         if shared.force_abort.load(Ordering::SeqCst) {
             drop(stdin.take());
@@ -382,6 +399,25 @@ fn wait_wineboot_cancellable(
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
+            }
+        } else if shared.force_continue.load(Ordering::SeqCst) {
+            if force_started.is_none() {
+                if let Some(pipe) = stdin.as_mut() {
+                    let _ = pipe.write_all(b"force\n");
+                    let _ = pipe.flush();
+                }
+                if let Ok(mut guard) = shared.prefixes.lock()
+                    && let Some(slot) = guard.get_mut(index)
+                {
+                    slot.reported.clear();
+                    slot.flushing = true;
+                }
+                force_started = Some(Instant::now());
+            } else if force_started.is_some_and(|t| t.elapsed() >= FORCE_FINISH_GRACE) {
+                drop(stdin.take());
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(true);
             }
         }
         match child.wait_timeout(CHILD_POLL_INTERVAL) {
@@ -453,7 +489,7 @@ fn run_prefix_wineboot(index: usize, prefix: &WinePrefix, ending: Ending, shared
         })
     });
 
-    let ok = wait_wineboot_cancellable(&mut child, stdin, shared);
+    let ok = wait_wineboot_cancellable(index, &mut child, stdin, shared);
     let Some(succeeded) = ok else {
         // Cancelled: child was already killed and reaped; do not block waiting on reader_handle if a grandchild kept
         // stdout open.
@@ -464,7 +500,8 @@ fn run_prefix_wineboot(index: usize, prefix: &WinePrefix, ending: Ending, shared
     }
     if !succeeded {
         // An app refused without keeping wineboot open (e.g. unpatched Wine): keep blocker visible
-        // until the user cancels or chooses Anyway.
+        // until the user cancels or chooses Anyway (in which case run `--force` so cooperative apps still get
+        // `WM_ENDSESSION(TRUE)`).
         if let Ok(mut guard) = shared.prefixes.lock()
             && let Some(slot) = guard.get_mut(index)
             && slot.reported.is_empty()
@@ -472,7 +509,29 @@ fn run_prefix_wineboot(index: usize, prefix: &WinePrefix, ending: Ending, shared
             let who = slot.fallback_names.first().cloned().unwrap_or_else(|| "Background app".to_owned());
             slot.reported.insert(0, Blocker { who, why: default_refusal_detail(ending).to_owned() });
         }
-        return false;
+        while !shared.force_continue.load(Ordering::SeqCst) {
+            if shared.cancelled.load(Ordering::SeqCst) || shared.force_abort.load(Ordering::SeqCst) {
+                return false;
+            }
+            thread::sleep(CHILD_POLL_INTERVAL);
+        }
+        let mut force_cmd = Command::new(&prefix.wineboot_bin);
+        force_cmd
+            .args(["--end-session", "--shutdown", "--force"])
+            .env("WINEBOOT_HIDE_DIALOG", "1")
+            .env("NEODESK_END_SESSION_ACTION", ending_arg(ending))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        for (k, v) in &prefix.env {
+            force_cmd.env(k, v);
+        }
+        if let Ok(mut force_child) = force_cmd.spawn()
+            && wait_child_cancellable(&mut force_child, shared, Some(FORCE_FINISH_GRACE)).is_none()
+        {
+            return false;
+        }
+        return true;
     }
     true
 }
@@ -504,7 +563,7 @@ fn run_prefix_shutdown(index: usize, prefix: &WinePrefix, ending: Ending, shared
         kill_cmd.env(k, v);
     }
     if let Ok(mut child) = kill_cmd.spawn()
-        && wait_child_cancellable(&mut child, shared).is_none()
+        && wait_child_cancellable(&mut child, shared, Some(FLUSH_FORCE_GRACE)).is_none()
     {
         return;
     }
@@ -519,7 +578,7 @@ fn run_prefix_shutdown(index: usize, prefix: &WinePrefix, ending: Ending, shared
         wait_cmd.env(k, v);
     }
     if let Ok(mut child) = wait_cmd.spawn()
-        && wait_child_cancellable(&mut child, shared).is_none()
+        && wait_child_cancellable(&mut child, shared, Some(FLUSH_FORCE_GRACE)).is_none()
     {
         return;
     }
@@ -568,6 +627,7 @@ impl WineSessionEnd {
         let shared = Arc::new(SharedState {
             cancelled: AtomicBool::new(false),
             force_abort: AtomicBool::new(false),
+            force_continue: AtomicBool::new(false),
             prefixes: Mutex::new(initial),
         });
         let mut workers = Vec::with_capacity(prefixes.len());
@@ -630,8 +690,15 @@ impl WineSessionEnd {
         self.shared.cancelled.store(true, Ordering::SeqCst);
     }
 
-    /// Abort waiting immediately (used for *Log Out / Restart / Shut Down Anyway*), force-killing any helper
-    /// `wineboot`/`wineserver` subprocesses without sending `WM_ENDSESSION(FALSE)`.
+    /// Override any refusing Windows apps and let `wineboot` complete `WM_ENDSESSION(TRUE)`, console
+    /// `CTRL_LOGOFF_EVENT`/`CTRL_SHUTDOWN_EVENT` delivery, and registry hive flushing before the session exits
+    /// (used for *Log Out / Restart / Shut Down Anyway*).
+    pub fn force_continue(&self) {
+        self.shared.force_continue.store(true, Ordering::SeqCst);
+    }
+
+    /// Abort waiting immediately, force-killing any helper `wineboot`/`wineserver` subprocesses without sending
+    /// `WM_ENDSESSION(FALSE)`.
     pub fn abort(&self) {
         self.shared.force_abort.store(true, Ordering::SeqCst);
         self.shared.cancelled.store(true, Ordering::SeqCst);
@@ -819,6 +886,7 @@ mod tests {
         let shared = SharedState {
             cancelled: AtomicBool::new(false),
             force_abort: AtomicBool::new(false),
+            force_continue: AtomicBool::new(false),
             prefixes: Mutex::new(vec![PrefixProgress {
                 done: false,
                 started_at: Some(Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or_else(Instant::now)),
@@ -839,5 +907,56 @@ mod tests {
             runner.blockers().is_empty(),
             "structured wineboot must not list hidden apps without ShutdownBlockReasonCreate"
         );
+    }
+
+    #[test]
+    fn force_continue_sends_force_command_and_completes_clean_flush() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cmd_log = tmp.path().join("wineboot.cmd");
+        let fake_boot = tmp.path().join("fake-wineboot-blocker");
+        fs::write(
+            &fake_boot,
+            format!(
+                "#!/bin/sh\nprintf 'NEODESK_WINE_END:{{\"state\":\"ready\",\"pid\":0,\"name\":\"\",\"reason\":\"\"}}\\n'\nprintf 'NEODESK_WINE_END:{{\"state\":\"blocked\",\"pid\":9,\"name\":\"Blocker\",\"reason\":\"Hold\"}}\\n'\nread line\necho \"$line\" > {}\nprintf 'NEODESK_WINE_END:{{\"state\":\"clear\",\"pid\":9,\"name\":\"\",\"reason\":\"\"}}\\n'\nexit 0\n",
+                cmd_log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&fake_boot, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let fake_srv = tmp.path().join("fake-wineserver");
+        let srv_log = tmp.path().join("srv.log");
+        fs::write(&fake_srv, format!("#!/bin/sh\necho \"$1\" >> {}\nexit 0\n", srv_log.display())).unwrap();
+        fs::set_permissions(&fake_srv, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let dir = tmp.path().join("p-force");
+        fs::create_dir_all(&dir).unwrap();
+        let runner = WineSessionEnd::start(
+            vec![WinePrefix {
+                prefix_dir: dir.clone(),
+                wineboot_bin: fake_boot,
+                wineserver_bin: fake_srv,
+                env: vec![("WINEPREFIX".to_owned(), dir.to_string_lossy().into_owned())],
+                has_clients: true,
+                app_names: vec!["Blocker".to_owned()],
+            }],
+            Ending::LogOut,
+        );
+        let t0 = Instant::now();
+        while !runner.blockers().iter().any(|b| b.who == "Blocker") {
+            assert!(t0.elapsed() < Duration::from_secs(3), "expected blocker report");
+            thread::sleep(Duration::from_millis(20));
+        }
+        runner.force_continue();
+        let t1 = Instant::now();
+        while !runner.is_done() {
+            assert!(t1.elapsed() < Duration::from_secs(3), "expected force_continue to complete");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(fs::read_to_string(&cmd_log).unwrap().trim(), "force");
+        let srv = fs::read_to_string(&srv_log).unwrap();
+        assert!(srv.contains("-k") && srv.contains("-w"), "expected registry flush after force_continue: {srv}");
     }
 }

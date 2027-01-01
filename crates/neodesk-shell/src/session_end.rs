@@ -149,6 +149,8 @@ struct Under {
     wine: Option<WineSessionEnd>,
     /// Whether running Windows prefixes have already been discovered for this session-end attempt.
     wine_checked: bool,
+    /// The user chose *Anyway* while Windows apps were still running their end-session passes.
+    forcing: bool,
 }
 
 struct Inner {
@@ -251,8 +253,10 @@ impl SessionEnd {
     pub fn begin(&self, ending: Ending) {
         if let Some(under) = self.inner.under.borrow_mut().as_mut() {
             under.ending = ending;
-            self.inner.shown.borrow_mut().clear(); // the texts change
-            self.inner.insists.set(true);
+            if !under.forcing {
+                self.inner.shown.borrow_mut().clear(); // the texts change
+                self.inner.insists.set(true);
+            }
             return;
         }
         let windows = match windows_of(&compositor()) {
@@ -270,6 +274,7 @@ impl SessionEnd {
             closed: None,
             wine: None,
             wine_checked: false,
+            forcing: false,
         }));
         self.inner.shown.borrow_mut().clear();
         self.inner.fronted.replace(None);
@@ -304,6 +309,38 @@ impl SessionEnd {
         self.hide();
     }
 
+    fn finish_anyway(&self, ending: Ending) {
+        let pending_wine = {
+            let mut under_ref = self.inner.under.borrow_mut();
+            if let Some(under) = under_ref.as_mut() {
+                if !under.wine_checked {
+                    under.wine_checked = true;
+                    under.wine = WineSessionEnd::start_discovered(ending);
+                }
+                if let Some(wine) = &under.wine
+                    && !wine.is_done()
+                {
+                    under.ending = ending;
+                    under.forcing = true;
+                    wine.force_continue();
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if pending_wine {
+            // Let background Windows apps finish WM_ENDSESSION(TRUE) + console events and registry flush;
+            // `look()` invokes `power_actions::run_anyway` as soon as `wine.is_done()`.
+            self.hide();
+            return;
+        }
+        self.abort();
+        power_actions::run_anyway(ending.into());
+    }
+
     fn hide(&self) {
         self.inner.place.replace(None);
         self.inner.window.set_visible(false);
@@ -311,6 +348,23 @@ impl SessionEnd {
 
     /// See which apps are still open, and do what is next.
     fn look(&self) {
+        let forcing = {
+            let under = self.inner.under.borrow();
+            let Some(under) = under.as_ref() else { return };
+            if under.forcing {
+                Some((under.ending, under.wine.as_ref().is_none_or(WineSessionEnd::is_done)))
+            } else {
+                None
+            }
+        };
+        if let Some((ending, wine_done)) = forcing {
+            if wine_done {
+                self.inner.under.replace(None);
+                self.hide();
+                power_actions::run_anyway(ending.into());
+            }
+            return;
+        }
         let compositor = compositor();
         let windows = match windows_of(&compositor) {
             Ok(windows) => windows,
@@ -465,10 +519,7 @@ impl SessionEnd {
         go_on.set_tooltip_text(Some("What is not saved will be lost"));
         let weak = Rc::downgrade(&self.inner);
         go_on.connect_clicked(move |_| {
-            Self::with(&weak, |this| {
-                this.abort();
-                power_actions::run_anyway(ending.into());
-            });
+            Self::with(&weak, |this| this.finish_anyway(ending));
         });
         buttons.append(&go_on);
         body.append(&buttons);

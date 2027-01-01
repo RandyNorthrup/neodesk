@@ -503,6 +503,156 @@ def _check_console_shutdown_timeout(bins: WineBins, work: Path, exes: TestExes) 
         _kill_prefix(bins, env, pfx)
 
 
+def _wait_for_text(path: Path, needle: str, timeout_s: float = 10.0) -> str:
+    deadline = time.monotonic() + timeout_s
+    text = ""
+    while time.monotonic() < deadline:
+        if path.exists():
+            text = path.read_text(encoding="utf-8")
+            if needle in text:
+                return text
+        time.sleep(0.05)
+    _require(ok=False, detail=f"timed out waiting for {needle!r} in {path}: {text!r}")
+    return text
+
+
+def _check_force_stdin_completes_passes(bins: WineBins, work: Path, exes: TestExes) -> None:
+    """Verify stdin 'force' overrides blockers and completes Pass 2 (WM_ENDSESSION) and Pass 3 (console)."""
+    pfx = work / "pfx-force-stdin"
+    env = _wine_env(bins, pfx)
+    procs: list[subprocess.Popen[bytes]] = []
+    wb: subprocess.Popen[str] | None = None
+    try:
+        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
+        s_blk, s_ok, s_con = work / "state-fs-blk", work / "state-fs-ok", work / "state-fs-con"
+        for state_dir in (s_blk, s_ok, s_con):
+            state_dir.mkdir()
+        (s_blk / "visible").touch()
+        (s_blk / "refuse-no-reason").touch()
+        procs = [
+            subprocess.Popen([str(bins.wine), str(exes.gui64), "--tray", f"Z:{s_blk}"], env=env),  # noqa: S603
+            subprocess.Popen([str(bins.wine), str(exes.gui64), "--tray", f"Z:{s_ok}"], env=env),  # noqa: S603
+            subprocess.Popen([str(bins.wine), str(exes.con64), "--console", f"Z:{s_con}"], env=env),  # noqa: S603
+        ]
+        for state_dir in (s_blk, s_ok, s_con):
+            _wait_for_file(state_dir / "ready")
+
+        wb_env = dict(
+            env,
+            NEODESK_END_SESSION_REPORT="1",
+            NEODESK_END_SESSION_CANCEL_STDIN="1",
+            NEODESK_END_SESSION_ACTION="log-out",
+        )
+        wb = subprocess.Popen(  # noqa: S603
+            [str(bins.wineboot), "--end-session", "--shutdown"],
+            env=wb_env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if wb.stdin is None or wb.stdout is None:
+            _require(ok=False, detail="expected stdin/stdout pipes on wineboot")
+            return
+        report = _read_next_non_ready_report(wb.stdout)
+        _require(ok=report.get("state") == "blocked", detail=f"expected blocked before force: {report}")
+        wb.stdin.write("force\n")
+        wb.stdin.flush()
+        rc = wb.wait(timeout=15)
+        _require(ok=rc == 0, detail=f"expected rc=0 after stdin force, got {rc}")
+        for proc in procs:
+            proc.wait(timeout=5)
+        ev_ok = (s_ok / "events.log").read_text(encoding="utf-8")
+        ev_blk = (s_blk / "events.log").read_text(encoding="utf-8")
+        ev_con = (s_con / "events.log").read_text(encoding="utf-8")
+        _require(ok="WM_ENDSESSION wparam=1 " in ev_ok, detail=f"cooperative app missed WM_ENDSESSION(1): {ev_ok}")
+        _require(ok="WM_ENDSESSION wparam=1 " in ev_blk, detail=f"blocker missed WM_ENDSESSION(1): {ev_blk}")
+        _require(ok="CTRL_EVENT=5 " in ev_con, detail=f"console app missed CTRL_LOGOFF_EVENT after force: {ev_con}")
+    finally:
+        if wb is not None and wb.poll() is None:
+            wb.kill()
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+        _kill_prefix(bins, env, pfx)
+
+
+def _check_cancel_during_pending_query(bins: WineBins, work: Path, exes: TestExes) -> None:
+    """Verify Cancel while an app is still processing WM_QUERYENDSESSION delivers WM_ENDSESSION(0)."""
+    pfx = work / "pfx-pending-cancel"
+    env = _wine_env(bins, pfx)
+    p_slow: subprocess.Popen[bytes] | None = None
+    wb: subprocess.Popen[str] | None = None
+    try:
+        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
+        s_slow = work / "state-pending-slow"
+        s_slow.mkdir()
+        (s_slow / "sleep-query-ms").write_text("500\n", encoding="utf-8")
+        p_slow = subprocess.Popen([str(bins.wine), str(exes.gui64), "--tray", f"Z:{s_slow}"], env=env)  # noqa: S603
+        _wait_for_file(s_slow / "ready")
+        wb_env = dict(
+            env,
+            NEODESK_END_SESSION_REPORT="1",
+            NEODESK_END_SESSION_CANCEL_STDIN="1",
+            NEODESK_END_SESSION_ACTION="log-out",
+        )
+        wb = subprocess.Popen(  # noqa: S603
+            [str(bins.wineboot), "--end-session", "--shutdown"],
+            env=wb_env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if wb.stdin is None or wb.stdout is None:
+            _require(ok=False, detail="expected stdin/stdout pipes on wineboot")
+            return
+        _wait_for_file(s_slow / "events.log")
+        time.sleep(0.1)
+        wb.stdin.write("cancel\n")
+        wb.stdin.flush()
+        wb.stdin.close()
+        wb.wait(timeout=10)
+        _wait_for_text(s_slow / "events.log", "WM_ENDSESSION wparam=0 ")
+        _require(ok=p_slow.poll() is None, detail="pending-query app must remain running after Cancel")
+    finally:
+        if wb is not None and wb.poll() is None:
+            wb.kill()
+        if p_slow is not None and p_slow.poll() is None:
+            p_slow.kill()
+        _kill_prefix(bins, env, pfx)
+
+
+def _check_destroyed_window_during_query(bins: WineBins, work: Path, exes: TestExes) -> None:
+    """Verify a window destroyed during WM_QUERYENDSESSION does not trigger a phantom refusal."""
+    pfx = work / "pfx-destroy-query"
+    env = _wine_env(bins, pfx)
+    p_des: subprocess.Popen[bytes] | None = None
+    try:
+        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
+        s_des = work / "state-destroy-sec"
+        s_des.mkdir()
+        (s_des / "visible").touch()
+        (s_des / "two-windows").touch()
+        (s_des / "destroy-secondary-on-query").touch()
+        p_des = subprocess.Popen([str(bins.wine), str(exes.gui64), "--tray", f"Z:{s_des}"], env=env)  # noqa: S603
+        _wait_for_file(s_des / "ready")
+        res = subprocess.run(  # noqa: S603
+            [str(bins.wineboot), "--end-session", "--shutdown"],
+            env=dict(env, NEODESK_END_SESSION_REPORT="1", NEODESK_END_SESSION_ACTION="log-out"),
+            check=False,
+            timeout=10,
+        )
+        _require(ok=res.returncode == 0, detail=f"destroyed window must not block shutdown (rc={res.returncode})")
+        p_des.wait(timeout=5)
+        ev_des = (s_des / "events.log").read_text(encoding="utf-8")
+        _require(ok="WM_ENDSESSION wparam=1 " in ev_des, detail=f"surviving window missed WM_ENDSESSION(1): {ev_des}")
+    finally:
+        if p_des is not None and p_des.poll() is None:
+            p_des.kill()
+        _kill_prefix(bins, env, pfx)
+
+
 def run_suite(wine_path: str) -> None:
     """Build 64-bit and 32-bit GUI + pure console test programs and run all #434 session-end checks."""
     wine = Path(shutil.which(wine_path) or wine_path)
@@ -536,6 +686,9 @@ def run_suite(wine_path: str) -> None:
         _check_5s_timeouts(bins, work, exes)
         _check_console_logoff(bins, work, exes)
         _check_console_shutdown_timeout(bins, work, exes)
+        _check_force_stdin_completes_passes(bins, work, exes)
+        _check_cancel_during_pending_query(bins, work, exes)
+        _check_destroyed_window_during_query(bins, work, exes)
 
 
 def main() -> int:

@@ -359,6 +359,8 @@ static WCHAR g_reason_text[260];
 static DWORD g_sleep_query_ms = 0;
 static DWORD g_sleep_end_ms = 0;
 static BOOL g_post_quit = TRUE;
+static BOOL g_destroy_secondary_on_query = FALSE;
+static HWND g_secondary_hwnd = NULL;
 
 static void append_event(const char *line)
 {
@@ -448,6 +450,11 @@ static LRESULT CALLBACK tray_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         snprintf(line, sizeof(line), "WM_QUERYENDSESSION wparam=%lu lparam=0x%08lx blocking=%d tick=%lu",
                  (unsigned long)wparam, (unsigned long)lparam, g_blocking ? 1 : 0, (unsigned long)GetTickCount());
         append_event(line);
+        if (g_destroy_secondary_on_query && hwnd == g_secondary_hwnd)
+        {
+            DestroyWindow(hwnd);
+            return FALSE;
+        }
         if (g_sleep_query_ms > 0)
             Sleep(g_sleep_query_ms);
         if (g_blocking)
@@ -517,6 +524,8 @@ static int run_tray_app(const wchar_t *state_dir)
     }
     if (file_exists(L"no-post-quit"))
         g_post_quit = FALSE;
+    if (file_exists(L"destroy-secondary-on-query"))
+        g_destroy_secondary_on_query = TRUE;
     g_sleep_query_ms = read_file_u32(L"sleep-query-ms");
     g_sleep_end_ms = read_file_u32(L"sleep-end-ms");
 
@@ -532,8 +541,8 @@ static int run_tray_app(const wchar_t *state_dir)
 
     if (file_exists(L"two-windows"))
     {
-        CreateWindowExW(0, wc.lpszClassName, L"Tray Backup Secondary", style,
-                        0, 0, 200, 120, NULL, NULL, wc.hInstance, NULL);
+        g_secondary_hwnd = CreateWindowExW(0, wc.lpszClassName, L"Tray Backup Secondary", style,
+                                           0, 0, 200, 120, NULL, NULL, wc.hInstance, NULL);
     }
 
     if (g_blocking && pCreate && g_reason_text[0])
