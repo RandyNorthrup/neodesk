@@ -951,8 +951,8 @@ fn open_target_with_policy(
 /// `fallback` when user systemd is unavailable or spawning `systemd-run` fails.
 ///
 /// Account restriction denials ([`io::ErrorKind::PermissionDenied`]) and missing default handlers
-/// ([`io::ErrorKind::Unsupported`], [`io::ErrorKind::NotFound`]) are always enforced before any launch
-/// attempt and never fall back to `fallback`.
+/// ([`io::ErrorKind::Unsupported`]) are always enforced before any launch attempt and never fall back
+/// to `fallback`.
 ///
 /// # Errors
 /// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions,
