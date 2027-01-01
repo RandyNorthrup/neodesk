@@ -63,9 +63,9 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 
 | Shortcut | Command | Action |
 |---|---|---|
-| `Super` (tap) | `neodesk dock toggle` | Wake / toggle Arc Burst Dock |
+| `Super` (tap) / `Ctrl + Esc` | `neodesk dock toggle` | Wake / toggle Arc Burst Dock |
 | `Super + H` / `Super + F1` | `neodesk shortcuts` | Toggle live searchable Keyboard Shortcuts & Help Overlay |
-| `Super + Space` / `XF86LaunchB` | `neodesk launcher` | Toggle Spotlight Launcher |
+| `Super + Space` / `Super + S` / `XF86LaunchB` | `neodesk launcher` | Toggle Spotlight Launcher |
 | `Alt + Tab` / `Alt + Shift + Tab` | `@switch-windows` / `@switch-windows back` | Switch to the last used window when `Alt` is let go; each further `Tab` goes one window on. Hold `Alt` a moment to see the Window Switcher |
 | `Super + Tab` / `F3` (`XF86LaunchA`) | `neodesk switcher` | Toggle Window Switcher with live thumbnails |
 | `Super + Return` / `Super + Q` | `neodesk terminal` | Open native frosted-glass Terminal (`Ctrl+Shift+P` for PowerShell 7) |
@@ -80,13 +80,18 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 | `Super + 1–9` | `@workspace` | Swap workspace with another monitor or park current workspace in background |
 | `Super + Shift + 1–9` | `@move-to-workspace` | Move focused window to workspace `1–9` |
 | `Super + Alt + M` / Click Open Top Bar | `neodesk bar menubar toggle` | Toggle Top Bar Slide-Out Menu Bar & Smart Widget Strip (hold `Shift` on app menu bar to flip; click right-side `⚙` gear to customize widgets & Left/Center/Right alignment) |
-| `Super + Shift + V` | `neodesk clipboard` | Open Clipboard History |
+| `Super + I` | `neodesk settings` | Open Settings |
+| `Super + U` | `neodesk settings accessibility` | Open the Accessibility page of Settings |
+| `Super + V` / `Super + Shift + V` | `neodesk clipboard` | Open Clipboard History |
 | `Super + Ctrl + V` | `neodesk clipboard type` | Type current clipboard directly into the focused window |
+| `Super + .` / `Super + ;` | `neodesk emoji` | Open the Emoji & Symbol Picker |
+| `Super + Shift + C` | `neodesk color-picker` | Pick a color from the screen |
 | `Super + Ctrl + K` | `neodesk keyboard` | Toggle On-Screen Keyboard (5 layouts + full-color Emoji flip) |
-| `Ctrl + Alt + Delete` | `neodesk task-manager` | Open 7-tab Task Manager |
-| `Alt + Shift + Super + 3` | `neodesk screenshot screen` | Capture full screen |
-| `Alt + Shift + Super + 4` | `neodesk screenshot selection` | Freeze screen for region / Space window pick |
+| `Ctrl + Alt + Delete` / `Ctrl + Shift + Esc` | `neodesk task-manager` | Open 7-tab Task Manager |
+| `Alt + Shift + Super + 3` / `Super + Print` | `neodesk screenshot screen` | Capture full screen |
+| `Alt + Shift + Super + 4` / `Super + Shift + S` | `neodesk screenshot selection` | Freeze screen for region / Space window pick |
+| `Alt + Print` | `neodesk screenshot window` | Capture the active window |
 | `Alt + Shift + Super + 5` / `Print` | `neodesk screenshot toolbar` | Open full capture & recording toolbar |
 | `Power Key` (`XF86PowerOff`) | `neodesk power-menu` | Open Lock / Sleep / Restart / Shut down / Log out |
 
-*(Additional surfaces like `neodesk apps`, `neodesk overview`, `neodesk settings` (24 pages), `neodesk emoji`, and `neodesk colour-picker` are accessible from the Dock, Spotlight Launcher, or custom bindings in `~/.config/neodesk/shortcuts.toml`.)*
+*(Additional surfaces like `neodesk apps` and `neodesk overview` are accessible from the Dock, Spotlight Launcher, or custom bindings in `~/.config/neodesk/shortcuts.toml`.)*

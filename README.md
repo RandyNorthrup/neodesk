@@ -304,24 +304,26 @@ Reboot or log out and choose **NeoDesk** on the login screen — the First-Run S
 
 | Command | Default Key | What It Does |
 |---|---|---|
-| `neodesk launcher [QUERY]` | `Super+Space` / `XF86LaunchB` | Spotlight Launcher (apps, FTS5 files, BigInt math, unit conversion, windows) |
+| `neodesk launcher [QUERY]` | `Super+Space` / `Super+S` / `XF86LaunchB` | Spotlight Launcher (apps, FTS5 files, BigInt math, unit conversion, windows) |
 | `neodesk shortcuts [toggle\|open\|close]` | `Super+H` / `Super+F1` | Live searchable Keyboard Shortcuts &amp; Help overlay reflecting `shortcuts.toml` |
 | `neodesk game-mode [toggle\|on\|off\|status]` | `Super+G` | Toggle NeoDesk Game Mode (VRR, direct scanout, low latency, OLED empty-screen blackout + OSD) |
-| `neodesk dock wake` / `toggle` | `Super` (tap) | Wake the orb or open/close the Arc Burst Dock |
+| `neodesk dock wake` / `toggle` | `Super` (tap) / `Ctrl+Esc` | Wake the orb or open/close the Arc Burst Dock |
 | `neodesk switcher [--view grid\|list\|gallery]` | `Super+Tab` / `XF86LaunchA`, or hold `Alt+Tab` | Open Window Switcher with live thumbnails |
 | `neodesk snap [open\|left\|right\|...]` | `Super+Alt+S` | Visual Window Snap Zones (`1–8`) or immediate window snap |
 | `neodesk explorer [PATH...]` | `Super+E` / `Super+F` | Open Dual-Pane File Explorer |
 | `neodesk terminal` | `Super+Return` / `Super+Q` | Open native frosted-glass PTY Terminal (`Ctrl+Shift+P` for PowerShell 7) |
-| `neodesk task-manager [TAB]` | `Ctrl+Alt+Delete` | Open 7-tab Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
+| `neodesk task-manager [TAB]` | `Ctrl+Alt+Delete` / `Ctrl+Shift+Esc` | Open 7-tab Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
 | `neodesk keyboard [toggle\|flip\|position ...]` | `Super+Ctrl+K` | Toggle resizable tiled Wayland On-Screen &amp; Full-Color Emoji Keyboard (5 layouts) |
-| `neodesk clipboard [toggle\|type\|list\|clear]` | `Super+Shift+V` / `Super+Ctrl+V` | Open `0600` SQLite Clipboard History (`Super+Shift+V`), or type clipboard into any window (`Super+Ctrl+V`) |
+| `neodesk clipboard [toggle\|type\|list\|clear]` | `Super+V` / `Super+Ctrl+V` | Open `0600` SQLite Clipboard History (`Super+V` or `Super+Shift+V`), or type clipboard into any window (`Super+Ctrl+V`) |
 | `neodesk bar menubar toggle` | `Super+Alt+M` / Top Bar Click | Toggle the 30 px Top Bar Slide-Out Menu Bar &amp; Smart Widget Strip (`⚙` gear customizes widgets &amp; alignment) |
-| `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | `Alt+Shift+Super+3/4/5`, `Print` | macOS-style screenshots (region, window, freehand lasso, inline annotate/crop) &amp; screen recording |
+| `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | `Alt+Shift+Super+3/4/5`, `Super+Shift+S`, `Print`, `Super+Print`, `Alt+Print` | Screenshots (region, window, freehand lasso, inline annotate/crop) &amp; screen recording |
 | `neodesk osd ACTION` | Media / Brightness / Vol keys | Hardware action + frosted-glass OSD card |
 | `neodesk power-menu` | `XF86PowerOff` | Lock, Sleep, Restart, Shut down, Log out (`Super+L` locks immediately) |
 | `neodesk session {log-out\|restart\|shut-down}` | `Super+Shift+E` logs out | Every app closes first; one with unsaved work asks what to do with it |
-| `neodesk apps` / `overview` / `emoji` / `colour-picker` | Dock / Launcher *(customizable in `shortcuts.toml`)* | All Applications, Workspace Overview, Emoji Picker, or Screen Colour Picker |
-| `neodesk settings [PAGE]` | Dock / Launcher / Bar | Open Settings (24 hardware-adaptive pages including `maintenance`, `keyboard`, `datetime`, `gaming`) |
+| `neodesk emoji` | `Super+.` / `Super+;` | Emoji &amp; Symbol Picker |
+| `neodesk color-picker` | `Super+Shift+C` | Pick a color from the screen (hex, RGB, HSL) |
+| `neodesk apps` / `overview` | Dock / Launcher *(customizable in `shortcuts.toml`)* | All Applications or Workspace Overview |
+| `neodesk settings [PAGE]` | `Super+I`, `Super+U` (`accessibility`) | Open Settings (24 hardware-adaptive pages including `maintenance`, `keyboard`, `datetime`, `gaming`) |
 | `neodesk devices [toggle\|open\|close\|scan\|list]` | Launcher / Settings | Open native Windows-style Device Manager, rescan hardware, or list devices (`--all`, `--json`) |
 | `neodesk accounts {list\|sign-in\|sync\|add-event\|reminders\|add-reminder\|...}` | Settings / Clock Flyout | Manage Google, Microsoft &amp; Apple accounts, OAuth sign-in, bidirectional calendar sync &amp; native Reminders |
 | `neodesk diag [--markdown\|--copy\|--hardware\|--app NAME\|--bundle]` | Compat Hub / CLI | Dump privacy-sanitized OS, GPU, hardware &amp; app diagnostics for troubleshooting &amp; reports |

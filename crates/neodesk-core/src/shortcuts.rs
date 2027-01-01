@@ -162,7 +162,7 @@ fn normalize_key_name(raw: &str) -> Result<String, ShortcutError> {
 }
 
 /// What a shortcut executes when triggered.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Action {
     /// Minimise the focused window into the Dock.
     MinimiseFocused,
@@ -205,7 +205,7 @@ pub enum Action {
 }
 
 /// Cardinal focus/move direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
     /// Focus left neighbour.
     Left,
@@ -414,6 +414,19 @@ impl ShortcutSet {
         push("media-pause", "Pause Media", "XF86AudioPause", false, "neodesk osd media-play-pause");
         push("media-stop", "Stop Media", "XF86AudioStop", false, "neodesk osd media-stop");
         push("media-next", "Next Track", "XF86AudioNext", false, "neodesk osd media-next");
+        // The shortcuts of Windows for what NeoDesk has under a shortcut of its own, or under none (#446).
+        push("dock-toggle-ctrl-esc", "Toggle Dock", "Ctrl+Escape", false, "neodesk dock toggle");
+        push("launcher-s", "Open Launcher", "Super+s", false, "neodesk launcher");
+        push("task-manager-ctrl-shift-esc", "Open Task Manager", "Ctrl+Shift+Escape", false, "neodesk task-manager");
+        push("settings", "Open Settings", "Super+i", false, "neodesk settings");
+        push("accessibility", "Open Accessibility Settings", "Super+u", false, "neodesk settings accessibility");
+        push("clipboard-v", "Open Clipboard History", "Super+v", false, "neodesk clipboard toggle");
+        push("emoji", "Open Emoji & Symbol Picker", "Super+period", false, "neodesk emoji");
+        push("emoji-semicolon", "Open Emoji & Symbol Picker", "Super+semicolon", false, "neodesk emoji");
+        push("color-picker", "Pick a Color from the Screen", "Super+Shift+c", false, "neodesk color-picker");
+        push("screenshot-selection-s", "Screenshot Selection", "Super+Shift+s", false, "neodesk screenshot selection");
+        push("screenshot-screen-print", "Screenshot Screen", "Super+Print", false, "neodesk screenshot screen");
+        push("screenshot-window", "Screenshot Window", "Alt+Print", false, "neodesk screenshot window");
         push("alt-tab", "Switch Windows", "Alt+Tab", false, "@switch-windows");
         push("alt-shift-tab", "Switch Windows (Reverse)", "Alt+Shift+Tab", false, "@switch-windows back");
         push("super-tab", "Window Overview", "Super+Tab", false, "neodesk switcher");
@@ -687,6 +700,29 @@ mod tests {
     }
 
     #[test]
+    fn the_shortcuts_of_windows_work_too() {
+        let defaults = ShortcutSet::defaults();
+        for (modifiers, key, command) in [
+            (Modifiers::CTRL | Modifiers::SHIFT, "Escape", "neodesk task-manager"),
+            (Modifiers::CTRL, "Escape", "neodesk dock toggle"),
+            (Modifiers::SUPER, "i", "neodesk settings"),
+            (Modifiers::SUPER, "u", "neodesk settings accessibility"),
+            (Modifiers::SUPER, "s", "neodesk launcher"),
+            (Modifiers::SUPER, "v", "neodesk clipboard toggle"),
+            (Modifiers::SUPER, "period", "neodesk emoji"),
+            (Modifiers::SUPER, "semicolon", "neodesk emoji"),
+            // with Shift, a letter comes as a capital
+            (Modifiers::SUPER_SHIFT, "S", "neodesk screenshot selection"),
+            (Modifiers::SUPER_SHIFT, "C", "neodesk color-picker"),
+            (Modifiers::SUPER, "Print", "neodesk screenshot screen"),
+            (Modifiers::ALT, "Print", "neodesk screenshot window"),
+        ] {
+            let found = defaults.match_input(modifiers, key, false).map(|shortcut| shortcut.action.to_spec());
+            assert_eq!(found.as_deref(), Some(command), "{modifiers:?} {key}");
+        }
+    }
+
+    #[test]
     fn defaults_follow_the_owner_key_scheme() {
         let d = ShortcutSet::defaults();
         let action = |m: Modifiers, key: &str| d.match_input(m, key, false).map(|s| s.action.to_spec());
@@ -698,7 +734,7 @@ mod tests {
         assert_eq!(action(Modifiers::ALT, "F4").as_deref(), Some("@close-window"));
         assert_eq!(action(Modifiers::SUPER, "g").as_deref(), Some("neodesk game-mode toggle"));
         assert_eq!(action(Modifiers::CTRL | Modifiers::ALT, "Delete").as_deref(), Some("neodesk task-manager"));
-        assert!(action(Modifiers::SUPER, "s").is_none(), "Task Manager uses Ctrl+Alt+Delete");
+        assert_eq!(action(Modifiers::SUPER, "s").as_deref(), Some("neodesk launcher"), "not Task Manager anymore");
         assert_eq!(action(Modifiers::ALT, "Tab").as_deref(), Some("@switch-windows"));
         assert_eq!(action(Modifiers::ALT | Modifiers::SHIFT, "Tab").as_deref(), Some("@switch-windows back"));
         assert_eq!(action(Modifiers::SUPER, "Tab").as_deref(), Some("neodesk switcher"));
@@ -723,7 +759,6 @@ mod tests {
         assert_eq!(action(screen, "4").as_deref(), Some("neodesk screenshot selection"));
         assert_eq!(action(screen, "5").as_deref(), Some("neodesk screenshot toolbar"));
         assert_eq!(action(Modifiers::NONE, "Print").as_deref(), Some("neodesk screenshot toolbar"));
-        assert!(action(Modifiers::SUPER, "v").is_none(), "floating has no key");
         assert!(action(Modifiers::SUPER, "m").is_none(), "minimize has no key — use workspace parking");
     }
 

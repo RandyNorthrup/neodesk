@@ -839,7 +839,7 @@ fn build_step_ready(state: &Rc<SetupWindow>) -> gtk::Box {
         ("Super + Space", "Open Universal Launcher"),
         ("Super + 1–9", "Swap or Park Workspaces Across Monitors"),
         ("Super + Alt + M", "Toggle Top Bar Slide-Out App Menu"),
-        ("Super + Shift + V", "Open Clipboard History"),
+        ("Super + V", "Open Clipboard History"),
         ("Super + Ctrl + V", "Type Clipboard Directly into Any Window"),
         ("Print", "Screenshot & Screen Recording"),
     ] {
