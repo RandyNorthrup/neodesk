@@ -61,7 +61,7 @@ const FORWARDED_ENV_KEYS: &[&str] = &[
 const FALLBACK_BUSY_AFTER: Duration = Duration::from_millis(800);
 const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(20);
 /// Maximum time given to `wineboot` to deliver `WM_ENDSESSION(FALSE)` on user Cancel before force-killing it.
-const CANCEL_GRACE: Duration = Duration::from_millis(300);
+const CANCEL_GRACE: Duration = Duration::from_millis(800);
 
 /// A running Wine prefix discovered from `/proc`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,6 +334,7 @@ struct PrefixProgress {
     started_at: Option<Instant>,
     reported: BTreeMap<u32, Blocker>,
     fallback_names: Vec<String>,
+    structured_protocol: bool,
     flushing: bool,
 }
 
@@ -406,6 +407,10 @@ fn apply_report_line(index: usize, line: &str, ending: Ending, shared: &SharedSt
     let Some(slot) = guard.get_mut(index) else {
         return;
     };
+    slot.structured_protocol = true;
+    if report.state == "ready" {
+        return;
+    }
     if report.state == "clear" {
         slot.reported.remove(&report.pid);
         return;
@@ -556,6 +561,7 @@ impl WineSessionEnd {
                 started_at: Some(now),
                 reported: BTreeMap::new(),
                 fallback_names: p.app_names.clone(),
+                structured_protocol: false,
                 flushing: false,
             })
             .collect();
@@ -601,15 +607,17 @@ impl WineSessionEnd {
             if slot.started_at.is_some_and(|t| t.elapsed() >= FALLBACK_BUSY_AFTER) {
                 if slot.flushing {
                     out.push(Blocker { who: "Background apps".to_owned(), why: "Saving data before exit".to_owned() });
-                } else if !slot.fallback_names.is_empty() {
-                    for name in &slot.fallback_names {
-                        out.push(Blocker { who: name.clone(), why: "Closing in the background".to_owned() });
+                } else if !slot.structured_protocol {
+                    if slot.fallback_names.is_empty() {
+                        out.push(Blocker {
+                            who: "Background apps".to_owned(),
+                            why: "Closing in the background".to_owned(),
+                        });
+                    } else {
+                        for name in &slot.fallback_names {
+                            out.push(Blocker { who: name.clone(), why: "Closing in the background".to_owned() });
+                        }
                     }
-                } else {
-                    out.push(Blocker {
-                        who: "Background apps".to_owned(),
-                        why: "Closing in the background".to_owned(),
-                    });
                 }
             }
         }
@@ -804,5 +812,32 @@ mod tests {
         let cancel_t0 = Instant::now();
         hung_runner.cancel();
         assert!(cancel_t0.elapsed() < Duration::from_millis(500), "cancel() must return immediately");
+    }
+
+    #[test]
+    fn structured_ready_handshake_omits_hidden_no_reason_apps_from_panel() {
+        let shared = SharedState {
+            cancelled: AtomicBool::new(false),
+            force_abort: AtomicBool::new(false),
+            prefixes: Mutex::new(vec![PrefixProgress {
+                done: false,
+                started_at: Some(Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or_else(Instant::now)),
+                reported: BTreeMap::new(),
+                fallback_names: vec!["HiddenHelper".to_owned()],
+                structured_protocol: false,
+                flushing: false,
+            }]),
+        };
+        apply_report_line(
+            0,
+            r#"NEODESK_WINE_END:{"state":"ready","pid":0,"name":"","reason":""}"#,
+            Ending::LogOut,
+            &shared,
+        );
+        let runner = WineSessionEnd { shared: Arc::new(shared), workers: Mutex::new(Vec::new()) };
+        assert!(
+            runner.blockers().is_empty(),
+            "structured wineboot must not list hidden apps without ShutdownBlockReasonCreate"
+        );
     }
 }

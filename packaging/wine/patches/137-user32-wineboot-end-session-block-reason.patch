@@ -1,3 +1,46 @@
+diff --git a/dlls/kernelbase/console.c b/dlls/kernelbase/console.c
+index f980597..ae7c7f6 100644
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -564,7 +564,7 @@ DWORD WINAPI CtrlRoutine( void *arg )
+         if (caught_by_dbg) return 0;
+     }
+ 
+-    if (NtCurrentTeb()->Peb->ProcessParameters->ConsoleFlags & 1) return 0;
++    if (event == CTRL_C_EVENT && (NtCurrentTeb()->Peb->ProcessParameters->ConsoleFlags & 1)) return 0;
+ 
+     RtlEnterCriticalSection( &console_section );
+     for (handler = ctrl_handlers; handler; handler = handler->next)
+@@ -572,6 +572,8 @@ DWORD WINAPI CtrlRoutine( void *arg )
+         if (handler->func( event )) break;
+     }
+     RtlLeaveCriticalSection( &console_section );
++    if (event == CTRL_LOGOFF_EVENT || event == CTRL_SHUTDOWN_EVENT)
++        RtlExitUserProcess( 0 );
+     return 1;
+ }
+ 
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+index 9abb262..373d68c 100644
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -767,6 +767,16 @@ static void invoke_system_apc( const union apc_call *call, union apc_result *res
+         if (!self) NtClose( wine_server_ptr_handle(call->dup_handle.dst_process) );
+         break;
+     }
++    case APC_CONSOLE_CTRL:
++        if (p__wine_ctrl_routine)
++        {
++            HANDLE handle;
++            if (!NtCreateThreadEx( &handle, THREAD_ALL_ACCESS, NULL, NtCurrentProcess(),
++                                   p__wine_ctrl_routine, (void *)(ULONG_PTR)call->console_ctrl.event,
++                                   0, 0, 0, 0, NULL ))
++                NtClose( handle );
++        }
++        break;
+     default:
+         server_protocol_error( "get_apc_request: bad type %d\n", call->type );
+         break;
 diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
 index b6e09bf..09be9c6 100644
 --- a/dlls/user32/user32.spec
@@ -38,6 +81,46 @@ index 2fbf8b5..e4100c1 100644
  }
  
  const char *SPY_GetMsgName( UINT msg, HWND hwnd )
+diff --git a/dlls/win32u/win32syscalls.h b/dlls/win32u/win32syscalls.h
+index 7495106..7a04187 100644
+--- a/dlls/win32u/win32syscalls.h
++++ b/dlls/win32u/win32syscalls.h
+@@ -1472,9 +1472,9 @@
+     SYSCALL_ENTRY( 0x15bc, NtUserShowSystemCursor, 0 ) \
+     SYSCALL_ENTRY( 0x15bd, NtUserShowWindow, 8 ) \
+     SYSCALL_ENTRY( 0x15be, NtUserShowWindowAsync, 8 ) \
+-    SYSCALL_ENTRY( 0x15bf, NtUserShutdownBlockReasonCreate, 0 ) \
+-    SYSCALL_ENTRY( 0x15c0, NtUserShutdownBlockReasonQuery, 0 ) \
+-    SYSCALL_ENTRY( 0x15c1, NtUserShutdownReasonDestroy, 0 ) \
++    SYSCALL_ENTRY( 0x15bf, NtUserShutdownBlockReasonCreate, 12 ) \
++    SYSCALL_ENTRY( 0x15c0, NtUserShutdownBlockReasonQuery, 12 ) \
++    SYSCALL_ENTRY( 0x15c1, NtUserShutdownReasonDestroy, 4 ) \
+     SYSCALL_ENTRY( 0x15c2, NtUserSignalRedirectionStartComplete, 0 ) \
+     SYSCALL_ENTRY( 0x15c3, NtUserSlicerControl, 0 ) \
+     SYSCALL_ENTRY( 0x15c4, NtUserSoundSentry, 0 ) \
+@@ -3014,9 +3014,9 @@
+     SYSCALL_ENTRY( 0x15bc, NtUserShowSystemCursor, 0 ) \
+     SYSCALL_ENTRY( 0x15bd, NtUserShowWindow, 16 ) \
+     SYSCALL_ENTRY( 0x15be, NtUserShowWindowAsync, 16 ) \
+-    SYSCALL_ENTRY( 0x15bf, NtUserShutdownBlockReasonCreate, 0 ) \
+-    SYSCALL_ENTRY( 0x15c0, NtUserShutdownBlockReasonQuery, 0 ) \
+-    SYSCALL_ENTRY( 0x15c1, NtUserShutdownReasonDestroy, 0 ) \
++    SYSCALL_ENTRY( 0x15bf, NtUserShutdownBlockReasonCreate, 24 ) \
++    SYSCALL_ENTRY( 0x15c0, NtUserShutdownBlockReasonQuery, 24 ) \
++    SYSCALL_ENTRY( 0x15c1, NtUserShutdownReasonDestroy, 8 ) \
+     SYSCALL_ENTRY( 0x15c2, NtUserSignalRedirectionStartComplete, 0 ) \
+     SYSCALL_ENTRY( 0x15c3, NtUserSlicerControl, 0 ) \
+     SYSCALL_ENTRY( 0x15c4, NtUserSoundSentry, 0 ) \
+@@ -4094,9 +4094,6 @@
+     SYSCALL_STUB( NtUserShellSetWindowPos ) \
+     SYSCALL_STUB( NtUserShowStartGlass ) \
+     SYSCALL_STUB( NtUserShowSystemCursor ) \
+-    SYSCALL_STUB( NtUserShutdownBlockReasonCreate ) \
+-    SYSCALL_STUB( NtUserShutdownBlockReasonQuery ) \
+-    SYSCALL_STUB( NtUserShutdownReasonDestroy ) \
+     SYSCALL_STUB( NtUserSignalRedirectionStartComplete ) \
+     SYSCALL_STUB( NtUserSlicerControl ) \
+     SYSCALL_STUB( NtUserSoundSentry ) \
 diff --git a/dlls/win32u/win32u.spec b/dlls/win32u/win32u.spec
 index d952c8d..973baf9 100644
 --- a/dlls/win32u/win32u.spec
@@ -229,6 +312,117 @@ index d256fc5..293dc5d 100644
  W32KAPI BOOL    WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT winini );
  W32KAPI BOOL    WINAPI NtUserSystemParametersInfoForDpi( UINT action, UINT val, PVOID ptr, UINT winini, UINT dpi );
  W32KAPI BOOL    WINAPI NtUserSwitchDesktop( HDESK desktop );
+diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
+index 17189ef..042b853 100644
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -486,7 +486,8 @@ enum apc_type
+     APC_MAP_VIEW_EX,
+     APC_UNMAP_VIEW,
+     APC_CREATE_THREAD,
+-    APC_DUP_HANDLE
++    APC_DUP_HANDLE,
++    APC_CONSOLE_CTRL
+ };
+ 
+ struct user_apc
+@@ -624,6 +625,11 @@ union apc_call
+         unsigned int     attributes;
+         unsigned int     options;
+     } dup_handle;
++    struct
++    {
++        enum apc_type    type;
++        unsigned int     event;
++    } console_ctrl;
+ };
+ 
+ union apc_result
+@@ -6395,6 +6401,51 @@ struct set_fd_dos_attrib_reply
+ };
+ 
+ 
++
++struct set_window_shutdown_reason_request
++{
++    struct request_header __header;
++    user_handle_t  handle;
++    unsigned int   mode;
++    /* VARARG(reason,unicode_str); */
++    char __pad_20[4];
++};
++struct set_window_shutdown_reason_reply
++{
++    struct reply_header __header;
++};
++
++
++
++struct get_window_shutdown_reason_request
++{
++    struct request_header __header;
++    user_handle_t  handle;
++    unsigned int   zero_buf;
++    char __pad_20[4];
++};
++struct get_window_shutdown_reason_reply
++{
++    struct reply_header __header;
++    data_size_t    length;
++    /* VARARG(reason,unicode_str); */
++    char __pad_12[4];
++};
++
++
++
++struct send_console_shutdown_request
++{
++    struct request_header __header;
++    unsigned int   event;
++};
++struct send_console_shutdown_reply
++{
++    struct reply_header __header;
++    /* VARARG(pids,uints); */
++};
++
++
+ enum request
+ {
+     REQ_new_process,
+@@ -6714,6 +6765,9 @@ enum request
+     REQ_release_kept_inproc_sync,
+     REQ_set_fd_archive_state,
+     REQ_set_fd_dos_attrib,
++    REQ_set_window_shutdown_reason,
++    REQ_get_window_shutdown_reason,
++    REQ_send_console_shutdown,
+     REQ_NB_REQUESTS
+ };
+ 
+@@ -7038,6 +7092,9 @@ union generic_request
+     struct release_kept_inproc_sync_request release_kept_inproc_sync_request;
+     struct set_fd_archive_state_request set_fd_archive_state_request;
+     struct set_fd_dos_attrib_request set_fd_dos_attrib_request;
++    struct set_window_shutdown_reason_request set_window_shutdown_reason_request;
++    struct get_window_shutdown_reason_request get_window_shutdown_reason_request;
++    struct send_console_shutdown_request send_console_shutdown_request;
+ };
+ union generic_reply
+ {
+@@ -7360,8 +7417,11 @@ union generic_reply
+     struct release_kept_inproc_sync_reply release_kept_inproc_sync_reply;
+     struct set_fd_archive_state_reply set_fd_archive_state_reply;
+     struct set_fd_dos_attrib_reply set_fd_dos_attrib_reply;
++    struct set_window_shutdown_reason_reply set_window_shutdown_reason_reply;
++    struct get_window_shutdown_reason_reply get_window_shutdown_reason_reply;
++    struct send_console_shutdown_reply send_console_shutdown_reply;
+ };
+ 
+-#define SERVER_PROTOCOL_VERSION 951
++#define SERVER_PROTOCOL_VERSION 953
+ 
+ #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
 diff --git a/include/winuser.h b/include/winuser.h
 index b84ffeb..65a3636 100644
 --- a/include/winuser.h
@@ -242,7 +436,7 @@ index b84ffeb..65a3636 100644
  WINUSERAPI BOOL        WINAPI SubtractRect(LPRECT,const RECT*,const RECT*);
  WINUSERAPI BOOL        WINAPI SwapMouseButton(BOOL);
 diff --git a/programs/wineboot/shutdown.c b/programs/wineboot/shutdown.c
-index 335eaa8..b83dc2b 100644
+index 335eaa8..c3ab65e 100644
 --- a/programs/wineboot/shutdown.c
 +++ b/programs/wineboot/shutdown.c
 @@ -1,5 +1,6 @@
@@ -252,7 +446,7 @@ index 335eaa8..b83dc2b 100644
   *
   * This library is free software; you can redistribute it and/or
   * modify it under the terms of the GNU Lesser General Public
-@@ -17,10 +18,13 @@
+@@ -17,43 +18,56 @@
   */
  
  #include <stdarg.h>
@@ -260,25 +454,71 @@ index 335eaa8..b83dc2b 100644
  #include <stdlib.h>
 +#include <string.h>
  
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
  #include "windef.h"
  #include "winbase.h"
++#include "wincon.h"
 +#include "winnls.h"
  #include "winuser.h"
++#include "winternl.h"
  #include "tlhelp32.h"
+-
++#include "wine/server.h"
+ #include "wine/debug.h"
+-
+ #include "resource.h"
  
-@@ -31,6 +35,11 @@
  WINE_DEFAULT_DEBUG_CHANNEL(wineboot);
  
  #define MESSAGE_TIMEOUT     5000
 +#define REPORT_BUSY_MS      400
++#define POLL_SLICE_MS       50
 +#define BLOCK_POLL_MS       200
-+#define CANCEL_MSG_TIMEOUT  250
-+#define EXIT_GRACE_MS       200
++#define CANCEL_MSG_TIMEOUT  500
++#define EXIT_GRACE_MS       20
 +#define MAX_REASON_BUF      260
++#define MAX_CONSOLE_PIDS    256
  
  struct window_info
  {
-@@ -66,9 +75,9 @@ static int __cdecl cmp_window( const void *ptr1, const void *ptr2 )
+-    HWND  hwnd;
++    HWND hwnd;
+     DWORD pid;
+     DWORD tid;
+ };
+ 
++static struct window_info *windows;
+ static UINT win_count;
+ static UINT win_max;
+-static struct window_info *windows;
+ static DWORD desktop_pid;
+ 
+-/* store a new window; callback for EnumWindows */
++/* callback for EnumWindows */
+ static BOOL CALLBACK enum_proc( HWND hwnd, LPARAM lp )
+ {
+-    if (win_count >= win_max)
++    if (win_count == win_max)
+     {
+-        UINT new_count = win_max * 2;
+-        struct window_info *new_win = realloc( windows, new_count * sizeof(windows[0]) );
++        UINT new_max = win_max ? win_max * 2 : 32;
++        struct window_info *new_win = realloc( windows, new_max * sizeof(*windows) );
+         if (!new_win) return FALSE;
+         windows = new_win;
+-        win_max = new_count;
++        win_max = new_max;
+     }
+     windows[win_count].hwnd = hwnd;
+     windows[win_count].tid = GetWindowThreadProcessId( hwnd, &windows[win_count].pid );
+@@ -61,274 +75,850 @@ static BOOL CALLBACK enum_proc( HWND hwnd, LPARAM lp )
+     return TRUE;
+ }
+ 
+-/* compare two window info structures; callback for qsort */
++/* compare two window info structures to sort by pid and tid */
+ static int __cdecl cmp_window( const void *ptr1, const void *ptr2 )
  {
      const struct window_info *info1 = ptr1;
      const struct window_info *info2 = ptr2;
@@ -291,7 +531,19 @@ index 335eaa8..b83dc2b 100644
  }
  
  /* build the list of all windows (FIXME: handle multiple desktops) */
-@@ -87,7 +96,7 @@ static BOOL get_all_windows(void)
+ static BOOL get_all_windows(void)
+ {
+     win_count = 0;
+-    win_max = 16;
+-    windows = malloc( win_max * sizeof(windows[0]) );
+-    if (!windows) return FALSE;
+     if (!EnumWindows( enum_proc, 0 )) return FALSE;
+-    /* sort windows by processes */
+-    qsort( windows, win_count, sizeof(windows[0]), cmp_window );
++    if (win_count) qsort( windows, win_count, sizeof(*windows), cmp_window );
+     return TRUE;
+ }
+ 
  struct callback_data
  {
      UINT window_count;
@@ -300,7 +552,24 @@ index 335eaa8..b83dc2b 100644
      LRESULT result;
  };
  
-@@ -110,9 +119,8 @@ static void CALLBACK end_session_message_callback( HWND hwnd, UINT msg, ULONG_PT
++/* callback for SendMessageCallback */
+ static void CALLBACK end_session_message_callback( HWND hwnd, UINT msg, ULONG_PTR data, LRESULT lresult )
+ {
+     struct callback_data *cb_data = (struct callback_data *)data;
+ 
+-    WINE_TRACE( "received response %s hwnd %p lresult %Id\n",
+-                msg == WM_QUERYENDSESSION ? "WM_QUERYENDSESSION" : (msg == WM_ENDSESSION ? "WM_ENDSESSION" : "Unknown"),
+-                hwnd, lresult );
+-
+-    /* If the window was destroyed while the message was in its queue, SendMessageCallback()
+-       calls us with a default 0 result.  Ignore it. */
+-    if (!lresult && !IsWindow( hwnd ))
+-    {
+-        WINE_TRACE( "window was destroyed; ignoring FALSE lresult\n" );
+-        lresult = TRUE;
+-    }
++    WINE_TRACE( "received response %Ix from window %p for message %x\n", lresult, hwnd, msg );
+ 
      /* we only care if a WM_QUERYENDSESSION response is FALSE */
      cb_data->result = cb_data->result && lresult;
  
@@ -312,35 +581,32 @@ index 335eaa8..b83dc2b 100644
          free( cb_data );
  }
  
-@@ -157,178 +165,662 @@ static INT_PTR CALLBACK endtask_dlg_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
-     return FALSE;
- }
- 
--/* Sends a message to a set of windows, displaying a dialog if the window
-- * doesn't respond to the message within a set amount of time.
-- * If the process has already been terminated, the function returns -1.
-- * If the user or application cancels the process, the function returns 0.
-- * Otherwise the function returns 0. */
--static LRESULT send_messages_with_timeout_dialog(
--    struct window_info *win, UINT count, HANDLE process_handle,
--    UINT msg, WPARAM wparam, LPARAM lparam )
+-struct endtask_dlg_data
 +static BOOL env_is_enabled( const WCHAR *name, BOOL default_val )
-+{
+ {
+-    struct window_info *win;
+-    BOOL cancelled;
+-    BOOL terminated;
+-};
 +    WCHAR buf[16];
 +    DWORD len = GetEnvironmentVariableW( name, buf, ARRAY_SIZE(buf) );
 +    if (!len || len >= ARRAY_SIZE(buf)) return default_val;
 +    return wcscmp( buf, L"0" ) != 0;
 +}
-+
+ 
+-static INT_PTR CALLBACK endtask_dlg_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 +static LPARAM session_end_lparam(void)
-+{
+ {
+-    struct endtask_dlg_data *data;
+-    HANDLE handle;
 +    WCHAR buf[32];
 +    DWORD len = GetEnvironmentVariableW( L"NEODESK_END_SESSION_ACTION", buf, ARRAY_SIZE(buf) );
 +    if (len && len < ARRAY_SIZE(buf) && !wcscmp( buf, L"log-out" ))
 +        return (LPARAM)ENDSESSION_LOGOFF;
 +    return 0;
 +}
-+
+ 
+-    switch (msg)
 +static void json_write_escaped_wstr( FILE *out, const WCHAR *src )
 +{
 +    char utf8[1024];
@@ -348,13 +614,27 @@ index 335eaa8..b83dc2b 100644
 +
 +    fputc( '"', out );
 +    if (src && *src)
-+    {
+     {
+-    case WM_INITDIALOG:
+-        SetWindowLongPtrW( hwnd, DWLP_USER, lparam );
+-        ShowWindow( hwnd, SW_SHOWNORMAL );
+-        return TRUE;
+-    case WM_COMMAND:
+-        data = (struct endtask_dlg_data *)GetWindowLongPtrW( hwnd, DWLP_USER );
+-        switch (wparam)
 +        len = WideCharToMultiByte( CP_UTF8, 0, src, -1, utf8, sizeof(utf8) - 1, NULL, NULL );
 +        if (len > 0)
-+        {
+         {
+-        case MAKEWPARAM(IDOK, BN_CLICKED):
+-            handle = OpenProcess( PROCESS_TERMINATE, FALSE, data->win[0].pid );
+-            if (handle)
 +            utf8[len - 1] = 0;
 +            for (i = 0; utf8[i]; i++)
-+            {
+             {
+-                WINE_TRACE( "terminating process %04lx\n", data->win[0].pid );
+-                TerminateProcess( handle, 0 );
+-                CloseHandle( handle );
+-                data->terminated = TRUE;
 +                unsigned char ch = (unsigned char)utf8[i];
 +                switch (ch)
 +                {
@@ -368,9 +648,14 @@ index 335eaa8..b83dc2b 100644
 +                    else fputc( ch, out );
 +                    break;
 +                }
-+            }
-+        }
-+    }
+             }
+-            return TRUE;
+-        case MAKEWPARAM(IDCANCEL, BN_CLICKED):
+-            data->cancelled = TRUE;
+-            return TRUE;
+         }
+-        break;
+     }
 +    fputc( '"', out );
 +}
 +
@@ -392,51 +677,107 @@ index 335eaa8..b83dc2b 100644
 +    if (!wcscmp( title, L"MSCTFIME UI" )) return TRUE;
 +    if (!wcscmp( title, L"OleMainThreadWndName" )) return TRUE;
 +    if (!wcsncmp( title, L"GDI+ Window", 11 )) return TRUE;
-+    return FALSE;
-+}
-+
-+static void resolve_process_name( struct window_info *win, UINT count, DWORD pid, WCHAR *out, DWORD out_len )
-+{
-+    UINT i;
+     return FALSE;
+ }
+ 
+-/* Sends a message to a set of windows, displaying a dialog if the window
+- * doesn't respond to the message within a set amount of time.
+- * If the process has already been terminated, the function returns -1.
+- * If the user or application cancels the process, the function returns 0.
+- * Otherwise the function returns 0. */
+-static LRESULT send_messages_with_timeout_dialog(
+-    struct window_info *win, UINT count, HANDLE process_handle,
+-    UINT msg, WPARAM wparam, LPARAM lparam )
++static BOOL query_process_image_base( DWORD pid, WCHAR *out, DWORD out_len )
+ {
+-    unsigned int i;
+-    DWORD ret;
+-    DWORD start_time;
+-    struct callback_data *cb_data;
+-    HWND hwnd_endtask = NULL;
+-    struct endtask_dlg_data dlg_data;
+-    LRESULT result;
 +    HANDLE proc;
 +    WCHAR path[MAX_PATH];
 +    DWORD path_len = ARRAY_SIZE(path);
-+
++    BOOL ok = FALSE;
+ 
+-    cb_data = malloc( sizeof(*cb_data) );
+-    if (!cb_data)
+-        return 1;
 +    out[0] = 0;
-+    /* Prefer a visible window title, then a non-generic hidden window title. */
++    proc = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid );
++    if (!proc) return FALSE;
++
++    if (QueryFullProcessImageNameW( proc, 0, path, &path_len ) && path_len > 0)
++    {
++        const WCHAR *slash = wcsrchr( path, '\\' );
++        const WCHAR *fslash = wcsrchr( path, '/' );
++        const WCHAR *base = path;
++
++        if (slash && (!fslash || slash > fslash)) base = slash + 1;
++        else if (fslash) base = fslash + 1;
++
++        lstrcpynW( out, base, out_len );
++        ok = out[0] != 0;
++    }
++    CloseHandle( proc );
++    return ok;
++}
+ 
+-    cb_data->result = TRUE; /* we only care if a WM_QUERYENDSESSION response is FALSE */
+-    cb_data->timed_out = FALSE;
+-    cb_data->window_count = count;
++static BOOL is_conhost_process( DWORD pid )
++{
++    WCHAR base[MAX_PATH];
++    return query_process_image_base( pid, base, ARRAY_SIZE(base) ) && !wcsicmp( base, L"conhost.exe" );
++}
++
++static BOOL has_visible_window( struct window_info *win, UINT count )
++{
++    UINT i;
++    for (i = 0; i < count; i++)
++    {
++        if (IsWindowVisible( win[i].hwnd )) return TRUE;
++    }
++    return FALSE;
++}
+ 
+-    dlg_data.win = win;
+-    dlg_data.terminated = FALSE;
+-    dlg_data.cancelled = FALSE;
++static void resolve_process_name( struct window_info *win, UINT count, DWORD pid, WCHAR *out, DWORD out_len )
++{
++    UINT i;
++    WCHAR base[MAX_PATH];
+ 
++    out[0] = 0;
 +    for (i = 0; i < count; i++)
 +    {
 +        if (IsWindowVisible( win[i].hwnd ) && GetWindowTextW( win[i].hwnd, out, out_len ) > 0 &&
 +            !is_generic_helper_title( out ))
 +            return;
 +    }
-+    for (i = 0; i < count; i++)
-+    {
+     for (i = 0; i < count; i++)
+     {
+-        if (!SendMessageCallbackW( win[i].hwnd, msg, wparam, lparam,
+-                                   end_session_message_callback, (ULONG_PTR)cb_data ))
+-            cb_data->window_count --;
 +        if (GetWindowTextW( win[i].hwnd, out, out_len ) > 0 && !is_generic_helper_title( out ))
 +            return;
-+    }
-+
+     }
+ 
+-    start_time = GetTickCount();
+-    while (TRUE)
 +    out[0] = 0;
-+    proc = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid );
-+    if (proc)
++    if (query_process_image_base( pid, base, ARRAY_SIZE(base) ))
 +    {
-+        if (QueryFullProcessImageNameW( proc, 0, path, &path_len ) && path_len > 0)
-+        {
-+            const WCHAR *slash = wcsrchr( path, '\\' );
-+            const WCHAR *fslash = wcsrchr( path, '/' );
-+            const WCHAR *base = path;
-+            size_t len;
-+
-+            if (slash && (!fslash || slash > fslash)) base = slash + 1;
-+            else if (fslash) base = fslash + 1;
-+
-+            len = wcslen( base );
-+            if (len > 4 && !wcsicmp( base + len - 4, L".exe" )) len -= 4;
-+            if (len >= out_len) len = out_len - 1;
-+            memcpy( out, base, len * sizeof(WCHAR) );
-+            out[len] = 0;
-+        }
-+        CloseHandle( proc );
++        size_t len = wcslen( base );
++        if (len > 4 && !wcsicmp( base + len - 4, L".exe" )) len -= 4;
++        if (len >= out_len) len = out_len - 1;
++        memcpy( out, base, len * sizeof(WCHAR) );
++        out[len] = 0;
 +    }
 +
 +    if (!out[0]) lstrcpynW( out, L"Background app", out_len );
@@ -505,310 +846,393 @@ index 335eaa8..b83dc2b 100644
 +    WCHAR reason[MAX_REASON_BUF];
 +    BOOL had_reason;
 +    BOOL queried;
++    BOOL query_done;
 +    BOOL refused;
-+    BOOL hung;
++    BOOL hung_query;
++    BOOL end_done;
 +    BOOL exited;
 +    BOOL reported;
 +    struct callback_data *pending_cb;
 +};
 +
-+static void pump_messages( HWND hwnd_endtask )
++static void pump_messages(void)
 +{
 +    MSG msg;
 +    while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE ))
 +    {
-+        if (!hwnd_endtask || !IsDialogMessageW( hwnd_endtask, &msg ))
-+        {
-+            TranslateMessage( &msg );
-+            DispatchMessageW( &msg );
-+        }
++        TranslateMessage( &msg );
++        DispatchMessageW( &msg );
 +    }
 +}
 +
-+/* Send msg to all windows of proc.
-+ * Returns:
-+ *   1  = all windows responded TRUE (or process exited)
-+ *   0  = process responded FALSE (or user cancelled via dialog / cancel_event)
-+ *  -1  = process was terminated by endtask dialog
-+ *  -2  = timed out in hidden-dialog report mode (pending_cb stays attached to proc)
-+ */
-+static int send_process_message(
-+    struct proc_entry *proc, UINT msg, WPARAM wparam, LPARAM lparam,
-+    DWORD timeout_ms, BOOL hide_dialog, BOOL report_enabled, HANDLE cancel_event, BOOL *cancelled_out )
- {
-     unsigned int i;
--    DWORD ret;
-     DWORD start_time;
-     struct callback_data *cb_data;
-     HWND hwnd_endtask = NULL;
-     struct endtask_dlg_data dlg_data;
--    LRESULT result;
-+    HANDLE wait_handles[2];
-+    DWORD handle_count;
-+    int result = 1;
- 
-     cb_data = malloc( sizeof(*cb_data) );
--    if (!cb_data)
--        return 1;
-+    if (!cb_data) return 1;
- 
--    cb_data->result = TRUE; /* we only care if a WM_QUERYENDSESSION response is FALSE */
--    cb_data->timed_out = FALSE;
--    cb_data->window_count = count;
-+    cb_data->result = TRUE;
-+    cb_data->abandoned = FALSE;
-+    cb_data->window_count = proc->count;
- 
--    dlg_data.win = win;
-+    dlg_data.win = proc->win;
-     dlg_data.terminated = FALSE;
-     dlg_data.cancelled = FALSE;
- 
--    for (i = 0; i < count; i++)
-+    for (i = 0; i < proc->count; i++)
-     {
--        if (!SendMessageCallbackW( win[i].hwnd, msg, wparam, lparam,
-+        if (!SendMessageCallbackW( proc->win[i].hwnd, msg, wparam, lparam,
-                                    end_session_message_callback, (ULONG_PTR)cb_data ))
--            cb_data->window_count --;
-+            cb_data->window_count--;
-+    }
++static void abandon_cb( struct proc_entry *p )
++{
++    if (!p->pending_cb) return;
++    p->pending_cb->abandoned = TRUE;
++    if (!p->pending_cb->window_count) free( p->pending_cb );
++    p->pending_cb = NULL;
++}
 +
-+    if (!cb_data->window_count)
++static void terminate_proc_now( struct proc_entry *p )
++{
++    HANDLE term;
++
++    if (p->exited) return;
++    if (WaitForSingleObject( p->handle, EXIT_GRACE_MS ) == WAIT_OBJECT_0)
 +    {
-+        result = cb_data->result ? 1 : 0;
-+        free( cb_data );
-+        return result;
++        p->exited = TRUE;
++        return;
 +    }
++    term = OpenProcess( PROCESS_TERMINATE, FALSE, p->pid );
++    if (term)
++    {
++        WINE_TRACE( "terminating process %04lx\n", p->pid );
++        TerminateProcess( term, 0 );
++        CloseHandle( term );
++    }
++    p->exited = TRUE;
++}
 +
-+    wait_handles[0] = proc->handle;
-+    handle_count = 1;
++static BOOL dispatch_message_to_proc( struct proc_entry *p, UINT msg, WPARAM wparam, LPARAM lparam )
++{
++    struct callback_data *cb;
++    UINT i;
++
++    abandon_cb( p );
++    cb = malloc( sizeof(*cb) );
++    if (!cb) return FALSE;
++
++    cb->result = TRUE;
++    cb->abandoned = FALSE;
++    cb->window_count = p->count;
++    for (i = 0; i < p->count; i++)
++    {
++        if (!SendMessageCallbackW( p->win[i].hwnd, msg, wparam, lparam,
++                                   end_session_message_callback, (ULONG_PTR)cb ))
++            cb->window_count--;
++    }
++    p->pending_cb = cb;
++    return TRUE;
++}
++
++static BOOL wait_slice( HANDLE cancel_event, DWORD wait_ms, BOOL *cancelled_out )
++{
++    DWORD ret;
++
 +    if (cancel_event)
 +    {
-+        wait_handles[1] = cancel_event;
-+        handle_count = 2;
-     }
- 
-     start_time = GetTickCount();
--    while (TRUE)
-+    for (;;)
++        ret = MsgWaitForMultipleObjects( 1, &cancel_event, FALSE, wait_ms, QS_ALLINPUT );
++        if (ret == WAIT_OBJECT_0)
++        {
++            if (cancelled_out) *cancelled_out = TRUE;
++            return FALSE;
++        }
++    }
++    else
      {
 -        DWORD current_time = GetTickCount();
-+        DWORD elapsed = GetTickCount() - start_time;
-+        DWORD wait_ms;
-+        DWORD ret;
-+
-+        if (report_enabled && !proc->reported && elapsed >= REPORT_BUSY_MS)
-+        {
-+            proc->had_reason = query_process_block_reason( proc->win, proc->count, proc->pid,
-+                                                           proc->reason, ARRAY_SIZE(proc->reason) );
-+            emit_report( TRUE, "waiting", proc->pid, proc->name, proc->reason );
-+            proc->reported = TRUE;
-+        }
++        MsgWaitForMultipleObjects( 0, NULL, FALSE, wait_ms, QS_ALLINPUT );
++    }
++    pump_messages();
++    return TRUE;
++}
  
 -        ret = MsgWaitForMultipleObjects( 1, &process_handle, FALSE,
 -                                         MESSAGE_TIMEOUT - (current_time - start_time),
 -                                         QS_ALLINPUT );
-+        if (elapsed >= timeout_ms)
-+        {
-+            wait_ms = 0;
-+        }
-+        else
-+        {
-+            wait_ms = timeout_ms - elapsed;
-+            if (report_enabled && !proc->reported && elapsed < REPORT_BUSY_MS)
-+            {
-+                DWORD to_report = REPORT_BUSY_MS - elapsed;
-+                if (to_report < wait_ms) wait_ms = to_report;
-+            }
-+        }
+-        if (ret == WAIT_OBJECT_0) /* process exited */
++/* Send WM_ENDSESSION(FALSE) in parallel to every queried, non-exited, non-hung process on Cancel. */
++static void notify_cancelled_processes( struct proc_entry *procs, UINT proc_count, LPARAM end_lparam )
++{
++    UINT i;
++    DWORD start_time;
 +
-+        ret = MsgWaitForMultipleObjects( handle_count, wait_handles, FALSE,
-+                                         hwnd_endtask ? INFINITE : wait_ms, QS_ALLINPUT );
-         if (ret == WAIT_OBJECT_0) /* process exited */
++    for (i = 0; i < proc_count; i++)
++    {
++        struct proc_entry *p = &procs[i];
++        if (!p->queried || p->exited || p->hung_query) continue;
++        if (WaitForSingleObject( p->handle, 0 ) == WAIT_OBJECT_0)
          {
 -            free( cb_data );
-+            proc->exited = TRUE;
-+            cb_data->abandoned = TRUE;
-+            if (!cb_data->window_count) free( cb_data );
-             result = 1;
-             goto cleanup;
+-            result = 1;
+-            goto cleanup;
++            p->exited = TRUE;
++            continue;
          }
 -        else if (ret == WAIT_OBJECT_0 + 1) /* window message */
-+        if (cancel_event && ret == WAIT_OBJECT_0 + 1) /* user cancelled */
++        dispatch_message_to_proc( p, WM_ENDSESSION, FALSE, end_lparam );
++    }
++
++    start_time = GetTickCount();
++    for (;;)
++    {
++        UINT pending = 0;
++        DWORD elapsed;
++
++        pump_messages();
++        for (i = 0; i < proc_count; i++)
          {
 -            MSG msg;
 -            while(PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE ))
--            {
++            struct proc_entry *p = &procs[i];
++            if (!p->pending_cb) continue;
++            if (WaitForSingleObject( p->handle, 0 ) == WAIT_OBJECT_0)
+             {
 -                if (!hwnd_endtask || !IsDialogMessageW( hwnd_endtask, &msg ))
 -                {
 -                    TranslateMessage( &msg );
 -                    DispatchMessageW( &msg );
 -                }
--            }
-+            if (cancelled_out) *cancelled_out = TRUE;
-+            cb_data->abandoned = TRUE;
-+            if (!cb_data->window_count) free( cb_data );
-+            result = 0;
-+            goto cleanup;
-+        }
-+        if (ret == WAIT_OBJECT_0 + handle_count) /* window message / callback */
-+        {
-+            pump_messages( hwnd_endtask );
-             if (!cb_data->window_count)
++                p->exited = TRUE;
++                abandon_cb( p );
+             }
+-            if (!cb_data->window_count)
++            else if (!p->pending_cb->window_count)
              {
 -                result = dlg_data.terminated || cb_data->result;
-+                result = dlg_data.terminated ? -1 : (cb_data->result ? 1 : 0);
-                 free( cb_data );
+-                free( cb_data );
 -                if (!result)
 -                    goto cleanup;
 -                break;
-+                goto cleanup;
++                free( p->pending_cb );
++                p->pending_cb = NULL;
              }
-             if (dlg_data.cancelled)
+-            if (dlg_data.cancelled)
++            else
              {
 -                cb_data->timed_out = TRUE;
-+                if (cancelled_out) *cancelled_out = TRUE;
-+                cb_data->abandoned = TRUE;
-                 result = 0;
-                 goto cleanup;
+-                result = 0;
+-                goto cleanup;
++                pending++;
              }
-+            continue;
          }
 -        else if ((ret == WAIT_TIMEOUT) && !hwnd_endtask)
-+        if (ret == WAIT_TIMEOUT)
-         {
+-        {
 -            hwnd_endtask = CreateDialogParamW( GetModuleHandleW(NULL),
 -                                               MAKEINTRESOURCEW(IDD_ENDTASK),
 -                                               NULL, endtask_dlg_proc,
 -                                               (LPARAM)&dlg_data );
-+            elapsed = GetTickCount() - start_time;
-+            if (elapsed < timeout_ms) continue;
-+            if (hide_dialog)
-+            {
-+                if (report_enabled)
-+                {
-+                    proc->pending_cb = cb_data;
-+                    result = -2;
-+                    goto cleanup;
-+                }
-+                cb_data->abandoned = TRUE;
-+                if (!cb_data->window_count) free( cb_data );
-+                result = 1;
-+                goto cleanup;
-+            }
-+            if (!hwnd_endtask)
-+            {
-+                hwnd_endtask = CreateDialogParamW( GetModuleHandleW(NULL),
-+                                                   MAKEINTRESOURCEW(IDD_ENDTASK),
-+                                                   NULL, endtask_dlg_proc,
-+                                                   (LPARAM)&dlg_data );
-+                if (hwnd_endtask) continue;
-+            }
-+            cb_data->abandoned = TRUE;
-+            if (!cb_data->window_count) free( cb_data );
-+            result = 1;
-+            goto cleanup;
-         }
+-        }
 -        else break;
-+        cb_data->abandoned = TRUE;
-+        if (!cb_data->window_count) free( cb_data );
-+        result = 1;
-+        goto cleanup;
++        if (!pending) break;
++        elapsed = GetTickCount() - start_time;
++        if (elapsed >= CANCEL_MSG_TIMEOUT) break;
++        wait_slice( NULL, min( POLL_SLICE_MS, CANCEL_MSG_TIMEOUT - elapsed ), NULL );
      }
  
 -    result = 1;
 -
- cleanup:
-     if (hwnd_endtask) DestroyWindow( hwnd_endtask );
-     return result;
+-cleanup:
+-    if (hwnd_endtask) DestroyWindow( hwnd_endtask );
+-    return result;
++    for (i = 0; i < proc_count; i++)
++        abandon_cb( &procs[i] );
  }
  
 -/* send WM_QUERYENDSESSION and WM_ENDSESSION to all windows of a given process */
 -static DWORD_PTR send_end_session_messages( struct window_info *win, UINT count, UINT flags )
-+static void notify_cancelled_processes( struct proc_entry *procs, UINT proc_count, LPARAM end_lparam )
++/* Re-query a single blocking process after it destroys its ShutdownBlockReason.
++ * Returns: 1 = agreed (or exited / hidden without reason), 0 = still blocking, -1 = timed out. */
++static int requery_single_process( struct proc_entry *p, LPARAM end_lparam, HANDLE cancel_event, BOOL *cancelled_out )
  {
 -    LRESULT result, end_session;
 -    HANDLE process_handle;
 -    DWORD ret;
-+    UINT i;
-+    for (i = 0; i < proc_count; i++)
-+    {
-+        if (!procs[i].queried || procs[i].exited || procs[i].hung) continue;
-+        send_process_message( &procs[i], WM_ENDSESSION, FALSE, end_lparam,
-+                              CANCEL_MSG_TIMEOUT, TRUE, FALSE, NULL, NULL );
-+    }
-+}
- 
+-
 -    /* FIXME: Use flags to implement EWX_FORCEIFHUNG! */
 -    /* don't kill the desktop process */
 -    if (win[0].pid == desktop_pid) return 1;
-+/* close all top-level windows and terminate processes cleanly */
-+BOOL shutdown_close_windows( BOOL force )
++    DWORD start_time;
+ 
+-    process_handle = OpenProcess( SYNCHRONIZE, FALSE, win[0].pid );
+-    if (!process_handle)
++    if (!dispatch_message_to_proc( p, WM_QUERYENDSESSION, 0, end_lparam ))
+         return 1;
+ 
+-    end_session = send_messages_with_timeout_dialog( win, count, process_handle,
+-                                                     WM_QUERYENDSESSION, 0, 0 );
+-    if (end_session == -1)
++    start_time = GetTickCount();
++    for (;;)
+     {
+-        CloseHandle( process_handle );
+-        return 1;
++        DWORD elapsed;
++
++        pump_messages();
++        if (WaitForSingleObject( p->handle, 0 ) == WAIT_OBJECT_0)
++        {
++            p->exited = TRUE;
++            abandon_cb( p );
++            return 1;
++        }
++        if (p->pending_cb && !p->pending_cb->window_count)
++        {
++            LRESULT res = p->pending_cb->result;
++            free( p->pending_cb );
++            p->pending_cb = NULL;
++            if (res) return 1;
++            p->had_reason = query_process_block_reason( p->win, p->count, p->pid, p->reason, ARRAY_SIZE(p->reason) );
++            if (!has_visible_window( p->win, p->count ) && !p->had_reason)
++                return 1;
++            return 0;
++        }
++        elapsed = GetTickCount() - start_time;
++        if (elapsed >= MESSAGE_TIMEOUT)
++        {
++            abandon_cb( p );
++            return -1;
++        }
++        if (!wait_slice( cancel_event, min( POLL_SLICE_MS, MESSAGE_TIMEOUT - elapsed ), cancelled_out ))
++        {
++            abandon_cb( p );
++            return 0;
++        }
+     }
++}
++
++/* Pass 3: deliver CTRL_LOGOFF_EVENT or CTRL_SHUTDOWN_EVENT to console processes after all windowed apps are gone. */
++static void shutdown_console_processes( DWORD console_event, HANDLE cancel_event )
 +{
-+    BOOL hide_dialog = env_is_enabled( L"WINEBOOT_HIDE_DIALOG", TRUE );
++    unsigned int pids[MAX_CONSOLE_PIDS];
++    HANDLE handles[MAX_CONSOLE_PIDS];
++    UINT count = 0;
++    UINT handle_count = 0;
++    UINT i;
++    DWORD start_time;
+ 
+-    result = send_messages_with_timeout_dialog( win, count, process_handle,
+-                                                WM_ENDSESSION, end_session, 0 );
+-    if (end_session == 0)
++    SERVER_START_REQ( send_console_shutdown )
+     {
+-        CloseHandle( process_handle );
+-        return 0;
++        req->event = console_event;
++        wine_server_set_reply( req, pids, sizeof(pids) );
++        if (!wine_server_call( req ))
++            count = wine_server_reply_size( reply ) / sizeof(unsigned int);
+     }
+-    if (result == -1)
++    SERVER_END_REQ;
++
++    if (!count) return;
++
++    for (i = 0; i < count; i++)
+     {
+-        CloseHandle( process_handle );
+-        return 1;
++        HANDLE h = OpenProcess( SYNCHRONIZE | PROCESS_TERMINATE, FALSE, pids[i] );
++        if (h) handles[handle_count++] = h;
+     }
+ 
+-    /* Check whether the app quit on its own */
+-    ret = WaitForSingleObject( process_handle, 0 );
+-    CloseHandle( process_handle );
+-    if (ret == WAIT_TIMEOUT)
++    start_time = GetTickCount();
++    while (handle_count)
+     {
+-        /* If not, it returned from all WM_ENDSESSION and is finished cleaning
+-         * up, so we can safely kill the process. */
+-        HANDLE handle = OpenProcess( PROCESS_TERMINATE, FALSE, win[0].pid );
+-        if (handle)
++        UINT alive = 0;
++        DWORD elapsed;
++
++        for (i = 0; i < handle_count; i++)
+         {
+-            WINE_TRACE( "terminating process %04lx\n", win[0].pid );
+-            TerminateProcess( handle, 0 );
+-            CloseHandle( handle );
++            if (WaitForSingleObject( handles[i], 0 ) == WAIT_OBJECT_0)
++                CloseHandle( handles[i] );
++            else
++                handles[alive++] = handles[i];
+         }
++        handle_count = alive;
++        if (!handle_count) break;
++
++        elapsed = GetTickCount() - start_time;
++        if (elapsed >= MESSAGE_TIMEOUT) break;
++
++        if (cancel_event && WaitForSingleObject( cancel_event, min( POLL_SLICE_MS, MESSAGE_TIMEOUT - elapsed ) ) == WAIT_OBJECT_0)
++            break;
++        if (!cancel_event)
++            Sleep( min( POLL_SLICE_MS, MESSAGE_TIMEOUT - elapsed ) );
++    }
++
++    for (i = 0; i < handle_count; i++)
++    {
++        if (WaitForSingleObject( handles[i], 0 ) != WAIT_OBJECT_0)
++            TerminateProcess( handles[i], 0 );
++        CloseHandle( handles[i] );
+     }
+-    return 1;
+ }
+ 
+-/* close all top-level windows and terminate processes cleanly */
++/* close all top-level windows and end console processes cleanly, matching Windows 11 session end */
+ BOOL shutdown_close_windows( BOOL force )
+ {
+-    UINT send_flags = force ? SMTO_ABORTIFHUNG : SMTO_NORMAL;
+-    DWORD_PTR result = 1;
+-    UINT i, n;
 +    BOOL report_enabled = env_is_enabled( L"NEODESK_END_SESSION_REPORT", FALSE );
 +    LPARAM end_lparam = session_end_lparam();
++    DWORD console_event = (end_lparam & ENDSESSION_LOGOFF) ? CTRL_LOGOFF_EVENT : CTRL_SHUTDOWN_EVENT;
 +    HANDLE cancel_event = NULL;
 +    HANDLE cancel_thread = NULL;
 +    DWORD self_pid = GetCurrentProcessId();
 +    struct proc_entry *procs = NULL;
 +    UINT proc_count = 0;
 +    UINT i, start;
++    DWORD start_time;
 +    BOOL cancelled = FALSE;
 +    BOOL any_refused = FALSE;
 +    BOOL ok = TRUE;
 +
-+    (void)force;
-+    if (!get_all_windows()) return FALSE;
++    emit_report( report_enabled, "ready", 0, L"", L"" );
  
--    process_handle = OpenProcess( SYNCHRONIZE, FALSE, win[0].pid );
--    if (!process_handle)
--        return 1;
-+    GetWindowThreadProcessId( GetDesktopWindow(), &desktop_pid );
+     if (!get_all_windows()) return FALSE;
  
--    end_session = send_messages_with_timeout_dialog( win, count, process_handle,
--                                                     WM_QUERYENDSESSION, 0, 0 );
--    if (end_session == -1)
+     GetWindowThreadProcessId( GetDesktopWindow(), &desktop_pid );
+ 
+-    for (i = n = 0; result && i < win_count; i++, n++)
 +    if (report_enabled && env_is_enabled( L"NEODESK_END_SESSION_CANCEL_STDIN", FALSE ) &&
 +        GetFileType( GetStdHandle( STD_INPUT_HANDLE )) == FILE_TYPE_PIPE)
      {
--        CloseHandle( process_handle );
--        return 1;
+-        if (n && windows[i-1].pid != windows[i].pid)
 +        cancel_event = CreateEventW( NULL, TRUE, FALSE, NULL );
 +        if (cancel_event)
 +            cancel_thread = CreateThread( NULL, 0, stdin_cancel_thread, cancel_event, 0, NULL );
-     }
- 
--    result = send_messages_with_timeout_dialog( win, count, process_handle,
--                                                WM_ENDSESSION, end_session, 0 );
--    if (end_session == 0)
++    }
++
 +    if (win_count)
-     {
--        CloseHandle( process_handle );
--        return 0;
++    {
 +        procs = calloc( win_count, sizeof(*procs) );
 +        if (!procs)
-+        {
+         {
+-            result = send_end_session_messages( windows + i - n, n, send_flags );
+-            n = 0;
 +            ok = FALSE;
 +            goto done;
-+        }
+         }
      }
--    if (result == -1)
-+
-+    /* Group sorted windows by process ID. */
+-    if (n && result)
+-        result = send_end_session_messages( windows + win_count - n, n, send_flags );
+ 
+-    free( windows );
++    /* Group sorted top-level windows by process ID (skipping desktop, self, and conhost.exe). */
 +    for (start = 0; start < win_count; )
-     {
--        CloseHandle( process_handle );
--        return 1;
++    {
 +        UINT end = start + 1;
 +        DWORD pid = windows[start].pid;
-+        HANDLE handle;
 +
 +        while (end < win_count && windows[end].pid == pid) end++;
-+        if (pid != desktop_pid && pid != self_pid)
++        if (pid != desktop_pid && pid != self_pid && !is_conhost_process( pid ))
 +        {
-+            handle = OpenProcess( SYNCHRONIZE, FALSE, pid );
++            HANDLE handle = OpenProcess( SYNCHRONIZE, FALSE, pid );
 +            if (handle)
 +            {
 +                struct proc_entry *p = &procs[proc_count++];
@@ -822,119 +1246,135 @@ index 335eaa8..b83dc2b 100644
 +            }
 +        }
 +        start = end;
-     }
- 
--    /* Check whether the app quit on its own */
--    ret = WaitForSingleObject( process_handle, 0 );
--    CloseHandle( process_handle );
--    if (ret == WAIT_TIMEOUT)
-+    /* Pass 1: query every process with WM_QUERYENDSESSION before closing or killing any app. */
-+    for (i = 0; i < proc_count && !cancelled; i++)
-     {
--        /* If not, it returned from all WM_ENDSESSION and is finished cleaning
--         * up, so we can safely kill the process. */
--        HANDLE handle = OpenProcess( PROCESS_TERMINATE, FALSE, win[0].pid );
--        if (handle)
++    }
++
++    /* Pass 1: send WM_QUERYENDSESSION to all windowed processes at the same moment (up to 5 s). */
++    for (i = 0; i < proc_count; i++)
++    {
 +        struct proc_entry *p = &procs[i];
-+        int res;
-+
 +        if (WaitForSingleObject( p->handle, 0 ) == WAIT_OBJECT_0)
-         {
--            WINE_TRACE( "terminating process %04lx\n", win[0].pid );
--            TerminateProcess( handle, 0 );
--            CloseHandle( handle );
++        {
 +            p->exited = TRUE;
++            p->query_done = TRUE;
 +            continue;
++        }
++        if (!dispatch_message_to_proc( p, WM_QUERYENDSESSION, 0, end_lparam ))
++            p->query_done = TRUE;
++    }
++
++    start_time = GetTickCount();
++    while (proc_count && !cancelled)
++    {
++        UINT remaining = 0;
++        DWORD elapsed = GetTickCount() - start_time;
++
++        pump_messages();
++        for (i = 0; i < proc_count; i++)
++        {
++            struct proc_entry *p = &procs[i];
++            if (p->query_done) continue;
++
++            if (WaitForSingleObject( p->handle, 0 ) == WAIT_OBJECT_0)
++            {
++                p->exited = TRUE;
++                p->query_done = TRUE;
++                abandon_cb( p );
++                if (p->reported)
++                {
++                    emit_report( report_enabled, "clear", p->pid, L"", L"" );
++                    p->reported = FALSE;
++                }
++                continue;
++            }
++            if (p->pending_cb && !p->pending_cb->window_count)
++            {
++                LRESULT res = p->pending_cb->result;
++                free( p->pending_cb );
++                p->pending_cb = NULL;
++                p->query_done = TRUE;
++                p->queried = TRUE;
++
++                if (res || force)
++                {
++                    if (p->reported)
++                    {
++                        emit_report( report_enabled, "clear", p->pid, L"", L"" );
++                        p->reported = FALSE;
++                    }
++                }
++                else
++                {
++                    BOOL visible = has_visible_window( p->win, p->count );
++                    p->had_reason = query_process_block_reason( p->win, p->count, p->pid,
++                                                                p->reason, ARRAY_SIZE(p->reason) );
++                    if (visible || p->had_reason)
++                    {
++                        p->refused = TRUE;
++                        any_refused = TRUE;
++                        emit_report( report_enabled, "blocked", p->pid, p->name, p->reason );
++                        p->reported = TRUE;
++                    }
++                    else if (p->reported)
++                    {
++                        emit_report( report_enabled, "clear", p->pid, L"", L"" );
++                        p->reported = FALSE;
++                    }
++                }
++                continue;
++            }
++
++            if (report_enabled && !p->reported && elapsed >= REPORT_BUSY_MS)
++            {
++                BOOL visible = has_visible_window( p->win, p->count );
++                p->had_reason = query_process_block_reason( p->win, p->count, p->pid,
++                                                            p->reason, ARRAY_SIZE(p->reason) );
++                if (visible || p->had_reason)
++                {
++                    emit_report( TRUE, "waiting", p->pid, p->name, p->reason );
++                    p->reported = TRUE;
++                }
++            }
++            remaining++;
 +        }
 +
-+        res = send_process_message( p, WM_QUERYENDSESSION, 0, end_lparam,
-+                                    MESSAGE_TIMEOUT, hide_dialog, report_enabled, cancel_event, &cancelled );
-+        if (cancelled) break;
-+        if (p->exited || res == -1)
++        if (!remaining) break;
++        elapsed = GetTickCount() - start_time;
++        if (elapsed >= MESSAGE_TIMEOUT)
 +        {
-+            p->exited = TRUE;
-+            if (p->reported)
++            for (i = 0; i < proc_count; i++)
 +            {
-+                emit_report( report_enabled, "clear", p->pid, L"", L"" );
-+                p->reported = FALSE;
++                struct proc_entry *p = &procs[i];
++                if (p->query_done) continue;
++                p->query_done = TRUE;
++                p->hung_query = TRUE;
++                abandon_cb( p );
++                if (p->reported)
++                {
++                    emit_report( report_enabled, "clear", p->pid, L"", L"" );
++                    p->reported = FALSE;
++                }
 +            }
-+            continue;
++            break;
 +        }
-+        if (res == -2)
-+        {
-+            p->queried = TRUE;
-+            p->refused = TRUE;
-+            p->hung = TRUE;
-+            any_refused = TRUE;
-+            p->had_reason = query_process_block_reason( p->win, p->count, p->pid,
-+                                                        p->reason, ARRAY_SIZE(p->reason) );
-+            emit_report( report_enabled, "blocked", p->pid, p->name,
-+                         p->had_reason ? p->reason : L"Not responding" );
-+            p->reported = TRUE;
-+            continue;
-+        }
-+        p->queried = TRUE;
-+        if (res == 0)
-+        {
-+            p->refused = TRUE;
-+            any_refused = TRUE;
-+            p->had_reason = query_process_block_reason( p->win, p->count, p->pid,
-+                                                        p->reason, ARRAY_SIZE(p->reason) );
-+            emit_report( report_enabled, "blocked", p->pid, p->name, p->reason );
-+            p->reported = TRUE;
-+            if (!report_enabled) break;
-+        }
-+        else if (p->reported)
-+        {
-+            emit_report( report_enabled, "clear", p->pid, L"", L"" );
-+            p->reported = FALSE;
-         }
-     }
--    return 1;
--}
++        if (!wait_slice( cancel_event, min( POLL_SLICE_MS, MESSAGE_TIMEOUT - elapsed ), &cancelled ))
++            break;
++    }
  
--/* close all top-level windows and terminate processes cleanly */
--BOOL shutdown_close_windows( BOOL force )
--{
--    UINT send_flags = force ? SMTO_ABORTIFHUNG : SMTO_NORMAL;
--    DWORD_PTR result = 1;
--    UINT i, n;
-+    if (cancelled)
+-    return (result != 0);
++    if (cancelled || (any_refused && !report_enabled))
 +    {
 +        notify_cancelled_processes( procs, proc_count, end_lparam );
 +        ok = FALSE;
 +        goto done;
 +    }
- 
--    if (!get_all_windows()) return FALSE;
-+    if (any_refused && !report_enabled)
-+    {
-+        notify_cancelled_processes( procs, proc_count, end_lparam );
-+        ok = FALSE;
-+        goto done;
-+    }
- 
--    GetWindowThreadProcessId( GetDesktopWindow(), &desktop_pid );
-+    /* In report mode, keep monitoring blocking processes until they clear/exit or the user cancels. */
++
++    /* Keep monitoring blocking processes in report mode until they clear/exit or the user cancels. */
 +    while (any_refused && report_enabled && !cancelled)
 +    {
 +        UINT still_refused = 0;
 +
-+        if (cancel_event)
-+        {
-+            DWORD w = MsgWaitForMultipleObjects( 1, &cancel_event, FALSE, BLOCK_POLL_MS, QS_ALLINPUT );
-+            if (w == WAIT_OBJECT_0)
-+            {
-+                cancelled = TRUE;
-+                break;
-+            }
-+            pump_messages( NULL );
-+        }
-+        else
-+        {
-+            Sleep( BLOCK_POLL_MS );
-+            pump_messages( NULL );
-+        }
++        if (!wait_slice( cancel_event, BLOCK_POLL_MS, &cancelled ))
++            break;
 +
 +        for (i = 0; i < proc_count && !cancelled; i++)
 +        {
@@ -947,123 +1387,138 @@ index 335eaa8..b83dc2b 100644
 +            {
 +                p->exited = TRUE;
 +                p->refused = FALSE;
-+                p->hung = FALSE;
 +                emit_report( TRUE, "clear", p->pid, L"", L"" );
 +                p->reported = FALSE;
 +                continue;
 +            }
-+            if (p->hung && p->pending_cb && !p->pending_cb->window_count)
++            cur_has = query_process_block_reason( p->win, p->count, p->pid, cur_reason, ARRAY_SIZE(cur_reason) );
++            if (p->had_reason && !cur_has)
 +            {
-+                LRESULT late_res = p->pending_cb->result;
-+                free( p->pending_cb );
-+                p->pending_cb = NULL;
-+                p->hung = FALSE;
-+                if (late_res)
++                int res = requery_single_process( p, end_lparam, cancel_event, &cancelled );
++                if (cancelled) break;
++                if (p->exited || res == 1)
 +                {
 +                    p->refused = FALSE;
++                    p->had_reason = FALSE;
++                    p->reason[0] = 0;
 +                    emit_report( TRUE, "clear", p->pid, L"", L"" );
 +                    p->reported = FALSE;
 +                    continue;
 +                }
++                if (res == -1)
++                {
++                    p->refused = FALSE;
++                    p->hung_query = TRUE;
++                    emit_report( TRUE, "clear", p->pid, L"", L"" );
++                    p->reported = FALSE;
++                    continue;
++                }
++                emit_report( TRUE, "blocked", p->pid, p->name, p->reason );
 +            }
-+            if (!p->hung)
++            else if (cur_has && (!p->had_reason || wcscmp( p->reason, cur_reason ) != 0))
 +            {
-+                cur_has = query_process_block_reason( p->win, p->count, p->pid, cur_reason, ARRAY_SIZE(cur_reason) );
-+                if (p->had_reason && !cur_has)
-+                {
-+                    /* App cleared its ShutdownBlockReason: re-query WM_QUERYENDSESSION. */
-+                    int res = send_process_message( p, WM_QUERYENDSESSION, 0, end_lparam,
-+                                                    MESSAGE_TIMEOUT, TRUE, TRUE, cancel_event, &cancelled );
-+                    if (cancelled) break;
-+                    if (p->exited || res == 1)
-+                    {
-+                        p->refused = FALSE;
-+                        p->had_reason = FALSE;
-+                        p->reason[0] = 0;
-+                        emit_report( TRUE, "clear", p->pid, L"", L"" );
-+                        p->reported = FALSE;
-+                        continue;
-+                    }
-+                    p->had_reason = query_process_block_reason( p->win, p->count, p->pid,
-+                                                                p->reason, ARRAY_SIZE(p->reason) );
-+                    emit_report( TRUE, "blocked", p->pid, p->name, p->reason );
-+                }
-+                else if (cur_has && (!p->had_reason || wcscmp( p->reason, cur_reason ) != 0))
-+                {
-+                    p->had_reason = TRUE;
-+                    lstrcpynW( p->reason, cur_reason, ARRAY_SIZE(p->reason) );
-+                    emit_report( TRUE, "blocked", p->pid, p->name, p->reason );
-+                }
++                p->had_reason = TRUE;
++                lstrcpynW( p->reason, cur_reason, ARRAY_SIZE(p->reason) );
++                emit_report( TRUE, "blocked", p->pid, p->name, p->reason );
 +            }
 +            if (p->refused && !p->exited) still_refused++;
 +        }
 +        any_refused = still_refused > 0;
 +    }
- 
--    for (i = n = 0; result && i < win_count; i++, n++)
++
 +    if (cancelled)
-     {
--        if (n && windows[i-1].pid != windows[i].pid)
++    {
 +        notify_cancelled_processes( procs, proc_count, end_lparam );
 +        ok = FALSE;
 +        goto done;
 +    }
 +
-+    /* Pass 2: every process agreed to end. Send WM_ENDSESSION(TRUE) and wait cleanly. */
-+    for (i = 0; i < proc_count && !cancelled; i++)
++    /* Pass 2: end hung-in-query processes without WM_ENDSESSION, and send WM_ENDSESSION(TRUE) to all others at once. */
++    for (i = 0; i < proc_count; i++)
 +    {
 +        struct proc_entry *p = &procs[i];
-+        int res;
-+        DWORD ret;
-+
 +        if (p->exited || WaitForSingleObject( p->handle, 0 ) == WAIT_OBJECT_0)
 +        {
 +            p->exited = TRUE;
++            p->end_done = TRUE;
 +            continue;
 +        }
-+
-+        res = send_process_message( p, WM_ENDSESSION, TRUE, end_lparam,
-+                                    MESSAGE_TIMEOUT, hide_dialog, report_enabled, cancel_event, &cancelled );
-+        if (cancelled) break;
-+        if (p->reported)
-         {
--            result = send_end_session_messages( windows + i - n, n, send_flags );
--            n = 0;
-+            emit_report( report_enabled, "clear", p->pid, L"", L"" );
-+            p->reported = FALSE;
-+        }
-+        if (p->exited || res == -1) continue;
-+
-+        /* Give the app a short grace period to exit on its own after returning from WM_ENDSESSION. */
-+        ret = WaitForSingleObject( p->handle, EXIT_GRACE_MS );
-+        if (ret == WAIT_TIMEOUT)
++        if (p->hung_query)
 +        {
-+            HANDLE term = OpenProcess( PROCESS_TERMINATE, FALSE, p->pid );
-+            if (term)
++            terminate_proc_now( p );
++            p->end_done = TRUE;
++            continue;
++        }
++        if (!dispatch_message_to_proc( p, WM_ENDSESSION, TRUE, end_lparam ))
++        {
++            terminate_proc_now( p );
++            p->end_done = TRUE;
++        }
++    }
++
++    start_time = GetTickCount();
++    while (proc_count && !cancelled)
++    {
++        UINT remaining = 0;
++        DWORD elapsed;
++
++        pump_messages();
++        for (i = 0; i < proc_count; i++)
++        {
++            struct proc_entry *p = &procs[i];
++            if (p->end_done) continue;
++
++            if (WaitForSingleObject( p->handle, 0 ) == WAIT_OBJECT_0)
 +            {
-+                WINE_TRACE( "terminating process %04lx\n", p->pid );
-+                TerminateProcess( term, 0 );
-+                CloseHandle( term );
++                p->exited = TRUE;
++                p->end_done = TRUE;
++                abandon_cb( p );
++                continue;
 +            }
-         }
-     }
--    if (n && result)
--        result = send_end_session_messages( windows + win_count - n, n, send_flags );
- 
--    free( windows );
-+    if (cancelled) ok = FALSE;
- 
--    return (result != 0);
++            if (p->pending_cb && !p->pending_cb->window_count)
++            {
++                free( p->pending_cb );
++                p->pending_cb = NULL;
++                p->end_done = TRUE;
++                terminate_proc_now( p );
++                continue;
++            }
++            remaining++;
++        }
++
++        if (!remaining) break;
++        elapsed = GetTickCount() - start_time;
++        if (elapsed >= MESSAGE_TIMEOUT)
++        {
++            for (i = 0; i < proc_count; i++)
++            {
++                struct proc_entry *p = &procs[i];
++                if (p->end_done) continue;
++                abandon_cb( p );
++                p->end_done = TRUE;
++                terminate_proc_now( p );
++            }
++            break;
++        }
++        if (!wait_slice( cancel_event, min( POLL_SLICE_MS, MESSAGE_TIMEOUT - elapsed ), &cancelled ))
++            break;
++    }
++
++    if (cancelled)
++    {
++        ok = FALSE;
++        goto done;
++    }
++
++    /* Pass 3: console programs come last, after all windowed processes are gone. */
++    shutdown_console_processes( console_event, cancel_event );
++
 +done:
 +    if (procs)
 +    {
 +        for (i = 0; i < proc_count; i++)
 +        {
-+            if (procs[i].pending_cb)
-+            {
-+                procs[i].pending_cb->abandoned = TRUE;
-+                if (!procs[i].pending_cb->window_count) free( procs[i].pending_cb );
-+            }
++            abandon_cb( &procs[i] );
 +            if (procs[i].handle) CloseHandle( procs[i].handle );
 +        }
 +        free( procs );
@@ -1076,11 +1531,137 @@ index 335eaa8..b83dc2b 100644
  }
  
  static BOOL CALLBACK shutdown_one_desktop( LPWSTR name, LPARAM force )
+@@ -389,23 +979,14 @@ void kill_processes( BOOL kill_desktop )
+         for (res = Process32FirstW( snapshot, &process ); res; res = Process32NextW( snapshot, &process ))
+         {
+             if (process.th32ProcessID == GetCurrentProcessId()) continue;
+-            if (process.th32ProcessID == desktop_pid) continue;
+-            WINE_TRACE("killing process %04lx %s\n",
+-                       process.th32ProcessID, wine_dbgstr_w(process.szExeFile) );
+-            if (!(handle = OpenProcess( PROCESS_TERMINATE, FALSE, process.th32ProcessID )))
+-                continue;
+-            if (TerminateProcess( handle, 0 )) killed++;
+-            CloseHandle( handle );
++            if (process.th32ProcessID == desktop_pid && !kill_desktop) continue;
++            WINE_TRACE("killing process %04lx %s\n", process.th32ProcessID, wine_dbgstr_w(process.szExeFile) );
++            if ((handle = OpenProcess( PROCESS_TERMINATE, FALSE, process.th32ProcessID )))
++            {
++                if (TerminateProcess( handle, 0 )) killed++;
++                CloseHandle( handle );
++            }
+         }
+         CloseHandle( snapshot );
+     } while (killed > 0);
+-
+-    if (desktop_pid && kill_desktop)  /* do this last */
+-    {
+-        if ((handle = OpenProcess( PROCESS_TERMINATE, FALSE, desktop_pid )))
+-        {
+-            TerminateProcess( handle, 0 );
+-            CloseHandle( handle );
+-        }
+-    }
+ }
+diff --git a/server/console.c b/server/console.c
+index 0ee1110..2327466 100644
+--- a/server/console.c
++++ b/server/console.c
+@@ -34,6 +34,7 @@
+ #include "ntstatus.h"
+ #include "handle.h"
+ #include "process.h"
++#include "thread.h"
+ #include "request.h"
+ #include "file.h"
+ #include "unicode.h"
+@@ -1695,3 +1696,60 @@ done:
+     if (list_empty( &server->queue )) reset_sync( server->sync );
+     release_object( server );
+ }
++
++
++struct console_shutdown_info
++{
++    unsigned int event;
++    unsigned int *pids;
++    unsigned int count;
++    unsigned int max_count;
++};
++
++static int send_console_shutdown_cb( struct process *process, void *user )
++{
++    struct console_shutdown_info *info = user;
++    union apc_call call;
++
++    if (process == current->process || process->id == current->process->parent_id ||
++        process->is_system || process->is_terminating)
++        return 0;
++    if (!process->console && process->image_info.subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI)
++        return 0;
++    if (process->console && process->console->renderer && process->console->renderer->process == process)
++        return 0;
++    /* Console processes that loaded user32.dll do not receive console logoff/shutdown events on Windows. */
++    if (!list_empty( &process->classes ))
++        return 0;
++
++    memset( &call, 0, sizeof(call) );
++    call.console_ctrl.type  = APC_CONSOLE_CTRL;
++    call.console_ctrl.event = info->event;
++    if (thread_queue_apc( process, NULL, NULL, &call ) && info->count < info->max_count)
++        info->pids[info->count++] = process->id;
++    return 0;
++}
++
++DECL_HANDLER(send_console_shutdown)
++{
++    struct console_shutdown_info info;
++
++    if (req->event != CTRL_LOGOFF_EVENT && req->event != CTRL_SHUTDOWN_EVENT)
++    {
++        set_error( STATUS_INVALID_PARAMETER );
++        return;
++    }
++
++    info.event     = req->event;
++    info.count     = 0;
++    info.max_count = get_reply_max_size() / sizeof(unsigned int);
++    info.pids      = info.max_count ? mem_alloc( info.max_count * sizeof(unsigned int) ) : NULL;
++    if (info.max_count && !info.pids) return;
++
++    enum_processes( send_console_shutdown_cb, &info );
++
++    if (info.count)
++        set_reply_data_ptr( info.pids, info.count * sizeof(unsigned int) );
++    else
++        free( info.pids );
++}
 diff --git a/server/protocol.def b/server/protocol.def
-index 01433f0..b83e914 100644
+index 01433f0..4d6f3ff 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
-@@ -4432,3 +4432,21 @@ enum inproc_sync_type
+@@ -502,7 +502,8 @@ enum apc_type
+     APC_MAP_VIEW_EX,
+     APC_UNMAP_VIEW,
+     APC_CREATE_THREAD,
+-    APC_DUP_HANDLE
++    APC_DUP_HANDLE,
++    APC_CONSOLE_CTRL
+ };
+ 
+ struct user_apc
+@@ -640,6 +641,11 @@ union apc_call
+         unsigned int     attributes;   /* object attributes */
+         unsigned int     options;      /* duplicate options */
+     } dup_handle;
++    struct
++    {
++        enum apc_type    type;         /* APC_CONSOLE_CTRL */
++        unsigned int     event;        /* CTRL_LOGOFF_EVENT / CTRL_SHUTDOWN_EVENT */
++    } console_ctrl;
+ };
+ 
+ union apc_result
+@@ -4432,3 +4438,29 @@ enum inproc_sync_type
      int          post_ctime_nsec;     /* ctime nanoseconds immediately after xattr publication */
      int          err;                 /* errno on xattr failure, else 0 */
  @END
@@ -1102,6 +1683,145 @@ index 01433f0..b83e914 100644
 +    data_size_t    length;        /* full length in WCHARs (excluding NUL) */
 +    VARARG(reason,unicode_str);   /* shutdown block reason */
 +@END
++
++
++/* Deliver CTRL_LOGOFF_EVENT or CTRL_SHUTDOWN_EVENT to non-system console processes */
++@REQ(send_console_shutdown)
++    unsigned int   event;         /* CTRL_LOGOFF_EVENT or CTRL_SHUTDOWN_EVENT */
++@REPLY
++    VARARG(pids,uints);           /* PIDs of signaled console processes */
++@END
+diff --git a/server/request_handlers.h b/server/request_handlers.h
+index 1efb8a0..e35ca95 100644
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -324,6 +324,9 @@ DECL_HANDLER(keep_inproc_sync);
+ DECL_HANDLER(release_kept_inproc_sync);
+ DECL_HANDLER(set_fd_archive_state);
+ DECL_HANDLER(set_fd_dos_attrib);
++DECL_HANDLER(set_window_shutdown_reason);
++DECL_HANDLER(get_window_shutdown_reason);
++DECL_HANDLER(send_console_shutdown);
+ 
+ typedef void (*req_handler)( const void *req, void *reply );
+ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+@@ -645,6 +648,9 @@ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+     (req_handler)req_release_kept_inproc_sync,
+     (req_handler)req_set_fd_archive_state,
+     (req_handler)req_set_fd_dos_attrib,
++    (req_handler)req_set_window_shutdown_reason,
++    (req_handler)req_get_window_shutdown_reason,
++    (req_handler)req_send_console_shutdown,
+ };
+ 
+ C_ASSERT( sizeof(abstime_t) == 8 );
+@@ -2462,3 +2468,14 @@ C_ASSERT( offsetof(struct set_fd_dos_attrib_reply, post_ctime_sec) == 16 );
+ C_ASSERT( offsetof(struct set_fd_dos_attrib_reply, post_ctime_nsec) == 24 );
+ C_ASSERT( offsetof(struct set_fd_dos_attrib_reply, err) == 28 );
+ C_ASSERT( sizeof(struct set_fd_dos_attrib_reply) == 32 );
++C_ASSERT( offsetof(struct set_window_shutdown_reason_request, handle) == 12 );
++C_ASSERT( offsetof(struct set_window_shutdown_reason_request, mode) == 16 );
++C_ASSERT( sizeof(struct set_window_shutdown_reason_request) == 24 );
++C_ASSERT( offsetof(struct get_window_shutdown_reason_request, handle) == 12 );
++C_ASSERT( offsetof(struct get_window_shutdown_reason_request, zero_buf) == 16 );
++C_ASSERT( sizeof(struct get_window_shutdown_reason_request) == 24 );
++C_ASSERT( offsetof(struct get_window_shutdown_reason_reply, length) == 8 );
++C_ASSERT( sizeof(struct get_window_shutdown_reason_reply) == 16 );
++C_ASSERT( offsetof(struct send_console_shutdown_request, event) == 12 );
++C_ASSERT( sizeof(struct send_console_shutdown_request) == 16 );
++C_ASSERT( sizeof(struct send_console_shutdown_reply) == 8 );
+diff --git a/server/request_trace.h b/server/request_trace.h
+index 2d2e58e..f7a9e5f 100644
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3629,6 +3629,35 @@ static void dump_set_fd_dos_attrib_reply( const struct set_fd_dos_attrib_reply *
+     fprintf( stderr, ", err=%d", req->err );
+ }
+ 
++static void dump_set_window_shutdown_reason_request( const struct set_window_shutdown_reason_request *req )
++{
++    fprintf( stderr, " handle=%08x", req->handle );
++    fprintf( stderr, ", mode=%08x", req->mode );
++    dump_varargs_unicode_str( ", reason=", cur_size );
++}
++
++static void dump_get_window_shutdown_reason_request( const struct get_window_shutdown_reason_request *req )
++{
++    fprintf( stderr, " handle=%08x", req->handle );
++    fprintf( stderr, ", zero_buf=%08x", req->zero_buf );
++}
++
++static void dump_get_window_shutdown_reason_reply( const struct get_window_shutdown_reason_reply *req )
++{
++    fprintf( stderr, " length=%u", req->length );
++    dump_varargs_unicode_str( ", reason=", cur_size );
++}
++
++static void dump_send_console_shutdown_request( const struct send_console_shutdown_request *req )
++{
++    fprintf( stderr, " event=%08x", req->event );
++}
++
++static void dump_send_console_shutdown_reply( const struct send_console_shutdown_reply *req )
++{
++    dump_varargs_uints( " pids=", cur_size );
++}
++
+ typedef void (*dump_func)( const void *req );
+ 
+ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
+@@ -3950,6 +3979,9 @@ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
+     (dump_func)dump_release_kept_inproc_sync_request,
+     (dump_func)dump_set_fd_archive_state_request,
+     (dump_func)dump_set_fd_dos_attrib_request,
++    (dump_func)dump_set_window_shutdown_reason_request,
++    (dump_func)dump_get_window_shutdown_reason_request,
++    (dump_func)dump_send_console_shutdown_request,
+ };
+ 
+ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+@@ -4271,6 +4303,9 @@ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+     NULL,
+     (dump_func)dump_set_fd_archive_state_reply,
+     (dump_func)dump_set_fd_dos_attrib_reply,
++    NULL,
++    (dump_func)dump_get_window_shutdown_reason_reply,
++    (dump_func)dump_send_console_shutdown_reply,
+ };
+ 
+ static const char * const req_names[REQ_NB_REQUESTS] =
+@@ -4592,6 +4627,9 @@ static const char * const req_names[REQ_NB_REQUESTS] =
+     "release_kept_inproc_sync",
+     "set_fd_archive_state",
+     "set_fd_dos_attrib",
++    "set_window_shutdown_reason",
++    "get_window_shutdown_reason",
++    "send_console_shutdown",
+ };
+ 
+ static const struct
+@@ -4633,6 +4671,7 @@ static const struct
+     { "ERROR_INVALID_CURSOR_HANDLE", 0xc0010000 | ERROR_INVALID_CURSOR_HANDLE },
+     { "ERROR_INVALID_HANDLE",        0xc0010000 | ERROR_INVALID_HANDLE },
+     { "ERROR_INVALID_INDEX",         0xc0010000 | ERROR_INVALID_INDEX },
++    { "ERROR_INVALID_PARAMETER",     0xc0010000 | ERROR_INVALID_PARAMETER },
+     { "ERROR_INVALID_WINDOW_HANDLE", 0xc0010000 | ERROR_INVALID_WINDOW_HANDLE },
+     { "ERROR_NO_MORE_USER_HANDLES",  0xc0010000 | ERROR_NO_MORE_USER_HANDLES },
+     { "ERROR_WINDOW_OF_OTHER_THREAD", 0xc0010000 | ERROR_WINDOW_OF_OTHER_THREAD },
+diff --git a/server/trace.c b/server/trace.c
+index b02e08f..235a2c5 100644
+--- a/server/trace.c
++++ b/server/trace.c
+@@ -303,6 +303,9 @@ static void dump_apc_call( const char *prefix, const union apc_call *call )
+                  call->dup_handle.src_handle, call->dup_handle.dst_process, call->dup_handle.access,
+                  call->dup_handle.attributes, call->dup_handle.options );
+         break;
++    case APC_CONSOLE_CTRL:
++        fprintf( stderr, "APC_CONSOLE_CTRL,event=%u", call->console_ctrl.event );
++        break;
+     default:
+         fprintf( stderr, "type=%u", call->type );
+         break;
 diff --git a/server/window.c b/server/window.c
 index 2616163..04403c5 100644
 --- a/server/window.c

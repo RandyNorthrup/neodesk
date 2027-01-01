@@ -2,10 +2,11 @@
 // Copyright (c) 2026 Randy Northrup
 
 /* Tests Windows session-end behavior for #434:
- *   --api               verify ShutdownBlockReasonCreate/Destroy/Query against the Windows 11 contract
- *   --tray <state_dir>  run a hidden background window that handles WM_QUERYENDSESSION / WM_ENDSESSION,
- *                       optionally blocks with ShutdownBlockReasonCreate, and persists HKCU state on exit
- *   --child <hwnd_hex>  helper mode used by --api to verify cross-process Query / Create / Destroy
+ *   --api                      verify ShutdownBlockReasonCreate/Destroy/Query against the Windows 11 contract
+ *   --tray <state_dir>         run a background window (configurable via flag files in <state_dir>)
+ *   --console-user32 <dir>     run a console handler with user32.dll loaded (must get NO console event)
+ *   --child <hwnd_hex>         helper mode used by --api to verify cross-process Query / Create / Destroy
+ *   (-DCONSOLE_ONLY) --console <state_dir>  pure console app without user32.dll testing CTRL_LOGOFF/SHUTDOWN_EVENT
  */
 
 #ifndef UNICODE
@@ -20,6 +21,71 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+
+#ifdef CONSOLE_ONLY
+
+static WCHAR g_con_dir[MAX_PATH];
+static BOOL g_con_hang = FALSE;
+
+static void con_append(const char *line)
+{
+    WCHAR path[MAX_PATH];
+    FILE *f;
+    swprintf(path, ARRAYSIZE(path), L"%ls\\events.log", g_con_dir);
+    f = _wfopen(path, L"a");
+    if (f)
+    {
+        fprintf(f, "%s\n", line);
+        fflush(f);
+        fclose(f);
+    }
+}
+
+static BOOL WINAPI con_ctrl_handler(DWORD event)
+{
+    char line[128];
+    snprintf(line, sizeof(line), "CTRL_EVENT=%lu tick=%lu", (unsigned long)event, (unsigned long)GetTickCount());
+    con_append(line);
+    if (g_con_hang)
+    {
+        Sleep(12000);
+    }
+    return TRUE;
+}
+
+int wmain(int argc, wchar_t **argv)
+{
+    WCHAR path[MAX_PATH];
+    FILE *f;
+
+    if (argc < 3 || wcscmp(argv[1], L"--console") != 0)
+    {
+        fprintf(stderr, "usage: end-session-console.exe --console <state_dir>\n");
+        return 2;
+    }
+    lstrcpynW(g_con_dir, argv[2], ARRAYSIZE(g_con_dir));
+    swprintf(path, ARRAYSIZE(path), L"%ls\\hang-ctrl", g_con_dir);
+    g_con_hang = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+
+    /* Ignore CTRL_C_EVENT to verify ConsoleFlags & 1 does NOT block CTRL_LOGOFF/SHUTDOWN_EVENT. */
+    SetConsoleCtrlHandler(NULL, TRUE);
+    SetConsoleCtrlHandler(con_ctrl_handler, TRUE);
+
+    swprintf(path, ARRAYSIZE(path), L"%ls\\ready", g_con_dir);
+    f = _wfopen(path, L"w");
+    if (f)
+    {
+        fprintf(f, "%lu\n", (unsigned long)GetCurrentProcessId());
+        fflush(f);
+        fclose(f);
+    }
+
+    for (;;)
+        Sleep(1000);
+    return 0;
+}
+
+#else
 
 typedef BOOL (WINAPI *pShutdownBlockReasonCreate_t)(HWND, LPCWSTR);
 typedef BOOL (WINAPI *pShutdownBlockReasonDestroy_t)(HWND);
@@ -290,6 +356,9 @@ static WCHAR g_state_dir[MAX_PATH];
 static BOOL g_blocking = FALSE;
 static BOOL g_reason_set = FALSE;
 static WCHAR g_reason_text[260];
+static DWORD g_sleep_query_ms = 0;
+static DWORD g_sleep_end_ms = 0;
+static BOOL g_post_quit = TRUE;
 
 static void append_event(const char *line)
 {
@@ -310,6 +379,20 @@ static BOOL file_exists(const WCHAR *name)
     WCHAR path[MAX_PATH];
     swprintf(path, ARRAYSIZE(path), L"%ls\\%ls", g_state_dir, name);
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+static DWORD read_file_u32(const WCHAR *name)
+{
+    WCHAR path[MAX_PATH];
+    FILE *f;
+    unsigned long val = 0;
+
+    swprintf(path, ARRAYSIZE(path), L"%ls\\%ls", g_state_dir, name);
+    f = _wfopen(path, L"r");
+    if (!f) return 0;
+    if (fscanf(f, "%lu", &val) != 1) val = 0;
+    fclose(f);
+    return (DWORD)val;
 }
 
 static void save_state_on_exit(LPARAM lparam)
@@ -340,7 +423,7 @@ static void save_state_on_exit(LPARAM lparam)
 
 static LRESULT CALLBACK tray_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
-    char line[128];
+    char line[160];
 
     switch (msg)
     {
@@ -357,10 +440,16 @@ static LRESULT CALLBACK tray_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         }
         return 0;
 
+    case WM_CLOSE:
+        append_event("WM_CLOSE");
+        return 0;
+
     case WM_QUERYENDSESSION:
-        snprintf(line, sizeof(line), "WM_QUERYENDSESSION wparam=%lu lparam=0x%08lx blocking=%d",
-                 (unsigned long)wparam, (unsigned long)lparam, g_blocking ? 1 : 0);
+        snprintf(line, sizeof(line), "WM_QUERYENDSESSION wparam=%lu lparam=0x%08lx blocking=%d tick=%lu",
+                 (unsigned long)wparam, (unsigned long)lparam, g_blocking ? 1 : 0, (unsigned long)GetTickCount());
         append_event(line);
+        if (g_sleep_query_ms > 0)
+            Sleep(g_sleep_query_ms);
         if (g_blocking)
         {
             if (!g_reason_set && pCreate && g_reason_text[0])
@@ -373,13 +462,16 @@ static LRESULT CALLBACK tray_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         return TRUE;
 
     case WM_ENDSESSION:
-        snprintf(line, sizeof(line), "WM_ENDSESSION wparam=%lu lparam=0x%08lx",
-                 (unsigned long)wparam, (unsigned long)lparam);
+        snprintf(line, sizeof(line), "WM_ENDSESSION wparam=%lu lparam=0x%08lx tick=%lu",
+                 (unsigned long)wparam, (unsigned long)lparam, (unsigned long)GetTickCount());
         append_event(line);
         if (wparam)
         {
+            if (g_sleep_end_ms > 0)
+                Sleep(g_sleep_end_ms);
             save_state_on_exit(lparam);
-            PostQuitMessage(0);
+            if (g_post_quit)
+                PostQuitMessage(0);
         }
         return 0;
     }
@@ -393,6 +485,8 @@ static int run_tray_app(const wchar_t *state_dir)
     WCHAR path[MAX_PATH];
     FILE *f;
     MSG msg;
+    DWORD style = WS_OVERLAPPEDWINDOW;
+    HWND parent = NULL;
 
     load_apis();
     lstrcpynW(g_state_dir, state_dir, ARRAYSIZE(g_state_dir));
@@ -412,6 +506,19 @@ static int run_tray_app(const wchar_t *state_dir)
         fclose(f);
         g_blocking = TRUE;
     }
+    if (file_exists(L"refuse-no-reason"))
+        g_blocking = TRUE;
+    if (file_exists(L"visible"))
+        style |= WS_VISIBLE;
+    if (file_exists(L"msg-only"))
+    {
+        style = 0;
+        parent = HWND_MESSAGE;
+    }
+    if (file_exists(L"no-post-quit"))
+        g_post_quit = FALSE;
+    g_sleep_query_ms = read_file_u32(L"sleep-query-ms");
+    g_sleep_end_ms = read_file_u32(L"sleep-end-ms");
 
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = tray_wndproc;
@@ -419,10 +526,15 @@ static int run_tray_app(const wchar_t *state_dir)
     wc.lpszClassName = L"NeoDeskTrayTestClass";
     RegisterClassW(&wc);
 
-    /* Hidden top-level window (no WS_VISIBLE): just like a system-tray background Windows app. */
-    hwnd = CreateWindowExW(0, wc.lpszClassName, L"Tray Backup", WS_OVERLAPPEDWINDOW,
-                           0, 0, 200, 120, NULL, NULL, wc.hInstance, NULL);
+    hwnd = CreateWindowExW(0, wc.lpszClassName, L"Tray Backup", style,
+                           0, 0, 200, 120, parent, NULL, wc.hInstance, NULL);
     if (!hwnd) return 1;
+
+    if (file_exists(L"two-windows"))
+    {
+        CreateWindowExW(0, wc.lpszClassName, L"Tray Backup Secondary", style,
+                        0, 0, 200, 120, NULL, NULL, wc.hInstance, NULL);
+    }
 
     if (g_blocking && pCreate && g_reason_text[0])
     {
@@ -449,6 +561,38 @@ static int run_tray_app(const wchar_t *state_dir)
     return 0;
 }
 
+static BOOL WINAPI user32_console_handler(DWORD event)
+{
+    char line[128];
+    snprintf(line, sizeof(line), "CTRL_EVENT=%lu", (unsigned long)event);
+    append_event(line);
+    return TRUE;
+}
+
+static int run_console_with_user32(const wchar_t *state_dir)
+{
+    WCHAR path[MAX_PATH];
+    FILE *f;
+
+    lstrcpynW(g_state_dir, state_dir, ARRAYSIZE(g_state_dir));
+    /* Touch user32.dll so builtin classes are registered (no top-level window created). */
+    GetDesktopWindow();
+    SetConsoleCtrlHandler(user32_console_handler, TRUE);
+
+    swprintf(path, ARRAYSIZE(path), L"%ls\\ready", g_state_dir);
+    f = _wfopen(path, L"w");
+    if (f)
+    {
+        fprintf(f, "%lu\n", (unsigned long)GetCurrentProcessId());
+        fflush(f);
+        fclose(f);
+    }
+
+    for (;;)
+        Sleep(1000);
+    return 0;
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     if (argc >= 2 && wcscmp(argv[1], L"--api") == 0)
@@ -460,6 +604,10 @@ int wmain(int argc, wchar_t **argv)
     }
     if (argc >= 3 && wcscmp(argv[1], L"--tray") == 0)
         return run_tray_app(argv[2]);
-    fprintf(stderr, "usage: end-session.exe --api | --tray <state_dir>\n");
+    if (argc >= 3 && wcscmp(argv[1], L"--console-user32") == 0)
+        return run_console_with_user32(argv[2]);
+    fprintf(stderr, "usage: end-session.exe --api | --tray <state_dir> | --console-user32 <state_dir>\n");
     return 2;
 }
+
+#endif /* CONSOLE_ONLY */
