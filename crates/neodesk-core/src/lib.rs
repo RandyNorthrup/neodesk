@@ -36,6 +36,8 @@ pub mod process;
 pub mod pyjson;
 pub mod pyrepr;
 pub mod pyvalue;
+#[cfg(feature = "gtk")]
+pub mod question;
 pub mod responsive;
 pub mod restrictions;
 pub mod shortcuts;

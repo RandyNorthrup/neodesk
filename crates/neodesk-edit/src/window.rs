@@ -6,14 +6,18 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use neodesk_core::app_theme;
 use neodesk_core::config;
+use neodesk_core::question;
 use neodesk_core::responsive::WidthTier;
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 
+use crate::document::{self, Encoding, LineEnding, LoadError, Loaded, Stamp};
+use crate::drafts::{Draft, Drafts};
 use crate::menubar::{MenuAction, MenuRegistration};
 use crate::syntax::{self, Language, TokenKind};
 
@@ -23,6 +27,12 @@ const DEFAULT_FONT_PT: i32 = 11;
 const MIN_FONT_PT: i32 = 8;
 const MAX_FONT_PT: i32 = 24;
 const MAX_HIGHLIGHT_BYTES: usize = 256 * 1024;
+/// The folder for unsaved text in NeoDesk's state folder.
+const DRAFTS_DIR_NAME: &str = "text-editor";
+/// Unsaved text is kept this long after a change...
+const DRAFT_DELAY: Duration = Duration::from_secs(1);
+/// ... or later if it is so long that keeping it takes more than this part of the time.
+const DRAFT_SHARE: u32 = 20;
 
 const CSS: &str = r#"
 window.neodesk-edit { background: #120b0d; color: #f0d4cf; }
@@ -44,7 +54,12 @@ window.neodesk-edit notebook header {
 window.neodesk-edit notebook tab {
   padding: 4px 10px;
   color: rgba(224, 191, 184, 0.72);
+  background: none;
   box-shadow: none;
+}
+window.neodesk-edit notebook tab:hover:not(:checked) {
+  background: rgba(183, 110, 121, 0.14);
+  color: #f0d4cf;
 }
 window.neodesk-edit notebook tab:checked {
   color: #f8ebe8;
@@ -91,8 +106,34 @@ struct TabDoc {
     tab_label: gtk::Label,
     path: RefCell<Option<PathBuf>>,
     lang: Cell<Language>,
-    dirty: Cell<bool>,
+    encoding: Cell<Encoding>,
+    line_ending: Cell<LineEnding>,
+    /// The file as it was last read or written.
+    stamp: Cell<Option<Stamp>>,
+    /// Where its unsaved text is kept.
+    draft: RefCell<Option<PathBuf>>,
+    keeping: RefCell<Option<glib::SourceId>>,
+    /// How long keeping it took the last time.
+    keeping_took: Cell<Duration>,
 }
+
+impl TabDoc {
+    fn text(&self) -> glib::GString {
+        self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), true)
+    }
+
+    /// Whether there is anything to lose: an unsaved change, other than in a new document that is empty again.
+    fn is_unsaved(&self) -> bool {
+        self.buffer.is_modified() && (self.path.borrow().is_some() || self.buffer.char_count() > 0)
+    }
+
+    fn name(&self) -> String {
+        file_label(self.path.borrow().as_deref())
+    }
+}
+
+/// What to do once a document is saved.
+type Then = Box<dyn FnOnce(&Rc<EditorWindow>)>;
 
 /// One NeoDesk Text & Codepad Editor window.
 pub struct EditorWindow {
@@ -110,6 +151,7 @@ pub struct EditorWindow {
     font_pt: Cell<i32>,
     font_css: gtk::CssProvider,
     menu_reg: RefCell<Option<MenuRegistration>>,
+    drafts: Option<Drafts>,
 }
 
 impl EditorWindow {
@@ -195,21 +237,34 @@ impl EditorWindow {
             font_pt: Cell::new(DEFAULT_FONT_PT),
             font_css,
             menu_reg: RefCell::new(None),
+            drafts: neodesk_core::paths::resolve().ok().map(|dirs| Drafts::new(dirs.state_dir().join(DRAFTS_DIR_NAME))),
         });
         this.apply_font();
         this.wire(&new_btn, &open_btn, &save_btn, &find_btn, &find_next_btn, &replace_btn, &replace_all_btn);
         this.wire_responsive(&status_bar, &find_bar, &save_lbl);
         this.register_menubar(&find_btn);
 
-        if initial_files.is_empty() {
-            this.add_tab(None);
-        } else {
-            for path in initial_files {
-                this.add_tab(Some(path));
-            }
-        }
         this.window.present();
+        for (file, draft) in this.drafts.as_ref().map_or_default(Drafts::left_over) {
+            this.restore(file, draft);
+        }
+        for path in initial_files {
+            this.open_file(path);
+        }
+        if this.tabs.borrow().is_empty() {
+            this.new_document();
+        }
         this
+    }
+
+    /// Bring the window to the front.
+    pub fn present(&self) {
+        self.window.present();
+    }
+
+    /// Close the window. Unsaved text is kept for the next time.
+    pub fn close(&self) {
+        self.window.close();
     }
 
     /// Open `path` in a new tab (or focus it if already open).
@@ -221,7 +276,48 @@ impl EditorWindow {
             self.notebook.set_current_page(Some(idx));
             return;
         }
-        self.add_tab(Some(&abs));
+        match document::load(&abs) {
+            Ok(loaded) => {
+                let blank = self.current_tab().filter(|tab| tab.path.borrow().is_none() && !tab.is_unsaved());
+                self.add_tab(Some(&abs), &loaded);
+                if let Some(blank) = blank {
+                    self.remove_tab(&blank);
+                }
+            }
+            Err(err) => {
+                if self.tabs.borrow().is_empty() {
+                    self.new_document();
+                }
+                let reason = match err {
+                    LoadError::NotText => {
+                        "It is not a text file. Open it from File Explorer to use the app that it belongs to."
+                            .to_owned()
+                    }
+                    LoadError::Io(err) => config::strerror(&err),
+                };
+                let title = format!("Cannot open \u{201c}{}\u{201d}", file_label(Some(&abs)));
+                question::ask(&self.window, &title, &reason, &["_OK"], |_| {});
+            }
+        }
+    }
+
+    fn new_document(self: &Rc<Self>) {
+        let empty = Loaded { text: String::new(), encoding: Encoding::NEW, line_ending: LineEnding::Lf, stamp: None };
+        self.add_tab(None, &empty);
+    }
+
+    /// Go on with unsaved text from the last time.
+    fn restore(self: &Rc<Self>, file: PathBuf, draft: Draft) {
+        let Draft { path, text, encoding, line_ending, stamp, cursor } = draft;
+        let path = path.map(PathBuf::from);
+        let doc = self.add_tab(path.as_deref(), &Loaded { text, encoding, line_ending, stamp });
+        doc.draft.replace(Some(file));
+        doc.buffer.place_cursor(&doc.buffer.iter_at_offset(cursor));
+        doc.buffer.set_modified(true);
+        let view = doc.view.clone();
+        glib::idle_add_local_once(move || {
+            view.scroll_to_mark(&view.buffer().get_insert(), 0.2, false, 0.0, 0.0);
+        });
     }
 
     #[allow(clippy::too_many_arguments)] // fixed editor action buttons
@@ -238,7 +334,7 @@ impl EditorWindow {
         let w = Rc::downgrade(self);
         new_btn.connect_clicked(move |_| {
             if let Some(this) = w.upgrade() {
-                this.add_tab(None);
+                this.new_document();
             }
         });
         let w = Rc::downgrade(self);
@@ -298,6 +394,7 @@ impl EditorWindow {
         let w = Rc::downgrade(self);
         self.notebook.connect_switch_page(move |_, _, page_num| {
             if let Some(this) = w.upgrade() {
+                this.status_msg.set_text(""); // it was about the other document
                 this.update_status_for_index(page_num as usize);
             }
         });
@@ -314,10 +411,63 @@ impl EditorWindow {
 
         let keep = Rc::clone(self);
         self.window.connect_close_request(move |_| {
+            let lost = keep.tabs.borrow().iter().find(|doc| !keep.keep(doc)).cloned();
+            if let Some(doc) = lost {
+                keep.ask_then_close(&doc, Box::new(|this| this.close()));
+                return glib::Propagation::Stop;
+            }
             keep.menu_reg.borrow_mut().take();
             keep.tabs.borrow_mut().clear();
             glib::Propagation::Proceed
         });
+    }
+
+    /// Keep the unsaved text of `doc` for the next time (`false`: it could not be written).
+    fn keep(&self, doc: &TabDoc) -> bool {
+        if let Some(waiting) = doc.keeping.take() {
+            waiting.remove();
+        }
+        if !doc.is_unsaved() {
+            Self::forget(doc);
+            return true;
+        }
+        let Some(drafts) = &self.drafts else { return false };
+        let started = Instant::now();
+        let file = doc.draft.borrow_mut().get_or_insert_with(|| drafts.new_file()).clone();
+        let draft = Draft {
+            path: doc.path.borrow().clone().map(PathBuf::into_os_string),
+            text: doc.text().into(),
+            encoding: doc.encoding.get(),
+            line_ending: doc.line_ending.get(),
+            stamp: doc.stamp.get(),
+            cursor: doc.buffer.cursor_position(),
+        };
+        let kept = Drafts::keep(&file, &draft).is_ok();
+        doc.keeping_took.set(started.elapsed());
+        kept
+    }
+
+    fn keep_soon(self: &Rc<Self>, doc: &Rc<TabDoc>) {
+        if doc.keeping.borrow().is_some() {
+            return;
+        }
+        let (this, waiting) = (Rc::downgrade(self), Rc::downgrade(doc));
+        let delay = DRAFT_DELAY.max(doc.keeping_took.get() * DRAFT_SHARE);
+        doc.keeping.replace(Some(glib::timeout_add_local_once(delay, move || {
+            if let (Some(this), Some(doc)) = (this.upgrade(), waiting.upgrade()) {
+                doc.keeping.replace(None);
+                this.keep(&doc);
+            }
+        })));
+    }
+
+    fn forget(doc: &TabDoc) {
+        if let Some(waiting) = doc.keeping.take() {
+            waiting.remove();
+        }
+        if let Some(file) = doc.draft.take() {
+            Drafts::forget(&file);
+        }
     }
 
     fn register_menubar(self: &Rc<Self>, find_btn: &gtk::ToggleButton) {
@@ -326,7 +476,7 @@ impl EditorWindow {
         let reg = MenuRegistration::register(Rc::new(move |action| {
             let Some(this) = weak.upgrade() else { return };
             match action {
-                MenuAction::NewTab => this.add_tab(None),
+                MenuAction::NewTab => this.new_document(),
                 MenuAction::Open => this.choose_open(),
                 MenuAction::Save => this.save_current(false),
                 MenuAction::SaveAs => this.save_current(true),
@@ -401,7 +551,7 @@ impl EditorWindow {
         let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
         match key {
             gdk::Key::t | gdk::Key::T if ctrl => {
-                self.add_tab(None);
+                self.new_document();
                 true
             }
             gdk::Key::w | gdk::Key::W if ctrl => {
@@ -453,13 +603,14 @@ impl EditorWindow {
         self.tabs.borrow().get(idx).cloned()
     }
 
-    fn add_tab(self: &Rc<Self>, path: Option<&Path>) {
+    fn add_tab(self: &Rc<Self>, path: Option<&Path>, loaded: &Loaded) -> Rc<TabDoc> {
         let buffer = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
         install_syntax_tags(&buffer);
 
-        let initial_text = path.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let lang = Language::from_path(path);
-        buffer.set_text(&initial_text);
+        buffer.set_text(&loaded.text);
+        buffer.set_modified(false);
+        buffer.place_cursor(&buffer.start_iter());
         apply_highlighting(&buffer, lang);
 
         let view = gtk::TextView::builder()
@@ -494,17 +645,32 @@ impl EditorWindow {
             tab_label,
             path: RefCell::new(path.map(Path::to_path_buf)),
             lang: Cell::new(lang),
-            dirty: Cell::new(false),
+            encoding: Cell::new(loaded.encoding),
+            line_ending: Cell::new(loaded.line_ending),
+            stamp: Cell::new(loaded.stamp),
+            draft: RefCell::new(None),
+            keeping: RefCell::new(None),
+            keeping_took: Cell::new(Duration::ZERO),
         });
 
         let w = Rc::downgrade(self);
         let d = Rc::downgrade(&doc);
         buffer.connect_changed(move |buf| {
             if let (Some(this), Some(doc)) = (w.upgrade(), d.upgrade()) {
-                doc.dirty.set(true);
-                doc.tab_label.set_text(&tab_title(doc.path.borrow().as_deref(), true));
                 apply_highlighting(buf, doc.lang.get());
                 this.update_status(&doc);
+                this.keep_soon(&doc);
+            }
+        });
+        let w = Rc::downgrade(self);
+        let d = Rc::downgrade(&doc);
+        buffer.connect_modified_changed(move |buf| {
+            if let (Some(this), Some(doc)) = (w.upgrade(), d.upgrade()) {
+                doc.tab_label.set_text(&tab_title(doc.path.borrow().as_deref(), buf.is_modified()));
+                this.update_status(&doc);
+                if !buf.is_modified() {
+                    Self::forget(&doc);
+                }
             }
         });
         let w = Rc::downgrade(self);
@@ -516,10 +682,10 @@ impl EditorWindow {
         });
 
         let w = Rc::downgrade(self);
-        let scroller_ref = scroller.clone();
+        let d = Rc::downgrade(&doc);
         close_tab.connect_clicked(move |_| {
-            if let Some(this) = w.upgrade() {
-                this.close_tab_widget(&scroller_ref);
+            if let (Some(this), Some(doc)) = (w.upgrade(), d.upgrade()) {
+                this.close_tab(&doc);
             }
         });
 
@@ -528,16 +694,62 @@ impl EditorWindow {
         self.notebook.set_current_page(Some(page_num));
         self.update_status(&doc);
         view.grab_focus();
+        doc
     }
 
-    fn close_current_tab(&self) {
+    fn close_current_tab(self: &Rc<Self>) {
         if let Some(tab) = self.current_tab() {
-            self.close_tab_widget(&tab.scroller);
+            self.close_tab(&tab);
         }
     }
 
-    fn close_tab_widget(&self, scroller: &gtk::ScrolledWindow) {
-        let pos = self.tabs.borrow().iter().position(|t| &t.scroller == scroller);
+    fn close_tab(self: &Rc<Self>, doc: &Rc<TabDoc>) {
+        if doc.is_unsaved() {
+            self.ask_then_close(doc, Box::new(|_| {}));
+        } else {
+            self.remove_tab(doc);
+        }
+    }
+
+    /// Ask what to do with the unsaved text of `doc`, close its tab unless it was canceled, and go on with `then`.
+    fn ask_then_close(self: &Rc<Self>, doc: &Rc<TabDoc>, then: Then) {
+        const SAVE: usize = 0;
+        const DO_NOT_SAVE: usize = 1;
+
+        if let Some(page) = self.notebook.page_num(&doc.scroller) {
+            self.notebook.set_current_page(Some(page));
+        }
+        let title = format!("Do you want to save the changes to \u{201c}{}\u{201d}?", doc.name());
+        let (this, closing) = (Rc::clone(self), Rc::clone(doc));
+        question::ask(
+            &self.window,
+            &title,
+            "If you don't save them, they will be lost.",
+            &["_Save", "Do_n't Save", "_Cancel"],
+            move |answer| match answer {
+                Some(SAVE) => {
+                    let saved = Rc::clone(&closing);
+                    this.save(
+                        &closing,
+                        false,
+                        Box::new(move |this| {
+                            this.remove_tab(&saved);
+                            then(this);
+                        }),
+                    );
+                }
+                Some(DO_NOT_SAVE) => {
+                    this.remove_tab(&closing);
+                    then(&this);
+                }
+                _ => {}
+            },
+        );
+    }
+
+    fn remove_tab(&self, doc: &Rc<TabDoc>) {
+        Self::forget(doc);
+        let pos = self.tabs.borrow().iter().position(|t| Rc::ptr_eq(t, doc));
         if let Some(pos) = pos {
             self.tabs.borrow_mut().remove(pos);
             if let Ok(idx) = u32::try_from(pos) {
@@ -566,43 +778,96 @@ impl EditorWindow {
     }
 
     fn save_current(self: &Rc<Self>, save_as: bool) {
-        let Some(doc) = self.current_tab() else { return };
+        if let Some(doc) = self.current_tab() {
+            self.save(&doc, save_as, Box::new(|_| {}));
+        }
+    }
+
+    /// Save `doc`, to a file that the user chooses if it has none yet or for `save_as`; `then` runs once it is saved.
+    fn save(self: &Rc<Self>, doc: &Rc<TabDoc>, save_as: bool, then: Then) {
         let existing = doc.path.borrow().clone();
-        if let Some(path) = existing
+        if let Some(path) = existing.as_ref()
             && !save_as
         {
-            self.write_doc(&doc, &path);
+            self.save_unless_changed(doc, path, then);
             return;
         }
         let dialog = gtk::FileDialog::builder().title("Save File").modal(true).build();
-        let w = Rc::downgrade(self);
+        match &existing {
+            Some(path) => dialog.set_initial_file(Some(&gio::File::for_path(path))),
+            None => dialog.set_initial_name(Some("Untitled.txt")),
+        }
+        let (this, doc) = (Rc::clone(self), Rc::clone(doc));
         dialog.save(Some(&self.window), gio::Cancellable::NONE, move |res| {
             if let Ok(file) = res
                 && let Some(path) = file.path()
-                && let Some(this) = w.upgrade()
             {
-                this.write_doc(&doc, &path);
+                this.write_doc(&doc, &path, then);
             }
         });
     }
 
-    fn write_doc(&self, doc: &TabDoc, path: &Path) {
-        let text = doc.buffer.text(&doc.buffer.start_iter(), &doc.buffer.end_iter(), false);
-        match atomic_write_text(path, text.as_str()) {
-            Ok(()) => {
+    /// Save `doc` to its own file; if another program has changed that file, only when the user wants to.
+    fn save_unless_changed(self: &Rc<Self>, doc: &Rc<TabDoc>, path: &Path, then: Then) {
+        let now = Stamp::of(path);
+        if now.is_none() || now == doc.stamp.get() {
+            self.write_doc(doc, path, then);
+            return;
+        }
+        let title = format!("Another program has changed \u{201c}{}\u{201d}", doc.name());
+        let (this, doc, path) = (Rc::clone(self), Rc::clone(doc), path.to_path_buf());
+        question::ask(
+            &self.window,
+            &title,
+            "If you save it here, the changes made by the other program will be lost.",
+            &["_Save", "_Cancel"],
+            move |answer| {
+                if answer == Some(0) {
+                    this.write_doc(&doc, &path, then);
+                }
+            },
+        );
+    }
+
+    fn write_doc(self: &Rc<Self>, doc: &Rc<TabDoc>, path: &Path, then: Then) {
+        let text = doc.text();
+        let (encoding, bytes) = document::encode(&text, doc.encoding.get(), doc.line_ending.get()).map_or_else(
+            || (Encoding::NEW, document::encode(&text, Encoding::NEW, doc.line_ending.get()).unwrap_or_default()),
+            |bytes| (doc.encoding.get(), bytes),
+        );
+        match document::save(path, &bytes) {
+            Ok(stamp) => {
                 let lang = Language::from_path(Some(path));
                 doc.path.replace(Some(path.to_path_buf()));
                 doc.lang.set(lang);
-                doc.dirty.set(false);
+                doc.stamp.set(stamp);
                 doc.tab_label.set_text(&tab_title(Some(path), false));
                 apply_highlighting(&doc.buffer, lang);
+                doc.buffer.set_modified(false);
+                let before = doc.encoding.replace(encoding);
                 self.update_status(doc);
-                self.status_msg.set_text(&format!(
-                    "Saved {}",
-                    path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-                ));
+                self.status_msg.set_text(&if before == encoding {
+                    format!("Saved {}", doc.name())
+                } else {
+                    format!("Saved {} as UTF-8: {} does not have all of its characters", doc.name(), before.label())
+                });
+                then(self);
             }
-            Err(err) => self.status_msg.set_text(&format!("Save failed: {err}")),
+            Err(err) => {
+                let title = format!("Cannot save \u{201c}{}\u{201d}", file_label(Some(path)));
+                let (this, doc) = (Rc::clone(self), Rc::clone(doc));
+                question::ask(
+                    &self.window,
+                    &title,
+                    &config::strerror(&err),
+                    &["Save _As\u{2026}", "_Cancel"],
+                    move |answer| {
+                        if answer == Some(0) {
+                            this.save(&doc, true, then);
+                        }
+                    },
+                );
+            }
         }
     }
 
@@ -612,13 +877,14 @@ impl EditorWindow {
         if needle.is_empty() {
             return;
         }
-        let cursor = doc.buffer.iter_at_offset(doc.buffer.cursor_position());
-        let found =
-            cursor.forward_search(needle.as_str(), gtk::TextSearchFlags::CASE_INSENSITIVE, None).or_else(|| {
-                doc.buffer.start_iter().forward_search(needle.as_str(), gtk::TextSearchFlags::CASE_INSENSITIVE, None)
-            });
+        // After the hit that is selected, or from the cursor
+        let from = doc
+            .buffer
+            .selection_bounds()
+            .map_or_else(|| doc.buffer.iter_at_offset(doc.buffer.cursor_position()), |(_, end)| end);
+        let found = search(&from, needle.as_str()).or_else(|| search(&doc.buffer.start_iter(), needle.as_str()));
         if let Some((mut start, end)) = found {
-            doc.buffer.select_range(&start, &end);
+            doc.buffer.select_range(&end, &start); // the cursor goes behind the match
             doc.view.scroll_to_iter(&mut start, 0.2, false, 0.0, 0.0);
             self.status_msg.set_text("");
         } else {
@@ -634,10 +900,12 @@ impl EditorWindow {
         }
         let replacement = self.replace_entry.text();
         if let Some((mut s, mut e)) = doc.buffer.selection_bounds()
-            && doc.buffer.text(&s, &e, false).eq_ignore_ascii_case(needle.as_str())
+            && search(&s, needle.as_str()).is_some_and(|hit| hit == (s, e))
         {
+            doc.buffer.begin_user_action();
             doc.buffer.delete(&mut s, &mut e);
             doc.buffer.insert(&mut s, replacement.as_str());
+            doc.buffer.end_user_action();
         }
         self.find_next();
     }
@@ -649,15 +917,11 @@ impl EditorWindow {
             return;
         }
         let replacement = self.replace_entry.text();
-        let full = doc.buffer.text(&doc.buffer.start_iter(), &doc.buffer.end_iter(), false);
-        let count = full.matches(needle.as_str()).count();
-        if count > 0 {
-            let replaced = full.replace(needle.as_str(), replacement.as_str());
-            doc.buffer.set_text(&replaced);
-            self.status_msg.set_text(&format!("Replaced {count} occurrence(s)"));
-        } else {
-            self.status_msg.set_text("No match found");
-        }
+        self.status_msg.set_text(&match replace_everywhere(&doc.buffer, needle.as_str(), replacement.as_str()) {
+            0 => "No match found".to_owned(),
+            1 => "Replaced 1 match".to_owned(),
+            count => format!("Replaced {count} matches"),
+        });
     }
 
     fn update_status_for_index(&self, idx: usize) {
@@ -671,31 +935,56 @@ impl EditorWindow {
         let line = iter.line() + 1;
         let col = iter.line_offset() + 1;
         self.status_pos.set_text(&format!("Ln {line}, Col {col}"));
-        self.status_lang.set_text(&format!("{}  \u{00b7}  UTF-8", doc.lang.get().label()));
-        let title = tab_title(doc.path.borrow().as_deref(), doc.dirty.get());
+        self.status_lang.set_text(&format!(
+            "{}  \u{00b7}  {}  \u{00b7}  {}",
+            doc.lang.get().label(),
+            doc.encoding.get().label(),
+            doc.line_ending.get().label()
+        ));
+        let title = tab_title(doc.path.borrow().as_deref(), doc.buffer.is_modified());
         let full_title = format!("{title} \u{2014} Text Editor");
         self.header_title.set_text(&full_title);
         self.window.set_title(Some(&full_title));
     }
 }
 
-fn tab_title(path: Option<&Path>, dirty: bool) -> String {
-    let base =
-        path.and_then(|p| p.file_name()).map_or_else(|| "Untitled".to_owned(), |n| n.to_string_lossy().into_owned());
-    if dirty { format!("\u{25cf} {base}") } else { base }
+fn file_label(path: Option<&Path>) -> String {
+    path.and_then(Path::file_name).map_or_else(|| "Untitled".to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
-fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+fn tab_title(path: Option<&Path>, unsaved: bool) -> String {
+    let base = file_label(path);
+    if unsaved { format!("\u{25cf} {base}") } else { base }
+}
+
+/// The next `needle` from `from` on, in upper or lower case.
+fn search(from: &gtk::TextIter, needle: &str) -> Option<(gtk::TextIter, gtk::TextIter)> {
+    from.forward_search(needle, gtk::TextSearchFlags::CASE_INSENSITIVE, None)
+}
+
+/// Replace every `needle` that [`search`] finds, as one step to undo. Returns how many there were.
+fn replace_everywhere(buffer: &gtk::TextBuffer, needle: &str, replacement: &str) -> usize {
+    let mut hits = Vec::new();
+    let mut from = buffer.start_iter();
+    while let Some((start, end)) = search(&from, needle) {
+        hits.push((start.offset(), end.offset()));
+        from = end;
     }
-    let tmp =
-        path.with_extension(format!("{}.neodesk-tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("txt")));
-    std::fs::write(&tmp, content.as_bytes()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
-    })
+    let (Some(&(first, _)), Some(&(_, last))) = (hits.first(), hits.last()) else { return 0 };
+    // One change from the first to the last: each change colors the whole text again
+    let mut replaced = String::new();
+    let mut at = first;
+    for &(start, end) in &hits {
+        replaced.push_str(&buffer.text(&buffer.iter_at_offset(at), &buffer.iter_at_offset(start), true));
+        replaced.push_str(replacement);
+        at = end;
+    }
+    buffer.begin_user_action();
+    let (mut start, mut end) = (buffer.iter_at_offset(first), buffer.iter_at_offset(last));
+    buffer.delete(&mut start, &mut end);
+    buffer.insert(&mut start, &replaced);
+    buffer.end_user_action();
+    hits.len()
 }
 
 fn install_syntax_tags(buffer: &gtk::TextBuffer) {
@@ -771,18 +1060,10 @@ fn build_status_bar() -> (gtk::Box, gtk::Label, gtk::Label, gtk::Label) {
     let bar =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(18).css_classes(["status-bar"]).build();
     let pos = gtk::Label::builder().label("Ln 1, Col 1").halign(gtk::Align::Start).build();
-    let msg = gtk::Label::builder()
-        .hexpand(true)
-        .halign(gtk::Align::Center)
-        .ellipsize(pango::EllipsizeMode::End)
-        .width_chars(1)
-        .build();
-    let lang = gtk::Label::builder()
-        .label("Plain Text  \u{00b7}  UTF-8")
-        .halign(gtk::Align::End)
-        .ellipsize(pango::EllipsizeMode::End)
-        .width_chars(1)
-        .build();
+    let msg =
+        gtk::Label::builder().hexpand(true).xalign(0.0).ellipsize(pango::EllipsizeMode::End).width_chars(1).build();
+    let lang =
+        gtk::Label::builder().halign(gtk::Align::End).ellipsize(pango::EllipsizeMode::End).width_chars(1).build();
     bar.append(&pos);
     bar.append(&msg);
     bar.append(&lang);
@@ -794,13 +1075,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn atomic_write_replaces_file_without_leaving_temp_file() {
-        let dir = tempfile::tempdir().ok();
-        let Some(dir) = dir else { return };
-        let path = dir.path().join("note.toml");
-        assert!(atomic_write_text(&path, "theme = \"rose-gold\"\n").is_ok());
-        assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("theme = \"rose-gold\"\n"));
-        assert!(!path.with_extension("toml.neodesk-tmp").exists());
+    fn a_dot_marks_what_is_not_saved() {
+        assert_eq!(tab_title(Some(Path::new("/home/me/a.txt")), true), "\u{25cf} a.txt");
+        assert_eq!(tab_title(Some(Path::new("/home/me/a.txt")), false), "a.txt");
+        assert_eq!(tab_title(None, false), "Untitled");
     }
 
     #[test]
