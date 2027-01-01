@@ -652,7 +652,7 @@ def test_installed_apps_really_uninstall_disarms_and_keeps_modify_aligned(tmp_pa
         assert node(shell, "Really uninstall Demo App", ("button",)) is None
         assert wait_for(lambda: node(shell, "Press Really uninstall to remove Demo App", ("label",)) is None)
 
-        # 6. Double-clicking Uninstall 300 ms apart arms Really uninstall and must NOT trigger uninstall (#391).
+        # 6. Rapidly clicking Uninstall three times 350 ms apart arms Really uninstall and must NOT uninstall (#391).
         # Locate the rendered .settings-danger button directly on screen (GTK AT-SPI extents omit CSS padding).
         screen = shell.screen()
         danger_px = [
@@ -665,17 +665,28 @@ def test_installed_apps_really_uninstall_disarms_and_keeps_modify_aligned(tmp_pa
         cx = (min(x for x, _ in danger_px) + max(x for x, _ in danger_px)) // 2
         cy = (min(y for _, y in danger_px) + max(y for _, y in danger_px)) // 2
         shell.click(cx, cy)
-        time.sleep(0.3)
+        time.sleep(0.35)
+        shell.click(cx, cy)
+        time.sleep(0.35)
         shell.click(cx, cy)
         assert wait_for(lambda: node(shell, "Really uninstall Demo App", ("button",)) is not None)
         assert wait_for(lambda: node(shell, "Press Really uninstall to remove Demo App", ("label",)) is not None)
         time.sleep(0.6)
         assert node(shell, "Really uninstall Demo App", ("button",)) is not None, (
-            "300 ms double-click must leave Really uninstall armed without starting uninstall"
+            "three rapid clicks 350 ms apart must leave Really uninstall armed without starting uninstall"
         )
         assert (apps_dir / "neodesk-win-demo.desktop").is_file()
 
-        # 7. A deliberate single click after gtk-double-click-time has elapsed proceeds normally.
+        # 7. Moving the pointer away after mouse clicks still auto-disarms (mouse focus is not FOCUS_VISIBLE).
+        shell.pointer(*PARK)
+        assert wait_for(lambda: node(shell, "Uninstall Demo App", ("button",)) is not None, timeout=8.0), (
+            "mouse focus after quick clicks must not prevent Really uninstall from auto-disarming"
+        )
+
+        # 8. Arming with a single click and clicking deliberately after gtk-double-click-time proceeds normally.
+        shell.click(cx, cy)
+        assert wait_for(lambda: node(shell, "Really uninstall Demo App", ("button",)) is not None)
+        time.sleep(0.6)
         shell.click(cx, cy)
         shell.pointer(*PARK)
         assert wait_for(lambda: node(shell, "Really uninstall Demo App", ("button",)) is None), (

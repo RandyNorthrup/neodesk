@@ -1558,6 +1558,8 @@ impl Page {
                 gesture.widget().map_or(CONFIRM_DOUBLE_CLICK_FALLBACK_MS, |w| Self::confirm_double_click_ms(&w));
             let elapsed = inner.confirm_armed_at.get().map_or(Duration::MAX, |at| at.elapsed());
             if !confirm_click_allowed(n_press, elapsed, min_ms) {
+                // The next press has to keep its distance from this one, not only from the first.
+                inner.confirm_armed_at.set(Some(Instant::now()));
                 gesture.set_state(gtk::EventSequenceState::Claimed);
             }
         });
@@ -1580,22 +1582,21 @@ impl Page {
         });
         button.add_controller(motion);
 
-        let focus = gtk::EventControllerFocus::new();
-        let on_focus_in = Rc::downgrade(&self.inner);
-        focus.connect_enter(move |_| {
-            if let Some(inner) = on_focus_in.upgrade() {
-                inner.confirm_focused.set(true);
-                Self { inner }.cancel_confirm_timer();
+        // Only visible keyboard focus keeps confirmation armed; pointer focus after a mouse click must not block disarm.
+        let on_state = Rc::downgrade(&self.inner);
+        button.connect_state_flags_changed(move |btn, _| {
+            let Some(inner) = on_state.upgrade() else { return };
+            let visible_focus = btn.state_flags().contains(gtk::StateFlags::FOCUS_VISIBLE);
+            if visible_focus == inner.confirm_focused.get() {
+                return;
             }
-        });
-        let on_focus_out = Rc::downgrade(&self.inner);
-        focus.connect_leave(move |_| {
-            if let Some(inner) = on_focus_out.upgrade() {
-                inner.confirm_focused.set(false);
+            inner.confirm_focused.set(visible_focus);
+            if visible_focus {
+                Self { inner }.cancel_confirm_timer();
+            } else {
                 Self { inner }.schedule_confirm_disarm();
             }
         });
-        button.add_controller(focus);
     }
 
     fn row_button(&self, control_id: ControlId, row: &RowView, action: &RowActionView) -> gtk::Widget {
@@ -1620,6 +1621,8 @@ impl Page {
             let page = self.clone();
             button.connect_clicked(move |btn| {
                 if is_really_uninstall && !page.confirm_elapsed_ok(btn) {
+                    // A held Enter key presses again and again.
+                    page.inner.confirm_armed_at.set(Some(Instant::now()));
                     return;
                 }
                 page.row_action(number, String::new());
