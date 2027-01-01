@@ -10,6 +10,7 @@ tree, the files on disk and other programs (``gio trash --list``, a GTK file dia
 """
 
 import contextlib
+import ctypes
 import dataclasses
 import os
 import subprocess
@@ -496,21 +497,34 @@ def test_dates_stay_true_while_they_are_shown(tmp_path: Path) -> None:
 
 
 MANY = 10_000
-# The first rounds fill GTK's renderer caches, which are kept an hour (`neodesk_core::memory::keep_gpu_caches`, for
-# Super+E's 50 ms after any pause, AC-FILES-1-1): a few MB, once. The rounds after them reuse what is cached, so the
-# growth over them is what a round leaves behind. Measured over 14 rounds drawn in software: 115 MB after the first,
-# 137 after the fourth, and between 133 and 145 from then on, 135 after the last. One round says little, so the least of
-# three is compared with the least of the next three.
-WARM_ROUNDS = 4
-COMPARED_ROUNDS = 3
-ROUNDS = WARM_ROUNDS + 2 * COMPARED_ROUNDS
-GROWTH_KB = 8 * 1024  # over three rounds; each kept 8 to 10 MB before memory was handed back
+# What is kept goes up and down by 5 to 7 MB over several rounds (GTK's caches), so the least of four is compared with
+# the least of the next four. Measured over 30 rounds: 66 MB after the first one, 70 to 77 MB from the eleventh on. When
+# File Explorer hands nothing back, it is 114 MB after the first one, and 173 to 175 MB from the fourth on.
+COMPARED_ROUNDS = 4
+GROWTH_KB = 8 * 1024  # it is 1 MB, and 59 MB when nothing is handed back
 HANDED_BACK_S = 4.0  # past SETTLE
+PR_SET_THP_DISABLE = 41  # linux/prctl.h
 
 
 def anonymous_kb(pid: int) -> int:
     lines = Path(f"/proc/{pid}/smaps_rollup").read_text(encoding="utf-8").splitlines()
     return next(int(line.split()[1]) for line in lines if line.startswith("Anonymous:"))
+
+
+@contextlib.contextmanager
+def no_huge_pages() -> Iterator[None]:
+    """Programs started meanwhile get no huge pages.
+
+    The kernel puts the small pages of a program together to huge ones at times of its own, and fills what the program
+    handed back in between. File Explorer went from 73 to 102 MB that way, as its huge pages went from 4 to 41 MB, with
+    the same amount allocated.
+    """
+    prctl = ctypes.CDLL(None).prctl
+    assert prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0) == 0
+    try:
+        yield
+    finally:
+        assert prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0) == 0
 
 
 def test_a_large_folder_leaves_no_memory_behind(tmp_path: Path) -> None:
@@ -519,9 +533,9 @@ def test_a_large_folder_leaves_no_memory_behind(tmp_path: Path) -> None:
         for i in range(MANY):
             (home / "big" / f"item {i:05}.txt").touch()
 
-    with running(tmp_path, prepare=big, open_window=False) as explorer:
+    with no_huge_pages(), running(tmp_path, prepare=big, open_window=False) as explorer:
         kept = []
-        for _ in range(ROUNDS):
+        for _ in range(2 * COMPARED_ROUNDS):
             explorer.open(str(explorer.home / "big"))
             wait_title(explorer, "big")
             assert explorer.wait(lambda: explorer.has(f"{MANY:,} items", "label"), DIALOG_TIMEOUT_S)
@@ -529,8 +543,8 @@ def test_a_large_folder_leaves_no_memory_behind(tmp_path: Path) -> None:
             assert explorer.wait(lambda: explorer.titles() == [])
             time.sleep(HANDED_BACK_S)
             kept.append(anonymous_kb(explorer.shell.process.pid))
-        before, after = min(kept[WARM_ROUNDS:-COMPARED_ROUNDS]), min(kept[-COMPARED_ROUNDS:])
-        assert after - before < GROWTH_KB, f"kept after each closing (kB): {kept}, from round {WARM_ROUNDS + 1}"
+        before, after = min(kept[:COMPARED_ROUNDS]), min(kept[COMPARED_ROUNDS:])
+        assert after - before < GROWTH_KB, f"kept after each closing (kB): {kept}"
 
 
 def focused(explorer: Explorer) -> tuple[str, str]:

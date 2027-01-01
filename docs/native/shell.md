@@ -390,8 +390,8 @@ fails when Hyprland crashed.
 
 A key more than 15 s after the last had been 60 to 100 ms: GTK's renderer drops what it made and has not used for 15 s,
 its GL programs too, so the toolbar's first frame made seven again (`GSK_DEBUG=shaders`); the process now has it keep
-them an hour (`memory.rs`, `GSK_CACHE_TIMEOUT`). At rest the capture thread made 0 wakeups in 10 s before and after 41
-captures, which left the anonymous memory within 3.5 MB of where it was.
+them two minutes (`memory.rs`, `GSK_CACHE_TIMEOUT`; an hour at first). At rest the capture thread made 0 wakeups in 10 s
+before and after 41 captures, which left the anonymous memory within 3.5 MB of where it was.
 
 ## Wave 3 follow-up: four defects and the resting orb (2026-11-23)
 
