@@ -3390,6 +3390,10 @@ fn fixed_size_dialogs_and_tiny_helper_windows_preserve_geometry() -> TestResult 
     q_main.roundtrip(&mut pm)?;
     assert_eq!(pm.last_configure_size, size_before_tiny, "1x1 helper window must not shrink tiled windows");
 
+    // The desktop hears that it is a helper: the end of the session doesn't wait for a window that nobody sees.
+    let helpers: Vec<_> = client.wire_windows()?.into_iter().filter(|w| w.auxiliary).map(|w| w.title).collect();
+    assert_eq!(helpers, [""], "only the helper is one");
+
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

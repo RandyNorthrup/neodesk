@@ -139,6 +139,7 @@ pub struct WindowSwitching {
 
 /// Wire representation of a [`Window`] exchanged with `neodesk-comp`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)] // independent facts about a window exchanged over IPC
 pub struct WireWindow {
     /// Unique compositor handle (e.g. `"0x1"`).
     pub address: String,
@@ -179,6 +180,9 @@ pub struct WireWindow {
     /// Whether a modal dialog on the screen has to be answered before this window can be used.
     #[serde(default)]
     pub blocked: bool,
+    /// Whether it only helps its app and nobody sees it: what stands for the tray icon of a Windows app, for example.
+    #[serde(default)]
+    pub auxiliary: bool,
 }
 
 /// Wire representation of one compositor workspace.
@@ -231,6 +235,7 @@ impl From<Window> for WireWindow {
             floating: false,
             fullscreen: false,
             blocked: w.blocked,
+            auxiliary: false,
         }
     }
 }
@@ -1023,6 +1028,7 @@ mod tests {
             title: "Terminal".into(),
             workspace: "1".into(),
             blocked: false,
+            auxiliary: false,
             pid: Some(1234),
             monitor: "HEADLESS-1".into(),
             x: 0,

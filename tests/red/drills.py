@@ -537,6 +537,42 @@ DRILLS = [
         r"the_search_finds_and_orders_lines_as_the_reference_does",
     ),
     Drill(
+        "session-end-skips-helper-windows",
+        "the desktop hears which windows only help their app, so that the end of the session doesn't wait for them",
+        "crates/neodesk-comp/src/state.rs",
+        "        wire.auxiliary = m.is_auxiliary_tiny();\n",
+        "",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "fixed_size_dialogs"),
+        r"fixed_size_dialogs_and_tiny_helper_windows_preserve_geometry",
+    ),
+    Drill(
+        "session-end-asks-once",
+        "an app that refuses to close is asked once, not with every look at the windows",
+        "crates/neodesk-shell/src/session_end.rs",
+        "filter(|w| self.to_ask.remove(&w.address))",
+        "filter(|w| self.to_ask.contains(&w.address))",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "session_end::tests"),
+        r"every_window_is_asked_once_and_the_question_of_an_app_never",
+    ),
+    Drill(
+        "session-end-keeps-the-keyboard-off-anyway",
+        "Enter on the panel never shuts the PC down in the middle of an installation, however often it opens",
+        "crates/neodesk-shell/src/session_end.rs",
+        "        if !self.inner.window.is_visible() {\n"
+        "            layer::place_on_active_target(&self.inner.window, &mut self.inner.place.borrow_mut());\n"
+        "            self.inner.window.present();\n"
+        "        }\n"
+        "        // Enter is no way to lose work by accident. A window that is not shown yet would forget this.\n"
+        "        cancel.grab_focus();\n",
+        "        cancel.grab_focus();\n"
+        "        if !self.inner.window.is_visible() {\n"
+        "            layer::place_on_active_target(&self.inner.window, &mut self.inner.place.borrow_mut());\n"
+        "            self.inner.window.present();\n"
+        "        }\n",
+        _pytest("tests/integration/test_session_end.py", "-k", "installation"),
+        r"when the panel opened for the",
+    ),
+    Drill(
         "power-menu-locks-this-session",
         "Lock locks logind's `auto` session (the user's display session), as `loginctl lock-session` did",
         "crates/neodesk-services/src/power_actions.rs",

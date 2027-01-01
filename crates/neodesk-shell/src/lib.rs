@@ -35,6 +35,7 @@ pub mod preload;
 pub mod reminders;
 pub mod screensaver;
 pub mod screenshot;
+pub mod session_end;
 pub mod settings;
 pub mod shell;
 pub mod snap;

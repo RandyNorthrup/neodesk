@@ -17,6 +17,9 @@ from tests import cargo_target
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# What the compositor starts shortcuts with. There is no service manager here, so this only starts the program.
+SYSTEMD_RUN = '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n'
+
 _REQUIRED_BINS = ("neodesk", "neodesk-comp", "neodesk-shell", "neodesk-bar", "neodesk-indexer")
 
 
@@ -124,6 +127,7 @@ class HeadlessSession:
                 "XDG_STATE_HOME": str(self.state),
                 "XDG_DATA_HOME": str(self.data),
                 "XDG_CACHE_HOME": str(self.cache),
+                "PATH": f"{self._tools()}:{os.environ['PATH']}",
                 "WAYLAND_DISPLAY": self.wayland,
                 "NEODESK_COMP_SOCKET": str(self.comp_sock),
                 "NEODESK_COMP_EVENTS_SOCKET": str(self.events_sock),
@@ -133,6 +137,15 @@ class HeadlessSession:
         if not Path("/dev/dri/renderD128").exists():
             self.env.setdefault("GSK_RENDERER", "cairo")
             self.env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
+
+    def _tools(self) -> Path:
+        """The folder with the programs that shortcuts start by their names."""
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "systemd-run").write_text(SYSTEMD_RUN, encoding="utf-8")
+        (tools / "systemd-run").chmod(0o755)
+        (tools / "neodesk").symlink_to(binary("neodesk"))
+        return tools
 
     def start_dbus(self) -> None:
         """Start the private session bus."""

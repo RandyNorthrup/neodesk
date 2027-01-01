@@ -17,6 +17,7 @@ commands:
   switcher        open or close the window switcher
   dock            wake the orb or open/close the dock
   power-menu      open or close the power menu
+  session         close every app, then log out, restart, or shut down
   apps            open or close All applications
   settings        open or close Settings (optionally on a page)
   devices         open Device Manager or list connected hardware (`list`)
@@ -81,6 +82,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "dock" => "usage: neodesk dock [-h] {wake,toggle}\n\nWake the resting orb or toggle the Arc Burst dock.",
         "power-menu" => "usage: neodesk power-menu [-h]\n\nOpen or close the frosted-glass power menu.",
+        "session" => {
+            "usage: neodesk session [-h] {log-out,restart,shut-down}\n\nAsk every app to close, then end the session. Apps with unsaved work can ask what to do with it."
+        }
         "apps" => "usage: neodesk apps [-h]\n\nOpen or close the All Applications sheet.",
         "settings" => {
             "usage: neodesk settings [-h] [page]\n\nOpen or close Settings (optionally jumping directly to PAGE)."

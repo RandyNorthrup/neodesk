@@ -20,9 +20,11 @@ use neodesk_core::config::{self, Config, Value as ConfigValue};
 use neodesk_core::desktop_entries::App;
 use neodesk_core::ipc::{self, Handler};
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::session::{self, Ending};
 use neodesk_core::theme::model;
 use neodesk_core::{launching, pyvalue};
 use neodesk_services::compositor::Outputs;
+use neodesk_services::power_actions;
 use serde_json::{Map, Value, json};
 
 use crate::all_apps::sheet::{self, AllApps};
@@ -51,11 +53,11 @@ use crate::osd::card::Osd;
 use crate::overview::WorkspaceOverview;
 use crate::packages;
 use crate::polkit::PolkitAgent;
-use crate::power_menu::actions as power_actions;
 use crate::power_menu::window::PowerMenu;
 use crate::reminders::ReminderScheduler;
 use crate::screensaver::ScreenSaver;
 use crate::screenshot::{self, Screenshots};
+use crate::session_end::SessionEnd;
 use crate::settings::window::{Hooks, Settings};
 use crate::snap::SnapZones;
 use crate::switcher::model::{VIEWS, View};
@@ -211,6 +213,8 @@ struct Surfaces {
     /// Native Wayland Night Light manager (`wlr-gamma-control-unstable-v1`).
     _night_light: NightLightManager,
     power_menu: PowerMenu,
+    /// Has every app close before the session ends.
+    session_end: SessionEnd,
     switcher: Switcher,
     /// Screenshots and recording (None, with a warning, when its worker could not start).
     screenshots: Option<Screenshots>,
@@ -362,7 +366,12 @@ impl Shell {
         crate::trace::startup("polkit agent started");
         let media = MediaManager::start();
         let drives = DriveManager::start(dirs, notifications.clone());
-        let power_menu = PowerMenu::new(display, power_actions::run);
+        let session_end = SessionEnd::new(&apps);
+        let ends = session_end.clone();
+        let power_menu = PowerMenu::new(display, move |action| match action.ending() {
+            Some(ending) => ends.begin(ending),
+            None => power_actions::run(action),
+        });
         crate::trace::startup("power menu made");
         let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir(), apps.clone());
         crate::trace::startup("switcher made");
@@ -405,7 +414,8 @@ impl Shell {
         dock.follow_installed_apps(&apps);
         let prompt = Prompt::new();
         if let Some(comp) = follow_dock_windows(&dock, hyprland.as_ref()) {
-            not_responding::follow(&comp, &prompt, &apps);
+            session_end.follow(&comp);
+            not_responding::follow(&comp, &prompt, &apps, &session_end);
         }
         let sight = neodesk_services::compositor::sight::Sight::follow(hyprland);
         dock.follow_sight(sight.clone());
@@ -431,6 +441,7 @@ impl Shell {
             _idle: idle,
             _night_light: NightLightManager::start(dirs),
             power_menu,
+            session_end,
             switcher,
             screenshots,
             clipboard,
@@ -911,6 +922,16 @@ impl Surfaces {
         handlers.insert(self.colour_picker_handler().0, self.colour_picker_handler().1);
         handlers.extend(self.notifications_handler());
         handlers.insert(self.reminders_handler().0, self.reminders_handler().1);
+        let surfaces = Rc::clone(self);
+        handlers.insert(
+            session::REQUEST.to_owned(),
+            Box::new(move |args| {
+                let name = text_arg(args, session::ARGUMENT);
+                let ending = Ending::named(&name).ok_or_else(|| format!("session: unknown action {name}"))?;
+                surfaces.session_end.begin(ending);
+                Ok(json!({"waiting": surfaces.session_end.is_under_way()}))
+            }),
+        );
         let surfaces = Rc::clone(self);
         handlers.insert(
             "power-menu".to_owned(),

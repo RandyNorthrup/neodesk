@@ -14,6 +14,7 @@ use neodesk_core::desktop_entries::WindowApp;
 use neodesk_services::compositor::NeoDeskClient;
 
 use crate::apps::Apps;
+use crate::session_end::SessionEnd;
 use crate::switcher::model;
 use crate::ui::prompt::{Prompt, Question};
 
@@ -28,7 +29,7 @@ struct Asked {
 
 /// What the user knows the program of `window` as: the app's name, or the window's title if no installed app has it
 /// (its class is an internal name such as `python3`).
-fn name_of<S: BuildHasher>(window: &Window, apps: &HashMap<String, WindowApp, S>) -> String {
+pub(crate) fn name_of<S: BuildHasher>(window: &Window, apps: &HashMap<String, WindowApp, S>) -> String {
     let app = model::lookup(apps, window);
     let title = window.title.trim();
     if !app.id.is_empty() || title.is_empty() {
@@ -42,13 +43,16 @@ fn name_of<S: BuildHasher>(window: &Window, apps: &HashMap<String, WindowApp, S>
 }
 
 /// Ask with `prompt` about every app that `comp` says hangs. The question goes away when the app runs again or ends.
-pub fn follow(comp: &NeoDeskClient, prompt: &Prompt, apps: &Apps) {
-    let (backend, prompt, apps) = (comp.backend().clone(), prompt.clone(), apps.clone());
+/// While the session ends, the list of `session_end` says it.
+pub fn follow(comp: &NeoDeskClient, prompt: &Prompt, apps: &Apps, session_end: &SessionEnd) {
+    let (backend, prompt, apps, session_end) =
+        (comp.backend().clone(), prompt.clone(), apps.clone(), session_end.clone());
     let open: Rc<RefCell<HashMap<String, Asked>>> = Rc::default();
     comp.listen(Rc::new(move |event| match event {
         Event::WindowNotResponding { window } => {
             let asked = |a: &Asked| window.pid.is_some() && a.pid == window.pid; // one question for all of its windows
-            if open.borrow().contains_key(&window.address) || open.borrow().values().any(asked) {
+            let known = open.borrow().contains_key(&window.address) || open.borrow().values().any(asked);
+            if known || session_end.is_under_way() {
                 return;
             }
             let name = name_of(&window.clone().into(), &apps.current().by_window_class);

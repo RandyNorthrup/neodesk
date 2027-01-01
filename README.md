@@ -319,6 +319,7 @@ Reboot or log out and choose **NeoDesk** on the login screen — the First-Run S
 | `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | `Alt+Shift+Super+3/4/5`, `Print` | macOS-style screenshots (region, window, freehand lasso, inline annotate/crop) &amp; screen recording |
 | `neodesk osd ACTION` | Media / Brightness / Vol keys | Hardware action + frosted-glass OSD card |
 | `neodesk power-menu` | `XF86PowerOff` | Lock, Sleep, Restart, Shut down, Log out (`Super+L` locks immediately) |
+| `neodesk session {log-out\|restart\|shut-down}` | `Super+Shift+E` logs out | Every app closes first; one with unsaved work asks what to do with it |
 | `neodesk apps` / `overview` / `emoji` / `colour-picker` | Dock / Launcher *(customizable in `shortcuts.toml`)* | All Applications, Workspace Overview, Emoji Picker, or Screen Colour Picker |
 | `neodesk settings [PAGE]` | Dock / Launcher / Bar | Open Settings (24 hardware-adaptive pages including `maintenance`, `keyboard`, `datetime`, `gaming`) |
 | `neodesk devices [toggle\|open\|close\|scan\|list]` | Launcher / Settings | Open native Windows-style Device Manager, rescan hardware, or list devices (`--all`, `--json`) |

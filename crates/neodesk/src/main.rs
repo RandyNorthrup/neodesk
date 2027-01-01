@@ -25,8 +25,9 @@ use neodesk_compat_core::rom as compat_rom;
 use neodesk_core::ipc::{self, IpcError, Request};
 use neodesk_core::migrate;
 use neodesk_core::paths::{self, XdgDirs};
+use neodesk_core::session::{self, Ending};
 use neodesk_core::theme::{apply as theme_apply, model as theme_model};
-use neodesk_core::{config, launching, pyrepr};
+use neodesk_core::{compositor, config, launching, pyrepr};
 use serde_json::Value;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -137,6 +138,8 @@ enum Native {
     /// `shortcuts`: open/close Keyboard Shortcuts & Help overlay.
     /// `game-mode [toggle|on|off|status]`: toggle or inspect NeoDesk Game Mode (`Super+G`).
     GameMode(String),
+    /// `session {log-out|restart|shut-down}`: every app closes, then the session ends.
+    Session(Ending),
     /// A key OSD action dispatched directly to the resident desktop host.
     Osd(String),
     /// `indexer ACTION [WORDS]`: the native file index runs it (the words after `indexer`).
@@ -225,6 +228,7 @@ fn parse(args: &[String]) -> Option<Native> {
         }
         ["dock", action] => Native::Surface(Request::new("dock").with("action", one_of(action, DOCK_ACTIONS)?)),
         ["power-menu"] => Native::Surface(Request::new("power-menu")),
+        ["session", name] => Native::Session(Ending::named(name)?),
         ["media"] | ["media", "list"] => Native::Surface(Request::new("media").with("action", "list")),
         ["media", "eject", target] if !target.starts_with('-') => {
             Native::Surface(Request::new("media").with("action", "eject").with("target", *target))
@@ -483,7 +487,7 @@ fn timed_out(err: &io::Error) -> bool {
 /// `[compositor] game_mode` and live compositor state; falls back to updating config and `neodesk-comp` directly
 /// when the resident warm host is not running.
 fn game_mode_command(dirs: &XdgDirs, action: &str) -> u8 {
-    use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply as CompReply, Request as CompRequest};
+    use compositor::neodesk::{NeoDeskComp, Reply as CompReply, Request as CompRequest};
 
     let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
     match ipc::call(&socket, &with_start(Request::new("game-mode").with("action", action)), ipc::DEFAULT_TIMEOUT) {
@@ -690,7 +694,7 @@ fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
                 return EXIT_FAILED;
             }
         }
-        if let Some(comp) = neodesk_core::compositor::neodesk::NeoDeskComp::from_env() {
+        if let Some(comp) = compositor::neodesk::NeoDeskComp::from_env() {
             let _ = comp.reload_config();
         }
         let _ = neodesk_compat_core::prefix::sync_installed_app_palettes(dirs, &theme);
@@ -2320,7 +2324,7 @@ fn comp_command(rest: &[String]) -> u8 {
             Err(code) => return code,
         };
         let res = if words[0] == "reload-shortcuts" {
-            comp.send(&neodesk_core::compositor::neodesk::Request::ReloadShortcuts).map(|_| ())
+            comp.send(&compositor::neodesk::Request::ReloadShortcuts).map(|_| ())
         } else {
             comp.reload_config()
         };
@@ -2333,6 +2337,30 @@ fn comp_command(rest: &[String]) -> u8 {
         };
     }
     beside(COMP, rest)
+}
+
+/// `neodesk session ENDING`: the desktop process does it. Without one that answers, nobody is left to ask the apps.
+fn end_session(ending: Ending) -> u8 {
+    if session::ask_desktop(ending) {
+        return EXIT_OK;
+    }
+    let ended = match ending {
+        Ending::LogOut => compositor::active_backend().exit_session().map_err(|err| err.to_string()),
+        Ending::Restart => systemctl("reboot"),
+        Ending::ShutDown => systemctl("poweroff"),
+    };
+    match ended {
+        Ok(()) => EXIT_OK,
+        Err(why) => {
+            complain(&format!("the session could not be ended: {why}"));
+            EXIT_FAILED
+        }
+    }
+}
+
+fn systemctl(verb: &str) -> Result<(), String> {
+    let status = Command::new("systemctl").arg(verb).status().map_err(|err| err.to_string())?;
+    if status.success() { Ok(()) } else { Err(format!("systemctl {verb}: {status}")) }
 }
 
 fn run(args: &[String]) -> u8 {
@@ -2354,6 +2382,7 @@ fn run(args: &[String]) -> u8 {
         Native::Warm => return beside(SHELL, &[]),
         Native::Bar => return beside(BAR, &[]),
         Native::BarMenuBar(action) => return bar_menubar_command(action),
+        Native::Session(ending) => return end_session(*ending),
         Native::DevicesList { include_hidden, json } => return devices_list_command(*include_hidden, *json),
         Native::OpenLink(files) => return open_links(&resolve_drive_args(files)),
         Native::View(files) => return beside(VIEW, &resolve_drive_args(files)),
@@ -2397,6 +2426,7 @@ fn run(args: &[String]) -> u8 {
         | Native::Warm
         | Native::Bar
         | Native::BarMenuBar(_)
+        | Native::Session(_)
         | Native::DevicesList { .. }
         | Native::OpenLink(_)
         | Native::View(_)
@@ -2519,8 +2549,8 @@ fn resolve_output_path(raw: &str) -> PathBuf {
     }
 }
 
-fn connect_native_compositor() -> Result<neodesk_core::compositor::neodesk::NeoDeskComp, u8> {
-    neodesk_core::compositor::neodesk::NeoDeskComp::from_env().ok_or_else(|| {
+fn connect_native_compositor() -> Result<compositor::neodesk::NeoDeskComp, u8> {
+    compositor::neodesk::NeoDeskComp::from_env().ok_or_else(|| {
         complain("neodesk-comp socket not found (is neodesk-comp running?)");
         EXIT_NOT_RUNNING
     })
@@ -2528,7 +2558,7 @@ fn connect_native_compositor() -> Result<neodesk_core::compositor::neodesk::NeoD
 
 #[allow(clippy::too_many_lines)] // dispatches window list/capture/click/key/type subcommands
 fn window_command(args: &[String]) -> u8 {
-    use neodesk_core::compositor::neodesk::{Reply, Request as CompRequest};
+    use compositor::neodesk::{Reply, Request as CompRequest};
 
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let comp = match connect_native_compositor() {
@@ -2841,6 +2871,15 @@ mod tests {
             parse(&words("switcher --view=gallery")),
             Some(Native::Surface(Request::new("switcher").with("view", "gallery")))
         );
+    }
+
+    #[test]
+    fn the_ends_of_a_session_are_parsed_natively() {
+        for ending in Ending::ALL {
+            assert_eq!(parse(&words(&format!("session {}", ending.name()))), Some(Native::Session(ending)));
+        }
+        assert_eq!(parse(&words("session")), None);
+        assert_eq!(parse(&words("session sleep")), None);
     }
 
     #[test]

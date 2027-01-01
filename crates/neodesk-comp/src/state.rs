@@ -17,6 +17,7 @@ use neodesk_core::compositor::neodesk::{Event, Reply, Request, WireMode, WireMon
 use neodesk_core::compositor::{MINIMISED_WORKSPACE, Mode, MonitorConfig};
 use neodesk_core::config;
 use neodesk_core::paths;
+use neodesk_core::session::Ending;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
 use smithay::backend::drm::DrmNode;
 use smithay::backend::input::{ButtonState, InputTime, KeyState, TouchSlot};
@@ -540,6 +541,7 @@ impl ManagedWindow {
             floating: self.is_floating_child(),
             fullscreen: self.fullscreen,
             blocked: false,
+            auxiliary: false,
         }
     }
 }
@@ -3706,6 +3708,7 @@ impl NeoDeskComp {
         let mut wire = m.to_wire(pid, monitor, frame);
         wire.floating = floating;
         wire.blocked = self.modal_dialog_of(m).is_some_and(|dialog| self.windows[dialog].is_visible());
+        wire.auxiliary = m.is_auxiliary_tiny();
         wire
     }
 
@@ -5520,8 +5523,9 @@ impl NeoDeskComp {
                 self.spawn_client(&["neodesk-lock".to_owned()]);
             }
             Action::ExitSession => {
-                self.should_quit = true;
-                self.loop_signal.stop();
+                // The desktop process has every app close first. `neodesk` ends the session if that hangs.
+                let ending = Ending::LogOut.name();
+                self.spawn_client(&["neodesk".to_owned(), "session".to_owned(), ending.to_owned()]);
             }
             Action::Scratchpad { app_id, command } => self.toggle_scratchpad(app_id, command),
             Action::Command(argv) => self.spawn_client(argv),

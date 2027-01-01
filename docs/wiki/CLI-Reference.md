@@ -20,6 +20,7 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | `neodesk shortcuts [toggle\|open\|close]` | Open or close the live searchable Keyboard Shortcuts & Help overlay (`Super+H` / `Super+F1`) |
 | `neodesk game-mode [toggle\|on\|off\|status]` | Toggle, enable, disable, or inspect NeoDesk Game Mode with frosted-glass OSD feedback (`Super+G`) |
 | `neodesk power-menu` | Open or close the Power Menu (Lock, Sleep, Restart, Shut down, Log out) |
+| `neodesk session {log-out\|restart\|shut-down}` | End the session: every app closes first, and one with unsaved work asks what to do with it |
 
 ---
 

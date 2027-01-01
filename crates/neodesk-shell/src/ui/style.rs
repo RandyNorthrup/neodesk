@@ -13,6 +13,8 @@ pub const BASE_CSS: &str = "
 window.neodesk-surface { background: transparent; }
 .neodesk-scrim { background: rgba(0, 0, 0, 0.56); }
 .neodesk-sheet { padding: 24px 28px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62); }
+/* Its window has no room for a shadow around it. */
+.neodesk-sheet.neodesk-panel { box-shadow: none; }
 .neodesk-glass .neodesk-tile {
   border-radius: 16px; padding: 8px; min-width: 96px; background: transparent; border: none;
 }

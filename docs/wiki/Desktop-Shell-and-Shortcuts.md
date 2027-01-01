@@ -55,6 +55,7 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 ![NeoDesk Keyboard Shortcuts & Help Overlay (Super+H)](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/shortcuts-overlay.png)
 
 - **Key OSD (`neodesk osd`) & Power Menu (`XF86PowerOff` / `neodesk power-menu`):** Instant rose-gold glass cards for brightness, keyboard backlight, volume, mute, and MPRIS media playback.
+- **Log Out, Restart & Shut Down:** every open app is asked to close, as if its window were closed by hand, so an app with unsaved work can ask what to do with it. If one stays open, a panel lists it (**Show** brings it to the front) and says what happens after that. **Cancel** keeps the session, **Log Out / Restart / Shut Down Anyway** goes on without waiting. An app that does not respond, and a program that must not be interrupted, such as an installation of updates, are listed there too.
 
 ---
 
@@ -72,7 +73,7 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 | `Alt + F4` | `@close-window` | Close what has the keyboard, a window or an overlay such as Start or Task Manager. With nothing to close, open the Power Menu. Windows apps get the key themselves, as some of them use it in their own way |
 | `Super + C` | `@close-focused` | Close what has the keyboard. An app that does not answer within 5 seconds is not ended by itself: NeoDesk asks whether to wait for it or to close it |
 | `Super + L` | `@lock-session` | Lock session immediately (`neodesk-lock`) |
-| `Super + Shift + E` | `@exit-session` | Log out of NeoDesk session |
+| `Super + Shift + E` | `@exit-session` | Log out; every app closes first |
 | `Super + G` | `neodesk game-mode toggle` | Toggle NeoDesk Game Mode (VRR, direct scanout, low latency, OLED empty-screen blackout + OSD) |
 | `Super + Alt + S` | `neodesk snap toggle` | Open Window Snap Zones (`1–8` to snap focused window) |
 | `Super + Arrows` / `Shift + Arrows` / `Ctrl + Arrows` | `@focus` / `@swap` / `@resize` | Focus, swap, or resize tiled windows |

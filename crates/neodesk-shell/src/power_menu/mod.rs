@@ -7,10 +7,8 @@
 //!   native   the C libraries fuzzel draws with (fontconfig, FreeType, HarfBuzz, pixman)
 //!   font     fonts as fcft finds, measures and rasterises them
 //!   render   the window's pixels, as fuzzel draws them
-//!   actions  what a choice does (logind, Hyprland)
 //!   window   the layer surface
 
-pub mod actions;
 pub mod font;
 pub mod model;
 pub mod native;

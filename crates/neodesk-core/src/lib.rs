@@ -40,6 +40,7 @@ pub mod pyvalue;
 pub mod question;
 pub mod responsive;
 pub mod restrictions;
+pub mod session;
 pub mod shortcuts;
 pub mod text;
 pub mod theme;

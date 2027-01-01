@@ -25,6 +25,7 @@ use super::frame::{
 };
 use crate::dbus::{self, Props};
 use crate::log;
+use neodesk_core::session;
 use neodesk_services::backlight::{Backlight, KEYBOARD_LIGHT, LEDS, SCREENS, SystemBus};
 use neodesk_services::keep_awake::{self, KeepAwake};
 use neodesk_services::night_light::{CONFIG_FILE as NIGHT_LIGHT_FILE, NightLightConfig};
@@ -362,9 +363,20 @@ pub fn session_footer_actions() -> Vec<FooterAction> {
         name,
         tooltip,
         icon,
-        action: Rc::new(move || power_actions::run(action)),
+        action: Rc::new(move || run_session_action(action)),
     })
     .collect()
+}
+
+/// The desktop process ends the session, because every app closes first. Without it, or for what does not end the
+/// session, `action` is run from here.
+fn run_session_action(action: SessionAction) {
+    let Some(ending) = action.ending() else { return power_actions::run(action) };
+    glib::spawn_future_local(async move {
+        if !gio::spawn_blocking(move || session::ask_desktop(ending)).await.unwrap_or(false) {
+            power_actions::run(action);
+        }
+    });
 }
 
 /// The battery rows: from UPower, with its on-battery state, else from sysfs.
