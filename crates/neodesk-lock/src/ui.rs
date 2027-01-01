@@ -371,6 +371,7 @@ impl LockController {
         status_label.set_wrap(true);
         status_label.set_max_width_chars(34);
         status_label.set_justify(gtk::Justification::Center);
+        status_label.set_halign(gtk::Align::Center); // as wide as its lines: two sentences get a line each
 
         card.append(&entry);
         card.append(&status_label);

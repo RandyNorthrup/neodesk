@@ -25,6 +25,7 @@ use neodesk_core::biometric::{
 use neodesk_core::compositor::{PrimaryCandidate, choose_primary_monitor};
 use neodesk_core::theme::model::{self as theme_model, Theme};
 use neodesk_core::theme::render::neodesk_css;
+use neodesk_pam::refusal::Proof;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::protocol::GreetdClient;
@@ -860,6 +861,14 @@ impl GreeterWindow {
             format!("DESKTOP_SESSION={}", session.desktop_name),
         ];
 
+        let proof = if !password.is_empty() {
+            Proof::typed(has_pin)
+        } else if bio.can_authenticate() {
+            Proof::Finger
+        } else {
+            Proof::Nothing
+        };
+
         self.set_busy(true);
         let busy_status = if guest_passwordless && password.is_empty() {
             "Starting Guest session…"
@@ -872,7 +881,7 @@ impl GreeterWindow {
 
         let (tx, rx) = mpsc::channel::<Result<(), String>>();
         thread::spawn(move || {
-            let outcome = GreetdClient::authenticate_and_start(&socket, &username, &password, session.cmd, env);
+            let outcome = GreetdClient::authenticate_and_start(&socket, &username, &password, proof, session.cmd, env);
             let _ = tx.send(outcome);
         });
 

@@ -156,13 +156,18 @@ fn rose_gold() -> Option<Theme> {
 }
 
 fn coloured(css: &str, theme: Option<&Theme>) -> String {
-    match theme.map(|theme| recolour::recolour(css, theme)) {
+    let coloured = match theme.map(|theme| recolour::recolour(css, theme)) {
         Some(Ok(css)) => css,
         Some(Err(err)) => {
             log::warn(&format!("the recreated surfaces keep Rose Gold: {err}"));
             css.to_owned()
         }
         None => css.to_owned(),
+    };
+    // The red of an error message is nobody's theme color, but it has to be readable on the theme's panels.
+    match theme {
+        Some(theme) => coloured.replace(&neodesk_css::ERROR_RED.hex(), &neodesk_css::error_text(theme).hex()),
+        None => coloured,
     }
 }
 

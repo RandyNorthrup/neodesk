@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
+use neodesk_pam::refusal::{Conversation, Proof, Refused};
 use serde::{Deserialize, Serialize};
 
 /// Upper bound on an incoming `greetd` IPC JSON frame (1 MiB).
@@ -115,6 +116,18 @@ pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(reader: &mut R) -> Resu
     serde_json::from_slice(&body).map_err(|err| format!("decode greetd response: {err}"))
 }
 
+/// What `greetd` refused. Its `description` is the PAM call that failed and the name of the code
+/// (`pam_authenticate: PERM_DENIED`), which is for this and not for people.
+fn refused_by(error_type: ErrorType, description: &str) -> Refused {
+    if description.contains("pam_acct_mgmt") {
+        Refused::Account
+    } else if error_type == ErrorType::AuthError && !description.contains("SERVICE_ERR") {
+        Refused::Proof
+    } else {
+        Refused::Nothing
+    }
+}
+
 /// Connected client to a `greetd` Unix domain socket.
 pub struct GreetdClient {
     stream: UnixStream,
@@ -142,58 +155,55 @@ impl GreetdClient {
         read_frame(&mut self.stream)
     }
 
-    /// Perform full single-shot password authentication and launch `cmd` with `env`.
+    /// Perform full single-shot password authentication and launch `cmd` with `env`. `proof` is what the person
+    /// signs in with.
     ///
-    /// Automatically acknowledges PAM `Info` banners and fails cleanly with the PAM error string on rejection,
-    /// always sending [`Request::CancelSession`] before returning an error.
+    /// What the PAM modules say is acknowledged and kept: `greetd` alone decides whether the sign-in failed, and then
+    /// it is the reason ([`Conversation::refusal`]). [`Request::CancelSession`] is sent before every error.
     ///
     /// # Errors
-    /// Returns the human-readable PAM / `greetd` error message on authentication or launch failure.
+    /// Returns why the sign-in was refused, or the `greetd` error message on launch failure.
     pub fn authenticate_and_start(
         socket_path: &Path,
         username: &str,
         password: &str,
+        proof: Proof,
         cmd: Vec<String>,
         env: Vec<String>,
     ) -> Result<(), String> {
         let mut client = Self::connect(socket_path)?;
         let mut response = client.roundtrip(&Request::CreateSession { username: username.to_owned() })?;
+        let mut talk = Conversation::default();
         let mut sent_password = false;
 
         loop {
-            match response {
+            let answer = match response {
                 Response::Success => break,
-                Response::Error { description, .. } => {
+                Response::Error { error_type, description } => {
                     let _ = client.roundtrip(&Request::CancelSession);
-                    return Err(if description.is_empty() { "Authentication failed".to_owned() } else { description });
+                    let refused = refused_by(error_type, &description);
+                    if refused == Refused::Nothing {
+                        glib::g_warning!("neodesk-greeter", "greetd could not check the sign-in: {description}");
+                    }
+                    return Err(talk.refusal(refused, proof));
                 }
                 Response::AuthMessage { auth_message_type, auth_message } => match auth_message_type {
-                    AuthMessageType::Secret | AuthMessageType::Visible => {
-                        if sent_password {
-                            let _ = client.roundtrip(&Request::CancelSession);
-                            return Err(if auth_message.is_empty() {
-                                "Authentication failed".to_owned()
-                            } else {
-                                auth_message
-                            });
-                        }
-                        sent_password = true;
-                        response = client
-                            .roundtrip(&Request::PostAuthMessageResponse { response: Some(password.to_owned()) })?;
-                    }
-                    AuthMessageType::Info => {
-                        response = client.roundtrip(&Request::PostAuthMessageResponse { response: None })?;
-                    }
-                    AuthMessageType::Error => {
+                    AuthMessageType::Secret | AuthMessageType::Visible if sent_password => {
                         let _ = client.roundtrip(&Request::CancelSession);
-                        return Err(if auth_message.is_empty() {
-                            "Authentication error".to_owned()
-                        } else {
-                            auth_message
-                        });
+                        return Err(talk.refusal(Refused::Proof, proof));
+                    }
+                    AuthMessageType::Secret | AuthMessageType::Visible => {
+                        sent_password = true;
+                        talk.asked();
+                        Some(password.to_owned())
+                    }
+                    AuthMessageType::Info | AuthMessageType::Error => {
+                        talk.said(&auth_message);
+                        None
                     }
                 },
-            }
+            };
+            response = client.roundtrip(&Request::PostAuthMessageResponse { response: answer })?;
         }
 
         match client.roundtrip(&Request::StartSession { cmd, env })? {
@@ -268,11 +278,67 @@ mod tests {
             &sock,
             "alice",
             &expected_secret,
+            Proof::Password,
             vec!["Hyprland".to_owned()],
             vec!["XDG_SESSION_TYPE=wayland".to_owned()],
         )
         .expect("auth should succeed");
         server.join().expect("server thread");
+    }
+
+    /// Sign in with `proof` while greetd says `script`, which ends with an error; what the sign-in screen shows.
+    fn refused(proof: Proof, script: &[(AuthMessageType, &str)], error_type: ErrorType, description: &str) -> String {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sock = dir.path().join("greetd.sock");
+        let listener = UnixListener::bind(&sock).expect("bind");
+        let mut answers: Vec<Response> = script
+            .iter()
+            .map(|(kind, text)| Response::AuthMessage { auth_message_type: *kind, auth_message: (*text).to_owned() })
+            .collect();
+        answers.push(Response::Error { error_type, description: description.to_owned() });
+        let server = thread::spawn(move || {
+            let (mut conn, _) = listener.accept().expect("accept");
+            for answer in &answers {
+                let _: Request = read_frame(&mut conn).expect("request");
+                write_frame(&mut conn, answer).expect("answer");
+            }
+            assert_eq!(read_frame::<_, Request>(&mut conn).expect("cancel"), Request::CancelSession);
+            write_frame(&mut conn, &Response::Success).expect("canceled");
+        });
+        let outcome = GreetdClient::authenticate_and_start(&sock, "alice", "typed", proof, Vec::new(), Vec::new());
+        server.join().expect("every message is acknowledged, and then the sign-in is canceled");
+        outcome.expect_err("refused")
+    }
+
+    #[test]
+    fn a_refused_sign_in_says_why() {
+        use AuthMessageType::{Error, Info, Secret};
+        let denied = "pam_authenticate: PERM_DENIED";
+        let ask = (Secret, "Password: ");
+        assert_eq!(refused(Proof::Password, &[ask], ErrorType::AuthError, denied), "Wrong password. Try again.");
+        // pam_faillock speaks before the password is asked for.
+        let locked =
+            [(Info, "The account is locked due to 3 failed logins."), (Info, "(10 minutes left to unlock)"), ask];
+        assert_eq!(
+            refused(Proof::Password, &locked, ErrorType::AuthError, "pam_authenticate: AUTH_ERR"),
+            "Too many failed attempts. Try again in 10 minutes."
+        );
+        // What a module calls an error doesn't end the sign-in: after it, pam_faillock counts the failed attempt.
+        let reader = [ask, (Info, "Place your finger on the reader"), (Error, "Verification timed out")];
+        assert_eq!(refused(Proof::Password, &reader, ErrorType::AuthError, denied), "Wrong password. Try again.");
+        assert_eq!(
+            refused(Proof::Finger, &reader, ErrorType::AuthError, denied),
+            "Fingerprint not recognized. Try again, or type your password."
+        );
+        let screen_time = [ask, (Info, "Daily screen time is used up")];
+        assert_eq!(
+            refused(Proof::Password, &screen_time, ErrorType::AuthError, "pam_acct_mgmt: PERM_DENIED"),
+            "Daily screen time is used up"
+        );
+        assert_eq!(
+            refused(Proof::Password, &[ask], ErrorType::Error, "pam_authenticate: AUTHINFO_UNAVAIL"),
+            "The password could not be checked. Try again."
+        );
     }
 
     #[test]

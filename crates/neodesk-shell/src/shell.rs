@@ -9,6 +9,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -266,6 +267,13 @@ pub struct Shell {
 }
 
 /// The view (None: the one used last) and preview seconds (None: a normal opening) a `switcher` request asks for.
+/// The program that checks the administrator's password. Only a test build takes another one (`NEODESK_POLKIT_HELPER`):
+/// it gets the password.
+fn password_check() -> PathBuf {
+    let of_the_test = if cfg!(debug_assertions) { std::env::var_os("NEODESK_POLKIT_HELPER") } else { None };
+    of_the_test.map_or_else(neodesk_services::polkit::default_helper_path, PathBuf::from)
+}
+
 fn switcher_args(args: &Map<String, Value>) -> Result<(Option<View>, Option<f64>), String> {
     let view = match args.get("view") {
         Some(Value::String(view)) if !view.is_empty() => Some(View::named(view).ok_or_else(|| {
@@ -316,7 +324,7 @@ impl Shell {
     /// Native Polkit authentication agent (`org.freedesktop.PolicyKit1.AuthenticationAgent` on the system bus).
     fn polkit() -> Option<PolkitAgent> {
         let system = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok()?;
-        match PolkitAgent::start(system, neodesk_services::polkit::default_helper_path()) {
+        match PolkitAgent::start(system, password_check()) {
             Ok(agent) => Some(agent),
             Err(err) => {
                 glib::g_warning!("neodesk-shell", "polkit authentication agent is not available: {}", err.message());

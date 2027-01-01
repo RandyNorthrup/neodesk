@@ -4,7 +4,7 @@
 //! Safe Rust wrapper around Linux-PAM (`libpam.so`) for lock-screen and greeter authentication.
 //!
 //! Drives a single non-interactive PAM password verification (`pam_start` → `pam_authenticate` → `pam_setcred`
-//! → `pam_end`), captures any `PAM_ERROR_MSG` / `PAM_TEXT_INFO` emitted by modules (such as `pam_faillock`),
+//! → `pam_end`), makes a sentence of what the modules say when they refuse (such as `pam_faillock`, [`refusal`]),
 //! and zeroes sensitive password buffers on completion.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -14,6 +14,9 @@ use std::ptr;
 pub mod keyring_control;
 pub mod keyring_seal;
 pub mod pin;
+pub mod refusal;
+
+use refusal::{Conversation, Proof, Refused};
 
 /// Preferred PAM service name installed by NeoDesk (`/etc/pam.d/neodesk-lock`).
 pub const DEFAULT_SERVICE: &str = "neodesk-lock";
@@ -21,6 +24,11 @@ pub const DEFAULT_SERVICE: &str = "neodesk-lock";
 pub const FALLBACK_SERVICE: &str = "login";
 
 const PAM_SUCCESS: c_int = 0;
+const PAM_PERM_DENIED: c_int = 6;
+const PAM_AUTH_ERR: c_int = 7;
+const PAM_CRED_INSUFFICIENT: c_int = 8;
+const PAM_USER_UNKNOWN: c_int = 10;
+const PAM_MAXTRIES: c_int = 11;
 const PAM_CONV_ERR: c_int = 19;
 const PAM_IGNORE: c_int = 25;
 const PAM_AUTHTOK: c_int = 6;
@@ -64,16 +72,16 @@ struct PamConv {
 }
 
 unsafe extern "C" {
-    fn pam_start(
+    fn pam_start_confdir(
         service_name: *const c_char,
         user: *const c_char,
         pam_conversation: *const PamConv,
+        confdir: *const c_char,
         pamh: *mut *mut PamHandle,
     ) -> c_int;
     fn pam_authenticate(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_setcred(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_end(pamh: *mut PamHandle, pam_status: c_int) -> c_int;
-    fn pam_strerror(pamh: *mut PamHandle, errnum: c_int) -> *const c_char;
     fn pam_get_user(pamh: *mut PamHandle, user: *mut *const c_char, prompt: *const c_char) -> c_int;
     fn pam_get_authtok(pamh: *mut PamHandle, item: c_int, authtok: *mut *const c_char, prompt: *const c_char) -> c_int;
     fn pam_get_item(pamh: *const PamHandle, item_type: c_int, item: *mut *const c_void) -> c_int;
@@ -83,7 +91,7 @@ unsafe extern "C" {
 /// Failure returned when PAM authentication does not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PamError {
-    /// Human-readable message suitable for display on the lock screen (prefers PAM module messages such as faillock).
+    /// Why it was refused, as the lock screen shows it ([`Conversation::refusal`]).
     pub message: String,
     /// Raw Linux-PAM return code.
     pub code: i32,
@@ -99,8 +107,7 @@ impl std::error::Error for PamError {}
 
 struct ConvState {
     password: Vec<u8>,
-    error_messages: Vec<String>,
-    info_messages: Vec<String>,
+    talk: Conversation,
 }
 
 impl Drop for ConvState {
@@ -142,10 +149,11 @@ unsafe extern "C" fn pam_conversation(
             String::new()
         } else {
             // SAFETY: PAM guarantees NUL-terminated C string when `msg` is non-null.
-            unsafe { CStr::from_ptr(message.msg) }.to_string_lossy().trim().to_owned()
+            unsafe { CStr::from_ptr(message.msg) }.to_string_lossy().into_owned()
         };
         match message.msg_style {
             PAM_PROMPT_ECHO_OFF => {
+                state.talk.asked();
                 // SAFETY: `state.password` is NUL-terminated; `strdup` allocates with libc `malloc` for PAM to free.
                 let dup = unsafe { libc::strdup(state.password.as_ptr().cast::<c_char>()) };
                 if dup.is_null() {
@@ -166,8 +174,7 @@ unsafe extern "C" fn pam_conversation(
                 let dup = unsafe { libc::strdup(c"".as_ptr()) };
                 unsafe { (*responses.add(i)).resp = dup };
             }
-            PAM_ERROR_MSG if !text.is_empty() => state.error_messages.push(text),
-            PAM_TEXT_INFO if !text.is_empty() => state.info_messages.push(text),
+            PAM_ERROR_MSG | PAM_TEXT_INFO => state.talk.said(&text),
             _ => {}
         }
     }
@@ -193,14 +200,53 @@ pub fn verify_unix_password(username: &str, password: &str) -> Result<(), PamErr
     if !Path::new("/etc/pam.d").join(svc).is_file() {
         return Err(PamError { message: format!("PAM service /etc/pam.d/{svc} is not installed"), code: PAM_CONV_ERR });
     }
-    authenticate(svc, username, password)
+    authenticate(svc, username, password, Proof::Password)
 }
 
-/// Authenticate `username` with `password` against Linux-PAM `service`.
+/// Runs `check` with the C library's messages in English on this thread, whatever the language of the session is:
+/// [`Conversation`] reads what the modules say, and they translate it.
+fn in_english<T>(check: impl FnOnce() -> T) -> T {
+    // SAFETY: a valid category mask and name; there is no locale to build on.
+    let english = unsafe { libc::newlocale(libc::LC_MESSAGES_MASK, c"C".as_ptr(), ptr::null_mut()) };
+    if english.is_null() {
+        return check();
+    }
+    // SAFETY: `english` is a locale of `newlocale`.
+    let before = unsafe { libc::uselocale(english) };
+    let outcome = check();
+    // SAFETY: `before` is what this thread used; `english` is not in use after that.
+    unsafe {
+        libc::uselocale(before);
+        libc::freelocale(english);
+    }
+    outcome
+}
+
+/// Whether `code` of `pam_authenticate` says that the password was refused, or that it could not be checked.
+const fn refused_by(code: c_int) -> Refused {
+    match code {
+        PAM_PERM_DENIED | PAM_AUTH_ERR | PAM_CRED_INSUFFICIENT | PAM_USER_UNKNOWN | PAM_MAXTRIES => Refused::Proof,
+        _ => Refused::Nothing,
+    }
+}
+
+/// Authenticate `username` with `password` against Linux-PAM `service`. `proof` is what the field takes, for the
+/// message of a refusal.
 ///
 /// # Errors
 /// Returns [`PamError`] when input contains NUL bytes, PAM cannot start, or authentication fails.
-pub fn authenticate(service: &str, username: &str, password: &str) -> Result<(), PamError> {
+pub fn authenticate(service: &str, username: &str, password: &str, proof: Proof) -> Result<(), PamError> {
+    authenticate_with(None, service, username, password, proof)
+}
+
+/// [`authenticate`] with the service files of `folder` in place of the system's.
+fn authenticate_with(
+    folder: Option<&CStr>,
+    service: &str,
+    username: &str,
+    password: &str,
+    proof: Proof,
+) -> Result<(), PamError> {
     if username.is_empty() {
         return Err(PamError { message: "Empty username".to_owned(), code: PAM_CONV_ERR });
     }
@@ -211,50 +257,32 @@ pub fn authenticate(service: &str, username: &str, password: &str) -> Result<(),
     let c_password =
         CString::new(password).map_err(|_| PamError { message: "Invalid password".to_owned(), code: PAM_CONV_ERR })?;
 
-    let mut state =
-        ConvState { password: c_password.into_bytes_with_nul(), error_messages: Vec::new(), info_messages: Vec::new() };
+    let mut state = ConvState { password: c_password.into_bytes_with_nul(), talk: Conversation::default() };
     let conv = PamConv { conv: pam_conversation, appdata_ptr: (&raw mut state).cast::<c_void>() };
     let mut handle: *mut PamHandle = ptr::null_mut();
 
-    // SAFETY: All pointers are valid for the duration of `pam_start`.
-    let start_rc = unsafe { pam_start(c_service.as_ptr(), c_user.as_ptr(), &raw const conv, &raw mut handle) };
+    let folder = folder.map_or(ptr::null(), CStr::as_ptr);
+    // SAFETY: All pointers are valid for the duration of the call; without a folder it is `pam_start`.
+    let start_rc =
+        unsafe { pam_start_confdir(c_service.as_ptr(), c_user.as_ptr(), &raw const conv, folder, &raw mut handle) };
     if start_rc != PAM_SUCCESS || handle.is_null() {
         return Err(PamError { message: "Authentication service unavailable".to_owned(), code: start_rc });
     }
 
-    // SAFETY: `handle` was successfully initialized by `pam_start`.
-    let auth_rc = unsafe { pam_authenticate(handle, PAM_SILENT) };
-    let final_rc = if auth_rc == PAM_SUCCESS {
+    // Without `PAM_SILENT`: `pam_faillock` would not say that the account is locked.
+    // SAFETY: `handle` was successfully initialized.
+    let code = in_english(|| unsafe { pam_authenticate(handle, 0) });
+    if code == PAM_SUCCESS {
         // Refresh credentials (e.g. keyring / Kerberos) silently on unlock; ignore non-fatal errors.
         let _ = unsafe { pam_setcred(handle, PAM_REFRESH_CRED | PAM_SILENT) };
-        PAM_SUCCESS
-    } else {
-        auth_rc
-    };
-
-    let err_message = if final_rc == PAM_SUCCESS {
-        None
-    } else if !state.error_messages.is_empty() {
-        Some(state.error_messages.join(" "))
-    } else if !state.info_messages.is_empty() {
-        Some(state.info_messages.join(" "))
-    } else {
-        // SAFETY: `pam_strerror` returns a static C string or null for any handle/error code.
-        let raw = unsafe { pam_strerror(handle, final_rc) };
-        if raw.is_null() {
-            Some("Authentication failed".to_owned())
-        } else {
-            Some(unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned())
-        }
-    };
-
-    // SAFETY: Always end the PAM transaction before `state` drops.
-    unsafe { pam_end(handle, final_rc) };
-
-    match err_message {
-        None => Ok(()),
-        Some(message) => Err(PamError { message, code: final_rc }),
     }
+    // SAFETY: Always end the PAM transaction before `state` drops.
+    unsafe { pam_end(handle, code) };
+
+    if code == PAM_SUCCESS {
+        return Ok(());
+    }
+    Err(PamError { message: state.talk.refusal(refused_by(code), proof), code })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -449,9 +477,41 @@ mod tests {
     fn rejects_empty_username_and_nul_bytes_without_calling_pam() {
         let sample = String::from_utf8(vec![b'a'; 4]).unwrap_or_default();
         let with_nul = format!("{sample}\0{sample}");
-        assert!(authenticate("login", "", &sample).is_err());
-        assert!(authenticate("login", &with_nul, &sample).is_err());
-        assert!(authenticate("login", "alex", &with_nul).is_err());
+        for (user, password) in [("", &sample), (with_nul.as_str(), &sample), ("alex", &with_nul)] {
+            assert!(authenticate("login", user, password, Proof::Password).is_err());
+        }
+    }
+
+    /// With PAM's own modules: one that asks for the password and refuses it, and `pam_faillock` with a folder of its
+    /// own, which locks the account after two failed attempts.
+    #[test]
+    fn a_locked_account_is_called_locked_and_a_wrong_password_wrong() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let home = dir.path().display();
+        let lock =
+            format!("pam_faillock.so dir={home}/failed deny=2 unlock_time=600 even_deny_root root_unlock_time=600");
+        let stack = format!(
+            "auth required {lock} preauth\nauth [success=1 default=ignore] pam_exec.so quiet expose_authtok \
+             /usr/bin/false\nauth [default=die] {lock} authfail\nauth required pam_permit.so\n"
+        );
+        std::fs::create_dir(dir.path().join("failed")).expect("the folder of pam_faillock");
+        std::fs::write(dir.path().join("sign-in"), stack).expect("the service file");
+        let folder = CString::new(dir.path().to_str().expect("UTF-8")).expect("no NUL");
+        // SAFETY: `getpwuid` gives a static record or null, and only this test asks for one.
+        let me = unsafe { libc::getpwuid(libc::getuid()).as_ref().map(|me| CStr::from_ptr(me.pw_name)) };
+        let me = me.and_then(|name| name.to_str().ok()).expect("the account of the test").to_owned();
+        let said: Vec<String> = (0..3)
+            .map(|_| authenticate_with(Some(&folder), "sign-in", &me, "typed", Proof::Password))
+            .map(|refused| refused.expect_err("refused").message)
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "Wrong password. Try again.",
+                "Wrong password. Try again.",
+                "Too many failed attempts. Try again in 10 minutes."
+            ]
+        );
     }
 
     #[test]

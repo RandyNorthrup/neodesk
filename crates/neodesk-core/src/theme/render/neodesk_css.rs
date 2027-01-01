@@ -37,6 +37,10 @@ const CONTROL_RIM_ALPHA: f64 = 0.22; // a button's or field's edge
 const TRACK_ALPHA: f64 = 0.20; // an off switch, a slider's or meter's empty track
 const POPOVER_ALPHA: f64 = 0.99; // menus float over anything, so they are nearly opaque
 const STOP_DIGITS: usize = 3;
+/// The red of error messages; on a panel it is [`error_text`].
+pub const ERROR_RED: Rgb = Rgb { r: 232, g: 115, b: 124 };
+const AA_TEXT: f64 = 4.5;
+const ERROR_STEPS: u8 = 10;
 const PERCENT: f64 = 100.0;
 
 fn rgba(colour: Rgb, alpha: f64) -> String {
@@ -71,6 +75,24 @@ pub fn stops_for(opacity: f64) -> [(&'static str, f64); 3] {
 /// CSS class attached to every first-party NeoDesk GTK 4 application window for unified compact
 /// chrome (`32px` `HeaderBar`, compact window controls, theme-matched widgets & scrollbars — `H294`).
 pub const APP_CHROME_CLASS: &str = "neodesk-app";
+
+/// What a panel with these gradient stops looks like over a white, a black and a gray wallpaper.
+fn surfaces(theme: &Theme, stops: &[(&str, f64)]) -> Vec<Rgb> {
+    let gray = Rgb { r: 128, g: 128, b: 128 };
+    let over = |base: Rgb, alpha: f64| [WHITE, BLACK, gray].map(|wallpaper| base.over(wallpaper, alpha));
+    stops.iter().flat_map(|(stop, alpha)| over(theme.token(stop).unwrap_or(theme.deep), *alpha)).collect()
+}
+
+/// The color of an error message on `theme`'s glass: [`ERROR_RED`] with as much of the theme's strongest text color
+/// as it takes to be readable over any wallpaper.
+#[must_use]
+pub fn error_text(theme: &Theme) -> Rgb {
+    let panel = surfaces(theme, &GLASS_STOPS);
+    (0..ERROR_STEPS)
+        .map(|step| ERROR_RED.mix(theme.hi, f64::from(step) / f64::from(ERROR_STEPS)))
+        .find(|red| panel.iter().all(|surface| contrast(*red, *surface) >= AA_TEXT))
+        .unwrap_or(theme.hi)
+}
 
 /// The stylesheet: theme colours as CSS custom properties plus the shared glass classes.
 #[must_use]
@@ -200,15 +222,7 @@ pub fn render_tooltip_css(theme: &Theme) -> String {
     let tooltip_bot = rgba(theme.bg, TOOLTIP_STOPS[2].1);
     let tooltip_border = rgba(theme.light, TOOLTIP_BORDER_ALPHA);
     let background = theme.deep.hex();
-    let backdrops = [WHITE, BLACK, Rgb { r: 128, g: 128, b: 128 }];
-    let mut surfaces = Vec::with_capacity(TOOLTIP_STOPS.len() * backdrops.len());
-    for (stop, alpha) in TOOLTIP_STOPS {
-        let base = theme.token(stop).unwrap_or(theme.deep);
-        for backdrop in backdrops {
-            surfaces.push(base.over(backdrop, alpha));
-        }
-    }
-    let foreground = best_contrast_fg(&surfaces, &[theme.light, theme.hi, BLACK, WHITE]).hex();
+    let foreground = best_contrast_fg(&surfaces(theme, &TOOLTIP_STOPS), &[theme.light, theme.hi, BLACK, WHITE]).hex();
     format!(
         r"/* Tooltips (top-level GtkTooltipWindow, outside window.neodesk-app — #389) */
 tooltip,
@@ -599,8 +613,6 @@ mod tests {
     use super::*;
     use crate::theme::model::{self, BLACK, contrast};
 
-    const AA_TEXT: f64 = 4.5;
-
     #[test]
     fn text_meets_aa_on_every_glass_stop_over_any_wallpaper() {
         let backdrops = [WHITE, BLACK, Rgb { r: 128, g: 128, b: 128 }];
@@ -721,7 +733,19 @@ mod tests {
     }
 
     #[test]
-    fn tooltips_use_top_level_theme_rules_and_meet_aa_contrast_in_every_theme() {
+    fn error_messages_are_red_and_readable_on_the_glass_of_every_theme() {
+        for theme in every_theme() {
+            let red = error_text(&theme);
+            assert!(red.r > red.g && red.r > red.b, "{}: {} is not red", theme.key, red.hex());
+            for surface in surfaces(&theme, &GLASS_STOPS) {
+                let ratio = contrast(red, surface);
+                assert!(ratio >= AA_TEXT, "{}: {} on {}: {ratio:.2}", theme.key, red.hex(), surface.hex());
+            }
+        }
+    }
+
+    /// The built-in themes and a light one.
+    fn every_theme() -> Vec<Theme> {
         let mut themes = model::all_builtin().unwrap_or_default();
         assert!(!themes.is_empty(), "expected builtin themes");
         let orb = themes.first().map_or([WHITE; 4], |t| t.orb);
@@ -738,15 +762,13 @@ mod tests {
             glass: Rgb { r: 242, g: 246, b: 252 },
             orb,
         });
-        let backdrops = [WHITE, BLACK, Rgb { r: 128, g: 128, b: 128 }];
-        for theme in &themes {
-            let mut surfaces = Vec::new();
-            for (stop, alpha) in TOOLTIP_STOPS {
-                let base = theme.token(stop).unwrap_or(theme.deep);
-                for backdrop in backdrops {
-                    surfaces.push(base.over(backdrop, alpha));
-                }
-            }
+        themes
+    }
+
+    #[test]
+    fn tooltips_use_top_level_theme_rules_and_meet_aa_contrast_in_every_theme() {
+        for theme in &every_theme() {
+            let surfaces = surfaces(theme, &TOOLTIP_STOPS);
             let fg = best_contrast_fg(&surfaces, &[theme.light, theme.hi, BLACK, WHITE]);
             for surface in &surfaces {
                 assert!(

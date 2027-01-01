@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use neodesk_core::paths;
 use neodesk_lock::{config, ui};
+use neodesk_pam::pin;
+use neodesk_pam::refusal::Proof;
 use neodesk_services::polkit;
 
 fn current_username() -> String {
@@ -33,7 +35,8 @@ fn main() -> ExitCode {
     let username = current_username();
     let service = neodesk_pam::resolve_service();
     let auth: ui::Authenticator = Arc::new(move |user, password| {
-        neodesk_pam::authenticate(service, user, password).map_err(|err| err.message)?;
+        let proof = Proof::typed(pin::read_system_pin_meta(user).is_some_and(|meta| meta.enabled));
+        neodesk_pam::authenticate(service, user, password, proof).map_err(|err| err.message)?;
         neodesk_lock::keyring::sync_after_token_unlock(password);
         Ok(())
     });
