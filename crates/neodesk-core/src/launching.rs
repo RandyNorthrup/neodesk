@@ -793,6 +793,18 @@ type Lookup<'a> = &'a dyn Fn(&str) -> io::Result<()>;
 /// [`Lookup`] of the apps that are installed. `gio open` looks for the same app, but it only tells its own output when
 /// there is none.
 fn default_app(target: &str) -> io::Result<()> {
+    // For http/https, query only the registered URI scheme handler. Calling `query_default_handler()` on a web
+    // `gio::File` falls back to gvfs HTTP probing when no browser is installed — which can return a remote 404,
+    // match an HTML editor instead of a browser, or stall the caller for over a minute on an unreachable host (#451).
+    if let Some(scheme) = uri_scheme(target)
+        && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+    {
+        return if gio::AppInfo::default_for_uri_scheme(&scheme.to_ascii_lowercase()).is_some() {
+            Ok(())
+        } else {
+            Err(io::Error::new(io::ErrorKind::Unsupported, format!("No installed app can open “{target}”.")))
+        };
+    }
     let file = gio::File::for_commandline_arg(target);
     let Err(err) = file.query_default_handler(gio::Cancellable::NONE) else { return Ok(()) };
     if err.matches(gio::IOErrorEnum::NotFound) {
