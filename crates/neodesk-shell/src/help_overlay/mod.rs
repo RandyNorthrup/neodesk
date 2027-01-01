@@ -245,7 +245,7 @@ pub fn categorize_shortcut(shortcut: &Shortcut) -> Category {
                 Category::CaptureAndInput
             } else if lower.contains("osd ") {
                 Category::MediaAndHardware
-            } else if lower.contains("power-menu") || lower.contains("game-mode") {
+            } else if lower.contains("power-menu") || lower.contains("power-button") || lower.contains("game-mode") {
                 Category::SystemAndGestures
             } else {
                 Category::Apps

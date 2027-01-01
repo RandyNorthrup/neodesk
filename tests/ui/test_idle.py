@@ -78,7 +78,7 @@ class FakeLogind:
         self.lock_calls: list[str] = []
         self.locked_hints: list[bool] = []
         self.block_inhibited = ""
-        self._pipe_reads: list[int] = []
+        self._pipe_reads: list[tuple[str, int]] = []
         self._context = GLib.MainContext.new()
         self._loop = GLib.MainLoop.new(self._context, False)
         self._ready = threading.Event()
@@ -132,7 +132,7 @@ class FakeLogind:
             what, who, why, mode = params.unpack()
             self.inhibits.append((what, who, why, mode))
             r_fd, w_fd = os.pipe()
-            self._pipe_reads.append(r_fd)
+            self._pipe_reads.append((what, r_fd))
             fd_list = Gio.UnixFDList.new_from_array([w_fd])
             invocation.return_value_with_unix_fd_list(GLib.Variant("(h)", (0,)), fd_list)
         elif method == "GetSession":
@@ -180,10 +180,11 @@ class FakeLogind:
         self._context.invoke_full(GLib.PRIORITY_DEFAULT, emit)
         assert done.wait(timeout=3.0)
 
-    def last_inhibitor_released(self) -> bool:
-        if not self._pipe_reads:
+    def inhibitor_released(self, what: str) -> bool:
+        matches = [r_fd for kind, r_fd in self._pipe_reads if kind == what]
+        if not matches:
             return False
-        r_fd = self._pipe_reads[-1]
+        r_fd = matches[-1]
         readable, _, _ = select.select([r_fd], [], [], 0)
         return bool(readable)
 
@@ -194,7 +195,7 @@ class FakeLogind:
 
         self._context.invoke_full(GLib.PRIORITY_DEFAULT, quit_loop)
         self._thread.join(timeout=3.0)
-        for fd in self._pipe_reads:
+        for _what, fd in self._pipe_reads:
             os.close(fd)
         self._pipe_reads.clear()
 
@@ -223,24 +224,43 @@ def test_idle_manager_inhibits_sleep_locks_on_suspend_and_reloads_config(tmp_pat
             pid = ping.get("pid")
             assert isinstance(pid, int)
             assert pid > 0
-            assert wait_for(lambda: len(logind.inhibits) >= 1), "IdleManager did not acquire sleep delay inhibitor"
-            what, who, _why, mode = logind.inhibits[0]
+            assert wait_for(lambda: any(what == "handle-power-key" for what, *_ in logind.inhibits)), (
+                "IdleManager did not acquire handle-power-key block inhibitor"
+            )
+            power_inhibit = next(item for item in logind.inhibits if item[0] == "handle-power-key")
+            assert power_inhibit[1] == "NeoDesk"
+            assert power_inhibit[3] == "block"
+            assert not logind.inhibitor_released("handle-power-key"), "handle-power-key inhibitor should stay held"
+
+            assert wait_for(lambda: any(what == "sleep" for what, *_ in logind.inhibits)), (
+                "IdleManager did not acquire sleep delay inhibitor"
+            )
+            what, who, _why, mode = next(item for item in logind.inhibits if item[0] == "sleep")
             assert what == "sleep"
             assert who == "NeoDesk"
             assert mode == "delay"
-            assert not logind.last_inhibitor_released(), "sleep delay inhibitor should stay held while awake"
+            assert not logind.inhibitor_released("sleep"), "sleep delay inhibitor should stay held while awake"
 
             logind.emit_prepare_for_sleep(starting=True)
             assert wait_for(lambda: "auto" in logind.lock_calls), (
                 f"expected LockSession('auto'), got {logind.lock_calls}"
             )
 
-            # Turning off lock_on_suspend in idle.toml reloads live and drops the inhibitor fd.
+            # Turning off lock_on_suspend in idle.toml reloads live and drops the sleep inhibitor fd,
+            # while the handle-power-key block inhibitor stays held for the session's lifetime.
             idle_path.write_text(
                 "lock_minutes = 0\nscreen_off_minutes = 0\nsleep_minutes = 0\nlock_on_suspend = false\n",
                 encoding="utf-8",
             )
-            assert wait_for(logind.last_inhibitor_released), "IdleManager did not drop inhibitor fd after reload"
+            assert wait_for(lambda: logind.inhibitor_released("sleep")), (
+                "IdleManager did not drop sleep inhibitor fd after reload"
+            )
+            assert not logind.inhibitor_released("handle-power-key"), (
+                "handle-power-key inhibitor must remain held after lock_on_suspend turns off"
+            )
+        assert wait_for(lambda: logind.inhibitor_released("handle-power-key")), (
+            "handle-power-key inhibitor was not released when neodesk-shell exited"
+        )
     finally:
         logind.stop()
         bus_proc.terminate()

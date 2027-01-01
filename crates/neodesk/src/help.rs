@@ -17,6 +17,7 @@ commands:
   switcher        open or close the window switcher
   dock            wake the orb or open/close the dock
   power-menu      open or close the power menu
+  power-button    run the configured power button action (used by XF86PowerOff)
   session         close every app, then log out, restart, or shut down
   apps            open or close All applications
   settings        open or close Settings (optionally on a page)
@@ -82,6 +83,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "dock" => "usage: neodesk dock [-h] {wake,toggle}\n\nWake the resting orb or toggle the Arc Burst dock.",
         "power-menu" => "usage: neodesk power-menu [-h]\n\nOpen or close the frosted-glass power menu.",
+        "power-button" => {
+            "usage: neodesk power-button [-h] [--locked]\n\nRun the configured power button action (Settings -> Power -> Power button; locked-screen safe with --locked)."
+        }
         "session" => {
             "usage: neodesk session [-h] {log-out,restart,shut-down}\n\nAsk every app to close, then end the session. Apps with unsaved work can ask what to do with it."
         }

@@ -647,8 +647,7 @@ mod tests {
         (found.choice("Lock the screen after").set)("15".to_owned()).unwrap();
         (found.toggle("Lock when going to sleep").set)(false).unwrap();
         let idle = Idle::new(s.root.path());
-        let expected =
-            IdleSettings { lock_minutes: 15, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: false };
+        let expected = IdleSettings { lock_minutes: 15, ..IdleSettings::OFF };
         assert_eq!(idle.read().unwrap(), expected);
         let rows = (found.rows("Saved fingerprints").rows)().unwrap();
         let shown: Vec<(String, Vec<String>)> =

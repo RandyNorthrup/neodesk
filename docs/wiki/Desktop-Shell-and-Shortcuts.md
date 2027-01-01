@@ -54,7 +54,7 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 
 ![NeoDesk Keyboard Shortcuts & Help Overlay (Super+H)](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/shortcuts-overlay.png)
 
-- **Key OSD (`neodesk osd`) & Power Menu (`XF86PowerOff` / `neodesk power-menu`):** Instant rose-gold glass cards for brightness, keyboard backlight, volume, mute, and MPRIS media playback.
+- **Key OSD (`neodesk osd`) & Power Button / Menu (`XF86PowerOff` / `neodesk power-button` / `neodesk power-menu`):** Instant rose-gold glass cards for brightness, keyboard backlight, volume, mute, and MPRIS media playback. While signed in, the session inhibits `handle-power-key` in `systemd-logind` so pressing the power button runs your chosen action in **Settings → Power → Power button** (default: open the power menu; or Sleep, Hibernate, Shut down after closing apps, Lock, or Do nothing) without requiring an administrator password, and keeps unsaved work safe while locked.
 - **Log Out, Restart & Shut Down:** every open app is asked to close, as if its window were closed by hand, so an app with unsaved work can ask what to do with it. If one stays open, a panel lists it (**Show** brings it to the front) and says what happens after that. **Cancel** keeps the session, **Log Out / Restart / Shut Down Anyway** goes on without waiting. An app that does not respond, and a program that must not be interrupted, such as an installation of updates, are listed there too.
 
 ---
@@ -87,6 +87,6 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 | `Alt + Shift + Super + 3` | `neodesk screenshot screen` | Capture full screen |
 | `Alt + Shift + Super + 4` | `neodesk screenshot selection` | Freeze screen for region / Space window pick |
 | `Alt + Shift + Super + 5` / `Print` | `neodesk screenshot toolbar` | Open full capture & recording toolbar |
-| `Power Key` (`XF86PowerOff`) | `neodesk power-menu` | Open Lock / Sleep / Restart / Shut down / Log out |
+| `Power Key` (`XF86PowerOff`) | `neodesk power-button` | Run Settings → Power → Power button (default: open Lock / Sleep / Restart / Shut down / Log out) |
 
 *(Additional surfaces like `neodesk apps`, `neodesk overview`, `neodesk settings` (24 pages), `neodesk emoji`, and `neodesk colour-picker` are accessible from the Dock, Spotlight Launcher, or custom bindings in `~/.config/neodesk/shortcuts.toml`.)*

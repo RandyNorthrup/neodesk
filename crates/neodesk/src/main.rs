@@ -228,6 +228,8 @@ fn parse(args: &[String]) -> Option<Native> {
         }
         ["dock", action] => Native::Surface(Request::new("dock").with("action", one_of(action, DOCK_ACTIONS)?)),
         ["power-menu"] => Native::Surface(Request::new("power-menu")),
+        ["power-button"] => Native::Surface(Request::new("power-button")),
+        ["power-button", "--locked"] => Native::Surface(Request::new("power-button").with("locked", true)),
         ["session", name] => Native::Session(Ending::named(name)?),
         ["media"] | ["media", "list"] => Native::Surface(Request::new("media").with("action", "list")),
         ["media", "eject", target] if !target.starts_with('-') => {
