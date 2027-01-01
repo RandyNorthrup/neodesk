@@ -78,9 +78,9 @@ SIDEBAR_SCROLLBAR = (357, 145, 9, 588)
 MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 125), (VALUES[0], 400, VALUES[1] - VALUES[0], 295)],
     # Installed release version string (`NeoDesk vX.Y.Z`) and host root filesystem/Secure Boot/Lockdown
-    # status vary across releases and runner kernels.
-    "updates": [(600, 185, 540, 28), (600, 315, 540, 56)],
-    "updates-1": [(600, 222, 540, 56)],
+    # status vary across releases and runner kernels. The longest status, for Btrfs, starts left of the others.
+    "updates": [(600, 185, 540, 28), (600, 315, 540, 56), (570, 340, 30, 26)],
+    "updates-1": [(600, 222, 540, 56), (570, 225, 30, 26)],
     "privacy": [(600, 182, 540, 34), (600, 428, 540, 92)],
     "privacy-1": [(600, 352, 540, 80)],
     "privacy-advanced": [(600, 182, 540, 34), (600, 428, 540, 92)],
