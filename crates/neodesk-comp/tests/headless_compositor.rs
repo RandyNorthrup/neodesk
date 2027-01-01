@@ -31,7 +31,8 @@ use smithay::reexports::x11rb::wrapper::ConnectionExt as _;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
-    wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor,
+    wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -270,10 +271,12 @@ fn headless_compositor_serves_backend_events_shortcuts_and_cleans_up_sockets() -
 #[derive(Default)]
 struct ProtoClient {
     compositor: Option<wl_compositor::WlCompositor>,
+    subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     shm: Option<wl_shm::WlShm>,
     output: Option<wl_output::WlOutput>,
     seat: Option<wl_seat::WlSeat>,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
+    layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
     dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
@@ -334,10 +337,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
             state.advertised_globals.push(interface.clone());
             match interface.as_str() {
                 "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
+                "wl_subcompositor" => state.subcompositor = Some(registry.bind(name, 1, qh, ())),
                 "wl_output" => state.output = Some(registry.bind(name, version.min(4), qh, ())),
                 "wl_seat" => state.seat = Some(registry.bind(name, version.min(7), qh, ())),
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
+                "zwlr_layer_shell_v1" => state.layer_shell = Some(registry.bind(name, version.min(4), qh, ())),
                 "xdg_activation_v1" => state.activation = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_dialog_v1" => state.dialogs = Some(registry.bind(name, 1, qh, ())),
                 "ext_session_lock_manager_v1" => state.lock_mgr = Some(registry.bind(name, 1, qh, ())),
@@ -8343,6 +8348,219 @@ fn idle_inhibit_visibility_and_ipc_follow_surface_state() -> TestResult {
     assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
 
     notification.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+impl Dispatch<wl_subcompositor::WlSubcompositor, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_subcompositor::WlSubcompositor,
+        _: wl_subcompositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_subsurface::WlSubsurface, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_subsurface::WlSubsurface,
+        _: wl_subsurface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+        _: zwlr_layer_shell_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            layer.ack_configure(serial);
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // tests stacking-order fullscreen occlusion and synchronized layer subsurface commits
+fn idle_inhibit_stacking_above_fullscreen_and_sync_subsurface_commit() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-idle-inhibit-stack-sync";
+
+    let (mut guard, control_sock, events_sock) =
+        spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let ev_stream = UnixStream::connect(&events_sock)?;
+    ev_stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut ev_reader = BufReader::new(ev_stream);
+    let wait_inhibitor_event = |reader: &mut BufReader<UnixStream>| -> TestResult {
+        let mut line = String::new();
+        for _ in 0..32 {
+            line.clear();
+            reader.read_line(&mut line)?;
+            if serde_json::from_str::<Event>(line.trim())? == Event::IdleInhibitorsChanged {
+                return Ok(());
+            }
+        }
+        Err("did not receive Event::IdleInhibitorsChanged".into())
+    };
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let comp = proto.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let subcomp = proto.subcompositor.as_ref().ok_or("missing wl_subcompositor")?.clone();
+    let xdg = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let layer_shell = proto.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?.clone();
+    let mgr = proto.idle_inhibit_mgr.as_ref().ok_or("missing zwp_idle_inhibit_manager_v1")?.clone();
+
+    let (w, h) = (128, 96);
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(w * h * 4)?)?;
+    let pool =
+        proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(std::os::fd::AsFd::as_fd(&file), w * h * 4, &qh, ());
+    let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+
+    // 1. Synchronized subsurface of an already-mapped layer surface (zero managed windows present):
+    //    committing the parent layer latches the child buffer and must resync inhibitors immediately.
+    let layer_surf = comp.create_surface(&qh, ());
+    let layer = layer_shell.get_layer_surface(
+        &layer_surf,
+        None,
+        zwlr_layer_shell_v1::Layer::Overlay,
+        "test-video-overlay".into(),
+        &qh,
+        (),
+    );
+    layer.set_size(128, 96);
+    layer_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    layer_surf.attach(Some(&buffer), 0, 0);
+    layer_surf.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let child_surf = comp.create_surface(&qh, ());
+    let sub = subcomp.get_subsurface(&child_surf, &layer_surf, &qh, ());
+    sub.set_sync();
+    let sub_inhib = mgr.create_inhibitor(&child_surf, &qh, ());
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+
+    // Commit buffer on synchronized child, then commit parent to latch it.
+    child_surf.attach(Some(&buffer), 0, 0);
+    child_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    layer_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(
+        client.idle_inhibitors()?,
+        vec![WireIdleInhibitor {
+            app_id: "test-video-overlay".to_owned(),
+            title: "test-video-overlay".to_owned(),
+            reason: String::new(),
+        }]
+    );
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Detach child buffer and latch via parent commit: inhibitor must drop immediately.
+    child_surf.attach(None, 0, 0);
+    child_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    layer_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    sub_inhib.destroy();
+    sub.destroy();
+    child_surf.destroy();
+    layer.destroy();
+    layer_surf.destroy();
+    queue.roundtrip(&mut proto)?;
+
+    // 2. Non-fullscreen inhibiting player raised ABOVE a fullscreen window stays visible and inhibits;
+    //    raising the fullscreen window above the player occludes it and drops the inhibitor.
+    let fs_surf = comp.create_surface(&qh, ());
+    let fs_xdg = xdg.get_xdg_surface(&fs_surf, &qh, ());
+    let fs_top = fs_xdg.get_toplevel(&qh, ());
+    fs_top.set_app_id("org.example.Game".to_owned());
+    fs_top.set_title("Fullscreen Game".to_owned());
+    fs_top.set_fullscreen(None);
+    fs_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    fs_surf.attach(Some(&buffer), 0, 0);
+    fs_surf.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let player_surf = comp.create_surface(&qh, ());
+    let player_xdg = xdg.get_xdg_surface(&player_surf, &qh, ());
+    let player_top = player_xdg.get_toplevel(&qh, ());
+    player_top.set_app_id("org.example.Player".to_owned());
+    player_top.set_title("PiP Player".to_owned());
+    player_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    let player_inhib = mgr.create_inhibitor(&player_surf, &qh, ());
+    player_surf.attach(Some(&buffer), 0, 0);
+    player_surf.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let wins = client.windows()?;
+    let fs_win = wins.iter().find(|w| w.title == "Fullscreen Game").ok_or("missing fullscreen window")?.clone();
+    let player_win = wins.iter().find(|w| w.title == "PiP Player").ok_or("missing player window")?.clone();
+
+    let player_expected = vec![WireIdleInhibitor {
+        app_id: "org.example.Player".to_owned(),
+        title: "PiP Player".to_owned(),
+        reason: String::new(),
+    }];
+
+    // Raise player above the fullscreen window: player is visible so its inhibitor MUST remain active.
+    client.focus_window(&player_win)?;
+    assert_eq!(client.idle_inhibitors()?, player_expected);
+
+    // Raise fullscreen window above the player: player is occluded so its inhibitor MUST drop.
+    client.focus_window(&fs_win)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Raise player back above the fullscreen window: inhibitor MUST resume.
+    client.focus_window(&player_win)?;
+    assert_eq!(client.idle_inhibitors()?, player_expected);
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    player_inhib.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

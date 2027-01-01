@@ -2321,18 +2321,57 @@ impl NeoDeskComp {
         root
     }
 
-    /// True when `managed` is completely covered by a different visible fullscreen window on the same workspace.
-    fn is_occluded_by_fullscreen(&self, managed: &ManagedWindow) -> bool {
-        if managed.fullscreen || self.window_is_floating_child(managed) {
-            return false;
-        }
-        self.windows.iter().any(|other| {
-            other.address != managed.address
-                && other.fullscreen
-                && !other.minimised
-                && matches!(other.mapping, SurfaceMappingState::Mapped)
-                && other.workspace == managed.workspace
+    /// True when `surface` itself or any descendant surface (subsurface/popup) holds an idle inhibitor.
+    pub(crate) fn has_idle_inhibitor_in_subtree(&self, surface: &WlSurface) -> bool {
+        let target_id = surface.id();
+        self.idle_inhibitors.iter().any(|(s, _)| {
+            if s.id() == target_id {
+                return true;
+            }
+            let mut cur = s.clone();
+            for _ in 0..16 {
+                if let Some(parent) = get_parent(&cur) {
+                    if parent.id() == target_id {
+                        return true;
+                    }
+                    cur = parent;
+                    continue;
+                }
+                if let Some(popup) = self.popups.find_popup(&cur)
+                    && let Ok(parent) = find_popup_root_surface(&popup)
+                    && parent.id() != cur.id()
+                {
+                    if parent.id() == target_id {
+                        return true;
+                    }
+                    cur = parent;
+                    continue;
+                }
+                break;
+            }
+            false
         })
+    }
+
+    /// True when `managed` sits behind a different mapped, non-minimised fullscreen window on the same
+    /// workspace in front-to-back compositor stacking order (`space.elements().rev()`).
+    fn is_occluded_by_fullscreen(&self, managed: &ManagedWindow) -> bool {
+        for elem in self.space.elements().rev() {
+            if *elem == managed.window {
+                return false;
+            }
+            if self.windows.iter().any(|other| {
+                other.window == *elem
+                    && other.address != managed.address
+                    && other.fullscreen
+                    && !other.minimised
+                    && matches!(other.mapping, SurfaceMappingState::Mapped)
+                    && other.workspace == managed.workspace
+            }) {
+                return true;
+            }
+        }
+        false
     }
 
     /// True when `managed` is mapped with a live buffer, not minimised, on a workspace shown by an active output,
@@ -4628,6 +4667,7 @@ impl NeoDeskComp {
             self.tile_workspace(&workspace, area, output_rect);
         }
         self.sync_output_scales();
+        self.sync_idle_inhibitors();
         self.needs_redraw = true;
     }
 
@@ -4928,7 +4968,11 @@ impl NeoDeskComp {
                 cells.iter().find(|(a, _)| *a == managed.address).map(|(_, rect)| (*rect, true))
             };
             let Some((rect, tiled_state)) = placed else {
-                self.space.map_element(managed.window.clone(), area.loc, false);
+                if self.space.element_location(&managed.window).is_some() {
+                    self.space.relocate_element(&managed.window, area.loc);
+                } else {
+                    self.space.map_element(managed.window.clone(), area.loc, false);
+                }
                 pending_updates.push((managed.address.clone(), None));
                 tile_rects.push((managed.address.clone(), None));
                 if let Some(toplevel) = managed.window.toplevel() {
@@ -5050,7 +5094,11 @@ impl NeoDeskComp {
                     // size-only sibling splits never clip prematurely or warp pixels (`H190`, `H254`).
                     pending_updates.push((managed.address.clone(), Some(pending)));
                 } else {
-                    self.space.map_element(managed.window.clone(), place_loc, false);
+                    if self.space.element_location(&managed.window).is_some() {
+                        self.space.relocate_element(&managed.window, place_loc);
+                    } else {
+                        self.space.map_element(managed.window.clone(), place_loc, false);
+                    }
                     pending_updates.push((managed.address.clone(), None));
                     // Do not draw a focus border or tile clip for a window that has not committed its
                     // first buffer yet (`#120`).
@@ -5080,7 +5128,11 @@ impl NeoDeskComp {
                 if transition.is_some() || clear_stale_transition {
                     transition_updates.push((managed.address.clone(), transition));
                 }
-                self.space.map_element(managed.window.clone(), target_rect.loc, false);
+                if self.space.element_location(&managed.window).is_some() {
+                    self.space.relocate_element(&managed.window, target_rect.loc);
+                } else {
+                    self.space.map_element(managed.window.clone(), target_rect.loc, false);
+                }
                 pending_updates.push((managed.address.clone(), None));
                 tile_rects.push((managed.address.clone(), Some(target_rect)));
                 if managed.tile_rect.map(|r| r.size) != Some(target_rect.size)
