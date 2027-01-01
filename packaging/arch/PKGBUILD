@@ -174,6 +174,8 @@ package() {
 		"$pkgdir/usr/share/xdg-desktop-portal/neodesk-portals.conf"
 	install -Dm644 data/dbus/org.freedesktop.impl.portal.desktop.neodesk.service \
 		"$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.neodesk.service"
+	install -Dm644 data/dbus/org.freedesktop.ScreenSaver.service \
+		"$pkgdir/usr/share/dbus-1/services/org.freedesktop.ScreenSaver.service"
 	# Its own icons (ThemedIcons, Fluent glyphs), found beside the program (crates/neodesk-explorer/src/icons.rs).
 	find crates/neodesk-explorer/icons/hicolor -name '*.svg' -exec \
 		install -Dm644 -t "$pkgdir/usr/share/neodesk/explorer/icons/hicolor/scalable/actions" {} +

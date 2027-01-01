@@ -9,6 +9,7 @@ BASIC
     · 'balanced': Balanced
     · 'performance': Performance
   Toggle 'Keep awake' — The screen stays on and the computer does not sleep or lock while this is on
+  Group 'Kept awake by' empty=''
  When idle
   Choice 'Turn the screen off after'
     · '0': Never

@@ -330,6 +330,8 @@ pub enum Request {
     },
     /// Query current session-lock state (`locked`, `lock_client_alive`).
     LockState,
+    /// Notify `ext-idle-notify-v1` listeners of synthetic user activity (e.g. `org.freedesktop.ScreenSaver.SimulateUserActivity`).
+    NotifyUserActivity,
     /// Toggle native compositor Game Mode (hardware VRR, Direct Scanout preference, idle inhibition).
     SetGameMode {
         /// Whether Game Mode should be active.

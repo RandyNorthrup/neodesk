@@ -968,6 +968,9 @@ impl Page {
         if matches!(control.kind, Kind::Slider { .. }) {
             self.inner.slider_rows.borrow_mut().insert(control.id, row.clone());
         }
+        if matches!(&control.kind, Kind::Group { empty } if empty.is_empty()) {
+            row.set_visible(false);
+        }
         (row, widget)
     }
 

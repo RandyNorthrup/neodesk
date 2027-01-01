@@ -4,7 +4,12 @@
 //! Fullscreen magnified pixel-loupe overlay (`neodesk colour-picker`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk::cairo;
 use gtk::prelude::*;
@@ -30,6 +35,38 @@ const LOUPE_OFFSET: f64 = 24.0;
 /// Width/height of each recent swatch square along the bottom bar.
 const SWATCH_SIZE: f64 = 24.0;
 const SWATCH_GAP: f64 = 8.0;
+/// Maximum completed portal results retained until polled.
+const MAX_PORTAL_RESULTS: usize = 32;
+/// Prefix required on portal notification socket filenames inside `$XDG_RUNTIME_DIR`.
+const PORTAL_NOTIFY_PREFIX: &str = "neodesk-pick-";
+const NOTIFY_TIMEOUT: Duration = Duration::from_millis(200);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PickerMode {
+    /// Normal desktop invocation (`neodesk colour-picker`): copies to clipboard and saves swatch history.
+    Desktop,
+    /// Portal `PickColor` invocation: returns `(r, g, b)` to the caller without touching clipboard or history.
+    Portal { request_id: u64, notify_socket: Option<PathBuf> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PortalOutcome {
+    Pending,
+    Picked(Rgb),
+    Cancelled,
+    Closed,
+}
+
+impl PortalOutcome {
+    fn to_json(self) -> serde_json::Value {
+        match self {
+            Self::Pending => serde_json::json!({"status": "pending"}),
+            Self::Picked(rgb) => serde_json::json!({"status": "picked", "r": rgb.r, "g": rgb.g, "b": rgb.b}),
+            Self::Cancelled => serde_json::json!({"status": "cancelled"}),
+            Self::Closed => serde_json::json!({"status": "closed"}),
+        }
+    }
+}
 
 struct SurfaceState {
     screen: Screen,
@@ -48,6 +85,7 @@ impl SurfaceState {
 }
 
 struct Inner {
+    runtime_dir: Option<PathBuf>,
     screenshots: Option<Screenshots>,
     history: RefCell<SwatchHistory>,
     format: Cell<ColourFormat>,
@@ -55,6 +93,9 @@ struct Inner {
     active_surface: RefCell<Option<Rc<SurfaceState>>>,
     last_picked: RefCell<Option<String>>,
     open: Cell<bool>,
+    mode: RefCell<PickerMode>,
+    next_request_id: Cell<u64>,
+    portal_results: RefCell<HashMap<u64, PortalOutcome>>,
 }
 
 /// Resident native Screen Colour Picker reusing NeoDesk's `wlr-screencopy` pipeline.
@@ -69,6 +110,7 @@ impl ColourPicker {
     pub fn new(dirs: &XdgDirs, screenshots: Option<Screenshots>) -> Self {
         Self {
             inner: Rc::new(Inner {
+                runtime_dir: dirs.runtime_dir.clone(),
                 screenshots,
                 history: RefCell::new(SwatchHistory::load(&dirs.state_dir())),
                 format: Cell::new(ColourFormat::Hex),
@@ -76,6 +118,9 @@ impl ColourPicker {
                 active_surface: RefCell::new(None),
                 last_picked: RefCell::new(None),
                 open: Cell::new(false),
+                mode: RefCell::new(PickerMode::Desktop),
+                next_request_id: Cell::new(1),
+                portal_results: RefCell::new(HashMap::new()),
             }),
         }
     }
@@ -88,6 +133,16 @@ impl ColourPicker {
 
     /// Close any open colour-picker surfaces and free the frozen screen captures.
     pub fn close(&self) {
+        self.finish_portal_if_active(PortalOutcome::Closed);
+        self.close_windows();
+    }
+
+    fn cancel(&self) {
+        self.finish_portal_if_active(PortalOutcome::Cancelled);
+        self.close_windows();
+    }
+
+    fn close_windows(&self) {
         self.inner.open.set(false);
         self.inner.active_surface.replace(None);
         let surfaces: Vec<Rc<SurfaceState>> = self.inner.surfaces.borrow_mut().drain(..).collect();
@@ -96,10 +151,32 @@ impl ColourPicker {
         }
     }
 
-    /// Handle a warm-socket `colour-picker` request (`toggle`, `open`, `close`, `history`, `pick`).
+    fn finish_portal_if_active(&self, outcome: PortalOutcome) {
+        let prev = self.inner.mode.replace(PickerMode::Desktop);
+        if let PickerMode::Portal { request_id, notify_socket } = prev {
+            self.record_portal_outcome(request_id, outcome);
+            if let Some(path) = notify_socket {
+                notify_portal_socket(path, outcome);
+            }
+        }
+    }
+
+    fn record_portal_outcome(&self, request_id: u64, outcome: PortalOutcome) {
+        let mut results = self.inner.portal_results.borrow_mut();
+        if results.len() >= MAX_PORTAL_RESULTS && !results.contains_key(&request_id) {
+            let oldest = results.keys().copied().min();
+            if let Some(k) = oldest {
+                results.remove(&k);
+            }
+        }
+        results.insert(request_id, outcome);
+    }
+
+    /// Handle a warm-socket `colour-picker` request (`toggle`, `open`, `close`, `history`, `pick`,
+    /// `portal-open`, `portal-cancel`, `portal-result`).
     ///
     /// # Errors
-    /// Returns an error if the action or format is invalid or screen capture is unavailable.
+    /// Returns an error if the action, format, or portal arguments are invalid or screen capture is unavailable.
     pub fn handle_request(
         &self,
         args: &serde_json::Map<String, serde_json::Value>,
@@ -117,12 +194,12 @@ impl ColourPicker {
                     self.close();
                     Ok(serde_json::json!({"open": false}))
                 } else {
-                    self.open()?;
+                    self.open(PickerMode::Desktop)?;
                     Ok(serde_json::json!({"open": true}))
                 }
             }
             "open" => {
-                self.open()?;
+                self.open(PickerMode::Desktop)?;
                 Ok(serde_json::json!({"open": true}))
             }
             "close" => {
@@ -145,20 +222,86 @@ impl ColourPicker {
                     "open": self.is_open(),
                 }))
             }
+            "portal-open" => self.handle_portal_open(args),
+            "portal-cancel" => self.handle_portal_cancel(args),
+            "portal-result" => self.handle_portal_result(args),
             other => Err(format!(
-                "colour-picker: unknown action {} (toggle, open, close, history, pick)",
+                "colour-picker: unknown action {} (toggle, open, close, history, pick, portal-open, portal-cancel, portal-result)",
                 neodesk_core::pyrepr::string(other)
             )),
         }
     }
 
-    fn open(&self) -> Result<(), String> {
+    fn handle_portal_open(
+        &self,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let notify_socket = match args.get("notify_socket").and_then(serde_json::Value::as_str) {
+            Some(raw) if !raw.is_empty() => {
+                let validated = validate_notify_socket(Path::new(raw), self.inner.runtime_dir.as_deref())
+                    .ok_or_else(|| "colour-picker: invalid notify_socket path".to_owned())?;
+                Some(validated)
+            }
+            _ => None,
+        };
+        let request_id = self.inner.next_request_id.get();
+        self.inner.next_request_id.set(request_id.saturating_add(1).max(1));
+        self.record_portal_outcome(request_id, PortalOutcome::Pending);
+        if let Err(err) = self.open(PickerMode::Portal { request_id, notify_socket }) {
+            self.record_portal_outcome(request_id, PortalOutcome::Closed);
+            return Err(err);
+        }
+        Ok(serde_json::json!({"open": true, "request_id": request_id}))
+    }
+
+    fn handle_portal_cancel(
+        &self,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let request_id = args
+            .get("request_id")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| "colour-picker: portal-cancel requires numeric request_id".to_owned())?;
+        let matches_active = matches!(
+            *self.inner.mode.borrow(),
+            PickerMode::Portal { request_id: cur, .. } if cur == request_id
+        );
+        if matches_active {
+            self.close();
+        }
+        Ok(serde_json::json!({"closed": matches_active, "open": self.is_open()}))
+    }
+
+    fn handle_portal_result(
+        &self,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let request_id = args
+            .get("request_id")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| "colour-picker: portal-result requires numeric request_id".to_owned())?;
+        let outcome = {
+            let mut results = self.inner.portal_results.borrow_mut();
+            match results.get(&request_id).copied() {
+                Some(PortalOutcome::Pending) => Some(PortalOutcome::Pending),
+                Some(done) => {
+                    results.remove(&request_id);
+                    Some(done)
+                }
+                None => None,
+            }
+        };
+        Ok(outcome.map_or_else(|| serde_json::json!({"status": "unknown"}), PortalOutcome::to_json))
+    }
+
+    fn open(&self, mode: PickerMode) -> Result<(), String> {
         let screenshots = self
             .inner
             .screenshots
             .as_ref()
             .ok_or_else(|| "colour-picker: screen capture is not available".to_owned())?;
         self.close();
+        self.inner.mode.replace(mode);
         self.inner.open.set(true);
         let weak = Rc::downgrade(&self.inner);
         screenshots.capture_pixels(move |result| {
@@ -262,13 +405,15 @@ impl ColourPicker {
             let (Some(inner), Some(surf)) = (weak_inner.upgrade(), weak_surf.upgrade()) else { return };
             let this = Self { inner };
             if gesture.current_button() == 3 {
-                this.close();
+                this.cancel();
                 return;
             }
             if gesture.current_button() != 1 {
                 return;
             }
-            if let Some(swatch) = hit_recent_swatch(x, y, &surf.screen, this.inner.history.borrow().items()) {
+            if matches!(*this.inner.mode.borrow(), PickerMode::Desktop)
+                && let Some(swatch) = hit_recent_swatch(x, y, &surf.screen, this.inner.history.borrow().items())
+            {
                 this.commit_colour(swatch);
                 return;
             }
@@ -287,7 +432,7 @@ impl ColourPicker {
             let step = if mods.contains(gtk::gdk::ModifierType::SHIFT_MASK) { 10.0 } else { 1.0 };
             match key {
                 gtk::gdk::Key::Escape => {
-                    this.close();
+                    this.cancel();
                     glib::Propagation::Stop
                 }
                 gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => {
@@ -323,7 +468,7 @@ impl ColourPicker {
         let weak_inner = Rc::downgrade(&self.inner);
         surf.window.connect_close_request(move |_| {
             if let Some(inner) = weak_inner.upgrade() {
-                Self { inner }.close();
+                Self { inner }.cancel();
             }
             glib::Propagation::Stop
         });
@@ -355,6 +500,12 @@ impl ColourPicker {
 
     fn commit_colour(&self, colour: Rgb) -> String {
         let formatted = colour.format(self.inner.format.get());
+        if matches!(*self.inner.mode.borrow(), PickerMode::Portal { .. }) {
+            // Portal PickColor: return the colour to the requesting app without modifying clipboard or history.
+            self.finish_portal_if_active(PortalOutcome::Picked(colour));
+            self.close_windows();
+            return formatted;
+        }
         if let Some(display) = gtk::gdk::Display::default() {
             display.clipboard().set_text(&formatted);
         }
@@ -363,6 +514,32 @@ impl ColourPicker {
         self.close();
         formatted
     }
+}
+
+/// Ensure a portal notification socket path lives directly inside `$XDG_RUNTIME_DIR` (or temp dir fallback)
+/// with the expected `neodesk-pick-` prefix so callers cannot redirect writes to arbitrary paths.
+fn validate_notify_socket(path: &Path, runtime_dir: Option<&Path>) -> Option<PathBuf> {
+    let file_name = path.file_name()?.to_str()?;
+    if !file_name.starts_with(PORTAL_NOTIFY_PREFIX) || file_name.contains('/') || file_name.contains("..") {
+        return None;
+    }
+    let expected_dir = runtime_dir.map_or_else(std::env::temp_dir, Path::to_path_buf);
+    let expected_canon = std::fs::canonicalize(&expected_dir).unwrap_or(expected_dir);
+    let parent_canon = std::fs::canonicalize(path.parent()?).ok()?;
+    if parent_canon != expected_canon {
+        return None;
+    }
+    Some(parent_canon.join(file_name))
+}
+
+fn notify_portal_socket(path: PathBuf, outcome: PortalOutcome) {
+    let payload = outcome.to_json().to_string();
+    std::thread::spawn(move || {
+        if let Ok(mut stream) = UnixStream::connect(&path) {
+            let _ = stream.set_write_timeout(Some(NOTIFY_TIMEOUT));
+            let _ = stream.write_all(payload.as_bytes());
+        }
+    });
 }
 
 fn find_monitor(monitors: &gio::ListModel, connector: &str) -> Option<gtk::gdk::Monitor> {
@@ -381,7 +558,9 @@ fn draw_surface(cr: &cairo::Context, width: i32, height: i32, surf: &SurfaceStat
     {
         draw_loupe(cr, w, h, cx, cy, surf, sampled, inner.format.get());
     }
-    draw_recent_bar(cr, w, h, inner.history.borrow().items());
+    if matches!(*inner.mode.borrow(), PickerMode::Desktop) {
+        draw_recent_bar(cr, w, h, inner.history.borrow().items());
+    }
 }
 
 fn draw_frozen_frame(cr: &cairo::Context, w: f64, h: f64, surf: &SurfaceState) -> Result<(), cairo::Error> {
@@ -557,4 +736,36 @@ fn rounded_rect(cr: &cairo::Context, left: f64, top: f64, width: f64, height: f6
     cr.arc(left + rad, top + height - rad, rad, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
     cr.arc(left + rad, top + rad, rad, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2);
     cr.close_path();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notify_socket_validation_accepts_only_runtime_dir_pick_sockets() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ok = dir.path().join("neodesk-pick-123-1.sock");
+        assert!(validate_notify_socket(&ok, Some(dir.path())).is_some());
+
+        let wrong_prefix = dir.path().join("other.sock");
+        assert!(validate_notify_socket(&wrong_prefix, Some(dir.path())).is_none());
+
+        let outside = PathBuf::from("/etc/neodesk-pick-1.sock");
+        assert!(validate_notify_socket(&outside, Some(dir.path())).is_none());
+
+        let traversal = dir.path().join("../neodesk-pick-1.sock");
+        assert!(validate_notify_socket(&traversal, Some(dir.path())).is_none());
+    }
+
+    #[test]
+    fn portal_outcome_serializes_expected_fields() {
+        assert_eq!(
+            PortalOutcome::Picked(Rgb { r: 10, g: 20, b: 30 }).to_json(),
+            serde_json::json!({"status": "picked", "r": 10, "g": 20, "b": 30})
+        );
+        assert_eq!(PortalOutcome::Cancelled.to_json(), serde_json::json!({"status": "cancelled"}));
+        assert_eq!(PortalOutcome::Closed.to_json(), serde_json::json!({"status": "closed"}));
+        assert_eq!(PortalOutcome::Pending.to_json(), serde_json::json!({"status": "pending"}));
+    }
 }

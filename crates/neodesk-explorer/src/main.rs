@@ -36,6 +36,7 @@ mod network;
 mod overflow;
 mod portal;
 mod portal_extras;
+mod portal_inhibit;
 mod properties;
 mod properties_extra;
 mod quicklook;
