@@ -33,15 +33,26 @@ The default size of a window was too small by the position of its monitor, so
 a window with an owner on the second monitor could be 170 pixels wide. It now
 reaches to 3/4 of that monitor's work area.
 
-packaging/wine/tests/message-box.c in NeoDesk compares message boxes with
-Windows.
+EndDialog() marked the dialog as ended before it sent the messages that belong
+to it. When another thread calls it, the loop of the dialog could return at
+once, and a program that then waits for that thread hung: the thread waited for
+the answer to WM_ENABLE from the window of the waiting program. The loop now
+ends after these messages, as on Windows.
+
+packaging/wine/tests/message-box.c and end-dialog.c in NeoDesk compare message
+boxes and EndDialog() with Windows.
 
 diff --git a/dlls/user32/controls.h b/dlls/user32/controls.h
-index 343fbaf..17de797 100644
+index 343fbaf..00be2e8 100644
 --- a/dlls/user32/controls.h
 +++ b/dlls/user32/controls.h
-@@ -154,6 +154,7 @@ typedef struct tagDIALOGINFO
- #define DF_END  0x0001
+@@ -151,9 +151,11 @@ typedef struct tagDIALOGINFO
+     UINT      flags;       /* EndDialog() called for this dialog */
+ } DIALOGINFO;
+ 
+-#define DF_END  0x0001
++#define DF_END  0x0001  /* EndDialog was called */
++#define DF_DONE 0x0002  /* EndDialog is through with its work, the loop of the dialog can end */
  
  extern DIALOGINFO *DIALOG_get_info( HWND hwnd, BOOL create );
 +extern void DIALOG_fit_work_area( RECT *rect, const RECT *work );
@@ -49,7 +60,7 @@ index 343fbaf..17de797 100644
  
  HRGN set_control_clipping( HDC hdc, const RECT *rect );
 diff --git a/dlls/user32/dialog.c b/dlls/user32/dialog.c
-index 3ebcacd..4d8018c 100644
+index 3ebcacd..8389b23 100644
 --- a/dlls/user32/dialog.c
 +++ b/dlls/user32/dialog.c
 @@ -503,6 +503,16 @@ static UINT neutron_dialog_dpi( const DLG_TEMPLATE *template, HWND owner )
@@ -127,6 +138,42 @@ index 3ebcacd..4d8018c 100644
          }
      }
  
+@@ -872,7 +867,7 @@ INT DIALOG_DoDialogBox( HWND hwnd, HWND owner )
+     if (!(dlgInfo = DIALOG_get_info( hwnd, FALSE ))) return -1;
+ 
+     bFirstEmpty = TRUE;
+-    if (!(dlgInfo->flags & DF_END)) /* was EndDialog called in WM_INITDIALOG ? */
++    if (!(dlgInfo->flags & DF_DONE)) /* was EndDialog called in WM_INITDIALOG ? */
+     {
+         for (;;)
+         {
+@@ -899,13 +894,13 @@ INT DIALOG_DoDialogBox( HWND hwnd, HWND owner )
+                 break;
+             }
+             if (!IsWindow( hwnd )) return 0;
+-            if (!(dlgInfo->flags & DF_END) && !IsDialogMessageW( hwnd, &msg))
++            if (!(dlgInfo->flags & DF_DONE) && !IsDialogMessageW( hwnd, &msg))
+             {
+                 TranslateMessage( &msg );
+                 DispatchMessageW( &msg );
+             }
+             if (!IsWindow( hwnd )) return 0;
+-            if (dlgInfo->flags & DF_END) break;
++            if (dlgInfo->flags & DF_DONE) break;
+ 
+             if (bFirstEmpty && msg.message == WM_TIMER)
+             {
+@@ -1032,6 +1027,10 @@ BOOL WINAPI EndDialog( HWND hwnd, INT_PTR retval )
+             NtUserActivateOtherWindow( hwnd );
+     }
+ 
++    /* Another thread can end the dialog, and the program can wait for that thread after the dialog. All messages
++     * for the windows of the program are sent before the loop ends, because nobody answers them after that. */
++    if ((dlgInfo = DIALOG_get_info( hwnd, FALSE ))) dlgInfo->flags |= DF_DONE;
++
+     /* unblock dialog loop */
+     PostMessageA(hwnd, WM_NULL, 0, 0);
+     return TRUE;
 diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
 index d537578..9b6ae0a 100644
 --- a/dlls/user32/msgbox.c

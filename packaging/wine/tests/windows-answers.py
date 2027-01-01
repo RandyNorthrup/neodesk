@@ -47,6 +47,7 @@ LIBRARIES = {
     "window-metrics": ["-Wl,--major-subsystem-version=6,--minor-subsystem-version=0"],
     "window-metrics-old": ["-Wl,--major-subsystem-version=5,--minor-subsystem-version=2"],
     "message-box": ["-lgdi32"],
+    "end-dialog": [],
 }
 LINK_CASES = 23  # in links.c
 PROBES = Path(__file__).parent
@@ -734,6 +735,9 @@ three lines with an icon: right
 1000 letters: right
 1000 letters with an icon: right
 6000 letters: right
+""",
+    "end-dialog": """no owner: 100 of 100 answers
+an owner: 100 of 100 answers, the owner is enabled before the dialog goes: yes
 """,
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.
