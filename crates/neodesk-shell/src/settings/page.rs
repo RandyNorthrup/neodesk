@@ -685,28 +685,7 @@ impl Page {
         if scrolling_rows.is_empty() {
             return None;
         }
-        let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let title = gtk::Label::builder().label(section.title.to_uppercase().as_str()).xalign(0.0).build();
-        title.add_css_class("accent-text");
-        title.add_css_class("settings-section");
-        holder.append(&title);
-
-        let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        card.add_css_class("settings-section-card");
-        card.set_overflow(gtk::Overflow::Hidden);
-        for (idx, row) in scrolling_rows.into_iter().enumerate() {
-            if idx > 0 {
-                let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
-                sep.add_css_class("settings-row-sep");
-                sep.set_visible(row.is_visible());
-                let sep_ref = sep.clone();
-                row.connect_visible_notify(move |r| sep_ref.set_visible(r.is_visible()));
-                card.append(&sep);
-            }
-            card.append(&row);
-        }
-        holder.append(&card);
-        Some(holder)
+        Some(build_section_card(&section.title, scrolling_rows))
     }
 
     fn build_row(&self, control: &ControlView) -> (gtk::Box, gtk::Widget) {
@@ -1538,6 +1517,31 @@ fn load_thumbnail_async(picture: gtk::Picture, path: String, max_w: i32, max_h: 
             picture.set_paintable(Some(&texture));
         }
     });
+}
+
+fn build_section_card(section_title: &str, scrolling_rows: Vec<gtk::Box>) -> gtk::Box {
+    let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let title = gtk::Label::builder().label(section_title.to_uppercase().as_str()).xalign(0.0).build();
+    title.add_css_class("accent-text");
+    title.add_css_class("settings-section");
+    holder.append(&title);
+
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    card.add_css_class("settings-section-card");
+    card.set_overflow(gtk::Overflow::Hidden);
+    for (idx, row) in scrolling_rows.into_iter().enumerate() {
+        if idx > 0 {
+            let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+            sep.add_css_class("settings-row-sep");
+            sep.set_visible(row.get_visible());
+            let sep_ref = sep.clone();
+            row.connect_visible_notify(move |r| sep_ref.set_visible(r.get_visible()));
+            card.append(&sep);
+        }
+        card.append(&row);
+    }
+    holder.append(&card);
+    holder
 }
 
 /// `items` with the item at `index` swapped with its neighbour `step` away (unchanged at either end).

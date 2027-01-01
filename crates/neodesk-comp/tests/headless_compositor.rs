@@ -29,6 +29,10 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
     ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1, ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
 };
+use wayland_protocols::ext::idle_notify::v1::client::{
+    ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+    ext_idle_notifier_v1::ExtIdleNotifierV1,
+};
 use wayland_protocols::ext::image_capture_source::v1::client::{
     ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1,
     ext_image_capture_source_v1::ExtImageCaptureSourceV1,
@@ -5727,6 +5731,116 @@ fn sibling_split_defers_left_tile_until_resized_buffer_commits() -> TestResult {
     t1.destroy();
     x1.destroy();
     s1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[derive(Default)]
+struct IdleNotifyClient {
+    seat: Option<wl_seat::WlSeat>,
+    notifier: Option<ExtIdleNotifierV1>,
+    idled: usize,
+    resumed: usize,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for IdleNotifyClient {
+    fn event(
+        state: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            if interface == wl_seat::WlSeat::interface().name {
+                state.seat = Some(reg.bind::<wl_seat::WlSeat, _, _>(name, version.min(9), qh, ()));
+            } else if interface == ExtIdleNotifierV1::interface().name {
+                state.notifier = Some(reg.bind::<ExtIdleNotifierV1, _, _>(name, version.min(1), qh, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for IdleNotifyClient {
+    fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<ExtIdleNotifierV1, ()> for IdleNotifyClient {
+    fn event(
+        _: &mut Self,
+        _: &ExtIdleNotifierV1,
+        _: <ExtIdleNotifierV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtIdleNotificationV1, ()> for IdleNotifyClient {
+    fn event(
+        state: &mut Self,
+        _: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled => state.idled += 1,
+            ext_idle_notification_v1::Event::Resumed => state.resumed += 1,
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn notify_user_activity_ipc_resumes_ext_idle_notify_v1() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-idle-activity";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<IdleNotifyClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut state = IdleNotifyClient::default();
+    queue.roundtrip(&mut state)?;
+
+    let seat = state.seat.as_ref().ok_or("missing wl_seat")?.clone();
+    let notifier = state.notifier.as_ref().ok_or("missing ext_idle_notifier_v1")?.clone();
+    let notification = notifier.get_idle_notification(150, &seat, &qh, ());
+    queue.roundtrip(&mut state)?;
+
+    // Wait for the 150 ms idle timer to fire Idled.
+    let idle_deadline = Instant::now() + Duration::from_secs(3);
+    while state.idled == 0 {
+        assert!(Instant::now() < idle_deadline, "ext_idle_notification_v1 never fired Idled");
+        queue.roundtrip(&mut state)?;
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(state.resumed, 0);
+
+    // Send Request::NotifyUserActivity (the path wired from org.freedesktop.ScreenSaver.SimulateUserActivity).
+    assert_eq!(client.send(&Request::NotifyUserActivity)?, Reply::Ok);
+
+    // Compositor must emit ext_idle_notification_v1::Event::Resumed to wake idle/blanking listeners.
+    let resume_deadline = Instant::now() + Duration::from_secs(3);
+    while state.resumed == 0 {
+        assert!(Instant::now() < resume_deadline, "Request::NotifyUserActivity did not emit ext-idle-notify Resumed");
+        queue.roundtrip(&mut state)?;
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    notification.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

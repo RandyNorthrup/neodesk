@@ -4,6 +4,8 @@
 //! Settings, Power page: battery, power mode, keep awake, lid, idle timers; buttons, low battery, charge limit
 //! (`neodesk.settings.pages.power`).
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use neodesk_core::pyvalue;
@@ -95,9 +97,9 @@ fn inhibitor_fallback_detail(what: &str) -> &'static str {
     }
 }
 
-/// Build one read-only info row per distinct app currently keeping the computer awake.
+/// Group active inhibitors by distinct application label with deduplicated plain-English reasons.
 #[must_use]
-pub fn awake_inhibitor_controls(inhibitors: &[AwakeInhibitor]) -> Vec<Control> {
+pub fn summarize_awake_inhibitors(inhibitors: &[AwakeInhibitor]) -> Vec<(String, String)> {
     let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
     for item in inhibitors {
         let label = if item.who.trim().is_empty() { "Application" } else { item.who.trim() };
@@ -115,13 +117,30 @@ pub fn awake_inhibitor_controls(inhibitors: &[AwakeInhibitor]) -> Vec<Control> {
             grouped.push((label.to_owned(), vec![detail.to_owned()]));
         }
     }
-    grouped
+    grouped.into_iter().map(|(label, reasons)| (label, reasons.join(" · "))).collect()
+}
+
+fn awake_inhibitor_controls_cached(
+    inhibitors: &[AwakeInhibitor],
+    cache: &Rc<RefCell<BTreeMap<String, String>>>,
+) -> Vec<Control> {
+    let entries = summarize_awake_inhibitors(inhibitors);
+    *cache.borrow_mut() = entries.iter().cloned().collect();
+    entries
         .into_iter()
-        .map(|(label, reasons)| {
-            let text = reasons.join(" · ");
-            info(&label, always(move || text.clone()))
+        .map(|(label, fallback)| {
+            let cache = Rc::clone(cache);
+            let key = label.clone();
+            info(&label, always(move || cache.borrow().get(&key).cloned().unwrap_or_else(|| fallback.clone())))
         })
         .collect()
+}
+
+/// Build one read-only info row per distinct app currently keeping the computer awake.
+#[must_use]
+pub fn awake_inhibitor_controls(inhibitors: &[AwakeInhibitor]) -> Vec<Control> {
+    let cache = Rc::new(RefCell::new(BTreeMap::new()));
+    awake_inhibitor_controls_cached(inhibitors, &cache)
 }
 
 /// Python's `int(value)` of a menu's value.
@@ -236,9 +255,10 @@ impl PowerPage {
             set(move |on: bool| p5.keep_awake(on)),
             "The screen stays on and the computer does not sleep or lock while this is on",
         ));
+        let awake_reasons = Rc::new(RefCell::new(BTreeMap::new()));
         mode_controls.push(group(
             "Kept awake by",
-            always(move || awake_inhibitor_controls(&p6.awake_inhibitors())),
+            always(move || awake_inhibitor_controls_cached(&p6.awake_inhibitors(), &awake_reasons)),
             "",
             "",
         ));
@@ -440,5 +460,15 @@ mod tests {
         let Control::Info(backup) = &children[1] else { panic!("expected Info") };
         assert_eq!(backup.label, "Backup");
         assert_eq!((backup.get)().unwrap(), "Keeping screen on and preventing sleep");
+
+        // When reasons change while labels stay identical (as Service::group retains child controls),
+        // refreshing the group updates the cached values read by the retained Info getters.
+        power.inhibitors.replace(vec![
+            AwakeInhibitor { who: "VLC".to_owned(), why: "Streaming live".to_owned(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "Backup".to_owned(), why: "Verifying archive".to_owned(), what: "sleep".to_owned() },
+        ]);
+        let _refreshed = (grp.controls)().unwrap();
+        assert_eq!((vlc.get)().unwrap(), "Streaming live");
+        assert_eq!((backup.get)().unwrap(), "Verifying archive");
     }
 }

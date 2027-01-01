@@ -2669,6 +2669,10 @@ impl NeoDeskComp {
             Request::LockState => {
                 Reply::LockState { locked: self.is_locked(), lock_client_alive: !self.lock_surfaces.is_empty() }
             }
+            Request::NotifyUserActivity => {
+                self.notify_user_activity();
+                Reply::Ok
+            }
             Request::SetGameMode { enabled } => {
                 self.set_game_mode(enabled);
                 Reply::Ok

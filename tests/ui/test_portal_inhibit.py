@@ -10,9 +10,13 @@ private mock ``org.freedesktop.login1`` daemon that holds real kernel pipe fds, 
 
 from __future__ import annotations
 
+import json
 import os
 import select
+import shutil
+import socket
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
@@ -130,10 +134,12 @@ class FakeLogind:
                 3000,
                 None,
             )
-            timer_id = GLib.timeout_add(40, self._reap_closed)
+            timer = GLib.timeout_source_new(40)
+            timer.set_callback(self._reap_closed)
+            timer.attach(self._context)
             self._ready.set()
             self._loop.run()
-            GLib.source_remove(timer_id)
+            timer.destroy()
             if not conn.is_closed():
                 conn.close_sync(None)
         finally:
@@ -318,12 +324,116 @@ def _has_owner(bus: Gio.DBusConnection, name: str) -> bool:
     return bool(reply.unpack()[0])
 
 
+class FakeNeoDeskComp:
+    """Minimal Unix-socket mock of ``neodesk-comp`` control + event sockets."""
+
+    def __init__(self, control_path: Path, events_path: Path) -> None:
+        self.control_path = control_path
+        self.events_path = events_path
+        self.activity_calls = 0
+        self._locked = False
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._event_clients: list[socket.socket] = []
+
+        self._ctrl_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._ctrl_sock.bind(str(control_path))
+        self._ctrl_sock.listen(8)
+        self._ctrl_sock.settimeout(0.1)
+
+        self._ev_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._ev_sock.bind(str(events_path))
+        self._ev_sock.listen(8)
+        self._ev_sock.settimeout(0.1)
+
+        self._ctrl_thread = threading.Thread(target=self._serve_ctrl, daemon=True)
+        self._ev_thread = threading.Thread(target=self._serve_events, daemon=True)
+        self._ctrl_thread.start()
+        self._ev_thread.start()
+
+    def _serve_ctrl(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._ctrl_sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with conn:
+                data = b""
+                while b"\n" not in data:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                if not data:
+                    continue
+                req = json.loads(data.decode("utf-8"))
+                cmd = req.get("cmd")
+                if cmd == "lock_state":
+                    with self._lock:
+                        reply: dict[str, Any] = {
+                            "status": "lock_state",
+                            "locked": self._locked,
+                            "lock_client_alive": self._locked,
+                        }
+                elif cmd == "notify_user_activity":
+                    with self._lock:
+                        self.activity_calls += 1
+                    reply = {"status": "ok"}
+                else:
+                    reply = {"status": "error", "message": f"unsupported test cmd: {cmd}"}
+                conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+
+    def _serve_events(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._ev_sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with self._lock:
+                self._event_clients.append(conn)
+
+    def has_event_subscriber(self) -> bool:
+        with self._lock:
+            return bool(self._event_clients)
+
+    def emit_lock_changed(self, *, locked: bool) -> None:
+        payload = (json.dumps({"event": "lock_changed", "locked": locked}) + "\n").encode("utf-8")
+        with self._lock:
+            self._locked = locked
+            alive: list[socket.socket] = []
+            for client in self._event_clients:
+                try:
+                    client.sendall(payload)
+                    alive.append(client)
+                except OSError:
+                    client.close()
+            self._event_clients = alive
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._ctrl_sock.close()
+        self._ev_sock.close()
+        self._ctrl_thread.join(timeout=3.0)
+        self._ev_thread.join(timeout=3.0)
+        with self._lock:
+            for client in self._event_clients:
+                client.close()
+            self._event_clients.clear()
+
+
 def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: Path) -> None:
     """Inhibit portal, CreateMonitor, org.freedesktop.ScreenSaver, and Settings Power all stay live and accurate."""
     bus_proc, sys_address = sandbox.bus_daemon()
     logind = FakeLogind(sys_address)
+    sock_dir = Path(tempfile.mkdtemp(prefix="ndc-"))
+    fake_comp: FakeNeoDeskComp | None = None
     explorer_proc: subprocess.Popen[bytes] | None = None
     try:
+        fake_comp = FakeNeoDeskComp(sock_dir / "comp.sock", sock_dir / "ev.sock")
         with running(
             tmp_path,
             CONFIG,
@@ -331,9 +441,14 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
             extra_env={"DBUS_SYSTEM_BUS_ADDRESS": sys_address, "XDG_SESSION_ID": "c1"},
         ) as shell:
             assert wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
+            explorer_env = {
+                **shell.env,
+                "NEODESK_COMP_SOCKET": str(fake_comp.control_path),
+                "NEODESK_COMP_EVENTS_SOCKET": str(fake_comp.events_path),
+            }
             explorer_proc = subprocess.Popen(  # noqa: S603 - launching freshly built local binary
                 [str(explorer_driver.BINARY)],
-                env=shell.env,
+                env=explorer_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
             )
@@ -341,6 +456,7 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
             try:
                 assert wait_for(lambda: _has_owner(session_bus, PORTAL_BUS)), "portal bus name never owned"
                 assert wait_for(lambda: _has_owner(session_bus, SCREENSAVER_BUS)), "ScreenSaver bus name never owned"
+                assert wait_for(fake_comp.has_event_subscriber), "portal never subscribed to compositor lock events"
 
                 # 1. Portal Inhibit(12 = suspend|idle) acquires real logind block inhibitor and releases on Close().
                 req_handle = "/org/freedesktop/portal/desktop/request/test/inh1"
@@ -490,10 +606,55 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                 assert states_seen[0]["screensaver-active"] is False
                 assert states_seen[0]["session-state"] == 1
 
+                def latest_state() -> dict[str, Any]:
+                    return states_seen[-1]
+
                 state_event.clear()
                 logind.set_locked(locked=True)
                 assert state_event.wait(timeout=5.0), "locked StateChanged never emitted"
-                assert states_seen[-1]["screensaver-active"] is True
+                assert latest_state()["screensaver-active"] is True
+
+                # Real compositor unlock (Event::LockChanged { locked: false }) clears lock state
+                # even when logind never emits Unlock / LockedHint=false.
+                state_event.clear()
+                fake_comp.emit_lock_changed(locked=False)
+                assert state_event.wait(timeout=5.0), "compositor unlock StateChanged never emitted"
+                assert latest_state()["screensaver-active"] is False
+
+                # Compositor-initiated lock and unlock also drive GetActive and StateChanged directly.
+                state_event.clear()
+                fake_comp.emit_lock_changed(locked=True)
+                assert state_event.wait(timeout=5.0), "compositor lock StateChanged never emitted"
+                assert latest_state()["screensaver-active"] is True
+                (active_when_locked,) = session_bus.call_sync(
+                    SCREENSAVER_BUS,
+                    SCREENSAVER_PATH,
+                    SCREENSAVER_BUS,
+                    "GetActive",
+                    None,
+                    GLib.VariantType("(b)"),
+                    Gio.DBusCallFlags.NONE,
+                    CALL_TIMEOUT_MS,
+                    None,
+                ).unpack()
+                assert active_when_locked is True
+
+                state_event.clear()
+                fake_comp.emit_lock_changed(locked=False)
+                assert state_event.wait(timeout=5.0), "second compositor unlock StateChanged never emitted"
+                assert latest_state()["screensaver-active"] is False
+                (active_secs,) = session_bus.call_sync(
+                    SCREENSAVER_BUS,
+                    SCREENSAVER_PATH,
+                    SCREENSAVER_BUS,
+                    "GetActiveTime",
+                    None,
+                    GLib.VariantType("(u)"),
+                    Gio.DBusCallFlags.NONE,
+                    CALL_TIMEOUT_MS,
+                    None,
+                ).unpack()
+                assert active_secs == 0
                 logind.set_locked(locked=False)
 
                 def _stop_mon() -> bool:
@@ -519,7 +680,8 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                 assert logind.block_inhibited() == "idle"
                 assert ("idle", "VLC", "Playing video", "block") in logind.active_entries()
 
-                # SimulateUserActivity and GetActive succeed cleanly.
+                # SimulateUserActivity forwards NotifyUserActivity to neodesk-comp and GetActive returns False.
+                before_activity = fake_comp.activity_calls
                 session_bus.call_sync(
                     SCREENSAVER_BUS,
                     SCREENSAVER_PATH,
@@ -530,6 +692,9 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                     Gio.DBusCallFlags.NONE,
                     CALL_TIMEOUT_MS,
                     None,
+                )
+                assert fake_comp.activity_calls == before_activity + 1, (
+                    "SimulateUserActivity did not forward NotifyUserActivity to neodesk-comp"
                 )
                 (active_flag,) = session_bus.call_sync(
                     SCREENSAVER_BUS,
@@ -544,10 +709,10 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                 ).unpack()
                 assert active_flag is False
 
-                # Cross-sender UnInhibit is refused.
+                # Cross-sender UnInhibit is refused with standard org.freedesktop.DBus.Error.InvalidArgs.
                 other_bus = _connect_bus(shell.env["DBUS_SESSION_BUS_ADDRESS"])
                 try:
-                    with pytest.raises(GLib.Error):
+                    with pytest.raises(GLib.Error) as uninhibit_err:
                         other_bus.call_sync(
                             SCREENSAVER_BUS,
                             SCREENSAVER_PATH,
@@ -559,8 +724,37 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                             CALL_TIMEOUT_MS,
                             None,
                         )
+                    assert "org.freedesktop.DBus.Error.InvalidArgs" in str(uninhibit_err.value), (
+                        f"expected DBusError.InvalidArgs, got {uninhibit_err.value}"
+                    )
 
-                    # 5. Settings -> Power shows the live inhibiting app and hides it on release!
+                    # ScreenSaver.Lock requests lock from logind without falsely marking active if lock never confirms.
+                    session_bus.call_sync(
+                        SCREENSAVER_BUS,
+                        SCREENSAVER_PATH,
+                        SCREENSAVER_BUS,
+                        "Lock",
+                        None,
+                        None,
+                        Gio.DBusCallFlags.NONE,
+                        CALL_TIMEOUT_MS,
+                        None,
+                    )
+                    (active_after_request,) = session_bus.call_sync(
+                        SCREENSAVER_BUS,
+                        SCREENSAVER_PATH,
+                        SCREENSAVER_BUS,
+                        "GetActive",
+                        None,
+                        GLib.VariantType("(b)"),
+                        Gio.DBusCallFlags.NONE,
+                        CALL_TIMEOUT_MS,
+                        None,
+                    ).unpack()
+                    assert active_after_request is False, "Lock request alone must not latch GetActive=True"
+
+                    # 5. Settings -> Power shows the live inhibiting app, updates changed reasons
+                    # while keeping the same app label, and hides it on release!
                     shell.request("settings", page="power")
                     assert wait_for(lambda: bool(shell.showing("VLC", "label"))), (
                         f"Settings Power did not display inhibiting app VLC: {shell.tree()}"
@@ -569,13 +763,48 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                         "Settings Power did not display VLC reason"
                     )
 
-                    # Release VLC inhibitor and verify Settings Power live-updates to hide it.
+                    # Change VLC's reasons while keeping label set ["VLC"] unchanged (adding a sleep
+                    # inhibitor changes BlockInhibited idle -> idle:sleep so Settings refreshes live).
+                    vlc_sleep_req = "/org/freedesktop/portal/desktop/request/test/vlc_sleep"
+                    session_bus.call_sync(
+                        PORTAL_BUS,
+                        PORTAL_PATH,
+                        INHIBIT_IFACE,
+                        "Inhibit",
+                        GLib.Variant(
+                            "(ossua{sv})",
+                            (vlc_sleep_req, "VLC", "", 4, {"reason": GLib.Variant("s", "Streaming live")}),
+                        ),
+                        None,
+                        Gio.DBusCallFlags.NONE,
+                        CALL_TIMEOUT_MS,
+                        None,
+                    )
+                    assert wait_for(lambda: bool(shell.showing("Playing video · Streaming live", "label"))), (
+                        "Settings Power retained stale reason when VLC added a second inhibitor"
+                    )
                     session_bus.call_sync(
                         SCREENSAVER_BUS,
                         SCREENSAVER_PATH,
                         SCREENSAVER_BUS,
                         "UnInhibit",
                         GLib.Variant("(u)", (cookie,)),
+                        None,
+                        Gio.DBusCallFlags.NONE,
+                        CALL_TIMEOUT_MS,
+                        None,
+                    )
+                    assert wait_for(lambda: bool(shell.showing("Streaming live", "label"))), (
+                        "Settings Power retained stale reason after VLC released its first inhibitor"
+                    )
+
+                    # Release VLC's remaining inhibitor and verify Settings Power live-updates to hide it.
+                    session_bus.call_sync(
+                        PORTAL_BUS,
+                        vlc_sleep_req,
+                        REQUEST_IFACE,
+                        "Close",
+                        None,
                         None,
                         Gio.DBusCallFlags.NONE,
                         CALL_TIMEOUT_MS,
@@ -614,6 +843,9 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                 explorer_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 explorer_proc.kill()
+        if fake_comp is not None:
+            fake_comp.stop()
+        shutil.rmtree(sock_dir, ignore_errors=True)
         logind.stop()
         bus_proc.terminate()
         bus_proc.wait(timeout=5)

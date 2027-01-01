@@ -24,6 +24,8 @@ use std::time::Instant;
 use gio_unix::DesktopAppInfo;
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use neodesk_core::compositor::neodesk::{Event as CompEvent, Reply as CompReply, Request as CompRequest};
+use neodesk_services::compositor::NeoDeskClient;
 use neodesk_services::idle::{LOGIND, LOGIND_MANAGER, LOGIND_PATH, LOGIND_SESSION, session_object_path};
 
 use crate::portal::{PORTAL_OBJECT_PATH, RESPONSE_OK};
@@ -203,6 +205,7 @@ struct InhibitState {
     session_bus: gio::DBusConnection,
     system_bus: RefCell<Option<gio::DBusConnection>>,
     system_signals: RefCell<Vec<gio::SignalSubscription>>,
+    compositor: RefCell<Option<NeoDeskClient>>,
     portal_inhibits: RefCell<HashMap<String, PortalInhibitEntry>>,
     monitor_sessions: RefCell<HashMap<String, MonitorSessionEntry>>,
     screensaver_inhibits: RefCell<HashMap<u32, ScreenSaverEntry>>,
@@ -219,6 +222,7 @@ impl InhibitState {
             session_bus,
             system_bus: RefCell::new(None),
             system_signals: RefCell::new(Vec::new()),
+            compositor: RefCell::new(None),
             portal_inhibits: RefCell::new(HashMap::new()),
             monitor_sessions: RefCell::new(HashMap::new()),
             screensaver_inhibits: RefCell::new(HashMap::new()),
@@ -404,6 +408,7 @@ impl InhibitState {
             gio::bus_unwatch_name(watcher);
         }
         self.system_signals.borrow_mut().clear();
+        self.compositor.borrow_mut().take();
     }
 }
 
@@ -432,6 +437,11 @@ impl Drop for InhibitRegistrations {
 pub fn register(connection: &gio::DBusConnection, request_iface: &gio::DBusInterfaceInfo) -> InhibitRegistrations {
     let state = InhibitState::new(connection.clone());
     let mut registrations = Vec::new();
+
+    // Follow real compositor lock/unlock transitions (`Event::LockChanged`) immediately so
+    // authenticating in `neodesk-lock` updates `GetActive`/`GetActiveTime` and `StateChanged`
+    // even when logind's `LockedHint` / `Unlock` signal is not emitted.
+    attach_compositor_lock_watcher(&state);
 
     // Connect to the system bus eagerly so logind lock/shutdown signals are already subscribed.
     let eager = Rc::clone(&state);
@@ -499,6 +509,56 @@ pub fn register(connection: &gio::DBusConnection, request_iface: &gio::DBusInter
     InhibitRegistrations { session_bus: connection.clone(), registrations, screensaver_owner, state }
 }
 
+fn attach_compositor_lock_watcher(state: &Rc<InhibitState>) {
+    if state.compositor.borrow().is_some() {
+        return;
+    }
+    let Some(comp) = NeoDeskClient::of_session("ScreenSaver and Inhibit lock state will not follow neodesk-comp")
+    else {
+        return;
+    };
+    if let Ok(CompReply::LockState { locked, .. }) = comp.send(&CompRequest::LockState) {
+        state.set_locked(locked);
+    }
+    let weak = Rc::downgrade(state);
+    comp.listen(Rc::new(move |event| {
+        if let CompEvent::LockChanged { locked } = event
+            && let Some(state) = weak.upgrade()
+        {
+            state.set_locked(*locked);
+        }
+    }));
+    state.compositor.replace(Some(comp));
+}
+
+fn notify_compositor_user_activity(state: &Rc<InhibitState>) -> Result<(), String> {
+    if state.compositor.borrow().is_none() {
+        attach_compositor_lock_watcher(state);
+    }
+    let Some(comp) = state.compositor.borrow().clone() else {
+        return Ok(());
+    };
+    match comp.send(&CompRequest::NotifyUserActivity) {
+        Ok(CompReply::Ok) => Ok(()),
+        Ok(CompReply::Error { message }) => Err(message),
+        Ok(other) => Err(format!("unexpected compositor reply: {other:?}")),
+        Err(first_err) => {
+            // Reconnect once in case the compositor restarted with a fresh socket.
+            state.compositor.borrow_mut().take();
+            attach_compositor_lock_watcher(state);
+            let Some(retry) = state.compositor.borrow().clone() else {
+                return Err(first_err.to_string());
+            };
+            match retry.send(&CompRequest::NotifyUserActivity) {
+                Ok(CompReply::Ok) => Ok(()),
+                Ok(CompReply::Error { message }) => Err(message),
+                Ok(other) => Err(format!("unexpected compositor reply: {other:?}")),
+                Err(err) => Err(err.to_string()),
+            }
+        }
+    }
+}
+
 async fn ensure_system_bus(state: &Rc<InhibitState>) -> Result<gio::DBusConnection, String> {
     if let Some(existing) = state.system_bus.borrow().as_ref().filter(|c| !c.is_closed()) {
         return Ok(existing.clone());
@@ -548,36 +608,6 @@ fn attach_logind_signals(state: &Rc<InhibitState>, sys: &gio::DBusConnection) {
                 ) && let Some(locked) = changed.get("LockedHint").and_then(glib::Variant::get::<bool>)
                 {
                     state.set_locked(locked);
-                }
-            },
-        ));
-
-        let weak_lock = Rc::downgrade(state);
-        subs.push(sys.subscribe_to_signal(
-            Some(LOGIND),
-            Some(LOGIND_SESSION),
-            Some("Lock"),
-            Some(&session_path),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |_| {
-                if let Some(state) = weak_lock.upgrade() {
-                    state.set_locked(true);
-                }
-            },
-        ));
-
-        let weak_unlock = Rc::downgrade(state);
-        subs.push(sys.subscribe_to_signal(
-            Some(LOGIND),
-            Some(LOGIND_SESSION),
-            Some("Unlock"),
-            Some(&session_path),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |_| {
-                if let Some(state) = weak_unlock.upgrade() {
-                    state.set_locked(false);
                 }
             },
         ));
@@ -667,12 +697,12 @@ fn handle_inhibit_call(
         "CreateMonitor" => handle_create_monitor(conn, sender, session_iface, state, params, invocation),
         "QueryEndResponse" => {
             if params.get::<(glib::variant::ObjectPath,)>().is_none() {
-                invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (o)");
+                invocation.return_error(gio::DBusError::InvalidArgs, "expected (o)");
                 return;
             }
             invocation.return_value(None);
         }
-        _ => invocation.return_error(gio::IOErrorEnum::NotSupported, "unknown Inhibit portal method"),
+        _ => invocation.return_error(gio::DBusError::UnknownMethod, "unknown Inhibit portal method"),
     }
 }
 
@@ -687,7 +717,7 @@ fn handle_portal_inhibit(
     let Some((handle, app_id, _window, flags, opts)) =
         params.get::<(glib::variant::ObjectPath, String, String, u32, HashMap<String, glib::Variant>)>()
     else {
-        invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (ossua{sv})");
+        invocation.return_error(gio::DBusError::InvalidArgs, "expected (ossua{sv})");
         return;
     };
     let handle_str = handle.as_str().to_owned();
@@ -708,7 +738,7 @@ fn handle_portal_inhibit(
                     st_close.release_portal_inhibit(&close_handle);
                     req_inv.return_value(None);
                 } else {
-                    req_inv.return_error(gio::IOErrorEnum::NotSupported, "unknown Request method");
+                    req_inv.return_error(gio::DBusError::UnknownMethod, "unknown Request method");
                 }
             })
             .build()
@@ -760,7 +790,7 @@ fn handle_create_monitor(
     let Some((_handle, session_handle, _app_id, _window)) =
         params.get::<(glib::variant::ObjectPath, glib::variant::ObjectPath, String, String)>()
     else {
-        invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (ooss)");
+        invocation.return_error(gio::DBusError::InvalidArgs, "expected (ooss)");
         return;
     };
     let session_str = session_handle.as_str().to_owned();
@@ -775,7 +805,7 @@ fn handle_create_monitor(
                     st_close.release_monitor_session(&close_path);
                     sess_inv.return_value(None);
                 } else {
-                    sess_inv.return_error(gio::IOErrorEnum::NotSupported, "unknown Session method");
+                    sess_inv.return_error(gio::DBusError::UnknownMethod, "unknown Session method");
                 }
             })
             .property(
@@ -804,7 +834,7 @@ fn handle_screensaver_call(
     match method {
         "Inhibit" => {
             let Some((app_name, reason)) = params.get::<(String, String)>() else {
-                invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (ss)");
+                invocation.return_error(gio::DBusError::InvalidArgs, "expected (ss)");
                 return;
             };
             let who = resolve_app_name(&app_name);
@@ -838,16 +868,22 @@ fn handle_screensaver_call(
         }
         "UnInhibit" => {
             let Some((cookie,)) = params.get::<(u32,)>() else {
-                invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (u)");
+                invocation.return_error(gio::DBusError::InvalidArgs, "expected (u)");
                 return;
             };
             if state.release_screensaver_cookie(cookie, sender) {
                 invocation.return_value(None);
             } else {
-                invocation.return_error(gio::IOErrorEnum::InvalidArgument, "unknown inhibit cookie");
+                invocation.return_error(gio::DBusError::InvalidArgs, "unknown inhibit cookie");
             }
         }
-        "SimulateUserActivity" => invocation.return_value(None),
+        "SimulateUserActivity" => match notify_compositor_user_activity(state) {
+            Ok(()) => invocation.return_value(None),
+            Err(err) => {
+                glib::g_warning!("neodesk-explorer", "ScreenSaver.SimulateUserActivity failed: {err}");
+                invocation.return_error(gio::IOErrorEnum::Failed, &err);
+            }
+        },
         "GetActive" => invocation.return_value(Some(&(state.screensaver_active.get(),).to_variant())),
         "GetActiveTime" => {
             let secs = state
@@ -859,7 +895,7 @@ fn handle_screensaver_call(
         }
         "SetActive" => {
             let Some((active,)) = params.get::<(bool,)>() else {
-                invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (b)");
+                invocation.return_error(gio::DBusError::InvalidArgs, "expected (b)");
                 return;
             };
             if active {
@@ -871,7 +907,7 @@ fn handle_screensaver_call(
             request_logind_lock(state);
             invocation.return_value(None);
         }
-        _ => invocation.return_error(gio::IOErrorEnum::NotSupported, "unknown ScreenSaver method"),
+        _ => invocation.return_error(gio::DBusError::UnknownMethod, "unknown ScreenSaver method"),
     }
 }
 
